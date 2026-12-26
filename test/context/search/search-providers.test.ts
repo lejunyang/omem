@@ -6,7 +6,7 @@ import { startServer } from "../../../src/app/http/server.ts";
 import { search } from "../../../src/context/search/search.ts";
 import { readProcess } from "../../../src/context/search/read-process.ts";
 import { callTool } from "../../../src/agents/tools.ts";
-import { all } from "../../../src/core/db.ts";
+import { all, one } from "../../../src/core/db.ts";
 import { addMember, createUser } from "../../../src/core/users.ts";
 import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { setVisibility } from "../../../src/kernel/identity/visibility.ts";
@@ -19,6 +19,7 @@ import { upsertSource } from "../../../src/context/sources/store.ts";
 import { writePage } from "../../../src/context/wiki/store.ts";
 import type { Retriever, RetrievalRef } from "../../../src/kernel/modules/plugins/types.ts";
 import { testApp, fakeEmbedder, until } from "../../helpers.ts";
+import { warm } from "./entries/entries-fixture.ts";
 
 const undo: (() => void)[] = [];
 afterEach(() => {
@@ -153,20 +154,28 @@ it("检索插件在报错里带回成员的问题，实例通知和状态页都�
 it("全文读进程和召回同时工作，超时、异常和无效结果保留原顺序，连续失败只提醒一次", async () => {
   const { app, api } = await setup();
   await upsertSource(app, { spaceId: "personal", uri: "a", title: "费用", text: "费用报销", kind: "doc" });
+  await warm(app);
   const before = await search(app, "费用", { userId: "owner" });
-  const reader = vi.spyOn(readProcess(app), "request");
+  const worker = readProcess(app), request = worker.request.bind(worker);
+  let release!: () => void;
+  const started = new Promise<void>(resolve => { release = resolve; });
+  const reader = vi.spyOn(worker, "request").mockImplementation(async (job, ms) => {
+    const [result] = await Promise.all([request(job, ms), started]);
+    return result;
+  });
   let signal: AbortSignal | undefined;
   let beganBeforeSql = false;
   const lookup = vi.fn<Retriever["search"]>(async ctx => {
     beganBeforeSql = !reader.mock.settledResults.some(r => (r.type as string) !== "incomplete");
     signal = ctx.signal;
+    release();
     await new Promise(resolve => ctx.signal.addEventListener("abort", resolve, { once: true }));
     return [];
   });
   api.retriever({ id: "lookup", label: "召回", search: lookup });
   app.config.search.retrievers = [{ ...route, timeoutMs: 50 }];
   const pending = search(app, "费用", { userId: "owner" });
-  await until(() => reader.mock.calls.length);
+  await until(() => reader.mock.calls.length && signal);
   expect(reader).toHaveBeenCalled();
   expect(signal?.aborted).toBe(false);
   expect(await pending).toEqual(before);
@@ -177,7 +186,7 @@ it("全文读进程和召回同时工作，超时、异常和无效结果保留�
   lookup.mockResolvedValueOnce([{ type: "memory", id: "" }]);
   expect(await search(app, "费用", { userId: "owner" })).toEqual(before);
   expect((await searchProviderStatus(app)).retrievers[0].lastError).toBeTruthy();
-  expect(app.db.prepare("select count(*) n from notifications where title like '检索提供者调用失败%'").get()?.n).toBe(1);
+  expect((await one(app.db, "select count(*) n from notifications where title like '检索提供者调用失败%'"))?.n).toBe(1);
 });
 it("搜索和被动记忆使用选中的重排，数量、非有限分数或超时回退本地", async () => {
   const { app, api } = await setup();

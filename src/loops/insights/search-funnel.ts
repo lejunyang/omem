@@ -1,5 +1,6 @@
 import type { App } from "../../core/app.ts";
-import { all, one } from "../../core/db.ts";
+import { all, dbBackend, one } from "../../core/db.ts";
+import { mysqlSearchRefs } from "../../context/search/mysql/mysql-text-index.ts";
 
 export type SearchRange = { from: string; to: string; spaces: string[] | null; userId?: string };
 export type FunnelKind = "page" | "memory" | "definition";
@@ -20,10 +21,17 @@ const INVENTORY = `inventory as materialized (
 export async function searchFunnel(app: App, o: SearchRange): Promise<SearchFunnel> {
   const params = { from: o.from, to: o.to, spaces: o.spaces === null ? null : JSON.stringify(o.spaces), user: o.userId ?? null, old: new Date(Date.parse(o.to) - 14 * 86400_000).toISOString() };
   const window = "l.at >= :from and l.at < :to and l.purpose = 'answer' and (:user is null or l.user_id = :user)";
+  const mysql = dbBackend(app.db) === "mysql";
+  const refs = (column: "results" | "opened" | "cited") => {
+    const where = column === "results" ? window : `${window} and l.${column} != '[]'`;
+    if (mysql) return mysqlSearchRefs(column, where);
+    const ref = column === "results" ? "json_extract(h.value,'$.ref')" : "h.value";
+    return `select distinct ${ref} ref from search_log l, json_each(l.${column}) h where ${where}`;
+  };
   const rows = await all(app.db, `with ${INVENTORY},
-    hits as materialized (select distinct json_extract(h.value,'$.ref') ref from search_log l, json_each(l.results) h where ${window}),
-    opens as materialized (select distinct h.value ref from search_log l, json_each(l.opened) h where ${window} and l.opened != '[]'),
-    cites as materialized (select distinct h.value ref from search_log l, json_each(l.cited) h where ${window} and l.cited != '[]')
+    hits as materialized (${refs("results")}),
+    opens as materialized (${refs("opened")}),
+    cites as materialized (${refs("cited")})
     select v.kind, count(*) total, count(hits.ref) found, count(opens.ref) opened, count(cites.ref) cited,
       sum(v.writtenAt < :old and s.ref is null) neverFound
     from visible v left join hits on hits.ref=v.ref left join opens on opens.ref=v.ref left join cites on cites.ref=v.ref

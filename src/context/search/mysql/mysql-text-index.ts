@@ -5,6 +5,15 @@ import type { TextKind, TextRecord, TextQuery, TextData, TextMatch, TextIndexBac
 import { textEmpty, textMatches, textOwners, textRead } from "../sql/text-read.ts";
 
 const ID_SET = `(select v from ${native.json_table}(?, '$[*]' columns(v varchar(191) path '$')) ids)`;
+
+// MySQL 每展开一行都重新解析整串 JSON。先筛选检索记录，每种相同的列表只展开一次。
+// results 存对象列表，opened、cited 存字符串列表。引用由前缀和至多 191 字符的 id 组成。
+export function mysqlSearchRefs(column: "results" | "opened" | "cited", where: string) {
+  const path = column === "results" ? "$.ref" : "$";
+  return `select distinct h.value ref from (select distinct l.${column} from search_log l where ${where}) l,
+    ${native.json_table}(l.${column},'$[*]' columns(value varchar(255) collate utf8mb4_0900_bin path '${path}')) h`;
+}
+
 // MySQL 自带的排序不准，先按它取这么多条，再用 BM25 重排。
 const CANDIDATES = 200;
 // 同一段聊天分词后可能超过 MySQL 默认的 64 MiB 报文上限。按词串的 UTF-8 字节数拆批。
