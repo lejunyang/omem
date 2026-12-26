@@ -52,7 +52,8 @@ plugins/<id>/
 - **进程与权限**：插件代码在单独的 Node 进程里运行，启用 Node 的权限模型。它只能读自己的目录和 omem 的包、读写 `<数据目录>/plugin-data/<id>/`，读不到 `secrets/`、配置、数据库和本人的其他文件，也不能启动子进程。网络不受限制，进程的环境变量里也没有 omem 的令牌和密钥。
 - **工具与平台包**：它的工具和平台包的读取器在 omem 里注册成代理，调用时转给它的进程。参数由插件自己的 zod 定义检查，宿主列工具时用它给出的 JSON Schema。
 - **宿主代办的事**：要读平台（`ctx.connection(...).fetch`）、读写插件记录（`ctx.store`）、存材料（`ctx.saveSource`）、设盯着（`ctx.watches`）、启动服务时，进程向 omem 发请求。omem 按**正在进行的那次调用**的人和空间回答，不认插件自己报的身份。令牌由 omem 加在请求上，插件拿不到。
-- **写法要求**：`ctx.store`、`ctx.saveSource`、`ctx.watches`、`ctx.materialSources`、`ctx.block`、`ctx.setBlockResult`、`ctx.present`、`ctx.needAccess` 都返回 Promise，要写 `await`，在 omem 进程里运行时也一样。`ctx.settings()` 和 `ctx.credential(id)` 仍是当场返回。2026-12-26 以前，进程内的这几个直接返回值；没写 `await` 的旧插件升级前要补上。打开了处理材料的插件以后，`ctx.saveSource` 被别的插件拦下时会抛错。
+- 调用 `ctx.store`、`ctx.watches` 的方法以及 `ctx.saveSource` 时要写 `await`，在 omem 进程里运行时也一样。`ctx.settings()` 仍当场返回。打开了处理材料的插件以后，`ctx.saveSource` 被别的插件拦下时会抛错。
+- `ctx.materialSources`、`ctx.block`、`ctx.setBlockResult`、`ctx.present`、`ctx.needAccess` 只在 omem 进程里可用。2026-12-26 以前直接取返回值的插件升级前要补上 `await`。`ctx.credential(id)` 也只在进程内可用，仍当场返回。
 - **不能做的**：内容块（`api.block`）和放块的插槽（`api.slot`）、新的连接器（`api.connector`、`api.appConfig`）、鉴权方式（`api.authenticator`）、AI 账号的登录方式（`api.agentLogin`）、凭据（`api.credential`，需要读写成员账号目录）、聊天渠道（`api.channel`）都需要代码在 omem 里运行。用到它们的插件在设置页选“在 omem 里运行…”，确认框会说明后果。
 
 **在 omem 里运行**：代码以 omem 的全部权限运行，只适合你自己写的或逐行看过的插件。运行方式记在 `secrets/plugin-trust.json` 的 `mode` 里；以前信任过的插件按原来的方式在 omem 里运行。代码注册了清单没声明的东西，或者没能启动，信任会被撤回。
