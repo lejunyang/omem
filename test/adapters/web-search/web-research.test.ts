@@ -10,7 +10,7 @@ import { startWebResearch, researchStatus, pollWebResearch } from "../../../src/
 import { createRun, runUser, getRun } from "../../../src/kernel/agent/run/runs.ts";
 import { createThread } from "../../../src/kernel/agent/session/threads.ts";
 import { sourceText } from "../../../src/context/sources/store.ts";
-import { createUser, addMember } from "../../../src/core/users.ts";
+import { createUser, addMember, removeMember } from "../../../src/core/users.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { memberToolAccess } from "../../../src/kernel/identity/tools.ts";
 import { callTool } from "../../../src/agents/tools.ts";
@@ -148,6 +148,52 @@ describe("persistent research tasks", () => {
     const forbidden = await callTool({ ...ctx, runId: valid.id, spaceId: "personal", spaces: null, writable: undefined }, "web_research", { question: "Compare databases" });
     expect(forbidden.isError).toBe(true);
     expect(f).not.toHaveBeenCalled(); expect((await one<{ n: number }>(app.db, "select count(*) n from web_research_tasks"))!.n).toBe(0);
+  });
+  it("rechecks access before filing member reports and before each delivery attempt", async () => {
+    const { app } = await setup();
+    app.config.web.search.members = "all";
+    const userId = "member-a", spaceId = "project-a", originSpace = "project-b";
+    await createUser(app, { id: userId, name: "User A", role: "member" });
+    for (const id of [spaceId, originSpace]) {
+      await createSpace(app, { id, name: id });
+      await addMember(app, id, userId, "editor");
+    }
+    const thread = await createThread(app, { spaceId: originSpace, channel: "web", userId });
+    const origin = await createRun(app, { kind: "ask", title: "Research", spaceId: originSpace, userId, input: { threadId: thread.id } });
+    const start = async () => {
+      setWebFetchForTests(async () => Response.json({ id: "remote-1" }));
+      const task = await startWebResearch(app, { ...input(origin.id), userId, spaceId });
+      await due(app, task.id);
+      setWebFetchForTests(async () => Response.json({ status: "completed", output: { text: "Report" } }));
+      return task.id;
+    };
+    const wake = vi.fn();
+    const ok = await start();
+    await pollWebResearch(app, { wake });
+    expect(await researchStatus(app, ok, userId)).toMatchObject({ status: "completed", deliveredAt: expect.any(String) });
+    expect(wake).toHaveBeenCalledOnce();
+    wake.mockClear();
+
+    const denied = await start();
+    await removeMember(app, spaceId, userId);
+    await pollWebResearch(app, { wake });
+    expect(await researchStatus(app, denied, "owner")).toMatchObject({
+      status: "failed", error: expect.stringContaining("权限"), reportId: null, deliveryCancelledAt: expect.any(String),
+    });
+    expect(await one(app.db, "select id from sources where space_id=? and uri=?", spaceId, `work/research/${denied}.md`)).toBeFalsy();
+    expect(wake).not.toHaveBeenCalled();
+
+    await addMember(app, spaceId, userId, "editor");
+    const retry = await start();
+    await pollWebResearch(app, { wake: () => { throw new Error("try again"); } });
+    expect((await researchStatus(app, retry, userId)).deliveryError).toBe("try again");
+    await removeMember(app, originSpace, userId);
+    await run(app.db, "update web_research_tasks set next_delivery_at='2000-01-01' where id=?", retry);
+    await pollWebResearch(app, { wake });
+    expect(await researchStatus(app, retry, userId)).toMatchObject({
+      status: "completed", reportId: expect.any(String), deliveredAt: null, deliveryCancelledAt: expect.any(String), nextDeliveryAt: null,
+    });
+    expect(wake).not.toHaveBeenCalled();
   });
   it("estimates Tavily's remaining credits from research cost", async () => {
     const { app, origin } = await setup("tavily"); app.config.web.search.research.perTaskUsd = 2;
