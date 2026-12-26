@@ -5,7 +5,7 @@ import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
 import { git, gitAsync, resolveRef } from "../../../core/git.ts";
 import { findSpace, type Space } from "../../../core/spaces.ts";
-import { HttpError } from "../../../core/util.ts";
+import { HttpError, json } from "../../../core/util.ts";
 import { getRun } from "../../../kernel/agent/run/runs.ts";
 import { hasSyncStash, syncInProgress } from "./code-sync.ts";
 import type { Remote } from "./delegation-remote.ts";
@@ -163,6 +163,12 @@ export async function planBranch(repo: Space, runId: string, opts: { from?: stri
 /** Only the unnamed branch created by this delegation can be named during coding. */
 export function temporaryWorkBranch(wt: Pick<WorktreeRef, "branch" | "newBranch">, first: string, explicit?: string) {
   return !!wt.newBranch && !explicit && wt.branch === `omem/${first}`;
+}
+
+/** Reviews may run separately from their coding round, including when retried. */
+export async function reviewingRounds(app: App) {
+  const reviews = await all<{ input: string; parent_id: string | null }>(app.db, "select input, parent_id from runs where kind = 'review' and status in ('queued','running')");
+  return new Set(reviews.map(r => json<{ codeRunId?: string }>(r.input, {}).codeRunId ?? r.parent_id));
 }
 
 /**

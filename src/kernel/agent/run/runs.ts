@@ -101,12 +101,12 @@ export async function createRun(
 }
 
 /**
- * A finished run queued again to go on from where it stopped (a delegation's first round that ended
- * waiting for its design to be confirmed, designs/work.ts): its output is kept, `output` patched in.
- * False when it is not finished (another call got there first).
+ * Resume a first round waiting for its design, or one that stopped during checkout.
+ * The earlier handler must release this id before a failed or cancelled run can be taken again.
  */
-export async function requeueRun(app: App, id: string, output: Record<string, unknown> = {}): Promise<boolean> {
-  const changed = (await run(app.db, "update runs set status = 'queued', started_at = null, finished_at = null, error = null where id = ? and status = 'done'", id)).changes === 1;
+export async function requeueRun(app: App, id: string, output: Record<string, unknown> = {}, expected: "done" | "failed" | "cancelled" = "done"): Promise<boolean> {
+  if (expected !== "done" && controllers.has(id)) return false;
+  const changed = (await run(app.db, "update runs set status = 'queued', started_at = null, finished_at = null, error = null where id = ? and status = ?", id, expected)).changes === 1;
   if (!changed) return false;
   if (Object.keys(output).length) await setRunOutput(app, id, output);
   await app.emit({ type: "run", runId: id, status: "queued" });

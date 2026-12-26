@@ -10,6 +10,7 @@ import { json } from "../../core/util.ts";
 import { roundsOf, type RoundRow } from "./tasks/code-works.ts";
 import { workDirOf } from "./branch/workspaces.ts";
 import { changeBase } from "./branch/code-branch.ts";
+import { reviewingRounds } from "./branch/worktrees.ts";
 
 /**
  * Cleaning up after delegations (the assistant's `clean_code_runs`): what is left on disk and how to
@@ -41,8 +42,7 @@ type Chain = { first: RoundRow; rounds: RoundRow[]; busy: boolean };
 
 /** All rounds by delegation, including any review still using its checkout. */
 async function chains(app: App): Promise<Map<string, Chain>> {
-  const reviews = await all<{ input: string; parent_id: string | null }>(app.db, "select input, parent_id from runs where kind = 'review' and status in ('queued','running')");
-  const reviewing = new Set(reviews.map(r => json<{ codeRunId?: string }>(r.input, {}).codeRunId ?? r.parent_id));
+  const reviewing = await reviewingRounds(app);
   const byFirst = new Map<string, Chain>();
   for (const r of await roundsOf(app, null)) {
     const c: Chain = byFirst.get(r.root) ?? { first: r, rounds: [], busy: false };

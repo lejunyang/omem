@@ -92,7 +92,7 @@ export async function runCodeTask(ctx: RunContext) {
       if (was ? !wt.commits || was.slot !== wt.slot || was.path !== wt.path : multi) {
         if (was) known[known.indexOf(was)] = wt;
         else known.push(wt);
-        await setRunOutput(app, rootRunId, { worktrees: known });
+        await setRunOutput(app, rootRunId, { worktrees: known, ...(!continueFrom && multi ? { checkoutPending: true } : {}) });
       }
     };
     // A work branch: every round places a workspace (kept, or lent again) on the branch's latest commit.
@@ -129,7 +129,7 @@ export async function runCodeTask(ctx: RunContext) {
     if (rootRunId !== run.id) await saveCodeChain(app, chain, run.id);
     await app.events.emit("event", { type: "run", runId: run.id, status: run.status });
   }
-  await ctx.output({ worktrees });
+  await ctx.output({ worktrees, ...(!continueFrom && multi ? { checkoutPending: undefined } : {}) });
 
   const commandFor = (repo: Space) => input.checks?.[repo.id] ?? input.checkCommand ?? (repo.settings.checkCommand as string | undefined);
   const branchText = async (i: number) => {

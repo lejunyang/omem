@@ -2,10 +2,13 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { applyCodeRun, codeApplyTargets, codePatches, codeRepos, discardCodeRun, runCodeTask, worktreesOf } from "../../../../src/loops/coding/code.ts";
 import { cleanItems, cleanupCandidates } from "../../../../src/loops/coding/code-cleanup.ts";
-import { createRun, getRun, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
+import { createRun, getRun, setRunOutput, trackAbort } from "../../../../src/kernel/agent/run/runs.ts";
+import { retryRun } from "../../../../src/kernel/agent/run/retry.ts";
+import * as runner from "../../../../src/kernel/agent/run/runner.ts";
+import { codeDesigns } from "../../../../src/loops/coding/extension-points.ts";
 import { callTool, type ToolContext } from "../../../../src/agents/tools.ts";
 import { dropWorktreeSpace, indexWorktree, setIndexSliceForTests, sweepWorktreeSpaces, worktreeSpaceId, worktreeSpacesOf, type WorktreeRef } from "../../../../src/loops/coding/branch/worktree-index.ts";
 import { expireOverlays } from "../../../../src/context/sources/code/code-index.ts";
@@ -59,23 +62,48 @@ async function finishedRun(changes: Record<string, Record<string, string>>) {
 }
 
 describe("delegated coding across repositories", () => {
-  it("resumes the first workspace when preparing the second repository failed", async () => {
-    const r = await createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "同步分支", taken: true,
-      input: { task: "同步分支", repos: ["shop-web", "shop-api"], fromBranches: { "shop-api": "later" }, syncOnly: true } });
+  it.each(["sync", "design"])("retries an incomplete checkout as the original first round (%s)", async mode => {
+    const branch = "later-" + mode;
+    const options = mode === "sync" ? { syncOnly: true, sync: { onto: "HEAD", fetch: false } } : { taskMode: true, design: "always", preCheck: true };
+    const r = await createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "准备分支", taken: true,
+      input: { task: "准备分支", repos: ["shop-web", "shop-api"], fromBranches: { "shop-api": branch }, ...options } });
+    const statuses: unknown[] = [];
     const start = async () => runCodeTask({ app, run: await getRun(app, r.id), signal: new AbortController().signal,
-      event() {}, output: (data) => setRunOutput(app, r.id, data) });
+      event: (_type, data) => { statuses.push(data); }, output: (data) => setRunOutput(app, r.id, data) });
     await expect(start()).rejects.toThrow(/没有分支 later/);
     const [first] = await worktreesOf(app, r.id);
     expect(first).toMatchObject({ space: "shop-web", branch: `omem/${r.id}` });
-    sh(api, "branch", "later");
-    await expect(start()).resolves.toMatchObject({ verdict: "synced" });
+    await sql(app.db, "update runs set status=?,error='checkout failed' where id=?", mode === "sync" ? "failed" : "cancelled", r.id);
+    await expect(retryRun(app, r.id, "other")).rejects.toMatchObject({ status: 403 });
+    const release = trackAbort(r.id, new AbortController());
+    try { await expect(retryRun(app, r.id)).rejects.toMatchObject({ status: 409 }); }
+    finally { release(); }
+    const attempts = await Promise.allSettled([retryRun(app, r.id), retryRun(app, r.id)]);
+    expect(attempts.filter(a => a.status === "fulfilled")).toMatchObject([{ value: { id: r.id, status: "queued", error: null, input: options } }]);
+    expect(attempts.filter(a => a.status === "rejected")).toMatchObject([{ reason: { status: 409 } }]);
+    await sql(app.db, "update runs set status='running' where id=?", r.id);
+    sh(api, "branch", branch);
+    const preCheck = app.config.agents.autoAdvance.preCheck;
+    app.config.agents.autoAdvance.preCheck = true;
+    const agent = vi.spyOn(runner, "runRole").mockRejectedValue(new Error("预查没有额外意见"));
+    const design = vi.spyOn(codeDesigns(), "designStage").mockResolvedValue({ wait: true });
+    try {
+      const result = await start();
+      expect(agent.mock.calls.map(([, a]) => a.role)).toEqual(mode === "sync" ? [] : ["business-analyst"]);
+      expect(result.verdict).toBe(mode === "sync" ? "synced" : "awaiting-design");
+      expect(design).toHaveBeenCalledTimes(mode === "sync" ? 0 : 1);
+      if (mode === "design") expect(statuses).toContainEqual({ text: "编码 Agent 先拆分修改项" });
+      await setRunOutput(app, r.id, result);
+    } finally { app.config.agents.autoAdvance.preCheck = preCheck; design.mockRestore(); agent.mockRestore(); }
     const trees = await worktreesOf(app, r.id);
     expect(trees.map(t => t.space)).toEqual(["shop-web", "shop-api"]);
     expect(trees[0].path).toBe(first.path);
     await sql(app.db, "update runs set status='done' where id=?", r.id);
+    expect((await getRun(app, r.id)).output.checkoutPending).toBeFalsy();
+    if (mode === "design") await expect(retryRun(app, r.id)).rejects.toThrow(/方案/);
     await discardCodeRun(app, r.id);
     expect(trees.every(t => !existsSync(t.path))).toBe(true);
-    sh(api, "branch", "-D", "later");
+    sh(api, "branch", "-D", branch);
   });
 
   it("does not discard the rest of a delegation when only one repository was listed", async () => {
