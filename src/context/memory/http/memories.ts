@@ -11,7 +11,7 @@ import { HttpError } from "../../../core/util.ts";
 import { audit, requirePerm } from "../../../kernel/identity/permissions.ts";
 import { getMemory, listMemories, memoryHistory, memoryTags, remember, retract, supersede, updateMemoryText } from "../store.ts";
 import { memoryQualityStats, recentRejections } from "../quality.ts";
-import { ensureFolder, listFolders, moveMemories, normalizeFolder, relocateFolder, removeFolder, unfiledCount } from "../folders.ts";
+import { ensureFolder, folderOverview, moveMemories, normalizeFolder, relocateFolder, removeFolder } from "../folders.ts";
 import { search } from "../../search/search.ts";
 import { q, who } from "../../../kernel/http/request.ts";
 import { hiddenPrivate, privateFilter } from "../../../kernel/identity/visibility/private.ts";
@@ -41,7 +41,7 @@ export function registerMemoryRoutes(server: FastifyInstance, app: App) {
     if (space) await requirePerm(app, who(req), "memories.view", space);
     const readable = await spacesWithCapability(app, who(req), "memories.view");
     const spaces = space ? [space] : (await listSpaces(app)).map((s) => s.id).filter((s) => readable === null || readable.includes(s));
-    return { folders: await listFolders(app, spaces, who(req)), unfiled: Object.fromEntries((await seqMap(spaces, async (s) => [s, await unfiledCount(app, s, who(req))])).filter(([, n]) => n)) };
+    return folderOverview(app, spaces, who(req));
   });
   const folderBody = z.object({ space: z.string(), path: z.string().min(1), description: z.string().optional() });
   server.post("/api/memory-folders", async (req) => {

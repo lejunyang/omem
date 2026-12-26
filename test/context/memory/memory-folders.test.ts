@@ -6,7 +6,7 @@ import * as runner from "../../../src/kernel/agent/run/runner.ts";
 import { createUser, personalSpaceId } from "../../../src/core/users.ts";
 import { setRange } from "../../../src/context/shared/range.ts";
 import { __testHandlers, createRun, listRuns, type Run } from "../../../src/kernel/agent/run/runs.ts";
-import { ensureFolder, listFolders, folderTreeText, moveMemories, relocateFolder, unfiledCount } from "../../../src/context/memory/folders.ts";
+import { ensureFolder, folderOverview, listFolders, folderTreeText, moveMemories, relocateFolder } from "../../../src/context/memory/folders.ts";
 import { getMemory, listMemories, memoryHistory, remember, retract, supersede } from "../../../src/context/memory/store.ts";
 import { testApp } from "../../helpers.ts";
 
@@ -40,7 +40,7 @@ describe("memory folders", () => {
     // An existing folder needs nothing more; no folder at all is fine and waits for the organizer.
     expect((await callTool(ctx, "remember", { ...base, content: "项目 A 只有预发环境，没有测试环境。", folder: "工作/项目A", distinct_from: (await listMemories(app, {})).map((m) => m.id) })).isError).toBe(false);
     expect((await callTool(ctx, "remember", { ...base, kind: "preference", content: "本人喜欢先看结论再看细节。" })).text).toMatch(/未放目录/);
-    expect(await unfiledCount(app, "personal")).toBe(1);
+    expect((await folderOverview(app, "personal")).unfiled).toEqual({ personal: 1 });
     expect(await folderTreeText(app, "personal")).toMatch(/- 工作\/项目A（2）：项目 A 的发布/);
   });
 
@@ -164,7 +164,9 @@ it("手动整理成员个人空间时，未归档批次不含该成员的仅私�
     expect(role.mock.calls[0][1].task).toContain("会议室在三楼");
     expect(role.mock.calls[0][1].task).not.toContain("仅供个人参考");
     expect(role.mock.calls[0][1].task).toContain("1 条记忆未归档");
-    expect(await unfiledCount(app, spaceId, "editor")).toBe(2);
+    expect((await folderOverview(app, spaceId, "editor")).unfiled).toEqual({ [spaceId]: 2 });
+    await remember(app, { spaceId: "personal", kind: "fact", content: "周五开会。" });
+    expect((await folderOverview(app, ["personal", spaceId], "owner")).unfiled).toEqual({ personal: 1, [spaceId]: 1 });
     await moveMemories(app, spaceId, [secret.id], "工作");
     expect(await listFolders(app, spaceId, "owner")).toContainEqual(expect.objectContaining({ path: "工作", count: 0 }));
     expect(await listFolders(app, spaceId, "editor")).toContainEqual(expect.objectContaining({ path: "工作", count: 1 }));

@@ -113,8 +113,10 @@ export async function digestsFor(app: App, userId: string, opts: { all?: boolean
  */
 const BY_INGEST = "(s.attention_by = 'agent' and exists (select 1 from runs ar where ar.id = s.attention_run and ar.kind = 'ingest'))";
 
+type DigestSelection = Pick<DigestJob, "spaceId" | "mode" | "body"> & { id: string | null };
+
 /** Which sources a job covers: its filter in its space; a digest skips reference and ignore. */
-async function pendingSql(app: App, job: Pick<DigestJob, "spaceId" | "mode" | "body"> & { id: string | null }, keepDone = false) {
+async function pendingSql(app: App, job: DigestSelection, keepDone = false) {
   const f: SourceFilter = { ...job.body.filter, space: job.spaceId };
   const w = await filterSql(f, null, app);
   const userId = await digestUser(app, job);
@@ -140,9 +142,11 @@ async function pendingSql(app: App, job: Pick<DigestJob, "spaceId" | "mode" | "b
 }
 
 /** Progress: sources this job already did count even when the batch then lowered their level. */
-export async function countDigest(app: App, job: DigestJob) {
-  const q = await pendingSql(app, job, true);
-  const r = (await one<{ total: number; pending: number | null }>(app.db, `select count(*) total, sum((d.source_id is null or d.hash != s.hash) and ${q.skip}) pending ${q.from}`, ...q.params))!;
+export async function countDigest(app: App, job: DigestSelection) {
+  const q = await pendingSql(app, job, job.id !== null);
+  // A preview has no completed versions yet, so every match is pending.
+  const pending = job.id === null ? "count(*)" : `sum((d.source_id is null or d.hash != s.hash) and ${q.skip})`;
+  const r = (await one<{ total: number; pending: number | null }>(app.db, `select count(*) total, ${pending} pending ${q.from}`, ...q.params))!;
   return { total: r.total, left: r.pending ?? 0 };
 }
 
@@ -150,8 +154,8 @@ export async function countDigest(app: App, job: DigestJob) {
 export async function previewDigestJob(app: App, userId: string, input: unknown) {
   const body = { ...digestInput.parse(input), userId };
   if (!await mayDigest(app, userId, body.space, body.mode)) throw new HttpError(403, "无权整理这个空间的存量材料");
-  const q = await pendingSql(app, { id: null, spaceId: body.space, mode: body.mode, body });
-  return { matched: (await one<{ n: number }>(app.db, `select count(*) n ${q.from}`, ...q.params))!.n };
+  const { total } = await countDigest(app, { id: null, spaceId: body.space, mode: body.mode, body });
+  return { matched: total };
 }
 
 export async function createDigestJob(app: App, userId: string, input: unknown) {
@@ -337,11 +341,11 @@ export async function broughtBy(app: App, meta: Record<string, unknown>, reader:
   const url = typeof meta.parentUrl === "string" ? meta.parentUrl : "";
   if (!url) return "";
   // The same URI can have copies in several spaces, each with its own title and permissions.
-  const scope = reader.scope ? `and space_id in (${reader.scope.map(() => "?").join(",") || "null"})` : "";
-  const parents = await all<{ id: string; title: string }>(app.db,
-    `select id, title from sources where uri = ? and deleted_at is null ${scope} order by id`, url, ...(reader.scope ?? []));
-  for (const p of parents) if (p.title && await sourceVisible(app, reader.userId, p.id) === true)
-    return `跟着《${truncate(p.title, 40)}》里的链接带进来的`;
+  for (const spaceId of reader.scope ?? []) {
+    const p = await one<{ id: string; title: string }>(app.db,
+      "select id, title from sources where space_id = ? and uri = ? and deleted_at is null", spaceId, url);
+    if (p?.title && await sourceVisible(app, reader.userId, p.id) === true) return `跟着《${truncate(p.title, 40)}》里的链接带进来的`;
+  }
   return "跟着别的文档里的链接带进来的";
 }
 

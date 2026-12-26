@@ -9,7 +9,7 @@ import { HttpError, json, now, sha256, truncate } from "../../../core/util.ts";
 import { can, requirePerm } from "../../../kernel/identity/permissions.ts";
 import { runReadScope } from "../../../kernel/identity/run-subjects.ts";
 import { spaceJobUser } from "../../../kernel/identity/space-jobs.ts";
-import { privateFilter } from "../../../kernel/identity/visibility/private.ts";
+import { seesPrivateIn } from "../../../kernel/identity/visibility/private.ts";
 import { sourceVisible } from "../../../kernel/identity/visibility.ts";
 import { citeChanges, citeChangesText, citedForReview, type CiteChange } from "../../sources/links/cite-anchors.ts";
 import { runRole } from "../../../kernel/agent/run/runner.ts";
@@ -331,22 +331,23 @@ export async function organizeMemories(ctx: RunContext) {
   const app = ctx.app;
   const { userId, spaceId, auto } = await maintenance(ctx, "memory-organize");
   const input = ctx.run.input as { after?: string; afterId?: string; round?: number };
-  const visible = await privateFilter(app, userId, "memories");
+  const includePrivate = await seesPrivateIn(app, userId, spaceId);
   const unfiled = await all<{ id: string; kind: string; subject: string; content: string; tags: string; agent: string | null; created_at: string }>(
     app.db,
     `select id, kind, subject, content, tags, agent, created_at from memories
-      where status = 'active' and folder = '' and space_id = ? and ${visible.sql}
+      where status = 'active' and folder = '' and space_id = ? and (visibility <> 'private' or ? = 1)
         and (created_at > ? or (created_at = ? and id > ?)) order by created_at, id limit ?`,
-    spaceId, ...visible.params,
+    spaceId, Number(includePrivate),
     input.after ?? "", input.after ?? "", input.afterId ?? null, ORGANIZE_BATCH,
   );
-  const { listFolders, folderTreeText } = await import("../folders.ts");
-  const crowded = (await listFolders(app, spaceId, userId)).filter((f) => f.count > CROWDED_FOLDER);
+  const { folderOverview, formatFolderTree } = await import("../folders.ts");
+  const tree = await folderOverview(app, spaceId, userId);
+  const crowded = tree.folders.filter((f) => f.count > CROWDED_FOLDER);
   const last = await lastOrganized(app, spaceId);
   const reshape = !last || last < new Date(Date.now() - RESHAPE_DAYS * 86_400_000).toISOString();
   if (!unfiled.length && !reshape) return { quiet: true, summary: "没有未归档的记忆" };
   const task = [
-    await folderTreeText(app, spaceId, userId),
+    formatFolderTree(spaceId, tree),
     unfiled.length
       ? `这一批未归档的记忆（${unfiled.length} 条）：\n${unfiled.map((m) => `- ${m.id} [${m.kind}${m.agent ? `，${m.agent} 专用` : ""}${json<string[]>(m.tags, []).length ? `，#${json<string[]>(m.tags, []).join(" #")}` : ""}] ${m.subject ? m.subject + "：" : ""}${truncate(m.content, 160)}`).join("\n")}`
       : "",
