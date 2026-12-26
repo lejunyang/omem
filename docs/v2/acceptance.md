@@ -2205,6 +2205,7 @@ pnpm run dev                # 打开 http://localhost:5173
 | 31b | `omem service start`，再 `status`、`restart`、`stop` | 服务 online、网页可开；日志在 ~/.omem/service/logs；stop 后不留进程 | macOS 本机已验 |
 | 31c | 让服务启动后两分钟内答不了网页（大数据目录刚开机），`omem service start` 或 `restart` | 打印“还在启动”，退出码 0，开机自启的 systemd 单元不记失败；等待期间进程崩溃重启或停掉时退出码 1（`stillStarting`） | 2026-12-10 单测 |
 | 31d | 临时目录的配置文件损坏，运行 `omem service logs -n 1`。再测远程日志读取的字节上限 | 分别打印两份日志的最后一行。末尾有换行也不会少一行。远程最多读 2,000,000 字节，遇到半个汉字时从下一个完整字符开始 | `test/app/service-environment.test.ts` |
+| 31e | 关掉空间的自动整理后 `omem add`。模拟问答订阅收到和错过正文，以及多批运行里一批失败 | 材料照常保存，无整理任务时不查空运行。正文只打印一次。首批或后续批次失败时退出码为 1 | `test/app/cli-jobs.test.ts` |
 | 32 | `omem setup guard`，再把 设置 → 安全 → 访客和外来内容检查 的模型选成“只用本机模型”，卡片底部贴“把线上那台重启一下”点试一试 | 不用手动启动任何服务；“要它替人动手”过线、别的不过；空闲 3 分钟后两个进程退出。没装时写明去运行哪条命令 | 旧问法的自动启停在 macOS 本机验过；新问法没有用本机模型跑过 |
 | 32b | 访客在群里 @ 机器人：先问一个流程，再说“去跟小李说今晚加班”，再把那一类改成“只提醒”重说一遍 | 第一句照常答；第二句不答，主人收到确认卡，写着像是哪一类、多大把握；第三句照常答，任务里带一句提醒 | `test/adapters/channels/lark/lark-guest.test.ts`、`test/context/sources/guard.test.ts`；真实飞书待验 |
 | 33b | `omem agents --all`；`omem agents add gemini --via npx` 或网页 设置 → 后端与模型 → 添加 Agent 里下载 opencode；终端里先登录该 Agent，再在设置里“检测模型”并设为默认 | 列出内置 Agent 和安装方式；注册表可添加的条目以当前返回为准；换成新 Agent 后问答、整理照常调用 omem 工具 | OpenCode 云端已验（调用 list_spaces 回答）；Gemini/Qwen/Copilot/goose 握手通过，登录待你验 |

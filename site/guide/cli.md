@@ -43,11 +43,14 @@ omem space sync shop --exclude docs/archive             # 同步仓库文件并�
 
 # 保存材料、检索与提问
 omem add notes.md -s personal                           # 保存文件、目录、网址或飞书文档（- 读标准输入）
+omem add notes.md -s personal --no-ingest               # 只保存，不安排整理
 omem search "预算 约定"                                  # 检索材料、Wiki 页面与记忆
 omem search --space shop-api --branch feature/refund "退款金额"  # 按指定分支检索代码
 omem ask "项目 A 的预算之前是多少，现在是多少？"            # 让主助手调查并带依据回答（-c <对话id> 接着问）
 omem sync                                               # 同步所有关联了目录的空间
 ```
+
+空间关了自动整理时，`omem add` 保存材料后就结束。脚本里用 `omem add`、`omem ask` 或交办命令时，可以检查退出码。等待的运行有一项失败，命令就返回 1。整理失败后，已经保存的材料仍在库里。
 
 ### 3. Wiki、记忆与事项
 
