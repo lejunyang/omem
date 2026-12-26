@@ -480,3 +480,19 @@ describe("回扫回答", () => {
     expect((await sweepStatus(app)).hours.open).toBe(true);
   });
 });
+
+it("回扫的今日额度从本地零点开始，换夏令时或在非整秒查询都不少算不多算", async () => {
+  const app = await fresh();
+  for (const [zone, midnight, noon] of [
+    ["America/New_York", "2026-03-08T05:00:00.000Z", "2026-03-08T16:00:00.500Z"],
+    ["America/New_York", "2026-11-01T04:00:00.000Z", "2026-11-01T17:00:00.500Z"],
+    ["Asia/Kathmandu", "2026-12-31T18:15:00.000Z", "2027-01-01T06:15:00.500Z"],
+  ]) {
+    app.config.timezone = zone;
+    for (const ms of [-1, 0, 7200_000]) {
+      const at = new Date(Date.parse(midnight) + ms).toISOString();
+      await run(app.db, "insert into reply_outcomes(run_id,at,due_at,swept_at) values(?,?,?,?)", at, at, at, at);
+    }
+    expect.soft((await sweepStatus(app, Date.parse(noon))).sweptToday, midnight).toBe(2);
+  }
+});
