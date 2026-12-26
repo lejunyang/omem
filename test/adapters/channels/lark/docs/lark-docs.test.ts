@@ -153,8 +153,8 @@ describe("feishu docs as originals", () => {
     const other = `${root}2`;
     const untouched = `另见${other}。还有[说明](${other})和<a href="${other}">附件</a>。`;
     fakeCli({
-      Main: { title: "周报", content: `请看${first}?from=chat，另有${second}。周五确认。` },
-      A: { title: "进度", content: `回到${root}#section，${untouched}` },
+      Main: { title: "周报", content: `请看${first}/?from=chat，另有${second}?from=chat&amp;lang=en。周五确认。` },
+      A: { title: "进度", content: `回到${root}/?from=chat&amp;lang=en#section，${untouched}` },
       B: { title: "计划", content: "安排联调" },
     });
     const result = await importLarkDocument(app, "personal", root, { depth: 1 });
