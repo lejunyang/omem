@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import type { App } from "../../core/app.ts";
 import { all, one, run, withinTx } from "../../core/db.ts";
-import { json, newId, now } from "../../core/util.ts";
+import { json, newId } from "../../core/util.ts";
 import { dropText, getText, putText, storedIn, textPath } from "../../kernel/base/text-store.ts";
 
 /**
@@ -17,8 +17,9 @@ export const versionFile = (hash: string) => join("source-versions", textPath(ha
 type Was = { id: string; space_id: string; kind: string; uri: string; title: string; meta: string; hash: string; updated_at: string };
 
 /** Inside the transaction that writes `at`'s text over it. Never in the way of the write. */
-export async function keepVersion(app: App, id: string, at: string) {
-  if (app.config.materials.versions.days === 0) return;
+export async function keepVersion(app: App, { id, kind }: Pick<Was, "id" | "kind">, at: string) {
+  // The old kind is already known. Do not fetch a chat's whole history on each append.
+  if (app.config.materials.versions.days === 0 || GROWS.has(kind)) return;
   const was = await one<Was & { text: string }>(app.db, "select id, space_id, kind, uri, title, meta, hash, updated_at, text from sources where id = ? and deleted_at is null", id);
   if (!was?.text || GROWS.has(was.kind)) return;
   try {
@@ -47,7 +48,9 @@ export async function versionAt(app: App, id: string, at: string): Promise<Sourc
 }
 
 export async function versionUsage(app: App) {
-  const r = (await one<{ n: number; bytes: number | null; since: string | null }>(app.db, "select count(*) n, sum(stored) bytes, min(valid_to) since from source_versions"))!;
+  // Count all versions, but each compressed text occupies space only once.
+  const r = (await one<{ n: number; bytes: number | null; since: string | null }>(app.db, `select coalesce(sum(copies), 0) n, sum(bytes) bytes, min(since) since
+    from (select count(*) copies, max(stored) bytes, min(valid_to) since from source_versions group by hash) files`))!;
   return { count: r.n, bytes: r.bytes ?? 0, since: r.since };
 }
 

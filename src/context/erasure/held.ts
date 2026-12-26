@@ -28,6 +28,7 @@ export class Hold implements ErasureHold {
   private readonly id: string;
   private readonly wiped: boolean;
   private readonly quiet: boolean;
+  private readonly savedFiles = new Set<string>();
   private constructor(app: App, erasureId: string, wiped: boolean, quiet: boolean, seq: number) {
     this.quiet = quiet;
     this.app = app;
@@ -87,12 +88,15 @@ export class Hold implements ErasureHold {
     for (let i = 0; i < lines.length; i += BATCH) await this.keep("lines", "sources", { sourceId, lines: lines.slice(i, i + BATCH) } satisfies Lines);
   }
 
-  /** A file of the data directory that goes as a whole. */
-  async file(path: string) {
+  /** A shared file stays in use, but the last other copy might disappear before this deletion is undone. */
+  async file(path: string, shared = false) {
     const full = join(this.app.home, path);
     if (!existsSync(full)) return;
-    await this.keep("file", path, { base64: readFileSync(full).toString("base64") });
-    rmSync(full);
+    if (!this.wiped && !this.savedFiles.has(path)) {
+      await this.keep("file", path, { base64: readFileSync(full).toString("base64") });
+      this.savedFiles.add(path);
+    }
+    if (!shared) rmSync(full);
   }
 }
 

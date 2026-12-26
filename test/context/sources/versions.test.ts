@@ -1,6 +1,7 @@
-import { existsSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import * as db from "../../../src/core/db.ts";
 import { all, one, run } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { appendToSource, deleteSource, upsertSource } from "../../../src/context/sources/store.ts";
@@ -56,6 +57,19 @@ describe("材料改动前的文字", async () => {
     expect(await versionAt(app, chat, ago(3))).toBe("now");
   });
 
+  it("已有聊天原文时追加消息，或更新代码，不为留旧版再读正文", async () => {
+    const chat = { spaceId: "proj", kind: "chat" as const, uri: "chat/grow", title: "群" };
+    const code = { spaceId: "proj", kind: "code" as const, uri: "grow.ts", title: "grow.ts" };
+    await upsertSource(app, { ...chat, text: "第一句" });
+    await upsertSource(app, { ...code, text: "const n = 1;" });
+    const read = vi.spyOn(db, "one");
+    try {
+      await upsertSource(app, { ...chat, text: "第一句\n第二句", previousText: "第一句" });
+      await upsertSource(app, { ...code, text: "const n = 2;" });
+      expect(read.mock.calls.map(([, sql]) => sql).filter(sql => /select .*\btext\b.* from sources where id/i.test(sql))).toEqual([]);
+    } finally { read.mockRestore(); }
+  });
+
   it("设成 0 就不留；到期的清掉，设成一直留就不清", async () => {
     app.config.materials.versions.days = 0;
     const off = await doc("改前", "off");
@@ -76,11 +90,15 @@ describe("材料改动前的文字", async () => {
   });
 
   it("两份材料有过同样的文字时只存一份，删掉一份不影响另一份", async () => {
+    const before = await versionUsage(app);
     const a = await doc("一样的文字", "twin/a"), b = await doc("一样的文字", "twin/b");
     await doc("甲改了", "twin/a");
     await doc("乙改了", "twin/b");
     const file = join(app.home, versionFile((await rows(a))[0].hash));
+    const bytes = before.bytes + statSync(file).size;
+    expect(await versionUsage(app)).toMatchObject({ count: before.count + 2, bytes });
     await deleteSource(app, a);
+    expect(await versionUsage(app)).toMatchObject({ count: before.count + 1, bytes });
     expect(await rows(a)).toEqual([]);
     for (let h = 0; h < 16; h++) await pruneVersions(app, Date.now() + h * 3600_000);
     expect(existsSync(file)).toBe(true);
@@ -89,6 +107,40 @@ describe("材料改动前的文字", async () => {
     // Nothing names it any more: gone within the day.
     for (let h = 0; h < 16; h++) await pruneVersions(app, Date.now() + h * 3600_000);
     expect(existsSync(file)).toBe(false);
+  });
+
+  it("两份材料共用旧版，擦掉第二份后仍可撤回第一份的删除", async () => {
+    const a = await doc("共同的旧版", "shared/a", mine), b = await doc("共同的旧版", "shared/b", mine);
+    await dated(a, 3);
+    await doc("甲的新版", "shared/a", mine);
+    await doc("乙的新版", "shared/b", mine);
+    const remove = async (id: string, now = false) => {
+      const e = await confirm(app, "mei", { scope: { kind: "sources", sources: [{ id }] }, now });
+      await goOn(app);
+      return e.id;
+    };
+    const file = join(app.home, versionFile((await rows(a))[0].hash));
+    const first = await remove(a);
+    expect(existsSync(file)).toBe(true);
+    await remove(b, true);
+    expect(existsSync(file)).toBe(false);
+    await undo(app, "mei", first);
+    expect(await versionAt(app, a, ago(2))).toMatchObject({ text: "共同的旧版" });
+    expect(await rows(b)).toEqual([]);
+  });
+
+  it("一起删除共用旧版的材料，只暂存一份文件供撤回", async () => {
+    const a = await doc("同一份底稿", "both/a", mine), b = await doc("同一份底稿", "both/b", mine);
+    await doc("初稿", "both/a", mine);
+    await doc("终稿", "both/b", mine);
+    const path = versionFile((await rows(a))[0].hash);
+    const e = await confirm(app, "mei", { scope: { kind: "sources", sources: [{ id: a }, { id: b }] } });
+    await goOn(app);
+    expect(existsSync(join(app.home, path))).toBe(false);
+    expect(await all(app.db, "select 1 from erasure_held where erasure_id = ? and op = 'file' and tbl = ?", e.id, path)).toHaveLength(1);
+    await undo(app, "mei", e.id);
+    expect(await kept(a)).toEqual([true]);
+    expect(await kept(b)).toEqual([true]);
   });
 
   it("彻底删除时旧版和文件一起走，撤回时一起回来", async () => {

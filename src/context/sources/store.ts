@@ -195,7 +195,7 @@ export async function upsertSource(app: App, input: UpsertInput): Promise<Upsert
     const patched = chatBefore !== null && await patchChatIndex(app, id, input.spaceId, input.uri, input.title, chatBefore, text);
     if (existing) {
       if (!patched) await clearIndex(app, id);
-      if (existing.hash !== hash) await keepVersion(app, id, at);
+      if (!existing.deleted_at && existing.hash !== hash) await keepVersion(app, existing, at);
       await run(
         app.db,
         "update sources set kind=?, title=?, mime=?, hash=?, text=?, meta=?, updated_at=?, deleted_at=null, origin_key=coalesce(?, origin_key) where id=?",
