@@ -7,7 +7,8 @@ import { effectiveDecisionPlan } from "../../../kernel/asks/plans/layers.ts";
 import { getSource, sourceText, type Source } from "../store.ts";
 import { moveSource, sourceRoute } from "./archive.ts";
 import { kbHome } from "./kb-home.ts";
-import { homingPrefs } from "./member-homing.ts";
+import { homingPrefs, type HomingPrefs } from "./member-homing.ts";
+import { missingReaders, waitForReaders } from "./member-readers.ts";
 
 /**
  * Whether a member's document that belongs to a team's business is ready to go there
@@ -89,8 +90,8 @@ export async function judgeReadiness(app: App, id: string, opts: { userId: strin
 }
 
 /** Under a knowledge base or one of its directories that the member said to leave alone. */
-async function leftAlone(app: App, meta: Record<string, unknown>, userId: string) {
-  const skip = new Set((await homingPrefs(app, userId)).teamHomingSkipDirs?.map((d) => d.token));
+export async function leftAlone(app: App, meta: Record<string, unknown>, prefs: HomingPrefs) {
+  const skip = new Set(prefs.teamHomingSkipDirs?.map((d) => d.token));
   if (!skip.size) return false;
   if (skip.has(String(meta.wikiSpaceId)) || skip.has(String(meta.wikiNodeToken))) return true;
   let at = typeof meta.wikiParentNodeToken === "string" ? meta.wikiParentNodeToken : null;
@@ -108,11 +109,16 @@ async function leftAlone(app: App, meta: Record<string, unknown>, userId: string
  */
 export async function holdMemberDoc(app: App, id: string, member: string, target: string, hash: string, runId: string, detail: Record<string, unknown>): Promise<{ held: string } | { held: null; judged: boolean }> {
   const s = await getSource(app, id);
-  const skipped = await leftAlone(app, s.meta, member);
+  const skipped = await leftAlone(app, s.meta, await homingPrefs(app, member));
   const waiting = !!(await sourceRoute(app, id))?.pending;
-  const r = skipped ? null : await judgeReadiness(app, id, { userId: member, spaceId: target, ref: runId });
+  const hold = skipped ? null : await missingReaders(app, id, s.meta);
+  const r = skipped || hold ? null : await judgeReadiness(app, id, { userId: member, spaceId: target, ref: runId });
   // Asking the model takes seconds: the member may have settled it meanwhile.
   if (waiting && !(await sourceRoute(app, id))?.pending) throw new HttpError(409, "归属已由设置或其他任务确定");
+  if (hold) {
+    await waitForReaders(app, id, s.spaceId, hash, target, hold, detail);
+    return { held: `${hold.reason}。` };
+  }
   if (r?.outcome === "file") return { held: null, judged: r.judged };
   const draft = r?.outcome === "draft" || r?.outcome === "recent";
   const reason = !r ? "按你的设置：这个目录里的不归" : draft ? `草稿，写好再归：${r.why}` : `留在个人空间：${r.why}`;
