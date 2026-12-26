@@ -6,12 +6,13 @@ import { countDigest, createDigestJob, getDigestJob, setDigestStatus } from "../
 import { loadRole } from "../../../../src/kernel/agent/run/runner.ts";
 import { createRun, getRun, waitForRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { callTool, type ToolContext } from "../../../../src/agents/tools.ts";
+import { setVisibility } from "../../../../src/kernel/identity/visibility.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../../src/core/users.ts";
 import { boot } from "../../../../src/main.ts";
 import { readyHome } from "../../../helpers.ts";
 import { setAttention } from "../../../../src/context/sources/intake/attention.ts";
-import { chatBrief, organizedChats, sourceIdsIn } from "../../../../src/context/sources/intake/chat-brief.ts";
+import { chatBrief, chatFacts, organizedChats, sourceIdsIn } from "../../../../src/context/sources/intake/chat-brief.ts";
 import { archiveEvidenceFor } from "../../../../src/context/sources/intake/homing.ts";
 import { markIngestRead, upsertSource } from "../../../../src/context/sources/store.ts";
 import { generateWiki } from "../../../../src/context/wiki/generate.ts";
@@ -163,4 +164,23 @@ describe("downstream runs read the chat's findings and profile", async () => {
     expect(prompt).toContain("整理读过后定的档：重点关注（本人参与的项目群）");
     expect(prompt).toMatch(/群画像：.*类型：退款改造的项目群/);
   }, 60_000);
+
+  it("同一个群的定级依据只从本轮有权读的副本里取", async () => {
+    await addMember(app, "proj", "wang", "reader");
+    const chat = { kind: "chat" as const, uri: "lark:oc_levels", title: "项目群", meta: { chatId: "oc_levels" } };
+    const add = (spaceId: string, suffix: string) => upsertSource(app, { ...chat, spaceId, uri: chat.uri + suffix, text: "周五发布" });
+    const current = await add("proj", "");
+    const level = async (userId: string, scope: string[] | null) => (await chatFacts(app, { ...chat, id: current.id }, { userId, scope })).ingestLevel;
+    const other = await add("personal", "");
+    await setAttention(app, [other.id], "focus", "agent", { runId: ingestRun.id, reason: "个人空间里的依据" });
+    expect(await level("owner", ["proj"])).toBeNull();
+    expect(await level("wang", null)).toBeNull();
+    expect(await level("owner", null)).toMatchObject({ sourceId: other.id });
+    const month = await add("proj", "@2026-10");
+    await setAttention(app, [month.id], "reference", "agent", { runId: ingestRun.id, reason: "上月归档" });
+    await setAttention(app, [current.id], "normal", "agent", { runId: ingestRun.id, reason: "仅限名单" });
+    await setVisibility(app, current.id, "restricted");
+    expect(await level("wang", ["proj"])).toEqual({ level: "reference", reason: "上月归档", sourceId: month.id });
+    expect(await level("owner", ["proj"])).toMatchObject({ reason: "仅限名单", sourceId: current.id });
+  });
 });
