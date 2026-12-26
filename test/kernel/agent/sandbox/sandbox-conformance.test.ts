@@ -207,6 +207,7 @@ it("设置变更立即作废旧指纹，忽略无关项，复用报告时补齐�
     writeFileSync(profile.command, "#!/bin/sh\nexit 123\n");
     expect(await conformanceFingerprint(app)).toBe(installed);
     const checking = runConformance(app);
+    // db-async: 比的是同一次检查，不是比结果
     expect(runConformance(app, { force: true })).toBe(checking);
     const forced = await checking;
     expect(forced.fingerprint).not.toBe(installed);
@@ -239,6 +240,7 @@ it("检查途中多次改动只补跑最后的设置，改回原值也不能保�
     await entered;
     for (const mode of ["prefer", "require", "off"] as const) {
       app.config.agents.ownSandbox.mode = mode;
+      // db-async: 比的是同一次检查，不是比结果
       expect(runConformance(app, { deps })).toBe(first);
     }
     release();
