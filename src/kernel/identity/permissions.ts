@@ -373,6 +373,19 @@ export async function runAudience(app: App, userId: string, cap: Capability = "r
   return { userId, spaces: range(false), ownSpaces: range(true), empty, ownUnscoped: ownUnscoped && access.preset !== "owner", ownEmpty: ownUnscoped };
 }
 
+/** As in runAudience, an unrestricted reader contributes no extra condition. */
+export async function runAudienceFor(app: App, readers: readonly string[], cap: Capability, spaces?: string[] | null) {
+  if (!readers.length) throw new HttpError(403, "缺少运行记录的读取人");
+  // A joint read must also cover every space the target run could quote, including on child runs.
+  let visible: RunAudience | undefined = readers.length > 1 && spaces
+    ? { userId: readers[0], spaces, ownUnscoped: false, empty: true } : undefined;
+  for (const user of readers) {
+    const reader = await runAudience(app, user, cap);
+    if (reader) visible = visible ? { ...reader, also: visible } : reader;
+  }
+  return visible;
+}
+
 export async function canAccessRun(app: App, userId: string, id: string, cap: Capability, viewerGiven?: Awaited<ReturnType<typeof runAudience>>) {
   const viewer = viewerGiven === undefined ? await runAudience(app, userId, cap) : viewerGiven;
   if (!viewer) return true;
