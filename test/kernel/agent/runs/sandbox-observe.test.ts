@@ -1,5 +1,8 @@
-import { expect, it } from "vitest";
-import { observeSandbox, observationText } from "../../../../scripts/sandbox-observe.ts";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, it, vi } from "vitest";
+import { observeSandbox, observationCli, observationText } from "../../../../scripts/sandbox-observe.ts";
 import { run } from "../../../../src/core/db.ts";
 import { createUser } from "../../../../src/core/users.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
@@ -47,5 +50,30 @@ it("按本人运行去重，按执行计划区分评审、切换和降级，不�
     expect(JSON.stringify(result) + observationText(result)).not.toContain(secret);
     await expect(observeSandbox(db, 0)).rejects.toThrow("1 到 30");
     await expect(observeSandbox(db, 31)).rejects.toThrow("1 到 30");
+    const close = vi.spyOn(db, "close").mockImplementation(() => {});
+    const args = ["--home", app.home, "--days", "7"];
+    try {
+      expect(await observationCli(args, async () => db)).toEqual({ ok: true, text: observationText(result) });
+      expect(await observationCli([...args, "--json"], async () => db)).toEqual({ ok: true, text: JSON.stringify(result) });
+      close.mockImplementationOnce(() => { throw new Error(secret); });
+      expect(await observationCli([...args, "--json"], async () => db)).toEqual({ ok: false, text: '{"error":"report"}' });
+      expect(close).toHaveBeenCalledTimes(3);
+    } finally { close.mockRestore(); }
   } finally { app.db.close(); }
+});
+
+it("命令行失败只输出固定提示或错误码，不回显选项、配置、连接错误和调用栈", async () => {
+  const home = mkdtempSync(join(tmpdir(), "sandbox-observe-"));
+  try {
+    const secret = "sample-private-value";
+    const open = vi.fn(async () => { throw new Error(`连接失败 ${home} ${secret}`); });
+    expect(await observationCli(["--json", "--" + secret], open)).toEqual({ ok: false, text: '{"error":"arguments"}' });
+    expect(await observationCli(["--days", secret], open)).toEqual({ ok: false, text: "--days 只接受 1 到 30 的整数" });
+    const args = ["--home", home];
+    expect(await observationCli(args, open)).toEqual({ ok: false, text: "无法以只读方式打开数据库，请检查连接和读取权限。" });
+    expect(await observationCli([...args, "--json"], open)).toEqual({ ok: false, text: '{"error":"database"}' });
+    writeFileSync(join(home, "config.json"), JSON.stringify({ database: { [secret]: true } }));
+    expect(await observationCli([...args, "--json"], open)).toEqual({ ok: false, text: '{"error":"config"}' });
+    expect(open).toHaveBeenCalledTimes(2);
+  } finally { rmSync(home, { recursive: true, force: true }); }
 });
