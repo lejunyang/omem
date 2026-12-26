@@ -71,7 +71,7 @@ async function retryUnrecognized(ctx: Caller, entry: Entry, args: string[], own:
   const stderr = withoutNotices(Buffer.from(own.execution.stderr, "base64").toString().slice(-8000));
   const text = stderr + "\n" + own.output.slice(-8000);
   // A partial JSON result on stdout can hide the final transport diagnostic in the combined output.
-  if (commandRateLimited(text) || commandError(stderr, own.execution.code)?.network) return false;
+  if (commandRateLimited(text) || commandError(stderr, own.execution.code)?.definitive) return false;
   if (/unknown\s+(?:option|command|flag)|usage\s*:|missing\s+required|required\s+option|invalid\s+argument|未知命令|未知选项|缺少参数/i.test(text)) return false;
   const resource = commandResource(entry.command, args);
   // Read-only by the static declaration can still be a call the plugin says must not run on someone else's login.

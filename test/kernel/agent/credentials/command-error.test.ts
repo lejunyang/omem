@@ -99,10 +99,25 @@ it("认证拒绝、令牌过期、限流和文件系统错误不能触发权限�
 });
 
 it("只按终端实际报错解读包装内的错误码，不从正文或日志示例取证", () => {
+  expect(commandError('HTTP 400 Bad Request: {"error":{"code":"PERMISSION_DENIED"}}', 1)).toMatchObject({ reason: "denied" });
+  expect(commandError('HTTP 400: {"data":{"code":"PERMISSION_DENIED"}}', 1)).toMatchObject({ reason: "failed" });
+  expect(commandError('HTTP 401: {"error":{"code":"PERMISSION_DENIED"}}', 1)).toMatchObject({ authentication: true });
   const line = 'Error: HTTP 403: {"error":{"code":"TOKEN_EXPIRED"}}';
   for (const text of ["log: " + line, line + "\ncompleted", "### 示例\n" + line])
     expect(commandError(text, 1), text).toBeUndefined();
   expect(commandError(line, 0)).toBeUndefined();
   expect(commandError('Error: HTTP 403: {"data":{"message":"token expired"}}', 1)).toMatchObject({ reason: "denied" });
   expect(commandError('{"ok":true,"data":{"error":"connect ETIMEDOUT"}}', 0)).toBeUndefined();
+});
+
+it("JSON 后的独立末行错误只阻止换登录，不把正文当作权限或登录证据", () => {
+  const progress = '开始查询\n{"rows":[{"message":"permission denied"}]}\n';
+  for (const line of ["HTTP 401", "retrying\nHTTP 401", "HTTP 503", "Error: socket hang up", "EACCES: permission denied, open '/tmp/a'"]) {
+    const text = progress + line + "\n[omem] 已提示\n";
+    expect(commandError(text, 1), line).toMatchObject({ reason: "failed", definitive: true, applyUrl: null });
+    expect(commandError(text, 0), line).toBeUndefined();
+  }
+  for (const line of ["log: HTTP 401", "HTTP 503\nend of report", '{"message":"EACCES: permission denied"}'])
+    expect(commandError(progress + line, 1), line).toBeUndefined();
+  expect(commandError(progress + "HTTP 403 Forbidden", 1)?.reason).not.toBe("denied");
 });

@@ -171,24 +171,27 @@ function envelope(o: Obj, depth: number, inner = false): CommandError | undefine
 
 // A plain CLI refusal must be the final diagnostic, never a match somewhere in query rows,
 // an example or another wrapper's explanation. An unqualified OS "Permission denied" is ambiguous.
-function terminalError(output: string) {
+function terminalError(output: string, afterFrame = false) {
   if (output.length > COMMAND_OUTPUT_LIMIT || commandDocumentation(output)) return;
   const lines = stripVTControlCharacters(output).split(/\r?\n/).map(l => l.trim()).filter(l => l && !l.startsWith("[omem]"));
-  if (!lines.length || lines.some(l => /^(?:\{|\[\s*[{["\]])/.test(l))) return;
+  if (!lines.length || (afterFrame ? lines.length < 2 : lines.some(l => /^(?:\{|\[\s*[{["\]])/.test(l)))) return;
   // Some CLIs follow a single API error with instructions. Read only the header, not the instructions.
   const header = /^(?:[✗✘×❌]\s*)?(?:[\w.-]+\s+){0,4}(?:api|rpc|http|server)\s+error\s*[:：]/i;
-  const line = lines.length <= 6 && header.test(lines[0]!) ? lines[0]! : lines.at(-1)!;
+  const line = !afterFrame && lines.length <= 6 && header.test(lines[0]!) ? lines[0]! : lines.at(-1)!;
   if (line.length > 2000) return;
   const msg = line.replace(/^(?:\[[^\]\r\n]{1,64}\]\s*(?=(?:error|fatal)\s*[:：]))?(?:[✗✘×❌]\s*)?/i, "");
   const marked = /^(?:(?:[\w.-]+\s+){0,4}(?:api|rpc|http|request|server)\s+)?(?:error|failed|fatal|错误|失败)\s*[:：]\s*/i;
   const body = msg.replace(marked, "");
   const http = /^(?:HTTP(?:\/\d(?:\.\d)?)?(?:\s+(?:error|status)(?:\s+code)?)?[\s:=]+|(?:status(?:_code)?|code)\s*[:=]\s*|(?=40[13]\s+(?:unauthorized|forbidden)))([45]\d\d)\b/i.exec(body);
+  if (afterFrame && !http && !marked.test(msg) && !/^(?:EACCES|EPERM|EROFS)\b/i.test(msg)) return;
   // A service may use 403 for throttling or a stale token. Honor the specific
   // diagnostic before triggering a resource check on a different login.
-  if (http && http[1] !== "403") return statusOf(Number(http[1]));
   if (http) {
-    const payload = /^\s*(?:Forbidden\s*)?:\s*(\{.*\})$/i.exec(body.slice(http[0].length));
-    if (payload) return wrappedError(403, payload[1]!, 0);
+    const status = Number(http[1]);
+    if (status !== 400 && status !== 403) return statusOf(status);
+    const payload = /^\s*(?:(?:Bad Request|Forbidden)\s*)?:\s*(\{.*\})$/i.exec(body.slice(http[0].length));
+    if (payload) return wrappedError(status, payload[1]!, 0);
+    if (status === 400) return statusOf(status);
   }
   if (localFailure.test(msg)) return failed(true);
   if (connectionFailure(msg)) return { ...failed(true), network: true };
@@ -207,6 +210,9 @@ function terminalError(output: string) {
 export function commandError(output: string, exit: number, frame = resultFrame(output, exit)): CommandError | undefined {
   if (exit === 126 && /^\[omem\] /m.test(output)) return failed(true);
   if (frame) {
+    // A complete JSON object followed by a separate terminal error can be progress on
+    // stdout and a transport failure on stderr. Only veto a retry, never infer a loan.
+    if (exit !== 0 && output.includes("\n") && terminalError(output, true)?.definitive) return failed(true);
     // Without a failing process, require an explicit protocol failure; a row can have an error, code or status column.
     // A bare `status: "failed"` is how a job or task row says it failed, not how the call did: only with an error beside it.
     if (exit === 0 && !(frame.isError === true || frame.ok === false || frame.success === false ||
