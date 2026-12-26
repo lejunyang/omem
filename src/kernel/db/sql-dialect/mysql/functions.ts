@@ -3,7 +3,7 @@ import { native, jsonType } from "./json.ts";
 
 export function fold(sql: string) {
   // LOWER 和不分大小写的排序规则都会折叠非 ASCII 字符。
-  for (const c of "ABCDEFGHIJKLMNOPQRSTUVWXYZ") sql = `replace(${sql},'${c}','${c.toLowerCase()}')`;
+  for (const c of "ABCDEFGHIJKLMNOPQRSTUVWXYZ") sql = `replace(${sql},_utf8mb4'${c}',_utf8mb4'${c.toLowerCase()}')`;
   return sql;
 }
 

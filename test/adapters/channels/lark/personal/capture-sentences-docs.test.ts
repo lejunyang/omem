@@ -15,7 +15,7 @@ import { addFilter } from "../../../../context/sources/filter/fixture.ts";
 import { fakeJudge } from "../../../../kernel/identity/capture/fake-judge.ts";
 
 /** 一句话规则管文档、日程、妙记的时候（docs/v2/context/capture-privacy.md 3.2、3.4）。 */
-const ORIGIN = "https://tenant.larkoffice.com", T0 = Date.parse("2026-12-10T02:00:00Z");
+const ORIGIN = "https://tenant.larkoffice.com";
 let app: App;
 let docs: Record<string, { title: string; text: string }>;
 let events: { event_id: string; summary: string; description: string; start_time: string }[];
@@ -30,7 +30,6 @@ const later = (min: number) => vi.setSystemTime(Date.now() + min * 60_000);
 const read = async () => { const touched = new Map<string, Set<string>>(); await captureRecentDocs(app, touched); return [...touched.values()].flatMap((s) => [...s]); };
 
 beforeEach(async () => {
-  vi.useFakeTimers({ toFake: ["Date"], now: T0 });
   app = await testApp();
   app.config.timezone = "Asia/Shanghai";
   const cfg = testLarkConfig(app);
@@ -90,6 +89,8 @@ it("没响应：一小时里不收也不算读过；之后先收下、标着还�
   model.down = true;
   await read();
   expect(await at(url("Plan"))).toBeUndefined();
+  // 首次采集时检索进程按真实时间判断请求是否过期，从补判这一步再拨快时钟。
+  vi.useFakeTimers({ toFake: ["Date"] });
   for (let i = 0; i < 7; i++) { later(10); await recover(app); }
   await read();
   expect([(await meta(url("Resume"))).scopeBy, (await meta(url("Plan"))).labels, (await meta(url("Plan"))).captureScope]).toEqual(["unjudged", ["还没判过"], "mine"]);
@@ -118,7 +119,7 @@ it("日程和妙记：同样判；妙记没收的，说判错了会重新取回�
   const { id: rule } = await saveCaptureRule(app, "owner", { name: "面试不收", conditions: about("在说面试的"), collect: "skip" });
   model.stop();
   model = fakeJudge(app, (t) => (t.includes("面试") ? 0.9 : 0.1));
-  events = [{ event_id: "e1", summary: "面试小林", description: "", start_time: "2026-12-11T02:00:00Z" }, { event_id: "e2", summary: "项目 A 周会", description: "", start_time: "2026-12-11T03:00:00Z" }];
+  events = [{ event_id: "e1", summary: "面试小林", description: "", start_time: new Date(Date.now() + 24 * 3600_000).toISOString() }, { event_id: "e2", summary: "项目 A 周会", description: "", start_time: new Date(Date.now() + 25 * 3600_000).toISOString() }];
   minutes = { m1: { title: "面试复盘", summary: "都聊了" }, m2: { title: "项目 A 周会", summary: "排期" } };
   await captureCalendar(app, new Map());
   await captureMinutes(app, new Map());

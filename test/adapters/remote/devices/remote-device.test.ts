@@ -289,9 +289,8 @@ describe("remote Android device sessions", async () => {
       const busy = open({ provider: "demo:pool" });
       await expect.poll(() => acquire.mock.calls.length).toBe(2);
       await vi.advanceTimersByTimeAsync(Date.parse(device.expiresAt) - Date.now() + 1);
-      vi.useRealTimers();
-
       await expect.poll(() => [own.ws.readyState, read.ws.readyState]).toEqual([WebSocket.CLOSED, WebSocket.CLOSED]);
+      vi.useRealTimers();
       for (const user of [ownerToken, token]) {
         expect((await api(path + "/view", "POST", undefined, user)).status).toBe(404);
         expect((await (await api("", "GET", undefined, user)).json()).sessions.some((s: { id: string }) => s.id === id)).toBe(false);

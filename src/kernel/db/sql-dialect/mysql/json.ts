@@ -6,6 +6,13 @@ export const native = {
   json_merge_patch:"json_merge_patch", group_concat:"group_concat", datetime:"datetime", char:"char",
 };
 
+// 更新后的 JSON 写进文本列时，保留引号内的空白和转义，去掉分隔符旁的空白。
+// 单个字符串太长，正则会超过 MySQL 的步数上限（regexp_time_limit）报 3699：实测 16 万字符能过，24 万不行。
+// 超过 10 万字符的原样写入，内容一样，只多了分隔符旁的空格。
+export function compactJsonText(sql: string) {
+  return String.raw`if(char_length(${sql})>100000,${sql},regexp_replace(${sql},'("(?:[^"\\]++|\\.)*+")|[[:space:]]+','$1'))`;
+}
+
 // 函数索引只作候选筛选。完整谓词另行比较 JSON null 和超过 191 字符的值。
 export function jsonIndexValue(doc: string, path: string, prefix?: {width:number;collation:string}) {
   // 不写明字符集，8.0 认不出查询里的和索引里的是同一个表达式。
@@ -15,7 +22,7 @@ export function jsonIndexValue(doc: string, path: string, prefix?: {width:number
 }
 
 export function scalar(raw: string) {
-  return `(case ${native.json_type}(${raw}) collate utf8mb4_0900_bin when 'NULL' then null when 'BOOLEAN' then if(${native.json_unquote}(${raw}) collate utf8mb4_0900_bin='true','1','0') else ${native.json_unquote}(${raw}) collate utf8mb4_0900_bin end collate utf8mb4_0900_bin)`;
+  return `(case ${native.json_type}(${raw}) collate utf8mb4_0900_bin when _utf8mb4'NULL' then null when _utf8mb4'BOOLEAN' then if(${native.json_unquote}(${raw}) collate utf8mb4_0900_bin=_utf8mb4'true',_utf8mb4'1',_utf8mb4'0') else ${native.json_unquote}(${raw}) collate utf8mb4_0900_bin end collate utf8mb4_0900_bin)`;
 }
 export function jsonType(raw: string) {
   return `case ${native.json_type}(${raw}) collate utf8mb4_0900_bin when 'STRING' then 'text' when 'BOOLEAN' then ${native.json_unquote}(${raw}) collate utf8mb4_0900_bin when 'DOUBLE' then 'real' else lower(${native.json_type}(${raw})) collate utf8mb4_0900_bin end`;

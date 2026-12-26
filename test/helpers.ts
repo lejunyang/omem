@@ -165,3 +165,18 @@ export async function moving<T>(work: Promise<T>, step = 1000): Promise<T> {
   while (!over) { await rested(); if (!over) await vi.advanceTimersByTimeAsync(step); }
   return work;
 }
+
+/** 分段拨动时钟。定时任务里的只读查询不占写入轮次，要等任务本身完成，再拨到下一次。 */
+export async function advanceAndWait(...steps: number[]) {
+  const { vi } = await import("vitest");
+  const monitor = await import("../src/kernel/base/diagnostics/loop-monitor.ts");
+  const tasks = vi.spyOn(monitor, "timed");
+  try {
+    for (const ms of steps) {
+      await vi.advanceTimersByTimeAsync(ms);
+      for (const task of tasks.mock.results) await task.value;
+      await rested();
+      tasks.mockClear();
+    }
+  } finally { tasks.mockRestore(); }
+}

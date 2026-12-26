@@ -98,6 +98,15 @@ async function install(server: Instance, driver: MysqlDriver) {
 }
 
 async function compare(db: Db, sqlite: Db) {
+  await run(db, "begin");
+  await run(db, "insert into kv values('manual','1')");
+  expect(await one(db, "select value from kv where key='manual'")).toEqual({ value: "1" });
+  await run(db, "rollback");
+  expect(await one(db, "select value from kv where key='manual'")).toBeUndefined();
+  expect(await all(db, "select name from sqlite_master where name='kv' and name not like '%\\_fts%' escape '\\'")).toEqual([{ name: "kv" }]);
+  expect(await all(db, "select * from omem_writer")).toEqual([{ singleton: 1 }]);
+  expect(await all(db, "pragma table_info(omem_writer)")).toMatchObject([{ name: "singleton" }]);
+  await expect(one(db, "select missing_column from kv")).rejects.toMatchObject({ errno: 1054, column: "missing_column" });
   const insert = "insert into kv(key,value) values(?,?)";
   const upsert = insert + " on conflict(key) do update set value=excluded.value";
   const check = async (sql: string, ...params: SqlParams) => {
@@ -140,6 +149,13 @@ async function valuesAndPlans(driver: MysqlDriver, db: Db, sqlite: Db) {
   await expect(one(db, "select cast(9007199254740992 as integer) as n")).rejects.toMatchObject({ category: "range" });
   expect(await one(db, "select json_extract(?1,'$.a') as a,json_extract(?1,'$.b') as b,json_array(1,2) as c", '{"a":true,"b":[2,3]}'))
     .toEqual({ a: 1, b: "[2,3]", c: "[1,2]" });
+  expect(await one(db, "select json(?) j", '{"n": 1, "a": "x, y"}')).toEqual({ j: '{"n":1,"a":"x, y"}' });
+  // 回答可以有几十万字。更新它旁边的字段不能因为去空格的正则超限而失败。
+  const long = JSON.stringify({ text: "没有转义的长文字，换行\n".repeat(40_000), n: 1 });
+  await run(db, "insert into kv values('long',?)", long);
+  await run(db, "update kv set value=json_set(value,'$.n',json(?)) where key='long'", "[2]");
+  expect(JSON.parse((await one<{ value: string }>(db, "select value from kv where key='long'"))!.value)).toEqual({ ...JSON.parse(long), n: [2] });
+  await run(db, "delete from kv where key='long'");
   const twice = "with ids as (select value from json_each(?)) select value from ids union all select value from ids";
   expect(await all(db, twice, '["a"]')).toEqual([{ value: "a" }, { value: "a" }]);
   const { schema } = await runtime.inspectSchema(sqlite);

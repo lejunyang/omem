@@ -125,6 +125,10 @@ describe("重点文档覆盖", () => {
       expect(plan.sqlite).toMatch(/SEARCH m USING.*INDEX/);
     } else {
       // Both joined tables are read by index condition, neither whole.
+      if (plan.mysql) {
+        for (const alias of ["l", "m"]) expect(plan.mysql.some(r => r.table === alias && r.possible_keys)).toBe(true);
+        return;
+      }
       expect(plan.postgres).not.toMatch(/Seq Scan on (?!json)\w+ (l|m)\b/);
       expect(plan.postgres.match(/Index Cond: /g)?.length ?? 0).toBeGreaterThanOrEqual(2);
     }

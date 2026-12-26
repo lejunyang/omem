@@ -17,7 +17,7 @@ import { leadsForTask, leadsForTurn, refsIn, type TurnLeadsInput } from "../../.
 import { armTask, type Question } from "../../../src/loops/improve/replay.ts";
 import { recallForTask } from "../../../src/kernel/agent/session/recall.ts";
 import { createRun } from "../../../src/kernel/agent/run/runs.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, until } from "../../helpers.ts";
 
 // How near a text is to the question: by a word it holds.
 const NEAR: [RegExp, number][] = [[/证书过期|连不上网关/, 1], [/网关/, 0.8], [/域名/, 0.6]];
@@ -132,11 +132,17 @@ describe("what a turn opens with", () => {
     const about = (text: string) => ({ about: text, problem: text, origin: null, told: "", continuing: false });
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
-      setEmbedderForTests({ ...embedder, embed: (texts) => new Promise((done) => { setTimeout(() => done(embedder.embed(texts)), 6000); }) });
+      const scheduled = new Set<string>();
+      setEmbedderForTests({ ...embedder, embed: (texts) => new Promise((done) => {
+        scheduled.add(texts[0]);
+        setTimeout(() => done(embedder.embed(texts)), 6000);
+      }) });
       const turn = leadsForTurn(app, r.id, "thread-1\n", prep, about("今天连不上网关"));
+      await until(() => scheduled.has("今天连不上网关"));
       await vi.advanceTimersByTimeAsync(4000);
       expect(await turn).toEqual([]);
       const task = leadsForTask(app, r.id, prep, about("查一下为什么连不上网关"));
+      await until(() => scheduled.has("查一下为什么连不上网关"));
       await vi.advanceTimersByTimeAsync(6000);
       expect((await task).map((l) => l.ref)).toEqual([`src:${cert}`]);
       expect((await all<{ data: string }>(app.db, "select data from run_events where run_id = ? and type = 'leads'", r.id)).map((e) => !!JSON.parse(e.data).late)).toEqual([true, false]);

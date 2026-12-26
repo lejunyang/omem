@@ -5,7 +5,7 @@ import { agentRunError } from "../types.ts";
 import type { DoubaoCredential } from "../../../adapters/backends/doubao/doubao.ts";
 
 import type { App } from "../../../core/app.ts";
-import { one, dbLater } from "../../../core/db.ts";
+import { one, dbLater, dbStart } from "../../../core/db.ts";
 import type { AgentProfile } from "../../../core/config.ts";
 import { credentialSucceeded } from "../credentials/credentials.ts";
 import { runAcp } from "../acp/run-acp.ts";
@@ -119,7 +119,9 @@ async function runOn(app: App, profile: AgentProfile, req: AgentRequest, emit: (
       emit(e);
     };
     try {
-      const r = await runDoubaoTurn(app, profile, req, (a) => dbLater(() => track(a)), credential ?? undefined);
+      const r = await runDoubaoTurn(app, profile, req, (a) =>
+        profile.transport === "doubao" && a.type === "session" && !a.resumed
+          ? dbStart(() => track(a)) : dbLater(() => track(a)), credential ?? undefined);
       if (r.sessionId && r.sessionId !== req.resumeSessionId && !discardAfterTurn.has(r.sessionId)) await remember(r.sessionId);
       return r;
     } finally {
@@ -132,7 +134,7 @@ async function runOn(app: App, profile: AgentProfile, req: AgentRequest, emit: (
   return runCli(profile, { ...req, app, prompt: sessionPrompt({ resumed: !!req.resumeSessionId }, req, req.prompt, emit), system: undefined }, emit);
 }
 
-async function runDoubaoTurn(app: App, profile: AgentProfile, req: AgentRequest, emit: (e: AgentEvent) => void, credential?: DoubaoCredential): Promise<AgentResult> {
+async function runDoubaoTurn(app: App, profile: AgentProfile, req: AgentRequest, emit: (e: AgentEvent) => unknown, credential?: DoubaoCredential): Promise<AgentResult> {
   if (profile.transport === "doubao") {
     if (req.runId) await setRunOutput(app, req.runId, { cloudExecution: { backend: "doubao", commandsApproved: false, notice: "在豆包云端执行，命令未经 omem 审批" } });
     const da = credential ? { appId: credential.appId, secret: "" } : doubaoAppFor(app.home, profile, await doubaoApps(app));

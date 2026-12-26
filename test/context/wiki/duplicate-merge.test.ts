@@ -15,8 +15,9 @@ import type { Proposal, ProposalAction } from "../../../src/kernel/proposals/typ
 import { ensureDefaultSchedules, triggerSchedule } from "../../../src/kernel/runs/scheduler.ts";
 import { testApp } from "../../helpers.ts";
 
-const night = Date.parse("2026-12-18T21:40:00Z");
 const day = 86400_000;
+// 子进程按实际时间判断检索期限，主进程的夜间时钟取明晚。
+const night = new Date(Date.now() + day).setUTCHours(21, 40, 0, 0);
 const owner = { userId: "owner", runId: null };
 let app: Awaited<ReturnType<typeof testApp>>;
 const unregister: (() => void)[] = [];
@@ -56,7 +57,7 @@ it("夜间任务按阅读量提议，手工补充后采纳，旧地址和版本�
   vi.setSystemTime(night + 1000);
   const keep = await writePage(app, space, "guide/main", { meta: { title: "差旅报销办理流程图", aliases: ["current"] }, body: "## 办理\n差旅报销先填表。" }, { commit: false });
   await writePage(app, space, "index", { meta: { title: "目录" }, body: "[[first]] 和 [[guide/main]]" }, { commit: false });
-  await run(app.db, "insert into page_reads(space_id,slug,day,n) values(?,?,?,?)", space, keep.slug, "2026-12-18", 4);
+  await run(app.db, "insert into page_reads(space_id,slug,day,n) values(?,?,?,?)", space, keep.slug, new Date(night).toISOString().slice(0, 10), 4);
   const hits = async () => (await search(app, "差旅报销", { userId: "lead", spaces: [space], types: ["page"], routes: { vector: false }, rerank: false })).map(h => h.path).sort();
   expect(await hits()).toEqual([keep.slug, old.slug]);
   await ensureDefaultSchedules(app);
