@@ -167,7 +167,8 @@ export function batchTask(d: FlowStage, key: string, items: StageItem[]) {
 }
 
 export function deadlineAt(entered: string, stage: FlowStage) {
-  return stage.budget?.minutes === undefined ? undefined : Date.parse(entered) + stage.budget.minutes * 60_000;
+  // AbortSignal.timeout requires an integer delay. Round up so a fractional budget never expires early.
+  return stage.budget?.minutes === undefined ? undefined : Math.ceil(Date.parse(entered) + stage.budget.minutes * 60_000);
 }
 export async function start(app: App, item: Item, f: ItemFlow, d: FlowStage, s: StageRow, confirmed = false, current = new Date()) {
   const at = current.toISOString();
