@@ -1,3 +1,4 @@
+import { dbLater } from "../../../../src/core/db.ts";
 import { resolve } from "node:path";
 import { mkdirSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
@@ -10,7 +11,7 @@ import { addRunEvent, createRun, runEvents } from "../../../../src/kernel/agent/
 import { agentProfileSchema } from "../../../../src/core/config.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
 import { latestUsage } from "../../../../src/loops/improve/evals/pairing.ts";
-import { testApp } from "../../../helpers.ts";
+import { testApp, rested } from "../../../helpers.ts";
 
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => { await releaseBackgroundSessions(); for (const f of cleanups.splice(0)) await f(); });
@@ -26,18 +27,18 @@ const fakeProfile = (env: Record<string, string>) =>
   agentProfileSchema.parse({ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env });
 
 async function setup(env: Record<string, string>) {
-  const app = testApp();
+  const app = await testApp();
   const profile = fakeProfile({ FAKE_MODE: "background", FAKE_USAGE: "200,600", ...env });
   app.config.agents.default = "fake";
   app.config.agents.profiles = [profile];
   const server = await startServer(app, { port: 0, quiet: true });
   cleanups.push(() => server.close());
   const invoke = async (extra: Partial<RoleRunInput> = {}) => {
-    const runId = createRun(app, { userId: "owner", kind: "ingest", spaceId: "personal", title: "测试材料整理" }).id;
-    const result = await runRole(app, { role: "ingest", spaceId: "personal", task: "读取本轮材料", runId, reuseSession: true, onEvent: e => addRunEvent(app, runId, e.type, e), ...extra });
+    const runId = (await createRun(app, { userId: "owner", kind: "ingest", spaceId: "personal", title: "测试材料整理" })).id;
+    const result = await runRole(app, { role: "ingest", spaceId: "personal", task: "读取本轮材料", runId, reuseSession: true, onEvent: e => dbLater(() => addRunEvent(app, runId, e.type, e)), ...extra });
     return { runId, session: (JSON.parse(result.text) as { session: string }).session };
   };
-  const usages = (runId: string) => runEvents(app, runId).filter(e => e.type === "usage").map(e => e.data as Record<string, unknown>);
+  const usages = async (runId: string) => (await runEvents(app, runId)).filter(e => e.type === "usage").map(e => e.data as Record<string, unknown>);
   return { app, invoke, usages };
 }
 
@@ -52,14 +53,14 @@ describe("token counts from ACP turns", () => {
     const first = await invoke();
     const second = await invoke({ task: "第二份材料" });
     expect(second.session).toBe(first.session);
-    expect(runEvents(app, second.runId).filter(e => e.type === "session").map(e => e.data))
+    expect((await runEvents(app, second.runId)).filter(e => e.type === "session").map(e => e.data))
       .toMatchObject([{ sessionId: first.session, resumed: true }]);
-    expect(latestUsage(app, first.runId).usage).toMatchObject({ input: 23886, output: 4, cached: 11315 });
+    expect((await latestUsage(app, first.runId)).usage).toMatchObject({ input: 23886, output: 4, cached: 11315 });
     // The second run counts only its own turn, not the session's first one.
-    expect(latestUsage(app, second.runId).usage).toMatchObject({ input: 25753, output: 5, cached: 13092 });
+    expect((await latestUsage(app, second.runId)).usage).toMatchObject({ input: 25753, output: 5, cached: 13092 });
     // The context snapshots are still there for the progress bar, the last one before the token total.
-    expect(usages(second.runId).filter(u => typeof u.used === "number").at(-1)).toMatchObject({ used: 600, size: 1000 });
-    expect(usages(second.runId).at(-1)).not.toHaveProperty("used");
+    expect((await usages(second.runId)).filter(u => typeof u.used === "number").at(-1)).toMatchObject({ used: 600, size: 1000 });
+    expect((await usages(second.runId)).at(-1)).not.toHaveProperty("used");
   }, 60000);
 
   it("takes what grew since the previous response from an agent that counts the whole session", async () => {
@@ -71,49 +72,50 @@ describe("token counts from ACP turns", () => {
     const first = await invoke();
     const second = await invoke({ task: "第二份材料" });
     expect(second.session).toBe(first.session);
-    expect(latestUsage(app, first.runId).usage).toMatchObject({ input: 100, output: 10 });
+    expect((await latestUsage(app, first.runId)).usage).toMatchObject({ input: 100, output: 10 });
     // The session's first prompt belongs to the first run.
-    expect(latestUsage(app, second.runId).usage).toMatchObject({ input: 80, output: 10 });
+    expect((await latestUsage(app, second.runId)).usage).toMatchObject({ input: 80, output: 10 });
   }, 60000);
 
   it("adds up a run's refused-and-continued prompts by what each one grew", async () => {
     counts("session");
-    const app = testApp();
+    const app = await testApp();
     const profile = fakeProfile({ FAKE_MODE: "permission", FAKE_ABORT_ON_REJECT: "1", FAKE_TOKENS: JSON.stringify([
       { inputTokens: 100, outputTokens: 10, totalTokens: 110 },
       { inputTokens: 180, outputTokens: 20, totalTokens: 200 },
     ]) });
     const handle = await openAcp(profile, { app, allowWrites: false, cwd: app.home });
     cleanups.push(() => { handle.close(); app.db.close(); });
-    const runId = createRun(app, { userId: "owner", kind: "ingest", spaceId: "personal", title: "测试材料整理" }).id;
+    const runId = (await createRun(app, { userId: "owner", kind: "ingest", spaceId: "personal", title: "测试材料整理" })).id;
     const options = [{ kind: "allow_once", optionId: "yes", name: "yes" }, { kind: "reject_once", optionId: "no", name: "no" }];
     const tokens: unknown[] = [];
     const edit = await handle.prompt(JSON.stringify({ toolCall: { toolCallId: "edit", kind: "edit", title: "改文件" }, options }),
-      e => { if (e.type === "tokens") tokens.push(e); addRunEvent(app, runId, e.type, e); });
+      e => dbLater(async () => { if (e.type === "tokens") tokens.push(e); await addRunEvent(app, runId, e.type, e); }));
     // The refusal ended the first prompt; omem sent the turn on in the same session.
     expect(JSON.parse(edit.text)).toHaveProperty("continued");
+    await rested();
     expect(tokens).toEqual([{ type: "tokens", input: 100, output: 10 }, { type: "tokens", input: 80, output: 10 }]);
-    expect(latestUsage(app, runId).usage).toMatchObject({ input: 180, output: 20 });
+    expect((await latestUsage(app, runId)).usage).toMatchObject({ input: 180, output: 20 });
   }, 60000);
 
   it("records no tokens from an agent whose usage is not known to count one prompt or the session", async () => {
     const { app, invoke } = await setup({ FAKE_TOKENS: JSON.stringify({ inputTokens: 100, outputTokens: 10, totalTokens: 110 }) });
     const { runId } = await invoke();
-    expect(latestUsage(app, runId).usage).toMatchObject({ reported: 0, missing: 1 });
+    expect((await latestUsage(app, runId)).usage).toMatchObject({ reported: 0, missing: 1 });
   }, 60000);
 
   it("records no tokens when the responses carry no usage", async () => {
     counts("turn");
     const { app, invoke, usages } = await setup({});
     const { runId } = await invoke();
-    expect(usages(runId).map(u => u.used)).toEqual([200]);
-    expect(latestUsage(app, runId).usage).toMatchObject({ reported: 0, missing: 1 });
+    expect((await usages(runId)).map(u => u.used)).toEqual([200]);
+    expect((await latestUsage(app, runId)).usage).toMatchObject({ reported: 0, missing: 1 });
   }, 60000);
 });
 
 it.each(["cumulative", "missing", "failed", "normal"])("核对恢复会话后的第一轮用量 %s", async mode => {
   counts("turn");
-  const app = testApp();
+  const app = await testApp();
   const session = "00000000-0000-4000-8000-000000000001";
   const dir = resolve(app.home, "sessions");
   mkdirSync(dir, { recursive: true });

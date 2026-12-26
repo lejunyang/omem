@@ -46,7 +46,7 @@ export async function runLintCli(home: string, opts: LintCliOptions): Promise<Li
       const app = App.open(home);
       try {
         const space = opts.space!;
-        if (spaceSpecs(app, space).some((s) => !s.default)) {
+        if ((await spaceSpecs(app, space)).some((s) => !s.default)) {
           // Specs for some folders (uidesign.specs): each file by its path in --dir, files none covers not checked.
           const g = await lintDirectoryBy(spacePicker(app, space), dir, args);
           if (!g.result && !g.groups.length && !g.unmatched.length) throw new Error(`空间 ${space} 没有可用的设计规范`);
@@ -56,7 +56,7 @@ export async function runLintCli(home: string, opts: LintCliOptions): Promise<Li
             extra: { specs: g.groups.map(({ result: _r, ...x }) => x), unmatched: g.unmatched },
           };
         } else {
-          const spec = loadSpec(app, space);
+          const spec = await loadSpec(app, space);
           if (!spec) throw new Error(`空间 ${space} 没有可用的设计规范，请检查空间 id 和 uidesign.spec，或用 --spec 指定规范名`);
           const result = await lintDirectory(spec, dir, args);
           out = { findings: result.findings, files: result.files, text: lintText(result) };

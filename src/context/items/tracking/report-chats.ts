@@ -1,3 +1,4 @@
+import { seqFilter } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
 import { HttpError } from "../../../core/util.ts";
 import { channelOf } from "../../../kernel/channels/registry.ts";
@@ -10,9 +11,9 @@ import { trackingOf } from "./settings.ts";
 export const CHANNEL = "lark";
 
 /** 这个人能不能看到一个群的名字：实例主人都能；别人看得到自己也在里面的，和已经归到这个空间的。 */
-export function seesGroup(app: App, spaceId: string, viewer: string) {
-  const mine = isOwner(app, viewer) ? null : readerChats(app, viewer);
-  return (chatId: string) => !mine || mine.has(chatId) || chatBinding(app, CHANNEL, chatId) === spaceId;
+export async function seesGroup(app: App, spaceId: string, viewer: string) {
+  const mine = await isOwner(app, viewer) ? null : await readerChats(app, viewer);
+  return async (chatId: string) => !mine || mine.has(chatId) || await chatBinding(app, CHANNEL, chatId) === spaceId;
 }
 
 /**
@@ -22,13 +23,13 @@ export function seesGroup(app: App, spaceId: string, viewer: string) {
 async function groupsFor(app: App, spaceId: string, viewer: string) {
   const groups = await channelOf(app, CHANNEL)?.groups?.();
   if (!groups) return null;
-  const sees = seesGroup(app, spaceId, viewer);
-  return { ids: new Set(groups.map(g => g.id)), choices: groups.filter(g => sees(g.id)) };
+  const sees = await seesGroup(app, spaceId, viewer);
+  return { ids: new Set(groups.map(g => g.id)), choices: await seqFilter(groups, g => sees(g.id)) };
 }
 
 /** `current` 是现在选的群：`hidden` 是别人选的、他看不到的群，`gone` 是机器人已经不在里面了。没接飞书时整个为 null。 */
 export async function reportChats(app: App, spaceId: string, viewer: string) {
-  const groups = await groupsFor(app, spaceId, viewer), { chatId } = trackingOf(app, spaceId).report;
+  const groups = await groupsFor(app, spaceId, viewer), { chatId } = (await trackingOf(app, spaceId)).report;
   if (!groups) return null;
   return {
     choices: groups.choices.sort((a, b) => a.name.localeCompare(b.name, "zh")),

@@ -1,7 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { App } from "../../../core/app.ts";
-import { all, one, run } from "../../../core/db.ts";
+import { all, one, run, dbTurn } from "../../../core/db.ts";
 import { now } from "../../../core/util.ts";
 import { cancelRun, getRun, stopWorker, waitForRun, type Run, type RunKind } from "../../../kernel/agent/run/runs.ts";
 import { releaseBackgroundSessions } from "../../../kernel/agent/session/background-sessions.ts";
@@ -60,14 +60,14 @@ const KINDS: RunKind[] = ["wiki-plan", "wiki-write", "quality-audit", "ingest", 
  * Its queued and running runs would be taken up again, sessions it kept for deletion are somebody's real ones, its
  * rules would answer to what the job does. Changed in the copy, so that starting it needs no case of its own.
  */
-function settle(home: string) {
+async function settle(home: string) {
   const app = App.open(home);
-  run(app.db, "update runs set status = 'cancelled', finished_at = ? where status in ('queued','running')", now());
-  run(app.db, "delete from session_cleanup");
-  run(app.db, "update rules set enabled = 0");
+  await run(app.db, "update runs set status = 'cancelled', finished_at = ? where status in ('queued','running')", now());
+  await run(app.db, "delete from session_cleanup");
+  await run(app.db, "update rules set enabled = 0");
   // Starting hands everything still waiting to be filed to a run of its own: put back once it is up.
-  const waiting = all<{ source_id: string }>(app.db, "select source_id from source_routes where pending = 1").map(r => r.source_id);
-  run(app.db, "update source_routes set pending = 0 where pending = 1");
+  const waiting = (await all<{ source_id: string }>(app.db, "select source_id from source_routes where pending = 1")).map(r => r.source_id);
+  await run(app.db, "update source_routes set pending = 0 where pending = 1");
   app.db.close();
   return (up: App) => run(up.db, "update source_routes set pending = 1 where source_id in (select value from json_each(?))", JSON.stringify(waiting));
 }
@@ -77,35 +77,35 @@ const open = (app: App, since: string) => all<{ id: string; kind: string }>(app.
 const within = <T>(ms: number, work: Promise<T>) => Promise.race([work, new Promise<void>(ok => setTimeout(ok, ms).unref())]);
 
 async function stopRuns(app: App, since: string) {
-  const left = open(app, since);
-  for (const r of left) cancelRun(app, r.id);
+  const left = await open(app, since);
+  for (const r of left) await cancelRun(app, r.id);
   await within(SETTLE_MS, Promise.all(left.map(r => waitForRun(app, r.id))));
 }
 
 export async function runJob(job: ChildJob, start: Boot) {
-  const began = performance.now(), restore = settle(job.home);
+  const began = performance.now(), restore = await settle(job.home);
   const { app } = await start(job.home, { port: 0, host: "127.0.0.1", quiet: true, background: false });
-  restore(app);
+  await restore(app);
   for (const kind of KINDS) TAPED_KINDS.add(kind);
   // Nothing is meant to be going yet; what starting set off all the same is named in the log and stopped.
-  const own = open(app, job.at);
+  const own = await open(app, job.at);
   if (own.length) console.log(`[omem] 启动时自己排了 ${own.length} 个运行，停掉：${own.map(r => r.kind).join("、")}`);
   await stopRuns(app, job.at);
 
   const left = Math.max(1, Math.round(job.timeoutMs - (performance.now() - began))), limit = AbortSignal.timeout(left);
   const over = new Promise<never>((_, fail) => limit.addEventListener("abort", () => fail(new Error(`超过 ${Math.round(job.timeoutMs / 1000)} 秒没有跑完`)), { once: true }));
   over.catch(() => {});
-  const since = now(), had = one<{ n: number }>(app.db, "select coalesce(max(rowid), 0) n from runs")!.n;
+  const since = now(), had = (await one<{ n: number }>(app.db, "select coalesce(max(rowid), 0) n from runs"))!.n;
   const world: World = { app, since, signal: limit, soon: AbortSignal.timeout(Math.round(Math.max(left / 2, left - HAND_IN_MS))), async done({ id }) {
     await waitForRun(app, id);
-    const r = getRun(app, id);
+    const r = await getRun(app, id);
     if (r.status !== "done") throw new Error(`「${r.title}」没有跑完：${r.error ?? r.status}`);
     return r;
   } };
   const result: JobResult = { status: "done", ms: 0 };
   try {
     const work = jobs[job.name] as (w: World, params: unknown) => Promise<unknown>;
-    result.output = await Promise.race([work(world, job.params), over]);
+    result.output = await Promise.race([dbTurn(() => work(world, job.params)), over]);
   } catch (e) {
     result.status = limit.aborted ? "timeout" : "failed";
     result.error = (e as Error).message;
@@ -114,9 +114,9 @@ export async function runJob(job: ChildJob, start: Boot) {
   // Nothing new starts (a page that was not written would be tried again), what goes on is stopped and put down.
   stopWorker();
   await stopRuns(app, since);
-  collectProducts(app, { since, after: had }, join(job.out, "products"));
+  await collectProducts(app, { since, after: had }, join(job.out, "products"));
   // Sessions kept open for the next run of a role are in this machine's own login: deleted there, not left behind.
-  await within(SETTLE_MS, releaseBackgroundSessions(app));
+  await within(SETTLE_MS, dbTurn(() => releaseBackgroundSessions(app)));
   result.ms = Math.round(performance.now() - began);
   writeFileSync(join(job.out, "result.json"), JSON.stringify(result, null, 2));
 }

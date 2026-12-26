@@ -7,23 +7,23 @@ import { embedPending, embedPendingMemories, setEmbedderForTests } from "../../.
 import { rerankScores, rerankStatus, scoreInBatches, setRerankerForTests } from "../../../src/context/search/rerank.ts";
 import { search } from "../../../src/context/search/search.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
-import { fakeEmbedder, testApp } from "../../helpers.ts";
+import { fakeEmbedder, testApp, rested } from "../../helpers.ts";
 
 afterEach(() => setRerankerForTests(null));
 
-function library() {
-  const app = testApp();
+async function library() {
+  const app = await testApp();
   for (const [uri, text] of [
     ["a.md", "# 报销\n报销流程：报销单提交后由部门经理审批。"],
     ["b.md", "# 差旅\n报销标准：一线城市住宿每晚 600 元，报销时附发票。"],
     ["c.md", "# 周报\n报销相关的问题统一在周报里汇总。"],
-  ]) upsertSource(app, { spaceId: "personal", kind: "doc", uri, title: uri, text });
+  ]) await upsertSource(app, { spaceId: "personal", kind: "doc", uri, title: uri, text });
   return app;
 }
 
 describe("rerank", () => {
   it("reorders the head of the fused list by the reranker and keeps the order when off or failing", async () => {
-    const app = library();
+    const app = await library();
     const fused = (await search(app, "报销", { userId: "owner", types: ["chunk"] })).map((h) => h.uri);
     expect(fused).toHaveLength(3);
 
@@ -48,7 +48,7 @@ describe("rerank", () => {
   });
 
   it("puts the ones scored first when there was time for only some, and leaves the others as they were", async () => {
-    const app = library();
+    const app = await library();
     const fused = (await search(app, "报销", { userId: "owner", types: ["chunk"] })).map((h) => h.uri);
     app.config.rerank.enabled = true;
     setRerankerForTests(() => [0.2, 0.7]);
@@ -58,7 +58,7 @@ describe("rerank", () => {
   });
 
   it("returns more than the limit only internally: the first `top` are reranked, then cut", async () => {
-    const app = library();
+    const app = await library();
     app.config.rerank = { ...app.config.rerank, enabled: true, top: 5 };
     setRerankerForTests((_q, passages) => passages.map((p) => (p.includes("周报") ? 0.99 : 0.2)));
     const hits = await search(app, "报销", { userId: "owner", types: ["chunk"], limit: 1 });
@@ -66,17 +66,17 @@ describe("rerank", () => {
   });
 
   it("is off by default and reports its state", async () => {
-    const app = library();
+    const app = await library();
     expect(await rerankScores(app, "报销", [{ id: "a", text: "a", type: "page", spaceId: "personal" }], { userId: "owner" })).toEqual({ scores: null, provider: null });
     expect(rerankStatus(app)).toMatchObject({ enabled: false });
   });
 
   it("gates passive recall on the reranker's relevance, falling back to the cosine gate", async () => {
-    const app = testApp();
+    const app = await testApp();
     app.config.embeddings.provider = "local";
     setEmbedderForTests(fakeEmbedder());
-    const deploy = remember(app, { spaceId: "personal", kind: "fact", content: "项目 A 每周二下午发布，发布前要先跑回归测试。" }).id;
-    const near = remember(app, { spaceId: "personal", kind: "fact", content: "项目 A 每周二下午开周会。" }).id;
+    const deploy = (await remember(app, { spaceId: "personal", kind: "fact", content: "项目 A 每周二下午发布，发布前要先跑回归测试。" })).id;
+    const near = (await remember(app, { spaceId: "personal", kind: "fact", content: "项目 A 每周二下午开周会。" })).id;
     await embedPending(app);
     while (await embedPendingMemories(app)) {}
     const ask = { text: "项目 A 周二发布前要做什么？", spaces: ["personal"], userId: "owner", threshold: 0.5 };
@@ -109,16 +109,16 @@ describe("rerank", () => {
   });
 
   it("carries only what the reranker got to, the closest first, and keeps with the run how it was decided", async () => {
-    const app = testApp();
+    const app = await testApp();
     app.config.embeddings.provider = "local";
     setEmbedderForTests(fakeEmbedder());
-    const close = remember(app, { spaceId: "personal", kind: "fact", content: "项目 A 每周二下午发布，发布前要先跑回归测试。" }).id;
-    const further = remember(app, { spaceId: "personal", kind: "fact", content: "项目 A 每周二下午开周会。" }).id;
+    const close = (await remember(app, { spaceId: "personal", kind: "fact", content: "项目 A 每周二下午发布，发布前要先跑回归测试。" })).id;
+    const further = (await remember(app, { spaceId: "personal", kind: "fact", content: "项目 A 每周二下午开周会。" })).id;
     await embedPending(app);
     while (await embedPendingMemories(app)) {}
     app.config.rerank = { ...app.config.rerank, enabled: true, passiveThreshold: 0.5 };
     app.config.memory.passive.rerank = true;
-    const run = createRun(app, { kind: "ask", spaceId: "personal", title: "问发布", userId: "owner" });
+    const run = await createRun(app, { kind: "ask", spaceId: "personal", title: "问发布", userId: "owner" });
     const ask = { text: "项目 A 周二发布前要做什么？", spaces: ["personal"], userId: "owner", trace: (t: RecallGate) => noteRecallGate(app, run.id, "turn", t) };
     const before = rerankStatus(app).passive;
 
@@ -128,8 +128,9 @@ describe("rerank", () => {
     expect((await passiveRecall(app, ask)).map((h) => h.memory.id)).toEqual([close]);
     setRerankerForTests(() => null);
     await passiveRecall(app, ask);
+    await rested();
 
-    const events = all<{ data: string }>(app.db, "select data from run_events where run_id = ? and type = 'memories' order by seq", run.id).map((e) => JSON.parse(e.data));
+    const events = (await all<{ data: string }>(app.db, "select data from run_events where run_id = ? and type = 'memories' order by seq", run.id)).map((e) => JSON.parse(e.data));
     expect(events).toEqual([
       expect.objectContaining({ about: "turn", gate: "rerank", candidates: 2, scored: 2, carried: 2 }),
       expect.objectContaining({ about: "turn", gate: "partial", candidates: 2, scored: 1, carried: 1 }),

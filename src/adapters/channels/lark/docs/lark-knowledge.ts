@@ -1,6 +1,7 @@
+import { seqMap, seqSome } from "../../../../core/seq.ts";
 import { z } from "zod";
 import type { App } from "../../../../core/app.ts";
-import { all, one, run, tx } from "../../../../core/db.ts";
+import { all, one, run, tx, dbTurn, dbAfter } from "../../../../core/db.ts";
 import { notify } from "../../../../kernel/asks/notify.ts";
 import { createSpace, findSpace, kindLabel, listSpaces, relatedSpaces } from "../../../../core/spaces.ts";
 import { HttpError, json, now, slugify } from "../../../../core/util.ts";
@@ -100,11 +101,11 @@ export async function discoverKnowledgeBases(app: App, opts: { walk?: number; sc
   }
   const byId = new Map<string, Listed>();
   for (const s of [...listed.spaces, ...(library ? [library] : [])]) byId.set(String(s.space_id), s);
-  tx(app.db, () => {
+  await tx(app.db, async () => {
     for (const [id, s] of byId) {
-      const had = one<{ discovered_at: string | null }>(app.db, "select discovered_at from wiki_spaces where id = ?", id);
+      const had = await one<{ discovered_at: string | null }>(app.db, "select discovered_at from wiki_spaces where id = ?", id);
       if (!had?.discovered_at) report.added++;
-      run(
+      await run(
         app.db,
         `insert into wiki_spaces(id, name, description, space_type, visibility, discovered_at, last_seen_at, gone_at, checked_at, updated_at) values(?,?,?,?,?,?,?,null,?,?)
          on conflict(id) do update set name = case when excluded.name != '' then excluded.name else wiki_spaces.name end, description = excluded.description,
@@ -116,16 +117,16 @@ export async function discoverKnowledgeBases(app: App, opts: { walk?: number; sc
     report.found = byId.size;
     // Gone: listed before, not now. Only from a complete listing; the personal library only when it was read.
     if (listed.complete) {
-      const missing = all<{ id: string; space_type: string | null }>(app.db, "select id, space_type from wiki_spaces where discovered_at is not null and gone_at is null")
+      const missing = (await all<{ id: string; space_type: string | null }>(app.db, "select id, space_type from wiki_spaces where discovered_at is not null and gone_at is null"))
         .filter((r) => !byId.has(r.id) && (library || r.space_type !== "my_library"));
-      for (const r of missing) run(app.db, "update wiki_spaces set gone_at = ?, updated_at = ? where id = ?", at, at, r.id);
+      for (const r of missing) await run(app.db, "update wiki_spaces set gone_at = ?, updated_at = ? where id = ?", at, at, r.id);
       report.gone = missing.length;
     } else report.errors.push("知识库列表没有读完（has_more），这次不标记消失的");
   });
   // Knowledge-base names title the trees (sources/catalog.ts): the next tree reads them again.
   wikiNodesChanged(app);
   const stale = new Date(Date.now() - SAMPLE_MS).toISOString();
-  const toWalk = all<{ id: string }>(
+  const toWalk = await all<{ id: string }>(
     app.db,
     `select id from wiki_spaces where discovered_at is not null and gone_at is null and status in ('new', 'later', 'proposed')
        and (sample is null or coalesce(json_extract(sample, '$.at'), '') < ?) order by sample is not null, discovered_at limit ?`,
@@ -137,12 +138,12 @@ export async function discoverKnowledgeBases(app: App, opts: { walk?: number; sc
     report.walked++;
     await pause();
   }
-  report.scoutRunId = scheduleScout(app);
+  report.scoutRunId = await scheduleScout(app);
   return save(app, report);
 }
 
-function save(app: App, report: DiscoveryReport) {
-  run(app.db, "insert into kv(key,value) values('lark_kb_discovery', ?) on conflict(key) do update set value = excluded.value", JSON.stringify(report));
+async function save(app: App, report: DiscoveryReport) {
+  await run(app.db, "insert into kv(key,value) values('lark_kb_discovery', ?) on conflict(key) do update set value = excluded.value", JSON.stringify(report));
   return report;
 }
 
@@ -170,32 +171,32 @@ export async function walkSample(app: App, id: string, caps = KB_SAMPLE): Promis
   } catch (e) {
     sample = { roots: [], rootCount: 0, more: false, at: now(), error: (e as Error).message.slice(0, 300) };
   }
-  run(app.db, "update wiki_spaces set sample = ?, updated_at = ? where id = ?", JSON.stringify(sample), now(), id);
+  await run(app.db, "update wiki_spaces set sample = ?, updated_at = ? where id = ?", JSON.stringify(sample), now(), id);
   return sample;
 }
 
 const discovering = new WeakMap<App, Promise<DiscoveryReport>>();
 /** Discovery in the background (the web, a peer): one at a time. */
-export function startDiscovery(app: App) {
+export async function startDiscovery(app: App) {
   const running = discovering.get(app);
-  if (running) return { started: false, running: true, last: lastDiscovery(app) };
-  const p = discoverKnowledgeBases(app)
-    .catch((e) => {
+  if (running) return { started: false, running: true, last: await lastDiscovery(app) };
+  const p = dbTurn(() => discoverKnowledgeBases(app))
+    .catch((e) => dbAfter(() => {
       console.warn(`[omem] 发现飞书知识库失败：${(e as Error).message}`);
       return save(app, { at: now(), found: 0, added: 0, gone: 0, walked: 0, errors: [(e as Error).message.slice(0, 300)] });
-    })
+    }))
     .finally(() => discovering.delete(app));
   discovering.set(app, p);
-  return { started: true, running: true, last: lastDiscovery(app) };
+  return { started: true, running: true, last: await lastDiscovery(app) };
 }
-export const lastDiscovery = (app: App) => json<DiscoveryReport | null>(one<{ value: string }>(app.db, "select value from kv where key = 'lark_kb_discovery'")?.value, null);
+export const lastDiscovery = async (app: App) => json<DiscoveryReport | null>((await one<{ value: string }>(app.db, "select value from kv where key = 'lark_kb_discovery'"))?.value, null);
 export const discoveryRunning = (app: App) => discovering.has(app);
 
 // ---- sorting (kb-scout) ------------------------------------------------------------------------
 
 /** Knowledge bases waiting for a proposal: new ones, and `later` ones once the direction changed; not looked at in the last week. */
-function scoutCandidates(app: App, limit = SCOUT_BATCH) {
-  return all<{ id: string }>(
+async function scoutCandidates(app: App, limit = SCOUT_BATCH) {
+  return (await all<{ id: string }>(
     app.db,
     `select id from wiki_spaces where discovered_at is not null and gone_at is null
        and (status = 'new' or (status = 'later' and coalesce(json_extract(proposal, '$.direction'), '') != ?))
@@ -203,23 +204,23 @@ function scoutCandidates(app: App, limit = SCOUT_BATCH) {
     directionHash(app),
     new Date(Date.now() - RESCOUT_MS).toISOString(),
     limit,
-  ).map((r) => r.id);
+  )).map((r) => r.id);
 }
 
 /** Queue a kb-scout run for the next batch, unless one is waiting or running (other than `except`). */
-export function scheduleScout(app: App, except?: string): string | null {
+export async function scheduleScout(app: App, except?: string): Promise<string | null> {
   if (!consumerActive("kb-scout")) return null;
-  const account = hostAccount(app);
-  const waiting = all<{ id: string }>(app.db, "select id from runs where kind = 'kb-scout' and status in ('queued','running') and id != ?", except ?? "");
-  if (waiting.some(r => isHostJob(app, r, account) && runSpaceLimit(app, r.id) === null)) return null;
-  const ids = scoutCandidates(app);
+  const account = await hostAccount(app);
+  const waiting = await all<{ id: string }>(app.db, "select id from runs where kind = 'kb-scout' and status in ('queued','running') and id != ?", except ?? "");
+  if (await seqSome(waiting, async r => await isHostJob(app, r, account) && await runSpaceLimit(app, r.id) === null)) return null;
+  const ids = await scoutCandidates(app);
   if (!ids.length) return null;
-  return createRun(app, { kind: "kb-scout", userId: account.userId, spaceId: account.spaceId, title: `给 ${ids.length} 个飞书知识库提归属建议`, input: { kbIds: ids } }).id;
+  return (await createRun(app, { kind: "kb-scout", userId: account.userId, spaceId: account.spaceId, title: `给 ${ids.length} 个飞书知识库提归属建议`, input: { kbIds: ids } })).id;
 }
 
 /** The owner changed the direction: what was put aside or passed over is looked at again. */
-export function directionChanged(app: App) {
-  run(app.db, "update wiki_spaces set scouted_at = null where discovered_at is not null and gone_at is null and status in ('new', 'later')");
+export async function directionChanged(app: App) {
+  await run(app.db, "update wiki_spaces set scouted_at = null where discovered_at is not null and gone_at is null and status in ('new', 'later')");
   return scheduleScout(app);
 }
 
@@ -236,14 +237,13 @@ const kbLine = (kb: KnowledgeBase) => {
   ].filter(Boolean).join("\n");
 };
 
-function scoutTask(app: App, kbs: KnowledgeBase[]) {
+async function scoutTask(app: App, kbs: KnowledgeBase[]) {
   const knowledge = larkConfig(app).knowledge;
   const direction = knowledge?.direction?.trim();
-  const mapped = all<Row>(app.db, `${ROW} where discovered_at is not null and status = 'mapped'`).map(toKb);
-  const spaces = listSpaces(app)
-    .filter((s) => s.kind !== "repo")
-    .map((s) => {
-      const rel = relatedSpaces(app, s.id).map((r) => r.space);
+  const mapped = (await all<Row>(app.db, `${ROW} where discovered_at is not null and status = 'mapped'`)).map(toKb);
+  const spaces = await seqMap((await listSpaces(app))
+    .filter((s) => s.kind !== "repo"), async (s) => {
+      const rel = (await relatedSpaces(app, s.id)).map((r) => r.space);
       const kbsHere = mapped.filter((k) => k.targetSpace === s.id).map((k) => `《${k.name}》`);
       return `- ${s.id}（${s.name}，${kindLabel(s.kind)}）${s.description ? `：${s.description}` : ""}${rel.length ? `；相关：${rel.join("、")}` : ""}${kbsHere.length ? `；已归入的知识库：${kbsHere.join("、")}` : ""}`;
     });
@@ -256,51 +256,51 @@ function scoutTask(app: App, kbs: KnowledgeBase[]) {
 }
 
 /** Suggestions compare all spaces against the installation's knowledge-base catalogue. */
-export function scoutAccount(app: App, runId: string) {
-  const account = requireHostJob(app, { id: runId });
-  if (runSpaceLimit(app, runId) !== null) throw new HttpError(403, "归属建议需要查看全部空间");
+export async function scoutAccount(app: App, runId: string) {
+  const account = await requireHostJob(app, { id: runId });
+  if (await runSpaceLimit(app, runId) !== null) throw new HttpError(403, "归属建议需要查看全部空间");
   return account;
 }
 
 /** The kb-scout run, declared by the lark module (module/data.ts). */
 export async function scoutRun(ctx: RunContext) {
   if (!consumerActive("kb-scout")) return { quiet: true, summary: "飞书知识库筛选未启用" };
-  const { userId, spaceId } = scoutAccount(ctx.app, ctx.run.id);
+  const { userId, spaceId } = await scoutAccount(ctx.app, ctx.run.id);
   const ids = (ctx.run.input.kbIds as string[] | undefined) ?? [];
-  const kbs = ids.map((id) => getKb(ctx.app, id)).filter((k): k is KnowledgeBase => !!k && !k.goneAt && (k.status === "new" || k.status === "later"));
+  const kbs = (await seqMap(ids, (id) => getKb(ctx.app, id))).filter((k): k is KnowledgeBase => !!k && !k.goneAt && (k.status === "new" || k.status === "later"));
   if (!kbs.length) return { quiet: true, summary: "没有待判断的知识库" };
   try {
-    const r = await runRole(ctx.app, { role: "kb-scout", userId, spaceId, spaces: null, task: scoutTask(ctx.app, kbs), runId: ctx.run.id, signal: ctx.signal, onEvent: (e) => ctx.event(e.type, e) });
-    scoutAccount(ctx.app, ctx.run.id);
-    run(ctx.app.db, "update runs set profile_id = ? where id = ?", r.profileId, ctx.run.id);
-    const made = ids.map((id) => getKb(ctx.app, id)).filter((k): k is KnowledgeBase => !!k && k.proposal?.runId === ctx.run.id);
-    notifyProposals(ctx.app, made, ctx.run.id);
+    const r = await runRole(ctx.app, { role: "kb-scout", userId, spaceId, spaces: null, task: await scoutTask(ctx.app, kbs), runId: ctx.run.id, signal: ctx.signal, onEvent: (e) => ctx.event(e.type, e) });
+    await scoutAccount(ctx.app, ctx.run.id);
+    await run(ctx.app.db, "update runs set profile_id = ? where id = ?", r.profileId, ctx.run.id);
+    const made = (await seqMap(ids, (id) => getKb(ctx.app, id))).filter((k): k is KnowledgeBase => !!k && k.proposal?.runId === ctx.run.id);
+    await notifyProposals(ctx.app, made, ctx.run.id);
     return { summary: r.text.trim(), proposals: made.length };
   } finally {
-    scoutAccount(ctx.app, ctx.run.id);
+    await scoutAccount(ctx.app, ctx.run.id);
     const at = now();
-    for (const id of ids) run(ctx.app.db, "update wiki_spaces set scouted_at = ? where id = ?", at, id);
-    if (!ctx.signal.aborted) scheduleScout(ctx.app, ctx.run.id);
+    for (const id of ids) await run(ctx.app.db, "update wiki_spaces set scouted_at = ? where id = ?", at, id);
+    if (!ctx.signal.aborted) await scheduleScout(ctx.app, ctx.run.id);
   }
 }
 
-const describeProposal = (app: App, kb: KnowledgeBase, p: KbProposal | null = kb.proposal) => {
+const describeProposal = async (app: App, kb: KnowledgeBase, p: KbProposal | null = kb.proposal) => {
   if (!p) return "";
-  const where = p.action === "create" ? `新建空间「${p.newSpace?.name}」（${p.newSpace?.id}）` : p.action === "map" ? `归入「${findSpace(app, p.space ?? "")?.name ?? p.space}」` : p.action === "ignore" ? "不读" : "先放着";
+  const where = p.action === "create" ? `新建空间「${p.newSpace?.name}」（${p.newSpace?.id}）` : p.action === "map" ? `归入「${(await findSpace(app, p.space ?? ""))?.name ?? p.space}」` : p.action === "ignore" ? "不读" : "先放着";
   return `${where}${p.action === "map" || p.action === "create" ? `，优先级${PRIORITY_LABELS[p.priority]}` : ""}`;
 };
 
 /** One notification for a scout run: what was applied (autoApply), or what waits for the owner. */
-export function notifyProposals(app: App, made: KnowledgeBase[], runId: string | null) {
+export async function notifyProposals(app: App, made: KnowledgeBase[], runId: string | null) {
   const shown = made.filter((k) => k.proposal && k.proposal.action !== "later");
   if (!shown.length) return;
-  const lines = shown.slice(0, 15).map((k) => `- ${k.status === "proposed" ? "待确认" : "已应用"}：《${k.name}》：${describeProposal(app, k)}。${k.proposal!.reason}`);
+  const lines = await seqMap(shown.slice(0, 15), async (k) => `- ${k.status === "proposed" ? "待确认" : "已应用"}：《${k.name}》：${await describeProposal(app, k)}。${k.proposal!.reason}`);
   if (shown.length > 15) lines.push(`- 另有 ${shown.length - 15} 个`);
   const appliedCount = shown.filter((k) => k.status !== "proposed").length;
   const waiting = shown.length - appliedCount;
   const applied = waiting === 0;
-  notify(app, {
-    userId: hostAccount(app).userId,
+  await notify(app, {
+    userId: (await hostAccount(app)).userId,
     title: applied ? `飞书知识库：按建议处理了 ${shown.length} 个` : appliedCount ? `飞书知识库：已处理 ${appliedCount} 个，${waiting} 个等你确认` : `飞书知识库：${waiting} 个有归属建议等你确认`,
     body: `${lines.join("\n")}\n\n${applied ? "已归入的每天夜里读一些；要改在材料 → 知识库。" : appliedCount ? "已归入的每天夜里读一些；待确认的在材料 → 知识库确认、改目标或忽略，已应用的也能改回。" : "在材料 → 知识库确认、改目标或忽略；确认后每天夜里读一些。"}`,
     link: "#/sources/kb",
@@ -315,17 +315,17 @@ export function notifyProposals(app: App, made: KnowledgeBase[], runId: string |
  * autoApply the proposal takes effect at once (`later` only records the judgement).
  */
 export async function proposeMapping(app: App, id: string, p: Pick<KbProposal, "action" | "space" | "newSpace" | "priority" | "level" | "reason">, meta: { by: string; runId: string | null }) {
-  const kb = mustKb(app, id);
+  const kb = await mustKb(app, id);
   if (kb.goneAt) throw new HttpError(409, "这个知识库已经看不到了");
   if ((kb.status === "mapped" || kb.status === "ignored") && kb.decidedBy === "owner") throw new HttpError(409, `本人已经定过（${STATUS_LABELS[kb.status]}），不要再提`);
   const proposal: KbProposal = { ...p, by: meta.by, runId: meta.runId, at: now(), direction: directionHash(app) };
-  run(app.db, "update wiki_spaces set proposal = ?, status = ?, updated_at = ? where id = ?", JSON.stringify(proposal), p.action === "later" ? "later" : "proposed", now(), id);
+  await run(app.db, "update wiki_spaces set proposal = ?, status = ?, updated_at = ? where id = ?", JSON.stringify(proposal), p.action === "later" ? "later" : "proposed", now(), id);
   const { autoApply } = larkConfig(app).knowledge;
   if (p.action !== "later" && (autoApply === "all" || (autoApply === "safe" && (p.action === "map" || p.action === "ignore")))) {
     const r = await acceptProposal(app, id, "agent");
     return { applied: true, kb: r.kb, crawl: r.crawl, error: r.error };
   }
-  return { applied: false, kb: getKb(app, id)! };
+  return { applied: false, kb: (await getKb(app, id))! };
 }
 
 // ---- the owner's decisions ---------------------------------------------------------------------
@@ -333,7 +333,7 @@ export type Mapping = { action: "map" | "create" | "ignore" | "later"; space?: s
 
 /** Take the proposal as it stands. */
 export async function acceptProposal(app: App, id: string, by: "owner" | "agent") {
-  const kb = mustKb(app, id);
+  const kb = await mustKb(app, id);
   if (!kb.proposal) throw new HttpError(409, "这个知识库还没有建议");
   return applyMapping(app, id, { ...kb.proposal }, by);
 }
@@ -344,37 +344,37 @@ export async function acceptProposal(app: App, id: string, by: "owner" | "agent"
  * nightly reading continues. ignore / later: nothing is read; an open crawl stops.
  */
 export async function applyMapping(app: App, id: string, m: Mapping, by: "owner" | "agent") {
-  const kb = mustKb(app, id);
+  const kb = await mustKb(app, id);
   const at = now();
   if (m.action === "ignore" || m.action === "later") {
-    if (kb.crawlId) stopQuietly(app, kb.crawlId);
-    run(app.db, "delete from lark_kb_failures where kb_id = ?", id);
-    run(app.db, "update wiki_spaces set status = ?, decided_at = ?, decided_by = ?, crawl_id = null, updated_at = ? where id = ?", m.action === "ignore" ? "ignored" : "later", at, by, at, id);
-    return { kb: getKb(app, id)!, crawl: null, error: null };
+    if (kb.crawlId) await stopQuietly(app, kb.crawlId);
+    await run(app.db, "delete from lark_kb_failures where kb_id = ?", id);
+    await run(app.db, "update wiki_spaces set status = ?, decided_at = ?, decided_by = ?, crawl_id = null, updated_at = ? where id = ?", m.action === "ignore" ? "ignored" : "later", at, by, at, id);
+    return { kb: (await getKb(app, id))!, crawl: null, error: null };
   }
   let target: string;
   if (m.action === "create") {
     const r = newSpaceSchema.safeParse(m.newSpace);
     if (!r.success) throw new HttpError(400, `新空间：${r.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("；")}`);
     const ns = r.data;
-    const have = findSpace(app, slugify(ns.id));
-    target = have ? have.id : createSpace(app, { id: ns.id, name: ns.name, kind: ns.kind, description: ns.description }).id;
+    const have = await findSpace(app, slugify(ns.id));
+    target = have ? have.id : (await createSpace(app, { id: ns.id, name: ns.name, kind: ns.kind, description: ns.description })).id;
   } else {
-    if (!m.space || !findSpace(app, m.space)) throw new HttpError(400, `没有空间 ${m.space ?? "（未填）"}`);
-    if (findSpace(app, m.space)!.kind === "repo" || findSpace(app, m.space)!.kind === "worktree") throw new HttpError(400, "知识库不放进代码仓库空间");
+    if (!m.space || !await findSpace(app, m.space)) throw new HttpError(400, `没有空间 ${m.space ?? "（未填）"}`);
+    if ((await findSpace(app, m.space))!.kind === "repo" || (await findSpace(app, m.space))!.kind === "worktree") throw new HttpError(400, "知识库不放进代码仓库空间");
     target = m.space;
   }
-  if (kb.crawlId && kb.targetSpace && kb.targetSpace !== target) stopQuietly(app, kb.crawlId);
+  if (kb.crawlId && kb.targetSpace && kb.targetSpace !== target) await stopQuietly(app, kb.crawlId);
   // What failed on the way into another space is not owed to this one: its own walk finds the pages again.
-  if (kb.targetSpace && kb.targetSpace !== target) run(app.db, "delete from lark_kb_failures where kb_id = ? and space_id = ?", id, kb.targetSpace);
-  run(
+  if (kb.targetSpace && kb.targetSpace !== target) await run(app.db, "delete from lark_kb_failures where kb_id = ? and space_id = ?", id, kb.targetSpace);
+  await run(
     app.db,
     `update wiki_spaces set status = 'mapped', target_space = ?, priority = ?, level = ?, daily_share = ?, decided_at = ?, decided_by = ?, paused = 0,
        crawl_id = case when target_space = ? then crawl_id else null end, updated_at = ? where id = ?`,
     target, m.priority ?? kb.proposal?.priority ?? kb.priority, m.level ?? kb.proposal?.level ?? kb.level, m.dailyShare === undefined ? kb.dailyShare : m.dailyShare, at, by, target, at, id,
   );
-  const mapped = getKb(app, id)!;
-  applyLevel(app, mapped, by);
+  const mapped = (await getKb(app, id))!;
+  await applyLevel(app, mapped, by);
   let crawl: ReturnType<typeof crawlSummary> | null = null;
   let error: string | null = null;
   try {
@@ -383,21 +383,21 @@ export async function applyMapping(app: App, id: string, m: Mapping, by: "owner"
     // The nightly reading tries again.
     error = (e as Error).message.slice(0, 300);
   }
-  return { kb: getKb(app, id)!, crawl, error };
+  return { kb: (await getKb(app, id))!, crawl, error };
 }
 
-function stopQuietly(app: App, crawlId: string) {
+async function stopQuietly(app: App, crawlId: string) {
   try {
-    const c = getCrawl(app, crawlId);
-    if (c.status === "running" || c.status === "paused") stopCrawl(app, crawlId);
+    const c = await getCrawl(app, crawlId);
+    if (c.status === "running" || c.status === "paused") await stopCrawl(app, crawlId);
   } catch {}
 }
 
 /** The knowledge base's level on its catalog node in the target space (an owner's own choice there is kept). */
-function applyLevel(app: App, kb: KnowledgeBase, by: "owner" | "agent") {
+async function applyLevel(app: App, kb: KnowledgeBase, by: "owner" | "agent") {
   if (!kb.targetSpace || kb.level === "normal") return;
   try {
-    setNodeLevel(app, kb.targetSpace, `wiki:${kb.id}`, kb.level, by, { reason: `飞书知识库《${kb.name}》归入时定的初始关注程度`, future: true });
+    await setNodeLevel(app, kb.targetSpace, `wiki:${kb.id}`, kb.level, by, { reason: `飞书知识库《${kb.name}》归入时定的初始关注程度`, future: true });
   } catch (e) {
     console.warn(`[omem] 知识库《${kb.name}》的初始关注程度没有设上：${(e as Error).message}`);
   }
@@ -428,7 +428,7 @@ export async function kbAction(app: App, id: string, input: unknown) {
   const parsed = kbActionSchema.safeParse(input);
   if (!parsed.success) throw new HttpError(400, parsed.error.issues.map((i) => `${i.path.join(".") || "action"}: ${i.message}`).join("; "));
   const a = parsed.data;
-  const kb = mustKb(app, id);
+  const kb = await mustKb(app, id);
   const at = now();
   switch (a.action) {
     case "accept":
@@ -440,26 +440,26 @@ export async function kbAction(app: App, id: string, input: unknown) {
     case "later":
       return applyMapping(app, id, { action: a.action }, "owner");
     case "reset":
-      if (kb.crawlId) stopQuietly(app, kb.crawlId);
-      run(app.db, "delete from lark_kb_failures where kb_id = ?", id);
-      run(app.db, "update wiki_spaces set status = 'new', proposal = null, scouted_at = null, decided_at = null, decided_by = null, crawl_id = null, paused = 0, updated_at = ? where id = ?", at, id);
-      return { kb: getKb(app, id)!, scoutRunId: scheduleScout(app) };
+      if (kb.crawlId) await stopQuietly(app, kb.crawlId);
+      await run(app.db, "delete from lark_kb_failures where kb_id = ?", id);
+      await run(app.db, "update wiki_spaces set status = 'new', proposal = null, scouted_at = null, decided_at = null, decided_by = null, crawl_id = null, paused = 0, updated_at = ? where id = ?", at, id);
+      return { kb: (await getKb(app, id))!, scoutRunId: await scheduleScout(app) };
     case "pause":
     case "resume":
       if (kb.status !== "mapped") throw new HttpError(409, "只有已归入空间的知识库能暂停或继续");
-      run(app.db, "update wiki_spaces set paused = ?, updated_at = ? where id = ?", a.action === "pause" ? 1 : 0, at, id);
-      return { kb: getKb(app, id)! };
+      await run(app.db, "update wiki_spaces set paused = ?, updated_at = ? where id = ?", a.action === "pause" ? 1 : 0, at, id);
+      return { kb: (await getKb(app, id))! };
     case "update": {
       if (kb.status !== "mapped") throw new HttpError(409, "只有已归入空间的知识库能改优先级和份额");
-      run(app.db, "update wiki_spaces set priority = coalesce(?, priority), level = coalesce(?, level), daily_share = case when ? then ? else daily_share end, updated_at = ? where id = ?",
+      await run(app.db, "update wiki_spaces set priority = coalesce(?, priority), level = coalesce(?, level), daily_share = case when ? then ? else daily_share end, updated_at = ? where id = ?",
         a.priority ?? null, a.level ?? null, a.dailyShare !== undefined ? 1 : 0, a.dailyShare ?? null, at, id);
-      const next = getKb(app, id)!;
-      if (a.level && a.level !== kb.level) applyLevel(app, next, "owner");
+      const next = (await getKb(app, id))!;
+      if (a.level && a.level !== kb.level) await applyLevel(app, next, "owner");
       return { kb: next };
     }
     case "read": {
       if (kb.status !== "mapped") throw new HttpError(409, "这个知识库还没有归入空间");
-      const limit = a.limit ?? shareOf(app, kb);
+      const limit = a.limit ?? await shareOf(app, kb);
       return { kb, ...startReading(app, { kb: id, limit }) };
     }
     case "digest":
@@ -481,18 +481,18 @@ export type KbProgress = {
 };
 
 /** Knowledge bases found by discovery, with progress (`gone` for those no longer listed). */
-export function listKnowledgeBases(app: App, opts: { status?: KbStatus | "gone" | "all" } = {}) {
+export async function listKnowledgeBases(app: App, opts: { status?: KbStatus | "gone" | "all" } = {}) {
   const where = opts.status === "gone" ? "gone_at is not null" : opts.status && opts.status !== "all" ? "gone_at is null and status = ?" : opts.status === "all" ? "1" : "gone_at is null";
-  const rows = all<Row>(app.db, `${ROW} where discovered_at is not null and ${where} order by name`, ...(opts.status && opts.status !== "all" && opts.status !== "gone" ? [opts.status] : [])).map(toKb);
-  const nodes = new Map(all<{ id: string; n: number; c: number }>(app.db, "select wiki_space_id id, count(*) n, sum(source_id is not null) c from wiki_nodes where wiki_space_id is not null group by 1").map((r) => [r.id, r]));
-  const reads = new Map(all<{ id: string; read: number; known: number; skipped: number; failed: number; last: string }>(app.db, "select kb_id id, sum(read) read, sum(known) known, sum(skipped) skipped, sum(failed) failed, max(at) last from lark_kb_reads group by 1").map((r) => [r.id, r]));
-  const pending = new Map(all<{ id: string; n: number }>(app.db, "select kb_id id, count(*) n from lark_kb_pending group by 1").map((r) => [r.id, r.n]));
-  const missing = failureCounts(app);
-  return rows.map((kb) => {
+  const rows = (await all<Row>(app.db, `${ROW} where discovered_at is not null and ${where} order by name`, ...(opts.status && opts.status !== "all" && opts.status !== "gone" ? [opts.status] : []))).map(toKb);
+  const nodes = new Map((await all<{ id: string; n: number; c: number }>(app.db, "select wiki_space_id id, count(*) n, sum(source_id is not null) c from wiki_nodes where wiki_space_id is not null group by 1")).map((r) => [r.id, r]));
+  const reads = new Map((await all<{ id: string; read: number; known: number; skipped: number; failed: number; last: string }>(app.db, "select kb_id id, sum(read) read, sum(known) known, sum(skipped) skipped, sum(failed) failed, max(at) last from lark_kb_reads group by 1")).map((r) => [r.id, r]));
+  const pending = new Map((await all<{ id: string; n: number }>(app.db, "select kb_id id, count(*) n from lark_kb_pending group by 1")).map((r) => [r.id, r.n]));
+  const missing = await failureCounts(app);
+  return seqMap(rows, async (kb) => {
     let crawl: KbProgress["crawl"] = null;
     if (kb.crawlId)
       try {
-        const c = getCrawl(app, kb.crawlId);
+        const c = await getCrawl(app, kb.crawlId);
         crawl = { id: c.id, status: c.status, queued: c.queue.length, ...(c.status === "paused" && c.halted ? { halted: c.halted } : {}) };
       } catch {}
     const n = nodes.get(kb.id);
@@ -506,29 +506,29 @@ export function listKnowledgeBases(app: App, opts: { status?: KbStatus | "gone" 
 }
 
 /** Counts by status, discovery, the reading and the digest, for the view, a peer and the CLI. */
-export function knowledgeOverview(app: App) {
+export async function knowledgeOverview(app: App) {
   const counts = Object.fromEntries(KB_STATUSES.map((s) => [s, 0])) as Record<KbStatus, number> & { gone: number };
   counts.gone = 0;
-  for (const r of all<{ status: string; gone: number; n: number }>(app.db, "select status, gone_at is not null gone, count(*) n from wiki_spaces where discovered_at is not null group by 1, 2")) {
+  for (const r of await all<{ status: string; gone: number; n: number }>(app.db, "select status, gone_at is not null gone, count(*) n from wiki_spaces where discovered_at is not null group by 1, 2")) {
     if (r.gone) counts.gone += r.n;
     else if (r.status in counts) counts[r.status as KbStatus] += r.n;
   }
-  const day = one<{ n: number | null }>(app.db, "select sum(read) n from lark_kb_reads where at > ?", new Date(Date.now() - 86400_000).toISOString())?.n ?? 0;
-  const missing = [...failureCounts(app).values()].reduce((a, c) => ({ total: a.total + c.total, queued: a.queued + c.queued, retryable: a.retryable + c.retryable }), { total: 0, queued: 0, retryable: 0 });
+  const day = (await one<{ n: number | null }>(app.db, "select sum(read) n from lark_kb_reads where at > ?", new Date(Date.now() - 86400_000).toISOString()))?.n ?? 0;
+  const missing = [...(await failureCounts(app)).values()].reduce((a, c) => ({ total: a.total + c.total, queued: a.queued + c.queued, retryable: a.retryable + c.retryable }), { total: 0, queued: 0, retryable: 0 });
   return {
     counts,
-    discovery: { running: discoveryRunning(app), last: lastDiscovery(app) },
-    reading: { running: readingRunning(app), now: readingNow(app), last: lastReading(app), day, hold: paceHold(app) },
-    digest: { pending: one<{ n: number }>(app.db, "select count(*) n from lark_kb_pending")!.n, budget: digestBudget(app), last: lastDigest(app) },
+    discovery: { running: discoveryRunning(app), last: await lastDiscovery(app) },
+    reading: { running: readingRunning(app), now: readingNow(app), last: await lastReading(app), day, hold: paceHold(app) },
+    digest: { pending: (await one<{ n: number }>(app.db, "select count(*) n from lark_kb_pending"))!.n, budget: digestBudget(app), last: await lastDigest(app) },
     missing,
     settings: larkConfig(app).knowledge,
   };
 }
 
 /** “From the knowledge bases since <since>: N docs (space X a, Y b)”, for the brief; empty when nothing was read. */
-export function readsSince(app: App, since: string) {
-  const rows = all<{ space_id: string; n: number }>(app.db, "select space_id, sum(read) n from lark_kb_reads where at > ? group by 1 having sum(read) > 0 order by n desc", since);
+export async function readsSince(app: App, since: string) {
+  const rows = await all<{ space_id: string; n: number }>(app.db, "select space_id, sum(read) n from lark_kb_reads where at > ? group by 1 having sum(read) > 0 order by n desc", since);
   const total = rows.reduce((n, r) => n + r.n, 0);
   if (!total) return "";
-  return `从飞书知识库读了 ${total} 篇（${rows.map((r) => `${findSpace(app, r.space_id)?.name ?? r.space_id} ${r.n} 篇`).join("、")}）`;
+  return `从飞书知识库读了 ${total} 篇（${(await seqMap(rows, async (r) => `${(await findSpace(app, r.space_id))?.name ?? r.space_id} ${r.n} 篇`)).join("、")}）`;
 }

@@ -20,7 +20,7 @@ const marker = buildingFile(dir, key);
 writeFileSync(marker, String(process.pid));
 let code = 1;
 try {
-  code = buildGraph(db, space, dir, key, Number(gen), Number(threads) || buildThreads()) ? 0 : 2;
+  code = await buildGraph(db, space, dir, key, Number(gen), Number(threads) || buildThreads()) ? 0 : 2;
 } catch (e) {
   console.warn(`[omem] 向量图索引构建失败（${space}）：${(e as Error).message}`);
 } finally {

@@ -25,13 +25,13 @@ it("does not start when PostgreSQL is selected but its packages are missing, and
   expect(readdirSync(dir)).not.toContain("omem.db");
   expect(readdirSync(dir)).not.toContain("drivers");
 });
-it("health names missing packages of the selected PostgreSQL; SQLite has nothing to report", () => {
+it("health names missing packages of the selected PostgreSQL; SQLite has nothing to report", async () => {
   const dir = home(), app = App.open(dir);
   try {
     expect(judgeSqlDriver(app)).toMatchObject({ bad: false, kind: "sql-driver" });
     app.config.database = { backend: "postgres" };
     expect(judgeSqlDriver(app)).toMatchObject({ bad: true, kind: "sql-driver", body: expect.stringContaining("下次启动会因此失败") });
-    expect(all(app.db, "select code from incidents where code='setup-sql-driver'")).toEqual([]);
+    expect(await all(app.db, "select code from incidents where code='setup-sql-driver'")).toEqual([]);
   } finally { app.db.close(); }
 });
 it("the noninteractive CLI check reports missing packages without installing or saving", async () => {

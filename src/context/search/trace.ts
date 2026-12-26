@@ -73,11 +73,11 @@ export async function traceSearch<T>(app: App, query: string, spaces: string[] |
     const runId = searchRun.getStore();
     for (const [stage, result] of Object.entries(trace.stages)) if (result.status !== "ok") {
       trace.partial = true;
-      recordIncident(app, { area: "search", code: `stage-${result.status}`, severity: "error", runId,
+      await recordIncident(app, { area: "search", code: `stage-${result.status}`, severity: "error", runId,
         spaceId: spaces?.length === 1 ? spaces[0] : undefined, message: `检索阶段 ${stage}：${result.status}`, fingerprint: stage,
         detail: { stage, ms: result.ms, queryHash: trace.queryHash } });
     }
-    if (runId) addRunEvent(app, runId, "search", trace);
+    if (runId) await addRunEvent(app, runId, "search", trace);
     count(trace);
     if (trace.totalMs > SLOW_SEARCH_MS || trace.partial) console.warn(`[omem] 检索 ${trace.queryHash} 用了 ${trace.totalMs} ms${trace.partial ? "（部分通道未完成）" : ""}：${JSON.stringify(trace.stages)}`);
   }

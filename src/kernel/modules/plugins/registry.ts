@@ -1,3 +1,4 @@
+import { seqSome } from "../../../core/seq.ts";
 import { disabledPluginModule, pluginSpecSource } from "../../agent/plugin-specs.ts";
 import { modules, onModuleSync } from "../sync.ts";
 import { describeTelemetry, telemetrySubscriptions } from "./telemetry/telemetry.ts";
@@ -8,7 +9,7 @@ import { registerAuthenticator } from "../../identity/login/authenticators.ts";
 import { registerAgentLogin } from "../../agent/accounts/agent-logins.ts";
 import { registerCredential } from "../../agent/credentials/credential-registry.ts";
 import { loginEnvSchema } from "../../base/protected-commands.ts";
-import { toolCredentialContext } from "../../agent/credentials/credential-hooks.ts";
+import { pluginLogins } from "../../agent/credentials/credential-hooks.ts";
 import { accountCatalog, declarePluginBackends, registerPluginBackends } from "../../agent/backends/catalog.ts";
 import { replaceSubscriptions } from "./hooks/event-store.ts";
 import { registerProcessHooks, rememberGateScopes, stopDeviceProviders, subscriptions } from "./hooks/process-hooks.ts";
@@ -36,7 +37,7 @@ import { describeHooks, registerHook } from "./hooks/hooks.ts";
 import { htmlToMarkdown } from "../../../context/sources/html.ts";
 import { blockTool, materialSpaceScope, pluginContext, type PluginEnv } from "./catalog/blocks.ts";
 import { ensureService, stopPluginServices } from "./services/services.ts";
-import { pluginSettings, savePluginSettings } from "./settings.ts";
+import { ownerSettings, pluginSettings, savePluginSettings } from "./settings.ts";
 import { acceptCredentialDeclarations, checkTelemetryTrust, codeHash, setTrust, setTrustPermanent, trustMode, trustPermanent, trustState, type RunMode } from "./trust.ts";
 import { startSandbox } from "./services/sandbox.ts";
 import { forgetPluginToolCapabilities, setPluginToolCapabilities } from "../../identity/tools.ts"; import { materialWords } from "../../config/materials.ts"; import { pluginWrites } from "./tool-writes.ts";
@@ -76,9 +77,9 @@ export function getPlugin(id: string) {
 }
 
 /** Only source-reading tools receive this per-user grant. */
-export function pluginSourceSpaces(app: App, id: string, userId: string): string[] | undefined {
+export async function pluginSourceSpaces(app: App, id: string, userId: string): Promise<string[] | undefined> {
   const p = findPlugin(id);
-  if (p?.env.sourceSetting) return materialSpaceScope(p.env, p.env.settings(app, userId));
+  if (p?.env.sourceSetting) return materialSpaceScope(p.env, await p.env.settings(app, userId));
 }
 
 /**
@@ -86,20 +87,20 @@ export function pluginSourceSpaces(app: App, id: string, userId: string): string
  * to a platform one of its packs builds on (`providers`: the Figma pack's tools follow `connect-figma`),
  * including one someone shared with them (auth/connection-sharing.ts).
  */
-export const connectedTo = (plugin: string, providers: () => string[] = () => []) => (app: App, userId: string) => {
+export const connectedTo = (plugin: string, providers: () => string[] = () => []) => async (app: App, userId: string) => {
   const packs = providers();
-  const own = listConnections(app, userId);
+  const own = await listConnections(app, userId);
   if (own.some((c) => c.status === "active" && (c.provider.startsWith(`${plugin}-`) || packs.includes(c.provider)))) return true;
-  return packs.some((p) => !own.some((c) => c.provider === p) && !!sharedConnectionOwner(app, userId, p));
+  return seqSome(packs, async (p) => !own.some((c) => c.provider === p) && !!await sharedConnectionOwner(app, userId, p));
 };
 
 /** The ToolContext of a plugin tool's call, narrowed to what server.ts may see. */
-function asPlugin(env: PluginEnv, call: ToolContext) {
+async function asPlugin(env: PluginEnv, call: ToolContext) {
   // After act_as in a rule run, plugin code sees the member the run works for (rules/acting.ts).
   const ctx = asActing(call);
   const userId = ctx.userId;
   return {
-    ...pluginContext(ctx.app, env, { userId, spaceId: ctx.spaceId, runId: ctx.runId, actor: ctx.actor, sourceSpaces: ctx.sourceSpaces ?? ctx.spaces }),
+    ...await pluginContext(ctx.app, env, { userId, spaceId: ctx.spaceId, runId: ctx.runId, actor: ctx.actor, sourceSpaces: ctx.sourceSpaces ?? ctx.spaces }),
     // A connection shared with them is noted on the call, so the audit of a write names its owner too (objects.ts).
     connection: async (provider: string) => (await import("../../identity/connections/connection-sharing.ts")).callConnection(ctx.app, ctx, provider, (use) => noteSharedUse(call, use)),
     saveSource: (input: PluginSourceInput) => saveSourceFor(ctx, input), watches: watchesFor(ctx), needAccess: (need: AccessNeed) => needAccessFor(ctx.app, userId, ctx.actor === "agent" ? ctx.runId : null, need) };
@@ -109,7 +110,7 @@ function asPlugin(env: PluginEnv, call: ToolContext) {
  * A plugin tool ran into missing access (PluginContext.needAccess): the person is told, and for what
  * authorizing again fixes, the conversation waits for it (src/kernel/identity/connections/connect-wait.ts).
  */
-function needAccessFor(app: App, userId: string, runId: string | null, need: AccessNeed) {
+async function needAccessFor(app: App, userId: string, runId: string | null, need: AccessNeed) {
   if (!need || typeof need.provider !== "string" || !loginProvider(need.provider)) throw new Error(`needAccess：没有这个平台 ${need?.provider}`);
   const reason = String(need.reason ?? "").trim().slice(0, 300) || "这一步缺少权限";
   if (need.link) {
@@ -140,7 +141,7 @@ export const hasCode = (dir: string, m: PluginManifest) => m.backends.length > 0
 /** Tools and blocks are process-wide (like the host's own tools); register a plugin once. */
 async function register(app: App, dir: string, manifest: PluginManifest, source: LoadedPlugin["source"], linked = false): Promise<LoadedPlugin> {
   declarePluginBackends(manifest.id, manifest.name, manifest.backends.map(({env, ...e}) => ({...e, envNames: env})));
-  checkTelemetryTrust(app, manifest.id, manifest.name, manifest.permissions.telemetry);
+  await checkTelemetryTrust(app, manifest.id, manifest.name, manifest.permissions.telemetry);
   const own: LoadedPlugin["tools"] = [];
   const blocks = new Map<string, PluginBlock>();
   for (const st of manifest.streams) if (!manifest.services.some((x) => x.name === st.service)) throw new Error(`流 ${st.name} 用的服务 ${st.service} 没有在 services 里声明`);
@@ -191,10 +192,10 @@ export async function loadCode(app: App, p: LoadedPlugin) {
   p.connectors.push(registerPluginBackends(p.manifest.id));
   await loadPluginCode(app, p);
   if (p.trust === "changed") return;
-  replaceSubscriptions(app, p.manifest.id, [...subscriptions.values()].filter(s => s.plugin === p.manifest.id).map(s => s.def));
+  await replaceSubscriptions(app, p.manifest.id, [...subscriptions.values()].filter(s => s.plugin === p.manifest.id).map(s => s.def));
   for (const [key, entry] of telemetrySubscriptions) if (entry.plugin === p.manifest.id)
-    for (const type of entry.types) run(app.db, "insert into plugin_subscriptions(plugin,subscriber,type) values(?,?,?)", entry.plugin, key, type);
-  rememberGateScopes(app, p.manifest.id);
+    for (const type of entry.types) await run(app.db, "insert into plugin_subscriptions(plugin,subscriber,type) values(?,?,?)", entry.plugin, key, type);
+  await rememberGateScopes(app, p.manifest.id);
 }
 async function loadPluginCode(app: App, p: LoadedPlugin) {
   const { manifest } = p;
@@ -224,10 +225,10 @@ async function loadPluginCode(app: App, p: LoadedPlugin) {
       // A built-in plugin's write tools are audited by the host, once for all of them (objects.ts).
       const audited = p.source === "builtin" && !!t.write;
       // A credential plugin's tool may act with the caller's login of its own credential (an access request, say).
-      const withLogin = (ctx: ToolContext) => manifest.permissions.credential
-        ? { ...asPlugin(p.env, ctx), credential: (id: string) => toolCredentialContext(ctx.app, asActing(ctx).userId, `${manifest.id}:${id}`) }
-        : asPlugin(p.env, ctx);
-      registerTool({ name: t.name, description: t.description, schema: t.schema, write: t.write, writes: pluginWrites(manifest.id, t, t.schema.shape), available: t.whenConnected ? connectedTo(manifest.id, () => p.platforms) : undefined, handler: withObjectActions(manifest.id, t.name, (ctx, args) => t.handler(withLogin(ctx), args), audited) }, { approval: t.approval });
+      const withLogin = async (ctx: ToolContext) => manifest.permissions.credential
+        ? { ...await asPlugin(p.env, ctx), credential: await pluginLogins(ctx.app, asActing(ctx).userId, manifest.id) }
+        : await asPlugin(p.env, ctx);
+      registerTool({ name: t.name, description: t.description, schema: t.schema, write: t.write, writes: pluginWrites(manifest.id, t, t.schema.shape), available: t.whenConnected ? connectedTo(manifest.id, () => p.platforms) : undefined, handler: withObjectActions(manifest.id, t.name, async (ctx, args) => t.handler(await withLogin(ctx), args), audited) }, { approval: t.approval });
       p.tools.push({ name: t.name, page: !!t.page, write: !!t.write, approval: !!t.approval, members: !!t.members, ...(t.group ? { group: t.group } : {}), ...(t.rung ? { rung: t.rung } : {}) });
     },
     block(b: PluginBlock<any>) {
@@ -274,7 +275,7 @@ async function loadPluginCode(app: App, p: LoadedPlugin) {
       if (!manifest.permissions.credential) throw new Error(`插件 ${manifest.id} 没有声明 permissions.credential`);
       credentials.push(def);
     },
-    settings: () => pluginSettings(app, manifest.id, manifest.settings, OWNER),
+    settings: await ownerSettings(app, manifest.id, manifest.settings),
     resolveCommand: name => hostProgram(name, { keepOut: [app.home] }),
     fetch: authFetch,
     platform(def) {
@@ -308,7 +309,7 @@ async function loadPluginCode(app: App, p: LoadedPlugin) {
       p.trust = "changed";
       return;
     }
-    for (const def of credentials) p.connectors.push(registerCredential(manifest.id, def, () => pluginSettings(app, manifest.id, manifest.settings, OWNER), app,
+    for (const def of credentials) p.connectors.push(await registerCredential(manifest.id, def, () => pluginSettings(app, manifest.id, manifest.settings, OWNER), app,
       (userId) => pluginSettings(app, manifest.id, manifest.settings, userId)));
   }
   await actionRungs(app, p);
@@ -402,9 +403,9 @@ async function loadIsolated(app: App, p: LoadedPlugin) {
     packageRoot: packageRoot(),
     connected: connectedTo(manifest.id, () => p.platforms),
     settings: (userId) => pluginSettings(app, manifest.id, manifest.settings, userId),
-    saveSettings: (userId, patch) => {
-      const values = savePluginSettings(app, manifest.id, manifest.settings, userId, manifest.space?.id ?? "personal", patch, manifest);
-      app.emit({ type: "plugin", plugin: manifest.id, conversationId: "", settings: true });
+    saveSettings: async (userId, patch) => {
+      const values = await savePluginSettings(app, manifest.id, manifest.settings, userId, manifest.space?.id ?? "personal", patch, manifest);
+      await app.emit({ type: "plugin", plugin: manifest.id, conversationId: "", settings: true });
       return values;
     },
     services: (name) => manifest.services.find((s) => s.name === name),
@@ -435,7 +436,7 @@ async function loadIsolated(app: App, p: LoadedPlugin) {
  * time” for an object action's tool that declares none (src/loops/flows/object-actions.ts).
  */
 async function actionRungs(app: App, p: LoadedPlugin) {
-  (await import("../../../loops/flows/object-actions.ts")).seedActionRungs(app, p.manifest.id, p.tools.filter((t) => t.rung).map((t) => ({ name: t.name, rung: t.rung! })));
+  await (await import("../../../loops/flows/object-actions.ts")).seedActionRungs(app, p.manifest.id, p.tools.filter((t) => t.rung).map((t) => ({ name: t.name, rung: t.rung! })));
 }
 
 /** The owner confirms a data plugin's code (as it is now): it runs from here on, no restart. */
@@ -446,18 +447,18 @@ export async function trustPlugin(app: App, id: string, mode: RunMode = "isolate
   const before = trustMode(app, id);
   if (p.trust === "trusted" && before === mode && permanent !== undefined && permanent !== trustPermanent(app, id)) {
     setTrustPermanent(app, id, permanent);
-    audit(app, OWNER, permanent ? "plugins.trust.permanent" : "plugins.trust.permanent.off", id, { mode });
+    await audit(app, OWNER, permanent ? "plugins.trust.permanent" : "plugins.trust.permanent.off", id, { mode });
   }
   if (p.trust !== "trusted" || before !== mode) {
     if (p.trust === "trusted") await stopDeviceProviders(app, id);
     setTrust(app, id, p.dir, mode, p.linked, p.manifest.permissions.notify, p.manifest.permissions.embedder, p.manifest.backends, p.manifest.permissions.flow, p.manifest.permissions.credential, permanent, p.manifest.permissions.telemetry, p.manifest.permissions.material);
-    if (permanent !== undefined) audit(app, OWNER, permanent ? "plugins.trust.permanent" : "plugins.trust.permanent.off", id, { mode });
+    if (permanent !== undefined) await audit(app, OWNER, permanent ? "plugins.trust.permanent" : "plugins.trust.permanent.off", id, { mode });
     unloadCode(p);
     p.trust = "trusted";
     try {
       if (p.enabled) await loadCode(app, p);
-      if (p.enabled) seedContributions(app, p);
-      if (p.enabled) retryContributions(app, p);
+      if (p.enabled) await seedContributions(app, p);
+      if (p.enabled) await retryContributions(app, p);
     } catch (e) {
       // Code that does not load (or does more than it declares) is not trusted after all.
       unloadCode(p);
@@ -471,12 +472,12 @@ export async function trustPlugin(app: App, id: string, mode: RunMode = "isolate
 }
 
 /** Trust withdrawn: its tools and blocks go away and its services stop at once. */
-export function untrustPlugin(app: App, id: string) {
+export async function untrustPlugin(app: App, id: string) {
   const p = getPlugin(id);
   if (p.source !== "data") throw new HttpError(400, `插件 ${id} 是内置的`);
   setTrust(app, id, null);
   unloadCode(p);
-  replaceSubscriptions(app, id, []);
+  await replaceSubscriptions(app, id, []);
   p.trust = hasCode(p.dir, p.manifest) ? "required" : "none";
   p.specs = readSpecs(p);
   return describePlugin(p);
@@ -516,7 +517,7 @@ export async function setPluginEnabled(app: App, id: string, on: boolean) {
   if (on) disabled.delete(id);
   else disabled.add(id);
   app.config.plugins = { ...app.config.plugins, disabled: [...disabled] };
-  saveConfig(app.config, app.home);
+  await saveConfig(app.config, app.home);
   if (p.enabled !== on) {
     if (!on) await stopDeviceProviders(app, id);
     unloadCode(p);
@@ -525,10 +526,10 @@ export async function setPluginEnabled(app: App, id: string, on: boolean) {
       if (on && (p.trust === "builtin" || p.trust === "trusted")) await loadCode(app, p);
       p.specs = readSpecs(p);
       if (on) {
-        seedSkills(app, p);
-        ensurePluginSpaces(app, p.manifest.id, p.manifest);
-        seedContributions(app, p);
-        retryContributions(app, p);
+        await seedSkills(app, p);
+        await ensurePluginSpaces(app, p.manifest.id, p.manifest);
+        await seedContributions(app, p);
+        await retryContributions(app, p);
       }
     } catch (e) {
       unloadCode(p);
@@ -588,14 +589,14 @@ export function pluginIcon(p: LoadedPlugin) {
 }
 
 /** The owner picks another nav icon for a plugin (a built-in name; empty: back to the manifest's). */
-export function setPluginIcon(app: App, id: string, icon: string) {
+export async function setPluginIcon(app: App, id: string, icon: string) {
   const p = getPlugin(id);
   if (icon && !/^[a-z][a-z0-9-]*$/.test(icon)) throw new HttpError(400, "图标名不对");
   const icons = { ...app.config.plugins.icons };
   if (icon) icons[p.manifest.id] = icon;
   else delete icons[p.manifest.id];
   app.config.plugins = { ...app.config.plugins, icons };
-  saveConfig(app.config, app.home);
+  await saveConfig(app.config, app.home);
   return describePlugin(p);
 }
 
@@ -655,7 +656,7 @@ export async function loadPlugins(app: App, roots?: { dir: string; source: Loade
     if (p) loaded.push({ p, name });
   }
   // What they bring goes in once every plugin's code has run: a pack's flow may name another plugin's object kind.
-  for (const { p, name } of loaded) seedLoaded(app, p, name);
+  for (const { p, name } of loaded) await seedLoaded(app, p, name);
   return listPlugins();
 }
 
@@ -678,12 +679,12 @@ async function loadDir(app: App, dir: string, source: LoadedPlugin["source"], na
     return null;
   }
 }
-function seedLoaded(app: App, p: LoadedPlugin, name: string) {
+async function seedLoaded(app: App, p: LoadedPlugin, name: string) {
   if (!p.enabled) return;
   try {
-    seedSkills(app, p);
-    ensurePluginSpaces(app, p.manifest.id, p.manifest);
-    seedContributions(app, p);
+    await seedSkills(app, p);
+    await ensurePluginSpaces(app, p.manifest.id, p.manifest);
+    await seedContributions(app, p);
   } catch (e) {
     console.warn(`[omem] 跳过插件 ${name}：${(e as Error).message}`);
   }
@@ -701,21 +702,21 @@ export async function reloadLinked(app: App, id: string) {
   const link = readLinks(app)[id];
   const again = link ? await loadDir(app, link.dir, "data", id, true) : null;
   if (again) {
-    seedLoaded(app, again, id);
-    if (again.enabled) retryContributions(app, again);
+    await seedLoaded(app, again, id);
+    if (again.enabled) await retryContributions(app, again);
   }
   const now = plugins.get(id);
-  return now ? describePlugin(now) : null;
+  return now ? await describePlugin(now) : null;
 }
 
 /**
  * A plugin's code came in (turned on, trusted): the flows and rules other packs could not add for want
  * of its object kinds get another try (what was added before, or deleted by the owner, is left alone).
  */
-function retryContributions(app: App, except: LoadedPlugin) {
+async function retryContributions(app: App, except: LoadedPlugin) {
   for (const other of plugins.values()) {
     if (other === except || !other.enabled || (!other.manifest.flows.length && !other.manifest.rules.length)) continue;
-    try { seedContributions(app, other); } catch (e) { console.warn(`[omem] 插件 ${other.manifest.id} 带来的配置没有补上：${(e as Error).message}`); }
+    try { await seedContributions(app, other); } catch (e) { console.warn(`[omem] 插件 ${other.manifest.id} 带来的配置没有补上：${(e as Error).message}`); }
   }
 }
 
@@ -735,7 +736,7 @@ export function pluginWebDir(p: LoadedPlugin) {
 const devPages = (p: LoadedPlugin) => p.source === "builtin" && process.env.OMEM_DEV_PAGES === "1";
 
 /** For the nav and the plugin list: what each one offers. */
-export function describePlugin(p: LoadedPlugin) {
+export async function describePlugin(p: LoadedPlugin) {
   return {
     id: p.manifest.id,
     name: p.manifest.name,
@@ -748,12 +749,12 @@ export function describePlugin(p: LoadedPlugin) {
     linked: p.linked,
     slots: p.slots.map((s) => ({ at: s.at, block: s.block })),
     // Callbacks from outside (hooks.ts): the address without its secret, and whether one is set.
-    hooks: describeHooks(host ?? null, p.manifest.id),
+    hooks: await describeHooks(host ?? null, p.manifest.id),
     space: p.manifest.space?.id ?? null,
-    spaces: describeSpaces(host, p.manifest.id, p.manifest),
+    spaces: await describeSpaces(host, p.manifest.id, p.manifest),
     agents: p.manifest.agents.map((n) => ({ name: `${p.manifest.id}-${n}`, description: p.specs.find((s) => s.name === `${p.manifest.id}-${n}`)?.description ?? "" })),
     skills: p.manifest.skills,
-    ...(host ? broughtBy(host, p) : { flows: [], rules: [], mcp: [], answers: [], outlines: [] }),
+    ...(host ? await broughtBy(host, p) : { flows: [], rules: [], mcp: [], answers: [], outlines: [] }),
     channels: p.channels,
     // own: the plugin's page in a sandboxed frame (built or not yet); otherwise the shell's default page.
     page: p.enabled && p.manifest.page ? { title: p.manifest.page.title, own: hasOwnPage(p), built: !!pluginWebDir(p) || devPages(p) } : null,
@@ -774,7 +775,7 @@ export function describePlugin(p: LoadedPlugin) {
     voice: p.manifest.voice,
     // What it may do, for the owner deciding to trust or keep it.
     // Before its code runs, what the manifest declares.
-    telemetry: host ? describeTelemetry(host, p.manifest) : null,
+    telemetry: host ? await describeTelemetry(host, p.manifest) : null,
     permissions: {
       telemetry: p.manifest.permissions.telemetry,
       tools: p.tools.filter((t) => !t.name.startsWith("plugin_")).map((t) => ({ name: t.name, write: t.write, approval: t.approval })),

@@ -1,3 +1,4 @@
+import { seqEach } from "../../../src/core/seq.ts";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { App } from "../../../src/core/app.ts";
@@ -8,13 +9,13 @@ import { persistChatMessages, type LarkMessage } from "../../../src/adapters/cha
 import "../../../src/adapters/channels/lark/hooks/index.ts";
 
 /** Everything the database says: every text column of every table but the search engine's own, whatever tables there are. */
-export function tablesWith(app: App, word: string, skip: string[] = []): string[] {
+export async function tablesWith(app: App, word: string, skip: string[] = []): Promise<string[]> {
   const out: string[] = [];
-  const tables = all<{ name: string }>(app.db, "select name from sqlite_master where type = 'table' and name not like 'sqlite_%' and name not like '%\\_fts%' escape '\\'").map((t) => t.name);
+  const tables = (await all<{ name: string }>(app.db, "select name from sqlite_master where type = 'table' and name not like 'sqlite_%' and name not like '%\\_fts%' escape '\\'")).map((t) => t.name);
   for (const table of tables.filter((t) => !skip.includes(t))) {
-    const columns = all<{ name: string; type: string }>(app.db, `select name, type from pragma_table_info('${table}')`).filter((c) => !/int|real|blob/i.test(c.type)).map((c) => c.name);
+    const columns = (await all<{ name: string; type: string }>(app.db, `select name, type from pragma_table_info('${table}')`)).filter((c) => !/int|real|blob/i.test(c.type)).map((c) => c.name);
     for (const c of columns) {
-      const n = one<{ n: number }>(app.db, `select count(*) n from "${table}" where cast("${c}" as text) like ?`, `%${word}%`)!.n;
+      const n = (await one<{ n: number }>(app.db, `select count(*) n from "${table}" where cast("${c}" as text) like ?`, `%${word}%`))!.n;
       if (n) out.push(`${table}.${c}`);
     }
   }
@@ -31,7 +32,7 @@ export function filesWith(app: App, word: string, dir = "."): string[] {
   });
 }
 
-export const member = (app: App, id: string, name: string) => { createUser(app, { id, name }); return personalSpaceId(id); };
+export const member = async (app: App, id: string, name: string) => { await createUser(app, { id, name }); return personalSpaceId(id); };
 
 const started = Date.now(), east = 12 - new Date(started).getUTCHours();
 /** A zone where it is about noon as the tests start: what waits for the night (rewrite.ts) must not find it is night already. */
@@ -50,15 +51,15 @@ export function message(chat: string, id: string, text: string, from: { id: stri
 export const mei = { id: "ou_mei", name: "小梅" }, wang = { id: "ou_wang", name: "小王" }, lin = { id: "ou_lin", name: "小林" };
 
 /** One person's copy of a chat, as capture writes it. */
-export function capture(app: App, userId: string, chat: string, messages: LarkMessage[], mode: "p2p" | "group" = "p2p", spaceId = personalSpaceId(userId)) {
+export async function capture(app: App, userId: string, chat: string, messages: LarkMessage[], mode: "p2p" | "group" = "p2p", spaceId = personalSpaceId(userId)) {
   return persistChatMessages(app, { chatId: chat, spaceId, name: mode === "p2p" ? "小王" : "项目 A 群", chat: { mode, kind: mode }, messages, userId: userId === "owner" ? undefined : userId });
 }
 
 /** A finished run and what it recorded. */
-export function finishedRun(app: App, r: { kind: string; user: string; space?: string; title: string; input: Record<string, unknown>; output?: Record<string, unknown>; events?: [string, unknown][]; at?: string }) {
+export async function finishedRun(app: App, r: { kind: string; user: string; space?: string; title: string; input: Record<string, unknown>; output?: Record<string, unknown>; events?: [string, unknown][]; at?: string }) {
   const id = newId("r"), at = r.at ?? now();
-  run(app.db, "insert into runs(id, kind, space_id, status, title, input, output, user_id, created_at, finished_at) values(?,?,?,'done',?,?,?,?,?,?)", id, r.kind, r.space ?? personalSpaceId(r.user), r.title, JSON.stringify(r.input), JSON.stringify(r.output ?? {}), r.user, at, at);
-  (r.events ?? []).forEach(([type, data], i) => run(app.db, "insert into run_events(run_id, seq, at, type, data) values(?,?,?,?,?)", id, i + 1, at, type, JSON.stringify(data)));
+  await run(app.db, "insert into runs(id, kind, space_id, status, title, input, output, user_id, created_at, finished_at) values(?,?,?,'done',?,?,?,?,?,?)", id, r.kind, r.space ?? personalSpaceId(r.user), r.title, JSON.stringify(r.input), JSON.stringify(r.output ?? {}), r.user, at, at);
+  await seqEach(r.events ?? [], ([type, data], i) => run(app.db, "insert into run_events(run_id, seq, at, type, data) values(?,?,?,?,?)", id, i + 1, at, type, JSON.stringify(data)));
   return id;
 }
 
@@ -67,4 +68,4 @@ export function storedFile(app: App, name: string, body: string) {
   writeFileSync(join(app.filesDir, name), body);
   return name;
 }
-export const textOf = (app: App, id: string) => one<{ text: string }>(app.db, "select text from sources where id = ?", id)!.text;
+export const textOf = async (app: App, id: string) => (await one<{ text: string }>(app.db, "select text from sources where id = ?", id))!.text;

@@ -114,7 +114,7 @@ describe("角色小节解析和静态条件", () => {
   });
 
   it("HTTP prepareRun 中 local needs 不满足，工具关闭后 tools needs 不满足，unavailable 正文被过滤", async () => {
-    const app = testApp();
+    const app = await testApp();
     app.baseUrl = "http://127.0.0.1:1";
     app.config.webUrl = "https://8.8.8.8";
     const cfg = app.config.agents.cloudTools;
@@ -125,17 +125,17 @@ describe("角色小节解析和静态条件", () => {
       const nonce = request.prompt.match(/challenge\/([\w-]+)/)![1];
       return { text: fakeCloudReceipt(app, nonce, "header"), agent: "fake", stopReason: "end_turn" };
     }, "owner");
-    confirmProbe(app, "doubao", probe.id, "owner");
+    await confirmProbe(app, "doubao", probe.id, "owner");
     const spec = {
       ...agentSpecSchema.parse({ name: "sample", description: "核对材料", tools: ["search", "stage_report"] }),
       prompt: "## 本地\n<!-- needs: local -->\n本地能力正文\n## 有工具\n<!-- needs: tools -->\n有工具正文\n"
         + "## 不可用\n<!-- tools: search -->\n调用 stage_report\n",
     };
-    const run = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "核对材料" });
+    const run = await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "核对材料" });
     try {
       for (const enabled of [true, false]) {
         cfg.enabled = enabled;
-        const prep = prepareRun(app, { actor: { spec }, profileId: "doubao", spaceId: "personal", runId: run.id, scene: { chat: true } });
+        const prep = await prepareRun(app, { actor: { spec }, profileId: "doubao", spaceId: "personal", runId: run.id, scene: { chat: true } });
         try {
           expect(prep.capabilities.localTools).toBe(false);
           expect(prep.capabilities.omemAccess).toBe(enabled ? "http" : "none");
@@ -143,30 +143,30 @@ describe("角色小节解析和静态条件", () => {
           expect(prep.system).not.toContain("本地能力正文");
           expect(prep.system.includes("有工具正文")).toBe(enabled);
           expect(prep.system).not.toContain("调用 stage_report");
-        } finally { revokeToolToken(prep.token); }
+        } finally { await revokeToolToken(prep.token); }
       }
     } finally { app.db.close(); }
   });
 });
 
 describe("逐槽 predicate 判定", () => {
-  function payload<S extends Slot>(slot: S, app: ReturnType<typeof testApp>): InjectionInput<S> & { localTools: boolean } {
+  function payload<S extends Slot>(slot: S, app: Awaited<ReturnType<typeof testApp>>): InjectionInput<S> & { localTools: boolean } {
     return { slot, app, runId: null, beneficiary: "demo-user", spaceId: "personal", readable: ["personal"], ...input() };
   }
 
-  it.each([true, false])("没有 predicate 只判静态条件，结果 %s", allowed => {
-    const app = testApp();
+  it.each([true, false])("没有 predicate 只判静态条件，结果 %s", async allowed => {
+    const app = await testApp();
     const predicate = vi.fn(() => true);
     registerContextPredicate("sample", "unused", "task", "SampleTaskInput", predicate);
     try {
-      expect(matchesContextCondition({ tools: [[allowed ? "search" : "scan"]] }, "task", payload("task", app))).toBe(allowed);
-      expect(matchesContextCondition({}, "task", payload("task", app))).toBe(true);
+      expect(await matchesContextCondition({ tools: [[allowed ? "search" : "scan"]] }, "task", payload("task", app))).toBe(allowed);
+      expect(await matchesContextCondition({}, "task", payload("task", app))).toBe(true);
       expect(predicate).not.toHaveBeenCalled();
     } finally { app.db.close(); }
   });
 
-  it("同一 predicate ID 的 task/turn 接收不同完整 payload，各自返回 true 和 false", () => {
-    const app = testApp();
+  it("同一 predicate ID 的 task/turn 接收不同完整 payload，各自返回 true 和 false", async () => {
+    const app = await testApp();
     type TaskInput = InjectionInput<"task"> & { localTools: boolean; title: string };
     type TurnInput = InjectionInput<"turn"> & { localTools: boolean; seen: ReadonlySet<string> };
     const taskPredicate: InjectionPredicate<TaskInput> = vi.fn(p => p.title.length > 0);
@@ -177,10 +177,10 @@ describe("逐槽 predicate 判定", () => {
     const task: TaskInput = { ...payload("task", app), title: "项目 A" };
     const turn: TurnInput = { ...payload("turn", app), seen: new Set(["previous"]) };
     try {
-      expect(matchesContextCondition(condition, "task", task)).toBe(true);
-      expect(matchesContextCondition(condition, "turn", turn)).toBe(false);
-      expect(matchesContextCondition(condition, "task", { ...task, title: "" })).toBe(false);
-      expect(matchesContextCondition(condition, "turn", { ...turn, seen: new Set() })).toBe(true);
+      expect(await matchesContextCondition(condition, "task", task)).toBe(true);
+      expect(await matchesContextCondition(condition, "turn", turn)).toBe(false);
+      expect(await matchesContextCondition(condition, "task", { ...task, title: "" })).toBe(false);
+      expect(await matchesContextCondition(condition, "turn", { ...turn, seen: new Set() })).toBe(true);
       expect(taskPredicate).toHaveBeenNthCalledWith(1, task);
       expect(turnPredicate).toHaveBeenNthCalledWith(1, turn);
       expect(vi.mocked(taskPredicate).mock.calls[0][0]).toBe(task);
@@ -192,24 +192,24 @@ describe("逐槽 predicate 判定", () => {
 
   it.each([
     { when: [["background"]] }, { tools: [["scan"]] }, { needs: "local" }, { needs: "tools" },
-  ] satisfies Condition[])("静态条件 %j 为 false 时 predicate 和 renderer 都不调用", condition => {
-    const app = testApp();
+  ] satisfies Condition[])("静态条件 %j 为 false 时 predicate 和 renderer 都不调用", async condition => {
+    const app = await testApp();
     const predicate = vi.fn(() => true);
     const renderer = vi.fn((_input: InjectionInput<"task">) => "正文");
     registerContextPredicate("sample", "sample.condition", "task", "SampleTaskInput", predicate);
     registerContextInjection("sample", "sample.block", "task", "SampleTaskInput", { mode: "sync", render: renderer });
     const p = { ...payload("task", app), localTools: false, tools: new Set<string>() };
     try {
-      const allowed = matchesContextCondition({ ...condition, predicate: "sample.condition" }, "task", p);
-      if (allowed) contextInjection("sample.block", "task")!.value.render(p);
+      const allowed = await matchesContextCondition({ ...condition, predicate: "sample.condition" }, "task", p);
+      if (allowed) await contextInjection("sample.block", "task")!.value.render(p);
       expect(allowed).toBe(false);
       expect(predicate).not.toHaveBeenCalled();
       expect(renderer).not.toHaveBeenCalled();
     } finally { app.db.close(); }
   });
 
-  it("静态条件通过后调用 predicate，false 时跳过 renderer，true 时传同一 payload", () => {
-    const app = testApp();
+  it("静态条件通过后调用 predicate，false 时跳过 renderer，true 时传同一 payload", async () => {
+    const app = await testApp();
     const predicate = vi.fn(() => false);
     const renderer = vi.fn((_input: InjectionInput<"task">) => "正文");
     registerContextPredicate("sample", "sample.condition", "task", "SampleTaskInput", predicate);
@@ -217,24 +217,24 @@ describe("逐槽 predicate 判定", () => {
     const p = payload("task", app);
     const condition: Condition = { when: [["chat"]], tools: [["search"]], needs: "local", predicate: "sample.condition" };
     try {
-      if (matchesContextCondition(condition, "task", p)) contextInjection("sample.block", "task")!.value.render(p);
+      if (await matchesContextCondition(condition, "task", p)) await contextInjection("sample.block", "task")!.value.render(p);
       expect(predicate).toHaveBeenCalledWith(p);
       expect(renderer).not.toHaveBeenCalled();
       predicate.mockReturnValue(true);
-      if (matchesContextCondition(condition, "task", p)) contextInjection("sample.block", "task")!.value.render(p);
+      if (await matchesContextCondition(condition, "task", p)) await contextInjection("sample.block", "task")!.value.render(p);
       expect(renderer).toHaveBeenCalledExactlyOnceWith(p);
       expect(vi.mocked(renderer).mock.calls[0][0]).toBe(p);
     } finally { app.db.close(); }
   });
 
-  it.each([false, true])("当前槽缺 predicate 时拒绝，另一槽有绑定=%s", otherBound => {
-    const app = testApp();
+  it.each([false, true])("当前槽缺 predicate 时拒绝，另一槽有绑定=%s", async otherBound => {
+    const app = await testApp();
     const predicate = vi.fn(() => true);
     if (otherBound) registerContextPredicate("sample", "sample.condition", "task", "SampleTaskInput", predicate);
     const p = payload("turn", app);
     try {
-      expect(() => matchesContextCondition({ predicate: "sample.condition" }, "turn", p)).toThrow(/sample.condition.*turn.*未绑定/);
-      expect(matchesContextCondition({ tools: [["scan"]], predicate: "sample.condition" }, "turn", p)).toBe(false);
+      await expect(() => matchesContextCondition({ predicate: "sample.condition" }, "turn", p)).rejects.toThrow(/sample.condition.*turn.*未绑定/);
+      expect(await matchesContextCondition({ tools: [["scan"]], predicate: "sample.condition" }, "turn", p)).toBe(false);
       expect(predicate).not.toHaveBeenCalled();
     } finally { app.db.close(); }
   });

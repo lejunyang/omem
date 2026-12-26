@@ -43,8 +43,8 @@ export async function larkGuard(ctx: ToolContext, t: LarkTargetArgs) {
     // Where the message is: the bot's own cards and the messages it has seen are recorded here;
     // only others are asked from Feishu (which needs the bot's permission to read messages).
     let actual =
-      one<{ chat_id: string }>(ctx.app.db, "select chat_id from card_interactions where message_id = ? and chat_id is not null order by created_at desc limit 1", t.reply_to)?.chat_id ??
-      one<{ chat_id: string }>(ctx.app.db, "select chat_id from lark_messages where message_id = ?", t.reply_to)?.chat_id;
+      (await one<{ chat_id: string }>(ctx.app.db, "select chat_id from card_interactions where message_id = ? and chat_id is not null order by created_at desc limit 1", t.reply_to))?.chat_id ??
+      (await one<{ chat_id: string }>(ctx.app.db, "select chat_id from lark_messages where message_id = ?", t.reply_to))?.chat_id;
     let why = "";
     if (!actual) {
       const r = await client.im.message.get({ path: { message_id: t.reply_to } }).catch((e: Error) => ((why = e.message), null));
@@ -56,7 +56,7 @@ export async function larkGuard(ctx: ToolContext, t: LarkTargetArgs) {
     chat = actual;
   }
   // No target given: the Feishu conversation this run is answering (its chat_id is not in the prompt).
-  if (!chat && !t.user_id) chat = runLarkChat(ctx) ?? undefined;
+  if (!chat && !t.user_id) chat = await runLarkChat(ctx) ?? undefined;
   const destination = chat ?? t.user_id;
   if (ctx.larkChats === undefined || (ctx.larkChats && !(destination && ctx.larkChats.includes(destination))))
     throw new HttpError(403, `本次任务不能往这个飞书会话发消息${chat ? `（${chat}）` : ""}`);
@@ -151,7 +151,7 @@ export function registerRequestCommandApprovalTool() {
     handler: async (ctx, a) => {
       if (ctx.larkDraft) throw new HttpError(400, "这次任务的飞书消息是草稿模式，不能发审批卡片");
       // Only this card may go to the guest's chat. Other tools keep the token's empty chat list.
-      const guest = ctx.role === "guest" && ctx.runId ? getRun(ctx.app, ctx.runId).input as GuestAsk : undefined;
+      const guest = ctx.role === "guest" && ctx.runId ? (await getRun(ctx.app, ctx.runId)).input as GuestAsk : undefined;
       if (guest?.guestSpec) {
         ctx = { ...ctx, larkChats: [guest.chatId], larkBot: guest.bot };
         if (!a.reply_to && !a.chat_id) a = { ...a, chat_id: guest.chatId };

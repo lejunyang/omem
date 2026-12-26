@@ -1,4 +1,4 @@
-import { stmt, tx, run, type Db } from "../../core/db.ts";
+import { stmt, tx, run, type Db } from "./sync.ts";
 /** On an upgraded database only. The caller runs this in a worker; short transactions yield the writer lock. */
 export function backfillFileRefs(db: Db) {
   for (const table of ["sources", "messages", "lark_messages", "run_events"]) {

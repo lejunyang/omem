@@ -1,3 +1,4 @@
+import { seqMap } from "../../../core/seq.ts";
 import { checkKind } from "../../../kernel/modules/plugins/catalog/formats.ts";
 import { mermaidIssues } from "../checks.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
@@ -21,18 +22,18 @@ export const wikiPromotionProposalKind: ProposalKind = {
     let source, from: Level, targetSpaceId: string;
     if (to.level === "library") {
       // Space → library: lands in the configured library space (409 without one), adopted by settings managers.
-      source = spaceSource(app, spaceId, slug, caller.userId);
-      targetSpaceId = libraryLanding(app, spaceId);
+      source = await spaceSource(app, spaceId, slug, caller.userId);
+      targetSpaceId = await libraryLanding(app, spaceId);
       from = { level: "space", spaceId };
     } else {
-      source = promotionSource(app, spaceId, slug, caller.userId);
-      if (!can(app, caller.userId, "wiki.view", to.spaceId)) throw new HttpError(403, "请选择你能读的目标空间");
+      source = await promotionSource(app, spaceId, slug, caller.userId);
+      if (!await can(app, caller.userId, "wiki.view", to.spaceId)) throw new HttpError(403, "请选择你能读的目标空间");
       targetSpaceId = to.spaceId;
       from = { level: "personal", userId: caller.userId, spaceId };
     }
     const { excerpt, draft, ...inputBody } = content;
-    const body = destinationBody(app, source.spaceId, targetSpaceId, inputBody);
-    const target = promotionTarget(app, targetSpaceId, body.slug);
+    const body = await destinationBody(app, source.spaceId, targetSpaceId, inputBody);
+    const target = await promotionTarget(app, targetSpaceId, body.slug);
     body.meta = { ...body.meta, kind: body.meta.kind ?? target?.meta.kind ?? "page",
       summary: body.meta.summary ?? target?.meta.summary };
     return { ref: { kind: this.id, id: newId("p") }, from, to,
@@ -46,12 +47,12 @@ export const wikiPromotionProposalKind: ProposalKind = {
   },
   list: (app, query, caller) => listVisibleProposals(app, caller, { ...query, kind: "wiki.promote" }),
   read: (app, id, caller) => readProposalDetail(app, caller, { kind: "wiki.promote", id }),
-  visibleTo: (app, userId, proposals) => proposals.map(p =>
-    !isWikiMerge(p.change) || can(app, userId, "wiki.view", p.change.spaceId)),
+  visibleTo: (app, userId, proposals) => seqMap(proposals, async p =>
+    !isWikiMerge(p.change) || await can(app, userId, "wiki.view", p.change.spaceId)),
   decision: (_app, p) => isWikiMerge(p.change) ? { action: "space.manage", spaceId: p.change.spaceId } : promotionDecision(p.to),
   async validate(app, p, caller) {
     if (isWikiMerge(p.change)) return validateMerge(app, p.change, p.to);
-    const { change } = checkedPromotion(app, p);
+    const { change } = await checkedPromotion(app, p);
     const { slug, meta, body } = change.body;
     const issues = [...await mermaidIssues(body), ...await checkKind(app, change.targetSpaceId, caller.userId, meta.kind,
       { slug, title: meta.title, body })];
@@ -65,27 +66,27 @@ export const wikiPromotionProposalKind: ProposalKind = {
   async adopt(app, p) {
     if (isWikiMerge(p.change)) {
       const { spaceId, keep, merge } = p.change;
-      mergePage(app, spaceId, keep, merge, p.ref.id);
+      await mergePage(app, spaceId, keep, merge, p.ref.id);
       return { ...p, resultRefs: [`page:${spaceId}/${keep}`], undoUntil: new Date(Date.now() + 7 * 86400_000).toISOString() };
     }
     // Recheck immediately before the synchronous file write, after the service's async validation.
-    const { change } = checkedPromotion(app, p);
-    const result = writePage(app, change.targetSpaceId, change.body.slug, change.body,
+    const { change } = await checkedPromotion(app, p);
+    const result = await writePage(app, change.targetSpaceId, change.body.slug, change.body,
       { actor: "user", runId: null, replaceAsks: true, message: `user: 晋升 Wiki 页 ${change.targetSpaceId}/${change.body.slug}` });
     return { ...p, resultRefs: [`page:${result.id}`], undoUntil: new Date(Date.now() + 7 * 86400_000).toISOString() };
   },
   async undo(app, p) {
     if (isWikiMerge(p.change)) {
       const { spaceId, keep, merge, mergeCreatedAt } = p.change;
-      restoreMergedPage(app, spaceId, keep, merge, p.ref.id, mergeCreatedAt);
+      await restoreMergedPage(app, spaceId, keep, merge, p.ref.id, mergeCreatedAt);
       return { ...p, state: "withdrawn", resultRefs: [], undoUntil: null };
     }
     const { body, target, targetSpaceId } = wikiPromotionChange.parse(p.change);
-    if (resolveSlug(app, targetSpaceId, body.slug) !== body.slug || readPage(app, targetSpaceId, body.slug).body !== body.body)
+    if (await resolveSlug(app, targetSpaceId, body.slug) !== body.slug || (await readPage(app, targetSpaceId, body.slug)).body !== body.body)
       throw new HttpError(409, "晋升成果已被修改、移动或删除，不能撤销；请在目标空间处理最新版本");
-    if (target) writePage(app, targetSpaceId, target.slug, target, { actor: "user", runId: null, replaceAsks: true,
+    if (target) await writePage(app, targetSpaceId, target.slug, target, { actor: "user", runId: null, replaceAsks: true,
       message: `user: 撤销 Wiki 页合入 ${targetSpaceId}/${target.slug}` });
-    else deletePage(app, targetSpaceId, body.slug);
+    else await deletePage(app, targetSpaceId, body.slug);
     return { ...p, state: "withdrawn", resultRefs: p.resultRefs, undoUntil: null };
   },
   summary: p => ({ text: isWikiMerge(p.change) ? mergeDescription(p.change) : p.title, link: "#/evolution" }),

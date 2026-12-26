@@ -1,3 +1,4 @@
+import { seqFilter } from "../../../core/seq.ts";
 import { beneficiaryFor } from "../../../kernel/identity/run-subjects.ts";
 import { z } from "zod";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
@@ -6,10 +7,10 @@ import { inScope, space, canRead, writeSpace } from "../../../kernel/tools/scope
 import { HttpError, localStamp } from "../../../core/util.ts";
 import { def } from "../../../kernel/tools/registry.ts";
 
-export function itemFor(ctx: ToolContext, id: string) {
+export async function itemFor(ctx: ToolContext, id: string) {
   const userId = beneficiaryFor(ctx);
-  const item = requireItem(ctx.app, id, userId, "write");
-  inScope(ctx, item.spaceId, "事项", "items.edit");
+  const item = await requireItem(ctx.app, id, userId, "write");
+  await inScope(ctx, item.spaceId, "事项", "items.edit");
   if (item.userId !== userId) throw new HttpError(403, "不能使用他人的事项");
   return item.id;
 }
@@ -39,10 +40,10 @@ export function registerRequirementReadTools() {
     }),
     handler: async (ctx, a) => {
       const { reqTree, reqStatuses, getReq, REQ_KIND_LABEL } = await import("../work/requirements.ts");
-      const spaceId = a.under ? space(ctx, getReq(ctx.app, a.under).spaceId) : space(ctx, a.space);
-      const nodes = reqTree(ctx.app, spaceId, { under: a.under, depth: a.depth, tests: a.tests, removed: a.removed });
+      const spaceId = a.under ? await space(ctx, (await getReq(ctx.app, a.under)).spaceId) : await space(ctx, a.space);
+      const nodes = await reqTree(ctx.app, spaceId, { under: a.under, depth: a.depth, tests: a.tests, removed: a.removed });
       if (!nodes.length) return `空间 ${spaceId} 还没有需求树。用 save_requirements 建：先系统 / 模块 / 页面，再在下面加功能和测试点。`;
-      const states = reqStatuses(ctx.app, nodes.map((n) => n.id));
+      const states = await reqStatuses(ctx.app, nodes.map((n) => n.id));
       const label: Record<string, string> = { done: "已实现", partial: "部分实现", missing: "没实现", extra: "需求外" };
       return `空间 ${spaceId} 的需求树：\n` + nodes.map((n) => {
         const st = states.get(n.id);
@@ -59,10 +60,10 @@ export function registerRequirementReadTools() {
     schema: z.object({ id: z.string().describe("需求点 id（q…，或 req:q…）") }),
     handler: async (ctx, a) => {
       const { reqDetail, REQ_KIND_LABEL, REQ_CHANGE_LABEL } = await import("../work/requirements.ts");
-      const d = reqDetail(ctx.app, a.id);
-      space(ctx, d.node.spaceId);
+      const d = await reqDetail(ctx.app, a.id);
+      await space(ctx, d.node.spaceId);
       const n = d.node;
-      const links = d.links.filter(link => !link.other || canRead(ctx, link.other.spaceId));
+      const links = await seqFilter(d.links, async link => !link.other || await canRead(ctx, link.other.spaceId));
       return [
         `# [${REQ_KIND_LABEL[n.kind]} ${n.id}] ${n.title}${n.status !== "active" ? `（${n.status === "removed" ? "已移除" : "已删除"}）` : ""}${n.confirmed ? "" : "（待本人确认）"}`,
         `空间 ${n.spaceId} · 路径：${d.path.map((p) => p.title).join(" / ")} · 第 ${n.version} 版`,
@@ -114,10 +115,10 @@ export function registerSaveRequirementsTool() {
         if (o.op === "restore") return { op: "restore" as const, id: need(o.id, "id"), reason: o.reason };
         return { op: o.op as "link" | "unlink", id: need(o.id, "id"), to: need(o.to, "to"), note: o.note };
       }) as import("../work/requirements.ts").ReqOp[];
-      const r = saveReqs(ctx.app, ops, { by: ctx.actor === "user" ? "user" : "agent", label: ctx.actor === "user" ? "本人" : (ctx.spec ?? ctx.agentProfile ?? ctx.role ?? "agent"), runId: ctx.runId }, {
-        canWrite: (id) => void writeSpace(ctx, id),
-        canRead: (id) => void space(ctx, id),
-        defaultSpace: a.space ? space(ctx, a.space) : ctx.spaceId,
+      const r = await saveReqs(ctx.app, ops, { by: ctx.actor === "user" ? "user" : "agent", label: ctx.actor === "user" ? "本人" : (ctx.spec ?? ctx.agentProfile ?? ctx.role ?? "agent"), runId: ctx.runId }, {
+        canWrite: async (id) => void await writeSpace(ctx, id),
+        canRead: async (id) => void await space(ctx, id),
+        defaultSpace: a.space ? await space(ctx, a.space) : ctx.spaceId,
       });
       const keys = Object.entries(r.keys);
       return `${r.done.map((d) => `- ${d.what}（${d.id}）`).join("\n")}${keys.length ? `\n新节点：${keys.map(([k, id]) => `$${k}=${id}`).join("，")}` : ""}${ctx.actor === "user" ? "" : "\nAgent 写的需求点标为待本人确认。"}`;

@@ -24,8 +24,8 @@ function holdNextPut() {
   };
   return release;
 }
-function start(title = "开始") {
-  expect(cot.startCot(app, "run_test", { chatId: "oc_test", title })).toBe(true);
+async function start(title = "开始") {
+  expect(await cot.startCot(app, "run_test", { chatId: "oc_test", title })).toBe(true);
 }
 const delta = (value: string) => cot.cotEvent(app, "run_test", { type: "text-delta", data: { text: value } });
 const tool = (status: string) => cot.cotEvent(app, "run_test", { type: "tool", data: { id: "tool_test", kind: "read", input: "PRIVATE_ARGS", status } });
@@ -65,7 +65,7 @@ afterEach(() => {
 
 it("drains text arriving during an upload without needing another input event", async () => {
   const release = holdNextPut();
-  start();
+  await start();
   await vi.advanceTimersByTimeAsync(300);
   delta("末尾文字");
   release();
@@ -79,7 +79,7 @@ it("drains text arriving during an upload without needing another input event", 
 
 it("flushes the final delta and closes its reasoning node before finishing an in-flight upload", async () => {
   const release = holdNextPut();
-  start();
+  await start();
   await vi.advanceTimersByTimeAsync(300);
   delta("最后一段");
   cot.finishCot(app, "run_test", true);
@@ -97,7 +97,7 @@ it("flushes the final delta and closes its reasoning node before finishing an in
 
 it("opens a new reasoning node for text arriving while the prior node's END is uploading", async () => {
   const release = holdNextPut();
-  start();
+  await start();
   cot.finishCot(app, "run_test", true);
   await vi.advanceTimersByTimeAsync(300);
   delta("迟到的正文");
@@ -109,7 +109,7 @@ it("opens a new reasoning node for text arriving while the prior node's END is u
 
 it("drains new tools and their results before the terminal event", async () => {
   const release = holdNextPut();
-  start();
+  await start();
   await vi.advanceTimersByTimeAsync(300);
   tool("running");
   cot.finishCot(app, "run_test", true);
@@ -122,7 +122,7 @@ it("drains new tools and their results before the terminal event", async () => {
 });
 
 it("waits for a late tool result and clears the fallback after completion", async () => {
-  start(); tool("running"); cot.finishCot(app, "run_test", true);
+  await start(); tool("running"); cot.finishCot(app, "run_test", true);
   await vi.advanceTimersByTimeAsync(10_000);
   expect(types()).not.toContain("RUN_FINISHED");
   tool("done");
@@ -133,7 +133,7 @@ it("waits for a late tool result and clears the fallback after completion", asyn
 });
 
 it("preserves a failed turn across repeated finish calls and completes it once", async () => {
-  start();
+  await start();
   cot.finishCot(app, "run_test", false);
   cot.finishCot(app, "run_test", true);
   await vi.advanceTimersByTimeAsync(700);
@@ -148,7 +148,7 @@ it("preserves a failed turn across repeated finish calls and completes it once",
 });
 
 it("ends a missing tool result after 30 seconds without renewing the deadline", async () => {
-  start(); tool("running"); cot.finishCot(app, "run_test", true);
+  await start(); tool("running"); cot.finishCot(app, "run_test", true);
   await vi.advanceTimersByTimeAsync(20_000);
   cot.finishCot(app, "run_test", true);
   await vi.advanceTimersByTimeAsync(9999);
@@ -165,7 +165,7 @@ it("ends a missing tool result after 30 seconds without renewing the deadline", 
 
 it("keeps long content and multi-batch uploads ordered while finish arrives", async () => {
   const release = holdNextPut();
-  start("");
+  await start("");
   delta("文".repeat(60_000));
   await vi.advanceTimersByTimeAsync(300);
   delta("结尾"); cot.finishCot(app, "run_test", true);
@@ -183,13 +183,13 @@ it.each(["create", "append", "finish", "complete"])("records %s failures with co
     if (current === phase) throw Object.assign(new Error("PRIVATE_BODY"), { response: { status: 400, data: { code: 41050, msg: "invalid event[2] PRIVATE_BODY", log_id: "TEST_TRACE" } }, config: { headers: { Authorization: "PRIVATE_TOKEN" } } });
     return accepted(r);
   };
-  start("PRIVATE_REASONING"); tool("done"); cot.finishCot(app, "run_test", phase !== "complete");
+  await start("PRIVATE_REASONING"); tool("done"); cot.finishCot(app, "run_test", phase !== "complete");
   await vi.advanceTimersByTimeAsync(700);
   const records = logs();
   expect(records).toContainEqual(expect.objectContaining({ action: "rejected", phase, runId: "run_test", requestSeq: expect.any(Number), httpStatus: 400, code: 41050, logId: "TEST_TRACE", reason: "invalid-data", eventIndex: "2" }));
   if (phase !== "create") expect(records).toContainEqual(expect.objectContaining({ action: "rejected", cotId: "cot_test", messageId: "om_test" }));
   expect(JSON.stringify(records)).not.toMatch(/PRIVATE_|oc_test/);
-  expect(cot.startCot(app, "run_next", { chatId: "oc_test" })).toBe(true);
+  expect(await cot.startCot(app, "run_next", { chatId: "oc_test" })).toBe(true);
   await vi.advanceTimersByTimeAsync(60_000);
   expect(cot.hasCot("run_test")).toBe(false);
 });
@@ -200,31 +200,31 @@ it("recognizes business-response content limits and logs cleanup failures separa
     if (r.method === "DELETE") throw Object.assign(new Error("timeout PRIVATE_BODY"), { code: "ETIMEDOUT" });
     return accepted(r);
   };
-  start();
+  await start();
   await vi.advanceTimersByTimeAsync(300);
   expect(logs()).toContainEqual(expect.objectContaining({ action: "rejected", phase: "append", reason: "content-too-long", logId: "TEST_LIMIT", eventIndex: "3", eventTypes: expect.any(Array), contentBytes: expect.any(Array) }));
   expect(logs()).toContainEqual(expect.objectContaining({ action: "rejected", phase: "cleanup", code: "ETIMEDOUT" }));
   expect(logs()).toContainEqual(expect.objectContaining({ action: "disabled", reason: "content-too-long", cooldownMs: 0 }));
   expect(JSON.stringify(logs())).not.toContain("PRIVATE_");
-  expect(cot.startCot(app, "run_next", { chatId: "oc_test" })).toBe(true);
+  expect(await cot.startCot(app, "run_next", { chatId: "oc_test" })).toBe(true);
 });
 
 it("recalls a broken bubble without reporting task failure or cooling down the next turn", async () => {
   const { testApp } = await import("../../../../helpers.ts");
   const { createRun, getRun } = await import("../../../../../src/kernel/agent/run/runs.ts");
-  const real = testApp();
-  const r = createRun(real, { userId: "owner", kind: "agent", title: "处理消息", input: {} });
+  const real = await testApp();
+  const r = await createRun(real, { userId: "owner", kind: "agent", title: "处理消息", input: {} });
   real.db.prepare("update runs set status='running' where id=?").run(r.id);
   respond = async (req) => {
     if (req.method === "PUT") throw Object.assign(new Error("timeout"), { code: "ECONNABORTED" });
     return accepted(req);
   };
-  cot.startCot(real, r.id, { chatId: "oc_test", title: "处理消息" });
+  await cot.startCot(real, r.id, { chatId: "oc_test", title: "处理消息" });
   await vi.advanceTimersByTimeAsync(300);
   expect(requests.some((req) => req.method === "DELETE" && req.url.endsWith("/messages/om_test"))).toBe(true);
   expect(requests.some((req) => req.url.includes("/complete/"))).toBe(false);
-  expect(getRun(real, r.id)).toMatchObject({ status: "running", error: null, output: { thinkingDelivery: { status: "failed", reason: "timeout" } } });
-  expect(cot.startCot(real, "next", { chatId: "oc_test" })).toBe(true);
+  expect(await getRun(real, r.id)).toMatchObject({ status: "running", error: null, output: { thinkingDelivery: { status: "failed", reason: "timeout" } } });
+  expect(await cot.startCot(real, "next", { chatId: "oc_test" })).toBe(true);
   real.db.close();
 });
 
@@ -234,7 +234,7 @@ it("goes on past a slow update of a bubble that works, and gives it up after thr
     if (r.method === "PUT" && failing > 0) { failing--; throw Object.assign(new Error("timeout of 15000ms exceeded"), { code: "ECONNABORTED" }); }
     return accepted(r);
   };
-  start();
+  await start();
   await vi.advanceTimersByTimeAsync(300);
   failing = 1;
   delta("第二段");
@@ -247,7 +247,7 @@ it("goes on past a slow update of a bubble that works, and gives it up after thr
   expect(logs()).toContainEqual(expect.objectContaining({ action: "timeout-assumed-applied", timeouts: 1 }));
 
   requests = [];
-  expect(cot.startCot(app, "run_slow", { chatId: "oc_test", title: "开始" })).toBe(true);
+  expect(await cot.startCot(app, "run_slow", { chatId: "oc_test", title: "开始" })).toBe(true);
   await vi.advanceTimersByTimeAsync(300);
   failing = 3;
   for (const s of ["一", "二", "三"]) {
@@ -263,7 +263,7 @@ it("sends an update again after a dropped connection instead of recalling a bubb
     if (r.method === "PUT" && failing > 0) { failing--; throw Object.assign(new Error("Client network socket disconnected before secure TLS connection was established"), { code: "ECONNRESET" }); }
     return accepted(r);
   };
-  start();
+  await start();
   await vi.advanceTimersByTimeAsync(300);
   failing = 1;
   delta("第二段");
@@ -278,7 +278,7 @@ it("sends an update again after a dropped connection instead of recalling a bubb
 
   // A connection that stays down: given up after the retries, recalled as before.
   requests = [];
-  expect(cot.startCot(app, "run_down", { chatId: "oc_test", title: "开始" })).toBe(true);
+  expect(await cot.startCot(app, "run_down", { chatId: "oc_test", title: "开始" })).toBe(true);
   await vi.advanceTimersByTimeAsync(300);
   failing = 3;
   cot.cotEvent(app, "run_down", { type: "text-delta", data: { text: "断了" } });
@@ -288,16 +288,16 @@ it("sends an update again after a dropped connection instead of recalling a bubb
 
 it("limits an authority cooldown to the affected chat", async () => {
   respond = async () => ({ code: 41050, msg: "no user authority error" });
-  start();
+  await start();
   await vi.advanceTimersByTimeAsync(300);
-  expect(cot.startCot(app, "same", { chatId: "oc_test" })).toBe(false);
-  expect(cot.startCot(app, "other", { chatId: "oc_other" })).toBe(true);
+  expect(await cot.startCot(app, "same", { chatId: "oc_test" })).toBe(false);
+  expect(await cot.startCot(app, "other", { chatId: "oc_other" })).toBe(true);
   await vi.advanceTimersByTimeAsync(30 * 60_000);
-  expect(cot.startCot(app, "after", { chatId: "oc_test" })).toBe(true);
+  expect(await cot.startCot(app, "after", { chatId: "oc_test" })).toBe(true);
 });
 
 it("a deferred bubble that ends quiet is never created", async () => {
-  expect(cot.startCot(app, "run_test", { chatId: "oc_test", title: "复查", defer: true })).toBe(true);
+  expect(await cot.startCot(app, "run_test", { chatId: "oc_test", title: "复查", defer: true })).toBe(true);
   delta("看了最新窗口，没有变化");
   tool("completed");
   await vi.advanceTimersByTimeAsync(5000);
@@ -308,7 +308,7 @@ it("a deferred bubble that ends quiet is never created", async () => {
 });
 
 it("a deferred bubble with something to say is sent whole and settled before endCot returns", async () => {
-  expect(cot.startCot(app, "run_test", { chatId: "oc_test", title: "复查", defer: true })).toBe(true);
+  expect(await cot.startCot(app, "run_test", { chatId: "oc_test", title: "复查", defer: true })).toBe(true);
   delta("错误率回升");
   tool("completed");
   await vi.advanceTimersByTimeAsync(5000);
@@ -322,7 +322,7 @@ it("a deferred bubble with something to say is sent whole and settled before end
 });
 
 it("a live bubble whose turn ends quiet is recalled", async () => {
-  start();
+  await start();
   delta("查看中");
   await vi.advanceTimersByTimeAsync(1000);
   expect(types()).toContain("RUN_STARTED");
@@ -339,7 +339,7 @@ it("a bubble a restart left open is ended on the next start", async () => {
   const db = new DatabaseSync(":memory:");
   db.exec("create table kv (key text primary key, value text not null); create table runs (id text primary key, status text, quiet integer, output text)");
   const withDb = { db } as unknown as App;
-  expect(cot.startCot(withDb, "run_left", { chatId: "oc_test", title: "开始" })).toBe(true);
+  expect(await cot.startCot(withDb, "run_left", { chatId: "oc_test", title: "开始" })).toBe(true);
   cot.cotEvent(withDb, "run_left", { type: "text-delta", data: { text: "查看中" } });
   await vi.advanceTimersByTimeAsync(1000);
   expect(JSON.parse(String((db.prepare("select value from kv where key = 'lark_cot_open'").get() as { value: string }).value))).toHaveProperty("run_left");
@@ -359,7 +359,7 @@ it("a bubble that ended normally leaves nothing for the next start", async () =>
   const db = new DatabaseSync(":memory:");
   db.exec("create table kv (key text primary key, value text not null); create table runs (id text primary key, status text, quiet integer, output text)");
   const withDb = { db } as unknown as App;
-  expect(cot.startCot(withDb, "run_ok", { chatId: "oc_test", title: "开始" })).toBe(true);
+  expect(await cot.startCot(withDb, "run_ok", { chatId: "oc_test", title: "开始" })).toBe(true);
   cot.cotEvent(withDb, "run_ok", { type: "text-delta", data: { text: "查看中" } });
   await vi.advanceTimersByTimeAsync(1000);
   cot.finishCot(withDb, "run_ok", true);
@@ -385,7 +385,7 @@ async function nextProcess() {
 it("a run that survives the restart goes on in its bubble instead of being shown as failed", async () => {
   const withDb = await restartDb();
   withDb.db.prepare("insert into runs values ('run_on', 'running', 0, '{}')").run();
-  expect(cot.startCot(withDb, "run_on", { chatId: "oc_test", title: "开始" })).toBe(true);
+  expect(await cot.startCot(withDb, "run_on", { chatId: "oc_test", title: "开始" })).toBe(true);
   cot.cotEvent(withDb, "run_on", { type: "text-delta", data: { text: "查看中" } });
   cot.cotEvent(withDb, "run_on", { type: "tool", data: { id: "tool_left", kind: "read", status: "in_progress" } });
   await vi.advanceTimersByTimeAsync(1000);
@@ -400,14 +400,14 @@ it("a run that survives the restart goes on in its bubble instead of being shown
   expect(text()).toContain("重启");
   expect(types()).not.toContain("REASONING_START");
   // The process goes on: the old tool row settles, new nodes never reuse an old id.
-  withDb.events.emit("event", { type: "run-event", runId: "run_on", event: { type: "tool", data: { id: "tool_left", status: "completed" } } });
-  withDb.events.emit("event", { type: "run-event", runId: "run_on", event: { type: "text-delta", data: { text: "接着写" } } });
+  await withDb.events.emit("event", { type: "run-event", runId: "run_on", event: { type: "tool", data: { id: "tool_left", status: "completed" } } });
+  await withDb.events.emit("event", { type: "run-event", runId: "run_on", event: { type: "text-delta", data: { text: "接着写" } } });
   await vi.advanceTimersByTimeAsync(1000);
   expect(types().filter((t) => t === "TOOL_CALL_START")).toHaveLength(0);
   expect(types()).toContain("TOOL_CALL_END");
   for (const e of events().filter((e) => e.event_type === "REASONING_MESSAGE_START")) expect(before.has(JSON.parse(e.content).messageId)).toBe(false);
   withDb.db.prepare("update runs set status = 'done' where id = 'run_on'").run();
-  withDb.events.emit("event", { type: "run", runId: "run_on", status: "done" });
+  await withDb.events.emit("event", { type: "run", runId: "run_on", status: "done" });
   await vi.advanceTimersByTimeAsync(1000);
   expect(types()).toContain("RUN_FINISHED");
   expect(requests.some((r) => r.url.includes("/complete/"))).toBe(false);
@@ -418,18 +418,18 @@ it("a run that survives the restart goes on in its bubble instead of being shown
 it("the turn's own progress claims a bubble taken over after a restart", async () => {
   const withDb = await restartDb();
   withDb.db.prepare("insert into runs values ('run_claim', 'running', 0, '{}')").run();
-  expect(cot.startCot(withDb, "run_claim", { chatId: "oc_test", title: "开始" })).toBe(true);
+  expect(await cot.startCot(withDb, "run_claim", { chatId: "oc_test", title: "开始" })).toBe(true);
   cot.cotEvent(withDb, "run_claim", { type: "text-delta", data: { text: "查看中" } });
   await vi.advanceTimersByTimeAsync(1000);
 
   const next = await nextProcess();
   // Before the start-up sweep: the bubble left open is reused, not a second one created.
-  expect(next.startCot(withDb, "run_claim", { chatId: "oc_test", title: "开始" })).toBe(true);
+  expect(await next.startCot(withDb, "run_claim", { chatId: "oc_test", title: "开始" })).toBe(true);
   await next.closeStaleBubbles(withDb);
   await vi.advanceTimersByTimeAsync(1000);
   expect(requests.filter((r) => r.method === "POST")).toHaveLength(0);
   // Claimed: the shared listener leaves its events to the claimer.
-  withDb.events.emit("event", { type: "run-event", runId: "run_claim", event: { type: "text-delta", data: { text: "不该重复" } } });
+  await withDb.events.emit("event", { type: "run-event", runId: "run_claim", event: { type: "text-delta", data: { text: "不该重复" } } });
   next.cotEvent(withDb, "run_claim", { type: "text-delta", data: { text: "接着写" } });
   await vi.advanceTimersByTimeAsync(1000);
   expect(text()).not.toContain("不该重复");
@@ -440,7 +440,7 @@ it("the turn's own progress claims a bubble taken over after a restart", async (
 it("a run that ended while omem was away gets its bubble finished the way it ended", async () => {
   const withDb = await restartDb();
   withDb.db.prepare("insert into runs values ('run_ended', 'done', 0, '{}')").run();
-  expect(cot.startCot(withDb, "run_ended", { chatId: "oc_test", title: "开始" })).toBe(true);
+  expect(await cot.startCot(withDb, "run_ended", { chatId: "oc_test", title: "开始" })).toBe(true);
   cot.cotEvent(withDb, "run_ended", { type: "text-delta", data: { text: "查看中" } });
   cot.cotEvent(withDb, "run_ended", { type: "tool", data: { id: "tool_left", kind: "read", status: "in_progress" } });
   cot.cotEvent(withDb, "run_ended", { type: "text-delta", data: { text: "还在想" } });
@@ -465,7 +465,7 @@ it("recalls the correct bubble even if its creation is still in flight", async (
     if (request.method === "POST" && !request.url.includes("/complete/")) await held;
     return accepted(request);
   };
-  start();
+  await start();
   await vi.advanceTimersByTimeAsync(300);
   expect(requests.map(r => r.method)).toEqual(["POST"]);
   await cot.recallCot(app, "run_test", "other", "oc_test");

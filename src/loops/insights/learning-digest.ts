@@ -34,25 +34,25 @@ function resultLink(out: string) {
 
 export type LearningDigest = { title: string; body: string; counts: Record<string, number> } | null;
 
-export function learningDigest(app: App, since: string, until = now()): LearningDigest {
+export async function learningDigest(app: App, since: string, until = now()): Promise<LearningDigest> {
   const between = [since, until] as const;
   const builtin: { id: string; text: string }[] = [];
   const add = (id: string, text: string) => builtin.push({ id, text });
   const counts: Record<string, number> = {};
 
   // The sweep: answers read again a day later, and earlier tasks read for nominations.
-  const swept = one<{ n: number }>(app.db, "select count(*) n from reply_outcomes where swept_at >= ? and swept_at < ?", ...between)?.n ?? 0;
-  const backfilled = one<{ n: number }>(app.db, "select coalesce(sum(json_array_length(input, '$.nominate')), 0) n from runs where kind = 'outcome-review' and status = 'done' and json_extract(input, '$.nominate') is not null and finished_at >= ? and finished_at < ?", ...between)?.n ?? 0;
-  const nominated = all<{ kind: NominationKind; n: number }>(app.db, "select kind, count(*) n from distill_nominations where created_at >= ? and created_at < ? group by kind order by n desc", ...between);
-  const settled = all<{ kind: NominationKind; status: string; conclusion: string; result: string | null }>(app.db,
+  const swept = (await one<{ n: number }>(app.db, "select count(*) n from reply_outcomes where swept_at >= ? and swept_at < ?", ...between))?.n ?? 0;
+  const backfilled = (await one<{ n: number }>(app.db, "select coalesce(sum(json_array_length(input, '$.nominate')), 0) n from runs where kind = 'outcome-review' and status = 'done' and json_extract(input, '$.nominate') is not null and finished_at >= ? and finished_at < ?", ...between))?.n ?? 0;
+  const nominated = await all<{ kind: NominationKind; n: number }>(app.db, "select kind, count(*) n from distill_nominations where created_at >= ? and created_at < ? group by kind order by n desc", ...between);
+  const settled = await all<{ kind: NominationKind; status: string; conclusion: string; result: string | null }>(app.db,
     "select kind, status, conclusion, result from distill_nominations where status in ('written','merged') and updated_at >= ? and updated_at < ? order by updated_at desc", ...between);
-  const rejected = one<{ n: number }>(app.db, "select count(*) n from distill_nominations where status = 'rejected' and updated_at >= ? and updated_at < ?", ...between)?.n ?? 0;
+  const rejected = (await one<{ n: number }>(app.db, "select count(*) n from distill_nominations where status = 'rejected' and updated_at >= ? and updated_at < ?", ...between))?.n ?? 0;
   // Whenever nominated: what still waits for a writer, so a writer that falls behind shows.
-  const queued = all<{ kind: NominationKind; n: number }>(app.db, "select kind, count(*) n from distill_nominations where status = 'pending' group by kind order by n desc");
+  const queued = await all<{ kind: NominationKind; n: number }>(app.db, "select kind, count(*) n from distill_nominations where status = 'pending' group by kind order by n desc");
   // The lead check: data lookups and definitions found, looked into before anything is nominated.
-  const leads = all<{ outcome: string; n: number }>(app.db, "select outcome, count(*) n from distill_leads where kind <> 'miss' and settled_at >= ? and settled_at < ? group by outcome order by n desc", ...between);
-  const files = one<{ n: number }>(app.db, "select count(*) n from distill_leads where kind = 'file' and settled_at >= ? and settled_at < ?", ...between)?.n ?? 0;
-  const leadsLeft = one<{ n: number }>(app.db, "select count(*) n from distill_leads where kind <> 'miss' and outcome is null")?.n ?? 0;
+  const leads = await all<{ outcome: string; n: number }>(app.db, "select outcome, count(*) n from distill_leads where kind <> 'miss' and settled_at >= ? and settled_at < ? group by outcome order by n desc", ...between);
+  const files = (await one<{ n: number }>(app.db, "select count(*) n from distill_leads where kind = 'file' and settled_at >= ? and settled_at < ?", ...between))?.n ?? 0;
+  const leadsLeft = (await one<{ n: number }>(app.db, "select count(*) n from distill_leads where kind <> 'miss' and outcome is null"))?.n ?? 0;
   counts.swept = swept;
   counts.nominated = nominated.reduce((n, r) => n + r.n, 0);
   counts.written = settled.length;
@@ -79,7 +79,7 @@ export function learningDigest(app: App, since: string, until = now()): Learning
   }
 
   // Skills, rules, profiles, roles, watches: each change has its notice and can be taken back on 进化.
-  const changes = all<{ id: string; status: string; context: string }>(app.db,
+  const changes = await all<{ id: string; status: string; context: string }>(app.db,
     "select id, status, context from asks where user_id = 'owner' and json_extract(context, '$.handler') = 'behavior-change' and created_at >= ? and created_at < ? order by created_at desc", ...between);
   counts.changes = changes.length;
   if (changes.length) {
@@ -92,10 +92,10 @@ export function learningDigest(app: App, since: string, until = now()): Learning
   }
 
   // Memories the agents wrote, and the ones they replaced or took back.
-  const memories = all<{ kind: string; space_id: string; subject: string; content: string }>(app.db,
+  const memories = await all<{ kind: string; space_id: string; subject: string; content: string }>(app.db,
     "select kind, space_id, subject, content from memories where created_by = 'agent' and created_at >= ? and created_at < ? and status = 'active' order by created_at desc", ...between);
-  const replaced = one<{ superseded: number; retracted: number }>(app.db,
-    "select coalesce(sum(status = 'superseded'), 0) superseded, coalesce(sum(status = 'retracted'), 0) retracted from memories where updated_at >= ? and updated_at < ? and status in ('superseded', 'retracted')", ...between)!;
+  const replaced = (await one<{ superseded: number; retracted: number }>(app.db,
+    "select coalesce(sum(status = 'superseded'), 0) superseded, coalesce(sum(status = 'retracted'), 0) retracted from memories where updated_at >= ? and updated_at < ? and status in ('superseded', 'retracted')", ...between))!;
   counts.memories = memories.length;
   if (memories.length || replaced.superseded || replaced.retracted) {
     const byKind = new Map<string, number>();
@@ -108,7 +108,7 @@ export function learningDigest(app: App, since: string, until = now()): Learning
   }
 
   // Wiki pages the agents wrote: new ones by name, rewrites counted.
-  const pages = all<{ space_id: string; slug: string; first: number; title: string | null }>(app.db,
+  const pages = await all<{ space_id: string; slug: string; first: number; title: string | null }>(app.db,
     `select w.space_id, w.slug, not exists (select 1 from page_writes e where e.space_id = w.space_id and e.slug = w.slug and e.at < ?) first, p.title
        from page_writes w left join pages p on p.id = w.space_id || '/' || w.slug
       where w.actor = 'agent' and w.at >= ? and w.at < ? and coalesce(p.visibility, 'space') <> 'private' group by w.space_id, w.slug, p.title order by max(w.at) desc`, since, ...between);
@@ -120,8 +120,8 @@ export function learningDigest(app: App, since: string, until = now()): Learning
   }
 
   // Cases for the evaluation set.
-  const cases = one<{ mine: number; picked: number }>(app.db,
-    "select coalesce(sum(added_by = 'owner'), 0) mine, coalesce(sum(added_by = 'assistant'), 0) picked from eval_cases where created_at >= ? and created_at < ? and status != 'deleted'", ...between)!;
+  const cases = (await one<{ mine: number; picked: number }>(app.db,
+    "select coalesce(sum(added_by = 'owner'), 0) mine, coalesce(sum(added_by = 'assistant'), 0) picked from eval_cases where created_at >= ? and created_at < ? and status != 'deleted'", ...between))!;
   counts.cases = cases.mine + cases.picked;
   if (counts.cases) add("cases", `**评测集**：新收 ${counts.cases} 道题${cases.picked ? `（助手挑的 ${cases.picked} 道，没有参考答案的可以在[评测集](#/evolution?tab=evals)里补）` : ""}。`);
 
@@ -129,12 +129,12 @@ export function learningDigest(app: App, since: string, until = now()): Learning
   const today = localStamp(until, app.config.timezone).slice(0, 10);
   const yesterday = new Date(Date.parse(`${today}T00:00:00Z`) - 86400_000).toISOString().slice(0, 10);
   const period = normalizeFilters(app, { from: yesterday, to: yesterday });
-  const misses = searchMissSummary(app, { from: period.start, to: period.end });
-  const funnel = searchFunnel(app, { from: period.start, to: until, spaces: null });
-  const checked = one<{ n: number; asks: number; nominated: number; gaps: number }>(app.db, `select count(*) n,
+  const misses = await searchMissSummary(app, { from: period.start, to: period.end });
+  const funnel = await searchFunnel(app, { from: period.start, to: until, spaces: null });
+  const checked = (await one<{ n: number; asks: number; nominated: number; gaps: number }>(app.db, `select count(*) n,
     coalesce(sum(coalesce(json_extract(miss,'$.asksAdded'),0)>0),0) asks,
     coalesce(sum(outcome='nominated'),0) nominated,coalesce(sum(outcome='nothing'),0) gaps
-    from distill_leads where kind='miss' and outcome <> 'skipped' and settled_at>=? and settled_at<?`, period.start, period.end)!;
+    from distill_leads where kind='miss' and outcome <> 'skipped' and settled_at>=? and settled_at<?`, period.start, period.end))!;
   if (checked.n) {
     counts.missChecked = checked.n;
     counts.missAsksAdded = checked.asks;
@@ -162,12 +162,12 @@ export function learningDigest(app: App, since: string, until = now()): Learning
 }
 
 /** The morning schedule: what changed since the last digest (the first time, the last day). */
-export function learningDigestDue(app: App, at = new Date()) {
-  const last = one<{ value: string }>(app.db, "select value from kv where key = ?", KEY)?.value;
+export async function learningDigestDue(app: App, at = new Date()) {
+  const last = (await one<{ value: string }>(app.db, "select value from kv where key = ?", KEY))?.value;
   const since = last && Date.parse(last) > at.getTime() - 7 * 86400_000 ? last : new Date(at.getTime() - 86400_000).toISOString();
   const until = at.toISOString();
-  const digest = learningDigest(app, since, until);
-  run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", KEY, until);
+  const digest = await learningDigest(app, since, until);
+  await run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", KEY, until);
   if (!digest) return null;
   return notifyHost(app, { title: digest.title, body: truncate(digest.body, 3500), link: "#/evolution", urgency: "normal", plain: true });
 }

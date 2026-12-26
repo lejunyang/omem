@@ -17,8 +17,8 @@ const root = fileURLToPath(new URL("../../../../", import.meta.url));
 
 let app: App;
 let printed: string[];
-beforeEach(() => {
-  app = testApp();
+beforeEach(async () => {
+  app = await testApp();
   printed = [];
   vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => void printed.push(args.join(" ")));
   process.exitCode = undefined;

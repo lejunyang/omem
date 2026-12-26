@@ -1,4 +1,5 @@
 // 这次回答用哪份消息模板、写给谁看，为什么。docs/v2/kernel/answer-style.md 第 2 节；选择只写在这里。
+import { seqFilter, seqFlatMap } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
 import { getUser, resolveIdentity, updateUser } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
@@ -12,8 +13,8 @@ declare module "../../modules/extension-points.ts" {
   interface ExtensionPoints {
     /** 群里最近谁在说话、一个人在共享画像里的角色；材料提供（src/context/sources/run-context.ts）。 */
     chatPeople: {
-      speakers(app: App, chatId: string): string[];
-      roles(app: App, openId: string, reader: AnswerReader): string[];
+      speakers(app: App, chatId: string): string[] | Promise<string[]>;
+      roles(app: App, openId: string, reader: AnswerReader): string[] | Promise<string[]>;
     };
   }
 }
@@ -58,13 +59,13 @@ function audienceOfRole(role: string, list: Audience[]): Audience | undefined {
 }
 
 /** 这个人自己选的，或画像里的角色对上的；都没有就是 undefined。 */
-function knownAudience(app: App, person: Person, reader: AnswerReader, list: Audience[]) {
-  const userId = person.userId ?? resolveIdentity(app, "lark", person.openId) ?? undefined;
-  const own = userId ? getUser(app, userId).settings.answers : undefined;
+async function knownAudience(app: App, person: Person, reader: AnswerReader, list: Audience[]) {
+  const userId = person.userId ?? await resolveIdentity(app, "lark", person.openId) ?? undefined;
+  const own = userId ? (await getUser(app, userId)).settings.answers : undefined;
   const picked = list.find(a => a.id === own?.audience);
-  const byRole = () => {
-    const ids = userId ? openIdsOf(app, userId, getUser(app, userId).email) : person.openId ? [person.openId] : [];
-    for (const id of ids) for (const role of extensions("chatPeople").flatMap(people => people.roles(app, id, reader))) {
+  const byRole = async () => {
+    const ids = userId ? await openIdsOf(app, userId, (await getUser(app, userId)).email) : person.openId ? [person.openId] : [];
+    for (const id of ids) for (const role of await seqFlatMap(extensions("chatPeople"), async people => await people.roles(app, id, reader))) {
       const audience = audienceOfRole(role, list);
       if (audience) return audience;
     }
@@ -73,16 +74,16 @@ function knownAudience(app: App, person: Person, reader: AnswerReader, list: Aud
 }
 
 /** 群设置里选的几种；没选就是空。按飞书群记，几个机器人共用一份。 */
-const chatPicks = (app: App, chatId: string, list: Audience[]) => list.filter(a => chatSettings(app, "lark", chatId).audiences?.includes(a.id));
+const chatPicks = (app: App, chatId: string, list: Audience[]) => seqFilter(list, async a => (await chatSettings(app, "lark", chatId)).audiences?.includes(a.id));
 
-function forAsker(app: App, facts: AnswerFacts, person: Person, list: Audience[]): Reason & { extra?: string } {
-  const { userId, extra, picked, byRole } = knownAudience(app, person, facts.reader, list);
+async function forAsker(app: App, facts: AnswerFacts, person: Person, list: Audience[]): Promise<Reason & { extra?: string }> {
+  const { userId, extra, picked, byRole } = await knownAudience(app, person, facts.reader, list);
   if (picked) return { audience: picked, why: "对方在账号页选的", extra };
-  const group = [...new Set(facts.chats.flatMap(chat => chatPicks(app, chat, list)))];
+  const group = [...new Set(await seqFlatMap(facts.chats, chat => chatPicks(app, chat, list)))];
   if (group.length === 1) return { audience: group[0], why: "群设置里选的", extra };
-  const role = byRole();
+  const role = await byRole();
   if (role) return { audience: role, why: "共享画像里的角色", extra };
-  if (userId && isOwner(app, userId)) return { audience: readAnswer(app, "audiences", OWNER_AUDIENCE), why: "主人默认", extra };
+  if (userId && await isOwner(app, userId)) return { audience: readAnswer(app, "audiences", OWNER_AUDIENCE), why: "主人默认", extra };
   return { ...byDefault(app), extra };
 }
 
@@ -93,15 +94,15 @@ function byDefault(app: App): Reason {
 }
 
 /** 群里有哪几种人：群设置选了就用它，没选按最近说话的人；认不出的人不算数。越不懂技术的越靠前。 */
-export function chatAudiences(app: App, chats: string[], reader: AnswerReader): { audiences: Audience[]; why: string } {
+export async function chatAudiences(app: App, chats: string[], reader: AnswerReader): Promise<{ audiences: Audience[]; why: string }> {
   const list = listAnswers(app, "audiences");
   let guessed = false;
-  const found = new Set(chats.flatMap(chat => {
-    const picked = chatPicks(app, chat, list);
+  const found = new Set(await seqFlatMap(chats, async chat => {
+    const picked = await chatPicks(app, chat, list);
     if (picked.length) return picked;
-    const people = extensions("chatPeople").flatMap(p => p.speakers(app, chat)).flatMap(openId => {
-      const { picked: own, byRole } = knownAudience(app, { openId }, reader, list);
-      return own ?? byRole() ?? [];
+    const people = await seqFlatMap(await seqFlatMap(extensions("chatPeople"), async p => await p.speakers(app, chat)), async openId => {
+      const { picked: own, byRole } = await knownAudience(app, { openId }, reader, list);
+      return own ?? await byRole() ?? [];
     });
     guessed ||= !!people.length;
     return people;
@@ -110,7 +111,7 @@ export function chatAudiences(app: App, chats: string[], reader: AnswerReader): 
   return { audiences: [...found].sort((a, b) => a.plain - b.plain), why: guessed ? "群里说话的人的画像" : "群设置里选的" };
 }
 
-export function chooseAnswer(app: App, facts: AnswerFacts): AnswerStyle {
+export async function chooseAnswer(app: App, facts: AnswerFacts): Promise<AnswerStyle> {
   const gone: string[] = [];
   /** 靠前的地方先算；选的那一份已经删掉了就往下一级退。 */
   const picked = (key: "id" | "doc", label: string) => {
@@ -125,8 +126,8 @@ export function chooseAnswer(app: App, facts: AnswerFacts): AnswerStyle {
   const message = picked("id", "消息模板"), doc = picked("doc", "文档模板");
   const template = message?.found ?? readAnswer(app, "templates", DEFAULT_TEMPLATE), by = message?.by ?? "默认";
   const asked = facts.asker ?? (facts.chats.length ? undefined : { userId: facts.reader.userId });
-  const one = asked && forAsker(app, facts, asked, listAnswers(app, "audiences"));
-  const { audiences, why } = one ? { audiences: [one.audience], why: one.why } : chatAudiences(app, facts.chats, facts.reader);
+  const one = asked && await forAsker(app, facts, asked, listAnswers(app, "audiences"));
+  const { audiences, why } = one ? { audiences: [one.audience], why: one.why } : await chatAudiences(app, facts.chats, facts.reader);
   const [first, ...rest] = audiences.map(a => a.name);
   return {
     template, ...(doc ? { document: doc.found } : {}), audiences, ...(one?.extra ? { extra: one.extra } : {}),
@@ -137,30 +138,30 @@ export function chooseAnswer(app: App, facts: AnswerFacts): AnswerStyle {
 // ---- 自己的选择 -------------------------------------------------------------
 
 /** 账号页那一项：选了什么，没选时现在按哪一种、为什么。 */
-export function answerPreference(app: App, userId: string) {
-  const { audience = null, extra = "" } = getUser(app, userId).settings.answers ?? {};
-  const now = forAsker(app, { picks: [], chats: [], reader: { userId } }, { userId }, listAnswers(app, "audiences"));
+export async function answerPreference(app: App, userId: string) {
+  const { audience = null, extra = "" } = (await getUser(app, userId)).settings.answers ?? {};
+  const now = await forAsker(app, { picks: [], chats: [], reader: { userId } }, { userId }, listAnswers(app, "audiences"));
   return { audience, extra, effective: { id: now.audience.id, name: now.audience.name, why: now.why } };
 }
 
-export function saveAnswerPreference(app: App, userId: string, input: { audience?: string | null; extra?: string }) {
+export async function saveAnswerPreference(app: App, userId: string, input: { audience?: string | null; extra?: string }) {
   requireAudience(app, input.audience);
-  const own = { ...getUser(app, userId).settings.answers, ...input };
-  updateUser(app, userId, { settings: { answers: own.audience || own.extra ? { ...(own.audience ? { audience: own.audience } : {}), ...(own.extra ? { extra: own.extra } : {}) } : null } });
+  const own = { ...(await getUser(app, userId)).settings.answers, ...input };
+  await updateUser(app, userId, { settings: { answers: own.audience || own.extra ? { ...(own.audience ? { audience: own.audience } : {}), ...(own.extra ? { extra: own.extra } : {}) } : null } });
   return answerPreference(app, userId);
 }
 
 // ---- 群的选择 ---------------------------------------------------------------
 
 /** 群页面那一项：选了哪几种，没选时推出来的是哪几种、凭什么。 */
-export function chatAnswers(app: App, chatId: string, userId: string) {
-  const { audiences, why } = chatAudiences(app, [chatId], { userId });
-  return { audiences: chatSettings(app, "lark", chatId).audiences ?? [], effective: { audiences: audiences.map(({ id, name }) => ({ id, name })), why } };
+export async function chatAnswers(app: App, chatId: string, userId: string) {
+  const { audiences, why } = await chatAudiences(app, [chatId], { userId });
+  return { audiences: (await chatSettings(app, "lark", chatId)).audiences ?? [], effective: { audiences: audiences.map(({ id, name }) => ({ id, name })), why } };
 }
 
-export function saveChatAnswers(app: App, chatId: string, userId: string, audiences: string[]) {
+export async function saveChatAnswers(app: App, chatId: string, userId: string, audiences: string[]) {
   for (const id of audiences) requireAudience(app, id);
   if (!/^oc_[\w-]+$/.test(chatId)) throw new HttpError(400, "只能给飞书群设置");
-  setChatSettings(app, "lark", chatId, { audiences: audiences.length ? [...new Set(audiences)] : undefined });
+  await setChatSettings(app, "lark", chatId, { audiences: audiences.length ? [...new Set(audiences)] : undefined });
   return chatAnswers(app, chatId, userId);
 }

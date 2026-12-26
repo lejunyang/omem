@@ -10,11 +10,11 @@ import * as cliPath from "../../../../../src/adapters/channels/lark/lark-cli-pat
 import { syncModules } from "../../../../../src/kernel/modules/host.ts";
 import { testApp } from "../../../../helpers.ts";
 
-let app: ReturnType<typeof testApp>, root: string, home: string, guarded: string;
+let app: Awaited<ReturnType<typeof testApp>>, root: string, home: string, guarded: string;
 let installed: { root: string; binary: string; script: string };
 
-beforeEach(() => {
-  app = testApp();
+beforeEach(async () => {
+  app = await testApp();
   root = realpathSync(mkdtempSync(join(tmpdir(), "command-channel-")));
   home = join(root, "home");
   guarded = join(root, "bin/sandbox/bin/guarded");
@@ -48,7 +48,7 @@ it.skipIf(process.platform === "win32")("沙箱经命令名选择扩展点，挂
   expect(unrelated).not.toHaveBeenCalled();
 });
 
-it.skipIf(process.platform === "win32")("执行器经命令名选择扩展点，挂载、登录目录、PATH 与原计划相同", () => {
+it.skipIf(process.platform === "win32")("执行器经命令名选择扩展点，挂载、登录目录、PATH 与原计划相同", async () => {
   const handler = points.commandMountHandlers().find(entry => entry.command === "lark-cli")!;
   const installation = vi.spyOn(handler, "installation");
   const unrelated = vi.fn();
@@ -57,7 +57,7 @@ it.skipIf(process.platform === "win32")("执行器经命令名选择扩展点，
   mkdirSync(config); mkdirSync(state, { recursive: true });
   const profile = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/sh",
     env: { LARKSUITE_CLI_USER_ACCESS_TOKEN: "fixture-token" } });
-  const plan = executorMounts(app, "owner", { profile, workspace: { ro: [], rw: [] } },
+  const plan = await executorMounts(app, "owner", { profile, workspace: { ro: [], rw: [] } },
     { command: "lark-cli", args: [], cwd: home }, undefined, false, false);
   expect(plan).toEqual({ home, ro: [dirname(dirname(process.execPath)), installed.binary], rw: [config, state], file: installed.binary,
     env: { HOME: home, PATH: [dirname(process.execPath), "/usr/local/bin", "/usr/bin", "/bin"].join(":"),
@@ -66,13 +66,13 @@ it.skipIf(process.platform === "win32")("执行器经命令名选择扩展点，
   expect(unrelated).not.toHaveBeenCalled();
 });
 
-it.skipIf(process.platform === "win32")("模块开启但依赖未安装，两个挂载入口保留原安装错误", () => {
+it.skipIf(process.platform === "win32")("模块开启但依赖未安装，两个挂载入口保留原安装错误", async () => {
   const error = new Error("未安装 @larksuite/cli；请重新安装 omem 依赖");
   vi.mocked(cliPath.larkCliInstallation).mockImplementation(() => { throw error; });
   expect(() => commandMounts(guarded, "")).toThrow(error);
   const profile = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/sh" });
-  expect(() => executorMounts(app, "owner", { profile, workspace: { ro: [], rw: [] } },
-    { command: "lark-cli", args: [], cwd: home }, undefined, false, false)).toThrow(error);
+  await expect(() => executorMounts(app, "owner", { profile, workspace: { ro: [], rw: [] } },
+    { command: "lark-cli", args: [], cwd: home }, undefined, false, false)).rejects.toThrow(error);
 });
 
 it.skipIf(process.platform === "win32")("模块关闭时沙箱入口保留未安装依赖异常，重新开启恢复原挂载", () => {
@@ -85,19 +85,19 @@ it.skipIf(process.platform === "win32")("模块关闭时沙箱入口保留未安
   expect(commandMounts(guarded, "")).toEqual(expected);
 });
 
-it.skipIf(process.platform === "win32")("模块关闭时执行器保留未安装依赖异常，重新开启恢复原挂载", () => {
+it.skipIf(process.platform === "win32")("模块关闭时执行器保留未安装依赖异常，重新开启恢复原挂载", async () => {
   const profile = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/sh" });
   const scope = { profile, workspace: { ro: [], rw: [] } }, call = { command: "lark-cli", args: [], cwd: home };
-  const expected = executorMounts(app, "owner", scope, call, undefined, false, false);
+  const expected = await executorMounts(app, "owner", scope, call, undefined, false, false);
   vi.mocked(cliPath.larkCliInstallation).mockClear();
   syncModules({ modules: { disabled: ["lark"] } });
-  expect(() => executorMounts(app, "owner", scope, call, undefined, false, false)).toThrow("未安装 @larksuite/cli；请重新安装 omem 依赖");
+  await expect(() => executorMounts(app, "owner", scope, call, undefined, false, false)).rejects.toThrow("未安装 @larksuite/cli；请重新安装 omem 依赖");
   expect(cliPath.larkCliInstallation).not.toHaveBeenCalled();
   syncModules({ modules: { disabled: [] } });
-  expect(executorMounts(app, "owner", scope, call, undefined, false, false)).toEqual(expected);
+  expect(await executorMounts(app, "owner", scope, call, undefined, false, false)).toEqual(expected);
 });
 
-it.skipIf(process.platform === "win32")("PATH 上的程序是链接、目标经过链接的目录（HOME 经链接到达）：执行器里补同样的链接", () => {
+it.skipIf(process.platform === "win32")("PATH 上的程序是链接、目标经过链接的目录（HOME 经链接到达）：执行器里补同样的链接", async () => {
   // bin/tool -> <root>/linked/py/bin/tool, with <root>/linked -> <root>/data (a HOME such as /home/me -> /data/home/me).
   const bin = join(root, "bin/local"), real = join(root, "data/py/bin");
   mkdirSync(bin, { recursive: true }); mkdirSync(real, { recursive: true });
@@ -106,7 +106,7 @@ it.skipIf(process.platform === "win32")("PATH 上的程序是链接、目标经�
   symlinkSync(join(root, "linked/py/bin/tool"), join(bin, "tool"));
   vi.stubEnv("PATH", bin);
   const profile = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/sh" });
-  const plan = executorMounts(app, "owner", { profile, workspace: { ro: [bin, join(root, "data/py")], rw: [] } },
+  const plan = await executorMounts(app, "owner", { profile, workspace: { ro: [bin, join(root, "data/py")], rw: [] } },
     { command: "tool", args: [], cwd: home }, undefined, false, false);
   expect(plan.file).toBe(join(bin, "tool"));
   expect(plan.links).toEqual([{ path: join(root, "linked"), target: join(root, "data") }]);
@@ -166,7 +166,7 @@ it.skipIf(process.platform === "win32")("aad 和 git 一样另挂一份到 /tmp/
 });
 
 
-it.skipIf(process.platform === "win32")("版本管理器的转发程序换成它指向的真实命令，不挂载转发程序或管理器的整个数据目录", () => {
+it.skipIf(process.platform === "win32")("版本管理器的转发程序换成它指向的真实命令，不挂载转发程序或管理器的整个数据目录", async () => {
   const data = join(root, "osdk"), shims = join(data, "shims"), prefix = join(data, "global/npm");
   const file = join(prefix, "lib/node_modules/sample-tool/bin.js"), bin = join(prefix, "bin/sample-tool");
   const shim = join(root, "manager/osdk-shim");
@@ -180,7 +180,7 @@ it.skipIf(process.platform === "win32")("版本管理器的转发程序换成它
   const profile = agentProfileSchema.parse({ id: "fixture", command: process.execPath, transport: "acp" });
   const scope = { profile, workspace: { ro: [], rw: [] } };
   const call = { command: "sample-tool", args: [], cwd: home };
-  const plan = executorMounts(app, "owner", scope, call, undefined, false, false);
+  const plan = await executorMounts(app, "owner", scope, call, undefined, false, false);
   expect(plan.file).toBe(bin);
   expect(plan.ro).toContain(file);
   expect(plan.ro).toContain(join(prefix, "lib/node_modules"));
@@ -192,15 +192,15 @@ it.skipIf(process.platform === "win32")("版本管理器的转发程序换成它
   mkdirSync(systemBin);
   writeFileSync(join(systemBin, "sample-tool"), "#!/bin/sh\necho old\n", { mode: 0o755 });
   vi.stubEnv("PATH", [shims, systemBin].join(":"));
-  expect(executorMounts(app, "owner", scope, call, undefined, false, false).file).toBe(bin);
+  expect((await executorMounts(app, "owner", scope, call, undefined, false, false)).file).toBe(bin);
   vi.stubEnv("PATH", shims);
   // A global launcher is not a grant to arbitrary files outside its install.
   rmSync(bin);
   symlinkSync(shim, bin);
-  expect(() => executorMounts(app, "owner", scope, call, undefined, false, false)).toThrow("宿主没有安装命令");
+  await expect(() => executorMounts(app, "owner", scope, call, undefined, false, false)).rejects.toThrow("宿主没有安装命令");
 });
 
-it.skipIf(process.platform === "win32")("装在某个 Python 环境里的命令：带上那一份环境，不带管理器的整个目录", () => {
+it.skipIf(process.platform === "win32")("装在某个 Python 环境里的命令：带上那一份环境，不带管理器的整个目录", async () => {
   const data = join(root, "sdk"), shims = join(data, "shims"), manager = join(root, "manager/osdk");
   const shim = join(dirname(manager), "osdk-shim");
   const current = join(data, "installs/python/current"), launcher = join(current, "bin/fixture-python-cli");
@@ -214,7 +214,7 @@ it.skipIf(process.platform === "win32")("装在某个 Python 环境里的命令�
   const profile = agentProfileSchema.parse({ id: "fixture", command: process.execPath, transport: "acp" });
   const scope = { profile, workspace: { ro: [], rw: [] } };
   const call = { command: "fixture-python-cli", args: [], cwd: home };
-  const plan = executorMounts(app, "owner", scope, call, undefined, false, false);
+  const plan = await executorMounts(app, "owner", scope, call, undefined, false, false);
   expect(plan.file).toBe(launcher);
   expect(plan.ro).toContain(current);
   expect(plan.ro).not.toContain(data);
@@ -222,8 +222,8 @@ it.skipIf(process.platform === "win32")("装在某个 Python 环境里的命令�
   expect(plan.env.PATH?.split(":")[0]).toBe(join(current, "bin"));
   // A direct PATH entry for the same launcher also mounts the active Python dependencies.
   vi.stubEnv("PATH", join(current, "bin"));
-  const direct = executorMounts(app, "owner", scope, call, undefined, false, false);
+  const direct = await executorMounts(app, "owner", scope, call, undefined, false, false);
   expect(direct.ro).toContain(current);
   // A manager may never authorize an Agent-writable runtime root.
-  expect(() => executorMounts(app, "owner", { profile, workspace: { ro: [], rw: [current] } }, call, undefined, false, false)).toThrow();
+  await expect(() => executorMounts(app, "owner", { profile, workspace: { ro: [], rw: [current] } }, call, undefined, false, false)).rejects.toThrow();
 });

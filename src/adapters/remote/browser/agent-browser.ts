@@ -1,3 +1,4 @@
+import { dbLater } from "../../../core/db.ts";
 import type { DesktopViewer } from "../../../kernel/agent/commands/desktop-executor.ts";
 import { constants } from "node:fs";
 import { open, realpath } from "node:fs/promises";
@@ -43,7 +44,7 @@ export async function registerAgentBrowser(app: App, opts: {
   const socket = new WebSocket(address + "/devtools/page/" + opts.pageId, { handshakeTimeout: 5000, maxPayload: 1 << 20 });
   let sessionId: string | undefined;
   let launchArgs: string[] = [];
-  const ended = () => { if (sessionId) void closeSession(app, sessionId); };
+  const ended = () => { if (sessionId) dbLater(() => closeSession(app, sessionId!)); };
   socket.on("error", ended).on("close", ended);
   try {
     await new Promise<void>((ok, fail) => {
@@ -85,7 +86,7 @@ export async function registerAgentBrowser(app: App, opts: {
         const id = session.id;
         opts.onRunEnd(() => releaseAgentBrowser(app, id, () => closeBrowserAt(port)));
       }
-      addRunEvent(app, opts.runId, "status", { text: "已打开远程浏览器", sessionId, link: `#/remote/${sessionId}` });
+      await addRunEvent(app, opts.runId, "status", { text: "已打开远程浏览器", sessionId, link: `#/remote/${sessionId}` });
     }
     return { id: session.id };
   } catch (e) {

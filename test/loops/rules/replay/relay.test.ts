@@ -11,11 +11,11 @@ import * as notifications from "../../../../src/kernel/asks/notify.ts";
 import { testApp, testHome } from "../../../helpers.ts";
 
 it("回放的通用模型中转遇到 401 只记 P3 用量，不通知、不暂停密钥", async () => {
-  const app = testApp(testHome({ ai: { providers: [{ id: "demo", kind: "openai", backends: ["codex"] }] } }));
+  const app = await testApp(await testHome({ ai: { providers: [{ id: "demo", kind: "openai", backends: ["codex"] }] } }));
   const server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
   try {
     setKey(app.home, "demo", "demo-key");
-    vi.spyOn(availability, "backendAvailable").mockImplementation((...args) => args[0].id === "codex@demo");
+    vi.spyOn(availability, "backendAvailable").mockImplementation(async (...args) => args[0].id === "codex@demo");
     const notify = vi.spyOn(notifications, "notifyHost").mockImplementation(() => { throw new Error("回放发了通知"); });
     const upstream = vi.fn(async () => Response.json({ error: { code: "invalid_api_key" } }, { status: 401 }));
     setRelayFetchForTests(upstream);
@@ -34,9 +34,9 @@ it("回放的通用模型中转遇到 401 只记 P3 用量，不通知、不暂�
     expect(upstream).toHaveBeenCalledTimes(1);
     expect(statuses).toEqual([401]);
     expect(notify).not.toHaveBeenCalled();
-    expect(keyPaused(app, "demo")).toBeNull();
+    expect(await keyPaused(app, "demo")).toBeNull();
     expect(relayStats(app, "demo")).toBeNull();
-    expect(all(app.db, "select site, task, lane, sends from model_sends")).toEqual([
+    expect(await all(app.db, "select site, task, lane, sends from model_sends")).toEqual([
       { site: "oneoff", task: "rule-judge-replay", lane: "P3", sends: 1 },
     ]);
   } finally {

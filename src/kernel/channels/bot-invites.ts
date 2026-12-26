@@ -16,7 +16,7 @@ export type BotInvites = {
   /** 用这个人的身份把机器人拉进群：`pending` 是在等群管理员批准。没成就抛出原因。 */
   invite(app: App, userId: string, chatId: string): Promise<"joined" | "pending">;
   /** 群的内容从现在起归到这个空间。 */
-  bind(app: App, chatId: string, spaceId: string): void;
+  bind(app: App, chatId: string, spaceId: string): unknown;
   /** 由机器人建一个群，`userId` 当群主。`key` 相同的只建一个。 */
   create(app: App, userId: string, name: string, key: string): Promise<{ chatId: string; name: string }>;
 };

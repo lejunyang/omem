@@ -1,9 +1,10 @@
+import { seqFilter } from "../../core/seq.ts";
 import { runAudience } from "../../kernel/identity/permissions.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { visibleProposalSource } from "../../context/profiles/proposals/list.ts";
 import { embeddingId } from "../../context/search/vectors/embedding-index.ts";
 import type { App } from "../../core/app.ts";
-import { all, one, run } from "../../core/db.ts";
+import { all, one, run, dbTurn } from "../../core/db.ts";
 import { roleNames } from "../../core/config.ts";
 import { notifyHost } from "../../kernel/asks/notify.ts";
 import { json } from "../../core/util.ts";
@@ -20,12 +21,12 @@ export type SkillCandidate = { id: string; name: string; description: string; te
  * text is the owner's own hand, or one from before skills took effect when saved). A skill an agent
  * saves is in use at once, so there are no drafts to try; a draft is a skill somebody switched off.
  */
-export function skillCandidates(app: App): SkillCandidate[] {
+export async function skillCandidates(app: App): Promise<SkillCandidate[]> {
   const mounts = listAgentSpecs(app, { includeDrafts: true }).map((s) => s.name);
   mounts.push(...roleNames);
   const proposals: SkillCandidate[] = [];
-  const source = visibleProposalSource(runAudience(app, hostAccount(app).userId));
-  for (const p of all<{ id: string; target: string; body: string }>(app.db,
+  const source = visibleProposalSource(await runAudience(app, (await hostAccount(app)).userId));
+  for (const p of await all<{ id: string; target: string; body: string }>(app.db,
     `select id, target, body from profile_proposals p where kind = 'skill' and status = 'pending' and ${source.sql} order by created_at, id`, ...source.params)) {
     if (!mounts.includes(p.target)) continue;
     const s = proposalContent.skill.safeParse(json(p.body, {}));
@@ -34,18 +35,18 @@ export function skillCandidates(app: App): SkillCandidate[] {
   return proposals;
 }
 
-export function skillTally(app: App, id: string) {
-  const r = one<{ wins: number; losses: number; adopted: number }>(app.db,
+export async function skillTally(app: App, id: string) {
+  const r = (await one<{ wins: number; losses: number; adopted: number }>(app.db,
     `select coalesce(sum(effect = 'helped'), 0) wins, coalesce(sum(effect = 'hurt'), 0) losses,
-      coalesce(max(effect = 'adopt'), 0) adopted from replay_effects where target_kind = 'skill' and target_id = ? and status = 'applied'`, id)!;
+      coalesce(max(effect = 'adopt'), 0) adopted from replay_effects where target_kind = 'skill' and target_id = ? and status = 'applied'`, id))!;
   return { wins: r.wins, losses: r.losses, adopted: !!r.adopted };
 }
 
 /** A materialized skill keeps the verdict of the proposal that created it visible on its page. */
-export function skillDisplayTally(app: App, name: string) {
-  const tally = skillTally(app, `skill:${name}`);
-  for (const p of all<{ id: string }>(app.db, "select id from profile_proposals where kind = 'skill' and status = 'applied' and json_extract(body, '$.name') = ?", name)) {
-    const t = skillTally(app, `proposal:${p.id}`);
+export async function skillDisplayTally(app: App, name: string) {
+  const tally = await skillTally(app, `skill:${name}`);
+  for (const p of await all<{ id: string }>(app.db, "select id from profile_proposals where kind = 'skill' and status = 'applied' and json_extract(body, '$.name') = ?", name)) {
+    const t = await skillTally(app, `proposal:${p.id}`);
     tally.wins += t.wins;
     tally.losses += t.losses;
     tally.adopted ||= t.adopted;
@@ -53,8 +54,8 @@ export function skillDisplayTally(app: App, name: string) {
   return tally;
 }
 
-export function skillTried(app: App, id: string, runId?: string) {
-  return !!one(app.db, `select 1 from replays where axis = 'K1' and status != 'failed' and json_extract(variant, '$.candidateId') = ?${runId ? " and base_run_id = ?" : ""} limit 1`, id, ...(runId ? [runId] : []));
+export async function skillTried(app: App, id: string, runId?: string) {
+  return !!await one(app.db, `select 1 from replays where axis = 'K1' and status != 'failed' and json_extract(variant, '$.candidateId') = ?${runId ? " and base_run_id = ?" : ""} limit 1`, id, ...(runId ? [runId] : []));
 }
 
 /** A candidate's name and description do not change between the questions of one night: embedded once. */
@@ -63,16 +64,17 @@ function vectorOf(app: App, text: string, spaceId: string) {
   const key = `${app.home}:${spaceId}:${embeddingId(app.config)}:${text}`;
   if (!vectors.has(key)) {
     if (vectors.size >= 200) vectors.clear();
-    vectors.set(key, embedQuery(app, text, "query", [spaceId]).then((v) => (v ? [...v] : null)).catch(() => null));
+    vectors.set(key, dbTurn(() => embedQuery(app, text, "query", [spaceId])).then((v) => (v ? [...v] : null)).catch(() => null));
   }
   return vectors.get(key)!;
 }
 
 /** Query vectors on both sides; if no model is available use the existing bigram measure. */
-export async function fittingSkills(app: App, q: { question: string; spec: string | null; run: { id: string } }, candidates = skillCandidates(app)) {
-  const eligible = candidates.filter((s) => (!s.owners.length || s.owners.includes(q.spec ?? "assistant")) && !skillTried(app, s.id, q.run.id));
+export async function fittingSkills(app: App, q: { question: string; spec: string | null; run: { id: string } }, candidatesGiven?: Awaited<ReturnType<typeof skillCandidates>>) {
+  const candidates = candidatesGiven === undefined ? await skillCandidates(app) : candidatesGiven;
+  const eligible = await seqFilter(candidates, async (s) => (!s.owners.length || s.owners.includes(q.spec ?? "assistant")) && !await skillTried(app, s.id, q.run.id));
   if (!eligible.length) return [];
-  const spaceId = one<{space_id: string}>(app.db, "select space_id from runs where id=?", q.run.id)?.space_id ?? "personal";
+  const spaceId = (await one<{space_id: string}>(app.db, "select space_id from runs where id=?", q.run.id))?.space_id ?? "personal";
   const vector = await embedQuery(app, q.question, "query", [spaceId]).catch(() => null);
   const out: (SkillCandidate & { score: number })[] = [];
   for (const s of eligible) {
@@ -94,24 +96,24 @@ export async function fittingSkills(app: App, q: { question: string; spec: strin
  * unless it would replace a text that is the owner's own hand: then its wins are shown and the owner
  * decides. Two losses and no win: declined. State transitions make repeated application silent.
  */
-export function decideSkill(app: App, id: string, replayId: string, markAdopted: () => void) {
-  const candidate = skillCandidates(app).find((s) => s.id === id);
+export async function decideSkill(app: App, id: string, replayId: string, markAdopted: () => unknown) {
+  const candidate = (await skillCandidates(app)).find((s) => s.id === id);
   if (!candidate) return;
-  const { wins, losses } = skillTally(app, id);
+  const { wins, losses } = await skillTally(app, id);
   const threshold = app.config.replay.skills.adoptAfter;
   if (threshold > 0 && wins >= threshold && wins > losses) {
-    if (findSkill(app, candidate.name) && (skillEditedByOwner(app, candidate.name) || skillHeld(app, candidate.name))) return;
+    if (findSkill(app, candidate.name) && (await skillEditedByOwner(app, candidate.name) || skillHeld(app, candidate.name))) return;
     try {
-      applyProposal(app, id.slice(9), { replayId });
+      await applyProposal(app, id.slice(9), { replayId });
     } catch (e) {
       // The replay itself is done and its verdict stands: the candidate just stays waiting for the owner.
       console.warn(`[omem] 复盘后采纳技能提议「${candidate.name}」失败：${(e as Error).message}`);
       return;
     }
-    markAdopted();
-    notifyHost(app, { title: `技能「${candidate.name}」的提议在回放里赢了，已经采纳`, body: `给技能「${candidate.name}」提的这一版在 ${wins} 次回放里让回答变好，已经替你采纳。不想要的话在 Agent 页的技能里改回去或停用。`, urgency: "later", link: `#/agents?tab=skills&name=${encodeURIComponent(candidate.name)}` });
+    await markAdopted();
+    await notifyHost(app, { title: `技能「${candidate.name}」的提议在回放里赢了，已经采纳`, body: `给技能「${candidate.name}」提的这一版在 ${wins} 次回放里让回答变好，已经替你采纳。不想要的话在 Agent 页的技能里改回去或停用。`, urgency: "later", link: `#/agents?tab=skills&name=${encodeURIComponent(candidate.name)}` });
   } else if (losses >= 2 && wins === 0) {
-    rejectProposal(app, id.slice(9), { replayId });
-    run(app.db, "update profile_proposals set reason = reason || char(10) || ? where id = ?", "复盘里加上它两次都答得更差", id.slice(9));
+    await rejectProposal(app, id.slice(9), { replayId });
+    await run(app.db, "update profile_proposals set reason = reason || char(10) || ? where id = ?", "复盘里加上它两次都答得更差", id.slice(9));
   }
 }

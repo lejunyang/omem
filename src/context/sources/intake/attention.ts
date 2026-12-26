@@ -1,6 +1,7 @@
+import { seqFilter } from "../../../core/seq.ts";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
-import { all, one, run, tx, withinTx, stmt } from "../../../core/db.ts";
+import { all, one, run, tx, withinTx, stmt, dbEvent } from "../../../core/db.ts";
 import { inBackground } from "../../../kernel/db/busy.ts";
 import { HttpError, json, newId, now, sha256, truncate } from "../../../core/util.ts";
 import { archiveCondition, matchesArchive, type ArchiveCondition } from "./archive.ts";
@@ -40,17 +41,17 @@ const RANK: Record<SetBy, number> = { rule: 0, agent: 1, member: 2, owner: 3 };
 
 type TierBy = "owner" | "member" | "proposal";
 const TIER_RANK = { ...RANK, proposal: 1 };
-export function fixedReadingTier(app: App, id: string) {
-  return one<{ tier: ReadingTier | null; by: TierBy | null; empty: number; digestEmpty: number; hint: string | null }>(app.db,
+export async function fixedReadingTier(app: App, id: string) {
+  return (await one<{ tier: ReadingTier | null; by: TierBy | null; empty: number; digestEmpty: number; hint: string | null }>(app.db,
     `select reading_tier as tier, reading_tier_by as by, reading_empty as empty,
-       reading_digest_empty as "digestEmpty", reading_store_hint as hint from sources where id = ?`, id)!;
+       reading_digest_empty as "digestEmpty", reading_store_hint as hint from sources where id = ?`, id))!;
 }
 
-export function setReadingTier(app: App, id: string, tier: ReadingTier | null, by: TierBy) {
-  const fixed = fixedReadingTier(app, id);
+export async function setReadingTier(app: App, id: string, tier: ReadingTier | null, by: TierBy) {
+  const fixed = await fixedReadingTier(app, id);
   if (fixed.by && TIER_RANK[fixed.by] > TIER_RANK[by]) return false;
-  run(app.db, "update sources set reading_tier = ?, reading_tier_by = ?, reading_store_hint = null where id = ?", tier, tier && by, id);
-  app.emit({ type: "changed", entity: "source", id });
+  await run(app.db, "update sources set reading_tier = ?, reading_tier_by = ?, reading_store_hint = null where id = ?", tier, tier && by, id);
+  await app.emit({ type: "changed", entity: "source", id });
   return true;
 }
 
@@ -76,13 +77,13 @@ export const levelSql = (a = "s") =>
  * Set the level of some sources. A lower-ranked setter never overrides a higher one (an agent cannot
  * undo the owner's choice). `null` clears it back to normal (owner only clears the owner's).
  */
-export function setAttention(app: App, ids: string[], level: Level | null, by: SetBy, opts: { reason?: string; runId?: string | null } = {}): { changed: number; kept: number } {
+export async function setAttention(app: App, ids: string[], level: Level | null, by: SetBy, opts: { reason?: string; runId?: string | null } = {}): Promise<{ changed: number; kept: number }> {
   let changed = 0;
   let kept = 0;
   const done: string[] = [];
-  withinTx(app.db, () => {
+  await withinTx(app.db, async () => {
     for (const id of new Set(ids)) {
-      const row = one<{ attention: string | null; attention_by: SetBy | null; attention_at: string | null }>(app.db, "select attention, attention_by, attention_at from sources where id = ?", id);
+      const row = await one<{ attention: string | null; attention_by: SetBy | null; attention_at: string | null }>(app.db, "select attention, attention_by, attention_at from sources where id = ?", id);
       if (!row) continue;
       if (row.attention_by && RANK[row.attention_by] > RANK[by]) {
         kept++;
@@ -92,20 +93,20 @@ export function setAttention(app: App, ids: string[], level: Level | null, by: S
       const setter = level === null && by !== "owner" ? null : by;
       if (row.attention === value && row.attention_by === setter) continue;
       const at = new Date(Math.max(Date.now(), Date.parse(row.attention_at ?? '') + 1 || 0)).toISOString();
-      run(app.db, "update sources set attention = ?, attention_by = ?, attention_at = ?, attention_reason = ?, attention_run = ? where id = ?", value, setter, at, opts.reason ?? "", opts.runId ?? null, id);
+      await run(app.db, "update sources set attention = ?, attention_by = ?, attention_at = ?, attention_reason = ?, attention_run = ? where id = ?", value, setter, at, opts.reason ?? "", opts.runId ?? null, id);
       done.push(id);
       changed++;
     }
   });
   // The cached trees keep each source's level (the web tree filters by it): each one changed is taken in.
-  for (const id of done) catalogSourceChanged(app, id);
-  if (changed) app.emit({ type: "changed", entity: "source", id: ids[0] });
+  for (const id of done) await catalogSourceChanged(app, id);
+  if (changed) await app.emit({ type: "changed", entity: "source", id: ids[0] });
   return { changed, kept };
 }
 
 /** A source's own level (what `setAttention` set); `effective` also counts the folder level above it. */
-export function levelOf(app: App, id: string, effective = false): { level: Level; by: SetBy | null; inherited?: boolean } {
-  const r = one<{ attention: string | null; attention_by: SetBy | null; node_level: string | null; node_level_by: string | null }>(app.db, "select attention, attention_by, node_level, node_level_by from sources where id = ?", id);
+export async function levelOf(app: App, id: string, effective = false): Promise<{ level: Level; by: SetBy | null; inherited?: boolean }> {
+  const r = await one<{ attention: string | null; attention_by: SetBy | null; node_level: string | null; node_level_by: string | null }>(app.db, "select attention, attention_by, node_level, node_level_by from sources where id = ?", id);
   if (effective) return effectiveLevel(r ?? {});
   return { level: (r?.attention as Level | null) ?? "normal", by: r?.attention_by ?? null };
 }
@@ -116,8 +117,8 @@ export type NodeLevel = { spaceId: string; key: string; level: Level; by: SetBy;
 const toNodeLevel = (r: { space_id: string; node_key: string; level: string; by: string; status: string; reason: string; run_id: string | null; updated_at: string }): NodeLevel =>
   ({ spaceId: r.space_id, key: r.node_key, level: r.level as Level, by: r.by as SetBy, status: r.status as NodeLevel["status"], reason: r.reason, runId: r.run_id, at: r.updated_at });
 
-export function nodeLevels(app: App, spaceId: string, opts: { all?: boolean } = {}): NodeLevel[] {
-  return all<Parameters<typeof toNodeLevel>[0]>(app.db, `select * from source_node_levels where space_id = ? ${opts.all ? "" : "and status != 'rejected'"}`, spaceId).map(toNodeLevel);
+export async function nodeLevels(app: App, spaceId: string, opts: { all?: boolean } = {}): Promise<NodeLevel[]> {
+  return (await all<Parameters<typeof toNodeLevel>[0]>(app.db, `select * from source_node_levels where space_id = ? ${opts.all ? "" : "and status != 'rejected'"}`, spaceId)).map(toNodeLevel);
 }
 
 /**
@@ -126,33 +127,33 @@ export function nodeLevels(app: App, spaceId: string, opts: { all?: boolean } = 
  * never changes the owner's folder level, and does not set again a level the owner rejected there.
  * `null` clears it.
  */
-export function setNodeLevel(app: App, spaceId: string, key: string, level: Level | null, by: SetBy, opts: { reason?: string; runId?: string | null; future?: boolean } = {}) {
-  const cat = catalog(app, spaceId);
+export async function setNodeLevel(app: App, spaceId: string, key: string, level: Level | null, by: SetBy, opts: { reason?: string; runId?: string | null; future?: boolean } = {}) {
+  const cat = await catalog(app, spaceId);
   // `future`: a node its sources will bring (a knowledge base mapped to the space before its first page is read).
   if (!cat.nodes.has(key) && !opts.future) throw new HttpError(404, `目录里没有这个节点：${key}（用 list_sources 看节点）`);
-  const have = one<{ level: string; by: SetBy; status: string; updated_at: string | null }>(app.db, "select level, by, status, updated_at from source_node_levels where space_id = ? and node_key = ?", spaceId, key);
+  const have = await one<{ level: string; by: SetBy; status: string; updated_at: string | null }>(app.db, "select level, by, status, updated_at from source_node_levels where space_id = ? and node_key = ?", spaceId, key);
   if (have && have.status !== "rejected" && RANK[have.by] > RANK[by]) return { changed: false, kept: true, sources: 0 };
   if (have?.status === "rejected" && by !== "owner" && have.level === (level ?? "normal")) return { changed: false, kept: true, rejected: true, sources: 0 };
   if (level === null) {
     if (!have) return { changed: false, kept: false, sources: 0 };
-    run(app.db, "delete from source_node_levels where space_id = ? and node_key = ?", spaceId, key);
+    await run(app.db, "delete from source_node_levels where space_id = ? and node_key = ?", spaceId, key);
   } else
-    run(app.db, `insert into source_node_levels(space_id, node_key, level, by, status, reason, run_id, updated_at) values(?,?,?,?,?,?,?,?)
+    await run(app.db, `insert into source_node_levels(space_id, node_key, level, by, status, reason, run_id, updated_at) values(?,?,?,?,?,?,?,?)
       on conflict(space_id, node_key) do update set level = excluded.level, by = excluded.by, status = excluded.status, reason = excluded.reason, run_id = excluded.run_id, updated_at = excluded.updated_at`,
       spaceId, key, level, by, by === "owner" ? "confirmed" : "active", opts.reason ?? "", opts.runId ?? null, new Date(Math.max(Date.now(), Date.parse(have?.updated_at ?? '') + 1 || 0)).toISOString());
-  const sources = applyNodeLevels(app, spaceId).changed;
-  app.emit({ type: "changed", entity: "source", id: key, spaceId });
+  const sources = (await applyNodeLevels(app, spaceId)).changed;
+  await app.emit({ type: "changed", entity: "source", id: key, spaceId });
   return { changed: true, kept: false, sources };
 }
 
 /** The owner's call on a folder level an agent set: confirm (it becomes the owner's) or reject (removed, and the agent cannot set it again). */
-export function reviewNodeLevel(app: App, spaceId: string, key: string, decision: "confirm" | "reject") {
-  const have = one<{ level: string }>(app.db, "select level from source_node_levels where space_id = ? and node_key = ?", spaceId, key);
+export async function reviewNodeLevel(app: App, spaceId: string, key: string, decision: "confirm" | "reject") {
+  const have = await one<{ level: string }>(app.db, "select level from source_node_levels where space_id = ? and node_key = ?", spaceId, key);
   if (!have) throw new HttpError(404, "这个节点没有定级");
-  if (decision === "confirm") run(app.db, "update source_node_levels set by = 'owner', status = 'confirmed', updated_at = ? where space_id = ? and node_key = ?", now(), spaceId, key);
-  else run(app.db, "update source_node_levels set status = 'rejected', updated_at = ? where space_id = ? and node_key = ?", now(), spaceId, key);
-  applyNodeLevels(app, spaceId);
-  app.emit({ type: "changed", entity: "source", id: key, spaceId });
+  if (decision === "confirm") await run(app.db, "update source_node_levels set by = 'owner', status = 'confirmed', updated_at = ? where space_id = ? and node_key = ?", now(), spaceId, key);
+  else await run(app.db, "update source_node_levels set status = 'rejected', updated_at = ? where space_id = ? and node_key = ?", now(), spaceId, key);
+  await applyNodeLevels(app, spaceId);
+  await app.emit({ type: "changed", entity: "source", id: key, spaceId });
 }
 
 /**
@@ -176,22 +177,22 @@ export function nearestLevel(cat: Catalog, levels: Map<string, NodeLevel>, id: s
 }
 
 /** Write each source's nearest folder level (`sources.node_level`) for a space; `ids`: only these sources. */
-export function applyNodeLevels(app: App, spaceId: string, ids?: Iterable<string>) {
-  const levels = new Map(nodeLevels(app, spaceId).map((l) => [l.key, l]));
-  const cat = catalog(app, spaceId);
+export async function applyNodeLevels(app: App, spaceId: string, ids?: Iterable<string>) {
+  const levels = new Map((await nodeLevels(app, spaceId)).map((l) => [l.key, l]));
+  const cat = await catalog(app, spaceId);
   const rows = ids ? [...new Set(ids)].flatMap((id) => cat.rows.get(id) ?? []) : [...cat.rows.values()];
   let seen = placed.get(app);
   if (!seen) placed.set(app, (seen = new Map()));
   for (const r of rows) seen.set(r.id, placeOf(spaceId, r));
   let changed = 0;
-  tx(app.db, () => {
+  await tx(app.db, async () => {
     const up = stmt(app.db, "update sources set node_level = ?, node_level_by = ? where id = ?");
     for (const r of rows) {
       const found = nearestLevel(cat, levels, r.id);
       const level = found?.level ?? null;
       const by = found?.by ?? null;
       if (level === r.node_level && by === r.node_level_by) continue;
-      up.run(level, by, r.id);
+      await up.run(level, by, r.id);
       r.node_level = level;
       r.node_level_by = by;
       changed++;
@@ -201,8 +202,8 @@ export function applyNodeLevels(app: App, spaceId: string, ids?: Iterable<string
 }
 
 /** One source as the tree reads it (catalog.ts ROW_SQL), with its space and whether it is deleted. */
-export function sourceRow(app: App, id: string) {
-  return one<CatalogRow & { space_id: string; deleted_at: string | null }>(app.db, `${ROW_SQL.replace("select id,", "select space_id, deleted_at, id,")} where id = ?`, id) ?? null;
+export async function sourceRow(app: App, id: string) {
+  return await one<CatalogRow & { space_id: string; deleted_at: string | null }>(app.db, `${ROW_SQL.replace("select id,", "select space_id, deleted_at, id,")} where id = ?`, id) ?? null;
 }
 
 /** Spaces waiting for a pass: the sources to look at, or every source of the space. */
@@ -216,10 +217,10 @@ const pending = new WeakMap<App, Map<string, Set<string> | "all">>();
  * `opts.moved`: the tree says it moved though nothing of its own changed (another source took its place).
  * `opts.except`: spaces left out of a pass over all (their trees were kept: nothing in them moved).
  */
-export function scheduleNodeLevels(app: App, spaceId?: string, sourceId?: string, opts: { row?: (Placed & { space_id: string; deleted_at: string | null }) | null; whole?: boolean; moved?: boolean; except?: ReadonlySet<string> } = {}) {
+export async function scheduleNodeLevels(app: App, spaceId?: string, sourceId?: string, opts: { row?: (Placed & { space_id: string; deleted_at: string | null }) | null; whole?: boolean; moved?: boolean; except?: ReadonlySet<string> } = {}) {
   let only: string | undefined;
   if (sourceId) {
-    const r = opts.row !== undefined ? opts.row : sourceRow(app, sourceId);
+    const r = opts.row !== undefined ? opts.row : await sourceRow(app, sourceId);
     if (r) {
       // A deleted source is passed over by nobody (the trees leave it out): when it comes back, it is passed.
       if (r.deleted_at) return void placed.get(app)?.delete(sourceId);
@@ -228,10 +229,12 @@ export function scheduleNodeLevels(app: App, spaceId?: string, sourceId?: string
       if (!opts.whole) only = sourceId;
     }
   }
-  const spaces = spaceId ? [spaceId] : all<{ space_id: string }>(app.db, "select distinct space_id from source_node_levels").map((r) => r.space_id).filter((s) => !opts.except?.has(s));
+  const spaces = spaceId ? [spaceId] : (await all<{ space_id: string }>(app.db, "select distinct space_id from source_node_levels")).map((r) => r.space_id).filter((s) => !opts.except?.has(s));
   let todo = pending.get(app);
-  const fresh = spaces.filter((s) => (todo?.has(s) || one(app.db, "select 1 from source_node_levels where space_id = ? limit 1", s)));
+  const fresh = await seqFilter(spaces, async (s) => (todo?.has(s) || await one(app.db, "select 1 from source_node_levels where space_id = ? limit 1", s)));
   if (!fresh.length) return;
+  // The one there was may have gone off meanwhile.
+  todo = pending.get(app);
   const started = !!todo;
   if (!todo) pending.set(app, (todo = new Map()));
   for (const s of fresh) {
@@ -242,26 +245,26 @@ export function scheduleNodeLevels(app: App, spaceId?: string, sourceId?: string
   }
   if (started) return;
   const set = todo;
-  setTimeout(() => {
+  setTimeout(() => dbEvent(async () => {
     pending.delete(app);
     // One space per turn of the loop: a whole pass may build the space's tree (up to half a second on a
     // few thousand sources), and nine spaces in a row froze the service for seconds.
     const queue = [...set];
-    const next = () => {
+    const next = async () => {
       const item = queue.shift();
       if (item === undefined) return;
       const [s, which] = item;
-      timed(which === "all" ? "定时：目录关注程度" : "定时：目录关注程度（个别材料）", () => {
+      await timed(which === "all" ? "定时：目录关注程度" : "定时：目录关注程度（个别材料）", async () => {
         try {
-          applyNodeLevels(app, s, which === "all" ? undefined : which);
+          await applyNodeLevels(app, s, which === "all" ? undefined : which);
         } catch (e) {
           console.warn(`[omem] 目录关注程度没有更新（${s}）：${(e as Error).message}`);
         }
       });
-      if (queue.length) setTimeout(next, 200).unref?.();
+      if (queue.length) setTimeout(() => dbEvent(() => next()), 200).unref?.();
     };
-    next();
-  }, 3000).unref?.();
+    await next();
+  }), 3000).unref?.();
 }
 
 /** The pass waiting (`scheduleNodeLevelsLater`), and the spaces it may leave out. */
@@ -311,7 +314,7 @@ export const sourceFilter = z.object({
 export type SourceFilter = z.infer<typeof sourceFilter>;
 
 /** Where-clause for a filter over `sources s`; `spaces` limits to what the caller may read. `under` needs `app` and `space`. */
-export function filterSql(f: SourceFilter, spaces?: string[] | null, app?: App) {
+export async function filterSql(f: SourceFilter, spaces?: string[] | null, app?: App) {
   const where = ["s.deleted_at is null", "s.kind not in ('code','conversation','activity','work')"];
   const params: (string | number)[] = [];
   if (spaces) {
@@ -330,15 +333,15 @@ export function filterSql(f: SourceFilter, spaces?: string[] | null, app?: App) 
   if (f.under) {
     if (!app || !f.space) throw new HttpError(400, "under 要和 space 一起给出");
     where.push("s.id in (select value from json_each(?))");
-    params.push(JSON.stringify(sourcesUnder(catalog(app, f.space), f.under)));
+    params.push(JSON.stringify(sourcesUnder(await catalog(app, f.space), f.under)));
   }
   if (f.updated_before) (where.push("s.updated_at < ?"), params.push(f.updated_before));
   if (f.updated_after) (where.push("s.updated_at >= ?"), params.push(f.updated_after));
   return { sql: where.join(" and "), params };
 }
 
-export function selectSources(app: App, f: SourceFilter, spaces?: string[] | null, limit = 5000) {
-  const w = filterSql(f, spaces, app);
+export async function selectSources(app: App, f: SourceFilter, spaces?: string[] | null, limit = 5000) {
+  const w = await filterSql(f, spaces, app);
   return all<{ id: string; space_id: string; kind: string; title: string; uri: string; attention: string | null; attention_by: string | null; updated_at: string; size: number }>(
     app.db,
     `select s.id, s.space_id, s.kind, s.title, s.uri, s.attention, s.attention_by, s.updated_at, length(s.text) size from sources s where ${w.sql} order by s.updated_at desc limit ?`,
@@ -348,9 +351,9 @@ export function selectSources(app: App, f: SourceFilter, spaces?: string[] | nul
 }
 
 /** Counts by level for a space (or all), for the sources page. */
-export function levelCounts(app: App, spaces?: string[] | null, space?: string) {
-  const w = filterSql({ space }, spaces);
-  const rows = all<{ attention: string | null; n: number }>(app.db, `select ${levelSql()} attention, count(*) n from sources s where ${w.sql} group by 1`, ...w.params);
+export async function levelCounts(app: App, spaces?: string[] | null, space?: string) {
+  const w = await filterSql({ space }, spaces);
+  const rows = await all<{ attention: string | null; n: number }>(app.db, `select ${levelSql()} attention, count(*) n from sources s where ${w.sql} group by 1`, ...w.params);
   const out: Record<Level, number> = { focus: 0, normal: 0, reference: 0, ignore: 0 };
   for (const r of rows) out[(r.attention as Level | null) ?? "normal"] += r.n;
   return out;
@@ -367,53 +370,55 @@ export const attentionRuleSchema = z.object({
 });
 export type AttentionRule = z.infer<typeof attentionRuleSchema> & { id: string };
 
-export function listAttentionRules(app: App): AttentionRule[] {
-  return all<{ id: string; body: string }>(app.db, "select id, body from attention_rules order by rowid").flatMap((r) => {
+export async function listAttentionRules(app: App): Promise<AttentionRule[]> {
+  return (await all<{ id: string; body: string }>(app.db, "select id, body from attention_rules order by rowid")).flatMap((r) => {
     const parsed = attentionRuleSchema.safeParse(json(r.body, {}));
     return parsed.success ? [{ ...parsed.data, id: r.id }] : [];
   });
 }
 
-export function saveAttentionRule(app: App, input: unknown, id = newId("atr")) {
+export async function saveAttentionRule(app: App, input: unknown, id = newId("atr")) {
   const body = attentionRuleSchema.parse(input);
-  run(app.db, "insert into attention_rules(id, body) values(?, ?) on conflict(id) do update set body = excluded.body", id, JSON.stringify(body));
+  await run(app.db, "insert into attention_rules(id, body) values(?, ?) on conflict(id) do update set body = excluded.body", id, JSON.stringify(body));
   return { ...body, id };
 }
 
-export function deleteAttentionRule(app: App, id: string) {
-  run(app.db, "delete from attention_rules where id = ?", id);
+export async function deleteAttentionRule(app: App, id: string) {
+  await run(app.db, "delete from attention_rules where id = ?", id);
 }
 
 /** The first enabled rule that matches (top-down). */
-export function matchAttention(app: App, input: Pick<UpsertInput, "kind" | "title" | "uri" | "text" | "meta">, rules = listAttentionRules(app)): AttentionRule | null {
+export async function matchAttention(app: App, input: Pick<UpsertInput, "kind" | "title" | "uri" | "text" | "meta">, rulesGiven?: Awaited<ReturnType<typeof listAttentionRules>>): Promise<AttentionRule | null> {
+  const rules = rulesGiven === undefined ? await listAttentionRules(app) : rulesGiven;
   return rules.find((r) => r.enabled && matchesArchive(r.conditions as ArchiveCondition, input as UpsertInput)) ?? null;
 }
 
 /** Give a stored source the level of the first matching rule, unless someone chose one. */
-export function applyAttentionRules(app: App, id: string, input: Pick<UpsertInput, "kind" | "title" | "uri" | "text" | "meta">, rules = listAttentionRules(app)) {
+export async function applyAttentionRules(app: App, id: string, input: Pick<UpsertInput, "kind" | "title" | "uri" | "text" | "meta">, rulesGiven?: Awaited<ReturnType<typeof listAttentionRules>>) {
+  const rules = rulesGiven === undefined ? await listAttentionRules(app) : rulesGiven;
   if (!rules.length) return;
-  const r = matchAttention(app, input, rules);
-  const row = one<{ attention_by: string | null }>(app.db, "select attention_by from sources where id = ?", id);
+  const r = await matchAttention(app, input, rules);
+  const row = await one<{ attention_by: string | null }>(app.db, "select attention_by from sources where id = ?", id);
   if (!row || (row.attention_by && row.attention_by !== "rule")) return;
-  run(app.db, "update sources set attention = ?, attention_by = ? where id = ?", r && r.level !== "normal" ? r.level : null, r && r.level !== "normal" ? "rule" : null, id);
+  await run(app.db, "update sources set attention = ?, attention_by = ? where id = ?", r && r.level !== "normal" ? r.level : null, r && r.level !== "normal" ? "rule" : null, id);
 }
 
 /** Apply the rules to material already stored (sources nobody chose a level for). */
-export function applyAttentionRulesToExisting(app: App, spaces: string[] | null) {
+export async function applyAttentionRulesToExisting(app: App, spaces: string[] | null) {
   const within = spacePredicate(spaces);
-  const rules = listAttentionRules(app);
+  const rules = await listAttentionRules(app);
   let changed = 0;
-  const rows = all<{ id: string; kind: string; title: string; uri: string; text: string; meta: string; attention: string | null }>(
+  const rows = await all<{ id: string; kind: string; title: string; uri: string; text: string; meta: string; attention: string | null }>(
     app.db,
     `select id, kind, title, uri, text, meta, attention from sources where deleted_at is null and kind not in ('code','conversation','activity','work') and (attention_by is null or attention_by = 'rule') and ${within.sql}`,
     ...within.params,
   );
-  tx(app.db, () => {
+  await tx(app.db, async () => {
     for (const s of rows) {
-      const r = matchAttention(app, { ...s, kind: s.kind as UpsertInput["kind"], meta: json(s.meta, {}) }, rules);
+      const r = await matchAttention(app, { ...s, kind: s.kind as UpsertInput["kind"], meta: json(s.meta, {}) }, rules);
       const level = r && r.level !== "normal" ? r.level : null;
       if (level === s.attention) continue;
-      run(app.db, "update sources set attention = ?, attention_by = ? where id = ?", level, level ? "rule" : null, s.id);
+      await run(app.db, "update sources set attention = ?, attention_by = ? where id = ?", level, level ? "rule" : null, s.id);
       changed++;
     }
   });
@@ -452,9 +457,9 @@ const toNote = (r: NoteRow): SourceNote => ({
  * Mark lines (or the whole source when no lines) as outdated / wrong / key / note / exclude, with what
  * to read instead. `quote` may stand in for the lines: the passage is found in the text.
  */
-export function addSourceNote(app: App, n: { sourceId: string; lineStart?: number | null; lineEnd?: number | null; quote?: string | null; kind: NoteKind; note: string; ref?: string | null; by: "owner" | "member" | "agent"; runId?: string | null }) {
-  return withinTx(app.db, () => {
-    const src = one<{ text: string }>(app.db, "select text from sources where id = ?", n.sourceId);
+export async function addSourceNote(app: App, n: { sourceId: string; lineStart?: number | null; lineEnd?: number | null; quote?: string | null; kind: NoteKind; note: string; ref?: string | null; by: "owner" | "member" | "agent"; runId?: string | null }) {
+  return withinTx(app.db, async () => {
+    const src = await one<{ text: string }>(app.db, "select text from sources where id = ?", n.sourceId);
     if (!src) throw new HttpError(404, `材料不存在：${n.sourceId}`);
     let start = n.lineStart ?? null;
     let end = n.lineEnd ?? start;
@@ -468,12 +473,12 @@ export function addSourceNote(app: App, n: { sourceId: string; lineStart?: numbe
     }
     if (start !== null && (end === null || end < start)) throw new HttpError(400, "行号范围不对");
     // The same range and kind is one note: a later judgement replaces the earlier one (an agent never replaces the owner's, nor adds back a rejected one).
-    const same = one<{ id: number; by: string; status: string }>(app.db, "select id, by, status from source_notes where source_id = ? and kind = ? and coalesce(line_start, 0) = ? and coalesce(line_end, 0) = ?", n.sourceId, n.kind, start ?? 0, end ?? 0);
+    const same = await one<{ id: number; by: string; status: string }>(app.db, "select id, by, status from source_notes where source_id = ? and kind = ? and coalesce(line_start, 0) = ? and coalesce(line_end, 0) = ?", n.sourceId, n.kind, start ?? 0, end ?? 0);
     if (same && n.by !== "owner" && same.status === "rejected") return { id: same.id, kept: true, rejected: true, lineStart: start, lineEnd: end };
     if (same && RANK[same.by as SetBy] > RANK[n.by]) return { id: same.id, kept: true, lineStart: start, lineEnd: end };
-    if (same) run(app.db, "delete from source_notes where id = ?", same.id);
+    if (same) await run(app.db, "delete from source_notes where id = ?", same.id);
     const passage = start !== null ? passageOf(src.text, start, end ?? start) : "";
-    const r = run(app.db, "insert into source_notes(source_id, line_start, line_end, kind, note, ref, by, run_id, created_at, quote, quote_hash, status) values(?,?,?,?,?,?,?,?,?,?,?,?)",
+    const r = await run(app.db, "insert into source_notes(source_id, line_start, line_end, kind, note, ref, by, run_id, created_at, quote, quote_hash, status) values(?,?,?,?,?,?,?,?,?,?,?,?)",
       n.sourceId, start, end, n.kind, n.note, n.ref ?? null, n.by, n.runId ?? null, now(), start !== null ? quoteOf(passage) : null, start !== null ? hashOf(passage) : null, n.by !== "agent" ? "confirmed" : "pending");
     return { id: Number(r.lastInsertRowid), kept: false, lineStart: start, lineEnd: end };
   });
@@ -500,34 +505,34 @@ function lineSpan(lines: string[], start: number, q: string) {
   return 1;
 }
 
-export function removeSourceNote(app: App, id: number, by: "owner" | "member" | "agent") {
-  withinTx(app.db, () => {
-    const r = one<{ by: string }>(app.db, "select by from source_notes where id = ?", id);
+export async function removeSourceNote(app: App, id: number, by: "owner" | "member" | "agent") {
+  await withinTx(app.db, async () => {
+    const r = await one<{ by: string }>(app.db, "select by from source_notes where id = ?", id);
     if (!r) throw new HttpError(404, "没有这条标注");
     if (RANK[r.by as SetBy] > RANK[by]) throw new HttpError(403, "本人加的标注只有本人能删");
-    run(app.db, "delete from source_notes where id = ?", id);
+    await run(app.db, "delete from source_notes where id = ?", id);
   });
 }
 
 /** The owner's call on an agent's note: confirmed notes weigh in full, rejected ones not at all. */
-export function reviewSourceNote(app: App, id: number, decision: "confirm" | "reject", by: "owner" | "member" = "owner") {
-  const r = one<{ source_id: string; by: SetBy }>(app.db, "select source_id, by from source_notes where id = ?", id);
+export async function reviewSourceNote(app: App, id: number, decision: "confirm" | "reject", by: "owner" | "member" = "owner") {
+  const r = await one<{ source_id: string; by: SetBy }>(app.db, "select source_id, by from source_notes where id = ?", id);
   if (r && RANK[r.by] > RANK[by]) throw new HttpError(403, "这条标注由本人管理");
   if (!r) throw new HttpError(404, "没有这条标注");
-  run(app.db, "update source_notes set status = ? where id = ?", decision === "confirm" ? "confirmed" : "rejected", id);
-  app.emit({ type: "changed", entity: "source", id: r.source_id });
+  await run(app.db, "update source_notes set status = ? where id = ?", decision === "confirm" ? "confirmed" : "rejected", id);
+  await app.emit({ type: "changed", entity: "source", id: r.source_id });
 }
 
-export function sourceNotes(app: App, sourceId: string): SourceNote[] {
-  return all<NoteRow>(app.db, "select * from source_notes where source_id = ? order by coalesce(line_start, 0), id", sourceId).map(toNote);
+export async function sourceNotes(app: App, sourceId: string): Promise<SourceNote[]> {
+  return (await all<NoteRow>(app.db, "select * from source_notes where source_id = ? order by coalesce(line_start, 0), id", sourceId)).map(toNote);
 }
 
 /** Notes of several sources that take part in ranking (not rejected, not stale). */
-export function notesOf(app: App, sourceIds: string[]): Map<string, SourceNote[]> {
+export async function notesOf(app: App, sourceIds: string[]): Promise<Map<string, SourceNote[]>> {
   const out = new Map<string, SourceNote[]>();
   if (!sourceIds.length) return out;
   const ids = [...new Set(sourceIds)];
-  for (const r of all<NoteRow>(app.db, `select * from source_notes n where n.source_id in (select value from json_each(?)) and ${NOTE_ACTIVE_SQL("n")}`, JSON.stringify(ids))) {
+  for (const r of await all<NoteRow>(app.db, `select * from source_notes n where n.source_id in (select value from json_each(?)) and ${NOTE_ACTIVE_SQL("n")}`, JSON.stringify(ids))) {
     const n = toNote(r);
     out.set(n.sourceId, [...(out.get(n.sourceId) ?? []), n]);
   }
@@ -567,8 +572,8 @@ export function noteFactor(n: SourceNote, a?: number, b?: number): { factor: num
  * Move notes with their passage after a document's text changed (`old` → `text`). A note whose passage
  * cannot be found is marked stale; one found again is no longer stale. Chats only grow and are skipped.
  */
-export function relocateNotes(app: App, sourceId: string, old: string, text: string) {
-  const notes = all<NoteRow>(app.db, "select * from source_notes where source_id = ? and line_start is not null", sourceId);
+export async function relocateNotes(app: App, sourceId: string, old: string, text: string) {
+  const notes = await all<NoteRow>(app.db, "select * from source_notes where source_id = ? and line_start is not null", sourceId);
   let moved = 0, stale = 0;
   for (const n of notes) {
     const a = n.line_start!, b = n.line_end ?? a;
@@ -581,9 +586,9 @@ export function relocateNotes(app: App, sourceId: string, old: string, text: str
     if (at) {
       if (at.lineStart !== a || at.lineEnd !== b || n.stale_at) moved++;
       const now_ = passageOf(text, at.lineStart, at.lineEnd);
-      run(app.db, "update source_notes set line_start = ?, line_end = ?, quote = ?, quote_hash = ?, stale_at = null where id = ?", at.lineStart, at.lineEnd, quoteOf(now_), hashOf(now_), n.id);
+      await run(app.db, "update source_notes set line_start = ?, line_end = ?, quote = ?, quote_hash = ?, stale_at = null where id = ?", at.lineStart, at.lineEnd, quoteOf(now_), hashOf(now_), n.id);
     } else if (!n.stale_at) {
-      run(app.db, "update source_notes set stale_at = ?, quote = coalesce(quote, ?), quote_hash = coalesce(quote_hash, ?) where id = ?", now(), quoteOf(before), hashOf(before), n.id);
+      await run(app.db, "update source_notes set stale_at = ?, quote = coalesce(quote, ?), quote_hash = coalesce(quote_hash, ?) where id = ?", now(), quoteOf(before), hashOf(before), n.id);
       stale++;
     }
   }
@@ -593,7 +598,7 @@ export function relocateNotes(app: App, sourceId: string, old: string, text: str
 // ---- review: agents' judgements the owner has not looked at ---------------------------------------
 
 /** Suggestions apply only to the exact agent decision checked, never to a newer/owner decision. */
-export function levelAuditReviews(app: App, spaceId: string) {
+export async function levelAuditReviews(app: App, spaceId: string) {
   return all<{ id: string; key: string; type: "source" | "node"; title: string; level: Level; suggestedLevel: Level; reviewReason: string; writtenAt: string }>(app.db, `
     select a.id, s.id key, 'source' type, s.title, a.level, a.suggested_level suggestedLevel, a.review_reason reviewReason, a.written_at writtenAt
     from quality_audits a join sources s on s.id = substr(a.target, 14) and a.target like 'level-source:%' and s.space_id = a.space_id
@@ -607,23 +612,23 @@ export function levelAuditReviews(app: App, spaceId: string) {
 }
 
 /** Both choices become the owner's decision; keeping a level also clears the ordinary folder queue. */
-export function reviewLevelAudit(app: App, spaceId: string, auditId: string, decision: "accept" | "keep") {
-  const a = levelAuditReviews(app, spaceId).find((r) => r.id === auditId);
+export async function reviewLevelAudit(app: App, spaceId: string, auditId: string, decision: "accept" | "keep") {
+  const a = (await levelAuditReviews(app, spaceId)).find((r) => r.id === auditId);
   if (!a) throw new HttpError(409, "这条建议已处理，或原定级已变化，请刷新待复核");
   const level = decision === "accept" ? a.suggestedLevel : a.level;
-  if (a.type === "source") setAttention(app, [a.key], level, "owner", { reason: decision === "accept" ? a.reviewReason : "本人复核后保持原级别" });
-  else setNodeLevel(app, spaceId, a.key, level, "owner", { reason: decision === "accept" ? a.reviewReason : "本人复核后保持原级别" });
-  run(app.db, "update quality_audits set resolved_at = ? where id = ?", now(), a.id);
-  app.emit({ type: "changed", entity: "source", id: a.key, spaceId });
+  if (a.type === "source") await setAttention(app, [a.key], level, "owner", { reason: decision === "accept" ? a.reviewReason : "本人复核后保持原级别" });
+  else await setNodeLevel(app, spaceId, a.key, level, "owner", { reason: decision === "accept" ? a.reviewReason : "本人复核后保持原级别" });
+  await run(app.db, "update quality_audits set resolved_at = ? where id = ?", now(), a.id);
+  await app.emit({ type: "changed", entity: "source", id: a.key, spaceId });
 }
 
 /** Count notes that shaped search results (device-local, for ordering the review list by impact). */
-export function countNoteHits(app: App, ids: number[]) {
+export async function countNoteHits(app: App, ids: number[]) {
   if (!ids.length) return;
   const at = now();
-  withinTx(app.db, () => {
+  await withinTx(app.db, async () => {
     const up = stmt(app.db, "insert into source_note_hits(note_id, n, at) values(?, 1, ?) on conflict(note_id) do update set n = n + 1, at = excluded.at");
-    for (const id of new Set(ids)) up.run(id, at);
+    for (const id of new Set(ids)) await up.run(id, at);
   });
 }
 
@@ -632,20 +637,20 @@ export function countNoteHits(app: App, ids: number[]) {
  * search) left uncertain by the reviewer, notes whose passage is gone, and folder levels agents set — each with its
  * impact (search hits it shaped; sources below a folder), largest first.
  */
-export function reviewQueue(app: App, spaceId: string, limit = 200) {
+export async function reviewQueue(app: App, spaceId: string, limit = 200) {
   // With the independent review turned off nothing would ever leave “not looked at yet”: they come straight to the owner, as before.
   const direct = app.config.notes.review.enabled ? 0 : 1;
-  const notes = all<NoteRow & { title: string; hits: number | null }>(
+  const notes = (await all<NoteRow & { title: string; hits: number | null }>(
     app.db,
     `select n.*, s.title, h.n hits from source_notes n join sources s on s.id = n.source_id left join source_note_hits h on h.note_id = n.id
      where s.space_id = ? and s.deleted_at is null and n.status != 'rejected'
        and ((n.status = 'pending' and n.by != 'owner' and (n.reviewed_at is not null or ? = 1) and n.kind in ('outdated', 'wrong', 'exclude')) or n.stale_at is not null)
      order by coalesce(h.n, 0) desc, n.created_at desc limit ?`,
     spaceId, direct, limit,
-  ).map((r) => ({ ...toNote(r), title: r.title, hits: r.hits ?? 0 }));
-  const cat = catalog(app, spaceId);
-  const suggestions = levelAuditReviews(app, spaceId);
-  const levels = nodeLevels(app, spaceId)
+  )).map((r) => ({ ...toNote(r), title: r.title, hits: r.hits ?? 0 }));
+  const cat = await catalog(app, spaceId);
+  const suggestions = await levelAuditReviews(app, spaceId);
+  const levels = (await nodeLevels(app, spaceId))
     .filter((l) => l.by === "agent" && l.status === "active" && cat.nodes.has(l.key))
     .map((l) => {
       const suggestion = suggestions.find((a) => a.type === "node" && a.key === l.key);
@@ -657,15 +662,15 @@ export function reviewQueue(app: App, spaceId: string, limit = 200) {
     key: a.key, type: "source" as const, title: a.title, path: nodePath(cat, cat.nodeOf.get(a.key) ?? '') || a.title,
     level: a.level, reason: "", sources: 1, at: a.writtenAt, auditId: a.id, suggestedLevel: a.suggestedLevel, reviewReason: a.reviewReason,
   }));
-  const counts = one<{ pending: number; reviewed: number; rejected: number }>(app.db, `select
+  const counts = (await one<{ pending: number; reviewed: number; rejected: number }>(app.db, `select
     coalesce(sum(n.status = 'pending' and n.reviewed_at is null), 0) pending,
     coalesce(sum(n.status = 'reviewed'), 0) reviewed,
     coalesce(sum(n.status = 'rejected' and n.reviewed_at is not null), 0) rejected
     from source_notes n join sources s on s.id = n.source_id
-    where s.space_id = ? and s.deleted_at is null and n.by != 'owner'`, spaceId)!;
-  const rejected = all<NoteRow & { title: string }>(app.db, `select n.*, s.title from source_notes n join sources s on s.id = n.source_id
+    where s.space_id = ? and s.deleted_at is null and n.by != 'owner'`, spaceId))!;
+  const rejected = (await all<NoteRow & { title: string }>(app.db, `select n.*, s.title from source_notes n join sources s on s.id = n.source_id
     where s.space_id = ? and s.deleted_at is null and n.by != 'owner' and n.status = 'rejected'
-      and n.reviewed_at >= ? order by n.reviewed_at desc`, spaceId, new Date(Date.now() - 14 * 86400_000).toISOString())
+      and n.reviewed_at >= ? order by n.reviewed_at desc`, spaceId, new Date(Date.now() - 14 * 86400_000).toISOString()))
     .map((r) => ({ ...toNote(r), title: r.title, hits: 0 }));
   return { notes, levels: [...levels, ...documents], counts, rejected };
 }
@@ -680,19 +685,19 @@ type Candidate = NoteRow & { title: string; hash: string };
 /** What a reviewer judges a note by: where it points, what it says and the text it is about. */
 const versionOf = (r: Pick<Candidate, "source_id" | "kind" | "note" | "ref" | "line_start" | "quote_hash" | "hash">) =>
   sha256(JSON.stringify([r.source_id, r.kind, r.note, r.ref, r.line_start === null, r.quote_hash ?? r.hash]));
-export const noteVersion = (app: App, id: number) => versionOf(one<Candidate>(app.db, "select n.*, s.hash from source_notes n join sources s on s.id = n.source_id where n.id = ?", id)!);
+export const noteVersion = async (app: App, id: number) => versionOf((await one<Candidate>(app.db, "select n.*, s.hash from source_notes n join sources s on s.id = n.source_id where n.id = ?", id))!);
 
 /**
  * Agent notes waiting for independent review: left out of the last batch first, then ranking judgements and search
  * impact. `limit` counts those to look at; one whose content was judged before comes along with that result (`last`).
  * Notes two batches in a row left out are not here: `ids` asks for exactly those (context/shared/batch-results.ts).
  */
-export function noteReviewCandidates(app: App, spaceId: string, limit: number, visible?: (sourceId: string) => boolean, ids?: string[]) {
+export async function noteReviewCandidates(app: App, spaceId: string, limit: number, visible?: (sourceId: string) => boolean | Promise<boolean>, ids?: string[]) {
   const picked: (SourceNote & { title: string; passage: string; version: string; last?: "fine" | "changed" | "unsure" })[] = [];
   // A restricted note at the top must not permanently block the next readable one.
   const batch = Math.max(32, limit);
   for (let offset = 0, fresh = 0; fresh < limit; offset += batch) {
-    const rows = all<Candidate>(app.db, `select n.*, s.title, s.hash from source_notes n
+    const rows = await all<Candidate>(app.db, `select n.*, s.title, s.hash from source_notes n
       join sources s on s.id = n.source_id left join source_note_hits h on h.note_id = n.id
         left join batch_results b on b.task = 'note-review' and b.target = cast(n.id as text)
       where s.space_id = ? and s.deleted_at is null and n.by != 'owner' and n.status = 'pending'
@@ -700,10 +705,10 @@ export function noteReviewCandidates(app: App, spaceId: string, limit: number, v
       order by coalesce(b.misses, 0) desc, (n.kind in ('wrong','outdated','exclude')) desc, coalesce(h.n, 0) desc, n.created_at, n.id limit ? offset ?`,
       spaceId, RETRY_AFTER, ids ? 1 : 0, batch, offset);
     for (const r of rows) {
-      if (visible && !visible(r.source_id) || ids && !ids.includes(String(r.id))) continue;
-      const version = versionOf(r), last = seenBefore(app, "note-review", spaceId, version);
+      if (visible && !await visible(r.source_id) || ids && !ids.includes(String(r.id))) continue;
+      const version = versionOf(r), last = await seenBefore(app, "note-review", spaceId, version);
       // The text is read only for the few picked that kept no quote: every pending note with its source's whole text would read the library through.
-      const text = r.quote || last ? "" : one<{ text: string }>(app.db, "select text from sources where id = ?", r.source_id)?.text ?? "";
+      const text = r.quote || last ? "" : (await one<{ text: string }>(app.db, "select text from sources where id = ?", r.source_id))?.text ?? "";
       picked.push({ ...toNote(r), title: r.title, version, last, passage: (r.quote || (r.line_start === null ? text : passageOf(text, r.line_start, r.line_end ?? r.line_start))).slice(0, 600) });
       if (!last && ++fresh === limit) break;
     }
@@ -713,7 +718,7 @@ export function noteReviewCandidates(app: App, spaceId: string, limit: number, v
 }
 
 /** Agent notes settled before any review looked at them, of the last seven days: the passage or the material is gone, or a person decided. */
-export function notesSettledUnseen(app: App, spaceId: string) {
+export async function notesSettledUnseen(app: App, spaceId: string) {
   return all<{ id: string; why: "gone" | "owner" }>(app.db, `select cast(n.id as text) id, case when n.status in ('confirmed','rejected') then 'owner' else 'gone' end why
     from source_notes n join sources s on s.id = n.source_id
     where s.space_id = ? and n.by = 'agent' and n.reviewed_at is null and n.created_at >= ?

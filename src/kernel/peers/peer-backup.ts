@@ -1,3 +1,4 @@
+import { seqMap } from "../../core/seq.ts";
 import { recordIncident } from "../base/diagnostics/incidents.ts";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
@@ -50,18 +51,18 @@ export type BackupState = {
 };
 
 const key = (peer: string) => `peer_backup:${peer}`;
-const stateOf = (app: App, peer: string): BackupState => json<BackupState>(one<{ value: string }>(app.db, "select value from kv where key = ?", key(peer))?.value, {});
+const stateOf = async (app: App, peer: string): Promise<BackupState> => json<BackupState>((await one<{ value: string }>(app.db, "select value from kv where key = ?", key(peer)))?.value, {});
 const save = (app: App, peer: string, s: BackupState) => run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", key(peer), JSON.stringify(s));
 
 const running = new Set<string>();
 
 /** Every backup with how it stands. */
-export function listBackups(app: App) {
-  return app.config.backups.map((b) => ({ ...b, ...stateOf(app, b.peer), running: running.has(b.peer), paired: !!findPeer(app, b.peer) }));
+export async function listBackups(app: App) {
+  return seqMap(app.config.backups, async (b) => ({ ...b, ...await stateOf(app, b.peer), running: running.has(b.peer), paired: !!findPeer(app, b.peer) }));
 }
 
 /** Add or change the backup of a device. */
-export function setBackup(app: App, b: { peer: string; to: string; everyHours?: number; at?: string | null; parts?: string[] }) {
+export async function setBackup(app: App, b: { peer: string; to: string; everyHours?: number; at?: string | null; parts?: string[] }) {
   if (!findPeer(app, b.peer)) throw new HttpError(404, `没有名为 ${b.peer} 的设备：先 omem peer add 配对`);
   const to = resolve(b.to);
   if (to === resolve(app.home)) throw new HttpError(400, "备份目录不能是这台 omem 自己的数据目录：换一个目录，或用 omem peer pull 合并进来");
@@ -70,14 +71,14 @@ export function setBackup(app: App, b: { peer: string; to: string; everyHours?: 
   const entry: Backup = { peer: b.peer, to, everyHours: Math.min(720, Math.max(1, Math.round(b.everyHours ?? 12))), ...(b.at ? { at: b.at } : {}), parts };
   const next = structuredClone(app.config);
   next.backups = [...next.backups.filter((x) => x.peer !== b.peer), entry];
-  saveConfig(next, app.home);
+  await saveConfig(next, app.home);
   Object.assign(app.config, next);
   return entry;
 }
-export function removeBackup(app: App, peer: string) {
+export async function removeBackup(app: App, peer: string) {
   const next = structuredClone(app.config);
   next.backups = next.backups.filter((x) => x.peer !== peer);
-  saveConfig(next, app.home);
+  await saveConfig(next, app.home);
   Object.assign(app.config, next);
   return { ok: true };
 }
@@ -144,18 +145,18 @@ export function setAsideOld(dir: string): string | null {
 export async function runBackup(app: App, peer: string, opts: { probeMs?: number } = {}): Promise<BackupState & { ran: boolean }> {
   const b = app.config.backups.find((x) => x.peer === peer);
   if (!b) throw new HttpError(404, `没有设置 ${peer} 的备份`);
-  if (running.has(peer)) return { ...stateOf(app, peer), ran: false };
+  if (running.has(peer)) return { ...await stateOf(app, peer), ran: false };
   running.add(peer);
-  const prev = stateOf(app, peer);
+  const prev = await stateOf(app, peer);
   const started = Date.now();
   try {
     // Is it there? A quick question first: a device that is away costs nothing more.
     try {
       await peerJson(app, peer, "/api/diag", undefined, opts.probeMs ?? 15_000);
     } catch (e) {
-      recordIncident(app, { area: "sync", code: "peer-unreachable", severity: "warn", message: (e as Error).message, detail: { peer } });
+      await recordIncident(app, { area: "sync", code: "peer-unreachable", severity: "warn", message: (e as Error).message, detail: { peer } });
       const s: BackupState = { ...prev, triedAt: now(), away: true, problem: (e as Error).message.slice(0, 200), failingSince: prev.failingSince ?? now() };
-      save(app, peer, tellIfFailing(app, b, s));
+      await save(app, peer, await tellIfFailing(app, b, s));
       return { ...s, ran: false };
     }
     let fresh: string | null = null, r: { ok: boolean; output: string };
@@ -170,16 +171,16 @@ export async function runBackup(app: App, peer: string, opts: { probeMs?: number
       : { ...prev, triedAt: now(), away: false, problem: r.output.split("\n").filter(Boolean).slice(-3).join(" / ").slice(0, 400) || "拉取没有成功", failingSince: prev.failingSince ?? now(), fails: (prev.fails ?? 0) + 1 };
     if (r.ok) console.log(`[omem] 备份 ${peer} → ${b.to}：${s.summary}（${Math.round((s.ms ?? 0) / 1000)} 秒）`);
     else {
-      recordIncident(app, { area: "sync", code: "backup-failed", severity: "error", message: s.problem!, detail: { peer } });
+      await recordIncident(app, { area: "sync", code: "backup-failed", severity: "error", message: s.problem!, detail: { peer } });
       console.warn(`[omem] 备份 ${peer} 没有成功：${s.problem}`);
     }
-    save(app, peer, r.ok ? s : tellIfFailing(app, b, s));
+    await save(app, peer, r.ok ? s : await tellIfFailing(app, b, s));
     // Said once, when it starts: every pull until this device is updated would say the same.
-    if (r.ok && behind && !prev.behind) notifyHost(app, { title: `${peer} 的备份不全：这台的 omem 该更新了`, body: `${behind}。更新并重启后，下一次备份会补上新加的表。`, link: "#/settings?tab=peers" });
-    if (r.ok && fresh) notifyHost(app, { title: `${peer} 的备份重新拉了一份`, body: `${fresh}。备份目录：${b.to}。确认新的没问题后，旧的那份可以删掉腾空间。`, link: "#/settings?tab=peers" });
+    if (r.ok && behind && !prev.behind) await notifyHost(app, { title: `${peer} 的备份不全：这台的 omem 该更新了`, body: `${behind}。更新并重启后，下一次备份会补上新加的表。`, link: "#/settings?tab=peers" });
+    if (r.ok && fresh) await notifyHost(app, { title: `${peer} 的备份重新拉了一份`, body: `${fresh}。备份目录：${b.to}。确认新的没问题后，旧的那份可以删掉腾空间。`, link: "#/settings?tab=peers" });
     return { ...s, ran: true };
   } catch (e) {
-    recordIncident(app, { area: "sync", code: "backup-failed", severity: "error", message: String(e), detail: { peer } });
+    await recordIncident(app, { area: "sync", code: "backup-failed", severity: "error", message: String(e), detail: { peer } });
     throw e;
   } finally {
     running.delete(peer);
@@ -195,7 +196,7 @@ const FAILS_TO_TELL = 3;
  * every few days while it stays that way. Through this device's own notifications, and when this
  * device has no Feishu bot (a laptop keeping a copy of the server), through a paired device that has.
  */
-function tellIfFailing(app: App, b: Backup, s: BackupState): BackupState {
+async function tellIfFailing(app: App, b: Backup, s: BackupState): Promise<BackupState> {
   // Counted from the last good pull; for a backup that never got through, from its first failed look.
   const from = Date.parse(s.okAt ?? s.failingSince ?? "") || Date.now();
   const told = Date.parse(s.toldAt ?? "") || 0;
@@ -203,7 +204,7 @@ function tellIfFailing(app: App, b: Backup, s: BackupState): BackupState {
   if (!(stale || (s.fails ?? 0) >= FAILS_TO_TELL) || Date.now() - told < STALE_MS) return s;
   const title = !stale ? `${b.peer} 的备份连续 ${s.fails} 次没拉下来` : s.okAt ? `${b.peer} 的备份已经 ${Math.floor((Date.now() - Date.parse(s.okAt)) / 86400_000)} 天没更新` : `${b.peer} 的备份一直没成功`;
   const body = `${s.away ? "这几天一直连不上它" : "连得上，但拉取出错"}：${s.problem ?? ""}\n\n备份目录：${b.to}。${s.away ? "连上后会自动再拉" : "之后隔得越来越久再试（最久 6 小时一次）"}；也可以运行 omem peer backup ${b.peer} --now。`;
-  notifyHost(app, { title, body, link: "#/settings?tab=peers" });
+  await notifyHost(app, { title, body, link: "#/settings?tab=peers" });
   if (!pushesToOwner(app)) void tellElsewhere(app, b.peer, s.away === true, title, body);
   return { ...s, toldAt: now() };
 }
@@ -259,7 +260,7 @@ export function backupDue(app: App, b: Backup, s: BackupState, nowMs = Date.now(
 /** The schedule's look: every backup that is due and not running, one after another. */
 export async function backupTick(app: App) {
   for (const b of app.config.backups) {
-    const s = stateOf(app, b.peer);
+    const s = await stateOf(app, b.peer);
     if (running.has(b.peer) || !findPeer(app, b.peer)) continue;
     if (!backupDue(app, b, s) || backupHoldOff(s)) continue;
     await runBackup(app, b.peer).catch((e) => console.warn(`[omem] 备份 ${b.peer} 出错：`, (e as Error).message));

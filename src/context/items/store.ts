@@ -2,7 +2,7 @@ import { extensions } from "../../kernel/modules/extension-points.ts";
 import type { App } from "../../core/app.ts";
 import { enqueuePluginEvent } from "../../kernel/modules/plugins/hooks/event-store.ts";
 import { lapseItemAsks } from "../../kernel/asks/ask-expiry.ts";
-import { all, one, run, withinTx } from "../../core/db.ts";
+import { all, one, run, withinTx, dbAfter } from "../../core/db.ts";
 import { scopeFor } from "../../core/users.ts";
 import { HttpError, json, newId, now, sameJson } from "../../core/util.ts";
 import { privateFilter, requireOwnSpace, seesPrivateIn, writtenPrivate } from "../../kernel/identity/visibility/private.ts";
@@ -115,42 +115,42 @@ export const toItem = (r: Row): Item => ({
   ...(r.visibility === "private" ? { visibility: "private" as const } : {}),
 });
 
-export function findItem(app: App, id: string) {
-  const row = one<Row>(app.db, "select * from items where id = ?", id);
+export async function findItem(app: App, id: string) {
+  const row = await one<Row>(app.db, "select * from items where id = ?", id);
   return row && toItem(row);
 }
 
-export function getItem(app: App, id: string): Item {
-  const item = findItem(app, id);
+export async function getItem(app: App, id: string): Promise<Item> {
+  const item = await findItem(app, id);
   if (!item) throw new HttpError(404, `事项不存在：${id}`);
   return item;
 }
 
-export function canReadItem(app: App, item: Item, userId: string, spaces: string[] | null = null) {
-  const readable = scopeFor(app, userId, spaces);
-  return item.userId === userId && (!readable || readable.includes(item.spaceId)) && (item.visibility !== "private" || seesPrivateIn(app, userId, item.spaceId));
+export async function canReadItem(app: App, item: Item, userId: string, spaces: string[] | null = null) {
+  const readable = await scopeFor(app, userId, spaces);
+  return item.userId === userId && (!readable || readable.includes(item.spaceId)) && (item.visibility !== "private" || await seesPrivateIn(app, userId, item.spaceId));
 }
 
-export function requireReadableItem(app: App, id: string, userId: string, spaces: string[] | null = null) {
-  const item = getItem(app, id);
-  if (!canReadItem(app, item, userId, spaces)) throw new HttpError(403, "不能读取该事项");
+export async function requireReadableItem(app: App, id: string, userId: string, spaces: string[] | null = null) {
+  const item = await getItem(app, id);
+  if (!await canReadItem(app, item, userId, spaces)) throw new HttpError(403, "不能读取该事项");
   return item;
 }
 
-export function itemEvents(app: App, id: string): ItemEvent[] {
-  return all<{ id: number; item_id: string; at: string; kind: string; text: string; source_refs: string; actor: string; sync_key: string }>(
+export async function itemEvents(app: App, id: string): Promise<ItemEvent[]> {
+  return (await all<{ id: number; item_id: string; at: string; kind: string; text: string; source_refs: string; actor: string; sync_key: string }>(
     app.db,
     "select * from item_events where item_id = ? order by id",
     id,
-  ).map((e) => ({ id: e.id, itemId: e.item_id, at: e.at, kind: e.kind, text: e.text, sourceRefs: json(e.source_refs, []), actor: e.actor, syncKey: e.sync_key }));
+  )).map((e) => ({ id: e.id, itemId: e.item_id, at: e.at, kind: e.kind, text: e.text, sourceRefs: json(e.source_refs, []), actor: e.actor, syncKey: e.sync_key }));
 }
 
-export function addItemEvent(app: App, itemId: string, kind: string, text: string, actor = "agent", sourceRefs: string[] = [], runId?: string) {
-  anchorItemEvent(app, run(app.db, "insert into item_events(item_id,at,kind,text,source_refs,actor,run_id) values(?,?,?,?,?,?,?)", itemId, now(), kind, text, JSON.stringify(sourceRefs), actor, runId ?? null).lastInsertRowid);
+export async function addItemEvent(app: App, itemId: string, kind: string, text: string, actor = "agent", sourceRefs: string[] = [], runId?: string) {
+  await anchorItemEvent(app, (await run(app.db, "insert into item_events(item_id,at,kind,text,source_refs,actor,run_id) values(?,?,?,?,?,?,?)", itemId, now(), kind, text, JSON.stringify(sourceRefs), actor, runId ?? null)).lastInsertRowid);
   // What it goes on from is 仅私下, so it is too, unless its person chose otherwise (context/shared/range.ts).
-  const item = one<{ space_id: string }>(app.db, "select space_id from items where id = ? and visibility = 'space' and visibility_by is null", itemId);
-  if (item && writtenPrivate(app, item.space_id, sourceRefs, kind === "created" ? runId : null))
-    run(app.db, "update items set visibility = 'private', visibility_at = ? where id = ?", now(), itemId);
+  const item = await one<{ space_id: string }>(app.db, "select space_id from items where id = ? and visibility = 'space' and visibility_by is null", itemId);
+  if (item && await writtenPrivate(app, item.space_id, sourceRefs, kind === "created" ? runId : null))
+    await run(app.db, "update items set visibility = 'private', visibility_at = ? where id = ?", now(), itemId);
 }
 
 export type ItemInput = Partial<Omit<Item, "id" | "createdAt" | "updatedAt" | "closedAt" | "parentId" | "now" | "phase" | "phaseSince" | "watchUntil" | "visibility">> & { providerUrl?: string; note?: string; sourceRefsMode?: "merge" | "replace" | "remove"; expectedSourceRefs?: string[] };
@@ -171,18 +171,18 @@ const FIELD_LABEL: Record<string, string> = {
  * pauses its 关注 and metrics when it ends and restores them when it opens again. A hook that throws is
  * logged and never undoes the change.
  */
-export type StatusHook = (app: App, before: Item, after: Item, actor: "agent" | "user") => void;
+export type StatusHook = (app: App, before: Item, after: Item, actor: "agent" | "user") => unknown;
 const statusHooks: StatusHook[] = [];
 export function onItemStatus(fn: StatusHook) {
   if (!statusHooks.includes(fn)) statusHooks.push(fn);
 }
 
-function itemFact(app: App, item: Pick<Item, "spaceId" | "id" | "kind" | "status" | "title" | "parentId" | "userId">, from: ItemStatus | null, actor: "user" | "agent", createdUrl?: string) {
-  enqueuePluginEvent(app, from === null ? "item.created" : "item.status", item.spaceId, () => {
-    const providerUrl = createdUrl ?? one<{ url: string }>(app.db, `select json_extract(l.snapshot,'$.url') as url
+async function itemFact(app: App, item: Pick<Item, "spaceId" | "id" | "kind" | "status" | "title" | "parentId" | "userId">, from: ItemStatus | null, actor: "user" | "agent", createdUrl?: string) {
+  await enqueuePluginEvent(app, from === null ? "item.created" : "item.status", item.spaceId, async () => {
+    const providerUrl = createdUrl ?? (await one<{ url: string }>(app.db, `select json_extract(l.snapshot,'$.url') as url
       from external_item_links l join item_provider_targets t on t.id=l.target_id
-      where l.item_id=? and (t.scope='space' or t.user_id=?) and t.space_id=?`, item.id, item.userId, item.spaceId)?.url;
-    const materials = all<{ link: string }>(app.db, `select o.link from item_materials m join flow_objects o on o.id=m.ref
+      where l.item_id=? and (t.scope='space' or t.user_id=?) and t.space_id=?`, item.id, item.userId, item.spaceId))?.url;
+    const materials = await all<{ link: string }>(app.db, `select o.link from item_materials m join flow_objects o on o.id=m.ref
       where m.item_id=? and m.kind='object' order by m.id limit 100`, item.id);
     const links = [...new Set([...(providerUrl ? [providerUrl] : []), ...materials.map(o => o.link)])];
     return {
@@ -193,18 +193,18 @@ function itemFact(app: App, item: Pick<Item, "spaceId" | "id" | "kind" | "status
 }
 
 /** Create or update an item; every change is recorded on its timeline with who made it. */
-export function upsertItem(app: App, id: string | undefined, input: ItemInput, actor: "agent" | "user" = "agent", runId?: string): Item {
+export async function upsertItem(app: App, id: string | undefined, input: ItemInput, actor: "agent" | "user" = "agent", runId?: string): Promise<Item> {
   const at = now();
   if (input.sourceRefsMode && input.sourceRefsMode !== "merge" && !id) throw new HttpError(400, "来源纠正必须指定已有事项");
   if (input.sourceRefs?.length && input.sourceRefsMode !== "remove")
-    requireOwnSpace(app, id ? getItem(app, id).spaceId : input.spaceId ?? "personal", input.sourceRefs);
+    await requireOwnSpace(app, id ? (await getItem(app, id)).spaceId : input.spaceId ?? "personal", input.sourceRefs);
   if (!id) {
     if (!input.title) throw new HttpError(400, "事项需要标题");
     const newIdValue = newId("i");
     const kind = input.kind ?? "todo";
     const status = input.status ?? (kind === "waiting" ? "waiting" : "open");
-    withinTx(app.db, () => {
-      run(
+    await withinTx(app.db, async () => {
+      await run(
         app.db,
         "insert into items(id,space_id,kind,title,detail,status,priority,due_at,remind_at,waiting_on,watch,source_refs,created_at,updated_at,user_id) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         newIdValue,
@@ -223,18 +223,18 @@ export function upsertItem(app: App, id: string | undefined, input: ItemInput, a
         at,
         input.userId ?? "owner",
       );
-      itemFact(app, { id: newIdValue, kind, status, title: input.title!, parentId: null, spaceId: input.spaceId ?? "personal", userId: input.userId ?? "owner" }, null, actor, input.providerUrl);
-      addItemEvent(app, newIdValue, "created", input.note || `创建：${input.title}`, actor, input.sourceRefs ?? [], runId);
+      await itemFact(app, { id: newIdValue, kind, status, title: input.title!, parentId: null, spaceId: input.spaceId ?? "personal", userId: input.userId ?? "owner" }, null, actor, input.providerUrl);
+      await addItemEvent(app, newIdValue, "created", input.note || `创建：${input.title}`, actor, input.sourceRefs ?? [], runId);
     });
-    app.emit({ type: "changed", entity: "item", id: newIdValue, spaceId: input.spaceId ?? "personal" });
-    const made = getItem(app, newIdValue);
+    await app.emit({ type: "changed", entity: "item", id: newIdValue, spaceId: input.spaceId ?? "personal" });
+    const made = await getItem(app, newIdValue);
     // A candidate is not an item yet: rules hear of it when the owner keeps it (item.status).
-    if (made.status !== "candidate") emitOmem(app, { type: "item.created", id: made.id, title: made.title, kind: made.kind, status: made.status, space: made.spaceId, item: { id: made.id, title: made.title }, ...(runId ? { runId } : {}) });
+    if (made.status !== "candidate") await emitOmem(app, { type: "item.created", id: made.id, title: made.title, kind: made.kind, status: made.status, space: made.spaceId, item: { id: made.id, title: made.title }, ...(runId ? { runId } : {}) });
     if (made.sourceRefs.length && !isClosed(made.status))
-      for (const linked of extensions("ingestLinked")) linked(app, { refs: made.sourceRefs });
+      for (const linked of extensions("ingestLinked")) await linked(app, { refs: made.sourceRefs });
     return made;
   }
-  const old = getItem(app, id);
+  const old = await getItem(app, id);
   const mode = input.sourceRefsMode ?? "merge";
   if (mode !== "merge") {
     if (!input.note?.trim() || !input.sourceRefs?.length || !input.expectedSourceRefs)
@@ -255,8 +255,8 @@ export function upsertItem(app: App, id: string | undefined, input: ItemInput, a
   if (revived) changes.push(`状态：expired → ${next.status}（有新进展，重新打开）`);
   const closing = isClosed(next.status) && !isClosed(old.status);
   const reopening = !isClosed(next.status) && isClosed(old.status);
-  withinTx(app.db, () => {
-    run(
+  await withinTx(app.db, async () => {
+    await run(
       app.db,
       "update items set kind=?, title=?, detail=?, status=?, priority=?, due_at=?, remind_at=?, waiting_on=?, watch=?, source_refs=?, updated_at=?, closed_at=? where id=?",
       next.kind,
@@ -273,31 +273,31 @@ export function upsertItem(app: App, id: string | undefined, input: ItemInput, a
       closing ? at : reopening ? null : old.closedAt,
       id,
     );
-    if (next.status !== old.status) itemFact(app, { ...next, userId: old.userId, spaceId: old.spaceId }, old.status, actor);
-    if (input.remindAt && input.remindAt !== old.remindAt) addItemEvent(app, id, "reminder-scheduled", `提醒：${input.remindAt}`, actor, input.sourceRefs ?? [], runId);
-    if (mode !== "merge") addItemEvent(app, id, "sources-corrected", JSON.stringify({ reason: input.note, mode, before: old.sourceRefs, after: nextRefs }), actor, [], runId);
-    if (changes.length || input.note || JSON.stringify(nextRefs) !== JSON.stringify(old.sourceRefs)) addItemEvent(app, id, changes.length ? "updated" : "note", [input.note, changes.join("；")].filter(Boolean).join("\n"), actor, mode === "remove" ? [] : input.sourceRefs ?? [], runId);
+    if (next.status !== old.status) await itemFact(app, { ...next, userId: old.userId, spaceId: old.spaceId }, old.status, actor);
+    if (input.remindAt && input.remindAt !== old.remindAt) await addItemEvent(app, id, "reminder-scheduled", `提醒：${input.remindAt}`, actor, input.sourceRefs ?? [], runId);
+    if (mode !== "merge") await addItemEvent(app, id, "sources-corrected", JSON.stringify({ reason: input.note, mode, before: old.sourceRefs, after: nextRefs }), actor, [], runId);
+    if (changes.length || input.note || JSON.stringify(nextRefs) !== JSON.stringify(old.sourceRefs)) await addItemEvent(app, id, changes.length ? "updated" : "note", [input.note, changes.join("；")].filter(Boolean).join("\n"), actor, mode === "remove" ? [] : input.sourceRefs ?? [], runId);
   });
-  app.emit({ type: "changed", entity: "item", id, spaceId: old.spaceId });
+  await app.emit({ type: "changed", entity: "item", id, spaceId: old.spaceId });
   // A description rewritten is graded again (items/tracking/classify.ts).
-  if (next.detail !== old.detail) void import("./tracking/classify.ts").then((m) => m.gradeRewritten(app, id, old.detail, next.detail)).catch((e) => console.warn(`[omem] 说明改动后定级失败：${(e as Error).message}`));
+  if (next.detail !== old.detail) void import("./tracking/classify.ts").then((m) => dbAfter(() => m.gradeRewritten(app, id, old.detail, next.detail))).catch((e) => console.warn(`[omem] 说明改动后定级失败：${(e as Error).message}`));
   if (!isClosed(next.status) && (reopening || (mode !== "remove" && input.sourceRefs?.length)))
-    for (const linked of extensions("ingestLinked")) linked(app, { refs: reopening ? nextRefs : input.sourceRefs! });
+    for (const linked of extensions("ingestLinked")) await linked(app, { refs: reopening ? nextRefs : input.sourceRefs! });
   // What the owner did with an item the assistant made on its own teaches the roles that make them (items/auto-cases.ts).
   if (next.status !== old.status) {
-    try { noteAutoOutcome(app, old, next.status, actor); } catch (e) { console.warn(`[omem] 记录自动事项的取舍失败：${(e as Error).message}`); }
+    try { await noteAutoOutcome(app, old, next.status, actor); } catch (e) { console.warn(`[omem] 记录自动事项的取舍失败：${(e as Error).message}`); }
   }
-  if (next.status !== old.status) emitOmem(app, { type: "item.status", id, title: next.title, kind: next.kind, status: next.status, from: old.status, space: old.spaceId, item: { id, title: next.title }, ...(runId ? { runId } : {}) });
+  if (next.status !== old.status) await emitOmem(app, { type: "item.status", id, title: next.title, kind: next.kind, status: next.status, from: old.status, space: old.spaceId, item: { id, title: next.title }, ...(runId ? { runId } : {}) });
   if (next.status !== old.status && statusHooks.length) {
-    const after = getItem(app, id);
+    const after = await getItem(app, id);
     for (const h of statusHooks) {
-      try { h(app, old, after, actor); } catch (e) { console.warn(`[omem] 事项状态变化的后续处理失败：${(e as Error).message}`); }
+      try { await h(app, old, after, actor); } catch (e) { console.warn(`[omem] 事项状态变化的后续处理失败：${(e as Error).message}`); }
     }
   }
   // An item that ended gives back the workspaces its delegations still hold (their branches stay).
-  if (closing) void import("../../loops/coding/branch/code-branch.ts").then((m) => m.releaseItemWorkspaces(app, id)).catch(() => {});
+  if (closing) void import("../../loops/coding/branch/code-branch.ts").then((m) => dbAfter(() => m.releaseItemWorkspaces(app, id))).catch(() => {});
   // …and what its runs still ask lapses, its notifications count as read (agents/ask-expiry.ts).
-  if (closing) lapseItemAsks(app, id);
+  if (closing) await lapseItemAsks(app, id);
   return getItem(app, id);
 }
 
@@ -307,7 +307,7 @@ function fmt(v: unknown) {
 }
 
 /** `viewer`: who the list is given to (仅私下 ones only to their own person, src/kernel/identity/visibility/private.ts); left out by upkeep that shows it to nobody. */
-export function listItems(app: App, opts: { viewer?: string; sharedSpaces?: string[]; spaceIds?: string[]; spaceId?: string; status?: string; kind?: string; q?: string; limit?: number; userId?: string; parentId?: string; topLevel?: boolean; openClasses?: boolean }) {
+export async function listItems(app: App, opts: { viewer?: string; sharedSpaces?: string[]; spaceIds?: string[]; spaceId?: string; status?: string; kind?: string; q?: string; limit?: number; userId?: string; parentId?: string; topLevel?: boolean; openClasses?: boolean }) {
   const where: string[] = [];
   const params: (string | number)[] = [];
   if (opts.userId) {
@@ -320,7 +320,7 @@ export function listItems(app: App, opts: { viewer?: string; sharedSpaces?: stri
     }
   }
   if (opts.viewer) {
-    const own = privateFilter(app, opts.viewer, "items");
+    const own = await privateFilter(app, opts.viewer, "items");
     where.push(own.sql);
     params.push(...own.params);
   }
@@ -335,13 +335,13 @@ export function listItems(app: App, opts: { viewer?: string; sharedSpaces?: stri
   // `openClasses`: rows of a closed subclass (a line while lines are off: kernel/modules/context-classes.ts) are left out before the limit.
   const off = opts.openClasses ? classExclusion(closedClassRules("items"), { kind: "kind" }) : null;
   if (off) where.push(off.sql), params.push(...off.params);
-  return all<Row>(
+  return (await all<Row>(
     app.db,
     `select * from items ${where.length ? "where " + where.join(" and ") : ""}
      order by case status when 'open' then 0 when 'waiting' then 1 when 'snoozed' then 2 else 3 end, priority, coalesce(${UTC("due_at")}, ${UTC("remind_at")}, updated_at) limit ?`,
     ...params,
     opts.limit ?? 300,
-  ).map(toItem);
+  )).map(toItem);
 }
 
 /**
@@ -352,11 +352,11 @@ export function listItems(app: App, opts: { viewer?: string; sharedSpaces?: stri
 export const UTC = (col: string) => `strftime('%Y-%m-%dT%H:%M:%fZ', ${col})`;
 
 /** Items whose reminder time has passed and are not closed. */
-export function dueReminders(app: App, at = now()) {
-  return all<Row>(app.db, `select * from items where status in ('open','waiting','snoozed') and remind_at is not null and ${UTC("remind_at")} <= ?`, at).map(toItem);
+export async function dueReminders(app: App, at = now()) {
+  return (await all<Row>(app.db, `select * from items where status in ('open','waiting','snoozed') and remind_at is not null and ${UTC("remind_at")} <= ?`, at)).map(toItem);
 }
 
 /** Reminder evidence belongs to the scheduling event, not the item's later progress. */
-export function reminderSourceRefs(app: App, item: Item) {
-  return [...itemEvents(app, item.id)].reverse().find((e) => e.kind === "reminder-scheduled" || (e.kind === "updated" && e.text.includes("提醒：")) || e.kind === "created")?.sourceRefs.filter((r) => item.sourceRefs.includes(r)) ?? [];
+export async function reminderSourceRefs(app: App, item: Item) {
+  return [...await itemEvents(app, item.id)].reverse().find((e) => e.kind === "reminder-scheduled" || (e.kind === "updated" && e.text.includes("提醒：")) || e.kind === "created")?.sourceRefs.filter((r) => item.sourceRefs.includes(r)) ?? [];
 }

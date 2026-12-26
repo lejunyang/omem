@@ -6,7 +6,7 @@ import { buildSnapshot } from "../../../src/kernel/peers/pull-transfer.ts";
 import { testApp } from "../../helpers.ts";
 
 it("a snapshot whose caller hung up stops copying the database and leaves nothing behind", async () => {
-  const app = testApp();
+  const app = await testApp();
   const into = mkdtempSync(join(tmpdir(), "omem-abort-"));
   try {
     const gone = new AbortController();

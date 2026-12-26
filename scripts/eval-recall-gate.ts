@@ -39,7 +39,7 @@ const rerank = args.includes("--rerank");
 const read = (p: string) => readFileSync(p, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
 const fresh = !existsSync(join(home, "omem.db"));
 const app = App.open(home);
-ensurePersonalSpace(app);
+await ensurePersonalSpace(app);
 app.config.embeddings.provider = "local";
 // The gate depends on the embedding model's score distribution: calibrate with the one in use.
 const embed = opt("--embed", "");
@@ -51,7 +51,7 @@ if (rerank) {
 if (fresh) {
   for (const d of read(corpusPath) as { id: string; text: string }[]) {
     const text = d.text.replace(/<br>|<img>/g, " ").replace(/\s+/g, " ").trim();
-    remember(app, { spaceId: "personal", kind: "fact", content: chars ? text.slice(0, chars) : text, tags: [`doc-${d.id}`], createdBy: "user" });
+    await remember(app, { spaceId: "personal", kind: "fact", content: chars ? text.slice(0, chars) : text, tags: [`doc-${d.id}`], createdBy: "user" });
   }
 }
 await embedPending(app, 64); // records the model, so memory vectors are accepted

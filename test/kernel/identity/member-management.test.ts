@@ -7,7 +7,7 @@ import { createSpace } from "../../../src/core/spaces.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { testApp } from "../../helpers.ts";
 
-const app = testApp();
+const app = await testApp();
 let server: FastifyInstance;
 const actors = ["owner", "admin", "delegate", "member"] as const;
 const tokens: Record<string, string> = {};
@@ -22,12 +22,12 @@ const putCaps = (actor: string, id: string, overrides: object[], preset = "membe
 beforeAll(async () => {
   server = await startServer(app, { port: 0, quiet: true });
   for (const id of [...actors, "other", "legacy"]) {
-    if (id !== "owner") createUser(app, { id, name: id, role: id === "admin" ? "admin" : "member" });
-    tokens[id] = createApiToken(app, id, `test-${id}`);
+    if (id !== "owner") await createUser(app, { id, name: id, role: id === "admin" ? "admin" : "member" });
+    tokens[id] = await createApiToken(app, id, `test-${id}`);
   }
-  createSpace(app, { id: "team", name: "项目" });
-  createSpace(app, { id: "outside", name: "其他项目" });
-  addMember(app, "team", "delegate", "reader");
+  await createSpace(app, { id: "team", name: "项目" });
+  await createSpace(app, { id: "outside", name: "其他项目" });
+  await addMember(app, "team", "delegate", "reader");
   expect((await putCaps("owner", "delegate", [override("settings.members")])).statusCode).toBe(200);
 });
 afterAll(async () => { await server.close(); app.db.close(); });
@@ -53,21 +53,21 @@ describe.each(actors)("成员管理 · %s", actor => {
     expect((await request(actor, "PATCH", path, { name: id })).statusCode).toBe(editable ? 200 : 403);
     expect((await request(actor, "PATCH", path, { disabled: false })).statusCode).toBe(owner && id === "owner" ? 400 : editable ? 200 : 403);
     const caps = id === "delegate" ? [override("settings.members")] : [];
-    expect((await putCaps(actor, id, caps, getUser(app, id).role)).statusCode).toBe(owner && id === "owner" ? 400 : editable ? 200 : 403);
+    expect((await putCaps(actor, id, caps, (await getUser(app, id)).role)).statusCode).toBe(owner && id === "owner" ? 400 : editable ? 200 : 403);
     expect((await request(actor, "PUT", path + "/spaces", { space: "team", role: "reader" })).statusCode)
       .toBe(editable && (owner || actor === "admin") ? 200 : 403);
-    for (const patch of [{ loginAny: false }, { email: `${id}@example.org` }, { role: getUser(app, id).role }]) {
+    for (const patch of [{ loginAny: false }, { email: `${id}@example.org` }, { role: (await getUser(app, id)).role }]) {
       expect((await request(actor, "PATCH", path, patch)).statusCode)
         .toBe(!owner ? 403 : id === "owner" && !("email" in patch) ? 400 : 200);
     }
     expect((await request(actor, "DELETE", path + "/sessions")).statusCode).toBe(owner ? 200 : 403);
-    linkIdentity(app, id, "example", id);
+    await linkIdentity(app, id, "example", id);
     expect((await request(actor, "DELETE", path + "/identities", { channel: "example", externalId: id })).statusCode).toBe(owner ? 200 : 403);
   });
 });
 
 it("转授权检查名称、作用域、显式拒绝与整份替换", async () => {
-  addMember(app, "team", "other", "reader");
+  await addMember(app, "team", "other", "reader");
   const allowed = override("wiki.view", "allow", "team");
   expect((await putCaps("delegate", "other", [allowed])).statusCode).toBe(200);
   for (const cap of ["settings.members.edit", "settings.security.edit", "settings.system.edit", "remote.operate"])
@@ -80,13 +80,13 @@ it("转授权检查名称、作用域、显式拒绝与整份替换", async () =
   expect((await putCaps("delegate", "other", [])).statusCode).toBe(403);
   expect((await request("delegate", "POST", "/api/invites", { spaces: [{ space: "outside", role: "reader" }] })).statusCode).toBe(403);
   expect((await request("delegate", "POST", "/api/invites", { role: "admin" })).statusCode).toBe(403);
-  const before = getUser(app, "other").email;
+  const before = (await getUser(app, "other")).email;
   expect((await request("delegate", "PATCH", "/api/users/other", { email: "changed@example.org", role: "admin" })).statusCode).toBe(403);
-  expect(getUser(app, "other").email).toBe(before);
+  expect((await getUser(app, "other")).email).toBe(before);
 });
 
 it("旧角色 users.manage 兼容成员管理，显式拒绝仍生效", async () => {
-  saveRole(app, { id: "people", name: "成员管理", scope: "global", permissions: ["users.manage"] });
+  await saveRole(app, { id: "people", name: "成员管理", scope: "global", permissions: ["users.manage"] });
   expect((await putCaps("owner", "legacy", [], "people")).statusCode).toBe(200);
   expect((await request("legacy", "GET", "/api/users")).statusCode).toBe(200);
   expect((await putCaps("owner", "legacy", [override("settings.members", "deny")], "people")).statusCode).toBe(200);
@@ -96,7 +96,7 @@ it("旧角色 users.manage 兼容成员管理，显式拒绝仍生效", async ()
 it("持有配置编辑权仍不能转授，也不能用它管理普通成员", async () => {
   for (const capability of ["settings.members.edit", "settings.security.edit", "settings.system.edit"]) {
     for (const user of ["delegate", "member"])
-      run(app.db, "insert into member_capability_overrides(user_id, capability, scope_kind, scope_id, effect, created_at, created_by) values (?, ?, 'global', '', 'allow', ?, 'owner')", user, capability, new Date().toISOString());
+      await run(app.db, "insert into member_capability_overrides(user_id, capability, scope_kind, scope_id, effect, created_at, created_by) values (?, ?, 'global', '', 'allow', ?, 'owner')", user, capability, new Date().toISOString());
     expect((await putCaps("delegate", "other", [override(capability)])).statusCode).toBe(403);
   }
   expect((await request("member", "GET", "/api/users")).statusCode).toBe(403);

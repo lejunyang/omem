@@ -71,12 +71,12 @@ export async function commandFailed(ctx: ToolContext, b: { command: string; args
   if (credentialCommand(b.command, b.args) && (reportable(ctx) || borrowedAiLogin(ctx))) return {};
   const holder = ctx.commandHomeUser ?? OWNER, seen = { plugin: "", program: baseName(b.command), argsHash: digest(b.args), holder, runId: ctx.runId! };
   if (b.code === 0) {
-    commandSucceeded(ctx.app, seen, () => true);
+    await commandSucceeded(ctx.app, seen, () => true);
     return {};
   }
   const entry = rememberExecuted(ctx.runId!, { holder, command: b.command, args: b.args, cwd: b.cwd, code: b.code, output: b.output,
     plugin: null, sandbox: !!ctx.commandSandbox, remind: true, onBehalf: false });
-  const learned = learnedTrouble(ctx.app, { ...seen, code: b.code, output: b.output });
+  const learned = await learnedTrouble(ctx.app, { ...seen, code: b.code, output: b.output });
   if (learned) {
     const kind = (Object.keys(LOGIN_KINDS) as (keyof typeof LOGIN_KINDS)[]).find(k => LOGIN_KINDS[k] === learned.kind)!;
     const text = await hostLogin(ctx, ctx.runId!, { command: b.command, args: b.args, kind, why: learned.why, ...(learned.applyUrl ? { apply_url: learned.applyUrl } : {}) }, entry, true);
@@ -88,9 +88,9 @@ export async function commandFailed(ctx: ToolContext, b: { command: string; args
 }
 
 /** A command the gate lets run whose success would prove a report waiting for it (commandFailed with exit code 0). */
-export function watchSuccess(ctx: ToolContext, command: string, args: string[]) {
+export async function watchSuccess(ctx: ToolContext, command: string, args: string[]) {
   if (!eligible(ctx)) return false;
-  return !!one(ctx.app.db, "select 1 from command_trouble_reports where plugin='' and program=? and args_hash=? and holder=? limit 1",
+  return !!await one(ctx.app.db, "select 1 from command_trouble_reports where plugin='' and program=? and args_hash=? and holder=? limit 1",
     baseName(command), digest(args), ctx.commandHomeUser ?? OWNER);
 }
 
@@ -131,8 +131,8 @@ const LOGIN_COMMANDS: Record<string, string> = {
   kubectl: "按集群的方式更新 ~/.kube/config",
 };
 
-function troubleFor(app: App, runId: string, area: TroubleArea, program: string, line: string, command: string, hint?: string) {
-  reportTrouble(app, runId, { area, signature: `${area}:${program}`, line: truncate(line, 300), command: truncate(command, 160), ...(hint ? { hint } : {}) });
+async function troubleFor(app: App, runId: string, area: TroubleArea, program: string, line: string, command: string, hint?: string) {
+  await reportTrouble(app, runId, { area, signature: `${area}:${program}`, line: truncate(line, 300), command: truncate(command, 160), ...(hint ? { hint } : {}) });
 }
 
 /** no_login / expired / denied on a command no credential plugin owns; `learned`: recognized from an earlier report, not reported now. */
@@ -142,25 +142,25 @@ async function hostLogin(ctx: ToolContext, runId: string, a: TroubleReport & { k
   const { applyUrl, dropped } = checkedApplyUrl(a, last.output, reason);
   last.reported = true;
   if (!learned) {
-    addRunEvent(app, runId, "status", { text: `Agent 报告 ${truncate(line, 160)} ${KIND_TEXT[reason]}：${a.why}`.slice(0, 600),
+    await addRunEvent(app, runId, "status", { text: `Agent 报告 ${truncate(line, 160)} ${KIND_TEXT[reason]}：${a.why}`.slice(0, 600),
       commandTrouble: { program, holder: last.holder, reason, applyUrl, resource: a.resource ?? null } });
     // Only a login can be proved here (the same command succeeding later); a refusal has no other login to try.
-    if (reason !== "denied") rememberReport(app, { plugin: "", program, words: commandWords(last.args, 4).join(" "), kind: reason, argsHash: last.key,
+    if (reason !== "denied") await rememberReport(app, { plugin: "", program, words: commandWords(last.args, 4).join(" "), kind: reason, argsHash: last.key,
       holder: last.holder, runId, output: last.output, why: a.why });
   }
   const out: string[] = [];
   if (reason !== "denied" && program === "lark-cli" && last.holder === OWNER) {
     // omem's own Feishu reads use the same login: ask for it again as they do (lark-auth.ts watchOwnerLogin).
-    const done = loginTroubleHandlers().find(handler => handler.command === program)?.loginGone(app, last.holder);
+    const done = await loginTroubleHandlers().find(handler => handler.command === program)?.loginGone(app, last.holder);
     if (done) return [`已按 lark-cli ${KIND_TEXT[reason]}处理：${done}`, dropped].filter(Boolean).join("\n");
   }
   if (reason === "denied") {
-    troubleFor(app, runId, "denied", program, `${a.why}${applyUrl ? `（申请链接：${applyUrl}）` : ""}`, line);
+    await troubleFor(app, runId, "denied", program, `${a.why}${applyUrl ? `（申请链接：${applyUrl}）` : ""}`, line);
     out.push(`${program} 报没有权限。它不归凭据插件管，omem 没法换别人的登录重查或替他申请；已记给本人。`,
       applyUrl ? `申请链接：${applyUrl}，告诉对方去申请。` : "把没查到的和输出里说的申请办法告诉对方。");
   } else {
     const how = LOGIN_COMMANDS[program];
-    troubleFor(app, runId, "login", program, `${KIND_TEXT[reason]}：${a.why}${how ? `；重新登录：${how}` : ""}`, line);
+    await troubleFor(app, runId, "login", program, `${KIND_TEXT[reason]}：${a.why}${how ? `；重新登录：${how}` : ""}`, line);
     out.push(`omem 管不了 ${program} 的登录，没有替它发起登录；已记给本人${how ? `（重新登录：${how}，在${last.sandbox ? "这一轮所用账号的环境" : "运行 omem 的机器"}上做）` : ""}。`,
       "不要自己发起登录；先把这次没做成的告诉对方。");
   }
@@ -198,7 +198,7 @@ function printedInstall(output: string, wanted: string) {
   return null;
 }
 
-function missingTool(ctx: ToolContext, runId: string, a: TroubleReport, last?: ExecutedCommand) {
+async function missingTool(ctx: ToolContext, runId: string, a: TroubleReport, last?: ExecutedCommand) {
   const { app } = ctx;
   const program = (a.target ?? a.command).trim().split(/[\\/]/).pop() ?? "";
   if (!/^[A-Za-z0-9][\w.+-]{0,99}$/.test(program)) throw new HttpError(400, "missing_tool 的 target 写找不到的那个程序名（不带路径）");
@@ -209,18 +209,18 @@ function missingTool(ctx: ToolContext, runId: string, a: TroubleReport, last?: E
   if (found && view) {
     const got = pathAccess(view, found);
     if (got.access === "hidden" || got.access === "absent")
-      return seen + blockedPath(ctx, runId, view, { ...a, kind: "sandbox", target: found, access: "read" }, got, program);
+      return seen + await blockedPath(ctx, runId, view, { ...a, kind: "sandbox", target: found, access: "read" }, got, program);
   }
-  addRunEvent(app, runId, "status", { text: `Agent 报告找不到 ${program}：${a.why}`.slice(0, 600), commandTrouble: { program, reason: "missing_tool", found: found ?? null } });
+  await addRunEvent(app, runId, "status", { text: `Agent 报告找不到 ${program}：${a.why}`.slice(0, 600), commandTrouble: { program, reason: "missing_tool", found: found ?? null } });
   if (found) return seen + `omem 检查的 PATH 上有 ${program}（${shortPath(found)}）。实际执行的 shell 可能用了不同的 PATH。若换目录后才报错，保留原来的启动目录，在同一条命令里先 cd 到可写目录，再按原命令名重试。不要直接执行上面的路径。`;
   const install = INSTALL[program];
   const printed = !install && last ? printedInstall(last.output, program) : null;
   if (printed) {
-    troubleFor(app, runId, "missing-tool", program, `缺 ${program}；命令自己给的装法：${printed}（${a.why}）`, shown(last!.command, last!.args),
+    await troubleFor(app, runId, "missing-tool", program, `缺 ${program}；命令自己给的装法：${printed}（${a.why}）`, shown(last!.command, last!.args),
       "这条命令已经装好，缺的是它要用的一个包。用得上这项功能就在运行 omem 的机器上照下面的装法装；不需要就不用管。");
     return `${program} 是这条命令要用的包，不是 PATH 上的程序。命令自己给的装法是 \`${printed}\`；装不装由本人定，已告诉本人，不要自己装。这一轮先换不需要它的办法，或告诉对方缺这个包。`;
   }
-  troubleFor(app, runId, "missing-tool", program, `找不到 ${program}${install ? `；安装：${install}` : ""}（${a.why}）`, last ? shown(last.command, last.args) : program);
+  await troubleFor(app, runId, "missing-tool", program, `找不到 ${program}${install ? `；安装：${install}` : ""}（${a.why}）`, last ? shown(last.command, last.args) : program);
   return seen + `这台机器上这一轮的 PATH 里没有 ${program}（查了 ${dirs.length} 个目录）。` +
     (install ? `omem 知道怎么装：在运行 omem 的机器上执行 \`${install}\`；已告诉本人。` : "omem 不知道怎么装它；已记给本人。") +
     "这一轮先换别的办法，或告诉对方缺这个程序。";
@@ -255,11 +255,11 @@ function loopbackRefused(a: TroubleReport, last: ExecutedCommand | undefined, ho
 async function browserHost(ctx: ToolContext, runId: string, target: string, host: string | null) {
   const errorPage = /^chrome-error:/i.test(target);
   const name = errorPage ? null : host;
-  const denials = runDenials(ctx.app, runId, { source: "executor" });
+  const denials = await runDenials(ctx.app, runId, { source: "executor" });
   const denial = name ? denials.find(d => d.name === name) : denials[0];
   const head = "这一轮的浏览器开在桌面执行器里，它的每个请求都经过这一轮的出网代理，和 Agent 自己的网络设置无关。";
   if (denial) return head + (errorPage ? `chrome-error:// 是 Chrome 自己的错误页；代理最近拒绝的是 ${denial.name}。` : "") +
-    `代理确实拒绝了 ${denial.name}（${denial.reason}）。\n${browserRefusalText(ctx.app, denial.member, denial.name, denial)}把这件事和该找谁告诉对方。`;
+    `代理确实拒绝了 ${denial.name}（${denial.reason}）。\n${await browserRefusalText(ctx.app, denial.member, denial.name, denial)}把这件事和该找谁告诉对方。`;
   if (!name) return head + "这一轮的代理没有拒绝过浏览器的请求；chrome-error:// 只是 Chrome 的错误页，报告里写原来要打开的网址或主机。omem 没有按沙箱问题处理。";
   const would = await refusedBrowserUrl(ctx, `https://${name.includes(":") ? `[${name}]` : name}/`);
   if (would) return head + "这一轮的代理还没拒绝过它，但按现在的规则会拒绝。\n" + would;
@@ -274,7 +274,7 @@ async function sandboxReport(ctx: ToolContext, runId: string, a: TroubleReport, 
   const seen = last ? "" : "omem 没看到这条命令的执行；下面是 omem 按这一轮的沙箱设置查的，不是按你的报告。\n";
   const program = baseName(a.command);
   const view = sandboxView(ctx.commandSandbox);
-  addRunEvent(app, runId, "status", { text: `Agent 报告 ${program} 被沙箱挡住：${target}；${a.why}`.slice(0, 600), commandTrouble: { program, reason: "sandbox", target } });
+  await addRunEvent(app, runId, "status", { text: `Agent 报告 ${program} 被沙箱挡住：${target}；${a.why}`.slice(0, 600), commandTrouble: { program, reason: "sandbox", target } });
   const isPath = target.startsWith("/") || target.startsWith("~");
   if (isPath && (credentialPath(target) || credentialWrite(a.why) || credentialWrite(last?.output ?? ""))) {
     // An unverified report can only prevent a grant. Check a login only for a matching
@@ -289,7 +289,7 @@ async function sandboxReport(ctx: ToolContext, runId: string, a: TroubleReport, 
       if (checked) result = checked === "logged-in" ? "凭据插件检查通过，请检查命令声明的可写状态目录。" : "凭据插件检查发现登录缺失或过期，请在账号页检查登录。";
     }
     const advice = result || "请在账号页检查登录，并核对凭据插件为这条命令声明的状态目录。";
-    troubleFor(app, runId, "sandbox", program, `${program} 访问凭据文件受阻。${advice}`, program);
+    await troubleFor(app, runId, "sandbox", program, `${program} 访问凭据文件受阻。${advice}`, program);
     return seen + "凭据由凭据插件管理，不申请挂载文件或上级目录。不要自行发起登录或重跑命令。" + advice;
   }
   const host = isPath ? null : hostOf(target);
@@ -299,7 +299,7 @@ async function sandboxReport(ctx: ToolContext, runId: string, a: TroubleReport, 
   const browser = program === "aad" || /^chrome-error:/i.test(target) || a.args.some(arg => /(?:^|[\\/])browser\.mjs$/.test(arg));
   if (!isPath && browser && ctx.commandSandbox) return seen + await browserHost(ctx, runId, target, host);
   if (!view) {
-    troubleFor(app, runId, "backend-sandbox", program, `${target}：${a.why}`, last ? shown(last.command, last.args) : program);
+    await troubleFor(app, runId, "backend-sandbox", program, `${target}：${a.why}`, last ? shown(last.command, last.args) : program);
     return seen + "这一轮的命令不在 omem 的沙箱里，omem 没有挡它。挡住的多半是 Agent 后端自己的沙箱（通常只让写工作目录）：把要写的文件放进工作目录或 /tmp，或者先做别的；已记给本人。";
   }
   if (isPath) {
@@ -311,11 +311,11 @@ async function sandboxReport(ctx: ToolContext, runId: string, a: TroubleReport, 
       const grant = grantAt(view, expanded);
       return seen + `omem 的沙箱允许${need === "write" ? "写" : "读"} ${target}（${describe(got)}${grant ? "，这是本人授权的目录" : ""}）。挡住它的不是 omem 的沙箱：看看路径存不存在、文件本身的权限，或者 Agent 后端自己的沙箱。omem 没有按沙箱问题处理。`;
     }
-    return seen + blockedPath(ctx, runId, view, a, got, program);
+    return seen + await blockedPath(ctx, runId, view, a, got, program);
   }
-  if (host) return seen + blockedHost(ctx, runId, view, host, program);
+  if (host) return seen + await blockedHost(ctx, runId, view, host, program);
   // A program name: whether the run's PATH has it and the sandbox shows it.
-  return missingTool(ctx, runId, { ...a, kind: "missing_tool", target }, undefined).replace(/^omem 没看到这条命令的执行[^\n]*\n/, seen);
+  return (await missingTool(ctx, runId, { ...a, kind: "missing_tool", target }, undefined)).replace(/^omem 没看到这条命令的执行[^\n]*\n/, seen);
 }
 
 function describe(got: ReturnType<typeof pathAccess>) {
@@ -324,7 +324,7 @@ function describe(got: ReturnType<typeof pathAccess>) {
     : got.access === "absent" ? "沙箱里没有挂这个位置" : "沙箱里是隐藏的（空目录）";
 }
 
-function blockedPath(ctx: ToolContext, runId: string, view: SandboxView, a: TroubleReport, got: ReturnType<typeof pathAccess>, program: string) {
+async function blockedPath(ctx: ToolContext, runId: string, view: SandboxView, a: TroubleReport, got: ReturnType<typeof pathAccess>, program: string) {
   const { app } = ctx;
   const target = a.target!, need = a.access ?? "read";
   const head = `omem 的沙箱确实不让${need === "write" ? "写" : "读"} ${target}：${describe(got)}。这一轮可写的地方：${writableRoots(view)}。`;
@@ -343,8 +343,8 @@ function blockedPath(ctx: ToolContext, runId: string, view: SandboxView, a: Trou
     try { path = normalizeSandbox({ mode: "off", writable: [dir], hidden: [] }, canonical(homedir()), canonical(app.home)).writable[0] ?? null; } catch { /* not a folder that may be opened */ }
     // Only inside HOME: a system folder made writable for agents is not a change to offer in passing.
     if (path && got.access !== "hidden" && under(path, canonical(homedir())) &&
-        canGrantPath(app, { rawPath: path, home: view.home, access: "rw", masked: view.masked }).ok) {
-      const asked = offerChange(app, runId, { kind: "writable", path, requested: canonical(expanded),
+        (await canGrantPath(app, { rawPath: path, home: view.home, access: "rw", masked: view.masked })).ok) {
+      const asked = await offerChange(app, runId, { kind: "writable", path, requested: canonical(expanded),
         subject: ctx.userId, spaceId: ctx.spaceId, profileId: ctx.agentProfile },
         `运行里的 ${program} 要${need === "write" ? "写" : "读"} ${shortPath(path)}，本人沙箱${got.access === "absent" ? "没有挂这个位置" : "只让读"}。要把它加进沙箱的可写目录吗？从下一轮起生效（设置 → 安全 → 沙箱里可以再改）。`);
       return head + `已问本人要不要把 ${shortPath(path)} 加进沙箱的可写目录${asked === "again" ? "（之前问过，还在等回答）" : ""}，同意后从下一轮起生效。这一轮先把文件写到可写的地方，或先做别的。`;
@@ -353,7 +353,7 @@ function blockedPath(ctx: ToolContext, runId: string, view: SandboxView, a: Trou
   // Every other grantable path (a member's account sandbox, or a HOME-outside path in the owner's):
   // ask the owner once and keep the answer as a scoped sandbox grant for the next run.
   const subject = ctx.userId;
-  const offered = offerSandboxGrant(app, {
+  const offered = await offerSandboxGrant(app, {
     runId, subject, spaceId: ctx.spaceId, profileId: ctx.agentProfile, path: expanded, need, program, why: a.why,
     home: view.home, masked: view.masked,
   });
@@ -361,7 +361,7 @@ function blockedPath(ctx: ToolContext, runId: string, view: SandboxView, a: Trou
     return head + `已请本人决定要不要把这个目录开放给沙箱${offered === "again" ? "（之前问过，还在等回答）" : ""}；同意后下一轮起可用，这一轮先换别的办法或告诉对方。`;
   if (offered === "refused")
     return head + "本人之前对这个目录选过“不行”，七天内不会再问；这一轮先换别的办法或告诉对方。";
-  troubleFor(app, runId, "sandbox", program, `${need === "write" ? "写" : "读"} ${target} 被挡：${describe(got)}（${a.why}）`, program);
+  await troubleFor(app, runId, "sandbox", program, `${need === "write" ? "写" : "读"} ${target} 被挡：${describe(got)}（${a.why}）`, program);
   return head + (view.kind === "account"
     ? "成员的账号沙箱只挂他的账号目录和工作区，这个位置不能授权；已记给本人。这一轮换个可写的地方，或告诉对方。"
     : "没有现成的设置能放开它，这个位置也不能授权；已记给本人。这一轮换个可写的地方，或告诉对方。");
@@ -371,17 +371,17 @@ function directoryOf(path: string) {
   try { return statSync(path).isDirectory() ? path : dirname(path); } catch { return dirname(path); }
 }
 
-function blockedHost(ctx: ToolContext, runId: string, view: SandboxView, host: string, program: string) {
+async function blockedHost(ctx: ToolContext, runId: string, view: SandboxView, host: string, program: string) {
   const { app } = ctx;
   if (!view.network) return `这一轮的网络不经过 omem 的出网控制（没开出网隔离），omem 的沙箱不挡任何地址。连不上 ${host} 多半是网络本身、代理或对方的问题；omem 没有按沙箱问题处理。`;
-  const d = decide(app, { kind: "http", source: "agent", method: "GET", url: `https://${host}/` }, operationWho(ctx));
+  const d = decide(app, { kind: "http", source: "agent", method: "GET", url: `https://${host}/` }, await operationWho(ctx));
   const egress = app.config.security.egress;
   const action = d.rule ? (d.action === "unavailable" ? egress.tunnelWhenUnsure : d.action) : egress.default;
   const by = d.rule ? `本人的出网规则「${d.rule.title || d.rule.id}」` : "默认的出网策略";
   if (action === "allow" || action === "log") return `${by}允许访问 ${host}。挡住它的不是 omem 的出网控制：看看地址、端口和网络本身；omem 没有按沙箱问题处理。`;
   if (action === "approve") return `${by}要求访问 ${host} 先经批准：请求发出时会发审批卡片，批准后原样重试；不要换地址或方式绕开。`;
   if (d.rule) return `${by}不允许访问 ${host}。这是本人定的，不要绕开；需要的话告诉本人。`;
-  const asked = offerChange(app, runId, { kind: "egress", host },
+  const asked = await offerChange(app, runId, { kind: "egress", host },
     `运行里的 ${program} 要访问 ${host}，默认的出网策略不允许。要加一条出网规则允许访问 ${host}（包括往它发送数据的请求）吗？（设置 → 安全 → 操作规则里可以再改）`);
   return `默认的出网策略不允许访问 ${host}。已问本人要不要加一条规则允许它${asked === "again" ? "（之前问过，还在等回答）" : ""}，同意后再试；这一轮先做别的，不要换地址或方式绕开。`;
 }
@@ -391,10 +391,10 @@ type Change = { kind: "writable"; path: string; requested: string; subject: stri
 const HANDLER = "command-trouble-setting";
 
 /** Ask the owner once whether to make exactly this change; "again" when the same question is still open. */
-function offerChange(app: App, runId: string, change: Change, question: string): "asked" | "again" {
+async function offerChange(app: App, runId: string, change: Change, question: string): Promise<"asked" | "again"> {
   const key = change.kind === "writable" ? `writable:${change.path}` : `egress:${change.host}`;
-  if (one(app.db, "select 1 from asks where status = 'pending' and json_extract(context, '$.handler') = ? and json_extract(context, '$.key') = ? limit 1", HANDLER, key)) return "again";
-  createAsk(app, { runId, conversationId: null, userId: OWNER, question,
+  if (await one(app.db, "select 1 from asks where status = 'pending' and json_extract(context, '$.handler') = ? and json_extract(context, '$.key') = ? limit 1", HANDLER, key)) return "again";
+  await createAsk(app, { runId, conversationId: null, userId: OWNER, question,
     options: [{ label: change.kind === "writable" ? "加进可写目录" : "允许访问" }, { label: "不用" }], allowText: false,
     context: { handler: HANDLER, key, change, ...(change.kind === "writable" && {
       subject: change.subject, spaceId: change.spaceId, profileId: change.profileId,
@@ -408,24 +408,24 @@ registerAskHandler(HANDLER, async (app, ask, context) => {
   let result: string;
   if (change.kind === "writable") {
     const box = app.config.agents.ownSandbox;
-    const decision = canGrantPath(app, { rawPath: change.path, access: "rw", home: homedir() });
+    const decision = await canGrantPath(app, { rawPath: change.path, access: "rw", home: homedir() });
     if (!decision.ok || decision.path !== change.path || !change.requested || grantProblem(change.requested)
       || canonical(change.requested) !== change.requested || directoryOf(change.requested) !== change.path) {
-      run(app.db, "update asks set result = ? where id = ?", "没有开放目录。原申请的路径已变化或不符合授权条件。", ask.id);
+      await run(app.db, "update asks set result = ? where id = ?", "没有开放目录。原申请的路径已变化或不符合授权条件。", ask.id);
       return;
     }
     const [path] = normalizeSandbox({ ...box, writable: [change.path], hidden: [] }, canonical(homedir()), canonical(app.home)).writable;
     if (!path) return;
     if (!box.writable.includes(path)) box.writable.push(path);
-    saveConfig(app.config, app.home);
+    await saveConfig(app.config, app.home);
     const checked = await import("../sandbox/sandbox-check.ts").then(m => m.checkGrantChange(app, { askId: ask.id, runId: ask.runId })).catch(() => "failed");
     result = `已把 ${shortPath(path)} 加进本人沙箱的可写目录。` + (checked === "failed" ? "预检失败，请在设置 → 安全 → 运行的沙箱检查。" :
       checked === "ok" ? "沙箱预检通过，下一轮起生效。" : "下一轮运行启动时检查挂载。");
   } else {
     const id = `egress-allow/${change.host}`;
     if (!currentRules(app).some(r => r.id === id))
-      saveOperationRules(app, [...currentRules(app), { id, enabled: true, revision: 1, title: `允许访问 ${change.host}（运行里被默认出网策略挡住后本人同意）`, match: { kind: "http", host: change.host }, action: "allow" }]);
+      await saveOperationRules(app, [...currentRules(app), { id, enabled: true, revision: 1, title: `允许访问 ${change.host}（运行里被默认出网策略挡住后本人同意）`, match: { kind: "http", host: change.host }, action: "allow" }]);
     result = `已加出网规则允许访问 ${change.host}；要改在 设置 → 安全 → 操作规则`;
   }
-  run(app.db, "update asks set result = ? where id = ?", result, ask.id);
+  await run(app.db, "update asks set result = ? where id = ?", result, ask.id);
 });

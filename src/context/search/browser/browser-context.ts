@@ -1,3 +1,4 @@
+import { dbAfter } from "../../../core/db.ts";
 import { z } from "zod";
 import { listBrowserWatches } from "../../../adapters/remote/watch/watches.ts";
 import type { App } from "../../../core/app.ts";
@@ -24,9 +25,9 @@ export const BROWSER_SEARCH_TIMEOUT_MS = 800;
 
 /** Read-only context: local full-text search, no Agent, model, provider or query diagnostics. */
 export async function browserContext(app: App, userId: string, input: z.infer<typeof browserContextSchema>): Promise<BrowserContextResult> {
-  const permitted = scopeFor(app, userId, spacesWithCapability(app, userId, "search.use"));
-  const scope = (cap: "sources.view" | "wiki.view") => {
-    const readable = spacesWithCapability(app, userId, cap);
+  const permitted = await scopeFor(app, userId, await spacesWithCapability(app, userId, "search.use"));
+  const scope = async (cap: "sources.view" | "wiki.view") => {
+    const readable = await spacesWithCapability(app, userId, cap);
     return permitted === null ? readable : permitted.filter(id => readable === null || readable.includes(id));
   };
   // Reuse the worker warmed by the address lookup within the original budget for related results.
@@ -38,9 +39,9 @@ export async function browserContext(app: App, userId: string, input: z.infer<ty
   const closed = off.sources.length || off.pages.length || off.types.includes("page")
     ? { off: { sources: off.sources, pages: off.pages, pagesOff: off.types.includes("page") } } : {};
   const result = await readProcess(app).request<BrowserContextResult>({ op: "browser-context", url: input.url,
-    scope: { sources: scope("sources.view"), pages: scope("wiki.view"), manages: spacesWith(app, userId, "space.manage"), userId, privateOf: privateReader(app, userId), ...closed },
-    libraryDir: app.libraryDir, skills: skills && !!can(app, userId, "agents.view"),
-    outsideSkills: skills ? [...skillsOutsideScope(app, undefined, accessibleSpaces(app, userId))] : [],
+    scope: { sources: await scope("sources.view"), pages: await scope("wiki.view"), manages: await spacesWith(app, userId, "space.manage"), userId, privateOf: await privateReader(app, userId), ...closed },
+    libraryDir: app.libraryDir, skills: skills && !!await can(app, userId, "agents.view"),
+    outsideSkills: skills ? [...await skillsOutsideScope(app, undefined, await accessibleSpaces(app, userId))] : [],
   });
   const query = browserContentQuery(input.title, input.heading);
   const budget = relatedDeadline - performance.now();
@@ -48,7 +49,7 @@ export async function browserContext(app: App, userId: string, input: z.infer<ty
   const hits = query && budget > 0 ? await Promise.race([
     search(app, query, { userId, spaces: permitted ?? undefined, types: ["page", "memory"], limit: 30,
       routes: { vector: false, symbol: false, plugins: false }, rerank: false, record: false,
-    }).then(hits => presentHits(app, visibleHits(app, userId, hits), query)).catch(() => []),
+    }).then(hits => dbAfter(async () => presentHits(app, await visibleHits(app, userId, hits), query))).catch(() => []),
     new Promise<[]>(resolve => { timer = setTimeout(() => resolve([]), budget); }),
   ]).finally(() => clearTimeout(timer)) : [];
   const cited = new Set(result.groups.flatMap(g => g.id === "wiki" ? g.items.map(p => p.id) : []));
@@ -60,8 +61,8 @@ export async function browserContext(app: App, userId: string, input: z.infer<ty
     const index = result.groups.findIndex(g => g.id === "skills");
     result.groups.splice(index < 0 ? result.groups.length : index, 0, { id: "related", total: items.length, items: items.slice(0, 5) });
   }
-  if (userId === OWNER && isOwner(app, userId)) {
-    const watches = listBrowserWatches(app, userId, input.url).filter(w => permitted === null || permitted.includes(w.space));
+  if (userId === OWNER && await isOwner(app, userId)) {
+    const watches = (await listBrowserWatches(app, userId, input.url)).filter(w => permitted === null || permitted.includes(w.space));
     if (watches.length) result.groups.push({ id: "watches", total: watches.length, items: watches.slice(0, 5).map(w => ({
       type: "watch", id: w.id, title: w.label, label: w.label, state: w.state, paused: w.paused,
       url: w.url, locator: w.locator, condition: w.condition, intervalMinutes: w.intervalMinutes,

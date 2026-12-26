@@ -1,10 +1,11 @@
+import { maybe, seqFilter, seqMap } from "../../core/seq.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { commitWorktree, receivedMemberHead, inspectUnreceivedMemberGit } from "../../kernel/agent/git/member-git.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { App } from "../../core/app.ts";
 import { git, gitAsync } from "../../core/git.ts";
-import { all, run as sql } from "../../core/db.ts";
+import { all, run as sql, dbTurn, dbLater } from "../../core/db.ts";
 import { HttpError, now, truncate } from "../../core/util.ts";
 import type { Execution } from "../../kernel/agent/execution.ts";
 import { addWorktree, prepareTree } from "./code.ts";
@@ -37,7 +38,7 @@ export type RoundContext = {
   repos: Space[];
   execution?: Execution;
   spaces: string[];
-  where: (dir: string, wt: WorktreeRef) => string;
+  where: (dir: string, wt: WorktreeRef) => string | Promise<string>;
 };
 type Refusal = { space: string; reason: string; tasks: number[]; unknown: boolean };
 type Helper = { runId: string; n: number; tasks: number[]; worktrees: WorktreeRef[]; done: Promise<void> };
@@ -47,16 +48,16 @@ type HelperContext = Pick<RoundContext, "worktrees" | "execution" | "spaces"> & 
 /** Extra turns a helper gets when it stops with its items open (each must get something done). */
 const HELPER_FOLLOW_UPS = 2;
 
-export function registerRound(app: App, runId: string, ctx: RoundContext) {
+export async function registerRound(app: App, runId: string, ctx: RoundContext) {
   const round = { ...ctx, helpers: [] as Helper[] };
   rounds.set(runId, round);
-  const children = listRuns(app, { parentId: runId, limit: 100 }).filter(r => r.input.helperOf === runId)
+  const children = (await listRuns(app, { parentId: runId, limit: 100 })).filter(r => r.input.helperOf === runId)
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
   for (const r of children) {
     if (r.output.helperJoined) continue;
     const saved = r.output.helperContext as HelperContext | undefined;
     const h: Helper = { runId: r.id, n: saved?.n ?? round.helpers.length + 1, tasks: r.input.tasks as number[], worktrees: r.output.worktrees as WorktreeRef[] ?? [], done: Promise.resolve() };
-    if (["queued", "running"].includes(r.status)) h.done = resumeHelper({ app, run: r, signal: ctx.signal, event: ctx.event, output: data => setRunOutput(app, r.id, data) }).then(() => {}).catch(() => {});
+    if (["queued", "running"].includes(r.status)) h.done = dbTurn(() => resumeHelper({ app, run: r, signal: ctx.signal, event: ctx.event, output: data => setRunOutput(app, r.id, data) })).then(() => {}).catch(() => {});
     round.helpers.push(h);
   }
 }
@@ -64,23 +65,26 @@ export function registerRound(app: App, runId: string, ctx: RoundContext) {
 /** A helper's callback is rebuilt from its saved scope; its own host holds the coding turn. */
 export async function resumeHelper(ctx: RunContext) {
   if (!moduleEnabled("coding")) throw new HttpError(404, "模块 coding 已关闭");
-  const r = getRun(ctx.app, ctx.run.id), parentId = String(r.input.helperOf);
+  const r = await getRun(ctx.app, ctx.run.id), parentId = String(r.input.helperOf);
   const saved = r.output.helperContext as HelperContext;
-  const parent = getRun(ctx.app, parentId);
+  const parent = await getRun(ctx.app, parentId);
   const worktrees = saved?.worktrees ?? parent.output.worktrees as WorktreeRef[];
-  const repos = (saved?.repos ?? worktrees.map(w => w.space)).map(id => getSpace(ctx.app, id));
+  const repos = await seqMap(saved?.repos ?? worktrees.map(w => w.space), id => getSpace(ctx.app, id));
   const round: RoundContext = { worktrees, repos, spaces: saved?.spaces ?? worktrees.map(w => w.space), execution: saved?.execution ?? parent.input.execution as Execution | undefined,
     signal: ctx.signal, event: ctx.event, where: (dir, wt) => `## 工作区\n\n${wt.space}：${dir}（独立的 worktree）` };
   const h: Helper = { runId: r.id, n: saved?.n ?? 1, tasks: r.input.tasks as number[], worktrees: r.output.worktrees as WorktreeRef[] ?? [], done: Promise.resolve() };
   let job = helperJobs.get(r.id);
   if (!job) {
-    sql(ctx.app.db, "update runs set status = 'running', started_at = coalesce(started_at,?) where id = ?", now(), r.id);
-    job = runHelper(ctx.app, parentId, workRootOf(ctx.app, parentId), h, saved?.heads ?? Object.fromEntries(worktrees.map(w => [w.space, w.start ?? w.base])), String(r.input.note ?? ""), round)
+    job = dbTurn(async () => {
+      await sql(ctx.app.db, "update runs set status = 'running', started_at = coalesce(started_at,?) where id = ?", now(), r.id);
+      const workRoot = await workRootOf(ctx.app, parentId);
+      return runHelper(ctx.app, parentId, workRoot, h, saved?.heads ?? Object.fromEntries(worktrees.map(w => [w.space, w.start ?? w.base])), String(r.input.note ?? ""), round);
+    })
       .finally(() => helperJobs.delete(r.id));
     helperJobs.set(r.id, job);
   }
   await job;
-  const finished = getRun(ctx.app, r.id);
+  const finished = await getRun(ctx.app, r.id);
   if (finished.status === "failed") throw new Error(finished.error!);
   return finished.output;
 }
@@ -108,10 +112,10 @@ export function independentTaskGroups(tasks: CodeTask[]) {
   };
 }
 
-export function parallelTaskHint(app: App, runId: string, tasks: CodeTask[], repos = rounds.get(runId)?.repos ?? []) {
+export async function parallelTaskHint(app: App, runId: string, tasks: CodeTask[], repos = rounds.get(runId)?.repos ?? []) {
   const limit = helperLimit(app);
   if (!limit || tasks.length < 2) return "";
-  const active = rounds.get(runId)?.helpers.filter(helper => ["queued", "running"].includes(getRun(app, helper.runId).status)).length ?? 0;
+  const active = (await maybe(rounds.get(runId)?.helpers, (xs) => seqFilter(xs, async helper => ["queued", "running"].includes((await getRun(app, helper.runId)).status))))?.length ?? 0;
   const { independent, unknown } = independentTaskGroups(tasks);
   const free = repos.map(repo => `${repo.id} 空闲 ${listWorkspaces(app, repo).filter(slot => slot.state === "free").length} 个`).join("、");
   return [
@@ -126,7 +130,7 @@ export function parallelTaskHint(app: App, runId: string, tasks: CodeTask[], rep
  * Hand groups of the round's own tasks to helpers. Checked: the tasks are this round's and still
  * being coded, the groups do not share a task, and the limit holds. Returns what to tell the lead.
  */
-export function dispatchTasks(app: App, roundRunId: string, groups: { tasks: number[]; note?: string }[]): string {
+export async function dispatchTasks(app: App, roundRunId: string, groups: { tasks: number[]; note?: string }[]): Promise<string> {
   if (!moduleEnabled("coding")) throw new HttpError(404, "模块 coding 已关闭");
   const round = rounds.get(roundRunId);
   if (!round) throw new HttpError(409, "这一轮已经不在编码了，不能再分给编码助手");
@@ -134,14 +138,14 @@ export function dispatchTasks(app: App, roundRunId: string, groups: { tasks: num
   if (!limit) throw new HttpError(400, "设置里关掉了并行编码（agents.autoAdvance.parallelCoders = 0），自己做这些项");
   const running = round.helpers.length;
   if (running + groups.length > limit) throw new HttpError(400, `最多同时 ${limit} 个编码助手，已经有 ${running} 个；少分几组，其余自己做`);
-  const rootId = workRootOf(app, roundRunId);
+  const rootId = await workRootOf(app, roundRunId);
   const seen = new Set<number>();
   for (const g of groups) {
     if (!g.tasks.length) throw new HttpError(400, "每组至少一项");
     for (const seq of g.tasks) {
       if (seen.has(seq)) throw new HttpError(400, `${taskLabel(seq)} 出现在两组里`);
       seen.add(seq);
-      const t = getTask(app, rootId, seq);
+      const t = await getTask(app, rootId, seq);
       if (t.state !== "coding" || t.coderRun !== roundRunId) throw new HttpError(400, `${taskLabel(seq)} 不是你这一轮在做的项（现在：${t.state}${t.coderRun && t.coderRun !== roundRunId ? "，已经分出去了" : ""}）`);
     }
   }
@@ -150,20 +154,20 @@ export function dispatchTasks(app: App, roundRunId: string, groups: { tasks: num
   const out: string[] = [];
   for (const g of groups) {
     const n = round.helpers.length + 1;
-    const r = createRun(app, {
+    const r = await createRun(app, {
       kind: "agent",
-      spaceId: getRun(app, roundRunId).spaceId,
+      spaceId: (await getRun(app, roundRunId)).spaceId,
       title: truncate(`编码助手 ${n}：${g.tasks.map(taskLabel).join("、")}`, 80),
-      input: { role: "coder", helperOf: roundRunId, tasks: g.tasks, note: g.note ?? "", task: g.tasks.map((s) => `${taskLabel(s)} ${getTask(app, rootId, s).title}`).join("；") },
+      input: { role: "coder", helperOf: roundRunId, tasks: g.tasks, note: g.note ?? "", task: (await seqMap(g.tasks, async (s) => `${taskLabel(s)} ${(await getTask(app, rootId, s)).title}`)).join("；") },
       parentId: roundRunId,
-      userId: runUser(app, roundRunId),
+      userId: await runUser(app, roundRunId),
+      taken: true,
     });
-    sql(app.db, "update runs set status = 'running', started_at = ? where id = ? and status = 'queued'", now(), r.id);
-    app.emit({ type: "run", runId: r.id, status: "running" });
-    for (const seq of g.tasks) updateTask(app, rootId, seq, { coderRun: r.id }, { by: "coder", kind: "coder", text: `分给编码助手 ${n}${g.note?.trim() ? `：${g.note.trim()}` : ""}` });
+    await app.emit({ type: "run", runId: r.id, status: "running" });
+    for (const seq of g.tasks) await updateTask(app, rootId, seq, { coderRun: r.id }, { by: "coder", kind: "coder", text: `分给编码助手 ${n}${g.note?.trim() ? `：${g.note.trim()}` : ""}` });
     const helper: Helper = { runId: r.id, n, tasks: g.tasks, worktrees: [], done: Promise.resolve() };
-    setRunOutput(app, r.id, { helperContext: { n, heads, worktrees: round.worktrees, repos: round.repos.map(repo => repo.id), spaces: round.spaces, execution: round.execution } });
-    helper.done = runHelper(app, roundRunId, rootId, helper, heads, g.note ?? "", round).finally(() => helperJobs.delete(r.id));
+    await setRunOutput(app, r.id, { helperContext: { n, heads, worktrees: round.worktrees, repos: round.repos.map(repo => repo.id), spaces: round.spaces, execution: round.execution } });
+    helper.done = dbTurn(() => runHelper(app, roundRunId, rootId, helper, heads, g.note ?? "", round)).finally(() => helperJobs.delete(r.id));
     helperJobs.set(r.id, helper.done);
     round.helpers.push(helper);
     round.event("status", { text: `编码助手 ${n} 开始：${g.tasks.map(taskLabel).join("、")}` });
@@ -200,30 +204,30 @@ async function runHelper(app: App, roundRunId: string, rootId: string, h: Helper
     for (const repo of round.repos) {
       if (h.worktrees.some(w => w.space === repo.id)) continue;
       const path = join(base, repo.id);
-      const slot = addWorktree(app, repo, h.runId, path, heads[repo.id], log)?.path;
+      const slot = (await addWorktree(app, repo, h.runId, path, heads[repo.id], (a) => dbLater(() => log(a))))?.path;
       const wt = { ...round.worktrees.find((w) => w.space === repo.id)!, path, start: heads[repo.id], ...(slot ? { slot } : { slot: undefined }), inPlace: undefined };
       h.worktrees.push(wt);
-      setRunOutput(app, h.runId, { worktrees: h.worktrees });
+      await setRunOutput(app, h.runId, { worktrees: h.worktrees });
       const dir = slot ?? path;
       const command = setupCommandFor(repo, dir);
       const key = command ? setupKey(dir, command) : null;
       if (command && key) {
-        const r = await prepareTree(app, getRun(app, roundRunId), wt, command, round.signal, h.runId);
+        const r = await prepareTree(app, await getRun(app, roundRunId), wt, command, round.signal, h.runId);
         if (r.code === 0) setupDone(dir, key);
-        else log(`准备命令失败，退出码 ${r.code}`);
+        else await log(`准备命令失败，退出码 ${r.code}`);
       }
     }
-    setRunOutput(app, h.runId, { worktrees: h.worktrees });
+    await setRunOutput(app, h.runId, { worktrees: h.worktrees });
     const cwd = h.worktrees.length > 1 ? base : h.worktrees[0].slot ?? h.worktrees[0].path;
-    const tasks = h.tasks.map((s) => getTask(app, rootId, s));
-    const where = h.worktrees.map((w) => round.where(w.slot ?? w.path, w)).join("\n");
-    const turn = (task: string, stage: string, resumeSessionId?: string) => runRole(app, {
+    const tasks = await seqMap(h.tasks, (s) => getTask(app, rootId, s));
+    const where = (await seqMap(h.worktrees, async (w) => await round.where(w.slot ?? w.path, w))).join("\n");
+    const turn = async (task: string, stage: string, resumeSessionId?: string) => runRole(app, {
       role: "coder",
       stageKey: stage,
       addTools: ["finish_task", "report_task", "ask_reviewer", "attach_artifact", "report_tests"],
       artifacts: true,
       execution: round.execution,
-      spaceId: getRun(app, roundRunId).spaceId!,
+      spaceId: (await getRun(app, roundRunId)).spaceId!,
       spaces: round.spaces,
       task,
       runId: h.runId,
@@ -233,28 +237,28 @@ async function runHelper(app: App, roundRunId: string, rootId: string, h: Helper
       signal: round.signal,
       resumeSessionId,
       persistSession: true,
-      onEvent: (e) => addRunEvent(app, h.runId, e.type, e),
+      onEvent: (e) => dbLater(() => addRunEvent(app, h.runId, e.type, e)),
     });
-    let res = await turn([HELPER_BRIEF, note.trim() ? `## 编码负责人的交代\n\n${note.trim()}` : "", `## 这几项\n\n${tasks.map((t) => taskText(app, t)).join("\n\n")}`, where].filter(Boolean).join("\n\n"), "helper/coding/0");
+    let res = await turn([HELPER_BRIEF, note.trim() ? `## 编码负责人的交代\n\n${note.trim()}` : "", `## 这几项\n\n${(await seqMap(tasks, (t) => taskText(app, t))).join("\n\n")}`, where].filter(Boolean).join("\n\n"), "helper/coding/0");
     // A turn that ended with its items untouched (a plan and “shall I go ahead?”, seen 2026-12-03: the
     // items then waited a whole round) goes on in the same session while each turn gets something done.
-    const progress = () => JSON.stringify([h.tasks.map((s) => getTask(app, rootId, s).state), h.worktrees.map((w) => git(w.slot ?? w.path, ["rev-parse", "HEAD"]).stdout + git(w.slot ?? w.path, ["status", "--porcelain"]).stdout)]);
-    let mark = progress();
+    const progress = async () => JSON.stringify([await seqMap(h.tasks, async (s) => (await getTask(app, rootId, s)).state), h.worktrees.map((w) => git(w.slot ?? w.path, ["rev-parse", "HEAD"]).stdout + git(w.slot ?? w.path, ["status", "--porcelain"]).stdout)]);
+    let mark = await progress();
     let reply = replyOf(res).trim();
     for (let i = 0; i < HELPER_FOLLOW_UPS && !round.signal.aborted && res.sessionId; i++) {
-      const open = h.tasks.filter((s) => getTask(app, rootId, s).state === "coding");
+      const open = await seqFilter(h.tasks, async (s) => (await getTask(app, rootId, s)).state === "coding");
       if (!open.length) break;
-      log(`编码助手停下时还有 ${open.map(taskLabel).join("、")} 没做完，让它在同一会话里接着做`);
+      await log(`编码助手停下时还有 ${open.map(taskLabel).join("、")} 没做完，让它在同一会话里接着做`);
       res = await turn(`## 接着做\n\n你停下了，但 ${open.map(taskLabel).join("、")} 还没做完（没有 finish_task）。这里没有人回答确认，按你的计划直接改、验证、提交，再逐项 finish_task；做不了的用 report_task 说明原因。`, `helper/coding/${i + 1}`, res.sessionId);
       reply = `${reply}\n\n## 接着做\n\n${replyOf(res).trim()}`;
-      const now = progress();
+      const now = await progress();
       if (now === mark) break;
       mark = now;
     }
-    if (res.sessionId) await retireRecordedSession(app, res.sessionId, (e) => addRunEvent(app, h.runId, e.type, e)).catch(() => {});
-    flushRunText(app, h.runId);
+    if (res.sessionId) await retireRecordedSession(app, res.sessionId, (e) => dbLater(() => addRunEvent(app, h.runId, e.type, e))).catch(() => {});
+    await flushRunText(app, h.runId);
     // Left uncommitted: one task still open takes it, else it is merged without a task.
-    const open = h.tasks.filter((s) => getTask(app, rootId, s).state === "coding");
+    const open = await seqFilter(h.tasks, async (s) => (await getTask(app, rootId, s)).state === "coding");
     const message = `编码助手 ${h.n} 没提交的改动${open.length === 1 ? `\n\nOmem-Task: ${taskLabel(open[0])}` : ""}`;
     for (const wt of h.worktrees) {
       try {
@@ -264,9 +268,9 @@ async function runHelper(app: App, roundRunId: string, rootId: string, h: Helper
       }
     }
     if (refused.size) throw new Error([...refused].map(([space, reason]) => `${space}：${reason}`).join("；"));
-    setRunOutput(app, h.runId, { answer: reply, ai: res.ai });
-    sql(app.db, "update runs set status = 'done', profile_id = ?, finished_at = ? where id = ?", res.profileId, now(), h.runId);
-    app.emit({ type: "run", runId: h.runId, status: "done" });
+    await setRunOutput(app, h.runId, { answer: reply, ai: res.ai });
+    await sql(app.db, "update runs set status = 'done', profile_id = ?, finished_at = ? where id = ?", res.profileId, now(), h.runId);
+    await app.emit({ type: "run", runId: h.runId, status: "done" });
     round.event("status", { text: `编码助手 ${h.n} 做完了：${h.tasks.map(taskLabel).join("、")}` });
   } catch (e) {
     if (isStopping()) return;
@@ -276,14 +280,14 @@ async function runHelper(app: App, roundRunId: string, rootId: string, h: Helper
       const receipt = await inspectHandoff(app, h.runId, wt.space, refused.get(wt.space) ?? (e as Error).message, refused.has(wt.space));
       if (receipt) {
         refusals.push(receipt);
-        if (receipt.unknown) log(`${wt.space}：未交付改动的归属待核对，保留助手工作树`);
+        if (receipt.unknown) await log(`${wt.space}：未交付改动的归属待核对，保留助手工作树`);
       }
     }
-    setRunOutput(app, h.runId, { worktrees: h.worktrees, refusals });
-    flushRunText(app, h.runId);
-    sql(app.db, "update runs set status = 'failed', error = ?, finished_at = ? where id = ?", (e as Error).message, now(), h.runId);
-    addRunEvent(app, h.runId, "error", { message: (e as Error).message });
-    app.emit({ type: "run", runId: h.runId, status: "failed" });
+    await setRunOutput(app, h.runId, { worktrees: h.worktrees, refusals });
+    await flushRunText(app, h.runId);
+    await sql(app.db, "update runs set status = 'failed', error = ?, finished_at = ? where id = ?", (e as Error).message, now(), h.runId);
+    await addRunEvent(app, h.runId, "error", { message: (e as Error).message });
+    await app.emit({ type: "run", runId: h.runId, status: "failed" });
     round.event("status", { text: `编码助手 ${h.n} 没做完：${(e as Error).message}` });
   }
 }
@@ -298,11 +302,11 @@ export async function joinHelpers(app: App, roundRunId: string, resolve: (wt: Wo
   if (!round) return [];
   rounds.delete(roundRunId);
   if (!round.helpers.length) return [];
-  const rootId = workRootOf(app, roundRunId);
+  const rootId = await workRootOf(app, roundRunId);
   round.event("status", { text: `等编码助手做完：${round.helpers.map((h) => `编码助手 ${h.n}`).join("、")}` });
   await Promise.allSettled(round.helpers.map((h) => h.done));
   for (const h of round.helpers) {
-    const run = getRun(app, h.runId);
+    const run = await getRun(app, h.runId);
     h.worktrees = run.output.worktrees as WorktreeRef[] ?? h.worktrees;
     const commits: Record<string, string[]> = {};
     const problems = new Map<number, string>();
@@ -315,7 +319,7 @@ export async function joinHelpers(app: App, roundRunId: string, resolve: (wt: Wo
     const keep = new Set<string>();
     for (const source of h.worktrees) {
       const wt = round.worktrees.find(w => w.space === source.space)!;
-      const dir = getSpace(app, wt.space).rootPath!;
+      const dir = (await getSpace(app, wt.space)).rootPath!;
       // A failed receipt can mean that the helper's host HEAD was moved externally.
       // Only the last validated member tip is eligible for delivery.
       const tip = receivedMemberHead(app, h.runId, wt.space) ?? git(source.path, ["rev-parse", "HEAD"]).stdout.trim();
@@ -336,19 +340,19 @@ export async function joinHelpers(app: App, roundRunId: string, resolve: (wt: Wo
         }
       }
     }
-    setRunOutput(app, h.runId, { commits, helperJoined: true });
+    await setRunOutput(app, h.runId, { commits, helperJoined: true });
     for (const seq of h.tasks) {
-      const task = getTask(app, rootId, seq);
+      const task = await getTask(app, rootId, seq);
       const reason = problems.get(seq) ?? (run.status === "failed" && (task.state === "coding" || !landed.has(seq)) ? run.error : null);
       if (reason && ["coding", "verify", "done"].includes(task.state)) {
-        updateTask(app, rootId, seq, { state: "todo" }, { by: "host", kind: "host", text: `助手交付未完成：${reason}。工作树保留在助手运行 ${h.runId}。` });
+        await updateTask(app, rootId, seq, { state: "todo" }, { by: "host", kind: "host", text: `助手交付未完成：${reason}。工作树保留在助手运行 ${h.runId}。` });
       }
     }
     round.event("status", { text: `已合并编码助手 ${h.n} 的 ${picked} 个提交${run.error ? `；${run.error}` : ""}${keep.size ? `；拣选失败：${[...keep].join("、")}` : ""}` });
     for (const wt of h.worktrees) {
       if (run.status === "failed" || keep.has(wt.space)) continue;
       if (wt.slot) releaseWorkspace(h.runId, { path: wt.path, slot: wt.slot });
-      else if (existsSync(wt.path)) await gitAsync(getSpace(app, wt.space).rootPath!, ["worktree", "remove", "--force", wt.path]);
+      else if (existsSync(wt.path)) await gitAsync((await getSpace(app, wt.space)).rootPath!, ["worktree", "remove", "--force", wt.path]);
     }
   }
   return round.helpers.map((h) => h.runId);

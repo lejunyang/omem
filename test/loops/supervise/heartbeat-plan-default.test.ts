@@ -1,3 +1,4 @@
+import { seqMap } from "../../../src/core/seq.ts";
 import { rmSync } from "node:fs";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { upsertItem } from "../../../src/context/items/store.ts";
@@ -11,9 +12,9 @@ import { clearInsightsCache, insights } from "../../../src/loops/insights/insigh
 import { heartbeatGate, keepSkipped, sweepDue, swept } from "../../../src/loops/supervise/heartbeat-gate.ts";
 import { testApp, testHome } from "../../helpers.ts";
 
-let app: ReturnType<typeof testApp>;
-beforeEach(() => {
-  app = testApp(testHome({ ai: {
+let app: Awaited<ReturnType<typeof testApp>>;
+beforeEach(async () => {
+  app = await testApp(await testHome({ ai: {
     providers: [{ id: "demo", kind: "typesafe" }],
     decision: { provider: "demo", model: "first" },
   } }));
@@ -40,12 +41,12 @@ const body = (model: string) => JSON.stringify({
   model, state, questions: { q: { type: "noul", instructions, criteria: { true: "要看", false: "不用看" } } },
 });
 
-function batch() {
-  const fresh = ([
+async function batch() {
+  const fresh = await seqMap([
     { kind: "doc", uri: "doc:plan", title: "安排", text: "乙".repeat(160) + "尾" },
     { kind: "chat", uri: "lark:oc_a", title: "项目 A", text: "头" + "甲".repeat(160) },
-  ] as const).map(s => ({ id: upsertSource(app, { ...s, spaceId: "personal" }).id, space_id: "personal", title: s.title, kind: s.kind, uri: s.uri }));
-  const waiting = upsertItem(app, undefined, {
+  ] as const, async s => ({ id: (await upsertSource(app, { ...s, spaceId: "personal" })).id, space_id: "personal", title: s.title, kind: s.kind, uri: s.uri }));
+  const waiting = await upsertItem(app, undefined, {
     spaceId: "personal", title: "等确认", kind: "waiting", waitingOn: "小林", sourceRefs: [`src:${fresh[1].id}#L1-L1`],
   }, "user");
   return { fresh, judge: (ref?: string) => heartbeatGate(app, [waiting], fresh, [{ title: "提醒小王" }], undefined, extra, ref) };
@@ -62,7 +63,7 @@ function fake(answers: Record<string, number>) {
 }
 
 it("内置题沿用原始请求、结论和原因，门槛跟随巡检场景", async () => {
-  const { judge } = batch();
+  const { judge } = await batch();
   for (const [probability, look, why] of [
     [0.9, true, "预筛：决策模型（demo · first）：要看 0.90"],
     [0.4, false, "预筛：新材料和关注、等待的事项无关（决策模型（demo · first）：不用看 0.60）"],
@@ -79,7 +80,7 @@ it("内置题沿用原始请求、结论和原因，门槛跟随巡检场景", a
 });
 
 it("拒答、请求失败、限流和模型未配置时的原因逐字保留", async () => {
-  const { judge } = batch();
+  const { judge } = await batch();
   setDecisionFetchForTests(async () => Response.json({ answers: { q: { type: "refusal" } } }));
   expect(await judge()).toEqual({ look: true, why: "预筛没成（决策模型拒绝回答这个问题），直接交给助手" });
   setDecisionFetchForTests(async () => new Response("{}", { status: 500 }));
@@ -88,13 +89,13 @@ it("拒答、请求失败、限流和模型未配置时的原因逐字保留", a
   expect(await judge()).toEqual({ look: true, why: "预筛没成（决策模型返回 429：{}），直接交给助手" });
   app.config.ai.decision.provider = "";
   expect(await judge()).toEqual({ look: true, why: "" });
-  expect(all(app.db, "select id from decisions")).toEqual([]);
+  expect(await all(app.db, "select id from decisions")).toEqual([]);
 });
 
 it("冷却时只对定时巡检的普通材料应用 heartbeat:heartbeat 的处置", async () => {
-  const { fresh, judge } = batch();
+  const { fresh, judge } = await batch();
   const requests = fake({});
-  markKeyPaused(app, "demo", "first", "daily");
+  await markKeyPaused(app, "demo", "first", "daily");
   const tick = () => heartbeatGate(app, [], [fresh[0]], [], undefined, {}, undefined, { schedule: "heartbeat", active: [] });
   const pass = { look: true, why: "预筛限流；这批材料照常交给助手" };
   expect(await judge()).toEqual(pass);
@@ -107,7 +108,7 @@ it("冷却时只对定时巡检的普通材料应用 heartbeat:heartbeat 的处�
 });
 
 it.each([false, true])("迁移前后的补看标注、决策报告和数据页一致（分级 %s）", async tiered => {
-  const { judge, fresh } = batch();
+  const { judge, fresh } = await batch();
   const sources = fresh.map(s => s.id);
   const model = (model: string) => ({ provider: "demo", model });
   if (tiered) {
@@ -119,39 +120,39 @@ it.each([false, true])("迁移前后的补看标注、决策报告和数据页�
   }
   const at = new Date().toISOString();
   for (const id of ["skip", "look", "sweep"]) {
-    run(app.db, `insert into runs(id,kind,status,created_at,finished_at,user_id,space_id,trigger)
+    await run(app.db, `insert into runs(id,kind,status,created_at,finished_at,user_id,space_id,trigger)
       values(?,'heartbeat','done',?,?,'owner','personal',?)`, id, at, at, JSON.stringify({ via: "schedule" }));
-    if (id !== "skip") run(app.db, "insert into run_events(run_id,seq,at,type,data) values(?,1,?,'prompt','{}')", id, at);
+    if (id !== "skip") await run(app.db, "insert into run_events(run_id,seq,at,type,data) values(?,1,?,'prompt','{}')", id, at);
   }
-  run(app.db, "insert into notifications(id,at,title,user_id,context) values('update',?,'提醒','owner',?)",
+  await run(app.db, "insert into notifications(id,at,title,user_id,context) values('update',?,'提醒','owner',?)",
     at, JSON.stringify({ runId: "sweep", sourceRefs: [`src:${sources[0]}#L1-L1`] }));
 
   async function sample(ask: (ref: string) => Promise<boolean>) {
     const skipped = fake({ first: 0.1, shadow: 0.9 });
     expect(await ask("skip")).toBe(false);
     expect(skipped).toEqual((tiered ? ["first", "shadow"] : ["first"]).map(body));
-    keepSkipped(app, fresh, at);
+    await keepSkipped(app, fresh, at);
     const looked = fake({ first: 0.8, shadow: 0.1, next: 0.9 });
     expect(await ask("look")).toBe(true);
     expect(looked).toEqual((tiered ? ["first", "shadow", "next"] : ["first"]).map(body));
-    swept(app, sweepDue(app, true), "sweep");
-    expect(labelDecisions(app)).toBe(2);
-    expect(all(app.db, "select ref,sources,taken,label from decisions where adopted=1 order by ref")).toEqual([
+    await swept(app, await sweepDue(app, true), "sweep");
+    expect(await labelDecisions(app)).toBe(2);
+    expect(await all(app.db, "select ref,sources,taken,label from decisions where adopted=1 order by ref")).toEqual([
       { ref: "look", sources: JSON.stringify(sources), taken: "yes", label: "unneeded" },
       { ref: "skip", sources: JSON.stringify(sources), taken: "no", label: "needed" },
     ]);
-    const { scenes, models } = decisionReport(app);
+    const { scenes, models } = await decisionReport(app);
     const scene = scenes.find(s => s.scene === "heartbeat");
     expect(scene).toMatchObject({ records: 2, risky: 1, misses: 1, wasted: 1 });
     if (tiered) expect(models).toContainEqual(expect.objectContaining({ shadow: true, answers: 2, agreement: 0 }));
     clearInsightsCache(app);
-    const { sections } = insights(app, "owner", {}, { sections: ["sends", "yield"] });
+    const { sections } = await insights(app, "owner", {}, { sections: ["sends", "yield"] });
     const metrics = Object.fromEntries(sections.flatMap(s => s.metrics.map(m => [m.key, m.value])));
     expect(metrics).toMatchObject({
       "yield:heartbeat:runs": 3, "yield:heartbeat:materialAgent": 2, "yield:heartbeat:notifications": 1,
       "sends:heartbeat:wasted": 1,
     });
-    const sends = one(app.db, "select sum(sends) n from model_sends where task='heartbeat' and lane='P2'");
+    const sends = await one(app.db, "select sum(sends) n from model_sends where task='heartbeat' and lane='P2'");
     expect(sends).toEqual({ n: tiered ? 5 : 2 });
     return { scene, models, metrics };
   }
@@ -161,8 +162,8 @@ it.each([false, true])("迁移前后的补看标注、决策报告和数据页�
       { type: "yesno", instructions, yes: "要看", no: "不用看" }, { ref, sources });
     return r!.taken === "yes";
   });
-  run(app.db, "delete from decisions");
-  run(app.db, "delete from decision_sweeps");
-  run(app.db, "delete from model_sends");
+  await run(app.db, "delete from decisions");
+  await run(app.db, "delete from decision_sweeps");
+  await run(app.db, "delete from model_sends");
   expect(await sample(async ref => (await judge(ref)).look)).toEqual(before);
 });

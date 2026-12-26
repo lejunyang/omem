@@ -1,3 +1,4 @@
+import { seqFlatMap, seqMap } from "../../core/seq.ts";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import YAML from "yaml";
@@ -76,8 +77,8 @@ export function buildNav(pages: Pick<PageSummary, "slug" | "title" | "staleSourc
   return root.children;
 }
 
-export function wikiNav(app: App, spaceId: string, viewer?: string): NavNode[] {
-  return buildNav(listPages(app, spaceId, viewer));
+export async function wikiNav(app: App, spaceId: string, viewer?: string): Promise<NavNode[]> {
+  return buildNav(await listPages(app, spaceId, viewer));
 }
 
 /** How the folders are laid out (pages per folder), for agents that place or move pages. */
@@ -169,8 +170,8 @@ export function rewriteLinks(body: string, here: string, moved: { space: string;
 }
 
 /** Folder moves (`from` and `to` ending in `/`) become one move per page. */
-export function expandMoves(app: App, spaceId: string, moves: PageMove[]): PageMove[] {
-  const slugs = all<{ slug: string }>(app.db, "select slug from pages where space_id = ?", spaceId).map((r) => r.slug);
+export async function expandMoves(app: App, spaceId: string, moves: PageMove[]): Promise<PageMove[]> {
+  const slugs = (await all<{ slug: string }>(app.db, "select slug from pages where space_id = ?", spaceId)).map((r) => r.slug);
   const out: PageMove[] = [];
   for (const m of moves) {
     if (m.from.endsWith("/") || m.to.endsWith("/")) {
@@ -229,8 +230,8 @@ function fileChanges(root: string) {
  * section whose folder was emptied into one other folder follows it (outline/sections.ts), so new
  * pages are planned where the old ones went. All of it or nothing, in one commit.
  */
-export function movePages(app: App, spaceId: string, input: PageMove[], opts: { actor?: string; userId?: string; message?: string } = {}) {
-  const moves = expandMoves(app, spaceId, input);
+export async function movePages(app: App, spaceId: string, input: PageMove[], opts: { actor?: string; userId?: string; message?: string } = {}) {
+  const moves = await expandMoves(app, spaceId, input);
   if (!moves.length) throw new HttpError(400, "没有要移动的页面");
   if (moves.length > 300) throw new HttpError(400, `一次最多移动 300 页（这次 ${moves.length} 页），分几次做`);
   const froms = new Set<string>();
@@ -244,7 +245,7 @@ export function movePages(app: App, spaceId: string, input: PageMove[], opts: { 
     tos.add(m.to);
     if (!existsSync(pageFile(app, spaceId, m.from))) throw new HttpError(404, `页面不存在：${spaceId}/${m.from}`);
   }
-  const live = new Set(all<{ slug: string }>(app.db, "select slug from pages where space_id = ?", spaceId).map((r) => r.slug));
+  const live = new Set((await all<{ slug: string }>(app.db, "select slug from pages where space_id = ?", spaceId)).map((r) => r.slug));
   for (const s of froms) live.delete(s);
   for (const m of moves) {
     if (live.has(m.to) || (existsSync(pageFile(app, spaceId, m.to)) && !froms.has(m.to))) throw new HttpError(409, `目标已有页面：${m.to}`);
@@ -255,16 +256,16 @@ export function movePages(app: App, spaceId: string, input: PageMove[], opts: { 
     }
     if ([...live, ...tos].some((s) => s.startsWith(m.to + "/"))) throw new HttpError(409, `${m.to} 是一个目录，不能作为页面路径`);
   }
-  const sections = sectionsToFollow(app, spaceId, moves, live, input.filter((m) => m.from.endsWith("/")).map((m) => checkSlug(m.from)));
+  const sections = await sectionsToFollow(app, spaceId, moves, live, input.filter((m) => m.from.endsWith("/")).map((m) => checkSlug(m.from)));
   const oldIds = moves.map((m) => `${spaceId}/${m.from}`);
-  const linkers = new Set(all<{ from_id: string }>(app.db, `select distinct from_id from page_links where to_id in (${oldIds.map(() => "?").join(",")})`, ...oldIds).map((r) => r.from_id));
+  const linkers = new Set((await all<{ from_id: string }>(app.db, `select distinct from_id from page_links where to_id in (${oldIds.map(() => "?").join(",")})`, ...oldIds)).map((r) => r.from_id));
   // 1. Read everything first (a target may be another move's source).
-  const read = moves.map((m) => {
+  const read = await seqMap(moves, async (m) => {
     const { meta, body } = parsePage(readFileSync(pageFile(app, spaceId, m.from), "utf8"));
-    const was = all<{ source_id: string; entry_id: string | null; hash: string }>(app.db, "select source_id, entry_id, hash from page_cites where page_id = ?", `${spaceId}/${m.from}`);
-    const stored = one<{ created_at: string; first_at: string | null }>(app.db,
+    const was = await all<{ source_id: string; entry_id: string | null; hash: string }>(app.db, "select source_id, entry_id, hash from page_cites where page_id = ?", `${spaceId}/${m.from}`);
+    const stored = await one<{ created_at: string; first_at: string | null }>(app.db,
       "select p.created_at, s.first_at from pages p left join search_seen s on s.ref = 'page:' || p.id where p.id = ?", `${spaceId}/${m.from}`);
-    return { ...m, meta, body, was, anchors: holderAnchors(app, `page:${spaceId}/${m.from}`), createdAt: stored?.created_at, firstAt: stored?.first_at };
+    return { ...m, meta, body, was, anchors: await holderAnchors(app, `page:${spaceId}/${m.from}`), createdAt: stored?.created_at, firstAt: stored?.first_at };
   });
   const root = wikiDir(app, spaceId);
   const map = new Map(moves.map((m) => [m.from, m.to]));
@@ -272,14 +273,14 @@ export function movePages(app: App, spaceId: string, input: PageMove[], opts: { 
   const files = fileChanges(root);
   let linksFixed = 0;
   try {
-    withinTx(app.db, () => {
+    await withinTx(app.db, async () => {
       // 2. Old files and index rows out, new files in.
       for (const r of read) {
         files.before(pageFile(app, spaceId, r.from));
         rmSync(pageFile(app, spaceId, r.from));
-        removeIndex(app, `${spaceId}/${r.from}`);
+        await removeIndex(app, `${spaceId}/${r.from}`);
         // A reused path must get the incoming page's observation, including never having been found.
-        run(app.db, "delete from search_seen where ref = ?", `page:${spaceId}/${r.to}`);
+        await run(app.db, "delete from search_seen where ref = ?", `page:${spaceId}/${r.to}`);
       }
       for (const r of read) {
         const aliases = [...new Set([...(r.meta.aliases ?? []), r.from])].filter((a) => a !== r.to && !tos.has(a));
@@ -290,15 +291,15 @@ export function movePages(app: App, spaceId: string, input: PageMove[], opts: { 
         files.before(file);
         mkdirSync(dirname(file), { recursive: true });
         writeFileSync(file, serializePage(meta, body));
-        indexPage(app, spaceId, r.to, meta, body.trim() + "\n", statSync(file).mtime.toISOString(), undefined, r.createdAt);
-        if (r.firstAt) run(app.db, "insert into search_seen(ref,space_id,first_at) values(?,?,?)", `page:${spaceId}/${r.to}`, spaceId, r.firstAt);
+        await indexPage(app, spaceId, r.to, meta, body.trim() + "\n", statSync(file).mtime.toISOString(), undefined, r.createdAt);
+        if (r.firstAt) await run(app.db, "insert into search_seen(ref,space_id,first_at) values(?,?,?)", `page:${spaceId}/${r.to}`, spaceId, r.firstAt);
         // The page did not change, so what it cited was checked as long ago as before the move.
-        for (const c of r.was) run(app.db, "update page_cites set hash = ? where page_id = ? and source_id = ? and coalesce(entry_id, '') = ?", c.hash, `${spaceId}/${r.to}`, c.source_id, c.entry_id ?? "");
-        inheritAnchors(app, `page:${spaceId}/${r.to}`, r.anchors);
+        for (const c of r.was) await run(app.db, "update page_cites set hash = ? where page_id = ? and source_id = ? and coalesce(entry_id, '') = ?", c.hash, `${spaceId}/${r.to}`, c.source_id, c.entry_id ?? "");
+        await inheritAnchors(app, `page:${spaceId}/${r.to}`, r.anchors);
       }
       for (const r of read) pruneEmptyDirs(dirname(pageFile(app, spaceId, r.from)), root);
       // A page's open questions (wiki/questions.ts) go with it.
-      for (const m of moves) run(app.db, "update wiki_questions set page = ? where space_id = ? and page = ?", m.to, spaceId, m.from);
+      for (const m of moves) await run(app.db, "update wiki_questions set page = ? where space_id = ? and page = ?", m.to, spaceId, m.from);
       // 3. Other pages that link to a moved page.
       for (const id of linkers) {
         const sp = id.slice(0, id.indexOf("/"));
@@ -310,7 +311,7 @@ export function movePages(app: App, spaceId: string, input: PageMove[], opts: { 
         const next = rewriteLinks(body, sp, { space: spaceId, map });
         if (next === body) continue;
         files.before(file);
-        savePageEdit(app, sp, slug, meta, next);
+        await savePageEdit(app, sp, slug, meta, next);
         linksFixed++;
       }
       // 4. Outline sections whose folder moved.
@@ -318,14 +319,14 @@ export function movePages(app: App, spaceId: string, input: PageMove[], opts: { 
         files.before(f.file);
         writeFileSync(f.file, f.text);
       }
-      if (sections.length) audit(app, opts.userId ?? opts.actor ?? "agent", "wiki.outline", spaceId, { sections: sections.map((f) => f.id), why: followed });
+      if (sections.length) await audit(app, opts.userId ?? opts.actor ?? "agent", "wiki.outline", spaceId, { sections: sections.map((f) => f.id), why: followed });
     });
   } catch (e) {
     files.undo();
     throw e;
   }
   commitLibrary(app.libraryDir, [opts.message ?? `${opts.actor ?? "agent"}: move ${moves.length} pages in ${spaceId}`, followed].filter(Boolean).join("；"));
-  if (sections.length) app.emit({ type: "changed", entity: "space", id: spaceId });
+  if (sections.length) await app.emit({ type: "changed", entity: "space", id: spaceId });
   return { moved: moves, linksFixed, sections: sections.map(({ id, name, from, to }) => ({ id, name, from, to })) };
 }
 
@@ -336,7 +337,7 @@ export function movePages(app: App, spaceId: string, input: PageMove[], opts: { 
  * own file and, transitively, of the files it used to be, except paths where a page lives now.
  * dryRun only reports.
  */
-export function restoreAliases(app: App, spaceId: string, opts: { dryRun?: boolean } = {}) {
+export async function restoreAliases(app: App, spaceId: string, opts: { dryRun?: boolean } = {}) {
   const root = wikiDir(app, spaceId);
   const rel = relative(app.libraryDir, root).split(sep).join("/");
   const log = existsSync(join(app.libraryDir, ".git")) ? git(app.libraryDir, ["-c", "core.quotepath=false", "log", "-p", "--no-color", "--no-renames", "--format=", "--", rel]).stdout : "";
@@ -366,7 +367,7 @@ export function restoreAliases(app: App, spaceId: string, opts: { dryRun?: boole
     } catch {}
     if (typeof alias === "string" && aliasesOf({ title: "", aliases: [alias] }).length) (seen.get(slug) ?? seen.set(slug, new Set()).get(slug)!).add(alias);
   }
-  const live = new Set(all<{ slug: string }>(app.db, "select slug from pages where space_id = ?", spaceId).map((r) => r.slug));
+  const live = new Set((await all<{ slug: string }>(app.db, "select slug from pages where space_id = ?", spaceId)).map((r) => r.slug));
   const restored: { page: string; aliases: string[] }[] = [];
   for (const page of live) {
     const file = pageFile(app, spaceId, page);
@@ -388,24 +389,24 @@ export function restoreAliases(app: App, spaceId: string, opts: { dryRun?: boole
     restored.push({ page, aliases: missing });
     if (opts.dryRun) continue;
     const next = { ...meta, aliases: [...have, ...missing] };
-    savePageEdit(app, spaceId, page, next, body);
+    await savePageEdit(app, spaceId, page, next, body);
   }
   if (restored.length && !opts.dryRun) commitLibrary(app.libraryDir, `omem: restore old paths of ${restored.length} pages in ${spaceId}`);
   return { dryRun: !!opts.dryRun, pages: restored.length, aliases: restored.reduce((n, r) => n + r.aliases.length, 0), sample: restored.slice(0, 20) };
 }
 
 /** The page was checked and still holds: its recorded state of what it cited is brought up to date. Content is untouched. */
-export function confirmPage(app: App, spaceId: string, slugInput: string) {
-  const slug = resolveSlug(app, spaceId, slugInput);
+export async function confirmPage(app: App, spaceId: string, slugInput: string) {
+  const slug = await resolveSlug(app, spaceId, slugInput);
   if (!slug) throw new HttpError(404, `页面不存在：${spaceId}/${slugInput}`);
   const id = `${spaceId}/${slug}`;
-  run(app.db, "update page_cites set hash = (select s.hash from sources s where s.id = page_cites.source_id) where page_id = ? and source_id in (select id from sources)", id);
+  await run(app.db, "update page_cites set hash = (select s.hash from sources s where s.id = page_cites.source_id) where page_id = ? and source_id in (select id from sources)", id);
   // Its anchors too: a passage that had changed is now the one the page vouches for.
-  refreshAnchors(app, `page:${id}`);
+  await refreshAnchors(app, `page:${id}`);
   // A share entry's original is named by the entry (sources/shared/cites.ts), not by its path.
-  const gone = [...new Set(all<{ uri: string; entry_id: string | null }>(app.db, "select distinct s.uri, c.entry_id from page_cites c join sources s on s.id = c.source_id where c.page_id = ? and s.deleted_at is not null", id)
+  const gone = [...new Set((await all<{ uri: string; entry_id: string | null }>(app.db, "select distinct s.uri, c.entry_id from page_cites c join sources s on s.id = c.source_id where c.page_id = ? and s.deleted_at is not null", id))
     .map((r) => (r.entry_id ? `src:${r.entry_id}（${ORIGINAL_GONE}）` : r.uri)))];
-  app.emit({ type: "changed", entity: "page", id, spaceId });
+  await app.emit({ type: "changed", entity: "page", id, spaceId });
   return { id, deleted: gone };
 }
 
@@ -416,7 +417,7 @@ export function confirmPage(app: App, spaceId: string, slugInput: string) {
  * chats that only grew. A share entry's citation is listed by the entry's id, the change judged on its
  * original, with neither title nor path (`entry: "hidden"`): who may see them is `staleDetailFor`'s.
  */
-export function changedPages(app: App, spaceId?: string, unread?: { since: string; slug?: string }) {
+export async function changedPages(app: App, spaceId?: string, unread?: { since: string; slug?: string }) {
   const where = [citeStale(!unread)];
   const params: string[] = [];
   if (spaceId) { where.push("p.space_id = ?"); params.push(spaceId); }
@@ -425,7 +426,7 @@ export function changedPages(app: App, spaceId?: string, unread?: { since: strin
     where.push("not exists (select 1 from page_reads r where r.space_id = p.space_id and r.slug = p.slug and r.day >= ? and r.n > 0)");
     params.push(unread.since);
   }
-  const rows = all<{ page_id: string; space_id: string; slug: string; page_kind: string; page_title: string; source_id: string; entry_id: string | null; uri: string; title: string; kind: string; updated_at: string; deleted_at: string | null }>(
+  const rows = await all<{ page_id: string; space_id: string; slug: string; page_kind: string; page_title: string; source_id: string; entry_id: string | null; uri: string; title: string; kind: string; updated_at: string; deleted_at: string | null }>(
     app.db,
     `with stale as materialized (
        select distinct c.page_id, c.source_id, c.entry_id
@@ -450,33 +451,32 @@ export function changedPages(app: App, spaceId?: string, unread?: { since: strin
   return [...by.values()];
 }
 
-export function staleDetail(app: App, spaceId: string) {
-  return changedPages(app, spaceId).map(({ slug, sources }) => ({ slug, sources })).sort((a, b) => (a.slug < b.slug ? -1 : 1));
+export async function staleDetail(app: App, spaceId: string) {
+  return (await changedPages(app, spaceId)).map(({ slug, sources }) => ({ slug, sources })).sort((a, b) => (a.slug < b.slug ? -1 : 1));
 }
 
 /**
  * `staleDetail` as this person is shown it: a share entry's citation with its title and path, or its state
  * and why, when they may read it through the entry (sources/shared/cites.ts); left out when they may not.
  */
-export function staleDetailFor(app: App, spaceId: string, viewer: string) {
+export async function staleDetailFor(app: App, spaceId: string, viewer: string) {
   const views = new Map<string, EntryCiteView>();
-  const view = (id: string) => {
+  const view = async (id: string) => {
     let v = views.get(id);
     if (!v) {
-      const c = entryCite(app, id);
-      v = c ? entryCiteView(app, viewer, c) : { state: "hidden", title: "", uri: "" };
+      const c = await entryCite(app, id);
+      v = c ? await entryCiteView(app, viewer, c) : { state: "hidden", title: "", uri: "" };
       views.set(id, v);
     }
     return v;
   };
-  const hidden = hiddenPrivate(app, viewer, "page");
-  return staleDetail(app, spaceId)
-    .filter((p) => !hidden.has(`${spaceId}/${p.slug}`))
-    .map((p) => ({ ...p, sources: p.sources.flatMap((s) => {
+  const hidden = await hiddenPrivate(app, viewer, "page");
+  return (await seqMap((await staleDetail(app, spaceId))
+    .filter((p) => !hidden.has(`${spaceId}/${p.slug}`)), async (p) => ({ ...p, sources: await seqFlatMap(p.sources, async (s) => {
       if (!s.entry) return [s];
-      const v = view(s.id);
+      const v = await view(s.id);
       return v.state === "hidden" ? [] : [{ ...s, uri: v.uri, title: v.title, entry: v.state, ...(v.note ? { note: v.note } : {}) }];
-    }) }))
+    }) })))
     .filter((p) => p.sources.length);
 }
 
@@ -505,8 +505,8 @@ export function appendLog(app: App, spaceId: string, line: string) {
  * space's repository become relative links with line anchors (`#L10-L20`),
  * other internal links (memories, messages, non-file sources) keep their text.
  */
-export function exportWiki(app: App, spaceId: string, outDir: string, opts: { repoRoot?: string } = {}) {
-  const space = getSpace(app, spaceId);
+export async function exportWiki(app: App, spaceId: string, outDir: string, opts: { repoRoot?: string } = {}) {
+  const space = await getSpace(app, spaceId);
   const root = wikiDir(app, spaceId);
   const repoRoot = opts.repoRoot ?? space.rootPath ?? null;
   const out = resolve(outDir);
@@ -520,7 +520,7 @@ export function exportWiki(app: App, spaceId: string, outDir: string, opts: { re
   };
   if (!existsSync(root)) throw new HttpError(404, `空间 ${spaceId} 还没有 Wiki`);
   walk(root);
-  const uriOf = new Map(all<{ id: string; uri: string }>(app.db, "select id, uri from sources where space_id = ?", spaceId).map((r) => [r.id, r.uri]));
+  const uriOf = new Map((await all<{ id: string; uri: string }>(app.db, "select id, uri from sources where space_id = ?", spaceId)).map((r) => [r.id, r.uri]));
   let links = 0;
   for (const file of files) {
     const rel = relative(root, file);

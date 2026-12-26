@@ -1,9 +1,10 @@
+import { seqMap } from "../../../../core/seq.ts";
 import { resolveCitationsSync } from "../../../../kernel/channels/citations.ts";
 import { plainLabel } from "./card-links.ts";
 import { botOfChannel, withBot } from "../bot-context.ts";
 import { createHash } from "node:crypto";
 import type { App } from "../../../../core/app.ts";
-import { all, one, run } from "../../../../core/db.ts";
+import { all, one, run, dbTurn, dbTurnAtFirstQuery, oneAtATime, dbStart, dbAfter } from "../../../../core/db.ts";
 import { type CodeChain, saveCodeChain, trySettleCodeChain, maxCodeRounds } from "../../../../loops/coding/tasks/code-chain.ts";
 import { getThread } from "../../../../kernel/agent/session/threads.ts";
 import { getRun } from "../../../../kernel/agent/run/runs.ts";
@@ -36,14 +37,14 @@ const workers = new WeakMap<App, Map<string, Promise<Outcome>>>();
 const registered = new WeakSet<App>();
 const MAX_ATTEMPTS = 5;
 
-function chainAt(app: App, id: string) {
-  return getRun(app, id).output.codeChain as CodeChain | undefined;
+async function chainAt(app: App, id: string) {
+  return (await getRun(app, id)).output.codeChain as CodeChain | undefined;
 }
-function deliveryAt(app: App, id: string): Delivery {
-  return (getRun(app, id).output.codeProgress as Delivery | undefined) ?? { status: "pending", attempts: 0 };
+async function deliveryAt(app: App, id: string): Promise<Delivery> {
+  return ((await getRun(app, id)).output.codeProgress as Delivery | undefined) ?? { status: "pending", attempts: 0 };
 }
-function saveDelivery(app: App, id: string, delivery: Delivery) {
-  run(app.db, "update runs set output=json_set(coalesce(output,'{}'),'$.codeProgress',json(?)) where id=?", JSON.stringify(delivery), id);
+async function saveDelivery(app: App, id: string, delivery: Delivery) {
+  await run(app.db, "update runs set output=json_set(coalesce(output,'{}'),'$.codeProgress',json(?)) where id=?", JSON.stringify(delivery), id);
 }
 
 /** Only keep error category and numeric API code. SDK messages may contain tokens or chat text. */
@@ -54,13 +55,13 @@ function safeError(e: unknown): string {
 }
 
 /** One line per review check of the latest round, then review-lead's ruling. */
-function reviewLines(app: App, runId: string): string {
-  const r = getRun(app, runId);
+async function reviewLines(app: App, runId: string): Promise<string> {
+  const r = await getRun(app, runId);
   const plan = r.output.reviewPlan as ReviewPlan | undefined;
   if (!plan) return "";
   const round = (r.input.round as number | undefined) ?? 1;
   const labels = new Map(reviewChecks(app).map((c) => [c.name, c.label]));
-  const rows = reviewsOf(app, [r.id]).filter((x) => x.round === round);
+  const rows = (await reviewsOf(app, [r.id])).filter((x) => x.round === round);
   const lines = plan.checks.map((name) => {
     const row = rows.find((x) => x.check_name === name);
     if (!row) return `- ${labels.get(name) ?? name}：${r.output.reviewStage === "checks" ? "评审中" : "未开始"}`;
@@ -89,23 +90,23 @@ function sizeText(stat: string | undefined) {
 }
 
 /** One short line per repository: whether its check passed, how long it took, how big the change is. The command and its output stay in the run. */
-function checkLines(app: App, repos: RepoCheck[] | undefined): string {
+async function checkLines(app: App, repos: RepoCheck[] | undefined): Promise<string> {
   if (!repos?.length) return "";
-  return repos.map((r) => {
-    const name = repos.length > 1 ? `${findSpace(app, r.space)?.name ?? r.space}：` : "";
+  return (await seqMap(repos, async (r) => {
+    const name = repos.length > 1 ? `${(await findSpace(app, r.space))?.name ?? r.space}：` : "";
     const check = !r.check ? "没有配置检查命令"
       : `检查${r.check.code === 0 ? "通过" : `<font color='red'>没通过</font>（退出码 ${r.check.code}）`}${r.check.ms ? `，用时 ${seconds(r.check.ms)}` : ""}`;
     const size = sizeText(r.diffStat);
     return `${repos.length > 1 ? "- " : ""}${name}${check}${size ? ` · ${size}` : ""}`;
-  }).join("\n");
+  })).join("\n");
 }
 
 const VERDICT_WORD: Record<string, string> = { approved: "通过", "changes-requested": "要求修改", "no-changes": "没有改动", failed: "没有完成" };
 const RUN_WORD: Record<string, string> = { failed: "失败了", cancelled: "已取消", done: "已结束", queued: "排队中", running: "进行中" };
 
 /** What became of the change after the rounds: pushed, applied, given up. Null while it is still open. */
-function landedText(app: App, rootId: string, branchReview: boolean): string | null {
-  const out = getRun(app, rootId).output as { appliedAt?: string; discardedAt?: string; settled?: string; pushed?: { branch?: string; head?: string }[] };
+async function landedText(app: App, rootId: string, branchReview: boolean): Promise<string | null> {
+  const out = (await getRun(app, rootId)).output as { appliedAt?: string; discardedAt?: string; settled?: string; pushed?: { branch?: string; head?: string }[] };
   if (out.settled === "pushed-outside") return "你在 omem 外推送了这条分支";
   if (out.discardedAt) return branchReview ? "评审结束，工作区已清理" : "已放弃这次改动";
   if (!out.appliedAt) return null;
@@ -113,12 +114,12 @@ function landedText(app: App, rootId: string, branchReview: boolean): string | n
   return pushed.length ? `已推送到 ${pushed.map((p) => `\`${p.branch}\`${p.head ? `（${p.head.slice(0, 8)}）` : ""}`).join("、")}` : "已应用到本地分支";
 }
 /** A small sql read of the same, for the delivery checkpoint (the root's output can be large). */
-function landedKey(app: App, rootId: string) {
-  return one<{ k: string }>(app.db, "select coalesce(json_extract(output,'$.appliedAt'),'') || coalesce(json_extract(output,'$.discardedAt'),'') || coalesce(json_extract(output,'$.settled'),'') k from runs where id = ?", rootId)?.k ?? "";
+async function landedKey(app: App, rootId: string) {
+  return (await one<{ k: string }>(app.db, "select coalesce(json_extract(output,'$.appliedAt'),'') || coalesce(json_extract(output,'$.discardedAt'),'') || coalesce(json_extract(output,'$.settled'),'') k from runs where id = ?", rootId))?.k ?? "";
 }
 
 /** The card's title: what the work is, not only that it is one. */
-function titleOf(root: ReturnType<typeof getRun>, branchReview: boolean) {
+function titleOf(root: Awaited<ReturnType<typeof getRun>>, branchReview: boolean) {
   const name = plainLabel(root.title).replace(/^(交办第 \d+ 轮[：:]|编码交办[：:])\s*/, "").trim();
   return truncate(`${branchReview ? "分支评审" : "编码"}${name ? ` · ${name}` : ""}`, 48);
 }
@@ -142,12 +143,12 @@ function taskLines(tasks: CodeTask[]) {
   ].filter(Boolean).join("\n");
 }
 /** A round back in the queue until a spent quota resets (agents/code-stops.ts quotaPlan), in words; else nothing. */
-function quotaWaitText(app: App, latest: ReturnType<typeof getRun>) {
+function quotaWaitText(app: App, latest: Awaited<ReturnType<typeof getRun>>) {
   const until = (latest.output.quotaWait as { until?: string } | undefined)?.until;
   return latest.status === "queued" && until && Date.parse(until) > Date.now() ? `AI 额度用完，${localStamp(until, app.config.timezone, { short: true })} 恢复后自己接着做` : "";
 }
-function taskStatus(app: App, rootId: string, latest: ReturnType<typeof getRun>, tasks: CodeTask[]) {
-  const w = workState(app, rootId);
+async function taskStatus(app: App, rootId: string, latest: Awaited<ReturnType<typeof getRun>>, tasks: CodeTask[]) {
+  const w = await workState(app, rootId);
   const owner = tasks.filter((t) => t.state === "owner").length;
   const mine = tasks.filter((t) => t.state === "assistant").length;
   const stage = String(latest.output.reviewStage ?? "");
@@ -160,28 +161,28 @@ function taskStatus(app: App, rootId: string, latest: ReturnType<typeof getRun>,
   return latest.status !== "done" ? `运行${latest.status}，等你处理` : "已停下";
 }
 
-export function snapshot(app: App, chain: CodeChain) {
-  const latest = getRun(app, chain.lastCodeRunId!);
+export async function snapshot(app: App, chain: CodeChain) {
+  const latest = await getRun(app, chain.lastCodeRunId!);
   // A progress card is rebuilt on every change. Never create a new share just to refresh it.
   const linked = (text: string, runId = latest.id) => resolveCitationsSync(app, text, { runId, directOnly: true, keepLabel: true });
-  const root = getRun(app, chain.rounds[0]);
+  const root = await getRun(app, chain.rounds[0]);
   const branchReview = !!root.input.branches;
   const othersReview = branchReview && !!(root.input.othersWork ?? root.output.othersWork);
   const title = titleOf(root, branchReview);
-  const landed = landedText(app, root.id, branchReview);
+  const landed = await landedText(app, root.id, branchReview);
   const round = branchReview ? "" : ` · 第 ${chain.round} 轮`;
-  if (isTaskWork(app, latest.id)) {
-    const rootId = workRootOf(app, latest.id);
+  if (await isTaskWork(app, latest.id)) {
+    const rootId = await workRootOf(app, latest.id);
     const live = ["queued", "running"].includes(latest.status);
     const approved = latest.status === "done" && latest.output.verdict === "approved";
     // The card shows states and titles only, never commits: the stored tasks, read once, without
     // the Git lookups `listTasks` makes to filter commits (that ran a dozen `spawnSync` per card).
-    const tasks = recordedTasks(app, rootId);
-    const lines = linked(taskLines(tasks));
-    const review = linked(reviewLines(app, latest.id));
-    const status = !live && landed ? landed : taskStatus(app, rootId, latest, tasks);
+    const tasks = await recordedTasks(app, rootId);
+    const lines = await linked(taskLines(tasks));
+    const review = await linked(await reviewLines(app, latest.id));
+    const status = !live && landed ? landed : await taskStatus(app, rootId, latest, tasks);
     const repos = latest.output.repos as RepoCheck[] | undefined;
-    const checks = live ? "" : checkLines(app, repos);
+    const checks = live ? "" : await checkLines(app, repos);
     const blocks: CardBlock[] = [
       { markdown: `**${status}**${round}` },
       ...(lines ? [{ markdown: lines }] : []),
@@ -211,19 +212,19 @@ export function snapshot(app: App, chain: CodeChain) {
     : latest.status === "queued" ? quotaWaitText(app, latest) || (branchReview ? "排队中" : "已安排下一轮（复用原工作区和编码会话）") : branchReview ? "评审中" : "进行中";
   // The card is the state (round, status, review, result); the process goes in the thinking bubbles.
   const blocks: CardBlock[] = [{ markdown: `**${status}**${round}` }];
-  const review = linked(reviewLines(app, latest.id));
+  const review = await linked(await reviewLines(app, latest.id));
   if (review) blocks.push({ markdown: review });
   // Runs from before multi-repository delegation only have `check`.
   const repos = (latest.output.repos as RepoCheck[] | undefined) ?? (latest.output.check ? [{ space: "", check: latest.output.check as RepoCheck["check"] }] : undefined);
-  const checks = terminal ? checkLines(app, repos) : "";
+  const checks = terminal ? await checkLines(app, repos) : "";
   if (checks) blocks.push({ markdown: checks });
   for (const id of chain.rounds.slice(-3)) {
-    const r = getRun(app, id);
+    const r = await getRun(app, id);
     const verdict = String(r.output.verdict ?? "");
-    if (r.output.review) blocks.push({ fold: { title: `${branchReview ? "评审意见" : `第 ${r.input.round ?? 1} 轮评审意见`}${verdict ? ` · ${VERDICT_WORD[verdict] ?? verdict}` : ""}`, markdown: truncate(linked(String(r.output.review), r.id), 2000) } });
+    if (r.output.review) blocks.push({ fold: { title: `${branchReview ? "评审意见" : `第 ${r.input.round ?? 1} 轮评审意见`}${verdict ? ` · ${VERDICT_WORD[verdict] ?? verdict}` : ""}`, markdown: truncate(await linked(String(r.output.review), r.id), 2000) } });
   }
   if (chain.rounds.length > 3) blocks.push({ note: `更早 ${chain.rounds.length - 3} 轮评审保存在运行记录中。` });
-  if (terminal && !branchReview && latest.output.coderSummary) blocks.push({ fold: { title: "编码说明", markdown: truncate(linked(String(latest.output.coderSummary)), 2000) } });
+  if (terminal && !branchReview && latest.output.coderSummary) blocks.push({ fold: { title: "编码说明", markdown: truncate(await linked(String(latest.output.coderSummary)), 2000) } });
   blocks.push(footerOf(app, chain, latest.id));
   return buildCard({ title, color: terminal ? approved || landed ? "green" : "orange" : "wathet", blocks });
 }
@@ -238,7 +239,7 @@ async function resolveAnchor(app: App, chain: CodeChain): Promise<string> {
     if (!id) throw new Error("进度锚点不存在");
     return id;
   }
-  const t = getThread(app, chain.conversationId);
+  const t = await getThread(app, chain.conversationId);
   return t.settings.lastMessageId ?? "";
 }
 
@@ -253,17 +254,17 @@ function checkpointOf(id: string, status: string, verdict: unknown, stage: unkno
  * The latest round's state without loading it: a coding run's output holds its reviews and can be a
  * megabyte, and this is read on every event of a running round.
  */
-function latestHead(app: App, id: string) {
-  const r = one<{ status: string; verdict: string | null; stage: string | null }>(app.db,
+async function latestHead(app: App, id: string) {
+  const r = await one<{ status: string; verdict: string | null; stage: string | null }>(app.db,
     "select status, json_extract(output,'$.verdict') verdict, json_extract(output,'$.reviewStage') stage from runs where id = ?", id);
   if (!r) throw new Error(`运行记录不存在：${id}`);
   return r;
 }
 
 /** The card goes through the bot of the conversation the coding was asked in (lark.bots). */
-function deliver(app: App, askId: string) {
-  const conv = chainAt(app, askId)?.conversationId;
-  const channel = conv ? one<{ channel: string }>(app.db, "select channel from conversations where id = ?", conv)?.channel : undefined;
+async function deliver(app: App, askId: string) {
+  const conv = (await chainAt(app, askId))?.conversationId;
+  const channel = conv ? (await one<{ channel: string }>(app.db, "select channel from conversations where id = ?", conv))?.channel : undefined;
   return withBot(botOfChannel(channel), () => deliverAs(app, askId));
 }
 
@@ -271,14 +272,14 @@ function deliver(app: App, askId: string) {
 type Outcome = "none" | "held" | "throttled" | "unchanged" | "sent" | "failed";
 
 async function deliverAs(app: App, askId: string): Promise<Outcome> {
-  let chain = chainAt(app, askId);
+  let chain = await chainAt(app, askId);
   if (!chain?.larkKey) return "none";
   const larkKey = chain.larkKey;
   const chatId = larkKey.split("#")[0];
-  if (larkOutputRecalled(app, askId)) return "held";
-  let d = deliveryAt(app, askId);
-  const latest = latestHead(app, chain.lastCodeRunId!);
-  const checkpoint = checkpointOf(chain.lastCodeRunId!, latest.status, latest.verdict, latest.stage, landedKey(app, chain.rounds[0]));
+  if (await larkOutputRecalled(app, askId)) return "held";
+  let d = await deliveryAt(app, askId);
+  const latest = await latestHead(app, chain.lastCodeRunId!);
+  const checkpoint = checkpointOf(chain.lastCodeRunId!, latest.status, latest.verdict, latest.stage, await landedKey(app, chain.rounds[0]));
   if (d.checkpoint !== checkpoint) d = { ...d, checkpoint, attempts: 0, nextAttemptAt: undefined };
   // Whether to send at all comes before the card: building it reads the run, tasks and reviews.
   if (d.attempts >= MAX_ATTEMPTS || (d.nextAttemptAt ?? 0) > Date.now() || (d.leaseUntil ?? 0) > Date.now()) return "held";
@@ -286,14 +287,14 @@ async function deliverAs(app: App, askId: string): Promise<Outcome> {
     trailing(app, askId, d.sentAt + 3000 - Date.now());
     return "throttled";
   }
-  const card = snapshot(app, chain);
+  const card = await snapshot(app, chain);
   const fingerprint = hash(JSON.stringify(card));
   if (d.delivered === fingerprint) return "unchanged";
   // Atomic lease shared by server/CLI, survives process death. Network calls are bounded by SDK.
-  const claimed = run(app.db, `update runs set output=json_set(output,'$.codeProgress.leaseUntil',?) where id=? and coalesce(json_extract(output,'$.codeProgress.leaseUntil'),0) <= ?`, Date.now() + 120000, askId, Date.now()).changes;
+  const claimed = (await run(app.db, `update runs set output=json_set(output,'$.codeProgress.leaseUntil',?) where id=? and coalesce(json_extract(output,'$.codeProgress.leaseUntil'),0) <= ?`, Date.now() + 120000, askId, Date.now())).changes;
   if (!claimed) return "held";
   d = { ...d, status: "pending", attempts: d.attempts + 1, leaseUntil: Date.now() + 120000 };
-  saveDelivery(app, askId, d);
+  await saveDelivery(app, askId, d);
   try {
     // A process may die after the API accepted creation but before messageId was saved.
     // Reconcile by our stable card marker before another create, in addition to API UUID dedup.
@@ -301,7 +302,7 @@ async function deliverAs(app: App, askId: string): Promise<Outcome> {
       const [chatId, topic] = larkKey.split("#");
       const res = await larkClient().im.message.list({ params: {
         container_id_type: topic ? "thread" : "chat", container_id: topic ?? chatId,
-        start_time: String(Math.floor(Date.parse(getRun(app, askId).createdAt) / 1000)),
+        start_time: String(Math.floor(Date.parse((await getRun(app, askId)).createdAt) / 1000)),
         sort_type: "ByCreateTimeDesc", page_size: 50,
         ...(d.reconciliationPageToken ? { page_token: d.reconciliationPageToken } : {}),
       } });
@@ -309,8 +310,8 @@ async function deliverAs(app: App, askId: string): Promise<Outcome> {
       const found = res?.data?.items?.find((m: any) => !m.deleted && m.msg_type === "interactive" && m.sender?.sender_type === "app" && String(m.body?.content ?? "").includes(chain!.askRunId));
       if (found?.message_id) {
         d.reconciliationPageToken = undefined;
-        chain = { ...chainAt(app, askId)!, larkMessageId: found.message_id };
-        saveCodeChain(app, chain, askId, ...chain.rounds);
+        chain = { ...(await chainAt(app, askId))!, larkMessageId: found.message_id };
+        await saveCodeChain(app, chain, askId, ...chain.rounds);
       } else if (res?.data?.has_more) {
         // Continue the bounded scan on the next retry, including after restart.
         d.reconciliationPageToken = res.data.page_token;
@@ -321,7 +322,7 @@ async function deliverAs(app: App, askId: string): Promise<Outcome> {
       d.operation = "anchor";
       d.anchor ||= await resolveAnchor(app, chain);
       d.operation = "create";
-      saveDelivery(app, askId, d);
+      await saveDelivery(app, askId, d);
       const uuid = hash(d.cardGeneration ? `omem-code:${askId}:${d.cardGeneration}` : `omem-code:${askId}`);
       // Private chats cannot start topics. Resolve chat kind before sending rather than
       // retrying arbitrary API errors as a message in a different conversation.
@@ -329,18 +330,18 @@ async function deliverAs(app: App, askId: string): Promise<Outcome> {
         const info = await larkClient().im.chat.get({ path: { chat_id: larkKey } });
         if (info?.code) throw Object.assign(new Error("飞书会话查询失败"), { code: info.code });
         d.ordinaryReply = info?.data?.chat_mode === "p2p";
-        saveDelivery(app, askId, d);
+        await saveDelivery(app, askId, d);
       }
       const sent = await sendLark({ chatId, runId: askId, uuid, purpose: "progress", ...(d.anchor ? { replyTo: d.anchor, inThread: !d.ordinaryReply, onReplyGone: "fail" } : {}) }, { card });
       if (!sent.messageId) throw new Error("飞书返回缺少消息 ID");
-      chain = { ...chainAt(app, askId)!, larkMessageId: sent.messageId, larkKey: !larkKey.includes("#") && sent.threadId ? `${larkKey}#${sent.threadId}` : larkKey };
-      saveCodeChain(app, chain, askId, ...chain.rounds);
+      chain = { ...(await chainAt(app, askId))!, larkMessageId: sent.messageId, larkKey: !larkKey.includes("#") && sent.threadId ? `${larkKey}#${sent.threadId}` : larkKey };
+      await saveCodeChain(app, chain, askId, ...chain.rounds);
     } else {
       d.operation = "update";
-      saveDelivery(app, askId, d);
+      await saveDelivery(app, askId, d);
       await updateLarkCard(chain.larkMessageId, card);
     }
-    saveDelivery(app, askId, { ...d, status: "sent", sentAt: Date.now(), attempts: 0, delivered: fingerprint, error: undefined, leaseUntil: 0, nextAttemptAt: undefined });
+    await saveDelivery(app, askId, { ...d, status: "sent", sentAt: Date.now(), attempts: 0, delivered: fingerprint, error: undefined, leaseUntil: 0, nextAttemptAt: undefined });
     return "sent";
   } catch (e) {
     const apiCode = String((e as any)?.response?.data?.code ?? (e as any)?.code ?? String((e as Error)?.message).match(/（(\d+)）/)?.[1] ?? "");
@@ -350,14 +351,14 @@ async function deliverAs(app: App, askId: string): Promise<Outcome> {
     // because Feishu may still deduplicate the UUID of the deleted card.
     // https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/im-v1/message/patch
     if (d.operation === "update" && (apiCode === "230011" || (e as any)?.response?.status === 404)) {
-      const fresh = chainAt(app, askId)!;
+      const fresh = (await chainAt(app, askId))!;
       if (fresh.larkMessageId === chain.larkMessageId) {
-        saveCodeChain(app, { ...fresh, larkMessageId: null }, askId, ...fresh.rounds);
+        await saveCodeChain(app, { ...fresh, larkMessageId: null }, askId, ...fresh.rounds);
         d = { ...d, cardGeneration: (d.cardGeneration ?? 0) + 1, delivered: undefined, sentAt: undefined,
           operation: "create", anchor: undefined, reconciliationPageToken: undefined };
       }
     }
-    saveDelivery(app, askId, { ...d, status: "failed", error: safeError(e), leaseUntil: 0, nextAttemptAt: Date.now() + Math.min(60000, 3000 * 2 ** (d.attempts - 1)) });
+    await saveDelivery(app, askId, { ...d, status: "failed", error: safeError(e), leaseUntil: 0, nextAttemptAt: Date.now() + Math.min(60000, 3000 * 2 ** (d.attempts - 1)) });
     return "failed";
   }
 }
@@ -373,7 +374,7 @@ function trailing(app: App, askId: string, ms: number) {
   if (map.has(askId)) return;
   const t = setTimeout(() => {
     map!.delete(askId);
-    void flushCodeProgress(app, askId).catch(() => {});
+    void dbAfter(() => flushCodeProgress(app, askId)).catch(() => {});
   }, Math.max(50, ms));
   t.unref();
   map.set(askId, t);
@@ -391,7 +392,7 @@ export async function flushCodeProgress(app: App, askId: string): Promise<Outcom
   if (!map) workers.set(app, map = new Map());
   const active = map.get(askId);
   if (active) return active;
-  const task = deliver(app, askId).finally(() => { map!.delete(askId); touch(app, askId); });
+  const task = dbTurn(() => deliver(app, askId)).finally(() => { map!.delete(askId); touch(app, askId); });
   map.set(askId, task);
   return task;
 }
@@ -404,8 +405,8 @@ function touch(app: App, askId: string) {
 
 /** Retry an exhausted outbox on explicit request, without starting another coding round. */
 export async function retryCodeProgress(app: App, askId: string) {
-  const d = deliveryAt(app, askId);
-  saveDelivery(app, askId, { ...d, attempts: 0, nextAttemptAt: undefined, delivered: undefined, sentAt: undefined });
+  const d = await deliveryAt(app, askId);
+  await saveDelivery(app, askId, { ...d, attempts: 0, nextAttemptAt: undefined, delivered: undefined, sentAt: undefined });
   await flushCodeProgress(app, askId);
   return deliveryAt(app, askId);
 }
@@ -459,7 +460,7 @@ type Seen = { key: string; quiet: boolean; settleTries: number; settleAt: number
  * for the owner with nothing running, asked on the web page) costs nothing until an event about it
  * (its runs, its tasks) or the periodic full read.
  */
-export function registerCodeProgress(app: App) {
+export async function registerCodeProgress(app: App) {
   if (registered.has(app)) return;
   registered.add(app);
   const seen = new Map<string, Seen>();
@@ -470,7 +471,7 @@ export function registerCodeProgress(app: App) {
   let lastFull = 0;
 
   /** Handle one delegation; true when it needs the next poll too. */
-  const step = (row: ChainRow, now: number, initial: boolean): boolean => {
+  const step = async (row: ChainRow, now: number, initial: boolean): Promise<boolean> => {
     const chain = JSON.parse(row.chain) as CodeChain;
     if (!row.status) {
       if (initial) console.warn(`[omem] 编码进度链恢复失败 ${row.id}：最近一轮的运行不存在`);
@@ -487,7 +488,7 @@ export function registerCodeProgress(app: App) {
     // Give a never-created card one finite budget on startup, not on every poll.
     if (initial && chain.larkKey && !chain.larkMessageId && d.operation === "create" && d.attempts >= MAX_ATTEMPTS) {
       d = { ...d, attempts: 0, nextAttemptAt: undefined };
-      saveDelivery(app, row.id, d);
+      await saveDelivery(app, row.id, d);
     }
     let again = false;
     // Retry failed handoff bookkeeping even if the final card was delivered; once it is done,
@@ -496,7 +497,7 @@ export function registerCodeProgress(app: App) {
       if (now >= st.settleAt) {
         st.settleTries++;
         st.settleAt = now + settleDelay(st.settleTries);
-        trySettleCodeChain(app, row.last!);
+        await trySettleCodeChain(app, row.last!);
       }
       again = true;
     }
@@ -518,17 +519,17 @@ export function registerCodeProgress(app: App) {
     return true;
   };
 
-  const recover = (initial = false) => {
+  const recover = async (initial = false) => {
     const now = Date.now();
     const full = initial || now - lastFull >= FULL_SCAN_MS;
     if (!full && !watch.size && !dirty.size) return;
-    syncSpan(full ? "定时：编码进度卡片（全部交办）" : "定时：编码进度卡片", () => {
+    await syncSpan(full ? "定时：编码进度卡片（全部交办）" : "定时：编码进度卡片", async () => {
       mark("定时：编码进度卡片");
       const ids = [...new Set([...watch, ...dirty])];
       dirty.clear();
       let rows: ChainRow[];
       try {
-        rows = full ? all<ChainRow>(app.db, ROWS) : all<ChainRow>(app.db, `${ROWS} and a.id in (select value from json_each(?))`, JSON.stringify(ids));
+        rows = full ? await all<ChainRow>(app.db, ROWS) : await all<ChainRow>(app.db, `${ROWS} and a.id in (select value from json_each(?))`, JSON.stringify(ids));
       } catch (error) {
         console.warn(`[omem] 编码进度恢复扫描失败：${error instanceof Error ? error.name : "Error"}`);
         return;
@@ -541,41 +542,41 @@ export function registerCodeProgress(app: App) {
       watch.clear();
       for (const row of rows) {
         try {
-          if (step(row, now, initial)) watch.add(row.id);
+          if (await step(row, now, initial)) watch.add(row.id);
         } catch (error) {
           console.warn(`[omem] 编码进度链恢复失败 ${row.id}：${error instanceof Error ? error.name : "Error"}`);
         }
       }
     });
   };
-  const listener = (e: any) => {
+  const listener = (e: any) => dbTurnAtFirstQuery(async () => {
     if (e.type === "changed" && e.entity === "code-task" && typeof e.id === "string") {
       // A task changed (the owner decided one, the assistant settled one): its delegation's card may show it.
-      const ask = one<{ ask: string | null }>(app.db, "select json_extract(output,'$.codeChain.askRunId') ask from runs where id = ?", e.id)?.ask;
+      const ask = (await one<{ ask: string | null }>(app.db, "select json_extract(output,'$.codeChain.askRunId') ask from runs where id = ?", e.id))?.ask;
       if (ask) dirty.add(ask);
       return;
     }
     if (!["run", "run-event"].includes(e.type) || !e.runId) return;
     try {
       // Every event of every run passes here: the kind first, from one indexed row, before loading anything.
-      const head = one<{ kind: string; status: string; codeRunId: string | null }>(app.db, "select kind, status, json_extract(input,'$.codeRunId') codeRunId from runs where id = ?", e.runId);
+      const head = await one<{ kind: string; status: string; codeRunId: string | null }>(app.db, "select kind, status, json_extract(input,'$.codeRunId') codeRunId from runs where id = ?", e.runId);
       if (!head || (head.kind !== "code" && !(head.kind === "review" && head.codeRunId))) return;
       mark("事件：编码进度卡片");
       // A review run works on a coding run: the card belongs to that one.
       const codeRunId = head.kind === "review" ? head.codeRunId! : e.runId;
-      if (TERMINAL.includes(head.status)) trySettleCodeChain(app, codeRunId);
-      const saved = one<{ chain: string | null }>(app.db, "select json_extract(output,'$.codeChain') chain from runs where id = ?", codeRunId)?.chain;
+      if (TERMINAL.includes(head.status)) await trySettleCodeChain(app, codeRunId);
+      const saved = (await one<{ chain: string | null }>(app.db, "select json_extract(output,'$.codeChain') chain from runs where id = ?", codeRunId))?.chain;
       if (!saved) return;
       const chain = JSON.parse(saved) as CodeChain;
       dirty.add(chain.askRunId);
-      startCodeProgress(app, chain);
+      await dbStart(() => startCodeProgress(app, chain));
     } catch (error) {
       console.warn(`[omem] 编码进度事件处理失败 ${e.runId}：${error instanceof Error ? error.name : "Error"}`);
     }
-  };
+  });
   app.events.on("event", listener);
-  recover(true);
-  const timer = setInterval(recover, 3000);
+  await recover(true);
+  const timer = setInterval(oneAtATime(recover), 3000);
   timer.unref();
   return () => {
     clearInterval(timer);

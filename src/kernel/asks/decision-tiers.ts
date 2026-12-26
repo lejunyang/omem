@@ -1,5 +1,6 @@
+import { seqMap } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
-import { tx } from "../../core/db.ts";
+import { tx, dbTurn } from "../../core/db.ts";
 import { newId, now } from "../../core/util.ts";
 import type { DecisionChoice } from "../agent/ai/ai-keys.ts";
 import { AiRateLimitWaitExpired } from "../agent/ai/ai-rate-limit.ts";
@@ -30,13 +31,13 @@ function agreeOn(answers: Answer[], count: number, agree: "all" | "majority" | "
 export async function decideByTier(app: App, material: string | Record<string, unknown>, questions: Questions, opts: DecisionOptions,
   route: string[], ask: (model: DecisionChoice, pending: Questions, timeoutMs: number, tier: number, shadow: boolean) => Promise<Answers | null>): Promise<Answers | null> {
   const deadline = Date.now() + (opts.timeoutMs ?? BACKGROUND_TIMEOUT);
-  const batch = questions.map(([name, question]) => {
+  const batch = await seqMap(questions, async ([name, question]) => {
     const extra = opts.alsoAsk?.get(name);
     const { scene, ref, sources, userId } = opts.scenes?.[name] ?? { scene: extra?.scene, ref: opts.ref, userId: extra?.userId };
     const preset = scene && (extra || !opts.planVotes);
     const stop = typeof opts.stop === "function" ? undefined : preset ? DECISION_SCENES[scene].risky
       : extra ? undefined : opts.main && name !== opts.main ? "no" : opts.stop;
-    const threshold = preset ? sceneThreshold(app, scene, userId ?? null) : opts.threshold ?? 0;
+    const threshold = preset ? await sceneThreshold(app, scene, userId ?? null) : opts.threshold ?? 0;
     return { name, question, scene, ref, sources, stop, threshold, votes: [] as Vote[] };
   });
   const results: Answers = Object.create(null);
@@ -50,7 +51,7 @@ export async function decideByTier(app: App, material: string | Record<string, u
     const pending = batch.filter(q => !results[q.name]);
     const entries: Questions = pending.map(q => [q.name, q.question]);
     const poll = async (models: DecisionChoice[], shadow: boolean) => {
-      const replies = await Promise.allSettled(models.map(model => ask(model, entries, timeout, index + 1, shadow)));
+      const replies = await Promise.allSettled(models.map(model => dbTurn(() => ask(model, entries, timeout, index + 1, shadow))));
       for (const reply of replies) {
         if (reply.status !== "fulfilled" || !reply.value) continue;
         for (const q of pending) {
@@ -99,12 +100,12 @@ export async function decideByTier(app: App, material: string | Record<string, u
     return complete ? results : null;
   }
   const snapshot = capMaterial(material), at = now();
-  tx(app.db, () => {
+  await tx(app.db, async () => {
     for (const q of batch) {
       const group = newId("dg");
       for (const { answer, tier, shadow } of q.votes) {
         const adopted = complete && results[q.name] === answer;
-        const row = recordDecision(app, q.scene, q.question, snapshot, answer, q, undefined,
+        const row = await recordDecision(app, q.scene, q.question, snapshot, answer, q, undefined,
           { group, at, task: opts.task, name: opts.scenes ? q.name : opts.task, tier, shadow, adopted, stop: q.stop, threshold: q.threshold });
         if (adopted) answer.id = row.id;
       }

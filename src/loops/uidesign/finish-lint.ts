@@ -12,6 +12,7 @@
  * Every check run is kept (checks.ts, target `task:<work>:T<n>`), so an ignored finding stays ignored
  * on the next try and the review reads what was found.
  */
+import { seqFilter } from "../../core/seq.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { App } from "../../core/app.ts";
@@ -66,8 +67,8 @@ function interfaceFiles(dir: string, shas: string[]): string[] {
 }
 
 /** How many times in a row this task was held up, counting back from its last check. */
-function holdsInARow(app: App, rootId: string, seq: number): number {
-  const rows = all<{ outcome: CheckOutcome }>(app.db, "select outcome from uidesign_checks where work_id = ? and task_seq = ? and kind = 'source' order by created_at desc, id desc limit ?", rootId, seq, FINISH_LINT_HOLDS);
+async function holdsInARow(app: App, rootId: string, seq: number): Promise<number> {
+  const rows = await all<{ outcome: CheckOutcome }>(app.db, "select outcome from uidesign_checks where work_id = ? and task_seq = ? and kind = 'source' order by created_at desc, id desc limit ?", rootId, seq, FINISH_LINT_HOLDS);
   let n = 0;
   for (const r of rows) {
     if (r.outcome !== "blocked") break;
@@ -84,7 +85,7 @@ export async function lintFinishedTask(app: App, opts: { rootId: string; runId: 
   if (!moduleEnabled("uidesign") || !moduleConfig(app, "uidesign", config.schema).lintOnFinish) return NOTHING;
   const { rootId, runId, seq } = opts;
   // Spaces without a spec cost nothing: no Git, no files read.
-  const withSpec = opts.worktrees.filter((w) => hasSpaceSpec(app, w.space));
+  const withSpec = await seqFilter(opts.worktrees, (w) => hasSpaceSpec(app, w.space));
   if (!withSpec.length) return NOTHING;
   const { workDirOf } = await import("../coding/branch/workspaces.ts");
   const roots: (LintRoot & { files: string[] })[] = [];
@@ -100,7 +101,7 @@ export async function lintFinishedTask(app: App, opts: { rootId: string; runId: 
   if (!roots.length) return NOTHING;
 
   // One check over the task's repositories: in the delegation's own space when it is one of them.
-  const workSpace = getRun(app, rootId).spaceId;
+  const workSpace = (await getRun(app, rootId)).spaceId;
   const space = roots.find((r) => r.space === workSpace)?.space ?? roots[0].space;
   const target = finishTarget(rootId, seq);
   const used = new Set<string>();
@@ -132,10 +133,10 @@ export async function lintFinishedTask(app: App, opts: { rootId: string; runId: 
   const base = { spaceId: space, runId, workId: rootId, taskSeq: seq, kind: "source" as const, target, spec: specs || null, by };
   if (!findings.length && unreadable.length && !files) {
     const note = `设计规范读不了，这一项没有查界面规范：${unreadable.join("；")}`;
-    const c = recordCheck(app, { ...base, outcome: "unchecked", findings: [], summary: { files: 0, note } });
+    const c = await recordCheck(app, { ...base, outcome: "unchecked", findings: [], summary: { files: 0, note } });
     return { hold: false, note, reply: note, check: c.id };
   }
-  const carried = carryStatus(app, target, "source", findings);
+  const carried = await carryStatus(app, target, "source", findings);
   const errors = carried.filter((f) => f.status === "open" && f.level === "error").length;
   const warns = carried.filter((f) => f.status === "open" && f.level !== "error").length;
   const spoken = [
@@ -144,22 +145,22 @@ export async function lintFinishedTask(app: App, opts: { rootId: string; runId: 
   ].filter(Boolean).join("；") || undefined;
   const summary = { files, ...(spoken ? { note: spoken } : {}) };
   // The open findings of the kept check, as the coder reads them.
-  const text = (id: string) => checkText(getCheck(app, id), checkFindings(app, id, "open"));
+  const text = async (id: string) => checkText(await getCheck(app, id), await checkFindings(app, id, "open"));
   if (errors) {
-    const before = holdsInARow(app, rootId, seq);
+    const before = await holdsInARow(app, rootId, seq);
     if (before < FINISH_LINT_HOLDS) {
-      const c = recordCheck(app, { ...base, outcome: "blocked", findings: carried, summary });
+      const c = await recordCheck(app, { ...base, outcome: "blocked", findings: carried, summary });
       return {
         hold: true, check: c.id,
-        text: `界面规范检查没过（这一项第 ${before + 1} 次）：这一项还没算完成。按每行的建议改（换成规范里的 token 或组件），提交后再 finish_task。确实要保留的写进 summary 说明理由；连续 ${FINISH_LINT_HOLDS} 次没过后会放行，交给评审看。\n\n${text(c.id)}`,
+        text: `界面规范检查没过（这一项第 ${before + 1} 次）：这一项还没算完成。按每行的建议改（换成规范里的 token 或组件），提交后再 finish_task。确实要保留的写进 summary 说明理由；连续 ${FINISH_LINT_HOLDS} 次没过后会放行，交给评审看。\n\n${await text(c.id)}`,
       };
     }
-    const c = recordCheck(app, { ...base, outcome: "released", findings: carried, summary });
-    const note = `${UNPASSED_MARK}：连续 ${FINISH_LINT_HOLDS} 次有错误后放行，留给评审（检查 ${c.id}）。\n${text(c.id)}`;
+    const c = await recordCheck(app, { ...base, outcome: "released", findings: carried, summary });
+    const note = `${UNPASSED_MARK}：连续 ${FINISH_LINT_HOLDS} 次有错误后放行，留给评审（检查 ${c.id}）。\n${await text(c.id)}`;
     return { hold: false, check: c.id, note, reply: `${UNPASSED_MARK}，连续 ${FINISH_LINT_HOLDS} 次后已放行，评审会看（检查 ${c.id}）` };
   }
-  const c = recordCheck(app, { ...base, outcome: warns ? "warned" : "clean", findings: carried, summary });
+  const c = await recordCheck(app, { ...base, outcome: warns ? "warned" : "clean", findings: carried, summary });
   if (!warns) return { hold: false, check: c.id, note: spoken ?? null, reply: spoken ?? null };
-  return { hold: false, check: c.id, note: `界面规范检查只有提醒（检查 ${c.id}）：\n${text(c.id)}${spoken ? `\n${spoken}` : ""}`, reply: `界面规范检查有 ${warns} 条提醒，已附在这一项上（检查 ${c.id}）` };
+  return { hold: false, check: c.id, note: `界面规范检查只有提醒（检查 ${c.id}）：\n${await text(c.id)}${spoken ? `\n${spoken}` : ""}`, reply: `界面规范检查有 ${warns} 条提醒，已附在这一项上（检查 ${c.id}）` };
 }
 

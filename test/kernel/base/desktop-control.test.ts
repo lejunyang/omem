@@ -12,9 +12,9 @@ const win = process.platform === "win32";
 const root = join(import.meta.dirname, "../../..");
 
 describe("desktop-control skill", () => {
-  it("ships with references and reaches an install that already has other skills, without touching edited ones", () => {
-    const app = testApp();
-    saveSkill(app, { name: "lark-messaging", description: "owner edited", body: "我改过的内容" }, "user");
+  it("ships with references and reaches an install that already has other skills, without touching edited ones", async () => {
+    const app = await testApp();
+    await saveSkill(app, { name: "lark-messaging", description: "owner edited", body: "我改过的内容" }, "user");
     const added = seedBuiltinSkills(app, root);
     expect(added).toContain("desktop-control");
     expect(added).toEqual(expect.arrayContaining(["research", "improve-loop"]));
@@ -26,13 +26,13 @@ describe("desktop-control skill", () => {
     expect(s.body).toMatch(/aad apps/);
     expect(listSkills(app).map((x) => x.name)).toContain("desktop-control");
     // The owner edits it; the next start leaves it alone.
-    saveSkill(app, { name: "desktop-control", description: s.description, body: "改过" }, "user");
+    await saveSkill(app, { name: "desktop-control", description: s.description, body: "改过" }, "user");
     expect(seedBuiltinSkills(app, root)).toEqual([]);
     expect(readSkill(app, "desktop-control").body).toBe("改过");
   });
 
-  it("brings an untouched built-in skill up to the new version, never an edited one", () => {
-    const app = testApp();
+  it("brings an untouched built-in skill up to the new version, never an edited one", async () => {
+    const app = await testApp();
     // An older omem shipped other wording of two skills.
     const old = mkdtempSync(join(tmpdir(), "omem-old-skills-"));
     for (const name of ["lark-messaging", "improve-loop"]) {
@@ -41,7 +41,7 @@ describe("desktop-control skill", () => {
     }
     expect(seedBuiltinSkills(app, old).sort()).toEqual(["improve-loop", "lark-messaging"]);
     const edited = readSkill(app, "improve-loop");
-    saveSkill(app, { name: "improve-loop", description: edited.description, body: edited.body + "\n本人加的一段" }, "user");
+    await saveSkill(app, { name: "improve-loop", description: edited.description, body: edited.body + "\n本人加的一段" }, "user");
     const next = seedBuiltinSkills(app, root);
     expect(next).toContain("lark-messaging");
     expect(next).not.toContain("improve-loop");
@@ -53,15 +53,15 @@ describe("desktop-control skill", () => {
 
   // An older shipped version of the script, from this checkout's history (absent in a shallow clone).
   const oldScript = git(root, ["show", "18fc0da21:skills/library/desktop-control/scripts/browser.mjs"]);
-  it.skipIf(!oldScript.ok)("follows omem file by file when one file was changed, counts any shipped version as omem's, and says what stays", () => {
-    const app = testApp();
+  it.skipIf(!oldScript.ok)("follows omem file by file when one file was changed, counts any shipped version as omem's, and says what stays", async () => {
+    const app = await testApp();
     seedBuiltinSkills(app, root);
     const script = join(app.libraryDir, "_skills/desktop-control/scripts/browser.mjs");
     // Someone copied an older shipped script in by hand, and an agent changed SKILL.md.
     writeFileSync(script, oldScript.stdout);
     commitLibrary(app.libraryDir, "user: edit skill desktop-control");
     const s = readSkill(app, "desktop-control");
-    saveSkill(app, { name: "desktop-control", description: s.description, body: s.body + "\n助手加的一段" }, "agent");
+    await saveSkill(app, { name: "desktop-control", description: s.description, body: s.body + "\n助手加的一段" }, "agent");
     expect(seedBuiltinSkills(app, root)).toEqual(["desktop-control（scripts/browser.mjs）"]);
     expect(readFileSync(script, "utf8")).toBe(readFileSync(join(root, "skills/library/desktop-control/scripts/browser.mjs"), "utf8"));
     expect(readSkill(app, "desktop-control").body).toContain("助手加的一段");
@@ -74,8 +74,8 @@ describe("desktop-control skill", () => {
     expect(readSkill(app, "desktop-control").body).not.toContain("助手加的一段");
   });
 
-  it("merges omem's new text into a changed file around the change, and leaves overlapping changes alone", () => {
-    const app = testApp();
+  it("merges omem's new text into a changed file around the change, and leaves overlapping changes alone", async () => {
+    const app = await testApp();
     const pkg = (tag: string, edit: (t: string) => string) => {
       const d = mkdtempSync(join(tmpdir(), "omem-pkg-"));
       cpSync(join(root, "skills/library/lark-messaging"), join(d, "skills/library/lark-messaging"), { recursive: true });
@@ -88,7 +88,7 @@ describe("desktop-control skill", () => {
     const file = join(app.libraryDir, "_skills/lark-messaging/SKILL.md");
     // An agent adds a section at the end.
     const s = readSkill(app, "lark-messaging");
-    saveSkill(app, { name: "lark-messaging", description: s.description, body: s.body + "\n\n## 助手补的一节\n\n内容。" }, "agent");
+    await saveSkill(app, { name: "lark-messaging", description: s.description, body: s.body + "\n\n## 助手补的一节\n\n内容。" }, "agent");
     // omem's next version changes the first line of the body.
     const firstLine = s.body.split("\n").find((l) => l.trim())!;
     const v2 = pkg("v2", (t) => t.replace(firstLine, firstLine + "（新版）"));

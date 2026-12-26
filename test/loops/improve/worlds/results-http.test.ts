@@ -9,7 +9,7 @@ import { listResults, openResult, type Line } from "../../../../src/loops/improv
 import { testApp } from "../../../helpers.ts";
 
 it("shows the owner, and nobody else, what is in the data directory", async () => {
-  const app = testApp(), dir = evalsDir(app), token = (id: string) => createApiToken(app, id, "测试"), owner = token("owner"), member = token(createUser(app, { name: "小林" }).id);
+  const app = await testApp(), dir = evalsDir(app), token = (id: string) => createApiToken(app, id, "测试"), owner = await token("owner"), member = await token((await createUser(app, { name: "小林" })).id);
   const line = (key: string, group: string): Line => ({ key, label: key, group, unit: "share", better: "more", setups: [{ mean: 1, low: 1, high: 1, runs: 1 }], compared: [] });
   const done = openResult(dir, { kind: "wiki", title: "从头写", world: "w1", at: "2026-03-02T00:00:00.000Z", setups: ["现在"] }), products = join(done.replay("写", "现在", 1), "products");
   mkdirSync(products, { recursive: true });

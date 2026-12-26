@@ -24,20 +24,20 @@ export function pluginStore(app: App, plugin: string, userId: string, spaceId: s
     return collection;
   };
   return {
-    transaction<T>(fn: () => T): T { return withinTx(app.db, fn); },
-    get<T = Record<string, unknown>>(collection: string, key: string): T | null {
-      const r = one<Row>(app.db, "select * from plugin_records where id = ?", recordId(plugin, userId, check(collection), key));
+    async transaction<T>(fn: () => T | Promise<T>): Promise<T> { return withinTx(app.db, fn); },
+    async get<T = Record<string, unknown>>(collection: string, key: string): Promise<T | null> {
+      const r = await one<Row>(app.db, "select * from plugin_records where id = ?", recordId(plugin, userId, check(collection), key));
       return r ? toRecord<T>(r).data : null;
     },
     /** Insert or replace; without a key a new record is added. Returns the key. */
-    put(collection: string, key: string | null | undefined, data: unknown): string {
+    async put(collection: string, key: string | null | undefined, data: unknown): Promise<string> {
       check(collection);
       const k = key || newId("r");
       if (k.length > 200) throw new HttpError(400, "key 太长（最多 200 字）");
       const text = JSON.stringify(data ?? {});
       if (text.length > 200_000) throw new HttpError(400, "单条记录太大（最多 200 KB）");
       const at = now();
-      run(
+      await run(
         app.db,
         `insert into plugin_records(id,plugin,user_id,space_id,collection,key,data,created_at,updated_at) values(?,?,?,?,?,?,?,?,?)
          on conflict(id) do update set data = excluded.data, updated_at = excluded.updated_at`,
@@ -53,13 +53,13 @@ export function pluginStore(app: App, plugin: string, userId: string, spaceId: s
       );
       return k;
     },
-    delete(collection: string, key: string) {
-      return run(app.db, "delete from plugin_records where id = ?", recordId(plugin, userId, check(collection), key)).changes > 0;
+    async delete(collection: string, key: string) {
+      return (await run(app.db, "delete from plugin_records where id = ?", recordId(plugin, userId, check(collection), key))).changes > 0;
     },
     /** Newest first; `since` (ISO time) keeps those created after it. */
-    list<T = Record<string, unknown>>(collection: string, opts: { limit?: number; since?: string } = {}): PluginRecord<T>[] {
+    async list<T = Record<string, unknown>>(collection: string, opts: { limit?: number; since?: string } = {}): Promise<PluginRecord<T>[]> {
       const where = ["plugin = ?", "user_id = ?", "collection = ?", ...(opts.since ? ["created_at >= ?"] : [])];
-      return all<Row>(
+      return (await all<Row>(
         app.db,
         `select key, data, space_id, created_at, updated_at from plugin_records where ${where.join(" and ")} order by created_at desc, key desc limit ?`,
         plugin,
@@ -67,23 +67,23 @@ export function pluginStore(app: App, plugin: string, userId: string, spaceId: s
         check(collection),
         ...(opts.since ? [opts.since] : []),
         Math.min(Math.max(opts.limit ?? 100, 1), 5000),
-      ).map((r) => toRecord<T>(r));
+      )).map((r) => toRecord<T>(r));
     },
-    count(collection: string) {
-      return one<{ n: number }>(app.db, "select count(*) n from plugin_records where plugin = ? and user_id = ? and collection = ?", plugin, userId, check(collection))!.n;
+    async count(collection: string) {
+      return (await one<{ n: number }>(app.db, "select count(*) n from plugin_records where plugin = ? and user_id = ? and collection = ?", plugin, userId, check(collection)))!.n;
     },
   };
 }
 
 /** The owner's settings for a plugin (src/kernel/modules/plugins/settings.ts): a reserved collection plugin code and agents cannot name. */
 const SETTINGS = "_settings";
-export function readSettingsRecord(app: Pick<App, "db">, plugin: string, userId: string): Record<string, unknown> {
-  const r = one<{ data: string }>(app.db, "select data from plugin_records where id = ?", recordId(plugin, userId, SETTINGS, "values"));
+export async function readSettingsRecord(app: Pick<App, "db">, plugin: string, userId: string): Promise<Record<string, unknown>> {
+  const r = await one<{ data: string }>(app.db, "select data from plugin_records where id = ?", recordId(plugin, userId, SETTINGS, "values"));
   return r ? json(r.data, {}) : {};
 }
-export function writeSettingsRecord(app: App, plugin: string, userId: string, spaceId: string, values: Record<string, unknown>) {
+export async function writeSettingsRecord(app: App, plugin: string, userId: string, spaceId: string, values: Record<string, unknown>) {
   const at = now();
-  run(
+  await run(
     app.db,
     `insert into plugin_records(id,plugin,user_id,space_id,collection,key,data,created_at,updated_at) values(?,?,?,?,?,?,?,?,?)
      on conflict(id) do update set data = excluded.data, updated_at = excluded.updated_at`,

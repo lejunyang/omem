@@ -8,7 +8,7 @@ import {
 } from "../../../../../src/adapters/channels/lark/bot/reception-name.ts";
 
 const CHAT = "oc_new", MADE = "小林 · 咨询 001";
-let app: ReturnType<typeof testApp>;
+let app: Awaited<ReturnType<typeof testApp>>;
 let title = MADE;
 let said: { text: string; bot?: boolean }[] = [];
 const get = vi.fn(async () => ({ code: 0, data: { name: title } }));
@@ -19,17 +19,17 @@ const list = vi.fn(async () => ({
 }));
 const ask = () => vi.spyOn(oneshot, "askModel");
 const says = (name: string) => ask().mockResolvedValue(JSON.stringify({ name }));
-const left = () => all(app.db, "select key from kv where key like 'lark.reception.chat.%'").length;
+const left = async () => (await all(app.db, "select key from kv where key like 'lark.reception.chat.%'")).length;
 const message = (over: object = {}) => ({ sender: { sender_type: "user" }, message: { chat_id: CHAT, chat_type: "group", ...over } });
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.clearAllMocks();
   title = MADE;
   said = [{ text: "你好" }, { text: "退款一直超时，能帮忙看下吗" }];
-  app = testApp();
+  app = await testApp();
   Object.assign(testLarkConfig(app), { enabled: true, ownerOpenId: "ou_host", appId: "cli_test" });
   setLarkClient({ im: { chat: { get, update }, message: { list } } }, "ou_bot");
-  awaitGroupName(app, CHAT, { user: "owner", appId: "cli_test", name: MADE });
+  await awaitGroupName(app, CHAT, { user: "owner", appId: "cli_test", name: MADE });
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -44,7 +44,7 @@ it("聊起来以后按那件事改一次名，以后不再改", async () => {
   expect(update).toHaveBeenCalledWith({ path: { chat_id: CHAT }, data: { name: "退款超时排查" } });
   expect(model.mock.calls[0][1]).toContain("群成员：退款一直超时，能帮忙看下吗");
   expect(model.mock.calls[0][2]).toMatchObject({ task: GROUP_NAME_TASK, userId: "owner", memberRouting: false });
-  expect(one<{ detail: string }>(app.db, "select detail from audit_events where action = 'lark.reception.named'")!.detail).toContain(MADE);
+  expect((await one<{ detail: string }>(app.db, "select detail from audit_events where action = 'lark.reception.named'"))!.detail).toContain(MADE);
   expect(await nameReceptionGroup(app, CHAT)).toBeNull();
   expect(update).toHaveBeenCalledTimes(1);
 });
@@ -53,7 +53,7 @@ it("只打了招呼就等下一条；看过五次还看不出来就算了", asyn
   const model = says("");
   for (let i = 0; i < 7; i++) expect(await nameReceptionGroup(app, CHAT)).toBeNull();
   expect(model).toHaveBeenCalledTimes(5);
-  expect(left()).toBe(0);
+  expect(await left()).toBe(0);
   expect(update).not.toHaveBeenCalled();
 });
 
@@ -62,7 +62,7 @@ it("只有机器人说话时不问模型", async () => {
   const model = says("不该问");
   expect(await nameReceptionGroup(app, CHAT)).toBeNull();
   expect(model).not.toHaveBeenCalled();
-  expect(left()).toBe(1);
+  expect(await left()).toBe(1);
 });
 
 it("模型写的名字带手机号、链接或太长时不用", async () => {
@@ -76,8 +76,8 @@ it("模型写的名字带手机号、链接或太长时不用", async () => {
 it("有人手动改过名字就不动，想名字的那一会儿里改的也算", async () => {
   ask().mockImplementation(async () => { title = "大家自己起的名"; return JSON.stringify({ name: "退款超时排查" }); });
   expect(await nameReceptionGroup(app, CHAT)).toBeNull();
-  expect([title, left()]).toEqual(["大家自己起的名", 0]);
-  awaitGroupName(app, CHAT, { user: "owner", appId: "cli_test", name: MADE });
+  expect([title, await left()]).toEqual(["大家自己起的名", 0]);
+  await awaitGroupName(app, CHAT, { user: "owner", appId: "cli_test", name: MADE });
   const model = says("退款超时排查");
   model.mockClear();
   expect(await nameReceptionGroup(app, CHAT)).toBeNull();
@@ -87,30 +87,30 @@ it("有人手动改过名字就不动，想名字的那一会儿里改的也算"
 
 it("关掉自动改名、停用链接或换了应用以后，还没改的也不改", async () => {
   says("退款超时排查");
-  keepGroupNames(app, "someone-else");
-  expect(left()).toBe(1);
-  keepGroupNames(app, "owner");
+  await keepGroupNames(app, "someone-else");
+  expect(await left()).toBe(1);
+  await keepGroupNames(app, "owner");
   expect(await nameReceptionGroup(app, CHAT)).toBeNull();
-  awaitGroupName(app, CHAT, { user: "owner", appId: "cli_old", name: MADE });
+  await awaitGroupName(app, CHAT, { user: "owner", appId: "cli_old", name: MADE });
   expect(await nameReceptionGroup(app, CHAT)).toBeNull();
-  expect([update.mock.calls.length, left()]).toEqual([0, 0]);
+  expect([update.mock.calls.length, await left()]).toEqual([0, 0]);
 });
 
 it("等人把话说完再看；一直有人说，最多等五分钟", async () => {
   vi.useFakeTimers();
   says("");
   const tick = async (ms: number) => { await vi.advanceTimersByTimeAsync(ms); };
-  heardInReception(app, message({ chat_id: "oc_other" }));
-  heardInReception(app, message({ chat_type: "p2p" }));
-  heardInReception(app, { ...message(), sender: { sender_type: "app" } });
+  await heardInReception(app, message({ chat_id: "oc_other" }));
+  await heardInReception(app, message({ chat_type: "p2p" }));
+  await heardInReception(app, { ...message(), sender: { sender_type: "app" } });
   await tick(QUIET_MS);
   expect(get).not.toHaveBeenCalled();
-  heardInReception(app, message());
+  await heardInReception(app, message());
   await tick(QUIET_MS - 1);
   expect(get).not.toHaveBeenCalled();
   await tick(1);
   expect(get).toHaveBeenCalledTimes(1);
-  for (let t = 0; t < LONGEST_WAIT_MS; t += QUIET_MS / 2) { heardInReception(app, message()); await tick(QUIET_MS / 2); }
+  for (let t = 0; t < LONGEST_WAIT_MS; t += QUIET_MS / 2) { await heardInReception(app, message()); await tick(QUIET_MS / 2); }
   expect(get).toHaveBeenCalledTimes(2);
-  run(app.db, "delete from kv where key like 'lark.reception.chat.%'");
+  await run(app.db, "delete from kv where key like 'lark.reception.chat.%'");
 });

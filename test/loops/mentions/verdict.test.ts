@@ -12,8 +12,8 @@ describe("有人找你的结论台账", async () => {
   let seq = 0;
   async function ask(text: string) {
     const m = msg(`@本人 ${text}`, { thread_id: `omt_verdict_${++seq}` });
-    store([m]);
-    const triage = await waitForRun(app, queueMention(app, group, [m], "ou_owner")!.id);
+    await store([m]);
+    const triage = await waitForRun(app, (await queueMention(app, group, [m], "ou_owner"))!.id);
     const ledger = (id: string) => all(app.db, "select verdict from handled_messages where actor = 'mention' and message_id = ? and run_id = ? and channel like 'handled:%'", m.message_id, id);
     return { triage, ledger, messageId: m.message_id };
   }
@@ -25,7 +25,7 @@ describe("有人找你的结论台账", async () => {
       decision.action = action;
       decision.sure = sure;
       const { triage, ledger } = await ask("周五需要参加评审吗");
-      expect(ledger(triage.id)).toEqual([{ verdict }]);
+      expect(await ledger(triage.id)).toEqual([{ verdict }]);
       if (verdict === null) expect(triage.output.triage).toMatchObject({ action: "notify", unsure: true });
       if (action === "handle") await waitForRun(app, String(triage.output.handleRun));
     }
@@ -39,8 +39,8 @@ describe("有人找你的结论台账", async () => {
       const { triage, ledger } = await ask(`项目 A 的进展如何 [${verdict}]`);
       const look = await waitForRun(app, String(triage.output.lookRun));
       expect(look.output.outcome).toBe(verdict);
-      expect(ledger(triage.id)).toEqual([{ verdict: "escalate" }]);
-      expect(ledger(look.id)).toEqual([{ verdict }]);
+      expect(await ledger(triage.id)).toEqual([{ verdict: "escalate" }]);
+      expect(await ledger(look.id)).toEqual([{ verdict }]);
       if (verdict === "escalate") await waitForRun(app, (look.output.deep as { runId: string }).runId);
     }
   }, 120_000);
@@ -63,11 +63,11 @@ describe("有人找你的结论台账", async () => {
       const { triage, ledger, messageId } = await ask("项目 A 的退款金额怎么算");
       const handling = await waitForRun(app, String(triage.output.handleRun));
       expect(handling.status).toBe(profile === "handle-dies" ? "failed" : "done");
-      expect(ledger(handling.id), `${profile} / ${mode}`).toEqual([{ verdict }]);
+      expect(await ledger(handling.id), `${profile} / ${mode}`).toEqual([{ verdict }]);
       if (mode === "auto") expect(handling.output.mentionReply).toMatchObject({ via: "group" });
       if (verdict === "owner") {
-        await answerAsk(app, JSON.parse(notifiedBy(handling.id)!.context).askId, { choice: 1, by: "owner" });
-        expect(one(app.db, "select decision, verdict from handled_messages where channel = 'handled:mention' and message_id = ?", messageId)).toEqual({ decision: "handed", verdict: "owner" });
+        await answerAsk(app, JSON.parse((await notifiedBy(handling.id))!.context).askId, { choice: 1, by: "owner" });
+        expect(await one(app.db, "select decision, verdict from handled_messages where channel = 'handled:mention' and message_id = ?", messageId)).toEqual({ decision: "handed", verdict: "owner" });
       }
     }
   }, 180_000);

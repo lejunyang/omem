@@ -6,7 +6,7 @@ import { rolloutReader } from "../../../../src/kernel/agent/acp/rollout-usage.ts
 import { testApp } from "../../../helpers.ts";
 
 it("只读当前账号和当前会话本轮的分项，过期、上下文快照、损坏和其他设备都不补", async () => {
-  const app = testApp();
+  const app = await testApp();
   try {
     const id = "00000000-0000-7000-8000-000000000001";
     const dir = join(app.home, "cli", "sessions", "1970", "01", "01");
@@ -40,7 +40,7 @@ it("只读当前账号和当前会话本轮的分项，过期、上下文快照�
 });
 
 it("Claude 缺报时同一请求只加一次，之前的请求、其他会话和子任务都不计", async () => {
-  const app = testApp();
+  const app = await testApp();
   try {
     const id = "00000000-0000-4000-8000-000000000002";
     const path = join(app.home, "projects", app.home.replace(/[^a-zA-Z0-9]/g, "-"));

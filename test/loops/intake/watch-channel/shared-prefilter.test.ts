@@ -10,11 +10,11 @@ import * as decision from "../../../../src/kernel/asks/decision.ts";
 import { saveContext } from "../../../../src/loops/intake/listen.ts";
 import { prepareListen, queueListenLook, release } from "../../../../src/loops/intake/listen-first-look.ts";
 
-let app: ReturnType<typeof testApp>;
+let app: Awaited<ReturnType<typeof testApp>>;
 const chat = { id: "oc_project", name: "项目 A" };
-beforeEach(() => {
-  app = testApp();
-  vi.spyOn(decision, "decisionReady").mockReturnValue(true);
+beforeEach(async () => {
+  app = await testApp();
+  vi.spyOn(decision, "decisionReady").mockResolvedValue(true);
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -22,20 +22,20 @@ afterEach(() => {
 });
 
 async function watch(userId: string) {
-  if (userId !== "owner") createUser(app, { id: userId, name: "小林" });
-  const c = saveContext(app, { userId, kind: "place", name: chat.name, chats: [chat.id],
+  if (userId !== "owner") await createUser(app, { id: userId, name: "小林" });
+  const c = await saveContext(app, { userId, kind: "place", name: chat.name, chats: [chat.id],
     knobs: { firstLook: true, listen: "relevant", reply: "none", prefilter: true } });
   const conversationId = c.conversationId!;
   const m = { id: "om_first", sender: "小王", text: "项目 A 今天上线", topicId: null, at: new Date().toISOString() };
   const add = (id: string, text: string) => receive(app, { userId, conversationId, channel: "listen", speaker: m.sender,
     text, externalMessageId: id, meta: { chatId: chat.id }, mergeMs: 120_000, fixedWindow: true });
   const first = await add(m.id, m.text);
-  const run = getRun(app, queueListenLook(app, c, chat, m)!);
+  const run = await getRun(app, (await queueListenLook(app, c, chat, m))!);
   const input = run.input as unknown as FirstLookInput;
   const prepare = () => prepareListen({ app, run, signal: new AbortController().signal, event() {}, output() {} }, input);
   const batch = () => getRun(app, first.runId!);
-  const rows = () => messagesById(app, conversationId, batch().input.messageIds as string[]);
-  const screen = () => prefilterBatch(app, conversationId, rows());
+  const rows = async () => messagesById(app, conversationId, (await batch()).input.messageIds as string[]);
+  const screen = async () => prefilterBatch(app, conversationId, await rows());
   return { prepare, input, add, batch, rows, screen };
 }
 
@@ -51,8 +51,8 @@ it.each([
   const judge = vi.spyOn(decision, "decide").mockResolvedValue(no);
   const w = await watch(userId);
   expect(await w.prepare()).toMatchObject({ done: { prefiltered: expect.stringContaining("不用看") } });
-  if (w.batch().status === "queued") expect(await w.screen()).toContain("不用看");
-  expect(w.batch().status).toBe(count === 1 ? "cancelled" : "queued");
+  if ((await w.batch()).status === "queued") expect(await w.screen()).toContain("不用看");
+  expect((await w.batch()).status).toBe(count === 1 ? "cancelled" : "queued");
   expect(judge).toHaveBeenCalledTimes(count);
 });
 
@@ -62,7 +62,7 @@ it("共用阶梯只移出已判不用看的消息，同批新消息仍有自己�
   const w = await watch("owner");
   await w.add("om_new", "帮忙看一下报错");
   await w.prepare();
-  expect(w.rows().map(m => m.meta.externalId)).toEqual(["om_new"]);
+  expect((await w.rows()).map(m => m.meta.externalId)).toEqual(["om_new"]);
   expect(await w.screen()).toBeNull();
   expect(judge).toHaveBeenCalledTimes(2);
   expect(judge.mock.calls[1][1]).toMatchObject({ 这一批消息: "小王：帮忙看一下报错" });
@@ -74,9 +74,9 @@ it("共用阶梯预筛已判要看，快看把消息交回时批次复用判断"
   const w = await watch("owner");
   const prep = await w.prepare();
   if ("done" in prep) throw new Error("应进入快看");
-  release(app, prep.held, w.input);
+  await release(app, prep.held, w.input);
   await w.add("om_more", "补充进展");
-  expect(w.rows()).toHaveLength(2);
+  expect(await w.rows()).toHaveLength(2);
   expect(await w.screen()).toBeNull();
   expect(judge).toHaveBeenCalledOnce();
 });

@@ -17,7 +17,7 @@ import { isFollowOptOut, retryChannelReply } from "../../../../kernel/agent/sess
 import { chatSettings, findThread } from "../../../../kernel/agent/session/threads.ts";
 import { addRunEvent, getRun } from "../../../../kernel/agent/run/runs.ts";
 import type { App } from "../../../../core/app.ts";
-import { one, run } from "../../../../core/db.ts";
+import { one, run, dbBegun, dbTurn, dbLater, dbAfter } from "../../../../core/db.ts";
 import { setPushChannel } from "../../../../kernel/asks/notify.ts";
 import { registerChannel } from "../../../../kernel/channels/registry.ts";
 import { larkChannelInstance } from "../channel/instance.ts";
@@ -93,8 +93,8 @@ export async function startLarkBot(app: App, ref: BotRef = "main") {
   catch (e) { unregister(); throw e; }
   const dispatcher = new lark.EventDispatcher({ loggerLevel: lark.LoggerLevel.warn }).register({
     "im.chat.member.user.added_v1": (d: unknown) => handlers.memberAdded(d),
-    "im.chat.member.bot.added_v1": (d: unknown) => void handlers.botMoved(d, true),
-    "im.chat.member.bot.deleted_v1": (d: unknown) => void handlers.botMoved(d, false),
+    "im.chat.member.bot.added_v1": (d: unknown) => dbLater(() => handlers.botMoved(d, true)),
+    "im.chat.member.bot.deleted_v1": (d: unknown) => dbLater(() => handlers.botMoved(d, false)),
     "im.chat.updated_v1": (d: unknown) => handlers.chatEvent(d, "updated"),
     "im.chat.disbanded_v1": (d: unknown) => handlers.chatEvent(d, "disbanded"),
     "im.message.receive_v1": handlers.message,
@@ -106,7 +106,7 @@ export async function startLarkBot(app: App, ref: BotRef = "main") {
     "im.message.reaction.deleted_v1": (d: unknown) => handlers.reaction(d, "deleted"),
     // Put into a meeting from the meeting itself (lark-meetings.ts); the app must subscribe to it.
     "vc.bot.meeting_invited_v1": (d: Record<string, unknown>) =>
-      void import("../lark-meetings.ts").then((m) => m.botInvitedToMeeting(app, ref, d)).catch((e) => console.warn(`[omem] 处理会议邀请失败：${(e as Error).message}`)),
+      void import("../lark-meetings.ts").then((m) => dbAfter(() => m.botInvitedToMeeting(app, ref, d))).catch((e) => console.warn(`[omem] 处理会议邀请失败：${(e as Error).message}`)),
     // Document changes and comments to the bot (lark-doc-events.ts): rule events, and captured documents kept current.
     ...Object.fromEntries(DOC_EVENTS.map((e) => [e, (d: unknown) => onDocEvent(app, ref, e, d)])),
     // Subscribed in many apps but read another way (the bot's meeting events by polling, members by
@@ -117,9 +117,9 @@ export async function startLarkBot(app: App, ref: BotRef = "main") {
   const name = extra ? `飞书机器人 ${ref}` : "飞书机器人";
   let droppedAt = 0;
   const ws = new lark.WSClient({ appId, appSecret, domain: lark.Domain.Feishu, loggerLevel: lark.LoggerLevel.warn,
-    onReconnecting: () => { recordIncident(app, { area: "channel", code: "ws-disconnected", severity: "warn", message: `${name}的长连接断开，正在重连`, fingerprint: ref }); droppedAt ||= Date.now(); console.warn(`[omem] ${name}的长连接断开，正在重连`); },
-    onReconnected: () => { recordIncident(app, { area: "channel", code: "ws-reconnected", severity: "info", message: `${name}的长连接已重连`, fingerprint: ref, detail: { downtimeMs: droppedAt ? Date.now() - droppedAt : 0 } }); console.warn(`[omem] ${name}的长连接已重连${droppedAt ? `（断开 ${Math.round((Date.now() - droppedAt) / 1000)} 秒）` : ""}`); droppedAt = 0; },
-    onError: (e: Error) => { recordIncident(app, { area: "channel", code: "ws-error", severity: "error", message: e.message, fingerprint: ref }); console.warn(`[omem] ${name}的长连接出错：${e.message}`); } });
+    onReconnecting: () => dbLater(async () => { await recordIncident(app, { area: "channel", code: "ws-disconnected", severity: "warn", message: `${name}的长连接断开，正在重连`, fingerprint: ref }); droppedAt ||= Date.now(); console.warn(`[omem] ${name}的长连接断开，正在重连`); }),
+    onReconnected: () => dbLater(async () => { await recordIncident(app, { area: "channel", code: "ws-reconnected", severity: "info", message: `${name}的长连接已重连`, fingerprint: ref, detail: { downtimeMs: droppedAt ? Date.now() - droppedAt : 0 } }); console.warn(`[omem] ${name}的长连接已重连${droppedAt ? `（断开 ${Math.round((Date.now() - droppedAt) / 1000)} 秒）` : ""}`); droppedAt = 0; }),
+    onError: (e: Error) => dbLater(async () => { await recordIncident(app, { area: "channel", code: "ws-error", severity: "error", message: e.message, fingerprint: ref }); console.warn(`[omem] ${name}的长连接出错：${e.message}`); }) });
   try { await ws.start({ eventDispatcher: dispatcher }); }
   catch (e) { unregister(); handlers.stop(); throw e; }
   console.log(extra ? `[omem] 飞书机器人 ${ref}（${larkBotInfo(ref)?.name ?? appId}）已连接，回答者：${extra.agent}` : "[omem] 飞书机器人已连接");
@@ -138,54 +138,54 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
   const delivered = extra ? `lark-bot:${ref}` : "lark-bot";
   const ownerOpenId = () => larkOwnerOpenId(app, ref);
   const who = (m: { senderId: string; senderUserId?: string }) => larkUser(app, { open_id: m.senderId, user_id: m.senderUserId }, ref);
-  let botOpenId: string | null = kv(app, key("lark_bot_open_id")) ?? null;
+  let botOpenId: string | null = await kv(app, key("lark_bot_open_id")) ?? null;
   try {
     const info = (await client.request({ method: "GET", url: "/open-apis/bot/v3/info" })) as { bot?: { open_id?: string; app_name?: string } };
-    if (info.bot?.open_id) botOpenId = kv(app, key("lark_bot_open_id"), info.bot.open_id) ?? null;
-    if (info.bot?.app_name) kv(app, key("lark_bot_name"), info.bot.app_name);
+    if (info.bot?.open_id) botOpenId = await kv(app, key("lark_bot_open_id"), info.bot.open_id) ?? null;
+    if (info.bot?.app_name) await kv(app, key("lark_bot_name"), info.bot.app_name);
   } catch (e) {
     console.warn(`[omem] 读取飞书机器人 ${ref} 的信息失败：`, (e as Error).message);
   }
-  const botName = kv(app, key("lark_bot_name")) ?? ref;
+  const botName = await kv(app, key("lark_bot_name")) ?? ref;
   setLarkBotClient(ref, client, botOpenId, botName);
   // `@名字` in whatever the bots post into a chat (lark-send.ts): the chat's members.
   if (!extra)
-    setMentionResolver((markdown, where) => {
-      const chatId = where.chatId ?? (where.replyTo ? one<{ chat_id: string }>(app.db, "select chat_id from lark_messages where message_id = ? union all select chat_id from lark_sent where message_id = ? limit 1", where.replyTo, where.replyTo)?.chat_id : undefined);
+    setMentionResolver(async (markdown, where) => {
+      const chatId = where.chatId ?? (where.replyTo ? (await one<{ chat_id: string }>(app.db, "select chat_id from lark_messages where message_id = ? union all select chat_id from lark_sent where message_id = ? limit 1", where.replyTo, where.replyTo))?.chat_id : undefined);
       return realMentions(app, markdown, chatId ?? null);
     });
   // A reply whose message was recalled goes to the same chat or topic (lark-send.ts postBesideGone).
   if (!extra)
     setReplyFallback({
       locate: (replyTo, to) => goneReplyPlace(app, replyTo, to),
-      moved: (to, info) => {
+      moved: async (to, info) => {
         const runId = to.runId ?? null;
         if (!runId) return;
-        const where = info.where === "topic" ? "改为回复在话题里另一条消息下" : larkPrivateChat(app, info.chatId) ? "改为直接发在私聊里" : "改为直接发在群里";
+        const where = info.where === "topic" ? "改为回复在话题里另一条消息下" : await larkPrivateChat(app, info.chatId) ? "改为直接发在私聊里" : "改为直接发在群里";
         try {
-          addRunEvent(app, runId, "status", { text: `原消息已撤回，${where}`, replyTo: to.replyTo, messageId: info.messageId });
+          await addRunEvent(app, runId, "status", { text: `原消息已撤回，${where}`, replyTo: to.replyTo, messageId: info.messageId });
         } catch (e) {
           console.warn(`[omem] 记录改发位置失败：${(e as Error).message}`);
         }
       },
     });
   // What every bot posts is recorded, so reactions on it find their run.
-  onLarkSent((sent) => {
-    if (recallSentOutput(app, sent)) return;
-    recordLarkSent(app, sent);
-    if (sent.topicRoot) noteTopicRoot(app, sent.topicRoot.root, sent);
+  onLarkSent(async (sent) => {
+    if (await recallSentOutput(app, sent)) return;
+    await recordLarkSent(app, sent);
+    if (sent.topicRoot) await noteTopicRoot(app, sent.topicRoot.root, sent);
     if (sent.topicRoot && sent.chatId) {
-      bindTopicRoot(app, botChannel(sent.bot), sent.chatId, sent.topicRoot.root, sent.topicRoot.topicId);
-      releaseTopicRoot(app, sent.chatId, sent.topicRoot.root, sent);
+      await bindTopicRoot(app, botChannel(sent.bot), sent.chatId, sent.topicRoot.root, sent.topicRoot.topicId);
+      await releaseTopicRoot(app, sent.chatId, sent.topicRoot.root, sent);
     }
   });
   // Shared by all bots; each follows the conversation or card it belongs to.
   if (!extra) {
-    registerCodeProgress(app);
+    await registerCodeProgress(app);
     watchAgentBubbles(app);
     watchWorkProgress(app);
     // Thinking bubbles the previous process left spinning (a restart mid-turn) are ended once.
-    void closeStaleBubbles(app).catch((e) => console.warn(`[omem] 没能结束上次留下的思考气泡：${(e as Error).message}`));
+    void dbTurn(() => closeStaleBubbles(app)).catch((e) => console.warn(`[omem] 没能结束上次留下的思考气泡：${(e as Error).message}`)); await dbBegun();
   }
 
   const { nameOf, reply, lookups, groupAnswer } = registerBotReplies(app, ref, client, channel, cfg);
@@ -193,18 +193,18 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
   if (!extra) {
     const outlet = larkNotificationOutlet(app);
     setPushChannel(app, "lark", true);
-    setInterval(() => void outlet.sendDeferred().catch(() => {}), 5 * 60_000).unref();
+    setInterval(() => void dbAfter(() => outlet.sendDeferred()).catch(() => {}), 5 * 60_000).unref();
   }
 
   const lastCapture = new Map<string, string>();
   const groupSpace = (chatId: string) => chatSpace(app, "lark", chatId);
-  const captureGroup = (m: Inbound) => {
-    const kept = keptOf(app, m, ownerOpenId(), groupName(m.chatId));
-    const place = kept.capture?.place() ?? { spaceId: groupSpace(m.chatId) }, { spaceId } = place;
+  const captureGroup = async (m: Inbound) => {
+    const kept = await keptOf(app, m, ownerOpenId(), groupName(m.chatId));
+    const place = await kept.capture?.place() ?? { spaceId: await groupSpace(m.chatId) }, { spaceId } = place;
     const uri = `lark:${m.chatId}`;
-    const before = findSourceByUri(app, spaceId, uri);
+    const before = await findSourceByUri(app, spaceId, uri);
     const message = heardMessage(m);
-    const r = kept.store ? persistChatMessages(app, { chatId: m.chatId, ...place, name: before?.title ?? groupName(m.chatId), chat: groupForm(app, m.chatId), messages: [message], owner: ownerOpenId(), ...kept.storing }) : null;
+    const r = kept.store ? await persistChatMessages(app, { chatId: m.chatId, ...place, name: before?.title ?? groupName(m.chatId), chat: await groupForm(app, m.chatId), messages: [message], owner: ownerOpenId(), ...kept.storing }) : null;
     void kept.capture?.stored(r?.id);
     if (r) {
       if (!r.id) return;
@@ -212,31 +212,31 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     }
     // Someone @-ing the owner here: triaged, maybe handled, before the owner is told (lark-mentions.ts); an @ of the bot is the bot's to answer.
     // It cites the stored line, so a message not kept is not one it takes; the owner's own words still settle the drafts waiting there.
-    if ((r || m.senderId === ownerOpenId()) && !m.mentions.includes(botOpenId ?? "")) queueMention(app, { id: m.chatId, name: before?.title ?? groupName(m.chatId), kind: "group" }, [message], ownerOpenId());
+    if ((r || m.senderId === ownerOpenId()) && !m.mentions.includes(botOpenId ?? "")) await queueMention(app, { id: m.chatId, name: before?.title ?? groupName(m.chatId), kind: "group" }, [message], ownerOpenId());
     // The same for each member it @s who has this on for themselves.
-    if (r && !m.mentions.includes(botOpenId ?? "")) void queueMentionedMembers(app, { id: m.chatId, name: before?.title ?? groupName(m.chatId), kind: "group" }, message).catch((e) => console.warn(`[omem] 群里找成员的消息没能排上：${(e as Error).message}`));
+    if (r && !m.mentions.includes(botOpenId ?? "")) { void dbTurn(() => queueMentionedMembers(app, { id: m.chatId, name: before?.title ?? groupName(m.chatId), kind: "group" }, message)).catch((e) => console.warn(`[omem] 群里找成员的消息没能排上：${(e as Error).message}`)); await dbBegun(); }
     if (!r?.id || r.status === "unchanged" || !kept.ingest) return;
-    scheduleIngest(app, spaceId, [r.id], "", { origin: "飞书群新消息" });
+    await scheduleIngest(app, spaceId, [r.id], "", { origin: "飞书群新消息" });
   };
 
   /** What was said just before an @mention, in the same topic when there is one. */
   const groupContext = async (m: Inbound, topic = m.topicId) => {
     // A topic whose start nobody here saw (the bot joined later, the owner is not in the chat): the
     // bot reads the topic itself first, so the question it was asked has what it is about.
-    if (m.topicId && !topicIsolated(app, m.chatId, m.topicId)) await fillTopic(m).catch(() => {});
+    if (m.topicId && !await topicIsolated(app, m.chatId, m.topicId)) await fillTopic(m).catch(() => {});
     const sourceId = lastCapture.get(m.messageId);
     lastCapture.delete(m.messageId);
     // Captured by the main bot (or the owner's lark-cli), not by this one.
     if (!sourceId) return chatContext(app, m.chatId, topic, channel);
-    const lines = sourceText(app, sourceId).split("\n").filter(Boolean).filter((l) => !l.endsWith(`(${m.messageId})`)); // not the mention itself
-    return contextLines(lines, topic, topicKeepsToItself(app, m.chatId, topic, channel)).join("\n");
+    const lines = (await sourceText(app, sourceId)).split("\n").filter(Boolean).filter((l) => !l.endsWith(`(${m.messageId})`)); // not the mention itself
+    return contextLines(lines, topic, await topicKeepsToItself(app, m.chatId, topic, channel)).join("\n");
   };
   /** Read the topic's messages once when only the mention itself is on record. */
   const filledTopics = new Set<string>();
   const fillTopic = async (m: Inbound) => {
     if (!m.topicId || filledTopics.has(m.topicId)) return;
-    const s = findSourceByUri(app, chatRecordSpace(app, m.chatId), `lark:${m.chatId}`);
-    const seen = s ? sourceText(app, s.id).split("\n").filter((l) => l.includes(`话题 ${m.topicId}]`) && !l.endsWith(`(${m.messageId})`)).length : 0;
+    const s = await findSourceByUri(app, await chatRecordSpace(app, m.chatId), `lark:${m.chatId}`);
+    const seen = s ? (await sourceText(app, s.id)).split("\n").filter((l) => l.includes(`话题 ${m.topicId}]`) && !l.endsWith(`(${m.messageId})`)).length : 0;
     if (seen >= 1) return;
     filledTopics.add(m.topicId);
     await readChatHistory(app, client, { chatId: m.chatId, topicId: m.topicId, limit: 20, chatName: groupName(m.chatId) });
@@ -259,7 +259,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       const orig = items[0] as { body?: { content?: string }; msg_type?: string; message_type?: string; sender?: { id?: string | { open_id?: string } } } | undefined;
       if (!orig) return { messageId: parentId };
       const senderId = typeof orig.sender?.id === "string" ? orig.sender.id : orig.sender?.id?.open_id;
-      const own = one<{ text: string }>(app.db, "select text from messages where role = 'assistant' and json_extract(meta, '$.larkMessageId') = ? order by created_at desc limit 1", parentId);
+      const own = await one<{ text: string }>(app.db, "select text from messages where role = 'assistant' and json_extract(meta, '$.larkMessageId') = ? order by created_at desc limit 1", parentId);
       const quoted = { messageId: parentId, type: orig.msg_type ?? orig.message_type, content: orig.body?.content };
       const text = own ? `（助手之前的回复）${own.text}` : [await describeLarkContent(app, quoted, lookups), attachmentNote(quoted)].filter(Boolean).join("\n");
       return { messageId: parentId, sender: senderId ? await nameOf(senderId) : undefined, senderId: senderId?.startsWith("ou_") ? senderId : undefined, text: text.slice(0, 2000) || undefined };
@@ -270,11 +270,11 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
 
   /** Rules see the groups the bot is in as messages arrive (the capture sees them later, deduplicated). */
   const ruleMessage = (m: Inbound) => botRuleMessage(app, ref, m, m.chatType === "group" ? groupName(m.chatId) : m.senderName, ownerOpenId());
-  const dispatchToRules = async (m: Inbound, event?: ReturnType<typeof ruleMessage>) => {
+  const dispatchToRules = async (m: Inbound, event?: Awaited<ReturnType<typeof ruleMessage>>) => {
     if (m.senderId === botOpenId) return;
     const { dispatchRuleEvent } = await import("../../../../loops/rules/engine.ts");
     // A rule that fails must not stop the bot from handling the message.
-    await dispatchRuleEvent(app, event ?? ruleMessage(m)).catch(() => {});
+    await dispatchRuleEvent(app, event ?? await ruleMessage(m)).catch(() => {});
   };
 
   /**
@@ -290,8 +290,8 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     // A user's senderName is their omem name (the owner's is “本人”); the agent writes the name the
     // chat knows them by. Without it the “@小林” it wrote stayed text, one @ went in front, and
     // sendLark's pass then left the written name as a plain second “小林”.
-    const user = !m.fromApp && m.senderId ? who(m) : null;
-    if (user) people[nameForOthers(app, user)] = m.senderId;
+    const user = !m.fromApp && m.senderId ? await who(m) : null;
+    if (user) people[await nameForOthers(app, user)] = m.senderId;
     // Others in the chat: sendLark (lark-send.ts setMentionResolver).
     const out = await realMentions(app, text, null, people);
     return !m.fromApp && m.senderId && !out.includes(`<at id=${m.senderId}>`) ? `<at id=${m.senderId}></at> ${out}` : out;
@@ -319,18 +319,18 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     if (m.fromApp) {
       if (m.chatType !== "group" || !larkConfig(app).guests.enabled) return false;
       await ruled;
-      if (messageClaims(app, { channel: "lark", messageId: m.messageId, entry: "direct", userId: null }).claimedByRule) return false;
+      if (await messageClaims(app, { channel: "lark", messageId: m.messageId, entry: "direct", userId: null }).claimedByRule()) return false;
     } else if (!guestsAllowed(app, m.chatType)) return false;
     const text = spoken(m);
     if (!text || (!m.fromApp && m.chatType === "group" && await extensions("guestRoundAnswers")[0]?.(app, m.chatId, ruled))) return false;
-    const bound = m.chatType === "group" ? chatSettings(app, channel, m.chatId).guestSpec : undefined;
-    const event = bound ? undefined : ruleMessage(m);
+    const bound = m.chatType === "group" ? (await chatSettings(app, channel, m.chatId)).guestSpec : undefined;
+    const event = bound ? undefined : await ruleMessage(m);
     const match = event && await (await import("../../../../loops/rules/engine.ts")).selectGuestRule(app, event);
     const guestSpec = bound ?? match?.spec;
     const spec = guestSpec ? requireGuestSpec(app, guestSpec) : undefined;
     if (spec && text.startsWith("/")) {
       lastCapture.delete(m.messageId);
-      const { thread, userId } = guestContext(app, { ...m, bot: ref, groupSpace: m.chatType === "group" ? groupSpace(m.chatId) : undefined }, spec);
+      const { thread, userId } = await guestContext(app, { ...m, bot: ref, groupSpace: m.chatType === "group" ? await groupSpace(m.chatId) : undefined }, spec);
       const result = await runCommand(app, thread!, text, {
         channel, chatId: m.chatId, topicId: m.topicId, isGroup: m.chatType === "group", userId, text,
         asker: m.senderName || m.senderId, larkSenderId: m.senderId, guestCommands: spec.guest.commands,
@@ -339,14 +339,14 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       return false;
     }
     if (!m.fromApp && m.chatType === "group" && spec?.guest.whenMemberPresent === "open"
-      && ((event ? event.chat?.users : groupUserCount(app, m.chatId)) ?? 0) > 0) return match ?? true;
+      && ((event ? event.chat?.users : await groupUserCount(app, m.chatId)) ?? 0) > 0) return match ?? true;
     const mode = guestSpec ? "guest" : larkConfig(app).guests.ownerPresent;
     const withOwner = !m.fromApp && m.chatType === "group" && mode !== "guest" && (await ownerInChat(app, m.chatId));
     if (withOwner && mode === "free") return true;
-    const r = askAsGuest(app, {
+    const r = await askAsGuest(app, {
       chatId: m.chatId, chatType: m.chatType, chatName: m.chatType === "group" ? groupName(m.chatId) : undefined, messageId: m.messageId,
       senderId: m.senderId, senderName: m.senderName, fromApp: !!m.fromApp, text,
-      context: m.chatType === "group" ? await groupContext(m) : "", groupSpace: m.chatType === "group" ? groupSpace(m.chatId) : undefined,
+      context: m.chatType === "group" ? await groupContext(m) : "", groupSpace: m.chatType === "group" ? await groupSpace(m.chatId) : undefined,
       gateOnly: withOwner, bot: ref, ...(guestSpec && { guestSpec, topicId: m.topicId }),
       ...(match && { guestRuleId: match.ruleId }),
     }, spec);
@@ -354,14 +354,14 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       if (guestSpec) await reply(m.chatId, await toAsker(m, "访客提问次数已达上限，请稍后再试。"), m.messageId, !!m.topicId);
       return false;
     }
-    if (recall.bind(m, r.id)) return false;
+    if (await recall.bind(m, r.id)) return false;
     const working = await reactLark(m.messageId, "OnIt").catch(() => undefined);
     const v = await waitGuest(app, r.id, async (text) => reply(m.chatId, await toAsker(m, await resolveCitations(app, text, { runId: r.id, chatId: m.chatId })), m.messageId, !!m.topicId)).catch(() => null);
     if (working) await unreactLark(m.messageId, working);
-    if (getRun(app, r.id).output.larkRecall) return false;
+    if ((await getRun(app, r.id)).output.larkRecall) return false;
     if (withOwner && v?.verdict === "answer") return true;
     const say = v?.verdict === "refuse" ? v.reply : v?.verdict === "answer" ? v.answer : "";
-    if (say) await reply(m.chatId, await toAsker(m, await resolveCitations(app, say, { runId: r.id, chatId: m.chatId })), m.messageId, !!m.topicId, answerNote(app, r.id), { runId: r.id }).catch((e) => console.warn("[omem] 飞书访客回复失败", e));
+    if (say) await reply(m.chatId, await toAsker(m, await resolveCitations(app, say, { runId: r.id, chatId: m.chatId })), m.messageId, !!m.topicId, await answerNote(app, r.id), { runId: r.id }).catch((e) => console.warn("[omem] 飞书访客回复失败", e));
     // A person (not a bot) refused in a group: ask the owner whether to let this one through.
     if (v?.verdict === "refuse" && !m.fromApp && m.chatType === "group") await askOwnerAboutGuest(m, r.id, v.reason).catch((e) => console.warn("[omem] 访客确认卡片发送失败", e));
     return false;
@@ -380,20 +380,20 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     let messageId: string | undefined;
     if (await ownerInChat(app, m.chatId)) messageId = (await sendEphemeral(m.chatId, owner, card, extra ? ref : null).catch(() => null))?.messageId;
     if (!messageId) {
-      const dm = kv(app, key("lark_owner_chat"));
+      const dm = await kv(app, key("lark_owner_chat"));
       messageId = (await sendLark(dm ? { chatId: dm } : { userId: owner }, { card })).messageId;
     }
-    recordInteraction(app, { messageId, chatId: m.chatId, conversationId: null, runId, purpose: "guest-approval", allowed: [owner], payload: a, ...(extra ? { bot: ref } : {}) });
+    await recordInteraction(app, { messageId, chatId: m.chatId, conversationId: null, runId, purpose: "guest-approval", allowed: [owner], payload: a, ...(extra ? { bot: ref } : {}) });
   };
 
   // The initiator can address the supervisor in its work topic without mentioning the bot.
-  const supervisorTopic = (m: Inbound) => {
+  const supervisorTopic = async (m: Inbound) => {
     if (m.fromApp || m.type !== "text") return;
-    const userId = who(m);
+    const userId = await who(m);
     if (!userId) return;
     const text = (m.mentions.length ? spoken(m, true) : m.text).trim();
     if (isFollowOptOut(text)) {
-      const origin = one<{ id: string }>(app.db, `select c.id from conversations c
+      const origin = await one<{ id: string }>(app.db, `select c.id from conversations c
         where c.channel=? and c.external_id=? and c.user_id=? and c.status='active'
           and exists (select 1 from conversations child join long_tasks t on t.thread_id=child.id
             where child.parent_id=c.id and t.source_kind is not null and t.status in ('active','paused'))
@@ -401,7 +401,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       if (origin) return origin.id;
     }
     if (!m.topicId) return;
-    const topic = one<{ id: string; status: string }>(app.db, `select c.id, t.status from conversations c
+    const topic = await one<{ id: string; status: string }>(app.db, `select c.id, t.status from conversations c
       join long_tasks t on t.thread_id=c.id
       where c.channel=? and c.external_id=? and c.status='active' and t.user_id=?
       order by c.updated_at desc limit 1`, channel, `${m.chatId}#${m.topicId}`, userId);
@@ -409,23 +409,23 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     if (text.startsWith("/")) {
       const command = parseCommand(text);
       if (command?.name === "跟进") return topic.id;
-      if ((command && commandNames.includes(command.name)) || expandShortcut(app, text)?.startsWith("/") || parseAiCommand(app, text, userId)) return;
+      if ((command && commandNames.includes(command.name)) || expandShortcut(app, text)?.startsWith("/") || await parseAiCommand(app, text, userId)) return;
     }
     if (topic.status !== "ended" && topic.status !== "done") return topic.id;
   };
 
   /** `approved`: the owner let a refused guest through (its records were kept the first time). */
   const handle = async (m: Inbound, approved?: { by: string }, request?: AttachmentRequest) => {
-    if (recall.pending(m)) return;
+    if (await recall.pending(m)) return;
     const group: GroupDispatch = { addressed: false, ruled: null };
     // A quoted /复盘 is addressed to the bot even without an @. It must skip rule-driven answers.
-    const reviewCommand = !m.fromApp && who(m) === OWNER && parseCommand(spoken(m))?.name === "复盘";
-    const quotedReview = reviewCommand && m.quote?.messageId && one(app.db,
+    const reviewCommand = !m.fromApp && await who(m) === OWNER && parseCommand(spoken(m))?.name === "复盘";
+    const quotedReview = reviewCommand && m.quote?.messageId && await one(app.db,
       "select 1 from lark_sent where message_id=? and chat_id=? and bot=? and purpose='answer' and run_id is not null", m.quote.messageId, m.chatId, ref);
     const asksBot = m.mentionsBot || m.followsAsk || !!quotedReview;
     // Someone the owner added by email or name, talking to the bot for the first time: the account
     // takes this open_id now (lark-identity.ts), so the answer is a user's, not a guest's.
-    if (!extra && !m.fromApp && (m.mentionsBot || m.chatType === "p2p") && !who(m)) {
+    if (!extra && !m.fromApp && (m.mentionsBot || m.chatType === "p2p") && !await who(m)) {
       const { claimLarkSender } = await import("../identity/lark-identity.ts");
       await claimLarkSender(app, client, { openId: m.senderId, userId: m.senderUserId, name: m.senderName, message: { id: m.messageId, chatId: m.chatId } }).catch((e) => console.warn("[omem] 对应飞书身份失败", (e as Error).message));
     }
@@ -440,22 +440,22 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       try {
         await dispatchLarkMessages(app, {
           route: "bot", message: m.heard ?? m, result: group, keeps: keeps && m.heard !== null, main: !extra, asksBot, reviewCommand, botOpenId, who, groupName,
-          capture(m) {
-            captureGroup(m);
+          async capture(m) {
+            await captureGroup(m);
             if (m.type === "video_chat") void import("../lark-meetings.ts")
-              .then((x) => x.groupMeetingStarted(app, ref, { chatId: m.chatId, chatName: groupName(m.chatId), raw: m.raw, senderName: m.senderName, byOwner: m.senderId === ownerOpenId(), at: Number(m.createTime) || undefined }))
+              .then((x) => dbAfter(() => x.groupMeetingStarted(app, ref, { chatId: m.chatId, chatName: groupName(m.chatId), raw: m.raw, senderName: m.senderName, byOwner: m.senderId === ownerOpenId(), at: Number(m.createTime) || undefined })))
               .catch((e) => console.warn(`[omem] 处理群里发起的会议失败：${(e as Error).message}`));
           },
           situation: async () => {
             if (m.heard === null) return;
             personSpoke(m.chatId, m.topicId);
             const { endSituationSignal } = await import("../../../../loops/situations/instances.ts");
-            await endSituationSignal(app, { key, kind: "message", at: new Date(Number(m.createTime) || Date.now()).toISOString(), via: "bot", chat: { id: m.chatId, name: groupName(m.chatId), kind: "group" }, sender: { id: m.senderId, name: m.senderName, kind: m.fromApp ? "bot" : who(m) === OWNER ? "owner" : "user" }, message: { id: m.messageId, text: (m.heard ?? m).text, type: m.type ?? "text", mentionsOwner: false, mentionsBot: !!asksBot } });
+            await endSituationSignal(app, { key, kind: "message", at: new Date(Number(m.createTime) || Date.now()).toISOString(), via: "bot", chat: { id: m.chatId, name: groupName(m.chatId), kind: "group" }, sender: { id: m.senderId, name: m.senderName, kind: m.fromApp ? "bot" : await who(m) === OWNER ? "owner" : "user" }, message: { id: m.messageId, text: (m.heard ?? m).text, type: m.type ?? "text", mentionsOwner: false, mentionsBot: !!asksBot } });
           },
           groupAnswer: () => groupAnswer(m, who, spoken),
           situationQuestion: async () => {
             const { claimSituationQuestion } = await import("../../../../loops/situations/chat.ts");
-            return claimSituationQuestion(app, { chatId: m.chatId, messageId: m.messageId, senderId: m.senderId, senderName: m.senderName, userId: who(m), text: spoken(m), topicId: m.topicId, bot: ref, at: Number(m.createTime) });
+            return claimSituationQuestion(app, { chatId: m.chatId, messageId: m.messageId, senderId: m.senderId, senderName: m.senderName, userId: await who(m), text: spoken(m), topicId: m.topicId, bot: ref, at: Number(m.createTime) });
           },
           supervisorTopic, answersHumanGroupAsk, markAddressed, rules: event => dispatchToRules(m.heard ?? m, event),
         });
@@ -463,7 +463,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       } finally {
         if (holdsMention) {
           if (group.ruled) void group.ruled.then(() => endJudging(app, key));
-          else endJudging(app, key);
+          else await endJudging(app, key);
         }
       }
     }
@@ -474,7 +474,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
         : `这个机器人还没有绑定主人。请在 omem 配置中设置 \`lark.ownerOpenId\` 为：\`${m.senderId}\`，然后重启服务。`, m.messageId);
       return;
     }
-    let userId = m.fromApp ? null : who(m);
+    let userId = m.fromApp ? null : await who(m);
     // Not the owner and not a registered user (omem user add … --lark <open_id>): guest mode, when on.
     // In a group the owner is in, the owner may let colleagues talk to the assistant itself.
     let asker: string | undefined;
@@ -490,31 +490,31 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       if (ref === "main" && !m.fromApp) askerId = m.senderId;
     }
     const isOwner = userId === OWNER;
-    if (m.chatType === "p2p" && isOwner) kv(app, key("lark_owner_chat"), m.chatId);
+    if (m.chatType === "p2p" && isOwner) await kv(app, key("lark_owner_chat"), m.chatId);
     const text = spoken(m, !!supervisorThreadId);
     const recent = m.followsAsk ? request : undefined;
     const anchor = recent?.root ?? m.messageId;
     let topicId = m.topicId;
     if (m.chatType === "group" && !supervisorThreadId && !topicId && !text.trimStart().startsWith("/")) {
-      topicId = answerTopic(app, channel, m.chatId, anchor);
-      if (topicId && recent?.conversation) topicId = findThread(app, recent.conversation)?.settings.lastTopicId ?? topicId;
+      topicId = await answerTopic(app, channel, m.chatId, anchor);
+      if (topicId && recent?.conversation) topicId = (await findThread(app, recent.conversation))?.settings.lastTopicId ?? topicId;
     }
     if (request && topicId) request.root = anchor;
     const context = [
       approved ? `本人看过门卫拦下的这条请求，同意让 ${m.senderName} 这次使用你：照常处理，结果回在群里。` : "",
-      ...(m.chatType === "group" ? [rosterNote(app, ref), watchPurpose(app, m.chatId), await groupContext(m, topicId)] : []),
+      ...(m.chatType === "group" ? [await rosterNote(app, ref), await watchPurpose(app, m.chatId), await groupContext(m, topicId)] : []),
     ].filter(Boolean).join("\n\n");
-    if (!text.trim() || recall.pending(m)) return;
-    const spaceId = m.chatType === "group" ? groupSpace(m.chatId) : isOwner ? cfg.defaultSpace : undefined;
-    bindAnswerer(app, ref, { channel, chatId: m.chatId, topicId, isGroup: m.chatType === "group", spaceId, userId });
-    let presentation: ReturnType<typeof startReplyProgress> | undefined;
+    if (!text.trim() || await recall.pending(m)) return;
+    const spaceId = m.chatType === "group" ? await groupSpace(m.chatId) : isOwner ? cfg.defaultSpace : undefined;
+    await bindAnswerer(app, ref, { channel, chatId: m.chatId, topicId, isGroup: m.chatType === "group", spaceId, userId });
+    let presentation: Awaited<ReturnType<typeof startReplyProgress>> | undefined;
     let runId: string | null = null;
     let answered = false;
     let delivered = false;
     let openedReply: string | undefined;
     let replyMessageId = topicId ? anchor : m.messageId;
     // /mode 话题: an answer to a message in the chat itself opens a topic from it (a command's receipt stays in the chat).
-    let replyInThread = !!m.topicId || (!text.trimStart().startsWith("/") && chatSettings(app, channel, m.chatId).reply === "topic");
+    let replyInThread = !!m.topicId || (!text.trimStart().startsWith("/") && (await chatSettings(app, channel, m.chatId)).reply === "topic");
     try {
       const answer = await answerFromChannel(
         app,
@@ -549,20 +549,20 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
         },
         {
           onStart: async (id) => {
-            if (openedReply) { recordLarkSent(app, { messageId: openedReply, chatId: m.chatId, bot: ref, purpose: "progress", runId: id }); openedReply = undefined; }
-            if (recall.bind(m, id)) { runId = id; return; }
+            if (openedReply) { await recordLarkSent(app, { messageId: openedReply, chatId: m.chatId, bot: ref, purpose: "progress", runId: id }); openedReply = undefined; }
+            if (await recall.bind(m, id)) { runId = id; return; }
             // The turn was handed to a run on another AI: the old bubble goes away, the new run gets its own.
             if (runId && runId !== id) {
               finishCot(app, runId, true, true);
               await presentation?.close();
               // The card the old run spoke on goes with the turn: the new run's words and answer land there.
-              transferTurnCard(app, runId, id);
+              await transferTurnCard(app, runId, id);
             }
             runId = id;
-            if (guestRule) addRunEvent(app, id, "status", { text: `规则选中访客档案 ${guestRule.spec}，群里有成员，交给主助手`, guestRuleId: guestRule.ruleId });
-            if (request?.root) request.conversation = getRun(app, id).input.conversationId as string | undefined;
+            if (guestRule) await addRunEvent(app, id, "status", { text: `规则选中访客档案 ${guestRule.spec}，群里有成员，交给主助手`, guestRuleId: guestRule.ruleId });
+            if (request?.root) request.conversation = (await getRun(app, id)).input.conversationId as string | undefined;
             // settings → 思考气泡: by default only the owner's own message gets one.
-            presentation = startReplyProgress(app, { chatId: m.chatId, messageId: replyMessageId, inThread: replyInThread }, id, { bubble: getRun(app, id).kind !== "front" && showThinking(app, isOwner && !asker && !m.fromApp) });
+            presentation = await startReplyProgress(app, { chatId: m.chatId, messageId: replyMessageId, inThread: replyInThread }, id, { bubble: (await getRun(app, id)).kind !== "front" && showThinking(app, isOwner && !asker && !m.fromApp) });
           },
           onMerged: async () => {
             const { reactLark } = await import("../messages/lark-send.ts");
@@ -576,46 +576,46 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
             if (sent) {
               let conversationId: string | null = null;
               try {
-                conversationId = resolveThread(app, { channel, chatId: m.chatId, topicId: m.topicId, isGroup: m.chatType === "group", spaceId, userId }).thread.id;
+                conversationId = (await resolveThread(app, { channel, chatId: m.chatId, topicId: m.topicId, isGroup: m.chatType === "group", spaceId, userId })).thread.id;
               } catch { conversationId = null; }
-              run(app.db, "insert into card_interactions(id,message_id,chat_id,conversation_id,run_id,purpose,allowed,payload,created_at,bot) values(?,?,?,?,?,?,?,?,?,?)",
+              await run(app.db, "insert into card_interactions(id,message_id,chat_id,conversation_id,run_id,purpose,allowed,payload,created_at,bot) values(?,?,?,?,?,?,?,?,?,?)",
                 newId("ci"), sent.messageId, m.chatId, conversationId, null, "model", "[]", "{}", new Date().toISOString(), ref);
             }
           },
         },
       );
-      if (answer === null || (runId && getRun(app, runId).output.larkRecall)) {
+      if (answer === null || (runId && (await getRun(app, runId)).output.larkRecall)) {
         await presentation?.close();
         return;
       }
       answered = true;
       if (runId) finishCot(app, runId, true);
       const p = await presentation?.close();
-      const shown = await toAsker(m, renderBotMentions(app, ref, answer));
+      const shown = await toAsker(m, await renderBotMentions(app, ref, answer));
       // Read the recorded AI after completion so fallbacks show the backend that answered.
-      const note = answerNote(app, runId);
+      const note = await answerNote(app, runId);
       const sentId = p ? await p.finish(shown, note)
         : await postBotAnswer(app, runId, { chatId: m.chatId, replyTo: replyMessageId, inThread: replyInThread }, shown, note);
-      if (runId && getRun(app, runId).output.larkRecall) return;
+      if (runId && (await getRun(app, runId)).output.larkRecall) return;
       delivered = true;
       // The progress card became the answer: reactions on it are about this run.
-      if (sentId) rememberBotAnswer(app, runId, m.chatId, sentId);
+      if (sentId) await rememberBotAnswer(app, runId, m.chatId, sentId);
       // It @-ed another omem bot: that one takes it from here.
-      if (m.chatType === "group" && sentId) relayMentions(app, ref, { chatId: m.chatId, topicId: m.topicId, messageId: sentId, text: answer });
+      if (m.chatType === "group" && sentId) await relayMentions(app, ref, { chatId: m.chatId, topicId: m.topicId, messageId: sentId, text: answer });
       if (runId && !p) await reactLark(m.messageId, "DONE").catch(() => {});
       // Next steps the agent offered go right under its reply.
       if (runId) await showSuggestions(app, runId).catch((e) => console.warn("[omem] 下一步按钮发送失败：", (e as Error).message));
     } catch (e) {
-      if (runId && getRun(app, runId).output.larkRecall) return;
+      if (runId && (await getRun(app, runId)).output.larkRecall) return;
       if (runId && !answered) finishCot(app, runId, false);
       const p = await presentation?.close();
       if (delivered) console.warn(`[omem] 飞书回复已送达，后续处理失败（${runId}）：${(e as Error).message}`);
-      else if (answered && runId && retryChannelReply(app, runId, { progressMessageId: p?.messageId ?? turnCard(app, runId) ?? undefined, replyTo: replyMessageId, inThread: replyInThread })) {
+      else if (answered && runId && await retryChannelReply(app, runId, { progressMessageId: p?.messageId ?? await turnCard(app, runId) ?? undefined, replyTo: replyMessageId, inThread: replyInThread })) {
         console.warn(`[omem] 飞书回复发送失败，已排队重试（${runId}）：${(e as Error).message}`);
         const notice = "任务已完成，但飞书结果发送失败，正在重试。结果已保存在运行记录里。";
         if (p) await p.fail(notice, true);
         else {
-          const card = turnCard(app, runId);
+          const card = await turnCard(app, runId);
           if (card) await updateLarkCard(card, buildCard({ title: "结果暂未送达", color: "orange", blocks: [{ markdown: notice }] })).catch(() => {});
         }
       } else if (p) await p.fail((e as Error).message);
@@ -650,8 +650,8 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     const mentionsBot = !!botOpenId && mentions.includes(botOpenId);
     const request = msg.chat_type !== "p2p" && !fromApp && senderId ? attachmentRequest(msg, senderId, mentionsBot, attachment) : undefined;
     if (msg.chat_type !== "p2p") await learnName(msg.chat_id);
-    void learnPeopleFromEvent(data).catch(() => {});
-    learnPeerIds(app, ref, msg.mentions ?? []);
+    void dbTurn(() => learnPeopleFromEvent(data)).catch(() => {}); await dbBegun();
+    await learnPeerIds(app, ref, msg.mentions ?? []);
     const m: Inbound = {
       chatId: msg.chat_id, tenantKey: data.tenant_key,
       chatType: msg.chat_type === "p2p" ? "p2p" : "group",
@@ -673,31 +673,31 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
           .map((x) => [x.key!, { name: x.name ?? "", isBot: !!botOpenId && x.id?.open_id === botOpenId }]),
       ),
     };
-    if (m.topicId && m.rootId) bindTopicRoot(app, channel, m.chatId, m.rootId, m.topicId);
+    if (m.topicId && m.rootId) await bindTopicRoot(app, channel, m.chatId, m.rootId, m.topicId);
     const keeps = m.chatType === "p2p" || (await keepsRecords(ref, m.chatId));
-    if (keeps && m.chatType === "group" && (!nothingOn(app) || hasSentences(app, hostAccount(app).userId))) m.heard = await heardIn(app, m, ownerOpenId(), groupName(m.chatId));
+    if (keeps && m.chatType === "group" && (!await nothingOn(app) || await hasSentences(app, (await hostAccount(app)).userId))) m.heard = await heardIn(app, m, ownerOpenId(), groupName(m.chatId));
     const heard = m.heard === undefined ? m : m.heard;
-    if (heard && (["image", "file"].includes(msg.message_type) || (m.chatType === "group" && ["media", "audio"].includes(msg.message_type))) && (m.chatType === "group" ? keeps : who(m)))
-      saveResource(msg, heard).catch((e) => console.warn("[omem] 飞书附件保存失败", e));
+    if (heard && (["image", "file"].includes(msg.message_type) || (m.chatType === "group" && ["media", "audio"].includes(msg.message_type))) && (m.chatType === "group" ? keeps : await who(m)))
+      { dbTurn(() => saveResource(msg, heard)).catch((e) => console.warn("[omem] 飞书附件保存失败", e)); await dbBegun(); }
     // Images pasted into a rich-text message (often the same message that asks): kept like a group's own images.
     if (heard && msg.message_type === "post" && m.chatType === "group" && keeps)
-      for (const key of resourceKeys(msg.content).required) if (key.startsWith("img_")) saveResource(msg, heard, key).catch((e) => console.warn("[omem] 飞书附件保存失败", e));
+      for (const key of resourceKeys(msg.content).required) if (key.startsWith("img_")) { dbTurn(() => saveResource(msg, heard, key)).catch((e) => console.warn("[omem] 飞书附件保存失败", e)); await dbBegun(); }
     // A reply a module claims (one under a prototype version's message is a comment on that version) is
     // not a question for the assistant; one that @s the bot still asks it.
     if (m.parentId && !fromApp && !m.mentionsBot && (m.chatType === "p2p" || keeps)) {
       for (const claim of extensions("replyClaims")) {
         if (!(await claim.owns(app, { parentId: m.parentId, rootId: m.rootId }))) continue;
-        if (m.chatType === "group" && singleReply(app)) claimMessage(app, hostAccount(app).userId, m.messageId, { direct: true });
-        await claim.take(app, { messageId: m.messageId, parentId: m.parentId, rootId: m.rootId, userId: who(m), senderName: m.senderName, text: m.text, images: () => replyImages(msg) }).then(async (kept) => kept && (await reactLark(m.messageId, "DONE").catch(() => {}))).catch((e) => console.warn(`[omem] 回复没记下：${(e as Error).message}`));
-        if (m.chatType === "group" && heard) captureGroup(heard);
+        if (m.chatType === "group" && singleReply(app)) await claimMessage(app, (await hostAccount(app)).userId, m.messageId, { direct: true });
+        await claim.take(app, { messageId: m.messageId, parentId: m.parentId, rootId: m.rootId, userId: await who(m), senderName: m.senderName, text: m.text, images: () => replyImages(msg) }).then(async (kept) => kept && (await reactLark(m.messageId, "DONE").catch(() => {}))).catch((e) => console.warn(`[omem] 回复没记下：${(e as Error).message}`));
+        if (m.chatType === "group" && heard) await captureGroup(heard);
         return;
       }
     }
-    if (attachment && request && who(m)) m.followsAsk = true;
-    if (!attachment || (m.chatType === "p2p" ? !!who(m) : m.followsAsk)) {
+    if (attachment && request && await who(m)) m.followsAsk = true;
+    if (!attachment || (m.chatType === "p2p" ? !!await who(m) : m.followsAsk)) {
       // What a reply points at ("看下这个问题" under someone's report): the owner's replies as before, and
       // anyone's that ask the bot (a member or a colleague @-ing it). It is a message of this same chat.
-      if (who(m) === OWNER || m.mentionsBot || (m.chatType === "p2p" && who(m))) m.quote = await fetchQuote(msg);
+      if (await who(m) === OWNER || m.mentionsBot || (m.chatType === "p2p" && await who(m))) m.quote = await fetchQuote(msg);
       if (m.chatType === "group") {
         m.people = Object.fromEntries(
           ((msg.mentions ?? []) as { name?: string; id?: { open_id?: string } }[])
@@ -707,25 +707,25 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
         if (m.quote?.sender && m.quote.senderId && m.quote.senderId !== botOpenId) m.people[m.quote.sender] = m.quote.senderId;
       }
       await handle(m, undefined, request);
-    } else if (m.chatType === "group" && keeps && heard) captureGroup(heard);
+    } else if (m.chatType === "group" && keeps && heard) await captureGroup(heard);
   };
 
   // Another omem bot @-ed this one (lark-bots.ts): it answers in its own conversation there.
   registerRelay(ref, (t) => withBot(ref, async () => {
-    const from = botRoster(app).find((r) => r.ref === t.from)?.name ?? t.from;
-    const spaceId = groupSpace(t.chatId);
-    bindAnswerer(app, ref, { channel, chatId: t.chatId, topicId: t.topicId, isGroup: true, spaceId, userId: OWNER });
+    const from = (await botRoster(app)).find((r) => r.ref === t.from)?.name ?? t.from;
+    const spaceId = await groupSpace(t.chatId);
+    await bindAnswerer(app, ref, { channel, chatId: t.chatId, topicId: t.topicId, isGroup: true, spaceId, userId: OWNER });
     const working = await reactLark(t.replyTo, "OnIt").catch(() => undefined);
     try {
       let runId: string | null = null;
       const answer = await answerFromChannel(app, {
         channel, chatId: t.chatId, topicId: t.topicId, isGroup: true, text: t.text, asker: `机器人「${from}」`, spaceId,
-        context: [rosterNote(app, ref), chatContext(app, t.chatId, t.topicId)].filter(Boolean).join("\n\n"), contextLabel: t.topicId ? "话题里" : "群里", externalMessageId: t.replyTo, userId: OWNER,
-      }, { onStart(id) { transferTurnCard(app, runId, id); runId = id; } });
+        context: [await rosterNote(app, ref), await chatContext(app, t.chatId, t.topicId)].filter(Boolean).join("\n\n"), contextLabel: t.topicId ? "话题里" : "群里", externalMessageId: t.replyTo, userId: OWNER,
+      }, { async onStart(id) { await transferTurnCard(app, runId, id); runId = id; } });
       if (answer === null) return;
-      const messageId = await postBotAnswer(app, runId, { chatId: t.chatId, replyTo: t.replyTo, inThread: !!t.topicId }, renderBotMentions(app, ref, answer));
-      if (messageId) rememberBotAnswer(app, runId, t.chatId, messageId);
-      if (messageId) relayMentions(app, ref, { chatId: t.chatId, topicId: t.topicId, messageId, text: answer });
+      const messageId = await postBotAnswer(app, runId, { chatId: t.chatId, replyTo: t.replyTo, inThread: !!t.topicId }, await renderBotMentions(app, ref, answer));
+      if (messageId) await rememberBotAnswer(app, runId, t.chatId, messageId);
+      if (messageId) await relayMentions(app, ref, { chatId: t.chatId, topicId: t.topicId, messageId, text: answer });
     } finally {
       if (working) await unreactLark(t.replyTo, working);
     }
@@ -735,17 +735,17 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
   // The owner let a refused guest through: answered like any message to this bot, in the background
   // (the card callback has to answer within seconds).
   onGuestApproved(ref, async (inbound, by) => {
-    processing = withBot(ref, () => handle(inbound as Inbound, { by })).catch((e) => console.warn(`[omem] 飞书机器人 ${ref} 处理同意的访客请求失败`, e));
+    processing = withBot(ref, () => dbTurn(() => handle(inbound as Inbound, { by }))).catch((e) => console.warn(`[omem] 飞书机器人 ${ref} 处理同意的访客请求失败`, e));
   });
   return {
     // Acknowledge at once: Feishu redelivers an event it has not heard back about within a few
     // seconds, and a slow handler also holds back the messages sent right after it.
     message: async (data: any) => {
-      if (!data?.message?.message_id || recall.pending({ chatId: data.message.chat_id, messageId: data.message.message_id, tenantKey: data.tenant_key }) || !firstDelivery(app, data.message.message_id, delivered)) return {};
+      if (!data?.message?.message_id || await recall.pending({ chatId: data.message.chat_id, messageId: data.message.message_id, tenantKey: data.tenant_key }) || !await firstDelivery(app, data.message.message_id, delivered)) return {};
       // Feishu delivering late (a dropped connection, a backlog on its side) shows up only here.
       noteLateDelivery(ref, data.message);
-      if (!extra) heardInReception(app, data);
-      processing = withBot(ref, () => processEvent(data)).catch((e) => console.warn(`[omem] 飞书机器人 ${ref} 处理消息失败`, e));
+      if (!extra) await heardInReception(app, data);
+      processing = withBot(ref, () => dbTurn(() => processEvent(data))).catch((e) => console.warn(`[omem] 飞书机器人 ${ref} 处理消息失败`, e));
       return {};
     },
     recalled: recall.recalled,
@@ -760,13 +760,13 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     /** Someone added or removed an emoji on a message: feedback on what the bot sent (lark-feedback.ts). */
     reaction: async (data: any, kind: "created" | "deleted") => {
       try {
-        const actorOf = (ids: { open_id?: string; user_id?: string }) => {
+        const actorOf = async (ids: { open_id?: string; user_id?: string }) => {
           const owner = ownerOpenId();
           if (owner && ids.open_id === owner) return "owner" as const;
-          const user = larkUser(app, ids, ref);
+          const user = await larkUser(app, ids, ref);
           return user === OWNER ? ("owner" as const) : user ? ("member" as const) : ("guest" as const);
         };
-        onLarkReaction(app, ref, data ?? {}, kind, actorOf, postedByOmem);
+        await onLarkReaction(app, ref, data ?? {}, kind, actorOf, postedByOmem);
       } catch (e) {
         console.warn(`[omem] 飞书机器人 ${ref} 记录表情失败：${(e as Error).message}`);
       }
@@ -775,10 +775,10 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     memberAdded: async (data: any) => {
       if (!data.chat_id) return {};
       const people = (data.users ?? []).map((p: any) => ({ id: p.user_id?.open_id ?? p.open_id ?? p.user_id?.user_id ?? "", name: p.name ?? "", userId: p.user_id?.user_id })).filter((p: { id: string }) => p.id);
-      (await import("../../../../loops/situations/escalations.ts")).noteEscalationPresence(app, data.chat_id,
+      await (await import("../../../../loops/situations/escalations.ts")).noteEscalationPresence(app, data.chat_id,
         people.map(({ id, name }: { id: string; name: string }) => ({ id, name })), Date.now(), true);
       // Who may read the group's captured talk changed (auth/chat-readers.ts): list it again at the next batch.
-      (await import("../auth/lark-readers-sync.ts")).chatMembersChanged(app, data.chat_id);
+      await (await import("../auth/lark-readers-sync.ts")).chatMembersChanged(app, data.chat_id);
       await emitMemberAdded(app, ref, data.chat_id, data.event_id ?? data.create_time ?? Date.now(), people, async () => {
         await learnName(data.chat_id);
         return groupName(data.chat_id);

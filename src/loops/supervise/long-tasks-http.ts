@@ -23,7 +23,7 @@ export function registerLongTaskRoutes(server: FastifyInstance, app: App, who: (
     if (!result.success) throw new HttpError(400, "空间或分页参数不对");
     const { space, limit, offset } = result.data;
     const user = who(req);
-    const scope = itemScope(app, user, space ? [space] : null);
+    const scope = await itemScope(app, user, space ? [space] : null);
     const where: string[] = [], params: string[] = [];
     if (scope.spaceIds) {
       where.push("space_id in (select value from json_each(?))");
@@ -33,24 +33,24 @@ export function registerLongTaskRoutes(server: FastifyInstance, app: App, who: (
       where.push("(user_id=? or space_id in (select value from json_each(?)))");
       params.push(scope.userId, JSON.stringify(scope.sharedSpaces ?? []));
     }
-    const tasks = all(app.db, `select id,space_id spaceId,user_id userId,thread_id threadId,item_id itemId,source_kind sourceKind,source_id sourceId,goal,status,
+    const tasks = await all(app.db, `select id,space_id spaceId,user_id userId,thread_id threadId,item_id itemId,source_kind sourceKind,source_id sourceId,goal,status,
       created_at createdAt,updated_at updatedAt from long_tasks ${where.length ? "where " + where.join(" and ") : ""}
       order by updated_at desc,id limit ? offset ?`, ...params, limit, offset);
     return { tasks };
   });
   server.get("/api/long-tasks/:id", async req => {
-    const task = getLongTask(app, (req.params as { id: string }).id);
-    if (!itemAccess(app, who(req), task, "read")) throw new HttpError(404, "没有这个长任务");
+    const task = await getLongTask(app, (req.params as { id: string }).id);
+    if (!await itemAccess(app, who(req), task, "read")) throw new HttpError(404, "没有这个长任务");
     const last = task.notes.at(-1);
-    const row = last && one<{ report: string }>(app.db,
+    const row = last && await one<{ report: string }>(app.db,
       "select json_extract(output,'$.supervisorReport') report from runs where id=?", last.runId);
     const report: SupervisorReport | null = row?.report ? JSON.parse(row.report) : null;
-    const progress = supervisorFacts(app, task), usage = supervisorUsage(app, task);
-    return { ...task, report, progress, usage, timeline: itemEvents(app, task.itemId),
-      progressText: report ? supervisorProgressText(app, task, report, progress, usage) : null };
+    const progress = await supervisorFacts(app, task), usage = await supervisorUsage(app, task);
+    return { ...task, report, progress, usage, timeline: await itemEvents(app, task.itemId),
+      progressText: report ? await supervisorProgressText(app, task, report, progress, usage) : null };
   });
   server.patch("/api/long-tasks/:id", async req => {
-    const task = getLongTask(app, (req.params as { id: string }).id), user = who(req);
+    const task = await getLongTask(app, (req.params as { id: string }).id), user = who(req);
     if (task.userId !== user)
       throw new HttpError(403, "只有任务发起人可以操作");
     const command = longTaskCommandSchema.safeParse(req.body);

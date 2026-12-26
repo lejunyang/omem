@@ -29,7 +29,7 @@ try {
     const template = files.find(f => f.id === "user-study");
     assert(template?.definition, template?.problem);
     assert.equal(template.raw, readFileSync(join(app.libraryDir, "_flows", "user-study.yaml"), "utf8"));
-    const item = upsertItem(app, undefined, { title: "验证示例研究", kind: "watch", spaceId: "personal" }, "user");
+    const item = await upsertItem(app, undefined, { title: "验证示例研究", kind: "watch", spaceId: "personal" }, "user");
     const api = `/api/items/${item.id}`;
     const study = await server.inject(api + "/study");
     assert.equal(study.statusCode, mode === "reopened" ? 200 : 404);
@@ -43,13 +43,13 @@ try {
       assert.equal(readFileSync(join(app.libraryDir, "_flows", "user-study.yaml"), "utf8"), updated);
       const ordinary = await body("POST", api + "/flow", { flow: "user-local" });
       assert.equal(ordinary.statusCode, 200, ordinary.body);
-      assert.equal(itemFlow(app, item.id)?.id, "user-local");
+      assert.equal((await itemFlow(app, item.id))?.id, "user-local");
     }
   }
   console.log("真实启动与研究模块边界通过");
 } finally {
   stopWorker();
-  releaseAll();
+  await releaseAll();
   await server.close();
   app.db.close();
 }

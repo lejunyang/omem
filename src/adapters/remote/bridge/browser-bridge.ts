@@ -5,7 +5,7 @@ import type { ToolContext } from "../../../kernel/tools/context.ts";
 import type { App, AppEvent } from "../../../core/app.ts";
 import { audit } from "../../../kernel/identity/permissions.ts";
 import { OWNER } from "../../../core/users.ts";
-import { one } from "../../../core/db.ts";
+import { one, dbTurnAtFirstQuery, dbEvent } from "../../../core/db.ts";
 import { HttpError } from "../../../core/util.ts";
 import { TABS_CAPABILITY } from "../browser/browser-tabs-contract.ts";
 import { normalizeReplayResult } from "../browser/browser-replay.ts";
@@ -32,7 +32,7 @@ export interface BrowserResult {
   ok: boolean; result?: Record<string, unknown>; error?: string; truncated?: string[]; askId?: string; taskId?: string;
 }
 type Browser = { info: BrowserInfo; seen: number; presentAt: number | null; cancels: Cancel[]; wake?: (deliver?: boolean) => void };
-type Job = { task: BrowserTask; browser: Browser; ctx: ToolContext; claimed: boolean; acknowledged: boolean; resolve: (r: BrowserResult) => void; timer: NodeJS.Timeout; cleanup: Map<string, () => void> };
+type Job = { task: BrowserTask; browser: Browser; ctx: ToolContext; claimed: boolean; acknowledged: boolean; resolve: (r: BrowserResult) => void; timer: NodeJS.Timeout; cleanup: Map<string, () => unknown> };
 export const offlineMessage = "本人的浏览器没连上，请本人打开 Chrome 并在扩展里允许这个站点";
 const online = (b: Browser) => Date.now() - b.seen <= 90_000;
 const present = (b: Browser) => b.presentAt !== null && Date.now() - b.presentAt <= 30_000;
@@ -80,16 +80,16 @@ export class BrowserBridge {
   private heldResults = new Map<string, { runId: string; result: Promise<BrowserResult> }>();
 
   constructor(app: App) {
-    const onEvent = (event: AppEvent) => {
-      if (event.type === "run" && ["done", "failed", "cancelled"].includes(event.status)) this.cancelRun(event.runId);
-    };
+    const onEvent = (event: AppEvent) => dbTurnAtFirstQuery(async () => {
+      if (event.type === "run" && ["done", "failed", "cancelled"].includes(event.status)) await this.cancelRun(event.runId);
+    });
     app.events.on("event", onEvent);
-    app.events.once("close", () => {
+    app.events.once("close", () => dbTurnAtFirstQuery(async () => {
       app.events.off("event", onEvent);
-      for (const job of this.jobs.values()) { job.cleanup.clear(); this.end(job, { ok: false, error: "服务已关闭" }); }
+      for (const job of this.jobs.values()) { job.cleanup.clear(); await this.end(job, { ok: false, error: "服务已关闭" }); }
       this.heldResults.clear();
       for (const b of this.browsers.values()) b.wake?.(false);
-    });
+    }));
   }
 
   hello(info: BrowserInfo) {
@@ -155,18 +155,18 @@ export class BrowserBridge {
     });
   }
 
-  send(ctx: ToolContext, id: string, kind: TaskKind, args: Record<string, unknown>, tabId?: number, expiresAt = Date.now() + ctx.app.config.browserBridge.timeoutSeconds * 1000, skill?: string, title?: string): Promise<BrowserResult> {
+  async send(ctx: ToolContext, id: string, kind: TaskKind, args: Record<string, unknown>, tabId?: number, expiresAt = Date.now() + ctx.app.config.browserBridge.timeoutSeconds * 1000, skill?: string, title?: string): Promise<BrowserResult> {
     const browser = this.browsers.get(id);
     if (!browser || !online(browser)) return Promise.resolve({ ok: false, error: offlineMessage });
     if (!ctx.runId) return Promise.resolve({ ok: false, error: "请在本人的助手对话里使用浏览器" });
-    if (stopRequested(ctx.runId) || !one(ctx.app.db, "select 1 from runs where id=? and status='running'", ctx.runId))
+    if (stopRequested(ctx.runId) || !await one(ctx.app.db, "select 1 from runs where id=? and status='running'", ctx.runId))
       return Promise.resolve({ ok: false, error: "运行已结束，请在当前对话重试" });
     const capability = kind === "tabs-overview" || kind === "tabs-propose" ? TABS_CAPABILITY : "bridge-v1:" + kind;
     if (!browser.info.capabilities.includes(capability))
       return Promise.resolve({ ok: false, error: "请本人更新 Chrome 扩展，再重新连接浏览器" });
     const ms = expiresAt - Date.now();
     if (ms <= 0) return Promise.resolve({ ok: false, error: "浏览器任务已超时" });
-    const source = one<{ runTitle: string; name: string | null; channel: string | null; conversationId: string | null; conversationTitle: string | null }>(ctx.app.db,
+    const source = await one<{ runTitle: string; name: string | null; channel: string | null; conversationId: string | null; conversationTitle: string | null }>(ctx.app.db,
       `select r.title runTitle, u.name, c.channel, c.id conversationId, c.title conversationTitle from runs r
        left join conversations c on c.id=json_extract(r.input,'$.conversationId')
        left join users u on u.id=coalesce(r.user_id,'owner') where r.id=?`, ctx.runId);
@@ -175,9 +175,9 @@ export class BrowserBridge {
     const task = { runTitle: source?.runTitle.slice(0, 500), initiator, taskId: randomUUID(), runId: ctx.runId, tabId, kind, args, expiresAt,
       ...(kind === "replay" ? { skill } : {}), ...(title ? { title: title.slice(0, 300) } : {}) };
     const page = typeof args.origin === "string" ? URL.parse(args.origin) : null;
-    audit(ctx.app, OWNER, "browser.task", kind, { runId: ctx.runId, browserId: id, taskId: task.taskId, tabId, host: page?.host, skill: task.skill });
+    await audit(ctx.app, OWNER, "browser.task", kind, { runId: ctx.runId, browserId: id, taskId: task.taskId, tabId, host: page?.host, skill: task.skill });
     return new Promise(resolve => {
-      const timer = setTimeout(() => this.cancel(job, "浏览器任务超时，请检查扩展连接"), ms);
+      const timer = setTimeout(() => dbEvent(() => this.cancel(job, "浏览器任务超时，请检查扩展连接")), ms);
       const job = { task, ctx, browser, resolve, timer, cleanup: new Map<string, () => void>(), claimed: false, acknowledged: false };
       this.jobs.set(task.taskId, job);
       queueMicrotask(() => browser.wake?.());
@@ -201,7 +201,7 @@ export class BrowserBridge {
     const job = taskId ? this.jobs.get(taskId) : [...this.jobs.values()].find(j => j.claimed && j.browser === b && j.task.runId === runId);
     return job?.claimed && job.task.expiresAt > Date.now() && job.browser === b && (!runId || job.task.runId === runId) ? job : undefined;
   }
-  hold(job: Job, askId: string, cancel: () => void, progress?: Record<string, unknown>) {
+  hold(job: Job, askId: string, cancel: () => unknown, progress?: Record<string, unknown>) {
     job.cleanup.set(askId, cancel);
     const { taskId, runId } = job.task;
     if (this.heldResults.has(taskId)) return;
@@ -221,29 +221,29 @@ export class BrowserBridge {
       return result;
     } finally { clearTimeout(timer); }
   }
-  result(taskId: string, value: BrowserResult) {
+  async result(taskId: string, value: BrowserResult) {
     const job = this.jobs.get(taskId);
     if (!job?.claimed) throw new HttpError(409, "任务已失效，请丢弃结果");
     // 全部标签页快照最多 300 行，字段上限合计可超过普通结果的 200 KB。
-    this.end(job, limited(job.task.kind === "replay" ? normalizeReplayResult(job.task, value) : value, job.task.kind === "tabs-overview" ? 4 * 1024 * 1024 : 200_000));
+    await this.end(job, limited(job.task.kind === "replay" ? normalizeReplayResult(job.task, value) : value, job.task.kind === "tabs-overview" ? 4 * 1024 * 1024 : 200_000));
     return { ok: true };
   }
-  private end(job: Job, value: BrowserResult) {
+  private async end(job: Job, value: BrowserResult) {
     clearTimeout(job.timer);
     this.jobs.delete(job.task.taskId);
-    for (const close of job.cleanup.values()) close();
+    for (const close of job.cleanup.values()) await close();
     job.resolve(value);
     queueMicrotask(() => job.browser.wake?.());
   }
-  private cancel(job: Job, error: string) {
+  private async cancel(job: Job, error: string) {
     if (job.claimed) {
       const { runId, taskId } = job.task;
       job.browser.cancels.push({ kind: "cancel", runId, taskId });
     }
-    this.end(job, { ok: false, error });
+    await this.end(job, { ok: false, error });
   }
-  cancelRun(id: string) {
-    for (const job of this.jobs.values()) if (job.task.runId === id) this.cancel(job, "这次运行已结束，请停止浏览器操作");
+  async cancelRun(id: string) {
+    for (const job of this.jobs.values()) if (job.task.runId === id) await this.cancel(job, "这次运行已结束，请停止浏览器操作");
     for (const [taskId, held] of this.heldResults) if (held.runId === id) this.heldResults.delete(taskId);
   }
 }
@@ -254,4 +254,4 @@ export function browserBridge(app: App) {
   if (!bridge) { bridge = new BrowserBridge(app); bridges.set(app, bridge); }
   return bridge;
 }
-export function cancelBrowserRun(app: App, id: string) { bridges.get(app)?.cancelRun(id); }
+export async function cancelBrowserRun(app: App, id: string) { await bridges.get(app)?.cancelRun(id); }

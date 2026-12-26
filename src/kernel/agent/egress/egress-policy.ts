@@ -1,3 +1,4 @@
+import { dbTurn } from "../../../core/db.ts";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import type { App } from "../../../core/app.ts";
@@ -53,8 +54,8 @@ function judge(app: App, who: OperationWho, d: Destination, own: Set<string>, so
  * (desktop-executor.ts looks at a page's address before opening it). `unsure`: a fallback for conditions a
  * tunnel hides decided it, so the proxy may decide otherwise on what it sees.
  */
-export function egressVerdict(ctx: ToolContext, d: Destination, source: "agent" | "executor" = "agent", own = new Set<string>()) {
-  const { backend, resolution } = judge(ctx.app, operationWho(ctx), d, own, source);
+export async function egressVerdict(ctx: ToolContext, d: Destination, source: "agent" | "executor" = "agent", own = new Set<string>()) {
+  const { backend, resolution } = judge(ctx.app, await operationWho(ctx), d, own, source);
   if (backend) return { action: "allow" as const, unsure: false };
   const { decision, unsure } = resolution();
   const action = decision.action === "log" ? "allow" as const : decision.action as "allow" | "deny" | "approve";
@@ -68,7 +69,7 @@ export function egressVerdict(ctx: ToolContext, d: Destination, source: "agent" 
  * left to the proxy. The owner's runs are left to the proxy too.
  */
 export async function refusedBrowserUrl(ctx: ToolContext, raw: string, resolve = async (host: string) => (await lookup(host)).address) {
-  const member = operationWho(ctx).member;
+  const member = (await operationWho(ctx)).member;
   if (member === OWNER) return null;
   let url: URL;
   try { url = new URL(raw); } catch { return null; }
@@ -83,7 +84,7 @@ export async function refusedBrowserUrl(ctx: ToolContext, raw: string, resolve =
   const tunnel = url.protocol === "https:";
   const d: Destination = { url, method: tunnel ? "CONNECT" : "GET", tunnel, private: local || privateAddress(ip), local, ip };
   if (refusedAddress(d)) return browserRefusalText(ctx.app, member, host, { reason: GUARD_REFUSAL });
-  const verdict = egressVerdict(ctx, d, "executor");
+  const verdict = await egressVerdict(ctx, d, "executor");
   if (verdict.action !== "deny" || verdict.unsure) return null;
   return browserRefusalText(ctx.app, member, host, { rule: verdict.rule, private: d.private });
 }
@@ -92,9 +93,9 @@ export async function refusedBrowserUrl(ctx: ToolContext, raw: string, resolve =
  * Why a browser of this run could not reach `host`, and who can change that. The agent tells the person
  * instead of retrying or working around it (desktop-executor.ts, command-trouble.ts).
  */
-export function browserRefusalText(app: App, member: string, host: string, r: Partial<Refusal>) {
-  const owner = member === OWNER ? "本人" : nameForOthers(app, OWNER);
-  const forWhom = member === OWNER ? "" : `这一轮是替${userName(app, member)}运行的：`;
+export async function browserRefusalText(app: App, member: string, host: string, r: Partial<Refusal>) {
+  const owner = member === OWNER ? "本人" : await nameForOthers(app, OWNER);
+  const forWhom = member === OWNER ? "" : `这一轮是替${await userName(app, member)}运行的：`;
   const tail = "不要换浏览器资料或换路径绕开。";
   if (r.reason === GUARD_REFUSAL)
     return `${forWhom}浏览器不能访问运行 omem 的这台机器上的地址（${host}），没有设置能放开。这一步请${owner}自己发起；${tail}`;
@@ -105,9 +106,9 @@ export function browserRefusalText(app: App, member: string, host: string, r: Pa
   return `${forWhom}omem 的出网代理拒绝了这一轮的浏览器访问 ${host}${r.reason ? `：${r.reason}` : ""}。${tail}`;
 }
 
-export function egressPolicy(ctx: ToolContext, own: Set<string>, signal?: AbortSignal, source: "agent" | "executor" = "agent") {
+export async function egressPolicy(ctx: ToolContext, own: Set<string>, signal?: AbortSignal, source: "agent" | "executor" = "agent") {
   const { app } = ctx;
-  const who = operationWho(ctx);
+  const who = await operationWho(ctx);
   const pending = new Map<string, Promise<Decision>>();
   return {
     needsBody(url: URL) {
@@ -130,7 +131,7 @@ export function egressPolicy(ctx: ToolContext, own: Set<string>, signal?: AbortS
           const abort = () => resolve({ decision: "deny", message: signal?.aborted ? "运行已结束" : "出网审批超时，请求已拒绝" });
           if (stop.aborted) { abort(); return; }
           stop.addEventListener("abort", abort, { once: true });
-          gateOperation(app, ctx, op, {}, undefined, { evaluate, fallback, signal: stop, fieldSummary, waitSeconds: settings.waitSeconds })
+          dbTurn(() => gateOperation(app, ctx, op, {}, undefined, { evaluate, fallback, signal: stop, fieldSummary, waitSeconds: settings.waitSeconds }))
             .then(resolve, reject).finally(() => stop.removeEventListener("abort", abort));
         });
       };

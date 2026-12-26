@@ -1,3 +1,4 @@
+import { dbEvent } from "../../../core/db.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { request, type IncomingMessage, type Server } from "node:http";
@@ -294,7 +295,7 @@ async function isCodeFolder(app: App, url: string) {
   if (!folder) return false;
   const { codeRunsAt } = await import("../../../loops/coding/code.ts");
   try {
-    return codeRunsAt(app, folder, null).length > 0;
+    return (await codeRunsAt(app, folder, null)).length > 0;
   } catch {
     return false;
   }
@@ -315,13 +316,13 @@ export function newIdeSession() {
  * The /ide session lives in memory: after omem restarts, or when /ide is opened directly (a bookmark,
  * VS Code reloading its window), only the login is left, so the login has to count by itself.
  */
-export function ideAllowed(app: App, req: IncomingMessage) {
+export async function ideAllowed(app: App, req: IncomingMessage) {
   const jar = cookies(req);
   // The cookie is sent along with another site's WebSocket too; its Origin gives it away.
   if (sessions.has(jar[COOKIE] ?? "")) return sameOrigin(req);
   const auth = req.headers.authorization;
-  if (auth?.startsWith("Bearer ")) return userForToken(app, auth.slice(7)) === OWNER;
-  const login = sessionFor(app, jar[SESSION_COOKIE]);
+  if (auth?.startsWith("Bearer ")) return await userForToken(app, auth.slice(7)) === OWNER;
+  const login = await sessionFor(app, jar[SESSION_COOKIE]);
   if (login) return login.userId === OWNER && !login.restricted && sameOrigin(req);
   const ip = req.socket.remoteAddress ?? "";
   return !app.config.token && trustedLocal(req, ip, { refuseProxied: app.config.auth.enabled }) && !req.headers.authorization;
@@ -342,8 +343,8 @@ function upstreamHeaders(req: IncomingMessage) {
 
 /** An HTTP request under /ide (the raw request; its body not read yet). */
 export async function proxyIde(app: App, req: IncomingMessage, res: import("node:http").ServerResponse) {
-  if (!ideAllowed(app, req)) {
-    const text = `网页版 VS Code 只对${nameForOthers(app, OWNER)}开放：在 omem 网页的运行页点“网页版 VS Code”打开。`;
+  if (!await ideAllowed(app, req)) {
+    const text = `网页版 VS Code 只对${await nameForOthers(app, OWNER)}开放：在 omem 网页的运行页点“网页版 VS Code”打开。`;
     // The page itself, opened in a browser that is not logged in here: a way to log in first.
     if (req.method === "GET" && /text\/html/.test(String(req.headers.accept ?? "")) && app.config.auth.enabled) {
       res.writeHead(401, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
@@ -429,9 +430,9 @@ export async function proxyIde(app: App, req: IncomingMessage, res: import("node
 /** WebSocket upgrades under /ide go straight to serve-web, with the same check. */
 export function attachIdeUpgrade(app: App, server: Server) {
   ownServer = server;
-  server.on("upgrade", (req: IncomingMessage, socket: Socket, head: Buffer) => {
+  server.on("upgrade", (req: IncomingMessage, socket: Socket, head: Buffer) => dbEvent(async () => {
     if (!req.url?.startsWith(`${IDE_BASE}/`) && req.url !== IDE_BASE) return;
-    if (!ideAllowed(app, req)) return void socket.end("HTTP/1.1 401 Unauthorized\r\n\r\n");
+    if (!await ideAllowed(app, req)) return void socket.end("HTTP/1.1 401 Unauthorized\r\n\r\n");
     ensureIdeWeb(app).then(
       (p) => {
         const upstream = connect(p, "127.0.0.1", () => {
@@ -448,7 +449,7 @@ export function attachIdeUpgrade(app: App, server: Server) {
       },
       () => socket.end("HTTP/1.1 503 Service Unavailable\r\n\r\n"),
     );
-  });
+  }));
 }
 
 // ---- state, for diagnosing the web VS Code on a machine (peer command `ide`) --------------------

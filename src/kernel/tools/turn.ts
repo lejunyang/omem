@@ -1,3 +1,4 @@
+import { seqSome } from "../../core/seq.ts";
 import type { ToolContext } from "./context.ts";
 import { findAgentSpec } from "../agent/prompt/specs.ts";
 import { isBuiltinRole } from "../agent/prompt/builtin-roles.ts";
@@ -42,63 +43,63 @@ export function readerOf(ctx: ToolContext) {
 }
 
 /** A space to write Wiki pages in: writable, and its person may write the Wiki there (src/kernel/identity/permissions.ts wiki.write). */
-export function wikiSpace(ctx: ToolContext, requested?: string | null) {
+export async function wikiSpace(ctx: ToolContext, requested?: string | null) {
   return writeSpace(ctx, requested, "wiki.write");
 }
 
 /** The current space and the related ones this caller may read. */
-function homeSpaces(ctx: ToolContext) {
-  return [ctx.spaceId, ...relatedIds(ctx.app, ctx.spaceId)].filter(id => !ctx.spaces || ctx.spaces.includes(id));
+async function homeSpaces(ctx: ToolContext) {
+  return [ctx.spaceId, ...await relatedIds(ctx.app, ctx.spaceId)].filter(id => !ctx.spaces || ctx.spaces.includes(id));
 }
 
 /** Spaces to read: '*' = all readable, a space id = that one (a business space with its repositories), nothing = current + related. */
-export function spacesFor(ctx: ToolContext, requested?: string | null, all = false) {
+export async function spacesFor(ctx: ToolContext, requested?: string | null, all = false) {
   if (requested === "*" || all) return ctx.spaces ?? undefined;
-  if (!requested && findSpace(ctx.app, ctx.spaceId)) return homeSpaces(ctx);
-  const one = space(ctx, requested);
-  return spaceFamily(ctx.app, one).filter((id) => id === one || !ctx.spaces || ctx.spaces.includes(id));
+  if (!requested && await findSpace(ctx.app, ctx.spaceId)) return homeSpaces(ctx);
+  const one = await space(ctx, requested);
+  return (await spaceFamily(ctx.app, one)).filter((id) => id === one || !ctx.spaces || ctx.spaces.includes(id));
 }
 
-export function manageSpaces(ctx: ToolContext) {
-  const user = findUser(ctx.app, ctx.userId);
+export async function manageSpaces(ctx: ToolContext) {
+  const user = await findUser(ctx.app, ctx.userId);
   if (!user || user.disabledAt || user.role !== "owner" || ctx.spaces !== null)
     throw new HttpError(403, "创建空间或关联服务器仓库仅限本人的主助手（需可访问所有空间）");
 }
 
 /** A candidate, a background job, or a line outside this tool token's write scope has no implicit target. */
-export function turnLine(ctx: ToolContext, permission: "items.edit" | "items.operate") {
+export async function turnLine(ctx: ToolContext, permission: "items.edit" | "items.operate") {
   if (!ctx.runId) return undefined;
-  const line = one<{ id: string; title: string; space_id: string; parent_id: string | null }>(ctx.app.db,
+  const line = await one<{ id: string; title: string; space_id: string; parent_id: string | null }>(ctx.app.db,
     `select i.id,i.title,i.space_id,i.parent_id from runs r join items i on i.id=json_extract(r.output,'$.turnContext.line.id')
       where r.id=? and r.kind='ask' and i.user_id=? and json_extract(r.output,'$.personalTurn')=1
       and json_extract(r.output,'$.turnContext.item.via') in ('explicit','linked')`, ctx.runId, ctx.userId);
   const spaces = ctx.writable ?? ctx.spaces;
-  return line && (!spaces || spaces.includes(line.space_id)) && can(ctx.app, ctx.userId, permission, line.space_id) ? line : undefined;
+  return line && (!spaces || spaces.includes(line.space_id)) && await can(ctx.app, ctx.userId, permission, line.space_id) ? line : undefined;
 }
 
 /** The Feishu chat of the conversation this run belongs to, if it is one. */
-export function runLarkChat(ctx: ToolContext) {
-  const convId = runThread(ctx);
-  const conv = convId ? one<{ external_id: string | null }>(ctx.app.db, "select external_id from conversations where id = ? and (channel = 'lark' or channel like 'lark:%')", convId) : undefined;
+export async function runLarkChat(ctx: ToolContext) {
+  const convId = await runThread(ctx);
+  const conv = convId ? await one<{ external_id: string | null }>(ctx.app.db, "select external_id from conversations where id = ? and (channel = 'lark' or channel like 'lark:%')", convId) : undefined;
   // The profile's conversation key is private. A rule continuing it still replies to its trigger chat.
   if (conv?.external_id?.startsWith("guest:")) {
-    const { handover, rule } = getRun(ctx.app, ctx.runId!).input as { handover?: { thread: string }; rule: { failureChatId: string } };
+    const { handover, rule } = (await getRun(ctx.app, ctx.runId!)).input as { handover?: { thread: string }; rule: { failureChatId: string } };
     if (handover?.thread === "continue") return rule.failureChatId;
   }
   return conv?.external_id?.split("#")[0] || null;
 }
 
 /** This turn answers the owner's own words (not a wake-up, a watched group, a rule or another agent). */
-export function ownerAskedThisTurn(ctx: ToolContext) {
+export async function ownerAskedThisTurn(ctx: ToolContext) {
   if (!ctx.runId) return false;
-  const r = one<{ kind: string; input: string }>(ctx.app.db, "select kind, input from runs where id = ?", ctx.runId);
+  const r = await one<{ kind: string; input: string }>(ctx.app.db, "select kind, input from runs where id = ?", ctx.runId);
   if (!r || r.kind !== "ask") return false;
   const input = JSON.parse(r.input) as { messageIds?: string[]; userId?: string; coordinate?: unknown; handoff?: unknown };
   if (input.coordinate || input.handoff || (input.userId ?? "owner") !== "owner") return false;
   // Including what the owner added while the turn ran (steer.ts).
-  const steered = one<{ s: string | null }>(ctx.app.db, "select json_extract(output, '$.steered') s from runs where id = ?", ctx.runId)?.s;
+  const steered = (await one<{ s: string | null }>(ctx.app.db, "select json_extract(output, '$.steered') s from runs where id = ?", ctx.runId))?.s;
   const ids = [...(input.messageIds ?? []), ...(steered ? (JSON.parse(steered) as string[]) : [])];
-  return ids.some((id) => !!one(ctx.app.db, "select 1 from messages where id = ? and role = 'user' and json_extract(meta, '$.speaker') is null and json_extract(meta, '$.asker') is null and json_extract(meta, '$.wake') is null and json_extract(meta, '$.userId') is null", id));
+  return seqSome(ids, async (id) => !!await one(ctx.app.db, "select 1 from messages where id = ? and role = 'user' and json_extract(meta, '$.speaker') is null and json_extract(meta, '$.asker') is null and json_extract(meta, '$.wake') is null and json_extract(meta, '$.userId') is null", id));
 }
 
 /** Words without spacing and punctuation: a quote copied a little loosely is still the same words. */
@@ -109,14 +110,14 @@ const CONVERSATION_DAYS = 30;
  * added while it ran), or anywhere in this conversation lately. Nobody else's words count, nor what the host or an
  * agent put there (conversationUserMessages).
  */
-export function theirWords(ctx: ToolContext, where: "turn" | "conversation"): (quote: string) => boolean {
-  const thread = runThread(ctx), run = ctx.runId ? getRun(ctx.app, ctx.runId) : null;
+export async function theirWords(ctx: ToolContext, where: "turn" | "conversation"): Promise<(quote: string) => boolean> {
+  const thread = await runThread(ctx), run = ctx.runId ? await getRun(ctx.app, ctx.runId) : null;
   if (!thread || !run) return () => false;
   const { messageIds = [] } = run.input as { messageIds?: string[] }, { steered = [] } = run.output as { steered?: string[] };
   const picks = where === "turn" ? [...messageIds, ...steered].map((id) => ({ id }))
     : [{ since: new Date(Date.now() - CONVERSATION_DAYS * 86400_000).toISOString(), before: "9999", limit: 5000 }];
   const said: string[] = [];
-  for (const pick of picks) for (const m of conversationUserMessages(ctx.app, ctx.userId, thread, pick)) said.push(bare(m.text));
+  for (const pick of picks) for (const m of await conversationUserMessages(ctx.app, ctx.userId, thread, pick)) said.push(bare(m.text));
   return (quote) => bare(quote).length >= 4 && said.some((text) => text.includes(bare(quote)));
 }
 
@@ -125,15 +126,15 @@ export function theirWords(ctx: ToolContext, where: "turn" | "conversation"): (q
  * member in their own conversation, a call they approved, or no run at all (their own tools, the
  * web). Everything else — 整理、巡检、简报、有人找你、规则、唤醒 — acts on its own (items/auto.ts).
  */
-export function ownTurn(ctx: ToolContext) {
-  if (ctx.actor === "user" || ctx.approved || !ctx.runId || ownerAskedThisTurn(ctx)) return true;
+export async function ownTurn(ctx: ToolContext) {
+  if (ctx.actor === "user" || ctx.approved || !ctx.runId || await ownerAskedThisTurn(ctx)) return true;
   const user = ctx.userId;
   if (user === OWNER) return false;
-  const r = one<{ kind: string; input: string }>(ctx.app.db, "select kind, input from runs where id = ?", ctx.runId);
+  const r = await one<{ kind: string; input: string }>(ctx.app.db, "select kind, input from runs where id = ?", ctx.runId);
   if (!r || r.kind !== "ask") return false;
   const input = JSON.parse(r.input) as { messageIds?: string[]; userId?: string; coordinate?: unknown; handoff?: unknown };
   if (input.coordinate || input.handoff || input.userId !== user) return false;
-  return (input.messageIds ?? []).some((id) => !!one(ctx.app.db, "select 1 from messages where id = ? and role = 'user' and json_extract(meta, '$.speaker') is null and json_extract(meta, '$.asker') is null and json_extract(meta, '$.wake') is null", id));
+  return seqSome(input.messageIds ?? [], async (id) => !!await one(ctx.app.db, "select 1 from messages where id = ? and role = 'user' and json_extract(meta, '$.speaker') is null and json_extract(meta, '$.asker') is null and json_extract(meta, '$.wake') is null", id));
 }
 
 /**
@@ -143,7 +144,7 @@ export function ownTurn(ctx: ToolContext) {
  * the ingest of a group the owner is not in, which the chat's channel judges (channel-points.ts ownersChats).
  */
 export async function notOwnersBusiness(ctx: ToolContext, refs: string[]) {
-  const run = ctx.runId ? getRun(ctx.app, ctx.runId) : null;
+  const run = ctx.runId ? await getRun(ctx.app, ctx.runId) : null;
   if (!run) return;
   const by = run.trigger?.by;
   if (run.kind === "ask" && by && by.key !== "user:owner" && (run.trigger?.via === "chat" || run.trigger?.via === "guest"))

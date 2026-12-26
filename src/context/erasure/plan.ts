@@ -1,3 +1,4 @@
+import { seqFilter, seqFlatMap, seqReduce } from "../../core/seq.ts";
 import { existsSync, readdirSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import type { App } from "../../core/app.ts";
@@ -42,11 +43,11 @@ export type Plan = { resolved: Resolved; targets: Targets; cited: Cited[]; runs:
 const places = (n: number) => Array.from({ length: n }, () => "?").join(",");
 
 /** What a deletion covers now; `except`: the keys the person unticked. */
-export function makePlan(app: App, userId: string, scope: Scope, except: ReadonlySet<string> = new Set()): Plan {
-  const resolved = resolveScope(app, userId, scope);
+export async function makePlan(app: App, userId: string, scope: Scope, except: ReadonlySet<string> = new Set()): Promise<Plan> {
+  const resolved = await resolveScope(app, userId, scope);
   for (const id of [...resolved.targets.keys()]) if (except.has(`source:${id}`)) { resolved.targets.delete(id); resolved.messages.delete(id); }
-  const runs = runsOnlyAbout(app, resolved.targets);
-  const cited = citedFrom(app, resolved.targets, runs).filter((c) => !except.has(`${c.kind}:${c.id}`));
+  const runs = await runsOnlyAbout(app, resolved.targets);
+  const cited = (await citedFrom(app, resolved.targets, runs)).filter((c) => !except.has(`${c.kind}:${c.id}`));
   return { resolved, targets: resolved.targets, cited, runs };
 }
 
@@ -54,13 +55,13 @@ export function makePlan(app: App, userId: string, scope: Scope, except: Readonl
  * A deletion carried out already, over what is here now: its materials that are back, and what cites them without being
  * on its list. Null when there is nothing. What was let in again (“别再收” lifted) and collected anew is no longer its.
  */
-export function planAgain(app: App, e: Row): Plan | null {
-  const items = itemsOf(app, e.id), kept = new Set(json<string[]>(e.kept, [])), targets: Targets = new Map(), messages: Resolved["messages"] = new Map();
+export async function planAgain(app: App, e: Row): Promise<Plan | null> {
+  const items = await itemsOf(app, e.id), kept = new Set(json<string[]>(e.kept, [])), targets: Targets = new Map(), messages: Resolved["messages"] = new Map();
   let back = false;
   for (const t of items) if (t.kind === "source" && t.class === "target") {
-    const s = one<{ space_id: string; uri: string; origin_key: string | null; text: string }>(app.db, "select space_id, uri, origin_key, text from sources where id = ? and deleted_at is null", t.ref), { lines } = detailOf(t);
+    const s = await one<{ space_id: string; uri: string; origin_key: string | null; text: string }>(app.db, "select space_id, uri, origin_key, text from sources where id = ? and deleted_at is null", t.ref), { lines } = detailOf(t);
     if (!lines) {
-      if (s && !materialBlock(app, { spaceId: s.space_id, userId: e.user_id }, { uri: s.uri, originKey: s.origin_key })) continue;
+      if (s && !await materialBlock(app, { spaceId: s.space_id, userId: e.user_id }, { uri: s.uri, originKey: s.origin_key })) continue;
       if (s) back = true;
       targets.set(t.ref, null);
       continue;
@@ -71,27 +72,27 @@ export function planAgain(app: App, e: Row): Plan | null {
     targets.set(t.ref, at);
     messages.set(t.ref, said);
   }
-  const known = new Set(items.flatMap((i) => (["masked", "rewrite", "left"].includes(i.state) ? [`${i.kind}:${i.ref}`] : []))), runs = runsOnlyAbout(app, targets);
-  const cited = touchable(app, e.user_id, citedFrom(app, targets, runs))
+  const known = new Set(items.flatMap((i) => (["masked", "rewrite", "left"].includes(i.state) ? [`${i.kind}:${i.ref}`] : []))), runs = await runsOnlyAbout(app, targets);
+  const cited = (await touchable(app, e.user_id, await citedFrom(app, targets, runs)))
     .filter((c) => !kept.has(`${c.kind}:${c.id}`) && !known.has(`${c.kind}:${c.id}`) && ![ERASED, ITEM_GONE, ANSWER_GONE].includes(c.title));
   return back || cited.length ? { resolved: { targets, messages, apply: [], shared: [], managed: false }, targets, cited, runs } : null;
 }
 
 /** Of what was written, this person's to see, and so to delete along: never what is in someone else's personal space. */
-export function touchable(app: App, userId: string, cited: Cited[]): Cited[] {
-  const access = capabilityAccess(app, userId), spaces = new Map<string, boolean>();
-  const open = (id: string) => { if (!spaces.has(id)) spaces.set(id, can(app, userId, "space.read", id)); return spaces.get(id)!; };
-  return cited.filter((c) => mayTouch(app, userId, c, open, access));
+export async function touchable(app: App, userId: string, cited: Cited[]): Promise<Cited[]> {
+  const access = await capabilityAccess(app, userId), spaces = new Map<string, boolean>();
+  const open = async (id: string) => { if (!spaces.has(id)) spaces.set(id, await can(app, userId, "space.read", id)); return spaces.get(id)!; };
+  return seqFilter(cited, (c) => mayTouch(app, userId, c, open, access));
 }
-function mayTouch(app: App, userId: string, c: Cited, open: (space: string) => boolean, access: ReturnType<typeof capabilityAccess>): boolean {
-  if (c.kind === "answer") return !!one(app.db, "select 1 from messages m join conversations v on v.id = m.conversation_id where m.id = ? and v.user_id = ?", c.id, userId);
+async function mayTouch(app: App, userId: string, c: Cited, open: (space: string) => boolean | Promise<boolean>, access: Awaited<ReturnType<typeof capabilityAccess>>): Promise<boolean> {
+  if (c.kind === "answer") return !!await one(app.db, "select 1 from messages m join conversations v on v.id = m.conversation_id where m.id = ? and v.user_id = ?", c.id, userId);
   if (c.itemId || c.kind === "item") {
-    const item = findItem(app, c.itemId ?? c.id);
-    if (item && !itemAccess(app, userId, item, "read", access)) return false;
+    const item = await findItem(app, c.itemId ?? c.id);
+    if (item && !await itemAccess(app, userId, item, "read", access)) return false;
   }
   if (c.spaceId === null) return true;
   const kind: PrivateKind | null = c.kind === "memory" || c.kind === "page" || c.kind === "item" ? c.kind : null;
-  return open(c.spaceId) && !(kind && isHiddenPrivate(app, userId, kind, c.id));
+  return await open(c.spaceId) && !(kind && await isHiddenPrivate(app, userId, kind, c.id));
 }
 
 const enc = (id: string) => id.split("/").map(encodeURIComponent).join("/");
@@ -103,60 +104,60 @@ function linkOf(c: { kind: string; id: string; itemId?: string | null }): string
   return null;
 }
 
-export function describe(app: App, userId: string, plan: Plan): Impact {
-  const names = new Map(all<{ id: string; name: string }>(app.db, "select id, name from spaces").map((s) => [s.id, s.name]));
+export async function describe(app: App, userId: string, plan: Plan): Promise<Impact> {
+  const names = new Map((await all<{ id: string; name: string }>(app.db, "select id, name from spaces")).map((s) => [s.id, s.name]));
   const listed = (c: { kind: Listed["kind"]; id: string; title: string; spaceId: string | null; itemId?: string | null }, more: Partial<Listed> = {}): Listed =>
     ({ key: `${c.kind}:${c.id}`, kind: c.kind, id: c.id, title: c.title, spaceId: c.spaceId, space: names.get(c.spaceId ?? "") ?? "", link: linkOf(c), ...more });
-  const sources = (ids: string[]) => [...parts(ids)].flatMap((p) => all<{ id: string; title: string; spaceId: string; type: string }>(app.db, `select id, title, space_id spaceId, kind type from sources where id in (${places(p.length)}) order by title`, ...p));
-  const own = touchable(app, userId, plan.cited);
+  const sources = (ids: string[]) => seqFlatMap([...parts(ids)], (p) => all<{ id: string; title: string; spaceId: string; type: string }>(app.db, `select id, title, space_id spaceId, kind type from sources where id in (${places(p.length)}) order by title`, ...p));
+  const own = await touchable(app, userId, plan.cited);
   return {
-    targets: sources([...plan.targets.keys()]).map((s) => { const at = plan.targets.get(s.id); return listed({ kind: "source", ...s }, at ? { lines: at.size } : {}); }),
+    targets: (await sources([...plan.targets.keys()])).map((s) => { const at = plan.targets.get(s.id); return listed({ kind: "source", ...s }, at ? { lines: at.size } : {}); }),
     only: own.filter((c) => c.only).map((c) => listed(c)),
     shared: own.filter((c) => !c.only).map((c) => listed(c)),
-    traces: traces(app, plan),
-    beyond: beyond(app, plan, plan.cited.length - own.length),
-    apply: sources(plan.resolved.apply).map((s) => listed({ kind: "source", ...s }, s.type === "chat" ? { chat: true } : {})),
-    withdraw: sources(plan.resolved.shared).map((s) => listed({ kind: "source", ...s })),
+    traces: await traces(app, plan),
+    beyond: await beyond(app, plan, plan.cited.length - own.length),
+    apply: (await sources(plan.resolved.apply)).map((s) => listed({ kind: "source", ...s }, s.type === "chat" ? { chat: true } : {})),
+    withdraw: (await sources(plan.resolved.shared)).map((s) => listed({ kind: "source", ...s })),
     needsReason: plan.resolved.managed,
   };
 }
 
-const count = (app: App, sql: string, ids: readonly string[]) => [...parts(ids)].reduce((n, p) => n + one<{ n: number }>(app.db, `${sql} in (${places(p.length)})`, ...p)!.n, 0);
+const count = (app: App, sql: string, ids: readonly string[]) => seqReduce([...parts(ids)], async (n, p) => n + (await one<{ n: number }>(app.db, `${sql} in (${places(p.length)})`, ...p))!.n, 0);
 
 /** Counted through indexes only; how many of the other runs and judgements carry pieces is known once they were gone through. */
-function traces(app: App, plan: Plan): Impact["traces"] {
+async function traces(app: App, plan: Plan): Promise<Impact["traces"]> {
   const ids = [...plan.targets.keys()], answers = plan.cited.flatMap((c) => (c.kind === "answer" ? [c.id] : []));
-  const runs = [...relatedRuns(app, plan)];
+  const runs = [...await relatedRuns(app, plan)];
   const rows: Impact["traces"] = [
-    { kind: "note", label: "材料标注", n: count(app, "select count(*) n from source_notes where source_id", ids) },
-    { kind: "index", label: "检索索引和向量", n: count(app, "select count(*) n from chunks where source_id", ids) },
-    { kind: "quote", label: "引用时留下的原文", n: count(app, "select count(*) n from cite_anchors where source_id", ids) },
-    { kind: "share", label: "分享链接里的快照", n: sharesOf(app, answers).length },
-    { kind: "decision", label: "判断记录", n: count(app, "select count(*) n from decisions where ref", [...runs, ...ids]) },
+    { kind: "note", label: "材料标注", n: await count(app, "select count(*) n from source_notes where source_id", ids) },
+    { kind: "index", label: "检索索引和向量", n: await count(app, "select count(*) n from chunks where source_id", ids) },
+    { kind: "quote", label: "引用时留下的原文", n: await count(app, "select count(*) n from cite_anchors where source_id", ids) },
+    { kind: "share", label: "分享链接里的快照", n: (await sharesOf(app, answers)).length },
+    { kind: "decision", label: "判断记录", n: await count(app, "select count(*) n from decisions where ref", [...runs, ...ids]) },
     { kind: "run", label: "读过它的运行记录", n: runs.length },
   ];
   return rows.filter((r) => r.n);
 }
 
 /** The share links whose snapshot was made for one of these answers. */
-export const sharesOf = (app: App, answers: string[]) => [...parts(answers)].flatMap((p) => all<{ id: string }>(app.db, `select id from shares where revoked_at is null and message_id in (${places(p.length)})`, ...p).map((r) => r.id));
+export const sharesOf = (app: App, answers: string[]) => seqFlatMap([...parts(answers)], async (p) => (await all<{ id: string }>(app.db, `select id from shares where revoked_at is null and message_id in (${places(p.length)})`, ...p)).map((r) => r.id));
 
 /** The runs known to have read it, from who wrote from it and which copy was read by whom: what the sweep starts from. */
-export function relatedRuns(app: App, plan: Pick<Plan, "targets" | "cited" | "runs">): Set<string> {
+export async function relatedRuns(app: App, plan: Pick<Plan, "targets" | "cited" | "runs">): Promise<Set<string>> {
   const out = new Set(plan.runs), ids = [...plan.targets.keys()];
   for (const c of plan.cited) if (c.runId) out.add(c.runId);
   for (const p of parts(ids)) for (const table of ["source_reads", "chat_reads", "decision_sweeps"])
-    for (const r of all<{ run_id: string | null }>(app.db, `select distinct run_id from ${table} where source_id in (${places(p.length)})`, ...p)) if (r.run_id) out.add(r.run_id);
+    for (const r of await all<{ run_id: string | null }>(app.db, `select distinct run_id from ${table} where source_id in (${places(p.length)})`, ...p)) if (r.run_id) out.add(r.run_id);
   return out;
 }
 
-function beyond(app: App, plan: Plan, others: number): Leftover[] {
+async function beyond(app: App, plan: Plan, others: number): Promise<Leftover[]> {
   const out: Leftover[] = [];
   const ids = [...plan.targets.keys()];
-  const copies = [...parts(ids)].reduce((n, p) => n + one<{ n: number }>(app.db, `select count(*) n from sources o where o.deleted_at is null and o.origin_key in (select origin_key from sources where origin_key is not null and id in (${places(p.length)}))`, ...p)!.n, 0) - ids.filter((id) => one(app.db, "select 1 from sources where id = ? and origin_key is not null", id)).length;
+  const copies = await seqReduce([...parts(ids)], async (n, p) => n + (await one<{ n: number }>(app.db, `select count(*) n from sources o where o.deleted_at is null and o.origin_key in (select origin_key from sources where origin_key is not null and id in (${places(p.length)}))`, ...p))!.n, 0) - (await seqFilter(ids, (id) => one(app.db, "select 1 from sources where id = ? and origin_key is not null", id))).length;
   if (copies > 0) out.push({ what: "copies", n: copies, where: "别人自己采的那份，由他们自己删" });
   const runs = [...new Set(plan.cited.flatMap((c) => (c.runId ? [c.runId] : [])))];
-  const sent = channelErasures().reduce((n, c) => n + c.sentBy(app, runs), 0);
+  const sent = await seqReduce(channelErasures(), async (n, c) => n + await c.sentBy(app, runs), 0);
   if (sent) out.push({ what: "sent", n: sent, where: "读过它的那几次运行已经发出去的消息" });
   if (others > 0) out.push({ what: "others", n: others, where: "写在别人名下或你看不到的空间里，由他们自己处理" });
   return [...out, ...elsewhere(app, plan.cited.some((c) => c.kind === "page"))];

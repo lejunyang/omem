@@ -46,11 +46,11 @@ function countPages(counts: PageCounts, refs: Iterable<string>, used: boolean) {
 }
 
 /** One pass over the indexed time range per PAGE_COUNTS_TTL; the writes below keep it current in between. */
-function recentPageCounts(app: App, at: number) {
+async function recentPageCounts(app: App, at: number) {
   const cached = pageCounts.get(app);
   if (cached && at >= cached.at && at - cached.at < PAGE_COUNTS_TTL) return cached.counts;
   const counts: PageCounts = new Map();
-  for (const row of iterate<{ results: string; opened: string; cited: string }>(app.db,
+  for await (const row of iterate<{ results: string; opened: string; cited: string }>(app.db,
     "select results, opened, cited from search_log where purpose = 'answer' and at >= ? and at <= ? and results like '%\"ref\":\"page:%'",
     new Date(at - UNOPENED_PAGE_DAYS * 86400_000).toISOString(), new Date(at).toISOString())) {
     const results: SearchResult[] = JSON.parse(row.results);
@@ -63,7 +63,7 @@ function recentPageCounts(app: App, at: number) {
 }
 
 /** Current knowledge pages only. For ranking, look up just this answer's candidates and spare exact matches. */
-export function unopenedWikiPages(app: App, at = Date.now(), search?: { hits: Hit[]; query: string }): ReadonlyMap<string, number> {
+export async function unopenedWikiPages(app: App, at = Date.now(), search?: { hits: Hit[]; query: string }): Promise<ReadonlyMap<string, number>> {
   const pages = new Map<string, number>();
   const query = search?.query.trim();
   let candidates: string[] | undefined;
@@ -73,10 +73,10 @@ export function unopenedWikiPages(app: App, at = Date.now(), search?: { hits: Hi
     candidates = search.hits.filter(h => h.type === "page" && h.title !== query && h.path !== query && h.id !== query).map(h => h.id);
     if (!candidates.length) return pages;
   }
-  const counts = recentPageCounts(app, at);
+  const counts = await recentPageCounts(app, at);
   const ids = (candidates ?? [...counts.keys()]).filter(id => (counts.get(id) ?? 0) >= UNOPENED_PAGE_MIN_SHOWS);
   if (!ids.length) return pages;
-  for (const id of wikiKnowledgePageIds(app, ids, query)) pages.set(id, counts.get(id)!);
+  for (const id of await wikiKnowledgePageIds(app, ids, query)) pages.set(id, counts.get(id)!);
   return pages;
 }
 
@@ -86,7 +86,7 @@ export function searchAside(app: App): boolean {
   return !!runId && !turns.get(app)?.has(runId);
 }
 
-type SearchObserver = { search(query: string): void; open(refs: string[]): void; cite(refs: string[]): void };
+type SearchObserver = { search(query: string): void; open(refs: string[]): unknown; cite(refs: string[]): unknown };
 const observers = new WeakMap<App, Map<string, SearchObserver>>();
 /** Only paired turns subscribe; disabled pairing adds no queries or retained records. */
 export function observeSearchRun(app: App, runId: string, observer: SearchObserver) {
@@ -98,14 +98,14 @@ export function observeSearchRun(app: App, runId: string, observer: SearchObserv
 
 export { isSearchAnswer };
 
-export function beginSearchLog(app: App, ctx: { id: string; kind: string; input: Record<string, unknown>; userId: string; spaceId: string | null }) {
+export async function beginSearchLog(app: App, ctx: { id: string; kind: string; input: Record<string, unknown>; userId: string; spaceId: string | null }) {
   const answers = isSearchAnswer(ctx.kind, ctx.input);
   if (!answers && !setOff(ctx.kind, ctx.input).origin) return;
   let map = turns.get(app);
   if (!map) turns.set(app, map = new Map());
   try {
-    const spaces = one<{ n: number }>(app.db, "select count(*) n from spaces where kind != 'worktree'")!.n;
-    const conversationId = conversationOfRun(app, ctx.id);
+    const spaces = (await one<{ n: number }>(app.db, "select count(*) n from spaces where kind != 'worktree'"))!.n;
+    const conversationId = await conversationOfRun(app, ctx.id);
     map.set(ctx.id, { userId: ctx.userId, spaceId: ctx.spaceId, spaces, recent: [], cited: new Set(), opened: new Set(), answers, uses: ctx.kind === "guest" ? null : { conversationId, texts: new Set(), opened: new Set() } });
   } catch (e) { warn(e); }
 }
@@ -124,13 +124,13 @@ export function searchResultRef(hit: Hit) {
 }
 
 /** What a search or a turn's opening chose from (candidates.ts), for the turns whose use is kept. */
-export function recordCandidates(app: App, kind: CandidateKind, shown: number, list: readonly Candidate[], runId: string | null | undefined = searchRun.getStore()) {
+export async function recordCandidates(app: App, kind: CandidateKind, shown: number, list: readonly Candidate[], runId: string | null | undefined = searchRun.getStore()) {
   if (!runId || !list.length || !turns.get(app)?.get(runId)?.uses) return;
-  try { keepCandidates(app, runId, kind, shown, list); } catch (e) { warn(e); }
+  try { await keepCandidates(app, runId, kind, shown, list); } catch (e) { warn(e); }
 }
 
 /** Called after retrieval: never reads the database or changes a result. */
-export function recordSearch(app: App, query: string, spaces: string[] | undefined, hits: Hit[]) {
+export async function recordSearch(app: App, query: string, spaces: string[] | undefined, hits: Hit[]) {
   const runId = searchRun.getStore();
   if (runId) observers.get(app)?.get(runId)?.search(query);
   const turn = runId ? turns.get(app)?.get(runId) : undefined;
@@ -138,7 +138,7 @@ export function recordSearch(app: App, query: string, spaces: string[] | undefin
   try {
     const id = randomUUID();
     const results: SearchResult[] = hits.slice(0, 10).map((h, i) => ({ kind: h.type, ref: searchResultRef(h), space: h.spaceId, rank: i + 1, score: h.score, via: h.via }));
-    run(app.db, `insert into search_log(id, at, run_id, user_id, purpose, query, query_hash, spaces, results, top_score)
+    await run(app.db, `insert into search_log(id, at, run_id, user_id, purpose, query, query_hash, spaces, results, top_score)
       values(?,?,?,?, 'answer',?,?,?,?,?)`, id, now(), runId, turn.userId, query.slice(0, 500), createHash("sha256").update(query).digest("hex"), spaces?.length ?? turn.spaces, JSON.stringify(results), hits[0]?.score ?? null);
     const refs = new Set(results.map(h => h.ref));
     const cached = pageCounts.get(app);
@@ -150,8 +150,8 @@ export function recordSearch(app: App, query: string, spaces: string[] | undefin
 }
 
 /** A page can open evidence returned as chunks: related contains its already loaded source refs. */
-export function recordSearchOpen(app: App, runId: string | null, ref: string, related: string[] = []) {
-  if (runId) observers.get(app)?.get(runId)?.open([ref, ...related]);
+export async function recordSearchOpen(app: App, runId: string | null, ref: string, related: string[] = []) {
+  if (runId) await observers.get(app)?.get(runId)?.open([ref, ...related]);
   const turn = runId ? turns.get(app)?.get(runId) : undefined;
   turn?.opened.add(ref);
   if (ref.startsWith("src:")) turn?.uses?.opened.add(ref.slice(4));
@@ -166,7 +166,7 @@ export function recordSearchOpen(app: App, runId: string | null, ref: string, re
     for (const [entry, matched] of matches) {
       if (matched.every(r => entry.opened.has(r))) continue;
       const opened = new Set([...entry.opened, ...matched]);
-      run(app.db, "update search_log set opened = ? where id = ?", JSON.stringify([...opened]), entry.id);
+      await run(app.db, "update search_log set opened = ? where id = ?", JSON.stringify([...opened]), entry.id);
       const cached = pageCounts.get(app);
       if (cached) countPages(cached.counts, matched, true);
       entry.opened = opened;
@@ -174,14 +174,14 @@ export function recordSearchOpen(app: App, runId: string | null, ref: string, re
     if (!matches.size) {
       const latest = turn.recent.at(-1)!;
       if (latest.other.has(ref)) return;
-      run(app.db, "update search_log set opened_other = opened_other + 1 where id = ?", latest.id);
+      await run(app.db, "update search_log set opened_other = opened_other + 1 where id = ?", latest.id);
       latest.other.add(ref);
     }
   } catch (e) { warn(e); }
 }
 
 /** Shares the assistant-message citation extraction, also used for a run's final output. */
-export function recordSearchCites(app: App, runId: string | null | undefined, text: string, spaceId?: string | null) {
+export async function recordSearchCites(app: App, runId: string | null | undefined, text: string, spaceId?: string | null) {
   const turn = runId ? turns.get(app)?.get(runId) : undefined;
   const observer = runId ? observers.get(app)?.get(runId) : undefined;
   if (!turn && !observer) return;
@@ -193,33 +193,33 @@ export function recordSearchCites(app: App, runId: string | null | undefined, te
       cited.add(`page:${target}`);
     }
     for (const ref of cited) turn?.cited.add(ref);
-    observer?.cite([...cited]);
+    await observer?.cite([...cited]);
   } catch (e) { warn(e); }
 }
 
-export function finishSearchLog(app: App, runId: string) {
+export async function finishSearchLog(app: App, runId: string) {
   const turn = turns.get(app)?.get(runId);
   if (!turn) return;
   try {
-    const output = one<{ output: string }>(app.db, "select output from runs where id = ?", runId)?.output;
+    const output = (await one<{ output: string }>(app.db, "select output from runs where id = ?", runId))?.output;
     // Parse JSON so the answer's newlines and quoted links are real text, rather than JSON escapes.
     const strings = (v: unknown): string[] => typeof v === "string" ? [v] : v && typeof v === "object" ? Object.values(v).flatMap(strings) : [];
-    if (output) for (const text of strings(JSON.parse(output))) recordSearchCites(app, runId, text);
+    if (output) for (const text of strings(JSON.parse(output))) await recordSearchCites(app, runId, text);
     const { uses } = turn, sources = [...turn.cited].flatMap(ref => ref.startsWith("src:") ? [ref.slice(4)] : []);
     if (uses) {
       const { problem = "", origin = null } = uses.about ?? {};
-      recordUses(app, { runId, userId: turn.userId, conversationId: uses.conversationId, origin, texts: [...(origin || !uses.texts.size ? [problem] : []), ...uses.texts], cited: sources, opened: [...uses.opened] });
-      settleCandidates(app, runId, turn.cited, turn.opened);
+      await recordUses(app, { runId, userId: turn.userId, conversationId: uses.conversationId, origin, texts: [...(origin || !uses.texts.size ? [problem] : []), ...uses.texts], cited: sources, opened: [...uses.opened] });
+      await settleCandidates(app, runId, turn.cited, turn.opened);
     }
     // Only citations of returned results count. Use the same intersection for storage and the cache.
     if (!turn.cited.size) return;
     const cited = new Set<string>();
-    tx(app.db, () => {
-      for (const row of all<{ id: string; results: string }>(app.db, "select id, results from search_log where run_id = ?", runId)) {
+    await tx(app.db, async () => {
+      for (const row of await all<{ id: string; results: string }>(app.db, "select id, results from search_log where run_id = ?", runId)) {
         const results: SearchResult[] = JSON.parse(row.results);
         const matched = new Set(results.map(h => h.ref).filter(ref => turn.cited.has(ref)));
         if (!matched.size) continue;
-        run(app.db, "update search_log set cited = ? where id = ?", JSON.stringify([...matched]), row.id);
+        await run(app.db, "update search_log set cited = ? where id = ?", JSON.stringify([...matched]), row.id);
         for (const ref of matched) cited.add(ref);
       }
     });
@@ -230,9 +230,9 @@ export function finishSearchLog(app: App, runId: string) {
 }
 
 /** One indexed batch per hourly cleanup, put into the archive first (search-archive.ts); leaves time for other work between batches. */
-export function pruneSearchLog(app: App, at = Date.now()) {
-  const rows = all<{ id: string; at: string }>(app.db, "select * from search_log where at < ? order by at limit 2000", runDataSince(at));
+export async function pruneSearchLog(app: App, at = Date.now()) {
+  const rows = await all<{ id: string; at: string }>(app.db, "select * from search_log where at < ? order by at limit 2000", runDataSince(at));
   archiveSearches(app, rows);
-  tx(app.db, () => { for (const r of rows) run(app.db, "delete from search_log where id = ?", r.id); });
+  await tx(app.db, async () => { for (const r of rows) await run(app.db, "delete from search_log where id = ?", r.id); });
   return rows.length;
 }

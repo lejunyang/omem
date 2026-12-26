@@ -21,8 +21,8 @@ const MAX_ASKS = 8;
 const MATERIAL_CHARS = 11_000;
 
 /** 会不会考这一页：目录说明页和案例不考；只重写被删依据那几段的运行不考（别的段落改不了）。 */
-export const examines = (ctx: RunContext, slug: string, kind: string) =>
-  !isIndex(slug, kind) && kind !== "case" && !ctx.run.input.erased && decisionReady(ctx.app, "wiki-exam");
+export const examines = async (ctx: RunContext, slug: string, kind: string) =>
+  !isIndex(slug, kind) && kind !== "case" && !ctx.run.input.erased && await decisionReady(ctx.app, "wiki-exam");
 
 /** 写作任务里预先告诉写作者的那句话。 */
 export const EXAM_NOTICE = "交稿后会先拿计划里的问题考这一页，第一个问题在开头两三句就要答上。";
@@ -61,11 +61,11 @@ function reviseTask(draft: Draft, missed: string[], headQuestion: string | null)
 
 /** 第一遍：拿计划里的问题考这次运行留下的草稿。不考这一页，或者没考成时是空的。 */
 export async function firstExam(ctx: RunContext, brief: PageBrief) {
-  const draft = draftOf(ctx.app, ctx.run.id)!, spaceId = ctx.run.spaceId!;
-  if (!examines(ctx, draft.slug, draft.kind)) return null;
+  const draft = (await draftOf(ctx.app, ctx.run.id))!, spaceId = ctx.run.spaceId!;
+  if (!await examines(ctx, draft.slug, draft.kind)) return null;
   // 不用这次交稿带的问法：那是照着自己写的内容出的。
   const existed = pageExists(ctx.app, spaceId, brief.slug);
-  const before = existed ? readPage(ctx.app, spaceId, brief.slug).meta.asks ?? [] : [];
+  const before = existed ? (await readPage(ctx.app, spaceId, brief.slug)).meta.asks ?? [] : [];
   const questions = [...new Set([brief.question, ...brief.asks ?? [], ...before].map((q) => q.trim()))].filter(Boolean).slice(0, MAX_ASKS);
   const whole = await ask(ctx, draft.title, draft.body, questions);
   const head = whole && await ask(ctx, draft.title, draft.body.split(/^## /m)[0], questions.slice(0, 1));
@@ -77,7 +77,7 @@ export async function firstExam(ctx: RunContext, brief: PageBrief) {
  * 第一次问、改写、再问各是一个阶段，重启接着跑不重复。
  */
 export async function examPage<R extends { skipped: unknown }>(ctx: RunContext, brief: PageBrief, writer: (task: string, stage: string) => Promise<R>, stage: Stage): Promise<{ exam?: PageExam; reply?: R }> {
-  const draft = draftOf(ctx.app, ctx.run.id)!;
+  const draft = (await draftOf(ctx.app, ctx.run.id))!;
   const first = await stage("wiki/exam/ask", "Wiki 考页面", () => firstExam(ctx, brief));
   if (!first) return {};
   const { asked, missed, head, question, existed } = first;
@@ -88,7 +88,7 @@ export async function examPage<R extends { skipped: unknown }>(ctx: RunContext, 
   if (reply.skipped) return { reply };
   const left = await stage("wiki/exam/again", "Wiki 考页面（改后）", async () => {
     if (!missed.length) return [];
-    const now = draftOf(ctx.app, ctx.run.id)!;
+    const now = (await draftOf(ctx.app, ctx.run.id))!;
     // 写作者从问法里去掉的不再考：规划时写的不能这样绕过。
     const asked = missed.filter((q) => !now.replaceAsks || q === question || brief.asks?.includes(q) || now.asks?.includes(q));
     const answered = asked.length ? await ask(ctx, now.title, now.body, asked) : [];

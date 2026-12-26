@@ -1,3 +1,4 @@
+import { seqFilter } from "../../core/seq.ts";
 import { caseInputsOn, caseSite } from "./injection.ts";
 import { intakeEnabled, requireIntake } from "./enabled.ts";
 import type { App } from "../../core/app.ts";
@@ -42,23 +43,23 @@ type CaseRow = { id: string; decision: string | null; reason: string | null; ask
 const caseSource = (c: ListenContext) => (c.kind === "item" ? "item" : c.kind === "default" ? "mention" : "watch");
 
 /** A case of this 关注 (reply_samples): what was asked, what the assistant drafted or posted. */
-export function recordCase(app: App, c: ListenContext, x: { chatId: string; chatName: string; runId: string | null; asker?: string; ask: string; replyTo?: string; draft?: string; decision?: "auto" | "quiet"; final?: string; replyId?: string; reason?: string }) {
+export async function recordCase(app: App, c: ListenContext, x: { chatId: string; chatName: string; runId: string | null; asker?: string; ask: string; replyTo?: string; draft?: string; decision?: "auto" | "quiet"; final?: string; replyId?: string; reason?: string }) {
   requireIntake();
   const id = newId("rs");
   const at = now();
-  run(
+  await run(
     app.db,
     `insert into reply_samples(id,handle_run,channel,chat_id,chat_kind,chat_name,asker_name,ask,message_ids,last_ms,draft,decision,final,reason,decided_at,created_at,context_id,source,reply_id,user_id)
      values(?,?,'lark',?,'group',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     id, x.runId, x.chatId, x.chatName, x.asker ?? "", x.ask, JSON.stringify(x.replyTo ? [x.replyTo] : []), Date.now(), x.draft ?? null,
     x.decision ?? null, x.final ?? null, x.reason ?? null, x.decision ? at : null, at, c.id, caseSource(c), x.replyId ?? null, c.userId,
   );
-  if (x.runId) run(app.db, "update reply_samples set checked = ? where id = ?", checkedOf(app, x.runId), id);
+  if (x.runId) await run(app.db, "update reply_samples set checked = ? where id = ?", await checkedOf(app, x.runId), id);
   return id;
 }
 
-function decideCase(app: App, id: string, decision: "sent" | "edited" | "dropped" | "disliked", patch: { final?: string | null; reason?: string | null; replyId?: string | null } = {}) {
-  run(app.db, "update reply_samples set decision = ?, final = coalesce(?, final), reason = coalesce(?, reason), reply_id = coalesce(?, reply_id), decided_at = ? where id = ?", decision, patch.final ?? null, patch.reason ?? null, patch.replyId ?? null, now(), id);
+async function decideCase(app: App, id: string, decision: "sent" | "edited" | "dropped" | "disliked", patch: { final?: string | null; reason?: string | null; replyId?: string | null } = {}) {
+  await run(app.db, "update reply_samples set decision = ?, final = coalesce(?, final), reason = coalesce(?, reason), reply_id = coalesce(?, reply_id), decided_at = ? where id = ?", decision, patch.final ?? null, patch.reason ?? null, patch.replyId ?? null, now(), id);
 }
 
 // Replies only: whether to go into a meeting (source 'meeting', listen-meetings.ts) is no draft decision.
@@ -66,9 +67,9 @@ const casesOf = (app: App, c: ListenContext, limit: number) =>
   all<CaseRow>(app.db, "select id, decision, reason, ask, asker_name, draft, final, owner_reply, verdict, note, scene, created_at, decided_at, reply_id from reply_samples where context_id = ? and source != 'meeting' order by created_at desc limit ?", c.id, limit);
 
 /** The 关注 a run handles (its conversation is a 关注's), or null. */
-export function contextOfRun(app: App, runId: string | null | undefined): ListenContext | null {
+export async function contextOfRun(app: App, runId: string | null | undefined): Promise<ListenContext | null> {
   if (!runId) return null;
-  const conv = one<{ c: string | null }>(app.db, "select coalesce(json_extract(input, '$.conversationId'), json_extract(input, '$.threadId')) c from runs where id = ?", runId)?.c;
+  const conv = (await one<{ c: string | null }>(app.db, "select coalesce(json_extract(input, '$.conversationId'), json_extract(input, '$.threadId')) c from runs where id = ?", runId))?.c;
   return contextOfConversation(app, conv);
 }
 
@@ -82,18 +83,18 @@ function eventIds(meta: Record<string, unknown>) {
   return ids.map(id => id.replace(/^lark:/, ""));
 }
 
-export function replyUser(app: App, c: ListenContext) {
-  return c.knobs.forMember ? extensions("situationReply")[0]?.member(app, c.id) ?? c.userId : c.userId;
+export async function replyUser(app: App, c: ListenContext) {
+  return c.knobs.forMember ? await extensions("situationReply")[0]?.member(app, c.id) ?? c.userId : c.userId;
 }
 
 /** 批次通过预筛后计一次深查。快看转交时已经计过，本人点的“接着查”、在跟的问题和直接提问各走原路。 */
-export function watchDeepLimit(app: App, conversationId: string, messages: ThreadMessage[]) {
+export async function watchDeepLimit(app: App, conversationId: string, messages: ThreadMessage[]) {
   if (app.config.firstLook.ladder === "legacy") return null;
-  const c = contextOfConversation(app, conversationId);
+  const c = await contextOfConversation(app, conversationId);
   if (!c || c.kind === "default") return null;
   if (messages.some(({ meta }) => meta.firstLookRequested || meta.firstLook || meta.recheck)) return null;
   if (c.kind === "situation" && !messages.every(({ meta }) => meta.situationEvent || meta.situationWatch || meta.situationOwnerMoves)) return null;
-  return takeLadder(app, replyUser(app, c), "batch") ? null : "今天的深查次数已到上限";
+  return await takeLadder(app, await replyUser(app, c), "batch") ? null : "今天的深查次数已到上限";
 }
 
 function claimsFor(app: App, c: ListenContext, meta: Record<string, unknown>, userId: string) {
@@ -104,16 +105,16 @@ function claimsFor(app: App, c: ListenContext, meta: Record<string, unknown>, us
 }
 
 // 混合批次只把能答的消息交给这一轮。整批都让位时，照常读和记事项，发送工具看同一份认领。
-export function prepareWatchBatch(app: App, conversationId: string, messages: ThreadMessage[]): ThreadMessage[] {
+export async function prepareWatchBatch(app: App, conversationId: string, messages: ThreadMessage[]): Promise<ThreadMessage[]> {
   if (!singleReply(app) || !messages.some(m => typeof m.meta.speaker === "string")) return messages;
-  const c = contextOfConversation(app, conversationId);
+  const c = await contextOfConversation(app, conversationId);
   if (!c || c.kind === "default") return messages;
-  const userId = replyUser(app, c);
-  const mine = messages.filter(({ meta }) => {
+  const userId = await replyUser(app, c);
+  const mine = await seqFilter(messages, async ({ meta }) => {
     const claims = claimsFor(app, c, meta, userId);
-    const blocked = claims.filter(claim => claim.blocked);
+    const blocked = await seqFilter(claims, claim => claim.blocked());
     if (c.kind === "situation" || (c.knobs.reply !== "none" && !meta.lead)) {
-      for (const claim of blocked) claim.skip();
+      for (const claim of blocked) await claim.skip();
     }
     return !claims.length || blocked.length < claims.length;
   });
@@ -121,57 +122,57 @@ export function prepareWatchBatch(app: App, conversationId: string, messages: Th
 }
 
 /** 发给群或本人前，按本轮原消息读认领，含运行中并入的消息。 */
-export function watchRunClaims(app: App, r: Run, target: { chatId?: string; replyTo?: string }): ReturnType<typeof messageClaims>[] {
-  const c = contextOfConversation(app, r.input.conversationId as string);
+export async function watchRunClaims(app: App, r: Run, target: { chatId?: string; replyTo?: string }): Promise<ReturnType<typeof messageClaims>[]> {
+  const c = await contextOfConversation(app, r.input.conversationId as string);
   if (!c || c.kind === "default") return [];
-  const userId = replyUser(app, c);
-  const batch = messagesById(app, c.conversationId!, [...((r.input.messageIds as string[] | undefined) ?? []), ...((r.output.steered as string[] | undefined) ?? [])]);
+  const userId = await replyUser(app, c);
+  const batch = await messagesById(app, c.conversationId!, [...((r.input.messageIds as string[] | undefined) ?? []), ...((r.output.steered as string[] | undefined) ?? [])]);
   const claims = batch.filter(m => !target.chatId || c.kind === "situation" || m.meta.chatId === target.chatId).flatMap(m => claimsFor(app, c, m.meta, userId));
   if (target.replyTo && !claims.some(q => q.messageId === target.replyTo))
     claims.push(messageClaims(app, { channel: "lark", messageId: target.replyTo, userId, entry: c.kind === "situation" ? "situation" : "watch" }));
   return claims;
 }
 
-export function noteBatchVerdict(app: App, c: ListenContext, batch: { meta: Record<string, unknown> }[], stage: string, verdict: HandlingVerdict | null, runId?: string) {
+export async function noteBatchVerdict(app: App, c: ListenContext, batch: { meta: Record<string, unknown> }[], stage: string, verdict: HandlingVerdict | null, runId?: string) {
   const actor = c.kind === "situation" ? "situation" : "watch";
   const quiet = actor === "watch" && verdict === "quiet" && (stage === "stay_quiet" || stage === "triage") && singleReply(app);
   for (const { meta } of batch) {
-    for (const event of eventIds(meta)) noteVerdict(app, { event, actor, stage, verdict, runId, by: c.id });
+    for (const event of eventIds(meta)) await noteVerdict(app, { event, actor, stage, verdict, runId, by: c.id });
     if (quiet && (meta.rule || c.knobs.reply !== "none" && !meta.lead)) {
-      for (const claim of claimsFor(app, c, meta, c.userId)) claim.skip();
+      for (const claim of claimsFor(app, c, meta, c.userId)) await claim.skip();
     }
   }
 }
 
 /** 指定回复对象时只记这一条。整批的通知和发到群里的结论记在本轮读到的消息上。 */
-export function noteBatchAction(app: App, r: Run, verdict: "notify" | "answered" | null, replies: { messageId: string }[], target?: { chatId: string; replyTo?: string }) {
+export async function noteBatchAction(app: App, r: Run, verdict: "notify" | "answered" | null, replies: { messageId: string }[], target?: { chatId: string; replyTo?: string }) {
   if (r.kind !== "ask") return;
-  const c = contextOfConversation(app, r.input.conversationId as string);
+  const c = await contextOfConversation(app, r.input.conversationId as string);
   if (!c || c.kind === "default") return;
   if (target?.replyTo || replies.length) {
     const events = target?.replyTo ? [target.replyTo] : replies.map(q => q.messageId);
-    for (const event of events) noteVerdict(app, { event, actor: c.kind === "situation" ? "situation" : "watch", stage: target ? "reply" : "notify", verdict, runId: r.id, by: c.id });
+    for (const event of events) await noteVerdict(app, { event, actor: c.kind === "situation" ? "situation" : "watch", stage: target ? "reply" : "notify", verdict, runId: r.id, by: c.id });
   } else {
-    const batch = messagesById(app, c.conversationId!, r.input.messageIds)
+    const batch = (await messagesById(app, c.conversationId!, r.input.messageIds))
       .filter(m => !target || c.kind === "situation" || m.meta.chatId === target.chatId);
-    noteBatchVerdict(app, c, batch, target ? "reply" : "notify", verdict, r.id);
+    await noteBatchVerdict(app, c, batch, target ? "reply" : "notify", verdict, r.id);
   }
 }
 
-function chatName(app: App, chatId: string) {
-  return one<{ title: string }>(app.db, "select title from sources where uri = ? and deleted_at is null limit 1", `lark:${chatId}`)?.title
-    ?? one<{ name: string }>(app.db, "select name from lark_cursors where chat_id = ?", chatId)?.name ?? chatId;
+async function chatName(app: App, chatId: string) {
+  return (await one<{ title: string }>(app.db, "select title from sources where uri = ? and deleted_at is null limit 1", `lark:${chatId}`))?.title
+    ?? (await one<{ name: string }>(app.db, "select name from lark_cursors where chat_id = ?", chatId))?.name ?? chatId;
 }
 
 /** A card only the owner sees: ephemeral in that group when they are in it, else in their private chat. */
 export async function ownerCard(app: App, chatId: string | null, card: Record<string, unknown>, purpose: string, payload: Record<string, unknown>, conversationId: string | null, runId: string | null = null) {
   const cards = intakeCards();
   if (!cards) throw new HttpError(400, "主机器人还不知道你是谁，没法发只给你看的卡片");
-  return cards.ownerCard(app, hostAccount(app).userId, chatId, card, purpose, payload, conversationId, runId);
+  return cards.ownerCard(app, (await hostAccount(app)).userId, chatId, card, purpose, payload, conversationId, runId);
 }
 
 /** Who a 关注's cards and notes speak to: 本人, or the member by name. */
-const whose = (app: App, c: Pick<ListenContext, "userId">) => (c.userId === hostAccount(app).userId ? "本人" : userName(app, c.userId));
+const whose = async (app: App, c: Pick<ListenContext, "userId">) => (c.userId === (await hostAccount(app)).userId ? "本人" : await userName(app, c.userId));
 
 const lines = (s: unknown) => String(s ?? "").split(/\n+/).map((x) => x.replace(/^\s*[-*•\d.、）)]+\s*/, "").trim()).filter(Boolean);
 const listMd = (xs: string[]) => xs.map((x) => `- ${x}`).join("\n") || "（没写）";
@@ -189,8 +190,8 @@ export function briefText(c: Pick<ListenContext, "brief">) {
 }
 
 /** The owner's latest decisions on this 关注's replies, newest last, for the handler and the screening. */
-export function lessonsText(app: App, c: ListenContext, limit = 10) {
-  const rows = casesOf(app, c, limit).filter((d) => d.decision || d.owner_reply || d.verdict).reverse();
+export async function lessonsText(app: App, c: ListenContext, limit = 10) {
+  const rows = (await casesOf(app, c, limit)).filter((d) => d.decision || d.owner_reply || d.verdict).reverse();
   if (!rows.length) return "";
   const said = (d: CaseRow) => {
     const to = d.ask ? `回 ${truncate(`${d.asker_name ? `${d.asker_name}：` : ""}${d.ask}`, 60)}` : "";
@@ -212,9 +213,9 @@ export const VERDICTS = { "should-reply": "该回", "should-not": "不该回", w
 export type Verdict = keyof typeof VERDICTS;
 
 /** Corrections since the brief was written: enough of them and the handler is asked to redraft it. */
-export function correctionsSinceBrief(app: App, c: ListenContext) {
+export async function correctionsSinceBrief(app: App, c: ListenContext) {
   const since = c.brief?.at ?? "";
-  return one<{ n: number }>(app.db, "select count(*) n from reply_samples where context_id = ? and source != 'meeting' and coalesce(decided_at, created_at) > ? and (decision in ('dropped','edited','disliked') or verdict is not null)", c.id, since)?.n ?? 0;
+  return (await one<{ n: number }>(app.db, "select count(*) n from reply_samples where context_id = ? and source != 'meeting' and coalesce(decided_at, created_at) > ? and (decision in ('dropped','edited','disliked') or verdict is not null)", c.id, since))?.n ?? 0;
 }
 
 /** The lessons listen-coach wrote for this 关注 (a work file), for the handler and the screening. */
@@ -236,12 +237,12 @@ export type WatchExperience = { cases: string; playbook: string; lessons: string
 export async function watchExperience(app: App, c: ListenContext, about: { text: string; askerName?: string | null; chatId?: string | null }, reader?: { userId: string; readable: readonly string[] | null; runId?: string | null }): Promise<WatchExperience> {
   const empty = { cases: "", playbook: "", lessons: "", picked: { context: c.id, cases: [], playbook: false, lessons: 0 } };
   if (!caseInputsOn()) return empty;
-  const readable = reader ? reader.readable : accessibleSpaces(app, c.userId);
+  const readable = reader ? reader.readable : await accessibleSpaces(app, c.userId);
   if (readable && !readable.includes(c.spaceId ?? personalSpaceId(c.userId))) return empty;
-  const site = caseSite(app, reader?.userId ?? c.userId, c.spaceId, readable, reader?.runId);
-  const cases = site.turnNear({ contextId: c.id, askerName: about.askerName ?? null, chatId: about.chatId ?? null, text: about.text });
-  const playbook = site.turnBook(c);
-  const lessons = lessonsText(app, c, WATCH_EXPERIENCE.lessons);
+  const site = await caseSite(app, reader?.userId ?? c.userId, c.spaceId, readable, reader?.runId);
+  const cases = await site.turnNear({ contextId: c.id, askerName: about.askerName ?? null, chatId: about.chatId ?? null, text: about.text });
+  const playbook = await site.turnBook(c);
+  const lessons = await lessonsText(app, c, WATCH_EXPERIENCE.lessons);
   return { cases: cases.text, playbook, lessons, picked: { context: c.id, cases: cases.ids, playbook: !!playbook, lessons: lessons ? lessons.split("\n").length - 1 : 0 } };
 }
 
@@ -256,10 +257,10 @@ export async function directExperience(app: App, p: { chatId: string; text: stri
   if (!caseInputsOn()) return null;
   if (p.guest || !p.chatId) return null;
   const { contextsOfChat } = await import("./listen.ts");
-  const allowed = p.readable === undefined ? accessibleSpaces(app, p.userId) : p.readable;
+  const allowed = p.readable === undefined ? await accessibleSpaces(app, p.userId) : p.readable;
   // The one that answers in the group first (as for a message's lead), then the others.
   // The owner's 关注, and the asker's own: what a member's 关注 learned from his drafts is his.
-  const ctxs = contextsOfChat(app, p.chatId).filter((c) => c.kind !== "default" && (c.userId === hostAccount(app).userId || c.userId === p.userId) && (!allowed || (c.spaceId && allowed.includes(c.spaceId))))
+  const ctxs = (await seqFilter(await contextsOfChat(app, p.chatId), async (c) => c.kind !== "default" && (c.userId === (await hostAccount(app)).userId || c.userId === p.userId) && (!allowed || (c.spaceId && allowed.includes(c.spaceId)))))
     .sort((a, b) => Number(b.knobs.reply !== "none") - Number(a.knobs.reply !== "none"));
   for (const c of ctxs) {
     const x = await watchExperience(app, c, { text: p.text, askerName: p.askerName, chatId: p.chatId }, { userId: p.userId, readable: allowed, runId: p.runId });
@@ -278,7 +279,7 @@ export async function directExperience(app: App, p: { chatId: string; text: stri
 /** Send the brief to the owner to confirm (a new 关注, or the handler redrafted it). */
 export async function askBrief(app: App, contextId: string, revised: boolean) {
   if (!intakeEnabled()) return null;
-  const c = getContext(app, contextId);
+  const c = await getContext(app, contextId);
   if (!c?.brief) return null;
   return postIntakeQuestion(app, watchBriefQuestion(c, revised), c.chats[0] ?? null);
 }
@@ -287,12 +288,12 @@ export async function askBrief(app: App, contextId: string, revised: boolean) {
 export async function decideBrief(app: App, p: { contextId: string; at: string }, act: string, form: Record<string, unknown> | null, by: string) {
   requireIntake();
   const decided = { by, at: now(), timeZone: app.config.timezone };
-  const c = getContext(app, p.contextId);
+  const c = await getContext(app, p.contextId);
   if (!c || c.status !== "active") return intakeCards()!.render("watch-brief-result", { title: "已经不关注了", decided: { ...decided, verdict: "这张卡片过期了" } });
   if (c.brief?.at !== p.at) return intakeCards()!.render("watch-brief-result", { title: "关注说明已经变更", decided: { ...decided, verdict: "这张卡片过期了" } });
   if (act === "stop") {
-    saveContext(app, { id: c.id, kind: c.kind, status: "paused" });
-    audit(app, c.userId, "lark.watch.stop", c.id, {});
+    await saveContext(app, { id: c.id, kind: c.kind, status: "paused" });
+    await audit(app, c.userId, "lark.watch.stop", c.id, {});
     return intakeCards()!.render("watch-brief-result", { title: `不再关注「${c.name}」`, decided: { ...decided, verdict: "不关注了" } });
   }
   if (!form) throw new HttpError(400, "没有收到填写的内容");
@@ -303,8 +304,8 @@ export async function decideBrief(app: App, p: { contextId: string; at: string }
     at: c.brief?.at ?? now(),
     confirmedAt: now(),
   };
-  const next = saveContext(app, { id: c.id, kind: c.kind, brief });
-  if (c.conversationId) addMessage(app, c.conversationId, "user", `（${whose(app, c)}确认了关注说明）\n${briefText(next)}`, null, { command: true });
+  const next = await saveContext(app, { id: c.id, kind: c.kind, brief });
+  if (c.conversationId) await addMessage(app, c.conversationId, "user", `（${await whose(app, c)}确认了关注说明）\n${briefText(next)}`, null, { command: true });
   return intakeCards()!.render("watch-brief-result", { c: next, brief, title: `按这个关注「${c.name}」`, decided: { ...decided, verdict: "确认" } });
 }
 
@@ -318,9 +319,9 @@ function withText(c: Content, text: string): Content {
 }
 
 /** What a reply answers: the group message it replies to, its speaker and text, and how it was marked. */
-export function askOf(app: App, c: ListenContext, replyTo: string | undefined) {
+export async function askOf(app: App, c: ListenContext, replyTo: string | undefined) {
   if (!replyTo || !c.conversationId) return undefined;
-  const m = one<{ text: string; meta: string }>(app.db, "select text, meta from messages where conversation_id = ? and json_extract(meta, '$.externalId') = ? limit 1", c.conversationId, replyTo);
+  const m = await one<{ text: string; meta: string }>(app.db, "select text, meta from messages where conversation_id = ? and json_extract(meta, '$.externalId') = ? limit 1", c.conversationId, replyTo);
   if (!m) return undefined;
   const meta = json<{ speaker?: string; toOwner?: boolean; lead?: string; leadName?: string }>(m.meta, {});
   return { who: String(meta.speaker ?? ""), text: truncate(m.text.replace(/\n（飞书消息[\s\S]*$/, "").replace(/\s+/g, " "), 200), toOwner: !!meta.toOwner, lead: meta.lead, leadName: meta.leadName };
@@ -330,13 +331,13 @@ export function askOf(app: App, c: ListenContext, replyTo: string | undefined) {
  * Before a 关注's handler posts in a group: another 关注 leads on that message (the most specific one that
  * replies), or replied to it already. Returns why not, or null to go on; claims the message otherwise.
  */
-export function claimReply(app: App, c: ListenContext, replyTo: string | undefined) {
+export async function claimReply(app: App, c: ListenContext, replyTo: string | undefined) {
   if (!replyTo) return null;
-  const a = askOf(app, c, replyTo);
-  if (a?.lead && a.lead !== c.id && getContext(app, a.lead)?.status === "active") return `这条消息由关注「${a.leadName ?? a.lead}」负责回复，你这里不用在群里再回；有它没有的发现，用 notify 告诉本人`;
-  const held = one<{ rule: string }>(app.db, "select rule from handled_messages where channel = 'listen-reply' and message_id = ?", replyTo);
-  if (held && held.rule !== c.id) return `关注「${getContext(app, held.rule)?.name ?? held.rule}」已经回了这条消息，不用再回`;
-  run(app.db, "insert or ignore into handled_messages(channel,message_id,rule,at) values('listen-reply',?,?,?)", replyTo, c.id, now());
+  const a = await askOf(app, c, replyTo);
+  if (a?.lead && a.lead !== c.id && (await getContext(app, a.lead))?.status === "active") return `这条消息由关注「${a.leadName ?? a.lead}」负责回复，你这里不用在群里再回；有它没有的发现，用 notify 告诉本人`;
+  const held = await one<{ rule: string }>(app.db, "select rule from handled_messages where channel = 'listen-reply' and message_id = ?", replyTo);
+  if (held && held.rule !== c.id) return `关注「${(await getContext(app, held.rule))?.name ?? held.rule}」已经回了这条消息，不用再回`;
+  await run(app.db, "insert or ignore into handled_messages(channel,message_id,rule,at) values('listen-reply',?,?,?)", replyTo, c.id, now());
   return null;
 }
 
@@ -344,28 +345,28 @@ export function claimReply(app: App, c: ListenContext, replyTo: string | undefin
  * The reply goes as a draft whatever the mode: the 关注 is on drafts, it answers something put to the owner
  * and `ownerAsks` says draft, or it is a member's 关注 (his replies always go to him first: listen-member.ts).
  */
-export function mustDraft(app: App, c: ListenContext, replyTo: string | undefined) {
-  if (c.knobs.reply !== "auto" || c.userId !== hostAccount(app).userId) return true;
-  return c.knobs.ownerAsks === "draft" && !!askOf(app, c, replyTo)?.toOwner;
+export async function mustDraft(app: App, c: ListenContext, replyTo: string | undefined) {
+  if (c.knobs.reply !== "auto" || c.userId !== (await hostAccount(app)).userId) return true;
+  return c.knobs.ownerAsks === "draft" && !!(await askOf(app, c, replyTo))?.toOwner;
 }
 
 /** A reply the handler of a 关注 wants to post, as a draft card for the owner. Text replies only. */
 export async function draftWatchReply(app: App, d: { contextId: string; chatId: string; runId: string | null; target: Target; content: Content; delivery?: Delivery }) {
   requireIntake();
   if (!intakeCards()) return null;
-  const c = requireContext(app, d.contextId);
+  const c = await requireContext(app, d.contextId);
   const text = textOf(d.content);
-  const a = askOf(app, c, d.target.replyTo);
+  const a = await askOf(app, c, d.target.replyTo);
   const ask = a ? `${a.who ? `${a.who}：` : ""}${a.text}` : undefined;
-  const caseId = recordCase(app, c, { chatId: d.chatId, chatName: chatName(app, d.chatId), runId: d.runId, asker: a?.who, ask: a?.text ?? "", replyTo: d.target.replyTo, draft: text });
+  const caseId = await recordCase(app, c, { chatId: d.chatId, chatName: await chatName(app, d.chatId), runId: d.runId, asker: a?.who, ask: a?.text ?? "", replyTo: d.target.replyTo, draft: text });
   const payload: WatchDraft = { ...d, caseId, draft: text, ask };
-  await postIntakeQuestion(app, watchDraftQuestion(c, payload, chatName(app, d.chatId), streak(app, c)), d.chatId);
+  await postIntakeQuestion(app, watchDraftQuestion(c, payload, await chatName(app, d.chatId), await streak(app, c)), d.chatId);
 }
 
 /** Drafts sent unchanged since the last correction or the last time the owner was asked. */
-function streak(app: App, c: ListenContext) {
+async function streak(app: App, c: ListenContext) {
   let n = 0;
-  for (const d of casesOf(app, c, 50)) {
+  for (const d of await casesOf(app, c, 50)) {
     if (c.knobs.promoteAskedAt && (d.decided_at ?? d.created_at) <= c.knobs.promoteAskedAt) break;
     if (d.decision === "sent") n++;
     else if (d.decision && d.decision !== "auto" && d.decision !== "quiet") break;
@@ -379,22 +380,22 @@ export async function decideWatchDraft(app: App, p: WatchDraft, act: string, edi
   const cards = intakeCards();
   if (!cards) throw new HttpError(400, "没有配置飞书");
   const decided = { by, at: now(), timeZone: app.config.timezone };
-  const c = getContext(app, p.contextId);
+  const c = await getContext(app, p.contextId);
   const conv = c?.conversationId ?? null;
   const dropped = act === "drop" || act.startsWith("drop:");
   const text = (edited ?? p.draft).trim();
   if (dropped || !text) {
     const reason = act.slice(5) || null;
-    decideCase(app, p.caseId, "dropped", { reason });
+    await decideCase(app, p.caseId, "dropped", { reason });
     const why = reason && reason in WATCH_DROP_REASONS ? WATCH_DROP_REASONS[reason as DropReason] : "";
-    if (conv) addMessage(app, conv, "user", `（${c ? whose(app, c) : "本人"}没发这条草稿${why ? `：${why}` : ""}）\n${truncate(p.draft, 400)}`, null, { command: true });
+    if (conv) await addMessage(app, conv, "user", `（${c ? await whose(app, c) : "本人"}没发这条草稿${why ? `：${why}` : ""}）\n${truncate(p.draft, 400)}`, null, { command: true });
     return cards.render("watch-draft-result", { text: p.draft, sent: false, decided: { ...decided, verdict: why ? `决定不发（${why}）` : "决定不发" } });
   }
   const unchanged = text === p.draft.trim();
   const sent = await cards.deliver({ ...p.target, runId: p.runId, conversationId: conv }, unchanged ? p.content : withText(p.content, text), p.delivery);
-  decideCase(app, p.caseId, unchanged ? "sent" : "edited", { final: unchanged ? null : text, replyId: sent.messageId });
-  const by_ = c ? whose(app, c) : "本人";
-  if (conv) addMessage(app, conv, "user", unchanged ? `（${by_}确认，草稿已发出）` : `（${by_}改过后发出）\n${truncate(text, 400)}`, null, { command: true });
+  await decideCase(app, p.caseId, unchanged ? "sent" : "edited", { final: unchanged ? null : text, replyId: sent.messageId });
+  const by_ = c ? await whose(app, c) : "本人";
+  if (conv) await addMessage(app, conv, "user", unchanged ? `（${by_}确认，草稿已发出）` : `（${by_}改过后发出）\n${truncate(text, 400)}`, null, { command: true });
   if (unchanged && c) await maybeAskPromotion(app, c.id).catch((e) => console.warn(`[omem] 关注回复升档询问失败：${(e as Error).message}`));
   return cards.render("watch-draft-result", { text, sent: true, decided: { ...decided, verdict: unchanged ? "确认发送" : "改过后发送" } });
 }
@@ -402,47 +403,47 @@ export async function decideWatchDraft(app: App, p: WatchDraft, act: string, edi
 /** Enough drafts sent as they were: ask once whether this 关注's replies may go out by themselves. */
 export async function maybeAskPromotion(app: App, contextId: string) {
   if (!intakeEnabled()) return null;
-  const c = getContext(app, contextId);
+  const c = await getContext(app, contextId);
   // A member's 关注 stays on drafts (listen-member.ts): nothing to promote it to.
-  if (!c || c.userId !== hostAccount(app).userId || c.knobs.reply !== "draft" || streak(app, c) < c.knobs.promoteAfter) return false;
+  if (!c || c.userId !== (await hostAccount(app)).userId || c.knobs.reply !== "draft" || await streak(app, c) < c.knobs.promoteAfter) return false;
   if (!c.knobs.wantsAuto && c.knobs.promoteAskedAt && Date.now() - Date.parse(c.knobs.promoteAskedAt) < ASK_AGAIN_MS) return false;
   if (!intakeCards()) return false;
-  saveContext(app, { id: c.id, kind: c.kind, knobs: { promoteAskedAt: now() } });
+  await saveContext(app, { id: c.id, kind: c.kind, knobs: { promoteAskedAt: now() } });
   await postIntakeQuestion(app, watchPromotionQuestion(c), c.chats[0] ?? null);
   return true;
 }
 
 export async function decidePromotion(app: App, p: { contextId: string }, act: string, by: string) {
   requireIntake();
-  const c = getContext(app, p.contextId);
+  const c = await getContext(app, p.contextId);
   const decided = { by, at: now(), timeZone: app.config.timezone };
   if (!c) return intakeCards()!.render("watch-brief-result", { title: "已经不关注了", decided: { ...decided, verdict: "这张卡片过期了" } });
-  if (c.userId !== hostAccount(app).userId) return intakeCards()!.render("watch-promote-result", { title: "成员的关注回复只出草稿", color: "grey", decided: { ...decided, verdict: "这张卡片过期了" } });
+  if (c.userId !== (await hostAccount(app)).userId) return intakeCards()!.render("watch-promote-result", { title: "成员的关注回复只出草稿", color: "grey", decided: { ...decided, verdict: "这张卡片过期了" } });
   const auto = act === "auto";
-  saveContext(app, { id: c.id, kind: c.kind, knobs: { reply: auto ? "auto" : "draft", wantsAuto: false, promoteAskedAt: now() } });
-  audit(app, hostAccount(app).userId, "lark.watch.reply", c.id, { reply: auto ? "auto" : "draft" });
+  await saveContext(app, { id: c.id, kind: c.kind, knobs: { reply: auto ? "auto" : "draft", wantsAuto: false, promoteAskedAt: now() } });
+  await audit(app, (await hostAccount(app)).userId, "lark.watch.reply", c.id, { reply: auto ? "auto" : "draft" });
   return intakeCards()!.render("watch-promote-result", { title: auto ? `「${c.name}」的回复以后直接发` : `「${c.name}」的回复还是先给你看`, color: auto ? "green" : "grey", decided: { ...decided, verdict: auto ? "以后直接发" : "还是先给我看" } });
 }
 
 /** The owner disliked a message the bot posted: if a 关注 posted it by itself, that 关注 goes back to drafts. */
 export async function dislikedWatchReply(app: App, messageId: string) {
   if (!intakeEnabled()) return false;
-  const row = one<{ id: string; context_id: string | null; decision: string | null; final: string | null }>(app.db, "select id, context_id, decision, final from reply_samples where reply_id = ? and context_id is not null", messageId);
+  const row = await one<{ id: string; context_id: string | null; decision: string | null; final: string | null }>(app.db, "select id, context_id, decision, final from reply_samples where reply_id = ? and context_id is not null", messageId);
   if (!row?.context_id || row.decision !== "auto") return;
-  const c = getContext(app, row.context_id);
+  const c = await getContext(app, row.context_id);
   if (!c) return;
-  decideCase(app, row.id, "disliked");
+  await decideCase(app, row.id, "disliked");
   if (c.knobs.reply !== "auto") return;
-  saveContext(app, { id: c.id, kind: c.kind, knobs: { reply: "draft", promoteAskedAt: now() } });
-  audit(app, c.userId, "lark.watch.reply", c.id, { reply: "draft", messageId });
-  notify(app, { userId: c.userId, title: `关注「${c.name}」的回复改回先给你看`, body: `你对一条自动发出的回复表示了不满意：${truncate(row.final ?? "", 200)}\n之后的回复先作为草稿给你，草稿卡片上可以选为什么不发。`, urgency: "later" });
+  await saveContext(app, { id: c.id, kind: c.kind, knobs: { reply: "draft", promoteAskedAt: now() } });
+  await audit(app, c.userId, "lark.watch.reply", c.id, { reply: "draft", messageId });
+  await notify(app, { userId: c.userId, title: `关注「${c.name}」的回复改回先给你看`, body: `你对一条自动发出的回复表示了不满意：${truncate(row.final ?? "", 200)}\n之后的回复先作为草稿给你，草稿卡片上可以选为什么不发。`, urgency: "later" });
 }
 
 /** A reply a 关注 posted by itself, kept for the dislike above and for its cases. */
-export function noteAutoReply(app: App, c: ListenContext, chatId: string, messageId: string, content: Content, replyTo?: string) {
+export async function noteAutoReply(app: App, c: ListenContext, chatId: string, messageId: string, content: Content, replyTo?: string) {
   if (!intakeEnabled()) return;
-  const a = askOf(app, c, replyTo);
-  recordCase(app, c, { chatId, chatName: chatName(app, chatId), runId: null, asker: a?.who, ask: a?.text ?? "", replyTo, decision: "auto", final: textOf(content) || "（卡片或文件）", replyId: messageId });
+  const a = await askOf(app, c, replyTo);
+  await recordCase(app, c, { chatId, chatName: await chatName(app, chatId), runId: null, asker: a?.who, ask: a?.text ?? "", replyTo, decision: "auto", final: textOf(content) || "（卡片或文件）", replyId: messageId });
 }
 
 /** The longest “查了什么” of a case. */
@@ -551,19 +552,19 @@ export function checkedLine(titles: string[]): string | null {
 }
 
 /** What a run looked at, in a line (its tool calls by name, its commands by program): the “查了什么” of a case. */
-export function checkedOf(app: App, runId: string | null) {
+export async function checkedOf(app: App, runId: string | null) {
   if (!runId) return null;
-  const rows = all<{ title: string | null }>(app.db, "select json_extract(data, '$.title') title from run_events where run_id = ? and type = 'tool' and json_extract(data, '$.status') = 'completed'", runId);
+  const rows = await all<{ title: string | null }>(app.db, "select json_extract(data, '$.title') title from run_events where run_id = ? and type = 'tool' and json_extract(data, '$.status') = 'completed'", runId);
   return checkedLine(rows.map(r => String(r.title ?? "")));
 }
 
 /** A 关注's handler looked at a batch and said nothing: a case (the owner replying there later teaches when to speak). */
-export function noteQuiet(app: App, c: ListenContext, runId: string, messageIds: string[], reason: string) {
+export async function noteQuiet(app: App, c: ListenContext, runId: string, messageIds: string[], reason: string) {
   if (!intakeEnabled()) return;
   if (!c.conversationId || !messageIds.length) return null;
-  const batch = all<{ text: string; meta: string }>(app.db, `select text, meta from messages where conversation_id = ? and id in (${messageIds.map(() => "?").join(",")}) order by created_at`, c.conversationId, ...messageIds)
+  const batch = (await all<{ text: string; meta: string }>(app.db, `select text, meta from messages where conversation_id = ? and id in (${messageIds.map(() => "?").join(",")}) order by created_at`, c.conversationId, ...messageIds))
     .map((m) => ({ text: m.text.replace(/\n（飞书消息[\s\S]*$/, "").trim(), meta: json<{ speaker?: string; chatId?: string; externalId?: string; backlog?: boolean }>(m.meta, {}) }));
-  noteBatchVerdict(app, c, batch, "stay_quiet", "quiet", runId);
+  await noteBatchVerdict(app, c, batch, "stay_quiet", "quiet", runId);
   // Only people's messages from a group: the host's own (a 持续跟进 wake, a rule's hand-over) are no case.
   const msgs = batch.filter((m) => typeof m.meta.speaker === "string" && !!m.meta.externalId && !m.meta.backlog);
   if (!msgs.length) return null;
@@ -572,12 +573,12 @@ export function noteQuiet(app: App, c: ListenContext, runId: string, messageIds:
   if (!chatId) return null;
   const id = newId("rs");
   const at = now();
-  run(
+  await run(
     app.db,
     `insert into reply_samples(id,handle_run,channel,chat_id,chat_kind,chat_name,asker_name,ask,message_ids,last_ms,decision,reason,decided_at,created_at,context_id,source,checked,user_id)
      values(?,?,'lark',?,'group',?,?,?,?,?,'quiet',?,?,?,?,?,?,?)`,
-    id, runId, chatId, chatName(app, chatId), String(first.meta.speaker ?? ""), truncate(msgs.map((m) => `${m.meta.speaker}：${m.text}`).join("\n"), 800),
-    JSON.stringify(msgs.map((m) => m.meta.externalId).filter(Boolean)), Date.now(), truncate(reason, 300), at, at, c.id, caseSource(c), checkedOf(app, runId), c.userId,
+    id, runId, chatId, await chatName(app, chatId), String(first.meta.speaker ?? ""), truncate(msgs.map((m) => `${m.meta.speaker}：${m.text}`).join("\n"), 800),
+    JSON.stringify(msgs.map((m) => m.meta.externalId).filter(Boolean)), Date.now(), truncate(reason, 300), at, at, c.id, caseSource(c), await checkedOf(app, runId), c.userId,
   );
   return id;
 }

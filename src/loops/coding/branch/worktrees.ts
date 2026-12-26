@@ -1,3 +1,4 @@
+import { seqSome } from "../../../core/seq.ts";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import type { App } from "../../../core/app.ts";
@@ -25,9 +26,9 @@ export const same = (a: string, b: string) => {
 export const isBranchWork = (wts: WorktreeRef[]) => wts.some((w) => w.commits);
 
 /** A pooled checkout can be rebuilt from its local work branch after the lease ends. */
-export function canReborrowWorkspace(app: App, wt: WorktreeRef) {
+export async function canReborrowWorkspace(app: App, wt: WorktreeRef) {
   if (!wt.commits || !wt.slot || wt.inPlace) return false;
-  const root = findSpace(app, wt.space)?.rootPath;
+  const root = (await findSpace(app, wt.space))?.rootPath;
   return !!root && !!tipOf(root, wt.branch);
 }
 
@@ -77,17 +78,17 @@ export function sharedWithOrigin(root: string, branch: string, at: string): stri
  * already has one of the delegation's coding rounds (it was pushed): then that is not known and
  * the recorded start stays. In memory only; the next round saves it with the worktrees.
  */
-export function withDiffBase(app: App, rootId: string, wt: WorktreeRef): WorktreeRef {
+export async function withDiffBase(app: App, rootId: string, wt: WorktreeRef): Promise<WorktreeRef> {
   if (!wt.commits || wt.newBranch || wt.cutFrom || wt.diffBase || !wt.targetBranch) return wt;
-  const root = findSpace(app, wt.space)?.rootPath;
+  const root = (await findSpace(app, wt.space))?.rootPath;
   if (!root || !resolveRef(root, `refs/remotes/origin/${wt.targetBranch}`)) return wt;
   const tip = wt.pending ?? tipOf(root, wt.branch);
   const start = wt.start ?? wt.base;
   if (!tip) return wt;
   const shared = sharedWithOrigin(root, wt.targetBranch, tip);
   if (shared === start || shared === tip || !ancestor(root, start, shared)) return wt;
-  const rounds = new Set(all<{ id: string }>(app.db, "select id from runs where id = ? or json_extract(input, '$.continueFrom') = ?", rootId, rootId).map((r) => r.id));
-  const coded = all<{ heads: string; by: string }>(app.db, "select heads, by from code_checkpoints where work_id = ?", rootId)
+  const rounds = new Set((await all<{ id: string }>(app.db, "select id from runs where id = ? or json_extract(input, '$.continueFrom') = ?", rootId, rootId)).map((r) => r.id));
+  const coded = (await all<{ heads: string; by: string }>(app.db, "select heads, by from code_checkpoints where work_id = ?", rootId))
     .filter((c) => rounds.has(c.by)).map((c) => (JSON.parse(c.heads) as Record<string, string>)[wt.space]).filter(Boolean);
   if (coded.some((h) => ancestor(root, h, shared))) return wt;
   return { ...wt, diffBase: shared };
@@ -168,22 +169,22 @@ export function temporaryWorkBranch(wt: Pick<WorktreeRef, "branch" | "newBranch"
  * The lease can name any coding round. Protect the workspace while the delegation has coding or
  * review work underway, and keep an outside coder's workspace until confirmation or discard.
  */
-export const workspaceIdle = (app: App) => (id: string) => {
-  if (one(app.db, "select 1 from study_directions where workspace_run_id=?", id)) return false;
-  if (extensions("workspaceHolders").some((holds) => holds(app, id))) return false; // a module still uses it (a prototype being looked at)
+export const workspaceIdle = (app: App) => async (id: string) => {
+  if (await one(app.db, "select 1 from study_directions where workspace_run_id=?", id)) return false;
+  if (await seqSome(extensions("workspaceHolders"), async (holds) => await holds(app, id))) return false; // a module still uses it (a prototype being looked at)
   let rootId = id;
   try {
-    const run = getRun(app, id);
+    const run = await getRun(app, id);
     rootId = String(run.input.continueFrom ?? run.id);
-    const root = rootId === id ? run : getRun(app, rootId);
+    const root = rootId === id ? run : await getRun(app, rootId);
     if (root.output.activeBranchSync) return false;
     if (root.input.peerCoder && !root.output.appliedAt && !root.output.discardedAt) return false;
   } catch (error) {
     if (!(error instanceof HttpError && error.status === 404)) throw error;
   }
-  const work = rounds(app, rootId);
+  const work = await rounds(app, rootId);
   if (work.some((r) => ["queued", "running"].includes(r.status))) return false;
-  return !one(app.db, `select 1 from runs where kind = 'review' and status in ('queued', 'running')
+  return !await one(app.db, `select 1 from runs where kind = 'review' and status in ('queued', 'running')
     and json_extract(input, '$.codeRunId') in (select value from json_each(?)) limit 1`, JSON.stringify(work.map((r) => r.id)));
 };
 
@@ -191,7 +192,7 @@ export const workspaceIdle = (app: App) => (id: string) => {
  * The round's worktree of a work branch at `path`: a lent slot when one can be had (taken back
  * from an idle delegation if need be), else a worktree of its own there. Then placed on the branch.
  */
-export function branchWorktree(app: App, repo: Space, runId: string, path: string, wt: WorktreeRef | BranchPlan, log: (text: string) => void, naming?: "tool" | "git"): { wt: WorktreeRef; note: string } {
+export async function branchWorktree(app: App, repo: Space, runId: string, path: string, wt: WorktreeRef | BranchPlan, log: (text: string) => void, naming?: "tool" | "git"): Promise<{ wt: WorktreeRef; note: string }> {
   const root = repo.rootPath!;
   const ref: WorktreeRef = "space" in wt
     ? { ...wt }
@@ -207,11 +208,11 @@ export function branchWorktree(app: App, repo: Space, runId: string, path: strin
     ref.path = path;
     delete ref.slot;
     delete ref.inPlace;
-    const slot = leaseWorkspace(app, repo, runId, path, log, { idle: workspaceIdle(app) });
+    const slot = await leaseWorkspace(app, repo, runId, path, log, { idle: workspaceIdle(app) });
     if (slot) ref.slot = slot.path;
     else {
       git(root, ["worktree", "prune"]);
-      const made = addTree(app, root, runId, path, tip ?? ref.base);
+      const made = await addTree(app, root, runId, path, tip ?? ref.base);
       if (!made.ok) throw new Error(`在 ${repo.id} 创建工作区失败：${made.stderr}`);
     }
   }
@@ -322,14 +323,14 @@ export function settleRound(root: string, wt: WorktreeRef, message: string, opts
 }
 
 /** Other open delegations on the repository's branches, for the coding Agent to know about (and pick from). */
-export function siblingsText(app: App, space: string, rootRunId: string) {
+export async function siblingsText(app: App, space: string, rootRunId: string) {
   const since = new Date(Date.now() - 30 * 86400_000).toISOString();
-  const roots = all<{ id: string; title: string; status: string }>(app.db, "select id, title, status from runs where kind = 'code' and id != ? and json_extract(input, '$.continueFrom') is null and json_extract(output, '$.appliedAt') is null and json_extract(output, '$.discardedAt') is null and created_at > ? order by created_at desc limit 30", rootRunId, since);
+  const roots = await all<{ id: string; title: string; status: string }>(app.db, "select id, title, status from runs where kind = 'code' and id != ? and json_extract(input, '$.continueFrom') is null and json_extract(output, '$.appliedAt') is null and json_extract(output, '$.discardedAt') is null and created_at > ? order by created_at desc limit 30", rootRunId, since);
   const lines: string[] = [];
   for (const r of roots) {
-    const wt = ((getRun(app, r.id).output.worktrees ?? []) as WorktreeRef[]).find((w) => w.space === space && w.commits);
+    const wt = (((await getRun(app, r.id)).output.worktrees ?? []) as WorktreeRef[]).find((w) => w.space === space && w.commits);
     if (!wt) continue;
-    const latest = all<{ status: string }>(app.db, "select status from runs where id = ? or json_extract(input, '$.continueFrom') = ? order by created_at desc limit 1", r.id, r.id)[0]?.status ?? r.status;
+    const latest = (await all<{ status: string }>(app.db, "select status from runs where id = ? or json_extract(input, '$.continueFrom') = ? order by created_at desc limit 1", r.id, r.id))[0]?.status ?? r.status;
     lines.push(`- ${wt.branch}：${r.title}（${latest === "running" || latest === "queued" ? "进行中" : "待确认"}）`);
   }
   return lines.length ? `同一仓库里还没确认的其他交办（分支是共享的，需要它们的改动时可以 \`git log <分支>\`、\`git cherry-pick <提交>\`；不要改它们的分支）：\n${lines.join("\n")}` : "";

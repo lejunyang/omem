@@ -38,7 +38,7 @@ export async function handleChatAction(app: App, userId: string, input: ChatActi
     chatName = source.name;
     text = `请在当前群里处理下面的要求。群里能看到回答，请勿转述我的指令。\n${instruction}`;
   } else {
-    const me = openIdOf(app, userId);
+    const me = await openIdOf(app, userId);
     if (!me) throw new HttpError(400, "请先绑定飞书账号");
     const peer = input.chatId ? await privatePeer(app, userId, input.chatId) : null;
     if (input.chatId && !peer) throw new HttpError(400, "无法确认私聊对方，请重新打开加号菜单，或在机器人私聊中写明联系人");
@@ -56,12 +56,12 @@ export async function handleChatAction(app: App, userId: string, input: ChatActi
   }
   const r = await receive(app, {
     channel: "lark", chatId, userId, isGroup: here, text,
-    spaceId: here ? captureSpace(app, "lark", chatId, userId) : isOwner(app, userId) ? cfg.defaultSpace : undefined,
+    spaceId: here ? await captureSpace(app, "lark", chatId, userId) : await isOwner(app, userId) ? cfg.defaultSpace : undefined,
     externalMessageId: opening, mergeMs: 0, postAnswer: true,
     meta: { chatAction: input.action },
     runInput: create ? { larkQuickCreate: create } : undefined,
   });
   if (!r.runId) throw new HttpError(409, r.reply || "助手没有启动，请稍后再试");
-  if (joined) addRunEvent(app, r.runId, "status", { text: "已用你的飞书身份把机器人拉进当前群", chatId, actingAs: userId });
+  if (joined) await addRunEvent(app, r.runId, "status", { text: "已用你的飞书身份把机器人拉进当前群", chatId, actingAs: userId });
   return { conversationId: r.thread.id, runId: r.runId, chatId, chatName, link: `https://applink.feishu.cn/client/chat/open?openChatId=${encodeURIComponent(chatId)}`, attachments: 0, problems: [] };
 }

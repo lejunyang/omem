@@ -3,6 +3,9 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+/** The entry everybody goes through, the synchronous one under it, and where its statements run (kernel/db/threads-worker.ts). */
+const SQL_ENTRIES: ReadonlySet<string> = new Set(["src/core/db.ts", "src/kernel/db/sync.ts", "src/kernel/db/threads-worker.ts"]);
+
 /** Only these modules operate on SQLite files; ordinary application stores are excluded. */
 export const SQLITE_FILE_MODULES: ReadonlyArray<{ file: string; reason: string }> = [
   { file: "src/kernel/peers/pull.ts", reason: "将设备快照附加到本机文件并合并、覆盖" },
@@ -363,7 +366,7 @@ export function collectInventory(root = resolve(dirname(fileURLToPath(import.met
       return { file, line: line + baseLine, function: enclosingFunction(node), ...embedded ? { embedded: true } : {} };
     };
     function direct(node: ts.Node, kind: DirectKind, replacement: string) {
-      if (file === "src/core/db.ts") return;
+      if (SQL_ENTRIES.has(file)) return;
       const at = location(node);
       const line = DIRECT_SQL_EXCEPTIONS.length ? source.text.split("\n")[at.line - 1 - baseLine] : "";
       const exception = DIRECT_SQL_EXCEPTIONS.some(e => e.file === file && e.kind === kind
@@ -473,8 +476,8 @@ export function createBaseline(inventory: Inventory): Baseline {
     metrics[name] = { count: entries.length, files };
   };
   put("connections", inventory.connections);
-  put("direct-prepare", inventory.statements.filter(e => e.origin === "prepare" && e.file !== "src/core/db.ts"));
-  put("direct-exec", inventory.statements.filter(e => e.origin === "exec" && e.file !== "src/core/db.ts"));
+  put("direct-prepare", inventory.statements.filter(e => e.origin === "prepare" && !SQL_ENTRIES.has(e.file)));
+  put("direct-exec", inventory.statements.filter(e => e.origin === "exec" && !SQL_ENTRIES.has(e.file)));
   for (const kind of ["prepare", "exec", "connection", "isTransaction", "driver"] as const) {
     for (const scope of ["sqlite-file", "other", "exception"] as const) put(`${scope}-${kind}`, inventory.direct.filter(e => e.kind === kind && e.scope === scope));
   }
@@ -541,7 +544,7 @@ export function renderMarkdown(inventory: Inventory): string {
   rows.push("", "### SQLite 文件专用模块", "", "| 文件 | 理由 |", "| --- | --- |");
   for (const e of SQLITE_FILE_MODULES) rows.push(`| ${e.file} | ${e.reason} |`);
   rows.push("", "### 入口函数用量", "", "按入口外的源码调用位置计，含 SQLite 文件专用模块；句柄的 get/all/run/iterate 次数由实际循环决定，不计为再次编译。", "", "| 函数 | 调用位置 |", "| --- | ---: |");
-  for (const name of [...new Set(inventory.entryCalls.map(e => e.name))].sort()) rows.push(`| ${name} | ${inventory.entryCalls.filter(e => e.name === name && e.file !== "src/core/db.ts").length} |`);
+  for (const name of [...new Set(inventory.entryCalls.map(e => e.name))].sort()) rows.push(`| ${name} | ${inventory.entryCalls.filter(e => e.name === name && !SQL_ENTRIES.has(e.file)).length} |`);
   rows.push("", "### 显式例外", "", ...(DIRECT_SQL_EXCEPTIONS.length ? DIRECT_SQL_EXCEPTIONS.map(e => `- ${e.file} · ${e.function ?? e.marker} · ${e.kind}：${e.reason}`) : ["无。快照子进程的三处连接属于专用模块内的嵌入脚本，保留原样。"]));
   const migrations = entries.filter(e => e.origin === "migration");
   rows.push("", `## 迁移中的 DDL（${migrations.length} 项迁移）`, "", "只统计 SQLite 基线之后追加的迁移，序号沿用 user_version。每项可同时包含 DDL 和数据搬迁。下表按迁移项统计已展开的表达式索引、触发器体和生成模板。经对象字段或函数返回值拼入的片段可能未展开，其方言仍在来源字面量表和基线中计数。", "", "| 写法 | 迁移项数 | 迁移序号 |", "| --- | ---: | --- |");

@@ -1,3 +1,4 @@
+import { seqFlatMap, seqSome } from "../../core/seq.ts";
 import WebSocket from "ws";
 import type { DesktopViewer } from "../../kernel/agent/commands/desktop-executor.ts";
 import type { ChildProcess } from "node:child_process";
@@ -5,7 +6,7 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, writeFileSync } from "node
 import { join } from "node:path";
 import type { App } from "../../core/app.ts";
 import { HttpError, newId, now } from "../../core/util.ts";
-import { all } from "../../core/db.ts";
+import { all, dbTurn, dbLater, dbBegun, dbStart, dbEvent, dbAfter } from "../../core/db.ts";
 import { capabilityAccess } from "../../kernel/identity/capabilities.ts";
 import { can, isOwner } from "../../kernel/identity/permissions.ts";
 import { effectiveGrant, endSessionGrants, grantsFor, recentlyEnded, type Mode } from "./grants.ts";
@@ -78,18 +79,18 @@ export const sessionView = (s: Live, hideEndpoint = false) => ({
   lend: s.lend ? { lender: s.lend.lender, mode: s.lend.mode } : null,
 });
 
-export function viewerAccess(app: App, s: Live, user: string) {
+export async function viewerAccess(app: App, s: Live, user: string) {
   if (s.device?.lease?.expired) throw new HttpError(404, "远程会话已经结束");
   if (s.device?.lease && s.userId === user) {
-    if (!s.device.lease.authorized()) throw new HttpError(403, "没有使用这个设备来源的权限");
-    return { mode: "operate" as Mode, grantId: null, expiresAt: null, masked: !isOwner(app, user) };
+    if (!await s.device.lease.authorized()) throw new HttpError(403, "没有使用这个设备来源的权限");
+    return { mode: "operate" as Mode, grantId: null, expiresAt: null, masked: !await isOwner(app, user) };
   }
   const managesBrowser = user === OWNER && s.kind === "browser";
-  if (managesBrowser || (s.userId === user && (s.origin ? activeUser(findUser(app, user)) : user === OWNER || (s.kind === "browser" && mayBrowse(app, user)))))
+  if (managesBrowser || (s.userId === user && (s.origin ? activeUser(await findUser(app, user)) : user === OWNER || (s.kind === "browser" && await mayBrowse(app, user)))))
     return { mode: "operate" as Mode, grantId: null, expiresAt: null };
   // The owner of a lent profile watches what the borrowing run does with it; the run keeps the controls.
-  if (lentBy(app, s, user)) return { mode: "view" as Mode, grantId: null, expiresAt: null };
-  const grant = effectiveGrant(app, s, user);
+  if (await lentBy(app, s, user)) return { mode: "view" as Mode, grantId: null, expiresAt: null };
+  const grant = await effectiveGrant(app, s, user);
   if (!grant) throw new HttpError(403, "没有这个会话的有效授权");
   // A browser that can reach this machine is only shown to someone else, never handed over (browser-guard.ts).
   const mode: Mode = s.kind === "browser" && grant.mode === "operate" && !s.guarded && user !== OWNER ? "view" : grant.mode;
@@ -100,8 +101,8 @@ export function viewerAccess(app: App, s: Live, user: string) {
  * Who may open browser sessions of their own: the owner, and someone given `remote.browser` (or the
  * older `desktop.control`). Desktop sessions stay the owner's alone. Device access is independent.
  */
-export function mayBrowse(app: App, user: string) {
-  return user === OWNER || can(app, user, "remote.browser") || can(app, user, "desktop.control");
+export async function mayBrowse(app: App, user: string) {
+  return user === OWNER || await can(app, user, "remote.browser") || await can(app, user, "desktop.control");
 }
 
 export function ownsAgentBrowser(user: string) {
@@ -109,40 +110,40 @@ export function ownsAgentBrowser(user: string) {
 }
 
 /** This person lent the profile this session's browser runs on (and is still an active user). */
-const lentBy = (app: App, s: Live, user: string) => !!s.lend && s.lend.lender === user && s.userId !== user && !s.origin?.ended &&
-  (user === OWNER || activeUser(findUser(app, user)));
+const lentBy = async (app: App, s: Live, user: string) => !!s.lend && s.lend.lender === user && s.userId !== user && !s.origin?.ended &&
+  (user === OWNER || activeUser(await findUser(app, user)));
 
 /** The pages a lend's browser has on the 远程 page (lending.ts closes them when it ends). */
 export const lentSessions = (lendId: string) => [...live.values()].filter(s => s.lend?.id === lendId).map(s => s.id);
 
-export function listSessions(app: App, user: string) {
-  const desktop = mayBrowse(app, user);
-  const access = capabilityAccess(app, user, null);
+export async function listSessions(app: App, user: string) {
+  const desktop = await mayBrowse(app, user);
+  const access = await capabilityAccess(app, user, null);
   const sessions = [...live.values()].filter(s => !s.device?.lease?.expired);
   const manages = (s: Live) => s.userId === user || (user === OWNER && s.kind === "browser");
   const ownsAgentPage = access.active && ownsAgentBrowser(user);
-  const lends = sessions.some(s => lentBy(app, s, user));
+  const lends = await seqSome(sessions, s => lentBy(app, s, user));
   const devices = access.source("remote.devices") || access.source("emulator.browser") || access.source("emulator.host");
   if (!ownsAgentPage && !lends && !desktop && !devices && !access.source("remote.view") && !access.source("remote.operate")) throw new HttpError(403, "没有远程会话权限");
-  const grants = grantsFor(app, [...live.keys()], sessions.filter(manages).map(s => s.id), user);
+  const grants = await grantsFor(app, [...live.keys()], sessions.filter(manages).map(s => s.id), user);
   const bySession = new Map<string, typeof grants>();
   for (const grant of grants) {
     const group = bySession.get(grant.sessionId);
     if (group) group.push(grant);
     else bySession.set(grant.sessionId, [grant]);
   }
-  const owners = new Map(all<{id: string; name: string}>(app.db,
+  const owners = new Map((await all<{id: string; name: string}>(app.db,
     "select id,name from users where id in (select value from json_each(?))",
-    JSON.stringify([...new Set(sessions.map(s => s.userId))])).map(u => [u.id, u.name]));
-  const active = sessions.flatMap(s => {
+    JSON.stringify([...new Set(sessions.map(s => s.userId))]))).map(u => [u.id, u.name]));
+  const active = await seqFlatMap(sessions, async s => {
     const mine = s.userId === user;
     const manager = manages(s);
     const assigned = bySession.get(s.id) ?? [];
     const grant = assigned.find(g => g.userId === user && access.source(`remote.${g.mode}`));
-    const lent = lentBy(app, s, user);
-    const ownView = s.kind === "device" ? mine && (isOwner(app, user) || s.device?.lease?.authorized()) : manager && desktop;
+    const lent = await lentBy(app, s, user);
+    const ownView = s.kind === "device" ? mine && (await isOwner(app, user) || await s.device?.lease?.authorized()) : manager && desktop;
     if (!ownView && !(mine && s.origin && access.active) && !grant && !lent) return [];
-    const memberDevice = s.kind === "device" && !isOwner(app, user);
+    const memberDevice = s.kind === "device" && !await isOwner(app, user);
     const connections = [...s.connections];
     const connected = new Set(connections.map(c => c.userId));
     return [{
@@ -152,7 +153,7 @@ export function listSessions(app: App, user: string) {
     }];
   });
   const shown = new Set(active.map(s => s.id));
-  const ended = recentlyEnded(app, user).filter(g => {
+  const ended = (await recentlyEnded(app, user)).filter(g => {
     if (shown.has(g.id)) return false;
     shown.add(g.id);
     return true;
@@ -193,7 +194,7 @@ export async function startAssist(args: string[], viewer?: DesktopViewer, progra
 function watchAssist(app: App, s: Live) {
   const proc = s.assist.proc;
   proc.on("exit", () => {
-    if (s.assist.proc === proc) void closeSession(app, s.id);
+    if (s.assist.proc === proc) dbEvent(() => closeSession(app, s.id));
   });
 }
 
@@ -225,7 +226,7 @@ function add(app: App, s: Omit<Live, "connections" | "idleSince" | "createdAt" |
     for (const x of live.values()) {
       if (x.connections.size) continue;
       const idle = Date.now() - x.idleSince;
-      if (x.origin?.ended ? idle > ENDED_IDLE_MS : !x.origin && idle > IDLE_MS) void closeSession(app, x.id);
+      if (x.origin?.ended ? idle > ENDED_IDLE_MS : !x.origin && idle > IDLE_MS) dbEvent(() => closeSession(app, x.id));
     }
   }, 60_000);
   sweeper.unref();
@@ -257,7 +258,7 @@ export function releaseAgentBrowser(app: App, id: string, close: () => Promise<v
   s.release = close;
   if (s.origin) s.origin.ended = true;
   s.idleSince = Date.now();
-  if (!s.connections.size) void closeSession(app, id);
+  if (!s.connections.size) dbLater(() => closeSession(app, id));
 }
 
 export const browserWindowAvailable = () => process.platform !== "linux" || !!process.env.DISPLAY;
@@ -298,7 +299,7 @@ export async function openBrowser(app: App, opts: { url?: string; browser?: stri
     opts = { ...opts, profile: resolveName(profilesRoot(app, opts.userId), opts.profile) };
     // Lent to someone's run for now (lending.ts): one browser at a time on a profile.
     const lent = (await import("./lending.ts")).lendOfDir(canonical(profileDir(app, opts.profile!, opts.userId)));
-    if (lent) throw new HttpError(409, `这份资料正借给${nameForOthers(app, lent.borrower)}的一次运行，那次运行结束后才能打开；也可以在远程页收回`);
+    if (lent) throw new HttpError(409, `这份资料正借给${await nameForOthers(app, lent.borrower)}的一次运行，那次运行结束后才能打开；也可以在远程页收回`);
   }
   if (opts.profile && !opts.closeRunning) {
     // Already open here (an agent's page too): join it rather than start a second browser on it.
@@ -363,7 +364,7 @@ export async function openBrowser(app: App, opts: { url?: string; browser?: stri
       browser: { name: opened.browser, port: Number(opened.port), pageId: String(opened.page_id), url: opts.url ?? null, profile: opts.profile ?? (opts.copyFrom ? `${BROWSER_NAMES[opts.copyFrom.browser]} · ${opts.copyFrom.id}` : null) },
       guarded,
     });
-    mcp.proc.on("exit", () => void closeSession(app, s.id));
+    mcp.proc.on("exit", () => dbEvent(() => closeSession(app, s.id)));
     return s;
   } catch (e) {
     await mcp.close();
@@ -388,9 +389,9 @@ export async function attachAgentPage(app: App, opts: {
   // assist holds the page's request gate, so it starts now even with nobody watching. Started with "auto" it
   // tries every video encoder again (one that never emits a frame waits 15 s), which outlasts the wait here:
   // name the encoders the cached check found, and with no check yet offer pictures only and check once now.
-  const probe = cachedProbe(app);
-  if (!probe && !probeRunning()) void probeVideo(app).catch(e => console.warn(`[omem] 视频编码检查失败：${(e as Error).message}`));
-  const settings = readSettings(app, opts.userId);
+  const probe = await cachedProbe(app);
+  if (!probe && !probeRunning()) { void dbTurn(() => probeVideo(app)).catch(e => console.warn(`[omem] 视频编码检查失败：${(e as Error).message}`)); await dbBegun(); }
+  const settings = await readSettings(app, opts.userId);
   const assist = await startAssist([...source, ...viewerArgs(probe ? settings : { ...settings, format: "tiles" }, "browser", probe)], opts.viewer);
   const concurrent = existing();
   if (concurrent) {
@@ -414,7 +415,7 @@ export async function openDesktop(app: App, opts: { monitor?: number; window?: s
 // startup and release so a duplicate open cannot disconnect a device another session is using.
 const deviceWork = new WeakMap<App, Promise<unknown>>();
 function withDeviceWork<T>(app: App, work: () => Promise<T>) {
-  const next = (deviceWork.get(app) ?? Promise.resolve()).then(work, work);
+  const next = (deviceWork.get(app) ?? Promise.resolve()).then(() => dbAfter(() => work()), () => dbAfter(() => work()));
   deviceWork.set(app, next);
   const clear = () => { if (deviceWork.get(app) === next) deviceWork.delete(app); };
   void next.then(clear, clear);
@@ -453,14 +454,14 @@ export function openProviderDevice(app: App, opts: DeviceOptions & DeviceRequest
     assistCommand("aactl");
     const existing = (key: string) => [...live.values()].find(s =>
       s.device?.lease?.provider === opts.provider && s.device.lease.info.key === key);
-    const reuse = (s: Live) => {
+    const reuse = async (s: Live) => {
       if (s.userId !== opts.userId) throw inUse();
-      viewerAccess(app, s, opts.userId);
+      await viewerAccess(app, s, opts.userId);
       return s;
     };
     const named = opts.key && existing(opts.key);
     if (named) {
-      requireProvider(app, opts.userId, opts.provider);
+      await requireProvider(app, opts.userId, opts.provider);
       return reuse(named);
     }
     const lease = await acquireDevice(app, opts.userId, opts.provider, { key: opts.key, minutes: opts.minutes }, key => !!existing(key), closeProviderSessions);
@@ -469,7 +470,7 @@ export function openProviderDevice(app: App, opts: DeviceOptions & DeviceRequest
     try {
       const address = lease.info.adb;
       const attached = deviceSession(address);
-      if (attached) { await lease.close(); return reuse(attached); }
+      if (attached) { await lease.close(); return await reuse(attached); }
       // Disconnect at close only what this session connected: something else may be using a transport that was already there.
       const present = isAdbAddress(address) && (await attachedDevices()).some(d => d.serial === address && d.state === "device");
       if (isAdbAddress(address) && !present) lease.address = address;
@@ -493,21 +494,21 @@ async function startDevice(app: App, opts: DeviceOptions & { serial: string; lea
     if (same.userId !== userId) throw inUse();
     return same;
   }
-  const checkExpiry = () => {
+  const checkExpiry = async () => {
     if (lease?.expired) throw new HttpError(409, "设备占用已到期，请重新打开");
-    if (lease && !lease.authorized()) throw new HttpError(403, "没有使用这个设备来源的权限");
+    if (lease && !await lease.authorized()) throw new HttpError(403, "没有使用这个设备来源的权限");
   };
-  checkExpiry();
+  await checkExpiry();
   const source = ["--device", serial, "--until-stdin-closes"];
-  const assist = await startAssist([...source, ...(opts.viewer ?? deviceViewerArgs(readSettings(app, userId)))], undefined, "aactl");
-  try { checkExpiry(); }
+  const assist = await startAssist([...source, ...(opts.viewer ?? deviceViewerArgs(await readSettings(app, userId)))], undefined, "aactl");
+  try { await checkExpiry(); }
   catch (e) { await stopAssist(assist); throw e; }
   const device: NonNullable<Live["device"]> = { serial, model: assist.model, lease };
   const s = add(app, { kind: "device", title: opts.title || lease?.info.label || assist.model || serial, userId, assist, source, device });
-  device.refreshLease = lease?.track(() => s.connections.size > 0, () => {
+  device.refreshLease = await lease?.track(() => s.connections.size > 0, async () => {
     // Wake idle viewers immediately. Keep the serial reserved until queued teardown has finished.
-    app.events.emit("remote-access", s.id);
-    void closeSession(app, s.id);
+    await app.events.emit("remote-access", s.id);
+    await dbStart(() => closeSession(app, s.id));
   });
   return s;
 }
@@ -549,8 +550,8 @@ async function finishSession(app: App, id: string) {
   if (!s) return;
   live.delete(id);
   s.origin?.detach();
-  endSessionGrants(app, id);
-  app.events.emit("remote-access", id);
+  await endSessionGrants(app, id);
+  await app.events.emit("remote-access", id);
   if (s.recording) await stopRecording(app, s, { quiet: true }).catch(() => {});
   if (s.device) {
     try { await stopAssist(s.assist); }
@@ -577,7 +578,7 @@ async function adoptBrowser(app: App, opts: { port: number; profile: string; url
 }
 
 export async function closeAll(app: App) {
-  await Promise.all([...live.keys()].map((id) => closeSession(app, id)));
+  await Promise.all([...live.keys()].map((id) => dbTurn(() => closeSession(app, id))));
   // finishSession removes the live entry before it awaits aactl and the provider's release.
   await deviceWork.get(app);
   if (sweeper) clearInterval(sweeper);
@@ -674,7 +675,7 @@ export async function stopRecording(app: App, s: Live, opts: { quiet?: boolean }
       const recorded = await rec.done!;
       keepReplay(dir, recorded);
     }
-    return updateRecording(app, rec.id, { status: "done", summary: recordingSummary(dir), finishedAt: now() });
+    return await updateRecording(app, rec.id, { status: "done", summary: recordingSummary(dir), finishedAt: now() });
   } catch (e) {
     if (opts.quiet) rec.proc?.kill();
     return updateRecording(app, rec.id, { status: "failed", summary: { error: (e as Error).message }, finishedAt: now() });
@@ -691,7 +692,7 @@ function keepReplay(dir: string, answer: any) {
 /** The address bar the viewer does not have: take a browser session's page somewhere. */
 export async function navigate(app: App, sessionId: string, url: string, userId: string) {
   const s = getSession(sessionId);
-  if (viewerAccess(app, s, userId).mode !== "operate") throw new HttpError(403, "需要这个会话的操作授权");
+  if ((await viewerAccess(app, s, userId)).mode !== "operate") throw new HttpError(403, "需要这个会话的操作授权");
   if (s.kind === "device") throw new HttpError(400, "设备会话没有可导航的网址");
   if (s.kind !== "browser") throw new HttpError(400, "只有浏览器会话有地址");
   if (!/^https?:\/\//.test(url)) throw new HttpError(400, "网址要以 http:// 或 https:// 开头");

@@ -50,7 +50,7 @@ export async function setupDatabaseSection(config: Config, home: string, options
   // Validate TLS/secret sources before starting a worker; never print the connection options.
   if (options.check || options.init || options.migrate || !noninteractive) postgresOptions(config.database, home);
   if (options.init) {
-    const result = initPostgres(config, home);
+    const result = await initPostgres(config, home);
     out(`已初始化：结构版本 ${result.version}，全文排序 ${result.ranking.ranking}（${result.ranking.reason}）`);
   }
   if (options.migrate) {
@@ -58,7 +58,7 @@ export async function setupDatabaseSection(config: Config, home: string, options
     out(result.applied.length ? `已升级：结构版本 ${result.from} → ${result.to}（执行 ${result.applied.length} 个脚本）` : `结构版本 ${result.from}，不用升级`);
   }
   if (options.check || !noninteractive) {
-    const result = checkPostgres(config, home);
+    const result = await checkPostgres(config, home);
     const ranking = options.app ? await resolvePostgresTextRanking(options.app, result.capabilities)
       : choosePostgresTextRanking(result.capabilities, config.embeddings.provider !== "none", config.database.postgres?.textRanking);
     out(`连接成功：${result.version}\n表结构：${describeSchemaState(result.schema, result.required)}`);
@@ -68,7 +68,7 @@ export async function setupDatabaseSection(config: Config, home: string, options
     if (versioned && result.missingTables.length) out(`缺表：${result.missingTables.join("、")}`);
     if (versioned && result.missingFunctions.length) out(`缺函数：${result.missingFunctions.join("、")}（运行 omem setup database --migrate 补上）`);
     if (!noninteractive && result.schema.kind === "empty" && await confirm({ message: "现在在这个空库里装 omem 的表？", default: true })) {
-      const init = initPostgres(config, home);
+      const init = await initPostgres(config, home);
       out(`已初始化：结构版本 ${init.version}，全文排序 ${init.ranking.ranking}`);
       if (existsSync(join(home, "omem.db"))) out("数据目录里还有 SQLite 的 omem.db：要把它搬进这个库，停掉服务后运行 omem setup database --import-sqlite");
       return true;

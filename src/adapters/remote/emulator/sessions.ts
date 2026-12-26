@@ -1,3 +1,4 @@
+import { dbEvent } from "../../../core/db.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
 import type { WebSocket } from "ws";
@@ -35,25 +36,25 @@ export const base = (p: Phone) => `/phone/${p.id}/`;
 export const cookie = (p: Phone) => `omem_phone=${p.clientKey}; Path=${base(p)}; HttpOnly; SameSite=Strict`;
 const random = () => randomBytes(24).toString("hex");
 
-export function allowed(app: App, userId: string, hosted = false, network = false) {
-  const u = capabilityAccess(app, userId, null);
+export async function allowed(app: App, userId: string, hosted = false, network = false) {
+  const u = await capabilityAccess(app, userId, null);
   return u.active && u.kind === "person" && u.preset !== "viewer" && u.preset !== "observer" &&
     !!u.source(hosted ? "emulator.host" : "emulator.browser") &&
-    (!network || !!u.source("emulator.network")) && can(app, userId, "space.read", personalSpaceId(userId));
+    (!network || !!u.source("emulator.network")) && await can(app, userId, "space.read", personalSpaceId(userId));
 }
-export function owns(app: App, userId: string, id: string) {
+export async function owns(app: App, userId: string, id: string) {
   const phone = phones(app).get(id);
   if (!phone || phone.userId !== userId) throw new HttpError(404, "没有这台模拟器，或已离线");
-  if (!allowed(app, userId, phone.mode === "host", phone.network)) throw new HttpError(403, "没有使用这台模拟器的权限");
+  if (!await allowed(app, userId, phone.mode === "host", phone.network)) throw new HttpError(403, "没有使用这台模拟器的权限");
   return phone;
 }
 
 export async function createPhone(app: App, userId: string, opts: Options): Promise<Phone> {
-  const permitted = () => allowed(app, userId, opts.mode === "host", opts.network) &&
-    (!opts.adb || (opts.mode === "host" && isOwner(app, userId)));
-  if (!permitted()) throw new HttpError(403, "没有使用此模拟器配置的权限");
+  const permitted = async () => await allowed(app, userId, opts.mode === "host", opts.network) &&
+    (!opts.adb || (opts.mode === "host" && await isOwner(app, userId)));
+  if (!await permitted()) throw new HttpError(403, "没有使用此模拟器配置的权限");
   const release = await loadRelease(app.home).catch(() => { throw new HttpError(409, "找不到已校验的镜像，请在服务端运行 omem setup emulator"); });
-  if (!permitted()) throw new HttpError(403, "使用模拟器的权限已失效");
+  if (!await permitted()) throw new HttpError(403, "使用模拟器的权限已失效");
   const scope = "phone-" + createHash("sha256").update(JSON.stringify([userId, opts.mode, opts.name, opts.memory, opts.network])).digest("hex");
   const mine = [...phones(app).values()].filter(p => p.userId === userId);
   if (mine.some(p => p.scope === scope)) throw new HttpError(409, "这台模拟器已打开，请先停止或换一个名字");
@@ -65,7 +66,7 @@ export async function createPhone(app: App, userId: string, opts: Options): Prom
     ws: new Set(), access: "off", grantedAt: 0,
   };
   phones(app).set(phone.id, phone);
-  audit(app, userId, "emulator.start", phone.id, { mode: opts.mode, memory: opts.memory, network: opts.network, adb: opts.adb });
+  await audit(app, userId, "emulator.start", phone.id, { mode: opts.mode, memory: opts.memory, network: opts.network, adb: opts.adb });
   return phone;
 }
 
@@ -77,14 +78,14 @@ export function view(p: Phone) {
   };
 }
 
-export function stop(app: App, p: Phone) {
+export async function stop(app: App, p: Phone) {
   if (!phones(app).delete(p.id)) return;
   p.access = "off";
   p.pending?.finish(new HttpError(409, "模拟器已断开"));
   p.bridge?.close();
   for (const ws of p.ws) ws.terminate();
   p.shutdown?.();
-  audit(app, p.userId, "emulator.stop", p.id);
+  await audit(app, p.userId, "emulator.stop", p.id);
 }
 
 const stateSchema = z.strictObject({
@@ -104,7 +105,7 @@ export function attachControl(app: App, p: Phone, ws: WebSocket) {
   p.lastSeen = Date.now();
   p.onConnect?.();
   ws.on("pong", () => { p.lastSeen = Date.now(); });
-  ws.on("close", () => stop(app, p));
+  ws.on("close", () => dbEvent(() => stop(app, p)));
   ws.on("message", (raw, binary) => {
     if (binary) return ws.terminate();
     try {

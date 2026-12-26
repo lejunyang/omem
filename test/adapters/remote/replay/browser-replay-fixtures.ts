@@ -2,10 +2,10 @@ import { importRecording, importSchema } from "../../../../src/adapters/remote/i
 import type { BrowserSteps } from "../../../../src/adapters/remote/browser/browser-steps.ts";
 import { testApp } from "../../../helpers.ts";
 
-export function replayFixture() {
-  const app = testApp();
+export async function replayFixture() {
+  const app = await testApp();
   const site = "shop.example.test";
-  const recording = importRecording(app, "owner", importSchema.parse({
+  const recording = await importRecording(app, "owner", importSchema.parse({
     startUrl: `https://${site}/orders`, startedAt: 100,
     steps: [
       { at: 200, tab: 7, kind: "action", action: { kind: "input", label: "订单号", role: "textbox", selector: "#order", value: "8812" } },

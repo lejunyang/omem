@@ -15,7 +15,7 @@ import type { RuleEvent } from "../../../src/loops/rules/types.ts";
 import { testApp } from "../../helpers.ts";
 
 it("关闭规则只停业务触发与旧工作，保留临时唤醒和撤回身份", async () => {
-  const app = testApp();
+  const app = await testApp();
   const off = () => syncModules({ modules: { disabled: ["rules"] } });
   const on = () => syncModules({});
   const event: RuleEvent = { kind: "message", via: "test", at: new Date().toISOString(), key: "lark:om_sample",
@@ -25,18 +25,18 @@ it("关闭规则只停业务触发与旧工作，保留临时唤醒和撤回身�
     conditions: { field: "message.text", op: "contains", value: "变化" } as const };
   const notice = { type: "notify", urgent: false } as const;
   try {
-    const ordinary = saveRule(app, { ...message, actions: [notice] });
-    const cron = saveRule(app, { ...message, trigger: { event: "schedule", cron: "0 15 * * 4" }, actions: [notice] });
+    const ordinary = await saveRule(app, { ...message, actions: [notice] });
+    const cron = await saveRule(app, { ...message, trigger: { event: "schedule", cron: "0 15 * * 4" }, actions: [notice] });
     const local = { expiresAt: new Date(Date.now() + 60_000).toISOString(), once: false,
       setBy: { runId: null, agent: "assistant", userId: "owner" }, setAt: event.at, watch: "变化" };
     const wake = { type: "wake", note: "醒来检查", target: { spec: "assistant" } } as const;
-    const preserved = saveRule(app, { ...message, actions: [wake], temporary: local }, "agent");
-    const direct = saveRule(app, { ...message, actions: [wake], temporary: local }, "user");
-    const mixed = saveRule(app, { ...message, actions: [wake, notice], temporary: local }, "agent");
-    createUser(app, { id: "member-fixture", name: "小林" });
-    const consent = saveRule(app, { ...message, actions: [{ type: "agent", spec: "assistant", task: "示例", reply: "none", runAs: ["member-fixture"] }] }, "user", "owner");
-    decideRunAs(app, consent.id, "member-fixture", true, "member-fixture");
-    expect(myRunAs(app, "member-fixture")[0]).toMatchObject({ status: "granted" });
+    const preserved = await saveRule(app, { ...message, actions: [wake], temporary: local }, "agent");
+    const direct = await saveRule(app, { ...message, actions: [wake], temporary: local }, "user");
+    const mixed = await saveRule(app, { ...message, actions: [wake, notice], temporary: local }, "agent");
+    await createUser(app, { id: "member-fixture", name: "小林" });
+    const consent = await saveRule(app, { ...message, actions: [{ type: "agent", spec: "assistant", task: "示例", reply: "none", runAs: ["member-fixture"] }] }, "user", "owner");
+    await decideRunAs(app, consent.id, "member-fixture", true, "member-fixture");
+    expect((await myRunAs(app, "member-fixture"))[0]).toMatchObject({ status: "granted" });
 
     off();
     expect(toolList().map(t => t.name)).not.toContain("save_rule");
@@ -45,10 +45,10 @@ it("关闭规则只停业务触发与旧工作，保留临时唤醒和撤回身�
     expect(ROUTE_RULES["POST /api/operation-gate/http"]).toBeDefined();
     expect(ROUTE_RULES["GET /api/me/run-as"]).toBe("self");
     expect(ROUTE_RULES["POST /api/me/run-as/:ruleId"]).toBe("self");
-    expect(disabledRunModule({ kind: "rule-script", input: "{}" }, () => undefined)).toBe("rules");
-    expect(disabledRunModule({ kind: "rule-fire", input: "{}" }, () => undefined)).toBe("rules");
-    expect(disabledRunModule({ kind: "agent", input: '{"rule":{"id":"fixture"}}' }, () => undefined)).toBe("rules");
-    expect(disabledRunModule({ kind: "wake", input: "{}" }, () => undefined)).toBeUndefined();
+    expect(await disabledRunModule({ kind: "rule-script", input: "{}" }, () => undefined)).toBe("rules");
+    expect(await disabledRunModule({ kind: "rule-fire", input: "{}" }, () => undefined)).toBe("rules");
+    expect(await disabledRunModule({ kind: "agent", input: '{"rule":{"id":"fixture"}}' }, () => undefined)).toBe("rules");
+    expect(await disabledRunModule({ kind: "wake", input: "{}" }, () => undefined)).toBeUndefined();
     let server: Awaited<ReturnType<typeof startServer>> | undefined;
     try {
       server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
@@ -63,19 +63,19 @@ it("关闭规则只停业务触发与旧工作，保留临时唤醒和撤回身�
     await fireAfterWait(app, ordinary.id, event.key, event, { actions: ordinary.actions });
     expect(await pollFastRules(app)).toBe(0);
     expect(await dispatchOmemEvent(app, { type: "item.created", id: "synthetic", title: "模拟变更" })).toBe(false);
-    expect(listFirings(app, ordinary.id)).toHaveLength(0);
-    expect(listFirings(app, cron.id)).toHaveLength(0);
-    expect(listFirings(app, mixed.id)).toHaveLength(0);
-    expect(listFirings(app, direct.id)).toHaveLength(0);
-    expect(listFirings(app, preserved.id)[0]?.results[0]).toMatchObject({ action: "wake", ok: true });
-    expect(getRule(app, ordinary.id).enabled).toBe(true);
-    decideRunAs(app, consent.id, "member-fixture", false, "member-fixture");
-    expect(myRunAs(app, "member-fixture")[0]).toMatchObject({ status: "revoked" });
-    expect(() => decideRunAs(app, consent.id, "member-fixture", true, "member-fixture")).toThrow(/只.*撤回/);
+    expect(await listFirings(app, ordinary.id)).toHaveLength(0);
+    expect(await listFirings(app, cron.id)).toHaveLength(0);
+    expect(await listFirings(app, mixed.id)).toHaveLength(0);
+    expect(await listFirings(app, direct.id)).toHaveLength(0);
+    expect((await listFirings(app, preserved.id))[0]?.results[0]).toMatchObject({ action: "wake", ok: true });
+    expect((await getRule(app, ordinary.id)).enabled).toBe(true);
+    await decideRunAs(app, consent.id, "member-fixture", false, "member-fixture");
+    expect((await myRunAs(app, "member-fixture"))[0]).toMatchObject({ status: "revoked" });
+    await expect(() => decideRunAs(app, consent.id, "member-fixture", true, "member-fixture")).rejects.toThrow(/只.*撤回/);
 
     on();
     await dispatchRuleEvent(app, { ...event, key: "lark:om_reopen" }, r => r.id === ordinary.id);
-    expect(listFirings(app, ordinary.id)).toHaveLength(1);
+    expect(await listFirings(app, ordinary.id)).toHaveLength(1);
     expect(toolList().map(t => t.name)).toContain("save_rule");
   } finally { on(); app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
 });

@@ -56,13 +56,13 @@ export type Dispatch = { ok: true; run: string } | { ok: false; retry: boolean; 
 export async function dispatchPeerTrial(app: App, item: Item, f: ItemFlow, d: FlowStage, t: Trial, env: StudyEnv, usedMinutes: number): Promise<Dispatch> {
   if (item.userId !== OWNER) return { ok: false, retry: false, reason: "设备研究试验只支持本人的账号，请为成员选择本机环境" };
   const peer = env.peer!;
-  const dir = direction(app, t.direction_id);
+  const dir = await direction(app, t.direction_id);
   if (!findPeer(app, peer)) return { ok: false, retry: false, reason: `执行环境「${env.name}」的设备 ${peer} 已不在配对的设备里` };
-  try { checkDirectionChoice(app, item.id, dir); } catch (e) { return { ok: false, retry: false, reason: (e as Error).message }; }
+  try { await checkDirectionChoice(app, item.id, dir); } catch (e) { return { ok: false, retry: false, reason: (e as Error).message }; }
   const baseline = json<Record<string, string>>(dir.baseline, {});
   const repos: PeerTrialRequest["repos"] = [];
-  for (const r of studyScope(app, item.id).repos) {
-    const root = getSpace(app, r.id).rootPath, commit = baseline[r.id];
+  for (const r of (await studyScope(app, item.id)).repos) {
+    const root = (await getSpace(app, r.id)).rootPath, commit = baseline[r.id];
     if (!root || !commit) return { ok: false, retry: false, reason: `${r.name} 没有确认方向时的基线提交；请重新定方向` };
     const remotes = await remotesOf(root);
     if (!remotes.length) return { ok: false, retry: false, reason: `${r.name} 没有配置远端地址，${peer} 认不出它是哪个仓库` };
@@ -86,9 +86,9 @@ export async function dispatchPeerTrial(app: App, item: Item, f: ItemFlow, d: Fl
   if (reply.data.code === "no-repo") return { ok: false, retry: false, reason: `${peer}上没有这个仓库（${reply.data.repo}）` };
   if (reply.status >= 400 || !reply.data.runId) return { ok: false, retry: false, reason: `${peer} 没有接受这个试验：${reply.data.error ?? reply.status}` };
   const at = now();
-  run(app.db, "update study_trials set state='running',result=null,run_id=null,peer=?,peer_run=?,peer_seen=?,round=?,attempts=attempts+1,unsure=0,commits=?,updated_at=? where id=?",
+  await run(app.db, "update study_trials set state='running',result=null,run_id=null,peer=?,peer_run=?,peer_seen=?,round=?,attempts=attempts+1,unsure=0,commits=?,updated_at=? where id=?",
     peer, reply.data.runId, at, f.round, JSON.stringify(baseline), at, t.id);
-  run(app.db, "update study_directions set state='active',updated_at=? where id=?", at, dir.id);
+  await run(app.db, "update study_directions set state='active',updated_at=? where id=?", at, dir.id);
   return { ok: true, run: reply.data.runId };
 }
 
@@ -112,7 +112,7 @@ export async function checkPeerTrial(app: App, item: Item, f: ItemFlow, d: FlowS
     return at.getTime() - seen >= PEER_LOST_MS ? { state: "lost", reason: `连不上 ${peer} 超过 ${Math.round(PEER_LOST_MS / 60_000)} 分钟，不知道它那边的运行 ${id} 怎样了` } : { state: "quiet" };
   }
   if (reply.status >= 400) return { state: "failed", minutes: 0, reason: `${peer} 找不到运行 ${id}：${reply.data.error ?? reply.status}` };
-  run(app.db, "update study_trials set peer_seen=? where id=?", at.toISOString(), t.id);
+  await run(app.db, "update study_trials set peer_seen=? where id=?", at.toISOString(), t.id);
   const r = reply.data;
   if (["queued", "running"].includes(r.status)) return { state: "live", minutes: r.minutes };
   if (!r.report) return { state: "failed", minutes: r.minutes, reason: r.status === "done" ? `${peer} 上的运行结束了，没有交结果` : `${peer} 上的运行${r.status === "cancelled" ? "被取消了" : `出错：${r.error ?? "没有说明"}`}` };
@@ -123,21 +123,22 @@ export async function checkPeerTrial(app: App, item: Item, f: ItemFlow, d: FlowS
 /** The report that came back, with its files, into the ledger: a run here holds them (marked as having run on the device). */
 async function settle(app: App, item: Item, f: ItemFlow, d: FlowStage, t: Trial, r: PeerTrialResult) {
   const peer = t.peer!, report = r.report!;
-  const rec = createRun(app, {
-    kind: "study-trial", spaceId: item.spaceId, userId: item.userId, title: `${item.title} · ${t.object} × ${t.check}（在 ${peer} 上）`,
-    input: { itemId: item.id, flowId: f.id, flowStartedAt: f.startedAt, stageId: d.id, round: f.round, trialId: t.id, peer: { node: peer, run: t.peer_run }, spaces: [item.spaceId, ...studyScope(app, item.id).repos.map((x) => x.id)], task: `这个试验派给了设备 ${peer}，在那里的运行 ${t.peer_run} 里跑完。\n对象：${t.object}\n要检查的事：${t.check}` },
-    trigger: { via: "flow", source: { kind: "flow", id: f.id, name: f.definition.name }, by: userBy(app, item.userId), where: d.name },
-  });
-  // Ended already: the worker must never pick it up (this happens before any await, as peer-agent.ts does).
   const ai = r.ai ? { ...r.ai, profile: `peer:${peer}:${r.ai.profile}` } : { profile: `peer:${peer}` };
   const started = new Date(Date.now() - r.minutes * 60_000).toISOString();
-  run(app.db, "update runs set status='done',started_at=?,finished_at=?,ai=?,profile_id=? where id=? and status='queued'", started, now(), JSON.stringify(ai), ai.profile, rec.id);
+  const rec = await createRun(app, {
+    // Ended already: the worker must never pick it up.
+    taken: true,
+    kind: "study-trial", spaceId: item.spaceId, userId: item.userId, title: `${item.title} · ${t.object} × ${t.check}（在 ${peer} 上）`,
+    input: { itemId: item.id, flowId: f.id, flowStartedAt: f.startedAt, stageId: d.id, round: f.round, trialId: t.id, peer: { node: peer, run: t.peer_run }, spaces: [item.spaceId, ...(await studyScope(app, item.id)).repos.map((x) => x.id)], task: `这个试验派给了设备 ${peer}，在那里的运行 ${t.peer_run} 里跑完。\n对象：${t.object}\n要检查的事：${t.check}` },
+    trigger: { via: "flow", source: { kind: "flow", id: f.id, name: f.definition.name }, by: await userBy(app, item.userId), where: d.name },
+  });
+  await run(app.db, "update runs set status='done',started_at=?,finished_at=?,ai=?,profile_id=? where id=?", started, now(), JSON.stringify(ai), ai.profile, rec.id);
   const { taken, notes } = await collectPeerEvidence(app, rec.id, peer, report);
   const summary = [report.summary, notes.length ? `证据：${notes.join("；")}` : ""].filter(Boolean).join("\n\n");
-  setRunOutput(app, rec.id, { text: summary, peerTrial: { node: peer, run: t.peer_run, status: r.status } });
-  run(app.db, "update study_trials set state='reported',result=?,summary=?,evidence=?,findings=?,unsure=?,run_id=?,updated_at=? where id=?",
+  await setRunOutput(app, rec.id, { text: summary, peerTrial: { node: peer, run: t.peer_run, status: r.status } });
+  await run(app.db, "update study_trials set state='reported',result=?,summary=?,evidence=?,findings=?,unsure=?,run_id=?,updated_at=? where id=?",
     report.result, summary, JSON.stringify(taken.made.map((a) => a.id)), JSON.stringify(report.findings), report.unsure ? 1 : 0, rec.id, now(), t.id);
-  app.emit({ type: "run", runId: rec.id, status: "done" });
+  await app.emit({ type: "run", runId: rec.id, status: "done" });
 }
 
 /** Tell the device to stop a trial's run there. Best effort: a device that does not answer keeps it until its own time limit. */

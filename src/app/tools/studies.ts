@@ -18,7 +18,7 @@ function registerStudyTools() {
   def({
     name: "propose_directions", description: "定方向阶段交零到三个方向，宿主对账去重后请本人选；空数组是正常结果，note 写原因。每个试验的 features 填它覆盖的功能清单二级标题原文，覆盖情况按它统计。", write: true, schema: proposalSchema,
     handler: async (ctx, a) => {
-      flowItem(ctx, a.item, "write");
+      await flowItem(ctx, a.item, "write");
       return (await import("../../loops/studies/service.ts")).proposeDirections(ctx.app, a, flowActor(ctx));
     },
   });
@@ -28,9 +28,9 @@ function registerStudyTools() {
     handler: async (ctx, a) => {
       // A trial another of the owner's devices sent here (studies/remote-host.ts): kept with the run, fetched by that device.
       const remote = await import("../../loops/studies/remote-host.ts");
-      if (remote.isPeerTrialRun(ctx.app, ctx.runId)) return remote.reportPeerTrial(ctx.app, ctx.runId!, a, flowActor(ctx).actor);
+      if (await remote.isPeerTrialRun(ctx.app, ctx.runId)) return remote.reportPeerTrial(ctx.app, ctx.runId!, a, flowActor(ctx).actor);
       const store = await import("../../loops/studies/store.ts");
-      flowItem(ctx, store.trial(ctx.app, a.trial).item_id, "write");
+      await flowItem(ctx, (await store.trial(ctx.app, a.trial)).item_id, "write");
       if (ctx.via === "cloud-http" && a.evidence?.some(ref => !ref.startsWith("src:"))) throw new HttpError(400, cloudPathHint);
       await flowRefs(ctx, (a.evidence ?? []).filter((r) => r.startsWith("src:")));
       return (await import("../../loops/studies/service.ts")).reportTrial(ctx.app, a, flowActor(ctx));
@@ -41,7 +41,7 @@ function registerStudyTools() {
     name: "study_push", description: "将本试验工作区的 HEAD 推到研究登记的远端和固定分支前缀，必须干净，不能强推。", write: true, schema: studyPushSchema,
     handler: async (ctx, a) => {
       const store = await import("../../loops/studies/store.ts");
-      const item = flowItem(ctx, store.trial(ctx.app, a.trial).item_id, "write");
+      const item = await flowItem(ctx, (await store.trial(ctx.app, a.trial)).item_id, "write");
       return (await import("../../loops/flows/engine.ts")).studyOperation(ctx.app, item.id, async () => (await import("../../loops/studies/push.ts")).studyPush(ctx.app, a, ctx.runId, ctx.userId));
     },
   });
@@ -49,7 +49,7 @@ function registerStudyTools() {
   def({
     name: "read_ledger", write: false, description: "读方向编号、目标与试验计数，以及试验摘要、证据、候选与正式发现。可按方向、对象、结果和轮次查询，定方向阶段禁止读取。", schema: ledgerSchema,
     handler: async (ctx, a) => {
-      flowItem(ctx, a.item, "read");
+      await flowItem(ctx, a.item, "read");
       return (await import("../../loops/studies/service.ts")).readLedger(ctx.app, a, ctx.runId);
     },
   });
@@ -57,20 +57,20 @@ function registerStudyTools() {
   def({
     name: "record_finding", description: "把有复现依据的试验归并成发现。repro 是 Markdown 正文，分“条件 / 现象 / 为什么是问题 / 建议”几段，命令和输出放代码块，可以放 read_ledger 给出的图片。额外的文本证据填 evidence_text，宿主会把产物链接附在发现后面。遇到相近标题先读：same_as 合并到已有发现，distinct_from 列明确不同的已有发现 id；至少一个本研究有结果的试验。", write: true, schema: recordFindingSchema,
     handler: async (ctx, a) => {
-      flowItem(ctx, a.item, "write");
-      (await import("../../loops/studies/service.ts")).assertLedgerReader(ctx.app, ctx.runId);
+      await flowItem(ctx, a.item, "write");
+      await (await import("../../loops/studies/service.ts")).assertLedgerReader(ctx.app, ctx.runId);
       const { studyOperation } = await import("../../loops/flows/engine.ts");
       const { itemFlow } = await import("../../loops/flows/store.ts");
       const store = await import("../../loops/studies/store.ts");
       return studyOperation(ctx.app, a.item, async () => {
-        const flow = itemFlow(ctx.app, a.item);
+        const flow = await itemFlow(ctx.app, a.item);
         if (!flow || flow.endedAt || !store.isStudy(flow)) throw new HttpError(409, "事项没有进行中的研究流程。用 upsert_item 的 id 和 note 给普通事项记发现，或直接回复本人。");
         checkEvidencePaths(ctx, [a.repro]);
         if (!a.evidence_text) return store.recordFinding(ctx.app, a);
         if (!ctx.runId) throw new HttpError(400, "evidence_text 需要一个交结果的运行；也可以把文字直接写在 repro 里");
         const artifact = await attachText(ctx.app, ctx.runId, a.evidence_text, { source: "agent", by: flowActor(ctx).actor, caption: "发现证据" });
-        try { return store.recordFinding(ctx.app, a, `[${artifact.caption}](${artifact.url})`); }
-        catch (error) { deleteArtifacts(ctx.app, { ids: [artifact.id] }); throw error; }
+        try { return await store.recordFinding(ctx.app, a, `[${artifact.caption}](${artifact.url})`); }
+        catch (error) { await deleteArtifacts(ctx.app, { ids: [artifact.id] }); throw error; }
       });
     },
   });
@@ -86,7 +86,7 @@ function registerStudyTools() {
   def({
     name: "revise_study_finding",description: "改一条研究发现：重写标题或正文（Markdown，分条件 / 现象 / 为什么是问题 / 建议几段，第一次改时宿主留原文）、改类型，或改状态（confirmed 认可、rejected 不算、later 以后再说、fixed 已改好，reason 写依据，比如修复的提交或交办）。本人在对话里要改时只改本人明确要改的；跟进研究时可以判定新发现的状态（不改标题正文、不标已改好），reason 写核对的依据。", write: true, schema: reviseStudyFindingSchema,
     handler: async (ctx, a) => {
-      flowItem(ctx, a.item, "write");
+      await flowItem(ctx, a.item, "write");
       const store = await import("../../loops/studies/store.ts");
       if (ctx.role === "supervisor") {
         await followedStudy(ctx, a.item, false);
@@ -94,7 +94,7 @@ function registerStudyTools() {
         if (!a.reason?.trim()) throw new HttpError(400, "跟进判定发现要在 reason 写依据");
         a = { ...a, reason: `跟进判定：${a.reason.trim()}` };
       }
-      store.assertOwner(ctx.app, a.item, ctx.userId);
+      await store.assertOwner(ctx.app, a.item, ctx.userId);
       return (await import("../../loops/flows/engine.ts")).studyOperation(ctx.app, a.item, async () => store.reviseFinding(ctx.app, a));
     },
   });
@@ -102,16 +102,16 @@ function registerStudyTools() {
   def({
     name: "queue_study_fixes", description: "把研究的发现交给改：一次交多条（不限轮次和类型），宿主按交的顺序一次交办一条，用研究范围里指定的 AI 改代码和评审（ai 换掉它，之后的修复都用新的），评审通过的自动标为已改好，没过的留给本人。研究范围要允许改代码。note 是给每条交办都带上的要求。本人在对话里说交哪些时照本人的挑；跟进研究时在任务书和本人补充允许改代码的范围内交已认可的发现，受跟进预算限制。", write: true, schema: queueStudyFixesSchema,
     handler: async (ctx, a) => {
-      flowItem(ctx, a.item, "write");
+      await flowItem(ctx, a.item, "write");
       if (ctx.role === "supervisor") await followedStudy(ctx, a.item, true);
       const q = await import("../../loops/studies/fix-queue.ts");
       return (await import("../../loops/flows/engine.ts")).studyOperation(ctx.app, a.item, async () => {
         if (a.ai) {
           const scope = await import("../../loops/studies/scope.ts");
-          const current = scope.studyScope(ctx.app, a.item).fixAI;
-          scope.putScope(ctx.app, a.item, { fixAI: { coder: a.ai.coder ?? current.coder, reviewer: a.ai.reviewer ?? current.reviewer } }, ctx.userId);
+          const current = (await scope.studyScope(ctx.app, a.item)).fixAI;
+          await scope.putScope(ctx.app, a.item, { fixAI: { coder: a.ai.coder ?? current.coder, reviewer: a.ai.reviewer ?? current.reviewer } }, ctx.userId);
         }
-        const n = q.queueFixes(ctx.app, a.item, a.findings, a.note, ctx.userId);
+        const n = await q.queueFixes(ctx.app, a.item, a.findings, a.note, ctx.userId);
         const started = await q.tickFixQueue(ctx.app, a.item);
         return `已交给改 ${n} 条，按顺序一次交办一条${started ? `；第一条的交办：${started.workId}` : "；前面还有在改的"}。`;
       });
@@ -123,14 +123,14 @@ function registerStudyTools() {
     handler: async (ctx, a) => {
       const store = await import("../../loops/studies/store.ts");
       const study = await import("../../loops/studies/service.ts");
-      const d = store.findDirection(ctx.app, a.direction);
-      const flow = !d && ctx.runId ? study.runStage(ctx.app, ctx.runId).f : null;
+      const d = await store.findDirection(ctx.app, a.direction);
+      const flow = !d && ctx.runId ? (await study.runStage(ctx.app, ctx.runId)).f : null;
       const itemId = d?.item_id ?? flow?.itemId;
       if (!itemId) throw new HttpError(404, "没有这个方向。用 read_ledger 查询这项研究的方向 id。");
-      flowItem(ctx, itemId, "write");
-      study.assertLedgerReader(ctx.app, ctx.runId);
+      await flowItem(ctx, itemId, "write");
+      await study.assertLedgerReader(ctx.app, ctx.runId);
       if (!d) {
-        const available = store.directions(ctx.app, itemId).filter(store.isOpenDirection);
+        const available = (await store.directions(ctx.app, itemId)).filter(store.isOpenDirection);
         const hint = available.length ? `本轮可结束的方向：\n${available.map((d) => `- ${d.id} ${d.goal}`).join("\n")}` : "本轮没有可结束的方向。";
         throw new HttpError(404, `没有这个方向。\n${hint}`);
       }
@@ -142,12 +142,12 @@ function registerStudyTools() {
 /** The study's follow-up acts on its own study only, while it is following and has not reported this round. */
 async function followedStudy(ctx: ToolContext, item: string, startsWork: boolean) {
   const { longTaskForRun, workBudgetStop } = await import("../../loops/supervise/supervisor-code.ts");
-  const task = longTaskForRun(ctx.app, ctx.runId ?? null);
+  const task = await longTaskForRun(ctx.app, ctx.runId ?? null);
   if (!task || task.sourceKind !== "study" || task.sourceId !== item) throw new HttpError(403, "跟进只能处理自己跟进的研究");
   if (task.status !== "active") throw new HttpError(409, "只有推进中的跟进可以处理研究的发现");
-  if (one(ctx.app.db, "select 1 from runs where id=? and json_extract(output,'$.supervisorReport') is not null", ctx.runId))
+  if (await one(ctx.app.db, "select 1 from runs where id=? and json_extract(output,'$.supervisorReport') is not null", ctx.runId))
     throw new HttpError(409, "本轮已交报告");
-  const stop = startsWork ? workBudgetStop(ctx.app, task) : null;
+  const stop = startsWork ? await workBudgetStop(ctx.app, task) : null;
   if (stop) throw new HttpError(409, `${stop}。要本人加预算的写进 askOwner`);
   return task;
 }

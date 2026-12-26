@@ -1,10 +1,11 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync } from "node:fs";
+import { readdir, stat } from "node:fs/promises";
 import { cpus, freemem, setPriority, totalmem } from "node:os";
 import { extname, join } from "node:path";
 import type { App } from "../../../core/app.ts";
-import { all, one, run } from "../../../core/db.ts";
+import { all, one, run, dbAfter, dbTurn } from "../../../core/db.ts";
 import { mediaType, type MediaType } from "../../db/storage-scan.ts";
 import { takeStoredFileAdded } from "../../db/stored-files.ts";
 import { execFileAsync, type ExecError } from "../../runs/spawner.ts";
@@ -159,53 +160,61 @@ function eligible(name: string, type: MediaKind, mode: CompressOptions["mode"]) 
  * these names alone (files just stored: never a compressed copy), without reading the folder and
  * every variant.
  */
-export function candidates(app: App, o: Pick<CompressOptions, "types" | "mode" | "quality" | "minBytes" | "retryFailed">, since = 0, only?: string[]): Candidate[] {
+export async function candidates(app: App, o: Pick<CompressOptions, "types" | "mode" | "quality" | "minBytes" | "retryFailed">, since = 0, only?: string[]): Promise<Candidate[]> {
   const variants = only
-    ? all<Variant>(app.db, "select original, status, file, mode, quality from file_variants where original in (select value from json_each(?))", JSON.stringify(only))
-    : all<Variant>(app.db, "select original, status, file, mode, quality from file_variants");
+    ? await all<Variant>(app.db, "select original, status, file, mode, quality from file_variants where original in (select value from json_each(?))", JSON.stringify(only))
+    : await all<Variant>(app.db, "select original, status, file, mode, quality from file_variants");
   const outputs = new Set(only ? [] : variants.filter((v) => v.file && v.file !== v.original).map((v) => v.file));
   const tried = new Map(variants.map((v) => [v.original, v]));
   const out: Candidate[] = [];
   let names: string[] = only ?? [];
-  if (!only) try { names = readdirSync(app.filesDir); } catch { /* no files yet */ }
+  if (!only) names = await readdir(app.filesDir).catch(() => []); // no files yet
+  const fitting: { name: string; type: MediaKind }[] = [];
   for (const name of names) {
     const type = mediaType(name);
     if (!o.types.includes(type as MediaKind) || outputs.has(name) || !eligible(name, type as MediaKind, o.mode)) continue;
     const v = tried.get(name);
     if (v && (v.status === "done" || v.status === "pending" || (v.mode === o.mode && v.quality === (o.mode === "lossy" ? o.quality : "") && !(o.retryFailed && v.status === "failed")))) continue;
-    const st = statSync(join(app.filesDir, name), { throwIfNoEntry: false });
-    if (!st?.isFile() || st.size < o.minBytes) continue;
-    // A copy may keep the source's mtime (CopyFile on Windows): it arrived at the latest of the three.
-    if (since && Math.max(st.mtimeMs, st.ctimeMs, st.birthtimeMs) < since) continue;
-    out.push({ name, type: type as MediaKind, bytes: st.size });
+    fitting.push({ name, type: type as MediaKind });
   }
-  return out.sort((a, b) => b.bytes - a.bytes);
+  // Tens of thousands of files: looked at some at a time, off the main thread.
+  for (let i = 0; i < fitting.length; i += 64)
+    await Promise.all(fitting.slice(i, i + 64).map(async ({ name, type }) => {
+      const st = await stat(join(app.filesDir, name)).catch(() => null);
+      if (!st?.isFile() || st.size < o.minBytes) return;
+      // A copy may keep the source's mtime (CopyFile on Windows): it arrived at the latest of the three.
+      if (since && Math.max(st.mtimeMs, st.ctimeMs, st.birthtimeMs) < since) return;
+      out.push({ name, type, bytes: st.size });
+    }));
+  return out.sort((a, b) => b.bytes - a.bytes || (a.name < b.name ? -1 : 1));
 }
 
 /** What is compressed so far, and how much the originals still on disk take. */
-export function compressedSummary(app: App) {
-  const rows = all<Variant>(app.db, "select original, status, file, original_bytes, bytes from file_variants where status = 'done'");
+export async function compressedSummary(app: App) {
+  const rows = await all<Variant>(app.db, "select original, status, file, original_bytes, bytes from file_variants where status = 'done'");
   let originalBytes = 0, bytes = 0, kept = 0, keptBytes = 0;
+  // One listing instead of a look at each of tens of thousands of files.
+  const there = new Set(await readdir(app.filesDir).catch(() => [] as string[]));
   for (const r of rows) {
     originalBytes += r.original_bytes;
     bytes += r.bytes ?? 0;
-    if (existsSync(join(app.filesDir, r.original))) { kept++; keptBytes += r.original_bytes; }
+    if (there.has(r.original)) { kept++; keptBytes += r.original_bytes; }
   }
-  const n = (status: string) => one<{ n: number }>(app.db, "select count(*) n from file_variants where status = ?", status)?.n ?? 0;
-  const failed = n("failed");
-  return { files: rows.length, originalBytes, bytes, originalsOnDisk: { files: kept, bytes: keptBytes }, skipped: failed + n("kept"), failed };
+  const n = async (status: string) => (await one<{ n: number }>(app.db, "select count(*) n from file_variants where status = ?", status))?.n ?? 0;
+  const failed = await n("failed");
+  return { files: rows.length, originalBytes, bytes, originalsOnDisk: { files: kept, bytes: keptBytes }, skipped: failed + await n("kept"), failed };
 }
 
 /** Per type, what the default lossy and lossless settings would try. */
-export function mediaOverview(app: App) {
+export async function mediaOverview(app: App) {
   const types: MediaKind[] = ["image", "video", "audio"];
   const sum = (list: Candidate[]) => Object.fromEntries(types.map((t) => {
     const of = list.filter((c) => c.type === t);
     return [t, { files: of.length, bytes: of.reduce((s, c) => s + c.bytes, 0) }];
   }));
   return {
-    lossy: sum(candidates(app, { types, mode: "lossy", quality: "medium", minBytes: 0 })),
-    lossless: sum(candidates(app, { types, mode: "lossless", quality: "high", minBytes: 0 })),
+    lossy: sum(await candidates(app, { types, mode: "lossy", quality: "medium", minBytes: 0 })),
+    lossless: sum(await candidates(app, { types, mode: "lossless", quality: "high", minBytes: 0 })),
   };
 }
 
@@ -477,8 +486,8 @@ const lastError = (stderr: string) => stderr.trim().split("\n").filter((l) => !/
 type VariantRecord = Omit<Result, "name" | "type" | "from" | "status"> & { status: Result["status"] | "pending" };
 
 /** Write the outcome for one file to file_variants. */
-function recordVariant<R extends VariantRecord>(app: App, c: Candidate, o: CompressOptions, r: R, codec = "") {
-  run(app.db, `insert or replace into file_variants(original, status, file, mode, quality, codec, original_bytes, bytes, error, created_at) values(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+async function recordVariant<R extends VariantRecord>(app: App, c: Candidate, o: CompressOptions, r: R, codec = "") {
+  await run(app.db, `insert or replace into file_variants(original, status, file, mode, quality, codec, original_bytes, bytes, error, created_at) values(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     c.name, r.status, r.file ?? null, o.mode, o.mode === "lossy" ? o.quality : "", codec, c.bytes, r.to ?? null, r.error ?? null, new Date().toISOString());
   return { name: c.name, type: c.type, from: c.bytes, ...r } as Result;
 }
@@ -503,7 +512,7 @@ async function compressOne(app: App, c: Candidate, o: CompressOptions, enc: stri
     if (refused) {
       lease = null;
       if (stopping) return { name: c.name, type: c.type, from: c.bytes, status: "failed", error: "已停止" };
-      return record({ status: "failed", error: refused }, plan.codec);
+      return await record({ status: "failed", error: refused }, plan.codec);
     }
     // Several run at once: each gets its share of the cores rather than all of them.
     const threads = Math.max(1, Math.floor(cpus().length / concurrency(app)));
@@ -515,25 +524,25 @@ async function compressOne(app: App, c: Candidate, o: CompressOptions, enc: stri
       if (us && duration) slot.progress = Math.min(1, Number(us) / 1e6 / duration);
     }, (p) => { held.child = p; });
     if (stopping) return { name: c.name, type: c.type, from: c.bytes, status: "failed", error: "已停止" };
-    if (held.stoppedFor) return record({ status: "failed", error: held.stoppedFor }, plan.codec);
-    if (r.code !== 0 || !existsSync(tmp)) return record({ status: "failed", error: lastError(r.stderr) }, plan.codec);
+    if (held.stoppedFor) return await record({ status: "failed", error: held.stoppedFor }, plan.codec);
+    if (r.code !== 0 || !existsSync(tmp)) return await record({ status: "failed", error: lastError(r.stderr) }, plan.codec);
     const size = statSync(tmp).size;
-    if (!size) return record({ status: "failed", error: "输出为空" }, plan.codec);
+    if (!size) return await record({ status: "failed", error: "输出为空" }, plan.codec);
     // A copy that is cut short (a broken input stream) is not a replacement.
     if (duration) {
       const got = await probeDuration(tmp);
-      if (got == null || Math.abs(got - duration) > Math.max(1, duration * 0.02)) return record({ status: "failed", error: `时长不符：原 ${duration.toFixed(1)} 秒，压缩后 ${got?.toFixed(1) ?? "?"} 秒` }, plan.codec);
+      if (got == null || Math.abs(got - duration) > Math.max(1, duration * 0.02)) return await record({ status: "failed", error: `时长不符：原 ${duration.toFixed(1)} 秒，压缩后 ${got?.toFixed(1) ?? "?"} 秒` }, plan.codec);
     }
-    if (size > c.bytes * SAVE_RATIO) return record({ status: "kept", to: size, error: "压缩后没有小 10% 以上，保留原文件" }, plan.codec);
+    if (size > c.bytes * SAVE_RATIO) return await record({ status: "kept", to: size, error: "压缩后没有小 10% 以上，保留原文件" }, plan.codec);
     const file = `${(await hashFile(tmp)).slice(0, 16)}${plan.ext}`;
     const target = join(app.filesDir, file);
     // 'pending' first: a crash between the rename and 'done' leaves a row that cleanPending undoes.
     if (existsSync(target)) rmSync(tmp, { force: true });
     else {
-      record({ status: "pending", file, to: size }, plan.codec);
+      await record({ status: "pending", file, to: size }, plan.codec);
       renameSync(tmp, target);
     }
-    const result = record({ status: "done", file, to: size }, plan.codec);
+    const result = await record({ status: "done", file, to: size }, plan.codec);
     // A file that cannot be removed right now (open elsewhere) stays; "删除这些材料" gets it later.
     if (o.deleteOriginals) try { unlinkSync(input); } catch { /* kept */ }
     return result;
@@ -576,25 +585,25 @@ export async function compressImageFile(app: App, input: string): Promise<{ file
 const concurrency = (app: App) => Math.max(1, Math.min(app.config.media?.concurrency ?? 2, cpus().length * 2));
 
 /** Copies renamed into files/ by a run that did not get to record them as done. */
-function cleanPending(app: App) {
-  for (const r of all<Variant>(app.db, "select original, file from file_variants where status = 'pending'")) {
+async function cleanPending(app: App) {
+  for (const r of await all<Variant>(app.db, "select original, file from file_variants where status = 'pending'")) {
     if (r.file) rmSync(join(app.filesDir, r.file), { force: true });
-    run(app.db, "delete from file_variants where original = ?", r.original);
+    await run(app.db, "delete from file_variants where original = ?", r.original);
   }
 }
 
 const save = (app: App, state: MediaJob) => run(app.db, "insert or replace into kv(key, value) values(?, ?)", LAST, JSON.stringify(state));
-const autoSince = (app: App) => Number(one<{ value: string }>(app.db, "select value from kv where key = ?", AUTO_SINCE)?.value ?? 0);
+const autoSince = async (app: App) => Number((await one<{ value: string }>(app.db, "select value from kv where key = ?", AUTO_SINCE))?.value ?? 0);
 
-function savedJob(app: App): MediaJob | null {
-  const raw = one<{ value: string }>(app.db, "select value from kv where key = ?", LAST)?.value;
+async function savedJob(app: App): Promise<MediaJob | null> {
+  const raw = (await one<{ value: string }>(app.db, "select value from kv where key = ?", LAST))?.value;
   return raw ? JSON.parse(raw) as MediaJob : null;
 }
 
 /** The running job, or the last one (kept in kv across restarts). */
-export function mediaJobState(app: App): MediaJob | null {
+export async function mediaJobState(app: App): Promise<MediaJob | null> {
   if (job) return job;
-  const saved = savedJob(app);
+  const saved = await savedJob(app);
   // Saved by a process that is gone (or before jobs ran several at once): nothing is running.
   return saved && { ...saved, running: [] };
 }
@@ -608,12 +617,13 @@ export function stopMediaJob() {
 }
 
 /** Start compressing in the background; refuses while a job runs or ffmpeg is missing. */
-export function startMediaJob(app: App, o: CompressOptions) {
+export async function startMediaJob(app: App, o: CompressOptions) {
   if (job && !job.finishedAt) throw new Error("已有压缩在进行");
   if (!toolCommand("ffmpeg")) throw new Error("还没有安装 ffmpeg");
-  cleanPending(app);
-  let list = candidates(app, o);
+  await cleanPending(app);
+  let list = await candidates(app, o);
   if (o.limit > 0) list = list.slice(0, o.limit);
+  if (job && !job.finishedAt) throw new Error("已有压缩在进行");
   return runJob(app, o, list);
 }
 
@@ -622,25 +632,25 @@ export function startMediaJob(app: App, o: CompressOptions) {
  * the page after it was stopped (`stopped`). Files it finished are skipped by candidates(); a
  * trial run does only what is left of its limit.
  */
-export function resumeMediaJob(app: App, opts: { stopped?: boolean } = {}) {
+export async function resumeMediaJob(app: App, opts: { stopped?: boolean } = {}) {
   if (job && !job.finishedAt) return null;
-  const last = mediaJobState(app);
+  const last = await mediaJobState(app);
   if (!last || (last.finishedAt && !(opts.stopped && last.stopped))) return null;
   if (!toolCommand("ffmpeg")) {
-    if (!last.finishedAt) save(app, { ...last, finishedAt: new Date().toISOString(), error: "服务重启后找不到 ffmpeg，没有继续" });
+    if (!last.finishedAt) await save(app, { ...last, finishedAt: new Date().toISOString(), error: "服务重启后找不到 ffmpeg，没有继续" });
     return null;
   }
-  cleanPending(app);
+  await cleanPending(app);
   const handled = last.done + last.kept + last.failed;
-  let list = candidates(app, last.options, last.auto ? autoSince(app) : 0);
+  let list = await candidates(app, last.options, last.auto ? await autoSince(app) : 0);
   if (last.options.limit > 0) list = list.slice(0, Math.max(0, last.options.limit - handled));
   // Cut off (not stopped by hand): what was being compressed then may be what brought the machine
   // down. It goes last and runs by itself; cut off a second time while on it, it is given up.
   const interrupted = { ...last.interrupted };
-  if (!last.finishedAt) for (const r of savedJob(app)?.running ?? []) interrupted[r.name] = (interrupted[r.name] ?? 0) + 1;
+  if (!last.finishedAt) for (const r of (await savedJob(app))?.running ?? []) interrupted[r.name] = (interrupted[r.name] ?? 0) + 1;
   const prev: MediaJob = { ...last, interrupted };
   for (const c of list.filter((c) => (interrupted[c.name] ?? 0) >= 2)) {
-    const r = recordVariant(app, c, last.options, { status: "failed", error: "服务两次在压它的时候中断，不再自动压；勾“重试之前失败的”可以再试" });
+    const r = await recordVariant(app, c, last.options, { status: "failed", error: "服务两次在压它的时候中断，不再自动压；勾“重试之前失败的”可以再试" });
     prev.failed++;
     prev.processedBytes += c.bytes;
     prev.recent = [r, ...prev.recent].slice(0, 30);
@@ -651,7 +661,7 @@ export function resumeMediaJob(app: App, opts: { stopped?: boolean } = {}) {
   return runJob(app, last.options, list, prev, false, alone);
 }
 
-function runJob(app: App, o: CompressOptions, list: Candidate[], prev?: MediaJob, auto = false, alone = new Set<string>()): MediaJob {
+async function runJob(app: App, o: CompressOptions, list: Candidate[], prev?: MediaJob, auto = false, alone = new Set<string>()): Promise<MediaJob> {
   const enc = ffmpegEncoders();
   stopping = false;
   const state: MediaJob = prev
@@ -665,16 +675,16 @@ function runJob(app: App, o: CompressOptions, list: Candidate[], prev?: MediaJob
         done: 0, kept: 0, failed: 0, processedBytes: 0, savedBytes: 0, running: [], recent: [], auto,
       };
   job = state;
-  save(app, state);
+  await save(app, state);
   const tmpDir = join(app.filesDir, ".compressing");
   rmSync(tmpDir, { recursive: true, force: true });
   mkdirSync(tmpDir, { recursive: true });
   let next = 0;
-  const finish = () => {
+  const finish = async () => {
     rmSync(tmpDir, { recursive: true, force: true });
     state.stopped = stopping;
     state.finishedAt = new Date().toISOString();
-    save(app, state);
+    await save(app, state);
     job = null;
     // What was stored meanwhile is looked at on the next auto tick: the names were kept (stored-files.ts).
   };
@@ -682,7 +692,7 @@ function runJob(app: App, o: CompressOptions, list: Candidate[], prev?: MediaJob
     const slot = { ...c, progress: 0 };
     state.running.push(slot);
     try {
-      const r = await compressOne(app, c, o, enc, tmpDir, slot, alone.has(c.name));
+      const r = await dbTurn(() => compressOne(app, c, o, enc, tmpDir, slot, alone.has(c.name)));
       if (stopping) return;
       state[r.status === "done" ? "done" : r.status === "kept" ? "kept" : "failed"]++;
       state.processedBytes += c.bytes;
@@ -693,7 +703,7 @@ function runJob(app: App, o: CompressOptions, list: Candidate[], prev?: MediaJob
     }
   };
   // Up to `media.concurrency` at once, read on every refill so a change applies to this job.
-  const fill = () => {
+  const fill = async () => {
     if (state.finishedAt) return;
     while (!stopping && !state.error && next < list.length && state.running.length < concurrency(app)) {
       const c = list[next++];
@@ -701,14 +711,14 @@ function runJob(app: App, o: CompressOptions, list: Candidate[], prev?: MediaJob
       if (!existsSync(join(app.filesDir, c.name))) continue;
       void work(c)
         .catch((e) => { state.error = (e as Error).message; })
-        .finally(() => {
-          save(app, state);
-          fill();
-        });
+        .finally(() => dbAfter(async () => {
+          await save(app, state);
+          await fill();
+        }));
     }
-    if (!state.running.length) finish();
+    if (!state.running.length) await finish();
   };
-  fill();
+  await fill();
   return state;
 }
 
@@ -716,31 +726,31 @@ function runJob(app: App, o: CompressOptions, list: Candidate[], prev?: MediaJob
  * media.auto, every minute: compress what keepOriginal stored since auto was turned on (files
  * already there are left to a job started by hand). Waits while ffmpeg is missing or a job runs.
  */
-export function tickAutoCompress(app: App) {
+export async function tickAutoCompress(app: App) {
   const a = app.config.media?.auto;
   if (!a?.enabled) {
-    run(app.db, "delete from kv where key = ?", AUTO_SINCE);
+    await run(app.db, "delete from kv where key = ?", AUTO_SINCE);
     return null;
   }
-  let since = autoSince(app);
+  let since = await autoSince(app);
   if (!since) {
     since = Date.now();
-    run(app.db, "insert or replace into kv(key, value) values(?, ?)", AUTO_SINCE, String(since));
+    await run(app.db, "insert or replace into kv(key, value) values(?, ?)", AUTO_SINCE, String(since));
   }
   if ((job && !job.finishedAt) || !ffmpegStatus().ffmpeg.installed) return null;
   const added = takeStoredFileAdded();
   if (!added) return null;
   const o: CompressOptions = { types: a.types, mode: a.mode, quality: a.quality, maxSide: a.maxSide, minBytes: a.minBytes, deleteOriginals: a.deleteOriginals, limit: 0 };
-  cleanPending(app);
-  const list = candidates(app, o, since, added.all ? undefined : added.names);
-  return list.length ? runJob(app, o, list, undefined, true) : null;
+  await cleanPending(app);
+  const list = await candidates(app, o, since, added.all ? undefined : added.names);
+  return list.length && !(job && !job.finishedAt) ? await runJob(app, o, list, undefined, true) : null;
 }
 
 /** Delete originals that already have a compressed copy (compressed with "keep originals"). */
-export function deleteCompressedOriginals(app: App) {
+export async function deleteCompressedOriginals(app: App) {
   if (job && !job.finishedAt) throw new Error("压缩进行中，结束后再删");
   let files = 0, bytes = 0;
-  for (const r of all<Variant>(app.db, "select original, file from file_variants where status = 'done'")) {
+  for (const r of await all<Variant>(app.db, "select original, file from file_variants where status = 'done'")) {
     const path = join(app.filesDir, r.original);
     if (!r.file || !existsSync(join(app.filesDir, r.file)) || !existsSync(path)) continue;
     bytes += statSync(path).size;

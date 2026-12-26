@@ -71,28 +71,28 @@ describe("several Feishu bots, the same abilities, each its own profile", async 
       sessions: { mergeMs: 0 },
     }),
   );
-  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
   saveAgentSpec(app, { name: "code-checker", description: "代码检查员：看改动有没有问题", prompt: "只看代码。" }, "user");
   const mainSent: Sent[] = [];
   const botSent: Sent[] = [];
   const mainChats = new Set(["oc_team"]);
-  run(app.db, "insert into kv(key,value) values('lark_bot_name','小助手')");
+  await run(app.db, "insert into kv(key,value) values('lark_bot_name','小助手')");
   const main = await setupLarkBot(app, "main", fakeClient("小助手", "ou_main", mainSent, mainChats));
   const rev = await setupLarkBot(app, "reviewer-bot", fakeClient("检查员", "ou_rev", botSent, new Set(["oc_team", "oc_solo"])));
-  afterAll(() => {
+  afterAll(async () => {
     setLarkBotClient("reviewer-bot", null);
     setLarkBotClient("main", null);
-    releaseAll();
-    server.close();
+    await releaseAll();
+    await server.close();
   });
   const send = async (h: typeof rev, e: ReturnType<typeof event>) => {
     await h.message(e);
     await h.settled();
   };
 
-  it("knows the other bots and how to hand over", () => {
-    expect(botRoster(app).map((r) => r.name)).toEqual(["小助手", "检查员"]);
-    const note = rosterNote(app, "reviewer-bot");
+  it("knows the other bots and how to hand over", async () => {
+    expect((await botRoster(app)).map((r) => r.name)).toEqual(["小助手", "检查员"]);
+    const note = await rosterNote(app, "reviewer-bot");
     expect(note).toContain("你是「检查员」");
     expect(note).toContain("「小助手」：主助手");
     expect(note).toContain("Agent 档案 code-checker：代码检查员");
@@ -104,44 +104,44 @@ describe("several Feishu bots, the same abilities, each its own profile", async 
       id: "om_1", text: "@_user_1 看看这次改动，再请 @_user_2 排一下上线时间",
       mentions: [{ key: "@_user_1", name: "检查员", open_id: "ou_rev" }, { key: "@_user_2", name: "小助手", open_id: "ou_main_in_rev" }],
     }));
-    const conv = one<{ channel: string; spec: string | null }>(app.db, "select channel, json_extract(settings,'$.spec') spec from conversations where channel = 'lark:reviewer-bot'");
+    const conv = await one<{ channel: string; spec: string | null }>(app.db, "select channel, json_extract(settings,'$.spec') spec from conversations where channel = 'lark:reviewer-bot'");
     expect(conv).toMatchObject({ spec: "code-checker" });
     const answer = botSent.find((s) => s.to === "om_1" && s.content.includes("代码检查员"));
     expect(answer).toBeTruthy();
-    const r = one<{ id: string }>(app.db, "select run_id id from lark_sent where message_id = ?", answer!.id)!;
+    const r = (await one<{ id: string }>(app.db, "select run_id id from lark_sent where message_id = ?", answer!.id))!;
     expect(answer!.content).toContain(`id ${r.id} · fake · m2 · low`);
     // It learned the main bot's id in its own app and @-ed it for real.
     expect(answer!.content).toContain("<at id=ou_main_in_rev></at>");
     expect(postedByOmem(answer!.id)).toBe(true);
     // The main bot is in this chat: it keeps the chat's records, not this one.
-    expect(one(app.db, "select 1 from lark_messages where message_id = 'om_1'")).toBeUndefined();
+    expect(await one(app.db, "select 1 from lark_messages where message_id = 'om_1'")).toBeUndefined();
     // The main bot took the hand-off: it answered under the reviewer's post, through its own app.
     await expect.poll(() => mainSent.some((s) => s.to === answer!.id), { timeout: 15_000 }).toBe(true);
-    expect(one(app.db, "select 1 from conversations where channel = 'lark' and external_id = 'oc_team'")).toBeTruthy();
+    expect(await one(app.db, "select 1 from conversations where channel = 'lark' and external_id = 'oc_team'")).toBeTruthy();
     // Hand-offs in a row are bounded (lark.botRelay = 1) until a person speaks.
-    expect(relayMentions(app, "reviewer-bot", { chatId: "oc_team", messageId: "om_x", text: "@小助手 还有一件事" })).toEqual([]);
+    expect(await relayMentions(app, "reviewer-bot", { chatId: "oc_team", messageId: "om_x", text: "@小助手 还有一件事" })).toEqual([]);
   });
 
   it("keeps the records of a chat the main bot is not in", async () => {
     setMainMemberForTests("oc_solo", false);
     await send(rev, event({ id: "om_solo", chat: "oc_solo", text: "今天发布" }));
-    expect(one(app.db, "select 1 from lark_messages where message_id = 'om_solo'")).toBeTruthy();
+    expect(await one(app.db, "select 1 from lark_messages where message_id = 'om_solo'")).toBeTruthy();
     expect(botSent.some((s) => s.to === "om_solo")).toBe(false);
   });
 
   it("speaks with ids of its own app: people by user_id, the owner by its open_id there", async () => {
-    rememberPerson(app, { botOpenId: "ou_wang_main", name: "小王" });
-    rememberPerson(app, { botOpenId: "ou_li_main", userId: "u_li", name: "小李" });
+    await rememberPerson(app, { botOpenId: "ou_wang_main", name: "小王" });
+    await rememberPerson(app, { botOpenId: "ou_li_main", userId: "u_li", name: "小李" });
     await withBot("reviewer-bot", async () => {
       expect(await resolveMention(app, "小李")).toMatchObject({ userId: "u_li" });
       await expect(resolveMention(app, "小王")).rejects.toThrow();
       // A card it posts is updated and answered through it.
-      const id = recordInteraction(app, { messageId: "om_card", chatId: "oc_team", conversationId: null, runId: null, purpose: "agent", allowed: [], payload: {} });
-      expect(getInteraction(app, id)!.bot).toBe("reviewer-bot");
+      const id = await recordInteraction(app, { messageId: "om_card", chatId: "oc_team", conversationId: null, runId: null, purpose: "agent", allowed: [], payload: {} });
+      expect((await getInteraction(app, id))!.bot).toBe("reviewer-bot");
     });
     expect(await resolveMention(app, "小王")).toMatchObject({ userId: "ou_wang_main" });
-    expect(larkUser(app, { open_id: "ou_owner_in_rev" }, "reviewer-bot")).toBe(OWNER);
-    expect(larkUser(app, { open_id: "ou_owner_in_rev" }, "main")).toBeNull();
+    expect(await larkUser(app, { open_id: "ou_owner_in_rev" }, "reviewer-bot")).toBe(OWNER);
+    expect(await larkUser(app, { open_id: "ou_owner_in_rev" }, "main")).toBeNull();
   });
 
   it("ignores messages that do not @ it and people it cannot place", async () => {
@@ -161,21 +161,21 @@ describe("several Feishu bots, the same abilities, each its own profile", async 
       await send(main, event({ id: "om_network", sender: "ou_owner", text: "@_user_1 核对项目 A", mentions: [{ key: "@_user_1", name: "小助手", open_id: "ou_main" }] }));
       expect(sent).toHaveLength(1);
       const progress = sent[0];
-      const r = one<{ id: string; status: string; error: string | null }>(app.db, "select id,status,error from runs where id = (select run_id from lark_sent where message_id = ?)", progress.id)!;
+      const r = (await one<{ id: string; status: string; error: string | null }>(app.db, "select id,status,error from runs where id = (select run_id from lark_sent where message_id = ?)", progress.id))!;
       expect(r).toMatchObject({ status: "done", error: null });
       expect(delivery.patches[0]).toContain("结果暂未送达");
       expect(delivery.patches[0]).toContain(r.id);
-      expect(one(app.db, "select 1 from kv where key glob 'recovered-reply:*'")).toBeTruthy();
+      expect(await one(app.db, "select 1 from kv where key glob 'recovered-reply:*'")).toBeTruthy();
       await flushRecoveredReplies(app);
-      expect(one(app.db, "select 1 from kv where key glob 'recovered-reply:*'")).toBeTruthy();
+      expect(await one(app.db, "select 1 from kv where key glob 'recovered-reply:*'")).toBeTruthy();
       delivery.fail = false;
       await flushRecoveredReplies(app);
       await flushRecoveredReplies(app);
-      expect(one(app.db, "select 1 from kv where key glob 'recovered-reply:*'")).toBeUndefined();
+      expect(await one(app.db, "select 1 from kv where key glob 'recovered-reply:*'")).toBeUndefined();
       expect(delivery.patches.at(-1)).toContain("核对项目 A");
       expect(sent).toHaveLength(1);
-      expect(one<{ n: number }>(app.db, "select count(*) n from messages where role = 'assistant' and run_id = ?", r.id)?.n).toBe(1);
-      expect(one<{ purpose: string }>(app.db, "select purpose from lark_sent where message_id = ?", progress.id)?.purpose).toBe("answer");
+      expect((await one<{ n: number }>(app.db, "select count(*) n from messages where role = 'assistant' and run_id = ?", r.id))?.n).toBe(1);
+      expect((await one<{ purpose: string }>(app.db, "select purpose from lark_sent where message_id = ?", progress.id))?.purpose).toBe("answer");
     } finally {
       setLarkBotClient("main", fakeClient("小助手", "ou_main", mainSent, mainChats), "ou_main", "小助手");
     }
@@ -193,15 +193,15 @@ describe("several Feishu bots, the same abilities, each its own profile", async 
       const first = delivery.attempts[0];
       expect(first.data.uuid).toMatch(/^reply-r/);
       // Another turn may have moved the conversation's last message before connectivity returns.
-      const row = one<{ value: string }>(app.db, "select value from kv where key glob 'recovered-reply:*'")!;
-      run(app.db, "update conversations set settings = json_set(settings, '$.lastMessageId', 'om_later', '$.lastTopicId', 'omt_later') where id = ?", JSON.parse(row.value).threadId);
+      const row = (await one<{ value: string }>(app.db, "select value from kv where key glob 'recovered-reply:*'"))!;
+      await run(app.db, "update conversations set settings = json_set(settings, '$.lastMessageId', 'om_later', '$.lastTopicId', 'omt_later') where id = ?", JSON.parse(row.value).threadId);
       delivery.fail = false;
       await flushRecoveredReplies(app);
       expect(sent).toHaveLength(1);
       expect(delivery.attempts[1].path).toEqual(first.path);
       expect(delivery.attempts[1].data.uuid).toBe(first.data.uuid);
       expect(delivery.attempts[1].data.reply_in_thread).toBe(false);
-      expect(one(app.db, "select 1 from kv where key glob 'recovered-reply:*'")).toBeUndefined();
+      expect(await one(app.db, "select 1 from kv where key glob 'recovered-reply:*'")).toBeUndefined();
     } finally {
       app.config.agents.progress.thinking = previous;
       setLarkBotClient("main", fakeClient("小助手", "ou_main", mainSent, mainChats), "ou_main", "小助手");
@@ -221,19 +221,19 @@ describe("several Feishu bots, the same abilities, each its own profile", async 
       await send(main, event({ id: "om_mode_ask", sender: "ou_owner", text: "@_user_1 核对项目 C", mentions: at }));
       const answer = delivery.attempts.find((a) => a.path.message_id === "om_mode_ask");
       expect(answer?.data.reply_in_thread).toBe(true);
-      const conversation = (externalId: string) => one<{ id: string }>(app.db,
-        "select id from conversations where external_id = ? and channel = 'lark' and status = 'active'", externalId)?.id;
-      const first = conversation("oc_team#omt_om_mode_ask");
+      const conversation = async (externalId: string) => (await one<{ id: string }>(app.db,
+        "select id from conversations where external_id = ? and channel = 'lark' and status = 'active'", externalId))?.id;
+      const first = await conversation("oc_team#omt_om_mode_ask");
       expect(first).toBeTruthy();
-      expect(first).not.toBe(conversation("oc_team"));
+      expect(first).not.toBe(await conversation("oc_team"));
       await send(main, event({ id: "om_mode_second", sender: "ou_owner", text: "@_user_1 核对另一个项目", mentions: at }));
-      const second = conversation("oc_team#omt_om_mode_second");
+      const second = await conversation("oc_team#omt_om_mode_second");
       expect(second).toBeTruthy();
       expect(second).not.toBe(first);
       const follow = event({ id: "om_follow", sender: "ou_owner", text: "@_user_1 接着查项目 C", mentions: at });
       Object.assign(follow.message, { thread_id: "omt_om_mode_ask", root_id: "om_mode_ask" });
       await send(main, follow);
-      expect(one(app.db, "select conversation_id from messages where json_extract(meta, '$.externalId') = ?", "om_follow")).toMatchObject({ conversation_id: first });
+      expect(await one(app.db, "select conversation_id from messages where json_extract(meta, '$.externalId') = ?", "om_follow")).toMatchObject({ conversation_id: first });
       await send(main, event({ id: "om_mode_back", sender: "ou_owner", text: "@_user_1 /mode 平铺", mentions: at }));
       await send(main, event({ id: "om_mode_flat", sender: "ou_owner", text: "@_user_1 核对项目 D", mentions: at }));
       expect(delivery.attempts.find((a) => a.path.message_id === "om_mode_flat")?.data.reply_in_thread).toBe(false);

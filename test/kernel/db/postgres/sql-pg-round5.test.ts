@@ -1,3 +1,4 @@
+import { seqEach } from "../../../../src/core/seq.ts";
 import { expect, it, describe } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { all, exec, openSqliteFile } from '../../../../src/core/db.ts';
@@ -22,14 +23,14 @@ describe.skipIf(!tools || process.getuid?.() === 0)('第五轮真实 PG 兼容�
     const db = openSqliteFile(':memory:');
     try {
       const ddl = 'create table nodes(id integer primary key,parent integer,retry integer);create index nodes_parent on nodes(parent);create index nodes_retry on nodes(retry)';
-      exec(db, ddl + ';insert into nodes values(1,3,null),(2,1,1),(3,null,2),(4,2,null)');
+      await exec(db, ddl + ';insert into nodes values(1,3,null),(2,1,1),(3,null,2),(4,2,null)');
       await withPostgres(tools!, async pg => {
         await pg.psql(ddl + ';insert into nodes values(1,3,null),(2,1,1),(3,null,2),(4,2,null)', true);
         for (const budget of [3, 9]) {
           const original = `with recursive t(id) as (select 1 union select 2 union select n.id from t cross join nodes n on n.parent=t.id union select n.id from t cross join nodes n on n.retry=t.id limit ${budget}) select * from t`;
           const actual = await replayBatch(pg, [{ sql: recursiveTerms(original), params: [] }]);
           expect(actual[0].error).toBeUndefined();
-          expect(compareRows(all(db, original) as ValueRow[], actual[0].rows!, false)).toBe('same');
+          expect(compareRows(await all(db, original) as ValueRow[], actual[0].rows!, false)).toBe('same');
         }
       });
     } finally { db.close(); }
@@ -48,9 +49,9 @@ describe.skipIf(!tools || process.getuid?.() === 0)('第五轮真实 PG 兼容�
       await withPostgres(tools!, async pg => {
         await pg.psql(readFileSync('src/kernel/db/sql-dialect/compat.sql', 'utf8'), true);
         const actual = await replayBatch(pg, sqls.map(sql => ({ sql: translate(sql, 'postgres').sql, params: [] })));
-        actual.forEach((r, i) => {
+        await seqEach(actual, async (r, i) => {
           expect(r.error, sqls[i]).toBeUndefined();
-          expect(compareRows(all(db, sqls[i]) as ValueRow[], r.rows!, false)).not.toBe('different');
+          expect(compareRows(await all(db, sqls[i]) as ValueRow[], r.rows!, false)).not.toBe('different');
         });
       });
     } finally { db.close(); }
@@ -63,9 +64,9 @@ describe.skipIf(!tools || process.getuid?.() === 0)('第五轮真实 PG 兼容�
       await withPostgres(tools!, async pg => {
         await pg.psql(readFileSync('src/kernel/db/sql-dialect/compat.sql', 'utf8'), true);
         const actual = await replayBatch(pg, sqls.map(sql => ({ sql: translate(sql, 'postgres').sql, params: [] })));
-        actual.forEach((r, i) => {
+        await seqEach(actual, async (r, i) => {
           expect(r.error, sqls[i]).toBeUndefined();
-          expect(compareRows(all(db, sqls[i]) as ValueRow[], r.rows!, false)).toBe('same');
+          expect(compareRows(await all(db, sqls[i]) as ValueRow[], r.rows!, false)).toBe('same');
         });
       });
     } finally { db.close(); }
@@ -75,21 +76,21 @@ describe.skipIf(!tools || process.getuid?.() === 0)('第五轮真实 PG 兼容�
     const ddl = 'create table runs(id text primary key,title text,input text)';
     const sql = "with recursive n(i) as (values(1) union all select i+1 from n where i<4) insert into runs select 'past-'||i,'旧运行','{}' from n returning id,title,input";
     try {
-      exec(db, ddl);
+      await exec(db, ddl);
       await withPostgres(tools!, async pg => {
         await pg.psql(ddl, true);
         const out = await pg.psql(`with inserted as (${translate(sql, 'postgres').sql}) select json_agg(inserted) from inserted`, true);
         const actual = [{ rows: JSON.parse(out.stdout.trim()), error: undefined }];
         expect(actual[0].error).toBeUndefined();
-        expect(compareRows(all(db, sql) as ValueRow[], actual[0].rows!, false)).toBe('same');
+        expect(compareRows(await all(db, sql) as ValueRow[], actual[0].rows!, false)).toBe('same');
       });
     } finally { db.close(); }
   });
   it('单列 UPDATE OR IGNORE 保留冲突行，NULL/CHECK 忽略，外键仍报错', async () => {
     const db = openSqliteFile(':memory:');
     try {
-      exec(db, "create table sources(id text primary key);insert into sources values('old'),('new');create table refs(id integer primary key,source_id text not null references sources(id) check(length(source_id)>0),kind text);create unique index refs_active on refs(source_id,kind) where kind is not null;insert into refs values(1,'old','a'),(2,'new','a'),(3,'old','b')");
-      const schema = inspectSchema(db), sql = "update or ignore refs set source_id=? where source_id=? returning id,source_id,kind";
+      await exec(db, "create table sources(id text primary key);insert into sources values('old'),('new');create table refs(id integer primary key,source_id text not null references sources(id) check(length(source_id)>0),kind text);create unique index refs_active on refs(source_id,kind) where kind is not null;insert into refs values(1,'old','a'),(2,'new','a'),(3,'old','b')");
+      const schema = await inspectSchema(db), sql = "update or ignore refs set source_id=? where source_id=? returning id,source_id,kind";
       const t = translate(sql, 'postgres', { tables: schema.tables });
       expect(t.unsupported).toEqual([]);
       expect(t.sql).toContain('not exists');
@@ -97,14 +98,14 @@ describe.skipIf(!tools || process.getuid?.() === 0)('第五轮真实 PG 兼容�
         await installSchema(pg, schema.objects);
         await pg.psql("insert into sources values('old'),('new');insert into refs values(1,'old','a'),(2,'new','a'),(3,'old','b')", true);
         for (const to of ['', null, 'new']) {
-          const expected = all(db, sql, to, 'old');
+          const expected = await all(db, sql, to, 'old');
           const query = `with t as (${t.sql}) select * from t`;
           const out = await pg.psql(`prepare update_refs as with t as (${t.sql}) select coalesce(json_agg(t),'[]') from t; execute update_refs(${to === null ? 'null' : "'" + to + "'"},'old'); deallocate update_refs;`, true);
           const result = [{ rows: JSON.parse(out.stdout.trim()), error: undefined }];
           expect(result[0].error).toBeUndefined();
           expect(compareRows(expected as ValueRow[], result[0].rows!, false)).toBe('same');
         }
-        expect(()=>all(db,sql,'gone','old')).toThrow();
+        await expect(()=>all(db,sql,'gone','old')).rejects.toThrow();
         const failed=await pg.psql(`prepare update_refs as ${t.sql}; execute update_refs('gone','old'); deallocate update_refs;`);
         expect(failed.stderr).toContain('foreign key');
       });

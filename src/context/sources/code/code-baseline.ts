@@ -110,11 +110,11 @@ export function commitInfo(root: string, commit: string) {
 }
 
 /** Write part of the state on a fresh copy of the settings (a sync takes minutes; the owner may have saved meanwhile). */
-export function patchState(app: App, spaceId: string, patch: Partial<CodeIndexState>, extra: Record<string, unknown> = {}, defaultMode?: "baseline" | "directory") {
-  const s = findSpace(app, spaceId);
+export async function patchState(app: App, spaceId: string, patch: Partial<CodeIndexState>, extra: Record<string, unknown> = {}, defaultMode?: "baseline" | "directory") {
+  const s = await findSpace(app, spaceId);
   if (!s) return;
   const prev = codeIndexState(s) ?? { mode: defaultMode ?? (usesBaseline(s) ? "baseline" : "directory") };
-  updateSpace(app, spaceId, { settings: { ...s.settings, ...extra, codeIndexState: { ...prev, ...patch } } });
+  await updateSpace(app, spaceId, { settings: { ...s.settings, ...extra, codeIndexState: { ...prev, ...patch } } });
 }
 
 type Entry = { rel: string; blob: string; size: number; repo: string; object: string };
@@ -180,19 +180,19 @@ export function baselineParserKey(app: App, list: FileParsers["list"]) {
  * like the directory sync it stands in for.
  */
 export async function syncBaselineLocally(app: App, spaceId: string, opts: { parsers: FileParsers; force?: boolean }, onProgress?: (done: number, total: number) => Promise<void>): Promise<BaselineReport> {
-  const space = getSpace(app, spaceId);
+  const space = await getSpace(app, spaceId);
   const root = space.rootPath;
   if (!root || !existsSync(root) || !git(root, ["rev-parse", "--git-dir"]).ok) throw new HttpError(400, `空间 ${spaceId} 没有关联 Git 仓库`);
   const config = codeIndexConfig(space);
   const ref = baselineRef(root, config);
   const report: BaselineReport = { created: 0, updated: 0, unchanged: 0, removed: 0, skipped: [], sourceIds: [] };
   if (!ref) {
-    patchState(app, spaceId, { mode: "baseline", error: "找不到基线分支（没有 origin 的默认分支，也没有 main / master）：在空间设置里填基线分支", errorAt: now() });
+    await patchState(app, spaceId, { mode: "baseline", error: "找不到基线分支（没有 origin 的默认分支，也没有 main / master）：在空间设置里填基线分支", errorAt: now() });
     throw new HttpError(400, `${spaceId} 找不到基线分支，请在空间设置里填一个`);
   }
   const tip = resolveRef(root, ref);
   if (!tip) {
-    patchState(app, spaceId, { mode: "baseline", ref, error: `仓库里没有 ${ref}（还没拉取过，或名字写错了）`, errorAt: now() });
+    await patchState(app, spaceId, { mode: "baseline", ref, error: `仓库里没有 ${ref}（还没拉取过，或名字写错了）`, errorAt: now() });
     throw new HttpError(404, `${spaceId} 里没有 ${ref}`);
   }
   const prev = codeIndexState(space);
@@ -202,14 +202,14 @@ export async function syncBaselineLocally(app: App, spaceId: string, opts: { par
   const { parsers } = opts;
   const parserKey = baselineParserKey(app, parsers.list);
   if (!opts.force && prev?.mode === "baseline" && prev.ref === ref && prev.commit === tip.commit && (prev.subKey ?? "") === subKey && (prev.parserKey ?? "") === parserKey) {
-    patchState(app, spaceId, { indexedAt: prev.indexedAt ?? now(), error: null, errorAt: null });
+    await patchState(app, spaceId, { indexedAt: prev.indexedAt ?? now(), error: null, errorAt: null });
     return report;
   }
   const exclude = ((space.settings.exclude as string[] | undefined) ?? []).map(globToRegex);
   const entries = listTree(root, tip.commit);
   // What each managed source was read from last time (its blob): unchanged blobs are not read again.
-  const known = new Map(all<{ id: string; uri: string; blob: string | null; parser: string | null; version: string | null; deleted_at: string | null }>(app.db,
-    "select id, uri, json_extract(meta, '$.blob') blob, json_extract(meta, '$.parser.id') parser, json_extract(meta, '$.parser.version') version, deleted_at from sources where space_id = ? and kind in ('code','doc')", spaceId).map((r) => [r.uri, r]));
+  const known = new Map((await all<{ id: string; uri: string; blob: string | null; parser: string | null; version: string | null; deleted_at: string | null }>(app.db,
+    "select id, uri, json_extract(meta, '$.blob') blob, json_extract(meta, '$.parser.id') parser, json_extract(meta, '$.parser.version') version, deleted_at from sources where space_id = ? and kind in ('code','doc')", spaceId)).map((r) => [r.uri, r]));
   const seen = new Set<string>();
   type Selected = Entry & { parser?: FileParsers["list"][number] };
   const toRead: Selected[] = [];
@@ -231,7 +231,7 @@ export async function syncBaselineLocally(app: App, spaceId: string, opts: { par
     else toRead.push({ ...e, parser });
   }
   await ensureGrammars(toRead.map((e) => e.rel));
-  const interrupted = openCodeImport(app, spaceId);
+  const interrupted = await openCodeImport(app, spaceId);
   const byRepo = new Map<string, Selected[]>();
   for (const e of toRead) {
     if (!byRepo.has(e.repo)) byRepo.set(e.repo, []);
@@ -256,9 +256,9 @@ export async function syncBaselineLocally(app: App, spaceId: string, opts: { par
         try {
           const source = e.parser ? await parseFileBytes(app, parsers, e.parser.id, e.rel, buf)
             : { kind: docKind(e.rel), title: e.rel, text: buf.toString("utf8"), meta: {} };
-          const r = upsertSource(app, { ...source, spaceId, uri: e.rel, meta: { ...source.meta, directoryRoot: root, blob: e.blob } });
+          const r = await upsertSource(app, { ...source, spaceId, uri: e.rel, meta: { ...source.meta, directoryRoot: root, blob: e.blob } });
           // Same text under a new blob (line endings): remember the blob so it is not read again.
-          if (r.status === "unchanged") run(app.db, "update sources set meta = json_set(json_set(meta, '$.blob', ?), '$.directoryRoot', ?) where id = ?", e.blob, root, r.id);
+          if (r.status === "unchanged") await run(app.db, "update sources set meta = json_set(json_set(meta, '$.blob', ?), '$.directoryRoot', ?) where id = ?", e.blob, root, r.id);
           report[r.status]++;
           if (r.status !== "unchanged") report.sourceIds.push(r.id);
         } catch (error) {
@@ -270,18 +270,18 @@ export async function syncBaselineLocally(app: App, spaceId: string, opts: { par
     }
   }
   // Files no longer in the baseline become tombstones (only those that came from this directory, as a directory sync does).
-  for (const row of all<{ id: string; uri: string; kind: string; meta: string }>(app.db, "select id, uri, kind, meta from sources where space_id = ? and deleted_at is null and kind in ('code','doc')", spaceId)) {
+  for (const row of await all<{ id: string; uri: string; kind: string; meta: string }>(app.db, "select id, uri, kind, meta from sources where space_id = ? and deleted_at is null and kind in ('code','doc')", spaceId)) {
     const meta = JSON.parse(row.meta || "{}") as { directoryRoot?: string };
     const legacy = meta.directoryRoot === undefined && space.kind === "repo" && row.kind === "code" && !/^[a-z][a-z\d+.-]*:/i.test(row.uri) && !row.uri.startsWith("/");
     if ((meta.directoryRoot === root || legacy) && !seen.has(row.uri)) {
-      deleteSource(app, row.id);
+      await deleteSource(app, row.id);
       report.removed++;
     }
   }
   if (report.created || report.updated || report.removed || interrupted || prev?.mode !== "baseline") await resolveCodeRefs(app, spaceId);
-  else closeCodeImport(app, spaceId);
+  else await closeCodeImport(app, spaceId);
   const at = now();
-  patchState(app, spaceId, { mode: "baseline", ref, commit: tip.commit, ...info, subKey, parserKey: parseFailed ? "incomplete" : parserKey, indexedAt: at, dirty: false, error: null, errorAt: null },{ lastSync: new Date().toISOString(), commit: tip.commit });
+  await patchState(app, spaceId, { mode: "baseline", ref, commit: tip.commit, ...info, subKey, parserKey: parseFailed ? "incomplete" : parserKey, indexedAt: at, dirty: false, error: null, errorAt: null },{ lastSync: new Date().toISOString(), commit: tip.commit });
   return report;
 }
 
@@ -301,10 +301,10 @@ function hashOf(s: string) {
 }
 
 /** After a directory sync: which branch and commit the working tree had, and whether it had uncommitted changes. */
-export function recordDirectoryState(app: App, spaceId: string) {
-  const s = findSpace(app, spaceId);
+export async function recordDirectoryState(app: App, spaceId: string) {
+  const s = await findSpace(app, spaceId);
   if (!s?.rootPath || !existsSync(s.rootPath) || !git(s.rootPath, ["rev-parse", "--git-dir"]).ok) return;
   const w = workKey(s.rootPath);
   const branch = git(s.rootPath, ["rev-parse", "--abbrev-ref", "HEAD"]).stdout.trim();
-  patchState(app, spaceId, { mode: "directory", ref: branch === "HEAD" ? null : branch, commit: w.head || null, ...(w.head ? commitInfo(s.rootPath, w.head) : {}), dirty: w.dirty, workKey: w.key, indexedAt: now(), error: null, errorAt: null });
+  await patchState(app, spaceId, { mode: "directory", ref: branch === "HEAD" ? null : branch, commit: w.head || null, ...(w.head ? commitInfo(s.rootPath, w.head) : {}), dirty: w.dirty, workKey: w.key, indexedAt: now(), error: null, errorAt: null });
 }

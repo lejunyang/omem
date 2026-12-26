@@ -148,7 +148,7 @@ type Needs = { sources: string[]; pages: string[]; memories: string[]; chunks: n
 const placeholders = (n: number) => Array(n).fill("?").join(",");
 
 /** Add a reader-facing form to each hit (see HitDisplay). One batch of lookups, no ranking. */
-export function presentHits(app: App, hits: Hit[], query: string): PresentedHit[] {
+export async function presentHits(app: App, hits: Hit[], query: string): Promise<PresentedHit[]> {
   const needles = highlightTerms(query);
   const need: Needs = { sources: [], pages: [], memories: [], chunks: [] };
   for (const h of hits) {
@@ -158,14 +158,14 @@ export function presentHits(app: App, hits: Hit[], query: string): PresentedHit[
     if (h.type === "memory") need.memories.push(h.id);
   }
   const chunkText = new Map<string, string>();
-  if (need.chunks.length) for (const r of all<{ id: number; text: string }>(app.db, `select id, text from chunks where id in (${placeholders(need.chunks.length)})`, ...need.chunks)) chunkText.set(String(r.id), r.text);
+  if (need.chunks.length) for (const r of await all<{ id: number; text: string }>(app.db, `select id, text from chunks where id in (${placeholders(need.chunks.length)})`, ...need.chunks)) chunkText.set(String(r.id), r.text);
   const sourceMeta = new Map<string, Record<string, unknown>>();
   const uniq = [...new Set(need.sources)];
-  if (uniq.length) for (const r of all<{ id: string; meta: string }>(app.db, `select id, meta from sources where id in (${placeholders(uniq.length)})`, ...uniq)) sourceMeta.set(r.id, json(r.meta, {}));
+  if (uniq.length) for (const r of await all<{ id: string; meta: string }>(app.db, `select id, meta from sources where id in (${placeholders(uniq.length)})`, ...uniq)) sourceMeta.set(r.id, json(r.meta, {}));
   const pageText = new Map<string, { summary: string; body: string }>();
-  if (need.pages.length) for (const r of all<{ id: string; summary: string; body: string }>(app.db, `select id, summary, body from pages where id in (${placeholders(need.pages.length)})`, ...need.pages)) pageText.set(r.id, r);
+  if (need.pages.length) for (const r of await all<{ id: string; summary: string; body: string }>(app.db, `select id, summary, body from pages where id in (${placeholders(need.pages.length)})`, ...need.pages)) pageText.set(r.id, r);
   const memText = new Map<string, string>();
-  if (need.memories.length) for (const r of all<{ id: string; content: string }>(app.db, `select id, content from memories where id in (${placeholders(need.memories.length)})`, ...need.memories)) memText.set(r.id, r.content);
+  if (need.memories.length) for (const r of await all<{ id: string; content: string }>(app.db, `select id, content from memories where id in (${placeholders(need.memories.length)})`, ...need.memories)) memText.set(r.id, r.content);
 
   return hits.map((h) => {
     let raw = h.snippet;

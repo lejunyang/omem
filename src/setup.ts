@@ -381,14 +381,14 @@ async function setupSessionsSection(config: Config) {
 
 async function setupSchedulesSection(app: App) {
   // Built-in schedules are normally written when the service first starts; setup can run before that.
-  ensureDefaultSchedules(app);
-  const list = listSchedules(app);
+  await ensureDefaultSchedules(app);
+  const list = await listSchedules(app);
   if (!list.length) return false;
   const on = await checkbox({
     message: "定时任务（空格切换，回车确认）",
     choices: list.map((s) => ({ value: s.id, name: `${scheduleLabels[s.kind] ?? s.kind}（${s.cron}）`, checked: s.enabled })),
   });
-  for (const s of list) run(app.db, "update schedules set enabled = ? where id = ?", on.includes(s.id) ? 1 : 0, s.id);
+  for (const s of list) await run(app.db, "update schedules set enabled = ? where id = ?", on.includes(s.id) ? 1 : 0, s.id);
   return true;
 }
 
@@ -468,9 +468,9 @@ export async function setupInteractive(app: App) {
         const draft = { ...config };
         if (await setupEmbeddingsSection(draft)) {
           const { modelChange, replaceIndex } = await import("./context/search/vectors/embedding-index.ts");
-          const change = modelChange(app, draft);
+          const change = await modelChange(app, draft);
           if (change && !await confirm({ message: `将清除 ${change.clear} 个向量、重算 ${change.rebuild} 条，继续？`, default: false })) continue;
-          if (change) replaceIndex(app, change.to);
+          if (change) await replaceIndex(app, change.to);
           config.embeddings = draft.embeddings;
         }
       }
@@ -490,7 +490,7 @@ export async function setupInteractive(app: App) {
       if ((e as Error).name === "ExitPromptError") throw e;
       out(`  ${s} 未完成：${(e as Error).message}`);
     }
-    saveConfig(config, app.home);
+    await saveConfig(config, app.home);
   }
   if (JSON.stringify(config.embeddings) !== before && config.embeddings.provider !== "none") {
     if (await confirm({ message: "现在为已有材料生成向量？（否则服务会在后台慢慢补）", default: true })) {
@@ -514,12 +514,12 @@ export async function setupInteractive(app: App) {
     if (JSON.stringify(config.database) !== beforeDb) throw new Error("本轮已改数据连接，请重新打开该库后再预览预设");
     const { listPresets, previewPresetApplication } = await import("./app/preset-apply.ts");
     const { applyCliPreset, presetPreviewText, presetReceiptText } = await import("./app/cli-presets.ts");
-    const userId = (await import("./kernel/identity/space-jobs.ts")).hostAccount(app).userId;
-    const list = listPresets(app, userId);
+    const userId = (await (await import("./kernel/identity/space-jobs.ts")).hostAccount(app)).userId;
+    const list = await listPresets(app, userId);
     const id = await select({ message: "选一套预设（先查看改动）", default: "",
       choices: [...list.presets.map(p => ({ name: p.label, value: p.id })), { name: "不改预设", value: "" }] });
     if (id) {
-      const preview = previewPresetApplication(app, userId, id);
+      const preview = await previewPresetApplication(app, userId, id);
       out(presetPreviewText(preview));
       if (preview.status === "ready" && await confirm({ message: "按这份预览保存预设？", default: false })) {
         const receipt = await applyCliPreset(app, userId, id, preview.revision);

@@ -21,7 +21,7 @@ writeFileSync(join(home, "config.json"), JSON.stringify({
   agents: { default: "fake", profiles: [{ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_PAIR_HOME: home } }] },
   sessions: { mergeMs: 0, contentWaitMs: 0 }, pairing: { rewrite: { enabled: true } },
 }));
-const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
+const { app, server } = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
 saveAnswer(app, "templates", "answer", { name: "问答", first: "结论", checks: [{ ask: "退款时间写对了吗", yes: "写对了", no: "写的是退款需三天" }], body: "第一句写结论。" });
 fakeDecisions(app, (ask, material) => ask.includes("退款时间写对了吗") && material.includes("退款需三天"));
 // 每条消息现在的样子：发出去的和改过的都落在这里。
@@ -42,7 +42,7 @@ const client = (path: string): any => new Proxy(function () {}, {
 setCotSdk({ request: async () => ({ code: 0, data: { cot_id: "cot", message_id: "om_cot" } }) });
 vi.spyOn(console, "info").mockImplementation(() => {});
 const bot = await setupLarkBot(app, "main", client(""));
-afterAll(async () => { setDecisionFetchForTests(null); vi.restoreAllMocks(); setCotSdk(null); setLarkBotClient("main", null); releaseAll(); await server.close(); });
+afterAll(async () => { setDecisionFetchForTests(null); vi.restoreAllMocks(); setCotSdk(null); setLarkBotClient("main", null); await releaseAll(); await server.close(); });
 
 const say = async (id: string, key: string, how = "") => {
   await bot.message({ sender: { sender_type: "user", sender_id: { open_id: "ou_owner" } }, message: {
@@ -66,18 +66,18 @@ it("原回答下面写明没过的是什么；新版引用它，两个按钮能�
   expect(revised.content).not.toContain("触发了改写");
 
   const click = (action: string, open_id = "ou_owner") => handleCardAction(app, { operator: { open_id }, context: { open_message_id: revised.id }, action: { tag: "button", value: { action } } });
-  const chosen = () => one<{ preferred: string | null }>(app.db, "select preferred from output_checks where outcome = 'revised'")!.preferred;
-  createUser(app, { id: "xiaolin", name: "小林" });
-  linkIdentity(app, "xiaolin", "lark", "ou_lin");
+  const chosen = async () => (await one<{ preferred: string | null }>(app.db, "select preferred from output_checks where outcome = 'revised'"))!.preferred;
+  await createUser(app, { id: "xiaolin", name: "小林" });
+  await linkIdentity(app, "xiaolin", "lark", "ou_lin");
   expect((await click("original", "ou_lin")).toast).toEqual({ type: "error", content: "只有提问的人能选" });
-  expect(chosen()).toBeNull();
+  expect(await chosen()).toBeNull();
   const first = await click("original");
   expect(first.toast).toEqual({ type: "success", content: "记下了：原来的更好" });
   expect(JSON.stringify(first.card)).toContain("✓ 原来的更好");
   expect(JSON.stringify(first.card)).toContain("三天退款。");
-  expect(chosen()).toBe("original");
+  expect(await chosen()).toBe("original");
   expect(JSON.stringify((await click("revised")).card)).toContain("✓ 新版更好");
-  expect(chosen()).toBe("revised");
+  expect(await chosen()).toBe("revised");
 });
 
 it("没改成：不另发，把原回答下面那行换掉", async () => {

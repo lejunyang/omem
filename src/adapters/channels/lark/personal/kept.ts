@@ -27,9 +27,9 @@ export type Kept = {
 const chatKind = (kind: unknown): CaptureKind => (kind === "p2p" || kind === "bot" || kind === "topic" ? kind : "group");
 
 /** `after`: the `next` of the page before. Documents are told from the rest by the addresses parseDocRule knows. */
-export function kept(app: App, userId: string, o: { kind?: KeptKind; q?: string; since?: string; until?: string; after?: string; label?: string; limit: number }): { items: Kept[]; next: string | null } {
+export async function kept(app: App, userId: string, o: { kind?: KeptKind; q?: string; since?: string; until?: string; after?: string; label?: string; limit: number }): Promise<{ items: Kept[]; next: string | null }> {
   const kind = o.kind ?? "", [at = "9999", id = ""] = o.after?.split("~") ?? [];
-  const rows = all<{ id: string; kind: KeptKind; title: string; uri: string; visibility: string; meta: string; updatedAt: string }>(app.db,
+  const rows = await all<{ id: string; kind: KeptKind; title: string; uri: string; visibility: string; meta: string; updatedAt: string }>(app.db,
     `select id, kind, title, uri, visibility, meta, updated_at "updatedAt" from sources where space_id = ? and deleted_at is null and (? = '' or kind = ?)
       and ((kind = 'chat' and ? = 1 and uri like 'lark:%' and uri not like '%@%') or (kind in ('event', 'meeting') and uri like 'lark:%')
         or (kind = 'doc' and (uri like 'http%/wiki/%' or uri like 'http%/docx/%' or uri like 'http%/docs/%' or uri like 'http%/doc/%' or uri like 'http%/sheets/%'
@@ -37,7 +37,7 @@ export function kept(app: App, userId: string, o: { kind?: KeptKind; q?: string;
       and (? = '' or meta like ?) and title like ? and updated_at >= ? and updated_at < ? and (updated_at < ? or (updated_at = ? and id < ?))
       order by updated_at desc, id desc limit ?`,
     personalSpaceId(userId), kind, kind, Number(contextActive("chats")), o.label ?? "", labelPattern(o.label ?? ""), `%${o.q ?? ""}%`, o.since ?? "", o.until ?? "9999", at, at, id, o.limit + 1);
-  const scopes = defaultScopes(app, userId);
+  const scopes = await defaultScopes(app, userId);
   const items = rows.slice(0, o.limit).map((r): Kept => {
     const meta = json<Record<string, unknown>>(r.meta, {}), what = r.kind === "chat" ? chatKind(meta.chatKind ?? meta.chatMode) : r.kind;
     // “仅私下” is the source's own; one taken back on its page still carries what capture last wrote.

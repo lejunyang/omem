@@ -1,3 +1,5 @@
+import { seqMap } from "../../core/seq.ts";
+import { dbTurn, dbEvent } from "../../core/db.ts";
 import type { IncomingMessage, Server } from "node:http";
 import { connect, type Socket } from "node:net";
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -16,9 +18,9 @@ import { trustedLocal } from "../http/origin.ts";
  * stream to one of a preview's ports that `omem peer open` pipes a browser connection into.
  * Owner only, like web VS Code: the command is the owner's and the server shows the workspace.
  */
-export function registerPreviewRoutes(server: FastifyInstance, app: App, who: (req: FastifyRequest) => string) {
-  stopLeftovers(app);
-  server.addHook("onClose", async () => stopAllPreviews(app));
+export async function registerPreviewRoutes(server: FastifyInstance, app: App, who: (req: FastifyRequest) => string) {
+  await stopLeftovers(app);
+  server.addHook("onClose", async () => dbTurn(async () => stopAllPreviews(app)));
   const owner = (req: FastifyRequest) => {
     if (who(req) !== OWNER) throw new HttpError(403, "预览只对本人开放");
   };
@@ -36,11 +38,11 @@ export function registerPreviewRoutes(server: FastifyInstance, app: App, who: (r
    */
   const shareOf = (req: FastifyRequest, v: PreviewView) => previewShare(app, v.id, reqHost(req));
   /** Where others open the preview, for a ticket or a key link; refused when it cannot be. */
-  const openBase = (req: FastifyRequest, id: string) => {
-    if (!previewRecord(app, id)) throw new HttpError(404, "没有这个预览");
+  const openBase = async (req: FastifyRequest, id: string) => {
+    if (!await previewRecord(app, id)) throw new HttpError(404, "没有这个预览");
     // Made before the previews' own ports were switched on: it gets one now, so its link exists.
-    adoptDirectPort(app, id);
-    const s = previewShare(app, id, reqHost(req));
+    await adoptDirectPort(app, id);
+    const s = await previewShare(app, id, reqHost(req));
     if (!s) throw new HttpError(409, "没有配置预览端口（preview.port）或直通端口（preview.ports），预览只能本人经 omem peer open 打开");
     if (!s.url) throw new HttpError(409, s.reason ?? "这个预览不能经链接打开");
     return { url: s.url, via: s.via };
@@ -49,11 +51,11 @@ export function registerPreviewRoutes(server: FastifyInstance, app: App, who: (r
   server.get("/api/runs/:id/previews", async (req) => {
     owner(req);
     const id = (req.params as { id: string }).id;
-    return { local: isLocal(req), targets: previewTargets(app, id), previews: listPreviews(app, id).map((v) => ({ ...v, share: shareOf(req, v) })) };
+    return { local: isLocal(req), targets: await previewTargets(app, id), previews: await seqMap(await listPreviews(app, id), async (v) => ({ ...v, share: await shareOf(req, v) })) };
   });
   server.get("/api/previews", async (req) => {
     owner(req);
-    return { local: isLocal(req), previews: listPreviews(app) };
+    return { local: isLocal(req), previews: await listPreviews(app) };
   });
   server.post("/api/previews", async (req) => {
     owner(req);
@@ -64,35 +66,35 @@ export function registerPreviewRoutes(server: FastifyInstance, app: App, who: (r
   server.get("/api/previews/:id", async (req) => {
     const id = (req.params as { id: string }).id;
     const user = who(req);
-    if (user !== OWNER) requireViewPreview(app, user, id);
+    if (user !== OWNER) await requireViewPreview(app, user, id);
     const v = getPreview(id, user === OWNER ? 8000 : 0);
-    const out = { ...v, share: shareOf(req, v) };
+    const out = { ...v, share: await shareOf(req, v) };
     return user === OWNER ? out : { ...out, command: "", folder: "", log: "" };
   });
   // Open it on the preview port as oneself: a one-time ticket in the address (60 s).
   server.post("/api/previews/:id/ticket", async (req) => {
     const id = (req.params as { id: string }).id;
-    requireViewPreview(app, who(req), id);
-    const base = openBase(req, id);
-    return { url: `${base.url}?t=${issueTicket(app, id, who(req))}`, via: base.via };
+    await requireViewPreview(app, who(req), id);
+    const base = await openBase(req, id);
+    return { url: `${base.url}?t=${await issueTicket(app, id, who(req))}`, via: base.via };
   });
   // Key links for people without an account: made and listed by whoever may see it, revoked by its maker or the owner.
   server.get("/api/previews/:id/keys", async (req) => {
     const id = (req.params as { id: string }).id;
-    requireViewPreview(app, who(req), id);
-    return { keys: listPreviewKeys(app, id) };
+    await requireViewPreview(app, who(req), id);
+    return { keys: await listPreviewKeys(app, id) };
   });
   server.post("/api/previews/:id/keys", async (req) => {
     const id = (req.params as { id: string }).id;
     const b = q(z.object({ hours: z.number().int().min(1).max(30 * 24).optional(), label: z.string().max(80).optional() }), req.body);
-    requireViewPreview(app, who(req), id);
-    const base = openBase(req, id);
-    const k = createPreviewKey(app, id, who(req), b);
+    await requireViewPreview(app, who(req), id);
+    const base = await openBase(req, id);
+    const k = await createPreviewKey(app, id, who(req), b);
     return { ...k, url: `${base.url}?k=${k.key}`, via: base.via };
   });
   server.delete("/api/previews/:id/keys/:key", async (req) => {
     const { id, key } = req.params as { id: string; key: string };
-    requireViewPreview(app, who(req), id);
+    await requireViewPreview(app, who(req), id);
     return revokePreviewKey(app, id, key, who(req));
   });
   server.delete("/api/previews/:id", async (req) => {
@@ -103,18 +105,18 @@ export function registerPreviewRoutes(server: FastifyInstance, app: App, who: (r
   server.get("/api/local/forwards", async () => ({ forwarder: false }));
 }
 
-function ownerOf(app: App, req: IncomingMessage) {
+async function ownerOf(app: App, req: IncomingMessage) {
   const h = req.headers.authorization;
-  if (h?.startsWith("Bearer ")) return userForToken(app, h.slice(7)) === OWNER;
+  if (h?.startsWith("Bearer ")) return await userForToken(app, h.slice(7)) === OWNER;
   return !app.config.token && trustedLocal(req, req.socket.remoteAddress ?? "", { refuseProxied: app.config.auth.enabled });
 }
 
 /** `/api/previews/<id>/tcp?port=<n>` with `Upgrade: omem-tcp`: 101, then the port's bytes both ways. */
 export function attachPreviewUpgrade(app: App, server: Server) {
-  server.on("upgrade", (req: IncomingMessage, socket: Socket, head: Buffer) => {
+  server.on("upgrade", (req: IncomingMessage, socket: Socket, head: Buffer) => dbEvent(async () => {
     const url = req.url ?? "";
     if (!PREVIEW_TCP.test(url)) return;
-    if (!ownerOf(app, req)) return void socket.end("HTTP/1.1 401 Unauthorized\r\n\r\n");
+    if (!await ownerOf(app, req)) return void socket.end("HTTP/1.1 401 Unauthorized\r\n\r\n");
     const id = decodeURIComponent(/^\/api\/previews\/([^/?]+)/.exec(url)![1]);
     const port = Number(new URL(url, "http://x").searchParams.get("port"));
     const dial = previewDial(id, port);
@@ -134,5 +136,5 @@ export function attachPreviewUpgrade(app: App, server: Server) {
       up.once("error", () => (i + 1 < dial.hosts.length ? attempt(i + 1) : socket.end("HTTP/1.1 502 Bad Gateway\r\n\r\n")));
     };
     attempt(0);
-  });
+  }));
 }

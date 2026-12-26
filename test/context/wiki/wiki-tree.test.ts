@@ -9,7 +9,7 @@ import { buildNav, folderOverview, listPages, movePages, organizeNeeds, pageCont
 import { ancestors, defaultOpen, flattenNav } from "../../../web/src/modules/wiki/lib/wikiTree.ts";
 import { testApp } from "../../helpers.ts";
 
-const page = (app: ReturnType<typeof testApp>, slug: string, title: string, body = "正文", extra: Record<string, unknown> = {}) =>
+const page = (app: Awaited<ReturnType<typeof testApp>>, slug: string, title: string, body = "正文", extra: Record<string, unknown> = {}) =>
   writePage(app, "personal", slug, { meta: { title, summary: `${title}的摘要`, kind: "guide", ...extra }, body }, { commit: false });
 
 describe("wiki folder tree", () => {
@@ -84,114 +84,114 @@ describe("moving pages", () => {
     expect(rewriteLinks("[[a]]", "other", { space: "personal", map })).toBe("[[a]]");
   });
 
-  it("moves a page and a folder: old paths still open, links follow, cited-state is kept", () => {
-    const app = testApp();
-    const src = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "d.md", title: "d", text: "第一版\n" });
-    page(app, "alpha", "甲", `引用[原文](src:${src.id}#L1-L1)，链到 [[beta]] 和 [[gamma]]。`);
-    page(app, "beta", "乙", "链到 [[alpha]]");
-    page(app, "gamma", "丙", "无");
-    page(app, "cases/c1", "案一", "无");
-    upsertSource(app, { spaceId: "personal", kind: "doc", uri: "d.md", title: "d", text: "第二版\n" });
-    expect(listPages(app, "personal").find((p) => p.slug === "alpha")!.staleSources).toBe(1);
+  it("moves a page and a folder: old paths still open, links follow, cited-state is kept", async () => {
+    const app = await testApp();
+    const src = await upsertSource(app, { spaceId: "personal", kind: "doc", uri: "d.md", title: "d", text: "第一版\n" });
+    await page(app, "alpha", "甲", `引用[原文](src:${src.id}#L1-L1)，链到 [[beta]] 和 [[gamma]]。`);
+    await page(app, "beta", "乙", "链到 [[alpha]]");
+    await page(app, "gamma", "丙", "无");
+    await page(app, "cases/c1", "案一", "无");
+    await upsertSource(app, { spaceId: "personal", kind: "doc", uri: "d.md", title: "d", text: "第二版\n" });
+    expect((await listPages(app, "personal")).find((p) => p.slug === "alpha")!.staleSources).toBe(1);
 
-    const r = movePages(app, "personal", [{ from: "alpha", to: "guides/alpha" }, { from: "cases/", to: "kb/cases/" }], { actor: "test" });
+    const r = await movePages(app, "personal", [{ from: "alpha", to: "guides/alpha" }, { from: "cases/", to: "kb/cases/" }], { actor: "test" });
     expect(r.moved).toEqual([{ from: "alpha", to: "guides/alpha" }, { from: "cases/c1", to: "kb/cases/c1" }]);
     expect(existsSync(join(spaceDir(app, "personal"), "wiki", "alpha.md"))).toBe(false);
     expect(existsSync(join(spaceDir(app, "personal"), "wiki", "cases"))).toBe(false);
 
     // The page itself: new path, alias for the old, still stale (moving is not a re-check).
-    const moved = readPage(app, "personal", "guides/alpha");
+    const moved = await readPage(app, "personal", "guides/alpha");
     expect(moved.meta.aliases).toEqual(["alpha"]);
     expect(moved.body).toContain("[[beta]]");
-    expect(listPages(app, "personal").find((p) => p.slug === "guides/alpha")!.staleSources).toBe(1);
+    expect((await listPages(app, "personal")).find((p) => p.slug === "guides/alpha")!.staleSources).toBe(1);
     // The old path opens the page at its new path.
-    expect(readPage(app, "personal", "alpha").slug).toBe("guides/alpha");
-    expect(readPage(app, "personal", "cases/c1").slug).toBe("kb/cases/c1");
-    expect(pageContext(app, "personal", "alpha").backlinks.map((b) => b.slug)).toEqual(["beta"]);
+    expect((await readPage(app, "personal", "alpha")).slug).toBe("guides/alpha");
+    expect((await readPage(app, "personal", "cases/c1")).slug).toBe("kb/cases/c1");
+    expect((await pageContext(app, "personal", "alpha")).backlinks.map((b) => b.slug)).toEqual(["beta"]);
     // Pages that linked to it now link to the new path, without being counted as re-checked.
-    expect(readPage(app, "personal", "beta").body.trim()).toBe("链到 [[guides/alpha]]");
-    expect(pageContext(app, "personal", "beta").missingLinks).toEqual([]);
-    expect(pageContext(app, "personal", "guides/alpha").missingLinks).toEqual([]);
+    expect((await readPage(app, "personal", "beta")).body.trim()).toBe("链到 [[guides/alpha]]");
+    expect((await pageContext(app, "personal", "beta")).missingLinks).toEqual([]);
+    expect((await pageContext(app, "personal", "guides/alpha")).missingLinks).toEqual([]);
 
     // Moving it again keeps both old paths; a rebuild from the files finds the same aliases.
-    movePages(app, "personal", [{ from: "guides/alpha", to: "alpha2" }]);
-    expect(readPage(app, "personal", "alpha2").meta.aliases?.sort()).toEqual(["alpha", "guides/alpha"]);
-    expect(readPage(app, "personal", "alpha").slug).toBe("alpha2");
+    await movePages(app, "personal", [{ from: "guides/alpha", to: "alpha2" }]);
+    expect((await readPage(app, "personal", "alpha2")).meta.aliases?.sort()).toEqual(["alpha", "guides/alpha"]);
+    expect((await readPage(app, "personal", "alpha")).slug).toBe("alpha2");
     app.db.exec("delete from page_aliases");
     app.db.exec("update pages set hash = ''");
-    syncWiki(app, "personal");
-    expect(readPage(app, "personal", "guides/alpha").slug).toBe("alpha2");
-    expect(readPage(app, "personal", "beta").body.trim()).toBe("链到 [[alpha2]]");
-    expect(pageContext(app, "personal", "alpha2").backlinks.map((b) => b.slug)).toEqual(["beta"]);
+    await syncWiki(app, "personal");
+    expect((await readPage(app, "personal", "guides/alpha")).slug).toBe("alpha2");
+    expect((await readPage(app, "personal", "beta")).body.trim()).toBe("链到 [[alpha2]]");
+    expect((await pageContext(app, "personal", "alpha2")).backlinks.map((b) => b.slug)).toEqual(["beta"]);
   });
 
-  it("keeps old paths when a moved page is rewritten, and restores the ones earlier rewrites lost", () => {
-    const app = testApp();
-    page(app, "a", "甲");
-    movePages(app, "personal", [{ from: "a", to: "dir/a" }]);
+  it("keeps old paths when a moved page is rewritten, and restores the ones earlier rewrites lost", async () => {
+    const app = await testApp();
+    await page(app, "a", "甲");
+    await movePages(app, "personal", [{ from: "a", to: "dir/a" }]);
     // A writer sends title, summary and kind only; the old path stays.
-    writePage(app, "personal", "dir/a", { meta: { title: "甲二", summary: "摘要", kind: "case" }, body: "新正文" });
-    expect(readPage(app, "personal", "dir/a").meta.aliases).toEqual(["a"]);
-    expect(readPage(app, "personal", "a").slug).toBe("dir/a");
+    await writePage(app, "personal", "dir/a", { meta: { title: "甲二", summary: "摘要", kind: "case" }, body: "新正文" });
+    expect((await readPage(app, "personal", "dir/a")).meta.aliases).toEqual(["a"]);
+    expect((await readPage(app, "personal", "a")).slug).toBe("dir/a");
 
     // Before that, a rewrite dropped them: emulate it, committed like any page write.
-    page(app, "b", "乙");
-    page(app, "e", "戊");
-    movePages(app, "personal", [{ from: "b", to: "dir/b" }, { from: "e", to: "dir/e" }]);
+    await page(app, "b", "乙");
+    await page(app, "e", "戊");
+    await movePages(app, "personal", [{ from: "b", to: "dir/b" }, { from: "e", to: "dir/e" }]);
     for (const slug of ["dir/b", "dir/e"]) writeFileSync(join(spaceDir(app, "personal"), "wiki", `${slug}.md`), serializePage({ title: slug }, "重写过的正文"));
     app.db.exec("update pages set hash = ''");
-    syncWiki(app, "personal");
+    await syncWiki(app, "personal");
     commitLibrary(app.libraryDir, "test: rewrite without aliases");
-    expect(() => readPage(app, "personal", "b")).toThrow(/不存在/);
+    await expect(() => readPage(app, "personal", "b")).rejects.toThrow(/不存在/);
     // A page now lives at one of the lost paths; the other page moves on.
-    page(app, "e", "新的戊");
-    movePages(app, "personal", [{ from: "dir/b", to: "dir2/b" }]);
+    await page(app, "e", "新的戊");
+    await movePages(app, "personal", [{ from: "dir/b", to: "dir2/b" }]);
 
-    const dry = restoreAliases(app, "personal", { dryRun: true });
+    const dry = await restoreAliases(app, "personal", { dryRun: true });
     expect(dry).toMatchObject({ dryRun: true, pages: 1, aliases: 1, sample: [{ page: "dir2/b", aliases: ["b"] }] });
-    expect(() => readPage(app, "personal", "b")).toThrow(/不存在/);
-    restoreAliases(app, "personal");
-    expect(readPage(app, "personal", "b").slug).toBe("dir2/b");
-    expect(readPage(app, "personal", "dir2/b").meta.aliases?.sort()).toEqual(["b", "dir/b"]);
-    expect(readPage(app, "personal", "e").meta.title).toBe("新的戊");
+    await expect(() => readPage(app, "personal", "b")).rejects.toThrow(/不存在/);
+    await restoreAliases(app, "personal");
+    expect((await readPage(app, "personal", "b")).slug).toBe("dir2/b");
+    expect((await readPage(app, "personal", "dir2/b")).meta.aliases?.sort()).toEqual(["b", "dir/b"]);
+    expect((await readPage(app, "personal", "e")).meta.title).toBe("新的戊");
     // Running it again finds nothing more.
-    expect(restoreAliases(app, "personal").pages).toBe(0);
+    expect((await restoreAliases(app, "personal")).pages).toBe(0);
   });
 
-  it("refuses moves that would collide or break the tree", () => {
-    const app = testApp();
-    page(app, "a", "甲");
-    page(app, "b", "乙");
-    page(app, "dir/x", "丙");
-    expect(() => movePages(app, "personal", [{ from: "a", to: "b" }])).toThrow(/目标已有页面/);
-    expect(() => movePages(app, "personal", [{ from: "a", to: "dir" }])).toThrow(/是一个目录/);
-    expect(() => movePages(app, "personal", [{ from: "a", to: "b/c" }])).toThrow(/是一个页面/);
-    expect(() => movePages(app, "personal", [{ from: "a", to: "../x" }])).toThrow(/不合法/);
-    expect(() => movePages(app, "personal", [{ from: "a", to: "index" }])).toThrow(/首页/);
-    expect(() => movePages(app, "personal", [{ from: "nope", to: "z" }])).toThrow(/不存在/);
-    expect(() => movePages(app, "personal", [{ from: "a", to: "z/" }])).toThrow(/以 \/ 结尾/);
-    expect(() => movePages(app, "personal", [{ from: "a", to: "z" }, { from: "b", to: "z" }])).toThrow(/同一个位置/);
+  it("refuses moves that would collide or break the tree", async () => {
+    const app = await testApp();
+    await page(app, "a", "甲");
+    await page(app, "b", "乙");
+    await page(app, "dir/x", "丙");
+    await expect(() => movePages(app, "personal", [{ from: "a", to: "b" }])).rejects.toThrow(/目标已有页面/);
+    await expect(() => movePages(app, "personal", [{ from: "a", to: "dir" }])).rejects.toThrow(/是一个目录/);
+    await expect(() => movePages(app, "personal", [{ from: "a", to: "b/c" }])).rejects.toThrow(/是一个页面/);
+    await expect(() => movePages(app, "personal", [{ from: "a", to: "../x" }])).rejects.toThrow(/不合法/);
+    await expect(() => movePages(app, "personal", [{ from: "a", to: "index" }])).rejects.toThrow(/首页/);
+    await expect(() => movePages(app, "personal", [{ from: "nope", to: "z" }])).rejects.toThrow(/不存在/);
+    await expect(() => movePages(app, "personal", [{ from: "a", to: "z/" }])).rejects.toThrow(/以 \/ 结尾/);
+    await expect(() => movePages(app, "personal", [{ from: "a", to: "z" }, { from: "b", to: "z" }])).rejects.toThrow(/同一个位置/);
     // A swap is fine: targets may be other moves' sources.
-    movePages(app, "personal", [{ from: "a", to: "b" }, { from: "b", to: "a" }]);
-    expect(readPage(app, "personal", "a").meta.title).toBe("乙");
-    expect(readPage(app, "personal", "b").meta.title).toBe("甲");
+    await movePages(app, "personal", [{ from: "a", to: "b" }, { from: "b", to: "a" }]);
+    expect((await readPage(app, "personal", "a")).meta.title).toBe("乙");
+    expect((await readPage(app, "personal", "b")).meta.title).toBe("甲");
   });
 
   it("move_page and confirm_page tools work for the page writer and keep within the space", async () => {
-    const app = testApp();
-    const src = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "e.md", title: "e", text: "v1\n" });
-    page(app, "p", "页", `[引用](src:${src.id}#L1-L1)`);
-    upsertSource(app, { spaceId: "personal", kind: "doc", uri: "e.md", title: "e", text: "v2\n" });
-    expect(staleDetail(app, "personal").map((s) => s.slug)).toEqual(["p"]);
+    const app = await testApp();
+    const src = await upsertSource(app, { spaceId: "personal", kind: "doc", uri: "e.md", title: "e", text: "v1\n" });
+    await page(app, "p", "页", `[引用](src:${src.id}#L1-L1)`);
+    await upsertSource(app, { spaceId: "personal", kind: "doc", uri: "e.md", title: "e", text: "v2\n" });
+    expect((await staleDetail(app, "personal")).map((s) => s.slug)).toEqual(["p"]);
     const ctx: ToolContext = { userId: "owner", app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent" };
     const out = await callTool(ctx, "move_page", { moves: [{ from: "p", to: "docs/p" }], reason: "归类" });
     expect(out.isError).toBe(false);
     expect(out.text).toContain("docs/p");
     expect((await callTool(ctx, "move_page", { moves: [{ from: "docs/p", to: "index" }] })).isError).toBe(true);
     expect((await callTool({ ...ctx, spaces: ["other"] }, "move_page", { moves: [{ from: "docs/p", to: "p" }] })).isError).toBe(true);
-    expect(staleDetail(app, "personal")[0].slug).toBe("docs/p");
+    expect((await staleDetail(app, "personal"))[0].slug).toBe("docs/p");
     expect((await callTool(ctx, "confirm_page", { page: "p" })).text).toContain("docs/p");
-    expect(staleDetail(app, "personal")).toEqual([]);
+    expect(await staleDetail(app, "personal")).toEqual([]);
     const listed = await callTool(ctx, "list_pages", { folder: "docs" });
     expect(listed.text).toContain("docs/p");
   });

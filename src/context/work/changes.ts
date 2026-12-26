@@ -1,3 +1,4 @@
+import { seqFilter, seqMap } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { json, localStamp, truncate } from "../../core/util.ts";
@@ -79,65 +80,65 @@ type ItemRow = { at: string; id: string; item_id: string; space_id: string; visi
 /** 哪些事项：点名的几件，否则是这个人自己的。 */
 const whose = (q: ChangeQuery) => q.items ? { sql: `i.id in (${q.items.map(() => "?").join(",")})`, args: q.items } : { sql: "i.user_id = ?", args: [q.userId] };
 /** 事项的变化里这个人能看的。自己的事项一直能看，不要求能看空间里别人的。 */
-function ownItems(app: App, q: ChangeQuery) {
-  const own = capabilityAccess(app, q.userId).range("items.view", true), spaces = new Set(own ? q.spaces.filter((s) => own.includes(s)) : q.spaces);
-  const hidden = q.alone ? hiddenPrivate(app, q.userId, "item") : null;
+async function ownItems(app: App, q: ChangeQuery) {
+  const own = (await capabilityAccess(app, q.userId)).range("items.view", true), spaces = new Set(own ? q.spaces.filter((s) => own.includes(s)) : q.spaces);
+  const hidden = q.alone ? await hiddenPrivate(app, q.userId, "item") : null;
   return (r: ItemRow) => spaces.has(r.space_id) && (hidden ? !hidden.has(r.item_id) : r.visibility !== "private");
 }
 
-function itemChanges(app: App, q: ChangeQuery): WorkChange[] {
+async function itemChanges(app: App, q: ChangeQuery): Promise<WorkChange[]> {
   type Row = ItemRow & { text: string; refs: string };
   const who = whose(q);
   return [
-    ...all<Row>(app.db, `select e.at, 'event:' || e.id id, e.item_id, i.space_id, i.visibility, i.title, i.kind || '/' || i.status state, e.text, e.source_refs refs, e.run_id from items i join item_events e on e.item_id = i.id
+    ...await all<Row>(app.db, `select e.at, 'event:' || e.id id, e.item_id, i.space_id, i.visibility, i.title, i.kind || '/' || i.status state, e.text, e.source_refs refs, e.run_id from items i join item_events e on e.item_id = i.id
       where ${who.sql} and i.status != 'candidate' and e.kind in ('created','status','note','updated','stage','decision') and e.at >= ? and e.at < ?`, ...who.args, from(q), until(q)),
     // 流程阶段和指标另有自己的一类。
-    ...all<Row>(app.db, `select c.at, 'change:' || c.id id, c.item_id, i.space_id, i.visibility, i.title, i.kind || '/' || i.status state, c.summary text, c.refs, c.run_id from items i join item_changes c on c.item_id = i.id
+    ...await all<Row>(app.db, `select c.at, 'change:' || c.id id, c.item_id, i.space_id, i.visibility, i.title, i.kind || '/' || i.status state, c.summary text, c.refs, c.run_id from items i join item_changes c on c.item_id = i.id
       where ${who.sql} and i.status != 'candidate' and c.noise = 0 and c.origin not in ('flow','metric') and c.at >= ? and c.at < ?`, ...who.args, from(q), until(q)),
     // 改了却没记到时间线上的（换了上级、延长观察）。
-    ...all<Row>(app.db, `select i.updated_at at, 'item:' || i.id id, i.id item_id, i.space_id, i.visibility, i.title, i.kind || '/' || i.status state, '有更新' text, i.source_refs refs from items i
+    ...await all<Row>(app.db, `select i.updated_at at, 'item:' || i.id id, i.id item_id, i.space_id, i.visibility, i.title, i.kind || '/' || i.status state, '有更新' text, i.source_refs refs from items i
       where ${who.sql} and i.status != 'candidate' and i.updated_at >= ? and i.updated_at < ? and not exists (select 1 from item_events e where e.item_id = i.id and e.at >= ? and e.at < ?)
         and not exists (select 1 from item_changes c where c.item_id = i.id and c.at >= ? and c.at < ?)`, ...who.args, from(q), until(q), q.since, until(q), q.since, until(q)),
-  ].filter(ownItems(app, q)).map((r) => ({ at: r.at, id: r.id, kind: "item", about: r.item_id, title: r.title, text: r.text, refs: json<string[]>(r.refs, []), state: r.state, runId: r.run_id }));
+  ].filter(await ownItems(app, q)).map((r) => ({ at: r.at, id: r.id, kind: "item", about: r.item_id, title: r.title, text: r.text, refs: json<string[]>(r.refs, []), state: r.state, runId: r.run_id }));
 }
 
-function flowChanges(app: App, q: ChangeQuery): WorkChange[] {
+async function flowChanges(app: App, q: ChangeQuery): Promise<WorkChange[]> {
   const who = whose(q);
-  const rows = all<ItemRow & { stage_id: string; to_state: string; note: string; refs: string; definition: string | null }>(app.db,
+  const rows = await all<ItemRow & { stage_id: string; to_state: string; note: string; refs: string; definition: string | null }>(app.db,
     `select l.at, 'stage:' || l.id id, l.item_id, i.space_id, i.visibility, i.title, i.kind || '/' || i.status state, l.stage_id, l.to_state, l.note, l.refs, l.run_id, f.definition
      from items i join item_stage_log l on l.item_id = i.id left join item_flows f on f.item_id = i.id
      where ${who.sql} and i.status != 'candidate' and l.to_state in ('done','skipped','blocked','gated') and l.at >= ? and l.at < ?`, ...who.args, from(q), until(q));
-  return rows.filter(ownItems(app, q)).map((r) => {
+  return rows.filter(await ownItems(app, q)).map((r) => {
     const name = json<{ stages?: { id: string; name?: string }[] }>(r.definition ?? "{}", {}).stages?.find((s) => s.id === r.stage_id)?.name ?? r.stage_id;
     return { at: r.at, id: r.id, kind: "flow", about: r.item_id, title: r.title, state: r.state, refs: json<string[]>(r.refs, []), runId: r.run_id,
       text: `${name} ${STAGE_WORDS[r.to_state]}${r.to_state === "blocked" && r.note ? `（${truncate(r.note.replace(/\s+/g, " "), 60)}）` : ""}` };
   });
 }
 
-function meetingChanges(app: App, q: ChangeQuery): WorkChange[] {
+async function meetingChanges(app: App, q: ChangeQuery): Promise<WorkChange[]> {
   type Row = { at: string; id: string; meeting_id: string; topic: string; source_id: string | null; space_id: string | null; visibility: string | null; text: string };
   const rows = [
-    ...all<Row>(app.db, `select m.started_at at, 'meeting:' || m.meeting_id id, m.meeting_id, m.topic, m.source_id, s.space_id, s.visibility, '开了会' text
+    ...await all<Row>(app.db, `select m.started_at at, 'meeting:' || m.meeting_id id, m.meeting_id, m.topic, m.source_id, s.space_id, s.visibility, '开了会' text
       from lark_meetings m left join sources s on s.id = m.source_id and s.deleted_at is null where m.started_at >= ? and m.started_at < ?`, from(q), until(q)),
-    ...all<Row>(app.db, `select r.finished_at at, 'summary:' || r.id id, m.meeting_id, m.topic, m.source_id, s.space_id, s.visibility, json_extract(r.output, '$.answer') text
+    ...await all<Row>(app.db, `select r.finished_at at, 'summary:' || r.id id, m.meeting_id, m.topic, m.source_id, s.space_id, s.visibility, json_extract(r.output, '$.answer') text
       from lark_meetings m cross join runs r left join sources s on s.id = m.source_id and s.deleted_at is null
       where r.lane = 'meeting:' || m.meeting_id and m.started_at >= ? and r.status = 'done' and r.finished_at >= ? and r.finished_at < ?
         and json_extract(r.input, '$.meetingWindow') is null and json_extract(r.output, '$.answer') is not null`, new Date(Date.parse(q.since) - 7 * 86400_000).toISOString(), from(q), until(q)),
   ];
   // 会议是用本机主人的账号采来的：别人只看得到他能读的那几份记录。
-  const mine = q.userId === hostAccount(app).userId;
-  return rows.filter((r) => (q.alone || r.visibility !== "private") && (mine || !!r.space_id && q.spaces.includes(r.space_id) && sourceVisible(app, q.userId, r.source_id!) === true))
+  const mine = q.userId === (await hostAccount(app)).userId;
+  return (await seqFilter(rows, async (r) => (q.alone || r.visibility !== "private") && (mine || !!r.space_id && q.spaces.includes(r.space_id) && await sourceVisible(app, q.userId, r.source_id!) === true)))
     .map((r) => ({ at: r.at, id: r.id, kind: "meeting", about: r.meeting_id, title: r.topic || "无标题", text: r.id.startsWith("summary:") ? `会后小结：${r.text}` : r.text, refs: r.source_id ? [`src:${r.source_id}`] : [] }));
 }
 
-const metricChanges = (app: App, q: ChangeQuery): WorkChange[] =>
-  flaggedMetrics(app, q.since, { until: q.until, spaces: q.spaces.filter((s) => can(app, q.userId, "metrics.view", s)) })
+const metricChanges = async (app: App, q: ChangeQuery): Promise<WorkChange[]> =>
+  (await flaggedMetrics(app, q.since, { until: q.until, spaces: await seqFilter(q.spaces, (s) => can(app, q.userId, "metrics.view", s)) }))
     .filter((f) => !q.items || !!f.metric.itemId && q.items.includes(f.metric.itemId))
     .map((f) => ({ at: f.at, id: `metric:${f.metric.id}:${f.dims}`, kind: "metric", about: f.metric.id, title: f.metric.name, text: f.line.slice(2), refs: [] }));
 
 /** 一件交办只算最近一次：再动了就挪到新的时间上。 */
-const codeChanges = (app: App, q: ChangeQuery): WorkChange[] =>
-  listCodeWorks(app, { forUserId: q.userId, ended: true, limit: 500, changedSince: q.since })
+const codeChanges = async (app: App, q: ChangeQuery): Promise<WorkChange[]> =>
+  (await listCodeWorks(app, { forUserId: q.userId, ended: true, limit: 500, changedSince: q.since }))
     .filter((w) => w.updatedAt >= q.since && w.updatedAt < until(q) && (!w.spaceId || q.spaces.includes(w.spaceId)) && (!q.items || !!w.item && q.items.includes(w.item.id)))
     .map((w) => ({
       at: w.updatedAt, id: `work:${w.rootId}`, kind: "code", about: w.rootId, title: w.title, refs: [`run:${w.latestId}`],
@@ -145,35 +146,35 @@ const codeChanges = (app: App, q: ChangeQuery): WorkChange[] =>
     }));
 
 const KIND_SQL = { chat: "s.kind = 'chat'", doc: "s.kind in ('doc','note','web')", record: "s.kind not in ('chat','doc','note','web','code','conversation')" };
-function materialChanges(app: App, q: ChangeQuery): WorkChange[] {
+async function materialChanges(app: App, q: ChangeQuery): Promise<WorkChange[]> {
   const kinds = changeKinds.materials.filter((k) => q.kinds.includes(k) && (k !== "chat" || contextActive("chats")));
-  const spaces = q.spaces.filter((s) => can(app, q.userId, "sources.view", s));
+  const spaces = await seqFilter(q.spaces, (s) => can(app, q.userId, "sources.view", s));
   if (!kinds.length || !spaces.length) return [];
-  const own = q.alone ? privateFilter(app, q.userId, "s") : { sql: "s.visibility <> 'private'", params: [] };
-  const mine = readableSourceQuery(app, q.userId);
+  const own = q.alone ? await privateFilter(app, q.userId, "s") : { sql: "s.visibility <> 'private'", params: [] };
+  const mine = await readableSourceQuery(app, q.userId);
   const old = `and not (s.captured_at > ? and coalesce(json_extract(s.meta, '$.wikiSpaceId'), '') in (select id from wiki_spaces where status = 'mapped' and discovered_at is not null))`;
   type Row = NonNullable<WorkChange["source"]> & { at: string; captured_at: string; level: string | null };
   // 材料多，只取这一页用得上的几行。同一毫秒的总是取全（`ms`），页尾由 workChanges 按标识切。
   const limit = q.limit + 1;
-  const read = (ms?: string) => all<Row>(app.db,
+  const read = async (ms?: string) => all<Row>(app.db,
     `select s.updated_at at, s.id, s.space_id, s.uri, s.title, s.kind, s.updated_at, s.hash, s.captured_at, ${levelSql()} level from sources s
      where s.deleted_at is null and s.space_id in (${spaces.map(() => "?").join(",")}) and ${own.sql} and (? = 1 or s.id in (${mine.sql}))
        and (${kinds.map((k) => KIND_SQL[k]).join(" or ")}) ${q.skipBacklog ? old : ""}
        and ${ms ? "s.updated_at = ?" : `s.updated_at ${q.after ? ">" : ">="} ? and s.updated_at < ? order by at ${q.newest ? "desc" : "asc"} limit ?`}`,
-    ...spaces, ...own.params, Number(isOwner(app, q.userId)), ...mine.params, ...(q.skipBacklog ? [q.since] : []), ...(ms ? [ms] : [from(q), until(q), limit]));
-  const got = read(), edge = got.length === limit ? got[limit - 1].at : null;
-  const rows = [...(q.after ? read(q.after.at) : []), ...(edge === null ? got : [...got.filter((r) => r.at !== edge), ...read(edge)])];
+    ...spaces, ...own.params, Number(await isOwner(app, q.userId)), ...mine.params, ...(q.skipBacklog ? [q.since] : []), ...(ms ? [ms] : [from(q), until(q), limit]));
+  const got = await read(), edge = got.length === limit ? got[limit - 1].at : null;
+  const rows = [...(q.after ? await read(q.after.at) : []), ...(edge === null ? got : [...got.filter((r) => r.at !== edge), ...await read(edge)])];
   return rows.map(({ at, captured_at, level, ...source }) => ({
     at, id: `src:${source.id}`, kind: kinds.find((k) => k === source.kind || (k === "doc" && ["doc", "note", "web"].includes(source.kind))) ?? "record", about: source.id, title: source.title,
     text: `${captured_at >= q.since ? "新增" : "更新"}${level === "focus" ? "，重点关注" : ""}`, refs: [`src:${source.id}`], source,
   }));
 }
 
-export function workChanges(app: App, q: ChangeQuery): { changes: WorkChange[]; next: Cursor | null } {
+export async function workChanges(app: App, q: ChangeQuery): Promise<{ changes: WorkChange[]; next: Cursor | null }> {
   const has = (k: WorkChangeKind) => q.kinds.includes(k);
   const found = [
-    ...(has("item") ? itemChanges(app, q) : []), ...(has("flow") ? flowChanges(app, q) : []), ...(has("meeting") ? meetingChanges(app, q) : []),
-    ...(has("metric") ? metricChanges(app, q) : []), ...(has("code") ? codeChanges(app, q) : []), ...materialChanges(app, q),
+    ...(has("item") ? await itemChanges(app, q) : []), ...(has("flow") ? await flowChanges(app, q) : []), ...(has("meeting") ? await meetingChanges(app, q) : []),
+    ...(has("metric") ? await metricChanges(app, q) : []), ...(has("code") ? await codeChanges(app, q) : []), ...await materialChanges(app, q),
   ].filter((c) => !q.after || order(c, q.after) > 0).sort(order);
   if (q.newest) return { changes: found.slice(-q.limit), next: null };
   const changes = found.slice(0, q.limit), last = changes.at(-1);
@@ -201,12 +202,12 @@ function itemTexts(of: WorkChange[]) {
 }
 
 /** 流程动过的事项一条一行：这段时间走过的阶段，和现在在哪。 */
-export function flowLines(app: App, changes: WorkChange[]) {
-  return changesByAbout(changes.filter((c) => c.kind === "flow")).map((of) => {
+export async function flowLines(app: App, changes: WorkChange[]) {
+  return seqMap(changesByAbout(changes.filter((c) => c.kind === "flow")), async (of) => {
     const id = of[0].about;
-    const f = one<{ flow_id: string; definition: string; ended_at: string | null }>(app.db, "select flow_id, definition, ended_at from item_flows where item_id = ?", id);
+    const f = await one<{ flow_id: string; definition: string; ended_at: string | null }>(app.db, "select flow_id, definition, ended_at from item_flows where item_id = ?", id);
     const names = new Map((json<{ stages?: { id: string; name?: string }[] }>(f?.definition ?? "{}", {}).stages ?? []).map((s) => [s.id, s.name ?? s.id]));
-    const nowAt = all<{ stage_id: string; state: string }>(app.db, "select stage_id, state from item_stages where item_id = ? and state in ('doing','gated','blocked')", id).map((s) => `${names.get(s.stage_id) ?? s.stage_id} ${STAGE_WORDS[s.state]}`);
+    const nowAt = (await all<{ stage_id: string; state: string }>(app.db, "select stage_id, state from item_stages where item_id = ? and state in ('doing','gated','blocked')", id)).map((s) => `${names.get(s.stage_id) ?? s.stage_id} ${STAGE_WORDS[s.state]}`);
     return `- ${id}「${truncate(of[0].title, 50)}」${f ? `（流程 ${f.flow_id}${f.ended_at ? "，已结束" : ""}）` : ""}：${[...new Set(of.map((c) => c.text))].join("、")}${nowAt.length ? `；现在：${nowAt.join("、")}` : ""}`;
   });
 }

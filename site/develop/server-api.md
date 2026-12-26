@@ -208,8 +208,8 @@ api.tool({
 
 - 读到的记录是 `{ key, data, spaceId, createdAt, updatedAt }`，业务数据在 `data` 里。
 - 集合名用小写字母开头，后接小写字母、数字、`_`、`-`，最多 40 个字符；键最多 200 个字符；一条最多 200 KB。
-- **一律写 `await`**：隔离运行时返回 Promise，进程内直接返回值，`await` 两边都对。
-- 进程内另有 `count(collection)` 和 `transaction(fn)`，`fn` 必须是同步函数。
+- **一律写 `await`**：这几个方法都返回 Promise，进程内也是。漏写时拿到的是还没好的结果，写入也可能排到后面去。
+- 进程内另有 `count(collection)` 和 `transaction(fn)`。`fn` 可以是异步函数，里面只读写存储，不要等网络。
 
 ```js
 api.tool({
@@ -263,7 +263,7 @@ api.tool({
     if (!github) return "还没有连接 GitHub，请先在 账号 → 已连接的应用 里连接。";
     const response = await github.fetch(`/repos/${repo}/issues?labels=habit`);
     if (response.status === 403 && ctx.needAccess) {
-      return ctx.needAccess({ provider: "connect-github", scopes: ["repo"], reason: "读这个仓库的 issue" });
+      return await ctx.needAccess({ provider: "connect-github", scopes: ["repo"], reason: "读这个仓库的 issue" });
     }
     if (!response.ok) throw new Error(`GitHub 返回 ${response.status}`);
     return (await response.json()).map((issue) => `#${issue.number} ${issue.title}`).join("\n") || "没有";
@@ -280,7 +280,7 @@ api.tool({
 | `ctx.saveSource({ uri, title, text, space?, kind?, meta? })` | 仅工具调用。存成一份材料，之后能搜到、能引用。同一个 `uri` 再存就是更新 |
 | `ctx.saveArtifact({ name, data, caption? })` | 仅工具调用。存一张图或一个文件，`data` 是字节，最多 20 MB。返回 `{ id, kind, name, mime, size, url, path? }` |
 | `ctx.saveProbe(probe)` | 仅工具调用。存一份页面元素树，供[界面设计协作](../features/uidesign)检查。最多 5 MB，那个模块关着时没有这个方法 |
-| `ctx.materialSources(ids)` | 仅进程内。查几份材料的标题和行数，只给这个人允许插件读的空间 |
+| `ctx.materialSources(ids)` | 仅进程内，返回 Promise。查几份材料的标题和行数，只给这个人允许插件读的空间 |
 
 ```js
 const saved = await ctx.saveSource({
@@ -306,7 +306,7 @@ await ctx.watches.remove(mine[0].id);
 
 ### 内容块
 
-仅进程内，配合[自定义内容块](./page#自定义内容块)使用。
+仅进程内，配合[自定义内容块](./page#自定义内容块)使用。三个都返回 Promise，要写 `await`。
 
 | 方法 | 说明 |
 | --- | --- |

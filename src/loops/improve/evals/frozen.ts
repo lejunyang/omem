@@ -63,20 +63,20 @@ export class FrozenPack {
    * (the same hash, or a chat that only grew: the as-of cut handles that), `frozen` when it is gone
    * or rewritten and the copy stands in, `gone` when there is no copy to stand in.
    */
-  sourceStanding(app: App, id: string): Standing {
+  async sourceStanding(app: App, id: string): Promise<Standing> {
     const f = this.sources.get(id);
-    const live = one<{ kind: string; hash: string; deleted_at: string | null }>(app.db, "select kind, hash, deleted_at from sources where id = ?", id);
+    const live = await one<{ kind: string; hash: string; deleted_at: string | null }>(app.db, "select kind, hash, deleted_at from sources where id = ?", id);
     if (live && !live.deleted_at && (live.hash === f?.hash || APPENDED.has(live.kind))) return "live";
     return f && f.segments.length ? "frozen" : live && !live.deleted_at ? "live" : "gone";
   }
-  pageStanding(app: App, id: string): Standing {
+  async pageStanding(app: App, id: string): Promise<Standing> {
     const f = this.pages.get(id);
-    const live = one<{ hash: string }>(app.db, "select hash from pages where id = ?", id);
+    const live = await one<{ hash: string }>(app.db, "select hash from pages where id = ?", id);
     if (live && live.hash === f?.hash) return "live";
     return f ? "frozen" : live ? "live" : "gone";
   }
-  memoryStanding(app: App, id: string): Standing {
-    if (one(app.db, "select 1 from memories where id = ?", id)) return "live";
+  async memoryStanding(app: App, id: string): Promise<Standing> {
+    if (await one(app.db, "select 1 from memories where id = ?", id)) return "live";
     return this.memories.has(id) ? "frozen" : "gone";
   }
 
@@ -84,16 +84,16 @@ export class FrozenPack {
    * What read_source gives instead of today's source, or null when today's is to be read: the frozen
    * lines of a source that is gone or was rewritten, the frozen text of a memory that no longer exists.
    */
-  read(app: App, ref: string, from: number | undefined, to: number | undefined, canRead: (spaceId: string) => boolean, asOf?: string): string | null {
+  async read(app: App, ref: string, from: number | undefined, to: number | undefined, canRead: (spaceId: string) => boolean | Promise<boolean>, asOf?: string): Promise<string | null> {
     const clean = ref.replace(/^src:/, "").replace(/#.*$/, "");
     if (clean.startsWith("mem:")) {
       const m = this.memories.get(clean.slice(4));
-      if (!m || !canRead(m.spaceId) || (asOf && m.createdAt > asOf) || this.memoryStanding(app, m.id) !== "frozen") return null;
+      if (!m || !await canRead(m.spaceId) || (asOf && m.createdAt > asOf) || await this.memoryStanding(app, m.id) !== "frozen") return null;
       this.used.add(`mem:${m.id}`);
       return `记忆 ${m.id} · ${m.spaceId}:${m.kind}${m.subject ? ` · ${m.subject}` : ""} · ${m.createdAt.slice(0, 10)}\n注意：这条记忆现在已经不在库里，这里是收进评测集时留下的那一份。\n引用格式：[文字](mem:${m.id})\n\n${m.content}`;
     }
     const f = this.sources.get(clean);
-    if (!f || !canRead(f.spaceId) || this.sourceStanding(app, f.id) !== "frozen") return null;
+    if (!f || !await canRead(f.spaceId) || await this.sourceStanding(app, f.id) !== "frozen") return null;
     if (asOf && (f.capturedAt > asOf || (!APPENDED.has(f.kind) && f.updatedAt > asOf))) return null;
     const hidden = asOf ? f.hiddenLines?.[asOf] ?? [] : [];
     this.used.add(`src:${f.id}`);
@@ -119,9 +119,9 @@ export class FrozenPack {
   }
 
   /** What read_page gives instead of today's page, or null when today's is to be read. */
-  page(app: App, spaceId: string, slug: string, asOf?: string): string | null {
+  async page(app: App, spaceId: string, slug: string, asOf?: string): Promise<string | null> {
     const f = this.pages.get(`${spaceId}/${slug}`);
-    if (!f || (asOf && f.updatedAt > asOf) || this.pageStanding(app, f.id) !== "frozen") return null;
+    if (!f || (asOf && f.updatedAt > asOf) || await this.pageStanding(app, f.id) !== "frozen") return null;
     this.used.add(`page:${f.id}`);
     return `页面 ${f.id} · 更新于 ${f.updatedAt.slice(0, 10)}\n注意：这页在提问之后改过或已经不在了，这里是收进评测集时冻结的那一份${f.changedBeforeFreeze ? "（冻结时它已经在提问之后改过一次）" : ""}。\n---\n# ${f.title}\n${f.summary ? "> " + f.summary + "\n" : ""}\n${f.body}`;
   }

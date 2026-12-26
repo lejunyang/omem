@@ -15,14 +15,14 @@ export type Expression = z.infer<typeof expression>;
 export type LearnedExpression = Expression & { material: Material };
 
 export type MaterialUse = Material & { sourceId: string; lastUsedAt: string };
-export const recentMaterials = (store: PluginStore) => store.get<MaterialUse[]>("history", "materials") ?? [];
+export const recentMaterials = async (store: PluginStore) => await store.get<MaterialUse[]>("history", "materials") ?? [];
 
 const citation = /^src:([\w-]+)#L([1-9]\d*)(?:-L([1-9]\d*))?$/;
-export function useMaterials(ctx: PluginContext, entries: { material?: Material }[], warnings: string[], at: string) {
+export async function useMaterials(ctx: PluginContext, entries: { material?: Material }[], warnings: string[], at: string) {
   const cited = entries.flatMap(entry => entry.material ? [{ entry, match: citation.exec(entry.material.ref) }] : []);
   if (!cited.length) return;
   const ids = [...new Set(cited.flatMap(c => c.match ? [c.match[1]] : []))];
-  const sources = ctx.materialSources(ids);
+  const sources = await ctx.materialSources(ids);
   const used = new Map<string, MaterialUse>();
   let dropped = 0;
   for (const { entry, match } of cited) {
@@ -37,5 +37,5 @@ export function useMaterials(ctx: PluginContext, entries: { material?: Material 
     }
   }
   if (dropped) warnings.push(`已去掉 ${dropped} 处无效或不在材料空间内的出处。`);
-  if (used.size) ctx.store.put("history", "materials", [...used.values(), ...recentMaterials(ctx.store).filter(r => !used.has(r.sourceId))].slice(0, 60));
+  if (used.size) await ctx.store.put("history", "materials", [...used.values(), ...(await recentMaterials(ctx.store)).filter(r => !used.has(r.sourceId))].slice(0, 60));
 }

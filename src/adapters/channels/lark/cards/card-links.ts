@@ -42,9 +42,9 @@ export function viewReferences(view: ViewComponent[]) {
 }
 
 /** Resolve before escaping labels and selecting table column types. One share per displayed view. */
-export function resolveView(app: App, view: ViewComponent[], cite: CiteOptions) {
+export async function resolveView(app: App, view: ViewComponent[], cite: CiteOptions) {
   const texts = viewReferences(view);
-  const resolved = resolveCitationsNow(app, texts, { ...cite, named: true, keepLabel: true });
+  const resolved = await resolveCitationsNow(app, texts, { ...cite, named: true, keepLabel: true });
   let index = 0;
   return mapView(view, () => resolved[index++]);
 }

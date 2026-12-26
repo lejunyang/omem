@@ -1,3 +1,4 @@
+import { seqEach } from "../../../../src/core/seq.ts";
 import { readFileSync, writeFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -10,7 +11,7 @@ import { doubaoToolNames, runBackend } from "../../../../src/kernel/agent/run/di
 import { saveDoubaoToken, setDoubaoFetchForTests } from "../../../../src/adapters/backends/doubao/doubao.ts";
 import { saveLarkSecret } from "../../../../src/adapters/channels/lark/lark-setup.ts";
 import { testApp, testLarkConfig } from "../../../helpers.ts";
-import { all } from "../../../../src/core/db.ts";
+import { all, dbLater } from "../../../../src/core/db.ts";
 import { backendLabel } from "../../../../src/kernel/agent/ai/model-names.ts";
 import { saveProbe } from "../../../../src/loops/improve/probe.ts";
 import { askModel } from "../../../../src/kernel/agent/backends/oneshot.ts";
@@ -35,7 +36,7 @@ describe("doubao cli", () => {
   });
   afterEach(() => vi.unstubAllEnvs());
   it("binds concurrent turns to their own tools even when the daemon passes an old token and URL", async () => {
-    const app = testApp();
+    const app = await testApp();
     const server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
     const address = server.server.address() as { port: number };
     app.baseUrl = `http://127.0.0.1:${address.port}`;
@@ -45,7 +46,7 @@ describe("doubao cli", () => {
     for (const name of ["TMPDIR", "TMP", "TEMP"]) vi.stubEnv(name, temp);
     try {
       const results = await Promise.all(["one", "two"].map(async id => {
-        createSpace(app, { id, name: `项目 ${id}` });
+        await createSpace(app, { id, name: `项目 ${id}` });
         const token = issueToolToken({ userId: "owner", runId: null, spaceId: id, spaces: [id], tools: new Set(["list_spaces"]), actor: "agent" });
         tokens.push(token);
         return runDoubaoCli({ ...fake, env: { FAKE_STALE_TOOLS: "1", FAKE_TOOL_PATHS: log } }, {
@@ -62,7 +63,7 @@ describe("doubao cli", () => {
         mcp: { url: "", baseUrl: app.baseUrl!, token: tokens[0], stdio: { command: "", args: [] } } }, () => {})).rejects.toThrow();
       expect(readdirSync(join(temp, "omem-doubao"))).toEqual([]);
     } finally {
-      vi.unstubAllEnvs(); tokens.forEach(revokeToolToken);
+      vi.unstubAllEnvs(); await seqEach(tokens, revokeToolToken);
       await server.close(); app.db.close();
       rmSync(app.home, { recursive: true, force: true }); rmSync(temp, { recursive: true, force: true });
     }
@@ -97,12 +98,12 @@ describe("doubao cli", () => {
     expect(doubaoAcpSessionId("38456421390398210")).toBe("conversation-38456421390398210");
     expect(doubaoAcpSessionId("a4191a4d-c10a-4417-b0a9-3a6dfd8330fb")).toBe("a4191a4d-c10a-4417-b0a9-3a6dfd8330fb");
   });
-  it("新版的 ACP 后端经 MCP 用 omem 工具，旧版仍走终端", () => {
+  it("新版的 ACP 后端经 MCP 用 omem 工具，旧版仍走终端", async () => {
     vi.stubEnv("FAKE_CWD_HELP", "  doubao acp serve\n  doubao delete <会话ID> [--yes]\n  -C <dir> 工作目录");
     try {
       const profile = { ...fake, args: [...fake.args, "--fixture", "acp"] };
-      expect(backendCapabilities(profile).omemAccess).toBe("mcp");
-      expect(backendCapabilities(fake).omemAccess).toBe("shell-bridge");
+      expect((await backendCapabilities(profile)).omemAccess).toBe("mcp");
+      expect((await backendCapabilities(fake)).omemAccess).toBe("shell-bridge");
     } finally { vi.unstubAllEnvs(); }
   });
   it("豆包进程的环境里不带本轮的 omem 令牌：它的终端在共用的后台服务里跑", () => {
@@ -120,13 +121,13 @@ describe("doubao cli", () => {
     const many = doubaoAcpNote(["search", "omem_help", "omem_call"]);
     expect(many).not.toContain("没有 omem_help");
   });
-  it("说明里的工具名就是这一轮 MCP 列出的那些", () => {
-    const app = testApp();
+  it("说明里的工具名就是这一轮 MCP 列出的那些", async () => {
+    const app = await testApp();
     const token = issueToolToken({ userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: new Set(["read_source", "search"]), actor: "agent" });
-    const names = doubaoToolNames(app, { mcp: { url: "", baseUrl: "", token, stdio: { command: "", args: [] } } });
+    const names = await doubaoToolNames(app, { mcp: { url: "", baseUrl: "", token, stdio: { command: "", args: [] } } });
     expect(names).toEqual(expect.arrayContaining(["read_source", "search"]));
     expect(names).not.toContain("omem_help");
-    expect(doubaoToolNames(app, {})).toEqual([]);
+    expect(await doubaoToolNames(app, {})).toEqual([]);
     app.db.close();
   });
   it("model list --json 给出模型名和各自的思考强度", () => {
@@ -176,8 +177,8 @@ describe("doubao cli", () => {
     expect(doubaoCommand(p, { cwd: "/w", prompt: "", doubaoPermission: "always_allow" }, "hi").args).toContain("always_allow");
   });
 
-  it("keeps risky approval for unboxed guest turns in every global mode", () => {
-    const app = testApp();
+  it("keeps risky approval for unboxed guest turns in every global mode", async () => {
+    const app = await testApp();
     app.baseUrl = "http://127.0.0.1:1";
     setSandboxSupportForTests({ ok: false, reason: "fixture unavailable" });
     try {
@@ -185,20 +186,20 @@ describe("doubao cli", () => {
         app.config.agents.ownSandbox.mode = sandbox;
         app.config.agents.fullAccess = mode;
         for (const role of ["guest", "assistant"] as const) {
-          const prep = prepareRun(app, { actor: { role }, guestTurn: true, fullAccess: true,
+          const prep = await prepareRun(app, { actor: { role }, guestTurn: true, fullAccess: true,
             spaceId: "personal", runId: null, profile: fake });
           try {
             expect(prep.isolation.box).toBeUndefined();
             expect(prep.fullAccess).toBe(true);
             expect(doubaoCommand(fake, { app, cwd: prep.cwd, prompt: "", doubaoPermission: prep.doubaoPermission, fullAccess: prep.fullAccess }, "hi").args).toContain("ask_risky");
-          } finally { revokeToolToken(prep.token); }
+          } finally { await revokeToolToken(prep.token); }
         }
       }
     } finally { setSandboxSupportForTests(undefined); app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
   });
 
-  it.skipIf(process.platform !== "linux")("forces Doubao mode only in the prepared sandbox and preserves other backends' write permission", () => {
-    const app = testApp();
+  it.skipIf(process.platform !== "linux")("forces Doubao mode only in the prepared sandbox and preserves other backends' write permission", async () => {
+    const app = await testApp();
     const home = mkdtempSync(join(tmpdir(), "doubao-mode-"));
     vi.stubEnv("HOME", home);
     vi.stubEnv("XDG_DATA_HOME", join(home, ".local/share"));
@@ -210,7 +211,7 @@ describe("doubao cli", () => {
         app.config.agents.fullAccess = mode;
         for (const transport of ["doubao-cli", "acp", "codex-cli", "claude-cli"] as const) {
           const profile = agentProfileSchema.parse({ id: "fixture", transport, command: process.execPath });
-          const prep = prepareRun(app, { actor: { role: "guest" }, spaceId: "personal", runId: null, fullAccess: true, profile });
+          const prep = await prepareRun(app, { actor: { role: "guest" }, spaceId: "personal", runId: null, fullAccess: true, profile });
           try {
             expect(prep.isolation.box).toBeDefined();
             expect(prep.fullAccess).toBe(true);
@@ -218,7 +219,7 @@ describe("doubao cli", () => {
             expect(prep.allowWrites).toBe(false);
             if (transport === "doubao-cli") expect(doubaoCommand(profile, { cwd: prep.cwd, prompt: "", doubaoPermission: prep.doubaoPermission }, "hi").args)
               .toContain(mode === "sandboxed" ? "always_allow" : "ask_risky");
-          } finally { revokeToolToken(prep.token); }
+          } finally { await revokeToolToken(prep.token); }
         }
       }
     } finally {
@@ -228,7 +229,7 @@ describe("doubao cli", () => {
   });
 
   it.skipIf(!sandboxSupport().ok)("applies prepared approval to guest replies and tool-free one-shot judgements", async () => {
-    const app = testApp();
+    const app = await testApp();
     const home = mkdtempSync(join(tmpdir(), "approval-home-"));
     vi.stubEnv("HOME", home);
     app.baseUrl = "http://127.0.0.1:1";
@@ -262,7 +263,7 @@ describe("doubao cli", () => {
   }, 30000);
 
   it.each(["direct", "fallback"])("records the launched approval once for a guest answered by the assistant (%s)", async route => {
-    const app = testApp();
+    const app = await testApp();
     app.baseUrl = "http://127.0.0.1:1";
     testLarkConfig(app).guests.fullAccess = true;
     app.config.agents.fullAccess = "sandboxed";
@@ -273,15 +274,15 @@ describe("doubao cli", () => {
     app.config.agents.fallback = [{ profile: cli.id }];
     const busy = vi.spyOn(acp, "openAcp").mockRejectedValue(agentRunError("排队超时", "queue", true));
     try {
-      const thread = createThread(app, { userId: "owner", channel: "lark", spaceId: "personal", settings: { profile: app.config.agents.default } });
-      addMessage(app, thread.id, "user", "查看材料", null, { asker: "访客" });
-      const run = createRun(app, { userId: "owner", kind: "ask", title: "群内代答", input: { conversationId: thread.id } });
+      const thread = await createThread(app, { userId: "owner", channel: "lark", spaceId: "personal", settings: { profile: app.config.agents.default } });
+      await addMessage(app, thread.id, "user", "查看材料", null, { asker: "访客" });
+      const run = await createRun(app, { userId: "owner", kind: "ask", title: "群内代答", input: { conversationId: thread.id } });
       const result = await threadTurn({ app, run, signal: new AbortController().signal, output() {},
-        event: (type, data) => addRunEvent(app, run.id, type, data) }, thread.id, threadMessages(app, thread.id), "owner");
+        event: (type, data) => dbLater(() => addRunEvent(app, run.id, type, data)) }, thread.id, await threadMessages(app, thread.id), "owner");
       expect(busy).toHaveBeenCalledTimes(route === "fallback" ? 1 : 0);
       expect(result.profileId).toBe(cli.id);
       expect(JSON.parse(result.text).reason).toBe("ask_risky");
-      const status = runEvents(app, run.id).filter(e => e.type === "status").map(e => (e.data as { text: string }).text);
+      const status = (await runEvents(app, run.id)).filter(e => e.type === "status").map(e => (e.data as { text: string }).text);
       expect(status.filter(s => s.startsWith("使用 AI："))).toEqual([`使用 AI：${backendLabel(cli.id)} · 默认模型 · 默认强度 · 风险审批`]);
     } finally {
       busy.mockRestore(); app.db.close(); rmSync(app.home, { recursive: true, force: true });
@@ -333,8 +334,8 @@ describe("doubao cli", () => {
   });
 
   it("uses the probed spelling for a configured model when dispatching new and resumed turns", async () => {
-    const app = testApp();
-    saveProbe(app, fake.id, { at: new Date().toISOString(), agent: "fake", models: ["Auto", "Pro 1"], efforts: [] });
+    const app = await testApp();
+    await saveProbe(app, fake.id, { at: new Date().toISOString(), agent: "fake", models: ["Auto", "Pro 1"], efforts: [] });
     const profile = { ...fake, model: "pro-1", effort: "high" };
     for (const resumeSessionId of [undefined, "s-7"]) {
       const result = await runBackend(app, profile, { cwd: process.cwd(), prompt: "hello", persistSession: true, resumeSessionId }, () => {});
@@ -344,11 +345,11 @@ describe("doubao cli", () => {
     expect(profile.model).toBe("pro-1");
     // An unrelated or undetected name still reaches the CLI and reports its original error.
     await expect(runBackend(app, { ...fake, model: "Unknown" }, { cwd: process.cwd(), prompt: "hello" }, () => {})).rejects.toThrow("Unsupported --model value");
-    await expect(runBackend(testApp(), profile, { cwd: process.cwd(), prompt: "hello" }, () => {})).rejects.toThrow("Unsupported --model value");
+    await expect(runBackend(await testApp(), profile, { cwd: process.cwd(), prompt: "hello" }, () => {})).rejects.toThrow("Unsupported --model value");
   });
 
   it("deletes a one-off turn's conversation through the OpenAPI, and keeps a thread's", async () => {
-    const app = testApp();
+    const app = await testApp();
     saveLarkSecret(app.home, { appId: "cli_bot", appSecret: "s" });
     testLarkConfig(app).appId = "cli_bot";
     saveDoubaoToken(app.home, { appId: "cli_bot", accessToken: "u-1", expiresAt: new Date(Date.now() + 3600_000).toISOString(), savedAt: "" });
@@ -363,7 +364,7 @@ describe("doubao cli", () => {
       await runBackend(app, fake, { cwd: process.cwd(), prompt: "thread", persistSession: true }, () => {});
       await runBackend(app, fake, { cwd: process.cwd(), prompt: "again", resumeSessionId: "s-7" }, () => {});
       expect(deleted).toEqual(["s-1"]);
-      expect(all(app.db, "select * from session_cleanup where ready >= 0")).toEqual([]);
+      expect(await all(app.db, "select * from session_cleanup where ready >= 0")).toEqual([]);
       // A failed turn's conversation goes too.
       await expect(runBackend(app, fake, { cwd: process.cwd(), prompt: "fail-after-session" }, () => {})).rejects.toThrow();
       expect(deleted).toEqual(["s-1", "s-1"]);
@@ -373,13 +374,13 @@ describe("doubao cli", () => {
   });
 
   it("without the OpenAPI on this machine, retains cleanup until the creator authorizes", async () => {
-    const app = testApp();
+    const app = await testApp();
     const events: AgentEvent[] = [];
     const apps = vi.spyOn(doubao, "doubaoApps").mockResolvedValue([]);
     try {
       await runBackend(app, fake, { cwd: process.cwd(), prompt: "one-off" }, (e) => events.push(e));
       expect(events.some((e) => e.type === "status" && e.text.includes("创建会话的人没有授权豆包云端 AI"))).toBe(true);
-      const pending = all<{ attempts: number; retry_at: string | null }>(app.db, "select attempts,retry_at from session_cleanup where session_id='s-1'");
+      const pending = await all<{ attempts: number; retry_at: string | null }>(app.db, "select attempts,retry_at from session_cleanup where session_id='s-1'");
       expect(pending).toHaveLength(1);
       expect(pending[0].attempts).toBe(1);
       expect(pending[0].retry_at).toBeTruthy();

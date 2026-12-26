@@ -9,21 +9,21 @@ import { createApiToken, createUser, setUserRole } from "../../../../src/core/us
 import { upsertSource } from "../../../../src/context/sources/store.ts";
 import { listIgnoreRules } from "../../../../src/kernel/asks/notify-lessons.ts";
 
-const { app, server } = await boot(readyHome(mkdtempSync(join(tmpdir(), "omem-notification-settings-"))), { port: 0, quiet: true, background: false });
+const { app, server } = await boot(await readyHome(mkdtempSync(join(tmpdir(), "omem-notification-settings-"))), { port: 0, quiet: true, background: false });
 afterAll(async () => { await server.close(); app.db.close(); rmSync(app.home, { recursive: true, force: true }); });
 const request = (path: string, init: RequestInit = {}) => fetch(app.baseUrl + path, init);
 
 it("owner gets outcome breakdown and source titles; invalid days rejected", async () => {
   const at = new Date(Date.now() - 72 * 3600_000).toISOString();
-  const s = upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_team", title: "项目 A", text: "排期" });
-  run(app.db, "insert into notifications(id,at,title,body,context,outcome,outcome_at) values('outcome',?,'提醒','',?,'unread',?)", at, JSON.stringify({ sourceRefs: [`src:${s.id}#L1`] }), at);
+  const s = await upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_team", title: "项目 A", text: "排期" });
+  await run(app.db, "insert into notifications(id,at,title,body,context,outcome,outcome_at) values('outcome',?,'提醒','',?,'unread',?)", at, JSON.stringify({ sourceRefs: [`src:${s.id}#L1`] }), at);
   const r = await request("/api/notifications/outcomes?days=30");
   expect(r.status).toBe(200);
   expect(await r.json()).toMatchObject({ days: 30, senders: [{ sender: "host", sent: 1, unread: 1 }], sources: [{ title: "项目 A", sourceId: s.id, sent: 1 }] });
   expect((await request("/api/notifications/outcomes?days=0")).status).toBe(400);
   const saved = await request("/api/notifications/outcomes/ignore", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sourceId: s.id }) });
   expect(saved.status).toBe(200);
-  expect(listIgnoreRules(app, "owner")[0].rule).toBe("项目 A 里的消息不用提醒我，点名我或限时的事除外");
+  expect((await listIgnoreRules(app, "owner"))[0].rule).toBe("项目 A 里的消息不用提醒我，点名我或限时的事除外");
 });
 
 it("ladder reports the union of configured lists once and settings keep them disjoint", async () => {
@@ -36,9 +36,9 @@ it("ladder reports the union of configured lists once and settings keep them dis
 });
 
 it("outcomes, ignore and ladder routes are owner only, including admins", async () => {
-  createUser(app, { id: "reader", name: "测试成员" });
-  setUserRole(app, "reader", "admin");
-  const token = createApiToken(app, "reader", "test");
+  await createUser(app, { id: "reader", name: "测试成员" });
+  await setUserRole(app, "reader", "admin");
+  const token = await createApiToken(app, "reader", "test");
   for (const path of ["/api/notifications/outcomes", "/api/approvals/ladder", "/api/notifications/outcomes/ignore"]) {
     const res = await request(path, { method: path.endsWith("ignore") ? "POST" : "GET", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, ...(path.endsWith("ignore") ? { body: "{}" } : {}) });
     expect(res.status).toBe(403);
@@ -47,8 +47,8 @@ it("outcomes, ignore and ladder routes are owner only, including admins", async 
 
 it("bundle entries resolve their own links even beyond the first page", async () => {
   const at = new Date().toISOString();
-  run(app.db, "insert into notifications(id,at,title,body,link) values('original','2000-01-01','查询完成','','#/runs/result')");
-  run(app.db, "insert into notifications(id,at,title,body,context) values('bundle',?,'进展清单','',?)", at, JSON.stringify({ bundle: ["original"] }));
+  await run(app.db, "insert into notifications(id,at,title,body,link) values('original','2000-01-01','查询完成','','#/runs/result')");
+  await run(app.db, "insert into notifications(id,at,title,body,context) values('bundle',?,'进展清单','',?)", at, JSON.stringify({ bundle: ["original"] }));
   const result = await (await request("/api/notifications")).json();
   expect(result.notifications.find((n: { id: string }) => n.id === "bundle").bundleItems).toEqual([{ id: "original", title: "查询完成", link: "#/runs/result" }]);
 });

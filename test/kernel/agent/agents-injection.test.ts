@@ -19,14 +19,14 @@ import {
 import { testApp } from "../../helpers.ts";
 
 let restore: () => void;
-let app: ReturnType<typeof testApp>;
-beforeEach(() => {
+let app: Awaited<ReturnType<typeof testApp>>;
+beforeEach(async () => {
   restore = clearContextRegistryForTests();
   registerContext("skills", skills);
   registerContext("agents", agents);
   bindSkillInjections();
   bindAgentInjections();
-  app = testApp();
+  app = await testApp();
 });
 afterEach(() => { app.db.close(); restore(); });
 
@@ -35,11 +35,11 @@ const input = (): AgentsIndexEnvironmentInput => ({
   tools: new Set(["run_agent"]), scene: [], roleName: "assistant", spec: undefined,
   agentUse: "可用 run_agent 交给它们", agents: listAgentSpecs(app),
 });
-function render(payload: AgentsIndexEnvironmentInput): string {
+async function render(payload: AgentsIndexEnvironmentInput): Promise<string> {
   const condition = agents[0].read.injections[0].condition!;
   if (condition.tools!.some(row => !row.some(t => payload.tools.has(t)))) return "";
-  if (!contextPredicate<"environment", AgentsIndexEnvironmentInput>(condition.predicate!, "environment")!.value(payload)) return "";
-  return contextInjection<"environment", AgentsIndexEnvironmentInput>("agents.index", "environment")!.value.render(payload);
+  if (!await contextPredicate<"environment", AgentsIndexEnvironmentInput>(condition.predicate!, "environment")!.value(payload)) return "";
+  return await contextInjection<"environment", AgentsIndexEnvironmentInput>("agents.index", "environment")!.value.render(payload);
 }
 const bytes = (actual: string, expected: string) => expect(Buffer.from(actual, "utf8")).toEqual(Buffer.from(expected, "utf8"));
 
@@ -63,32 +63,32 @@ it("首批其他声明用最小假绑定补齐，K0 六槽和 agents.skills 的 
   }
 });
 
-it("主助手无档案有交办能力，目录顺序与 UTF-8 字节等于旧 agentIndex", () => {
+it("主助手无档案有交办能力，目录顺序与 UTF-8 字节等于旧 agentIndex", async () => {
   for (const name of ["z-check", "a-check"]) saveAgentSpec(app, { name, description: `核对项目 A 的 ${name}。`, prompt: "按材料回答。" }, "user");
   saveAgentSpec(app, { name: "draft-check", description: "草稿档案", prompt: "按材料回答。", status: "draft" }, "user");
   const payload = input();
-  bytes(render(payload), agentIndex(app));
-  bytes(render(payload), "- a-check：核对项目 A 的 a-check。\n- z-check：核对项目 A 的 z-check。");
+  bytes(await render(payload), agentIndex(app));
+  bytes(await render(payload), "- a-check：核对项目 A 的 a-check。\n- z-check：核对项目 A 的 z-check。");
   payload.app = new Proxy(app, { get() { throw new Error("renderer 不得读取目录或设置"); } });
-  bytes(render(payload), "- a-check：核对项目 A 的 a-check。\n- z-check：核对项目 A 的 z-check。");
+  bytes(await render(payload), "- a-check：核对项目 A 的 a-check。\n- z-check：核对项目 A 的 z-check。");
 });
 
-it("请教能力同样输出，空目录保留旧空段", () => {
-  bytes(render(input()), agentIndex(app));
+it("请教能力同样输出，空目录保留旧空段", async () => {
+  bytes(await render(input()), agentIndex(app));
   saveAgentSpec(app, { name: "sample-check", description: "核对项目 A", prompt: "按材料回答。" }, "user");
   const payload = { ...input(), tools: new Set(["ask_agent"]), agentUse: "这次运行不能交办，需要它们的专长时用 ask_agent 请教" };
-  bytes(render(payload), agentIndex(app));
+  bytes(await render(payload), agentIndex(app));
 });
 
-it("角色、无档案、agentUse 三个条件各缺一个就不输出", () => {
+it("角色、无档案、agentUse 三个条件各缺一个就不输出", async () => {
   saveAgentSpec(app, { name: "sample-check", description: "核对项目 A", prompt: "按材料回答。" }, "user");
   const payload = input();
   for (const patch of [{ roleName: "summarizer" }, { spec: listAgentSpecs(app)[0] }, { agentUse: "" }]) {
     const changed = { ...payload, ...patch };
-    expect(contextPredicate<"environment", AgentsIndexEnvironmentInput>("agents.index", "environment")!.value(changed)).toBe(false);
-    bytes(render(changed), "");
+    expect(await contextPredicate<"environment", AgentsIndexEnvironmentInput>("agents.index", "environment")!.value(changed)).toBe(false);
+    bytes(await render(changed), "");
   }
-  bytes(render({ ...payload, tools: new Set() }), "");
+  bytes(await render({ ...payload, tools: new Set() }), "");
 });
 
 it.each([

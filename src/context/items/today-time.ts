@@ -26,9 +26,9 @@ export function nextTodayAt(app: App, at = new Date()) {
  * (lark-asks.ts `deferredUntil`): with 今天 on it waits for the morning card, which takes it in, instead
  * of going out on its own when quiet hours end. Asked in the day, it goes out as before.
  */
-export function holdForToday(app: App, askId: string, at = new Date()) {
-  if (!todayOn(app) || !inQuietHours(app, at)) return;
-  run(app.db, `update asks set context = json_set(context, '$.deferredUntil', max(json_extract(context, '$.deferredUntil'), ?), '$.forToday', 1)
+export async function holdForToday(app: App, askId: string, at = new Date()) {
+  if (!todayOn(app) || !await inQuietHours(app, at)) return;
+  await run(app.db, `update asks set context = json_set(context, '$.deferredUntil', max(json_extract(context, '$.deferredUntil'), ?), '$.forToday', 1)
     where id = ? and user_id = ? and status = 'pending' and json_extract(context, '$.sentAt') is null and json_extract(context, '$.deferredUntil') is not null`,
     nextTodayAt(app, at).toISOString(), askId, OWNER);
 }

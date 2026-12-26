@@ -17,4 +17,4 @@ export const ACT_DAYS = 5;
 /** 复盘的提议用固定的编号：几台设备同一天看出同一件事，同步以后还是一条。 */
 export const effectId = (at: Date, ...about: unknown[]) => `p${sha256(stableJson([at.toISOString().slice(0, 10), ...about])).slice(0, 20)}`;
 /** 宿主自己看出来的提议算谁提的：决定它的人里的第一位，他自己定了就不用再告诉别人。 */
-export const proposerOf = (app: App, decision: Decision) => decisionMakers(app, decision)[0] ?? hostAccount(app).userId;
+export const proposerOf = async (app: App, decision: Decision) => (await decisionMakers(app, decision))[0] ?? (await hostAccount(app)).userId;

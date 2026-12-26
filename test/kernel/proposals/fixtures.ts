@@ -23,26 +23,26 @@ export function fixtureKind(id: string) {
     list: async () => ({ entries: [], next: null }), read: async () => { throw new Error("由服务读取"); },
     decision: (_app, p) => p.to?.level === "space" ? { action: "space.manage", spaceId: p.to.spaceId } : null,
     validate: async () => {}, preview: async (_app, p) => [{ label: "正文", before: null, after: p.title }],
-    commit: (app, p, _caller, action) => {
+    commit: async (app, p, _caller, action) => {
       if (action === "adopt") {
-        run(app.db, "insert into kv(key,value) values(?,?)", `test-proposal:${p.ref.id}`, p.title);
+        await run(app.db, "insert into kv(key,value) values(?,?)", `test-proposal:${p.ref.id}`, p.title);
         return { resultRefs: [], undoUntil: new Date(Date.now() + 86400_000).toISOString() };
       }
-      if (action === "undo") run(app.db, "delete from kv where key=?", `test-proposal:${p.ref.id}`);
+      if (action === "undo") await run(app.db, "delete from kv where key=?", `test-proposal:${p.ref.id}`);
     }, summary: p => ({ text: p.title, link: null }),
   };
   registerProposalKind(null, kind);
   return kind;
 }
 
-export function proposalUsers(app: App) {
-  for (const [id, name] of [["author", "小王"], ["manager", "小林"], ["reader", "小陈"], ["stranger", "小周"]]) createUser(app, { id, name });
-  createSpace(app, { id: "team-a", name: "项目 A" });
-  createSpace(app, { id: "team-b", name: "项目 B" });
-  addMember(app, "team-a", "author", "editor");
-  addMember(app, "team-a", "manager", "manager");
-  addMember(app, "team-a", "reader", "reader");
-  addMember(app, "team-b", "stranger", "manager");
+export async function proposalUsers(app: App) {
+  for (const [id, name] of [["author", "小王"], ["manager", "小林"], ["reader", "小陈"], ["stranger", "小周"]]) await createUser(app, { id, name });
+  await createSpace(app, { id: "team-a", name: "项目 A" });
+  await createSpace(app, { id: "team-b", name: "项目 B" });
+  await addMember(app, "team-a", "author", "editor");
+  await addMember(app, "team-a", "manager", "manager");
+  await addMember(app, "team-a", "reader", "reader");
+  await addMember(app, "team-b", "stranger", "manager");
 }
 
 export const promotionInput = (text = "共享笔记", spaceId = "team-a") =>

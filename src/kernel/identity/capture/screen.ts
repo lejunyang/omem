@@ -64,23 +64,23 @@ export async function screen(app: App, m: Material, pieces: Piece[]): Promise<Ma
   const did = new Map<string, Check[]>();
   const note = (id: string, c: Omit<Check, "moment" | "space">) => { (did.get(id) ?? did.set(id, []).get(id)!).push({ moment: m.moment, space: m.spaceId, ...c }); };
   for (const [id, s] of out) note(id, { by: "secret", label: "账号密码", result: s.text === undefined ? "tag" : "mask", tags: s.tags, ...(s.hits ? { hits: s.hits } : {}) });
-  const record = () => {
+  const record = async () => {
     const kept = pieces.filter((p) => did.has(p.id) && !p.quiet);
-    if (kept.length) tx(app.db, () => { for (const p of kept) noteChecks(app, { userId: m.userId, ...m.about, name: m.title, ...(m.kind === "chat" ? { messageId: p.id } : {}) }, did.get(p.id)!); });
+    if (kept.length) await tx(app.db, async () => { for (const p of kept) await noteChecks(app, { userId: m.userId, ...m.about, name: m.title, ...(m.kind === "chat" ? { messageId: p.id } : {}) }, did.get(p.id)!); });
   };
-  for (const f of filtersFor(app, m)) {
+  for (const f of await filtersFor(app, m)) {
     const left = pieces.filter((p) => out.get(p.id)?.keep !== "skip").map((p) => ({ ...p, text: out.get(p.id)?.text ?? p.text }));
     if (!left.length) break;
     let answers: MaterialVerdict[];
     try {
       answers = await askAll(app, f, m, left);
-      wentWell(app, f.key);
+      await wentWell(app, f.key);
     } catch (e) {
-      wentWrong(app, f, m.userId, e as Error);
+      await wentWrong(app, f, m.userId, e as Error);
       const held = f.onError === "hold";
       for (const p of pieces) note(p.id, { by: f.key, label: f.label, result: held ? "held" : "later" });
       if (!held) continue;
-      record();
+      await record();
       throw new MaterialHeld(f.key, f.label);
     }
     const said = new Map(left.map((p) => [p.id, p]));
@@ -94,7 +94,7 @@ export async function screen(app: App, m: Material, pieces: Piece[]): Promise<Ma
       if (result === "skip" || result === "store") next.why = v.reason ?? `插件“${f.label}”`;
     }
   }
-  record();
+  await record();
   return out;
 }
 
@@ -148,7 +148,7 @@ async function askOnce(app: App, key: string, batch: MaterialBatch): Promise<Mat
 export async function answers(app: App, key: string): Promise<boolean> {
   try { await askOnce(app, key, { moment: "collect", kind: "note", from: "text", team: false, title: "", items: [] }); }
   catch { return false; }
-  wentWell(app, key);
+  await wentWell(app, key);
   return true;
 }
 
@@ -165,20 +165,23 @@ function took(key: string, ms: number) {
 export type Hold = { since: string; label: string; error: string; waits: boolean; users: string[]; told?: boolean };
 const HOLDS = "material_holds";
 const holds = new WeakMap<App, Map<string, Hold>>();
-export function holdsNow(app: App): Map<string, Hold> {
-  return holds.get(app) ?? holds.set(app, new Map(Object.entries(json<Record<string, Hold>>(one<{ value: string }>(app.db, "select value from kv where key = ?", HOLDS)?.value, {})))).get(app)!;
+export async function holdsNow(app: App): Promise<Map<string, Hold>> {
+  if (holds.has(app)) return holds.get(app)!;
+  const read = new Map(Object.entries(json<Record<string, Hold>>((await one<{ value: string }>(app.db, "select value from kv where key = ?", HOLDS))?.value, {})));
+  if (!holds.has(app)) holds.set(app, read);
+  return holds.get(app)!;
 }
-export function saveHolds(app: App) {
-  const now = holdsNow(app);
-  if (now.size) setKv(app.db, HOLDS, JSON.stringify(Object.fromEntries(now)));
-  else run(app.db, "delete from kv where key = ?", HOLDS);
+export async function saveHolds(app: App) {
+  const now = await holdsNow(app);
+  if (now.size) await setKv(app.db, HOLDS, JSON.stringify(Object.fromEntries(now)));
+  else await run(app.db, "delete from kv where key = ?", HOLDS);
 }
-export function wentWell(app: App, key: string) { if (holdsNow(app).delete(key)) saveHolds(app); }
-export function wentWrong(app: App, f: Pick<ActiveFilter, "key" | "label" | "onError">, userId: string | null, e: Error) {
-  const now = holdsNow(app), last = now.get(f.key), users = [...new Set([...(last?.users ?? []), ...(userId ? [userId] : [])])];
+export async function wentWell(app: App, key: string) { if ((await holdsNow(app)).delete(key)) await saveHolds(app); }
+export async function wentWrong(app: App, f: Pick<ActiveFilter, "key" | "label" | "onError">, userId: string | null, e: Error) {
+  const now = await holdsNow(app), last = now.get(f.key), users = [...new Set([...(last?.users ?? []), ...(userId ? [userId] : [])])];
   const error = e.name === "TimeoutError" ? `${BATCH_MS / 1000} 秒内没有结果` : e.message.slice(0, 300);
   if (last && last.error === error && last.users.length === users.length) return;
   now.set(f.key, { since: new Date().toISOString(), ...last, label: f.label, error, waits: f.onError === "hold", users });
-  saveHolds(app);
+  await saveHolds(app);
   console.warn(`[omem] ${f.key} 没有结果，要它看的内容${f.onError === "hold" ? "先不收" : "先收下"}：${error}`);
 }

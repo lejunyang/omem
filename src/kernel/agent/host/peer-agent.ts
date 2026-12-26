@@ -1,5 +1,6 @@
+import { seqMap } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
-import { one, run } from "../../../core/db.ts";
+import { one, run, dbEvent, dbTurn } from "../../../core/db.ts";
 import { getSpace } from "../../../core/spaces.ts";
 import { accessibleSpaces, OWNER, personalSpaceId, userName } from "../../../core/users.ts";
 import { trimTools } from "../../identity/tools.ts";
@@ -94,20 +95,20 @@ const clean = (s: string | undefined, max: number, fallback: string) => (s ?? ""
  * The context of an outside Agent's calls: whose credential it came with, the spaces that person may
  * read (every one for the owner) unless narrowed, the peer tool set minus what the person may not do.
  */
-export function peerToolContext(app: App, scope: PeerAgentScope, runId: string | null): ToolContext {
+export async function peerToolContext(app: App, scope: PeerAgentScope, runId: string | null): Promise<ToolContext> {
   const { userId } = scope;
   if (!userId) throw new HttpError(403, "设备工具需要已认证的调用者");
-  const allowed = accessibleSpaces(app, userId);
+  const allowed = await accessibleSpaces(app, userId);
   const mine = personalSpaceId(userId);
-  const asked = scope.spaces?.length ? [...new Set(scope.spaces.map((s) => getSpace(app, s).id))] : null;
+  const asked = scope.spaces?.length ? [...new Set(await seqMap(scope.spaces, async (s) => (await getSpace(app, s)).id))] : null;
   if (asked && allowed) for (const s of asked) if (!allowed.includes(s)) throw new HttpError(403, `没有空间 ${s} 的权限`);
   const spaces = asked ?? allowed;
-  const spaceId = scope.space ? getSpace(app, scope.space).id : spaces ? (spaces.includes(mine) ? mine : (spaces[0] ?? mine)) : mine;
+  const spaceId = scope.space ? (await getSpace(app, scope.space)).id : spaces ? (spaces.includes(mine) ? mine : (spaces[0] ?? mine)) : mine;
   if (spaces && !spaces.includes(spaceId)) throw new HttpError(asked ? 400 : 403, asked ? `默认空间 ${spaceId} 不在限定的空间里` : `没有空间 ${spaceId} 的权限`);
   const caller = clean(scope.caller, 40, "peer");
   const tools = peerToolNames({ readOnly: scope.readOnly });
-  trimTools(app, userId, tools, { spaces });
-  dropUnavailable(app, userId, tools);
+  await trimTools(app, userId, tools, { spaces });
+  await dropUnavailable(app, userId, tools);
   return {
     app,
     runId,
@@ -124,43 +125,43 @@ export function peerToolContext(app: App, scope: PeerAgentScope, runId: string |
 }
 
 /** The tools to list for an outside Agent (what `omem mcp` lists, for this scope). */
-export function peerTools(app: App, scope: Omit<PeerAgentScope, "session">) {
-  return mcpTools(peerToolContext(app, { ...scope, session: "-" }, null).tools);
+export async function peerTools(app: App, scope: Omit<PeerAgentScope, "session">) {
+  return mcpTools((await peerToolContext(app, { ...scope, session: "-" }, null)).tools);
 }
 
 const IDLE_MS = 15 * 60_000;
 const idle = new Map<string, NodeJS.Timeout>();
 
-function finish(app: App, runId: string) {
+async function finish(app: App, runId: string) {
   idle.delete(runId);
-  if (run(app.db, "update runs set status = 'done', finished_at = ? where id = ? and status = 'running'", now(), runId).changes) app.emit({ type: "run", runId, status: "done" });
+  if ((await run(app.db, "update runs set status = 'done', finished_at = ? where id = ? and status = 'running'", now(), runId)).changes) await app.emit({ type: "run", runId, status: "done" });
 }
 
 /** The run of a session (made on first use; a run that went idle is reopened by its next call). */
 const SESSION_RUN = "select id, status from runs where kind = 'peer-agent' and coalesce(user_id, 'owner') = ? and json_extract(input, '$.caller') = ? and json_extract(input, '$.session') = ? order by created_at desc limit 1";
 
-function sessionRun(app: App, scope: PeerAgentScope, spaceId: string) {
+/** One turn: calls that come in side by side find one run, not one each. */
+const sessionRun = (app: App, scope: PeerAgentScope, spaceId: string) => dbTurn(async () => {
   const { userId } = scope;
   const caller = clean(scope.caller, 40, "peer");
   const session = clean(scope.session, 80, "session");
-  let r = one<{ id: string; status: string }>(app.db, SESSION_RUN, userId, caller, session);
+  let r = await one<{ id: string; status: string }>(app.db, SESSION_RUN, userId, caller, session);
   if (!r) {
-    const created = createRun(app, {
+    const created = await createRun(app, {
       kind: "peer-agent",
       spaceId,
-      title: truncate(userId === OWNER ? `设备 ${caller} 的外部 Agent（${session}）` : `${userName(app, userId)} 在 ${caller} 上的外部 Agent（${session}）`, 80),
+      title: truncate(userId === OWNER ? `设备 ${caller} 的外部 Agent（${session}）` : `${await userName(app, userId)} 在 ${caller} 上的外部 Agent（${session}）`, 80),
       input: { caller, session, agent: scope.agent ? clean(scope.agent, 60, "") : undefined, model: scope.model ? clean(scope.model, 80, "") : undefined, effort: scope.effort ? clean(scope.effort, 40, "") : undefined, readOnly: scope.readOnly || undefined, spaces: scope.spaces, via: scope.via },
       userId,
-      trigger: { via: "peer", by: { key: `user:${userId}`, name: userId === OWNER ? "你" : userName(app, userId) }, where: caller, source: { kind: "peer", id: caller, name: caller } },
+      taken: true,
+      trigger: { via: "peer", by: { key: `user:${userId}`, name: userId === OWNER ? "你" : await userName(app, userId) }, where: caller, source: { kind: "peer", id: caller, name: caller } },
     });
-    // Claimed before the worker's next look (it runs on a microtask after this synchronous step);
-    // a run left over from a restart is finished by the handler in jobs.ts.
-    run(app.db, "update runs set status = 'running', started_at = ? where id = ? and status = 'queued'", now(), created.id);
-    app.emit({ type: "run", runId: created.id, status: "running" });
+    // One left over from a restart is finished by the handler in jobs.ts.
+    await app.emit({ type: "run", runId: created.id, status: "running" });
     r = { id: created.id, status: "running" };
   } else if (r.status !== "running") {
-    run(app.db, "update runs set status = 'running', finished_at = null, error = null where id = ?", r.id);
-    app.emit({ type: "run", runId: r.id, status: "running" });
+    await run(app.db, "update runs set status = 'running', finished_at = null, error = null where id = ?", r.id);
+    await app.emit({ type: "run", runId: r.id, status: "running" });
   }
   // What ran on the other side, shown like any run's AI (profile · model · effort); a later call that
   // names a different model or effort replaces it.
@@ -169,12 +170,12 @@ function sessionRun(app: App, scope: PeerAgentScope, spaceId: string) {
   const effort = scope.effort ? clean(scope.effort, 40, "") : "";
   if (agent || model || effort) {
     const profile = agent ? `peer:${caller}:${agent}` : `peer:${caller}`;
-    run(app.db, "update runs set ai = ?, profile_id = ? where id = ?", JSON.stringify({ profile, model: model || undefined, effort: effort || undefined }), profile, r.id);
+    await run(app.db, "update runs set ai = ?, profile_id = ? where id = ?", JSON.stringify({ profile, model: model || undefined, effort: effort || undefined }), profile, r.id);
   }
   clearTimeout(idle.get(r.id));
-  idle.set(r.id, setTimeout(() => finish(app, r!.id), IDLE_MS).unref());
+  idle.set(r.id, setTimeout(() => dbEvent(() => finish(app, r!.id)), IDLE_MS).unref());
   return r.id;
-}
+});
 
 /** Long arguments (a page body) are kept in the run's events only in part. */
 const clip = (args: unknown) => {
@@ -194,26 +195,26 @@ export async function peerToolCall(app: App, scope: PeerAgentScope, name: string
   if (args !== undefined && args !== null && (typeof args !== "object" || Array.isArray(args))) throw new HttpError(400, "args 要是 JSON 对象");
   const input = (args ?? {}) as Record<string, unknown>;
   const help = name === "omem_help";
-  const base = peerToolContext(app, scope, null);
+  const base = await peerToolContext(app, scope, null);
   const caller = clean(scope.caller, 40, "peer");
   const existing = help
-    ? one<{ id: string; status: string }>(app.db, SESSION_RUN, scope.userId, caller, clean(scope.session, 80, "session"))
+    ? await one<{ id: string; status: string }>(app.db, SESSION_RUN, scope.userId, caller, clean(scope.session, 80, "session"))
     : undefined;
   if (help) {
     // A run that is not open stays closed for a help request.
     const ctx = { ...base, runId: existing?.status === "running" ? existing.id : null };
     return { runId: ctx.runId, ...(await callTool(ctx, name, input)) };
   }
-  const runId = sessionRun(app, scope, base.spaceId);
+  const runId = await sessionRun(app, scope, base.spaceId);
   const ctx = { ...base, runId };
   // Through omem_call the real tool is the one that counts.
   const target = name === "omem_call" && typeof input.tool === "string" ? input.tool : name;
   const known = toolList().some((t) => t.name === target);
   const refused = known && PEER_DENY.has(target);
   const result = refused ? { text: REFUSED(target), isError: true } : await callTool(ctx, name, input);
-  flushRunText(app, runId);
-  addRunEvent(app, runId, "tool", { id: newId("t"), title: `omem · ${target}`, kind: "other", status: result.isError ? "failed" : "completed", deniedCapability: result.deniedCapability, input: clip(name === "omem_call" ? (input.args ?? {}) : input), ...(refused ? { refused: true } : {}), ...(result.isError ? { error: truncate(result.text, 300) } : {}) });
-  setRunOutput(app, runId, { calls: ((getRun(app, runId).output.calls as number) ?? 0) + 1, last: target, lastAt: now() });
+  await flushRunText(app, runId);
+  await addRunEvent(app, runId, "tool", { id: newId("t"), title: `omem · ${target}`, kind: "other", status: result.isError ? "failed" : "completed", deniedCapability: result.deniedCapability, input: clip(name === "omem_call" ? (input.args ?? {}) : input), ...(refused ? { refused: true } : {}), ...(result.isError ? { error: truncate(result.text, 300) } : {}) });
+  await setRunOutput(app, runId, { calls: (((await getRun(app, runId)).output.calls as number) ?? 0) + 1, last: target, lastAt: now() });
   return { runId, ...result };
 }
 

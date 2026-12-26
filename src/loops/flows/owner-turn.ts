@@ -29,10 +29,10 @@ export function ownerPlanAt(app: App, item: Item, stage: FlowStage, row: StageRo
     .filter((value): value is string => !!value && Number.isFinite(Date.parse(value))).map(value => new Date(value).toISOString()).sort()[0];
 }
 
-export function pendingPushConfirmation(app: App, item: Item, stage: FlowStage) {
+export async function pendingPushConfirmation(app: App, item: Item, stage: FlowStage) {
   if (stage.by !== "owner" || typeof stage.done !== "object" || !("signal" in stage.done) || stage.done.signal !== "git.pushed") return false;
-  const work = latestCodeWork(app, item);
-  return !!work && !!one(app.db, `select 1 from asks where run_id=? and user_id=? and status='pending'
+  const work = await latestCodeWork(app, item);
+  return !!work && !!await one(app.db, `select 1 from asks where run_id=? and user_id=? and status='pending'
     and json_extract(context,'$.handler')='review-done' and json_extract(context,'$.codeRunId')=run_id
     and exists (select 1 from json_each(options) where json_extract(value,'$.label')='确认并推送') limit 1`, work.latestId, item.userId);
 }
