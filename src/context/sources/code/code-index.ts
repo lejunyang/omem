@@ -160,7 +160,8 @@ async function overlayFor(app: App, spaces: string[], branch: string) {
 async function needsSync(app: App, s: Repo, force?: boolean, refs?: Map<string, string> | null, origin?: boolean) {
   if (force) return true;
   const st = codeIndexState(s);
-  if (!s.settings.lastSync || !sameJson(st?.exclude ?? [], excludedPaths(s))) return true;
+  // Older indexes omitted the list. It may just have been cleared, so check those indexes once.
+  if (!s.settings.lastSync || !sameJson(st?.exclude, excludedPaths(s))) return true;
   if (await usesBaselineAsync(s, origin)) {
     const ref = await baselineRefAsync(s.rootPath, codeIndexConfig(s), refs);
     if (!ref) return false;

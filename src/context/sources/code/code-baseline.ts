@@ -191,7 +191,7 @@ export async function syncBaselineLocally(app: App, spaceId: string, opts: { par
   const { parsers } = opts;
   const parserKey = baselineParserKey(app, parsers.list);
   const excluded = excludedPaths(space);
-  if (!opts.force && prev?.mode === "baseline" && prev.ref === ref && prev.commit === tip.commit && (prev.subKey ?? "") === subKey && (prev.parserKey ?? "") === parserKey && sameJson(prev.exclude ?? [], excluded)) {
+  if (!opts.force && prev?.mode === "baseline" && prev.ref === ref && prev.commit === tip.commit && (prev.subKey ?? "") === subKey && (prev.parserKey ?? "") === parserKey && sameJson(prev.exclude, excluded)) {
     await patchState(app, spaceId, { indexedAt: prev.indexedAt ?? now(), error: null, errorAt: null });
     return report;
   }

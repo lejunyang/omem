@@ -117,7 +117,10 @@ describe("a repository indexed from its baseline", async () => {
     expect(await sync()).toMatchObject({ removed: 1, unchanged: 1 });
     expect((await textOf(space, "docs/guide.md"))!.deleted_at).toBeTruthy();
     expect(await sync()).toMatchObject({ removed: 0, unchanged: 0 });
-    await exclude([]);
+    // Older indexes did not record their exclusions. Clearing the last one must still revisit the file list.
+    const settings = (await getSpace(app, space)).settings;
+    const { exclude: _, ...oldState } = settings.codeIndexState as Record<string, unknown>;
+    await updateSpace(app, space, { settings: { ...settings, codeIndexState: oldState, exclude: [] } });
     const refresh = await refreshRepoSpaces(app, { userId: "owner", spaces: [space] });
     expect(refresh.spaces[0]).toMatchObject({ synced: true });
     await sql(app.db, "update runs set status = 'done' where kind = 'sync' and space_id = ?", space);
