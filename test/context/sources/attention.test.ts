@@ -61,6 +61,17 @@ describe("how much a source matters", () => {
     expect((await sourceNotes(app, old)).map((n) => n.note)).toEqual(["本人：以 v2 为准"]);
   });
 
+  it("批量定级时，明确给空名单就不选材料，省略名单才按其他条件选", async () => {
+    const filter = { space: "proj", title_contains: "退款方案" };
+    expect((await selectSources(app, filter)).map(row => row.id).sort()).toEqual([current, old].sort());
+    expect((await selectSources(app, { ...filter, ids: [current] })).map(row => row.id)).toEqual([current]);
+    expect(await selectSources(app, { ...filter, ids: [] })).toEqual([]);
+    expect(await selectSources(app, { ids: [] })).toEqual([]);
+    const ctx: ToolContext = { userId: "owner", app, runId: null, spaceId: "proj", spaces: ["proj"], tools: null, actor: "agent" };
+    const result = await callTool(ctx, "set_source_attention", { ...filter, ids: [], level: "ignore", reason: "已归档" });
+    expect(result.text).toContain("没有符合条件的材料");
+  });
+
   it("gives agents tools to set levels in bulk and annotate, within the spaces they may change", async () => {
     const ctx: ToolContext = { userId: "owner", app, runId: null, spaceId: "proj", spaces: ["proj"], tools: null, actor: "agent" };
     const set = await callTool(ctx, "set_source_attention", { level: "reference", reason: "历史归档目录", wiki_path_contains: "历史归档" });
