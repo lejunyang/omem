@@ -12,7 +12,7 @@ import { importText } from "../../../src/context/sources/import.ts";
 import { pageExists, readPage, writePage } from "../../../src/context/wiki/store.ts";
 import { nominate, nextBatch, settleWrites } from "../../../src/context/wiki/distill.ts";
 import { getGeneration, pageChecks, reportText, startGeneration } from "../../../src/context/wiki/verify.ts";
-import { getRun } from "../../../src/kernel/agent/run/runs.ts";
+import { getRun, ResumeRunAt } from "../../../src/kernel/agent/run/runs.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
 import { listQuestions } from "../../../src/context/wiki/questions.ts";
 import { auditCandidates, qualityOverview, scheduleAudit } from "../../../src/context/sources/quality/audit.ts";
@@ -118,6 +118,22 @@ it("asks a checker that ended without a conclusion once more; still nothing, the
   // The nightly audit takes it first, though a writing run wrote it.
   expect(auditCandidates(app).find((c) => c.slug === "overview")).toMatchObject({ pipeline: "wiki-write", rank: 0, why: "写作时没有核对完" });
 }, 180000);
+
+it("核对时没有空位：回队列等，轮到了接着核对，不重写，也不当成没核对就发布", async () => {
+  writeFileSync(checkFile, "");
+  const original = runner.runRole;
+  let looks = 0;
+  const turns = vi.spyOn(runner, "runRole").mockImplementation((a, input) => {
+    if (input.role !== "wiki-checker" || ++looks > 2) return original(a, input);
+    throw new ResumeRunAt(Date.now());
+  });
+  try {
+    const g = await generate("g-full", [{ slug: "overview", title: "概览" }]);
+    expect(g.report!.unchecked).toEqual([]);
+    expect(pageChecks(app, "project", "overview")[0]).toMatchObject({ status: "passed" });
+    expect(turns.mock.calls.map(([, input]) => input.role)).toEqual(["wiki-writer", "wiki-checker", "wiki-checker", "wiki-checker"]);
+  } finally { turns.mockRestore(); }
+}, 60000);
 
 it("核对缺工具只试一次，写作沙箱起不来时保留失败原因，不再自动重写", async () => {
   const original = runner.runRole;
