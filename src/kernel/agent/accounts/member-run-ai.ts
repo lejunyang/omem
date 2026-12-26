@@ -31,7 +31,7 @@ export async function memberRunOrder(app: App, scope?: PolicyScope, accepts: (p:
     if (!base) return [];
     const profile = { ...base, model: item.model ?? base.model,
       effort: item.effort ?? (!item.model || item.model === base.model ? base.effort : undefined) };
-    return !await policyReason(scope, profile) && await accepts(profile) ? [{ profile, use: item.use }] : [];
+    return !await policyReason(scope, profile, item.use) && await accepts(profile) ? [{ profile, use: item.use }] : [];
   });
 }
 
