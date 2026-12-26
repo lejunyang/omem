@@ -12,14 +12,21 @@ const failed = (definitive = false): CommandError => ({ reason: "failed", applyU
 
 // Read complete, top-level JSON frames between the CLI's progress lines; never promote a
 // nested log row to the result. A trailing malformed/truncated frame invalidates the previous one.
-export function outputFrame(raw: string): Obj | undefined {
+export function outputFrame(raw: string, observe?: (frame: Obj) => void): Obj | undefined {
   if (!raw || raw.length > COMMAND_OUTPUT_LIMIT) return;
   const direct = parse(raw);
-  if (direct !== undefined) return obj(direct) ? direct : undefined;
+  if (direct !== undefined) {
+    if (!obj(direct)) return;
+    observe?.(direct);
+    return direct;
+  }
   let last: Obj | undefined, begin = -1, atLine = true, depth = 0, string = false, escape = false, frames = 0;
   for (let i = 0; i < raw.length; i++) {
     const c = raw[i]!;
     if (begin < 0) {
+      if (atLine && (c === " " || c === "\t" || c === "\r")) continue;
+      // A leading fragment may be a single row from the tail of a larger result.
+      if (atLine && (c === "}" || c === "]")) return;
       if (atLine && (c === "{" || (c === "[" && /^\s*(?:[{}\[\]"-]|\d|true\b|false\b|null\b)/.test(raw.slice(i + 1, i + 40))))) {
         if (++frames > 32) return;
         begin = i; last = undefined;
@@ -38,7 +45,7 @@ export function outputFrame(raw: string): Obj | undefined {
         while (i + 1 < raw.length && /[ \t\r]/.test(raw[i + 1]!)) i++;
         if (i + 1 === raw.length || raw[i + 1] === "\n") {
           const v = parse(raw.slice(begin, end));
-          if (obj(v)) last = v;
+          if (obj(v)) { last = v; observe?.(v); }
         }
         begin = -1; atLine = false;
       }
@@ -51,7 +58,7 @@ export function outputFrame(raw: string): Obj | undefined {
  * The frame that is this call's result. A command that exited 0 and printed more after the JSON printed a document
  * (help, a guide with examples): what the example says is not what happened.
  */
-export const commandDocumentation = (s: string) => /^(?:#{1,6} |~~~|```|usage:\s|用法[：:])/im.test(s);
+export const commandDocumentation = (s: string) => /^[ \t]*(?:#{1,6}[ \t]|~~~|```|usage:\s|用法[：:])/im.test(s);
 export const resultFrame = (output: string, exit: number) =>
   exit === 0 && !settled(output) || commandDocumentation(output) ? undefined : outputFrame(output);
 export const settled = (output: string) => /[}\]]\s*(?:\n\[omem\] [^\n]*\s*)*$/.test(output);
@@ -73,7 +80,14 @@ export function priorMessageDenial(o: Obj | undefined, exit: number) {
   return messages.some(m => typeof m === "string" && m.length <= 2000 && deniedText.test(m));
 }
 const typed = /(?:^|[,;\s])(?:type|code)\s*[:=]\s*(AccessForbidden|NoPermission|PermissionDenied|AccessDenied)\b/i;
-const localFailure = /\b(?:EACCES|EPERM|EROFS|read-only file system|operation not permitted)\b|\[Errno (?:1|13|30)\]|(?:^|\s)(?:open|mkdir|stat|exec|unlink|write|read|chmod|chown|scandir)\s+['"]?(?:\.?\.?\/|[a-z]:\\)|(?:^|\s)(?:\.?\.?\/|[a-z]:\\)\S+:\s*permission denied|permission denied\s*[:(]\s*['"]?(?:\.?\.?\/|[a-z]:\\|publickey)|只读文件系统/i;
+const localFailure = /\b(?:EACCES|EPERM|EROFS|read-only file system|operation not permitted)\b|\[Errno (?:1|13|30)\]|(?:^|\s)(?:open|mkdir|stat|exec|unlink|write|chmod|chown|scandir)\s+['"]?(?:\.?\.?\/|[a-z]:\\)|(?:^|\s)(?:\.?\.?\/|[a-z]:\\)\S+:\s*permission denied|permission denied\s*[:(]\s*['"]?publickey|只读文件系统/i;
+// A service can name a resource as a path. A path alone is weaker evidence than a
+// transport status or an explicit denial code, unlike an errno or a failed syscall.
+const pathHint = /(?:(?:^|\s)read\s+|permission denied\s*[:(]\s*)['"]?(\.?\.?\/|[a-z]:\\)/i;
+function systemFailure(message: string, service: boolean) {
+  const path = pathHint.exec(message)?.[1];
+  return localFailure.test(message) || !!path && !(service && path === "/");
+}
 const authText = /\b(?:HTTP(?:\/\d(?:\.\d)?)?\s+401|auth(?:entication)?[ _-]required|unauthori[sz]ed|unauthenticated|not (?:authenticated|logged in)|(?:jwt|token|session|credentials?|login) (?:has |is )?expired|invalid (?:access )?token)\b|(?:登录|令牌|凭证|会话).{0,8}(?:过期|失效)|未登录|尚未登录/i;
 const limitedText = /\b(?:rate[ _-]?limit(?:ed|[ _-]exceeded)|too many requests)\b|请求过于频繁|触发限流|已被限流/i;
 // A second login may succeed moments later on the same connection. That is not evidence of a denial.
@@ -115,20 +129,22 @@ function wrappedError(status: number, payload: string, depth: number): CommandEr
   }
   return statusOf(status);
 }
-function errorFields(e: Obj, depth: number): CommandError {
+function errorFields(e: Obj, depth: number, refused = false): CommandError {
   const codes = codeKeys.map(k => e[k]).filter((v): v is string => typeof v === "string" && v.length <= 80);
   const texts = msgKeys.map(k => e[k]).filter((v): v is string => typeof v === "string" && v.length <= 12000)
     .map(s => s.replace(/\[omem\][^\n]*/g, "").trim());
   const status = ["httpStatus","http_status","statusCode","status_code","status","code"].map(k=>statusNumber(e[k])).find(v=>v!==undefined);
   if (codes.some(c => authCode.test(c))) return authentication();
   // A local OS failure is not the service refusing access to a resource.
-  if (codes.some(c => /^(?:EACCES|EPERM|EROFS)$/i.test(c)) || texts.some(t => localFailure.test(t))) return failed(true);
+  const denied = codes.some(c => denialCode.test(c)) || status === 403;
+  if (codes.some(c => /^(?:EACCES|EPERM|EROFS)$/i.test(c)) ||
+    texts.some(t => systemFailure(t, refused || denied || typed.test(t) || httpStatus.test(t) || wrapped.test(t)))) return failed(true);
   if (status !== undefined && status !== 400 && status !== 403) return statusOf(status);
   if (codes.some(c => limitedText.test(c)) || texts.some(t => limitedText.test(t))) return statusOf(429);
   if (texts.some(t => authText.test(t))) return authentication();
   if (codes.some(c => networkCode.test(c)) || texts.some(connectionFailure)) return { ...failed(true), network: true };
   // Explicit access errors can be carried by an HTTP 400 wrapper.
-  if (codes.some(c => denialCode.test(c)) || status === 403) return {reason:"denied", applyUrl:link(e,texts), definitive:true};
+  if (denied) return {reason:"denied", applyUrl:link(e,texts), definitive:true};
   for (const m of texts) {
     const w = wrapped.exec(m);
     if (w) return wrappedError(Number(w[1]), w[2]!, depth);
@@ -163,7 +179,7 @@ function envelope(o: Obj, depth: number, inner = false): CommandError | undefine
   if (transport !== undefined && transport !== 400 && transport !== 403) return statusOf(transport);
   if (root.authentication || root.limited) return root;
   if (obj(e) || typeof e === "string") {
-    const explicit = errorFields(obj(e) ? e : {message:e}, depth);
+    const explicit = errorFields(obj(e) ? e : {message:e}, depth, transport === 403);
     if (explicit.definitive) return explicit;
   }
   return root;
@@ -197,7 +213,7 @@ function terminalError(output: string, afterFrame = false) {
     if (payload) return wrappedError(status, payload[1]!, 0);
     if (status === 400) return statusOf(status);
   }
-  if (localFailure.test(msg)) return failed(true);
+  if (systemFailure(msg, !!http)) return failed(true);
   if (connectionFailure(msg)) return { ...failed(true), network: true };
   if (limitedText.test(body)) return statusOf(429);
   if (http) return authText.test(body) ? authentication() : statusOf(403);
@@ -217,15 +233,16 @@ function terminalError(output: string, afterFrame = false) {
 export function commandError(output: string, exit: number, frame = resultFrame(output, exit)): CommandError | undefined {
   if (exit === 126 && /^\[omem\] /m.test(output)) return failed(true);
   if (frame) {
-    // A complete JSON object followed by a separate terminal error can be progress on
-    // stdout and a transport failure on stderr. Only veto a retry, never infer a loan.
-    if (exit !== 0 && output.includes("\n") && terminalError(output, true)?.definitive) return failed(true);
     // Without a failing process, require an explicit protocol failure; a row can have an error, code or status column.
     // A bare `status: "failed"` is how a job or task row says it failed, not how the call did: only with an error beside it.
     if (exit === 0 && !(frame.isError === true || frame.ok === false || frame.success === false ||
       failureStatus(frame.status) && (frame.error != null || frame.err != null) || obj(frame.ResponseMetadata) && obj(frame.ResponseMetadata.Error) ||
       frame.jsonrpc === "2.0" && obj(frame.error) && Number.isInteger(frame.error.code))) return;
     const signal = envelope(frame,0);
+    // A terminal diagnostic can veto a retry, never establish a denial by itself.
+    // A CLI may print the same refusal as JSON on stdout and a summary on stderr.
+    const tail = exit !== 0 && output.includes("\n") ? terminalError(output, true) : undefined;
+    if (tail?.definitive && !(signal?.reason === "denied" && tail.reason === "denied")) return failed(true);
     if (signal || exit === 0 || frame.ok === true || frame.success === true || frame.isError === false) return signal;
     const n = statusNumber(frame.status);
     if (n !== undefined) return statusOf(n);

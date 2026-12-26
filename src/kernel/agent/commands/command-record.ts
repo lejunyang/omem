@@ -27,6 +27,8 @@ export type ExecutedCommand = {
   failedEnvelope?: boolean;
   /** The result already rules out taking a login decision from the agent. */
   loginBlocked?: boolean;
+  /** A nonzero refusal may still use the existing member-to-owner fallback after its own checks. */
+  sharedReadRetry?: boolean;
   at: number; remind: boolean; onBehalf: boolean; reported?: boolean;
 };
 const executed = new Map<string, ExecutedCommand[]>();

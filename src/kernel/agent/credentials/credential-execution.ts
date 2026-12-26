@@ -113,13 +113,16 @@ async function unknownOwnerRun(ctx: Caller, entry: Entry, args: string[], displa
     if (permission?.allowed !== true || permission.verifiedRead !== true || !await eligible())
       return { execution: own.execution, original: true, notice: "未核实兜底账号对本次查询的读取权限，保留原始报错。" };
   }
-  const text = `${await userName(app, requester)}自己的登录这条失败了，原因没认出来；这次用${await nameForOthers(app, holder)}的${method.name}运行 ${display}。`;
+  const denied = original.reason === "denied";
+  const why = denied ? "没有这个资源的权限" : "这条失败了，原因没认出来";
+  const text = `${await userName(app, requester)}自己的登录${why}，这次用${await nameForOthers(app, holder)}的${method.name}运行 ${display}。`;
   // The member's own failure stays on the run event (not the audit): a failure nobody recognized can be read later.
   const failed = withoutNotices(Buffer.from(own.execution.stderr, "base64").toString() + "\n" + own.output).trim().slice(-600);
   const ran = await runWith(ctx, entry, args, holder, eligible, runSignal,
-    { reason: "发起人的只读命令失败，原因未识别，用本人的登录原样重跑", text, audited: "credentials.command", failed });
+    { reason: denied ? "发起人的只读命令无权访问，用本人的共享登录原样重跑" : "发起人的只读命令失败，原因未识别，用本人的登录原样重跑",
+      text, audited: "credentials.command", ...(!denied && { failed }) });
   if (!ran || ran === "unavailable" || !ran.aborted && !await eligible()) return { execution: own.execution, original: true };
-  const outcome = await readLoanOutcome(ctx, entry, args, holder, ran, "unknown", original.executionId);
+  const outcome = await readLoanOutcome(ctx, entry, args, holder, ran, denied ? "fallback" : "unknown", original.executionId);
   if (ran.aborted) return { execution: own.execution, original: true };
   if (outcome.reason) {
     return { execution: own.execution, original: true,
@@ -128,7 +131,7 @@ async function unknownOwnerRun(ctx: Caller, entry: Entry, args: string[], displa
   // The successful owner result is already available before checks or login reminders run. A sandbox that
   // could not start or run his command says nothing about his login: no example, no access record, no relogin.
   const boxed = sandboxFailure(Buffer.from(own.execution.stderr, "base64").toString() + "\n" + own.output);
-  if (method.check && !boxed) {
+  if (!denied && method.check && !boxed) {
     let checked: "missing" | "expired" | "logged-in" | undefined;
     try { await checkCredential(app, requester, method.kind, { remind: false, timeoutMs: 3000, onChecked: state => { checked = state; } }); }
     catch { checked = undefined; } // An unavailable check must not hide the owner's successful result.
