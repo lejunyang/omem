@@ -162,11 +162,11 @@ async function protoSceneAddress(ctx: ToolContext, ref: string): Promise<{ url: 
   const protoId = parts.shift()!;
   const version = parts.length && /^\d+$/.test(parts[0]) ? Number(parts.shift()) : undefined;
   const sceneName = parts.join(":").trim();
-  const { protoConventions, readProto } = await import("../protos/index.ts");
-  const p = await readProto(ctx.app, ctx.userId, protoId);
+  const { protoConventions, readProtoHead, versionOf } = await import("../protos/index.ts");
+  const p = await readProtoHead(ctx.app, ctx.userId, protoId);
   await space(ctx, await canRead(ctx, p.repoSpaceId) ? p.repoSpaceId : p.spaceId);
   const seq = version ?? p.version;
-  const v = p.versions.find((x) => x.seq === seq);
+  const v = await versionOf(ctx.app, p.id, seq);
   if (!v) throw new HttpError(404, p.version ? `原型 ${p.id} 没有第 ${seq} 版` : `原型 ${p.id} 还没有交过版本，没有场景可采`);
   const scene = sceneName ? v.scenes.find((s) => s.name === sceneName) : v.scenes[0];
   if (!scene) throw new HttpError(404, `原型 ${p.id} 第 ${seq} 版没有场景 ${sceneName}；有 ${v.scenes.map((s) => s.name).join("、") || "（没有）"}`);

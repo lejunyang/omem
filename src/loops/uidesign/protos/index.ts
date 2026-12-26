@@ -34,10 +34,10 @@ import { addTree, guardResumedTree, leasedTo, leaseWorkspace, releaseWorkspace, 
 import type { ViewComponent } from "../../../kernel/asks/ui-blocks.ts";
 import { inProtoPaths, repoProtoGaps, type RepoProto } from "./repo-proto.ts";
 import type { HandoffArgs, SnapshotArgs } from "./proto-args.ts";
-import { PROTOTYPER, type ProtoStatus, type ProtoHandoff, type UiProto, type ProtoChecks, type ProtoVersion, type Row, getProto, versionOf, touch, readable, readProto, versionOptions, protoOfRun } from "./store.ts";
+import { PROTOTYPER, type ProtoStatus, type ProtoHandoff, type UiProto, type ProtoChecks, type ProtoVersion, type Row, getProto, versionOf, touch, readable, readProtoHead, protoVersions, versionOptions, protoOfRun } from "./store.ts";
 import { capture, NO_CAPTURE, QUICK_MS, protoConventions, errorsOf, checkScenes, checksLine, versionText, withSceneLinks, versionMessage } from "./scenes.ts";
 
-export { PROTOTYPER, type ProtoStatus, type ProtoCarrier, type ProtoHandoff, type ProtoStage, type ProtoStageRecord, type ProtoPromote, type UiProto, type ProtoScene, type ProtoChecks, type ProtoVersion, getProto, protoVersions, readProto, listProtos, versionOptions, protoOfRun } from "./store.ts";
+export { PROTOTYPER, type ProtoStatus, type ProtoCarrier, type ProtoHandoff, type ProtoStage, type ProtoStageRecord, type ProtoPromote, type UiProto, type ProtoScene, type ProtoChecks, type ProtoVersion, getProto, protoVersions, versionOf, readProtoHead, readProto, listProtos, versionOptions, protoOfRun } from "./store.ts";
 export { type SceneShot, type SceneCapture, setSceneCapture, sceneCapture, NO_CAPTURE, setProtoWaitForTests, protoConventions, protoSpecChoice, loadProtoSpec, sceneLink, withSceneLinks, sceneLinkHint } from "./scenes.ts";
 
 // ---- starting and continuing --------------------------------------------------------------------
@@ -622,10 +622,10 @@ export async function dropProto(app: App, userId: string, id: string, reason?: s
 
 /** `uidesign_proto_status`: where a prototype stands, for anyone who may read it. `keyLink`: whoever started it asks for a link people without an account can open. */
 export async function protoStatusText(app: App, userId: string, id: string, opts: { keyLink?: boolean } = {}): Promise<string> {
-  await readProto(app, userId, id);
+  await readProtoHead(app, userId, id);
   // A delegation to production code that has passed review and was not noticed yet (loops/uidesign/protos/promote.ts).
-  await (await import("./promote.ts")).settleProtoPromotion(app, id);
-  const p = await withSceneLinks(app, await readProto(app, userId, id));
+  const current = await (await import("./promote.ts")).settleProtoPromotion(app, id);
+  const p = await withSceneLinks(app, { ...current, versions: await protoVersions(app, id, 10) });
   const who = async (u: string) => (u === OWNER ? "本人" : await userName(app, u));
   const label: Record<ProtoStatus, string> = { drafting: "还在做第一版", review: "等确认", confirmed: `第 ${p.confirmedVersion} 版已确认`, dropped: "已放弃" };
   const { previewShare } = await import("../../../kernel/preview/preview-access.ts");
@@ -648,12 +648,12 @@ export async function protoStatusText(app: App, userId: string, id: string, opts
       lines.push(`钥匙链接（没有账号的人也能开，${k.expiresAt} 过期，生成者或本人可作废）：${origin}?k=${k.key}`);
     }
   }
-  for (const v of p.versions.slice(-10)) {
+  for (const v of p.versions) {
     lines.push(`## 第 ${v.seq} 版${v.confirmedAt ? `（${await who(v.confirmedBy!)}已确认）` : ""}${v.failing ? "（有没过的检查）" : ""}`);
     lines.push(`${truncate(v.note, 300)}\n检查：${checksLine(v.checks)}`);
     lines.push(v.scenes.map((s) => `- ${s.title ? `${s.title}（${s.name}）` : s.name}：${s.url ?? s.path}${s.opened === false ? "（打不开）" : ""}${s.shot ? ` 截图 ${s.shot.url}` : ""}`).join("\n"));
   }
-  if (p.versions.length > 10) lines.push(`（更早的 ${p.versions.length - 10} 个版本没列出）`);
+  if (p.version > p.versions.length) lines.push(`（更早的 ${p.version - p.versions.length} 个版本没列出）`);
   return lines.filter(Boolean).join("\n\n");
 }
 

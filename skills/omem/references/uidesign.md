@@ -193,8 +193,8 @@ uidesign:
 
 - `uidesign_proto_start(repo_space, title, brief?, item_id?, from_branch?, carrier?, options?)`：`options` 给两到四种做法（`label`、`note`）时，处理者把它们并排做在一个原型里，用地址参数切；`brief` 是一份还在等设计同学选的 `choice` 简报时不用写，用简报的选项。这样的一版按做法列出场景，不发确认卡也不能确认，选定后用 `uidesign_proto_continue` 让处理者只留那一种。`brief` 写要做的内容，或设计助理交的简报 id（`udb…`），背景、状态和设计同学的决定从简报取，简报里的设计同学也能确认版本。约定缺项时会列出缺什么。成员要有“发起原型”的权限（按仓库），且运行要能进沙箱。`carrier: "page"` 时 `repo_space` 写设了 `uidesign.playground` 的空间。
 - `uidesign_proto_continue(proto, request?, comments?)`：后面的修改要求交给同一个处理者的同一个会话，工作区和开发服务不关。处理者还在做上一个要求时会被拒。`comments=true` 是“按批注改”：把现在待改的批注作为一批交过去（`request` 可补一句），这批标成“在改”；处理者交新一版时，它标了改好的记在那一版上，没改的退回待改，版本消息里列出改了哪些、没改哪些和原因。
-- `uidesign_proto_status(proto, key_link?)`：状态、每一版的说明、场景链接、检查摘要和截图，能看空间的人都能读。`key_link=true`（只有发起人）另给一个没有账号的人也能开的钥匙链接。
-- `uidesign_proto_comments(proto, version?, status?)`：读批注，每条有编号、状态（待改、在改、改好了、关掉了）、谁提的、场景、选择器和元素的文字、正文、图片、处理者的回话。`version` 只列那一版（最新一版还带着之前没改完的）。
+- `uidesign_proto_status(proto, key_link?)`：状态、最近十版的说明、场景链接、检查摘要和截图，能看空间的人都能读。`key_link=true`（只有发起人）另给一个没有账号的人也能开的钥匙链接。
+- `uidesign_proto_comments(proto, version?, status?)`：读批注，每条有编号、状态（待改、在改、改好了、关掉了）、谁提的、场景、选择器和元素的文字、正文、图片、处理者的回话。`version` 只列那一版（最新一版还带着之前没改完的）。按条件筛选后，最多列出最近 300 条。
 
 批注有四个入口，落在同一张表里：预览页右下角的“批注”（点元素提，带定位；登录 omem 的人记账号，钥匙链接的访客第一次提时填名字）、浏览器扩展「选择」的“提给原型”（另带计算样式和元素截图）、飞书里回复版本消息（文字和图片，不带定位；@ 了机器人的回复照常交给你）、omem 网页（不带定位）。能看原型所在空间的人和持钥匙链接的访客能看和提；改状态、关掉要是提的人、原型的发起人或本人，访客只能改自己写的字。有人说“按批注改”时用 `comments=true`，不要自己把批注抄进 `request`。
 

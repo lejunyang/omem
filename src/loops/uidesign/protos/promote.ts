@@ -24,7 +24,7 @@ import { accessibleSpaces, canWrite, OWNER, userName } from "../../../core/users
 import { HttpError, now, truncate } from "../../../core/util.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
 import type { AppEvent } from "../../../core/app.ts";
-import { deliveryPackage, getProto, protoVersions, say, type ProtoPromote, type ProtoStage, type ProtoStageRecord, type ProtoVersion, type UiProto } from "./index.ts";
+import { deliveryPackage, getProto, versionOf, say, type ProtoPromote, type ProtoStage, type ProtoStageRecord, type ProtoVersion, type UiProto } from "./index.ts";
 import { repoProtoOf } from "./repo-proto.ts";
 
 export const STAGES: ProtoStage[] = ["confirmed", "migrated", "integrated", "gated"];
@@ -210,7 +210,7 @@ export async function promoteProto(app: App, a: PromoteInput): Promise<{ proto: 
   if (p.status === "dropped") throw new HttpError(409, "这个原型已经放弃了");
   if (p.carrier === "page") throw new HttpError(400, "独立页面的原型不在业务仓库里：转成正式代码时用 delegate_code 交办，任务里附上它的交付包（uidesign_proto_status 能看到）");
   if (p.status !== "confirmed" || !p.confirmedVersion) throw new HttpError(409, p.confirmedVersion ? `第 ${p.version} 版还没确认：确认最新一版后再转正` : "原型还没有确认过版本：确认之后才能转成正式代码");
-  const v = (await protoVersions(app, p.id)).find((x) => x.seq === p.confirmedVersion);
+  const v = await versionOf(app, p.id, p.confirmedVersion);
   if (!v) throw new HttpError(409, `找不到确认的第 ${p.confirmedVersion} 版`);
   if (p.promote) {
     const { codeWork } = await import("../../coding/tasks/code-works.ts");

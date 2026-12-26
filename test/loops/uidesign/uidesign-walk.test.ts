@@ -163,5 +163,13 @@ describe("走查这一页：POST /api/uidesign/walk", () => {
     expect(missing.state).toBe("done");
     expect(missing.compare).toBeUndefined();
     expect(missing.compareError).toContain("没有场景 nosuch");
+
+    // Standalone pages use the playground's state parameter even in a workspace with its own repoProto.
+    await updateSpace(app, "shop", { settings: { uidesign: { spec: "example-shop", playground: { space: "shop-web", stateParam: "mode" } } } });
+    await run(app.db, "update uidesign_protos set carrier = 'page' where id = 'udpwalk1'");
+    for (const space of [undefined, "shop"]) {
+      const page = (await post({ url: url.replace("__mock=preset:", "mode="), space })).body;
+      expect(page).toMatchObject({ state: "ready", scene: "pending", proto: { baseline: "proto:udpwalk1:pending" } });
+    }
   });
 });

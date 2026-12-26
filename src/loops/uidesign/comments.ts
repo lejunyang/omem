@@ -19,11 +19,11 @@
 import { seqMap } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run, withinTx, dbAfter } from "../../core/db.ts";
-import { getSpace } from "../../core/spaces.ts";
-import { accessibleSpaces, OWNER, userName } from "../../core/users.ts";
+import { OWNER, userName } from "../../core/users.ts";
 import { HttpError, newId, now, truncate } from "../../core/util.ts";
-import { repoProtoOf, sceneAddress, sceneValue } from "./protos/repo-proto.ts";
-import { continueProto, getProto, protoOfRun, protoVersions, say, type UiProto } from "./protos/index.ts";
+import { sceneAddress, sceneValue } from "./protos/repo-proto.ts";
+import { continueProto, protoConventions, say } from "./protos/index.ts";
+import { getProto, protoOfRun, protoVersions, readable, type UiProto } from "./protos/store.ts";
 import { patchLines, patchSentence, type StylePatch } from "./patches.ts";
 
 export type CommentStatus = "open" | "doing" | "done" | "dropped";
@@ -87,20 +87,13 @@ export const COMMENT_HINT = "要改的地方：打开场景链接，点页面右
 const LIST_MAX = 300;
 const BATCH_MAX = 50;
 
-const readable = async (app: App, userId: string, p: Pick<UiProto, "spaceId" | "repoSpaceId">) => {
-  if (userId === OWNER) return true;
-  const spaces = await accessibleSpaces(app, userId);
-  return !spaces || spaces.includes(p.spaceId) || spaces.includes(p.repoSpaceId);
-};
-
 /** The prototype as this commenter may see it: a key link only for the prototype its preview belongs to. */
 async function protoFor(app: App, by: Commenter, id: string, preview?: string): Promise<UiProto> {
   const p = await getProto(app, id);
+  if (preview !== undefined && preview !== p.previewId) throw new HttpError(404, `没有这个原型：${id}`);
   if ("userId" in by) {
     if (!await readable(app, by.userId, p)) throw new HttpError(404, `没有这个原型：${id}`);
-  } else if ("keyId" in by) {
-    if (!preview || p.previewId !== preview) throw new HttpError(404, `没有这个原型：${id}`);
-  }
+  } else if ("keyId" in by && !preview) throw new HttpError(404, `没有这个原型：${id}`);
   return p;
 }
 
@@ -117,7 +110,9 @@ export async function protoByPreview(app: App, previewId: string): Promise<UiPro
  */
 export function sceneFromPath(path: string, sceneParam: string | undefined): string | null {
   if (!sceneParam || !sceneParam.includes("{scene}")) return null;
-  const [rawPath, rawQuery = ""] = path.split("#")[0].split("?");
+  const address = path.split("#", 1)[0];
+  const queryAt = address.indexOf("?");
+  const rawPath = queryAt < 0 ? address : address.slice(0, queryAt);
   const quote = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const decode = (s: string) => {
     try {
@@ -139,10 +134,8 @@ export function sceneFromPath(path: string, sceneParam: string | undefined): str
   if (eq < 0) return null;
   const key = part.slice(0, eq);
   const [before, after] = part.slice(eq + 1).split("{scene}");
-  for (const kv of rawQuery.split("&")) {
-    const i = kv.indexOf("=");
-    if (i < 0 || decode(kv.slice(0, i).replace(/\+/g, " ")) !== key) continue;
-    const value = decode(kv.slice(i + 1).replace(/\+/g, " "));
+  if (queryAt < 0) return null;
+  for (const value of new URLSearchParams(address.slice(queryAt + 1)).getAll(key)) {
     if (value.startsWith(before) && value.endsWith(after) && value.length > before.length + after.length) return value.slice(before.length, value.length - after.length);
   }
   return null;
@@ -150,13 +143,8 @@ export function sceneFromPath(path: string, sceneParam: string | undefined): str
 
 /** The scene a page of this prototype shows (by the repository's convention). */
 export async function protoSceneOf(app: App, p: UiProto, path: string): Promise<string | null> {
-  let param: string | undefined;
-  try {
-    param = repoProtoOf(await getSpace(app, p.repoSpaceId))?.sceneParam;
-  } catch {
-    return null;
-  }
-  return sceneFromPath(path, param);
+  const cfg = await protoConventions(app, p).catch(() => null);
+  return sceneFromPath(path, cfg?.sceneParam);
 }
 
 /** The part of a preview address under its base (`/pv/<id>/refund/1?x` → `/refund/1?x`); null when it is no preview address. */
@@ -182,14 +170,13 @@ export type ListOpts = { version?: number; status?: CommentStatus; scene?: strin
  * what is still open or being changed from before and what that version fixed.
  */
 export async function protoComments(app: App, p: UiProto, opts: ListOpts = {}): Promise<UiComment[]> {
-  const rows = (await all<Row>(app.db, "select * from uidesign_comments where proto_id = ? order by seq limit ?", p.id, LIST_MAX)).map(toComment);
-  return rows.filter((c) => {
-    if (opts.status && c.status !== opts.status) return false;
-    if (opts.scene && c.scene !== opts.scene) return false;
-    if (opts.version === undefined) return true;
-    if (c.version === opts.version || c.fixedIn === opts.version) return true;
-    return opts.version === p.version && c.version < p.version && (c.status === "open" || c.status === "doing");
-  });
+  const { status = "", scene = "", version } = opts;
+  const rows = await all<Row>(app.db, `select * from uidesign_comments where proto_id = ?
+    and (? = '' or status = ?) and (? = '' or scene = ?)
+    and (? = 1 or version = ? or fixed_in = ? or (? = 1 and version < ? and status in ('open', 'doing')))
+    order by seq desc limit ?`, p.id, status, status, scene, scene, version === undefined ? 1 : 0,
+    version ?? null, version ?? null, version === p.version ? 1 : 0, version ?? null, LIST_MAX);
+  return rows.reverse().map(toComment);
 }
 
 export async function listComments(app: App, by: Commenter, protoId: string, opts: ListOpts & { preview?: string } = {}): Promise<UiComment[]> {
@@ -277,16 +264,18 @@ export type CommentPatch = { status?: Exclude<CommentStatus, "doing">; body?: st
 export async function updateComment(app: App, by: Commenter, id: string, patch: CommentPatch, preview?: string): Promise<UiComment> {
   const c = await getComment(app, id);
   const p = await protoFor(app, by, c.protoId, preview);
-  if (patch.body !== undefined) {
+  const body = patch.body?.trim().slice(0, 8000);
+  if (body !== undefined) {
     if (!mine(by, c)) throw new HttpError(403, "只能改自己提的批注");
-    if (!patch.body.trim()) throw new HttpError(400, "批注要写点什么");
-    await run(app.db, "update uidesign_comments set body = ?, updated_at = ? where id = ?", patch.body.trim().slice(0, 8000), now(), id);
+    if (!body) throw new HttpError(400, "批注要写点什么");
   }
   if (patch.status && patch.status !== c.status) {
     if (!mayManage(p, by, c)) throw new HttpError(403, "keyId" in by || "larkName" in by ? "访客只能看和提批注，不能改状态" : "只有提的人、原型的发起人或本人能改批注的状态");
     // Closed or reopened by a person: out of any batch; done by a person counts at the current version.
-    await run(app.db, "update uidesign_comments set status = ?, batch_run = null, fixed_in = ?, updated_at = ? where id = ?",
-      patch.status, patch.status === "done" ? p.version || null : null, now(), id);
+    await run(app.db, "update uidesign_comments set body = coalesce(?, body), status = ?, batch_run = null, fixed_in = ?, updated_at = ? where id = ?",
+      body ?? null, patch.status, patch.status === "done" ? p.version || null : null, now(), id);
+  } else if (body !== undefined) {
+    await run(app.db, "update uidesign_comments set body = ?, updated_at = ? where id = ?", body, now(), id);
   }
   return getComment(app, id);
 }
@@ -407,11 +396,11 @@ export async function handOffComments(app: App, userId: string, protoId: string,
   const p = await getProto(app, protoId);
   if (!await readable(app, userId, p)) throw new HttpError(404, `没有这个原型：${protoId}`);
   for (const c of await protoComments(app, p, { status: "doing" })) if (!await runActive(app, c.batchRun)) await run(app.db, "update uidesign_comments set status = 'open', batch_run = null, updated_at = ? where id = ? and status = 'doing'", now(), c.id);
-  const open = await protoComments(app, p, { status: "open" });
-  if (!open.length) throw new HttpError(400, `原型「${p.title}」没有待改的批注`);
-  const batch = open.slice(0, BATCH_MAX);
+  const total = await pendingCount(app, p.id);
+  if (!total) throw new HttpError(400, `原型「${p.title}」没有待改的批注`);
+  const batch = (await all<Row>(app.db, "select * from uidesign_comments where proto_id = ? and status = 'open' order by seq limit ?", p.id, BATCH_MAX)).map(toComment);
   const text = [
-    `按批注改：下面 ${batch.length} 条批注是一批${open.length > batch.length ? `（共 ${open.length} 条待改，先交这 ${batch.length} 条）` : ""}，一起改完再交新一版。`,
+    `按批注改：下面 ${batch.length} 条批注是一批${total > batch.length ? `（共 ${total} 条待改，先交这 ${batch.length} 条）` : ""}，一起改完再交新一版。`,
     note?.trim() ? `发起的人补充：${note.trim()}` : "",
     batch.map((c) => commentLine(c)).join("\n"),
     batch.some((c) => c.patch && !c.patch.writeback) ? PATCH_HINT : "",
@@ -580,15 +569,10 @@ export async function storeCommentImage(app: App, p: UiProto, data: Uint8Array, 
 
 /** For the version switcher: each version's scenes and the addresses they open at under the preview's base. */
 export async function versionScenes(app: App, p: UiProto, base: string) {
-  let param: string | undefined;
-  try {
-    param = repoProtoOf(await getSpace(app, p.repoSpaceId))?.sceneParam;
-  } catch {
-    param = undefined;
-  }
-  return (await protoVersions(app, p.id)).slice(-20).map((v) => ({
+  const cfg = await protoConventions(app, p).catch(() => null);
+  return (await protoVersions(app, p.id, 20)).map((v) => ({
     seq: v.seq,
     note: truncate(v.note.split("\n")[0], 80),
-    scenes: v.scenes.map((s) => ({ name: s.name, title: s.title ?? s.name, href: sceneAddress(base, s.path, sceneValue(s), param) })),
+    scenes: v.scenes.map((s) => ({ name: s.name, title: s.title ?? s.name, href: sceneAddress(base, s.path, sceneValue(s), cfg?.sceneParam) })),
   }));
 }
