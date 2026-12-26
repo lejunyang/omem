@@ -68,9 +68,9 @@ async function reset(driver: MysqlDriver, shared: Shared) {
   const { nonempty, sequences } = await populated(driver);
   const tables = new Set(nonempty);
   await driver.native("set foreign_key_checks=0");
-  // 先清这两张，避免删材料时级联删 chunks，或删页时又写入 change_log。
-  // TRUNCATE 不触发删除日志，但会重建索引。其余表只删行。
-  for (const table of ["chunks", "pages"]) {
+  // 删除页会写 change_log，逐条删除材料和消息还会查附件。整库复用时直接清空这些表，
+  // 免得上一个用例的几万条材料和消息都在下一个用例的建库阶段执行删除触发器。
+  for (const table of ["chunks", "pages", "sources", "lark_messages"]) {
     if (!tables.delete(table)) continue;
     await driver.native(`truncate table "${table}"`);
     delete sequences[table];

@@ -24,9 +24,11 @@ function body(t: DeferredObject, source: string, sourceRefs: string) {
 select distinct '${table}',ref,name,target from ${refs}
 where pos=new.rowid and name!='' and target is not null
 on duplicate key update origin='${table}';`;
-    // 清掉旧引用后，只有带原件或插图的材料才需要展开 JSON。
-    if (table === "sources") return `${clear}
-if json_contains_path(new.meta,'one','$.original','$.media') then
+    // 先清掉旧引用。纯文本消息和没有原件或插图的材料都省去附件视图的查询。
+    const hasFiles = table === "sources" ? "json_contains_path(new.meta,'one','$.original','$.media')"
+      : table === "lark_messages" ? "json_length(new.resources)>0" : undefined;
+    if (hasFiles) return `${clear}
+if ${hasFiles} then
   ${fill.replaceAll("\n", "\n  ")}
 end if;`;
     return `${clear}\n${fill}`;
