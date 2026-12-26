@@ -345,6 +345,7 @@ async function waitingGroups(app: App) {
   }
   return groups;
 }
+const isPages = (rs: NominationRow[]) => groupOf(rs[0].kind) === "page";
 const due = (rs: NominationRow[], at: number) => rs.length >= READY || (rs.length > 0 && at - Date.parse(rs[0].created_at) >= WAIT_MS);
 
 /** 待写的页面提名在等提纲或样张的，写明在等什么（数据页）。 */
@@ -355,7 +356,7 @@ async function waitReasons(app: App, rows: NominationRow[]) {
 }
 
 type Batch = { space: string; group: string; userId: string; ids: string[] };
-type Line = { turns: { key: string; rs: NominationRow[]; userId: string }[]; demand: Map<string, number>; slow: Awaited<ReturnType<typeof slowNominations>> };
+type Line = { turns: { key: string; rs: NominationRow[]; userId: string; last: string }[]; demand: Map<string, number>; slow: Awaited<ReturnType<typeof slowNominations>> };
 
 export const nextBatch = async (app: App, at = Date.now()): Promise<Batch | null> => pickBatch(app, await waitingLine(app, at));
 
@@ -364,39 +365,45 @@ async function waitingLine(app: App, at: number): Promise<Line> {
   const groups = await waitingGroups(app);
   // Take turns: the group written longest ago goes first, then the larger. By size alone the data
   // definitions, which come by the hundred, took every batch of the day and cases, experience and methods waited.
-  const lastRun = async (key: string) => {
-    const [space, group] = key.split("\u0000");
-    return (await one<{ at: string | null }>(app.db, "select max(created_at) at from runs where kind = 'distill' and space_id = ? and json_extract(input, '$.group') = ?", space, group))?.at ?? "";
-  };
+  // 只看近 30 天的批次：更早写的和没写过一样，都在最前。
+  const batches = await all<{ space_id: string; user_id: string; grp: string; at: string }>(app.db,
+    "select space_id, user_id, json_extract(input, '$.group') grp, created_at at from runs where kind = 'distill' and created_at >= ? order by created_at desc", new Date(at - DEMAND_DAYS * DAY).toISOString());
   const demand = new Map<string, number>();
   // 名额收紧了的来源（distill/page-sources.ts）：提名排在后面，当天占满一半批数的先等着。
-  const slow = await slowNominations(app, [...groups.values()].filter(rs => groupOf(rs[0].kind) === "page").flat(), at);
+  const slow = await slowNominations(app, [...groups.values()].filter(isPages).flat(), at);
   for (const [key, rs] of groups) {
-    if (groupOf(rs[0].kind) !== "page" || !due(rs, at)) continue;
+    if (!isPages(rs) || !due(rs, at)) continue;
     // 提纲或样张还没定的空间，页面提名先等着（outline/state.ts）。
     const wait = !!await pagesWait(app, rs[0].space_id);
     if (!wait) await pageDemand(app, rs, at, demand);
     groups.set(key, wait ? [] : rs.filter(n => !slow.wait.has(n.id)));
   }
-  const ready = (await seqMap([...groups].filter(([, rs]) => due(rs, at)), async ([key, rs]) => ({ key, rs, last: await lastRun(key) })))
+  const ready = [...groups].filter(([, rs]) => due(rs, at)).map(([key, rs]) => ({ key, rs, last: batches.find(b => `${b.space_id}\u0000${b.grp}` === key)?.at ?? "" }))
     .sort((a, b) => a.last.localeCompare(b.last) || b.rs.length - a.rs.length || a.rs[0].created_at.localeCompare(b.rs[0].created_at));
   const turns: Line["turns"] = [];
-  for (const { key, rs } of ready) {
-    const { space_id: space, kind } = rs[0], userId = await spaceJobUser(app, space);
-    if (userId && await can(app, userId, groupOf(kind) === "page" ? "wiki.write" : "space.read", space)) turns.push({ key, rs, userId });
+  for (const { key, rs, last } of ready) {
+    const space = rs[0].space_id, userId = await spaceJobUser(app, space);
+    if (userId && await can(app, userId, isPages(rs) ? "wiki.write" : "space.read", space)) turns.push({ key, rs, userId, last });
   }
-  return { turns, demand, slow };
+  // 轮到页面时写的是这个账号最常被问的空间（pickBatch），不一定是排在最前的那个。所以它的 n 个空间按最近 n 批页面排：
+  // 每写一批，最前的那次就用掉了；各按各的上一批排，没被选中的会一直占着最前，别的类别轮不到。
+  for (const userId of new Set(turns.map(t => t.userId))) {
+    const pages = turns.filter(t => t.userId === userId && isPages(t.rs));
+    const written = batches.filter(b => b.user_id === userId && b.grp === "page");
+    pages.forEach((t, i) => { t.last = written[pages.length - 1 - i]?.at ?? ""; });
+  }
+  return { turns: turns.sort((a, b) => a.last.localeCompare(b.last)), demand, slow };
 }
 
 /** The batch whose turn it is, leaving out the accounts in `skip`. */
 function pickBatch(app: App, { turns, demand, slow }: Line, skip?: ReadonlySet<string>): Batch | null {
   const eligible = turns.filter(t => !skip?.has(t.userId));
-  // 轮到页面才比较各空间最高分，同分沿用轮转顺序。
+  // 轮到页面才比较这个账号各空间的最高分，同分沿用轮转顺序。
   let next = eligible[0];
   if (!next) return null;
-  if (groupOf(next.rs[0].kind) === "page") {
+  if (isPages(next.rs)) {
     let highest = -1;
-    for (const turn of eligible) {
+    for (const turn of eligible.filter(t => t.userId === next.userId)) {
       for (const n of turn.rs) {
         const score = demand.get(n.id);
         if (score !== undefined && !slow.last.has(n.id) && score > highest) {
@@ -418,7 +425,7 @@ function pickBatch(app: App, { turns, demand, slow }: Line, skip?: ReadonlySet<s
 async function startOutlines(app: App, at: number): Promise<Run[]> {
   return seqFlatMap([...(await waitingGroups(app)).values()], async (rs) => {
     const spaceId = rs[0].space_id, userId = await spaceJobUser(app, spaceId);
-    if (groupOf(rs[0].kind) !== "page" || !due(rs, at) || await pagesWait(app, spaceId) !== "draft" || !userId || !await can(app, userId, "wiki.write", spaceId)) return [];
+    if (!isPages(rs) || !due(rs, at) || await pagesWait(app, spaceId) !== "draft" || !userId || !await can(app, userId, "wiki.write", spaceId)) return [];
     if (await one(app.db, "select 1 from runs where kind = 'wiki-plan' and space_id = ? and (created_at >= ? or status in ('queued','running'))", spaceId, new Date(at - DAY).toISOString())) return [];
     return [await generateWiki(app, { spaceId, userId, auto: true })];
   });

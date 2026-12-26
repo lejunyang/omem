@@ -12,7 +12,7 @@ import { HttpError } from "../../core/util.ts";
 import { pageSources } from "../../context/wiki/distill/page-sources.ts";
 import { sceneOf, scenes, sceneTable } from "./scenes.ts";
 import { GROUPS, META, paramsOf, section } from "./meta.ts";
-import { aiOf, context, dayAdd, filterChoices, localDay, metric, normalizeFilters, ORIGIN_LABELS, originOf, refs, runsById, RUN_STATUS, UNKNOWN, type Ctx, type Names } from "./counting.ts";
+import { aiOf, context, dayAdd, filterChoices, localDay, metric, normalizeFilters, ORIGIN_LABELS, originOf, previousPeriod, refs, runsById, RUN_STATUS, UNKNOWN, type Ctx, type Names } from "./counting.ts";
 import { coverageSection, othersSection, qualitySection, shieldSection, usageSection } from "./sections.ts";
 import { costSection, deliverySection, distillSection, flowsSection, knowledgeSection, sendsSection, studySection } from "./sections-work.ts";
 import { clearIdleReport, loadIdleReport } from "./idle-report.ts";
@@ -102,7 +102,7 @@ async function built(app: App, e: Entry, list: InsightEntry<Ctx>[], id: string, 
   try {
     s = await entry.build(e.c, params);
     if (e.f.compare && !s.off) {
-      e.prev ??= await context(app, e.c.viewer, normalizeFilters(app, { ...e.input, from: dayAdd(e.f.from, -e.f.days), to: dayAdd(e.f.from, -1), compare: false }));
+      e.prev ??= { ...await context(app, e.c.viewer, normalizeFilters(app, { ...e.input, ...previousPeriod(e.f) })), current: e.c };
       const previous = await entry.build(e.prev, params);
       const lookup = new Map(previous.metrics.map(m => [m.key, m]));
       // Another judge is another yardstick: the reply outcomes are then left without an earlier number.
@@ -241,7 +241,7 @@ export async function insightBreakdown(app: App, viewer: string, input: Filters,
   // Against the period before, unless the section already compared it (or the number has no earlier self).
   if (previous === undefined && m && !/^(knowledge:(lessons|pages|read|unopenedPages|idleMemories)|distill:waitingForUse$|usage:(week|day):|tokens:top:|yield:pace:store)/.test(metricKey) && !/:\d{4}-\d{2}-\d{2}/.test(metricKey)) {
     try {
-      const before = await entryFor(app, viewer, { ...e.input, from: dayAdd(e.f.from, -e.f.days), to: dayAdd(e.f.from, -1), compare: false });
+      const before = await entryFor(app, viewer, { ...e.input, ...previousPeriod(e.f) });
       const p = (await built(app, before, list, id, opts.params?.[id])).metrics.find(x => x.key === metricKey);
       const judged = async (x: Entry) => id === "quality" ? await built(app, x, list, "quality", undefined) : undefined;
       if (p && (!metricKey.startsWith("quality:reply:") || sameJudges(await judged(e), await judged(before)))) previous = p.value;
