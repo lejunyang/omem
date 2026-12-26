@@ -40,6 +40,15 @@ describe("the host's checks as the reviewers' evidence", () => {
     expect(r).toMatchObject({ code: 0, output: "abc123" });
   });
 
+  it("does not start a cancelled check and releases its workspace once", async () => {
+    let starts = 0, ends = 0;
+    const result = await shell("echo unexpected", tmpdir(), AbortSignal.abort(), undefined, {}, {
+      start: async () => { starts++; throw new Error("unexpected launch"); },
+      end: async () => { ends++; return ""; },
+    });
+    expect([result.code, starts, ends]).toEqual([-1, 0, 1]);
+  });
+
   it("tells a verification whether the host's last check ran on the tasks' commits", async () => {
     const app = await testApp();
     const { dir, t1, t2, wt } = repo();

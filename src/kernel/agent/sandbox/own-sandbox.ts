@@ -46,6 +46,14 @@ export function shortPath(path: string, home = homedir()) {
   return under(path, home) ? "~" + path.slice(home.length) : path;
 }
 
+/** Owner agents and repository commands use the same rollout filter. null means an independent sandbox requirement. */
+export function sandboxExclusion(settings: Config["agents"]["ownSandbox"], kind?: string | null) {
+  if (kind === null) return;
+  if (settings.includeKinds?.length && (!kind || !settings.includeKinds.includes(kind)))
+    return "本轮未列入本人沙箱的运行类型：" + (kind ?? "无类型");
+  if (kind && settings.excludeKinds?.includes(kind)) return "按运行类型排除本人沙箱：" + kind;
+}
+
 /**
  * Backend mode by role (P = existing per-role selection, F = full). Pairs are outside / inside
  * the machine-login sandbox. The member-account sandbox does not participate.

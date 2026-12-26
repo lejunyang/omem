@@ -6,9 +6,11 @@ import { git, gitAsync, SANDBOXED_TREE, TREE_GUARD } from "../../../core/git.ts"
 import { getSpace, type Space } from "../../../core/spaces.ts";
 import { now, sha256 } from "../../../core/util.ts";
 import type { WorkspaceMounts } from "../../../kernel/agent/sandbox/sandbox.ts";
-import { memberGitMount, personIdentity } from "../../../kernel/agent/git/member-git.ts";
-import { runUser } from "../../../kernel/agent/run/runs.ts";
+import { sandboxExclusion } from "../../../kernel/agent/sandbox/own-sandbox.ts";
+import { memberGitMount, personIdentity, worktreeAdmin } from "../../../kernel/agent/git/member-git.ts";
+import { getRun, runUser } from "../../../kernel/agent/run/runs.ts";
 import { delegationInSandbox } from "../../../kernel/identity/permissions.ts";
+import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
 import type { WorktreeRef } from "./worktree-index.ts";
 
 /**
@@ -141,6 +143,51 @@ export function managedSlot(app: App, repoId: string, n: number) {
 /** Back to the repository's own commit with nothing ignored left either: a tree another person's sandboxed delegation wrote. */
 const cleared = (head: string) => [["reset", "-q", "--hard"], ["checkout", "-q", "--detach", head], ["clean", "-ffdqx"]];
 
+/** The delegation decides which Git login can fetch or push. The owner can additionally
+ * require isolation of repository scripts, including on a delegation started before the change. */
+export async function repositorySandbox(app: App, runId: string) {
+  if (await delegationInSandbox(app, runId)) return { userId: await runUser(app, runId), member: true };
+  const settings = app.config.agents.ownSandbox;
+  if (settings.mode !== "require") return;
+  const run = await getRun(app, runId);
+  // A coding helper prepares its round's dependencies. Other users of the shared
+  // workspace pool, such as the prototype quick check, follow their own run kind.
+  if (sandboxExclusion(settings, run.input.helperOf ? "code" : run.kind)) return;
+  const userId = await runUser(app, runId);
+  if (userId === (await hostAccount(app)).userId) return { userId, member: false };
+}
+
+/** A lease can predate the owner's switch to require. Mark it before the next operation
+ * without cleaning the user's existing changes, or writing to a checkout it points at. */
+function guardExisting(tree: string, common: string, userId: string) {
+  const mark = join(worktreeAdmin(tree, common), SANDBOXED_TREE);
+  if (!existsSync(mark)) writeFileSync(mark, userId, { flag: "wx" });
+}
+
+export async function guardResumedTree(app: App, root: string, runId: string, wt: WorktreeRef) {
+  const scope = await repositorySandbox(app, runId);
+  if (!scope) return;
+  const common = commonDir(root);
+  if (!common) throw new Error(`找不到 ${wt.space} 的 Git 公共目录`);
+  guardExisting(realpathSync(wt.slot ?? wt.path), common, scope.userId);
+}
+
+/** No repository script needs the original config or remotes, including those in a
+ * review or a prototype that can read Git but cannot commit back to the branch. */
+export async function repositoryMounts(app: App, actor: string, userId: string, wt: WorktreeRef): Promise<WorkspaceMounts> {
+  const root = (await getSpace(app, wt.space)).rootPath;
+  const common = root && commonDir(root);
+  if (!common) throw new Error(`找不到 ${wt.space} 的 Git 公共目录`);
+  const dir = wt.slot ?? wt.path;
+  if (isLink(dir)) throw new Error(`工作树目录变成了符号链接：${dir}`);
+  const target = realpathSync(dir);
+  guardExisting(target, common, userId);
+  const mount = await memberGitMount(app, actor, wt.space, target, common, wt.branch);
+  const ro = [join(common, "objects")], rw = [target];
+  (wt.commits ? rw : ro).push(mount.dir);
+  return { ro, rw, pointers: [{ source: mount.pointer, path: join(target, ".git") }] };
+}
+
 /**
  * A slot's next run takes over what Git ignores there (dependencies, build output), and runs it. What a sandboxed
  * delegation left is only for that person's next sandboxed one: anyone else gets the tree without it. The mark also
@@ -148,20 +195,24 @@ const cleared = (head: string) => [["reset", "-q", "--hard"], ["checkout", "-q",
  */
 async function handOver(app: App, root: string, runId: string, dir: string) {
   const admin = gitDir(dir)!, mark = join(admin, SANDBOXED_TREE);
-  const by = await delegationInSandbox(app, runId) ? await runUser(app, runId) : "";
+  const scope = await repositorySandbox(app, runId);
+  const by = scope?.userId ?? "";
   const before = existsSync(mark) ? readFileSync(mark, "utf8").split("\n")[0] : "";
   if (before && before !== by) {
-    for (const args of cleared(git(root, ["rev-parse", "HEAD"]).stdout.trim())) git(dir, args);
+    for (const args of cleared(git(root, ["rev-parse", "HEAD"]).stdout.trim())) {
+      const result = git(dir, args);
+      if (!result.ok) throw new Error("清理沙箱工作区失败：" + result.stderr.trim());
+    }
     rmSync(join(admin, SETUP), { force: true });
   }
-  const who = by && await personIdentity(app, by);
+  const who = scope?.member && await personIdentity(app, by);
   if (by) writeFileSync(mark, who ? [by, who.name, who.email].join("\n") : by);
   else rmSync(mark, { force: true });
 }
 
 /** A worktree of the run's own at `path`, detached at `commit`, where no slot could be lent. */
 export async function addTree(app: App, root: string, runId: string, path: string, commit: string) {
-  const made = git(root, [...(await delegationInSandbox(app, runId) ? TREE_GUARD : []), "worktree", "add", "-q", "--detach", path, commit]);
+  const made = git(root, [...(await repositorySandbox(app, runId) ? TREE_GUARD : []), "worktree", "add", "-q", "--detach", path, commit]);
   if (made.ok) await handOver(app, root, runId, path);
   return made;
 }
@@ -305,7 +356,11 @@ export async function leaseWorkspace(app: App, repo: Space, runId: string, link:
     } catch {
       return null;
     }
-    await handOver(app, root, runId, path);
+    try { await handOver(app, root, runId, path); }
+    catch (error) {
+      rmSync(file, { force: true });
+      throw error;
+    }
     // Leftovers of a run that stopped half way; ignored files (dependencies) stay.
     if (dirty(path)) {
       git(path, ["reset", "-q", "--hard"]);
@@ -330,7 +385,7 @@ export async function leaseWorkspace(app: App, repo: Space, runId: string, link:
   for (const path of all.filter((p) => !existsSync(p))) {
     mkdirSync(dirname(path), { recursive: true });
     git(root, ["worktree", "prune"]);
-    const made = git(root, ["worktree", "add", "-q", "--detach", path, "HEAD"]);
+    const made = git(root, [...(await repositorySandbox(app, runId) ? TREE_GUARD : []), "worktree", "add", "-q", "--detach", path, "HEAD"]);
     if (!made.ok) {
       log(`没能建工作区 ${path}：${made.stderr.trim().slice(0, 300)}`);
       continue;
