@@ -5,11 +5,11 @@ import { all, openSqliteFile, type Db } from "../src/core/db.ts";
 import { readConfigDocument } from "../src/core/config.ts";
 import { omemHome } from "../src/core/home.ts";
 import { moduleList } from "../src/app/module-list.ts";
-import { runKinds } from "../src/kernel/agent/run/run-kinds.ts";
+import { registeredRunKinds } from "../src/kernel/agent/run/run-kinds.ts";
 import { agentProfileSchema } from "../src/kernel/config/agent.ts";
 import { databaseSchema, databaseSelection, type DatabaseConfig } from "../src/kernel/db/sql-driver/config.ts";
 
-const kinds = new Set<string>([...runKinds, ...moduleList.flatMap(m => Object.keys(m.runKinds ?? {}))]);
+const kinds = registeredRunKinds(moduleList);
 const kindOf = (name: unknown) => typeof name === "string" && kinds.has(name) ? name : "unknown";
 type Scope = "own" | "account" | "remote" | "host";
 type Selection = { kind: string; backend: string; access: string; scope: Scope; excluded?: boolean; degraded?: boolean };
