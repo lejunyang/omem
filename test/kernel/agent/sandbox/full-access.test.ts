@@ -32,12 +32,14 @@ describe("完全访问", () => {
 
   it("原生 CLI 只给外层沙箱已授权的工作目录、草稿和产物，不把登录或只读挂载给它", () => {
     const cli = agentProfileSchema.parse({ id: "example", source: "codex", transport: "codex-cli", command: "codex" });
-    const work = { rw: ["/work", "/work/aux a", "/work", "/", "/dir/..", "relative"], ro: ["/read"] };
+    const work = { rw: ["/work", "/work/aux a", "/work", "/", "/dir/..", "relative"], ro: ["/read"], runDirs: { runDir: "/scratch", artifactDir: "/output" } };
     const ownSandbox = { runDir: "/scratch", artifactDir: "/output", readOnly: false, plan: { rw: ["/login"], work } } as AgentRequest["ownSandbox"];
     const req = { cwd: "/work", prompt: "", ownSandbox, allowWrites: true };
     const args = codexArgs(cli, req);
     const added = args.flatMap((a, i) => a === "--add-dir" ? [args[i + 1]] : []);
     expect(added).toEqual(["/work/aux a", "/scratch", "/output"]);
+    const noInbox = { ...ownSandbox!, plan: { ...ownSandbox!.plan, work: { ...work, runDirs: { runDir: "/scratch" } } } };
+    expect(codexArgs(cli, { ...req, ownSandbox: noInbox, env: { OMEM_ARTIFACTS: "/output" } })).not.toContain("/output");
     expect(codexArgs(cli, { ...req, fullAccess: true })).not.toContain("--add-dir");
     expect(codexArgs(cli, { ...req, allowWrites: false })).not.toContain("--add-dir");
     expect(codexArgs(cli, { ...req, ownSandbox: { ...ownSandbox!, readOnly: true } })).not.toContain("--add-dir");
@@ -45,6 +47,8 @@ describe("完全访问", () => {
     expect(codexArgs(cli, plain)).not.toContain("--add-dir");
     const member = { ...cli, ownAccount: { home: "/account" } };
     expect(codexArgs(member, plain)).toContain("/work/aux a");
+    expect(codexArgs(member, plain)).not.toContain("/output");
+    expect(codexArgs(member, { ...plain, env: { OMEM_ARTIFACTS: "/member-inbox" } })).toContain("/member-inbox");
     const sandboxArgs = commandSandboxArgs(cli, [...work.rw, "/scratch", "/output"]);
     expect(sandboxArgs).toContain('sandbox_mode="workspace-write"');
     expect(sandboxArgs).toContain('sandbox_workspace_write.writable_roots=["/work","/work/aux a","/scratch","/output"]');

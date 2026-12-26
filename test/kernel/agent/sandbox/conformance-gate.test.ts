@@ -3,6 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { agentProfileSchema } from "../../../../src/core/config.ts";
+import { commandSandboxArgs } from "../../../../src/kernel/agent/backends/catalog.ts";
 import { assessAll, gateUpgrade, keepForGate } from "../../../../src/kernel/agent/sandbox/conformance-gate.ts";
 import { assessExecutorPrograms, probePrograms } from "../../../../src/kernel/agent/sandbox/conformance-commands.ts";
 import { sandboxSupport } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
@@ -152,6 +154,15 @@ it.skipIf(process.platform !== "linux")("后端自检要收到每个目录的写
   const pass = ["-c", 'shift; exec "$@"', "fixture"];
   expect(probe("/bin/sh", pass, dir)).toMatchObject({ status: "ok" });
   expect(probe("/bin/sh", pass, join(root, "absent"))).toMatchObject({ status: "fail", reason: "后端沙箱未确认可写：缓存 1" });
+  const script = join(root, "example.cjs");
+  writeFileSync(script, [
+    'if (process.argv[2] !== "sandbox") process.exit(1)',
+    'const [cmd, ...args] = process.argv.slice(process.argv.indexOf("--") + 1)',
+    'require("node:child_process").execFileSync(cmd, args, {stdio:"inherit"})',
+  ].join("\n"));
+  const cli = agentProfileSchema.parse({ id: "example", source: "codex", transport: "codex-cli", command: process.execPath, args: [script] });
+  expect(probe(cli.command, commandSandboxArgs(cli, [dir])!, dir)).toMatchObject({ status: "ok" });
+  expect(commandSandboxArgs({ ...cli, args: ["-e", "process.exit(1)"] }, [dir])).toBeUndefined();
   expect(readdirSync(dir)).toEqual([]);
 });
 

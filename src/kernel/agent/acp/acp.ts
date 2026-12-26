@@ -14,7 +14,7 @@ import { archiveSession } from "../session/session-archive.ts";
 import { resolveModelChoice, resolveModelOption, sameModel, similarModels } from "../backends/models.ts";
 import { entryForProfile, extraWritableArgs, launchConfigEnv, launchSwitches, promptUsageOf, requirePluginBackend } from "../backends/catalog.ts";
 import { codexAcpEnv } from "../backends/codex-launch.ts";
-import { layeredCaches } from "../sandbox/sandbox-home.ts";
+import { backendWriteDirs } from "../sandbox/sandbox-home.ts";
 import { sandboxStartError, idleTimeoutFor, idleWatchdog, launch, stop } from "../host/spawn.ts";
 import { accountOf, privateTmpAlias } from "../sandbox/sandbox.ts";
 import { queueUnavailableReason } from "../backends/capacity.ts";
@@ -133,7 +133,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
     const memoryOff = launchSwitches(profile);
     const launchEnv = { ...memoryOff.env, ...profile.env, ...keyEnv(profile, relay?.token), ...overrides };
     // What omem's sandbox lets this run write, minus the backend's own state: its scratch and artifact folders, the workspace, package caches.
-    const writable = extraWritableArgs(profile, [...(ownSandbox?.plan.work.rw ?? opts.workspace?.rw ?? []), launchEnv.OMEM_ARTIFACTS, launchEnv.OMEM_RUN_DIR, ...layeredCaches(ownSandbox)]);
+    const writable = extraWritableArgs(profile, backendWriteDirs(ownSandbox, opts.workspace, launchEnv));
     return launch(profile.command, [...profile.args, ...memoryOff.args, ...writable], { cwd: opts.cwd, env: codexAcpEnv(profile, launchEnv), workspace: opts.workspace, ownSandbox, sandbox, host: hostLaunch ?? undefined });
   }).catch((error) => {
     memberLaunch?.close();relay?.close();

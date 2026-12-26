@@ -28,7 +28,7 @@ import { withAgentPath } from "../../../core/tools.ts";
 import { agentProfileSchema, allProfiles, type AgentProfile } from "../../../core/config.ts";
 import { accountEntries, expandPath, localAccount } from "../accounts/accounts.ts";
 import { backendCapabilities } from "../backends/capabilities.ts";
-import { baseSource, catalogProfile, commandSandboxArgs, entryForProfile } from "../backends/catalog.ts";
+import { baseSource, catalogProfile, cliScript, commandSandboxArgs, entryForProfile } from "../backends/catalog.ts";
 import { commandGateDir, gatePaths } from "../commands/command-gate.ts";
 import { agentToolEnv } from "../../../agents/tool-cli.ts";
 import { launchRun } from "../egress/egress-run.ts";
@@ -38,7 +38,7 @@ import { commandDeclarations, type CredentialCommand } from "../credentials/cred
 import { commandEnv, launchLent } from "../credentials/process.ts";
 import { credentialStateRels } from "../credentials/credentials.ts";
 import { ownCommandWorkspace, ownRun, sandboxExecutable } from "../run/own-run.ts";
-import { layeredCaches } from "./sandbox-home.ts";
+import { backendWriteDirs, layeredCaches } from "./sandbox-home.ts";
 import type { OwnSandbox } from "./own-sandbox.ts";
 import { canonical } from "./own-sandbox.ts";
 import { commandCredentialVariable, omemInstallDir, sandboxSupport, type SandboxAccount } from "./sandbox.ts";
@@ -419,7 +419,8 @@ function programStamp(path: string | null) {
 
 function backendVersion(profile: AgentProfile) {
   const resolved = backendProgram(profile);
-  return resolved && [resolved.file, ...resolved.prefix].map(programStamp);
+  const script = cliScript(profile);
+  return resolved && [[resolved.file, ...resolved.prefix, ...(script ? [script] : [])].map(programStamp), !!commandSandboxArgs(profile, [])];
 }
 
 /** What the result depends on: omem's version, bubblewrap's, each installed backend's, the sandbox and egress settings, the declared login paths. */
@@ -696,7 +697,7 @@ async function openBackend(app: App, profile: AgentProfile, scratch: Conformance
     defer(ro.cleanup);
     const resolved = backendProgram(profile);
     const caches = layeredCaches(rw.box);
-    const test = commandSandboxArgs(profile, [...rw.box.plan.work.rw, rw.inbox, rw.box.runDir, ...caches]);
+    const test = commandSandboxArgs(profile, backendWriteDirs(rw.box));
     const backendSandbox = test && resolved ? { command: resolved.file, args: [...resolved.prefix, ...test], caches } : undefined;
     const view: ConformanceView = { cwd: scratch.cwd, gate: true, required: ["run-dir", "artifacts"], tmp: tmpContext(scratch, phase), homeFile: scratch.homeFile };
     return { view,
