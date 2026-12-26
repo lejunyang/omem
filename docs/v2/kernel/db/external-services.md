@@ -45,7 +45,7 @@ omem 现在几乎所有东西都在本机的数据目录里：一个 SQLite 文�
 | 3 表结构（PostgreSQL 和 MySQL 基线已交付） | 从迁移后的空库生成 PostgreSQL 和 [MySQL M1](mysql.md) 的基线建表脚本；以后的迁移各家各出一份脚本。服务启动时只核对版本，不自己改表；变更用单独的命令导出脚本或执行，方便走评审 | SQLite 版照旧启动时自己迁移 |
 | 4 检索（SQLite 接口与独立 PG 后端已完成） | 全文检索已收成 `TextIndex`：14处写语句、七查询点、三张映射及启动/pull/重定向入口统一，SQLite 用 FTS5，PostgreSQL 用 `tsvector`（吃切好的词），[MySQL M4](mysql.md) 用 `FULLTEXT`，也可以接外部的搜索服务。向量走已有的 `VectorIndex`：pgvector、外部向量库或插件 | C期保持原事务和过滤时机，308组基准一致，T2子集 nDCG@10 69.01 → 69.01；[接口与实测](text-index-sqlite-report.md)。D 期独立 PG 后端已实现 tsvector/GIN/ts_rank 与 full 重建，仍未接服务；公开集及候选预算实测见 [D 期报告](text-index-postgres-report.md)，BM25 待取舍 |
 | 5 触发器 | [MySQL M1](mysql.md) 已生成触发器和级联删除语句。PostgreSQL 的 80 个 AFTER 行级触发器已实现；13 组 247 条夹具，另验关注时间和再入。派生表导入/比较、生成列契约及实际触发器记录已接入离线差分；NULL 检索引用的主键差异单列 | 按本人选择保留各数据库触发器，页面创建时间暂留；见 `sql-triggers-fts-plan.md` |
-| 6 驱动（PostgreSQL 已实现） | [MySQL M3](mysql.md) 接入驱动和初始化命令。`await App.open(home)` 连接并核对版本。pg 直接异步查询，写连接串行执行，读连接从 3 条扩到 8 条，pg-cursor 在独立连接上每批读 256 行。安装时只装 pg 和 pg-cursor | `omem setup database --init` / `--migrate` 安装基线、执行升级脚本。排队和执行时间见 `diag`，连接期限和事务错误见[驱动说明](postgres-driver.md) |
+| 6 驱动（PostgreSQL、MySQL 已实现） | [MySQL M3](mysql.md#4-引擎) 按需安装 mysql2，参数走服务器预编译。两家共用异步连接管理。`await App.open(home)` 连接并核对版本。pg 直接异步查询，写连接串行执行，读连接从 3 条扩到 8 条，pg-cursor 在独立连接上每批读 256 行。PostgreSQL 安装时只装 pg 和 pg-cursor | `omem setup database --init` / `--migrate` 安装基线、执行升级脚本。排队和执行时间见 `diag`，连接期限和事务错误见[驱动说明](postgres-driver.md) |
 | 7 异步化 | 按热点把模块改成真正的异步加连接池：先是检索和运行事件这类读多写多的，再是其余。每改一个模块，同时把它依赖“不会被插队”的地方换成显式的事务或锁 | 不急，量出瓶颈再做；这一步才是“以月计”的那部分，但可以无限期地一块一块来 |
 
 **由插件提供驱动**：驱动是一个很小的接口（方言名、执行一条语句、开事务、关连接）。内置 SQLite、PostgreSQL、MySQL 三个；另留一个插件位，企业内部要走自己的鉴权、代理或密钥服务取连接的，写在私有插件里，不进这个仓库。因为它拿到的是全部数据，只允许本人信任过、在宿主进程里运行的插件提供。
@@ -541,11 +541,11 @@ PG 16.16 的参考通道在 `scripts/sql-pg-diff.ts` 用内部 RETURNING 与 `xm
 
 第 6 步按一名熟悉入口的工程师估为 6–10 工程日：参数/结果与单连接门面 2–3 日，事务/游标/列信息 2–3 日，故障/TLS/代理/三平台/插件生命周期 2–4 日。正式初始化另 4–7 日。推荐预算从“几天到一周”调为合计 10–17 工程日，前置的方言、写差分、检索和触发器修复另算。
 
-MySQL 可复用同一线程桥，驱动换成 `mysql2`（MIT、纯 JS、三平台）。BIGINT/DECIMAL、日期、affectedRows/insertId、冲突写法及缺少通用 RETURNING 都另做映射；DDL 可能隐式提交。PG 门面稳定后驱动另估 3–5 日，已有 MySQL 基线/方言/差分仍估 1–2 周；这轮没有 MySQL 实测。
+MySQL 的异步驱动、连接参数和命令见 [MySQL 第 4、5 节](mysql.md#4-引擎)。普通更新按匹配行数计数，返回行由引擎在同一事务中读回。DDL 逐条登记进度。
 
 本轮 `psql` 是批量检查通道；正式驱动的参数、返回类型、事务和取消接口仍需独立实现。两个 URL 应用函数要么移到有索引和限额的候选处理层，要么由驱动提供完整应用函数能力。
 
-**MySQL 那一份**：复用 SQLite 最终元数据生成器，另出类型/约束基线和真实 MySQL 8.0 检查。先定 TEXT 主键长度及二进制排序规则、条件/表达式索引的生成列方案、JSON_TABLE、冲突、RETURNING 和自增回读。契约夹具与检索接口共用；MySQL 同表 AFTER 触发器不能 UPDATE 正在写入的表，先定 BEFORE 改写 NEW 的返回契约，再做同步模板。不能把这次 PostgreSQL 的通过率套到 MySQL。
+MySQL 8.0.33 和 9.7.4 都用临时实例验证了基线、触发器、参数类型和执行计划。全文检索、向量读取和 SQLite 搬入在 M4 接入。
 
 ### 附：libSQL 同步驱动的本机试验（2026-12-05，libsql 同步驱动 0.5.29，Windows，本地文件，没有连远端）
 

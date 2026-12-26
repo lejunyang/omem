@@ -71,6 +71,8 @@
     "vue-tsc": "3.1.4"
   },
   "files": [
+    "drivers/mysql/package.json",
+    "drivers/mysql/package-lock.json",
     "drivers/postgres/package.json",
     "drivers/postgres/package-lock.json",
     "dist/drivers/postgres/baseline-check.json",
@@ -85,6 +87,8 @@
     "dist/src/**/plugin/skills/**/*.md",
     "dist/schema/mysql/columns.json",
     "dist/schema/postgres/columns.json",
+    "schema/mysql/*.sql",
+    "schema/mysql/migrations/*.sql",
     "schema/postgres/*.sql",
     "schema/postgres/migrations/*.sql",
     "dist/packages/plugin-sdk/telemetry.js",

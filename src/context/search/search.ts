@@ -1,6 +1,6 @@
 import { seqMap } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
-import { all, one, dbTurn } from "../../core/db.ts";
+import { all, one, dbTurn, dbBackend } from "../../core/db.ts";
 import { queryTerms, terms } from "./tokenize.ts";
 import { matchedAsk } from "./asks.ts";
 import { nearOwners } from "./vectors/near.ts";
@@ -23,7 +23,7 @@ import { recordCandidates, searchAside, searchResultRef, unopenedWikiPages } fro
 import { entryScope, projectEntryHits } from "./entry-hits.ts";
 import { andNot, searchOff, sourceColumns, type SearchOff } from "./context-off.ts";
 import { closedClassOf } from "../../kernel/modules/context-classes.ts";
-import { now } from "../../core/util.ts";
+import { HttpError, now } from "../../core/util.ts";
 
 export type HitType = "chunk" | "page" | "memory" | "symbol" | "requirement";
 export type Hit = {
@@ -333,6 +333,7 @@ async function hydrateRoute(app: App, query: string, opts: SearchOptions, route:
 }
 
 export async function search(app: App, query: string, opts: SearchOptions): Promise<Hit[]> {
+  if (dbBackend(app.db) === "mysql") throw new HttpError(409, "MySQL 还没接上全文和向量检索");
   if (opts.record === false) return searchInner(app, query, opts);
   let from: Candidate[] = [];
   const hits = await traceSearch(app, query, opts.spaces, () => searchInner(app, query, opts, (list) => { from = list; }));

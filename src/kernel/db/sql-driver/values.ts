@@ -4,9 +4,9 @@ import type { Parameter } from "../sql-dialect/index.ts";
 import type { Column, WireValue } from "./types.ts";
 import { SqlDriverError } from "./errors.ts";
 
-export function safeInteger(value: number | bigint | string): number {
+export function safeInteger(value: number | bigint | string, backend = "PostgreSQL"): number {
   const n = typeof value === "string" ? BigInt(value) : value;
-  if (n > Number.MAX_SAFE_INTEGER || n < Number.MIN_SAFE_INTEGER || typeof n === "number" && !Number.isSafeInteger(n)) throw new SqlDriverError("range");
+  if (n > Number.MAX_SAFE_INTEGER || n < Number.MIN_SAFE_INTEGER || typeof n === "number" && !Number.isSafeInteger(n)) throw new SqlDriverError("range", {}, backend);
   return Number(n);
 }
 /**

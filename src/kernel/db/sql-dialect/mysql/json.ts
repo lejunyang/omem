@@ -23,6 +23,7 @@ export function jsonType(raw: string) {
 
 // JSON_TABLE 展开键，再取原值。对象的键和数组的下标分别处理，避免把对象当单元素数组。
 export function each(doc: string, path: string) {
+  // _doc 加 limit 1 让 MySQL 8.0 先取绑定值。重复引用同一个 CTE 时，合并派生表会丢掉参数。
   const root = path === "'$'" ? `cast(${doc} as json)` : `${native.json_extract}(${doc},${path})`;
   const key = "if(obj,member_name,cast(n-1 as char))";
   const field = `if(obj,concat('.',${native.json_quote}(member_name) collate utf8mb4_0900_bin),if(arr,concat('[',n-1,']'),''))`;
@@ -31,7 +32,7 @@ export function each(doc: string, path: string) {
     concat(${path},if(obj and member_name regexp '^[A-Za-z][A-Za-z0-9]*$',concat('.',member_name),${field})) as fullkey,${path} as path,cast(v as char) as __json,
     if(obj,${native.json_quote}(member_name) collate utf8mb4_0900_bin,if(arr,cast(n-1 as char),null)) as __key,
     if(${native.json_type}(v) collate utf8mb4_0900_bin in ('ARRAY','OBJECT'),null,cast(v as char)) as __atom
-    from (select ${root} as d) as _doc
+    from (select ${root} as d limit 1) as _doc
     join lateral (select ${native.json_type}(d) collate utf8mb4_0900_bin='OBJECT' obj,${native.json_type}(d) collate utf8mb4_0900_bin='ARRAY' arr) as _kind
     join ${native.json_table}(if(obj,${native.json_keys}(d),d),'$[*]' columns(n for ordinality,member_name longtext path '$')) as _keys
     join lateral (select ${native.json_extract}(d,concat('$',${field})) v) as _item where d is not null)`;

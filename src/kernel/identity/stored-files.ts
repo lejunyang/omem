@@ -15,7 +15,7 @@ async function ensureFileRefs(app: App) {
   if (backfills.has(app)) return backfills.get(app);
   const entry = new URL(import.meta.url.endsWith(".ts") ? "../db/file-refs-worker.ts" : "../db/file-refs-worker.js", import.meta.url);
   const job = new Promise<void>((resolve, reject) => {
-    const worker = new Worker(entry, { workerData: dbBackend(app.db) === "postgres" ? databaseTarget(app) : join(app.home, "omem.db") });
+    const worker = new Worker(entry, { workerData: dbBackend(app.db) !== "sqlite" ? databaseTarget(app) : join(app.home, "omem.db") });
     worker.once("error", reject);
     worker.once("exit", code => code ? reject(new Error("存储文件归属索引未完成")) : resolve());
   }).finally(() => backfills.delete(app));

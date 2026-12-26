@@ -1,9 +1,11 @@
 import { sqlDriverDb, type Db } from "../../../core/db.ts";
 import type { Config } from "../../../core/config.ts";
-import { databaseSelection, postgresOptions } from "./config.ts";
-import { driverDirectory, inspectDriver } from "./dependencies.ts";
+import { databaseSelection, mysqlOptions, postgresOptions } from "./config.ts";
+import { driverDirectory, inspectDriver, mysqlManifest } from "./dependencies.ts";
+import { MysqlDriver } from "./mysql-driver.ts";
+import { mysqlVersion } from "./mysql-schema.ts";
 import { PostgresDriver } from "./index.ts";
-import { checkSchemaVersion, readSchemaState, DatabaseVersionError } from "./schema.ts";
+import { checkModuleVersions, requiredVersion, checkSchemaVersion, readSchemaState, DatabaseVersionError } from "./schema.ts";
 
 /** The selected external database cannot be used: the service stops instead of falling back to SQLite. */
 export class DatabaseStartError extends Error {
@@ -49,3 +51,24 @@ export async function openPostgres(home: string, config: Pick<Config, "database"
 }
 
 export function selectedBackend(config: Pick<Config, "database">) { return databaseSelection(config.database).backend; }
+
+export function mysqlDriver(home: string, config: Pick<Config, "database">, opts: { readOnly?: boolean } = {}) {
+  const dir = driverDirectory(home, process.env, mysqlManifest), check = inspectDriver(dir, mysqlManifest);
+  if (!check.ready) throw new DatabaseStartError(`选了 MySQL，但驱动依赖没有装好，${check.message}`);
+  const { connection, deadlineMillis } = mysqlOptions(config.database, home);
+  return new MysqlDriver({ dir, connection: { ...connection, readOnly: opts.readOnly }, deadlineMillis });
+}
+export async function openMysqlDb(home: string, config: Pick<Config, "database">, opts: { readOnly?: boolean } = {}) {
+  const driver = mysqlDriver(home, config, opts);
+  try {
+    const { version } = await mysqlVersion(driver);
+    if (version !== requiredVersion()) throw new Error(version === undefined ? "请运行 omem setup database --init"
+      : `MySQL 结构版本 ${version}，需要 ${requiredVersion()}，${version < requiredVersion() ? "请运行 omem setup database --migrate" : "请升级 omem"}`);
+    const versions = await driver.native("select module,version from omem_module_versions", []);
+    checkModuleVersions(Object.fromEntries(versions.map(r => [String(r.module), Number(r.version)])), false, "MySQL");
+    return sqlDriverDb(driver);
+  } catch (error) {
+    await driver.close();
+    throw new DatabaseStartError(`MySQL 启动检查失败，${(error as Error).message}。请运行 omem setup database --check`);
+  }
+}
