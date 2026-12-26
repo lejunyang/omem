@@ -7,54 +7,54 @@ import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { all, one, run, tx } from "../../../src/core/db.ts";
 import { cleanupIncidents, INCIDENT_LIMIT, incidentQuery, installIncidentHandlers, listIncidents, recordIncident } from "../../../src/kernel/base/diagnostics/incidents.ts";
 import { troubleSignature } from "../../../src/kernel/base/diagnostics/incident-text.ts";
-let app: ReturnType<typeof testApp>;
-beforeEach(() => { app = testApp(); });
+let app: Awaited<ReturnType<typeof testApp>>;
+beforeEach(async () => { app = await testApp(); });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); app.db.close(); });
 const failure = { area: "tool" as const, code: "failed", severity: "error" as const, message: "failed request 123456789" };
-it("merges cleaned fingerprints within ten minutes and separates areas, codes and windows", () => {
+it("merges cleaned fingerprints within ten minutes and separates areas, codes and windows", async () => {
   vi.useFakeTimers();
-  const first = recordIncident(app, failure)!;
+  const first = (await recordIncident(app, failure))!;
   vi.advanceTimersByTime(9 * 60_000);
-  expect(recordIncident(app, { ...failure, message: "failed request 987654321" })).toMatchObject({ id: first.id, count: 2, firstAt: first.firstAt });
-  recordIncident(app, { ...failure, area: "host" });
-  recordIncident(app, { ...failure, code: "other" });
+  expect(await recordIncident(app, { ...failure, message: "failed request 987654321" })).toMatchObject({ id: first.id, count: 2, firstAt: first.firstAt });
+  await recordIncident(app, { ...failure, area: "host" });
+  await recordIncident(app, { ...failure, code: "other" });
   vi.advanceTimersByTime(11 * 60_000);
-  expect(recordIncident(app, failure)?.id).not.toBe(first.id);
-  expect(listIncidents(app, incidentQuery.parse({ area: "tool", limit: 2 }), "owner")).toHaveLength(2);
-  expect(listIncidents(app, incidentQuery.parse({ since: new Date().toISOString() }), "owner")).toHaveLength(1);
+  expect((await recordIncident(app, failure))?.id).not.toBe(first.id);
+  expect(await listIncidents(app, incidentQuery.parse({ area: "tool", limit: 2 }), "owner")).toHaveLength(2);
+  expect(await listIncidents(app, incidentQuery.parse({ since: new Date().toISOString() }), "owner")).toHaveLength(1);
 });
-it("同类故障按原运行分别统计，筛选权限后再取最近一条", () => {
-  const userId = createUser(app, { id: "reader", name: "小林" }).id;
+it("同类故障按原运行分别统计，筛选权限后再取最近一条", async () => {
+  const userId = (await createUser(app, { id: "reader", name: "小林" })).id;
   const spaceId = personalSpaceId(userId);
-  const own = createRun(app, { userId: "owner", kind: "ask", title: "自用任务", spaceId: "personal", input: { spaces: ["personal"] } });
-  const other = createRun(app, { userId, kind: "ask", title: "个人任务", spaceId });
-  const visible = recordIncident(app, { ...failure, message: "自用报错", fingerprint: "same", runId: own.id })!;
-  recordIncident(app, { ...failure, message: "成员报错", fingerprint: "same", runId: other.id });
-  recordIncident(app, { ...failure, message: "空间报错", spaceId });
-  run(app.db, "update incidents set last_at=? where id=?", new Date(Date.now() - 10_000).toISOString(), visible.id);
+  const own = await createRun(app, { userId: "owner", kind: "ask", title: "自用任务", spaceId: "personal", input: { spaces: ["personal"] } });
+  const other = await createRun(app, { userId, kind: "ask", title: "个人任务", spaceId });
+  const visible = (await recordIncident(app, { ...failure, message: "自用报错", fingerprint: "same", runId: own.id }))!;
+  await recordIncident(app, { ...failure, message: "成员报错", fingerprint: "same", runId: other.id });
+  await recordIncident(app, { ...failure, message: "空间报错", spaceId });
+  await run(app.db, "update incidents set last_at=? where id=?", new Date(Date.now() - 10_000).toISOString(), visible.id);
   app.config.members.ownerSeesPersonal = false;
-  expect(listIncidents(app, { area: "tool", limit: 1 }, "owner")).toMatchObject([{ message: "自用报错", count: 1 }]);
-  expect(listIncidents(app, { area: "tool", limit: 10 }, "reader").map(r => r.message).sort()).toEqual(["成员报错", "空间报错"].sort());
+  expect(await listIncidents(app, { area: "tool", limit: 1 }, "owner")).toMatchObject([{ message: "自用报错", count: 1 }]);
+  expect((await listIncidents(app, { area: "tool", limit: 10 }, "reader")).map(r => r.message).sort()).toEqual(["成员报错", "空间报错"].sort());
   app.config.members.ownerSeesPersonal = true;
-  expect(listIncidents(app, { area: "tool", limit: 10 }, "owner")).toHaveLength(3);
+  expect(await listIncidents(app, { area: "tool", limit: 10 }, "owner")).toHaveLength(3);
 });
 
-it("keeps at most twenty thousand rows and expires rows after ninety days", () => {
+it("keeps at most twenty thousand rows and expires rows after ninety days", async () => {
   const past = new Date(Date.now() - 91 * 86400_000).toISOString();
-  tx(app.db, () => {
+  await tx(app.db, () => {
     const insert = app.db.prepare("insert into incidents(id,area,code,severity,message,fingerprint,first_at,last_at) values(?,'host','test','warn','test',?,?,?)");
     for (let i = 0; i < INCIDENT_LIMIT; i++) insert.run(String(i), String(i), past, past);
   });
-  recordIncident(app, failure);
-  expect(one<{ n: number }>(app.db, "select count(*) n from incidents")?.n).toBe(INCIDENT_LIMIT);
-  run(app.db, "update incidents set last_at=? where id='7'", new Date(Date.now() - 80 * 86400_000).toISOString());
-  cleanupIncidents(app);
-  expect(all(app.db, "select id from incidents")).toHaveLength(2);
+  await recordIncident(app, failure);
+  expect((await one<{ n: number }>(app.db, "select count(*) n from incidents"))?.n).toBe(INCIDENT_LIMIT);
+  await run(app.db, "update incidents set last_at=? where id='7'", new Date(Date.now() - 80 * 86400_000).toISOString());
+  await cleanupIncidents(app);
+  expect(await all(app.db, "select id from incidents")).toHaveLength(2);
 });
-it("does not throw when recording fails or install handlers in tests", () => {
+it("does not throw when recording fails or install handlers in tests", async () => {
   const errors = vi.spyOn(console, "error").mockImplementation(() => {});
-  run(app.db, "drop table incidents");
-  expect(() => recordIncident(app, failure)).not.toThrow();
+  await run(app.db, "drop table incidents");
+  await expect((() => recordIncident(app, failure))()).resolves.not.toThrow();
   expect(errors).toHaveBeenCalledTimes(1);
   const count = process.listenerCount("uncaughtException");
   installIncidentHandlers(app);
@@ -66,7 +66,7 @@ it("cleans paths, tokens and identifiers in the shared error signature", () => {
   expect(text).not.toContain("TOKEN_MARKER");
   expect(text).not.toContain("123456789");
 });
-it.each(["setImmediate(() => { throw new Error('fixture uncaught'); })", "Promise.reject(new Error('fixture rejection'))"])("records process failures without changing exit: %s", (failure) => {
+it.each(["setImmediate(() => { throw new Error('fixture uncaught'); })", "Promise.reject(new Error('fixture rejection'))"])("records process failures without changing exit: %s", async (failure) => {
   const root = fileURLToPath(new URL("../../../", import.meta.url));
   const env: NodeJS.ProcessEnv = { ...process.env, NODE_ENV: "production" }; delete env.VITEST;
   const result = spawnSync(process.execPath, ["--input-type=module", "-e", `
@@ -77,7 +77,7 @@ it.each(["setImmediate(() => { throw new Error('fixture uncaught'); })", "Promis
     ${failure};
   `], { cwd: root, env: { ...env, INCIDENT_TEST_HOME: app.home }, encoding: "utf8" });
   expect(result.status, result.stderr).toBe(1);
-  expect(all(app.db, "select area,code,severity from incidents")).toEqual([{
+  expect(await all(app.db, "select area,code,severity from incidents")).toEqual([{
     area: "host", code: failure.startsWith("setImmediate") ? "uncaught" : "unhandled-rejection", severity: failure.startsWith("setImmediate") ? "fatal" : "error",
   }]);
 });

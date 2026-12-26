@@ -1,5 +1,6 @@
+import { seqFilter, seqFlatMap, seqMap } from "../../../../core/seq.ts";
 import type { App } from "../../../../core/app.ts";
-import { all, tx } from "../../../../core/db.ts";
+import { all, tx, dbTurn } from "../../../../core/db.ts";
 import { json, sameJson } from "../../../../core/util.ts";
 import { extensions } from "../../../../kernel/modules/extension-points.ts";
 import { pluginObjectKind } from "../../../../kernel/modules/plugins/catalog/objects.ts";
@@ -17,7 +18,7 @@ import { endSignals, NOTHING, ruleOf, sameSignal, saveSignals, stillGiven, store
 declare module "../../../../kernel/modules/extension-points.ts" {
   interface ExtensionPoints {
     /** 一件需求这一轮新出现的提醒，一轮每件最多说一次；还在的、消失的不说。推送从这里知道（docs/v2/loops/team-tracking.md 5.1）。 */
-    signalsAppeared: (app: App, appeared: { spaceId: string; itemId: string; signals: Signal[] }) => void;
+    signalsAppeared: (app: App, appeared: { spaceId: string; itemId: string; signals: Signal[] }) => unknown;
   }
 }
 
@@ -33,13 +34,13 @@ export function assessedIn(signals: string): Assessed[] {
 type Found = Omit<KeptSignal, "since" | "seen"> & { since?: string };
 
 /** 插件给这件需求的提醒，去掉团队关掉的和插件已经不再给的。 */
-function fromPlugins(app: App, f: Facts, off: string[], assessed: Map<string, Assessed[]>, names: Map<string, string>, matcher: (plugin: string) => Matcher): Found[] {
-  return f.row.objects.flatMap(o => {
+async function fromPlugins(app: App, f: Facts, off: string[], assessed: Map<string, Assessed[]>, names: Map<string, string>, matcher: (plugin: string) => Matcher | Promise<Matcher>): Promise<Found[]> {
+  return seqFlatMap(f.row.objects, async o => {
     const def = pluginObjectKind(o.kind), got = assessed.get(o.id)?.find(a => a.item === f.row.item.id);
     if (!def?.assess || !got) return [];
-    return (got.list ?? []).filter(s => !off.includes(`${def.plugin}:${s.id}`)).map(s => ({
+    return seqMap((got.list ?? []).filter(s => !off.includes(`${def.plugin}:${s.id}`)), async s => ({
       key: `${def.plugin}:${s.id}`, object: o.id, name: def.signals![s.id], label: s.label ?? def.signals![s.id], detail: s.detail ?? null, tone: s.tone ?? "warn", source: names.get(def.plugin) ?? def.plugin,
-      people: s.people?.length ? s.people.map(p => ({ id: p.id, name: personName(p), userId: matcher(def.plugin)(p) })) : whom(f, { who: "stage" }, o.stages),
+      people: s.people?.length ? await seqMap(s.people, async p => ({ id: p.id, name: personName(p), userId: (await matcher(def.plugin))(p) })) : whom(f, { who: "stage" }, o.stages),
       evidence: s.evidence ?? [], ...(s.since ? { since: s.since } : {}),
     }));
   });
@@ -72,16 +73,16 @@ function fromTeam(app: App, f: Facts, { own }: Standards, old: Stored): Found[] 
 
 const quoted = (list: Pick<Signal, "label">[]) => list.map(s => `「${s.label}」`).join("");
 /** 把一件需求现在的提醒存下来。新出现和没有了的合成时间线上的一条；只是说明变了不写。 */
-function settle(app: App, spaceId: string, itemId: string, next: Found[], old: Stored, at: string, given: (s: KeptSignal) => boolean) {
+async function settle(app: App, spaceId: string, itemId: string, next: Found[], old: Stored, at: string, given: (s: KeptSignal) => boolean) {
   const signals = next.map((s): KeptSignal => { const was = old.signals.find(o => sameSignal(o, s)); return { ...s, since: was?.since ?? s.since ?? at, seen: was?.seen ?? at }; });
   if (sameJson(signals, old.signals)) return;
   const fresh = signals.filter(s => !old.signals.some(o => sameSignal(o, s))), gone = old.signals.filter(o => !signals.some(s => sameSignal(o, s)));
-  tx(app.db, () => {
-    saveSignals(app, itemId, { ...old, signals, past: endSignals(old.past, gone, at, given) }, at);
-    if (fresh.length || gone.length) addItemEvent(app, itemId, "updated", [fresh.length && `有提醒${quoted(fresh)}`, gone.length && `提醒${quoted(gone)}没有了`].filter(Boolean).join("；"), "host");
+  await tx(app.db, async () => {
+    await saveSignals(app, itemId, { ...old, signals, past: endSignals(old.past, gone, at, given) }, at);
+    if (fresh.length || gone.length) await addItemEvent(app, itemId, "updated", [fresh.length && `有提醒${quoted(fresh)}`, gone.length && `提醒${quoted(gone)}没有了`].filter(Boolean).join("；"), "host");
   });
-  if (fresh.length || gone.length) app.emit({ type: "changed", entity: "item", id: itemId, spaceId });
-  if (fresh.length) for (const told of extensions("signalsAppeared")) told(app, { spaceId, itemId, signals: fresh });
+  if (fresh.length || gone.length) await app.emit({ type: "changed", entity: "item", id: itemId, spaceId });
+  if (fresh.length) for (const told of extensions("signalsAppeared")) await told(app, { spaceId, itemId, signals: fresh });
 }
 
 const ASKING = 4;
@@ -90,31 +91,31 @@ const ASKING = 4;
  * 问模型要一会儿，设置可能改过，问完按现在的设置算。
  */
 export async function refreshSignals(app: App, spaceId: string, { ask = true, now = new Date() } = {}) {
-  const facts = spaceFacts(app, spaceId, now);
+  const facts = await spaceFacts(app, spaceId, now);
   if (ask) {
-    const { own } = trackingOf(app, spaceId).standards, old = storedSignals(app, spaceId);
-    const due = facts.filter(f => f.basis.some(o => !o.final) && f.basis.every(o => o.readAt && !o.unreadable) && askDue(app, f, own, (old.get(f.row.item.id) ?? NOTHING).judged, now));
-    await Promise.all(Array.from({ length: ASKING }, async () => {
+    const { own } = (await trackingOf(app, spaceId)).standards, old = await storedSignals(app, spaceId);
+    const due = await seqFilter(facts, async f => f.basis.some(o => !o.final) && f.basis.every(o => o.readAt && !o.unreadable) && await askDue(app, f, own, (old.get(f.row.item.id) ?? NOTHING).judged, now));
+    await Promise.all(Array.from({ length: ASKING }, async () => dbTurn(async () => {
       for (let f = due.shift(); f; f = due.shift()) {
         const id = f.row.item.id, judged = await askStandards(app, f, own, (old.get(id) ?? NOTHING).judged, now);
-        saveSignals(app, id, { ...(storedSignals(app, spaceId).get(id) ?? NOTHING), judged }, now.toISOString());
+        await saveSignals(app, id, { ...((await storedSignals(app, spaceId)).get(id) ?? NOTHING), judged }, now.toISOString());
       }
-    }));
+    })));
   }
   const { findPlugin } = await import("../../../../kernel/modules/plugins/registry.ts");
-  const { standards } = trackingOf(app, spaceId), stored = storedSignals(app, spaceId), at = now.toISOString();
+  const { standards } = await trackingOf(app, spaceId), stored = await storedSignals(app, spaceId), at = now.toISOString();
   const names = new Map<string, string>(), matchers = new Map<string, Matcher>();
   for (const f of facts) for (const o of f.row.objects) { const plugin = o.kind.split(":")[0]; names.set(plugin, findPlugin(plugin)?.manifest.name ?? plugin); }
-  const matcher = (plugin: string) => matchers.get(plugin) ?? matchers.set(plugin, peopleMatcher(app, spaceId, plugin)).get(plugin)!;
-  const assessed = new Map(all<{ id: string; signals: string }>(app.db, `select distinct o.id,o.signals from flow_objects o join item_materials m on m.ref=o.id and m.kind='object' join items i on i.id=m.item_id
-    where i.space_id=? and o.signals<>'{}'`, spaceId).map(o => [o.id, assessedIn(o.signals)]));
+  const matcher = async (plugin: string) => matchers.get(plugin) ?? matchers.set(plugin, await peopleMatcher(app, spaceId, plugin)).get(plugin)!;
+  const assessed = new Map((await all<{ id: string; signals: string }>(app.db, `select distinct o.id,o.signals from flow_objects o join item_materials m on m.ref=o.id and m.kind='object' join items i on i.id=m.item_id
+    where i.space_id=? and o.signals<>'{}'`, spaceId)).map(o => [o.id, assessedIn(o.signals)]));
   const given = stillGiven(standards);
   for (const f of facts) {
     const id = f.row.item.id, old = stored.get(id) ?? NOTHING;
-    settle(app, spaceId, id, [...once(fromPlugins(app, f, standards.off, assessed, names, matcher), f.row.objects, old.signals), ...fromTeam(app, f, standards, old)], old, at, given);
+    await settle(app, spaceId, id, [...once(await fromPlugins(app, f, standards.off, assessed, names, matcher), f.row.objects, old.signals), ...fromTeam(app, f, standards, old)], old, at, given);
   }
   // 结束了的、不再挂着单子的需求没有提醒，也不用再说一声。
-  for (const [id, old] of stored) if (old.signals.length && !facts.some(f => f.row.item.id === id)) saveSignals(app, id, { ...old, signals: [], past: endSignals(old.past, old.signals, at, given) }, at);
+  for (const [id, old] of stored) if (old.signals.length && !facts.some(f => f.row.item.id === id)) await saveSignals(app, id, { ...old, signals: [], past: endSignals(old.past, old.signals, at, given) }, at);
 }
 
 const active = new WeakMap<App, Promise<void>>();
@@ -123,11 +124,11 @@ export function signalRound(app: App, now = new Date()): Promise<void> {
   if (!moduleEnabled("tracking")) return Promise.resolve();
   const running = active.get(app);
   if (running) return running;
-  const p = (async () => {
-    const spaces = all<{ id: string; ready: number }>(app.db, `select i.space_id id, max(case when o.signals<>'{}' or s.item_id is not null then 1 else 0 end) ready
+  const p = dbTurn(async () => {
+    const spaces = await all<{ id: string; ready: number }>(app.db, `select i.space_id id, max(case when o.signals<>'{}' or s.item_id is not null then 1 else 0 end) ready
       from items i join item_materials m on m.item_id=i.id and m.kind='object' join flow_objects o on o.id=m.ref left join item_signals s on s.item_id=i.id group by i.space_id`);
-    for (const s of spaces) if (s.ready || trackingOf(app, s.id).standards.own.length) await refreshSignals(app, s.id, { now });
-  })().finally(() => { if (active.get(app) === p) active.delete(app); });
+    for (const s of spaces) if (s.ready || (await trackingOf(app, s.id)).standards.own.length) await refreshSignals(app, s.id, { now });
+  }).finally(() => { if (active.get(app) === p) active.delete(app); });
   active.set(app, p);
   return p;
 }

@@ -31,7 +31,7 @@ const output = z.object({
   }
 });
 const upkeep = z.object({ everyDays: z.int().positive().max(3650).optional(), onSourcesChanged: z.boolean().optional() });
-type Context = (app: App, user: string, space: string, signal: AbortSignal) => CallContext;
+type Context = (app: App, user: string, space: string, signal: AbortSignal) => CallContext | Promise<CallContext>;
 type Entry<T> = { plugin: string; version: string | null; spaces: string[]; context: Context; def: T };
 const parsers = new Map<string, Entry<SourceParser> & { errors: Map<string, { user: string; message: string }> }>();
 const kinds = new Map<string, Entry<WikiPageKind> & { checkFailed?: boolean }>();
@@ -104,7 +104,7 @@ export async function parseSource(app: App, space: string, user: string, key: st
   if (!entry || !available(entry, space)) throw new HttpError(422, "没有能读这种格式的解析器");
   if (input.bytes.length > MAX_INPUT) throw new HttpError(413, "解析输入超过 200 MiB");
   const timeout = AbortSignal.timeout(15000);
-  const ctx = entry.context(app, user, space, signal ? AbortSignal.any([signal, timeout]) : timeout);
+  const ctx = await entry.context(app, user, space, signal ? AbortSignal.any([signal, timeout]) : timeout);
   try {
     const result = output.parse(await untilAbort(ctx.signal, () => entry.def.parse(ctx, input)));
     return { ...result, parser: { id: key, version: entry.version } };
@@ -146,7 +146,7 @@ export async function checkKind(app: App, space: string, user: string, kind: str
   const entry = pageKind(space, kind);
   const check = entry?.def.check;
   if (!entry || !check) return [];
-  const ctx = entry.context(app, user, space, AbortSignal.timeout(15000));
+  const ctx = await entry.context(app, user, space, AbortSignal.timeout(15000));
   try {
     const found = issues.parse(await untilAbort(ctx.signal, () => check(ctx, page)));
     entry.checkFailed = false;

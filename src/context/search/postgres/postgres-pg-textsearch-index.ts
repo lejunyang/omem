@@ -11,35 +11,35 @@ export const PG_TEXTSEARCH_SLOW_QUERIES_RESOLVED = true;
 export class PostgresPgTextsearchIndex implements TextIndexBackend {
   readonly db: Db;
   constructor(db: Db) { this.db = db; }
-  create(kind: TextKind) { exec(this.db, pgTextsearchDdl(kind)); }
-  put(kind: TextKind, records: TextRecord[]) {
+  async create(kind: TextKind) { await exec(this.db, pgTextsearchDdl(kind)); }
+  async put(kind: TextKind, records: TextRecord[]) {
     if (!records.length) return;
-    withinTx(this.db, () => {
+    await withinTx(this.db, async () => {
       const insert = stmt(this.db, `insert into ${pgTextsearchTables[kind]}(id,space_id,content,title_chars) values(?,?,?,?)
         on conflict(id) do update set space_id=excluded.space_id,content=excluded.content,title_chars=excluded.title_chars`);
       for (const record of records) {
         const title = record.titleTerms.join(" ");
-        insert.run(kind === "chunk" ? Number(record.id) : record.id, record.spaceId, title + " " + record.bodyTerms.join(" "), [...title].length);
+        await insert.run(kind === "chunk" ? Number(record.id) : record.id, record.spaceId, title + " " + record.bodyTerms.join(" "), [...title].length);
       }
     });
   }
-  remove(kind: TextKind, ids: string[]) {
+  async remove(kind: TextKind, ids: string[]) {
     if (!ids.length) return;
-    withinTx(this.db, () => {
+    await withinTx(this.db, async () => {
       const remove = stmt(this.db, `delete from ${pgTextsearchTables[kind]} where id=?`);
-      for (const id of ids) remove.run(kind === "chunk" ? Number(id) : id);
+      for (const id of ids) await remove.run(kind === "chunk" ? Number(id) : id);
     });
   }
-  owners(kind: TextKind, after: string, limit: number, mapped: boolean): TextOwner[] {
+  async owners(kind: TextKind, after: string, limit: number, mapped: boolean): Promise<TextOwner[]> {
     return postgresTextOwners(this.db, pgTextsearchTables[kind], kind, after, limit, mapped);
   }
-  query<K extends TextKind>(kind: K, args: TextQuery): TextMatch<K>[] {
+  async query<K extends TextKind>(kind: K, args: TextQuery): Promise<TextMatch<K>[]> {
     if (postgresTextEmpty(kind, args)) return [];
     const { sql, params } = this.queryPlan(kind, args);
-    return withinTx(this.db, () => {
+    return withinTx(this.db, async () => {
       // The extension's text @@ operator rechecks with the connection's text configuration.
-      exec(this.db, "set local default_text_search_config='simple'");
-      const rows = all<TextData[K] & { text_score: number }>(this.db, sql, ...params);
+      await exec(this.db, "set local default_text_search_config='simple'");
+      const rows = await all<TextData[K] & { text_score: number }>(this.db, sql, ...params);
       return postgresTextMatches<K>(rows.map(row => ({ ...row, text_score: 0 - row.text_score })));
     });
   }

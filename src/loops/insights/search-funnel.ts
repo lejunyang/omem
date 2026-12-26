@@ -17,10 +17,10 @@ const INVENTORY = `inventory as materialized (
 ), visible as materialized (select * from inventory where (:spaces is null or space_id in (select value from json_each(:spaces))))`;
 
 /** Counts distinct extant objects, with activity during [from,to), and lifetime first-hit observations. */
-export function searchFunnel(app: App, o: SearchRange): SearchFunnel {
+export async function searchFunnel(app: App, o: SearchRange): Promise<SearchFunnel> {
   const params = { from: o.from, to: o.to, spaces: o.spaces === null ? null : JSON.stringify(o.spaces), user: o.userId ?? null, old: new Date(Date.parse(o.to) - 14 * 86400_000).toISOString() };
   const window = "l.at >= :from and l.at < :to and l.purpose = 'answer' and (:user is null or l.user_id = :user)";
-  const rows = all(app.db, `with ${INVENTORY},
+  const rows = await all(app.db, `with ${INVENTORY},
     hits as materialized (select distinct json_extract(h.value,'$.ref') ref from search_log l, json_each(l.results) h where ${window}),
     opens as materialized (select distinct h.value ref from search_log l, json_each(l.opened) h where ${window} and l.opened != '[]'),
     cites as materialized (select distinct h.value ref from search_log l, json_each(l.cited) h where ${window} and l.cited != '[]')
@@ -30,10 +30,10 @@ export function searchFunnel(app: App, o: SearchRange): SearchFunnel {
     left join search_seen s on s.ref = v.ref and s.first_at < :to group by v.kind`, params) as (FunnelCounts & { kind: FunnelKind })[];
   const byKind = Object.fromEntries((["page", "memory", "definition"] as const).map(k => [k, { total: 0, found: 0, opened: 0, cited: 0, neverFound: 0 }])) as Record<FunnelKind, FunnelCounts>;
   for (const { kind, ...counts } of rows) byKind[kind] = counts;
-  const neverFound = all(app.db, `with ${INVENTORY} select v.kind, v.ref, v.title, v.writtenAt from visible v
+  const neverFound = await all(app.db, `with ${INVENTORY} select v.kind, v.ref, v.title, v.writtenAt from visible v
     left join search_seen s on s.ref = v.ref and s.first_at < :to where v.writtenAt < :old and s.ref is null
     order by v.writtenAt, v.ref limit 50`, { to: params.to, spaces: params.spaces, old: params.old }) as NeverFound[];
-  const firstAt = one<{ at: string | null }>(app.db, "select min(first_at) at from search_seen")!.at;
+  const firstAt = (await one<{ at: string | null }>(app.db, "select min(first_at) at from search_seen"))!.at;
   return { from: o.from, to: o.to, byKind, neverFound, observation: { firstAt, retentionDays: 30 } };
 }
 
@@ -44,25 +44,25 @@ const MISS_RUNS = `logs as materialized (select id, at, run_id, query, opened, o
 export type SearchMissSummary = { searches: number; unopened: number; unopenedRate: number | null; runs: number; unopenedRuns: number; tasks: { total: number; unfinished: number; corrected: number; supplement: number } };
 
 /** A missed run opened nothing in any retained search, including searches just outside the selected period. */
-export function searchMissSummary(app: App, o: Pick<SearchRange, "from" | "to" | "userId">): SearchMissSummary {
+export async function searchMissSummary(app: App, o: Pick<SearchRange, "from" | "to" | "userId">): Promise<SearchMissSummary> {
   const params = { from: o.from, to: o.to, user: o.userId ?? null };
-  const counts = one(app.db, `with ${MISS_RUNS} select count(*) searches, coalesce(sum(opened = '[]' and opened_other = 0),0) unopened,
+  const counts = await one(app.db, `with ${MISS_RUNS} select count(*) searches, coalesce(sum(opened = '[]' and opened_other = 0),0) unopened,
     count(distinct run_id) runs, (select count(*) from miss_runs) unopenedRuns from logs`, params) as Omit<SearchMissSummary, "unopenedRate" | "tasks">;
-  const tasks = one(app.db, `with ${MISS_RUNS} select count(*) total, coalesce(sum(outcome = 'unfinished'),0) unfinished,
+  const tasks = await one(app.db, `with ${MISS_RUNS} select count(*) total, coalesce(sum(outcome = 'unfinished'),0) unfinished,
     coalesce(sum(corrections > 0),0) corrected, coalesce(sum(supplements > 0),0) supplement from reply_tasks
     where id in (select task_id from reply_outcomes where run_id in (select run_id from miss_runs))`, params) as SearchMissSummary["tasks"];
   return { ...counts, unopenedRate: counts.searches ? counts.unopened / counts.searches : null, tasks };
 }
 
 export type SearchMiss = { id: string; runId: string; query: string; at: string; wholeRun: boolean; tasks: { id: string; title: string; outcome: string; corrections: number; supplements: number }[] };
-export function searchMisses(app: App, o: { from: string; to: string; limit?: number }) {
+export async function searchMisses(app: App, o: { from: string; to: string; limit?: number }) {
   const limit = Math.min(o.limit ?? 50, 200);
-  const rows = all(app.db, `with ${MISS_RUNS} select id, run_id runId, query, at, run_id in (select run_id from miss_runs) wholeRun
+  const rows = await all(app.db, `with ${MISS_RUNS} select id, run_id runId, query, at, run_id in (select run_id from miss_runs) wholeRun
     from logs where opened = '[]' and opened_other = 0 order by at desc, id limit :limit`, { from: o.from, to: o.to, user: null, limit }) as (Omit<SearchMiss, "tasks" | "wholeRun"> & { wholeRun: number })[];
   const ids = JSON.stringify([...new Set(rows.map(r => r.runId))]);
-  const tasks = all<{ id: string; runId: string; title: string; outcome: string; corrections: number; supplements: number }>(app.db,
+  const tasks = await all<{ id: string; runId: string; title: string; outcome: string; corrections: number; supplements: number }>(app.db,
     "select distinct t.id, o.run_id runId, t.title, t.outcome, t.corrections, t.supplements from reply_outcomes o join reply_tasks t on t.id = o.task_id where o.run_id in (select value from json_each(?))", ids);
   const byRun = new Map<string, SearchMiss["tasks"]>();
   for (const { runId, ...task } of tasks) { const list = byRun.get(runId) ?? []; list.push(task); byRun.set(runId, list); }
-  return { from: o.from, to: o.to, summary: searchMissSummary(app, o), candidates: rows.map(r => ({ ...r, wholeRun: !!r.wholeRun, tasks: byRun.get(r.runId) ?? [] })) };
+  return { from: o.from, to: o.to, summary: await searchMissSummary(app, o), candidates: rows.map(r => ({ ...r, wholeRun: !!r.wholeRun, tasks: byRun.get(r.runId) ?? [] })) };
 }

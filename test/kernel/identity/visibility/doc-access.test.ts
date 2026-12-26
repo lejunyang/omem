@@ -30,20 +30,20 @@ afterEach(async () => {
   await setImmediate();
 });
 
-function fixture() {
-  const app = testApp();
+async function fixture() {
+  const app = await testApp();
   apps.push(app);
   testLarkConfig(app).appId = "cli_test";
-  createSpace(app, { id: "proj", name: "项目 A" });
-  updateSpace(app, "proj", { settings: { larkAccess: true } });
+  await createSpace(app, { id: "proj", name: "项目 A" });
+  await updateSpace(app, "proj", { settings: { larkAccess: true } });
   for (const id of ["ann", "bob"]) {
-    createUser(app, { id, name: id === "ann" ? "小安" : "小王" });
-    addMember(app, "proj", id, "editor");
+    await createUser(app, { id, name: id === "ann" ? "小安" : "小王" });
+    await addMember(app, "proj", id, "editor");
   }
   const connect = (userId: string) => storeConnection(app, { userId, provider: "lark", accountId: `on_${userId}`, accountName: userId, scopes: [], accessToken: `at_${userId}`, expiresIn: 7200 });
-  connect("ann");
+  await connect("ann");
   // The owner has a connection too: nobody else's ask may fall back to it.
-  connect("owner");
+  await connect("owner");
   const asked: string[] = [];
   // Feishu: ann may view doc_ok, nobody doc_no; doc_err answers with an error code, doc_down does not answer.
   setAuthFetchForTests((async (url: string | URL | Request, init?: RequestInit) => {
@@ -54,9 +54,9 @@ function fixture() {
     return new Response(JSON.stringify({ code: 0, data: { auth_result: String(url).includes("/doc_ok/") && auth === "Bearer at_ann" } }));
   }) as typeof fetch);
   let n = 0;
-  const doc = (documentId: string, uri = `https://tenant.larkoffice.com/docx/${documentId}?v=${n++}`) =>
-    upsertSource(app, { spaceId: "proj", kind: "doc", uri, title: documentId, text: `飞书文档 ${documentId} 的正文`, meta: { documentId } }).id;
-  const access = (sourceId: string, userId: string) => one<{ allowed: number }>(app.db, "select allowed from source_access where source_id = ? and user_id = ?", sourceId, userId)?.allowed ?? null;
+  const doc = async (documentId: string, uri = `https://tenant.larkoffice.com/docx/${documentId}?v=${n++}`) =>
+    (await upsertSource(app, { spaceId: "proj", kind: "doc", uri, title: documentId, text: `飞书文档 ${documentId} 的正文`, meta: { documentId } })).id;
+  const access = async (sourceId: string, userId: string) => (await one<{ allowed: number }>(app.db, "select allowed from source_access where source_id = ? and user_id = ?", sourceId, userId))?.allowed ?? null;
   const url = (token: string, type = "docx", host = "open.feishu.cn") => `https://${host}/open-apis/drive/v1/permissions/${token}/members/auth?type=${type}&action=view`;
   return { app, asked, doc, access, url, connect };
 }
@@ -66,10 +66,10 @@ const close = (off: boolean) => { if (off) syncModules({ modules: { disabled: ["
 
 describe("按飞书权限显示的文档经 docAccess 核对", () => {
   it.each(states)("%s：四种回答（能看、不能看、接口报错、没有连接）", async (_label, off) => {
-    const { app, asked, doc, access, url } = fixture();
-    const ok = doc("doc_ok"), no = doc("doc_no"), err = doc("doc_err"), down = doc("doc_down");
+    const { app, asked, doc, access, url } = await fixture();
+    const ok = await doc("doc_ok"), no = await doc("doc_no"), err = await doc("doc_err"), down = await doc("doc_down");
     close(off);
-    expect(sourceVisible(app, "ann", ok)).toBe("check");
+    expect(await sourceVisible(app, "ann", ok)).toBe("check");
     const answers = {
       能看: await sourceReadable(app, "ann", ok),
       不能看: await sourceReadable(app, "ann", no),
@@ -79,7 +79,7 @@ describe("按飞书权限显示的文档经 docAccess 核对", () => {
     };
     expect(answers).toEqual({ 能看: !off, 不能看: false, 接口报错: false, 没有回应: false, 没有连接: false });
     // Only Feishu's answers are kept, a day; a failed or unasked check leaves nothing behind.
-    expect([access(ok, "ann"), access(no, "ann"), access(err, "ann"), access(down, "ann"), access(ok, "bob")])
+    expect([await access(ok, "ann"), await access(no, "ann"), await access(err, "ann"), await access(down, "ann"), await access(ok, "bob")])
       .toEqual(off ? [null, null, null, null, null] : [1, 0, null, null, null]);
     // As ann, with ann's own connection; bob has none and is not asked with anyone else's.
     expect(asked).toEqual(off ? [] : [
@@ -91,14 +91,14 @@ describe("按飞书权限显示的文档经 docAccess 核对", () => {
   });
 
   it.each(states)("%s：没问到的十分钟内不再问，过后再问", async (_label, off) => {
-    const { app, asked, doc, url, connect } = fixture();
-    const err = doc("doc_err"), ok = doc("doc_ok");
+    const { app, asked, doc, url, connect } = await fixture();
+    const err = await doc("doc_err"), ok = await doc("doc_ok");
     close(off);
     const start = Date.now();
     const clock = vi.spyOn(Date, "now").mockReturnValue(start);
     expect(await sourceReadable(app, "ann", err)).toBe(false);
     expect(await sourceReadable(app, "bob", ok)).toBe(false);
-    connect("bob");
+    await connect("bob");
     expect(await sourceReadable(app, "ann", err)).toBe(false);
     expect(await sourceReadable(app, "bob", ok)).toBe(false);
     expect(asked).toEqual(off ? [] : [`${url("doc_err")} Bearer at_ann`]);
@@ -109,8 +109,8 @@ describe("按飞书权限显示的文档经 docAccess 核对", () => {
   });
 
   it("关着时非本人看不到，开回来过了重试间隔再问就能看到", async () => {
-    const { app, asked, doc, access, url } = fixture();
-    const ok = doc("doc_ok");
+    const { app, asked, doc, access, url } = await fixture();
+    const ok = await doc("doc_ok");
     close(true);
     const start = Date.now();
     const clock = vi.spyOn(Date, "now").mockReturnValue(start);
@@ -123,12 +123,12 @@ describe("按飞书权限显示的文档经 docAccess 核对", () => {
     clock.mockReturnValue(start + RETRY + 1);
     expect(await sourceReadable(app, "ann", ok)).toBe(true);
     expect(asked).toEqual([`${url("doc_ok")} Bearer at_ann`]);
-    expect(access(ok, "ann")).toBe(1);
+    expect(await access(ok, "ann")).toBe(1);
   });
 
   it.each(states)("%s：经群里链接问（askFeishuAbout）", async (_label, off) => {
-    const { app, asked, doc, url } = fixture();
-    const ok = doc("doc_ok"), no = doc("doc_no");
+    const { app, asked, doc, url } = await fixture();
+    const ok = await doc("doc_ok"), no = await doc("doc_no");
     close(off);
     expect(await askFeishuAbout(app, "ann", ok)).toBe(!off);
     expect(await askFeishuAbout(app, "ann", no)).toBe(false);
@@ -137,22 +137,22 @@ describe("按飞书权限显示的文档经 docAccess 核对", () => {
   });
 
   it.each(states)("%s：搜索在答复未知时只给标题，后台核对", async (_label, off) => {
-    const { app, asked, doc, access, url } = fixture();
-    const ok = doc("doc_ok");
+    const { app, asked, doc, access, url } = await fixture();
+    const ok = await doc("doc_ok");
     close(off);
-    const [hit] = visibleHits(app, "ann", [{ sourceId: ok, snippet: "飞书文档 doc_ok 的正文", spaceId: "proj" }]);
+    const [hit] = await visibleHits(app, "ann", [{ sourceId: ok, snippet: "飞书文档 doc_ok 的正文", spaceId: "proj" }]);
     expect(hit).toMatchObject({ sourceId: ok, snippet: CHECK, access: "check" });
     await vi.waitFor(() => expect(off || asked.length === 1).toBe(true));
     await setImmediate();
     expect(asked).toEqual(off ? [] : [`${url("doc_ok")} Bearer at_ann`]);
-    expect(access(ok, "ann")).toBe(off ? null : 1);
+    expect(await access(ok, "ann")).toBe(off ? null : 1);
   });
 
   it.each(states)("%s：已有的一天内答复照旧（这一批没有改）", async (_label, off) => {
-    const { app, asked, doc } = fixture();
-    const yes = doc("doc_ok"), no = doc("doc_no");
-    run(app.db, "insert into source_access(source_id,user_id,allowed,checked_at) values(?,?,?,?)", yes, "ann", 1, new Date().toISOString());
-    run(app.db, "insert into source_access(source_id,user_id,allowed,checked_at) values(?,?,?,?)", no, "ann", 0, new Date().toISOString());
+    const { app, asked, doc } = await fixture();
+    const yes = await doc("doc_ok"), no = await doc("doc_no");
+    await run(app.db, "insert into source_access(source_id,user_id,allowed,checked_at) values(?,?,?,?)", yes, "ann", 1, new Date().toISOString());
+    await run(app.db, "insert into source_access(source_id,user_id,allowed,checked_at) values(?,?,?,?)", no, "ann", 0, new Date().toISOString());
     close(off);
     expect(await sourceReadable(app, "ann", yes)).toBe(true);
     expect(await sourceReadable(app, "ann", no)).toBe(false);
@@ -160,14 +160,14 @@ describe("按飞书权限显示的文档经 docAccess 核对", () => {
   });
 
   it("租户品牌和文档类型照旧拼进请求", async () => {
-    const { app, asked, doc, url } = fixture();
-    const sheet = doc("doc_ok", "https://tenant.larkoffice.com/sheets/doc_ok");
-    const wiki = doc("doc_no", "https://tenant.larkoffice.com/wiki/doc_no");
-    run(app.db, "insert into wiki_nodes(token, obj_token, obj_type) values('wik_a', 'doc_no', 'bitable')");
+    const { app, asked, doc, url } = await fixture();
+    const sheet = await doc("doc_ok", "https://tenant.larkoffice.com/sheets/doc_ok");
+    const wiki = await doc("doc_no", "https://tenant.larkoffice.com/wiki/doc_no");
+    await run(app.db, "insert into wiki_nodes(token, obj_token, obj_type) values('wik_a', 'doc_no', 'bitable')");
     expect(await sourceReadable(app, "ann", sheet)).toBe(true);
     expect(await sourceReadable(app, "ann", wiki)).toBe(false);
     saveLarkSecret(app.home, { appId: "cli_test", appSecret: "示例密钥", brand: "lark" });
-    const intl = doc("doc_ok");
+    const intl = await doc("doc_ok");
     expect(await sourceReadable(app, "ann", intl)).toBe(true);
     expect(asked).toEqual([
       `${url("doc_ok", "sheet")} Bearer at_ann`, `${url("doc_no", "bitable")} Bearer at_ann`, `${url("doc_ok", "docx", "open.larksuite.com")} Bearer at_ann`,

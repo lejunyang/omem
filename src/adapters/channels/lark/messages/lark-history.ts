@@ -1,3 +1,4 @@
+import { seqFilter } from "../../../../core/seq.ts";
 import { currentLarkMaterials } from "./recall-material.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -28,26 +29,26 @@ const retryDelay = (failures: number) => Math.min(30_000 * 2 ** Math.max(0, fail
 /** Whether a chat's history should be tried now. */
 export const historyDue = (scan: HistoryScan | undefined, now = Date.now()) => !scan?.gaveUp && !(scan?.retryAt && scan.retryAt > now);
 const key = (chat: string) => `lark_history_scan:${chat}`;
-export const historyScan = (app: App, chat: string) => json<HistoryScan | undefined>(one<{value: string}>(app.db, "select value from kv where key=?", key(chat))?.value, undefined);
-export function resetHistoryScan(app: App, chat: string) { run(app.db, "delete from kv where key=?", key(chat)); }
+export const historyScan = async (app: App, chat: string) => json<HistoryScan | undefined>((await one<{value: string}>(app.db, "select value from kv where key=?", key(chat)))?.value, undefined);
+export async function resetHistoryScan(app: App, chat: string) { await run(app.db, "delete from kv where key=?", key(chat)); }
 /** The owner asked again: try a chat that was given up on or is waiting out a backoff right away. */
-export function retryHistoryNow(app: App, chat: string) {
-  const s = historyScan(app, chat);
+export async function retryHistoryNow(app: App, chat: string) {
+  const s = await historyScan(app, chat);
   if (!s || (!s.gaveUp && !s.retryAt)) return;
-  run(app.db, "update kv set value=? where key=?", JSON.stringify({ ...s, gaveUp: undefined, retryAt: undefined, failures: 0 }), key(chat));
+  await run(app.db, "update kv set value=? where key=?", JSON.stringify({ ...s, gaveUp: undefined, retryAt: undefined, failures: 0 }), key(chat));
 }
 const iso = (ms: number) => new Date(ms).toISOString();
 
 /** Remote cursors, never dedup counts, prove traversal. One page per chat keeps live work fair. */
 export async function historyPage(app: App, input: { chatId: string; name: string; target: number; spaceId: string; owner?: string; ingest: boolean }) {
   const { chatId, target, spaceId, owner } = input;
-  const capture = chatCapture(app, hostAccount(app).userId)(knownChat(app, chatId, input.name));
-  const place = { ...capture.place(), spaceId };
-  const prior = historyScan(app, chatId);
+  const capture = await (await chatCapture(app, (await hostAccount(app)).userId))(await knownChat(app, chatId, input.name));
+  const place = { ...await capture.place(), spaceId };
+  const prior = await historyScan(app, chatId);
   const scan = (prior?.target === target && (prior.phase !== "done" || prior.evidence === "remote-exhausted") ? prior : undefined) ?? { target, end: Date.now(), phase: "main", threads: [], index: 0, touched: [], attemptedAt: 0 };
   const save = () => run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value=excluded.value", key(chatId), JSON.stringify(scan));
   scan.attemptedAt = Date.now();
-  save();
+  await save();
   if (scan.phase === "done") return scan;
   const dir = larkConfig(app).capture.attachments ? mkdtempSync(join(tmpdir(), "omem-history-")) : undefined;
   try {
@@ -59,24 +60,23 @@ export async function historyPage(app: App, input: { chatId: string; name: strin
     const raw = flattenReplies(v.data.messages) as LarkMessage[];
     const { appId } = larkConfig(app);
     // A plugin that has to look and does not answer fails this page: it is read again after a while.
-    const heard = await hear(app, { userId: hostAccount(app).userId, chatId, name: input.name, does: capture, space: () => spaceId, messages: currentLarkMaterials(app, chatId, raw).filter(m => timeMs(m.create_time) >= target && timeMs(m.create_time) <= scan.end && !(appId && m.sender?.id === appId))
-      .filter(m => capture.may(m) || void capture.note(m)) });
+    const heard = await hear(app, { userId: (await hostAccount(app)).userId, chatId, name: input.name, does: capture, space: () => spaceId, messages: await seqFilter((await currentLarkMaterials(app, chatId, raw)).filter(m => timeMs(m.create_time) >= target && timeMs(m.create_time) <= scan.end && !(appId && m.sender?.id === appId)), async m => await capture.may(m) || void await capture.note(m)) });
     const { messages } = heard, does = { ...capture, ...(heard.scope ? capture.lean(heard.scope) : {}) };
     if (thread) for (const m of messages) m.thread_id = thread;
     const groups = new Map<string, LarkMessage[]>();
     for (const m of messages) { const month = monthOf(timeMs(m.create_time)); groups.set(month, [...(groups.get(month) ?? []), m]); }
-    const persist = (resources?: Awaited<ReturnType<typeof keepResources>>) => {
+    const persist = async (resources?: Awaited<ReturnType<typeof keepResources>>) => {
       for (const [month, group] of groups) {
-        const result = persistChatMessages(app, { chatId, ...place, name: input.name, messages: group, owner, resources, archive: month, scope: does.said, scopeBy: does.scopeBy, keeps: does.keeps, ...heard.store });
+        const result = await persistChatMessages(app, { chatId, ...place, name: input.name, messages: group, owner, resources, archive: month, scope: does.said, scopeBy: does.scopeBy, keeps: does.keeps, ...heard.store });
         void does.stored(result.id);
         if (result.id && !scan.touched.includes(result.id)) scan.touched.push(result.id);
       }
     };
-    persist(); // Even a later resource/page failure leaves the returned bodies available.
-    save();
+    await persist(); // Even a later resource/page failure leaves the returned bodies available.
+    await save();
     const strict = (scan.failures ?? 0) < STRICT_TRIES;
     if (!strict) console.warn(`[omem] 回溯飞书历史 ${input.name}：这一页已失败 ${scan.failures} 次，跳过下载不了的附件继续（之后可用 lark fill-files 补拉）`);
-    if (dir) persist(await keepResources(app, spaceId, chatId, messages, dir, input.ingest, strict, does.said !== "private" && does.said !== "mine"));
+    if (dir) await persist(await keepResources(app, spaceId, chatId, messages, dir, input.ingest, strict, does.said !== "private" && does.said !== "mine"));
     if (typeof v.data.has_more !== "boolean") throw new Error("历史分页缺少 has_more，不能证明耗尽");
     if (v.data.has_more && (typeof v.data.page_token !== "string" || !v.data.page_token || v.data.page_token === scan.token)) throw new Error("历史分页令牌缺失或重复，保留当前页进度");
     if (!thread) for (const m of raw) if (m.thread_id && !scan.threads.includes(m.thread_id)) scan.threads.push(m.thread_id);
@@ -92,8 +92,8 @@ export async function historyPage(app: App, input: { chatId: string; name: strin
     scan.error = undefined;
     scan.failures = 0;
     scan.retryAt = undefined;
-    save();
-    if (scan.earliest !== undefined) run(app.db, "update lark_cursors set oldest_ms=? where chat_id=?", scan.earliest, chatId);
+    await save();
+    if (scan.earliest !== undefined) await run(app.db, "update lark_cursors set oldest_ms=? where chat_id=?", scan.earliest, chatId);
     return scan;
   } catch (e) {
     scan.error = (e as Error).message.slice(0, 300);
@@ -103,7 +103,7 @@ export async function historyPage(app: App, input: { chatId: string; name: strin
       if (PERMANENT.test(scan.error)) scan.gaveUp = scan.error;
       else scan.retryAt = Date.now() + retryDelay(scan.failures);
     }
-    save();
+    await save();
     throw e;
   } finally { if (dir) rmSync(dir, { recursive: true, force: true }); }
 }

@@ -18,26 +18,26 @@ import { releaseAll } from "../../../src/kernel/agent/session/sessions.ts";
 
 const apps: App[] = [], servers: FastifyInstance[] = [];
 afterEach(async () => {
-  vi.restoreAllMocks(); releaseAll(); closeAcpServing();
+  vi.restoreAllMocks(); await releaseAll(); closeAcpServing();
   for (const s of servers.splice(0)) await s.close();
-  for (const a of apps.splice(0)) { a.events.emit("close"); a.db.close();
+  for (const a of apps.splice(0)) { await a.events.emit("close"); a.db.close();
     // On Windows an agent process that is still exiting holds the folder: leave it to the temp cleanup, as the other agent tests do.
     try { rmSync(a.home,{recursive:true,force:true}); } catch {}
   }
 });
 export async function setupBoardPeers() {
-  const here = testApp(), there = testApp(); apps.push(here,there);
+  const here = await testApp(), there = await testApp(); apps.push(here,there);
   here.config.node.id = "desk"; there.config.node.id = "lab";
   there.config.node.acceptWork = "read";
   for (const a of [here,there]) {
     a.config.agents.default = "fake";
     a.config.agents.profiles = [{ id:"fake", transport:"acp", command:process.execPath,args:[resolve("test/fake-acp-agent.ts")],env:{FAKE_MODE:"device-work",OMEM_ARTIFACTS:""},idleTimeoutMs:60000 }];
     servers.push(await startServer(a,{port:0,quiet:true}));
-    saveConfig(a.config,a.home);
+    await saveConfig(a.config,a.home);
   }
-  await addPeer(here,invite(there,{userId: "owner", url:there.baseUrl!,label:"desk"}).code);
-  const thread = createThread(here,{ userId: "owner",spaceId:"personal",channel:"web"});
-  const origin = createRun(here,{userId:"owner",kind:"ask",spaceId:"personal",title:"核对材料",input:{conversationId:thread.id}});
+  await addPeer(here,(await invite(there,{userId: "owner", url:there.baseUrl!,label:"desk"})).code);
+  const thread = await createThread(here,{ userId: "owner",spaceId:"personal",channel:"web"});
+  const origin = await createRun(here,{userId:"owner",kind:"ask",spaceId:"personal",title:"核对材料",input:{conversationId:thread.id}});
   const ctx: ToolContext = {app:here,runId:origin.id,userId:"owner",actor:"agent",spaceId:"personal",spaces:null,tools:null};
   const dispatch = async (mode = "remote", extra = {}) => {
     const result = await callTool(ctx,"dispatch_work",{title:"设备材料核对",tasks:[
@@ -45,13 +45,13 @@ export async function setupBoardPeers() {
       {title:"辅助核对",goal:"读另一份",accept:"给出行号",required:false},
     ]});
     expect(result.isError,result.text).toBe(false);
-    return readBoard(here,origin.id).tasks[0];
+    return (await readBoard(here,origin.id)).tasks[0];
   };
-  const poll = async () => { run(here.db,"update board_peer_polls set next_at=?",now()); await pollBoardPeers(here); };
+  const poll = async () => { await run(here.db,"update board_peer_polls set next_at=?",now()); await pollBoardPeers(here); };
   const remoteRuns = () => all<{id:string}>(there.db,"select id from runs where kind='peer-work' order by rowid");
   const complete = async (id:string, answer = "核对报告 [依据](src:remote-source#L1-L2)") => {
-    run(there.db,"update runs set status='done',started_at=?,finished_at=?,ai=? where id=?",now(),now(),JSON.stringify({profile:"fake",model:"small"}),id);
-    setRunOutput(there,id,{answer}); addRunEvent(there,id,"usage",{used:3000,size:200000}); addRunEvent(there,id,"tokens",{input:100,output:20,cached:10});
+    await run(there.db,"update runs set status='done',started_at=?,finished_at=?,ai=? where id=?",now(),now(),JSON.stringify({profile:"fake",model:"small"}),id);
+    await setRunOutput(there,id,{answer}); await addRunEvent(there,id,"usage",{used:3000,size:200000}); await addRunEvent(there,id,"tokens",{input:100,output:20,cached:10});
   };
   return {here,there,ctx,id:origin.id,dispatch,poll,remoteRuns,complete};
 }

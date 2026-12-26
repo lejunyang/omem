@@ -51,8 +51,8 @@ const toGrant = (r: Row): SandboxGrant => ({
 });
 
 /** Active grants that apply to one run: an `all` grant, the user's own, or the space's. */
-export function grantsFor(app: App, opts: { userId: string; spaceId?: string | null }): SandboxGrant[] {
-  return all<Row>(app.db, "select * from sandbox_grants where revoked_at is null order by created_at")
+export async function grantsFor(app: App, opts: { userId: string; spaceId?: string | null }): Promise<SandboxGrant[]> {
+  return (await all<Row>(app.db, "select * from sandbox_grants where revoked_at is null order by created_at"))
     .map(toGrant)
     .filter(g => g.scopeKind === "all"
       || (g.scopeKind === "user" && g.scopeId === opts.userId)
@@ -87,10 +87,10 @@ export function grantProblem(path: string, reason = "") {
  * `home` is the sandbox HOME the decision is for (the owner's HOME or a member's account HOME);
  * `masked` lists login paths the run already masks (the account profile's or the own sandbox's).
  */
-export function canGrantPath(
+export async function canGrantPath(
   app: App,
   input: { rawPath: string; access: GrantAccess; home: string; masked?: readonly string[] },
-): GrantDecision {
+): Promise<GrantDecision> {
   const { rawPath, access } = input;
   let path: string, home: string;
   try {
@@ -124,7 +124,7 @@ export function canGrantPath(
       else protect(entry);
     }
   }
-  for (const p of credentialStatePaths(app)) protect(p);
+  for (const p of await credentialStatePaths(app)) protect(p);
   const settings = app.config.agents.ownSandbox;
   for (const p of settings.hidden ?? []) protect(p);
   for (const p of settings.loginPaths ?? []) protect(p.startsWith("~/") ? posix.join(ownerHome, p.slice(2)) : p);
@@ -159,20 +159,20 @@ export type AppliedGrants = { ro: string[]; rw: string[]; missing: string[]; gra
  * (a login declared after the grant was made wins), and paths missing on this machine are skipped,
  * not bound: bubblewrap's `--bind` on a missing path would fail the whole launch.
  */
-export function applyGrants(
+export async function applyGrants(
   app: App,
   opts: { userId: string; spaceId?: string | null; runId?: string | null; home: string; masked?: readonly string[] },
-): AppliedGrants {
+): Promise<AppliedGrants> {
   const out: AppliedGrants = { ro: [], rw: [], missing: [], grants: [], skipped: [] };
   // Same path from several grants: writable wins over read-only.
   const chosen = new Map<string, AppliedGrant>();
-  for (const grant of grantsFor(app, opts)) {
+  for (const grant of await grantsFor(app, opts)) {
     const prev = chosen.get(grant.path);
     if (!prev || (prev.access === "ro" && grant.access === "rw")) chosen.set(grant.path, { id: grant.id, path: grant.path, access: grant.access });
   }
   const hitIds: string[] = [];
   for (const grant of chosen.values()) {
-    const decision = canGrantPath(app, { rawPath: grant.path, access: grant.access, home: opts.home, masked: opts.masked });
+    const decision = await canGrantPath(app, { rawPath: grant.path, access: grant.access, home: opts.home, masked: opts.masked });
     if (!decision.ok) { out.skipped.push({ path: grant.path, reason: decision.reason }); continue; }
     if (decision.path !== grant.path) { out.skipped.push({ path: grant.path, reason: "授权路径的实际指向已改变" }); continue; }
     if (decision.target === "missing") { out.missing.push(decision.path); continue; }
@@ -180,13 +180,13 @@ export function applyGrants(
     (grant.access === "rw" ? out.rw : out.ro).push(decision.path);
     hitIds.push(grant.id);
   }
-  touchGrantHits(app, opts.runId ?? null, hitIds);
+  await touchGrantHits(app, opts.runId ?? null, hitIds);
   return out;
 }
 
 /** One hit per run per grant; the run id stays in memory only for this process. */
 const hitRuns = new Map<string, Set<string>>();
-export function touchGrantHits(app: App, runId: string | null, ids: string[]) {
+export async function touchGrantHits(app: App, runId: string | null, ids: string[]) {
   if (!runId || !ids.length) return;
   const seen = hitRuns.get(runId);
   const fresh = seen ? ids.filter(id => !seen.has(id)) : ids;
@@ -196,31 +196,31 @@ export function touchGrantHits(app: App, runId: string | null, ids: string[]) {
   hitRuns.set(runId, set);
   if (hitRuns.size > 500) hitRuns.delete(hitRuns.keys().next().value ?? "");
   const at = now();
-  for (const id of fresh) run(app.db, "update sandbox_grants set hits = hits + 1, last_hit_at = ? where id = ?", at, id);
+  for (const id of fresh) await run(app.db, "update sandbox_grants set hits = hits + 1, last_hit_at = ? where id = ?", at, id);
 }
 
 /** Owner-only. An active grant on the same scope and path is upgraded instead of duplicated. */
-export function addGrant(
+export async function addGrant(
   app: App,
   actor: string,
   b: { scopeKind: GrantScopeKind; scopeId?: string | null; path: string; access: GrantAccess; home: string; masked?: readonly string[]; askId?: string | null; runId?: string | null; reason?: string },
-): SandboxGrant {
+): Promise<SandboxGrant> {
   if (actor !== OWNER) throw new HttpError(403, "只有本人能登记沙箱挂载授权");
   const scopeId = b.scopeKind === "all" ? null : (b.scopeId ?? null);
   if (b.scopeKind !== "all" && !scopeId) throw new HttpError(400, "这个授权范围缺少对象");
   const problem = grantProblem(b.path, b.reason);
   if (problem) throw new HttpError(400, problem);
-  const decision = canGrantPath(app, { rawPath: b.path, access: b.access, home: b.home, masked: b.masked });
+  const decision = await canGrantPath(app, { rawPath: b.path, access: b.access, home: b.home, masked: b.masked });
   if (!decision.ok) throw new HttpError(400, decision.reason);
   const path = decision.path;
-  const existing = all<Row>(app.db, "select * from sandbox_grants where revoked_at is null").map(toGrant)
+  const existing = (await all<Row>(app.db, "select * from sandbox_grants where revoked_at is null")).map(toGrant)
     .find(g => g.scopeKind === b.scopeKind && g.scopeId === scopeId && g.path === path);
   if (existing) {
     if (existing.access !== b.access)
-      run(app.db, "update sandbox_grants set access = ?, ask_id = ?, run_id = ?, reason = ? where id = ?",
+      await run(app.db, "update sandbox_grants set access = ?, ask_id = ?, run_id = ?, reason = ? where id = ?",
         b.access, b.askId ?? existing.askId, b.runId ?? existing.runId, truncate(b.reason ?? existing.reason, 600), existing.id);
-    const grant = getGrant(app, existing.id)!;
-    audit(app, actor, "sandbox.grant", path, { scopeKind: grant.scopeKind, scopeId: grant.scopeId, access: grant.access, askId: b.askId ?? null, runId: b.runId ?? null, upgraded: true });
+    const grant = (await getGrant(app, existing.id))!;
+    await audit(app, actor, "sandbox.grant", path, { scopeKind: grant.scopeKind, scopeId: grant.scopeId, access: grant.access, askId: b.askId ?? null, runId: b.runId ?? null, upgraded: true });
     return grant;
   }
   const grant: SandboxGrant = {
@@ -228,38 +228,38 @@ export function addGrant(
     askId: b.askId ?? null, runId: b.runId ?? null, reason: truncate(b.reason ?? "", 600),
     createdAt: now(), revokedAt: null, hits: 0, lastHitAt: null,
   };
-  run(app.db, `insert into sandbox_grants(id, scope_kind, scope_id, path, access, "by", ask_id, run_id, reason, created_at, revoked_at, hits, last_hit_at)
+  await run(app.db, `insert into sandbox_grants(id, scope_kind, scope_id, path, access, "by", ask_id, run_id, reason, created_at, revoked_at, hits, last_hit_at)
      values(?,?,?,?,?,?,?,?,?,?,?,0,null)`,
     grant.id, grant.scopeKind, grant.scopeId, grant.path, grant.access, grant.by, grant.askId, grant.runId, grant.reason, grant.createdAt, null);
-  audit(app, actor, "sandbox.grant", path, { scopeKind: grant.scopeKind, scopeId: grant.scopeId, access: grant.access, askId: grant.askId, runId: grant.runId });
+  await audit(app, actor, "sandbox.grant", path, { scopeKind: grant.scopeKind, scopeId: grant.scopeId, access: grant.access, askId: grant.askId, runId: grant.runId });
   return grant;
 }
 
-function getGrant(app: App, id: string): SandboxGrant | undefined {
-  const r = one<Row>(app.db, "select * from sandbox_grants where id = ?", id);
+async function getGrant(app: App, id: string): Promise<SandboxGrant | undefined> {
+  const r = await one<Row>(app.db, "select * from sandbox_grants where id = ?", id);
   return r ? toGrant(r) : undefined;
 }
 
-export function revokeGrant(app: App, actor: string, id: string): SandboxGrant {
+export async function revokeGrant(app: App, actor: string, id: string): Promise<SandboxGrant> {
   if (actor !== OWNER) throw new HttpError(403, "只有本人能撤销沙箱挂载授权");
-  const grant = getGrant(app, id);
+  const grant = await getGrant(app, id);
   if (!grant) throw new HttpError(404, "没有这条沙箱挂载授权");
   if (!grant.revokedAt) {
-    run(app.db, "update sandbox_grants set revoked_at = ? where id = ?", now(), id);
-    audit(app, actor, "sandbox.grant.revoke", grant.path, { scopeKind: grant.scopeKind, scopeId: grant.scopeId, access: grant.access });
+    await run(app.db, "update sandbox_grants set revoked_at = ? where id = ?", now(), id);
+    await audit(app, actor, "sandbox.grant.revoke", grant.path, { scopeKind: grant.scopeKind, scopeId: grant.scopeId, access: grant.access });
   }
-  return getGrant(app, id)!;
+  return (await getGrant(app, id))!;
 }
 
 /** Every active grant and the 50 most recently revoked ones. */
-export function listGrants(app: App): SandboxGrant[] {
-  const active = all<Row>(app.db, "select * from sandbox_grants where revoked_at is null order by created_at desc").map(toGrant);
-  const revoked = all<Row>(app.db, "select * from sandbox_grants where revoked_at is not null order by revoked_at desc limit 50").map(toGrant);
+export async function listGrants(app: App): Promise<SandboxGrant[]> {
+  const active = (await all<Row>(app.db, "select * from sandbox_grants where revoked_at is null order by created_at desc")).map(toGrant);
+  const revoked = (await all<Row>(app.db, "select * from sandbox_grants where revoked_at is not null order by revoked_at desc limit 50")).map(toGrant);
   return [...active, ...revoked];
 }
 
-export function grantCount(app: App): number {
-  return one<{ n: number }>(app.db, "select count(*) n from sandbox_grants where revoked_at is null")?.n ?? 0;
+export async function grantCount(app: App): Promise<number> {
+  return (await one<{ n: number }>(app.db, "select count(*) n from sandbox_grants where revoked_at is null"))?.n ?? 0;
 }
 
 // ------------------------------------------------------------------ the card
@@ -287,15 +287,15 @@ type GrantCardInput = {
  * "again" (the same subject+path question is still pending), "refused" (the owner said no within
  * seven days), "unavailable" (the path cannot be granted now).
  */
-export function offerSandboxGrant(app: App, b: GrantCardInput): "asked" | "again" | "refused" | "unavailable" {
+export async function offerSandboxGrant(app: App, b: GrantCardInput): Promise<"asked" | "again" | "refused" | "unavailable"> {
   if (grantProblem(b.path, b.why)) return "unavailable";
-  const decision = canGrantPath(app, { rawPath: b.path, access: b.need === "write" ? "rw" : "ro", home: b.home, masked: b.masked });
+  const decision = await canGrantPath(app, { rawPath: b.path, access: b.need === "write" ? "rw" : "ro", home: b.home, masked: b.masked });
   if (!decision.ok) return "unavailable";
   const path = decision.path;
   const key = `grant:${b.subject}:${path}`;
   // Earlier cards about the same subject and path: one still waiting, or one the owner refused recently.
-  const earlier = all<{ status: string; context: string | null; answered_at: string | null }>(app.db,
-    "select status, context, answered_at from asks where user_id = ? and status in ('pending', 'answered') and context like ?", OWNER, `%"handler":"${GRANT_HANDLER}"%`)
+  const earlier = (await all<{ status: string; context: string | null; answered_at: string | null }>(app.db,
+    "select status, context, answered_at from asks where user_id = ? and status in ('pending', 'answered') and context like ?", OWNER, `%"handler":"${GRANT_HANDLER}"%`))
     .map(r => ({ ...r, context: JSON.parse(r.context ?? "{}") as { key?: string; refusedAt?: string } })).filter(r => r.context.key === key);
   if (earlier.some(r => r.status === "pending")) return "again";
   if (earlier.some(r => r.status === "answered" && r.context.refusedAt && !!r.answered_at && Date.now() - Date.parse(r.answered_at) < REFUSE_DAYS * 86_400_000)) return "refused";
@@ -314,7 +314,7 @@ export function offerSandboxGrant(app: App, b: GrantCardInput): "asked" | "again
   options.push({ label: "不行", style: "default" });
   const target = decision.target === "directory" ? "这个目录" : decision.target === "file" ? "这个文件" : "这个目前不存在的路径";
   const question = `${own ? "你的" : "成员的"}运行里的 ${b.program} 要${b.need === "write" ? "写" : "读"} ${shortPath(path, b.home)}（${path}）。要把${target}长期开放给沙箱吗？同意后从下一轮运行起生效，在 设置 → 安全 里可以撤销。\nAgent 给出的原因：${truncate(b.why, 200)}`;
-  createAsk(app, {
+  await createAsk(app, {
     runId: b.runId, conversationId: null, userId: OWNER, question, options, allowText: false,
     context: { handler: GRANT_HANDLER, key, subject: b.subject, spaceId: b.spaceId ?? null, path, home: b.home,
       masked: [...(b.masked ?? [])], program: b.program, choices, refuseIndex, reason: b.why, target: decision.target, profileId: b.profileId },
@@ -325,7 +325,7 @@ export function offerSandboxGrant(app: App, b: GrantCardInput): "asked" | "again
 registerAskHandler(GRANT_HANDLER, async (app, ask, context) => {
   const refuseIndex = Number(context.refuseIndex ?? -1);
   if (ask.choice === null || ask.choice === refuseIndex) {
-    run(app.db, "update asks set context = ?, result = ? where id = ?",
+    await run(app.db, "update asks set context = ?, result = ? where id = ?",
       JSON.stringify({ ...context, refusedAt: now() }), "没有开放这个路径。七天内不会再为同一路径发问", ask.id);
     return;
   }
@@ -340,14 +340,14 @@ registerAskHandler(GRANT_HANDLER, async (app, ask, context) => {
   const scopeKind: GrantScopeKind = picked === "space-ro" ? "space" : "user";
   const scopeId = scopeKind === "space" ? spaceId : subject;
   const reason = typeof context.reason === "string" ? context.reason : "";
-  const decision = canGrantPath(app, { rawPath: path, access, home, masked });
+  const decision = await canGrantPath(app, { rawPath: path, access, home, masked });
   const issue = !decision.ok ? decision.reason : decision.path !== path || context.target && decision.target !== context.target
     ? "路径的类型或实际指向已改变" : grantProblem(path, reason);
   if (issue) {
-    run(app.db, "update asks set result = ? where id = ?", "没有开放该路径。" + issue, ask.id);
+    await run(app.db, "update asks set result = ? where id = ?", "没有开放该路径。" + issue, ask.id);
     return;
   }
-  const grant = addGrant(app, OWNER, {
+  const grant = await addGrant(app, OWNER, {
     scopeKind, scopeId, path, access, home, masked, askId: ask.id, runId: ask.runId, reason,
   });
   const scopeText = scopeKind === "space" ? `空间 ${scopeId} 里的运行` : subject === OWNER ? "本人的运行" : `${subject} 的运行`;
@@ -355,7 +355,7 @@ registerAskHandler(GRANT_HANDLER, async (app, ask, context) => {
   const result = `已授权${scopeText}${access === "rw" ? "读写" : "只读"} ${path}。` + (decision.ok && decision.target === "missing" ?
     "这个路径目前不存在，启动时会跳过，等它出现后再检查。" : checked === "ok" ? "沙箱预检通过，下一轮起挂载。" :
     checked === "failed" ? "沙箱预检失败，下一轮会尝试去掉附加挂载。请检查设置 → 安全 → 运行的沙箱。" : "下一轮运行启动时检查挂载。");
-  run(app.db, "update asks set result = ? where id = ?", result, ask.id);
+  await run(app.db, "update asks set result = ? where id = ?", result, ask.id);
   if (ask.runId)
-    addRunEvent(app, ask.runId, "status", { text: `本人同意沙箱挂载授权：${path}（${access === "rw" ? "读写" : "只读"}，${scopeText}），下一轮起生效`, sandboxGrant: grant.id });
+    await addRunEvent(app, ask.runId, "status", { text: `本人同意沙箱挂载授权：${path}（${access === "rw" ? "读写" : "只读"}，${scopeText}），下一轮起生效`, sandboxGrant: grant.id });
 });

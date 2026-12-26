@@ -216,17 +216,17 @@ describe("preview of a delegation's workspace", () => {
     // A Git checkout that never ran the repository's setup command: the preview runs it first.
     execFileSync("git", ["init", "-q"], { cwd: work });
 
-    const box = testApp();
+    const box = await testApp();
     box.config.token = "owner-secret";
-    const repo = createSpace(box, { name: "示例商城前端", kind: "repo" });
-    updateSpace(box, repo.id, { settings: { previewCommands: `商城: "${process.execPath}" launch.mjs`, setupCommand: `"${process.execPath}" -e "require('fs').writeFileSync('setup.txt','ok')"` } });
-    const r = createRun(box, { userId: "owner", kind: "code", spaceId: repo.id, title: "退款页改版", input: { task: "退款页改版" } });
-    setRunOutput(box, r.id, { appliedTo: [{ space: repo.id, path: work, branch: "feat/refund" }] });
+    const repo = await createSpace(box, { name: "示例商城前端", kind: "repo" });
+    await updateSpace(box, repo.id, { settings: { previewCommands: `商城: "${process.execPath}" launch.mjs`, setupCommand: `"${process.execPath}" -e "require('fs').writeFileSync('setup.txt','ok')"` } });
+    const r = await createRun(box, { userId: "owner", kind: "code", spaceId: repo.id, title: "退款页改版", input: { task: "退款页改版" } });
+    await setRunOutput(box, r.id, { appliedTo: [{ space: repo.id, path: work, branch: "feat/refund" }] });
     const server = await startServer(box, { port: 0, host: "127.0.0.1", quiet: true });
     closers.push(() => server.close());
     const base = `http://127.0.0.1:${(server.server.address() as { port: number }).port}`;
 
-    const laptop = testApp();
+    const laptop = await testApp();
     await addPeer(laptop, "omem1." + Buffer.from(JSON.stringify({ id: "box", urls: [base], token: "owner-secret" })).toString("base64url"));
     const ui = await openPeerUi(laptop, "box");
     closers.push(() => ui.close());
@@ -293,7 +293,7 @@ describe("preview of a delegation's workspace", () => {
     // The NUL has to be stored in the space's settings first, which PostgreSQL text and jsonb cannot hold.
     const kills = vi.spyOn(process, "kill");
     if (!sqliteOnly("设置里存 NUL 字符（PostgreSQL 的文本和 jsonb 存不了）")) {
-      updateSpace(box, repo.id, { settings: { previewCommands: `商城: "${process.execPath}" launch.mjs\n坏: echo a\u0000b`, setupCommand: `"${process.execPath}" -e "require('fs').writeFileSync('setup.txt','ok')"` } });
+      await updateSpace(box, repo.id, { settings: { previewCommands: `商城: "${process.execPath}" launch.mjs\n坏: echo a\u0000b`, setupCommand: `"${process.execPath}" -e "require('fs').writeFileSync('setup.txt','ok')"` } });
       const bad = await api<{ id: string; status: string; reason: string; log: string }>("/api/previews", { method: "POST", body: JSON.stringify({ run: r.id, space: repo.id, name: "坏" }) });
       expect(bad).toMatchObject({ status: "exited", reason: "命令没能运行（看输出）" });
       expect(bad.log).toMatch(/null bytes/);
@@ -307,14 +307,14 @@ describe("preview of a delegation's workspace", () => {
     kills.mockRestore();
     await until(async () => ((await api<{ status: string }>(`/api/previews/${again.id}`)).status === "running" ? true : null));
     // Through a middle node that knows nothing of previews: it passes its owner's upgrades on as they are.
-    const middle = testApp();
+    const middle = await testApp();
     middle.config.token = "middle-secret";
     const mid = await startServer(middle, { port: 0, host: "127.0.0.1", quiet: true });
     closers.push(() => mid.close());
     const midUrl = `http://127.0.0.1:${(mid.server.address() as { port: number }).port}`;
     const code = (id: string, url: string, token: string) => "omem1." + Buffer.from(JSON.stringify({ id, urls: [url], token })).toString("base64url");
     await addPeer(middle, code("box", base, "owner-secret"));
-    const far = testApp();
+    const far = await testApp();
     await addPeer(far, code("mid", midUrl, "middle-secret"));
     await addPeer(far, code("box", "", "owner-secret"), { via: "mid" });
     const via = await tunnelConnect(far, "box", `/api/previews/${again.id}/tcp?port=${port}`);
@@ -324,7 +324,7 @@ describe("preview of a delegation's workspace", () => {
       via.on("data", (d) => (got += d)).on("close", () => ok(got));
     });
     expect(answer).toContain(`page localhost:${port} /via-middle`);
-    setRunOutput(box, r.id, { appliedTo: [] });
+    await setRunOutput(box, r.id, { appliedTo: [] });
     const gone = await until(async () => {
       const p = await api<{ status: string; reason: string }>(`/api/previews/${again.id}`);
       return p.status === "stopped" ? p : null;

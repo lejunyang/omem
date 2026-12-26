@@ -24,10 +24,10 @@ export type IgnoreRule = {
 };
 
 /** The owner's key is the one kept before others had theirs. */
-const keyOf = (app: App, userId: string) => (isOwner(app, userId) ? "notify_ignore_rules" : `notify_ignore_rules:${userId}`);
+const keyOf = async (app: App, userId: string) => (await isOwner(app, userId) ? "notify_ignore_rules" : `notify_ignore_rules:${userId}`);
 
-export function listIgnoreRules(app: App, userId: string): IgnoreRule[] {
-  const raw = one<{ value: string }>(app.db, "select value from kv where key = ?", keyOf(app, userId))?.value;
+export async function listIgnoreRules(app: App, userId: string): Promise<IgnoreRule[]> {
+  const raw = (await one<{ value: string }>(app.db, "select value from kv where key = ?", await keyOf(app, userId)))?.value;
   if (!raw) return [];
   try {
     const v = JSON.parse(raw);
@@ -37,50 +37,50 @@ export function listIgnoreRules(app: App, userId: string): IgnoreRule[] {
   }
 }
 
-function saveRules(app: App, userId: string, rules: IgnoreRule[]) {
-  run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", keyOf(app, userId), JSON.stringify(rules.slice(0, 100)));
+async function saveRules(app: App, userId: string, rules: IgnoreRule[]) {
+  await run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", await keyOf(app, userId), JSON.stringify(rules.slice(0, 100)));
 }
 
 /** Persist a rule the model summarized from an ignore action; duplicates (same rule) are skipped. */
-export function addIgnoreRule(app: App, userId: string, rule: string, example: string): IgnoreRule {
-  return withinTx(app.db, () => {
-    const rules = listIgnoreRules(app, userId);
+export async function addIgnoreRule(app: App, userId: string, rule: string, example: string): Promise<IgnoreRule> {
+  return withinTx(app.db, async () => {
+    const rules = await listIgnoreRules(app, userId);
     const trimmed = rule.trim().slice(0, 300);
     const existing = rules.find((r) => r.rule === trimmed);
     if (existing) return existing;
     const saved: IgnoreRule = { id: `ir_${Date.now().toString(36)}`, rule: trimmed, example, createdAt: new Date().toISOString(), hits: 0 };
     rules.unshift(saved);
-    saveRules(app, userId, rules);
+    await saveRules(app, userId, rules);
     return saved;
   });
 }
 
-export function recordIgnoreHit(app: App, userId: string, id: string) {
-  withinTx(app.db, () => {
-    const rules = listIgnoreRules(app, userId);
+export async function recordIgnoreHit(app: App, userId: string, id: string) {
+  await withinTx(app.db, async () => {
+    const rules = await listIgnoreRules(app, userId);
     const r = rules.find((x) => x.id === id);
     if (!r) return;
     r.hits++;
-    saveRules(app, userId, rules);
+    await saveRules(app, userId, rules);
   });
 }
 
-export function deleteIgnoreRule(app: App, userId: string, id: string) {
-  withinTx(app.db, () => saveRules(app, userId, listIgnoreRules(app, userId).filter((r) => r.id !== id)));
+export async function deleteIgnoreRule(app: App, userId: string, id: string) {
+  await withinTx(app.db, async () => saveRules(app, userId, (await listIgnoreRules(app, userId)).filter((r) => r.id !== id)));
 }
 
 /** 本人标过“这条该提醒我”的消息（loops/intake/quiet-marks.ts）：反过来的例子，免得“不用提醒”越记越宽。 */
 export type RemindExample = { id: string; text: string; createdAt: string };
-const remindKey = (app: App, userId: string) => (isOwner(app, userId) ? "notify_remind_examples" : `notify_remind_examples:${userId}`);
-export const listRemindExamples = (app: App, userId: string): RemindExample[] => JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = ?", remindKey(app, userId))?.value ?? "[]");
-const saveExamples = (app: App, userId: string, list: RemindExample[]) =>
-  run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", remindKey(app, userId), JSON.stringify(list.slice(0, 50)));
-export function addRemindExample(app: App, userId: string, e: Pick<RemindExample, "id" | "text">) {
-  saveExamples(app, userId, [{ ...e, createdAt: new Date().toISOString() }, ...listRemindExamples(app, userId).filter((x) => x.id !== e.id)]);
+const remindKey = async (app: App, userId: string) => (await isOwner(app, userId) ? "notify_remind_examples" : `notify_remind_examples:${userId}`);
+export const listRemindExamples = async (app: App, userId: string): Promise<RemindExample[]> => JSON.parse((await one<{ value: string }>(app.db, "select value from kv where key = ?", await remindKey(app, userId)))?.value ?? "[]");
+const saveExamples = async (app: App, userId: string, list: RemindExample[]) =>
+  run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", await remindKey(app, userId), JSON.stringify(list.slice(0, 50)));
+export async function addRemindExample(app: App, userId: string, e: Pick<RemindExample, "id" | "text">) {
+  await saveExamples(app, userId, [{ ...e, createdAt: new Date().toISOString() }, ...(await listRemindExamples(app, userId)).filter((x) => x.id !== e.id)]);
 }
-export const dropRemindExample = (app: App, userId: string, id: string) => saveExamples(app, userId, listRemindExamples(app, userId).filter((x) => x.id !== id));
+export const dropRemindExample = async (app: App, userId: string, id: string) => saveExamples(app, userId, (await listRemindExamples(app, userId)).filter((x) => x.id !== id));
 /** 给模型看的那几行，新的在前。 */
-export const remindLines = (app: App, userId: string) => listRemindExamples(app, userId).slice(0, 20).map((x) => `- ${x.text}`).join("\n");
+export const remindLines = async (app: App, userId: string) => (await listRemindExamples(app, userId)).slice(0, 20).map((x) => `- ${x.text}`).join("\n");
 
 /** System prompt fragment for the model that decides whether a notification may push. */
 export const IGNORE_GATE_PROMPT = `你在替本人做通知打扰判断。下面是本人明确说过“以后不用提醒我”的规则：

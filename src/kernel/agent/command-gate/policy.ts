@@ -1,3 +1,4 @@
+import { seqMap } from "../../../core/seq.ts";
 import { credentialCommand } from "../credentials/credential-outcome.ts";
 import { judgeCredential } from "../credentials/credential-hooks.ts";
 import { describeCall, describedCall, type DescribedOperation } from "../commands/operation-facts.ts";
@@ -45,15 +46,15 @@ export function safeReason(reason?: string) {
 export type Approver = { userId: string; lark: { id: string; idType: "open_id" | "user_id" } | null; name: string; why: string };
 
 /** The omem user an approver entry names, by entry, id or name. */
-export function entryMatches(app: App, entry: string, wanted: string) {
+export async function entryMatches(app: App, entry: string, wanted: string) {
   const w = wanted.trim().toLowerCase();
   if (entry.toLowerCase() === w) return true;
   const [kind, ...rest] = entry.split(":");
   const value = rest.join(":").trim().toLowerCase();
-  if (kind === "owner") return w === "owner" || w === "本人" || w === userName(app, OWNER).toLowerCase();
+  if (kind === "owner") return w === "owner" || w === "本人" || w === (await userName(app, OWNER)).toLowerCase();
   if (value === w) return true;
   if (kind === "user") {
-    const u = findUser(app, rest.join(":"));
+    const u = await findUser(app, rest.join(":"));
     return !!u && (u.name.toLowerCase() === w || (u.email ?? "").toLowerCase() === w);
   }
   return false;
@@ -63,7 +64,7 @@ export function entryMatches(app: App, entry: string, wanted: string) {
 export type Remember = { setting: string; value: string; label?: string };
 export type PolicyDecision = ReturnType<typeof decide> & { plugin?: string; judgeKey?: string; reason?: string; remember?: Remember; askEffect?: boolean; factAllowed?: boolean; dynamic?: true };
 
-export async function commandPolicy(app: App, op: Operation, who: ReturnType<typeof operationWho>, description?: DescribedOperation | null): Promise<PolicyDecision> {
+export async function commandPolicy(app: App, op: Operation, who: Awaited<ReturnType<typeof operationWho>>, description?: DescribedOperation | null): Promise<PolicyDecision> {
   const first = decide(app, op, who);
   if (first.action === "deny" || op.kind !== "command") return first;
   const entry = credentialCommand(op.executable, op.argv);
@@ -108,17 +109,17 @@ export async function commandPolicy(app: App, op: Operation, who: ReturnType<typ
 export const guestReadsAllowed = (app: App) => app.config.credentials.ownerFallback && app.config.credentials.lending === "auto";
 
 /** The omem member a name, email, id or Feishu id on an approval card names; null when none. */
-export function findMember(app: App, raw: string): string | null {
+export async function findMember(app: App, raw: string): Promise<string | null> {
   const w = raw.trim().replace(/^@/, "");
   if (!w) return null;
   if (w === "owner" || w === "本人") return OWNER;
-  if (findUser(app, w)) return w;
-  const hits = listUsers(app).filter((u) => u.kind === "person" && (u.name === w || (!!u.email && u.email.toLowerCase() === w.toLowerCase())));
+  if (await findUser(app, w)) return w;
+  const hits = (await listUsers(app)).filter((u) => u.kind === "person" && (u.name === w || (!!u.email && u.email.toLowerCase() === w.toLowerCase())));
   if (hits.length > 1) throw new HttpError(400, `「${w}」有 ${hits.length} 位同名的成员，用邮箱指定是哪一位`);
   if (hits[0]) return hits[0].id;
-  const ids = /^o[un]_/.test(w) ? [w] : all<{ a: string | null; b: string | null; c: string | null }>(app.db,
-    "select bot_open_id a, cli_open_id b, user_id c from lark_people where name = ? or lower(email) = lower(?)", w, w).flatMap((r) => [r.a, r.b, r.c]);
-  const owners = new Set(ids.filter((id): id is string => !!id).map((id) => identityOwner(app, "lark", id)).filter((u): u is string => !!u));
+  const ids = /^o[un]_/.test(w) ? [w] : (await all<{ a: string | null; b: string | null; c: string | null }>(app.db,
+    "select bot_open_id a, cli_open_id b, user_id c from lark_people where name = ? or lower(email) = lower(?)", w, w)).flatMap((r) => [r.a, r.b, r.c]);
+  const owners = new Set((await seqMap(ids.filter((id): id is string => !!id), (id) => identityOwner(app, "lark", id))).filter((u): u is string => !!u));
   if (owners.size > 1) throw new HttpError(400, `「${w}」对应了几位成员，用邮箱指定是哪一位`);
   return [...owners][0] ?? null;
 }
@@ -138,8 +139,8 @@ export function requestLine(op: Extract<Operation, { kind: "http" }>) {
 }
 
 /** Who can be picked as an approver on the settings page. */
-export function approverChoices(app: App) {
-  return listUsers(app)
+export async function approverChoices(app: App) {
+  return (await listUsers(app))
     .filter((u) => u.kind === "person" && !u.disabledAt && u.status !== "pending")
     .map((u) => ({ value: u.id === OWNER ? "owner" : `user:${u.id}`, label: u.id === OWNER ? `本人（${u.name}）` : u.name }));
 }

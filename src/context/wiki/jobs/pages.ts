@@ -1,3 +1,4 @@
+import { seqFilter, seqMap } from "../../../core/seq.ts";
 import { prepareWikiReading, sourceMap, wikiWriter } from "../reader.ts";
 import { runReadScope } from "../../../kernel/identity/run-subjects.ts";
 import { sourceVisible } from "../../../kernel/identity/visibility.ts";
@@ -26,26 +27,25 @@ export async function planWiki(ctx: RunContext) {
   const input = ctx.run.input as { focus?: string; autoWrite?: boolean; readSpaces?: string[]; sourceIds?: string[]; outline?: boolean; planned?: PlannedPage[] };
   const { autoWrite = true, readSpaces, planned } = input;
   // 新空间，或者人要求整理出提纲：这次只交一份收录提纲的提议（outline/proposal.ts），不规划页面。
-  const isNew = isNewWiki(ctx.app, spaceId), drafting = isNew || input.outline === true;
+  const isNew = await isNewWiki(ctx.app, spaceId), drafting = isNew || input.outline === true;
   // 有提纲、还没有页面的空间（套用了现成模板）：这次每个栏目只写一页样张，问过人再写其余的（outline/samples.ts）。
-  const sampling = !drafting && needsSamples(ctx.app, spaceId);
+  const sampling = !drafting && await needsSamples(ctx.app, spaceId);
   // 提纲和样张说的是整个空间：补写几份重点文档时遇到还没有页面的空间，也看全部材料，不照只说那几份的要求。
   const { focus, sourceIds } = (drafting || sampling) && input.sourceIds?.length ? {} : input;
   const { userId, readSpaces: sources, indexes } = await prepareWikiReading(ctx, readSpaces ?? [spaceId], sourceIds);
-  const existing = listPages(ctx.app, spaceId);
-  const relatedPages = runReadScope(ctx.app, ctx.run.id, relatedIds(ctx.app, spaceId))
-    .map((id) => {
-      const pages = listPages(ctx.app, id).filter((p) => p.slug !== "index");
+  const existing = await listPages(ctx.app, spaceId);
+  const relatedPages = (await seqMap(await runReadScope(ctx.app, ctx.run.id, await relatedIds(ctx.app, spaceId)), async (id) => {
+      const pages = (await listPages(ctx.app, id)).filter((p) => p.slug !== "index");
       return pages.length ? `空间 ${id}（${pages.length} 页）：\n${pages.length > 60 ? `${folderOverview(pages)}\n用 list_pages(space="${id}", folder=…) 看具体页面` : pages.map((p) => `- ${id}:${p.slug}「${p.title}」`).join("\n")}` : "";
-    })
+    }))
     .filter(Boolean);
   // Chats the plan may draw on: their profiles and what 整理 found in them, with the lines cited, so the
   // planner reads those lines rather than whole chats (sources/chat-brief.ts).
   const brief = await import("../../sources/intake/chat-brief.ts");
   const reader = { userId, scope: sources };
-  const chats = sourceIds?.length ? { ids: sourceIds, without: 0 } : brief.organizedChats(ctx.app, reader.scope);
+  const chats = sourceIds?.length ? { ids: sourceIds, without: 0 } : await brief.organizedChats(ctx.app, reader.scope);
   const chatBlock = [
-    brief.chatBrief(ctx.app, chats.ids, reader),
+    await brief.chatBrief(ctx.app, chats.ids, reader),
     chats.without ? `另有 ${chats.without} 个聊天材料还没有整理结果：按目录概况和 search 找，要用时读材料。` : "",
   ].filter(Boolean).join("\n\n");
   const r = await agent(
@@ -56,7 +56,7 @@ export async function planWiki(ctx: RunContext) {
       ...(drafting ? [draftOutlineTask(isNew, focus)] : [
         kindBrief(spaceId),
         focus ? `本人的要求：${focus}` : "为这个空间规划完整的 Wiki。",
-        planSections(ctx.app, spaceId, planned, sampling),
+        await planSections(ctx.app, spaceId, planned, sampling),
       ]),
       indexes.synced.length ? `规划前已同步这些代码空间的索引：${indexes.synced.join("、")}。` : "",
       indexes.notes.join("\n"),
@@ -64,15 +64,15 @@ export async function planWiki(ctx: RunContext) {
       existing.length
         ? `已有页面（${existing.length} 页，路径里的 / 是目录）：\n${existing.length > 80 ? `${folderOverview(existing)}\n页面太多没有逐个列出：用 list_pages(folder=…) 看某个目录里的页面。` : existing.map((p) => `- ${p.slug}「${p.title}」`).join("\n")}`
         : "目前还没有页面。",
-      ...(sourceIds?.length ? [] : sources.map(id => `材料空间 ${id}：\n${sourceMap(ctx.app, userId, id)}`)),
+      ...(sourceIds?.length ? [] : await seqMap(sources, async id => `材料空间 ${id}：\n${await sourceMap(ctx.app, userId, id)}`)),
       chatBlock,
     ].filter(Boolean).join("\n\n"),
     [spaceId],
     sources,
     drafting ? OUTLINE_TOOLS.denyTools : undefined,
-    { ...(drafting && { addTools: OUTLINE_TOOLS.addTools }), ...plannerAI(ctx.app, ctx.run, userId) },
+    { ...(drafting && { addTools: OUTLINE_TOOLS.addTools }), ...await plannerAI(ctx.app, ctx.run, userId) },
   );
-  const plan = (one<{ output: string }>(ctx.app.db, "select output from runs where id = ?", ctx.run.id)?.output ?? "{}");
+  const plan = ((await one<{ output: string }>(ctx.app.db, "select output from runs where id = ?", ctx.run.id))?.output ?? "{}");
   const { plan: submitted, skipped, outline } = json<{ plan?: PageBrief[]; skipped?: Skipped[]; outline?: string }>(plan, {});
   if (drafting) {
     if (!outline) throw new Error("规划没有提交收录提纲（submit_outline）");
@@ -80,14 +80,13 @@ export async function planWiki(ctx: RunContext) {
   }
   // An empty plan is an answer too (the pages there are enough, or it only moved some); no plan at all is not.
   // Asked to touch up a page or two, the planner does it itself and has nothing to plan: its writes are the result.
-  const wrote = !submitted && !!one(ctx.app.db, "select 1 from run_events where run_id = ? and type = 'tool-write' and json_extract(data, '$.name') in ('write_page', 'move_page') limit 1", ctx.run.id);
+  const wrote = !submitted && !!await one(ctx.app.db, "select 1 from run_events where run_id = ? and type = 'tool-write' and json_extract(data, '$.name') in ('write_page', 'move_page') limit 1", ctx.run.id);
   if (!submitted && !wrote) throw new Error("规划没有提交页面计划（submit_plan）");
   const pages = (submitted ?? []) as PageBrief[];
   if (autoWrite && pages.length) {
-    wikiWriter(ctx);
+    await wikiWriter(ctx);
     // Pages are written with the AI the plan was given, if any; the generation is settled and reported when the last one ends (wiki/verify.ts).
-    const existingWrites = all<{ id: string; input: string }>(ctx.app.db, "select id,input from runs where parent_id = ? and kind = 'wiki-write' limit 1000", ctx.run.id)
-      .filter(r => runUser(ctx.app, r.id) === userId)
+    const existingWrites = (await seqFilter(await all<{ id: string; input: string }>(ctx.app.db, "select id,input from runs where parent_id = ? and kind = 'wiki-write' limit 1000", ctx.run.id), async r => await runUser(ctx.app, r.id) === userId))
       .map(r => ({ id: r.id, slug: json<{ brief?: PageBrief }>(r.input, {}).brief?.slug }));
     // 人自己说了要写什么的不判；其余新写的页在核对之前先判该不该单独成页（outline/gate.ts）。
     const named = !!focus && ctx.run.input.auto !== true && !sourceIds?.length;
@@ -99,7 +98,7 @@ export async function planWiki(ctx: RunContext) {
 /** A plan's pages, a writing run each, as one generation: settled and reported when the last one ends (wiki/verify.ts). `plan`: the run that planned them; `already`: its writes from before a restart. */
 export async function writePlanned(app: App, o: { spaceId: string; userId: string; pages: PageBrief[]; sampling?: boolean; focus?: string; auto?: boolean; gate: boolean; readSpaces: string[]; ai?: Execution; plan?: string; notes?: string[]; already?: { id: string; slug?: string }[] }) {
   const { spaceId, userId, sampling, plan } = o;
-  const writes = (sampling ? samplePages(o.pages) : o.pages).map((page) => ({ slug: page.slug, title: page.title, runId: o.already?.find(w => w.slug === page.slug)?.id ?? createRun(app, { kind: "wiki-write", spaceId, title: `${sampling ? "样张" : "写作"}：${page.title}`, input: { brief: page, ...(sampling ? { sample: true } : o.gate && { gate: true }), instructions: o.focus, ...(o.auto && { auto: true }), readSpaces: o.readSpaces, ai: o.ai, generation: plan }, parentId: plan, userId }).id }));
+  const writes = await seqMap(sampling ? samplePages(o.pages) : o.pages, async (page) => ({ slug: page.slug, title: page.title, runId: o.already?.find(w => w.slug === page.slug)?.id ?? (await createRun(app, { kind: "wiki-write", spaceId, title: `${sampling ? "样张" : "写作"}：${page.title}`, input: { brief: page, ...(sampling ? { sample: true } : o.gate && { gate: true }), instructions: o.focus, ...(o.auto && { auto: true }), readSpaces: o.readSpaces, ai: o.ai, generation: plan }, parentId: plan, userId })).id }));
   const { startGeneration } = await import("../verify.ts");
   return startGeneration(app, { id: plan, spaceId, userId, planRunId: plan, notes: o.notes, ...(sampling && { samples: { plan: plan! } }), writes });
 }
@@ -115,34 +114,34 @@ export async function writeWiki(ctx: RunContext) {
  * Pages whose cited originals changed since they were written (wiki/store.ts staleDetailFor: the cited passage,
  * not just the file). A share entry's citation counts for a writer who reads it through the entry, named by the entry.
  */
-export function stalePages(app: App, spaceId: string, userId: string) {
-  return staleDetailFor(app, spaceId, userId).map(p => ({ page_id: `${spaceId}/${p.slug}`,
-    uris: p.sources.filter(s => (s.entry ? s.entry === "active" : sourceVisible(app, userId, s.id) === true)).map(s => (s.entry ? `src:${s.id}` : s.uri)).join(",") })).filter(p => p.uris);
+export async function stalePages(app: App, spaceId: string, userId: string) {
+  return (await seqMap(await staleDetailFor(app, spaceId, userId), async p => ({ page_id: `${spaceId}/${p.slug}`,
+    uris: (await seqFilter(p.sources, async s => (s.entry ? s.entry === "active" : await sourceVisible(app, userId, s.id) === true))).map(s => (s.entry ? `src:${s.id}` : s.uri)).join(",") }))).filter(p => p.uris);
 }
 
 /** What a wiki-lint run is told about one stale page: its changed sources and, for each cited passage that changed, what it was and what is there now. */
-export function staleBrief(app: App, pageId: string, uris: string, userId: string) {
-  const changes = citeChanges(app, `page:${pageId}`).filter(c => sourceVisible(app, userId, c.sourceId) === true);
+export async function staleBrief(app: App, pageId: string, uris: string, userId: string) {
+  const changes = await seqFilter(await citeChanges(app, `page:${pageId}`), async c => await sourceVisible(app, userId, c.sourceId) === true);
   const head = `- ${pageId.split("/").slice(1).join("/")}：${uris}`;
   return changes.length ? `${head}\n  变了的引用（行号是页面里写的；核对后说法仍成立用 confirm_page，不成立就改写）：\n${citeChangesText(changes, "  ")}` : head;
 }
 
 export async function lintWiki(ctx: RunContext) {
-  const spaceId = ctx.run.spaceId!, userId = wikiWriter(ctx);
-  syncWiki(ctx.app, spaceId);
+  const spaceId = ctx.run.spaceId!, userId = await wikiWriter(ctx);
+  await syncWiki(ctx.app, spaceId);
   // An automatic check names the pages it chose (a batch); a manual one looks at all of them.
   const { pages, recheck: requested } = ctx.run.input as { pages?: string[]; recheck?: { page: string; note: string }[] };
   // Periodic upkeep and nightly replay can request a check independently of source changes.
   const recheck = (requested ?? []).filter((p) => pageExists(ctx.app, spaceId, p.page));
   const selected = pages || requested ? new Set([...(pages ?? []), ...recheck.map(p => p.page)]) : null;
-  const stale = stalePages(ctx.app, spaceId, userId).filter(s => !selected || selected.has(s.page_id.slice(spaceId.length + 1)));
+  const stale = (await stalePages(ctx.app, spaceId, userId)).filter(s => !selected || selected.has(s.page_id.slice(spaceId.length + 1)));
   if (!stale.length && !recheck.length) return { quiet: true, summary: "没有受影响的页面" };
   const task = [
-    stale.length ? `受影响的页面与变化的材料：\n${stale.map((s) => staleBrief(ctx.app, s.page_id, s.uris, userId)).join("\n")}` : "",
+    stale.length ? `受影响的页面与变化的材料：\n${(await seqMap(stale, (s) => staleBrief(ctx.app, s.page_id, s.uris, userId))).join("\n")}` : "",
     recheck.length ? `需复查的页面：对照它引用的材料和最近的材料逐段核对，过时的改掉或标出：\n${recheck.map((p) => `- ${p.page}：${p.note}`).join("\n")}` : "",
   ].filter(Boolean).join("\n\n");
   const r = await agent(ctx, "wiki-linter", spaceId, task);
-  return { ...quietOf(ctx, r.text), pages: new Set([...stale.map(s => s.page_id.slice(spaceId.length + 1)), ...recheck.map(p => p.page)]).size };
+  return { ...await quietOf(ctx, r.text), pages: new Set([...stale.map(s => s.page_id.slice(spaceId.length + 1)), ...recheck.map(p => p.page)]).size };
 }
 
 /** Pages one folder pass looks at (the rest of a crowded folder goes to the next pass). */
@@ -152,10 +151,10 @@ const ORGANIZE_ROUNDS = 12;
 /** The role sorts loose pages, crowded folders and unclear names. Continue while a pass makes progress. */
 export async function organizeWiki(ctx: RunContext) {
   const spaceId = ctx.run.spaceId!;
-  const userId = wikiWriter(ctx);
+  const userId = await wikiWriter(ctx);
   const input = ctx.run.input as { round?: number };
-  syncWiki(ctx.app, spaceId);
-  const before = listPages(ctx.app, spaceId);
+  await syncWiki(ctx.app, spaceId);
+  const before = await listPages(ctx.app, spaceId);
   const needs = organizeNeeds(before);
   if (!needs.loose.length && !needs.crowded.length && !needs.unnamed.length) return { quiet: true, moved: 0, summary: "目录已经整齐" };
   const titles = new Map(before.map((p) => [p.slug, p.title]));
@@ -173,54 +172,54 @@ export async function organizeWiki(ctx: RunContext) {
     .filter(Boolean)
     .join("\n\n");
   const r = await agent(ctx, "wiki-organizer", spaceId, task, [spaceId]);
-  const after = listPages(ctx.app, spaceId);
+  const after = await listPages(ctx.app, spaceId);
   const now = new Set(after.map((p) => p.slug));
   // Pages that left their path, and folders that got a title of their own.
   const moved = before.filter((p) => !now.has(p.slug)).length + Math.max(0, needs.unnamed.length - organizeNeeds(after).unnamed.length);
   const again = organizeNeeds(after);
   const round = input.round ?? 1;
-  if (moved > 0 && (again.loose.length || again.crowded.length || again.unnamed.length) && round < ORGANIZE_ROUNDS && can(ctx.app, userId, "wiki.write", spaceId))
-    createRun(ctx.app, { kind: "wiki-organize", spaceId, userId, title: "整理 Wiki 目录（续）", input: { round: round + 1, auto: (ctx.run.input as { auto?: boolean }).auto }, parentId: ctx.run.parentId ?? undefined });
-  const q = quietOf(ctx, r.text);
+  if (moved > 0 && (again.loose.length || again.crowded.length || again.unnamed.length) && round < ORGANIZE_ROUNDS && await can(ctx.app, userId, "wiki.write", spaceId))
+    await createRun(ctx.app, { kind: "wiki-organize", spaceId, userId, title: "整理 Wiki 目录（续）", input: { round: round + 1, auto: (ctx.run.input as { auto?: boolean }).auto }, parentId: ctx.run.parentId ?? undefined });
+  const q = await quietOf(ctx, r.text);
   return { ...q, quiet: moved === 0 && q.quiet, moved, loose: again.loose.length, crowded: again.crowded.length, unnamed: again.unnamed.length };
 }
 
 // --------------------------------------------------------------------- sync
 
 export async function syncSpace(ctx: RunContext) {
-  const spaceId = ctx.run.spaceId!, userId = runUser(ctx.app, ctx.run.id);
-  requirePerm(ctx.app, userId, "sources.edit", spaceId);
+  const spaceId = ctx.run.spaceId!, userId = await runUser(ctx.app, ctx.run.id);
+  await requirePerm(ctx.app, userId, "sources.edit", spaceId);
   const sub = await syncSubmodules(ctx.app, spaceId, (text) => ctx.event("status", { text }));
-  requirePerm(ctx.app, userId, "sources.edit", spaceId);
+  await requirePerm(ctx.app, userId, "sources.edit", spaceId);
   const report = await syncDirectorySpace(ctx.app, spaceId, (done, total) => ctx.event("status", { text: `同步 ${done}/${total}` }), userId);
   ctx.event("status", { text: `新增 ${report.created}，更新 ${report.updated}，移除 ${report.removed}，未变 ${report.unchanged}` });
-  const space = getSpace(ctx.app, spaceId);
+  const space = await getSpace(ctx.app, spaceId);
   // The sync is the core's; checking the pages it affected is the wiki module's.
-  if ((report.updated || report.removed) && moduleEnabled("wiki") && space.settings.autoLint !== false && can(ctx.app, userId, "wiki.write", spaceId) && listPages(ctx.app, spaceId).length) {
-    const stale = stalePages(ctx.app, spaceId, userId).map(p => p.page_id.slice(spaceId.length + 1));
-    const pages = syncLintPages(ctx.app, spaceId, stale);
-    if (pages.length) createRun(ctx.app, { kind: "wiki-lint", spaceId, userId, title: "检查受影响页面", parentId: ctx.run.id, input: { pages } });
+  if ((report.updated || report.removed) && moduleEnabled("wiki") && space.settings.autoLint !== false && await can(ctx.app, userId, "wiki.write", spaceId) && (await listPages(ctx.app, spaceId)).length) {
+    const stale = (await stalePages(ctx.app, spaceId, userId)).map(p => p.page_id.slice(spaceId.length + 1));
+    const pages = await syncLintPages(ctx.app, spaceId, stale);
+    if (pages.length) await createRun(ctx.app, { kind: "wiki-lint", spaceId, userId, title: "检查受影响页面", parentId: ctx.run.id, input: { pages } });
   }
   return { created: report.created, updated: report.updated, removed: report.removed, unchanged: report.unchanged, skipped: report.skipped.length, ...(sub ? { submodules: sub } : {}) };
 }
 
 /** Check out submodules of managed clones before indexing. Keep their status on the space for the assistant and web page. */
 export async function syncSubmodules(app: App, spaceId: string, onProgress?: (text: string) => void) {
-  const s = getSpace(app, spaceId);
+  const s = await getSpace(app, spaceId);
   if (!s.rootPath) return null;
   const { ensureSubmodules, managedCheckout } = await import("../../../kernel/base/repositories.ts");
   const r = await ensureSubmodules(app, s.rootPath, onProgress);
   if (!r.total) return null;
   const info = { ...r, managed: managedCheckout(app, s.rootPath), checkedAt: now() };
-  updateSpace(app, spaceId, { settings: { ...getSpace(app, spaceId).settings, submodules: info } });
+  await updateSpace(app, spaceId, { settings: { ...(await getSpace(app, spaceId)).settings, submodules: info } });
   if (r.failed.length) onProgress?.(`${r.failed.length} 个子模块拉取失败（多半是没有读取权限）：${r.failed.map((f) => f.path).join("、")}`);
   else if (!info.managed && r.ready < r.total) onProgress?.(`${r.total - r.ready} 个子模块没有检出；这个仓库由你自己管理，omem 不改动它，需要时在仓库里运行 git submodule update --init --recursive`);
   return info;
 }
 
-export function scheduleSpaceSync(app: App, spaceId: string, userId: string) {
-  requirePerm(app, userId, "sources.edit", spaceId);
-  const s = getSpace(app, spaceId);
-  updateSpace(app, spaceId, { settings: { ...s.settings, syncRequestedAt: now() } });
+export async function scheduleSpaceSync(app: App, spaceId: string, userId: string) {
+  await requirePerm(app, userId, "sources.edit", spaceId);
+  const s = await getSpace(app, spaceId);
+  await updateSpace(app, spaceId, { settings: { ...s.settings, syncRequestedAt: now() } });
   return createRun(app, { kind: "sync", spaceId, userId, title: `同步 ${s.name}` });
 }

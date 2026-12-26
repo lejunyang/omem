@@ -8,14 +8,14 @@ import { larkConfig } from "../module/config.ts";
 
 // Only the original conversation can receive a document. Never infer a recipient from the
 // model's text, a quoted message, or the account the run worked for.
-function reader(app: App, input: Record<string, unknown>, chatId: string) {
-  const t = typeof input.conversationId === "string" && findThread(app, input.conversationId);
+async function reader(app: App, input: Record<string, unknown>, chatId: string) {
+  const t = typeof input.conversationId === "string" && await findThread(app, input.conversationId);
   if (!t || !/^lark(:|$)/.test(t.channel) || botOfChannel(t.channel) !== currentBot() || t.key?.split("#")[0] !== chatId) return;
   if (t.settings.group === true) return { member_type: "openchat", member_id: chatId };
   if (t.settings.group !== false || !Array.isArray(input.messageIds)) return;
   const id = input.messageIds.at(-1);
   if (typeof id !== "string") return;
-  const row = one<{ meta: string }>(app.db, "select meta from messages where conversation_id = ? and id = ? and role = 'user'", t.id, id);
+  const row = await one<{ meta: string }>(app.db, "select meta from messages where conversation_id = ? and id = ? and role = 'user'", t.id, id);
   const sender = row && JSON.parse(row.meta).larkSenderId;
   if (typeof sender === "string" && /^ou_[\w-]+$/.test(sender)) return { member_type: "openid", member_id: sender };
 }
@@ -40,7 +40,7 @@ function checked<T>(r: { code?: number; data?: T }, action: string) {
 
 type Block = { block_type: number; image?: unknown; table?: { property?: { merge_info?: unknown }; merge_info?: unknown } };
 
-async function create(app: App, runId: string, member: NonNullable<ReturnType<typeof reader>>, markdown: string) {
+async function create(app: App, runId: string, member: NonNullable<Awaited<ReturnType<typeof reader>>>, markdown: string) {
   const { docx, drive } = larkClient();
   if (!docx || !drive || !await canShare(app)) return;
   const converted = checked<{ blocks: Block[]; first_level_block_ids: string[] }>(
@@ -74,9 +74,9 @@ async function create(app: App, runId: string, member: NonNullable<ReturnType<ty
 
 /** A delivery retry reuses this turn's document, including after a restart. */
 export async function answerDocument(app: App, runId: string, chatId: string, markdown: string) {
-  const r = getRun(app, runId);
+  const r = await getRun(app, runId);
   const bot = currentBot();
-  const member = reader(app, r.input, chatId);
+  const member = await reader(app, r.input, chatId);
   if (!member) return;
   const saved = r.output.larkAnswerDocument as { bot: string; chatId: string; url?: string } | undefined;
   if (saved) return saved.bot === bot && saved.chatId === chatId ? saved.url : undefined;
@@ -84,6 +84,6 @@ export async function answerDocument(app: App, runId: string, chatId: string, ma
     console.warn(`[omem] 飞书回答改发文件（${runId}）：${(e as Error).message}`);
     return undefined;
   });
-  setRunOutput(app, runId, { larkAnswerDocument: { bot, chatId, url } });
+  await setRunOutput(app, runId, { larkAnswerDocument: { bot, chatId, url } });
   return url;
 }

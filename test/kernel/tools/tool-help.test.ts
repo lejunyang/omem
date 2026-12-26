@@ -10,7 +10,7 @@ import { describeParams } from "../../../src/kernel/tools/shapes.ts";
 import { toolCapability } from "../../../src/kernel/identity/tools.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 
-const ctxFor = (tools: string[] | null): ToolContext => ({ app: testApp(), runId: null, spaceId: "personal", spaces: null, tools: tools && new Set(tools), actor: "agent", userId: "owner" });
+const ctxFor = async (tools: string[] | null): Promise<ToolContext> => ({ app: await testApp(), runId: null, spaceId: "personal", spaces: null, tools: tools && new Set(tools), actor: "agent", userId: "owner" });
 
 describe("omem tools offered to agents", () => {
   it("puts every tool in exactly one group, each with a reference page", () => {
@@ -65,8 +65,8 @@ describe("omem tools offered to agents", () => {
   });
 
   it("omem_call runs only what the run may use, omem_help explains it", async () => {
-    const ctx = ctxFor(["search", "recall", "list_memory_folders"]);
-    remember(ctx.app, { spaceId: "personal", kind: "fact", content: "项目 A 的发布窗口是每周二。", subject: "项目 A" });
+    const ctx = await ctxFor(["search", "recall", "list_memory_folders"]);
+    await remember(ctx.app, { spaceId: "personal", kind: "fact", content: "项目 A 的发布窗口是每周二。", subject: "项目 A" });
     const ok = await callTool(ctx, "omem_call", { tool: "list_memory_folders", args: {} });
     expect(ok.isError).toBe(false);
     const denied = await callTool(ctx, "omem_call", { tool: "forget", args: { memory_id: "m_x", reason: "x" } });
@@ -124,7 +124,7 @@ describe("omem tools offered to agents", () => {
     for (const k of kinds("show", "components")) expect(help("show")).toContain(`- type: "${k}"`);
     expect(help("ask_user")).toContain('- type: "choice"：options: string[]，default?: string');
     // What is sent is still checked in full.
-    const wrong = await callTool(ctxFor(null), "show", { components: [{ type: "chart", labels: ["一"] }] });
+    const wrong = await callTool(await ctxFor(null), "show", { components: [{ type: "chart", labels: ["一"] }] });
     expect(wrong).toMatchObject({ isError: true });
     expect(wrong.text).toContain('omem_help("show")');
   });
@@ -139,7 +139,7 @@ describe("omem tools offered to agents", () => {
     // Asked for, the group says what each does.
     expect(helpText(toolSchemas(null), "browser")).toContain("- browser_tabs：");
     // A name omem has under another says which.
-    expect((await callTool(ctxFor(null), "read_file", {})).text).toContain("read_source");
+    expect((await callTool(await ctxFor(null), "read_file", {})).text).toContain("read_source");
     expect(helpText(toolSchemas(null), "list_wakes")).toContain("cancel_wake");
   });
 
@@ -163,10 +163,10 @@ describe("omem tools offered to agents", () => {
       expect(names.has(m.into), m.into).toBe(true);
     }
     expect(expandTools(["wake_later", "continue_agent_work", "-lark_update_card", "lark_card"])).toEqual(["wake", "run_agent"]);
-    const r = await callTool(ctxFor(null), "flow_round", { item: "x" });
+    const r = await callTool(await ctxFor(null), "flow_round", { item: "x" });
     expect(r.isError).toBe(true);
     expect(r.text).toContain("flow_start");
-    expect((await callTool(ctxFor(null), "omem_help", { topic: "wake_on_message" })).text).toContain("on_message");
+    expect((await callTool(await ctxFor(null), "omem_help", { topic: "wake_on_message" })).text).toContain("on_message");
   });
 
   it("describes nested and optional parameters", () => {
@@ -184,18 +184,18 @@ describe("omem tools offered to agents", () => {
     expect(text).toContain("  - x（\"p\" | \"q\"）");
   });
 
-  it("parses command-line arguments for omem tool", () => {
+  it("parses command-line arguments for omem tool", async () => {
     expect(toolArgs(['{"query":"退款","limit":3}'])).toEqual({ query: "退款", limit: 3 });
     expect(toolArgs(["query=退款 幂等", "limit=3", 'tags=["a"]', "raw=true"])).toEqual({ query: "退款 幂等", limit: 3, tags: ["a"], raw: true });
     expect(() => toolArgs(["oops"])).toThrow(/键=值/);
-    const app = testApp();
+    const app = await testApp();
     const f = join(app.home, "args.json");
     writeFileSync(f, '{"kind":"fact"}');
     expect(toolArgs([], f)).toEqual({ kind: "fact" });
   });
 
-  it("gives the agent process its token and an omem command on PATH", () => {
-    const app = testApp();
+  it("gives the agent process its token and an omem command on PATH", async () => {
+    const app = await testApp();
     const env = agentToolEnv(app.home, "http://127.0.0.1:1", "ot_x");
     expect(env).toMatchObject({ OMEM_URL: "http://127.0.0.1:1", OMEM_TOKEN: "ot_x" });
     const pathKey = Object.keys(env).find((k) => k.toUpperCase() === "PATH")!;

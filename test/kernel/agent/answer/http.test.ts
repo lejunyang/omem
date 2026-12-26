@@ -7,15 +7,15 @@ import { testApp } from "../../../helpers.ts";
 
 let app: App, server: Awaited<ReturnType<typeof startServer>>;
 beforeEach(async () => {
-  app = testApp();
-  createUser(app, { id: "manager", name: "管理员", role: "admin" });
-  createUser(app, { id: "xiaolin", name: "小林", role: "member" });
+  app = await testApp();
+  await createUser(app, { id: "manager", name: "管理员", role: "admin" });
+  await createUser(app, { id: "xiaolin", name: "小林", role: "member" });
   server = await startServer(app, { port: 0, quiet: true });
 }, 60_000);
 afterEach(async () => { await server.close(); app.db.close(); });
 
 async function call(userId: string, method: "GET" | "PUT" | "DELETE", url: string, payload?: object) {
-  const r = await server.inject({ method, url, ...(payload ? { payload } : {}), headers: { authorization: "Bearer " + createApiToken(app, userId) } });
+  const r = await server.inject({ method, url, ...(payload ? { payload } : {}), headers: { authorization: "Bearer " + await createApiToken(app, userId) } });
   return { status: r.statusCode, body: r.json() };
 }
 

@@ -157,7 +157,7 @@ it("本人采集构造规则事件失败仍给有人找你", async () => {
 });
 
 it("机器人收到 @ 本人的消息，采集时就按住分诊，关注结束后还等规则判断", async () => {
-  const app = testApp();
+  const app = await testApp();
   testLarkConfig(app).ownerOpenId = owner;
   app.config.mentions.enabled = true;
   setLarkCliForTests(async () => ({ data: {} }));

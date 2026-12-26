@@ -17,11 +17,11 @@ import type { keptOf } from "./group-capture.ts";
 export function botResources(app: App, client: any, { cfg, groupName, groupSpace, botOpenId, extra, kept }: {
   cfg: { defaultSpace: string };
   groupName: (chatId: string) => string;
-  groupSpace: (chatId: string) => string;
+  groupSpace: (chatId: string) => string | Promise<string>;
   botOpenId: string | null;
   extra: { id: string } | null;
   /** What is kept of a group's message (group-capture.ts). */
-  kept: (m: Inbound) => ReturnType<typeof keptOf>;
+  kept: (m: Inbound) => Awaited<ReturnType<typeof keptOf>> | Promise<Awaited<ReturnType<typeof keptOf>>>;
 }) {
   /**
    * Images and files sent to the bot (or in its groups) become sources; the ingest role reads them. In a
@@ -33,10 +33,10 @@ export function botResources(app: App, client: any, { cfg, groupName, groupSpace
   const saveResource = async (msg: { message_id: string; message_type: string; content: string }, m: Inbound, inline?: string) => {
     const c = inline ? {} : (JSON.parse(msg.content || "{}") as { image_key?: string; file_key?: string; file_name?: string });
     const key = inline ?? c.file_key ?? c.image_key;
-    if (!key || larkMaterialRecalled(app, m.chatId, m.messageId)) return;
-    const { store, ingest, capture, storing } = m.chatType === "group" ? kept(m) : { store: true, ingest: true };
+    if (!key || await larkMaterialRecalled(app, m.chatId, m.messageId)) return;
+    const { store, ingest, capture, storing } = m.chatType === "group" ? await kept(m) : { store: true, ingest: true };
     if (!store) return;
-    if (m.chatType === "group" && one(app.db, "select 1 from lark_messages m,json_each(m.resources) r where m.chat_id=? and m.message_id=? and r.key=?", m.chatId, m.messageId, key)) return;
+    if (m.chatType === "group" && await one(app.db, "select 1 from lark_messages m,json_each(m.resources) r where m.chat_id=? and m.message_id=? and r.key=?", m.chatId, m.messageId, key)) return;
     const dir = await mkdtemp(join(tmpdir(), "omem-lark-"));
     try {
       const type = inline ? "image" : msg.message_type;
@@ -44,9 +44,9 @@ export function botResources(app: App, client: any, { cfg, groupName, groupSpace
       const file = join(dir, name.replace(/[\\/]/g, "_") + (inline ? ".png" : ""));
       const res = await client.im.messageResource.get({ path: { message_id: msg.message_id, file_key: key }, params: { type: type === "image" ? "image" : "file" } });
       await res.writeFile(file);
-      if (larkMaterialRecalled(app, m.chatId, m.messageId)) return;
-      const place = capture?.place() ?? { spaceId: m.chatType === "group" ? groupSpace(m.chatId) : cfg.defaultSpace }, { spaceId } = place;
-      const stored = keepOriginal(app, file);
+      if (await larkMaterialRecalled(app, m.chatId, m.messageId)) return;
+      const place = await capture?.place() ?? { spaceId: m.chatType === "group" ? await groupSpace(m.chatId) : cfg.defaultSpace }, { spaceId } = place;
+      const stored = await keepOriginal(app, file);
       const converts = m.chatType === "group" && needsDocumentConversion(file), deferred = converts && ingest;
       let left = false, waits = false;
       const r = converts ? null : await importCapturedFile(app, spaceId, file, inline ? `lark:${m.chatId}/${msg.message_id}/${key}/${key}` : `lark:${m.chatId}/${name}`).catch((e) => {
@@ -55,12 +55,12 @@ export function botResources(app: App, client: any, { cfg, groupName, groupSpace
         if (e instanceof MaterialHeld && m.chatType === "group") return waits = true, null;
         throw e;
       });
-      if (left) return materialIntake().dropFile(app, stored);
-      if (larkMaterialRecalled(app, m.chatId, m.messageId)) return;
+      if (left) return await materialIntake().dropFile(app, stored);
+      if (await larkMaterialRecalled(app, m.chatId, m.messageId)) return;
       if (m.chatType === "group") {
-        persistChatMessages(app, { chatId: m.chatId, ...place, name: groupName(m.chatId), chat: groupForm(app, m.chatId), messages: [{ message_id: m.messageId, chat_id: m.chatId, msg_type: m.type ?? "file", content: m.text, raw_content: m.raw, create_time: m.createTime, thread_id: m.topicId, parent_id: m.parentId, root_id: m.rootId, sender: { id: m.senderId, name: m.senderName, sender_type: m.fromApp ? "app" : "user" }, ...(m.screened?.covered ? { covered: true as const } : {}) }], resources: new Map([[m.messageId, { [key]: { type, sourceId: r?.id, ...(r?.covered ? {} : { file: stored }), name, ...(deferred || waits ? { parse: { status: "pending" as const } } : {}) } }]]), ...storing });
+        await persistChatMessages(app, { chatId: m.chatId, ...place, name: groupName(m.chatId), chat: await groupForm(app, m.chatId), messages: [{ message_id: m.messageId, chat_id: m.chatId, msg_type: m.type ?? "file", content: m.text, raw_content: m.raw, create_time: m.createTime, thread_id: m.topicId, parent_id: m.parentId, root_id: m.rootId, sender: { id: m.senderId, name: m.senderName, sender_type: m.fromApp ? "app" : "user" }, ...(m.screened?.covered ? { covered: true as const } : {}) }], resources: new Map([[m.messageId, { [key]: { type, sourceId: r?.id, ...(r?.covered ? {} : { file: stored }), name, ...(deferred || waits ? { parse: { status: "pending" as const } } : {}) } }]]), ...storing });
       }
-      if (ingest && r && r.status !== "unchanged") scheduleIngest(app, spaceId, [r.id], `飞书${m.chatType === "group" ? "群" : "私聊"}附件`);
+      if (ingest && r && r.status !== "unchanged") await scheduleIngest(app, spaceId, [r.id], `飞书${m.chatType === "group" ? "群" : "私聊"}附件`);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -81,10 +81,10 @@ export function botResources(app: App, client: any, { cfg, groupName, groupSpace
       if (!openId?.startsWith("ou_") || openId === botOpenId) continue;
       // lark_people keeps the main bot's open_ids; the other bots add what is the same in every app.
       if (extra) {
-        if (p.id?.user_id) rememberPerson(app, { userId: p.id.user_id, name: p.name ?? "" });
+        if (p.id?.user_id) await rememberPerson(app, { userId: p.id.user_id, name: p.name ?? "" });
         continue;
       }
-      rememberPerson(app, { botOpenId: openId, userId: p.id?.user_id || null, name: p.name ?? "" });
+      await rememberPerson(app, { botOpenId: openId, userId: p.id?.user_id || null, name: p.name ?? "" });
       await learnBotPerson(app, client, openId);
     }
   };

@@ -14,7 +14,7 @@ import { all } from "../../../core/db.ts";
 
 /** Point a repository space at another checkout of the same repository (repo-relink.ts). */
 async function relinkSpace(ctx: ToolContext, id: string, root: string) {
-  const s = findSpace(ctx.app, id)!;
+  const s = (await findSpace(ctx.app, id))!;
   const { relinkRepoSpace } = await import("../branch/repo-relink.ts");
   const r = await relinkRepoSpace(ctx.app, id, root);
   if (!r.done) throw new HttpError(409, `空间 ${id} 还有没应用的交办（${r.pending.map((p) => p.run).join("、")}），它们的工作区在原来的仓库里；先应用，或本人同意后用 clean_code_runs 丢弃再改`);
@@ -28,15 +28,15 @@ export function registerRepositoryTools() {
     description: "本人要求时创建知识空间。先 list_spaces 去重；关联仓库用 connect_repository。相同 id 重试返回已有空间，配置冲突时报错。",
     schema: z.object({ id: z.string().optional(), name: z.string().trim().min(1), kind: z.enum(["personal", "project", "repo", "learning", "topic"]).optional(), description: z.string().optional() }),
     write: true,
-    handler: (ctx, a) => {
-      manageSpaces(ctx);
-      const existing = findSpace(ctx.app, slugify(a.id || a.name));
+    handler: async (ctx, a) => {
+      await manageSpaces(ctx);
+      const existing = await findSpace(ctx.app, slugify(a.id || a.name));
       if (existing) {
         if (existing.name !== a.name || (a.kind && existing.kind !== a.kind) || (a.description !== undefined && existing.description !== a.description))
           throw new HttpError(409, `空间 ${existing.id} 已存在且配置不同；请使用已有空间或换一个 id`);
         return `空间 ${existing.id} 已存在（${existing.name}，${existing.kind}）。`;
       }
-      const s = createSpace(ctx.app, a);
+      const s = await createSpace(ctx.app, a);
       return `已创建空间 ${s.id}（${s.name}，${s.kind}）。`;
     },
   });
@@ -47,23 +47,23 @@ export function registerRepositoryTools() {
     schema: z.object({ repository: z.string().trim().min(1), create: z.boolean().optional().describe("新建一个空的 Git 仓库再关联：repository 是名字或不存在 / 空的本地绝对路径"), space: z.string().optional(), id: z.string().optional(), name: z.string().trim().min(1).optional(), description: z.string().optional(), relink: z.boolean().optional().describe("本人同意后，让同一仓库（remote 相同）的已有空间改为关联这个目录"), parent: z.string().optional().describe("这个仓库所属的业务空间 id；空字符串表示移出，不属于任何业务") }),
     write: true,
     handler: async (ctx, a) => {
-      manageSpaces(ctx);
+      await manageSpaces(ctx);
       if (a.space && a.id) throw new HttpError(400, "关联已有空间用 space；新建空间用 id，不要同时填写");
-      const target = a.space ? findSpace(ctx.app, space(ctx, a.space)) : a.id ? findSpace(ctx.app, slugify(a.id)) : null;
+      const target = a.space ? await findSpace(ctx.app, await space(ctx, a.space)) : a.id ? await findSpace(ctx.app, slugify(a.id)) : null;
       if (a.create) {
         if (target?.rootPath) throw new HttpError(409, `空间 ${target.id} 已关联仓库 ${target.rootPath}；新仓库用新的空间`);
         const id = slugify(a.id || a.name || a.repository.split(/[\\/]/).filter(Boolean).pop() || "");
-        if (!target && findSpace(ctx.app, id)) throw new HttpError(409, `空间 ${id} 已存在；换一个 id，或用 space 关联到它`);
+        if (!target && await findSpace(ctx.app, id)) throw new HttpError(409, `空间 ${id} 已存在；换一个 id，或用 space 关联到它`);
       }
-      const under = a.parent === undefined ? undefined : a.parent ? space(ctx, a.parent) : null;
+      const under = a.parent === undefined ? undefined : a.parent ? await space(ctx, a.parent) : null;
       // Before init or clone, so a refused parent leaves no directory behind.
-      if (under) repositoryParent(ctx.app, under);
+      if (under) await repositoryParent(ctx.app, under);
       const root = a.create ? initRepository(ctx.app, a.repository) : isAbsolute(a.repository) ? repositoryRoot(a.repository) : await cloneRepository(ctx.app, a.repository);
       const rootOf = (p: string) => { try { return repositoryRoot(p); } catch { return null; } };
-      const same = listSpaces(ctx.app).find((s) => !!s.rootPath && rootOf(s.rootPath) === root);
+      const same = (await listSpaces(ctx.app)).find((s) => !!s.rootPath && rootOf(s.rootPath) === root);
       // Another checkout of a repository that already has a space (same remote, different directory).
       const mine = remoteKeys(root);
-      const twin = same ? undefined : listSpaces(ctx.app).find((s) => s.kind === "repo" && !!s.rootPath && rootOf(s.rootPath) !== root && [...remoteKeys(s.rootPath)].some((k) => mine.has(k)));
+      const twin = same ? undefined : (await listSpaces(ctx.app)).find((s) => s.kind === "repo" && !!s.rootPath && rootOf(s.rootPath) !== root && [...remoteKeys(s.rootPath)].some((k) => mine.has(k)));
       if (target?.rootPath && rootOf(target.rootPath) !== root) {
         if (!sameRepository(target.rootPath, root)) throw new HttpError(409, `空间 ${target.id} 已关联另一仓库；请创建独立空间，未更改原关联`);
         if (!a.relink) return `空间 ${target.id}（${target.name}）和这个目录是同一个仓库（remote 相同），它现在关联的是 ${target.rootPath}。交办可以直接用它；本人同意让它改用 ${root} 时，带 relink: true 再调。没有改动。`;
@@ -77,19 +77,19 @@ export function registerRepositoryTools() {
       let s = target ?? same;
       // Already connected: only where it belongs changes.
       if (s?.rootPath && under !== undefined && rootOf(s.rootPath) === root) {
-        const moved = setSpaceParent(ctx.app, s.id, under);
+        const moved = await setSpaceParent(ctx.app, s.id, under);
         return moved.parentId ? `仓库 ${s.id}（${s.name}）已归到业务空间 ${moved.parentId} 下：检索、交办、评审和编码记录都算在那里。` : `仓库 ${s.id}（${s.name}）已移出业务空间，现在是独立仓库。`;
       }
       if (!s) {
         const name = a.name ?? root.split(/[\\/]/).pop()!;
         const id = slugify(a.id || name);
-        if (findSpace(ctx.app, id)) throw new HttpError(409, `空间 ${id} 已存在；指定 space 关联或用不同 id 新建`);
-        s = createSpace(ctx.app, { id, name, kind: "repo", description: a.description, rootPath: root, parentId: under ?? null });
+        if (await findSpace(ctx.app, id)) throw new HttpError(409, `空间 ${id} 已存在；指定 space 关联或用不同 id 新建`);
+        s = await createSpace(ctx.app, { id, name, kind: "repo", description: a.description, rootPath: root, parentId: under ?? null });
       } else if (!s.rootPath) {
         const files = new Set(repoFiles(root));
-        const collision = all<{ uri: string }>(ctx.app.db, "select uri from sources where space_id=? and deleted_at is null", s.id).find((source) => files.has(source.uri));
+        const collision = (await all<{ uri: string }>(ctx.app.db, "select uri from sources where space_id=? and deleted_at is null", s.id)).find((source) => files.has(source.uri));
         if (collision) throw new HttpError(409, `空间 ${s.id} 已有材料 ${collision.uri} 与仓库文件同名；请使用独立仓库空间，未更改原关联`);
-        s = updateSpace(ctx.app, s.id, { rootPath: root });
+        s = await updateSpace(ctx.app, s.id, { rootPath: root });
       }
       try {
         const { syncSubmodules } = await import("../../../kernel/agent/jobs.ts");
@@ -98,7 +98,7 @@ export function registerRepositoryTools() {
         const subText = !sub
           ? ""
           : `\n子模块：共 ${sub.total} 个，已检出并索引 ${sub.ready} 个${sub.failed.length ? `；拉取失败 ${sub.failed.length} 个（${sub.failed.map((f) => `${f.path}：${f.error}`).join("；").slice(0, 600)}）` : ""}${!sub.managed && sub.ready < sub.total ? "；本地仓库由本人管理，未检出的子模块需要本人在仓库里 git submodule update --init --recursive 后再同步" : ""}`;
-        const home = findSpace(ctx.app, s.id)?.parentId;
+        const home = (await findSpace(ctx.app, s.id))?.parentId;
         return `已关联仓库到空间 ${s.id}（${s.name}）${home ? `，在业务空间 ${home} 下` : ""}。\n目录：${root}\n导入：新增 ${report.created}，更新 ${report.updated}，跳过 ${report.skipped.length}。${subText}\n交办编码请在 repo_spaces 里写 "${s.id}"。`;
       } catch {
         return `空间 ${s.id} 已关联仓库 ${root}，但索引同步失败；关联已保留，重试 connect_repository 可重新同步。`;

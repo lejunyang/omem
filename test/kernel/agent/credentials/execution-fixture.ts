@@ -18,7 +18,7 @@ import { testApp } from "../../../helpers.ts";
 
 export const name = "sample-read", kind = "fixture:account", args = ["show", "--project", "sample"];
 export const resource = "project:sample", url = "https://example.test/request";
-export let app: ReturnType<typeof testApp>, server: Awaited<ReturnType<typeof startServer>>;
+export let app: Awaited<ReturnType<typeof testApp>>, server: Awaited<ReturnType<typeof startServer>>;
 export let token: string, runId: string, ownerHome: string, drop: () => void;
 export const linuxSandbox = process.platform === "linux" && sandboxSupport().ok;
 export const check = vi.fn<NonNullable<CredentialDef["check"]>>();
@@ -31,12 +31,12 @@ export const waitingLogin: CredentialDef["login"] = (ctx, show) => {
   show({ url: "https://example.test/login" });
   return new Promise((_, reject) => ctx.signal.addEventListener("abort", () => reject(ctx.signal.reason), { once: true }));
 };
-export function hold(user: string, scope: "all" | "self") {
+export async function hold(user: string, scope: "all" | "self") {
   if (user !== "owner") mkdirSync(accountHome(app, user), { recursive: true });
-  run(app.db, "insert into credential_holds(user_id,kind,state,sharing) values(?,?,'logged-in',?)", user, kind, JSON.stringify({ scope }));
+  await run(app.db, "insert into credential_holds(user_id,kind,state,sharing) values(?,?,'logged-in',?)", user, kind, JSON.stringify({ scope }));
 }
-export function registerFixture(ownerLogin?: CredentialDef["ownerLogin"], describe?: import("../../../../packages/plugin-sdk/credential.ts").CredentialCommand["describe"]) {
-  drop = registerCredential("fixture", { id: "account", name: "示例账号", login: (ctx, show) => login(ctx, show), ownerLogin,
+export async function registerFixture(ownerLogin?: CredentialDef["ownerLogin"], describe?: import("../../../../packages/plugin-sdk/credential.ts").CredentialCommand["describe"]) {
+  drop = await registerCredential("fixture", { id: "account", name: "示例账号", login: (ctx, show) => login(ctx, show), ownerLogin,
     check, precheck: verify, provides: { commands: [{ name, describe, readOnly: [{ subcommand: ["show"] }], readOnlyCall: (call, ctx) => readOnlyCall(call, ctx), state: [".sample"],
       resource: [{ key: "project:{option.project}", match: {} }], outcomes: { denied: [{ json: "$.code", equals: "DENIED" }], applyUrl: "$.url" } }] },
   }, () => ({}), app);
@@ -45,9 +45,9 @@ beforeEach(async () => {
   ownerHome = mkdtempSync(join(tmpdir(), "credential-owner-"));
   vi.stubEnv("HOME", ownerHome);
   vi.stubEnv("USERPROFILE", ownerHome);
-  app = testApp();
-  createUser(app, { id: "reader", name: "用户" });
-  runId = createRun(app, { userId: "reader", kind: "ask", spaceId: "personal-reader", title: "示例", input: {} }).id;
+  app = await testApp();
+  await createUser(app, { id: "reader", name: "用户" });
+  runId = (await createRun(app, { userId: "reader", kind: "ask", spaceId: "personal-reader", title: "示例", input: {} })).id;
   token = issueToolToken({ actor: "agent", userId: "reader", commandHomeUser: "reader", runId, spaceId: "personal-reader", spaces: [], tools: new Set() });
   check.mockReset().mockResolvedValue({ state: "ok" });
   verify.mockReset().mockImplementation(async (_ctx, req) => {
@@ -59,7 +59,7 @@ beforeEach(async () => {
   judge.mockReset().mockReturnValue(null);
   readOnlyCall.mockReset().mockReturnValue(false);
   login = waitingLogin;
-  registerFixture();
+  await registerFixture();
   commandGateDir(app);
   const bin = join(app.home, "bin-fixtures");
   mkdirSync(bin);
@@ -114,7 +114,7 @@ if (process.env.REQUESTER_ONLY) {
   server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
 });
 afterEach(async () => {
-  revokeToolToken(token); drop(); vi.unstubAllEnvs(); setSandboxSupportForTests(undefined);
+  await revokeToolToken(token); drop(); vi.unstubAllEnvs(); setSandboxSupportForTests(undefined);
   await server.close(); app.db.close(); rmSync(app.home, { recursive: true, force: true });
   rmSync(ownerHome, { recursive: true, force: true });
 });
@@ -134,8 +134,8 @@ export function wrapper(auth = token, deniedOutput = "1", sandbox = false) {
 }
 
 export async function pendingConfirmation() {
-  const pending = () => listAsks(app, { userId: "owner", status: "pending" })[0];
-  await vi.waitFor(() => expect(pending()?.handler).toBe("credential-confirm"));
+  const pending = async () => (await listAsks(app, { userId: "owner", status: "pending" }))[0];
+  await vi.waitFor(async () => expect((await pending())?.handler).toBe("credential-confirm"));
   return pending();
 }
 

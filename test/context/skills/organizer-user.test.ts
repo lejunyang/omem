@@ -9,33 +9,33 @@ import { createUser, personalSpaceId } from "../../../src/core/users.ts";
 import { one } from "../../../src/core/db.ts";
 import { testApp } from "../../helpers.ts";
 
-const apps: ReturnType<typeof testApp>[] = [];
+const apps: Awaited<ReturnType<typeof testApp>>[] = [];
 afterEach(() => {
   vi.restoreAllMocks();
   for (const app of apps.splice(0)) app.db.close();
 });
 
-function setup() {
-  const app = testApp();
+async function setup() {
+  const app = await testApp();
   apps.push(app);
   const handle = (job: Run) => __testHandlers.get(job.kind)!({ app, run: job, signal: new AbortController().signal, event() {}, output() {} });
   return { app, handle };
 }
 
 it("成员即使持有管理权限也不能让本机的技能整理任务以自己的身份执行", async () => {
-  const { app, handle } = setup();
-  const user = createUser(app, { name: "管理员", role: "admin" });
+  const { app, handle } = await setup();
+  const user = await createUser(app, { name: "管理员", role: "admin" });
   await expect(queueSkillOrganize(app, user.id)).rejects.toMatchObject({ status: 403 });
   const role = vi.spyOn(runner, "runRole");
   for (const [userId, spaceId] of [[user.id, "personal"], ["owner", personalSpaceId(user.id)]]) {
-    const job = createRun(app, { kind: "skill-organize", userId, spaceId, title: "技能分组" });
+    const job = await createRun(app, { kind: "skill-organize", userId, spaceId, title: "技能分组" });
     await expect(handle(job)).rejects.toMatchObject({ status: 403 });
   }
   expect(role).not.toHaveBeenCalled();
 });
 
 it.each(["手动", "定时"])("%s整理本机技能，超过一批后仍记录同一用户和个人空间", async how => {
-  const { app, handle } = setup();
+  const { app, handle } = await setup();
   for (let i = 0; i < 62; ++i) {
     const name = `sample-${i}`;
     const dir = join(app.libraryDir, "_skills", name);
@@ -50,12 +50,12 @@ it.each(["手动", "定时"])("%s整理本机技能，超过一批后仍记录�
   const role = vi.spyOn(runner, "runRole").mockResolvedValue({ profileId: "test", text: "已整理" } as Awaited<ReturnType<typeof runner.runRole>>);
   await handle(job!);
   expect(role.mock.calls[0][1]).toMatchObject({ spaces: ["personal"], readScope: ["personal"] });
-  const jobs = listRuns(app, { kind: "skill-organize" });
+  const jobs = await listRuns(app, { kind: "skill-organize" });
   expect(jobs).toHaveLength(2);
   expect(jobs.find(r => r.id !== job!.id)!.input.round).toBe(2);
   for (const r of jobs) {
     expect(r.spaceId).toBe("personal");
-    expect(one(app.db, "select user_id,beneficiary_id,identity_id from runs where id=?", r.id))
+    expect(await one(app.db, "select user_id,beneficiary_id,identity_id from runs where id=?", r.id))
       .toEqual({ user_id: "owner", beneficiary_id: "owner", identity_id: "owner" });
   }
 });

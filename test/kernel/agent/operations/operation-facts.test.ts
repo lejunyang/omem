@@ -22,13 +22,13 @@ import { testApp, testLarkConfig } from "../../../helpers.ts";
 const plugin = "fixture:account";
 const name = "acme";
 let dropSink: () => void;
-let app: ReturnType<typeof testApp>, runId: string, drop: (() => void) | undefined;
+let app: Awaited<ReturnType<typeof testApp>>, runId: string, drop: (() => void) | undefined;
 const description = vi.fn<NonNullable<CredentialCommand["describe"]>>();
 const judge = vi.fn<NonNullable<CredentialCommand["judge"]>>();
 const outcome = vi.fn<NonNullable<CredentialCommand["outcome"]>>();
 const legacy = vi.fn<NonNullable<CredentialCommand["readOnlyCall"]>>();
 const facts = () => listOperationFacts(app, OWNER);
-const fact = (op: string) => facts().find(f => f.op === op);
+const fact = async (op: string) => (await facts()).find(f => f.op === op);
 const command = (op: string, target = "project-a") => ({ command: name, args: [op, target], cwd: app.home });
 const call = (op: string) => ({ command: name, argv: [op], cwd: app.home, member: "member", runId });
 const context = (member = OWNER, guest = false) => ({
@@ -37,23 +37,23 @@ const context = (member = OWNER, guest = false) => ({
 const gate = (op: string, guest = false, member = OWNER, target?: string) => commandGate(app, context(member, guest), command(op, target));
 const pending = () => listAsks(app, { status: "pending" });
 async function card() {
-  await vi.waitFor(() => expect(pending()).toHaveLength(1));
-  return pending()[0]!;
+  await vi.waitFor(async () => expect(await pending()).toHaveLength(1));
+  return (await pending())[0]!;
 }
 
-beforeEach(() => {
-  app = testApp();
+beforeEach(async () => {
+  app = await testApp();
   dropSink = addAskSink({ show: async () => true });
   app.config.credentials.ownerFallback = true;
   app.config.credentials.lending = "auto";
-  createUser(app, { id: "member", name: "示例成员" });
-  runId = createRun(app, { userId: "owner", kind: "ask", title: "查询项目" }).id;
-  run(app.db, "update runs set status='running' where id=?", runId);
+  await createUser(app, { id: "member", name: "示例成员" });
+  runId = (await createRun(app, { userId: "owner", kind: "ask", title: "查询项目" })).id;
+  await run(app.db, "update runs set status='running' where id=?", runId);
   description.mockReset().mockImplementation(c => ({ op: c.argv[0]!, effect: "unknown", label: "查询项目", why: "命令接收动作名称" }));
   judge.mockReset().mockReturnValue(null);
   outcome.mockReset().mockReturnValue(null);
   legacy.mockReset().mockReturnValue(true);
-  drop = registerCredential("fixture", {
+  drop = await registerCredential("fixture", {
     id: "account", name: "示例", login: async () => ({ user: "fixture" }),
     provides: { commands: [{ name, describe: description, judge, outcome, readOnlyCall: legacy, readOnly: [{ subcommand: ["declared"] }] }] },
   });
@@ -84,7 +84,7 @@ it("describe 校验形状、单行键和字数，异常及超时退回旧钩子"
     await vi.advanceTimersByTimeAsync(3000);
     expect(await result).toBeNull();
   } finally { vi.useRealTimers(); }
-  expect(facts()).toEqual([]);
+  expect(await facts()).toEqual([]);
   expect((await credentialReadOnly(app, entry, input, null)).read).toBe(true);
   expect(legacy).toHaveBeenCalledWith({ ...input, cwd: "" }, expect.objectContaining({ userId: OWNER }));
 });
@@ -103,17 +103,17 @@ it("认定优先于插件与静态声明，每次调用的 lendable 约束仍生
   const check = async () => credentialReadOnly(app, entry, input, await describeCall(app, entry, input));
   expect((await check()).read).toBe(true);
   expect((await check()).read).toBe(true);
-  expect(fact("declared")).toMatchObject({ effect: null, seen: 1, label: "查询项目", why: "命令接收动作名称" });
+  expect(await fact("declared")).toMatchObject({ effect: null, seen: 1, label: "查询项目", why: "命令接收动作名称" });
   expect(legacy).not.toHaveBeenCalled();
-  run(app.db, "update operation_facts set last_seen_at=? where plugin=? and op=?", "2000-01-01T00:00:00.000Z", plugin, "declared");
+  await run(app.db, "update operation_facts set last_seen_at=? where plugin=? and op=?", "2000-01-01T00:00:00.000Z", plugin, "declared");
   await check();
-  expect(fact("declared")?.seen).toBe(2);
-  setOperationFact(app, OWNER, { plugin, op: "declared", effect: "write" });
+  expect((await fact("declared"))?.seen).toBe(2);
+  await setOperationFact(app, OWNER, { plugin, op: "declared", effect: "write" });
   description.mockReturnValue({ op: "declared", effect: "read" });
   expect(await describeCall(app, entry, input)).toMatchObject({ effect: "write", declared: "read", source: "owner" });
   expect((await check()).read).toBe(false);
   description.mockReturnValue({ op: "declared", effect: "write" });
-  setOperationFact(app, OWNER, { plugin, op: "declared", effect: "read" });
+  await setOperationFact(app, OWNER, { plugin, op: "declared", effect: "read" });
   expect((await check()).read).toBe(true);
   description.mockReturnValue({ op: "declared", effect: "read", lendable: false });
   expect((await check()).read).toBe(false);
@@ -133,7 +133,7 @@ it("认定优先于插件与静态声明，每次调用的 lendable 约束仍生
   expect(plain.options.map(o => o.label).join()).not.toContain("只读");
   await answerAsk(app, plain.id, { by: OWNER, approved: true, choice: 0 });
   expect((await again).decision).toBe("allow");
-  expect(fact("fresh")?.effect ?? null).toBeNull();
+  expect((await fact("fresh"))?.effect ?? null).toBeNull();
 });
 
 it.each([
@@ -145,11 +145,11 @@ it.each([
   expect(ask.options.map(o => o.label)).toEqual(["只读，以后这类直接跑", "会改东西，这次可以", "这次运行里都可以"]);
   await answerAsk(app, ask.id, { by: OWNER, approved, choice });
   expect((await waiting).decision).toBe(approved ? "allow" : "deny");
-  expect(fact(op)?.effect).toBe(effect);
+  expect((await fact(op))?.effect).toBe(effect);
   if (effect === "read") {
     expect((await gate(op, true, OWNER, "project-b")).decision).toBe("allow");
-    expect(fact(op)?.hits).toBe(1);
-    expect(JSON.stringify(runEvents(app, runId))).toContain("按本人的认定：只读（read）");
+    expect((await fact(op))?.hits).toBe(1);
+    expect(JSON.stringify(await runEvents(app, runId))).toContain("按本人的认定：只读（read）");
   }
   if (choice === 1) {
     const again = gate(op, true);
@@ -160,7 +160,7 @@ it.each([
     expect((await again).decision).toBe("deny");
   }
   if (choice === 2) expect((await gate("other", true)).decision).toBe("allow");
-  expect(pending()).toEqual([]);
+  expect(await pending()).toEqual([]);
 });
 
 it.each([
@@ -172,14 +172,14 @@ it.each([
   expect(ask.options.map(o => o.label)).toEqual(["只这一次", "只读，以后这类不用问", "是写操作"]);
   if (op === "delete") {
     testLarkConfig(app).ownerOpenId = "ou_owner";
-    recordInteraction(app, { messageId: "om_fact", chatId: null, conversationId: null, runId, purpose: "command-gate", allowed: ["ou_owner"], payload: { askId: ask.id } });
+    await recordInteraction(app, { messageId: "om_fact", chatId: null, conversationId: null, runId, purpose: "command-gate", allowed: ["ou_owner"], payload: { askId: ask.id } });
     const response = await handleCardAction(app, { operator: { open_id: "ou_owner" }, context: { open_message_id: "om_fact" }, action: { tag: "button", value: { action: "effect-read" } } });
     expect(response).toMatchObject({ toast: { type: "success" } });
     expect(JSON.stringify(response)).toContain("操作键含有常见的写操作动词");
-    expect(JSON.stringify(runEvents(app, runId))).toContain("操作键含有常见的写操作动词");
+    expect(JSON.stringify(await runEvents(app, runId))).toContain("操作键含有常见的写操作动词");
   } else await answerAsk(app, ask.id, { by: OWNER, choice, approved });
   expect((await waiting).decision).toBe(approved ? "allow" : "deny");
-  expect(fact(op)?.effect).toBe(effect);
+  expect((await fact(op))?.effect).toBe(effect);
   if (effect === "read") {
     expect((await gate(op)).decision).toBe("allow");
     expect(judge.mock.lastCall?.[0].described).toEqual({ op, effect: "read", source: "owner" });
@@ -198,20 +198,20 @@ it.each([
 
 it("网页答卡时立即记下认定，同键的其他待处理卡继续等待", async () => {
   const server = await startServer(app, { host: "127.0.0.1", port: 0, quiet: true });
-  const owner = createApiToken(app, OWNER);
+  const owner = await createApiToken(app, OWNER);
   const first = gate("search", true);
   const other = gate("search", true, OWNER, "project-b");
   try {
-    await vi.waitFor(() => expect(pending()).toHaveLength(2));
-    const a = pending().find(ask => ask.question.includes("project-a"))!;
-    const b = pending().find(ask => ask.id !== a.id)!;
+    await vi.waitFor(async () => expect(await pending()).toHaveLength(2));
+    const a = (await pending()).find(ask => ask.question.includes("project-a"))!;
+    const b = (await pending()).find(ask => ask.id !== a.id)!;
     const reply = await server.inject({ method: "POST", url: `/api/asks/${a.id}/answer`, headers: { authorization: "Bearer " + owner },
       payload: { approved: true, choice: 0 } });
     expect(reply.statusCode).toBe(200);
-    expect(fact("search")).toMatchObject({ effect: "read", source: "card", ask_id: a.id, run_id: runId });
+    expect(await fact("search")).toMatchObject({ effect: "read", source: "card", ask_id: a.id, run_id: runId });
     expect((await first).decision).toBe("allow");
     expect((await gate("search", true, OWNER, "project-c")).decision).toBe("allow");
-    expect(pending().map(ask => ask.id)).toEqual([b.id]);
+    expect((await pending()).map(ask => ask.id)).toEqual([b.id]);
     await answerAsk(app, b.id, { by: OWNER, approved: false });
     expect((await other).decision).toBe("deny");
   } finally { await server.close(); }
@@ -226,13 +226,13 @@ it("成员审批卡不提供性质选项", async () => {
   await expect(answerAsk(app, ask.id, { by: "member", approved: true, choice: 1 })).rejects.toThrow("没有这个选项");
   await answerAsk(app, ask.id, { by: "member", approved: true, choice: 0 });
   expect((await waiting).decision).toBe("allow");
-  expect(fact("search")?.effect).toBeNull();
+  expect((await fact("search"))?.effect).toBeNull();
 });
 
 it("认定接口只接受本人，可筛选和撤销，批量校验与审计逐条保留", async () => {
   await describeCall(app, credentialCommand(name)!, call("search"));
   const server = await startServer(app, { host: "127.0.0.1", port: 0, quiet: true });
-  const owner = createApiToken(app, OWNER), member = createApiToken(app, "member");
+  const owner = await createApiToken(app, OWNER), member = await createApiToken(app, "member");
   const tool = issueToolToken(context());
   const url = "/api/security/operation-facts";
   const rows = [{ plugin, op: "search", effect: "read" }, { plugin, op: "delete", effect: "write" }];
@@ -245,20 +245,20 @@ it("认定接口只接受本人，可筛选和撤销，批量校验与审计逐�
     }
     expect((await get(owner, "?effect=pending")).json().facts).toMatchObject([{ op: "search", effect: null }]);
     expect((await put(owner, [...rows, { plugin, op: "bad\nkey", effect: "read" }])).statusCode).toBe(400);
-    expect(fact("search")?.effect).toBeNull();
+    expect((await fact("search"))?.effect).toBeNull();
     expect((await put(owner, rows)).statusCode).toBe(200);
     expect((await get(owner, "?plugin=fixture:account&effect=read")).json().facts).toMatchObject([{ op: "search", effect: "read", source: "settings" }]);
     expect((await put(owner, [{ ...rows[0], effect: null }])).statusCode).toBe(200);
     expect((await get(owner)).json().facts).toMatchObject([{ op: "delete", effect: "write" }, { op: "search", effect: null, seen: 1 }]);
-    expect(auditLog(app).filter(e => e.action === "operation.fact").map(e => e.detail)).toMatchObject([
+    expect((await auditLog(app)).filter(e => e.action === "operation.fact").map(e => e.detail)).toMatchObject([
       { from: "read", to: null, askId: null }, { from: null, to: "write" }, { from: null, to: "read" },
     ]);
-  } finally { revokeToolToken(tool); await server.close(); }
+  } finally { await revokeToolToken(tool); await server.close(); }
 });
 
 it("动态调用忽略旧事实、静态只读、命令放行与插件 remember；真实闸门只收一次精确批准", async () => {
   description.mockImplementation(c => ({ dynamic: true, op: "shared", effect: c.argv[1] === "view" ? "read" : "unknown" }));
-  setOperationFact(app, OWNER, { plugin, op: "shared", effect: "read" });
+  await setOperationFact(app, OWNER, { plugin, op: "shared", effect: "read" });
   const rule = { id: "all-calls", revision: 1, enabled: true, match: { kind: "command" as const, executable: name } };
   app.config.security.operationRules = [{ ...rule, action: "allow" }];
   judge.mockReturnValue({ action: "allow", key: "all", remember: { setting: "skip", value: "all" } });
@@ -272,7 +272,7 @@ it("动态调用忽略旧事实、静态只读、命令放行与插件 remember�
   expect(first.options.map(o => o.label)).toEqual(["只这一次"]);
   await answerAsk(app, first.id, { by: OWNER, approved: true, choice: 0 });
   expect((await request).decision).toBe("allow");
-  expect(fact("shared")).toMatchObject({ hits: 0, seen: 0 });
+  expect(await fact("shared")).toMatchObject({ hits: 0, seen: 0 });
   const repeat = edit();
   const second = await card();
   expect(second.id).not.toBe(first.id);
@@ -306,12 +306,12 @@ it("本人借用卡不再提供按操作名永久记为只读的按钮", async (
   expect(ask.options.map(o => o.label)).toEqual(["用我的账号执行这一次", "不行"]);
   await answerAsk(app, ask.id, { by: OWNER, choice: 1 });
   expect(await wait).toBe(false);
-  expect(fact("shared")).toBeUndefined();
+  expect(await fact("shared")).toBeUndefined();
 });
 
 it("严格描述的错误或无效值阻断，而显式 null 保留普通路径", async () => {
   drop?.();
-  drop = registerCredential("fixture", { id: "account", name: "示例", login: async () => ({ user: "fixture" }),
+  drop = await registerCredential("fixture", { id: "account", name: "示例", login: async () => ({ user: "fixture" }),
     provides: { commands: [{ name, describe: description, strictDescribe: true }] } });
   app.config.security.operationRules = [{ id: "pass", revision: 1, enabled: true, action: "allow", match: { kind: "command", executable: name } }];
   description.mockRejectedValueOnce(new Error("fixture"));
@@ -332,7 +332,7 @@ it("严格描述的错误或无效值阻断，而显式 null 保留普通路径"
 it("范围未知的读取必须由持有人按原参数同意一次，不消费任务级授权", async () => {
   const exact = (argsHash: string) => confirmCredential(app, runId, "member", OWNER, plugin, "opaque-project", "acme view",
     new AbortController().signal, undefined, () => true, { argsHash, unverified: true });
-  run(app.db, "insert into credential_run_grants(root,requester,holder,kind,resource) values(?,?,?,?,?)",
+  await run(app.db, "insert into credential_run_grants(root,requester,holder,kind,resource) values(?,?,?,?,?)",
     runId, "member", OWNER, plugin, "opaque-project");
   const wait = exact("first");
   const ask = await card();
@@ -368,10 +368,10 @@ it("没有自己账号的访客，动态只读但权限未知时必须由持有�
   expect(next.id).not.toBe(ask.id);
   await answerAsk(app, next.id, { by: OWNER, approved: false });
   expect((await second).decision).toBe("deny");
-  recordAccess(app, plugin, resource, OWNER, false, "precheck");
+  await recordAccess(app, plugin, resource, OWNER, false, "precheck");
   expect(await query()).toMatchObject({ decision: "deny", message: expect.stringContaining("没有这个查询目标") });
-  expect(pending()).toEqual([]);
-  expect(auditLog(app).filter(e => e.action === "credentials.command")).toEqual([]);
+  expect(await pending()).toEqual([]);
+  expect((await auditLog(app)).filter(e => e.action === "credentials.command")).toEqual([]);
 });
 
 it("提前审批动态调用不能省略目录，即使已有命令级放行规则", async () => {
@@ -380,5 +380,5 @@ it("提前审批动态调用不能省略目录，即使已有命令级放行规�
   const ctx = context();
   await expect(requestCommandApproval(ctx, { calls: [{ command: name, args: ["declared", "change"] }], chatId: "chat", target: {},
     approvers: ["owner"], title: "申请", summary: "仅限一次" })).rejects.toThrow("请写明执行目录");
-  expect(pending()).toEqual([]);
+  expect(await pending()).toEqual([]);
 });

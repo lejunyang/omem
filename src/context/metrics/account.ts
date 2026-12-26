@@ -5,12 +5,12 @@ import { spaceJobUser } from "../../kernel/identity/space-jobs.ts";
 import type { Metric } from "./metrics.ts";
 
 /** Older metrics have only the defining run, or just the space. Never reassign a lost account. */
-export function metricAccount(app: App, m: Metric) {
+export async function metricAccount(app: App, m: Metric) {
   if (m.providerId) return m.providerUserId;
   if (m.collectorUserId) return m.collectorUserId;
   if (m.definedRun) {
-    if (!one(app.db, "select 1 from runs where id=?", m.definedRun)) return null;
-    return runSubjects(app, m.definedRun).beneficiaryId;
+    if (!await one(app.db, "select 1 from runs where id=?", m.definedRun)) return null;
+    return (await runSubjects(app, m.definedRun)).beneficiaryId;
   }
   return spaceJobUser(app, m.spaceId);
 }

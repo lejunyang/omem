@@ -25,7 +25,7 @@ type ListedChat = { chat_id: string; chat_mode: string; name?: string; p2p_targe
 
 /** A chat id is shared across apps, the other person's open_id is not. Use the submitter's own list. */
 export async function privateChatOnList(app: App, userId: string, chatId: string): Promise<ListedChat | null> {
-  if (!can(app, userId, "connector.use")) return null;
+  if (!await can(app, userId, "connector.use")) return null;
   return asLarkUser(app, userId, async () => {
     const args = ["im", "+chat-list", "--types", "p2p", "--sort", "active_time", "--page-size", "100", "--as", "user", "--format", "json"];
     let token: string | undefined;

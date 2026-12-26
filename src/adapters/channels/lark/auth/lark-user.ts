@@ -20,16 +20,16 @@ import { needConnection } from "../../../../kernel/identity/connections/connect-
  */
 setLarkCredentials(async ({ app, userId, runId, ruleId }, args, writing) => {
   const a = app as App;
-  const authorization = () => new HttpError(403, needConnection(a, userId, ruleId ? null : runId, {
+  const authorization = async () => new HttpError(403, await needConnection(a, userId, ruleId ? null : runId, {
     features: larkCommandFeatures(args, writing),
     reason: ruleId ? "没有可用的飞书个人登录（尚未连接或需要重新授权）" : "还没有连接飞书",
   }) + (ruleId ? " 本次先跳过这位成员。" : ""));
-  if (ruleId && !canActOnLark(a, userId)) throw authorization();
-  const token = await accessToken(a, userId, "lark").catch((error) => {
-    if (ruleId && !canActOnLark(a, userId)) throw authorization();
+  if (ruleId && !await canActOnLark(a, userId)) throw await authorization();
+  const token = await accessToken(a, userId, "lark").catch(async (error) => {
+    if (ruleId && !await canActOnLark(a, userId)) throw await authorization();
     throw error;
   });
-  if (!token) throw authorization();
+  if (!token) throw await authorization();
   const appId = larkConfig(a).appId;
   if (!appId) throw new HttpError(400, "还没有飞书机器人应用");
   return { appId, token, brand: readLarkSecrets(a.home)[appId]?.brand === "lark" ? "lark" : "feishu", rejected: () => staleToken(a, userId, "lark") };
@@ -41,25 +41,25 @@ export const asLarkUser = <T>(app: App, userId: string, fn: () => T, runId?: str
 export type RuleLarkUser = { userId: string; ruleId: string; runId: string };
 
 /** Also used by a saved crawl, so it can never resume under the owner's credentials. */
-export function asRuleLarkUser<T>(app: App, actor: RuleLarkUser, fn: () => T, options: {
+export async function asRuleLarkUser<T>(app: App, actor: RuleLarkUser, fn: () => T, options: {
   citationPositionsOnly?: boolean;
   feature?: "docs";
-  afterWrite?: (args: string[]) => void;
-} = {}): T {
+  afterWrite?: (args: string[]) => unknown;
+} = {}): Promise<T> {
   const feature = options.citationPositionsOnly ? "messages" : options.feature;
-  const check = () => {
-    if (!consented(app, actor.ruleId, actor.userId)) throw new HttpError(403, `${userName(app, actor.userId)}已撤回同意或账号不可用：跳过这位成员`);
-    requirePerm(app, actor.userId, "connector.use");
-    if (feature && featuresOff(app, actor.userId, "lark").includes(feature))
+  const check = async () => {
+    if (!await consented(app, actor.ruleId, actor.userId)) throw new HttpError(403, `${await userName(app, actor.userId)}已撤回同意或账号不可用：跳过这位成员`);
+    await requirePerm(app, actor.userId, "connector.use");
+    if (feature && (await featuresOff(app, actor.userId, "lark")).includes(feature))
       throw new HttpError(403, `当前成员在账号页关掉了「${feature === "messages" ? "群聊消息" : "文档与知识库"}」`);
   };
-  const beforeCall = (args: string[]) => {
-    check();
+  const beforeCall = async (args: string[]) => {
+    await check();
     if (!options.citationPositionsOnly) return;
     if (!(args[0] === "im" && args[1] === "+messages-mget"))
       throw new HttpError(403, "机器人发送只允许用个人登录补读引用的消息位置");
   };
-  if (!options.citationPositionsOnly) check();
+  if (!options.citationPositionsOnly) await check();
   return larkActor.run({ app, ...actor, beforeCall, afterWrite: options.afterWrite }, fn);
 }
 
@@ -67,8 +67,8 @@ export function asRuleLarkUser<T>(app: App, actor: RuleLarkUser, fn: () => T, op
 export const larkCliAs = (app: App, userId: string, args: string[], timeoutMs?: number, cwd?: string): Promise<any> => asLarkUser(app, userId, () => larkCli(args, timeoutMs, cwd));
 
 /** Whether this person may use Feishu as themselves now: the owner always (lark-cli's login), others with a working connection. */
-export function canActOnLark(app: App, userId: string) {
+export async function canActOnLark(app: App, userId: string) {
   if (userId === OWNER) return true;
-  const c = findConnection(app, userId, "lark");
+  const c = await findConnection(app, userId, "lark");
   return !!c && c.status === "active";
 }

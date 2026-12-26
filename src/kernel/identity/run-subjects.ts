@@ -4,42 +4,42 @@ import { activeUser, canWrite, findUser, OWNER, scopeFor, turnSpaceFor } from ".
 import { HttpError, json, newId } from "../../core/util.ts";
 
 /** The original user controls access to the run, even while a rule is using someone else's login. */
-export function runUser(app: Pick<App, "db">, id: string | null) {
+export async function runUser(app: Pick<App, "db">, id: string | null) {
   if (!id) return OWNER;
   // Older children did not persist the inherited identity. Each step looks up a single primary key.
-  return one<{ user_id: string }>(app.db, `with recursive lineage(id) as (
+  return (await one<{ user_id: string }>(app.db, `with recursive lineage(id) as (
     values(?)
     union
     select case when r.kind='code' then coalesce(json_extract(r.input,'$.continueFrom'),r.parent_id) else r.parent_id end
     from lineage l join runs r on r.id=l.id where r.user_id is null
-  ) select r.user_id from lineage l join runs r on r.id=l.id where r.user_id is not null limit 1`, id)?.user_id ?? OWNER;
+  ) select r.user_id from lineage l join runs r on r.id=l.id where r.user_id is not null limit 1`, id))?.user_id ?? OWNER;
 }
 
 /** Intersect the snapshot taken at queue time with today's grants. Null is an unrestricted run. */
-export function runSpaceLimit(app: App, id: string): string[] | null {
-  const row = one<{ scope: string | null }>(app.db, "select scope from runs where id=?", id);
+export async function runSpaceLimit(app: App, id: string): Promise<string[] | null> {
+  const row = await one<{ scope: string | null }>(app.db, "select scope from runs where id=?", id);
   if (!row) throw new HttpError(404, "找不到这次运行");
   const initial = row.scope === null ? null : json<unknown>(row.scope, []);
   const allowed = row.scope === null ? null : Array.isArray(initial) ? initial.filter((s): s is string => typeof s === "string") : [];
-  return scopeFor(app, runUser(app, id), allowed);
+  return scopeFor(app, await runUser(app, id), allowed);
 }
 
-export function runReadScope(app: App, id: string, requested: string[]): string[] {
-  const allowed = runSpaceLimit(app, id);
+export async function runReadScope(app: App, id: string, requested: string[]): Promise<string[]> {
+  const allowed = await runSpaceLimit(app, id);
   return allowed === null ? requested : requested.filter(space => allowed.includes(space));
 }
 
 /** A card may carry the old task and resume the model's session. It is safe to
  * do that only for the same account with access to all of the original context.
  * A recorded loan is history, never a grant to resume as either party. */
-export function cardRunAccount(app: App, id: string, thread?: { id: string; userId: string; spaceId: string }) {
-  const row = one<{ space_id: string | null; scope: string | null }>(app.db, "select space_id,scope from runs where id=?", id);
+export async function cardRunAccount(app: App, id: string, thread?: { id: string; userId: string; spaceId: string }) {
+  const row = await one<{ space_id: string | null; scope: string | null }>(app.db, "select space_id,scope from runs where id=?", id);
   if (!row) return null;
-  const userId = runUser(app, id);
-  if (!activeUser(findUser(app, userId))) return null;
-  const { identityId, beneficiaryId } = runSubjects(app, id);
+  const userId = await runUser(app, id);
+  if (!activeUser(await findUser(app, userId))) return null;
+  const { identityId, beneficiaryId } = await runSubjects(app, id);
   if (identityId !== userId || beneficiaryId !== userId) return null;
-  const current = scopeFor(app, userId, null);
+  const current = await scopeFor(app, userId, null);
   let spaces = current;
   if (row.scope !== null) {
     const snapshot = json<unknown>(row.scope, null);
@@ -48,10 +48,10 @@ export function cardRunAccount(app: App, id: string, thread?: { id: string; user
   }
   if (row.space_id && spaces && !spaces.includes(row.space_id)) return null;
   if (thread) {
-    const input = json<Record<string, unknown>>(one<{ input: string }>(app.db, "select input from runs where id=?", id)!.input, {});
+    const input = json<Record<string, unknown>>((await one<{ input: string }>(app.db, "select input from runs where id=?", id))!.input, {});
     if ((input.conversationId ?? input.threadId) !== thread.id || (input.userId && input.userId !== userId)) return null;
-    if (thread.userId !== userId && !canWrite(app, userId, thread.spaceId)) return null;
-    if (row.space_id && turnSpaceFor(app, userId, thread.spaceId) !== row.space_id) return null;
+    if (thread.userId !== userId && !await canWrite(app, userId, thread.spaceId)) return null;
+    if (row.space_id && await turnSpaceFor(app, userId, thread.spaceId) !== row.space_id) return null;
     // A normal chat session cannot enforce an earlier, narrower scope.
     if (spaces && (!current || current.some(s => !spaces.includes(s)))) return null;
   }
@@ -60,25 +60,25 @@ export function cardRunAccount(app: App, id: string, thread?: { id: string; user
 
 /** Login callbacks may arrive after a cancellation or permission change. Older
  * connection waits without run ids may only resume the user's own visible chat. */
-export function canResumeLogin(app: App, userId: string, conversationId: string, runId?: string) {
-  const thread = one<{ user_id: string | null; space_id: string }>(app.db,
+export async function canResumeLogin(app: App, userId: string, conversationId: string, runId?: string) {
+  const thread = await one<{ user_id: string | null; space_id: string }>(app.db,
     "select user_id,space_id from conversations where id=? and status='active'", conversationId);
-  if (!thread || !activeUser(findUser(app, userId))) return false;
+  if (!thread || !activeUser(await findUser(app, userId))) return false;
   const owner = thread.user_id ?? OWNER;
-  if (runId === undefined) return owner === userId && !!scopeFor(app, userId, [thread.space_id])?.length;
-  if (!runId || !one(app.db, "select 1 from runs where id=? and status<>'cancelled'", runId)) return false;
-  return cardRunAccount(app, runId, { id: conversationId, userId: owner, spaceId: thread.space_id })?.userId === userId;
+  if (runId === undefined) return owner === userId && !!(await scopeFor(app, userId, [thread.space_id]))?.length;
+  if (!runId || !await one(app.db, "select 1 from runs where id=? and status<>'cancelled'", runId)) return false;
+  return (await cardRunAccount(app, runId, { id: conversationId, userId: owner, spaceId: thread.space_id }))?.userId === userId;
 }
 
 type Assignment = { beneficiaryId: string; identityId: string };
 export type RunSubjects = Assignment & { payerId: string | null };
 
 /** Last assignment and the holder of the recorded model account. Historical data grants no authority. */
-export function runSubjects(app: Pick<App, "db">, runId: string): RunSubjects {
-  const row = one<{ user_id: string | null; beneficiary_id: string | null; identity_id: string | null; payer_id: string | null }>(
+export async function runSubjects(app: Pick<App, "db">, runId: string): Promise<RunSubjects> {
+  const row = await one<{ user_id: string | null; beneficiary_id: string | null; identity_id: string | null; payer_id: string | null }>(
     app.db, "select user_id,beneficiary_id,identity_id,payer_id from runs where id=?", runId);
   if (!row) throw new HttpError(404, "找不到这次运行");
-  const base = row.user_id ?? runUser(app, runId);
+  const base = row.user_id ?? await runUser(app, runId);
   return { beneficiaryId: row.beneficiary_id ?? base, identityId: row.identity_id ?? base, payerId: row.payer_id };
 }
 
@@ -89,17 +89,17 @@ export const activeAssignment = (id: string | null | undefined) => id ? delegate
 export const releaseAssignment = (id: string) => delegated.delete(id);
 
 /** The recipient at delivery time, including a live rule switch made during this turn. */
-export function runBeneficiary(app: Pick<App, "db">, runId: string) {
-  return activeAssignment(runId)?.beneficiaryId ?? runUser(app, runId);
+export async function runBeneficiary(app: Pick<App, "db">, runId: string) {
+  return activeAssignment(runId)?.beneficiaryId ?? await runUser(app, runId);
 }
 
 /** Called by rules and ongoing conversations after checking consent. A null identity ends a delegation. */
-export function assignRun(app: App, runId: string, identity: string | null, forMember = false) {
-  const userId = runUser(app, runId);
+export async function assignRun(app: App, runId: string, identity: string | null, forMember = false) {
+  const userId = await runUser(app, runId);
   if (userId !== OWNER) throw new HttpError(403, "只有本人的运行可以切换成员身份");
   const identityId = identity ?? userId;
   const beneficiaryId = forMember ? identityId : userId;
-  const changed = run(app.db, "update runs set beneficiary_id=?,identity_id=? where id=?", beneficiaryId, identityId, runId);
+  const changed = await run(app.db, "update runs set beneficiary_id=?,identity_id=? where id=?", beneficiaryId, identityId, runId);
   if (!changed.changes) throw new HttpError(404, "找不到这次运行");
   if (identity && identity !== userId) delegated.set(runId, { beneficiaryId, identityId, grantId: newId("grant") });
   else releaseAssignment(runId);

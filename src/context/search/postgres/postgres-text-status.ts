@@ -6,10 +6,10 @@ import type { PostgresTextState } from "./postgres-text-state.ts";
 export type PostgresTextStatus = { selection: TextRankingSelection; state?: PostgresTextState; error?: string };
 const statuses = new WeakMap<App, PostgresTextStatus>();
 export function postgresTextStatus(app: App) { return databaseSelection(app.config.database).backend === "postgres" ? statuses.get(app) : undefined; }
-export function recordPostgresTextStatus(app: App, status: PostgresTextStatus) {
+export async function recordPostgresTextStatus(app: App, status: PostgresTextStatus) {
   const previous = statuses.get(app);
   statuses.set(app, status);
-  if (status.selection.fallback && JSON.stringify(previous?.selection.fallback) !== JSON.stringify(status.selection.fallback)) recordIncident(app, { area: "search", code: "postgres-text-ranking-fallback", severity: "warn",
+  if (status.selection.fallback && JSON.stringify(previous?.selection.fallback) !== JSON.stringify(status.selection.fallback)) await recordIncident(app, { area: "search", code: "postgres-text-ranking-fallback", severity: "warn",
     message: `${status.selection.fallback.requested} 全文排序不可用，已退回 ${status.selection.ranking}。${status.selection.fallback.reason}。${status.selection.reason}`,
     fingerprint: status.selection.fallback.requested });
 }

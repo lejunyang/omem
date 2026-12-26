@@ -1,6 +1,6 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import type { App } from "../../../core/app.ts";
-import { run as runSql, one } from "../../../core/db.ts";
+import { run as runSql, one, dbTurn } from "../../../core/db.ts";
 import { HttpError, now } from "../../../core/util.ts";
 import { accountEntry, checkFailure, clean, cliOf, type AccountEntry } from "./accounts.ts";
 import { forgetAvailability } from "../backends/availability.ts";
@@ -97,16 +97,16 @@ export async function checkMachineLogin(app: App, backend: string, tell = false)
   const before = known.get(key(app, backend));
   const next = r.code === 0 ? { state: "logged-in" as const, ...(user ? { user } : {}), checkedAt: now() } : { state: "none" as const, ...checkFailure(r.out, r.code), checkedAt: now() };
   known.set(key(app, backend), next);
-  rememberUser(app, backend, r.code === 0 ? user : undefined);
+  await rememberUser(app, backend, r.code === 0 ? user : undefined);
   const view = machineLogin(app, backend);
-  if (tell && view.verifyUrl && !before?.verifyUrl) void tellVerify(app, view);
+  if (tell && view.verifyUrl && !before?.verifyUrl) void dbTurn(() => tellVerify(app, view));
   return view;
 }
 
 async function tellVerify(app: App, m: MachineLogin) {
   try {
     const { notifyHost } = await import("../../asks/notify.ts");
-    notifyHost(app, {
+    await notifyHost(app, {
       title: `${m.name} 要你先打开一个链接处理`,
       body: [`${m.name} 登录完了，但登录检查没通过：它给了一个要你本人打开的链接（常见的是账号提供方要求先验证账号）。用刚才登录的同一个账号打开，处理完到 设置 → AI 点“检查”。`, `它说：${m.error ?? ""}`, `链接：${m.verifyUrl}`].join("\n\n"),
       link: "#/settings?tab=agents",
@@ -119,13 +119,13 @@ async function tellVerify(app: App, m: MachineLogin) {
 
 const USER_KV = (backend: string) => `machine_login_user:${backend}`;
 /** The account name the last check saw, kept past a restart: runs record whose login they used (run-account.ts). */
-function rememberUser(app: App, backend: string, user: string | undefined) {
-  if (user) runSql(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", USER_KV(backend), user.trim().slice(0, 200));
-  else runSql(app.db, "delete from kv where key = ?", USER_KV(backend));
+async function rememberUser(app: App, backend: string, user: string | undefined) {
+  if (user) await runSql(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", USER_KV(backend), user.trim().slice(0, 200));
+  else await runSql(app.db, "delete from kv where key = ?", USER_KV(backend));
 }
 /** Who this machine's login of a backend (an account source, `<base>#<n>` for an extra login) is, if a check said. */
-export function machineLoginUser(app: App, backend: string): string | undefined {
-  return known.get(key(app, backend))?.user ?? one<{ value: string }>(app.db, "select value from kv where key = ?", USER_KV(backend))?.value;
+export async function machineLoginUser(app: App, backend: string): Promise<string | undefined> {
+  return known.get(key(app, backend))?.user ?? (await one<{ value: string }>(app.db, "select value from kv where key = ?", USER_KV(backend)))?.value;
 }
 
 /** Start the backend's screenless login here; resolves once it has printed the link (and code / prompt). */
@@ -170,11 +170,11 @@ export function startMachineLogin(app: App, backend: string): Promise<MachineLog
           if (mine) known.set(k, exit === 0 ? { state: "logged-in", checkedAt: now() } : { state: "none", error: `登录没有完成（退出码 ${exit}）`, checkedAt: now() });
           return;
         }
-        void checkMachineLogin(app, backend, true).catch(() => {});
+        void dbTurn(() => checkMachineLogin(app, backend, true)).catch(() => {});
       });
       resolve(machineLogin(app, backend));
     };
-    const first = setTimeout(() => finish(new HttpError(504, `登录命令 60 秒内没有给出链接：${clean(out).trim().slice(-300) || "没有输出"}`)), 60_000);
+    const first = setTimeout(() => dbTurn(() => finish(new HttpError(504, `登录命令 60 秒内没有给出链接：${clean(out).trim().slice(-300) || "没有输出"}`))), 60_000);
     let late: NodeJS.Timeout | undefined;
     const look = (d: Buffer) => {
       out = (out + d.toString()).slice(-20_000);
@@ -187,11 +187,11 @@ export function startMachineLogin(app: App, backend: string): Promise<MachineLog
       found = { url, ...(code ? { code } : {}), input: asks || !!inputRe };
       if ((!codeRe || code) && (!inputRe || asks)) finish();
       // The code or the prompt may come a line after the link.
-      else late ??= setTimeout(() => finish(), 3000);
+      else late ??= setTimeout(() => dbTurn(() => finish()), 3000);
     };
     child.stdout.on("data", look);
     child.stderr.on("data", look);
-    child.once("error", (err) => finish(new HttpError(500, `启动登录失败：${err.message}`)));
+    child.once("error", (err) => dbTurn(() => finish(new HttpError(500, `启动登录失败：${err.message}`))));
     child.once("close", (code) => {
       if (!settled) finish(new HttpError(502, `登录命令退出了（${code}），没有给出链接：${clean(out).trim().slice(-300) || "没有输出"}`));
     });

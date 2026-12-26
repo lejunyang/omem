@@ -20,13 +20,13 @@ export type Rewrite = RewriteShown & { at: string; problems: Problem[]; picked: 
 
 /** 查一遍回答，不管模板的 `check` 写了什么。过了的只留记录；没有模板、太短的不查。 */
 export async function checkWriting(ctx: RunContext, show: Rewrite["show"], answer: string): Promise<Rewrite | undefined> {
-  const { app, run: { id } } = ctx, picked = pickFor(app, id, ANSWER, true);
+  const { app, run: { id } } = ctx, picked = await pickFor(app, id, ANSWER, true);
   if (!picked) return;
   const at = now(), found = await untilAbort(ctx.signal, () => review(app, answer, picked, id));
   if (!found) return;
   const { problems, answers } = found;
   // 没过的先记成用了原来那一版，新版真的发出去再改：中途重启也对得上。
-  const checkId = addCheck(app, { run_id: id, at, output: ANSWER.output, target: PAIR_REWRITE, template: picked.template.id, audience: picked.audience?.id,
+  const checkId = await addCheck(app, { run_id: id, at, output: ANSWER.output, target: PAIR_REWRITE, template: picked.template.id, audience: picked.audience?.id,
     mode: picked.mode, text: answer, problems, answers, outcome: problems.length ? "original" : "passed" });
   return problems.length ? { checkId, at, show, result: "running", why: whyLine(answers), problems, picked } : undefined;
 }
@@ -37,8 +37,8 @@ const whyLine = (answers: Verdict[]) => answers.filter(a => a.failed).map(a => `
 /** 改好的这一版能不能用，结果记下来。`runId` 是回答那一轮，`ctx` 是重写这一轮；`given` 是另外递给它的材料，空的就是只改写法。
  * 有材料时本来就要补内容，多出来的数字只记不拦：不然检查查出的缺口会跟着一起丢掉。 */
 export async function acceptRewrite(ctx: RunContext, w: Rewrite, runId: string, before: string, after: string, given: string) {
-  const { app } = ctx, extra = extraFacts(app, [runId, ctx.run.id], before, after, given), again = await review(app, after, w.picked, runId);
-  noteRevised(app, w.checkId, after, [...again?.problems ?? [], ...factsProblem(extra)]);
+  const { app } = ctx, extra = await extraFacts(app, [runId, ctx.run.id], before, after, given), again = await review(app, after, w.picked, runId);
+  await noteRevised(app, w.checkId, after, [...again?.problems ?? [], ...factsProblem(extra)]);
   // 两版摆在一起才怕一样；只发一版、或者还补了内容时，改动小也算改好了。
   const why = !given && extra.length ? `多出了原来没有、也没查到过的内容（${extra.join("、")}）` : !given && w.show === "both" && nearlySame(before, after) ? "和原来几乎一样" : "";
   if (why) ctx.event("status", { text: `改好的一版没有用：${why}` });
@@ -51,40 +51,40 @@ function nearlySame(a: string, b: string) {
 }
 
 /** 有了结果。`sent` 为假：回答还没发就停了，一版也没有发出去。 */
-export function endRewrite(app: App, w: Rewrite, result: AnswerVersion, sent = true) {
+export async function endRewrite(app: App, w: Rewrite, result: AnswerVersion, sent = true) {
   w.result = result;
-  settleCheck(app, { id: w.checkId, at: w.at }, sent ? result : "dropped");
+  await settleCheck(app, { id: w.checkId, at: w.at }, sent ? result : "dropped");
 }
 
 type Version = { id: string; meta: { interim?: boolean; replacedBy?: string; pairing?: { rewrite?: RewriteShown }; pairRewrite?: { checkId: string; of: string; preferred?: string } } };
 /** 这一次的两条消息，都在查完以后不久。 */
-function versions(app: App, conversationId: string, { checkId, at }: Pick<Rewrite, "checkId" | "at">) {
-  const said = all<{ id: string; meta: string }>(app.db, "select id, meta from messages where conversation_id = ? and role = 'assistant' and created_at >= ? order by created_at limit 20", conversationId, at)
+async function versions(app: App, conversationId: string, { checkId, at }: Pick<Rewrite, "checkId" | "at">) {
+  const said = (await all<{ id: string; meta: string }>(app.db, "select id, meta from messages where conversation_id = ? and role = 'assistant' and created_at >= ? order by created_at limit 20", conversationId, at))
     .map((m): Version => ({ id: m.id, meta: json(m.meta, {}) }));
   return {
     original: said.find(m => !m.meta.interim && !m.meta.pairRewrite && m.meta.pairing?.rewrite?.checkId === checkId),
     revised: said.find(m => m.meta.pairRewrite?.checkId === checkId),
   };
 }
-export const originalVersion = (app: App, conversationId: string, w: Rewrite) => versions(app, conversationId, w).original?.id;
+export const originalVersion = async (app: App, conversationId: string, w: Rewrite) => (await versions(app, conversationId, w)).original?.id;
 
 /** 两版只算一次回答：换下的那条写明以哪条为准，给模型看的历史里只留一行（session/history.ts `countedText`）。 */
-export function keepVersion(app: App, conversationId: string, at: Pick<Rewrite, "checkId" | "at">, keep: AnswerVersion, preferred?: AnswerVersion) {
-  const { original, revised } = versions(app, conversationId, at);
+export async function keepVersion(app: App, conversationId: string, at: Pick<Rewrite, "checkId" | "at">, keep: AnswerVersion, preferred?: AnswerVersion) {
+  const { original, revised } = await versions(app, conversationId, at);
   if (!original || !revised) return;
   const [kept, replaced] = keep === "revised" ? [revised, original] : [original, revised];
   delete kept.meta.replacedBy;
   replaced.meta.replacedBy = kept.id;
   if (preferred) revised.meta.pairRewrite!.preferred = preferred;
-  for (const m of [original, revised]) run(app.db, "update messages set meta = ? where id = ?", JSON.stringify(m.meta), m.id);
-  app.emit({ type: "conversation", conversationId });
+  for (const m of [original, revised]) await run(app.db, "update messages set meta = ? where id = ?", JSON.stringify(m.meta), m.id);
+  await app.emit({ type: "conversation", conversationId });
 }
 
 /** 提问的人选哪版更好，可以改选；选了原来的，之后的历史也以原来的为准。 */
-export function preferRewrite(app: App, userId: string | null, checkId: string, preferred: AnswerVersion) {
-  const check = rewrittenCheck(app, checkId);
+export async function preferRewrite(app: App, userId: string | null, checkId: string, preferred: AnswerVersion) {
+  const check = await rewrittenCheck(app, checkId);
   if (!check) throw new HttpError(404, "找不到这一次改稿");
-  if (runUser(app, check.run_id) !== userId) throw new HttpError(403, "只有提问的人能选");
-  preferCheck(app, checkId, preferred);
-  keepVersion(app, String(getRun(app, check.run_id).input.conversationId), { checkId, at: check.at }, preferred, preferred);
+  if (await runUser(app, check.run_id) !== userId) throw new HttpError(403, "只有提问的人能选");
+  await preferCheck(app, checkId, preferred);
+  await keepVersion(app, String((await getRun(app, check.run_id)).input.conversationId), { checkId, at: check.at }, preferred, preferred);
 }

@@ -85,7 +85,7 @@ export async function registerAgentBrowser(app: App, opts: {
         const id = session.id;
         opts.onRunEnd(() => releaseAgentBrowser(app, id, () => closeBrowserAt(port)));
       }
-      addRunEvent(app, opts.runId, "status", { text: "已打开远程浏览器", sessionId, link: `#/remote/${sessionId}` });
+      await addRunEvent(app, opts.runId, "status", { text: "已打开远程浏览器", sessionId, link: `#/remote/${sessionId}` });
     }
     return { id: session.id };
   } catch (e) {

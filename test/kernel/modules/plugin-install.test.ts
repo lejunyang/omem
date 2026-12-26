@@ -33,7 +33,7 @@ const server = (write: boolean) => `export default function register(api) {
 `;
 
 describe("plugin install", async () => {
-  const app = testApp();
+  const app = await testApp();
   await loadPlugins(app);
   let served: Buffer = Buffer.alloc(0);
   const asked: string[] = [];
@@ -64,14 +64,14 @@ describe("plugin install", async () => {
     expect(tools().has("notes_count")).toBe(false);
     await trustPlugin(app, "notes");
     expect(tools().has("notes_count")).toBe(true);
-    expect(describePlugin(getPlugin("notes")).permissions.tools).toEqual([{ name: "notes_count", write: true, approval: false }]);
+    expect((await describePlugin(getPlugin("notes"))).permissions.tools).toEqual([{ name: "notes_count", write: true, approval: false }]);
   });
 
   it("turns a plugin off and on without a restart", async () => {
     await setPluginEnabled(app, "notes", false);
     expect(tools().has("notes_count")).toBe(false);
     expect(app.config.plugins.disabled).toContain("notes");
-    expect(describePlugin(getPlugin("notes")).enabled).toBe(false);
+    expect((await describePlugin(getPlugin("notes"))).enabled).toBe(false);
     await setPluginEnabled(app, "notes", true);
     expect(tools().has("notes_count")).toBe(true);
   });
@@ -102,12 +102,12 @@ describe("plugin install", async () => {
     writeFileSync(join(app.home, "plugins", "mine", "plugin.yaml"), "id: mine\nname: 我的\n");
     served = tarball({ "plugin.yaml": "id: mine\nname: 覆盖\n" });
     await expect(installPlugin(app, "github:acme/mine#v1")).rejects.toThrow(/不覆盖/);
-    expect(() => removeInstalled(app, "mine")).toThrow(/不是装进来的/);
+    await expect(() => removeInstalled(app, "mine")).rejects.toThrow(/不是装进来的/);
   });
 
-  it("removes an installed plugin", () => {
+  it("removes an installed plugin", async () => {
     forgetPlugin("notes");
-    removeInstalled(app, "notes");
+    await removeInstalled(app, "notes");
     expect(existsSync(join(app.home, "plugins", "notes"))).toBe(false);
     expect(tools().has("notes_count")).toBe(false);
   });

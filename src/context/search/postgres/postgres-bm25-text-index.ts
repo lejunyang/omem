@@ -9,14 +9,14 @@ export class PostgresBm25TextIndex implements TextIndexBackend {
   readonly db: Db;
   readonly statistics: "maintained" | "computed";
   constructor(db: Db, statistics: "maintained" | "computed" = "maintained") { this.db = db; this.statistics = statistics; }
-  create(kind: TextKind) { exec(this.db, bm25Ddl(kind)); }
-  put(kind: TextKind, records: TextRecord[]) {
+  async create(kind: TextKind) { await exec(this.db, bm25Ddl(kind)); }
+  async put(kind: TextKind, records: TextRecord[]) {
     if (!records.length) return;
     const t = bm25Tables[kind];
-    withinTx(this.db, () => {
-      this.lock(kind, records.map(record => record.id));
+    await withinTx(this.db, async () => {
+      await this.lock(kind, records.map(record => record.id));
       for (const record of records) {
-        this.erase(kind, record.id);
+        await this.erase(kind, record.id);
         const id = kind === "chunk" ? Number(record.id) : record.id, shard = bm25Shard(String(id));
         const frequencies = new Map<string, [number, number]>();
         [record.titleTerms, record.bodyTerms].forEach((field, column) => {
@@ -25,47 +25,47 @@ export class PostgresBm25TextIndex implements TextIndexBackend {
             tf[column]++; frequencies.set(term, tf);
           }
         });
-        run(this.db, `insert into ${t}(id,space_id,title_length,body_length) values(?,?,?,?)`, id, record.spaceId, record.titleTerms.length, record.bodyTerms.length);
+        await run(this.db, `insert into ${t}(id,space_id,title_length,body_length) values(?,?,?,?)`, id, record.spaceId, record.titleTerms.length, record.bodyTerms.length);
         if (frequencies.size) {
           const rows = [...frequencies].map(([term, tf]) => [term, id, ...tf]);
           // Bound protocol parameters and the number of cached INSERT shapes for long pages.
           for (let offset = 0; offset < rows.length; offset += 500) {
             const batch = rows.slice(offset, offset + 500);
-            run(this.db, `insert into ${t}_terms(term,id,title_tf,body_tf) values ${batch.map(() => "(?,?,?,?)").join(",")}`, ...batch.flat());
+            await run(this.db, `insert into ${t}_terms(term,id,title_tf,body_tf) values ${batch.map(() => "(?,?,?,?)").join(",")}`, ...batch.flat());
           }
-          run(this.db, `insert into ${t}_df(term,shard,documents) select term,?,1 from ${t}_terms where id=?
+          await run(this.db, `insert into ${t}_df(term,shard,documents) select term,?,1 from ${t}_terms where id=?
             on conflict(term,shard) do update set documents=${t}_df.documents+1`, shard, id);
         }
-        run(this.db, `update ${t}_stats set documents=documents+1,total_length=total_length+? where shard=?`, record.titleTerms.length + record.bodyTerms.length, shard);
+        await run(this.db, `update ${t}_stats set documents=documents+1,total_length=total_length+? where shard=?`, record.titleTerms.length + record.bodyTerms.length, shard);
       }
     });
   }
-  private lock(kind: TextKind, ids: string[]) {
+  private async lock(kind: TextKind, ids: string[]) {
     const shards = [...new Set(ids.map(id => bm25Shard(kind === "chunk" ? String(Number(id)) : id)))].sort((a,b)=>a-b);
     // A stable lock order also handles batches spanning several shards without deadlocks.
-    all(this.db, `select shard from ${bm25Tables[kind]}_stats where shard in (${shards.map(() => "?").join(",")}) order by shard for update`, ...shards);
+    await all(this.db, `select shard from ${bm25Tables[kind]}_stats where shard in (${shards.map(() => "?").join(",")}) order by shard for update`, ...shards);
   }
-  private erase(kind: TextKind, key: string) {
+  private async erase(kind: TextKind, key: string) {
     const t = bm25Tables[kind], id = kind === "chunk" ? Number(key) : key, shard = bm25Shard(String(id));
-    const old = one<{ title_length: number; body_length: number }>(this.db, `select title_length,body_length from ${t} where id=?`, id);
+    const old = await one<{ title_length: number; body_length: number }>(this.db, `select title_length,body_length from ${t} where id=?`, id);
     if (!old) return;
-    run(this.db, `update ${t}_df set documents=documents-1 where shard=? and term in (select term from ${t}_terms where id=?)`, shard, id);
-    run(this.db, `delete from ${t}_df where shard=? and documents=0 and term in (select term from ${t}_terms where id=?)`, shard, id);
-    run(this.db, `delete from ${t}_terms where id=?`, id);
-    run(this.db, `delete from ${t} where id=?`, id);
-    run(this.db, `update ${t}_stats set documents=documents-1,total_length=total_length-? where shard=?`, old.title_length + old.body_length, shard);
+    await run(this.db, `update ${t}_df set documents=documents-1 where shard=? and term in (select term from ${t}_terms where id=?)`, shard, id);
+    await run(this.db, `delete from ${t}_df where shard=? and documents=0 and term in (select term from ${t}_terms where id=?)`, shard, id);
+    await run(this.db, `delete from ${t}_terms where id=?`, id);
+    await run(this.db, `delete from ${t} where id=?`, id);
+    await run(this.db, `update ${t}_stats set documents=documents-1,total_length=total_length-? where shard=?`, old.title_length + old.body_length, shard);
   }
-  remove(kind: TextKind, ids: string[]) {
+  async remove(kind: TextKind, ids: string[]) {
     if (!ids.length) return;
-    withinTx(this.db, () => {
-      this.lock(kind, ids);
-      for (const id of ids) this.erase(kind, id);
+    await withinTx(this.db, async () => {
+      await this.lock(kind, ids);
+      for (const id of ids) await this.erase(kind, id);
     });
   }
-  owners(kind: TextKind, after: string, limit: number, mapped: boolean): TextOwner[] {
+  async owners(kind: TextKind, after: string, limit: number, mapped: boolean): Promise<TextOwner[]> {
     return postgresTextOwners(this.db, bm25Tables[kind], kind, after, limit, mapped);
   }
-  query<K extends TextKind>(kind: K, args: TextQuery): TextMatch<K>[] {
+  async query<K extends TextKind>(kind: K, args: TextQuery): Promise<TextMatch<K>[]> {
     if (postgresTextEmpty(kind, args)) return [];
     const { columns, join, filter, params, weights } = postgresTextRead(kind, args);
     const t = bm25Tables[kind];
@@ -79,7 +79,7 @@ export class PostgresBm25TextIndex implements TextIndexBackend {
     const df = this.statistics === "maintained"
       ? `select term,cast(sum(documents) as bigint) df from ${t}_df where term in (${placeholders}) group by term`
       : `select term,count(*) df from ${t}_terms where term in (${placeholders}) group by term`;
-    const rows = all<TextData[K] & { text_score: number }>(this.db,
+    const rows = await all<TextData[K] & { text_score: number }>(this.db,
       `with corpus as (${corpus}), frequencies as (${df}),
        matched as (select p.id, p.title_tf * cast(? as double precision) + p.body_tf * cast(? as double precision) tf,
          case when c.n > 2*d.df then ln((cast(c.n as double precision)-d.df+0.5)/(d.df+0.5)) else 0.000001 end idf,

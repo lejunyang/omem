@@ -8,7 +8,7 @@ import { isSearchAnswer } from "../../../../src/context/search/search-log.ts";
 import { recallPurpose } from "../../../../src/context/memory/recall-stats.ts";
 import { testApp } from "../../../helpers.ts";
 
-const apps: ReturnType<typeof testApp>[] = [];
+const apps: Awaited<ReturnType<typeof testApp>>[] = [];
 afterEach(() => { for (const app of apps.splice(0)) app.db.close(); });
 it("defaults off and validates the two budgets and note limit", () => {
   expect(configSchema.parse({}).pairing.scout).toEqual({ enabled: false, deliver: "followup", budgetSeconds: 60, holdSeconds: 30, maxNotes: 3, channels: ["web", "lark-p2p"], members: false });
@@ -30,13 +30,13 @@ it("registers assistant settings and a separate upkeep role and policy category"
   expect(isSearchAnswer("pair-scout")).toBe(false);
 });
 it.each(["web", "lark"])("handles conversation overrides through %s commands without an agent", async channel => {
-  const app = testApp(); apps.push(app);
-  const thread = createThread(app, { userId: "owner", spaceId: "personal", channel });
-  const other = createThread(app, { userId: "owner", spaceId: "personal", channel });
-  const command = (text: string) => runCommand(app, getThread(app, thread.id), text, { text, channel, userId: "owner" });
+  const app = await testApp(); apps.push(app);
+  const thread = await createThread(app, { userId: "owner", spaceId: "personal", channel });
+  const other = await createThread(app, { userId: "owner", spaceId: "personal", channel });
+  const command = async (text: string) => runCommand(app, await getThread(app, thread.id), text, { text, channel, userId: "owner" });
   expect(await command("/pair")).toContain("关（跟随总设置）");
   expect(await command("/pair 帮查")).toContain("帮查 · 先发后补");
-  expect(getThread(app, other.id).settings.pairing).toBeUndefined();
+  expect((await getThread(app, other.id)).settings.pairing).toBeUndefined();
   expect(app.config.pairing.scout.enabled).toBe(false);
   expect(await command("/pair 查完再发")).toContain("查完再发");
   expect(await command("/pair 先发后补")).toContain("先发后补");

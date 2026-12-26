@@ -18,14 +18,14 @@ def({
   handler: async (ctx, a) => {
     if (!ctx.runId || ctx.actor !== "agent") throw new HttpError(403, "只在 Agent 的运行里交简报");
     if (a.item_id) {
-      const item = requireItem(ctx.app, a.item_id, ctx.userId, "read");
-      space(ctx, item.spaceId);
+      const item = await requireItem(ctx.app, a.item_id, ctx.userId, "read");
+      await space(ctx, item.spaceId);
     }
     // The designer: the member a rule's run works for after act_as (runAsFor member), else the run's own person.
     const requester = ctx.userId;
-    const spaceId = space(ctx);
+    const spaceId = await space(ctx);
     // The repository the ways are prototyped in: one this run may work in (the scope check), like uidesign_proto_start.
-    const protoRepo = a.prototype_in ? space(ctx, a.prototype_in) : undefined;
+    const protoRepo = a.prototype_in ? await space(ctx, a.prototype_in) : undefined;
     return submitBrief({ app: ctx.app, runId: ctx.runId, requester, designer: actingFor(ctx) ?? requester, spaceId, ...(protoRepo ? { protoRepo } : {}) }, a);
   },
 });
@@ -45,10 +45,10 @@ def({
     carrier: z.enum(["repo", "page"]).optional().describe("repo（默认）：在业务仓库的真实页面上改；page：和现有代码没关系的页面，做成原型工作区（空间设置 uidesign.playground）里 protos/<原型 id>/ 下的独立页面，数据写死、状态用地址参数切。page 时 repo_space 写设了 uidesign.playground 的空间"),
   }),
   handler: async (ctx, a) => {
-    const repo = space(ctx, a.repo_space);
-    if (a.item_id) requireItem(ctx.app, a.item_id, ctx.userId, "read");
+    const repo = await space(ctx, a.repo_space);
+    if (a.item_id) await requireItem(ctx.app, a.item_id, ctx.userId, "read");
     const { startProto } = await import("../protos/index.ts");
-    const { proto, runId } = await startProto(ctx.app, { userId: ctx.userId, repoSpace: repo, title: a.title, brief: a.brief, itemId: a.item_id, fromBranch: a.from_branch, conversationId: runThread(ctx), carrier: a.carrier, options: a.options });
+    const { proto, runId } = await startProto(ctx.app, { userId: ctx.userId, repoSpace: repo, title: a.title, brief: a.brief, itemId: a.item_id, fromBranch: a.from_branch, conversationId: await runThread(ctx), carrier: a.carrier, options: a.options });
     return `已发起原型 ${proto.id}（分支 ${proto.branch}），处理者的运行 ${runId}。每交一版，场景链接、检查结果和“确认这一版”的卡片会发到这个会话；要改什么用 uidesign_proto_continue(proto="${proto.id}", request=…)，看进度用 uidesign_proto_status(proto="${proto.id}")。`;
   },
 });
@@ -65,12 +65,12 @@ def({
   handler: async (ctx, a) => {
     if (a.comments) {
       const { handOffComments } = await import("../comments.ts");
-      const r = handOffComments(ctx.app, ctx.userId, a.proto, a.request);
+      const r = await handOffComments(ctx.app, ctx.userId, a.proto, a.request);
       return `已把 ${r.comments.length} 条批注（${r.comments.map((c) => `#${c.seq}`).join("、")}）作为一批交给原型「${r.proto.title}」的处理者（运行 ${r.runId}），改完会交第 ${r.proto.version + 1} 版，版本消息里会列出改了哪些、没改哪些。`;
     }
     if (!a.request) throw new HttpError(400, "写清要改什么（request），或者用 comments=true 按批注改");
     const { continueProto } = await import("../protos/index.ts");
-    const { proto, runId } = continueProto(ctx.app, ctx.userId, a.proto, a.request);
+    const { proto, runId } = await continueProto(ctx.app, ctx.userId, a.proto, a.request);
     return `已交给原型「${proto.title}」的处理者（运行 ${runId}），改完会交第 ${proto.version + 1} 版。`;
   },
 });
@@ -117,8 +117,8 @@ def({
     if (a.update) {
       if (ctx.shadow) throw new HttpError(403, "对比运行不改批注");
       if (!ctx.runId || ctx.actor !== "agent") throw new HttpError(403, "只有原型处理者在原型的运行里能交代批注");
-      const lines = comments.prototyperUpdate(ctx.app, ctx.runId, a.proto, a.update);
-      addRunEvent(ctx.app, ctx.runId, "tool-write", { name: "uidesign_proto_comments", args: { update: a.update.map((u) => ({ comment: u.comment, status: u.status })) }, result: `${a.update.length} 条` });
+      const lines = await comments.prototyperUpdate(ctx.app, ctx.runId, a.proto, a.update);
+      await addRunEvent(ctx.app, ctx.runId, "tool-write", { name: "uidesign_proto_comments", args: { update: a.update.map((u) => ({ comment: u.comment, status: u.status })) }, result: `${a.update.length} 条` });
       return lines.join("\n");
     }
     return comments.commentsText(ctx.app, ctx.userId, a.proto, { version: a.version, status: a.status });
@@ -148,7 +148,7 @@ def({
     if (ctx.peer) throw new HttpError(400, "设备的外部 Agent 不能发起原型转正");
     const user = ctx.userId;
     const { readProto } = await import("../protos/index.ts");
-    codeSpace(ctx, readProto(ctx.app, user, a.proto).repoSpaceId);
+    await codeSpace(ctx, (await readProto(ctx.app, user, a.proto)).repoSpaceId);
     const { promoteProto } = await import("../protos/promote.ts");
     const { proto, runId } = await promoteProto(ctx.app, { userId: user, id: a.proto, branch: a.branch, note: a.note, parentRunId: ctx.runId });
     return `已交办原型「${proto.title}」第 ${proto.promote!.version} 版的转正，运行 ${runId}${proto.promote!.checkCommand ? `，检查命令：${proto.promote!.checkCommand}` : ""}。评审通过后原型进“前端迁移完成”；后两档由人确认。进度用 read_run 或 uidesign_proto_status(proto="${proto.id}")。`;

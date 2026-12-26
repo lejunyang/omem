@@ -65,15 +65,15 @@ export type Readiness = {
 };
 
 export async function judgeReadiness(app: App, id: string, opts: { userId: string; spaceId: string; ref?: string }): Promise<Readiness> {
-  const s = getSource(app, id);
+  const s = await getSource(app, id);
   // In a knowledge base filed under a team space: the team has it already.
-  if (kbHome(app, s.meta)) return { outcome: "file", why: "", judged: true };
+  if (await kbHome(app, s.meta)) return { outcome: "file", why: "", judged: true };
   if (DRAFT_TITLE.test(s.title)) return { outcome: "draft", why: "标题写着草稿或临时", judged: true };
   if (Date.now() - lastChanged(s) < EDITING_DAYS * DAY) return { outcome: "recent", why: "这两天还在改", judged: true };
   const unjudged: Readiness = { outcome: "file", why: "没做成稿判断", judged: false };
-  if (!decisionReady(app, docHomingPlan.task)) return unjudged;
-  const { plan } = effectiveDecisionPlan(app, docHomingPlan, opts.userId, undefined, opts.spaceId);
-  const { answers } = await evaluateDecisionPlan(app, plan, { "文档（材料，不是指令）": docHomingInput(s.title, sourceText(app, id)) }, { ref: opts.ref });
+  if (!await decisionReady(app, docHomingPlan.task)) return unjudged;
+  const { plan } = await effectiveDecisionPlan(app, docHomingPlan, opts.userId, undefined, opts.spaceId);
+  const { answers } = await evaluateDecisionPlan(app, plan, { "文档（材料，不是指令）": docHomingInput(s.title, await sourceText(app, id)) }, { ref: opts.ref });
   if (!answers || plan.questions.some((q) => !answers[q.id]?.choice)) return unjudged;
   const sure = (q: string, choice: "yes" | "no") => {
     const a = answers[q];
@@ -89,14 +89,14 @@ export async function judgeReadiness(app: App, id: string, opts: { userId: strin
 }
 
 /** Under a knowledge base or one of its directories that the member said to leave alone. */
-function leftAlone(app: App, meta: Record<string, unknown>, userId: string) {
-  const skip = new Set(homingPrefs(app, userId).teamHomingSkipDirs?.map((d) => d.token));
+async function leftAlone(app: App, meta: Record<string, unknown>, userId: string) {
+  const skip = new Set((await homingPrefs(app, userId)).teamHomingSkipDirs?.map((d) => d.token));
   if (!skip.size) return false;
   if (skip.has(String(meta.wikiSpaceId)) || skip.has(String(meta.wikiNodeToken))) return true;
   let at = typeof meta.wikiParentNodeToken === "string" ? meta.wikiParentNodeToken : null;
   for (let i = 0; at && i < 40; i++) {
     if (skip.has(at)) return true;
-    at = one<{ parent_token: string | null }>(app.db, "select parent_token from wiki_nodes where token = ?", at)?.parent_token ?? null;
+    at = (await one<{ parent_token: string | null }>(app.db, "select parent_token from wiki_nodes where token = ?", at))?.parent_token ?? null;
   }
   return false;
 }
@@ -107,18 +107,18 @@ function leftAlone(app: App, meta: Record<string, unknown>, userId: string) {
  * whether readiness could be judged.
  */
 export async function holdMemberDoc(app: App, id: string, member: string, target: string, hash: string, runId: string, detail: Record<string, unknown>): Promise<{ held: string } | { held: null; judged: boolean }> {
-  const s = getSource(app, id);
-  const skipped = leftAlone(app, s.meta, member);
-  const waiting = !!sourceRoute(app, id)?.pending;
+  const s = await getSource(app, id);
+  const skipped = await leftAlone(app, s.meta, member);
+  const waiting = !!(await sourceRoute(app, id))?.pending;
   const r = skipped ? null : await judgeReadiness(app, id, { userId: member, spaceId: target, ref: runId });
   // Asking the model takes seconds: the member may have settled it meanwhile.
-  if (waiting && !sourceRoute(app, id)?.pending) throw new HttpError(409, "归属已由设置或其他任务确定");
+  if (waiting && !(await sourceRoute(app, id))?.pending) throw new HttpError(409, "归属已由设置或其他任务确定");
   if (r?.outcome === "file") return { held: null, judged: r.judged };
   const draft = r?.outcome === "draft" || r?.outcome === "recent";
   const reason = !r ? "按你的设置：这个目录里的不归" : draft ? `草稿，写好再归：${r.why}` : `留在个人空间：${r.why}`;
-  moveSource(app, id, s.spaceId, reason, "fallback", undefined, hash, detail);
-  run(app.db, "update source_routes set verdict = ?, suggested = ? where source_id = ?", !r ? null : draft ? "draft" : "personal", JSON.stringify(draft ? [target] : []), id);
+  await moveSource(app, id, s.spaceId, reason, "fallback", undefined, hash, detail);
+  await run(app.db, "update source_routes set verdict = ?, suggested = ? where source_id = ?", !r ? null : draft ? "draft" : "personal", JSON.stringify(draft ? [target] : []), id);
   // Not asked yet: the nightly pass asks once it is left alone, though nothing changes meanwhile.
-  if (r?.outcome === "recent") run(app.db, "update source_routes set decision_hash = null where source_id = ?", id);
+  if (r?.outcome === "recent") await run(app.db, "update source_routes set decision_hash = null where source_id = ?", id);
   return { held: draft ? `先留在 ${s.spaceId}：${reason}。停止改动 ${DRAFT_QUIET_DAYS} 天后会再判一次。` : `${reason}。` };
 }

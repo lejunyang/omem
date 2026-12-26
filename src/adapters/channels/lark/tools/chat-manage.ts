@@ -31,7 +31,7 @@ export function registerLarkChatManageTool() {
       const rename = a.action === "rename";
       const actor = beneficiaryFor(ctx);
       const permission = rename ? "lark.rename" : "lark.pin";
-      if (!can(app, userId, permission) || (actor !== userId && !can(app, actor, permission)))
+      if (!await can(app, userId, permission) || (actor !== userId && !await can(app, actor, permission)))
         throw new HttpError(403, rename ? "没有修改群名的权限" : "没有 Pin 和取消 Pin 的权限");
       if (rename ? !a.name || a.message_id : !a.message_id || a.name) throw new HttpError(400, "改群名只填 name，Pin 或取消 Pin 只填 message_id");
       const chat = await larkGuard(ctx, { chat_id: a.chat_id });
@@ -40,14 +40,14 @@ export function registerLarkChatManageTool() {
       const cfg = larkConfig(app);
       const appId = bot === "main" ? cfg.appId : cfg.bots.find(b => b.id === bot && b.enabled)?.appId;
       if (!cfg.enabled || !appId) throw new HttpError(400, "飞书机器人未启用");
-      if (!isOwner(app, actor) && !(await memberIn(chat, larkOpenIdOf(app, actor, appId), bot)))
+      if (!await isOwner(app, actor) && !(await memberIn(chat, await larkOpenIdOf(app, actor, appId), bot)))
         throw new HttpError(403, "无法确认你是这个群的成员");
       const client = larkClientFor(bot);
       const group = await client.im.chat.get({ path: { chat_id: chat } });
       if (group?.code !== 0 || !["group", "topic"].includes(group.data?.chat_mode)) throw new HttpError(400, "机器人无法确认目标群");
       if (a.message_id && !(await liveMessage(bot, chat, a.message_id))) throw new HttpError(400, "无法确认这条有效消息在目标群里");
       // Neither the current group owner nor the bot's administrator role identifies the creator.
-      const created = all<{ detail: string }>(app.db, "select detail from audit_events where action = 'lark.chat-create' and target = ?", chat)
+      const created = (await all<{ detail: string }>(app.db, "select detail from audit_events where action = 'lark.chat-create' and target = ?", chat))
         .some(row => {
           const d = json<{ appId?: string; result?: unknown; error?: string }>(row.detail, {});
           return d.appId === appId && !!d.result && !d.error;
@@ -58,7 +58,7 @@ export function registerLarkChatManageTool() {
       const operation = rename ? `把群名改成「${a.name}」` : `${a.action === "pin" ? "Pin" : "取消 Pin"} 消息 ${a.message_id}`;
       const args = { ...a, chat_id: chat };
       if (!approved && (!created || ctx.larkDraft)) {
-        const pending = one<{ id: string }>(app.db, "select id from asks where user_id = ? and tool = ? and status = 'pending' and args = ? limit 1", userId, tool, JSON.stringify(args));
+        const pending = await one<{ id: string }>(app.db, "select id from asks where user_id = ? and tool = ? and status = 'pending' and args = ? limit 1", userId, tool, JSON.stringify(args));
         if (pending) return `这次群操作已在等批准（${pending.id}），用 wait_answer 等结果。`;
         const question = `让机器人在「${group.data.name || chat}」${operation}？\n\n群 ID：${chat}\n原因：${a.reason}`;
         const r = await held(ctx, tool, args, question, { chatManageAppId: appId });
@@ -73,10 +73,10 @@ export function registerLarkChatManageTool() {
         if (result?.code !== 0) throw new Error(result?.msg || "飞书没有确认操作成功");
       } catch (e) {
         const error = larkErrorText(e);
-        audit(app, userId, "lark.chat-manage", chat, { ...detail, error });
+        await audit(app, userId, "lark.chat-manage", chat, { ...detail, error });
         throw new HttpError(502, `群操作失败，请检查机器人权限和群设置。\n${error}`);
       }
-      audit(app, userId, "lark.chat-manage", chat, detail);
+      await audit(app, userId, "lark.chat-manage", chat, detail);
       return `已在「${group.data.name || chat}」${operation}。`;
     },
   });

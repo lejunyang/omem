@@ -28,7 +28,7 @@ describe("model capacity", () => {
     const hold = await acquire(app, [p("codex", "m1")], { runId: "r1" });
     const s = await acquire(app, [p("codex", "m1"), p("traex", "cheap"), p("traex", "good")], { runId: "r2" });
     expect(s.index).toBe(2);
-    expect(excluded(app, p("traex", "cheap"))).toBe(true);
+    expect(await excluded(app, p("traex", "cheap"))).toBe(true);
     // Pinned to an excluded model only: it runs anyway.
     expect((await acquire(app, [p("traex", "cheap")], { runId: "r3" })).index).toBe(0);
     hold.release();
@@ -41,8 +41,8 @@ describe("model capacity", () => {
     const own = (userId: string) => ({ ...owner, ownAccount: { userId, backend: "traex", home: "/tmp/none", env: {}, hide: [], ro: [] } }) as AgentProfile;
     const a = await acquire(app, [owner], { runId: "r1" });
     // The owner's login is full; the member's own is another account at the provider.
-    expect(hasRoom(app, owner)).toBe(false);
-    expect(hasRoom(app, own("xiaowang"))).toBe(true);
+    expect(await hasRoom(app, owner)).toBe(false);
+    expect(await hasRoom(app, own("xiaowang"))).toBe(true);
     const b = await acquire(app, [own("xiaowang")], { runId: "r2" });
     expect([usedOf(app, owner), usedOf(app, own("xiaowang")), usedOf(app, own("xiaolin"))]).toEqual([1, 1, 0]);
     expect([backendUsedOf(app, owner), backendUsedOf(app, own("xiaowang"))]).toEqual([1, 1]);
@@ -63,7 +63,7 @@ describe("model capacity", () => {
     expect(got).toBe(true);
   });
 
-  it("leaves out a backend the owner turned off, its CLI fallback with it, until the time given", () => {
+  it("leaves out a backend the owner turned off, its CLI fallback with it, until the time given", async () => {
     const now = Date.parse("2026-11-30T03:00:00Z");
     const app = { db: { prepare: () => ({ get: () => undefined }) }, config: { timezone: "Asia/Shanghai", agents: { capacity: { perModel: 3, limits: [] }, disabled: {
       codex: { until: "2026-12-01T00:00:00+08:00", note: "订阅快到期" },
@@ -74,8 +74,8 @@ describe("model capacity", () => {
     // An API key's codex is another account: not affected.
     expect(disabledReason(app, p("codex@openai", undefined, "key:openai"), now)).toBeNull();
     expect(disabledReason(app, p("codex@old", undefined, "key:old"), now)).toBeNull();
-    expect(excluded(app, p("codex"))).toBe(Date.now() < Date.parse("2026-12-01T00:00:00+08:00"));
-    expect(excludedReason(app, p("traex"))).toBeNull();
+    expect(await excluded(app, p("codex"))).toBe(Date.now() < Date.parse("2026-12-01T00:00:00+08:00"));
+    expect(await excludedReason(app, p("traex"))).toBeNull();
   });
 
   it("counts an ACP agent and its CLI fallback as one account, and caps a backend across its models", async () => {

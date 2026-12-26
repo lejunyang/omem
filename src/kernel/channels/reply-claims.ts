@@ -31,7 +31,7 @@ declare module "../modules/extension-points.ts" {
   interface ExtensionPoints {
     /** 模块问到具体的人时，可以直接收下他的回答。 */
     groupAnswers: {
-      enabled(app: App): boolean;
+      enabled(app: App): boolean | Promise<boolean>;
       take(app: App, answer: GroupAnswer): Promise<boolean>;
     };
     /**

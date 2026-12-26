@@ -50,7 +50,7 @@ it("分开挂的 HOME 层：各项按深度挂在 HOME 之后，隐藏的和计�
 });
 
 it.skipIf(!support.ok)("受限运行的 HOME 和只读工作目录各有一层用完即丢的：写得进，下一次和宿主上都看不到 " + (support.reason ?? ""), async ctx => {
-  const app = testApp();
+  const app = await testApp();
   const home = mkdtempSync(join(tmpdir(), "work-layer-home-"));
   const cwd = join(home, "project");
   vi.stubEnv("HOME", home);
@@ -61,7 +61,7 @@ it.skipIf(!support.ok)("受限运行的 HOME 和只读工作目录各有一层�
     app.config.agents.ownSandbox.mode = "require";
     const profile = agentProfileSchema.parse({ id: "fixture", command: "/bin/sh", transport: "acp" });
     writeFileSync(join(home, ".netrc"), "fixture");
-    const { box, note } = ownRun(app, profile, cwd, true, undefined, { userId: "owner", restricted: true });
+    const { box, note } = await ownRun(app, profile, cwd, true, undefined, { userId: "owner", restricted: true });
     expect(box!.workLayer).toBe(realpathSync(cwd));
     expect(box!.homeStore?.discard).toBe(true);
     expect(note).toContain("HOME 里写的东西本轮结束即丢");
@@ -81,19 +81,19 @@ it.skipIf(!support.ok)("受限运行的 HOME 和只读工作目录各有一层�
     // Programs keep caches and logs in HOME; what they write is gone with the run, and logins stay hidden.
     expect(await inside('mkdir -p "$HOME/.npm/_logs"; echo x > "$HOME/.npm/_logs/a"; cat "$HOME/.npm/_logs/a"; cat "$HOME/.netrc" 2>/dev/null || true')).toBe("x");
     expect(existsSync(join(home, ".npm"))).toBe(false);
-    const again = ownRun(app, profile, cwd, true, undefined, { userId: "owner", restricted: true }).box;
+    const again = (await ownRun(app, profile, cwd, true, undefined, { userId: "owner", restricted: true })).box;
     expect(await inside('test -e "$HOME/.npm" && echo kept || echo gone', again)).toBe("gone");
     // Nor does the owner's own layer get it.
-    const own = ownRun(app, profile, cwd, true, undefined, { userId: "owner" }).box;
+    const own = (await ownRun(app, profile, cwd, true, undefined, { userId: "owner" })).box;
     expect(await inside('test -e "$HOME/.npm" && echo kept || echo gone', own)).toBe("gone");
     expect(readFileSync(join(cwd, "note"), "utf8")).toBe("host");
     // A writable workspace is written for real: no layer.
-    expect(ownRun(app, profile, cwd, false, undefined, { userId: "owner", restricted: true }).box!.workLayer).toBeUndefined();
+    expect((await ownRun(app, profile, cwd, false, undefined, { userId: "owner", restricted: true })).box!.workLayer).toBeUndefined();
   } finally { vi.unstubAllEnvs(); app.db.close(); rmSync(app.home, { recursive: true, force: true }); rmSync(home, { recursive: true, force: true }); }
 });
 
 it.skipIf(!support.ok)("HOME 有身份层时，只读的工作目录照样挂一层用完即丢的（工作目录在层上仍是只读绑定） " + (support.reason ?? ""), async ctx => {
-  const app = testApp();
+  const app = await testApp();
   const home = mkdtempSync(join(tmpdir(), "work-layer-overlay-"));
   const cwd = join(home, "project");
   vi.stubEnv("HOME", home);
@@ -105,7 +105,7 @@ it.skipIf(!support.ok)("HOME 有身份层时，只读的工作目录照样挂一
     app.config.agents.ownSandbox.mode = "require";
     const profile = agentProfileSchema.parse({ id: "fixture", command: "/bin/sh", transport: "acp" });
     // A member's run on the owner's login: not restricted, so HOME gets its layer; the workspace is read-only.
-    const { box } = ownRun(app, profile, cwd, true, undefined, { userId: "owner" });
+    const { box } = await ownRun(app, profile, cwd, true, undefined, { userId: "owner" });
     expect(box!.homeStore).toBeDefined();
     expect(box!.workLayer).toBe(realpathSync(cwd));
     const child = launch("/bin/sh", ["-ec", "mkdir .git .codex; echo changed > note; cat note"], { cwd, ownSandbox: box });
@@ -120,7 +120,7 @@ it.skipIf(!support.ok)("HOME 有身份层时，只读的工作目录照样挂一
 });
 
 it.skipIf(!support.ok)("并发 HOME 写入按结束顺序保留，删除保持生效，宿主程序保持原样 " + (support.reason ?? ""), async ctx => {
-  const app = testApp();
+  const app = await testApp();
   const home = mkdtempSync(join(tmpdir(), "overlay-home-"));
   const cwd = join(home, "project");
   vi.stubEnv("HOME", home);
@@ -135,34 +135,34 @@ it.skipIf(!support.ok)("并发 HOME 写入按结束顺序保留，删除保持�
     writeFileSync(join(home, ".netrc"), "fixture");
     app.config.agents.ownSandbox.mode = "require";
     const profile = agentProfileSchema.parse({ id: "fixture", command: "/bin/sh", transport: "acp" });
-    const shell = (script: string, userId = "owner") => {
-      const { box } = ownRun(app, profile, cwd, false, undefined, { userId });
+    const shell = async (script: string, userId = "owner") => {
+      const { box } = await ownRun(app, profile, cwd, false, undefined, { userId });
       const child = launch("/bin/sh", ["-ec", script], { cwd, ownSandbox: box });
       let stderr = "";
       child.stderr.on("data", data => stderr += data);
       const done = once(child, "close").then(([code]) => expect(code, stderr).toBe(0));
       return { child, done };
     };
-    const a = shell('cd "$HOME"; test ! -s .netrc; echo ready; read line; echo last > program; touch first');
+    const a = await shell('cd "$HOME"; test ! -s .netrc; echo ready; read line; echo last > program; touch first');
     await once(a.child.stdout, "data");
-    await shell('cd "$HOME"; echo earlier > program; touch second; unlink folder/old; rmdir folder; mkdir folder; echo new > folder/new').done;
+    await (await shell('cd "$HOME"; echo earlier > program; touch second; unlink folder/old; rmdir folder; mkdir folder; echo new > folder/new')).done;
     a.child.stdin.end("go\n");
     await a.done;
     expect(readFileSync(join(home, "program"), "utf8")).toBe("host");
     expect(existsSync(join(home, "first"))).toBe(false);
-    await shell('cd "$HOME"; test "$(cat program)" = last; test -f first; test -f second; test ! -e folder/old; test -f folder/new').done;
-    await shell('cd "$HOME"; test "$(cat program)" = host; test ! -e first', "member").done;
+    await (await shell('cd "$HOME"; test "$(cat program)" = last; test -f first; test -f second; test ! -e folder/old; test -f folder/new')).done;
+    await (await shell('cd "$HOME"; test "$(cat program)" = host; test ! -e first', "member")).done;
     const socket = createServer();
     await new Promise<void>(ok => socket.listen(join(home, "service.sock"), ok));
     try {
       app.config.security.egress.mode = "all-sandboxed";
-      await shell('cd "$HOME"; test ! -S service.sock; test "$(cat program)" = last; echo cached > new-file').done;
+      await (await shell('cd "$HOME"; test ! -S service.sock; test "$(cat program)" = last; echo cached > new-file')).done;
     } finally { await new Promise<void>(ok => socket.close(() => ok())); }
     app.config.security.egress.mode = "strict-only";
-    await shell('test -r "$HOME/new-file"').done;
+    await (await shell('test -r "$HOME/new-file"')).done;
     expect(homeLayers(store).find(row => row.identity === "owner")?.bytes).toBeGreaterThan(0);
     clearHomeLayer(store);
-    await shell('cd "$HOME"; test "$(cat program)" = host; test -f folder/old; test ! -e second').done;
+    await (await shell('cd "$HOME"; test "$(cat program)" = host; test -f folder/old; test ! -e second')).done;
   } finally {
     vi.unstubAllEnvs(); app.db.close();
     rmSync(store.root, { recursive: true, force: true });
@@ -172,7 +172,7 @@ it.skipIf(!support.ok)("并发 HOME 写入按结束顺序保留，删除保持�
 }, 30000);
 
 it.skipIf(!support.ok || !existsSync("/dev/fuse"))("HOME 下有挂载点时身份层分开挂：挂载点只读，其余照样写进同一身份层，旧版本照用 " + (support.reason ?? ""), async ctx => {
-  const app = testApp();
+  const app = await testApp();
   const root = mkdtempSync(join(tmpdir(), "split-home-"));
   const home = join(root, "home"), cwd = join(home, "project"), remote = join(root, "remote");
   vi.stubEnv("HOME", home);
@@ -192,7 +192,7 @@ it.skipIf(!support.ok || !existsSync("/dev/fuse"))("HOME 下有挂载点时身�
     app.config.agents.ownSandbox.mode = "require";
     const profile = agentProfileSchema.parse({ id: "fixture", command: "/bin/sh", transport: "acp" });
     const shell = async (script: string) => {
-      const { box, note } = ownRun(app, profile, cwd, false, undefined, { userId: "owner" });
+      const { box, note } = await ownRun(app, profile, cwd, false, undefined, { userId: "owner" });
       const notes: string[] = [];
       box!.onSandboxStatus = text => notes.push(text);
       const child = launch("/bin/sh", ["-ec", script], { cwd, ownSandbox: box });

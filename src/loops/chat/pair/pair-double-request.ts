@@ -10,8 +10,8 @@ export function doubleRequestAllowed(app: App, thread: Thread, userId: string) {
   return channel !== null && cfg.channels.includes(channel);
 }
 
-export function consumeDoubleRequest(app: App, thread: Thread, text: string, userId: string) {
+export async function consumeDoubleRequest(app: App, thread: Thread, text: string, userId: string) {
   if (!doubleRequestAllowed(app, thread, userId) || !text || text.startsWith("/") || thread.settings.pairing?.double?.pendingFor !== userId) return false;
-  updateThread(app, thread.id, { settings: { pairing: { ...thread.settings.pairing, double: { pendingFor: null } } } });
+  await updateThread(app, thread.id, { settings: { pairing: { ...thread.settings.pairing, double: { pendingFor: null } } } });
   return true;
 }

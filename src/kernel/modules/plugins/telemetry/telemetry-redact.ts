@@ -11,7 +11,7 @@ const cache = new WeakMap<App, { secrets: string[]; redactor: Redactor; at: numb
 const CACHE_TTL = 5000;
 
 /** Cache only secret values and matchers; each call still cleans a fresh event object. */
-export function telemetryRedactor(app: App) {
+export async function telemetryRedactor(app: App) {
   const at = Date.now(), revision = secretRevision(app.home);
   const cached = cache.get(app);
   if (cached && at - cached.at < CACHE_TTL && cached.revision === revision) return cached.redactor;
@@ -33,7 +33,7 @@ export function telemetryRedactor(app: App) {
     }
   };
   collectFiles(join(app.home, "secrets"));
-  add(telemetrySecrets(app));
+  add(await telemetrySecrets(app));
   add(app.config.token); add(app.internalToken);
   for (const [key, value] of Object.entries(process.env)) if (sensitiveKey(key)) add(value);
   const collect = (value: unknown) => {

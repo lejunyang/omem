@@ -1,4 +1,4 @@
-import { openSqliteFile, sqliteExec, all, exec, iterate, tx } from "../../core/db.ts";
+import { openSqliteFile, sqliteExec, all, exec, iterate, tx, dbTurn } from "../../core/db.ts";
 import { openPostgres, readWrite } from "../../kernel/db/sql-driver/open.ts";
 import type { DatabaseTarget } from "../../kernel/db/database.ts";
 import { dirname, join } from "node:path";
@@ -64,16 +64,16 @@ async function graphOptions(): Promise<import("./vectors/vectors.ts").GraphOptio
  * A query typed on another device (kernel/peers/peer-exec.ts `sql`): its first rows. The SQLite file is open
  * read-only. PostgreSQL: a read-only transaction besides the session's default, which such a query could change.
  */
-function peerRows(sql: string, limit: number) {
-  if (pg) return tx(db, () => { exec(db, "set transaction read only"); return all(db, sql).slice(0, limit); }, { mode: "deferred" });
+async function peerRows(sql: string, limit: number) {
+  if (pg) return tx(db, async () => { await exec(db, "set transaction read only"); return (await all(db, sql)).slice(0, limit); }, { mode: "deferred" });
   const rows: unknown[] = [];
-  for (const row of iterate(db, sql)) if (rows.push(row) >= limit) break;
+  for await (const row of iterate(db, sql)) if (rows.push(row) >= limit) break;
   return rows;
 }
 // The vector lane holds the loaded matrices: it waits longer before giving their memory back.
 const idleMs = Number(process.argv[3]) || 300_000;
 process.removeAllListeners("warning");
-if (!postgres) sqliteExec(db, "pragma query_only = on; pragma busy_timeout = 1000;");
+if (!postgres) await sqliteExec(db, "pragma query_only = on; pragma busy_timeout = 1000;");
 let modelKey = "";
 let idle: ReturnType<typeof setTimeout>;
 let queue = Promise.resolve();
@@ -99,7 +99,7 @@ process.on("message", (message: { id: number; job: ReadJob; deadline?: number; o
   }
   clearTimeout(idle);
   running++;
-  queue = queue.then(async () => {
+  queue = queue.then(async () => dbTurn(async () => {
     const { id, job } = message;
     const phases: Record<string, { ms: number; status: "ok" }> = {};
     const measure = async <T>(name: string, fn: () => Promise<T>) => {
@@ -111,27 +111,27 @@ process.on("message", (message: { id: number; job: ReadJob; deadline?: number; o
       bound(message.deadline);
       let result: unknown;
       if (job.op === "sql") result = await measure(`${job.stage ?? "read"}.sql`, async () => all(db, job.sql, ...job.params));
-      else if (job.op === "peer-sql") result = peerRows(job.sql, job.limit);
+      else if (job.op === "peer-sql") result = await peerRows(job.sql, job.limit);
       else if (job.op === "tool-latency") {
         const { toolLatency } = await import("../../kernel/peers/tool-latency.ts");
-        result = toolLatency({ db });
+        result = await toolLatency({ db });
       }
       else if (job.op === "sandbox-assets") {
         const { readSandboxAssets } = await import("../../kernel/agent/sandbox/sandbox-assets.ts");
-        result = readSandboxAssets(db, home, job.scope);
+        result = await readSandboxAssets(db, home, job.scope);
       }
       else if (job.op === "scan-lines") {
         const { scanLines } = await import("./scan-lines.ts");
-        result = await measure(`${job.stage ?? "scan"}.sql`, async () => scanLines(all(db, job.sql, ...job.params) as Parameters<typeof scanLines>[0], job));
+        result = await measure(`${job.stage ?? "scan"}.sql`, async () => scanLines(await all(db, job.sql, ...job.params) as Parameters<typeof scanLines>[0], job));
       }
       else if (job.op === "text-query") {
         const { textIndex } = await import("./text-index.ts");
-        const query = () => textIndex(indexApp).query(job.kind, job.args);
-        result = await measure(`${job.stage}.sql`, async () => pg ? readWrite(pg.driver, query) : query());
+        const query = async () => await (await textIndex(indexApp)).query(job.kind, job.args);
+        result = await measure(`${job.stage}.sql`, async () => pg ? await readWrite(pg.driver, query) : await query());
       }
       else if (job.op === "ask-vectors" || job.op === "memory-vectors") {
         const { scanAskVectors, scanMemoryVectors } = await import("./asks/ask-vectors.ts");
-        result = job.op === "ask-vectors" ? scanAskVectors(db, job.vector, job.options) : scanMemoryVectors(db, job);
+        result = job.op === "ask-vectors" ? await scanAskVectors(db, job.vector, job.options) : await scanMemoryVectors(db, job);
       }
       else if (job.op === "page-vectors") {
         const { scanPageVectors } = await import("./vectors/page-vectors.ts");
@@ -153,7 +153,7 @@ process.on("message", (message: { id: number; job: ReadJob; deadline?: number; o
       }
       else if (job.op === "watch-origins") {
         const { watchRunSourceSpaces } = await import("../../kernel/base/message-origins.ts");
-        result = watchRunSourceSpaces({ db }, job.runId, job.granted);
+        result = await watchRunSourceSpaces({ db }, job.runId, job.granted);
       } else if (job.op === "prepare") {
         const { vectorIndex } = await vectorEngine();
         result = await measure("vector.load", () => vectorIndex().prepare({ db } as App, job.spaces));
@@ -183,7 +183,7 @@ process.on("message", (message: { id: number; job: ReadJob; deadline?: number; o
             await measure("vector.load", () => vectorIndex().prepare(app, job.spaces));
             // Closed subclasses (search/context-off.ts): skipped in the scan, looked up only for rows good enough for the top.
             const skip = job.excludeSources?.length ? (await import("./context-off.ts")).chunkSkip(db, job.excludeSources) : undefined;
-            result = await measure("vector.scan", async () => vectorIndex().search(app, q, job.spaces, job.limit, job.entryOriginals, skip));
+            result = await measure("vector.scan", async () => await vectorIndex().search(app, q, job.spaces, job.limit, job.entryOriginals, skip));
           }
         }
       }
@@ -194,6 +194,6 @@ process.on("message", (message: { id: number; job: ReadJob; deadline?: number; o
       process.send?.({ id: message.id, error: `${message.job.op === "peer-sql" ? "查询失败" : "检索查询失败"}：${(e as Error).message.slice(0, 300)}`, timeout });
     }
     finally { running--; armIdle(); }
-  });
+  }));
 });
 armIdle();

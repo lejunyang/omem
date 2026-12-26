@@ -1,3 +1,4 @@
+import { seqMap } from "../../../core/seq.ts";
 import { itemScope, requireItem } from "../access.ts";
 import type { App } from "../../../core/app.ts";
 import { describeScene, sceneThreshold } from "../../../kernel/asks/decision-log.ts";
@@ -46,17 +47,17 @@ const REF = /(src|msg):([A-Za-z0-9_-]+)(?:#L(\d+)(?:-L(\d+))?)?/g;
 export const whyRefs = (why: string) => [...why.matchAll(REF)].map((m) => m[0]);
 
 /** The reason cites something the person said: their line in a chat (“（本人）”) or their own message to omem. */
-export function citesOwner(app: App, why: string, userId: string): boolean {
+export async function citesOwner(app: App, why: string, userId: string): Promise<boolean> {
   for (const m of why.matchAll(REF)) {
     if (m[1] === "msg") {
-      const own = one(app.db, `select 1 from messages where id = ? and role = 'user' and json_extract(meta, '$.speaker') is null and json_extract(meta, '$.asker') is null and json_extract(meta, '$.wake') is null
+      const own = await one(app.db, `select 1 from messages where id = ? and role = 'user' and json_extract(meta, '$.speaker') is null and json_extract(meta, '$.asker') is null and json_extract(meta, '$.wake') is null
         and ${userId === "owner" ? "json_extract(meta, '$.userId') is null" : "json_extract(meta, '$.userId') = ?"}`, m[2], ...(userId === "owner" ? [] : [userId]));
       if (own) return true;
       continue;
     }
     // A chat line marked as the owner's says nothing about a member.
     if (userId !== "owner") continue;
-    const s = one<{ kind: string; text: string }>(app.db, "select kind, text from sources where id = ? and deleted_at is null", m[2]);
+    const s = await one<{ kind: string; text: string }>(app.db, "select kind, text from sources where id = ? and deleted_at is null", m[2]);
     if (!s || s.kind !== "chat") continue;
     const lines = s.text.split("\n");
     const from = m[3] ? Math.max(1, Number(m[3])) : 1;
@@ -69,14 +70,14 @@ export function citesOwner(app: App, why: string, userId: string): boolean {
 /** The active 「关注」 (not the default one) the owner asked the assistant to keep an eye on. */
 async function activeListens(app: App) {
   const { listContexts } = await import("../../../loops/intake/listen.ts");
-  return listContexts(app, { activeOnly: true, userId: "owner" }).filter((c) => c.kind !== "default");
+  return (await listContexts(app, { activeOnly: true, userId: "owner" })).filter((c) => c.kind !== "default");
 }
 
 /** The owner's own enabled rule the reason names, if any: what a rule of theirs asks for is theirs. */
 export async function namedRule(app: App, why: string): Promise<string | null> {
   const { listRules } = await import("../../../loops/rules/store.ts");
   const w = norm(why);
-  return listRules(app, { enabledOnly: true }).find((r) => r.createdBy === "user" && r.name.trim().length >= 4 && w.includes(norm(r.name)))?.name ?? null;
+  return (await listRules(app, { enabledOnly: true })).find((r) => r.createdBy === "user" && r.name.trim().length >= 4 && w.includes(norm(r.name)))?.name ?? null;
 }
 
 /** The 「关注」 the reason names, if any. */
@@ -100,8 +101,8 @@ export async function gateMaterial(app: App, p: GateInput): Promise<Record<strin
   // The work state, 关注, earlier choices and ignore rules are the owner's: a member's item is judged on itself.
   const owner = p.userId === "owner";
   const listens = owner ? await activeListens(app) : [];
-  const cases = owner ? itemCases(app, { creator: p.creator, limit: 10 }) : [];
-  const rules = owner ? listIgnoreRules(app, p.userId).slice(0, 20) : [];
+  const cases = owner ? await itemCases(app, { creator: p.creator, limit: 10 }) : [];
+  const rules = owner ? (await listIgnoreRules(app, p.userId)).slice(0, 20) : [];
   const tz = app.config.timezone;
   return {
     想建的事项: [
@@ -114,11 +115,11 @@ export async function gateMaterial(app: App, p: GateInput): Promise<Record<strin
     要跟的是什么: p.follow || "（没写）",
     助手自己能做的一步: p.step || "（没有，只盯着）",
     谁要建: `${creatorLabel(p.creator)}（后台运行，不是本人这一轮要的）`,
-    本人近况: (owner && workStateBrief(app, 1500)) || "（还没有整理）",
+    本人近况: (owner && await workStateBrief(app, 1500)) || "（还没有整理）",
     本人让助手盯着的关注: listens.map((c) => `- ${c.name}${c.note ? `：${flat(c.note, 120)}` : ""}`).join("\n") || "（没有）",
     本人以往对自动建的事项的取舍: cases.map(caseLine).join("\n") || "（还没有）",
     本人的免提醒规则: rules.map((r) => `- ${r.rule}`).join("\n") || "（没有）",
-    ...(owner && remindLines(app, p.userId) ? { 判成不用管以后本人标过该提醒的消息: remindLines(app, p.userId) } : {}),
+    ...(owner && await remindLines(app, p.userId) ? { 判成不用管以后本人标过该提醒的消息: await remindLines(app, p.userId) } : {}),
   };
 }
 
@@ -137,11 +138,11 @@ export const itemPlan = {
   about: "助手在后台整理消息、开会、巡检时，觉得有件事该替你记下来。你亲口让它建的不走这里。答「不建」的不会出现在事项里，也不会有后续提醒。",
   outcomes: { skip: "不建", candidate: "助手先自己跟着", keep: "直接建" },
   resolveChat(): never { throw new HttpError(400, "建事项的判断不按会话分"); },
-  plan(app: App): DecisionPlan {
+  async plan(app: App): Promise<DecisionPlan> {
     return {
       task: this.task, scene: { name: "item", questionId: this.task }, context: {},
       questions: [{ id: this.task, type: "choice", instructions: INSTRUCTIONS, options: OPTIONS }],
-      combine: { mode: "choice", order: ["skip", "candidate", "keep"], threshold: sceneThreshold(app, "item", null) },
+      combine: { mode: "choice", order: ["skip", "candidate", "keep"], threshold: await sceneThreshold(app, "item", null) },
     };
   },
 };
@@ -159,7 +160,7 @@ export async function gateItem(app: App, p: GateInput, signal?: AbortSignal): Pr
   if (rule) return { keep: true, how: `${rule}让建的` };
   let failed = "";
   try {
-    const { plan } = effectiveDecisionPlan(app, itemPlan.plan(app), p.userId);
+    const { plan } = await effectiveDecisionPlan(app, await itemPlan.plan(app), p.userId);
     const r = await decideScenePlan(app, plan, await gateMaterial(app, p), { userId: p.userId, timeoutMs: 20_000, signal, ref: p.runId ?? undefined });
     if (r && r.choice in OPTIONS) {
       const added = r.initial && r.initial !== r.taken ? `；按加的判断改成「${itemPlan.outcomes[r.taken as keyof typeof OPTIONS]}」` : "";
@@ -171,7 +172,7 @@ export async function gateItem(app: App, p: GateInput, signal?: AbortSignal): Pr
     failed = `决策模型出错（${flat((e as Error).message, 80)}）`;
   }
   // Without a decision model: only a reason the host can check — the owner's own words, a 关注 by name.
-  if (citesOwner(app, p.why, p.userId)) return { keep: true, how: `${failed ? `${failed}；` : ""}理由引用了本人自己的话` };
+  if (await citesOwner(app, p.why, p.userId)) return { keep: true, how: `${failed ? `${failed}；` : ""}理由引用了本人自己的话` };
   const listen = owner ? await namedListen(app, p.why) : null;
   if (listen) return { keep: true, how: `${failed ? `${failed}；` : ""}属于关注「${listen}」` };
   return { keep: false, how: `${failed || "没有决策模型"}，理由里没有引用本人的话、也没有说属于哪个关注` };
@@ -181,12 +182,12 @@ export async function gateItem(app: App, p: GateInput, signal?: AbortSignal): Pr
  * Before a background run makes an item: one with the same title already waiting as a candidate
  * (no second one), or one the owner turned down lately (not again).
  */
-export function sameAutoItem(app: App, userId: string, title: string): { id: string; candidate: boolean; title: string } | null {
+export async function sameAutoItem(app: App, userId: string, title: string): Promise<{ id: string; candidate: boolean; title: string } | null> {
   const t = norm(title);
   if (!t) return null;
-  const { spaceIds } = itemScope(app, userId);
+  const { spaceIds } = await itemScope(app, userId);
   const since = new Date(Date.now() - 14 * DAY).toISOString();
-  const rows = all<{ id: string; title: string; status: string }>(
+  const rows = await all<{ id: string; title: string; status: string }>(
     app.db,
     `select id, title, status from items where user_id = ? ${spaceIds ? "and space_id in (select value from json_each(?))" : ""} and (status = 'candidate' or (status = 'cancelled' and closed_at > ? and id in (select final from reply_samples where source = 'item' and decision = 'dropped' and reason in ('candidate-dropped', 'ignored'))))
      order by created_at desc limit 200`,
@@ -195,13 +196,13 @@ export function sameAutoItem(app: App, userId: string, title: string): { id: str
   const hit = rows.find((r) => norm(r.title) === t);
   if (hit) return { id: hit.id, candidate: hit.status === "candidate", title: hit.title };
   // Said 不要 to one of that title in any place (the item page, 今天): the one record of choices (items/choices.ts).
-  const said = mayPropose(app, userId, "item-candidate", fingerprint(title));
-  return said.ok ? null : { id: choiceOn(app, userId, "item-candidate", fingerprint(title))?.into_ref ?? "", candidate: false, title };
+  const said = await mayPropose(app, userId, "item-candidate", fingerprint(title));
+  return said.ok ? null : { id: (await choiceOn(app, userId, "item-candidate", fingerprint(title)))?.into_ref ?? "", candidate: false, title };
 }
 
 /** Mark a new item as made by the assistant on its own, with its reason and what is followed (the timeline shows it). */
-export function markAuto(app: App, itemId: string, why: string, verdict: GateVerdict, runId: string | null, follow = "") {
-  addItemEvent(app, itemId, AUTO_EVENT, [
+export async function markAuto(app: App, itemId: string, why: string, verdict: GateVerdict, runId: string | null, follow = "") {
+  await addItemEvent(app, itemId, AUTO_EVENT, [
     `${WHY_PREFIX}${why}`,
     follow ? `${FOLLOW_PREFIX}${follow}` : "",
     `${verdict.keep ? "直接建成事项" : `我先自己跟着，不占你的事项清单；${QUIET_DAYS} 天没有新动静就放下，事项页上能恢复`}：${verdict.how}`,
@@ -212,10 +213,10 @@ export function markAuto(app: App, itemId: string, why: string, verdict: GateVer
  * The one step the assistant offers to take on an item it made (upsert_item `my_step`): the item's next
  * step, waiting for the owner's word (items/lines.ts newNextSteps puts it on the morning card once).
  */
-export function offerStep(app: App, itemId: string, step: { text: string; kind: string; ask: string }, runId: string | null) {
+export async function offerStep(app: App, itemId: string, step: { text: string; kind: string; ask: string }, runId: string | null) {
   const at = new Date().toISOString();
   const id = newId("nx");
-  run(app.db, "insert into item_next(id,item_id,text,why,refs,kind,status,run_id,created_at,updated_at) values(?,?,?,'',?,?,'open',?,?,?)",
+  await run(app.db, "insert into item_next(id,item_id,text,why,refs,kind,status,run_id,created_at,updated_at) values(?,?,?,'',?,?,'open',?,?,?)",
     id, itemId, step.text.trim(), JSON.stringify([`ask:${step.ask.trim()}`]), step.kind, runId, at, at);
   return id;
 }
@@ -223,20 +224,20 @@ export function offerStep(app: App, itemId: string, step: { text: string; kind: 
 // ------------------------------------------------------------------ candidates
 
 /** The owner keeps what the assistant follows by itself (it opens, its reminder time stays) or does not (cancelled). */
-export function decideCandidate(app: App, id: string, keep: boolean, userId: string, via: "card" | "web" = "web"): Item {
-  const item = requireItem(app, id, userId, "operate");
+export async function decideCandidate(app: App, id: string, keep: boolean, userId: string, via: "card" | "web" = "web"): Promise<Item> {
+  const item = await requireItem(app, id, userId, "operate");
   if (item.status !== "candidate") throw new HttpError(409, `「${item.title}」已经定过了`);
   const where = via === "card" ? "在飞书卡片上" : "在事项页上";
   // Kept in the one record of choices, whichever place it was answered in: the item page, the digest card, 今天
   // (whose answer path records it too, agents/asks.ts; the latest wins, so twice is the same).
-  recordChoice(app, { userId, kind: "item-candidate", target: fingerprint(item.title), choice: keep ? "keep" : "drop", into: id, via });
+  await recordChoice(app, { userId, kind: "item-candidate", target: fingerprint(item.title), choice: keep ? "keep" : "drop", into: id, via });
   return upsertItem(app, id, keep ? { status: item.kind === "waiting" ? "waiting" : "open", note: `本人${where}留下了这件我自己跟着的事` } : { status: "cancelled", note: `本人${where}说不要这件事` }, "user");
 }
 
 /** What the assistant follows by itself for a person, newest first (the items page lists them; nothing asks). */
-export function pendingCandidates(app: App, userId: string, limit = 20): Item[] {
-  const { spaceIds } = itemScope(app, userId);
-  return all<{ id: string }>(app.db, `select id from items where user_id = ? and status = 'candidate' ${spaceIds ? "and space_id in (select value from json_each(?))" : ""} order by created_at desc limit ?`, userId, ...(spaceIds ? [JSON.stringify(spaceIds)] : []), limit).map((r) => getItem(app, r.id));
+export async function pendingCandidates(app: App, userId: string, limit = 20): Promise<Item[]> {
+  const { spaceIds } = await itemScope(app, userId);
+  return seqMap(await all<{ id: string }>(app.db, `select id from items where user_id = ? and status = 'candidate' ${spaceIds ? "and space_id in (select value from json_each(?))" : ""} order by created_at desc limit ?`, userId, ...(spaceIds ? [JSON.stringify(spaceIds)] : []), limit), (r) => getItem(app, r.id));
 }
 
 /**
@@ -244,15 +245,15 @@ export function pendingCandidates(app: App, userId: string, limit = 20): Item[] 
  * evidence for QUIET_DAYS, no due or reminder time still ahead, no step waiting for the owner — is put
  * down quietly. It can be restored on the items page. Nothing while the items module is off.
  */
-export function sweepCandidates(app: App, at = Date.now()) {
+export async function sweepCandidates(app: App, at = Date.now()) {
   const out: string[] = [];
   if (!moduleEnabled("items")) return out;
-  for (const r of all<{ id: string; created_at: string; due_at: string | null; remind_at: string | null }>(app.db, "select id, created_at, due_at, remind_at from items where status = 'candidate' and created_at < ? limit 500", new Date(at - QUIET_DAYS * DAY).toISOString())) {
-    const last = one<{ at: string | null }>(app.db, "select max(at) at from item_events where item_id = ? and kind not in ('reminded','reminder-failed') and (actor = 'user' or source_refs != '[]')", r.id)?.at;
+  for (const r of await all<{ id: string; created_at: string; due_at: string | null; remind_at: string | null }>(app.db, "select id, created_at, due_at, remind_at from items where status = 'candidate' and created_at < ? limit 500", new Date(at - QUIET_DAYS * DAY).toISOString())) {
+    const last = (await one<{ at: string | null }>(app.db, "select max(at) at from item_events where item_id = ? and kind not in ('reminded','reminder-failed') and (actor = 'user' or source_refs != '[]')", r.id))?.at;
     const anchor = r.due_at ?? r.remind_at;
     if (Math.max(Date.parse(last ?? r.created_at), Date.parse(r.created_at), anchor ? Date.parse(anchor) + DAY - QUIET_DAYS * DAY : 0) > at - QUIET_DAYS * DAY) continue;
-    if (one(app.db, "select 1 from item_next where item_id = ? and status in ('open','doing') and created_at > ?", r.id, new Date(at - QUIET_DAYS * DAY).toISOString())) continue;
-    upsertItem(app, r.id, { status: "cancelled", note: `我自己跟了 ${QUIET_DAYS} 天没有新动静，放下了。要的话在事项页恢复。` }, "agent");
+    if (await one(app.db, "select 1 from item_next where item_id = ? and status in ('open','doing') and created_at > ?", r.id, new Date(at - QUIET_DAYS * DAY).toISOString())) continue;
+    await upsertItem(app, r.id, { status: "cancelled", note: `我自己跟了 ${QUIET_DAYS} 天没有新动静，放下了。要的话在事项页恢复。` }, "agent");
     out.push(r.id);
   }
   return out;
@@ -265,11 +266,11 @@ export function sweepCandidates(app: App, at = Date.now()) {
  * owner kept and dropped of what they made lately, this creator's own first; `userId`: only that
  * person's items (a member's 整理 is not taught by the owner's choices). Empty when nothing yet.
  */
-export function itemLessons(app: App, creator: string, limit = 8, userId?: string): string {
-  const cases = itemCases(app, { creator, limit, userId });
+export async function itemLessons(app: App, creator: string, limit = 8, userId?: string): Promise<string> {
+  const cases = await itemCases(app, { creator, limit, userId });
   if (!cases.length) return "";
   const since = new Date(Date.now() - 30 * DAY).toISOString();
-  const n = one<{ kept: number; dropped: number }>(app.db, `select coalesce(sum(decision = 'sent'), 0) kept, coalesce(sum(decision = 'dropped'), 0) dropped from reply_samples where source = 'item' and decided_at > ? ${userId ? ITEM_OF : ""}`, since, ...(userId ? [userId] : []))!;
+  const n = (await one<{ kept: number; dropped: number }>(app.db, `select coalesce(sum(decision = 'sent'), 0) kept, coalesce(sum(decision = 'dropped'), 0) dropped from reply_samples where source = 'item' and decided_at > ? ${userId ? ITEM_OF : ""}`, since, ...(userId ? [userId] : [])))!;
   return [
     "## 本人最近对你自动建的事项的取舍",
     "",

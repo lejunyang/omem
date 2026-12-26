@@ -17,12 +17,12 @@ import { citationUrl, prefetchLarkPositions } from "../../kernel/channels/citati
 type RunRow = { id: string; kind: string; input: string };
 
 /** The citation of the message a run is about: a mention run's newest message, a handling's or a fast look's `mention`. */
-function originRef(app: App, r: RunRow): string | null {
+async function originRef(app: App, r: RunRow): Promise<string | null> {
   const input = json<{ channel?: string; messageIds?: string[]; mention?: MentionInfo }>(r.input, {});
   if (input.mention) return input.mention.refs?.at(-1) ?? null;
   if (r.kind !== "mention" || !input.messageIds?.length) return null;
   try {
-    return mentionChannel(input.channel).messages(app, runUser(app, r.id), input.messageIds).at(-1)?.ref ?? null;
+    return (await mentionChannel(input.channel).messages(app, await runUser(app, r.id), input.messageIds)).at(-1)?.ref ?? null;
   } catch {
     return null;
   }
@@ -37,16 +37,16 @@ export type MentionLinks = {
 };
 
 /** Where a 有人找你 run's reminder leads; null for any other run. */
-export function mentionLinks(app: App, runId: string | null | undefined): MentionLinks | null {
+export async function mentionLinks(app: App, runId: string | null | undefined): Promise<MentionLinks | null> {
   if (!runId) return null;
-  const r = one<RunRow>(app.db, "select id, kind, input from runs where id = ?", runId);
+  const r = await one<RunRow>(app.db, "select id, kind, input from runs where id = ?", runId);
   if (!r) return null;
   // A handling or a fast look carries `mention` (who looks for the owner, in which chat); the triage run is of kind mention.
   const about = r.kind === "mention" || (r.input.includes('"mention"') && Array.isArray(json<{ mention?: { messageIds?: unknown } }>(r.input, {}).mention?.messageIds));
   if (!about) return null;
-  const ref = originRef(app, r);
+  const ref = await originRef(app, r);
   const page = r.kind === "mention" ? "" : webLink(app, `#/runs/${runId}`);
-  return { ref, origin: ref ? citationUrl(app, ref) : null, background: /^https?:/.test(page) ? page : null };
+  return { ref, origin: ref ? await citationUrl(app, ref) : null, background: /^https?:/.test(page) ? page : null };
 }
 
 export const ORIGIN_TEXT = "打开原消息";
@@ -59,17 +59,17 @@ export function mentionLinkList(l: MentionLinks | null): { text: string; url: st
 
 /** Before a card is built: the cited message's place in its chat, when it was kept without one (one read-only call). */
 export async function prepareMentionOrigin(app: App, runId: string | null | undefined) {
-  const ref = mentionLinks(app, runId)?.ref;
+  const ref = (await mentionLinks(app, runId))?.ref;
   if (ref) await prefetchLarkPositions(app, [`[${ORIGIN_TEXT}](${ref})`]).catch(() => {});
 }
 
 /** A reminder's card, drawn by the channel the message came from; null when the notification is not a 有人找你 one. */
-export function mentionNotificationCard(app: App, n: Notification, images: unknown[] = []): Record<string, unknown> | null {
-  const l = mentionLinks(app, n.runId);
+export async function mentionNotificationCard(app: App, n: Notification, images: unknown[] = []): Promise<Record<string, unknown> | null> {
+  const l = await mentionLinks(app, n.runId);
   if (!l || !n.runId) return null;
-  const input = json<{ channel?: string; mention?: { channel?: string } }>(one<{ input: string }>(app.db, "select input from runs where id = ?", n.runId)?.input ?? "{}", {});
+  const input = json<{ channel?: string; mention?: { channel?: string } }>((await one<{ input: string }>(app.db, "select input from runs where id = ?", n.runId))?.input ?? "{}", {});
   // The channel is not here (its module is off): no card of its own.
   const channel = mentionChannels().find((c) => c.id === (input.mention?.channel ?? input.channel ?? "lark"));
   const links = mentionLinkList(l).map((x) => ({ ...x, origin: x.text === ORIGIN_TEXT }));
-  return channel?.reminderCard?.(app, n, links, images) ?? null;
+  return await channel?.reminderCard?.(app, n, links, images) ?? null;
 }

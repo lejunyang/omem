@@ -16,10 +16,11 @@
  * account first, as any member's run. When the delegation is done, the findings it was given are
  * checked again in its workspace and the ones gone are marked `fixed`.
  */
+import { seqMap } from "../../core/seq.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { App, AppEvent } from "../../core/app.ts";
-import { one } from "../../core/db.ts";
+import { one, dbTurn, dbTurnAtFirstQuery } from "../../core/db.ts";
 import { git, resolveRef } from "../../core/git.ts";
 import { notify } from "../../kernel/asks/notify.ts";
 import { getSpace } from "../../core/spaces.ts";
@@ -45,28 +46,28 @@ export type FixMark = {
 /** How many turns in a row may go outside the paths before the delegation stops. */
 export const FIX_STRIKES = 2;
 
-export function fixOf(app: App, rootId: string): FixMark | null {
+export async function fixOf(app: App, rootId: string): Promise<FixMark | null> {
   try {
-    return (getRun(app, rootId).input.uidesignFix as FixMark | undefined) ?? null;
+    return ((await getRun(app, rootId)).input.uidesignFix as FixMark | undefined) ?? null;
   } catch {
     return null;
   }
 }
 
 /** May this person start a style-only delegation in this repository. */
-export function mayFix(app: App, userId: string, repo: string) {
-  return userId === OWNER || can(app, userId, "uidesign.fix", repo);
+export async function mayFix(app: App, userId: string, repo: string) {
+  return userId === OWNER || await can(app, userId, "uidesign.fix", repo);
 }
 
 type FindingRow = { id: string; space_id: string; rule: string; level: string; file: string | null; line: number | null; node: string | null; expected: string | null; actual: string | null; fix: string | null; status: string };
 
 /** The findings asked for, each one the person may read; unknown or unreadable ones are refused by id. */
-function findingsFor(app: App, userId: string, ids: string[]): FindingRow[] {
-  const spaces = accessibleSpaces(app, userId);
+async function findingsFor(app: App, userId: string, ids: string[]): Promise<FindingRow[]> {
+  const spaces = await accessibleSpaces(app, userId);
   const rows: FindingRow[] = [];
   const missing: string[] = [];
   for (const id of [...new Set(ids)].slice(0, 200)) {
-    const r = one<FindingRow>(app.db, "select id, space_id, rule, level, file, line, node, expected, actual, fix, status from uidesign_findings where id = ?", id);
+    const r = await one<FindingRow>(app.db, "select id, space_id, rule, level, file, line, node, expected, actual, fix, status from uidesign_findings where id = ?", id);
     if (!r || (spaces && !spaces.includes(r.space_id))) missing.push(id);
     else rows.push(r);
   }
@@ -109,11 +110,11 @@ export type FixInput = {
 export async function startFix(app: App, a: FixInput): Promise<{ runId: string; branch: string; task: string }> {
   const request = a.request?.trim() ?? "";
   if (!request && !a.findings?.length) throw new HttpError(400, "写清要改什么（request），或给检查里的问题（findings）");
-  const repo = getSpace(app, a.repoSpace);
-  const spaces = accessibleSpaces(app, a.userId);
+  const repo = await getSpace(app, a.repoSpace);
+  const spaces = await accessibleSpaces(app, a.userId);
   if (spaces && !spaces.includes(repo.id)) throw new HttpError(404, `没有这个空间：${a.repoSpace}`);
   if (repo.kind !== "repo" || !repo.rootPath) throw new HttpError(400, `空间 ${repo.id} 不是关联了 Git 目录的仓库空间`);
-  if (!mayFix(app, a.userId, repo.id)) throw new HttpError(403, `${userName(app, a.userId)}在 ${repo.name} 没有“只改样式的交办”的权限（uidesign.fix），请本人在成员设置里按仓库打开`);
+  if (!await mayFix(app, a.userId, repo.id)) throw new HttpError(403, `${await userName(app, a.userId)}在 ${repo.name} 没有“只改样式的交办”的权限（uidesign.fix），请本人在成员设置里按仓库打开`);
   const paths = fixPathsOf(repo);
   if (!paths?.length) throw new HttpError(400, `仓库空间 ${repo.name}（${repo.id}）还没有配 uidesign.fixPaths（只改样式的交办可以改的路径，如 src/**/*.vue、src/styles/**）：没配的仓库不能用这个工具`);
   if (a.userId !== OWNER) {
@@ -125,31 +126,31 @@ export async function startFix(app: App, a: FixInput): Promise<{ runId: string; 
   const from = a.branch.trim();
   const start = resolveRef(root, from);
   if (!start) throw new HttpError(404, `${repo.id} 里没有分支 ${from}；用 list_branches 查看`);
-  const rows = a.findings?.length ? findingsFor(app, a.userId, a.findings) : [];
+  const rows = a.findings?.length ? await findingsFor(app, a.userId, a.findings) : [];
   // The item, when the person may write it; another repository than the item's code makes it background only.
   let itemId: string | undefined;
   let contextItemId: string | undefined;
   if (a.itemId) {
     const { findItem } = await import("../../context/items/store.ts");
     const { itemAccess } = await import("../../context/items/access.ts");
-    const item = findItem(app, a.itemId);
-    if (!item || !itemAccess(app, a.userId, item, "read")) throw new HttpError(404, `没有这个事项：${a.itemId}`);
-    if (itemAccess(app, a.userId, item, "write")) {
+    const item = await findItem(app, a.itemId);
+    if (!item || !await itemAccess(app, a.userId, item, "read")) throw new HttpError(404, `没有这个事项：${a.itemId}`);
+    if (await itemAccess(app, a.userId, item, "write")) {
       const { workItem } = await import("../../context/items/work/materials.ts");
-      ({ itemId, contextItemId } = workItem(app, a.itemId, [repo.id]));
+      ({ itemId, contextItemId } = await workItem(app, a.itemId, [repo.id]));
     }
   }
   const branch = fixBranchName(root, from);
   const made = git(root, ["branch", branch, start.commit]);
   if (!made.ok) throw new HttpError(409, `没能建分支 ${branch}：${made.stderr.trim().slice(0, 300)}`);
-  const task = fixTask({ repo: repo.name, from, branch, startCommit: start.commit, paths, request, findings: rows, by: a.userId === OWNER ? "本人" : userName(app, a.userId) });
+  const task = fixTask({ repo: repo.name, from, branch, startCommit: start.commit, paths, request, findings: rows, by: a.userId === OWNER ? "本人" : await userName(app, a.userId) });
   const { homeSpace } = await import("../coding/code.ts");
   const { queueCodeWork } = await import("../coding/code-delegate.ts");
   const mark: FixMark = { repo: repo.id, from, branch, paths, findings: rows.map((r) => r.id), by: a.userId };
   let r;
   try {
-    r = queueCodeWork(app, {
-      spaceId: homeSpace(app, undefined, itemId, [repo.id]),
+    r = await queueCodeWork(app, {
+      spaceId: await homeSpace(app, undefined, itemId, [repo.id]),
       title: truncate(`只改样式：${request.split("\n")[0] || `${rows.length} 个界面问题`}`, 80),
       input: {
         task, repos: [repo.id], fromBranches: { [repo.id]: branch },
@@ -234,19 +235,19 @@ const listText = (out: { space: string; files: string[] }[], multi: boolean) =>
  * A turn went outside the paths: it is undone and counted. Returns what the coder is told to go again,
  * or null when it was the last strike (the delegation stops; whoever started it is told).
  */
-export function strikeTurn(app: App, rootId: string, start: TurnStart, out: { space: string; files: string[] }[]): { strikes: number; retry: string | null; stop: string | null } {
-  const mark = fixOf(app, rootId)!;
+export async function strikeTurn(app: App, rootId: string, start: TurnStart, out: { space: string; files: string[] }[]): Promise<{ strikes: number; retry: string | null; stop: string | null }> {
+  const mark = (await fixOf(app, rootId))!;
   undoTurn(start);
-  const root = getRun(app, rootId);
+  const root = await getRun(app, rootId);
   const strikes = Number(root.output.fixStrikes ?? 0) + 1;
   const files = listText(out, start.length > 1);
-  setRunOutput(app, rootId, { fixStrikes: strikes, fixLastOutside: out });
+  await setRunOutput(app, rootId, { fixStrikes: strikes, fixLastOutside: out });
   if (strikes >= FIX_STRIKES) {
     // Thrown by the round (agents/code.ts): the run fails and its stop card goes to whoever started it
     // (code-stops.ts notifyCodeStop, which shows the first line), with “重试” on it.
     const names = out.flatMap((o) => o.files);
     const stop = `只改样式的交办连续 ${strikes} 次改了允许范围以外的文件（${truncate(names.slice(0, 5).join("、"), 120)}${names.length > 5 ? ` 等 ${names.length} 个` : ""}），改动已回退，交办停下。\n允许的范围：${mark.paths.join("、")}\n越界的文件：\n${files}\n要么把这些文件加进仓库空间的 uidesign.fixPaths（本人在空间设置里改），要么把要求改得更明确再发起一次。`;
-    setRunOutput(app, rootId, { fixStopped: { at: new Date().toISOString(), files: out } });
+    await setRunOutput(app, rootId, { fixStopped: { at: new Date().toISOString(), files: out } });
     return { strikes, retry: null, stop };
   }
   return {
@@ -261,8 +262,8 @@ export function strikeTurn(app: App, rootId: string, start: TurnStart, out: { sp
 }
 
 /** A turn that kept inside the paths: the count starts over. */
-export function clearStrikes(app: App, rootId: string) {
-  if (Number(getRun(app, rootId).output.fixStrikes ?? 0)) setRunOutput(app, rootId, { fixStrikes: 0 });
+export async function clearStrikes(app: App, rootId: string) {
+  if (Number((await getRun(app, rootId)).output.fixStrikes ?? 0)) await setRunOutput(app, rootId, { fixStrikes: 0 });
 }
 
 // ---- when it is done: the findings checked again, the person told ------------------------------------
@@ -274,11 +275,11 @@ const sameness = (f: { rule: string; file?: string | null; actual?: string | nul
  * those not found again are marked `fixed`. Findings without a file (a page's) are left as they are.
  */
 export async function recheckFindings(app: App, rootId: string): Promise<{ fixed: string[]; still: string[]; unchecked: string[]; note?: string }> {
-  const mark = fixOf(app, rootId);
+  const mark = await fixOf(app, rootId);
   if (!mark?.findings.length) return { fixed: [], still: [], unchecked: [] };
-  const rows = mark.findings.map((id) => one<FindingRow>(app.db, "select id, space_id, rule, level, file, line, node, expected, actual, fix, status from uidesign_findings where id = ?", id)).filter((r): r is FindingRow => !!r);
+  const rows = (await seqMap(mark.findings, (id) => one<FindingRow>(app.db, "select id, space_id, rule, level, file, line, node, expected, actual, fix, status from uidesign_findings where id = ?", id))).filter((r): r is FindingRow => !!r);
   const { worktreesOf } = await import("../coding/code.ts");
-  const wt = worktreesOf(app, rootId).find((w) => w.space === mark.repo);
+  const wt = (await worktreesOf(app, rootId)).find((w) => w.space === mark.repo);
   const dir = wt ? workDirOf(wt) : null;
   const rel = (f: string) => (f.startsWith(`${mark.repo}/`) ? f.slice(mark.repo.length + 1) : f);
   const fileOf = (r: FindingRow) => (r.file ? rel(r.file) : null);
@@ -308,7 +309,7 @@ export async function recheckFindings(app: App, rootId: string): Promise<{ fixed
   }
   if (fixed.length) {
     const { updateFindings } = await import("./checks.ts");
-    updateFindings(app, { userId: "host", runId: rootId, conversationId: null }, null, fixed.map((id) => ({ id, status: "fixed" as const, note: `只改样式的交办 ${rootId} 改完后重查，没再出现` })));
+    await updateFindings(app, { userId: "host", runId: rootId, conversationId: null }, null, fixed.map((id) => ({ id, status: "fixed" as const, note: `只改样式的交办 ${rootId} 改完后重查，没再出现` })));
   }
   return { fixed, still, unchecked };
 }
@@ -318,24 +319,24 @@ export async function recheckFindings(app: App, rootId: string): Promise<{ fixed
  * it is told the branch and what changed. Once per delegation; safe to call any time.
  */
 export async function settleFix(app: App, rootId: string): Promise<boolean> {
-  const mark = fixOf(app, rootId);
+  const mark = await fixOf(app, rootId);
   if (!mark) return false;
-  const root = getRun(app, rootId);
+  const root = await getRun(app, rootId);
   if (root.output.fixSettled) return false;
   const { codeWork } = await import("../coding/tasks/code-works.ts");
-  const w = codeWork(app, rootId);
+  const w = await codeWork(app, rootId);
   if (!w) return false;
   const last = w.roundList.at(-1);
   const approved = last?.status === "done" && last.verdict === "approved";
   const shipped = w.stage.key === "ended" && w.stage.cls === "ok";
   if (!approved && !shipped) return false;
-  setRunOutput(app, rootId, { fixSettled: new Date().toISOString() });
+  await setRunOutput(app, rootId, { fixSettled: new Date().toISOString() });
   const re = await recheckFindings(app, rootId);
-  setRunOutput(app, rootId, { fixRecheck: re });
-  const latest = getRun(app, w.latestId);
+  await setRunOutput(app, rootId, { fixRecheck: re });
+  const latest = await getRun(app, w.latestId);
   const stat = String(latest.output.diffStat ?? root.output.diffStat ?? "").trim();
   const said = String(latest.output.coderSummary ?? root.output.coderSummary ?? "").trim();
-  notify(app, {
+  await notify(app, {
     userId: mark.by,
     title: `只改样式的交办做完了：${truncate(root.title, 60)}`,
     body: [
@@ -354,16 +355,16 @@ const watched = new WeakSet<App>();
 export function watchFixes(app: App) {
   if (watched.has(app)) return;
   watched.add(app);
-  const listener = (e: AppEvent) => {
+  const listener = (e: AppEvent) => dbTurnAtFirstQuery(async () => {
     if (e.type !== "run" || e.status !== "done") return;
-    const r = one<{ kind: string }>(app.db, "select kind from runs where id = ?", e.runId);
+    const r = await one<{ kind: string }>(app.db, "select kind from runs where id = ?", e.runId);
     if (r?.kind !== "code" && r?.kind !== "review") return;
-    void (async () => {
+    void dbTurn(async () => {
       const { workRootOf } = await import("../coding/tasks/code-tasks.ts");
-      const root = workRootOf(app, e.runId);
-      if (fixOf(app, root)) await settleFix(app, root);
-    })().catch((err: Error) => console.warn(`[omem] 只改样式的交办收尾失败：${err.message}`));
-  };
+      const root = await workRootOf(app, e.runId);
+      if (await fixOf(app, root)) await settleFix(app, root);
+    }).catch((err: Error) => console.warn(`[omem] 只改样式的交办收尾失败：${err.message}`));
+  });
   app.events.on("event", listener);
   app.events.once("close", () => app.events.off("event", listener));
 }

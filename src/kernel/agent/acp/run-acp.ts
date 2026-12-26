@@ -19,7 +19,7 @@ export async function runAcp(profile: AgentProfile, req: Request, emit: (e: Agen
     try {
       return await oneSession(profile, note ? { ...req, resumeSessionId: undefined } : req, emit, note, moved < MAX_HANDOVERS);
     } catch (e) {
-      if (!(e instanceof SessionHandover) || req.leaveFull?.()) throw e;
+      if (!(e instanceof SessionHandover) || await req.leaveFull?.()) throw e;
       note = e.note;
       emit({ type: "status", text: `${e.message}，换第 ${moved + 2} 个会话接着做。交接：\n${truncate(note, 1500)}` });
     }

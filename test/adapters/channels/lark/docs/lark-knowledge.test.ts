@@ -1,3 +1,4 @@
+import { seqMap } from "../../../../../src/core/seq.ts";
 import { setImmediate } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { callTool, type ToolContext } from "../../../../../src/agents/tools.ts";
@@ -88,14 +89,14 @@ afterEach(async () => {
   await setImmediate();
 });
 
-const scout = (app: ReturnType<typeof testApp>, kbIds: string[], spaces: string[] | null = null): ToolContext => {
-  const r = createRun(app, { userId: "owner", kind: "kb-scout", spaceId: "personal", title: "test", input: { kbIds } });
+const scout = async (app: Awaited<ReturnType<typeof testApp>>, kbIds: string[], spaces: string[] | null = null): Promise<ToolContext> => {
+  const r = await createRun(app, { userId: "owner", kind: "kb-scout", spaceId: "personal", title: "test", input: { kbIds } });
   return { userId: "owner", app, runId: r.id, spaceId: "personal", spaces, tools: null, actor: "agent", role: "kb-scout" };
 };
 
 describe("feishu knowledge bases: discovery", () => {
   it("keeps every knowledge base and the personal library, samples new ones, marks vanished ones gone and queues the scout", async () => {
-    const app = testApp();
+    const app = await testApp();
     const state = {
       kbs: [{ id: "kb-a", name: "退款组手册", description: "退款相关的流程与规范" }, { id: "kb-b", name: "行政通知" }],
       nodes: { ...docs("a", "kb-a", 2), b0: { title: "放假安排", space: "kb-b" } },
@@ -103,12 +104,12 @@ describe("feishu knowledge bases: discovery", () => {
     fakeLark(state);
     const first = await discoverKnowledgeBases(app);
     expect(first).toMatchObject({ found: 3, added: 3, gone: 0, walked: 3 });
-    const a = getKb(app, "kb-a")!;
+    const a = (await getKb(app, "kb-a"))!;
     expect(a).toMatchObject({ name: "退款组手册", description: "退款相关的流程与规范", spaceType: "team", visibility: "private", status: "new" });
     expect(a.sample?.roots.map((r) => r.title)).toEqual(["a 文档 0", "a 文档 1"]);
-    expect(getKb(app, LIBRARY)).toMatchObject({ name: "我的文档库", spaceType: "my_library" });
+    expect(await getKb(app, LIBRARY)).toMatchObject({ name: "我的文档库", spaceType: "my_library" });
     // The scout gets the unsorted ones.
-    const runs = listRuns(app, { kind: "kb-scout" });
+    const runs = await listRuns(app, { kind: "kb-scout" });
     expect(runs).toHaveLength(1);
     expect(runs[0].input.kbIds).toEqual(expect.arrayContaining(["kb-a", "kb-b", LIBRARY]));
 
@@ -116,12 +117,12 @@ describe("feishu knowledge bases: discovery", () => {
     state.kbs = state.kbs.slice(0, 1);
     const partial = await discoverKnowledgeBases(app);
     expect(partial.gone).toBe(1);
-    expect(getKb(app, "kb-b")!.goneAt).toBeTruthy();
-    expect(listKnowledgeBases(app).map((k) => k.id).sort()).toEqual([LIBRARY, "kb-a"].sort());
-    expect(listKnowledgeBases(app, { status: "gone" }).map((k) => k.id)).toEqual(["kb-b"]);
+    expect((await getKb(app, "kb-b"))!.goneAt).toBeTruthy();
+    expect((await listKnowledgeBases(app)).map((k) => k.id).sort()).toEqual([LIBRARY, "kb-a"].sort());
+    expect((await listKnowledgeBases(app, { status: "gone" })).map((k) => k.id)).toEqual(["kb-b"]);
     state.kbs.push({ id: "kb-b", name: "行政通知" });
     await discoverKnowledgeBases(app);
-    expect(getKb(app, "kb-b")!.goneAt).toBeNull();
+    expect((await getKb(app, "kb-b"))!.goneAt).toBeNull();
     Object.assign(state, { kbs: [], more: true });
     const truncated = await discoverKnowledgeBases(app);
     expect(truncated.gone).toBe(0);
@@ -129,11 +130,11 @@ describe("feishu knowledge bases: discovery", () => {
     // The library failing to load does not make it gone.
     Object.assign(state, { kbs: [{ id: "kb-a", name: "退款组手册" }, { id: "kb-b", name: "行政通知" }], more: false, noLibrary: true });
     await discoverKnowledgeBases(app);
-    expect(getKb(app, LIBRARY)!.goneAt).toBeNull();
+    expect((await getKb(app, LIBRARY))!.goneAt).toBeNull();
   });
 
   it("takes a capped shallow look: top-level titles, the children of the first few only", async () => {
-    const app = testApp();
+    const app = await testApp();
     const nodes: Record<string, Node> = {};
     for (let i = 0; i < 60; i++) {
       nodes[`r${i}`] = { title: `目录 ${i}`, space: "kb-big" };
@@ -148,11 +149,11 @@ describe("feishu knowledge bases: discovery", () => {
     expect(sample.roots[5]).toMatchObject({ children: [], more: true });
     expect(calls.filter((c) => c[1] === "+node-list")).toHaveLength(6);
     // The pages read are part of the tree (greyed until captured): one page of top-level nodes, the children of five.
-    expect(one<{ n: number }>(app.db, "select count(*) n from wiki_nodes where wiki_space_id = 'kb-big'")!.n).toBe(50 + 5 * 20);
+    expect((await one<{ n: number }>(app.db, "select count(*) n from wiki_nodes where wiki_space_id = 'kb-big'"))!.n).toBe(50 + 5 * 20);
   });
 
   it("does nothing on schedule while lark-cli has no login", async () => {
-    const app = testApp();
+    const app = await testApp();
     const calls = fakeLark({ kbs: [{ id: "kb-a", name: "A" }], nodes: {}, loggedIn: false });
     expect((await discoverKnowledgeBases(app, { scheduled: true })).skipped).toMatch(/没有本人登录/);
     expect(calls.some((c) => c[1] === "+space-list")).toBe(false);
@@ -167,7 +168,7 @@ describe("feishu knowledge bases: proposals and decisions", () => {
   });
 
   it("safe applies maps and ignores, holds creates, records later and reports mixed outcomes; applied decisions can reset", async () => {
-    const app = testApp();
+    const app = await testApp();
     const ids = ["kb-map", "kb-ignore", "kb-create", "kb-later"];
     fakeLark({ kbs: ids.map((id) => ({ id, name: id })), nodes: Object.assign({}, ...ids.map((id) => docs(id, id, 1))) });
     await discoverKnowledgeBases(app);
@@ -177,27 +178,27 @@ describe("feishu knowledge bases: proposals and decisions", () => {
     expect((await proposeMapping(app, ids[1], { ...base, action: "ignore" }, meta)).applied).toBe(true);
     expect((await proposeMapping(app, ids[2], { ...base, action: "create", newSpace: { id: "new-topic", name: "新领域", kind: "topic", description: "单独整理" } }, meta)).applied).toBe(false);
     expect((await proposeMapping(app, ids[3], { ...base, action: "later" }, meta)).applied).toBe(false);
-    expect(findSpace(app, "new-topic")).toBeNull();
-    expect(getKb(app, ids[3])?.status).toBe("later");
-    notifyProposals(app, ids.map((id) => getKb(app, id)!), null);
-    expect(listNotifications(app, "owner", 1)[0]).toMatchObject({ title: "飞书知识库：已处理 2 个，1 个等你确认", urgency: "later" });
-    expect(listNotifications(app, "owner", 1)[0].body).toMatch(/已应用.*kb-map[\s\S]*待确认.*kb-create/);
+    expect(await findSpace(app, "new-topic")).toBeNull();
+    expect((await getKb(app, ids[3]))?.status).toBe("later");
+    await notifyProposals(app, await seqMap(ids, async (id) => (await getKb(app, id))!), null);
+    expect((await listNotifications(app, "owner", 1))[0]).toMatchObject({ title: "飞书知识库：已处理 2 个，1 个等你确认", urgency: "later" });
+    expect((await listNotifications(app, "owner", 1))[0].body).toMatch(/已应用.*kb-map[\s\S]*待确认.*kb-create/);
     for (const id of ids.slice(0, 2)) {
-      expect(getKb(app, id)?.decidedBy).toBe("agent");
+      expect((await getKb(app, id))?.decidedBy).toBe("agent");
       await kbAction(app, id, { action: "reset" });
-      expect(getKb(app, id)).toMatchObject({ status: "new", proposal: null });
+      expect(await getKb(app, id)).toMatchObject({ status: "new", proposal: null });
     }
     app.db.close();
   });
 
   it("lets only the scout propose, for the knowledge bases of its run and the spaces it may write", async () => {
-    const app = testApp();
+    const app = await testApp();
     testLarkConfig(app).knowledge.autoApply = "off";
-    createSpace(app, { id: "project-a", name: "项目 A", kind: "project" });
-    createSpace(app, { id: "taken", name: "别的空间" });
+    await createSpace(app, { id: "project-a", name: "项目 A", kind: "project" });
+    await createSpace(app, { id: "taken", name: "别的空间" });
     fakeLark({ kbs: [{ id: "kb-a", name: "退款组手册" }, { id: "kb-b", name: "行政通知" }], nodes: docs("a", "kb-a", 1) });
     await discoverKnowledgeBases(app);
-    const ctx = scout(app, ["kb-a"]);
+    const ctx = await scout(app, ["kb-a"]);
     const map = { kb: "kb-a", action: "map", space: "project-a", priority: "high", level: "focus", reason: "方向里写了退款" };
     expect((await callTool({ ...ctx, role: "assistant" }, "propose_knowledge_mapping", map)).isError).toBe(true);
     expect((await callTool(ctx, "propose_knowledge_mapping", { ...map, kb: "kb-b" })).text).toMatch(/不在本次任务/);
@@ -209,59 +210,59 @@ describe("feishu knowledge bases: proposals and decisions", () => {
     expect((await callTool(ctx, "propose_knowledge_mapping", { ...create, new_space: { ...create.new_space, id: "Bad Id" } })).isError).toBe(true);
     const ok = await callTool(ctx, "propose_knowledge_mapping", map);
     expect(ok.isError).toBe(false);
-    expect(getKb(app, "kb-a")).toMatchObject({ status: "proposed", proposal: { action: "map", space: "project-a", priority: "high", level: "focus", by: "kb-scout", runId: ctx.runId } });
+    expect(await getKb(app, "kb-a")).toMatchObject({ status: "proposed", proposal: { action: "map", space: "project-a", priority: "high", level: "focus", by: "kb-scout", runId: ctx.runId } });
     // Nothing applied without the owner.
-    expect(getKb(app, "kb-a")!.targetSpace).toBeNull();
-    expect(listCrawls(app)).toHaveLength(0);
-    const later = await callTool(scout(app, ["kb-b"]), "propose_knowledge_mapping", { kb: "kb-b", action: "later", reason: "看不出内容" });
+    expect((await getKb(app, "kb-a"))!.targetSpace).toBeNull();
+    expect(await listCrawls(app)).toHaveLength(0);
+    const later = await callTool(await scout(app, ["kb-b"]), "propose_knowledge_mapping", { kb: "kb-b", action: "later", reason: "看不出内容" });
     expect(later.text).toMatch(/先放着/);
-    expect(getKb(app, "kb-b")!.status).toBe("later");
+    expect((await getKb(app, "kb-b"))!.status).toBe("later");
   });
 
   it("accepting a new-space proposal creates the space, a paused crawl from the top-level nodes and the initial level", async () => {
-    const app = testApp();
+    const app = await testApp();
     fakeLark({ kbs: [{ id: "kb-a", name: "退款组手册" }], nodes: docs("a", "kb-a", 3) });
     await discoverKnowledgeBases(app);
     await proposeMapping(app, "kb-a", { action: "create", newSpace: { id: "refund", name: "退款业务", kind: "topic", description: "退款流程、规则与排查" }, priority: "normal", level: "reference", reason: "和方向一致" }, { by: "kb-scout", runId: null });
-    expect(findSpace(app, "refund")).toBeNull();
+    expect(await findSpace(app, "refund")).toBeNull();
     const r = await kbAction(app, "kb-a", { action: "accept" });
-    expect(findSpace(app, "refund")).toMatchObject({ name: "退款业务", kind: "topic", description: "退款流程、规则与排查" });
-    const kb = getKb(app, "kb-a")!;
+    expect(await findSpace(app, "refund")).toMatchObject({ name: "退款业务", kind: "topic", description: "退款流程、规则与排查" });
+    const kb = (await getKb(app, "kb-a"))!;
     expect(kb).toMatchObject({ status: "mapped", targetSpace: "refund", level: "reference", decidedBy: "owner" });
-    const crawl = getCrawl(app, kb.crawlId!);
+    const crawl = await getCrawl(app, kb.crawlId!);
     expect(crawl).toMatchObject({ status: "paused", spaceId: "refund", wikiSpaceId: "kb-a", skipCaptured: true });
     expect(crawl.queue.map((e) => e.title)).toEqual(["a 文档 0", "a 文档 1", "a 文档 2"]);
     expect("crawl" in r && r.crawl && !("queue" in r.crawl)).toBe(true);
-    expect(one(app.db, "select level, by, status from source_node_levels where space_id = 'refund' and node_key = 'wiki:kb-a'")).toEqual({ level: "reference", by: "owner", status: "confirmed" });
+    expect(await one(app.db, "select level, by, status from source_node_levels where space_id = 'refund' and node_key = 'wiki:kb-a'")).toEqual({ level: "reference", by: "owner", status: "confirmed" });
     // Changing the target: the old crawl stops, a new one starts in the new space.
-    createSpace(app, { id: "project-a", name: "项目 A", kind: "project" });
+    await createSpace(app, { id: "project-a", name: "项目 A", kind: "project" });
     await kbAction(app, "kb-a", { action: "map", space: "project-a" });
-    expect(getCrawl(app, crawl.id).status).toBe("stopped");
-    expect(getCrawl(app, getKb(app, "kb-a")!.crawlId!).spaceId).toBe("project-a");
+    expect((await getCrawl(app, crawl.id)).status).toBe("stopped");
+    expect((await getCrawl(app, (await getKb(app, "kb-a"))!.crawlId!)).spaceId).toBe("project-a");
     // Ignore and reset.
     await kbAction(app, "kb-a", { action: "ignore" });
-    expect(getKb(app, "kb-a")).toMatchObject({ status: "ignored", crawlId: null });
+    expect(await getKb(app, "kb-a")).toMatchObject({ status: "ignored", crawlId: null });
     await expect(proposeMapping(app, "kb-a", { action: "map", space: "personal", priority: "normal", level: "normal", reason: "x" }, { by: "kb-scout", runId: null })).rejects.toThrow(/本人已经定过/);
     await kbAction(app, "kb-a", { action: "reset" });
-    expect(getKb(app, "kb-a")).toMatchObject({ status: "new", proposal: null });
+    expect(await getKb(app, "kb-a")).toMatchObject({ status: "new", proposal: null });
     await expect(kbAction(app, "kb-a", { action: "map" })).rejects.toThrow(/space/);
     await expect(kbAction(app, "kb-a", { action: "map", space: "nowhere" })).rejects.toThrow(/没有空间/);
   });
 
   it("with autoApply, a proposal takes effect at once and one notification lists what was done", async () => {
-    const app = testApp();
+    const app = await testApp();
     testLarkConfig(app).knowledge.autoApply = "all";
     fakeLark({ kbs: [{ id: "kb-a", name: "退款组手册" }, { id: "kb-c", name: "退款排查案例" }], nodes: { ...docs("a", "kb-a", 1), ...docs("c", "kb-c", 1) } });
     await discoverKnowledgeBases(app);
-    const ctx = scout(app, ["kb-a", "kb-c"]);
+    const ctx = await scout(app, ["kb-a", "kb-c"]);
     const fresh = { id: "refund", name: "退款业务", kind: "topic", description: "退款流程" };
     expect((await callTool(ctx, "propose_knowledge_mapping", { kb: "kb-a", action: "create", new_space: fresh, reason: "退款" })).text).toMatch(/已应用.*refund/);
     // A second knowledge base of the same domain goes to the same new space.
     expect((await callTool(ctx, "propose_knowledge_mapping", { kb: "kb-c", action: "create", new_space: fresh, reason: "同一领域" })).isError).toBe(false);
-    expect([getKb(app, "kb-a")!.targetSpace, getKb(app, "kb-c")!.targetSpace]).toEqual(["refund", "refund"]);
-    expect(getKb(app, "kb-a")).toMatchObject({ status: "mapped", decidedBy: "agent" });
-    notifyProposals(app, [getKb(app, "kb-a")!, getKb(app, "kb-c")!], ctx.runId);
-    const n = listNotifications(app, "owner", 5)[0];
+    expect([(await getKb(app, "kb-a"))!.targetSpace, (await getKb(app, "kb-c"))!.targetSpace]).toEqual(["refund", "refund"]);
+    expect(await getKb(app, "kb-a")).toMatchObject({ status: "mapped", decidedBy: "agent" });
+    await notifyProposals(app, [(await getKb(app, "kb-a"))!, (await getKb(app, "kb-c"))!], ctx.runId);
+    const n = (await listNotifications(app, "owner", 5))[0];
     expect(n).toMatchObject({ title: "飞书知识库：按建议处理了 2 个", link: "#/sources/kb" });
     expect(n.body).toMatch(/退款组手册/);
   });
@@ -278,9 +279,9 @@ describe("feishu knowledge bases: reading and digesting", () => {
   });
 
   it("reads each knowledge base's share, passes over pages the space has, gives a finished one's share to the others; what was read waits for the digest", async () => {
-    const app = testApp();
-    createSpace(app, { id: "project-a", name: "项目 A", kind: "project" });
-    createSpace(app, { id: "refund", name: "退款业务", kind: "topic" });
+    const app = await testApp();
+    await createSpace(app, { id: "project-a", name: "项目 A", kind: "project" });
+    await createSpace(app, { id: "refund", name: "退款业务", kind: "topic" });
     const nodes = { ...docs("a", "kb-a", 8, { s0: { title: "表格", space: "kb-a", type: "sheet" } }), ...docs("b", "kb-b", 1) };
     const calls = fakeLark({ kbs: [{ id: "kb-a", name: "项目 A 手册" }, { id: "kb-b", name: "退款小库" }], nodes });
     await discoverKnowledgeBases(app);
@@ -298,17 +299,17 @@ describe("feishu knowledge bases: reading and digesting", () => {
     expect(a.reduce((n, x) => n + x.read, 0)).toBe(5);
     expect(a[0]).toMatchObject({ known: 1, share: 3 });
     expect(r.results.find((x) => x.kb === "kb-b")).toMatchObject({ read: 1, done: true });
-    expect(all(app.db, "select id from sources where space_id = 'project-a' and kind = 'doc'")).toHaveLength(6);
-    expect(listKnowledgeBases(app).find((k) => k.id === "kb-a")!.progress).toMatchObject({ read: 5, known: 1 });
-    expect(readsSince(app, "2000-01-01")).toBe("从飞书知识库读了 6 篇（项目 A 5 篇、退款业务 1 篇）");
+    expect(await all(app.db, "select id from sources where space_id = 'project-a' and kind = 'doc'")).toHaveLength(6);
+    expect((await listKnowledgeBases(app)).find((k) => k.id === "kb-a")!.progress).toMatchObject({ read: 5, known: 1 });
+    expect(await readsSince(app, "2000-01-01")).toBe("从飞书知识库读了 6 篇（项目 A 5 篇、退款业务 1 篇）");
     // Read, searchable, not handed to understanding yet.
-    expect(listRuns(app, { kind: "ingest" })).toHaveLength(0);
-    expect(listKnowledgeBases(app).find((k) => k.id === "kb-a")!.progress.pending).toBe(5);
-    expect(knowledgeOverview(app).digest).toMatchObject({ pending: 6, budget: 30 });
+    expect(await listRuns(app, { kind: "ingest" })).toHaveLength(0);
+    expect((await listKnowledgeBases(app)).find((k) => k.id === "kb-a")!.progress.pending).toBe(5);
+    expect((await knowledgeOverview(app)).digest).toMatchObject({ pending: 6, budget: 30 });
     // The nightly digest: its budget split across the knowledge bases, the usual ingest runs, one per space.
     const night = await digestPending(app, { scheduled: true, limit: 4 });
     expect(night).toMatchObject({ by: "nightly", handed: 4, left: 2 });
-    const ingest = listRuns(app, { kind: "ingest" });
+    const ingest = await listRuns(app, { kind: "ingest" });
     expect(ingest.map((x) => x.spaceId).sort()).toEqual(["project-a", "refund"]);
     expect(String(ingest[0].input.note)).toMatch(/^飞书知识库/);
     expect(ingest.reduce((n, x) => n + (x.input.sourceIds as string[]).length, 0)).toBe(4);
@@ -317,21 +318,21 @@ describe("feishu knowledge bases: reading and digesting", () => {
     const next = await readKnowledgeDaily(app, { limit: 6 });
     expect(next.results.every((x) => x.kb === "kb-a")).toBe(true);
     expect(next.read).toBe(2);
-    expect(listKnowledgeBases(app).find((k) => k.id === "kb-a")!.progress.crawl).toMatchObject({ status: "done", queued: 0 });
+    expect((await listKnowledgeBases(app)).find((k) => k.id === "kb-a")!.progress.crawl).toMatchObject({ status: "done", queued: 0 });
     // The digest does: a space whose earlier hand-over is still queued gets no more that night.
     const waits = await digestPending(app, { scheduled: true });
     expect(waits).toMatchObject({ handed: 0, left: 4, waiting: ["project-a"] });
     // Asked for by the owner, everything goes, one knowledge base or all.
     const asked = await kbAction(app, "kb-a", { action: "digest" });
     expect("digest" in asked && asked.digest).toMatchObject({ by: "owner", handed: 4, left: 0 });
-    expect(one<{ n: number }>(app.db, "select count(*) n from lark_kb_pending")!.n).toBe(0);
-    const handed = listRuns(app, { kind: "ingest" }).flatMap((x) => x.input.sourceIds as string[]);
+    expect((await one<{ n: number }>(app.db, "select count(*) n from lark_kb_pending"))!.n).toBe(0);
+    const handed = (await listRuns(app, { kind: "ingest" })).flatMap((x) => x.input.sourceIds as string[]);
     expect(new Set(handed).size).toBe(8);
   });
 
   it("the nightly task reads a batch and hands the night's share to understanding; digestDocs 0 leaves it to the owner", async () => {
-    const app = testApp();
-    createSpace(app, { id: "project-a", name: "项目 A", kind: "project" });
+    const app = await testApp();
+    await createSpace(app, { id: "project-a", name: "项目 A", kind: "project" });
     fakeLark({ kbs: [{ id: "kb-a", name: "项目 A 手册" }], nodes: docs("a", "kb-a", 5) });
     await discoverKnowledgeBases(app);
     await kbAction(app, "kb-a", { action: "map", space: "project-a" });
@@ -339,7 +340,7 @@ describe("feishu knowledge bases: reading and digesting", () => {
     const first = await knowledgeNightly(app);
     expect(first.read).toMatchObject({ read: 2 });
     expect(first.digest).toMatchObject({ handed: 2, left: 0 });
-    run(app.db, "update runs set status = 'done' where kind = 'ingest'");
+    await run(app.db, "update runs set status = 'done' where kind = 'ingest'");
     testLarkConfig(app).knowledge = { ...testLarkConfig(app).knowledge, digestDocs: 0 };
     const second = await knowledgeNightly(app);
     expect(second.read).toMatchObject({ read: 2 });
@@ -354,9 +355,9 @@ describe("feishu knowledge bases: reading and digesting", () => {
     expect(Object.fromEntries(pickForPace([kb("n", "normal"), kb("h", "high")], new Map(), 5))).toEqual({ h: 3, n: 2 });
     expect(Object.fromEntries(pickForPace([kb("f", "high", 1), kb("l", "low")], new Map([["f", 1]]), 2))).toEqual({ l: 2 });
 
-    const app = testApp();
-    createSpace(app, { id: "project-a", name: "项目 A", kind: "project" });
-    createSpace(app, { id: "refund", name: "退款业务", kind: "topic" });
+    const app = await testApp();
+    await createSpace(app, { id: "project-a", name: "项目 A", kind: "project" });
+    await createSpace(app, { id: "refund", name: "退款业务", kind: "topic" });
     fakeLark({ kbs: [{ id: "kb-a", name: "项目 A 手册" }, { id: "kb-b", name: "退款小库" }], nodes: { ...docs("a", "kb-a", 6), ...docs("b", "kb-b", 1) } });
     await discoverKnowledgeBases(app);
     await kbAction(app, "kb-a", { action: "map", space: "project-a" });
@@ -374,26 +375,26 @@ describe("feishu knowledge bases: reading and digesting", () => {
     const second = await tickKnowledgePace(app, t0 + 5 * 60_000);
     expect(second!.read).toBe(2);
     expect(second!.results.filter((x) => x.read).every((x) => x.kb === "kb-a")).toBe(true);
-    expect(listRuns(app, { kind: "ingest" })).toHaveLength(0);
+    expect(await listRuns(app, { kind: "ingest" })).toHaveLength(0);
     // The nightly task reads nothing more and hands over what waits.
     const night = await knowledgeNightly(app);
     expect(night.read).toBeNull();
     expect(night.digest).toMatchObject({ handed: 4, left: 0 });
-    expect(knowledgeOverview(app).reading.day).toBe(4);
+    expect((await knowledgeOverview(app)).reading.day).toBe(4);
   });
 
   it("keeps each page that could not be read with the reason until it is read, and queues them again when asked", async () => {
-    const app = testApp();
-    createSpace(app, { id: "project-a", name: "项目 A", kind: "project" });
+    const app = await testApp();
+    await createSpace(app, { id: "project-a", name: "项目 A", kind: "project" });
     const state = { kbs: [{ id: "kb-a", name: "项目 A 手册" }], nodes: docs("a", "kb-a", 4), fail: { a1: "api unknown 3380004 No permission to operate on this document", a2: "something odd" } as Record<string, string> };
     fakeLark(state);
     await discoverKnowledgeBases(app);
     await kbAction(app, "kb-a", { action: "map", space: "project-a" });
     const r = await readKnowledgeDaily(app, { limit: 10 });
     expect(r.results[0]).toMatchObject({ read: 2, failed: 2, done: true });
-    const kb = () => listKnowledgeBases(app).find((k) => k.id === "kb-a")!;
-    expect(kb().progress.missing).toEqual({ total: 2, queued: 0, retryable: 2, kinds: { permission: 1, other: 1 } });
-    const f = listFailures(app, "kb-a");
+    const kb = async () => (await listKnowledgeBases(app)).find((k) => k.id === "kb-a")!;
+    expect((await kb()).progress.missing).toEqual({ total: 2, queued: 0, retryable: 2, kinds: { permission: 1, other: 1 } });
+    const f = await listFailures(app, "kb-a");
     expect(f.total).toBe(2);
     expect(f.rows.find((x) => x.title === "a 文档 1")).toMatchObject({ kind: "permission", tries: 1, queued: false, url: expect.stringContaining("/wiki/a1") });
     expect(f.kinds.find((x) => x.kind === "permission")).toMatchObject({ label: "你没有阅读权限", count: 1, retry: true });
@@ -401,65 +402,65 @@ describe("feishu knowledge bases: reading and digesting", () => {
     delete state.fail.a2;
     const again = await kbAction(app, "kb-a", { action: "retry" });
     expect("retry" in again && again.retry).toMatchObject({ requeued: 2 });
-    expect(kb().progress).toMatchObject({ missing: { total: 2, queued: 2 }, crawl: { status: "paused", queued: 2 } });
+    expect((await kb()).progress).toMatchObject({ missing: { total: 2, queued: 2 }, crawl: { status: "paused", queued: 2 } });
     // Asked twice, nothing is queued twice.
     expect((await retryFailures(app, {})).requeued).toBe(0);
     const second = await readKnowledgeDaily(app, { limit: 10 });
     expect(second.results[0]).toMatchObject({ read: 1, failed: 1, done: true });
-    expect(kb().progress.missing).toEqual({ total: 1, queued: 0, retryable: 1, kinds: { permission: 1 } });
-    expect(listFailures(app, "kb-a").rows[0]).toMatchObject({ title: "a 文档 1", tries: 2, queued: false });
-    expect(knowledgeOverview(app).missing).toEqual({ total: 1, queued: 0, retryable: 1 });
+    expect((await kb()).progress.missing).toEqual({ total: 1, queued: 0, retryable: 1, kinds: { permission: 1 } });
+    expect((await listFailures(app, "kb-a")).rows[0]).toMatchObject({ title: "a 文档 1", tries: 2, queued: false });
+    expect((await knowledgeOverview(app)).missing).toEqual({ total: 1, queued: 0, retryable: 1 });
     // Not read any more: nothing is owed.
     await kbAction(app, "kb-a", { action: "ignore" });
-    expect(one<{ n: number }>(app.db, "select count(*) n from lark_kb_failures")!.n).toBe(0);
+    expect((await one<{ n: number }>(app.db, "select count(*) n from lark_kb_failures"))!.n).toBe(0);
   });
 
   it("a lost login pauses the reading with the page still queued, and failures from before reasons were kept get their rows once", async () => {
-    const app = testApp();
-    createSpace(app, { id: "project-a", name: "项目 A", kind: "project" });
+    const app = await testApp();
+    await createSpace(app, { id: "project-a", name: "项目 A", kind: "project" });
     const state = { kbs: [{ id: "kb-a", name: "项目 A 手册" }], nodes: docs("a", "kb-a", 3), fail: { a1: "authentication token_missing need_user_authorization" } as Record<string, string> };
     fakeLark(state);
     await discoverKnowledgeBases(app);
     await kbAction(app, "kb-a", { action: "map", space: "project-a" });
     const r = await readKnowledgeDaily(app, { limit: 10 });
     expect(r.skipped).toMatch(/token_missing/);
-    const kb = () => listKnowledgeBases(app).find((k) => k.id === "kb-a")!;
-    expect(kb().progress).toMatchObject({ read: 1, missing: null, crawl: { status: "paused", queued: 2 } });
-    expect(kb().progress.crawl!.halted).toMatch(/token_missing/);
+    const kb = async () => (await listKnowledgeBases(app)).find((k) => k.id === "kb-a")!;
+    expect((await kb()).progress).toMatchObject({ read: 1, missing: null, crawl: { status: "paused", queued: 2 } });
+    expect((await kb()).progress.crawl!.halted).toMatch(/token_missing/);
     // An old crawl: a page failed, was dropped from the queue, and only the crawl's error list says why.
     state.fail = { a1: "api unknown 3380004 No permission to operate on this document" };
     await readKnowledgeDaily(app, { limit: 10 });
-    expect(kb().progress.missing).toMatchObject({ total: 1 });
-    const id = kb().crawlId!;
-    run(app.db, "delete from lark_kb_failures");
-    const old = getCrawl(app, id);
+    expect((await kb()).progress.missing).toMatchObject({ total: 1 });
+    const id = (await kb()).crawlId!;
+    await run(app.db, "delete from lark_kb_failures");
+    const old = await getCrawl(app, id);
     delete old.tracked;
-    run(app.db, "update kv set value = ? where key = ?", JSON.stringify(old), "lark_wiki_crawl/" + id);
-    expect(backfillFailures(app)).toBe(1);
-    expect(listFailures(app, "kb-a").rows[0]).toMatchObject({ title: "a 文档 1", kind: "permission" });
-    expect(getCrawl(app, id).tracked).toBe(true);
-    expect(backfillFailures(app)).toBe(0);
+    await run(app.db, "update kv set value = ? where key = ?", JSON.stringify(old), "lark_wiki_crawl/" + id);
+    expect(await backfillFailures(app)).toBe(1);
+    expect((await listFailures(app, "kb-a")).rows[0]).toMatchObject({ title: "a 文档 1", kind: "permission" });
+    expect((await getCrawl(app, id)).tracked).toBe(true);
+    expect(await backfillFailures(app)).toBe(0);
   });
 
   it("gives every page of a knowledge base its initial level, and only-searchable pages are not digested", async () => {
-    const app = testApp();
-    createSpace(app, { id: "archive", name: "历史资料", kind: "topic" });
+    const app = await testApp();
+    await createSpace(app, { id: "archive", name: "历史资料", kind: "topic" });
     fakeLark({ kbs: [{ id: "kb-h", name: "历史周报" }], nodes: docs("h", "kb-h", 3) });
     await discoverKnowledgeBases(app);
     await kbAction(app, "kb-h", { action: "map", space: "archive", level: "reference" });
     await readKnowledgeDaily(app, { limit: 3 });
     await digestPending(app);
-    const rows = all<{ node_level: string; node_level_by: string }>(app.db, "select node_level, node_level_by from sources where space_id = 'archive'");
+    const rows = await all<{ node_level: string; node_level_by: string }>(app.db, "select node_level, node_level_by from sources where space_id = 'archive'");
     expect(rows).toHaveLength(3);
     expect(rows.every((r) => r.node_level === "reference" && r.node_level_by === "owner")).toBe(true);
-    expect(listRuns(app, { kind: "ingest" })).toHaveLength(0);
+    expect(await listRuns(app, { kind: "ingest" })).toHaveLength(0);
   });
 });
 
 describe("feishu knowledge bases: peer commands", () => {
   it("check their arguments and write only omem's own data", async () => {
-    const app = testApp();
-    createSpace(app, { id: "project-a", name: "项目 A", kind: "project" });
+    const app = await testApp();
+    await createSpace(app, { id: "project-a", name: "项目 A", kind: "project" });
     fakeLark({ kbs: [{ id: "kb-a", name: "项目 A 手册" }], nodes: docs("a", "kb-a", 2) });
     await discoverKnowledgeBases(app);
     const call = (name: string, args?: unknown) => runPeerCommand(app, name, args) as Promise<any>;

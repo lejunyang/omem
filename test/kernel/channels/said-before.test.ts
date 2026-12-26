@@ -1,3 +1,4 @@
+import { seqEach } from "../../../src/core/seq.ts";
 import { afterEach, describe, expect, it } from "vitest";
 import type { App } from "../../../src/core/app.ts";
 import { run } from "../../../src/core/db.ts";
@@ -24,53 +25,53 @@ describe("messages that say something", () => {
 
 describe("what was said before a message", () => {
   type Line = { id: string; text: string; topic?: string; kind?: string; type?: string; source?: string };
-  const chat = (lines: Line[]) => {
-    app = testApp();
-    lines.forEach((l, i) => run(app.db, "insert into lark_messages(message_id, chat_id, thread_id, sender_name, sender_kind, msg_type, content, create_ms, source_id) values(?,'oc_team',?,'小王',?,?,?,?,?)",
+  const chat = async (lines: Line[]) => {
+    app = await testApp();
+    await seqEach(lines, (l, i) => run(app.db, "insert into lark_messages(message_id, chat_id, thread_id, sender_name, sender_kind, msg_type, content, create_ms, source_id) values(?,'oc_team',?,'小王',?,?,?,?,?)",
       l.id, l.topic ?? null, l.kind ?? "user", l.type ?? "text", l.text, i + 1, l.source ?? null));
     return (id: string, reader = "owner") => saidBefore(app, id, reader);
   };
 
-  it("is the topic's own talk: what it began with, and the latest that say something", () => {
-    const before = chat([
+  it("is the topic's own talk: what it began with, and the latest that say something", async () => {
+    const before = await chat([
       { id: "om_other", text: "别的事：域名还没续费", topic: "omt_2" }, { id: "om_first", text: "@小助手 网关今天一直连不上", topic: "omt_1" },
       { id: "om_ack", text: "收到", topic: "omt_1" }, { id: "om_face", text: "[赞]", topic: "omt_1", type: "sticker" }, { id: "om_join", text: "小林加入了群聊", topic: "omt_1", kind: "system" },
       { id: "om_more", text: "报的是证书过期", topic: "omt_1" }, { id: "om_chat", text: "中午吃什么好" }, { id: "om_ask", text: "@小助手 看一下问题", topic: "omt_1" }, { id: "om_after", text: "后来又好了一阵", topic: "omt_1" },
     ]);
-    expect(before("om_ask")).toEqual({ chatId: "oc_team", began: "网关今天一直连不上", lately: ["报的是证书过期"] });
+    expect(await before("om_ask")).toEqual({ chatId: "oc_team", began: "网关今天一直连不上", lately: ["报的是证书过期"] });
     // The message that began it has nothing before it.
-    expect(before("om_first")).toEqual({ chatId: "oc_team", began: "", lately: [] });
-    expect(before("om_unknown")).toBeNull();
+    expect(await before("om_first")).toEqual({ chatId: "oc_team", began: "", lately: [] });
+    expect(await before("om_unknown")).toBeNull();
   });
 
-  it("is the chat's last lines outside a topic, no more than fit", () => {
-    const before = chat([...Array.from({ length: 6 }, (_, i) => ({ id: `om_${i}`, text: `第 ${i} 条：${"网关".repeat(100)}` })), { id: "om_ask", text: "看一下" }]);
-    const said = before("om_ask")!;
+  it("is the chat's last lines outside a topic, no more than fit", async () => {
+    const before = await chat([...Array.from({ length: 6 }, (_, i) => ({ id: `om_${i}`, text: `第 ${i} 条：${"网关".repeat(100)}` })), { id: "om_ask", text: "看一下" }]);
+    const said = (await before("om_ask"))!;
     expect(said.began).toBe("");
     expect(said.lately.map((l) => l.slice(0, 3))).toEqual(["第 4", "第 5"]);
   });
 
-  it("starts where the reader's own history in the chat does", () => {
-    const before = chat([
+  it("starts where the reader's own history in the chat does", async () => {
+    const before = await chat([
       { id: "om_first", text: "网关今天一直连不上", topic: "omt_1" }, { id: "om_more", text: "报的是证书过期", topic: "omt_1" },
       { id: "om_new", text: "换了证书还是连不上", topic: "omt_1" }, { id: "om_ask", text: "看一下", topic: "omt_1" },
     ]);
-    createUser(app, { id: "lin", name: "小林" });
-    linkIdentity(app, "lin", "lark", "ou_lin", { kind: "alias", appId: "cli_test" });
-    run(app.db, "insert into lark_chat_members(chat_id, user_id, since_ms, listed_at) values('oc_team','lin',3,'2026-12-01')");
+    await createUser(app, { id: "lin", name: "小林" });
+    await linkIdentity(app, "lin", "lark", "ou_lin", { kind: "alias", appId: "cli_test" });
+    await run(app.db, "insert into lark_chat_members(chat_id, user_id, since_ms, listed_at) values('oc_team','lin',3,'2026-12-01')");
     // The topic began before they came: what it began with is not theirs to read, and nothing later stands in for it.
-    expect(before("om_ask", "lin")).toEqual({ chatId: "oc_team", began: "", lately: ["换了证书还是连不上"] });
-    expect(before("om_ask")).toEqual({ chatId: "oc_team", began: "网关今天一直连不上", lately: ["报的是证书过期", "换了证书还是连不上"] });
+    expect(await before("om_ask", "lin")).toEqual({ chatId: "oc_team", began: "", lately: ["换了证书还是连不上"] });
+    expect(await before("om_ask")).toEqual({ chatId: "oc_team", began: "网关今天一直连不上", lately: ["报的是证书过期", "换了证书还是连不上"] });
   });
 
-  it("leaves out what is no longer kept", () => {
-    app = testApp();
-    const { id } = upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_team", title: "群", text: "网关今天一直连不上" });
+  it("leaves out what is no longer kept", async () => {
+    app = await testApp();
+    const { id } = await upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_team", title: "群", text: "网关今天一直连不上" });
     const add = (messageId: string, text: string, ms: number, source: string | null) => run(app.db, "insert into lark_messages(message_id, chat_id, content, create_ms, source_id) values(?,'oc_team',?,?,?)", messageId, text, ms, source);
-    add("om_kept", "网关今天一直连不上", 1, id);
-    add("om_ask", "看一下", 2, null);
-    expect(saidBefore(app, "om_ask", "owner")!.lately).toEqual(["网关今天一直连不上"]);
-    run(app.db, "update sources set deleted_at = '2026-12-01T00:00:00.000Z' where id = ?", id);
-    expect(saidBefore(app, "om_ask", "owner")!.lately).toEqual([]);
+    await add("om_kept", "网关今天一直连不上", 1, id);
+    await add("om_ask", "看一下", 2, null);
+    expect((await saidBefore(app, "om_ask", "owner"))!.lately).toEqual(["网关今天一直连不上"]);
+    await run(app.db, "update sources set deleted_at = '2026-12-01T00:00:00.000Z' where id = ?", id);
+    expect((await saidBefore(app, "om_ask", "owner"))!.lately).toEqual([]);
   });
 });

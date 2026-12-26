@@ -136,19 +136,19 @@ describe("previews opened by path on the preview port", () => {
     const node = process.execPath;
     const command = process.platform === "win32" ? `"${node}" server.mjs %OMEM_PREVIEW_BASE%` : `"${node}" server.mjs "$OMEM_PREVIEW_BASE"`;
 
-    const box = testApp();
+    const box = await testApp();
     box.config.token = "owner-secret";
     const pvPort = await freePort();
     box.config.preview = { ...box.config.preview, port: pvPort };
-    const repo = createSpace(box, { name: "示例商城前端", kind: "repo" });
-    updateSpace(box, repo.id, { settings: { previewCommands: `商城: ${command}` } });
-    const r = createRun(box, { userId: "owner", kind: "code", spaceId: repo.id, title: "退款页改版", input: { task: "退款页改版" } });
-    setRunOutput(box, r.id, { appliedTo: [{ space: repo.id, path: work, branch: "feat/refund" }] });
-    createUser(box, { id: "xiaowang", name: "小王" });
-    addMember(box, repo.id, "xiaowang", "reader");
-    createUser(box, { id: "xiaolin", name: "小林" });
-    const wang = createSession(box, "xiaowang", { via: "lark" }).token;
-    const lin = createSession(box, "xiaolin", { via: "lark" }).token;
+    const repo = await createSpace(box, { name: "示例商城前端", kind: "repo" });
+    await updateSpace(box, repo.id, { settings: { previewCommands: `商城: ${command}` } });
+    const r = await createRun(box, { userId: "owner", kind: "code", spaceId: repo.id, title: "退款页改版", input: { task: "退款页改版" } });
+    await setRunOutput(box, r.id, { appliedTo: [{ space: repo.id, path: work, branch: "feat/refund" }] });
+    await createUser(box, { id: "xiaowang", name: "小王" });
+    await addMember(box, repo.id, "xiaowang", "reader");
+    await createUser(box, { id: "xiaolin", name: "小林" });
+    const wang = (await createSession(box, "xiaowang", { via: "lark" })).token;
+    const lin = (await createSession(box, "xiaolin", { via: "lark" })).token;
     const server = await startServer(box, { port: 0, host: "127.0.0.1", quiet: true });
     closers.push(() => server.close());
     const base = `http://127.0.0.1:${(server.server.address() as { port: number }).port}`;
@@ -240,7 +240,7 @@ describe("previews opened by path on the preview port", () => {
     // A key link: for this preview only, until revoked.
     const key = await api<{ id: string; key: string; url: string }>(`/api/previews/${id}/keys`, { method: "POST", as: wang, body: JSON.stringify({ hours: 24, label: "给设计看" }) });
     expect(key.url).toBe(`${pv}/pv/${id}/?k=${key.key}`);
-    run(box.db, "insert into preview_records(id, run_id, space_id, name, base, started_at, ended_at, end_kind) values(?,?,?,?,?,?,?,?)", "pvother000000", r.id, repo.id, "商城", "/pv/pvother000000/", new Date().toISOString(), new Date().toISOString(), "stopped");
+    await run(box.db, "insert into preview_records(id, run_id, space_id, name, base, started_at, ended_at, end_kind) values(?,?,?,?,?,?,?,?)", "pvother000000", r.id, repo.id, "商城", "/pv/pvother000000/", new Date().toISOString(), new Date().toISOString(), "stopped");
     expect((await fetch(`${pv}/pv/pvother000000/?k=${key.key}`, { redirect: "manual" })).status).toBe(403);
     const keySwap = await fetch(key.url, { redirect: "manual" });
     expect(keySwap.status).toBe(302);
@@ -261,7 +261,7 @@ describe("previews opened by path on the preview port", () => {
     expect((await fetch(`${base}/api/me`, { headers: { cookie: `omem_sid=${wang}`, "sec-fetch-site": "same-origin", "sec-fetch-mode": "cors" } })).status).toBe(200);
 
     // Stopped for being idle: opening it starts it again under the same id, with a waiting page meanwhile.
-    stopPreview(box, id, "30 分钟没人看，停掉了", "idle");
+    await stopPreview(box, id, "30 分钟没人看，停掉了", "idle");
     const waiting = await get("", { accept: "text/html" });
     expect(waiting.status).toBe(503);
     expect(await waiting.text()).toContain("预览正在启动");

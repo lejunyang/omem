@@ -7,14 +7,14 @@ import { writePage } from "../../../../src/context/wiki/store.ts";
 import { testApp } from "../../../helpers.ts";
 
 it("opens the page a wrong path can only mean, and names the ones it may mean", async () => {
-  const app = testApp();
-  for (const [id, name] of [["shop-web", "商城前端"], ["shop-api", "商城后端"], ["pay", "示例支付"]]) createSpace(app, { id, name, kind: "project" });
+  const app = await testApp();
+  for (const [id, name] of [["shop-web", "商城前端"], ["shop-api", "商城后端"], ["pay", "示例支付"]]) await createSpace(app, { id, name, kind: "project" });
   const page = (space: string, slug: string, title: string) => writePage(app, space, slug, { meta: { title, summary: "" }, body: `## 说明\n${title}的正文。` }, { commit: false });
-  page("shop-web", "flows/refund", "退款流程");
-  page("shop-web", "overview", "前端总览");
-  page("shop-api", "modules/orders", "订单模块");
-  page("pay", "modules/orders", "支付里的订单");
-  page("pay", "modules/settle", "结算模块");
+  await page("shop-web", "flows/refund", "退款流程");
+  await page("shop-web", "overview", "前端总览");
+  await page("shop-api", "modules/orders", "订单模块");
+  await page("pay", "modules/orders", "支付里的订单");
+  await page("pay", "modules/settle", "结算模块");
   const ctx: ToolContext = { app, runId: null, spaceId: "shop-web", spaces: null, tools: null, actor: "agent", userId: "owner" };
   const read = async (args: Record<string, unknown>, over: Partial<ToolContext> = {}) => callTool({ ...ctx, ...over }, "read_page", args);
 
@@ -34,8 +34,8 @@ it("opens the page a wrong path can only mean, and names the ones it may mean", 
   expect((await read({ page: "modules/overview", space: "shop-web" })).text).toMatch(/页面不存在：shop-web\/modules\/overview$/);
   expect((await read({ page: "modules/nowhere" })).text).toMatch(/页面不存在：shop-web\/modules\/nowhere$/);
   // Never one the person may not read.
-  createUser(app, { id: "mei", name: "小梅" });
-  addMember(app, "shop-web", "mei", "editor");
+  await createUser(app, { id: "mei", name: "小梅" });
+  await addMember(app, "shop-web", "mei", "editor");
   expect((await read({ page: "modules/settle" }, { userId: "mei" })).text).toMatch(/页面不存在：shop-web\/modules\/settle$/);
   app.db.close();
 });

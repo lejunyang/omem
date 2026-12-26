@@ -39,24 +39,24 @@ function inRunExecutor(ctx: Caller, holder: string) {
  * requester's own in the run's executor when it has one (inRunExecutor), otherwise in a throwaway directory.
  * "unavailable": this machine cannot run it as that holder (no sandbox); undefined: starting it failed.
  */
-export async function runWith(ctx: Caller, entry: Entry, args: string[], holder: string, eligible: () => boolean,
+export async function runWith(ctx: Caller, entry: Entry, args: string[], holder: string, eligible: () => boolean | Promise<boolean>,
   runSignal: AbortSignal, event?: { reason: string; text: string; audited?: string; ownerApproved?: boolean; holderApproved?: boolean; failed?: string }): Promise<Ran | "unavailable" | undefined> {
   const { app, runId } = ctx, { method, command } = entry, owner = holder === OWNER;
   if (!owner && !sandboxSupport().ok) return "unavailable";
   const signal = AbortSignal.any([runSignal, method.signal, AbortSignal.timeout(COMMAND_TIMEOUT_SEC * 1000)]);
-  const start = (cwd: string) => {
-    if (!eligible()) throw new Error("出借设置或运行已变化");
-    const rule = decide(app, { kind: "command", executable: command.name, argv: args, cwd }, { ...operationWho(ctx), member: holder });
+  const start = async (cwd: string) => {
+    if (!await eligible()) throw new Error("出借设置或运行已变化");
+    const rule = decide(app, { kind: "command", executable: command.name, argv: args, cwd }, { ...await operationWho(ctx), member: holder });
     // The requester's own login: the command gate already decided this command for him, an approval included.
     // Or the owner approved this very call on his own login (ownerWriteExecution), or the holder did on a card (approvedExecution).
     const approved = rule.action === "approve" && (holder === ctx.userId || owner && !!event?.ownerApproved || !!event?.holderApproved || holder === ctx.exactHolderApproval);
     if (rule.action !== "allow" && rule.action !== "log" && !approved) throw new Error("持有人的命令规则需要另行放行");
-    if (holder !== ctx.userId && !event?.ownerApproved && !event?.holderApproved) noteOperationFactHit(app, runId, ctx.operation ?? null);
+    if (holder !== ctx.userId && !event?.ownerApproved && !event?.holderApproved) await noteOperationFactHit(app, runId, ctx.operation ?? null);
     // Guest profile calls already have a per-holder audit and run event at the gate.
     if (event && !(event.holderApproved && ctx.role === "guest")) {
       const detail = { runId, holder, command: command.name, argsHash: digest(args), resource: callResource(command, args, ctx.operation) ?? null, reason: event.reason };
-      if (event.audited) audit(app, ctx.userId, event.audited, method.kind, detail);
-      addRunEvent(app, runId, "status", { ...detail, text: event.text, ...(event.failed ? { failed: event.failed } : {}) });
+      if (event.audited) await audit(app, ctx.userId, event.audited, method.kind, detail);
+      await addRunEvent(app, runId, "status", { ...detail, text: event.text, ...(event.failed ? { failed: event.failed } : {}) });
     }
   };
   if (inRunExecutor(ctx, holder)) {
@@ -72,20 +72,20 @@ export async function runWith(ctx: Caller, entry: Entry, args: string[], holder:
   }
   const cwd = mkdtempSync(join(tmpdir(), "omem-credential-"));
   try {
-    if (!eligible()) return;
+    if (!await eligible()) return;
     const login = await commandLogin(app, holder, method, command, args, signal);
-    const account = owner ? undefined : { ...localAccount(app, holder, method.kind), masked: [], env: { ...credentialMemberEnv(app, holder, method), ...login },
+    const account = owner ? undefined : { ...await localAccount(app, holder, method.kind), masked: [], env: { ...credentialMemberEnv(app, holder, method), ...login },
       borrowed: { state: commandStateRels(command), dirs: [], installView: memberInstallView(app, holder, command, args) } };
     const profile = { ...catalogProfile({ id: method.kind, name: method.name, command: command.name }), ownAccount: account };
     let ownBox;
     if (owner && app.config.agents.ownSandbox.mode !== "off") {
-      try { ownBox = ownRun(app, profile, cwd, false, undefined, { kind: null, credentialState: command }).box; }
+      try { ownBox = (await ownRun(app, profile, cwd, false, undefined, { kind: null, credentialState: command })).box; }
       catch {
         // An Omem-managed command launch, not an error from the CLI, the model or its own sandbox.
         // Never include a plugin exception, path, args or environment in run history.
         if (!signal.aborted) {
           ctx.onOwnerSetupFailure?.();
-          addRunEvent(app, runId, "status", { stage: "credential-command-setup", text: OWNER_COMMAND_SETUP_FAILED });
+          await addRunEvent(app, runId, "status", { stage: "credential-command-setup", text: OWNER_COMMAND_SETUP_FAILED });
         }
         return;
       }
@@ -107,7 +107,7 @@ export async function runWith(ctx: Caller, entry: Entry, args: string[], holder:
           paths.map(path => "[omem] " + JSON.stringify(path) + "\n").join("");
       }
       if (skipped) notice += `[omem] 有 ${skipped} 个文件未交回（超过限额或无法安全复制）。\n`;
-      if (paths.length || skipped) addRunEvent(app, runId, "status", {
+      if (paths.length || skipped) await addRunEvent(app, runId, "status", {
         text: `代跑命令交回 ${paths.length} 个文件（${bytes} 字节）`,
         lentOutput: { files: paths.length, bytes, skipped },
       });

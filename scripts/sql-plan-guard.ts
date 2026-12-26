@@ -35,7 +35,7 @@ function tableNames(sql: string) {
 }
 
 /** Compile only, on a new empty schema. No production database, parameters or statement execution. */
-export function inspectSqlPlans(statements: Entry[]) {
+export async function inspectSqlPlans(statements: Entry[]) {
   const db = openDb(":memory:");
   const issues: Issue[] = [];
   let explained = 0;
@@ -54,7 +54,7 @@ export function inspectSqlPlans(statements: Entry[]) {
       });
       let plan;
       try {
-        plan = sqliteAll<{ detail: string }>(db, "explain query plan " + sql);
+        plan = await sqliteAll<{ detail: string }>(db, "explain query plan " + sql);
         explained++;
       } catch (error) {
         // Attached databases and application-defined functions need a separate runtime test.
@@ -89,7 +89,7 @@ export function newSqlPlanIssues(issues: Issue[], baseline: string[] = JSON.pars
 }
 
 /** Use the same check for fully assembled SQL from tests. Skip the fixture's own setup queries. */
-export function inspectRecordedPlans(file: string) {
+export async function inspectRecordedPlans(file: string) {
   const statements = readRecording(file).filter(query => query.sites.some(site => site.frames.length)).map(recordedEntry);
   return inspectSqlPlans(statements);
 }
@@ -100,14 +100,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const update = args.length === 1 && args[0] === "--update-baseline";
   if (args.length && !recorded && !update)
     throw new Error("用法：node scripts/sql-plan-guard.ts [--update-baseline | --record 文件 [--before 改前文件]]");
-  const { issues, explained } = recorded ? inspectRecordedPlans(args[1]) : inspectSqlPlans(collectInventory().statements);
+  const { issues, explained } = recorded ? await inspectRecordedPlans(args[1]) : await inspectSqlPlans(collectInventory().statements);
   console.log(`已检查 ${explained} 条查询计划，扫描或无法生成计划的记录共 ${issues.length} 条`);
   if (update) {
     writeFileSync(baselinePath, JSON.stringify(issues.map(issue => issue.key).sort(), null, 2) + "\n");
   } else {
     // A recording only covers the scenarios exercised by that test run. Never update the repository
     // baseline from a recording, or let a static exception hide a different, generated query.
-    const before = recorded ? (args[3] ? inspectRecordedPlans(args[3]).issues.map(issue => issue.key) : []) : undefined;
+    const before = recorded ? (args[3] ? (await inspectRecordedPlans(args[3])).issues.map(issue => issue.key) : []) : undefined;
     const errors = newSqlPlanIssues(issues, before);
     for (const error of errors) console.error(error);
     if (errors.length) process.exitCode = 1;

@@ -1,3 +1,4 @@
+import { seqFilter } from "../../../core/seq.ts";
 import { cancelBrowserRun } from "../../../adapters/remote/bridge/browser-bridge.ts";
 import { cancelBoard, maintainBoards, settleBoardRun } from "../../../context/work/work-board.ts";
 import { releaseRun } from "../backends/capacity.ts";
@@ -9,7 +10,7 @@ import { SandboxStartError } from "../sandbox/sandbox.ts";
 import { recordRunStart } from "./run-scope.ts";
 import type { App } from "../../../core/app.ts";
 import { enqueuePluginEvent } from "../../modules/plugins/hooks/event-store.ts";
-import { all, one, run, tx, withinTx } from "../../../core/db.ts";
+import { all, one, run, tx, withinTx, dbTurn, oneAtATime, dbLater } from "../../../core/db.ts";
 import { HttpError, json, newId, now, localStamp } from "../../../core/util.ts";
 import { scopeFor, userName } from "../../../core/users.ts";
 import { releaseAssignment, runUser } from "../../identity/run-subjects.ts";
@@ -36,7 +37,7 @@ export type { RunKind } from "./run-kinds.ts";
 export { type RunStatus, type Run, queuedInLane, runsInLane, getRun, reviewRounds, listRuns, runAis, countRuns, shownRun } from "../runs/read.ts";
 export { flushRunText, addRunEvent, runEvents } from "../runs/events.ts";
 
-export function createRun(
+export async function createRun(
   app: App,
   input: {
     kind: RunKind;
@@ -59,9 +60,9 @@ export function createRun(
   const id = newId("r");
   // Snapshot the maximum readable scope before the worker or a child can run.
   const asked = Array.isArray(input.input?.spaces) ? (input.input!.spaces as string[]) : null;
-  const scope = scopeFor(app, userId, asked);
-  const trigger = triggerFor(app, input);
-  run(
+  const scope = await scopeFor(app, userId, asked);
+  const trigger = await triggerFor(app, input);
+  await run(
     app.db,
     "insert into runs(id,kind,space_id,status,title,input,parent_id,created_at,lane,not_before,user_id,beneficiary_id,identity_id,scope,trigger,trigger_by) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
     id,
@@ -81,9 +82,9 @@ export function createRun(
     trigger ? JSON.stringify(trigger) : null,
     trigger?.by?.key ?? null,
   );
-  app.emit({ type: "run", runId: id, status: "queued" });
-  queueMicrotask(() => kick(app));
-  if (input.notBefore) setTimeout(() => kick(app), Math.max(0, Date.parse(input.notBefore) - Date.now()) + 20).unref();
+  await app.emit({ type: "run", runId: id, status: "queued" });
+  queueMicrotask(() => dbTurn(() => kick(app)));
+  if (input.notBefore) setTimeout(() => dbTurn(() => kick(app)), Math.max(0, Date.parse(input.notBefore) - Date.now()) + 20).unref();
   return getRun(app, id);
 }
 
@@ -92,12 +93,12 @@ export function createRun(
  * waiting for its design to be confirmed, designs/work.ts): its output is kept, `output` patched in.
  * False when it is not finished (another call got there first).
  */
-export function requeueRun(app: App, id: string, output: Record<string, unknown> = {}): boolean {
-  const changed = run(app.db, "update runs set status = 'queued', started_at = null, finished_at = null, error = null where id = ? and status = 'done'", id).changes === 1;
+export async function requeueRun(app: App, id: string, output: Record<string, unknown> = {}): Promise<boolean> {
+  const changed = (await run(app.db, "update runs set status = 'queued', started_at = null, finished_at = null, error = null where id = ? and status = 'done'", id)).changes === 1;
   if (!changed) return false;
-  if (Object.keys(output).length) setRunOutput(app, id, output);
-  app.emit({ type: "run", runId: id, status: "queued" });
-  queueMicrotask(() => kick(app));
+  if (Object.keys(output).length) await setRunOutput(app, id, output);
+  await app.emit({ type: "run", runId: id, status: "queued" });
+  queueMicrotask(() => dbTurn(() => kick(app)));
   return true;
 }
 
@@ -105,43 +106,43 @@ export function requeueRun(app: App, id: string, output: Record<string, unknown>
  * A coding round marked failed only because none of its review checks could run (review-chain: “评审没有
  *完成”): its code was finished, so once a retried review comes through it is done again and can be confirmed.
  */
-export function reviveReviewedRun(app: App, id: string): boolean {
-  const changed = run(app.db, "update runs set status = 'done', error = null where id = ? and status = 'failed' and error like ?", id, "评审没有完成%").changes === 1;
-  if (changed) app.emit({ type: "run", runId: id, status: "done" });
+export async function reviveReviewedRun(app: App, id: string): Promise<boolean> {
+  const changed = (await run(app.db, "update runs set status = 'done', error = null where id = ? and status = 'failed' and error like ?", id, "评审没有完成%")).changes === 1;
+  if (changed) await app.emit({ type: "run", runId: id, status: "done" });
   return changed;
 }
 
-export function updateQueuedRun(app: App, id: string, patch: { input?: Record<string, unknown>; notBefore?: string; title?: string }) {
-  const changed = run(
+export async function updateQueuedRun(app: App, id: string, patch: { input?: Record<string, unknown>; notBefore?: string; title?: string }) {
+  const changed = (await run(
     app.db,
     "update runs set input = coalesce(?, input), not_before = coalesce(?, not_before), title = coalesce(?, title) where id = ? and status = 'queued'",
     patch.input ? JSON.stringify(patch.input) : null,
     patch.notBefore ?? null,
     patch.title ?? null,
     id,
-  ).changes;
-  if (changed && patch.notBefore) setTimeout(() => kick(app), Math.max(0, Date.parse(patch.notBefore) - Date.now()) + 20).unref();
+  )).changes;
+  if (changed && patch.notBefore) setTimeout(() => dbTurn(() => kick(app)), Math.max(0, Date.parse(patch.notBefore) - Date.now()) + 20).unref();
   return changed === 1;
 }
 
-export function setRunOutput(app: App, id: string, output: Record<string, unknown>) {
-  function write() {
-    const prev = getRun(app, id).output;
-    run(app.db, "update runs set output = ? where id = ?", JSON.stringify({ ...prev, ...output }), id);
+export async function setRunOutput(app: App, id: string, output: Record<string, unknown>) {
+  async function write() {
+    const prev = (await getRun(app, id)).output;
+    await run(app.db, "update runs set output = ? where id = ?", JSON.stringify({ ...prev, ...output }), id);
     if (!("appliedAt" in output || "discardedAt" in output || "reviewStage" in output)) return null;
-    const facts = runOutputFacts(app, id, prev, output);
+    const facts = await runOutputFacts(app, id, prev, output);
     if (facts?.type === "review.done") {
-      offerReviewPublish(app, id);
+      await offerReviewPublish(app, id);
       const lead = output.reviewLead as { verdict?: string } | undefined;
-      enqueuePluginEvent(app, "review.finished", facts.space ?? null, () => ({
-        userId: runUser(app, id), entity: { kind: "run", id }, actor: { kind: "host" },
+      await enqueuePluginEvent(app, "review.finished", facts.space ?? null, async () => ({
+        userId: await runUser(app, id), entity: { kind: "run", id }, actor: { kind: "host" },
         data: { runId: id, verdict: facts.status || lead?.verdict, findingCount: facts.newFindings ?? 0 },
       }));
     }
     return facts;
   }
-  const facts = output.reviewStage === "done" ? withinTx(app.db, write) : write();
-  if (facts) emitOmem(app, facts);
+  const facts = output.reviewStage === "done" ? await withinTx(app.db, write) : await write();
+  if (facts) await emitOmem(app, facts);
 }
 
 // ---- queue --------------------------------------------------------------
@@ -149,7 +150,7 @@ export function setRunOutput(app: App, id: string, output: Record<string, unknow
 /** Ask the worker to put this same durable run back in the queue, without occupying a slot. */
 export class ResumeRunAt extends Error {
   at: string;
-  wait?: { input: Record<string, unknown>; ready: () => boolean };
+  wait?: { input: Record<string, unknown>; ready: () => boolean | Promise<boolean> };
   constructor(at: number, wait?: ResumeRunAt["wait"]) {
     super("等待下一次检查");
     this.at = new Date(at).toISOString();
@@ -195,8 +196,8 @@ const WAITED_KINDS = new Set<string>(["guest", "lark-command"]);
  * — scheduled, a follow-up, a rule's, an earlier turn's child — never does.
  */
 export const someoneWaits = (r: { kind: string; input: string }) => rowAnswer(r) || WAITED_KINDS.has(r.kind);
-export function someoneWaitsOn(app: App, runId: string | null | undefined) {
-  const r = runId ? one<{ kind: string; input: string }>(app.db, "select kind, input from runs where id = ?", runId) : undefined;
+export async function someoneWaitsOn(app: App, runId: string | null | undefined) {
+  const r = runId ? await one<{ kind: string; input: string }>(app.db, "select kind, input from runs where id = ?", runId) : undefined;
   return !!r && someoneWaits(r);
 }
 export const answeringNow = (runId: string | null | undefined) => !!runId && answering.has(runId);
@@ -241,10 +242,9 @@ const INTERACTIVE_TOTAL_PEOPLE = 3;
 const limitOf = (app: App, cls: Cls) => (cls === "interactive" ? app.config.interactiveConcurrency * INTERACTIVE_TOTAL_PEOPLE : cls === "bulk" ? bulkSlots(app) : cls === "check" ? CHECK_SLOTS : app.config.concurrency);
 function inList(s: ReadonlySet<string>) { return [...s].map((k) => `'${k}'`).join(","); }
 // Older child runs may only carry a parent. Resolve them the same way as their handler.
-const personOf = (app: App, row: Pick<Row, "id" | "user_id">) => row.user_id ?? runUser(app, row.id);
-const runningFor = (app: App, userId: string) => all<Pick<Row, "id" | "user_id">>(app.db,
-  `select id,user_id from runs where status = 'running' and ${answerSql()} and (user_id = ? or user_id is null)`, userId)
-  .filter(row => personOf(app, row) === userId).length;
+const personOf = async (app: App, row: Pick<Row, "id" | "user_id">) => row.user_id ?? await runUser(app, row.id);
+const runningFor = async (app: App, userId: string) => (await seqFilter(await all<Pick<Row, "id" | "user_id">>(app.db,
+  `select id,user_id from runs where status = 'running' and ${answerSql()} and (user_id = ? or user_id is null)`, userId), async row => await personOf(app, row) === userId)).length;
 /** Coding rounds and branch reviews of one member at a time (`agents.capacity.codePerMember`): their next ones wait, everyone else's go on. The owner has no limit. */
 const codeSlot = `(q.kind != 'code' or exists (select 1 from users u where u.id = q.user_id and u.role = 'owner')
   or (select count(*) from runs mine where mine.status = 'running' and mine.kind = 'code' and mine.user_id = q.user_id) < ?)`;
@@ -312,73 +312,73 @@ export const RESTART_RESUME_MS = 12 * 3600_000;
  */
 /** How many times this process marked restarted runs (session-cleanup.ts rescans for them when it changes). */
 export const restartMarks = new WeakMap<App, number>();
-export function markRestarted(app: App) {
+export async function markRestarted(app: App) {
   restartMarks.set(app, (restartMarks.get(app) ?? 0) + 1);
-  const cut =all<{ id: string; kind: string; started_at: string | null }>(app.db, "select id, kind, started_at from runs where status = 'running' and json_extract(input,'$.boardDevice.mode') is not 'remote'");
+  const cut =await all<{ id: string; kind: string; started_at: string | null }>(app.db, "select id, kind, started_at from runs where status = 'running' and json_extract(input,'$.boardDevice.mode') is not 'remote'");
   const recent = new Date(Date.now() - RESTART_RESUME_MS).toISOString();
   for (const r of cut) {
-    const writes = one<{ n: number }>(app.db, "select count(*) n from run_events where run_id = ? and type = 'tool-write'", r.id)!.n;
-    const sid = one<{ data: string }>(app.db, "select data from run_events where run_id = ? and type = 'session' order by seq desc limit 1", r.id);
+    const writes = (await one<{ n: number }>(app.db, "select count(*) n from run_events where run_id = ? and type = 'tool-write'", r.id))!.n;
+    const sid = await one<{ data: string }>(app.db, "select data from run_events where run_id = ? and type = 'session' order by seq desc limit 1", r.id);
     const sessionId = sid ? json<{ sessionId?: string }>(sid.data, {}).sessionId : undefined;
     const kept = r.kind !== "front" && sessionId && r.started_at && r.started_at >= recent
-      ? one<{ ready: number; profile_id: string | null; cwd: string }>(app.db, "select ready, profile_id, cwd from session_cleanup where session_id = ? and transport = 'acp' order by rowid desc limit 1", sessionId)
+      ? await one<{ ready: number; profile_id: string | null; cwd: string }>(app.db, "select ready, profile_id, cwd from session_cleanup where session_id = ? and transport = 'acp' order by rowid desc limit 1", sessionId)
       : undefined;
-    if (kept) run(app.db, "update session_cleanup set ready = -1 where session_id = ? and transport = 'acp'", sessionId!);
+    if (kept) await run(app.db, "update session_cleanup set ready = -1 where session_id = ? and transport = 'acp'", sessionId!);
     const note = { at: now(), writes, ...(kept ? { sessionId, profileId: kept.profile_id, cwd: kept.cwd, ready: kept.ready } : {}) };
-    run(app.db, "update runs set input = json_set(input, '$.restarted', json(?)) where id = ?", JSON.stringify(note), r.id);
+    await run(app.db, "update runs set input = json_set(input, '$.restarted', json(?)) where id = ?", JSON.stringify(note), r.id);
   }
 }
 
 /** Reconcile durable waits and batches after a restart has put its interrupted runs back in the queue. */
-const requeueHooks: ((app: App) => void)[] = [];
-export function registerRequeueHook(fn: (app: App) => void) {
+const requeueHooks: ((app: App) => unknown)[] = [];
+export function registerRequeueHook(fn: (app: App) => unknown) {
   requeueHooks.push(fn);
 }
 
-export function startWorker(app: App) {
+export async function startWorker(app: App) {
   if (started) return;
   started = true;
   // Channel adapters waiting for these answers belonged to the previous process.
   // The resumed handler must deliver its result itself, including turns still queued at restart.
-  run(app.db, `update runs set input = json_set(input, '$.recoverReply', json('true'))
+  await run(app.db, `update runs set input = json_set(input, '$.recoverReply', json('true'))
     where kind in ('ask','front') and status in ('queued','running')
     and json_extract(input, '$.conversationId') in (select id from conversations where channel not in ('web','cli'))`);
   // Runs interrupted by a restart go back to the queue; handlers are written to be re-runnable.
   // Each is told it was cut off, and its agent session is kept so it continues there (runner.ts).
-  maintainBoards(app, true);
-  markRestarted(app);
-  run(app.db, "update runs set status = 'queued', started_at = null where status = 'running' and json_extract(input,'$.boardDevice.mode') is not 'remote'");
+  await maintainBoards(app, true);
+  await markRestarted(app);
+  await run(app.db, "update runs set status = 'queued', started_at = null where status = 'running' and json_extract(input,'$.boardDevice.mode') is not 'remote'");
   for (const hook of requeueHooks) {
-    try { hook(app); } catch (e) { console.warn(`[omem] 重启后合并排队的运行失败：${(e as Error).message}`); }
+    try { await hook(app); } catch (e) { console.warn(`[omem] 重启后合并排队的运行失败：${(e as Error).message}`); }
   }
   // Include deferred runs and blocked lanes, even if the module is back on by the time they are due.
-  if (hasDisabledRuns()) for (const row of all<Pick<Row, "id" | "kind" | "input">>(app.db, "select id, kind, input from runs where status='queued'")) cancelIfDisabled(app, row);
+  if (hasDisabledRuns()) for (const row of await all<Pick<Row, "id" | "kind" | "input">>(app.db, "select id, kind, input from runs where status='queued'")) await cancelIfDisabled(app, row);
   // Agent hosts still holding a turn wait for their run to take it back; those of runs that ended go (hosted.ts).
-  const sweepHosts = () => void import("../host/hosted.ts").then(m => m.sweepAgentHosts(app)).catch(e => console.warn(`[omem] 清理 Agent 宿主失败：${(e as Error).message}`));
+  const sweepHosts = () => void import("../host/hosted.ts").then(m => dbTurn(() => m.sweepAgentHosts(app))).catch(e => console.warn(`[omem] 清理 Agent 宿主失败：${(e as Error).message}`));
   sweepHosts();
   setInterval(() => { if (!stopping) sweepHosts(); }, 60_000).unref();
-  setInterval(() => timed("定时：运行队列", () => { if (!stopping) maintainBoards(app); kick(app); }), 2000).unref();
+  setInterval(oneAtATime(() => timed("定时：运行队列", async () => { if (!stopping) await maintainBoards(app); await kick(app); })), 2000).unref();
   setInterval(() => {
-    if (!stopping) void import("../session/inbox.ts").then(m => m.flushRecoveredReplies(app)).catch(e => console.warn(`[omem] 恢复会话回复失败：${(e as Error).message}`));
+    if (!stopping) void import("../session/inbox.ts").then(m => dbTurn(() => m.flushRecoveredReplies(app))).catch(e => console.warn(`[omem] 恢复会话回复失败：${(e as Error).message}`));
   }, 30_000).unref();
-  setInterval(() => {
-    watchStalls(app);
-    if (!stopping) void import("../session/sessions.ts").then(m => m.nudgeLiveTurns(app)).catch(e => console.warn(`[omem] 提醒会话汇报进展失败：${(e as Error).message}`));
-  }, 60_000).unref();
-  kick(app);
+  setInterval(oneAtATime(async () => {
+    await watchStalls(app);
+    if (!stopping) void import("../session/sessions.ts").then(m => dbTurn(() => m.nudgeLiveTurns(app))).catch(e => console.warn(`[omem] 提醒会话汇报进展失败：${(e as Error).message}`));
+  }), 60_000).unref();
+  await kick(app);
 }
 
 /**
  * Why a queued run has not started, or that a running one waits in its API key's minute queue. The first is omem's own queue: the backend and model are chosen
  * only when the run starts. A backend's own queue (a provider queue) shows inside a running run.
  */
-export function queueReason(app: App, r: Run): string | null {
+export async function queueReason(app: App, r: Run): Promise<string | null> {
   if (r.status === "running") return keyWaitReason(r.id);
   if (r.status !== "queued") return null;
-  const row = one<Row>(app.db, "select * from runs where id = ?", r.id);
+  const row = await one<Row>(app.db, "select * from runs where id = ?", r.id);
   if (!row) return null;
   const end = r.kind === "wake" ? (r.input as import("../../../loops/supervise/wakes.ts").WakeInput).onRunEnd : undefined;
-  if (end && end.expiresAt > now() && one(app.db, "select 1 from runs where id = ? and status in ('queued','running')", end.runId)) return (r.input as import("../../../loops/supervise/wakes.ts").WakeInput).childReport ? `等交办它的那一轮 ${end.runId} 结束` : `等编码轮次 ${end.runId} 结束`;
+  if (end && end.expiresAt > now() && await one(app.db, "select 1 from runs where id = ? and status in ('queued','running')", end.runId)) return (r.input as import("../../../loops/supervise/wakes.ts").WakeInput).childReport ? `等交办它的那一轮 ${end.runId} 结束` : `等编码轮次 ${end.runId} 结束`;
   const login = r.input.aiLoginWait as import("../credentials/credential-wait.ts").AiLoginWait | undefined;
   if (login && !login.ready && row.not_before && row.not_before > now()) return "等待成员登录 " + login.name;
   if (row.not_before && row.not_before > now() && r.output.sendBudgetUntil === row.not_before) return "这一档今天的模型请求到上限了，零点后继续";
@@ -387,33 +387,33 @@ export function queueReason(app: App, r: Run): string | null {
   if (r.kind === "wake" && r.input.onScript && row.not_before && row.not_before > now()) return `脚本${localStamp(row.not_before, app.config.timezone)} 再查一次，满足条件才唤醒`;
   if (row.not_before && row.not_before > now()) return `定时，${localStamp(row.not_before, app.config.timezone)} 开始`;
   if (row.lane) {
-    const busy = one<{ id: string }>(app.db, "select id from runs where lane = ? and status = 'running'", row.lane);
-    const older = one<{ n: number }>(app.db, "select count(*) n from runs where lane = ? and status = 'queued' and created_at < ?", row.lane, row.created_at)!.n;
+    const busy = await one<{ id: string }>(app.db, "select id from runs where lane = ? and status = 'running'", row.lane);
+    const older = (await one<{ n: number }>(app.db, "select count(*) n from runs where lane = ? and status = 'queued' and created_at < ?", row.lane, row.created_at))!.n;
     if (busy || older) return `等同一会话里前面的运行${busy ? `（${busy.id} 进行中）` : ""}${older ? `，前面还有 ${older} 个` : ""}`;
   }
   const cls = classOf(row);
   if (backupOnly(app) && cls !== "interactive" && !BACKUP_RUNS.has(row.kind)) return "这台只做备份：后台运行不开始，用途改回完整后接着跑";
   if (cls === "interactive") {
-    const user = personOf(app, row), mine = runningFor(app, user), each = app.config.interactiveConcurrency;
-    if (mine >= each) return `等${userName(app, user)}自己的对话空位：每人同时最多 ${each} 个，正在运行 ${mine} 个`;
+    const user = await personOf(app, row), mine = await runningFor(app, user), each = app.config.interactiveConcurrency;
+    if (mine >= each) return `等${await userName(app, user)}自己的对话空位：每人同时最多 ${each} 个，正在运行 ${mine} 个`;
   }
-  if (row.kind === "code" && !isOwner(app, personOf(app, row))) {
-    const user = personOf(app, row), each = app.config.agents.capacity.codePerMember;
-    const mine = one<{ n: number }>(app.db, "select count(*) n from runs where status = 'running' and kind = 'code' and user_id = ?", user)!.n;
-    if (mine >= each) return `等${userName(app, user)}自己的编码空位：成员每人同时最多 ${each} 件，正在进行 ${mine} 件`;
+  if (row.kind === "code" && !await isOwner(app, await personOf(app, row))) {
+    const user = await personOf(app, row), each = app.config.agents.capacity.codePerMember;
+    const mine = (await one<{ n: number }>(app.db, "select count(*) n from runs where status = 'running' and kind = 'code' and user_id = ?", user))!.n;
+    if (mine >= each) return `等${await userName(app, user)}自己的编码空位：成员每人同时最多 ${each} 件，正在进行 ${mine} 件`;
   }
   if (row.kind === "wiki-write" || row.kind === "wiki-resolve") {
     const each = pageSlots(app);
-    const writing = one<{ n: number }>(app.db, "select count(*) n from runs where status = 'running' and kind in ('wiki-write','wiki-resolve') and user_id = ?", personOf(app, row))!.n;
+    const writing = (await one<{ n: number }>(app.db, "select count(*) n from runs where status = 'running' and kind in ('wiki-write','wiki-resolve') and user_id = ?", await personOf(app, row)))!.n;
     if (writing >= each) return `等前面的页面写完：一个账号同时最多写 ${each} 页，正在写 ${writing} 页`;
   }
   const limit = limitOf(app, cls);
   const same = classSql(cls);
-  const running = one<{ n: number }>(app.db, `select count(*) n from runs where status = 'running' and ${same}`)!.n;
+  const running = (await one<{ n: number }>(app.db, `select count(*) n from runs where status = 'running' and ${same}`))!.n;
   // In the background, the runs a person may have been waiting on go before the rest (nextRunnable).
   const personal = cls === "background" && PERSONAL.has(row.kind);
   const before = cls !== "background" ? "created_at < ?" : personal ? `kind in (${inList(PERSONAL)}) and created_at < ?` : `(kind in (${inList(PERSONAL)}) or created_at < ?)`;
-  const ahead = one<{ n: number }>(app.db, `select count(*) n from runs where status = 'queued' and ${same} and ${before} and (not_before is null or not_before <= ?)`, row.created_at, now())!.n;
+  const ahead = (await one<{ n: number }>(app.db, `select count(*) n from runs where status = 'queued' and ${same} and ${before} and (not_before is null or not_before <= ?)`, row.created_at, now()))!.n;
   return `等${cls === "interactive" ? "对话总" : cls === "bulk" ? "存量整理" : cls === "check" ? "脚本检查" : "后台任务"}空位：同时最多 ${limit} 个${cls === "interactive" ? `（每人 ${app.config.interactiveConcurrency} 个）` : ""}，正在运行 ${running} 个${ahead ? `，前面还排着 ${ahead} 个` : ""}`;
 }
 
@@ -424,29 +424,29 @@ const boardSlot = `(json_extract(q.input,'$.boardTaskId') is null or (
   and exists (select 1 from agent_work_tasks t where t.run_id=q.id and t.deadline_at>?)
 ))`;
 
-function claimRun(app: App, row: Row, person: string) {
+async function claimRun(app: App, row: Row, person: string) {
   const input = JSON.parse(row.input);
   const at = now();
   if (!input.boardTaskId)
-    return run(app.db, "update runs set status='running',started_at=?,beneficiary_id=?,identity_id=? where id=? and status='queued'", at, person, person, row.id).changes === 1;
-  const claimed = tx(app.db, () => {
-    const changed = run(app.db, `update runs as q set status='running',started_at=?,beneficiary_id=?,identity_id=?
-      where id=? and status='queued' and ${boardSlot}`, at, person, person, row.id, app.config.agents.workBoard.concurrency, at).changes;
+    return (await run(app.db, "update runs set status='running',started_at=?,beneficiary_id=?,identity_id=? where id=? and status='queued'", at, person, person, row.id)).changes === 1;
+  const claimed = await tx(app.db, async () => {
+    const changed = (await run(app.db, `update runs as q set status='running',started_at=?,beneficiary_id=?,identity_id=?
+      where id=? and status='queued' and ${boardSlot}`, at, person, person, row.id, app.config.agents.workBoard.concurrency, at)).changes;
     if (!changed) return false;
-    run(app.db, `update agent_work_tasks set status='running',updated_at=?,
+    await run(app.db, `update agent_work_tasks set status='running',updated_at=?,
       attempts=json_set(attempts,'$[#-1].status','running','$[#-1].startedAt',?) where run_id=?`, at, at, row.id);
     return true;
   });
-  if (claimed) app.emit({ type: "work", workId: input.agentWorkId });
+  if (claimed) await app.emit({ type: "work", workId: input.agentWorkId });
   return claimed;
 }
 
-function nextRunnable(app: App): Row | undefined {
+async function nextRunnable(app: App): Promise<Row | undefined> {
   // A backup-only instance (base/node-mode.ts) runs what someone starts and the trials another device sent; its other background and bulk runs wait in the queue.
   const backup = backupOnly(app);
   const open = ((backup ? ["interactive", "background"] : ["interactive", "background", "bulk", "check"]) as Cls[]).filter((c) => active[c] < limitOf(app, c));
   if (!open.length) return;
-  const candidates = all<Row>(
+  const candidates = await all<Row>(
     app.db,
     `select * from runs q where q.status = 'queued' and json_extract(q.input,'$.boardDevice.mode') is not 'remote' and (q.not_before is null or q.not_before <= ?)
        and (q.kind != 'wake' or json_extract(q.input, '$.onRunEnd.runId') is null
@@ -472,12 +472,12 @@ function nextRunnable(app: App): Row | undefined {
     if (c.lane) {
       if (seenLanes.has(c.lane)) continue;
       seenLanes.add(c.lane);
-      const older = one<{ n: number }>(app.db, "select count(*) n from runs where lane = ? and status = 'queued' and created_at < ?", c.lane, c.created_at);
+      const older = await one<{ n: number }>(app.db, "select count(*) n from runs where lane = ? and status = 'queued' and created_at < ?", c.lane, c.created_at);
       if (older?.n) continue;
     }
     const cls = classOf(c);
     if (active[cls] >= limitOf(app, cls)) continue;
-    if (cls === "interactive" && (activeBy.get(personOf(app, c)) ?? 0) >= app.config.interactiveConcurrency) continue;
+    if (cls === "interactive" && (activeBy.get(await personOf(app, c)) ?? 0) >= app.config.interactiveConcurrency) continue;
     return c;
   }
   return undefined;
@@ -488,52 +488,52 @@ function nextRunnable(app: App): Row | undefined {
  * can hang on prompts/network without ever settling; without this the lane stays
  * occupied, queued user messages never start, and every later message goes silent.
  */
-function watchStalls(app: App) {
+async function watchStalls(app: App) {
   const cutoff = Date.now() - INTERACTIVE_STALL_MS;
   for (const [id, last] of heartbeats) {
     if (last > cutoff) continue;
-    const row = one<{ kind: string; status: string }>(app.db, "select kind, status from runs where id = ?", id);
+    const row = await one<{ kind: string; status: string }>(app.db, "select kind, status from runs where id = ?", id);
     if (!row || row.status !== "running") { heartbeats.delete(id); continue; }
     if (!INTERACTIVE.has(row.kind)) continue; // long background jobs are allowed
     controllers.get(id)?.abort();
-    const res = run(app.db, "update runs set status='failed', error=?, finished_at=? where id=? and status='running'",
+    const res = await run(app.db, "update runs set status='failed', error=?, finished_at=? where id=? and status='running'",
       `长时间（${Math.round(INTERACTIVE_STALL_MS / 60000)} 分钟）没有任何进展，已自动中止；请重发消息，新的一轮会接管。`, now(), id);
     if (res.changes) {
       console.warn(`[omem] 运行 ${id} 静默超时，已标记失败以释放会话通道`);
-      app.emit({ type: "run", runId: id, status: "failed" });
+      await app.emit({ type: "run", runId: id, status: "failed" });
     }
     heartbeats.delete(id);
   }
 }
 
-export function disabledModuleForRun(app: App, row: Pick<Row, "kind" | "input">) {
+export async function disabledModuleForRun(app: App, row: Pick<Row, "kind" | "input">) {
   return disabledRunModule(row, id => one<Pick<Row, "kind" | "input">>(app.db, "select kind, input from runs where id = ?", id));
 }
 
-function cancelIfDisabled(app: App, row: Pick<Row, "id" | "kind" | "input">) {
-  const off = disabledModuleForRun(app, row);
-  if (off) finishQueued(app, getRun(app, row.id), "cancelled", `模块 ${off} 已关闭`);
+async function cancelIfDisabled(app: App, row: Pick<Row, "id" | "kind" | "input">) {
+  const off = await disabledModuleForRun(app, row);
+  if (off) await finishQueued(app, await getRun(app, row.id), "cancelled", `模块 ${off} 已关闭`);
   return !!off;
 }
 
-function kick(app: App) {
+async function kick(app: App) {
   if (!started || stopping) return;
   for (;;) {
-    const next = nextRunnable(app);
+    const next = await nextRunnable(app);
     if (!next) return;
-    if (cancelIfDisabled(app, next)) continue;
+    if (await cancelIfDisabled(app, next)) continue;
     const cls = classOf(next);
     const handler = handlers.get(next.kind);
     if (!handler) {
-      finishQueued(app, toRun(next), "failed", `没有处理器：${next.kind}`);
+      await finishQueued(app, toRun(next), "failed", `没有处理器：${next.kind}`);
       continue;
     }
     // Atomic claim: several processes (server, CLI) may share one library.
-    const person = personOf(app, next);
-    if (!claimRun(app, next, person)) continue;
-    app.emit({ type: "run", runId: next.id, status: "running" });
+    const person = await personOf(app, next);
+    if (!await claimRun(app, next, person)) continue;
+    await app.emit({ type: "run", runId: next.id, status: "running" });
     // What it works on (the chat, conversation, messages and items its input names), for the runs beside it.
-    recordRunStart(app, next.id);
+    await recordRunStart(app, next.id);
     active[cls]++;
     if (cls === "interactive") activeBy.set(person, (activeBy.get(person) ?? 0) + 1);
     if (cls === "interactive" || WAITED_KINDS.has(next.kind)) answering.add(next.id);
@@ -545,79 +545,79 @@ function kick(app: App) {
       app,
       run: r,
       signal: controller.signal,
-      event: (type, data) => { heartbeats.set(r.id, Date.now()); addRunEvent(app, r.id, type, data); },
+      event: (type, data) => dbLater(async () => { heartbeats.set(r.id, Date.now()); await addRunEvent(app, r.id, type, data); }),
       output: (data) => setRunOutput(app, r.id, data),
     };
     // A run is nobody's message handling: it speaks as the bot its conversation belongs to (tools
     // and channels decide), not as whichever bot's event happened to queue it.
-    beginSearchLog(app, { ...r, userId: person });
+    await beginSearchLog(app, { ...r, userId: person });
     withDefaultChannels(() => searchRun.run(r.id, () => readingForRun(app, r.id, () => withOutputs(ctx, async () => handler(ctx)))))
       .finally(() => releaseAssignment(r.id))
-      .then((out) => {
-        flushRunText(app, r.id);
-        if (out) setRunOutput(app, r.id, out);
+      .then((out) => dbTurn(async () => {
+        await flushRunText(app, r.id);
+        if (out) await setRunOutput(app, r.id, out);
         // Recall accounting: memories surfaced by recall and actually referenced by this run
         // (its answer, messages, tool writes) count as used.
         try {
-          const recalled = all<{ memory_id: string }>(app.db, "select distinct memory_id from memory_recalls where run_id = ? and used = 0", r.id).map((x) => x.memory_id);
+          const recalled = (await all<{ memory_id: string }>(app.db, "select distinct memory_id from memory_recalls where run_id = ? and used = 0", r.id)).map((x) => x.memory_id);
           if (recalled.length) {
-            void import("../../../context/memory/recall-stats.ts").then(({ usedMemoryIds, markUsed }) => {
-              markUsed(app, r.id, usedMemoryIds(app, r.id, recalled));
-            });
+            void import("../../../context/memory/recall-stats.ts").then(({ usedMemoryIds, markUsed }) => dbTurn(async () => {
+              await markUsed(app, r.id, await usedMemoryIds(app, r.id, recalled));
+            }));
           }
         } catch {}
         if (controller.signal.aborted && controller.signal.reason instanceof RunFailure) throw controller.signal.reason;
         const status = controller.signal.aborted ? "cancelled" : "done";
         // A quiet background inspection (nothing new, stay_quiet) stays out of the run list; so does a
         // conversation turn that a wake-up or a watched group's batch started and that had nothing to say.
-        if (status === "done") settleCarried(app, r.id);
+        if (status === "done") await settleCarried(app, r.id);
         const quiet = status === "done" && out && (out as { quiet?: boolean }).quiet === true && (!INTERACTIVE.has(r.kind) || r.input.wake === true || !!r.input.mention || r.kind === "ask") ? 1 : 0;
-        run(app.db, "update runs set status=?, quiet=?, finished_at=? where id=?", status, quiet, now(), r.id);
-        if (status === "done" && one(app.db, "select 1 from runs where id = ? and json_extract(output, '$.stayQuietState') = 'unresolved'", r.id)) {
-          void import("../../../loops/chat/quiet-followup.ts").then(({ checkQuietFollowup }) => checkQuietFollowup(app, r.id))
+        await run(app.db, "update runs set status=?, quiet=?, finished_at=? where id=?", status, quiet, now(), r.id);
+        if (status === "done" && await one(app.db, "select 1 from runs where id = ? and json_extract(output, '$.stayQuietState') = 'unresolved'", r.id)) {
+          void import("../../../loops/chat/quiet-followup.ts").then(({ checkQuietFollowup }) => dbTurn(() => checkQuietFollowup(app, r.id)))
             .catch((e) => console.warn(`[omem] 检查未恢复问题的后续失败：${(e as Error).message}`));
         }
-        if (r.kind === "code") trySettleCodeChain(app, r.id);
-        if (r.kind === "review" && typeof r.input.codeRunId === "string") trySettleCodeChain(app, r.input.codeRunId);
-        settleWorkRound(app, r);
+        if (r.kind === "code") await trySettleCodeChain(app, r.id);
+        if (r.kind === "review" && typeof r.input.codeRunId === "string") await trySettleCodeChain(app, r.input.codeRunId);
+        await settleWorkRound(app, r);
         settleWikiWrite(app, r);
-        app.emit({ type: "run", runId: r.id, status });
-      })
-      .catch(async (error: Error) => {
+        await app.emit({ type: "run", runId: r.id, status });
+      }))
+      .catch(async (error: Error) => dbTurn(async () => {
         // The data directory was closed under this run (shutdown, a test's teardown): there is nowhere
         // left to record how it ended, and the next start takes the run back from its row.
         if (!app.db.isOpen) return;
-        flushRunText(app, r.id);
+        await flushRunText(app, r.id);
         await graceForInterrupt(error, controller.signal);
         if (!app.db.isOpen) return;
         if (stopping && !controller.signal.aborted) return;
         if (error instanceof ResumeRunAt && !controller.signal.aborted) {
           // A dependency may have finished before this run became visible as queued.
           const { wait } = error;
-          if (error instanceof ResumeAfterSendBudget) setRunOutput(app, r.id, { sendBudgetUntil: error.at });
-          run(app.db, `update runs set status='queued',input=coalesce(?,input),not_before=case
+          if (error instanceof ResumeAfterSendBudget) await setRunOutput(app, r.id, { sendBudgetUntil: error.at });
+          await run(app.db, `update runs set status='queued',input=coalesce(?,input),not_before=case
             when ? and json_extract(input, '$.aiLoginWait.ready') = 1 then null else ? end where id=?`,
-            wait ? JSON.stringify(wait.input) : null, Number(error instanceof ResumeAfterAiLogin), wait?.ready() ? now() : error.at, r.id);
-          if (wait || r.kind === "wake" || r.kind === "ingest" || error instanceof ResumeAfterSendBudget) app.emit({ type: "run", runId: r.id, status: "queued" });
+            wait ? JSON.stringify(wait.input) : null, Number(error instanceof ResumeAfterAiLogin), await wait?.ready() ? now() : error.at, r.id);
+          if (wait || r.kind === "wake" || r.kind === "ingest" || error instanceof ResumeAfterSendBudget) await app.emit({ type: "run", runId: r.id, status: "queued" });
           return;
         }
         const failure = controller.signal.reason;
         if (controller.signal.aborted && failure instanceof RunFailure) error = failure;
         const cancelled = controller.signal.aborted ? !(failure instanceof RunFailure) : error.message === "CANCELLED";
-        run(app.db, "update runs set status=?, error=?, finished_at=? where id=?", cancelled ? "cancelled" : "failed", cancelled ? null : error.message, now(), r.id);
+        await run(app.db, "update runs set status=?, error=?, finished_at=? where id=?", cancelled ? "cancelled" : "failed", cancelled ? null : error.message, now(), r.id);
         // Only a terminal failure, after any allowed fallback. Keep the reason typed for schedulers.
         if (!cancelled && error instanceof SandboxStartError)
-          error = runSetupFault(app, "sandbox", error.message, { runId: r.id, role: "", kind: r.kind });
-        if (!cancelled && error instanceof RunSetupError) setRunOutput(app, r.id, { setupFault: error.fault });
-        if (r.kind === "code") trySettleCodeChain(app, r.id);
-        if (r.kind === "review" && typeof r.input.codeRunId === "string") trySettleCodeChain(app, r.input.codeRunId);
-        settleWorkRound(app, r);
+          error = await runSetupFault(app, "sandbox", error.message, { runId: r.id, role: "", kind: r.kind });
+        if (!cancelled && error instanceof RunSetupError) await setRunOutput(app, r.id, { setupFault: error.fault });
+        if (r.kind === "code") await trySettleCodeChain(app, r.id);
+        if (r.kind === "review" && typeof r.input.codeRunId === "string") await trySettleCodeChain(app, r.input.codeRunId);
+        await settleWorkRound(app, r);
         settleWikiWrite(app, r);
-        if (!cancelled) addRunEvent(app, r.id, "error", { message: error.message });
-        app.emit({ type: "run", runId: r.id, status: cancelled ? "cancelled" : "failed" });
-      })
-      .finally(() => {
-        finishSearchLog(app, r.id);
+        if (!cancelled) await addRunEvent(app, r.id, "error", { message: error.message });
+        await app.emit({ type: "run", runId: r.id, status: cancelled ? "cancelled" : "failed" });
+      }))
+      .finally(() => dbTurn(async () => {
+        await finishSearchLog(app, r.id);
         active[cls]--;
         if (cls === "interactive") {
           const left = (activeBy.get(person) ?? 1) - 1;
@@ -628,31 +628,31 @@ function kick(app: App) {
         answering.delete(r.id);
         heartbeats.delete(r.id);
         forgetRunSequence(r.id);
-        try { finishCodeAssistantTurn(app, r); }
+        try { await finishCodeAssistantTurn(app, r); }
         catch (e) { console.warn(`[omem] 编码交办接手轮收尾失败：${(e as Error).message}`); }
         // A confirm card held back while the assistant was still at the work (code-confirm-hold.ts) goes out now, if it still waits.
         if (r.kind === "ask" || r.kind === "wake" || r.kind === "code" || r.kind === "review")
-          void import("../../../loops/coding/code-confirm-hold.ts").then((m) => m.releaseHeldConfirms(app)).catch((e) => console.warn(`[omem] 确认卡没能发出：${(e as Error).message}`));
+          void import("../../../loops/coding/code-confirm-hold.ts").then((m) => dbTurn(() => m.releaseHeldConfirms(app))).catch((e) => console.warn(`[omem] 确认卡没能发出：${(e as Error).message}`));
         // The data directory may have been closed while this run was finishing (shutdown, a test's teardown).
-        try { kick(app); }
+        try { await kick(app); }
         catch (e) { console.warn(`[omem] 排下一个运行失败：${(e as Error).message}`); }
         // Answers that came in while it worked go to its conversation; its suggested next steps are shown.
         import("../../asks/asks.ts")
-          .then(({ settleAsks }) => settleAsks(app, r.id))
+          .then(({ settleAsks }) => dbTurn(() => settleAsks(app, r.id)))
           .catch((e) => console.warn(`[omem] 运行 ${r.id} 的提问收尾失败：${(e as Error).message}`));
-      });
+      }));
   }
 }
 
 /** Multi-agent work: a finished or failed round hands over to the main assistant (agent-work.ts). */
-function settleWorkRound(app: App, r: Run) {
+async function settleWorkRound(app: App, r: Run) {
   if (r.kind !== "agent" || !(r.input as { agentWorkId?: string }).agentWorkId) return;
   if (r.input.boardTaskId) {
-    settleBoardRun(app, getRun(app, r.id));
+    await settleBoardRun(app, await getRun(app, r.id));
     return;
   }
   import("../../../context/work/agent-work.ts")
-    .then(({ onWorkRunSettled }) => onWorkRunSettled(app, getRun(app, r.id)))
+    .then(({ onWorkRunSettled }) => dbTurn(async () => onWorkRunSettled(app, await getRun(app, r.id))))
     .catch((e) => console.warn(`[omem] 多 Agent 工作推进失败：${(e as Error).message}`));
 }
 
@@ -660,42 +660,42 @@ function settleWorkRound(app: App, r: Run) {
 function settleWikiWrite(app: App, r: Run) {
   if (r.kind !== "wiki-write" && r.kind !== "wiki-resolve") return;
   // A page written for nominations of what to keep: they now point at it (wiki/distill.ts).
-  if (Array.isArray(r.input.distill)) import("../../../context/wiki/distill.ts").then(({ settleWriteRun }) => settleWriteRun(app, getRun(app, r.id))).catch((e) => console.warn(`[omem] 沉淀提名收尾失败：${(e as Error).message}`));
+  if (Array.isArray(r.input.distill)) import("../../../context/wiki/distill.ts").then(({ settleWriteRun }) => dbTurn(async () => settleWriteRun(app, await getRun(app, r.id)))).catch((e) => console.warn(`[omem] 沉淀提名收尾失败：${(e as Error).message}`));
   import("../../../context/wiki/verify.ts")
-    .then(({ settleWikiRun }) => settleWikiRun(app, getRun(app, r.id)))
+    .then(({ settleWikiRun }) => dbTurn(async () => settleWikiRun(app, await getRun(app, r.id))))
     .catch((e) => console.warn(`[omem] Wiki 生成收尾失败：${(e as Error).message}`));
 }
 
 class RunFailure extends Error {}
 
-export function cancelRun(app: App, id: string) {
-  void stopRun(app, id);
+export async function cancelRun(app: App, id: string) {
+  void dbTurn(() => stopRun(app, id));
   return getRun(app, id);
 }
 
-function finishQueued(app: App, r: Run, status: "cancelled" | "failed", error: string | null) {
+async function finishQueued(app: App, r: Run, status: "cancelled" | "failed", error: string | null) {
   const { id } = r;
-  if (!run(app.db, "update runs set status=?,error=?,finished_at=? where id=? and status='queued'", status, error, now(), id).changes) return;
-  if (status === "failed") addRunEvent(app, id, "error", { message: error });
-  if (r.kind === "code") trySettleCodeChain(app, id);
-  if (r.kind === "review" && typeof r.input.codeRunId === "string") trySettleCodeChain(app, r.input.codeRunId);
-  if (r.input.boardTaskId) queueMicrotask(() => settleWorkRound(app, r));
+  if (!(await run(app.db, "update runs set status=?,error=?,finished_at=? where id=? and status='queued'", status, error, now(), id)).changes) return;
+  if (status === "failed") await addRunEvent(app, id, "error", { message: error });
+  if (r.kind === "code") await trySettleCodeChain(app, id);
+  if (r.kind === "review" && typeof r.input.codeRunId === "string") await trySettleCodeChain(app, r.input.codeRunId);
+  if (r.input.boardTaskId) queueMicrotask(() => dbTurn(() => settleWorkRound(app, r)));
   settleWikiWrite(app, r);
-  app.emit({ type: "run", runId: id, status });
+  await app.emit({ type: "run", runId: id, status });
 }
 
 /** The queue transition is synchronous. Flow actions also await cancellation of the external job. */
-export function stopRun(app: App, id: string, failure?: string) {
-  cancelBrowserRun(app, id);
-  const r = getRun(app, id);
+export async function stopRun(app: App, id: string, failure?: string) {
+  await cancelBrowserRun(app, id);
+  const r = await getRun(app, id);
   if ((r.status === "running" || r.status === "queued") && (r.input.boardDevice as import("../../../context/work/work-device.ts").BoardDevice | undefined)?.mode === "remote") {
-    cancelBoard(app, String(r.input.agentWorkId), String(r.input.boardTaskId), id);
+    await cancelBoard(app, String(r.input.agentWorkId), String(r.input.boardTaskId), id);
   } else if (r.status === "queued") {
-    finishQueued(app, r, failure ? "failed" : "cancelled", failure ?? null);
+    await finishQueued(app, r, failure ? "failed" : "cancelled", failure ?? null);
   } else controllers.get(id)?.abort(failure ? new RunFailure(failure) : undefined);
   if (r.kind === "flow-runner" && ["queued", "running"].includes(r.status))
     return import("../../../loops/flows/plugins/runner.ts").then(m => m.cancelRunnerJob(app,r))
-      .catch(e => { addRunEvent(app,id,"error",{message:"取消外部作业失败：" + String(e)}); });
+      .catch(async e => { await addRunEvent(app,id,"error",{message:"取消外部作业失败：" + String(e)}); });
 }
 
 /** A running run asked to stop (cancelRun) that has not ended yet. */
@@ -726,7 +726,7 @@ export async function waitForRun(app: App, id: string): Promise<Run> {
   try {
     for (;;) {
       changed = false;
-      const r = getRun(app, id);
+      const r = await getRun(app, id);
       if (["done", "failed", "cancelled"].includes(r.status)) return r;
       // Another process sharing the library may be the one running it.
       if (!changed) await new Promise<void>((go) => {
@@ -738,11 +738,11 @@ export async function waitForRun(app: App, id: string): Promise<Run> {
 }
 
 /** The only running turn that may take a front transfer. Otherwise it gets its own ask. */
-export function passedWorkingRun(app: App, input: Record<string, unknown>) {
+export async function passedWorkingRun(app: App, input: Record<string, unknown>) {
   const id = (input.passedOn as { frontRunId?: string } | undefined)?.frontRunId;
   const target = (input.passedOn as { targetRunId?: string } | undefined)?.targetRunId;
-  if (id && target) return one(app.db, `select 1 from runs f join json_each(f.input,'$.workingRunIds') w on w.value=? where f.id=? and f.kind='front'`, target, id) ? target : undefined;
-  return id && one<{ target: string | null }>(app.db, "select json_extract(input,'$.workingRunId') target from runs where id=? and kind='front'", id)?.target;
+  if (id && target) return await one(app.db, `select 1 from runs f join json_each(f.input,'$.workingRunIds') w on w.value=? where f.id=? and f.kind='front'`, target, id) ? target : undefined;
+  return id && (await one<{ target: string | null }>(app.db, "select json_extract(input,'$.workingRunId') target from runs where id=? and kind='front'", id))?.target;
 }
 
 /** Follow the run responsible for the answer, without changing the original run's event stream. */

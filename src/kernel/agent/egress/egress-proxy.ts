@@ -1,3 +1,4 @@
+import { dbTurn } from "../../../core/db.ts";
 import { createHash } from "node:crypto";
 import * as http from "node:http";
 import * as https from "node:https";
@@ -210,7 +211,7 @@ export async function startProxy(listen: string | { host: string; port: number }
   server.maxConnections = maxConnections;
   server.on("connection", track);
   server.on("connect", (req, socket, head) => {
-    void (async () => {
+    void dbTurn(async () => {
       if (!/^(?:[\w.-]+|\[[\da-f:]+\]):\d+$/i.test(req.url ?? "")) throw new Refused("隧道地址无效");
       const url = new URL("https://" + req.url);
       url.hostname = url.hostname.replace(/\.$/, "");
@@ -246,7 +247,7 @@ export async function startProxy(listen: string | { host: string; port: number }
       if (head.length) peer.write(head);
       for (const s of [socket, peer]) s.on("data", b => { r.bytes += b.length; });
       socket.pipe(peer).pipe(socket);
-    })().catch(e => {
+    }).catch(e => {
       const reason = e instanceof Refused ? e.message : "代理无法连接上游";
       socket.end("HTTP/1.1 " + (e instanceof Refused ? "403 Forbidden" : "502 Bad Gateway") + "\r\nConnection: close\r\nContent-Length: " + Buffer.byteLength(reason) + "\r\n\r\n" + reason);
     });

@@ -1,3 +1,4 @@
+import { seqMap } from "../../../core/seq.ts";
 import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { createCodeRound } from "../../supervise/supervisor-code.ts";
 import { requireReviewModel } from "../../../kernel/agent/backends/models.ts";
@@ -117,19 +118,19 @@ export const isOthersReview = (r: { input: unknown; output?: unknown }) =>
  * isOthersReview, also for a review from before the branch's authors were looked at when it ran: they
  * are looked at now (the commits are still in the repository) and kept on the run.
  */
-export function othersReviewOf(app: App, run: Run): boolean {
+export async function othersReviewOf(app: App, run: Run): Promise<boolean> {
   if (!isBranchReview(run)) return false;
   const known = (run.input as CodeInput).othersWork ?? (run.output as { othersWork?: boolean }).othersWork;
   if (known !== undefined) return known;
-  const wts = worktreesOf(app, run.id).filter((w) => w.tip);
+  const wts = (await worktreesOf(app, run.id)).filter((w) => w.tip);
   if (!wts.length) return false;
-  const others = authoredByOthers(wts.map((wt) => ({ ...wt, repo: findSpace(app, wt.space)?.rootPath })), reviewerEmail(app, run));
-  setRunOutput(app, run.id, { othersWork: others });
+  const others = authoredByOthers(await seqMap(wts, async (wt) => ({ ...wt, repo: (await findSpace(app, wt.space))?.rootPath })), await reviewerEmail(app, run));
+  await setRunOutput(app, run.id, { othersWork: others });
   return others;
 }
 
 /** Whose commits are the reviewer's own when that is not this machine's identity: a member's delegations commit as themselves (member-git.ts). */
-export const reviewerEmail = (app: App, run: Run) => delegationInSandbox(app, run.id) ? personIdentity(app, runUser(app, run.id))?.email : undefined;
+export const reviewerEmail = async (app: App, run: Run) => await delegationInSandbox(app, run.id) ? (await personIdentity(app, await runUser(app, run.id)))?.email : undefined;
 
 /**
  * Whether none of the reviewed branches' own commits are the owner's: the repository knows the
@@ -167,15 +168,15 @@ export type BranchReviewRequest = {
 } & Pick<CodeInput, "reviewChecks" | "reviewExecution" | "reviewExecutions" | "itemId" | "peerReviewer" | "designId" | "rereviewOf" | "rereviewNote" | "rereviewInputs" | "previousTips" | "othersWork">;
 
 /** Queue a review of existing branches: a `code` run without the coding round (runCodeTask). */
-export function createBranchReview(app: App, req: BranchReviewRequest, parentId: string | null | undefined, userId: string) {
+export async function createBranchReview(app: App, req: BranchReviewRequest, parentId: string | null | undefined, userId: string) {
   if (!moduleEnabled("coding")) throw new HttpError(404, "模块 coding 已关闭");
   if (req.peerReviewer) requireReviewModel(req.peerReviewer.model, app.config.review.excludedModels);
   const ids = [...new Set(req.repos)];
-  const scoped = workItem(app, req.itemId, ids);
-  const home = homeSpace(app, req.space, scoped.itemId, ids);
-  codeRepos(app, home, ids);
+  const scoped = await workItem(app, req.itemId, ids);
+  const home = await homeSpace(app, req.space, scoped.itemId, ids);
+  await codeRepos(app, home, ids);
   const branches = Object.fromEntries(ids.map((id) => [id, { branch: req.branches?.[id] ?? req.branch, ...(req.base ? { base: req.base } : {}) }]));
-  const r = createCodeRound(app, {
+  const r = await createCodeRound(app, {
     kind: "code",
     spaceId: home,
     title: truncate(req.title?.trim() || `评审分支 ${req.branch}`, 80),
@@ -200,6 +201,6 @@ export function createBranchReview(app: App, req: BranchReviewRequest, parentId:
     parentId: parentId ?? undefined,
     userId,
   });
-  if (scoped.itemId) linkRunToItem(app, r, scoped.itemId, userId);
+  if (scoped.itemId) await linkRunToItem(app, r, scoped.itemId, userId);
   return r;
 }

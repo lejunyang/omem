@@ -1,10 +1,11 @@
+import { seqFilter, seqMap } from "../../core/seq.ts";
 import { extensions } from "../modules/extension-points.ts";
 import "./channel-points.ts";
 import { emitTelemetry } from "../modules/plugins/telemetry/telemetry.ts";
 import { telemetryRunScope } from "../modules/plugins/telemetry/telemetry-context.ts";
 import type { App } from "../../core/app.ts";
 import { plainAgentMarkup } from "../base/agent-markup.ts";
-import { all, one, run, withinTx } from "../../core/db.ts";
+import { all, one, run, withinTx, dbTurn } from "../../core/db.ts";
 import { addItemEvent, getItem, itemEvents } from "../../context/items/store.ts";
 import { validateItemRefs } from "../../context/items/work/evidence.ts";
 import { canWrite, findUser, OWNER } from "../../core/users.ts";
@@ -58,27 +59,27 @@ export async function channelAllows(channel: string, n: Notification) {
   return g ? g(n) : true;
 }
 
-export function inQuietHours(app: App, at = new Date(), userId?: string) {
+export async function inQuietHours(app: App, at = new Date(), userId?: string) {
   const h = zonedParts(at, app.config.timezone).hour;
-  const own = userId ? findUser(app, userId)?.settings.assist : undefined;
+  const own = userId ? (await findUser(app, userId))?.settings.assist : undefined;
   const quietStart = own?.quietStart ?? app.config.notify.quietStart;
   const quietEnd = own?.quietEnd ?? app.config.notify.quietEnd;
   return quietStart > quietEnd ? h >= quietStart || h < quietEnd : h >= quietStart && h < quietEnd;
 }
 
 /** Batch timing belongs to notify; quiet hours apply at the Feishu outlet. */
-export function deliveryPlan(app: App, input: { urgency?: NotifyUrgency; scheduled?: boolean; replaces?: string; userId?: string; personal?: boolean; outlet: "notify" | "lark" | "plugin" }, at = new Date()):
-  { when: "now" } | { when: "later"; at?: string } {
+export async function deliveryPlan(app: App, input: { urgency?: NotifyUrgency; scheduled?: boolean; replaces?: string; userId?: string; personal?: boolean; outlet: "notify" | "lark" | "plugin" }, at = new Date()):
+  Promise<{ when: "now" } | { when: "later"; at?: string }> {
   if (input.outlet === "notify") {
     return input.urgency === "later" && !input.replaces && app.config.notify.laterTimes.length ? { when: "later" } : { when: "now" };
   }
   const whose = quietOf(input);
-  if (input.urgency === "urgent" || input.scheduled || !inQuietHours(app, at, whose)) return { when: "now" };
+  if (input.urgency === "urgent" || input.scheduled || !await inQuietHours(app, at, whose)) return { when: "now" };
   let next = at;
   do {
     const { minute } = zonedParts(next, app.config.timezone);
     next = new Date(Math.floor(next.getTime() / 60000) * 60000 + (60 - minute) * 60000);
-  } while (inQuietHours(app, next, whose));
+  } while (await inQuietHours(app, next, whose));
   return { when: "later", at: next.toISOString() };
 }
 /** Whose quiet hours a notification keeps to: the installation's, or for a `personal` one those its person set. */
@@ -188,12 +189,12 @@ export function addNotificationSink(sink: Sink) {
 export type NotifyInput = Parameters<typeof notify>[1];
 
 /** Installation-wide settings, machine logins and services managed by the host account. */
-export function notifyHost(app: App, input: Omit<NotifyInput, "userId">, opts?: Parameters<typeof notify>[2]) {
-  return notify(app, { ...input, userId: hostAccount(app).userId }, opts);
+export async function notifyHost(app: App, input: Omit<NotifyInput, "userId">, opts?: Parameters<typeof notify>[2]) {
+  return notify(app, { ...input, userId: (await hostAccount(app)).userId }, opts);
 }
 
-export function notifyHostRecurring(app: App, cause: string, input: Omit<NotifyInput, "userId">, opts?: Parameters<typeof notifyRecurring>[3]) {
-  return notifyRecurring(app, cause, { ...input, userId: hostAccount(app).userId }, opts);
+export async function notifyHostRecurring(app: App, cause: string, input: Omit<NotifyInput, "userId">, opts?: Parameters<typeof notifyRecurring>[3]) {
+  return notifyRecurring(app, cause, { ...input, userId: (await hostAccount(app)).userId }, opts);
 }
 
 function notificationRecipient(userId: string) {
@@ -202,7 +203,7 @@ function notificationRecipient(userId: string) {
 }
 
 /** Store a notification for the specified person and push it to their channels. */
-export function notify(
+export async function notify(
   app: App,
   input: { title: string; body?: string; link?: string | null; userId: string; entity?: string; entityId?: string; sourceRefs?: string[]; eventId?: number; runId?: string | null; urgency?: NotifyUrgency; scheduled?: boolean; plain?: boolean; digest?: { closed: string[]; soon: string[]; candidates?: string[]; effects?: string[] }; replaces?: string; tone?: NotifyTone;
     /** The host already gave the owner their time before this run started (mentions/mentions.ts): no first-nudge grace. */
@@ -237,18 +238,18 @@ export function notify(
   // becomes the newer state of that card (edited in place, no second ping) — a result of it always, a
   // choice or step only when it asks the same thing. Something new to decide is a card of its own.
   if (input.agentInitiated && input.need && input.entityId && !input.replaces && !input.scheduled && !input.view && !input.askId && input.need !== "fyi") {
-    const live = liveItemCard(app, userId, input.entityId);
+    const live = await liveItemCard(app, userId, input.entityId);
     if (live && (input.need === "result" || (live.need !== "result" && sameAsk(live.ask, input.ask)))) input = { ...input, replaces: live.id };
   }
-  const replaced = input.replaces ? one<{ id: string; user_id: string; dedup: string | null; held: number | null; channel: string | null }>(app.db, "select id, user_id, json_extract(context,'$.dedupKey') dedup, json_extract(context,'$.held') held, json_extract(context,'$.pushed.channel') channel from notifications where id = ?", input.replaces) : undefined;
+  const replaced = input.replaces ? await one<{ id: string; user_id: string; dedup: string | null; held: number | null; channel: string | null }>(app.db, "select id, user_id, json_extract(context,'$.dedupKey') dedup, json_extract(context,'$.held') held, json_extract(context,'$.pushed.channel') channel from notifications where id = ?", input.replaces) : undefined;
   if (input.replaces && (!replaced || replaced.user_id !== userId)) throw new HttpError(404, `没有可以更新的通知 ${input.replaces}`);
   let sourceRefs = input.sourceRefs ?? [];
   if (input.entityId) {
-    const item = getItem(app, input.entityId);
-    if (item.userId !== userId || !canWrite(app, userId, item.spaceId)) throw new HttpError(403, "不能为此用户通知该事项");
+    const item = await getItem(app, input.entityId);
+    if (item.userId !== userId || !await canWrite(app, userId, item.spaceId)) throw new HttpError(403, "不能为此用户通知该事项");
     const event = input.eventId === undefined
-      ? (input.sourceRefs === undefined ? itemEvents(app, item.id).at(-1) : undefined)
-      : itemEvents(app, item.id).find((e) => e.id === input.eventId);
+      ? (input.sourceRefs === undefined ? (await itemEvents(app, item.id)).at(-1) : undefined)
+      : (await itemEvents(app, item.id)).find((e) => e.id === input.eventId);
     if (input.eventId !== undefined && !event) throw new HttpError(400, "事件不属于该事项");
     if (input.eventId !== undefined && input.sourceRefs?.some((r) => !event!.sourceRefs.includes(r))) throw new HttpError(400, "通知来源不属于指定事件");
     // Legacy callers get the latest event, never all of the item's historical refs.
@@ -256,11 +257,11 @@ export function notify(
     if (input.sourceRefs && input.sourceRefs.some((r) => !item.sourceRefs.includes(r))) throw new HttpError(400, "通知来源不在事项当前有效来源中，请先记录本次事件");
     input = { ...input, eventId: event?.id };
   } else if (input.eventId !== undefined) throw new HttpError(400, "eventId 需要事项");
-  validateItemRefs(app, sourceRefs, userId);
+  await validateItemRefs(app, sourceRefs, userId);
   // The same chat messages already told the owner about a moment ago (two runs reading the same
   // new lines, a later run repeating an earlier one): not again. A new state of it goes with `replaces`.
   if (!input.scheduled && !input.replaces && !input.digest) {
-    const repeat = repeatOf(app, userId, sourceRefs);
+    const repeat = await repeatOf(app, userId, sourceRefs);
     if (repeat) throw new HttpError(409, `这几条消息 ${REPEAT_HOURS} 小时内已经提醒过本人（通知 ${repeat.id}「${repeat.title}」），不再重复提醒；这件事有了新状态就传 replaces=${repeat.id} 更新那条，没有就不用通知`);
   }
   // Grace period for a normal, non-scheduled, non-urgent item's FIRST nudge:
@@ -271,9 +272,9 @@ export function notify(
     !input.graceDone &&
     (input.urgency ?? "normal") !== "urgent" &&
     !input.scheduled &&
-    !one(app.db, "select 1 from notifications where json_extract(context,'$.entityId') = ?", input.entityId)
+    !await one(app.db, "select 1 from notifications where json_extract(context,'$.entityId') = ?", input.entityId)
   ) {
-    const item = getItem(app, input.entityId);
+    const item = await getItem(app, input.entityId);
     const delayMin = app.config.notify.firstNudgeDelayMinutes;
     const createdMs = Date.parse(item.createdAt);
     if (Number.isFinite(createdMs) && Date.now() - createdMs < delayMin * 60_000) {
@@ -302,7 +303,7 @@ export function notify(
     ...(input.digest ? { digest: input.digest } : {}),
     ...(replaced ? { replaces: replaced.id } : {}),
     // Updating a card that waited on the owner without saying how it reads now: it is settled (green).
-    ...(input.tone ? { tone: input.tone } : replaced && one<{ t: string | null }>(app.db, "select json_extract(context, '$.tone') t from notifications where id = ?", replaced.id)?.t === "warning" ? { tone: "done" as const } : {}),
+    ...(input.tone ? { tone: input.tone } : replaced && (await one<{ t: string | null }>(app.db, "select json_extract(context, '$.tone') t from notifications where id = ?", replaced.id))?.t === "warning" ? { tone: "done" as const } : {}),
     // About items but no one item of theirs (a shared line's changes for its people, items/shared-lines.ts): the kind alone, which core/item-push.ts reads.
     ...(input.entityId ? { entity: input.entity ?? "item", entityId: input.entityId } : input.entity ? { entity: input.entity } : {}),
     ...(input.replyDraft ? { replyDraft: input.replyDraft } : {}),
@@ -322,24 +323,24 @@ export function notify(
   // went out as its own message — still waiting, or a line in a list — waits in its place.)
   const noCard = !!replaced && (replaced.held === 1 || replaced.channel === "bundle");
   // An item notice the assistant started for someone who does not get those pushed (core/item-push.ts): only the list.
-  const muted = itemPushMuted(app, n);
-  const later = deliveryPlan(app, { ...n, replaces: noCard ? undefined : n.replaces, outlet: "notify" }).when === "later";
-  if (!muted && !later && push && n.urgency !== "silent" && (!replaced || noCard)) n.daily = !countsDaily(n, input.waited) ? "free" : dailyFull(app, userId) ? "over" : "direct";
+  const muted = await itemPushMuted(app, n);
+  const later = (await deliveryPlan(app, { ...n, replaces: noCard ? undefined : n.replaces, outlet: "notify" })).when === "later";
+  if (!muted && !later && push && n.urgency !== "silent" && (!replaced || noCard)) n.daily = !countsDaily(n, input.waited) ? "free" : await dailyFull(app, userId) ? "over" : "direct";
   const held = !muted && (later || n.daily === "over");
   if (held) n.held = true;
-  run(app.db, "insert into notifications(id,at,title,body,link,user_id,context) values(?,?,?,?,?,?,?)", n.id, n.at, n.title, n.body, n.link, n.userId, JSON.stringify({ dedupKey: n.dedupKey, askId: n.askId, entity: n.entity, entityId: n.entityId, sourceRefs: n.sourceRefs, eventId: n.eventId, runId: n.runId, agentInitiated: n.agentInitiated, personal: n.personal, reportTool: n.reportTool, urgency: n.urgency, scheduled: n.scheduled, plain: n.plain, digest: n.digest, replaces: n.replaces, tone: n.tone, replyDraft: n.replyDraft, linkText: n.linkText, loginKind: n.loginKind, images: n.images, view: n.view, ...(held ? { held: 1 } : {}), daily: n.daily, bundle: n.bundle, cause: n.cause, times: n.times, since: n.since, need: n.need, ask: n.ask, did: n.did, options: n.options }));
+  await run(app.db, "insert into notifications(id,at,title,body,link,user_id,context) values(?,?,?,?,?,?,?)", n.id, n.at, n.title, n.body, n.link, n.userId, JSON.stringify({ dedupKey: n.dedupKey, askId: n.askId, entity: n.entity, entityId: n.entityId, sourceRefs: n.sourceRefs, eventId: n.eventId, runId: n.runId, agentInitiated: n.agentInitiated, personal: n.personal, reportTool: n.reportTool, urgency: n.urgency, scheduled: n.scheduled, plain: n.plain, digest: n.digest, replaces: n.replaces, tone: n.tone, replyDraft: n.replyDraft, linkText: n.linkText, loginKind: n.loginKind, images: n.images, view: n.view, ...(held ? { held: 1 } : {}), daily: n.daily, bundle: n.bundle, cause: n.cause, times: n.times, since: n.since, need: n.need, ask: n.ask, did: n.did, options: n.options }));
   // The earlier one is now history: read, and no longer waiting for the morning.
-  if (replaced) run(app.db, "update notifications set read_at = coalesce(read_at, ?), context = json_remove(json_set(coalesce(context, '{}'), '$.replacedBy', ?), '$.deferred') where id = ?", n.at, n.id, replaced.id);
+  if (replaced) await run(app.db, "update notifications set read_at = coalesce(read_at, ?), context = json_remove(json_set(coalesce(context, '{}'), '$.replacedBy', ?), '$.deferred') where id = ?", n.at, n.id, replaced.id);
   // Only for the owner to know: it is on the item's timeline too, where they look when they want it —
   // unless the run that told it already wrote this down there.
-  if (n.need === "fyi" && n.entityId && !(n.runId && one(app.db, "select 1 from item_events where item_id = ? and run_id = ?", n.entityId, n.runId))) {
-    try { addItemEvent(app, n.entityId, "note", truncate(`${n.title}${n.body.trim() ? `\n${n.body.trim()}` : ""}`, 1200), "agent", n.sourceRefs ?? [], n.runId ?? undefined); }
+  if (n.need === "fyi" && n.entityId && !(n.runId && await one(app.db, "select 1 from item_events where item_id = ? and run_id = ?", n.entityId, n.runId))) {
+    try { await addItemEvent(app, n.entityId, "note", truncate(`${n.title}${n.body.trim() ? `\n${n.body.trim()}` : ""}`, 1200), "agent", n.sourceRefs ?? [], n.runId ?? undefined); }
     catch (e) { console.warn(`[omem] 知会没有记到事项时间线：${(e as Error).message}`); }
   }
-  if (muted) markQuiet(app, n.id, (n.quiet = muted));
-  emitTelemetry(app, "notify.sent", () => ({ ...telemetryRunScope(app, n.runId), userId: n.userId,
+  if (muted) await markQuiet(app, n.id, (n.quiet = muted));
+  emitTelemetry(app, "notify.sent", async () => ({ ...await telemetryRunScope(app, n.runId), userId: n.userId,
     entity: { kind: "notification", id: n.id }, fields: { metrics: { kind: n.entity, urgency: n.urgency, held, muted: !!muted }, meta: { title: n.title } } }));
-  app.emit({ type: "notification", id: n.id, title: n.title, body: n.body, link: n.link });
+  await app.emit({ type: "notification", id: n.id, title: n.title, body: n.body, link: n.link });
   if (!held && push && !muted) deliver(app, n);
   return n;
 }
@@ -372,26 +373,25 @@ const LINK_OR_CODE = /(```[\s\S]*?(?:```|$)|`[^`\n]*`|\[[^\]\n]*\]\([^)\s]*\)|ht
  * and an agent reading the notification later still finds the id in the link). `links: false` leaves
  * the title alone (a notification's title is not Markdown). Ids of nothing this person can open stay.
  */
-export function nameIds(app: App, text: string, userId: string, opts: { links?: boolean } = {}): string {
+export async function nameIds(app: App, text: string, userId: string, opts: { links?: boolean } = {}): Promise<string> {
   if (!/[a-z0-9]{9}[0-9a-f]{10}/.test(text)) return text;
   const mine = userId === OWNER ? "" : " and user_id = ?";
   const args = (id: string) => (mine ? [id, userId] : [id]);
-  const lookup = (id: string): { name: string; link: string } | null => {
+  const lookup = async (id: string): Promise<{ name: string; link: string } | null> => {
     const found = (row: { name: string | null } | undefined, fallback: string, link: string) =>
       row ? { name: truncate((row.name ?? "").replace(/[\[\]\n]/g, " ").trim(), 40) || fallback, link } : null;
-    if (id.startsWith("rule")) return found(one<{ name: string }>(app.db, "select name from rules where id = ? and coalesce(user_id, '') = ?", id, mine && userId), "这条规则", `#/rules?id=${id}`);
-    if (id.startsWith("ctx")) return found(one<{ name: string }>(app.db, `select name from listen_contexts where id = ?${mine}`, ...args(id)), "这个关注", `#/listen/${id}`);
-    if (id.startsWith("i")) return found(one<{ name: string }>(app.db, `select title name from items where id = ?${mine}`, ...args(id)), "这件事项", `#/items/${id}`);
-    return found(one<{ name: string }>(app.db, `select title name from runs where id = ?${mine}`, ...args(id)), "这次运行", `#/runs/${id}`);
+    if (id.startsWith("rule")) return found(await one<{ name: string }>(app.db, "select name from rules where id = ? and coalesce(user_id, '') = ?", id, mine && userId), "这条规则", `#/rules?id=${id}`);
+    if (id.startsWith("ctx")) return found(await one<{ name: string }>(app.db, `select name from listen_contexts where id = ?${mine}`, ...args(id)), "这个关注", `#/listen/${id}`);
+    if (id.startsWith("i")) return found(await one<{ name: string }>(app.db, `select title name from items where id = ?${mine}`, ...args(id)), "这件事项", `#/items/${id}`);
+    return found(await one<{ name: string }>(app.db, `select title name from runs where id = ?${mine}`, ...args(id)), "这次运行", `#/runs/${id}`);
   };
-  return text
-    .split(LINK_OR_CODE)
-    .map((part, i) => {
+  return (await seqMap(text
+    .split(LINK_OR_CODE), async (part, i) => {
       if (i % 2) return part;
       let out = "";
       let last = 0;
       for (const m of part.matchAll(INTERNAL_ID)) {
-        const hit = lookup(m[2]);
+        const hit = await lookup(m[2]);
         if (!hit) continue;
         const shown = opts.links === false ? hit.name : `[${hit.name}](${hit.link})`;
         const wrapped = !!m[1] && !!m[3];
@@ -403,7 +403,7 @@ export function nameIds(app: App, text: string, userId: string, opts: { links?: 
         last = m.index + m[0].length;
       }
       return out + part.slice(last);
-    })
+    }))
     .join("");
 }
 
@@ -472,22 +472,22 @@ export function laterSlot(app: App, at = new Date()): string | null {
  * go out as one notification that lists them (the originals count as delivered with it). Read ones
  * and ones older than two days are let go without a push. Returns how many were released.
  */
-export function releaseLater(app: App, at = new Date(), opts: { now?: boolean } = {}): number {
+export async function releaseLater(app: App, at = new Date(), opts: { now?: boolean } = {}): Promise<number> {
   const slot = laterSlot(app, at);
   // No times of day set any more: what was held before that goes out now instead of waiting for ever.
   // `now`: a moment the owner is free again (a meeting just ended) is as good as a set time of day.
   if (app.config.notify.laterTimes.length && !opts.now) {
-    if (!slot || one<{ value: string }>(app.db, "select value from kv where key = 'notify_later_slot'")?.value === slot) return 0;
-    run(app.db, "insert into kv(key,value) values('notify_later_slot', ?) on conflict(key) do update set value = excluded.value", slot);
+    if (!slot || (await one<{ value: string }>(app.db, "select value from kv where key = 'notify_later_slot'"))?.value === slot) return 0;
+    await run(app.db, "insert into kv(key,value) values('notify_later_slot', ?) on conflict(key) do update set value = excluded.value", slot);
   }
-  const rows = all<{ id: string; at: string; title: string; body: string; link: string | null; user_id: string; read_at: string | null; context: string | null }>(app.db, "select * from notifications where json_extract(context, '$.held') = 1 order by at");
+  const rows = await all<{ id: string; at: string; title: string; body: string; link: string | null; user_id: string; read_at: string | null; context: string | null }>(app.db, "select * from notifications where json_extract(context, '$.held') = 1 order by at");
   if (!rows.length) return 0;
-  run(app.db, `update notifications set context = json_remove(context, '$.held') where id in (${rows.map(() => "?").join(",")})`, ...rows.map((r) => r.id));
+  await run(app.db, `update notifications set context = json_remove(context, '$.held') where id in (${rows.map(() => "?").join(",")})`, ...rows.map((r) => r.id));
   const byUser = new Map<string, Notification[]>();
   for (const r of rows) {
     if (r.read_at || at.getTime() - Date.parse(r.at) > LATER_KEEP_MS) continue;
     const n: Notification = { ...json<Partial<Notification>>(r.context, {}), id: r.id, at: r.at, title: r.title, body: r.body, link: r.link, readAt: null, userId: r.user_id, held: false };
-    if (stoppedNotice(app, n)) continue;
+    if (await stoppedNotice(app, n)) continue;
     byUser.set(n.userId, [...(byUser.get(n.userId) ?? []), n]);
   }
   let released = 0;
@@ -499,9 +499,9 @@ export function releaseLater(app: App, at = new Date(), opts: { now?: boolean } 
       continue;
     }
     // A long day does not become a wall of lines: the newest ones are named, the rest counted.
-    const bundle = notify(app, { ...laterSummary(app, list), link: "#/notifications", userId, bundle: list.map((n) => n.id) }, { push: false });
+    const bundle = await notify(app, { ...laterSummary(app, list), link: "#/notifications", userId, bundle: list.map((n) => n.id) }, { push: false });
     deliver(app, bundle, "later");
-    for (const n of list) markPushed(app, n.id, "bundle");
+    for (const n of list) await markPushed(app, n.id, "bundle");
   }
   return released;
 }
@@ -517,10 +517,10 @@ export const RECUR_HOURS = 6;
  * it is told anew. `again` words the repeat when the default (a count on the title, a line under the
  * latest body) does not fit, e.g. when the body should list every occurrence.
  */
-export function notifyRecurring(app: App, cause: string, input: NotifyInput, opts: { hours?: number; again?: (r: { times: number; since: string }) => { title?: string; body?: string } } = {}) {
+export async function notifyRecurring(app: App, cause: string, input: NotifyInput, opts: { hours?: number; again?: (r: { times: number; since: string }) => { title?: string; body?: string } } = {}) {
   const userId = notificationRecipient(input.userId);
   const windowMs = (opts.hours ?? RECUR_HOURS) * 3600_000;
-  const prior = recurringOf(app, cause, userId, opts.hours);
+  const prior = await recurringOf(app, cause, userId, opts.hours);
   if (!prior) return notify(app, { ...input, cause });
   const times = prior.times + 1;
   const worded = opts.again?.({ times, since: prior.since }) ?? {};
@@ -536,9 +536,9 @@ export function notifyRecurring(app: App, cause: string, input: NotifyInput, opt
 }
 
 /** The notification a repeat of `cause` would be folded into now: the latest of that cause, when its first time is within `hours`. */
-export function recurringOf(app: App, cause: string, userId: string, hours = RECUR_HOURS) {
+export async function recurringOf(app: App, cause: string, userId: string, hours = RECUR_HOURS) {
   const windowMs = hours * 3600_000;
-  const r = one<{ id: string; at: string; times: number | null; since: string | null; tone: string | null }>(app.db,
+  const r = await one<{ id: string; at: string; times: number | null; since: string | null; tone: string | null }>(app.db,
     `select id, at, json_extract(context,'$.times') times, json_extract(context,'$.since') since, json_extract(context,'$.tone') tone from notifications
      where user_id = ? and at > ? and json_extract(context,'$.cause') = ? and json_extract(context,'$.replacedBy') is null order by at desc limit 1`,
     userId, new Date(Date.now() - windowMs).toISOString(), cause);
@@ -551,25 +551,25 @@ export function recurringOf(app: App, cause: string, userId: string, hours = REC
 export const REPEAT_HOURS = 6;
 
 /** The Feishu messages behind `src:<chat source>#La-Lb` references (other references have none). */
-export function chatMessagesOf(app: App, refs: string[]): string[] {
+export async function chatMessagesOf(app: App, refs: string[]): Promise<string[]> {
   const ids = new Set<string>();
   for (const ref of refs) {
     const m = /^src:([A-Za-z0-9_-]+)#L(\d+)(?:-L?(\d+))?$/.exec(ref);
     if (!m) continue;
-    for (const r of all<{ message_id: string }>(app.db, "select message_id from lark_message_lines where source_id = ? and line between ? and ?", m[1], Number(m[2]), Number(m[3] ?? m[2])))
+    for (const r of await all<{ message_id: string }>(app.db, "select message_id from lark_message_lines where source_id = ? and line between ? and ?", m[1], Number(m[2]), Number(m[3] ?? m[2])))
       ids.add(r.message_id);
   }
   return [...ids];
 }
 
 /** An earlier notification (within REPEAT_HOURS) that already cited every chat message these references cite. */
-function repeatOf(app: App, userId: string, refs: string[]) {
-  const ids = chatMessagesOf(app, refs);
+async function repeatOf(app: App, userId: string, refs: string[]) {
+  const ids = await chatMessagesOf(app, refs);
   if (!ids.length) return null;
   const since = new Date(Date.now() - REPEAT_HOURS * 3600_000).toISOString();
   const told = new Set<string>();
-  for (const n of all<{ id: string; title: string; refs: string | null }>(app.db, "select id, title, json_extract(context, '$.sourceRefs') refs from notifications where user_id = ? and at > ? order by at desc", userId, since)) {
-    for (const id of chatMessagesOf(app, json<string[]>(n.refs, []))) told.add(id);
+  for (const n of await all<{ id: string; title: string; refs: string | null }>(app.db, "select id, title, json_extract(context, '$.sourceRefs') refs from notifications where user_id = ? and at > ? order by at desc", userId, since)) {
+    for (const id of await chatMessagesOf(app, json<string[]>(n.refs, []))) told.add(id);
     if (ids.every((id) => told.has(id))) return n;
   }
   return null;
@@ -583,8 +583,8 @@ export const LIVE_HOURS = 12;
  * went (or waits to go) out as a card of its own, nothing newer replaced, and the owner has not answered
  * or reacted. Flow and long-task cards, scheduled reminders and question cards keep their own threads.
  */
-export function liveItemCard(app: App, userId: string, itemId: string): { id: string; need: NotifyNeed | null; ask: string | null } | null {
-  return one<{ id: string; need: NotifyNeed | null; ask: string | null }>(app.db,
+export async function liveItemCard(app: App, userId: string, itemId: string): Promise<{ id: string; need: NotifyNeed | null; ask: string | null } | null> {
+  return await one<{ id: string; need: NotifyNeed | null; ask: string | null }>(app.db,
     `select id, json_extract(context,'$.need') need, json_extract(context,'$.ask') ask from notifications
       where user_id = ? and json_extract(context,'$.entityId') = ? and at > ? and outcome is null
         and json_extract(context,'$.replacedBy') is null and json_extract(context,'$.view') is null and json_extract(context,'$.askId') is null
@@ -606,31 +606,31 @@ export function sameAsk(a: string | null | undefined, b: string | null | undefin
  * The person's notifications, newest first. One that a newer state of the same thing replaced (`replaces`: a
  * card edited in place) is not listed by itself: it is history of the one that stands (notificationHistory).
  */
-export function listNotifications(app: App, userId: string, limit = 50) {
-  return all<{ id: string; at: string; title: string; body: string; link: string | null; read_at: string | null; context: string }>(
+export async function listNotifications(app: App, userId: string, limit = 50) {
+  return (await all<{ id: string; at: string; title: string; body: string; link: string | null; read_at: string | null; context: string }>(
     app.db,
     "select * from notifications where user_id = ? and json_extract(context, '$.replacedBy') is null order by at desc limit ?",
     userId,
     limit,
-  ).map((r) => {
+  )).map((r) => {
     const n = { ...json<Partial<Notification>>(r.context, {}), id: r.id, at: r.at, title: r.title, body: r.body, link: r.link, readAt: r.read_at };
     return { ...n, unread: countsAsUnread(n) };
   });
 }
 
 /** The states a notification replaced, newest first: the latest `limit` of them, and how many there were. */
-export function notificationHistory(app: App, id: string, userId: string, limit = 20) {
-  const earlier = all<{ id: string; at: string; title: string; body: string }>(app.db, `with recursive chain(id, depth) as (
+export async function notificationHistory(app: App, id: string, userId: string, limit = 20) {
+  const earlier = await all<{ id: string; at: string; title: string; body: string }>(app.db, `with recursive chain(id, depth) as (
       select json_extract(context, '$.replaces'), 1 from notifications where id = ? and user_id = ?
       union all select json_extract(n.context, '$.replaces'), chain.depth + 1 from chain join notifications n on n.id = chain.id where chain.depth < 500)
     select n.id, n.at, n.title, n.body from chain join notifications n on n.id = chain.id where n.user_id = ? order by chain.depth`, id, userId, userId);
   return { earlier: earlier.slice(0, limit), earlierCount: earlier.length };
 }
 
-export function bundledNotifications(app: App, bundle: string[], userId: string): Notification[] {
-  return all<{ id: string; at: string; title: string; body: string; link: string | null; read_at: string | null; context: string }>(app.db,
+export async function bundledNotifications(app: App, bundle: string[], userId: string): Promise<Notification[]> {
+  return (await all<{ id: string; at: string; title: string; body: string; link: string | null; read_at: string | null; context: string }>(app.db,
     `select n.* from json_each(?) b join notifications n on n.id=b.value where n.user_id=? order by b.key`, JSON.stringify(bundle), userId
-  ).map(r => ({ ...json<Partial<Notification>>(r.context, {}), id: r.id, at: r.at, title: r.title, body: r.body, link: r.link, readAt: r.read_at, userId }));
+  )).map(r => ({ ...json<Partial<Notification>>(r.context, {}), id: r.id, at: r.at, title: r.title, body: r.body, link: r.link, readAt: r.read_at, userId }));
 }
 
 /**
@@ -643,35 +643,35 @@ export function countsAsUnread(n: Pick<Notification, "readAt" | "pushed" | "lark
 }
 
 /** A channel delivered the notification (`messageId`: the Feishu message it went out as). */
-export function markPushed(app: App, id: string, channel = "lark", messageId?: string | null) {
-  run(app.db, "update notifications set context = json_set(coalesce(context, '{}'), '$.pushed', json_object('channel', ?, 'at', ?, 'messageId', ?)) where id = ?", channel, now(), messageId ?? null, id);
+export async function markPushed(app: App, id: string, channel = "lark", messageId?: string | null) {
+  await run(app.db, "update notifications set context = json_set(coalesce(context, '{}'), '$.pushed', json_object('channel', ?, 'at', ?, 'messageId', ?)) where id = ?", channel, now(), messageId ?? null, id);
 }
 
 /** Why a push was dropped when the owner had already seen or dealt with it in the chat (notify-outcome.ts reads it as “known”). */
 export const QUIET_HANDLED = "你已经在飞书上看过或处理了，没有再推";
 /** A channel took the notification and chose not to ping (`why`, shown on the web). */
-export function markQuiet(app: App, id: string, why: string) {
-  run(app.db, "update notifications set context = json_set(coalesce(context, '{}'), '$.quiet', ?) where id = ?", why, id);
+export async function markQuiet(app: App, id: string, why: string) {
+  await run(app.db, "update notifications set context = json_set(coalesce(context, '{}'), '$.quiet', ?) where id = ?", why, id);
 }
 
 /** Not to be delivered any more, as a module says (channel-points.ts noticeStop): it stays in the web list with why. */
-export function stoppedNotice(app: App, n: Pick<Notification, "id" | "runId">) {
+export async function stoppedNotice(app: App, n: Pick<Notification, "id" | "runId">) {
   for (const stop of extensions("noticeStop")) {
-    const why = stop(app, n);
-    if (why) return markQuiet(app, n.id, `${why}，没有再推`), true;
+    const why = await stop(app, n);
+    if (why) return await markQuiet(app, n.id, `${why}，没有再推`), true;
   }
   return false;
 }
 
 /** Notifications read some other way (in Feishu, by dealing with what they were about). */
-export function markReadIds(app: App, ids: string[]) {
+export async function markReadIds(app: App, ids: string[]) {
   if (!ids.length) return 0;
-  return Number(run(app.db, `update notifications set read_at = ? where read_at is null and id in (${ids.map(() => "?").join(",")})`, now(), ...ids).changes);
+  return Number((await run(app.db, `update notifications set read_at = ? where read_at is null and id in (${ids.map(() => "?").join(",")})`, now(), ...ids)).changes);
 }
 
 /** A push held back by quiet hours: sent after them if still unread (takeDeferred). */
-export function deferNotification(app: App, id: string) {
-  run(app.db, "update notifications set context = json_set(coalesce(context, '{}'), '$.deferred', 1) where id = ?", id);
+export async function deferNotification(app: App, id: string) {
+  await run(app.db, "update notifications set context = json_set(coalesce(context, '{}'), '$.deferred', 1) where id = ?", id);
 }
 
 // Both outlet workers run in the host. Reserve every id in a card together, so an
@@ -680,18 +680,17 @@ const deferredPushes = new WeakMap<App, Map<string, Promise<void>>>();
 export async function withDeferredPush(app: App, ids: string[], send: () => Promise<void>) {
   let active = deferredPushes.get(app);
   if (!active) deferredPushes.set(app, active = new Map());
-  const turn = Promise.allSettled(ids.map(id => active.get(id))).then(send);
+  const turn = Promise.allSettled(ids.map(id => active.get(id))).then(() => dbTurn(() => send()));
   for (const id of ids) active.set(id, turn);
   try { await turn; }
   finally { for (const id of ids) if (active.get(id) === turn) active.delete(id); }
 }
 
 /** The pushes quiet hours held back, taken once (only those `due`, when it says which): those still unread and less than a day old come back to send. */
-export function takeDeferred(app: App, due: (n: Pick<Notification, "userId" | "personal">) => boolean = () => true): Notification[] {
-  const rows = all<{ id: string; at: string; title: string; body: string; link: string | null; user_id: string; read_at: string | null; context: string | null }>(app.db, "select * from notifications where json_extract(context, '$.deferred') = 1 order by at")
-    .filter((r) => due({ userId: r.user_id, personal: json<Partial<Notification>>(r.context, {}).personal }));
+export async function takeDeferred(app: App, due: (n: Pick<Notification, "userId" | "personal">) => boolean | Promise<boolean> = () => true): Promise<Notification[]> {
+  const rows = await seqFilter(await all<{ id: string; at: string; title: string; body: string; link: string | null; user_id: string; read_at: string | null; context: string | null }>(app.db, "select * from notifications where json_extract(context, '$.deferred') = 1 order by at"), async (r) => await due({ userId: r.user_id, personal: json<Partial<Notification>>(r.context, {}).personal }));
   if (!rows.length) return [];
-  run(app.db, `update notifications set context = json_remove(context, '$.deferred') where id in (${rows.map(() => "?").join(",")})`, ...rows.map((r) => r.id));
+  await run(app.db, `update notifications set context = json_remove(context, '$.deferred') where id in (${rows.map(() => "?").join(",")})`, ...rows.map((r) => r.id));
   return rows
     .filter((r) => !r.read_at && Date.now() - Date.parse(r.at) < 24 * 3600_000)
     .map((r) => ({ ...json<Partial<Notification>>(r.context, {}), id: r.id, at: r.at, title: r.title, body: r.body, link: r.link, readAt: null, userId: r.user_id }))
@@ -699,19 +698,19 @@ export function takeDeferred(app: App, due: (n: Pick<Notification, "userId" | "p
 }
 
 /** Remember the Feishu card a notification went out as (see `replaces`). */
-export function setNotificationCard(app: App, id: string, messageId: string, bot?: string | null) {
-  withinTx(app.db, () => {
-    run(app.db, "update notifications set context = json_set(coalesce(context, '{}'), '$.larkMessageId', ?, '$.larkBot', ?) where id = ?", messageId, bot ?? null, id);
-    markPushed(app, id, "lark", messageId);
+export async function setNotificationCard(app: App, id: string, messageId: string, bot?: string | null) {
+  await withinTx(app.db, async () => {
+    await run(app.db, "update notifications set context = json_set(coalesce(context, '{}'), '$.larkMessageId', ?, '$.larkBot', ?) where id = ?", messageId, bot ?? null, id);
+    await markPushed(app, id, "lark", messageId);
   });
 }
 /** The Feishu card sent for a notification, if any. */
-export function notificationCardOf(app: App, id: string) {
-  const r = one<{ m: string | null; b: string | null }>(app.db, "select json_extract(context, '$.larkMessageId') m, json_extract(context, '$.larkBot') b from notifications where id = ?", id);
+export async function notificationCardOf(app: App, id: string) {
+  const r = await one<{ m: string | null; b: string | null }>(app.db, "select json_extract(context, '$.larkMessageId') m, json_extract(context, '$.larkBot') b from notifications where id = ?", id);
   return r?.m ? { messageId: r.m, bot: r.b } : null;
 }
 
-export function markRead(app: App, id: string | undefined, userId: string) {
-  if (id) run(app.db, "update notifications set read_at = ? where id = ? and user_id = ?", now(), id, userId);
-  else run(app.db, "update notifications set read_at = ? where read_at is null and user_id = ?", now(), userId);
+export async function markRead(app: App, id: string | undefined, userId: string) {
+  if (id) await run(app.db, "update notifications set read_at = ? where id = ? and user_id = ?", now(), id, userId);
+  else await run(app.db, "update notifications set read_at = ? where read_at is null and user_id = ?", now(), userId);
 }

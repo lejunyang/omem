@@ -43,16 +43,16 @@ describe("完全访问", () => {
     expect(none.join("\n")).toContain("没有完全访问模式");
   });
 
-  it("only the owner turns it on, for a rule or a profile; an agent's edit keeps the owner's choice", () => {
-    const app = testApp();
+  it("only the owner turns it on, for a rule or a profile; an agent's edit keeps the owner's choice", async () => {
+    const app = await testApp();
     try {
       const rule = { name: "报警", description: "报警交给助手排查", enabled: true, conditions: { field: "chat.name", op: "contains", value: "报警" }, judge: "code", actions: [{ type: "agent", spec: "assistant", task: "排查", reply: "none", fullAccess: true }] } as never;
-      expect(() => saveRule(app, rule, "agent")).toThrow(/只能由本人/);
-      const saved = saveRule(app, rule, "user", OWNER);
-      const edited = saveRule(app, { ...(rule as object), id: saved.id, actions: [{ type: "agent", spec: "assistant", task: "排查得更细", reply: "none" }] } as never, "agent");
+      await expect(() => saveRule(app, rule, "agent")).rejects.toThrow(/只能由本人/);
+      const saved = await saveRule(app, rule, "user", OWNER);
+      const edited = await saveRule(app, { ...(rule as object), id: saved.id, actions: [{ type: "agent", spec: "assistant", task: "排查得更细", reply: "none" }] } as never, "agent");
       expect(edited.actions[0]).toMatchObject({ task: "排查得更细", fullAccess: true });
-      expect(() => saveRule(app, { ...(rule as object), id: saved.id, actions: [{ type: "agent", spec: "other", task: "x", reply: "none", fullAccess: true }] } as never, "agent")).toThrow(/只能由本人/);
-      expect(getRule(app, saved.id).actions[0]).toMatchObject({ fullAccess: true });
+      await expect(() => saveRule(app, { ...(rule as object), id: saved.id, actions: [{ type: "agent", spec: "other", task: "x", reply: "none", fullAccess: true }] } as never, "agent")).rejects.toThrow(/只能由本人/);
+      expect((await getRule(app, saved.id)).actions[0]).toMatchObject({ fullAccess: true });
 
       saveAgentSpec(app, { name: "investigator-x", description: "排查", prompt: "自己排查", fullAccess: true }, "agent");
       expect(readAgentSpec(app, "investigator-x").fullAccess).toBe(false);
@@ -63,29 +63,29 @@ describe("完全访问", () => {
   });
 
   it("a built-in role's switch covers the owner's own runs; guests follow the guest setting", async () => {
-    const app = testApp(); app.baseUrl = "http://127.0.0.1:1";
+    const app = await testApp(); app.baseUrl = "http://127.0.0.1:1";
     try {
-      const prep = (input: Partial<Parameters<typeof prepareRun>[1]> = {}) => prepareRun(app, { actor: { role: "assistant" }, spaceId: "personal", runId: null, ...input } as never).fullAccess;
-      expect(prep()).toBe(false);
+      const prep = async (input: Partial<Parameters<typeof prepareRun>[1]> = {}) => (await prepareRun(app, { actor: { role: "assistant" }, spaceId: "personal", runId: null, ...input } as never)).fullAccess;
+      expect(await prep()).toBe(false);
       setRoleFullAccess(app, "assistant", true);
-      expect(prep()).toBe(true);
+      expect(await prep()).toBe(true);
       const { addMember, createUser, personalSpaceId } = await import("../../../../src/core/users.ts");
-      createSpace(app, { id: "project", name: "项目 A" });
-      createUser(app, { id: "colleague", name: "小王" });
-      addMember(app, "project", "colleague");
-      expect(prep({ userId: "colleague", spaceId: "project" })).toBe(false);
-      expect(prep({ userId: "colleague", spaceId: personalSpaceId("colleague") })).toBe(false);
+      await createSpace(app, { id: "project", name: "项目 A" });
+      await createUser(app, { id: "colleague", name: "小王" });
+      await addMember(app, "project", "colleague");
+      expect(await prep({ userId: "colleague", spaceId: "project" })).toBe(false);
+      expect(await prep({ userId: "colleague", spaceId: personalSpaceId("colleague") })).toBe(false);
       // A rule's switch (or the guest setting) decides for its own runs.
-      expect(prep({ fullAccess: false })).toBe(false);
-      expect(prep({ reviewCheck: true })).toBe(false);
+      expect(await prep({ fullAccess: false })).toBe(false);
+      expect(await prep({ reviewCheck: true })).toBe(false);
       // Changing the role's tools keeps the switch.
       updateRoleMeta(app, "assistant", (m) => ({ ...m, tools: [...m.tools, "list_runs"] }), "user");
       expect(roleOverlay(app, "assistant").fullAccess).toBe(true);
       expect(() => setRoleFullAccess(app, "guest", true)).toThrow(/访客提问/);
-      expect(prepareRun(app, { actor: { role: "guest" }, spaceId: "personal", runId: null }).fullAccess).toBe(false);
-      expect(prepareRun(app, { actor: { role: "guest" }, spaceId: "personal", runId: null, fullAccess: true }).fullAccess).toBe(true);
+      expect((await prepareRun(app, { actor: { role: "guest" }, spaceId: "personal", runId: null })).fullAccess).toBe(false);
+      expect((await prepareRun(app, { actor: { role: "guest" }, spaceId: "personal", runId: null, fullAccess: true })).fullAccess).toBe(true);
       setRoleFullAccess(app, "assistant", false);
-      expect(prep()).toBe(false);
+      expect(await prep()).toBe(false);
     } finally { app.db.close(); }
   });
 });
@@ -111,14 +111,14 @@ it("covers backend mode and ACP writes for every role, sandbox and global select
 });
 
 it("uses the prepared global mode on an unboxed fake ACP", async () => {
-  const app = testApp();
+  const app = await testApp();
   app.baseUrl = "http://127.0.0.1:1";
   const profile = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: process.execPath,
     args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_LEGACY: "1" } });
   try {
     for (const mode of ["per-role", "sandboxed", "all"] as const) {
       app.config.agents.fullAccess = mode;
-      const prep = prepareRun(app, { actor: { role: "coder" }, profile, spaceId: "personal", runId: null });
+      const prep = await prepareRun(app, { actor: { role: "coder" }, profile, spaceId: "personal", runId: null });
       const handle = await openAcp(profile, { cwd: process.cwd(), modes: prep.modes, fullAccess: prep.fullAccess, acpWritable: prep.acpWritable });
       try {
         const res = await handle.prompt("check", () => {});
@@ -130,13 +130,13 @@ it("uses the prepared global mode on an unboxed fake ACP", async () => {
 
 
 it("enables only the selected ACP backend's mode for writable owner/member runs", async () => {
-  const app = testApp(); app.baseUrl = "http://127.0.0.1:1";
+  const app = await testApp(); app.baseUrl = "http://127.0.0.1:1";
   const profile = agentProfileSchema.parse({ id: "alias", source: "sample", transport: "acp", command: process.execPath,
     args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_LEGACY: "1" } });
   type Input = Partial<Parameters<typeof prepareRun>[1]>;
   try {
-    createSpace(app, { id: "project", name: "项目 A" });
-    createUser(app, { id: "member", name: "小林" }); addMember(app, "project", "member");
+    await createSpace(app, { id: "project", name: "项目 A" });
+    await createUser(app, { id: "member", name: "小林" }); await addMember(app, "project", "member");
     const cases: [Input, boolean][] = [
       [{}, true],
       [{ userId: "member", spaceId: "project" }, true],
@@ -156,9 +156,9 @@ it("enables only the selected ACP backend's mode for writable owner/member runs"
     for (const [input, expected] of cases) {
       const prep = () => prepareRun(app, { actor: { role: "coder" }, profile, spaceId: "personal", runId: null, ...input });
       app.config.agents.backendFullAccess = [];
-      const before = prep();
+      const before = await prep();
       app.config.agents.backendFullAccess = ["sample"];
-      const after = prep();
+      const after = await prep();
       try {
         expect(before.fullAccess).toBe(false);
         expect(after.fullAccess, JSON.stringify(input)).toBe(expected);
@@ -169,19 +169,19 @@ it("enables only the selected ACP backend's mode for writable owner/member runs"
         expect(after.tools).toEqual(before.tools);
         expect(after.workspace).toEqual(before.workspace);
         expect(after.isolation.box?.readOnly).toBe(before.isolation.box?.readOnly);
-        const context = (token: string) => {
-          const c = toolContextForToken(app, token)!;
+        const context = async (token: string) => {
+          const c = (await toolContextForToken(app, token))!;
           return { spaces: c.spaces, writable: c.writable, tools: c.tools, shadow: c.shadow, userId: c.userId };
         };
-        expect(context(after.token)).toEqual(context(before.token));
-      } finally { revokeToolToken(before.token); revokeToolToken(after.token); }
+        expect(await context(after.token)).toEqual(await context(before.token));
+      } finally { await revokeToolToken(before.token); await revokeToolToken(after.token); }
     }
-    const prepared = prepareRun(app, { actor: { role: "coder" }, profile, spaceId: "personal", runId: null });
+    const prepared = await prepareRun(app, { actor: { role: "coder" }, profile, spaceId: "personal", runId: null });
     const handle = await openAcp(profile, { cwd: process.cwd(), modes: prepared.modes, fullAccess: prepared.fullAccess, acpWritable: prepared.acpWritable });
     try {
       expect(JSON.parse((await handle.prompt("check", () => {})).text).mode).toBe("yolo");
-      expect(aiUsageText(profile, prepared.fullAccess ? "完全访问" : undefined)).toContain("完全访问");
-    } finally { handle.close(); revokeToolToken(prepared.token); }
+      expect(await aiUsageText(profile, prepared.fullAccess ? "完全访问" : undefined)).toContain("完全访问");
+    } finally { handle.close(); await revokeToolToken(prepared.token); }
   } finally { app.db.close(); }
 });
 
@@ -208,7 +208,7 @@ it("keeps session modes for roles and falls back to them when config options hav
 });
 
 it.each(["coder", "summarizer", "guest"] as const)("preserves config-only modes outside backend full access for %s", async role => {
-  const app = testApp(); app.baseUrl = "http://127.0.0.1:1";
+  const app = await testApp(); app.baseUrl = "http://127.0.0.1:1";
   const profile = agentProfileSchema.parse({ id: "config-mode", source: "sample", transport: "acp", command: process.execPath,
     args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_CONFIG_MODE: "1" } });
   app.config.agents.profiles = [profile]; app.config.agents.default = profile.id;

@@ -16,7 +16,7 @@ import { testApp } from "../../../helpers.ts";
  * where it starts, how a sync moves it, how older delegations are read, and the whole-range
  * operations it must not let take back commits that are not the delegation's.
  */
-let app: ReturnType<typeof testApp>, root: string, remote: string, path: string;
+let app: Awaited<ReturnType<typeof testApp>>, root: string, remote: string, path: string;
 const sh = (cwd: string, ...args: string[]) => {
   const r = git(cwd, args);
   if (!r.ok) throw new Error(r.stderr);
@@ -39,8 +39,8 @@ const advanceOrigin = (n: number, tag: string) => {
 };
 const noConflicts = async () => { throw new Error("unexpected conflict"); };
 
-beforeEach(() => {
-  app = testApp();
+beforeEach(async () => {
+  app = await testApp();
   root = join(app.home, "repo");
   remote = join(app.home, "remote.git");
   path = join(app.home, "work");
@@ -55,7 +55,7 @@ beforeEach(() => {
   sh(root, "push", "-q", "origin", "main", "release");
   sh(app.home, "clone", "-q", "-b", "release", remote, join(app.home, "other"));
   for (const [k, v] of [["user.name", "Other"], ["user.email", "other@example.com"], ["core.autocrlf", "false"]]) sh(join(app.home, "other"), "config", k, v);
-  createSpace(app, { id: "shop", name: "项目 A", kind: "repo", rootPath: root });
+  await createSpace(app, { id: "shop", name: "项目 A", kind: "repo", rootPath: root });
 }, 60000);
 // The Git calls are synchronous: give the worker's messages to Vitest a turn between tests.
 afterEach(async () => {
@@ -66,11 +66,11 @@ afterEach(async () => {
 
 /** A delegation on the existing release branch, worktree detached at the local branch's tip. */
 async function delegate(): Promise<{ id: string; wt: WorktreeRef }> {
-  const plan = await planBranch(getSpace(app, "shop"), "r1", { from: "release" }, hostRemote);
+  const plan = await planBranch(await getSpace(app, "shop"), "r1", { from: "release" }, hostRemote);
   sh(root, "worktree", "add", "-q", "--detach", path, plan.base);
   const wt: WorktreeRef = { space: "shop", path, branch: plan.branch, base: plan.base, start: plan.base, targetBranch: plan.branch, commits: true, ...(plan.diffBase ? { diffBase: plan.diffBase } : {}) };
-  const r = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "示例改动", input: { task: "改", taskMode: true } });
-  setRunOutput(app, r.id, { worktrees: [wt] });
+  const r = await createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "示例改动", input: { task: "改", taskMode: true } });
+  await setRunOutput(app, r.id, { worktrees: [wt] });
   return { id: r.id, wt };
 }
 
@@ -166,11 +166,11 @@ describe("whole-range operations take back only the delegation's commits", { tim
   it("refuses back-to-checkpoint-0 when the change since the base was pushed", async () => {
     const { id, wt } = await delegate();
     const mine = commit(path, "app.ts", "export const a = 2;\n", "mine");
-    recordCheckpoint(app, id, [wt], id, [], "第 1 轮");
-    expect(() => scheduleWorkRevert(app, id, [wt], { checkpoint: 0 }, "owner")).not.toThrow();
+    await recordCheckpoint(app, id, [wt], id, [], "第 1 轮");
+    await expect((() => scheduleWorkRevert(app, id, [wt], { checkpoint: 0 }, "owner"))()).resolves.not.toThrow();
     sh(path, "push", "-q", "origin", `${mine}:refs/heads/release`);
     sh(root, "fetch", "-q", "origin");
-    expect(() => scheduleWorkRevert(app, id, [wt], { checkpoint: 0 }, "owner")).toThrow(/按修改项回退/);
+    await expect(() => scheduleWorkRevert(app, id, [wt], { checkpoint: 0 }, "owner")).rejects.toThrow(/按修改项回退/);
   });
 });
 
@@ -184,25 +184,25 @@ describe("delegations from before the comparison base was recorded", { timeout: 
     sh(path, "merge", "-q", "--ff-only", ahead);
     const mine = commit(path, "app.ts", "export const a = 2;\n", "mine");
     sh(root, "update-ref", "refs/heads/release", mine);
-    const t = addTask(app, id, { title: "改", kind: "build", state: "coding" }, "coder");
-    updateTask(app, id, t.seq, { coderRun: id });
-    setRunOutput(app, id, { worktrees: [{ ...wt, start: stale, base: stale }] });
-    settleCodingRound(app, id, id, [{ ...wt, start: stale, base: stale }], 1);
+    const t = await addTask(app, id, { title: "改", kind: "build", state: "coding" }, "coder");
+    await updateTask(app, id, t.seq, { coderRun: id });
+    await setRunOutput(app, id, { worktrees: [{ ...wt, start: stale, base: stale }] });
+    await settleCodingRound(app, id, id, [{ ...wt, start: stale, base: stale }], 1);
     return { id, wt: { ...wt, start: stale, base: stale }, stale, ahead, mine, seq: t.seq };
   }
 
   it("reads the base where the branch meets origin and leaves pulled commits out of the task", async () => {
     const { id, wt, ahead, mine, seq } = await legacy();
-    const read = withDiffBase(app, id, wt);
+    const read = await withDiffBase(app, id, wt);
     expect(read.diffBase).toBe(ahead);
-    expect(getTask(app, id, seq).commits.shop).toEqual([mine]);
+    expect((await getTask(app, id, seq)).commits.shop).toEqual([mine]);
   });
 
   it("keeps the old start when origin already has a coding round", async () => {
     const { id, wt, mine } = await legacy();
     sh(path, "push", "-q", "origin", `${mine}:refs/heads/release`);
     sh(root, "fetch", "-q", "origin");
-    expect(withDiffBase(app, id, wt).diffBase).toBeUndefined();
+    expect((await withDiffBase(app, id, wt)).diffBase).toBeUndefined();
   });
 
   it("a new first round gives its task only the commits after its sync", async () => {
@@ -211,9 +211,9 @@ describe("delegations from before the comparison base was recorded", { timeout: 
     sh(path, "merge", "-q", "--ff-only", ahead);
     wt.syncHead = ahead;
     const mine = commit(path, "app.ts", "export const a = 2;\n", "mine");
-    const t = addTask(app, id, { title: "改", kind: "build", state: "coding" }, "coder");
-    updateTask(app, id, t.seq, { coderRun: id });
-    settleCodingRound(app, id, id, [wt], 1);
+    const t = await addTask(app, id, { title: "改", kind: "build", state: "coding" }, "coder");
+    await updateTask(app, id, t.seq, { coderRun: id });
+    await settleCodingRound(app, id, id, [wt], 1);
     const row = app.db.prepare("select commits from code_tasks where work_id = ?").get(id) as { commits: string };
     expect(JSON.parse(row.commits).shop).toEqual([mine]);
   });

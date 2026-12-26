@@ -1,3 +1,4 @@
+import { seqFlatMap } from "../../../../core/seq.ts";
 import type { App } from "../../../../core/app.ts";
 import type { RoleName } from "../../../../core/config.ts";
 import { one } from "../../../../core/db.ts";
@@ -38,15 +39,15 @@ export type Carried = {
  */
 export async function carried(app: App, c: RecallCase): Promise<Carried> {
   const own = c.agent ?? "assistant", spec = c.agent ? findAgentSpec(app, c.agent) : null;
-  const told = c.chat ? standingLessons(app, c.spaceId, c.userId, [own], true)
+  const told = c.chat ? await standingLessons(app, c.spaceId, c.userId, [own], true)
     : await lessonsOfTask(app, { role: spec ? "assistant" : own as RoleName, spec: spec ?? undefined, spaceId: c.spaceId, userId: c.userId, task: c.text });
-  const hits = await passiveRecall(app, { text: c.chat ? c.text : c.text.slice(0, ABOUT_CHARS), sourceSpaces: [c.spaceId], spaces: spacesWithCapability(app, c.userId, "memories.view"),
+  const hits = await passiveRecall(app, { text: c.chat ? c.text : c.text.slice(0, ABOUT_CHARS), sourceSpaces: [c.spaceId], spaces: await spacesWithCapability(app, c.userId, "memories.view"),
     userId: c.userId, spec: own, home: c.spaceId, exclude: new Set(told.ids) });
-  const want = [...new Set(c.want.flatMap(id => inForce(app, id) ?? []))];
+  const want = [...new Set(await seqFlatMap(c.want, async id => await inForce(app, id) ?? []))];
   return {
     id: c.id, want: c.want.length && !want.length ? null : want,
     told: { ids: told.ids, chars: formatLessons(told, true).length },
-    passive: { ids: hits.map(h => h.memory.id), chars: passiveBlock(hits, c.chat ? "这条消息" : "这次任务", true, app).length },
+    passive: { ids: hits.map(h => h.memory.id), chars: (await passiveBlock(hits, c.chat ? "这条消息" : "这次任务", true, app)).length },
   };
 }
 
@@ -86,4 +87,4 @@ export function scoreRecall(list: Carried[]): RecallScore {
 }
 
 /** Memories in force that have no vector: what comes with a message is chosen by vectors alone, so these never do. */
-export const unvectored = (app: App) => one<{ n: number }>(app.db, "select count(*) n from memories where status = 'active' and embedding is null")!.n;
+export const unvectored = async (app: App) => (await one<{ n: number }>(app.db, "select count(*) n from memories where status = 'active' and embedding is null"))!.n;

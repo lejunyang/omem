@@ -35,13 +35,13 @@ export async function devicesBehind(app: App, plan: Plan): Promise<string[]> {
 }
 
 /** Machines this one pulled from over SSH, without being paired: they cannot be asked. */
-export const unasked = (app: App) => {
+export const unasked = async (app: App) => {
   const paired = new Set(listPeers(app).map((p) => p.id));
-  return all<{ key: string }>(app.db, "select key from kv where key >= 'pull_since:' and key < 'pull_since;' order by key").map((r) => r.key.slice("pull_since:".length)).filter((h) => !paired.has(h));
+  return (await all<{ key: string }>(app.db, "select key from kv where key >= 'pull_since:' and key < 'pull_since;' order by key")).map((r) => r.key.slice("pull_since:".length)).filter((h) => !paired.has(h));
 };
 
 /** What going over to the history of another device's library would do here; `library`: a copy of theirs. Throws when there is nothing to go over to. */
-export function planSwitch(app: App, library: string): Plan {
+export async function planSwitch(app: App, library: string): Promise<Plan> {
   const apart = historiesApart(app.libraryDir, library);
   if (!apart) throw new Error("不用换：两边的历史是接得上的，照常拉取就行");
   if (apart.whose === "theirs") throw new Error("那台还是清理历史之前的，要在那台上换，不是这台");
@@ -49,7 +49,7 @@ export function planSwitch(app: App, library: string): Plan {
   const known = new Map(mine.flatMap((c) => { const n = became(c); return n ? [[c, n] as const] : []; }));
   const missing = gitText(library, ["cat-file", "--batch-check=%(objecttype)"], [...known.values()].join("\n")).split("\n").findIndex((l) => l !== "commit");
   if (missing >= 0) throw new Error(`那台的历史里缺 ${[...known.values()][missing].slice(0, 10)}，换不过去`);
-  const plan = findErased(app, app.libraryDir, { known }), tip = known.get(plan.history.head);
+  const plan = await findErased(app, app.libraryDir, { known }), tip = known.get(plan.history.head);
   if (tip && gitText(library, ["rev-parse", `${tip}^{tree}`]) !== plan.history.commits[plan.history.at.get(plan.history.head)!].tree)
     throw new Error("这台的页面里还有那边已经清掉的内容，说明那次删除还没在这台做完：先从那台拉取一次，等它擦掉，再来");
   return plan;

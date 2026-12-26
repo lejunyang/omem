@@ -1,9 +1,10 @@
+import { dbTurn } from "../../core/db.ts";
 import type { App, AppEvent } from "../../core/app.ts";
 import { extensions } from "../modules/extension-points.ts";
 
 declare module "../modules/extension-points.ts" {
   interface ExtensionPoints {
-    groupUserCount: (app: App, chatId: string, presence?: GroupPresence) => number | undefined;
+    groupUserCount: (app: App, chatId: string, presence?: GroupPresence) => number | undefined | Promise<number | undefined>;
     memberAddedEvents: typeof emitChannelEvents;
   }
 }
@@ -19,8 +20,8 @@ export function noteGroupUsers(app: App, chatId: string, users: string[], comple
   chats.set(chatId, { users: new Set([...(previous?.users ?? []), ...users]), complete: complete ?? previous?.complete });
 }
 
-export function groupUserCount(app: App, chatId: string) {
-  return extensions("groupUserCount")[0](app, chatId, presence.get(app)?.get(chatId));
+export async function groupUserCount(app: App, chatId: string) {
+  return await extensions("groupUserCount")[0](app, chatId, presence.get(app)?.get(chatId));
 }
 
 /** A channel event, with only the facts its source knows. */
@@ -105,10 +106,10 @@ export async function emitChannelEvents(app: App, events: ChannelEvent[]): Promi
     if (names.has(name)) continue;
     const listener = subscribe(app);
     names.add(name);
-    app.events.on("channel-events", listener);
+    app.events.on("channel-events", (a) => dbTurn(() => listener(a)));
     app.events.once("close", () => app.events.off("channel-events", listener));
   }
   const pending: Promise<void>[] = [];
-  app.events.emit("channel-events", { type: "channel-events", events } satisfies Batch, pending);
+  await app.events.emit("channel-events", { type: "channel-events", events } satisfies Batch, pending);
   await Promise.all(pending);
 }

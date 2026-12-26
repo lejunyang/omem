@@ -10,17 +10,17 @@ export type LoginDestination = { thread?: Thread; replyTo?: string; inThread?: b
 
 const isLark = (thread?: Thread) => thread?.channel === "lark" || thread?.channel.startsWith("lark:");
 
-export function loginDestination(app: App, where: LoginDestination) {
+export async function loginDestination(app: App, where: LoginDestination) {
   const thread = isLark(where.thread) ? where.thread : undefined;
   const [chatId] = (thread?.key ?? "").split("#");
   const bot = botOfChannel(thread?.channel);
-  const recipient = (thread ? where.senderId : undefined) ?? (bot === "main" ? larkOpenIdOf(app, where.userId)
-    : identitiesOf(app, where.userId).find(i => i.channel === thread?.channel && i.kind === "alias")?.external_id);
+  const recipient = (thread ? where.senderId : undefined) ?? (bot === "main" ? await larkOpenIdOf(app, where.userId)
+    : (await identitiesOf(app, where.userId)).find(i => i.channel === thread?.channel && i.kind === "alias")?.external_id);
   return { chatId, bot, recipient, group: !!chatId && (thread?.settings.group === true || !!where.inThread) };
 }
 
 export async function sendAiLoginStatus(app: App, where: LoginDestination, text: string) {
-  const { chatId, bot, recipient } = loginDestination(app, where);
+  const { chatId, bot, recipient } = await loginDestination(app, where);
   if (chatId) {
     await sendLark({ chatId, bot, replyTo: where.replyTo, inThread: where.inThread }, { text });
     return true;
@@ -32,7 +32,7 @@ export async function sendAiLoginStatus(app: App, where: LoginDestination, text:
 }
 
 export async function sendAiLoginCard(app: App, where: LoginDestination, name: string, text: string, reply: AccountLoginReply, meanwhile = false) {
-  const { chatId, bot, recipient, group } = loginDestination(app, where);
+  const { chatId, bot, recipient, group } = await loginDestination(app, where);
   const blocks: CardBlock[] = [{ markdown: text }];
   if (reply.code) blocks.push({ fields: [{ label: "设备码", value: reply.code }] });
   if (reply.url?.startsWith("https://")) blocks.push({ buttons: [{ text: "打开官方授权页", url: reply.url, style: "primary" }] });

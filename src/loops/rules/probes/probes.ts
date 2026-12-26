@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
-import { all, one, run } from "../../../core/db.ts";
+import { all, one, run, dbTurn } from "../../../core/db.ts";
 import { OWNER } from "../../../core/users.ts";
 import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
 import { runUser } from "../../../kernel/identity/run-subjects.ts";
@@ -59,8 +59,8 @@ export const probeInputSchema = z.object({
 export type ProbeInput = z.input<typeof probeInputSchema>;
 export type Probe = z.infer<typeof probeInputSchema> & { createdBy: string; createdAt: string; updatedAt: string; via?: string };
 
-export function listProbes(app: App): Probe[] {
-  return all<{ value: string }>(app.db, "select value from kv where key like ? order by key", `${KEY}%`).flatMap((r) => {
+export async function listProbes(app: App): Promise<Probe[]> {
+  return (await all<{ value: string }>(app.db, "select value from kv where key like ? order by key", `${KEY}%`)).flatMap((r) => {
     try {
       return [JSON.parse(r.value) as Probe];
     } catch {
@@ -69,8 +69,8 @@ export function listProbes(app: App): Probe[] {
   });
 }
 
-export function getProbe(app: App, probeName: string): Probe | null {
-  const row = one<{ value: string }>(app.db, "select value from kv where key = ?", KEY + probeName);
+export async function getProbe(app: App, probeName: string): Promise<Probe | null> {
+  const row = await one<{ value: string }>(app.db, "select value from kv where key = ?", KEY + probeName);
   try {
     return row ? (JSON.parse(row.value) as Probe) : null;
   } catch {
@@ -78,26 +78,26 @@ export function getProbe(app: App, probeName: string): Probe | null {
   }
 }
 
-export function requireProbe(app: App, probeName: string) {
-  const p = getProbe(app, probeName);
+export async function requireProbe(app: App, probeName: string) {
+  const p = await getProbe(app, probeName);
   if (!p) throw new HttpError(404, `没有叫「${probeName}」的预查`);
   return p;
 }
 
 /** Only the owner saves or changes a probe: its code runs on this machine. `via`: how it came (an accepted proposal). */
-export function saveProbe(app: App, input: ProbeInput, actor: string, via?: string): Probe {
+export async function saveProbe(app: App, input: ProbeInput, actor: string, via?: string): Promise<Probe> {
   if (actor !== OWNER) throw new HttpError(403, "预查只能由本人保存或修改：它的代码在这台机器上执行");
   const p = probeInputSchema.parse(input);
   runtimeCommand(p.runtime);
-  const before = getProbe(app, p.name);
+  const before = await getProbe(app, p.name);
   const saved: Probe = { ...p, createdBy: before?.createdBy ?? actor, createdAt: before?.createdAt ?? now(), updatedAt: now(), ...(via ?? before?.via ? { via: via ?? before?.via } : {}) };
-  run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", KEY + p.name, JSON.stringify(saved));
+  await run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", KEY + p.name, JSON.stringify(saved));
   return saved;
 }
 
-export function deleteProbe(app: App, probeName: string, actor: string) {
+export async function deleteProbe(app: App, probeName: string, actor: string) {
   if (actor !== OWNER) throw new HttpError(403, "预查只能由本人删除");
-  if (!run(app.db, "delete from kv where key = ?", KEY + probeName).changes) throw new HttpError(404, `没有叫「${probeName}」的预查`);
+  if (!(await run(app.db, "delete from kv where key = ?", KEY + probeName)).changes) throw new HttpError(404, `没有叫「${probeName}」的预查`);
 }
 
 /** What a probe's regex took from the first message it matched: the whole match ("0"), numbered and named groups. */
@@ -139,24 +139,24 @@ export type ProbeResult = {
  * regex is tried on (the triggering message, or a 关注's merged ones).
  */
 export async function runProbes(app: App, o: { names: string[]; event: Record<string, unknown>; texts: string[]; parentId?: string | null; spaceId: string; userId?: string; signal?: AbortSignal; title?: string }): Promise<ProbeResult[]> {
-  return Promise.all([...new Set(o.names)].map((n) => runOne(app, n, o)));
+  return Promise.all([...new Set(o.names)].map((n) => dbTurn(() => runOne(app, n, o))));
 }
 
 export const PROBE_NO_MATCH = "消息不匹配它的条件，没有执行";
 
 async function runOne(app: App, probeName: string, o: Parameters<typeof runProbes>[1]): Promise<ProbeResult> {
-  const p = getProbe(app, probeName);
+  const p = await getProbe(app, probeName);
   if (!p) return { name: probeName, description: "", skipped: "预查库里没有这个名字（可能被删了）", ok: false, output: "", ms: 0, direct: false };
   const m = matchProbe(p, o.texts);
   if (!m.matched) return { name: p.name, description: p.description, skipped: PROBE_NO_MATCH, ok: false, output: "", ms: 0, direct: p.direct };
   const event = { ...o.event, captures: m.captures };
-  const r = createRun(app, {
+  const r = await createRun(app, {
     kind: "probe",
     spaceId: o.spaceId,
     title: truncate(`预查「${p.name}」${o.title ? `：${o.title}` : ""}`, 80),
     input: { probe: p.name, runtime: p.runtime, timeoutSec: p.timeoutSec, captures: m.captures, matched: m.text ? truncate(m.text, 300) : null },
     parentId: o.parentId ?? null,
-    userId: o.userId ?? (o.parentId ? runUser(app, o.parentId) : hostAccount(app).userId),
+    userId: o.userId ?? (o.parentId ? await runUser(app, o.parentId) : (await hostAccount(app)).userId),
   });
   return execute(app, r, p, event, o.signal);
 }
@@ -181,8 +181,8 @@ async function runCode(app: App, at: { runId: string; spaceId: string; signal?: 
  * `whole`: takes an output longer than a run keeps (`outputLimit`); the run then has its beginning.
  */
 async function execute(app: App, r: Run, p: Probe, event: Record<string, unknown>, signal?: AbortSignal, whole?: { outputLimit: number; stdout: string }): Promise<ProbeResult> {
-  run(app.db, "update runs set status = 'running', started_at = ? where id = ? and status = 'queued'", now(), r.id);
-  app.emit({ type: "run", runId: r.id, status: "running" });
+  await run(app.db, "update runs set status = 'running', started_at = ? where id = ? and status = 'queued'", now(), r.id);
+  await app.emit({ type: "run", runId: r.id, status: "running" });
   const controller = new AbortController();
   const stop = () => controller.abort();
   signal?.addEventListener("abort", stop, { once: true });
@@ -193,17 +193,17 @@ async function execute(app: App, r: Run, p: Probe, event: Record<string, unknown
     if (whole) whole.stdout = out.stdout;
     const text = (ok ? out.stdout : out.stderr || out.stdout).trim();
     result = { name: p.name, description: p.description, ok, output: truncate(text, PROBE_TEXT_LIMIT), ms: out.ms, timedOut: out.timedOut, exitCode: out.code, direct: p.direct, runId: r.id };
-    setRunOutput(app, r.id, { exitCode: out.code, timedOut: out.timedOut, ms: out.ms, stdout: truncate(out.stdout, COMMAND_OUTPUT_LIMIT), stderr: out.stderr });
+    await setRunOutput(app, r.id, { exitCode: out.code, timedOut: out.timedOut, ms: out.ms, stdout: truncate(out.stdout, COMMAND_OUTPUT_LIMIT), stderr: out.stderr });
     const status = controller.signal.aborted ? "cancelled" : ok ? "done" : "failed";
-    addRunEvent(app, r.id, ok ? "status" : "error", ok ? { text: `预查完成（${out.ms} 毫秒）` } : { message: error });
-    run(app.db, "update runs set status = ?, error = ?, finished_at = ? where id = ?", status, error, now(), r.id);
-    app.emit({ type: "run", runId: r.id, status });
+    await addRunEvent(app, r.id, ok ? "status" : "error", ok ? { text: `预查完成（${out.ms} 毫秒）` } : { message: error });
+    await run(app.db, "update runs set status = ?, error = ?, finished_at = ? where id = ?", status, error, now(), r.id);
+    await app.emit({ type: "run", runId: r.id, status });
   } catch (e) {
     const message = (e as Error).message;
     result = { name: p.name, description: p.description, ok: false, output: truncate(message, 500), ms: 0, direct: p.direct, runId: r.id };
-    addRunEvent(app, r.id, "error", { message });
-    run(app.db, "update runs set status = 'failed', error = ?, finished_at = ? where id = ?", message, now(), r.id);
-    app.emit({ type: "run", runId: r.id, status: "failed" });
+    await addRunEvent(app, r.id, "error", { message });
+    await run(app.db, "update runs set status = 'failed', error = ?, finished_at = ? where id = ?", message, now(), r.id);
+    await app.emit({ type: "run", runId: r.id, status: "failed" });
   } finally {
     signal?.removeEventListener("abort", stop);
     untrack();
@@ -218,13 +218,13 @@ export function orphanProbe(r: Run) {
 
 /** Try a probe (saved or not yet) on a sample event: what it prints and how long it took. Owner only, checked by the caller. */
 export async function tryProbe(app: App, input: ProbeInput, event: Record<string, unknown>, texts: string[]) {
-  const { userId, spaceId } = hostAccount(app);
+  const { userId, spaceId } = await hostAccount(app);
   const p = { ...probeInputSchema.parse(input), createdBy: userId, createdAt: now(), updatedAt: now() } satisfies Probe;
   const m = matchProbe(p, texts);
   if (!m.matched) return { matched: false, captures: {}, ok: false, output: "", stderr: "", exitCode: null, timedOut: false, ms: 0, runId: null };
-  const r = createRun(app, { kind: "probe", spaceId, title: truncate(`试跑预查「${p.name}」`, 80), input: { probe: p.name, runtime: p.runtime, timeoutSec: p.timeoutSec, captures: m.captures, trial: true }, userId });
+  const r = await createRun(app, { kind: "probe", spaceId, title: truncate(`试跑预查「${p.name}」`, 80), input: { probe: p.name, runtime: p.runtime, timeoutSec: p.timeoutSec, captures: m.captures, trial: true }, userId });
   const res = await execute(app, r, p, { ...event, captures: m.captures });
-  const out = getRun(app, r.id).output as { stdout?: string; stderr?: string };
+  const out = (await getRun(app, r.id)).output as { stdout?: string; stderr?: string };
   return { matched: true, captures: m.captures, ok: res.ok, output: out.stdout ?? "", stderr: out.stderr ?? "", exitCode: res.exitCode ?? null, timedOut: !!res.timedOut, ms: res.ms, runId: r.id };
 }
 
@@ -241,24 +241,24 @@ const timed = (args: ScriptArgs, via: ScriptTry["via"] = "wake") => ({ kind: "wa
 
 /** One of a wake's repeated checks, inside the wake's own run. `match` is about messages: not looked at here. */
 export async function checkProbe(app: App, probeName: string, args: ScriptArgs, at: { runId: string; spaceId: string; signal?: AbortSignal }): Promise<ScriptRun> {
-  const { out, ok, error } = await runCode(app, at, requireProbe(app, probeName), timed(args));
+  const { out, ok, error } = await runCode(app, at, await requireProbe(app, probeName), timed(args));
   return { ok, output: out.stdout.trim(), ms: out.ms, ...(error ? { error } : {}) };
 }
 
 /** One run of it as a probe run of its own: the check made while a wake is being set, a metric's numbers. */
 export async function tryProbeOnce(app: App, probeName: string, args: ScriptArgs, at: ScriptTry): Promise<ScriptRun & { runId: string }> {
-  const p = requireProbe(app, probeName);
-  const r = createRun(app, { kind: "probe", spaceId: at.spaceId, title: truncate(at.title, 80), input: { probe: p.name, runtime: p.runtime, timeoutSec: p.timeoutSec, args }, parentId: at.parentId, userId: at.userId });
+  const p = await requireProbe(app, probeName);
+  const r = await createRun(app, { kind: "probe", spaceId: at.spaceId, title: truncate(at.title, 80), input: { probe: p.name, runtime: p.runtime, timeoutSec: p.timeoutSec, args }, parentId: at.parentId, userId: at.userId });
   const whole = { outputLimit: at.outputLimit ?? COMMAND_OUTPUT_LIMIT, stdout: "" };
   const result = await execute(app, r, p, timed(args, at.via), undefined, whole);
-  return { ok: result.ok, output: whole.stdout.trim(), ms: result.ms, runId: r.id, ...(result.ok ? {} : { error: getRun(app, r.id).error ?? "没有跑成" }) };
+  return { ok: result.ok, output: whole.stdout.trim(), ms: result.ms, runId: r.id, ...(result.ok ? {} : { error: (await getRun(app, r.id)).error ?? "没有跑成" }) };
 }
 
 // ------------------------------------------------------------------ proposals
 
 /** A proposal the owner has not answered: a wake may already wait on the script (`on_script`). */
 const PROPOSED = "rule-probe-proposed:";
-export const probeProposed = (app: App, probeName: string) => !!one(app.db, "select 1 from kv where key = ?", PROPOSED + probeName);
+export const probeProposed = async (app: App, probeName: string) => !!await one(app.db, "select 1 from kv where key = ?", PROPOSED + probeName);
 
 export const proposalSchema = z.object({
   name,
@@ -290,13 +290,13 @@ export function registerProbeProposalChannel(module: string, channel: ProbePropo
 /** `propose_probe`: the assistant suggests a probe; the owner gets a card with all its code. */
 export async function proposeProbe(app: App, from: { runId: string | null; conversationId?: string | null }, raw: unknown) {
   const { base: _, ...asked } = proposalSchema.parse(raw);
-  const known = getProbe(app, asked.name);
+  const known = await getProbe(app, asked.name);
   // What a change does not mention stays as it was saved.
   const p: Proposal = known && asked.replace ? { ...asked, match: asked.match ?? known.match, timeout_sec: asked.timeout_sec ?? known.timeoutSec, direct: asked.direct ?? known.direct, base: known.updatedAt } : asked;
   if (known && !p.replace) throw new HttpError(409, `预查库里已经有「${p.name}」：换个名字；要改它的代码，传 replace: true`);
   if (!known && p.replace) throw new HttpError(404, `预查库里没有「${p.name}」，新的不用传 replace`);
   const { fingerprint, mayPropose } = await import("../../../context/items/choices.ts");
-  const may = mayPropose(app, OWNER, "probe", fingerprint(p.name));
+  const may = await mayPropose(app, OWNER, "probe", fingerprint(p.name));
   if (!may.ok) throw new HttpError(409, `不再提这个预查：${may.why}`);
   // Checked before it reaches the owner: a proposal that cannot be saved is no proposal.
   probeInputSchema.parse({ ...p, timeoutSec: p.timeout_sec });
@@ -304,24 +304,24 @@ export async function proposeProbe(app: App, from: { runId: string | null; conve
   const channel = probeProposalChannel();
   if (!channel) throw new HttpError(400, "主机器人还不知道你是谁，没法发只给你看的卡片");
   const sent = await channel.send(app, from, p);
-  if (!known) run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", PROPOSED + p.name, now());
-  if (from.runId) addRunEvent(app, from.runId, "status", { text: `提议了预查「${p.name}」，等本人在卡片上决定` });
+  if (!known) await run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", PROPOSED + p.name, now());
+  if (from.runId) await addRunEvent(app, from.runId, "status", { text: `提议了预查「${p.name}」，等本人在卡片上决定` });
   return `已把预查「${p.name}」连同完整代码发给本人（${sent.inGroup ? "群里只有本人看得到的卡片" : "私聊卡片"}）。本人点“保存”后${known ? "才换成新代码，之前照旧代码跑；点“不要”就保留旧的" : "它才进预查库；点“不要”以后不再提同名的。要靠它定时查的，现在就可以用 wake 的 on_script 设上，保存以后开始查"}。`;
 }
 
 /** The owner pressed 保存 or 不要 on a proposal card (lark-actions.ts). Returns the card to show instead. */
-export function decideProposal(app: App, payload: { proposal: Proposal }, act: string, by: string): ProposalDecision {
+export async function decideProposal(app: App, payload: { proposal: Proposal }, act: string, by: string): Promise<ProposalDecision> {
   const p = proposalSchema.parse(payload.proposal);
   const at = now();
-  run(app.db, "delete from kv where key = ?", PROPOSED + p.name);
-  if (act === "save" && p.base && getProbe(app, p.name)?.updatedAt !== p.base)
+  await run(app.db, "delete from kv where key = ?", PROPOSED + p.name);
+  if (act === "save" && p.base && (await getProbe(app, p.name))?.updatedAt !== p.base)
     return { saved: false, by, at, note: "提出以后这个脚本又改过或删了，没有覆盖；要用这版就让助手重新提" };
   if (act === "save") {
-    saveProbe(app, { name: p.name, description: p.description, match: p.match, runtime: p.runtime, code: p.code, timeoutSec: p.timeout_sec, direct: p.direct }, OWNER, "proposal");
+    await saveProbe(app, { name: p.name, description: p.description, match: p.match, runtime: p.runtime, code: p.code, timeoutSec: p.timeout_sec, direct: p.direct }, OWNER, "proposal");
     return { saved: true, by, at, note: p.replace ? "已换成新代码" : "已进预查库" };
   }
   if (p.replace) return { saved: false, by, at, note: "保留原来的代码" };
-  recordChoice(app, { userId: OWNER, kind: "probe", target: fingerprint(p.name), choice: "drop", via: "lark-card", reason: truncate(p.description, 200) });
+  await recordChoice(app, { userId: OWNER, kind: "probe", target: fingerprint(p.name), choice: "drop", via: "lark-card", reason: truncate(p.description, 200) });
   return { saved: false, by, at, note: "以后不再提同名的预查" };
 }
 

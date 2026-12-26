@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { App } from "../../core/app.ts";
-import { all, one, run, withinTx } from "../../core/db.ts";
+import { all, one, run, withinTx, dbTurn } from "../../core/db.ts";
 import { git, gitAsync } from "../../core/git.ts";
 import { findSpace } from "../../core/spaces.ts";
 import { getRun } from "../../kernel/agent/run/runs.ts";
@@ -25,17 +25,17 @@ type Observation = { at: string; outcome: string; keys: string };
 type TargetKey = { space: string; branch: string | null; commits: string[] };
 const signalOf = (d: FlowStage) => typeof d.done === "object" && "signal" in d.done ? d.done.signal : null;
 
-function lastCheck(app: App, itemId: string, stageId: string, type: string, since: string) {
+async function lastCheck(app: App, itemId: string, stageId: string, type: string, since: string) {
   return one<Observation>(app.db, "select at,outcome,keys from flow_signals where item_id=? and stage_id=? and type=? and at>=? order by id desc limit 1", itemId, stageId, type, since);
 }
-export function waitingSignal(app: App, itemId: string, d: FlowStage) {
+export async function waitingSignal(app: App, itemId: string, d: FlowStage) {
   const type = signalOf(d);
   if (!type) return undefined;
-  const s = getStage(app, itemId, d.id);
-  if (s.state !== "doing" || itemFlow(app, itemId)?.endedAt) return undefined;
-  if (type.includes(":")) return { ...pluginSignalWaiting(app, s, type), ...signalIdentity(type) };
-  const last = lastCheck(app, itemId, d.id, type, s.enteredAt ?? s.since);
-  return { type, ...signalIdentity(type), checkedAt: last?.at ?? null, note: last?.outcome ?? describeStage(d).done };
+  const s = await getStage(app, itemId, d.id);
+  if (s.state !== "doing" || (await itemFlow(app, itemId))?.endedAt) return undefined;
+  if (type.includes(":")) return { ...await pluginSignalWaiting(app, s, type), ...signalIdentity(type) };
+  const last = await lastCheck(app, itemId, d.id, type, s.enteredAt ?? s.since);
+  return { type, ...signalIdentity(type), checkedAt: last?.at ?? null, note: last?.outcome ?? (await describeStage(d)).done };
 }
 
 /** How many commits after the application are looked at for the one the patch went into. */
@@ -71,7 +71,7 @@ async function patchCommit(path: string, base: string, tip: string, patch: strin
 }
 
 export async function commitsOf(app: App, rootId: string, latestId: string, target: Omit<AppliedTarget, "path">, path: string): Promise<string[]> {
-  const root = getRun(app, rootId), latest = getRun(app, latestId);
+  const root = await getRun(app, rootId), latest = await getRun(app, latestId);
   const wt = (root.output.worktrees as WorktreeRef[] | undefined)?.find((w) => w.space === target.space);
   if (target.head) return /^[a-f0-9]{40,64}$/.test(target.head) ? [target.head] : [];
   // Older branch confirmations already recorded the exact pushed head; never follow a later branch tip.
@@ -84,7 +84,7 @@ export async function commitsOf(app: App, rootId: string, latestId: string, targ
   const tip = target.branch && await gitAsync(path, ["rev-parse", "--verify", `refs/heads/${target.branch}^{commit}`], { timeoutMs: 15_000 });
   const base = target.base ?? (wt?.commits ? wt.diffBase : wt?.syncHead) ?? wt?.start ?? wt?.base;
   if (!tip || !tip.ok || !base) return [];
-  const patch = codePatches(app, latestId, { storedOnly: true }).find((p) => p.space === target.space)?.patch;
+  const patch = (await codePatches(app, latestId, { storedOnly: true })).find((p) => p.space === target.space)?.patch;
   if (patch?.trim()) return patchCommit(path, base, tip.stdout.trim(), patch);
   // A sync-only application fast-forwards real commits without a patch.
   return wt?.syncHead && (await gitAsync(path, ["merge-base", "--is-ancestor", wt.syncHead, tip.stdout.trim()], { timeoutMs: 15_000 })).ok ? [wt.syncHead] : [];
@@ -125,15 +125,15 @@ async function contained(path: string, commits: string[], refs: string[]) {
 async function refreshRemote(app: App, path: string, remotes: string[], defaultNeeded: boolean, branch?: string) {
   const common = git(path, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).stdout.trim();
   const key = `flow-git-checked:${createHash("sha256").update(common).digest("hex")}`;
-  const previous = one<{ value: string }>(app.db, "select value from kv where key=?", key)?.value;
+  const previous = (await one<{ value: string }>(app.db, "select value from kv where key=?", key))?.value;
   if (previous && Date.now() - Date.parse(previous) < 600_000) return;
-  run(app.db, "insert or replace into kv(key,value) values(?,?)", key, new Date().toISOString());
+  await run(app.db, "insert or replace into kv(key,value) values(?,?)", key, new Date().toISOString());
   const cursorKey = key.replace("flow-git-checked:", "flow-git-next-remote:");
-  const savedCursor = Number(one<{ value: string }>(app.db, "select value from kv where key=?", cursorKey)?.value ?? 0);
+  const savedCursor = Number((await one<{ value: string }>(app.db, "select value from kv where key=?", cursorKey))?.value ?? 0);
   const cursor = Number.isSafeInteger(savedCursor) && savedCursor >= 0 ? savedCursor : 0;
   const ordered = [...remotes].sort((a, b) => Number(b === "origin") - Number(a === "origin") || a.localeCompare(b));
   const remote = ordered[cursor % ordered.length];
-  run(app.db, "insert or replace into kv(key,value) values(?,?)", cursorKey, String(cursor + 1));
+  await run(app.db, "insert or replace into kv(key,value) values(?,?)", cursorKey, String(cursor + 1));
   // One command, one remote per repository per interval. Multiple remotes take turns.
   await gitAsync(path, ["fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--", remote,
     branch ? `+refs/heads/${branch}:refs/remotes/${remote}/${branch}` : `+refs/heads/*:refs/remotes/${remote}/*`, ...(defaultNeeded ? [`+HEAD:refs/flow-signals/${remote}/HEAD`] : [])], { timeoutMs: 15_000 });
@@ -151,7 +151,7 @@ export function checkGitSignals(app: App): Promise<void> {
   const active = checks.get(app);
   if (active) return active;
   const check = checkStageGitSignals(app)
-    .then(() => consumerActive("commit-claim") ? checkUnclaimedCommits(app) : undefined).finally(() => { checks.delete(app); });
+    .then(() => dbTurn(() => consumerActive("commit-claim") ? checkUnclaimedCommits(app) : undefined)).finally(() => { checks.delete(app); });
   checks.set(app, check);
   return check;
 }
@@ -160,14 +160,14 @@ export function checkStageGitSignals(app: App): Promise<void> {
   if (!contextActive("flows")) return Promise.resolve();
   const active = stageChecks.get(app);
   if (active) return active;
-  const check = checkNow(app).finally(() => { stageChecks.delete(app); });
+  const check = dbTurn(() => checkNow(app)).finally(() => { stageChecks.delete(app); });
   stageChecks.set(app, check);
   return check;
 }
 async function checkNow(app: App) {
   // Piggyback on patrol/repository checks; no timer or projection is needed.
-  run(app.db, "delete from flow_signals where at<?", new Date(Date.now() - 30 * 86400_000).toISOString());
-  const rows = all<{ item_id: string; stage_id: string; signal: string }>(app.db, `select s.item_id,s.stage_id,
+  await run(app.db, "delete from flow_signals where at<?", new Date(Date.now() - 30 * 86400_000).toISOString());
+  const rows = await all<{ item_id: string; stage_id: string; signal: string }>(app.db, `select s.item_id,s.stage_id,
     json_extract(d.value,'$.done.signal') as signal from item_stages s join item_flows f on f.item_id=s.item_id,
     json_each(f.definition,'$.stages') d where s.state='doing' and f.ended_at is null and json_extract(d.value,'$.id')=s.stage_id
     and json_extract(d.value,'$.done.signal') is not null order by s.item_id,s.stage_id`);
@@ -175,47 +175,47 @@ async function checkNow(app: App) {
   for (const row of rows) {
     if (row.signal.includes(":")) continue;
     const { item_id: itemId, stage_id: stageId } = row;
-    const f = itemFlow(app, itemId);
+    const f = await itemFlow(app, itemId);
     if (!f || f.endedAt) continue;
     const d = f.definition.stages.find((s) => s.id === stageId);
     if (!d) continue;
     const type = signalOf(d);
     if (!type) continue;
-    const s = getStage(app, itemId, stageId), since = s.enteredAt ?? s.since;
+    const s = await getStage(app, itemId, stageId), since = s.enteredAt ?? s.since;
     if (s.state !== "doing") continue;
     if (type !== "git.pushed" && type !== "git.merged") continue;
     const checked = await inspectGitSignal(app, itemId, type);
     const { object, note, evidence } = checked;
-    const currentFlow = itemFlow(app, itemId);
+    const currentFlow = await itemFlow(app, itemId);
     if (!currentFlow || currentFlow.endedAt || currentFlow.startedAt !== f.startedAt) continue;
-    const current = getStage(app, itemId, stageId);
+    const current = await getStage(app, itemId, stageId);
     if (current.state !== "doing" || current.attempt !== s.attempt || current.enteredAt !== s.enteredAt) continue;
-    if (checked.ready && !await completeBySignal(app, itemId, stageId, note, evidence, { startedAt: f.startedAt, attempt: s.attempt, enteredAt: s.enteredAt, type, work: object!.ref, current: () => findObject(app, getItem(app, itemId), "code-work")?.link === object!.link })) continue;
-    recordGitSignal(app, itemId, stageId, type, since, checked);
+    if (checked.ready && !await completeBySignal(app, itemId, stageId, note, evidence, { startedAt: f.startedAt, attempt: s.attempt, enteredAt: s.enteredAt, type, work: object!.ref, current: async () => (await findObject(app, await getItem(app, itemId), "code-work"))?.link === object!.link })) continue;
+    await recordGitSignal(app, itemId, stageId, type, since, checked);
   }
 }
 
-export function recordGitSignal(app: App, itemId: string, stageId: string, type: GitSignal, since: string, { keys, note }: Awaited<ReturnType<typeof inspectGitSignal>>) {
-  withinTx(app.db, () => {
-    const encoded = JSON.stringify(keys), last = lastCheck(app, itemId, stageId, type, since);
-    if (last?.outcome !== note || last.keys !== encoded) run(app.db, "insert into flow_signals(at,type,keys,item_id,stage_id,outcome) values(?,?,?,?,?,?)", new Date().toISOString(), type, encoded, itemId, stageId, note);
+export async function recordGitSignal(app: App, itemId: string, stageId: string, type: GitSignal, since: string, { keys, note }: Awaited<ReturnType<typeof inspectGitSignal>>) {
+  await withinTx(app.db, async () => {
+    const encoded = JSON.stringify(keys), last = await lastCheck(app, itemId, stageId, type, since);
+    if (last?.outcome !== note || last.keys !== encoded) await run(app.db, "insert into flow_signals(at,type,keys,item_id,stage_id,outcome) values(?,?,?,?,?,?)", new Date().toISOString(), type, encoded, itemId, stageId, note);
   });
 }
 
 export async function inspectGitSignal(app: App, itemId: string, type: GitSignal, fetch = true) {
-  const object = findObject(app, getItem(app, itemId), "code-work");
+  const object = await findObject(app, await getItem(app, itemId), "code-work");
   const keys: TargetKey[] = [], missing: string[] = [], evidence: string[] = [];
   if (!object) return { object, keys, note: "没有关联的编码交办，继续等本人", evidence, ready: false };
-  const rootId = object.ref.slice("code-work:".length), root = getRun(app, rootId);
-  const latestId = object.link.slice("#/runs/".length), latest = getRun(app, latestId);
+  const rootId = object.ref.slice("code-work:".length), root = await getRun(app, rootId);
+  const latestId = object.link.slice("#/runs/".length), latest = await getRun(app, latestId);
   const applied = root.output.appliedAt ? root : latest.output.appliedAt ? latest : null;
   const worktrees = (root.output.worktrees ?? []) as WorktreeRef[];
-  const heads = !applied && object.done ? listCheckpoints(app, rootId).findLast(checkpoint => checkpoint.by === latestId)?.heads : undefined;
+  const heads = !applied && object.done ? (await listCheckpoints(app, rootId)).findLast(checkpoint => checkpoint.by === latestId)?.heads : undefined;
   const branches = worktrees.filter(wt => wt.commits && wt.branch);
   const checkedRepos = (latest.output.repos ?? []) as { space: string; check?: { commit?: string } }[];
   const checkedBranches = !applied && object.done ? branches.map(wt => ({ space: wt.space, branch: wt.branch!, head: heads?.[wt.space] ?? checkedRepos.find(repo => repo.space === wt.space)?.check?.commit })) : [];
   // A batch pushed while the work goes on (code-delivery.ts) is what the owner asked to see on the remote.
-  const delivered = !applied && type === "git.pushed" ? workState(app, rootId).delivered?.at(-1)?.branches : undefined;
+  const delivered = !applied && type === "git.pushed" ? (await workState(app, rootId)).delivered?.at(-1)?.branches : undefined;
   // The owner pushed the branch themselves (code-branch.ts settles the work as pushed outside): nothing
   // was applied through omem, and the heads seen on the remote then are what to look for.
   const outside = applied && !applied.output.appliedTo ? [...new Map(((applied.output.pushed ?? []) as { space: string; branch: string | null; head?: string }[])
@@ -225,7 +225,7 @@ export async function inspectGitSignal(app: App, itemId: string, type: GitSignal
   evidence.push(rootId, ...(latestId !== rootId ? [latestId] : []));
   if (!targets.length) return { object, keys, note: "编码交办还没应用到仓库，继续等本人", evidence, ready: false };
   for (const target of targets) {
-    const path = findSpace(app, target.space)?.rootPath;
+    const path = (await findSpace(app, target.space))?.rootPath;
     if (!path || !existsSync(path)) { keys.push({ space: target.space, branch: target.branch, commits: [] }); missing.push(`${target.space}：本机没有仓库`); continue; }
     const commits = await commitsOf(app, rootId, latestId, target, path);
     keys.push({ space: target.space, branch: target.branch, commits });

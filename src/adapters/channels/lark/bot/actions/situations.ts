@@ -1,5 +1,5 @@
 import { addMessage, findThread } from "../../../../../kernel/agent/session/threads.ts";
-import { run } from "../../../../../core/db.ts";
+import { run, dbTurn } from "../../../../../core/db.ts";
 import { canWrite } from "../../../../../core/users.ts";
 import { hostAccount } from "../../../../../kernel/identity/space-jobs.ts";
 import { extensions } from "../../../../../kernel/modules/extension-points.ts";
@@ -22,7 +22,7 @@ async function handleDraft(context: CardActionContext) {
 
 async function decideDraft(context: CardActionContext) {
   const { app, inter, operator, value, opName } = context;
-  const choice = takeDraft(app, inter, value?.action, operator);
+  const choice = await takeDraft(app, inter, value?.action, operator);
   if (!choice) return { toast: { type: "warning", content: "草稿已更新或已处理，请查看最新内容" } };
   const p = inter.payload as DraftPayload;
   if (choice === "send") {
@@ -32,45 +32,45 @@ async function decideDraft(context: CardActionContext) {
         const { situationOfRun, situationOfGuestRun, situationChatScope, situationSendError, situationQuestionOfRun } = await import("../../../../../loops/situations/chat.ts");
         const { getContext } = await import("../../../../../loops/intake/listen.ts");
         const { recordSituationMark } = await import("../../../../../loops/situations/marks.ts");
-        const owner = hostAccount(app).userId;
-        const situation = situationOfRun(app, inter.runId, owner) ?? situationOfGuestRun(app, inter.runId);
-        if (!situation || !situationChatScope(app, situation, true).chats.includes(p.situationChat) ||
-            getContext(app, situation.contextId)?.knobs.reply !== "draft" || p.target.userId ||
+        const owner = (await hostAccount(app)).userId;
+        const situation = await situationOfRun(app, inter.runId, owner) ?? await situationOfGuestRun(app, inter.runId);
+        if (!situation || !(await situationChatScope(app, situation, true)).chats.includes(p.situationChat) ||
+            (await getContext(app, situation.contextId))?.knobs.reply !== "draft" || p.target.userId ||
             (p.target.chatId && p.target.chatId !== p.situationChat))
           throw new Error("这一次的群或回复档已改，请不要发这条草稿");
         const route = extensions("situationReply")[0];
-        if (p.target.replyTo && !situationQuestionOfRun(app, inter.runId, p.target.replyTo) && route?.otherTarget(app, situation.contextId, p.situationChat, p.target.replyTo))
+        if (p.target.replyTo && !await situationQuestionOfRun(app, inter.runId, p.target.replyTo) && await route?.otherTarget(app, situation.contextId, p.situationChat, p.target.replyTo))
           throw new Error("原消息在找别人，这张草稿已失效");
-        const member = route?.member(app, situation.contextId);
-        const expected = member ? larkOpenIdOf(app, member) : larkOwnerOpenId(app, inter.bot);
+        const member = await route?.member(app, situation.contextId);
+        const expected = member ? await larkOpenIdOf(app, member) : larkOwnerOpenId(app, inter.bot);
         if (!expected || inter.allowed.length !== 1 || inter.allowed[0] !== expected ||
             (p.reviewerId && p.reviewerId !== (member ?? owner)) ||
-            (member && (context.operatorUser() !== member || !canWrite(app, member, situation.spaceId))))
+            (member && (await context.operatorUser() !== member || !await canWrite(app, member, situation.spaceId))))
           throw new Error("确认人或授权已变，这张草稿已失效");
         retry = true;
         const sent = await deliverLark({ ...p.target, onReplyGone: "fail" }, p.content, p.delivery).catch(error => { throw situationSendError(error); });
         retry = false;
-        void extensions("groupStepsRelease")[0]?.(app, situation.id).catch((e: Error) => console.warn(`[omem] 下一步按钮没有发到群里：${e.message}`));
+        void dbTurn(() => extensions("groupStepsRelease")[0]?.(app, situation.id)).catch((e: Error) => console.warn(`[omem] 下一步按钮没有发到群里：${e.message}`));
         try {
-          recordSituationMark(app, situation, "first-response", { by: "bot", messageId: sent.messageId, elapsedMs: Date.now() - Date.parse(situation.startedAt) }, inter.runId);
+          await recordSituationMark(app, situation, "first-response", { by: "bot", messageId: sent.messageId, elapsedMs: Date.now() - Date.parse(situation.startedAt) }, inter.runId);
         } catch (e) { console.warn("[omem] 草稿已发出，记录首次回应失败", e); }
       } else {
-        const stop = inter.runId && ownReplyStop(app, getRun(app, inter.runId));
+        const stop = inter.runId && await ownReplyStop(app, await getRun(app, inter.runId));
         if (stop) throw new Error(stop);
         await deliverLark(p.target, p.content, p.delivery);
       }
     } catch (e) {
       // A failed delivery may be retried. A stale target or revoked permission may not.
-      if (retry) run(app.db, "update card_interactions set status='open',handled_at=null,handled_by=null where id=? and status='done'", inter.id);
-      else run(app.db, "update card_interactions set status='expired' where id=? and status='done'", inter.id);
+      if (retry) await run(app.db, "update card_interactions set status='open',handled_at=null,handled_by=null where id=? and status='done'", inter.id);
+      else await run(app.db, "update card_interactions set status='expired' where id=? and status='done'", inter.id);
       return { toast: { type: "error", content: `没有发出去：${(e as Error).message}`.slice(0, 80) } };
     }
   }
-  if (inter.conversationId && findThread(app, inter.conversationId))
+  if (inter.conversationId && await findThread(app, inter.conversationId))
   {
     // A rule working for a member sends its drafts to that member (tools.ts larkPost): say who decided.
     const who = opName || "本人";
-    addMessage(app, inter.conversationId, "assistant", choice === "send" ? `（${who}确认，草稿已发出）` : `（${who}决定不发这条草稿）`, null, { command: true });
+    await addMessage(app, inter.conversationId, "assistant", choice === "send" ? `（${who}确认，草稿已发出）` : `（${who}决定不发这条草稿）`, null, { command: true });
   }
   // The new card goes back in the callback response, like the other cards here: an API update made
   // while the callback is still open does not reliably replace what the clicker sees.

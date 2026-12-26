@@ -70,9 +70,9 @@ export async function doubaoSendStatus(app: App) {
 }
 
 /** Who a Feishu id (lark-cli's or the bot's open_id) is, with the email and user_id omem knows. */
-export function recipientOf(app: App, id: string | null, name: string, chatId: string | null): DoubaoRecipient {
+export async function recipientOf(app: App, id: string | null, name: string, chatId: string | null): Promise<DoubaoRecipient> {
   const p = id
-    ? one<{ name: string; email: string | null; cli_open_id: string | null; user_id: string | null }>(app.db, "select name, email, cli_open_id, user_id from lark_people where cli_open_id = ? or bot_open_id = ? or user_id = ? limit 1", id, id, id)
+    ? await one<{ name: string; email: string | null; cli_open_id: string | null; user_id: string | null }>(app.db, "select name, email, cli_open_id, user_id from lark_people where cli_open_id = ? or bot_open_id = ? or user_id = ? limit 1", id, id, id)
     : undefined;
   return { name: p?.name || name, email: p?.email ?? null, userId: p?.user_id ?? null, openId: p?.cli_open_id ?? (id?.startsWith("ou_") ? id : null), chatId };
 }
@@ -202,12 +202,12 @@ export async function doubaoSelfTest(app: App) {
   const { cliUser } = await import("../identity/lark-auth.ts");
   const me = await cliUser();
   if (!me?.openId) throw new HttpError(400, "读不到本人的飞书身份（lark-cli 未登录），没法给自己发");
-  const to = recipientOf(app, me.openId, me.name ?? "我自己", null);
+  const to = await recipientOf(app, me.openId, me.name ?? "我自己", null);
   const at = new Date().toLocaleString("zh-CN", { timeZone: app.config.timezone, hour12: false });
   const body = `omem 测试：经豆包以你的身份发私聊（${at}）\n\n${larkConfig(app).commands.signature}`.trim();
   const d = await sendViaDoubao(app, { body, to });
   const { audit } = await import("../../../../kernel/identity/permissions.ts");
   const { OWNER } = await import("../../../../core/users.ts");
-  audit(app, OWNER, "lark.doubao-send.test", me.openId, { outcome: d.outcome, report: d.report, sessionId: d.sessionId, appId: d.appId, problem: d.problem, raw: d.raw });
+  await audit(app, OWNER, "lark.doubao-send.test", me.openId, { outcome: d.outcome, report: d.report, sessionId: d.sessionId, appId: d.appId, problem: d.problem, raw: d.raw });
   return { ...d, line: doubaoOutcomeLine(d) };
 }

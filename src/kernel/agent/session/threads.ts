@@ -1,3 +1,4 @@
+import { seqMap } from "../../../core/seq.ts";
 import { emitTelemetry } from "../../modules/plugins/telemetry/telemetry.ts";
 import { telemetryMessageScope } from "../../modules/plugins/telemetry/telemetry-context.ts";
 import { captureSpace } from "../../identity/capture-space.ts";
@@ -131,29 +132,28 @@ const toThread = (r: Row): Thread => ({
   updatedAt: r.updated_at,
 });
 
-export function getThread(app: App, id: string): Thread {
-  const r = one<Row>(app.db, "select * from conversations where id = ?", id);
+export async function getThread(app: App, id: string): Promise<Thread> {
+  const r = await one<Row>(app.db, "select * from conversations where id = ?", id);
   if (!r) throw new HttpError(404, `会话不存在：${id}`);
   return toThread(r);
 }
-export function findThread(app: App, id: string): Thread | null {
-  const r = one<Row>(app.db, "select * from conversations where id = ? or id = ?", id, `c${id}`);
+export async function findThread(app: App, id: string): Promise<Thread | null> {
+  const r = await one<Row>(app.db, "select * from conversations where id = ? or id = ?", id, `c${id}`);
   return r ? toThread(r) : null;
 }
 
 /** Reading an earlier thread is a separate permission from taking part in this one. */
-export function canReadThread(app: App, userId: string | null, t: Thread | null): t is Thread {
-  return !!userId && !!t && !t.key?.startsWith("guest:") && canReadConversation(app, userId, { user_id: t.userId, space_id: t.spaceId });
+export async function canReadThread(app: App, userId: string | null, t: Thread | null): Promise<boolean> {
+  return !!userId && !!t && !t.key?.startsWith("guest:") && await canReadConversation(app, userId, { user_id: t.userId, space_id: t.spaceId });
 }
 
-export function backgroundThreads(app: App, t: Thread, userId: string | null) {
-  const read = (id: string) => {
-    const target = userId ? findThread(app, id) : null;
-    return canReadThread(app, userId, target) && !target.settings.conversationReview ? target : null;
+export async function backgroundThreads(app: App, t: Thread, userId: string | null) {
+  const read = async (id: string) => {
+    const target = userId ? await findThread(app, id) : null;
+    return await canReadThread(app, userId, target) && !target.settings.conversationReview ? target : null;
   };
-  const parent = t.parentId ? read(t.parentId) : null;
-  const links = (t.settings.links ?? []).filter(id => id !== t.settings.separatedFrom)
-    .map(read).filter((target): target is Thread => !!target);
+  const parent = t.parentId ? await read(t.parentId) : null;
+  const links = (await seqMap((t.settings.links ?? []).filter(id => id !== t.settings.separatedFrom), read)).filter((target): target is Thread => !!target);
   return { parent, links };
 }
 
@@ -225,26 +225,26 @@ export type WatchDecision = {
   messageId?: string;
 };
 
-export function chatSettings(app: App, channel: string, chatId: string): ChatSettings {
-  return json(one<{ settings: string }>(app.db, "select settings from chat_settings where channel = ? and chat_id = ?", channel, chatId)?.settings ?? "{}", {});
+export async function chatSettings(app: App, channel: string, chatId: string): Promise<ChatSettings> {
+  return json((await one<{ settings: string }>(app.db, "select settings from chat_settings where channel = ? and chat_id = ?", channel, chatId))?.settings ?? "{}", {});
 }
 /** The chat's /context choice, the default included (an older /mode chat counts). */
 export function chatContextOf(cs: ChatSettings): ChatContext {
   return cs.context ?? (cs.mode === "chat" ? "chat" : "topic");
 }
-export function setChatSettings(app: App, channel: string, chatId: string, patch: ChatSettings) {
+export async function setChatSettings(app: App, channel: string, chatId: string, patch: ChatSettings) {
   if (patch.guestSpec) requireGuestSpec(app, patch.guestSpec);
-  const next = { ...chatSettings(app, channel, chatId), ...patch };
+  const next = { ...await chatSettings(app, channel, chatId), ...patch };
   for (const [k, v] of Object.entries(next)) if (v === undefined || v === null || v === "") delete (next as Record<string, unknown>)[k];
-  run(app.db, "insert into chat_settings(channel,chat_id,settings) values(?,?,?) on conflict(channel,chat_id) do update set settings = excluded.settings", channel, chatId, JSON.stringify(next));
+  await run(app.db, "insert into chat_settings(channel,chat_id,settings) values(?,?,?) on conflict(channel,chat_id) do update set settings = excluded.settings", channel, chatId, JSON.stringify(next));
   return next;
 }
 
-export function createThread(app: App, input: { spaceId: string; channel: string; key?: string | null; title?: string; parentId?: string | null; settings?: ThreadSettings; id?: string; userId: string }) {
+export async function createThread(app: App, input: { spaceId: string; channel: string; key?: string | null; title?: string; parentId?: string | null; settings?: ThreadSettings; id?: string; userId: string }) {
   if (!input.userId?.trim()) throw new HttpError(400, "新建会话需要明确发起人");
   const id = input.id ?? newId("c");
   const at = now();
-  run(
+  await run(
     app.db,
     "insert into conversations(id,space_id,channel,title,external_id,created_at,updated_at,status,parent_id,settings,user_id) values(?,?,?,?,?,?,?,?,?,?,?)",
     id,
@@ -280,11 +280,11 @@ export type ThreadAddress = {
  * chat has none, or when a chat-mode thread has been idle past its limit (the
  * new thread keeps a link to the old one so its summary carries over).
  */
-export function resolveThread(app: App, addr: ThreadAddress): { thread: Thread; started: "new" | "renewed" | null } {
-  const cs = chatSettings(app, addr.channel, addr.chatId);
+export async function resolveThread(app: App, addr: ThreadAddress): Promise<{ thread: Thread; started: "new" | "renewed" | null }> {
+  const cs = await chatSettings(app, addr.channel, addr.chatId);
   if (addr.topicId && !addr.guestSpec) {
     // Explicit work topics keep their own lane even in chat mode. Only isolatedTopic cuts off the group context.
-    const own = one<Row>(app.db, `select * from conversations where channel=? and external_id=? and status='active'
+    const own = await one<Row>(app.db, `select * from conversations where channel=? and external_id=? and status='active'
       and (json_extract(settings,'$.isolatedTopic')=1 or json_extract(settings,'$.separatedFrom') is not null)
       order by updated_at desc limit 1`, addr.channel, `${addr.chatId}#${addr.topicId}`);
     if (own) return { thread: toThread(own), started: null };
@@ -294,51 +294,51 @@ export function resolveThread(app: App, addr: ThreadAddress): { thread: Thread; 
   const key = (addr.guestSpec || chatContextOf(cs) !== "chat") && addr.topicId ? `${chat}#${addr.topicId}` : chat;
   // An isolated work topic waiting for its first reply has the chat's delivery key, but does not own the chat.
   const chatOnly = key === addr.chatId ? " and json_extract(settings, '$.isolatedTopic') is not 1" : "";
-  const row = one<Row>(app.db, `select * from conversations where channel = ? and external_id = ? and status = 'active'${chatOnly} order by updated_at desc limit 1`, addr.channel, key);
+  const row = await one<Row>(app.db, `select * from conversations where channel = ? and external_id = ? and status = 'active'${chatOnly} order by updated_at desc limit 1`, addr.channel, key);
   const idleHours = cs.idleHours ?? app.config.sessions.idleHours;
   const expired = row && idleHours > 0 && (Date.now() - Date.parse(row.updated_at)) / 3_600_000 > idleHours;
   if (addr.guestSpec) {
     if (row && !expired) return { thread: toThread(row), started: null };
-    if (row) archiveThread(app, row.id);
-    const thread = createThread(app, { channel: addr.channel, key, spaceId: addr.spaceId!, userId: addr.userId, title: addr.title });
+    if (row) await archiveThread(app, row.id);
+    const thread = await createThread(app, { channel: addr.channel, key, spaceId: addr.spaceId!, userId: addr.userId, title: addr.title });
     return { thread, started: row ? "renewed" : "new" };
   }
   const settings: ThreadSettings = { ...(cs.spec ? { spec: cs.spec } : {}), ...(cs.lark ? { lark: cs.lark } : {}) };
   if (!row) {
-    const spaceId = cs.spaceId ?? addr.spaceId ?? captureSpace(app, addr.channel, addr.chatId, addr.userId);
+    const spaceId = cs.spaceId ?? addr.spaceId ?? await captureSpace(app, addr.channel, addr.chatId, addr.userId);
     // A pinned "/resume" may have re-attached an archived thread to this key; otherwise start fresh.
-    const prev = one<Row>(app.db, `select * from conversations where channel = ? and external_id = ?${chatOnly} order by updated_at desc limit 1`, addr.channel, key);
-    return { thread: createThread(app, { spaceId, channel: addr.channel, key, title: addr.title, parentId: prev?.id ?? null, settings, userId: addr.userId }), started: "new" };
+    const prev = await one<Row>(app.db, `select * from conversations where channel = ? and external_id = ?${chatOnly} order by updated_at desc limit 1`, addr.channel, key);
+    return { thread: await createThread(app, { spaceId, channel: addr.channel, key, title: addr.title, parentId: prev?.id ?? null, settings, userId: addr.userId }), started: "new" };
   }
   const t = toThread(row);
   if (key === addr.chatId && expired) {
-    archiveThread(app, t.id);
-    return { thread: createThread(app, { spaceId: t.spaceId, channel: addr.channel, key, title: addr.title, parentId: t.id, settings: { ...t.settings, links: [] }, userId: t.userId }), started: "renewed" };
+    await archiveThread(app, t.id);
+    return { thread: await createThread(app, { spaceId: t.spaceId, channel: addr.channel, key, title: addr.title, parentId: t.id, settings: { ...t.settings, links: [] }, userId: t.userId }), started: "renewed" };
   }
   return { thread: t, started: null };
 }
 
-export function archiveThread(app: App, id: string) {
-  run(app.db, "update conversations set status = 'archived' where id = ?", id);
+export async function archiveThread(app: App, id: string) {
+  await run(app.db, "update conversations set status = 'archived' where id = ?", id);
 }
 
 /** Make an earlier thread the active one for a chat key (/resume). */
-export function reattachThread(app: App, id: string, channel: string, key: string) {
-  const t = getThread(app, id);
+export async function reattachThread(app: App, id: string, channel: string, key: string) {
+  const t = await getThread(app, id);
   if (t.settings.conversationReview) throw new HttpError(403, "复盘会话只能在网页里继续。");
-  run(app.db, "update conversations set status = 'archived' where channel = ? and external_id = ? and status = 'active' and id != ?", channel, key, id);
-  run(app.db, "update conversations set status = 'active', channel = ?, external_id = ?, updated_at = ? where id = ?", channel, key, now(), id);
+  await run(app.db, "update conversations set status = 'archived' where channel = ? and external_id = ? and status = 'active' and id != ?", channel, key, id);
+  await run(app.db, "update conversations set status = 'active', channel = ?, external_id = ?, updated_at = ? where id = ?", channel, key, now(), id);
   return { ...t, status: "active" as const, channel, key };
 }
 
-export function updateThread(
+export async function updateThread(
   app: App,
   id: string,
   patch: Partial<{ title: string; spaceId: string; settings: ThreadSettings; summary: string; summaryAt: string; agentProfile: string | null; agentSession: string | null; agentCwd: string | null; agentTurns: number }>,
 ) {
-  const t = getThread(app, id);
+  const t = await getThread(app, id);
   // Dropping the session forgets every person's (agents/person-sessions.ts); the columns copy the latest.
-  if (patch.agentSession === null) clearPersonSessions(app, id);
+  if (patch.agentSession === null) await clearPersonSessions(app, id);
   const settings = { ...t.settings, ...patch.settings };
   // A tool or routing change must not inherit the previous selection's owner exception.
   if (patch.settings && !Object.hasOwn(patch.settings, "ownerNamedAi") &&
@@ -354,7 +354,7 @@ export function updateThread(
     agent_cwd: patch.agentCwd === undefined ? t.agentCwd : patch.agentCwd,
     agent_turns: patch.agentTurns ?? t.agentTurns,
   };
-  run(
+  await run(
     app.db,
     "update conversations set title=?, space_id=?, settings=?, summary=?, summary_at=?, agent_profile=?, agent_session=?, agent_cwd=?, agent_turns=? where id=?",
     next.title,
@@ -375,16 +375,16 @@ export function updateThread(
  * Forget every person's agent session so their next turns start fresh from the summary. The sessions
  * are no longer referenced, so the sweep retires them on the backend (session-cleanup.ts).
  */
-export function resetAgentSession(app: App, id: string) {
-  clearPersonSessions(app, id);
-  run(app.db, "update conversations set agent_session = null, agent_cwd = null, agent_turns = 0 where id = ?", id);
+export async function resetAgentSession(app: App, id: string) {
+  await clearPersonSessions(app, id);
+  await run(app.db, "update conversations set agent_session = null, agent_cwd = null, agent_turns = 0 where id = ?", id);
 }
 
 export type ThreadMessage = { id: string; role: string; text: string; createdAt: string; meta: Record<string, unknown> };
 
-export function messagesById(app: App, conversationId: string, ids: unknown) {
-  return all<Omit<ThreadMessage, "meta"> & { meta: string }>(app.db, `select id, role, text, created_at createdAt, meta
-    from messages where conversation_id=? and id in (select value from json_each(?)) order by rowid`, conversationId, JSON.stringify(ids ?? []))
+export async function messagesById(app: App, conversationId: string, ids: unknown) {
+  return (await all<Omit<ThreadMessage, "meta"> & { meta: string }>(app.db, `select id, role, text, created_at createdAt, meta
+    from messages where conversation_id=? and id in (select value from json_each(?)) order by rowid`, conversationId, JSON.stringify(ids ?? [])))
     .map(m => ({ ...m, meta: json<Record<string, unknown>>(m.meta, {}) }));
 }
 
@@ -396,20 +396,20 @@ export function guestSender(messages: { meta: Record<string, unknown> }[]) {
   return senders.size === 1 && typeof id === "string" && id ? id : null;
 }
 
-export function threadMessages(app: App, id: string, opts: { limit?: number; after?: string | null; before?: string | null } = {}): ThreadMessage[] {
+export async function threadMessages(app: App, id: string, opts: { limit?: number; after?: string | null; before?: string | null } = {}): Promise<ThreadMessage[]> {
   const where = ["conversation_id = ?"];
   const params: (string | number)[] = [id];
   if (opts.after) where.push("created_at > ?") && params.push(opts.after);
   if (opts.before) where.push("created_at < ?") && params.push(opts.before);
-  return all<{ id: string; role: string; text: string; created_at: string; meta: string }>(
+  return (await all<{ id: string; role: string; text: string; created_at: string; meta: string }>(
     app.db,
     `select * from (select id, role, text, created_at, meta from messages where ${where.join(" and ")} order by created_at desc limit ?) order by created_at`,
     ...params,
     opts.limit ?? 200,
-  ).map((m) => ({ id: m.id, role: m.role, text: m.text, createdAt: m.created_at, meta: json(m.meta, {}) }));
+  )).map((m) => ({ id: m.id, role: m.role, text: m.text, createdAt: m.created_at, meta: json(m.meta, {}) }));
 }
 
-export function listThreads(app: App, opts: { channel?: string; spaceId?: string; query?: string; limit?: number; includeArchived?: boolean; userId?: string } = {}) {
+export async function listThreads(app: App, opts: { channel?: string; spaceId?: string; query?: string; limit?: number; includeArchived?: boolean; userId?: string } = {}) {
   const where = ["(c.external_id is null or c.external_id not like 'guest:%')"];
   const params: (string | number)[] = [];
   if (opts.userId) where.push("c.user_id = ?") && params.push(opts.userId);
@@ -417,12 +417,12 @@ export function listThreads(app: App, opts: { channel?: string; spaceId?: string
   if (opts.channel) where.push("c.channel = ?") && params.push(opts.channel);
   if (opts.spaceId) where.push("c.space_id = ?") && params.push(opts.spaceId);
   if (opts.query) where.push("(c.title like ? or c.summary like ?)") && params.push(`%${opts.query}%`, `%${opts.query}%`);
-  return all<Row & { messages: number }>(
+  return (await all<Row & { messages: number }>(
     app.db,
     `select c.*, (select count(*) from messages m where m.conversation_id = c.id) messages from conversations c where ${where.join(" and ")} order by c.updated_at desc limit ?`,
     ...params,
     opts.limit ?? 30,
-  ).map((r) => ({ ...toThread(r), messages: r.messages }));
+  )).map((r) => ({ ...toThread(r), messages: r.messages }));
 }
 
 /** One line per thread for prompts and commands. */
@@ -432,18 +432,18 @@ export function describeThread(t: Thread & { messages?: number }, timeZone?: str
 }
 
 
-export function ensureConversation(app: App, input: { id?: string; spaceId: string; channel?: string; externalId?: string; title?: string }) {
-  return withinTx(app.db, () => {
+export async function ensureConversation(app: App, input: { id?: string; spaceId: string; channel?: string; externalId?: string; title?: string }) {
+  return withinTx(app.db, async () => {
     if (input.id) {
-      const c = one<{ id: string }>(app.db, "select id from conversations where id = ?", input.id);
+      const c = await one<{ id: string }>(app.db, "select id from conversations where id = ?", input.id);
       if (c) return c.id;
     }
     if (input.externalId) {
-      const c = one<{ id: string }>(app.db, "select id from conversations where channel = ? and external_id = ?", input.channel ?? "web", input.externalId);
+      const c = await one<{ id: string }>(app.db, "select id from conversations where channel = ? and external_id = ?", input.channel ?? "web", input.externalId);
       if (c) return c.id;
     }
     const id = input.id ?? newId("c");
-    run(app.db, "insert into conversations(id,space_id,channel,title,external_id,created_at,updated_at) values(?,?,?,?,?,?,?)", id, input.spaceId, input.channel ?? "web", input.title ?? "", input.externalId ?? null, now(), now());
+    await run(app.db, "insert into conversations(id,space_id,channel,title,external_id,created_at,updated_at) values(?,?,?,?,?,?,?)", id, input.spaceId, input.channel ?? "web", input.title ?? "", input.externalId ?? null, now(), now());
     return id;
   });
 }
@@ -455,24 +455,24 @@ export function handedReportAgent(meta: Record<string, unknown>): string | null 
 }
 
 /** Now, or just after the conversation's last message: a reply written in the same millisecond as the question still reads after it. */
-function nextMessageTime(app: App, conversationId: string) {
+async function nextMessageTime(app: App, conversationId: string) {
   const at = now();
-  const last = one<{ at: string | null }>(app.db, "select max(created_at) as at from messages where conversation_id = ?", conversationId)?.at;
+  const last = (await one<{ at: string | null }>(app.db, "select max(created_at) as at from messages where conversation_id = ?", conversationId))?.at;
   return last && last >= at ? new Date(Date.parse(last) + 1).toISOString() : at;
 }
 
-export function addMessage(app: App, conversationId: string, role: "user" | "assistant", text: string, runId?: string | null, meta: Record<string, unknown> = {}) {
+export async function addMessage(app: App, conversationId: string, role: "user" | "assistant", text: string, runId?: string | null, meta: Record<string, unknown> = {}) {
   if (role === "assistant") text = plainAgentMarkup(text);
   const id = newId("msg");
-  run(app.db, "insert into messages(id,conversation_id,role,text,run_id,meta,created_at) values(?,?,?,?,?,?,?)", id, conversationId, role, text, runId ?? null, JSON.stringify(meta), nextMessageTime(app, conversationId));
-  emitTelemetry(app, "content.message", () => ({ ...telemetryMessageScope(app, conversationId, runId),
+  await run(app.db, "insert into messages(id,conversation_id,role,text,run_id,meta,created_at) values(?,?,?,?,?,?,?)", id, conversationId, role, text, runId ?? null, JSON.stringify(meta), await nextMessageTime(app, conversationId));
+  emitTelemetry(app, "content.message", async () => ({ ...await telemetryMessageScope(app, conversationId, runId),
     entity: { kind: "message", id }, fields: { metrics: { role }, content: { text } } }));
   // Which sources answers cite (a light ranking boost, sources/cites.ts).
-  if (role === "assistant") recordCites(app, text, `msg:${id}`, "answer", runId);
+  if (role === "assistant") await recordCites(app, text, `msg:${id}`, "answer", runId);
   // An answer is a record: its citations keep the passage as cited (sources/cite-anchors.ts).
-  if (role === "assistant") anchorAnswer(app, id, text);
-  if (role === "assistant" && runId && !meta.command) noteReply(app, { runId, channel: "conversation", conversationId });
-  run(
+  if (role === "assistant") await anchorAnswer(app, id, text);
+  if (role === "assistant" && runId && !meta.command) await noteReply(app, { runId, channel: "conversation", conversationId });
+  await run(
     app.db,
     "update conversations set updated_at = ?, title = case when title = '' and ? = 'user' and ? = 0 then ? else title end where id = ?",
     now(),
@@ -484,9 +484,9 @@ export function addMessage(app: App, conversationId: string, role: "user" | "ass
   // Keep one-turn approvals in the conversation, not as reusable instructions in the search index.
   if (meta.command || meta.itemStepApproval) return id;
   // Conversations are part of the library too: "what did I tell you last week" must be searchable.
-  const conv = one<{ space_id: string; title: string; channel: string; situation: string | null }>(app.db, "select space_id,title,channel,json_extract(settings, '$.situation') situation from conversations where id = ?", conversationId);
+  const conv = await one<{ space_id: string; title: string; channel: string; situation: string | null }>(app.db, "select space_id,title,channel,json_extract(settings, '$.situation') situation from conversations where id = ?", conversationId);
   if (conv)
-    appendToSource(app, {
+    await appendToSource(app, {
       spaceId: conv.situation ? "personal" : conv.space_id,
       kind: "conversation",
       uri: `conversation:${conversationId}`,
@@ -498,16 +498,16 @@ export function addMessage(app: App, conversationId: string, role: "user" | "ass
 }
 
 /** The first message of a conversation: for a round of 持续跟进, the signal it began with. */
-export function firstMessage(app: App, conversationId: string) {
-  return one<{ text: string }>(app.db, "select text from messages where conversation_id = ? order by created_at limit 1", conversationId)?.text ?? null;
+export async function firstMessage(app: App, conversationId: string) {
+  return (await one<{ text: string }>(app.db, "select text from messages where conversation_id = ? order by created_at limit 1", conversationId))?.text ?? null;
 }
 
-export function conversationMessages(app: App, conversationId: string, limit = 200) {
-  return all<{ id: string; role: string; text: string; run_id: string | null; meta: string; created_at: string }>(
+export async function conversationMessages(app: App, conversationId: string, limit = 200) {
+  return (await all<{ id: string; role: string; text: string; run_id: string | null; meta: string; created_at: string }>(
     app.db,
     "select * from (select * from messages where conversation_id = ? order by created_at desc limit ?) order by created_at",
     conversationId,
     limit,
-  ).map((m) => ({ id: m.id, role: m.role, text: m.text, runId: m.run_id, meta: json(m.meta, {}), createdAt: m.created_at }));
+  )).map((m) => ({ id: m.id, role: m.role, text: m.text, runId: m.run_id, meta: json(m.meta, {}), createdAt: m.created_at }));
 }
 

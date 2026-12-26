@@ -1,3 +1,4 @@
+import { seqMap } from "../../../core/seq.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
@@ -30,12 +31,12 @@ const branchSyncFields = {
 
 export const syncSchema = z.strictObject(branchSyncFields).refine((x) => x.pull !== false || x.onto, "pull=false 时须指定 onto");
 
-export function checkedBranchSync(ctx: ToolContext, repos: string[], request: BranchSync) {
+export async function checkedBranchSync(ctx: ToolContext, repos: string[], request: BranchSync) {
   if (request.space && !repos.includes(request.space)) throw new HttpError(400, "space 只能指定这次交办里的仓库");
   const spaces = request.space ? [request.space] : repos;
   for (const id of spaces) {
-    codeSpace(ctx, id);
-    const root = findSpace(ctx.app, id)?.rootPath;
+    await codeSpace(ctx, id);
+    const root = (await findSpace(ctx.app, id))?.rootPath;
     if (!root) throw new HttpError(400, `${id} 没有登记的仓库目录`);
     checkSyncBranch(root, request.onto);
   }
@@ -57,9 +58,9 @@ export function registerSyncBranchTool() {
       const action = Number(!!a.request_id) + Number(!!a.continue) + Number(!!a.abort);
       return action <= 1 && (!a.resolved || a.continue) && (action ? a.onto === undefined && a.pull === undefined && a.mode === undefined && a.fetch === undefined : a.pull !== false || !!a.onto);
     }, "开始同步、执行待同步请求、继续和中止须分开调用"),
-    handler: (ctx, a) => {
-      if (ctx.role !== "coder" || !ctx.runId || runUser(ctx.app, ctx.runId) !== ctx.userId) throw new HttpError(403, "只有本轮主编码可以同步工作分支");
-      return syncBranchTool(ctx.app, ctx.runId, a, id => { codeSpace(ctx, id); });
+    handler: async (ctx, a) => {
+      if (ctx.role !== "coder" || !ctx.runId || await runUser(ctx.app, ctx.runId) !== ctx.userId) throw new HttpError(403, "只有本轮主编码可以同步工作分支");
+      return syncBranchTool(ctx.app, ctx.runId, a, async id => { await codeSpace(ctx, id); });
     },
   });
 }
@@ -75,7 +76,7 @@ export async function reviewAIsOf(ctx: ToolContext, raw: Record<string, Executio
   const known = new Set([...reviewChecks(ctx.app).map((c) => c.name), ...REVIEW_AI_PARTS]);
   const unknown = Object.keys(raw).filter((k) => !known.has(k));
   if (unknown.length) throw new HttpError(400, `review_executions 里没有这些评审项：${unknown.join("、")}；可选：${[...known].join("、")}`);
-  return Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, toolExecution(ctx, v, beneficiaryFor(ctx), policyScope(ctx.app, "review"))!]));
+  return Object.fromEntries(await seqMap(Object.entries(raw), async ([k, v]) => [k, (await toolExecution(ctx, v, beneficiaryFor(ctx), policyScope(ctx.app, "review")))!]));
 }
 
 export const roundReviewSchema = {
@@ -100,10 +101,10 @@ export async function validateReviewChecks(ctx: ToolContext, checks?: string[]) 
 }
 
 /** Each finding as a comment ready to post, in a file the run's commands can read: long Markdown does not survive being typed into a command line. */
-function commentFiles(ctx: ToolContext, ids: number[], links: Map<number, string>) {
+async function commentFiles(ctx: ToolContext, ids: number[], links: Map<number, string>) {
   const missing = ids.filter((id) => !links.has(id));
   if (missing.length) throw new HttpError(400, `这些问题不在这次评审还成立的问题里：${missing.map((id) => `#${id}`).join("、")}`);
-  const rows = [...new Set(ids)].map((id) => one<FindingRow>(ctx.app.db, "select * from review_findings where id = ?", id)!);
+  const rows = await seqMap([...new Set(ids)], async (id) => (await one<FindingRow>(ctx.app.db, "select * from review_findings where id = ?", id))!);
   const dir = join(ctx.app.runsDir, ctx.runId ?? "comments", "scratch", "files");
   mkdirSync(dir, { recursive: true });
   const lines = rows.map((f) => {
@@ -124,11 +125,11 @@ export function registerShareReviewTool() {
       comments: z.array(z.number().int().positive()).max(60).optional().describe("要发成评论的问题编号（read_run 列出的 #编号）：每条返回一个存着正文的文件，发评论时读它的内容作正文"),
     }),
     handler: async (ctx, a) => {
-      const r = getRun(ctx.app, a.run_id);
-      if (r.spaceId) space(ctx, r.spaceId);
+      const r = await getRun(ctx.app, a.run_id);
+      if (r.spaceId) await space(ctx, r.spaceId);
       const { shareReview } = await import("../../../kernel/identity/shares.ts");
       const sh = await shareReview(ctx.app, r.id, beneficiaryFor(ctx), ctx.spaces);
-      const comments = a.comments?.length ? commentFiles(ctx, a.comments, sh.links) : "";
+      const comments = a.comments?.length ? await commentFiles(ctx, a.comments, sh.links) : "";
       return `${comments}分享链接：${sh.url}\n里面有 ${sh.findings} 个问题和处理决定，引用的 ${sh.evidence} 处代码和材料能点开，不含评审过程。${sh.expiresAt ? `${sh.expiresAt.slice(0, 10)} 失效。` : ""}发起分享的人可以在设置 → 分享里撤销。`;
     },
   });
@@ -141,12 +142,12 @@ export function registerBranchHistoryTools() {
     description: "列出代码仓库空间的分支（本地和 origin 上的，按最近提交排序），以及已经建了检索索引的分支。查某个分支上的代码用 search / find_symbol 的 branch 参数。",
     schema: z.object({ space: z.string(), query: z.string().optional().describe("按名字筛选"), fetch: z.boolean().optional().describe("先从 origin 拉取全部分支（git fetch origin）") }),
     handler: async (ctx, a) => {
-      const id = space(ctx, a.space);
-      requirePerm(ctx.app, ctx.userId, "code.delegate", id);
-      const root = findSpace(ctx.app, id)!.rootPath;
+      const id = await space(ctx, a.space);
+      await requirePerm(ctx.app, ctx.userId, "code.delegate", id);
+      const root = (await findSpace(ctx.app, id))!.rootPath;
       if (!root) throw new HttpError(400, `空间 ${id} 没有关联 Git 仓库`);
       const list = (await readRepositoryBranches(root, a.fetch)).filter((b) => !a.query || b.name.toLowerCase().includes(a.query.toLowerCase())).slice(0, 60);
-      const indexed = branchIndexes(ctx.app, id);
+      const indexed = await branchIndexes(ctx.app, id);
       return [
         `${id} 当前检出：${git(root, ["rev-parse", "--abbrev-ref", "HEAD"]).stdout.trim()}；默认基线：${defaultBaseRef(root) ?? "（无）"}`,
         ...list.map((b) => `- ${b.name}  ${b.commit.slice(0, 8)}  ${b.at.slice(0, 10)}  ${truncate(b.subject, 80)}`),
@@ -165,8 +166,8 @@ export function registerBranchHistoryTools() {
       limit: z.number().int().min(1).max(20).optional().describe("每类最多列几条，默认 6"),
     }),
     handler: async (ctx, a) => {
-      const id = space(ctx, a.space);
-      requirePerm(ctx.app, ctx.userId, "code.delegate", id);
+      const id = await space(ctx, a.space);
+      await requirePerm(ctx.app, ctx.userId, "code.delegate", id);
       const { codeHistory } = await import("../code-history.ts");
       return codeHistory(ctx.app, { space: id, paths: a.paths, spaces: ctx.spaces, limit: a.limit });
     },

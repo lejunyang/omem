@@ -16,25 +16,25 @@ describe("operation rules", () => {
     expect(run(op,r,{...r,action:"allow"}).action).toBe("deny");
     expect(fingerprint(op,r)).not.toBe(fingerprint({...op,cwd:"/other"},r));
   });
-  it("按运行输入匹配所有访客档案或指定档案，只限制档案回答的那一轮", () => {
-    const app = testApp();
+  it("按运行输入匹配所有访客档案或指定档案，只限制档案回答的那一轮", async () => {
+    const app = await testApp();
     try {
       const op = { kind: "command", executable: "acct" } as const;
       const deny = rule(op);
-      saveOperationRules(app, [
+      await saveOperationRules(app, [
         { ...deny, scope: { guestSpec: "duty", spaces: ["project-a"] } },
         { ...deny, id: "all-guests", action: "log", scope: { guest: true } },
       ]);
       app.config.security.operationRules = loadConfig(app.home).security.operationRules;
       const userId = "owner";
-      const ask = (guestSpec?: string) => createRun(app, { kind: "guest", title: "访客提问", userId, input: { guestSpec } }).id;
-      const ctx = { app, runId: ask("duty"), userId, actor: "agent" as const, spaces: [], tools: null, spaceId: "project-a", role: "guest", spec: "duty" };
-      expect(decide(app, op, operationWho(ctx)).action).toBe("deny");
-      expect(decide(app, op, operationWho({ ...ctx, spaceId: "project-b" })).action).toBe("log");
-      expect(decide(app, op, operationWho({ ...ctx, runId: ask("other"), spec: "other" })).action).toBe("log");
-      expect(decide(app, op, operationWho({ ...ctx, role: "gatekeeper", spec: undefined })).action).toBe("allow");
-      expect(decide(app, op, operationWho({ ...ctx, runId: ask(), spec: undefined })).action).toBe("allow");
-      expect(decide(app, op, operationWho({ ...ctx, role: "assistant", runId: null })).action).toBe("allow");
+      const ask = async (guestSpec?: string) => (await createRun(app, { kind: "guest", title: "访客提问", userId, input: { guestSpec } })).id;
+      const ctx = { app, runId: await ask("duty"), userId, actor: "agent" as const, spaces: [], tools: null, spaceId: "project-a", role: "guest", spec: "duty" };
+      expect(decide(app, op, await operationWho(ctx)).action).toBe("deny");
+      expect(decide(app, op, await operationWho({ ...ctx, spaceId: "project-b" })).action).toBe("log");
+      expect(decide(app, op, await operationWho({ ...ctx, runId: await ask("other"), spec: "other" })).action).toBe("log");
+      expect(decide(app, op, await operationWho({ ...ctx, role: "gatekeeper", spec: undefined })).action).toBe("allow");
+      expect(decide(app, op, await operationWho({ ...ctx, runId: await ask(), spec: undefined })).action).toBe("allow");
+      expect(decide(app, op, await operationWho({ ...ctx, role: "assistant", runId: null })).action).toBe("allow");
     } finally { app.db.close(); }
   });
   it.each([
@@ -72,13 +72,13 @@ describe("operation rules", () => {
     expect(run({kind:"tool",name:"sample",args:{x:["yes"]}},rule({kind:"tool",name:"sample",args:[{jsonPath:"$.x[0]",regex:"^yes$"}]})).action).toBe("deny");
   });
   it.each(["amount.secret", "amount[0].secret", 'amount."secret"', "amount\\secret", "amount secret", "amount\nsecret", "金额", ""])(
-    "saves and reloads quoted HTTP and tool field rules for %j", key => {
-      const app = testApp();
+    "saves and reloads quoted HTTP and tool field rules for %j", async key => {
+      const app = await testApp();
       try {
         const jsonPath = `$.items[0][${JSON.stringify(key)}]`;
         const http = rule({ kind: "http", host: "shop.example.test", body: { jsonPath, regex: "^value$" } });
         const tool = { ...rule({ kind: "tool", name: "sample", args: [{ jsonPath, regex: "^value$" }] }), id: "tool" };
-        saveOperationRules(app, [http, tool]);
+        await saveOperationRules(app, [http, tool]);
         const persisted = loadConfig(app.home).security.operationRules;
         expect(persisted.map(r => r.match)).toEqual([http.match, tool.match]);
         app.config.security.operationRules = persisted;
@@ -95,10 +95,10 @@ describe("operation rules", () => {
     "rejects malformed JSON field paths before saving: %j", jsonPath => {
       expect(jsonPattern.safeParse({ jsonPath, regex: "." }).success).toBe(false);
     });
-  it("keeps saved dot paths nested rather than aliasing them to literal keys", () => {
-    const app = testApp();
+  it("keeps saved dot paths nested rather than aliasing them to literal keys", async () => {
+    const app = await testApp();
     try {
-      saveOperationRules(app, [rule({ kind: "http", host: "shop.example.test", body: { jsonPath: "$.items[0].amount.secret", regex: "^value$" } })]);
+      await saveOperationRules(app, [rule({ kind: "http", host: "shop.example.test", body: { jsonPath: "$.items[0].amount.secret", regex: "^value$" } })]);
       const op: Operation = { kind: "http", method: "POST", url: "https://shop.example.test/write", body: { items: [{ amount: 5, "amount.secret": "value" }] } };
       expect(decide(app, op, who)).toEqual({ action: "allow" });
       expect(decide(app, { ...op, body: { items: [{ amount: { secret: "value" } }] } }, who)).toMatchObject({ action: "deny", rule: { id: "guard" } });

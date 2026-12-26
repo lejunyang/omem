@@ -21,7 +21,7 @@ afterAll(async () => {
 async function node(id: string, prepare?: (home: string) => void) {
   const home = mkdtempSync(join(tmpdir(), `omem-peerpage-${id}-`));
   prepare?.(home);
-  const b = await boot(readyHome(home), { port: 0, quiet: true, background: false });
+  const b = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
   b.app.config.node = { id };
   b.app.config.token = `owner-${id}`;
   closers.push(() => b.server.close());
@@ -89,9 +89,9 @@ describe("a plugin page through omem peer open and a middle node", () => {
     const server = await node("pageserver", pagePlugin);
     const relay = await node("pagerelay");
     const laptop = await node("pagelaptop");
-    await addPeer(relay, invite(server, { userId: "owner", url: server.baseUrl! }).code);
-    await addPeer(laptop, invite(relay, { userId: "owner", url: relay.baseUrl! }).code);
-    await addPeer(laptop, invite(server, { userId: "owner", url: "http://unreachable.invalid" }).code, { via: "pagerelay" });
+    await addPeer(relay, (await invite(server, { userId: "owner", url: server.baseUrl! })).code);
+    await addPeer(laptop, (await invite(relay, { userId: "owner", url: relay.baseUrl! })).code);
+    await addPeer(laptop, (await invite(server, { userId: "owner", url: "http://unreachable.invalid" })).code, { via: "pagerelay" });
 
     const ui = await openPeerUi(laptop, "pageserver");
     closers.push(() => ui.close());
@@ -122,10 +122,10 @@ describe("a plugin page through omem peer open and a middle node", () => {
     const server = await node("oldserver", pagePlugin);
     const relay = await node("oldrelay");
     const laptop = await node("oldlaptop");
-    await addPeer(relay, invite(server, { userId: "owner", url: server.baseUrl! }).code);
+    await addPeer(relay, (await invite(server, { userId: "owner", url: server.baseUrl! })).code);
     const middle = await oldMiddle(relay.baseUrl!);
-    await addPeer(laptop, invite(relay, { userId: "owner", url: relay.baseUrl! }).code, { url: middle });
-    await addPeer(laptop, invite(server, { userId: "owner", url: "http://unreachable.invalid" }).code, { via: "oldrelay" });
+    await addPeer(laptop, (await invite(relay, { userId: "owner", url: relay.baseUrl! })).code, { url: middle });
+    await addPeer(laptop, (await invite(server, { userId: "owner", url: "http://unreachable.invalid" })).code, { via: "oldrelay" });
 
     const ui = await openPeerUi(laptop, "oldserver");
     closers.push(() => ui.close());

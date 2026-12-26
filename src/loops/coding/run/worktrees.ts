@@ -1,3 +1,4 @@
+import { seqMap } from "../../../core/seq.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { App } from "../../../core/app.ts";
@@ -22,10 +23,10 @@ export type RepoResult = { space: string; diffStat: string; diffBytes: number; c
 export type IgnoredFiles = { pattern: string; files: number; example: string };
 
 /** The run's worktrees, including runs from before multi-repository delegation. */
-export function worktreesOf(app: App, runId: string): WorktreeRef[] {
-  const r = getRun(app, runId);
+export async function worktreesOf(app: App, runId: string): Promise<WorktreeRef[]> {
+  const r = await getRun(app, runId);
   const out = r.output as { worktrees?: WorktreeRef[]; worktree?: string; branch?: string; base?: string };
-  if (out.worktrees) return out.worktrees.map((w) => withDiffBase(app, String(r.input.continueFrom ?? r.id), w));
+  if (out.worktrees) return seqMap(out.worktrees, (w) => withDiffBase(app, String(r.input.continueFrom ?? r.id), w));
   return out.worktree && r.spaceId ? [{ space: r.spaceId, path: out.worktree, branch: out.branch ?? "", base: out.base ?? "" }] : [];
 }
 
@@ -34,21 +35,21 @@ export function worktreesOf(app: App, runId: string): WorktreeRef[] {
  * (the space of its item's requirement tree, else the item's own space), so that space's runs list
  * shows it; else the first repository's. A repository under a business space files its work there.
  */
-export function homeSpace(app: App, space: string | undefined, itemId: string | undefined, repos: string[]) {
+export async function homeSpace(app: App, space: string | undefined, itemId: string | undefined, repos: string[]) {
   if (space) return businessOf(app, space);
   if (!itemId) return businessOf(app, repos[0]);
-  const tree = one<{ space_id: string }>(app.db, "select n.space_id from item_materials m join req_nodes n on n.id = m.ref where m.item_id = ? and m.kind = 'req' and n.status = 'active' order by m.id limit 1", itemId);
-  return tree?.space_id ?? getItem(app, itemId).spaceId;
+  const tree = await one<{ space_id: string }>(app.db, "select n.space_id from item_materials m join req_nodes n on n.id = m.ref where m.item_id = ? and m.kind = 'req' and n.status = 'active' order by m.id limit 1", itemId);
+  return tree?.space_id ?? (await getItem(app, itemId)).spaceId;
 }
 
 /** Repository spaces a delegation changes: each one must be a Git repository. */
-export function codeRepos(app: App, spaceId: string, repos?: string[]): Space[] {
+export async function codeRepos(app: App, spaceId: string, repos?: string[]): Promise<Space[]> {
   const ids = [...new Set(repos?.length ? repos : [spaceId])];
-  return ids.map((id) => {
-    let s = getSpace(app, id);
+  return seqMap(ids, async (id) => {
+    let s = await getSpace(app, id);
     // A business space names its repository when it has just one; with several, which one has to be said.
     if (!s.rootPath) {
-      const kids = childSpaces(app, s.id);
+      const kids = await childSpaces(app, s.id);
       if (kids.length === 1) s = kids[0];
       else if (kids.length) throw new HttpError(400, `空间 ${id} 下有 ${kids.length} 个仓库（${kids.map((k) => `${k.id}：${k.name}`).join("、")}），说明要改哪个`);
     }
@@ -57,8 +58,8 @@ export function codeRepos(app: App, spaceId: string, repos?: string[]): Space[] 
   });
 }
 
-export const patchFile = (app: App, runId: string, space: string) => {
-  const input = getRun(app, runId).input as { continueFrom?: string };
+export const patchFile = async (app: App, runId: string, space: string) => {
+  const input = (await getRun(app, runId)).input as { continueFrom?: string };
   return join(app.runsDir, input.continueFrom ?? runId, "patches", `${space}.patch`);
 };
 
@@ -73,7 +74,7 @@ export async function checkoutBranch(app: App, repo: Space, runId: string, targe
   const baseRef = target.base || defaultBaseRef(root);
   if (!baseRef) throw new HttpError(400, `${repo.id} 找不到默认分支（main / master），请指定基线分支`);
   if (fetch) {
-    const remote = gentle(remoteOf(app, runId), log);
+    const remote = gentle(await remoteOf(app, runId), log);
     for (const name of new Set([target.branch, baseRef])) await remote.fetch(root, name);
   }
   const tip = resolveRef(root, target.branch);
@@ -83,22 +84,22 @@ export async function checkoutBranch(app: App, repo: Space, runId: string, targe
   const mb = git(root, ["merge-base", baseTip.commit, tip.commit]);
   if (!mb.ok) throw new HttpError(400, `${target.branch} 和 ${baseRef} 没有共同的提交`);
   const base = mb.stdout.trim();
-  const slot = addWorktree(app, repo, runId, path, tip.commit, log)?.path;
+  const slot = (await addWorktree(app, repo, runId, path, tip.commit, log))?.path;
   const reset = git(path, ["reset", "-q", "--soft", base]);
   if (!reset.ok) throw new Error(`在 ${repo.id} 准备评审工作区失败：${reset.stderr}`);
   return { space: repo.id, path, branch: "", base, ref: target.branch, tip: tip.commit, baseRef, ...(slot ? { slot } : {}) };
 }
 
 /** A worktree for reviewing a branch at `path`, detached at `commit`: a lent slot (returned) or a new one. */
-export function addWorktree(app: App, repo: Space, runId: string, path: string, commit: string, log: (text: string) => void): { path: string } | undefined {
-  const slot = leaseWorkspace(app, repo, runId, path, log);
+export async function addWorktree(app: App, repo: Space, runId: string, path: string, commit: string, log: (text: string) => void): Promise<{ path: string } | undefined> {
+  const slot = await leaseWorkspace(app, repo, runId, path, log);
   if (slot) {
     const moved = git(slot.path, ["checkout", "-q", "--detach", commit]);
     if (moved.ok) return slot;
     releaseWorkspace(runId, { path, slot: slot.path });
     log(`工作区 ${slot.path} 没能切到 ${commit.slice(0, 8)}，改为新建工作区：${moved.stderr.trim().slice(0, 300)}`);
   }
-  const r = addTree(app, repo.rootPath!, runId, path, commit);
+  const r = await addTree(app, repo.rootPath!, runId, path, commit);
   if (!r.ok) throw new Error(`在 ${repo.id} 创建工作区失败：${r.stderr}`);
   return undefined;
 }
@@ -142,7 +143,7 @@ export function ignoredText(repos: { space: string; ignored?: IgnoredFiles[] }[]
 }
 
 /** What review tiers are chosen by: the size and place of the change, whether checks passed. */
-export function reviewMetrics(worktrees: WorktreeRef[], results: RepoResult[], task: string, app?: App): ReviewMetrics {
+export async function reviewMetrics(worktrees: WorktreeRef[], results: RepoResult[], task: string, app?: App): Promise<ReviewMetrics> {
   let lines = 0;
   let codeLines = 0;
   const paths: string[] = [];
@@ -165,24 +166,24 @@ export function reviewMetrics(worktrees: WorktreeRef[], results: RepoResult[], t
     "change.paths": paths,
     "change.checksPassed": results.every((r) => !r.check || r.check.code === 0),
     // The modules' facts over the spaces of the repositories changed here (the design module's: one names a design spec, so the interface check may join).
-    ...(app ? Object.fromEntries(extensions("reviewFacts").map((f) => [f.key, f.compute(app, results.flatMap((r, i) => (r.diffBytes && worktrees[i] ? [worktrees[i].space] : [])))])) : {}),
+    ...(app ? Object.fromEntries(await seqMap(extensions("reviewFacts"), async (f) => [f.key, await f.compute(app, results.flatMap((r, i) => (r.diffBytes && worktrees[i] ? [worktrees[i].space] : [])))])) : {}),
     "task.text": task,
   };
 }
 
 /** Each repository's patch file; runs from before multi-repository delegation have one changes.patch. */
-export function patchFiles(app: App, runId: string): { space: string; file: string }[] {
-  const r = getRun(app, runId);
+export async function patchFiles(app: App, runId: string): Promise<{ space: string; file: string }[]> {
+  const r = await getRun(app, runId);
   const legacy = join(app.runsDir, runId, "changes.patch");
   if (existsSync(legacy)) return r.spaceId ? [{ space: r.spaceId, file: legacy }] : [];
   const repos = (r.output as { repos?: RepoResult[] }).repos ?? [];
-  return repos.map((x) => ({ space: x.space, file: patchFile(app, runId, x.space) })).filter((x) => existsSync(x.file));
+  return (await seqMap(repos, async (x) => ({ space: x.space, file: await patchFile(app, runId, x.space) }))).filter((x) => existsSync(x.file));
 }
 
-export function codePatches(app: App, runId: string, opts: { storedOnly?: boolean } = {}): { space: string; patch: string }[] {
+export async function codePatches(app: App, runId: string, opts: { storedOnly?: boolean } = {}): Promise<{ space: string; patch: string }[]> {
   // Background Git observations read immutable application evidence, never recompute a live diff.
-  if (opts.storedOnly) return patchFiles(app, runId).map((p) => ({ space: p.space, patch: readFileSync(p.file, "utf8") })).filter((p) => p.patch.trim());
-  return codeDiffView(app, runId).patches;
+  if (opts.storedOnly) return (await patchFiles(app, runId)).map((p) => ({ space: p.space, patch: readFileSync(p.file, "utf8") })).filter((p) => p.patch.trim());
+  return (await codeDiffView(app, runId)).patches;
 }
 
 /**
@@ -192,23 +193,23 @@ export function codePatches(app: App, runId: string, opts: { storedOnly?: boolea
  * commit is known (its check or checkpoint), the diff is taken again from the corrected base.
  * Nothing is written back.
  */
-export function codeDiffView(app: App, runId: string): { output: Run["output"]; patches: { space: string; patch: string }[] } {
-  const run = getRun(app, runId);
-  const patches = patchFiles(app, runId)
+export async function codeDiffView(app: App, runId: string): Promise<{ output: Run["output"]; patches: { space: string; patch: string }[] }> {
+  const run = await getRun(app, runId);
+  const patches = (await patchFiles(app, runId))
     .map((p) => ({ space: p.space, patch: readFileSync(p.file, "utf8") }))
     .filter((p) => p.patch.trim());
   const repos = (run.output as { repos?: RepoResult[] }).repos;
   if (run.kind !== "code" || !repos?.some((r) => !r.base)) return { output: run.output, patches };
   const first = String(run.input.continueFrom ?? run.id);
-  const worktrees = worktreesOf(app, first);
-  const cp = all<{ heads: string }>(app.db, "select heads from code_checkpoints where work_id = ? and by = ? order by seq desc limit 1", first, runId)[0];
+  const worktrees = await worktreesOf(app, first);
+  const cp = (await all<{ heads: string }>(app.db, "select heads from code_checkpoints where work_id = ? and by = ? order by seq desc limit 1", first, runId))[0];
   const heads = cp ? (JSON.parse(cp.heads) as Record<string, string>) : {};
   let changed = false;
-  const fixed = repos.map((r) => {
+  const fixed = await seqMap(repos, async (r) => {
     const wt = worktrees.find((w) => w.space === r.space);
     const to = r.check?.commit ?? heads[r.space];
     if (r.base || !wt?.commits || !wt.diffBase || !to) return r;
-    const dir = existsSync(wt.path) ? wt.path : findSpace(app, wt.space)?.rootPath;
+    const dir = existsSync(wt.path) ? wt.path : (await findSpace(app, wt.space))?.rootPath;
     const from = dir ? changeBase(dir, wt, to) : null;
     if (!dir || !from || from === (wt.start ?? wt.base)) return r;
     const diff = git(dir, ["diff", "--no-color", from, to]);

@@ -1,3 +1,4 @@
+import { dbTurn } from "../../../core/db.ts";
 import type { ModuleManifest } from "../../../kernel/modules/manifest.ts";
 
 export const start: Partial<ModuleManifest> = {
@@ -10,11 +11,11 @@ export const start: Partial<ModuleManifest> = {
     let last = 0;
     const tick = () => {
       // Skills that arrived or changed go to the skill organizer once they settle (agentSkills.autoOrganize).
-      if (consumerActive("skill-organize")) import("../agent-skills.ts").then((m) => m.scheduleSkillOrganize(app)).catch((e) => console.warn("[omem] 安排整理技能分组失败：", e.message));
+      if (consumerActive("skill-organize")) import("../agent-skills.ts").then((m) => dbTurn(() => m.scheduleSkillOrganize(app))).catch((e) => console.warn("[omem] 安排整理技能分组失败：", e.message));
       const every = app.config.agentSkills.everyMinutes * 60_000;
       if (!consumerActive("skills.agent-skills") || !app.config.agentSkills.takeOver || Date.now() - last < every - 5_000) return;
       last = Date.now();
-      import("../agent-skills.ts").then((m) => m.tickAgentSkills(app)).catch((e) => console.warn("[omem] 收取 Agent 自带的技能失败：", e.message));
+      import("../agent-skills.ts").then((m) => dbTurn(() => m.tickAgentSkills(app))).catch((e) => console.warn("[omem] 收取 Agent 自带的技能失败：", e.message));
     };
     const first = setTimeout(tick, 15_000);
     const minutely = setInterval(tick, 60_000);

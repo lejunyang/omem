@@ -19,14 +19,14 @@ export const buildThreads = () => Math.max(1, Math.min(8, Math.floor(availablePa
  * replayed on top by whoever opens it. Runs in its own process (vector-graph-worker.ts) so the graph's memory, about
  * the size of the rows while building, goes back to the system when it is done.
  */
-export function buildGraph(db: Db, space: string, dir: string, key: string, gen: number, threads = buildThreads()): GraphPointer | null {
+export async function buildGraph(db: Db, space: string, dir: string, key: string, gen: number, threads = buildThreads()): Promise<GraphPointer | null> {
   const l = graphLib();
   if (!l) return null;
-  const model = modelOf(db);
-  const seq = logEnd(db);
+  const model = await modelOf(db);
+  const seq = await logEnd(db);
   const files = graphFiles(dir, key, gen);
   const tmpRows = files.rows + ".tmp", tmpHnsw = files.hnsw + ".tmp";
-  const first = one<{ embedding: Uint8Array }>(db, "select embedding from chunks where space_id = ? and embedding is not null order by id limit 1", space);
+  const first = await one<{ embedding: Uint8Array }>(db, "select embedding from chunks where space_id = ? and embedding is not null order by id limit 1", space);
   if (!first) return null;
   const dims = dimsOf(first.embedding);
   const index = newGraphIndex(l, dims);
@@ -46,7 +46,7 @@ export function buildGraph(db: Db, space: string, dir: string, key: string, gen:
       inBatch = 0;
     };
     for (;;) {
-      const rows = all<{ id: number; embedding: Uint8Array }>(db, "select id, embedding from chunks where space_id = ? and embedding is not null and id > ? order by id limit ?", space, cursor, PAGE);
+      const rows = await all<{ id: number; embedding: Uint8Array }>(db, "select id, embedding from chunks where space_id = ? and embedding is not null and id > ? order by id limit ?", space, cursor, PAGE);
       if (!rows.length) break;
       for (const r of rows) {
         cursor = r.id;

@@ -31,12 +31,12 @@ const settings = (env: Record<string, string> = {}, ...args: string[]): Settings
 const temp = () => mkdtempSync(join(tmpdir(), "omem-world-"));
 
 /** 一份没人开着的数据目录：项目空间引着一个材料空间。 */
-function library(fill: (app: App) => void = () => {}) {
-  const app = testApp();
-  for (const id of ["project", "materials"]) createSpace(app, { id, name: id === "project" ? "项目 A" : "材料", kind: "project" });
-  relateSpaces(app, "project", "materials", { origin: "owner" });
-  importText(app, "materials", { uri: "README.md", text: "退款申请签收后 7 天内可以自己提。\n超过 7 天由主管批准。\n" });
-  fill(app);
+async function library(fill: (app: App) => unknown = () => {}) {
+  const app = await testApp();
+  for (const id of ["project", "materials"]) await createSpace(app, { id, name: id === "project" ? "项目 A" : "材料", kind: "project" });
+  await relateSpaces(app, "project", "materials", { origin: "owner" });
+  await importText(app, "materials", { uri: "README.md", text: "退款申请签收后 7 天内可以自己提。\n超过 7 天由主管批准。\n" });
+  await fill(app);
   app.db.close();
   return app.home;
 }
@@ -57,14 +57,14 @@ describe.skipIf(sqliteOnly("冻结库是 SQLite 文件")).concurrent("a replay i
   });
 
   it("plans a new space up to the page plan, on the frozen clock, with the same task both times", async () => {
-    const home = library(app => {
+    const home = await library(async app => {
       // 冻结时库里正在做的、待判断归属的，都不是这次的事。
-      createRun(app, { kind: "wiki-lint", spaceId: "project", userId: "owner", title: "冻结时排着的" });
+      await createRun(app, { kind: "wiki-lint", spaceId: "project", userId: "owner", title: "冻结时排着的" });
       // 等着本人决定的编码，它接着的那一轮没有一起冻进来。
-      const waiting = createRun(app, { kind: "code", spaceId: "project", userId: "owner", title: "冻结时等人定的" });
-      run(app.db, "update runs set status = 'done', input = ?, output = ? where id = ?", JSON.stringify({ continueFrom: "r-not-frozen" }), JSON.stringify({ verdict: "awaiting-owner" }), waiting.id);
-      run(app.db, "update runs set created_at = '2026-03-01T00:00:00.000Z'");
-      run(app.db, "update source_routes set pending = 1");
+      const waiting = await createRun(app, { kind: "code", spaceId: "project", userId: "owner", title: "冻结时等人定的" });
+      await run(app.db, "update runs set status = 'done', input = ?, output = ? where id = ?", JSON.stringify({ continueFrom: "r-not-frozen" }), JSON.stringify({ verdict: "awaiting-owner" }), waiting.id);
+      await run(app.db, "update runs set created_at = '2026-03-01T00:00:00.000Z'");
+      await run(app.db, "update source_routes set pending = 1");
     });
     const files = readdirSync(home).sort(), plan = () => replay({ home, name: "wiki-plan", params: { spaceId: "project", userId: "owner" }, config: settings() });
     const [first, second] = await Promise.all([plan(), plan()]);
@@ -92,14 +92,14 @@ describe.skipIf(sqliteOnly("冻结库是 SQLite 文件")).concurrent("a replay i
     // 冻结库本身没有动过。
     expect(readdirSync(home).sort()).toEqual(files);
     const app = App.open(home);
-    expect(all(app.db, "select status from runs where kind = 'wiki-lint'")).toEqual([{ status: "queued" }]);
+    expect(await all(app.db, "select status from runs where kind = 'wiki-lint'")).toEqual([{ status: "queued" }]);
     app.db.close();
   });
 
   it("writes the pages of a plan, and keeps every version and what the checker found", async () => {
     const check = join(temp(), "check");
     writeFileSync(check, "once");
-    const { result, data, read, out } = await replay({ home: library(), name: "wiki-write", config: settings({ FAKE_WIKI_CHECK_FILE: check }), params: {
+    const { result, data, read, out } = await replay({ home: await library(), name: "wiki-write", config: settings({ FAKE_WIKI_CHECK_FILE: check }), params: {
       spaceId: "project", userId: "owner", pages: [{ slug: "overview", title: "概览", kind: "guide", question: "如何开始？", outline: "以示例说明", entry_points: ["materials:README.md"] }] } });
     expect(result).toMatchObject({ status: "done", output: { pages: [{ slug: "overview", status: "done", published: true, check: { status: "passed", rounds: 2, history: [{ findings: [{ kind: "negative" }] }, { findings: [] }] } }] } });
     const drafts = data<Step[]>("timeline.json").filter(s => s.file?.startsWith("drafts/") && !s.failed);
@@ -125,7 +125,7 @@ describe.skipIf(sqliteOnly("冻结库是 SQLite 文件")).concurrent("a replay i
     // 假的核对只认出改掉的数字。
     writeFileSync(check, `find ${cases[1]!.after}`);
     try {
-      const { result, data } = await replay({ home: library(app => { page(app, "refund", "退款"); page(app, "exchange", "换货"); }), name: "wiki-check", keys: { d: "test-key" },
+      const { result, data } = await replay({ home: await library(async app => { await page(app, "refund", "退款"); await page(app, "exchange", "换货"); }), name: "wiki-check", keys: { d: "test-key" },
         config: { ...settings({ FAKE_WIKI_CHECK_FILE: check }), ai: { providers: [{ id: "d", kind: "openai", name: "测试决策", backends: [], baseUrl: `http://127.0.0.1:${(model.address() as AddressInfo).port}/v1` }], decision: { provider: "d", model: "" } } as never },
         params: { pages: cases.map(m => ({ spaceId: "project", slug: "refund", ...(m && { body: m.body }) })).concat({ spaceId: "project", slug: "exchange" }) } });
       expect(result).toMatchObject({ status: "done", output: { pages: [
@@ -138,7 +138,7 @@ describe.skipIf(sqliteOnly("冻结库是 SQLite 文件")).concurrent("a replay i
 
   it("takes material in as if it had just come", async () => {
     let source = "";
-    const home = library(app => { source = one<{ id: string }>(app.db, "select id from sources")!.id; });
+    const home = await library(async app => { source = (await one<{ id: string }>(app.db, "select id from sources"))!.id; });
     const { result, data } = await replay({ home, name: "ingest", params: { spaceId: "materials", sourceIds: [source] }, config: settings({ FAKE_MODE: "background" }) });
     // 这个假 Agent 只搜索、不打开材料：没轮到的接着读，三批以后放下，都跑完才算结束。
     expect(result).toMatchObject({ status: "done", output: { runs: Array(3).fill({ spaceId: "materials" }) } });
@@ -148,7 +148,7 @@ describe.skipIf(sqliteOnly("冻结库是 SQLite 文件")).concurrent("a replay i
 
   it("stops at its limit with everything it started, and says why it ended when it could not go on", async () => {
     // 参数里的记号只出现在这个假 Agent 的命令行里。
-    const mark = `omem-world-hangs-${process.pid}`, home = library();
+    const mark = `omem-world-hangs-${process.pid}`, home = await library();
     const params = { spaceId: "project", userId: "owner" };
     const [hung, failed, crashed] = await Promise.all([
       replay({ home, name: "wiki-plan", params, config: settings({ FAKE_MODE: "background", FAKE_DELAY: "600000" }, mark), timeoutMs: 60_000 }),
@@ -167,16 +167,16 @@ describe.skipIf(sqliteOnly("冻结库是 SQLite 文件")).concurrent("a replay i
 describe.skipIf(sqliteOnly("冻结库是 SQLite 文件"))("a past run's task text", () => {
   let app: App, server: Awaited<ReturnType<typeof boot>>["server"];
   beforeAll(async () => {
-    ({ app, server } = await boot(library(a => page(a, "cases/old", "原来的一页") && writeSections(a, "project", ["cases", "rules", "steps"].map((id, i) => ({ id, name: `栏目 ${id}`, answers: `${id} 怎么查`, collect: "", skip: "", readers: [], when: id, kind: "guide", folder: id, body: "## 做法", order: i + 1 })), "owner", "示例")), { port: 0, quiet: true, background: false }));
+    ({ app, server } = await boot(await library(async a => await page(a, "cases/old", "原来的一页") && await writeSections(a, "project", ["cases", "rules", "steps"].map((id, i) => ({ id, name: `栏目 ${id}`, answers: `${id} 怎么查`, collect: "", skip: "", readers: [], when: id, kind: "guide", folder: id, body: "## 做法", order: i + 1 })), "owner", "示例")), { port: 0, quiet: true, background: false }));
     app.config.agents = { ...app.config.agents, default: "fake", profiles: [agentProfileSchema.parse(agent({ FAKE_MODE: "wiki" }))], restartHold: { enabled: false, minutes: 5 } };
   });
   afterAll(async () => { stopWorker(); await server?.close(); });
 
   it("is put together again word for word, but for what changed since", async () => {
-    const plan = await waitForRun(app, (generateWiki(app, { spaceId: "project", userId: "owner", focus: "先写值班的人常问的", autoWrite: false }) as Run).id);
+    const plan = await waitForRun(app, (await generateWiki(app, { spaceId: "project", userId: "owner", focus: "先写值班的人常问的", autoWrite: false }) as Run).id);
     expect(plan).toMatchObject({ status: "done" });
     // 之后多出来的一页，是重建时唯一对不上的一段。
-    page(app, "cases/new", "后来加的一页");
+    await page(app, "cases/new", "后来加的一页");
     const world = { home: app.home, out: join(temp(), "out"), timeoutMs: 120_000, config: { agents: { default: "fake", profiles: [agent({})] } } as Settings };
     const differences = await taskDifferences(app, plan.id, world);
     expect(differences.map(d => [d.part, d.side])).toEqual([["message", "was"], ["message", "now"]]);

@@ -14,26 +14,26 @@ import { createUser, OWNER } from "../../../../src/core/users.ts";
 import { testApp } from "../../../helpers.ts";
 
 const name = "acme";
-let app: ReturnType<typeof testApp>, runId: string, drop: (() => void) | undefined, dropSink: () => void;
+let app: Awaited<ReturnType<typeof testApp>>, runId: string, drop: (() => void) | undefined, dropSink: () => void;
 const describe = vi.fn<NonNullable<CredentialCommand["describe"]>>();
 const judge = vi.fn<NonNullable<CredentialCommand["judge"]>>();
 
-const newRun = (parentId?: string) => {
-  const id = createRun(app, { userId: OWNER, kind: "ask", title: "查询项目", parentId }).id;
-  run(app.db, "update runs set status='running' where id=?", id);
+const newRun = async (parentId?: string) => {
+  const id = (await createRun(app, { userId: OWNER, kind: "ask", title: "查询项目", parentId })).id;
+  await run(app.db, "update runs set status='running' where id=?", id);
   return id;
 };
 const gate = (argv: string[], id = runId, turn = "turn-1", stage: "wrapper" | "before-wrapper" = "wrapper") => gateOperation(app,
   { app, runId: id, userId: OWNER, commandHomeUser: OWNER, actor: "agent", role: "assistant", spaceId: "personal", spaces: [], tools: null, commandTurn: turn } as never,
   { kind: "command", executable: name, argv, cwd: app.home }, { stage });
 const pending = () => listAsks(app, { status: "pending" });
-const cards = async (n: number) => { await vi.waitFor(() => expect(pending()).toHaveLength(n)); return pending(); };
+const cards = async (n: number) => { await vi.waitFor(async () => expect(await pending()).toHaveLength(n)); return pending(); };
 
-beforeEach(() => {
-  app = testApp();
+beforeEach(async () => {
+  app = await testApp();
   dropSink = addAskSink({ show: async () => true });
-  createUser(app, { id: "member", name: "示例成员" });
-  runId = newRun();
+  await createUser(app, { id: "member", name: "示例成员" });
+  runId = await newRun();
   // `query <text>`: reads unless it says otherwise; `file <path>`: the text the host read decides.
   describe.mockReset().mockImplementation(({ argv, inputs }) => {
     const base = { dynamic: true as const, op: argv.join(" "), label: "查询项目" };
@@ -43,7 +43,7 @@ beforeEach(() => {
     return argv[0] === "file" ? { ...base, effect: "unknown" } : { ...base, effect: "unknown", group: "query" };
   });
   judge.mockReset().mockImplementation(({ described }) => described?.effect === "read" ? null : { action: "approve", approver: "caller", title: "确认查询", reason: "有没核对过的选项" });
-  drop = registerCredential("fixture", {
+  drop = await registerCredential("fixture", {
     id: "account", name: "示例", login: async () => ({ user: "fixture" }),
     provides: { commands: [{ name, describe, judge, inputs: argv => argv[0] === "file" ? argv.slice(1) : [] }] },
   });
@@ -66,7 +66,7 @@ it("一张卡选“这一轮的同类查询都通过”后，本轮同类查询�
     await answerAsk(app, other!.id, { by: OWNER, approved: false });
     expect((await call).decision).toBe("deny");
   }
-  const elsewhere = gate(["query", "two"], newRun());
+  const elsewhere = gate(["query", "two"], await newRun());
   await answerAsk(app, (await cards(1))[0]!.id, { by: OWNER, approved: false });
   expect((await elsewhere).decision).toBe("deny");
 });
@@ -86,25 +86,25 @@ it("同时弹出的同类卡片，批一张整轮的，其余的一起放行；�
 
 it("等待时间过了才批准的，叫醒后的那一轮直接用上，不再弹第二张", async () => {
   for (const [choice, argv] of [[0, ["query", "late"]], [1, ["query", "late too"]], [0, ["file", "late.txt"]], [0, ["query", "update rows"]]] as const) {
-    const before = newRun();
+    const before = await newRun();
     const waiting = gate([...argv], before);
     const [ask] = await cards(1);
     // The run stops waiting before the approver answers, and the approval wakes another run to retry.
-    const retry = newRun(before);
-    run(app.db, "update asks set context=json_set(context,'$.retryRunId',?) where id=?", retry, ask!.id);
+    const retry = await newRun(before);
+    await run(app.db, "update asks set context=json_set(context,'$.retryRunId',?) where id=?", retry, ask!.id);
     await answerAsk(app, ask!.id, { by: OWNER, approved: true, choice });
     expect((await waiting).decision).toBe("allow");
-    run(app.db, "update asks set context=json_remove(context,'$.used') where id=?", ask!.id);
-    run(app.db, "update runs set status='done' where id=?", before);
+    await run(app.db, "update asks set context=json_remove(context,'$.used') where id=?", ask!.id);
+    await run(app.db, "update runs set status='done' where id=?", before);
     expect((await gate([...argv], retry, "turn-9")).decision, argv.join(" ")).toBe("allow");
-    expect(pending()).toHaveLength(0);
+    expect(await pending()).toHaveLength(0);
     if (choice === 0) {
       // Still once: the second time it asks again.
       const again = gate([...argv], retry, "turn-9");
       await answerAsk(app, (await cards(1))[0]!.id, { by: OWNER, approved: false });
       expect((await again).decision).toBe("deny");
     } else expect((await gate(["query", "another"], retry, "turn-9")).decision).toBe("allow");
-    expect(getAsk(app, ask!.id).status).toBe("answered");
+    expect((await getAsk(app, ask!.id)).status).toBe("answered");
   }
 });
 
@@ -113,11 +113,11 @@ it("插件没有逐条描述的命令，过了等待时间的批准同样用得�
   judge.mockReturnValue({ action: "approve", approver: "caller", key: "item", title: "确认写入", reason: "写操作" });
   const waiting = gate(["set", "item"]);
   const [ask] = await cards(1);
-  const retry = newRun(runId);
-  run(app.db, "update asks set context=json_set(context,'$.retryRunId',?) where id=?", retry, ask!.id);
+  const retry = await newRun(runId);
+  await run(app.db, "update asks set context=json_set(context,'$.retryRunId',?) where id=?", retry, ask!.id);
   await answerAsk(app, ask!.id, { by: OWNER, approved: true, choice: 0 });
   expect((await waiting).decision).toBe("allow");
-  run(app.db, "update asks set context=json_remove(context,'$.used') where id=?", ask!.id);
+  await run(app.db, "update asks set context=json_remove(context,'$.used') where id=?", ask!.id);
   expect((await gate(["set", "item"], retry, "turn-2")).decision).toBe("allow");
 });
 
@@ -140,7 +140,7 @@ it("查询写在文件里：读到只读的直接过，写入的要批；批了�
   writeFileSync(join(app.home, "read.sql"), "select 1");
   writeFileSync(join(app.home, "write.sql"), "update rows");
   expect((await gate(["file", "read.sql"])).decision).toBe("allow");
-  expect(pending()).toHaveLength(0);
+  expect(await pending()).toHaveLength(0);
   const waiting = gate(["file", "write.sql"]);
   const [ask] = await cards(1);
   expect(JSON.stringify(ask)).not.toContain("update rows");
@@ -151,7 +151,7 @@ it("查询写在文件里：读到只读的直接过，写入的要批；批了�
 
 it("文件还没写出来时，进命令入口之前先不问，由入口在执行前判", async () => {
   expect((await gate(["file", "later.sql"], runId, "turn-1", "before-wrapper")).decision).toBe("allow");
-  expect(pending()).toHaveLength(0);
+  expect(await pending()).toHaveLength(0);
   const waiting = gate(["file", "later.sql"]);
   await answerAsk(app, (await cards(1))[0]!.id, { by: OWNER, approved: false });
   expect((await waiting).decision).toBe("deny");

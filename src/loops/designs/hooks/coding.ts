@@ -14,20 +14,20 @@ const DESIGN_SPLIT = [
 // Use the kernel's augmented contract without adding a reverse import into coding.
 const handler: ExtensionPoints["codeDesigns"] = {
   designStage,
-  goesBy(app, rootId) {
-    const d = goesBy(app, rootId);
+  async goesBy(app, rootId) {
+    const d = await goesBy(app, rootId);
     return d ? { id: d.id, text: () => designCoderText(app, d) } : null;
   },
-  designCoderText: (_app, design) => design.text(),
+  designCoderText: async (_app, design) => await design.text(),
   ensureDerived,
   designDigest,
   designReviewText,
-  splitText(app, rootId) {
-    const d = designForWork(app, rootId);
+  async splitText(app, rootId) {
+    const d = await designForWork(app, rootId);
     return d && d.origin !== "derived" && d.revision ? DESIGN_SPLIT : null;
   },
-  detail(app, rootId) {
-    const d = designForWork(app, rootId);
+  async detail(app, rootId) {
+    const d = await designForWork(app, rootId);
     // A change description nobody handed in yet is nothing to show.
     return d && (d.origin !== "derived" || d.revision > 0) ? { id: d.id, origin: d.origin, status: d.status, revision: d.revision, counts: designCounts(d.body) } : null;
   },

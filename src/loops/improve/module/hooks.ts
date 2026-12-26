@@ -11,7 +11,7 @@ export const hooks: Partial<ModuleManifest> = {
         schema: z.object({ limit: z.number().int().min(1).max(100).default(20) }),
         run: async (app, a) => {
           const m = await import("../replay.ts");
-          return { status: m.replayStatus(app), replays: m.listReplays(app, { limit: a.limit }) };
+          return { status: await m.replayStatus(app), replays: await m.listReplays(app, { limit: a.limit }) };
         },
       },
       "replay-run": {
@@ -19,7 +19,7 @@ export const hooks: Partial<ModuleManifest> = {
         schema: z.object({ run_id: z.string().regex(/^r[0-9a-z]{6,40}$/).optional(), axis: z.enum(REPLAY_AXES).optional() }),
         run: async (app, a, caller) => {
           const [m, jobs] = await Promise.all([import("../replay.ts"), import("../../../kernel/identity/space-jobs.ts")]);
-          return m.scheduleReplays(app, { runId: a.run_id, axis: a.axis }, caller?.user ?? jobs.hostAccount(app).userId);
+          return m.scheduleReplays(app, { runId: a.run_id, axis: a.axis }, caller?.user ?? (await jobs.hostAccount(app)).userId);
         },
       },
     },
@@ -28,7 +28,7 @@ export const hooks: Partial<ModuleManifest> = {
       replay: {
         label: "夜间重放",
         run: async (app) => {
-          const s = (await import("../replay.ts")).replayStatus(app);
+          const s = await (await import("../replay.ts")).replayStatus(app);
           return { enabled: s.enabled, judge: s.judge, notice: s.notice, last: s.last, pendingEffects: s.pendingEffects };
         },
       },

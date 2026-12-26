@@ -14,43 +14,43 @@ type Refs = Record<string, 0 | 1 | null>;
 type Row = { injection: string; refs: string };
 const KEEP_DAYS = 30;
 
-const rowsOf = (app: App, runId: string) => all<Row>(app.db, "select injection, refs from injection_uses where run_id = ?", runId).map(r => ({ injection: r.injection, refs: JSON.parse(r.refs) as Refs }));
-function save(app: App, runId: string, injection: string, refs: Refs) {
+const rowsOf = async (app: App, runId: string) => (await all<Row>(app.db, "select injection, refs from injection_uses where run_id = ?", runId)).map(r => ({ injection: r.injection, refs: JSON.parse(r.refs) as Refs }));
+async function save(app: App, runId: string, injection: string, refs: Refs) {
   const known = Object.values(refs).filter(v => v !== null);
-  run(app.db, "update injection_uses set refs = ?, carried = ?, used = ? where run_id = ? and injection = ?", JSON.stringify(refs), known.length, known.filter(Boolean).length, runId, injection);
+  await run(app.db, "update injection_uses set refs = ?, carried = ?, used = ? where run_id = ? and injection = ?", JSON.stringify(refs), known.length, known.filter(Boolean).length, runId, injection);
 }
 
 /** 这次运行带上了一段。`refs`：里面的每一条；没给是分不出条的整段，空的是不算知识的（怎么写回答），不记。 */
-export function carryInjection(app: App, runId: string, injection: string, refs: readonly string[] | undefined) {
+export async function carryInjection(app: App, runId: string, injection: string, refs: readonly string[] | undefined) {
   if (refs && !refs.length) return;
   const added: Refs = refs ? Object.fromEntries(refs.map(ref => [ref, 0])) : { [`block:${injection}`]: null };
-  const before = rowsOf(app, runId).find(r => r.injection === injection);
-  if (!before) run(app.db, "insert into injection_uses(run_id, injection, day, refs, carried, used, done) values(?,?,?,'{}',0,0,0)", runId, injection, zonedParts(Date.now(), app.config.timezone).date);
-  save(app, runId, injection, { ...added, ...before?.refs });
+  const before = (await rowsOf(app, runId)).find(r => r.injection === injection);
+  if (!before) await run(app.db, "insert into injection_uses(run_id, injection, day, refs, carried, used, done) values(?,?,?,'{}',0,0,0)", runId, injection, zonedParts(Date.now(), app.config.timezone).date);
+  await save(app, runId, injection, { ...added, ...before?.refs });
 }
 
 /** 这次运行用上了（`used` 为 false 时是没用上）带来的哪几条；交回其中确实带过的。用上过的不会改回没用上。 */
-export function markCarried(app: App, runId: string | null, refs: readonly string[], used = true) {
+export async function markCarried(app: App, runId: string | null, refs: readonly string[], used = true) {
   const hit = new Set<string>();
   if (!runId) return hit;
-  for (const row of rowsOf(app, runId)) {
+  for (const row of await rowsOf(app, runId)) {
     const own = refs.filter(ref => ref in row.refs);
     if (!own.length) continue;
     for (const ref of own) {
       hit.add(ref);
       row.refs[ref] = used || row.refs[ref] === 1 ? 1 : 0;
     }
-    save(app, runId, row.injection, row.refs);
+    await save(app, runId, row.injection, row.refs);
   }
   return hit;
 }
 
 /** 运行写出来的文字：输出、发出的消息、写工具的调用。 */
-export function writtenText(app: App, runId: string) {
+export async function writtenText(app: App, runId: string) {
   return [
-    one<{ output: string | null }>(app.db, "select output from runs where id = ?", runId)?.output ?? "",
-    ...all<{ text: string }>(app.db, "select text from messages where run_id = ?", runId).map(x => x.text),
-    ...all<{ data: string }>(app.db, "select data from run_events where run_id = ? and type in ('tool-write','text')", runId).map(x => x.data),
+    (await one<{ output: string | null }>(app.db, "select output from runs where id = ?", runId))?.output ?? "",
+    ...(await all<{ text: string }>(app.db, "select text from messages where run_id = ?", runId)).map(x => x.text),
+    ...(await all<{ data: string }>(app.db, "select data from run_events where run_id = ? and type in ('tool-write','text')", runId)).map(x => x.data),
   ].join("\n");
 }
 
@@ -63,31 +63,31 @@ function citedIn(text: string, ref: string) {
 }
 
 /** 运行跑完：引用过的算用上，这次的计入统计。技能和档案写出名字不算用，读了、调了才算。 */
-export function settleCarried(app: App, runId: string) {
-  const open = rowsOf(app, runId).flatMap(r => Object.keys(r.refs).filter(ref => r.refs[ref] === 0 && !/^(skill|agent):/.test(ref)));
+export async function settleCarried(app: App, runId: string) {
+  const open = (await rowsOf(app, runId)).flatMap(r => Object.keys(r.refs).filter(ref => r.refs[ref] === 0 && !/^(skill|agent):/.test(ref)));
   if (open.length) {
-    const text = writtenText(app, runId);
-    markCarried(app, runId, open.filter(ref => citedIn(text, ref)));
+    const text = await writtenText(app, runId);
+    await markCarried(app, runId, open.filter(ref => citedIn(text, ref)));
   }
-  run(app.db, "update injection_uses set done = 1 where run_id = ?", runId);
+  await run(app.db, "update injection_uses set done = 1 where run_id = ?", runId);
 }
 
 /** 这次运行带过的，按注入分开：回扫判回答时看。 */
 export const carriedBy = (app: App, runId: string) => rowsOf(app, runId);
 
 /** 按实例日期取首尾两天在内的合计；一条有结论的都没有的注入不列。 */
-export function injectionUses(app: App, from: string, to: string) {
-  return new Map(all<{ injection: string; carried: number; used: number }>(app.db,
-    "select injection, sum(carried) as carried, sum(used) as used from injection_uses where day >= ? and day <= ? and done = 1 group by injection having sum(carried) > 0", from, to)
+export async function injectionUses(app: App, from: string, to: string) {
+  return new Map((await all<{ injection: string; carried: number; used: number }>(app.db,
+    "select injection, sum(carried) as carried, sum(used) as used from injection_uses where day >= ? and day <= ? and done = 1 group by injection having sum(carried) > 0", from, to))
     .map(r => [r.injection, { carried: r.carried, used: r.used }]));
 }
 
 /** 每小时清一次：满 30 天的按天合成一行，没跑完的不留。 */
-export function pruneInjectionUses(app: App, at = Date.now()) {
+export async function pruneInjectionUses(app: App, at = Date.now()) {
   const before = zonedParts(at - KEEP_DAYS * 86400_000, app.config.timezone).date;
-  for (const { day } of all<{ day: string }>(app.db, "select distinct day from injection_uses where day < ? and run_id <> ''", before)) tx(app.db, () => {
-    const totals = all<{ injection: string; carried: number; used: number }>(app.db, "select injection, sum(carried) as carried, sum(used) as used from injection_uses where day = ? and done = 1 group by injection", day);
-    run(app.db, "delete from injection_uses where day = ?", day);
-    for (const t of totals) run(app.db, "insert into injection_uses(run_id, injection, day, refs, carried, used, done) values('',?,?,'{}',?,?,1)", t.injection, day, t.carried, t.used);
+  for (const { day } of await all<{ day: string }>(app.db, "select distinct day from injection_uses where day < ? and run_id <> ''", before)) await tx(app.db, async () => {
+    const totals = await all<{ injection: string; carried: number; used: number }>(app.db, "select injection, sum(carried) as carried, sum(used) as used from injection_uses where day = ? and done = 1 group by injection", day);
+    await run(app.db, "delete from injection_uses where day = ?", day);
+    for (const t of totals) await run(app.db, "insert into injection_uses(run_id, injection, day, refs, carried, used, done) values('',?,?,'{}',?,?,1)", t.injection, day, t.carried, t.used);
   });
 }

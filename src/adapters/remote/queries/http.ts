@@ -12,9 +12,9 @@ import { active, changeGrant, definitions, eligible, groups, members, removeQuer
 import { confirmed, consume, preview } from "./preview.ts";
 import { grantSchema, inputSchema, nameSchema, parameters, requestSchema } from "./contract.ts";
 
-export function options(app: App, user: string, id: string) {
-  requireHostAccount(app, user);
-  const r = getRecording(app, id, user);
+export async function options(app: App, user: string, id: string) {
+  await requireHostAccount(app, user);
+  const r = await getRecording(app, id, user);
   if (r.status !== "done") throw new HttpError(409, "录制还没完成");
   return recordingEndpoints(r.dir).filter(e => !e.noise && e.method === "GET").flatMap(e => {
     for (const req of e.requests) {
@@ -27,23 +27,23 @@ export function options(app: App, user: string, id: string) {
     return [];
   }).slice(0, 200);
 }
-export function list(app: App, user: string) {
-  const manage = isOwner(app, user);
-  const all = definitions(app);
+export async function list(app: App, user: string) {
+  const manage = await isOwner(app, user);
+  const all = await definitions(app);
   const lending = app.config.credentials.lending;
-  const records = usage(app, user, manage);
+  const records = await usage(app, user, manage);
   if (!manage) {
-    const available = lending === "off" || !eligible(app, user) ? [] :
+    const available = lending === "off" || !await eligible(app, user) ? [] :
       all.flatMap(q => q.grants.filter(g => active(g) && g.members.includes(user)).map(g => ({
         id: q.id, name: q.name, fields: q.fields.map(f => f.path), chat: g.chat, expires: g.expires, audience: g.audience,
       })));
     const visible = new Set(available.map(g => g.chat));
-    return { manage, records, lending, available, groups: visible.size ? groups(app).filter(g => visible.has(g.id)) : [] };
+    return { manage, records, lending, available, groups: visible.size ? (await groups(app)).filter(g => visible.has(g.id)) : [] };
   }
-  requireHostAccount(app, user);
-  return { manage, lending, records, profiles: managedProfiles(app, user), queries: all.filter(q => q.owner === user), members: members(app, user), groups: groups(app),
+  await requireHostAccount(app, user);
+  return { manage, lending, records, profiles: managedProfiles(app, user), queries: all.filter(q => q.owner === user), members: await members(app, user), groups: await groups(app),
     browsers: browserBridge(app).list().map(({ browserId, name, sites }) => ({ browserId, name, sites })),
-    recordings: listRecordings(app, user, 200).filter(r => r.status === "done").map(({ id, goal, createdAt, skill }) => ({ id, goal, createdAt, skill })),
+    recordings: (await listRecordings(app, user, 200)).filter(r => r.status === "done").map(({ id, goal, createdAt, skill }) => ({ id, goal, createdAt, skill })),
   };
 }
 const idOf = (req: FastifyRequest) => q(z.object({ id: z.string().uuid() }), req.params).id;
@@ -57,7 +57,7 @@ export function registerQueries(server: FastifyInstance, app: App, who: (req: Fa
   });
   server.post("/api/queries/create", async req => {
     const user = who(req);
-    requireHostAccount(app, user);
+    await requireHostAccount(app, user);
     const selection = z.strictObject({
       name: nameSchema, token: z.string().uuid(), fields: z.array(z.string().max(600)).min(1).max(30),
     });
@@ -69,7 +69,7 @@ export function registerQueries(server: FastifyInstance, app: App, who: (req: Fa
     const items = selections.map(s => ({ name: s.name, ...confirmed(app, user, s.token, s.fields) }));
     if (new Set(items.map(t => JSON.stringify([t.request.origin, t.request.browserId, t.identity]))).size !== 1)
       throw new HttpError(409, "请用同一个网站、浏览器和账号试查这组接口");
-    const ids = saveQueries(app, user, items, grant);
+    const ids = await saveQueries(app, user, items, grant);
     consume(tokens);
     return { ids };
   });
@@ -80,11 +80,11 @@ export function registerQueries(server: FastifyInstance, app: App, who: (req: Fa
       z.strictObject({ action: z.literal("audience"), grantId: z.string().uuid(), since: z.number().int().positive(), audience: grantSchema.shape.audience }),
       z.strictObject({ action: z.enum(["pause", "resume", "revoke"]), grantId: z.string().uuid() }),
     ]), req.body);
-    changeGrant(app, who(req), idOf(req), change);
+    await changeGrant(app, who(req), idOf(req), change);
     return { ok: true };
   });
   server.delete("/api/queries/:id", async req => {
-    removeQuery(app, who(req), idOf(req));
+    await removeQuery(app, who(req), idOf(req));
     return { ok: true };
   });
 }

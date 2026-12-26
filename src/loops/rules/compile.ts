@@ -1,3 +1,4 @@
+import { seqMap } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { ruleAccount } from "./account.ts";
 import { ruleScope } from "./visibility.ts";
@@ -44,15 +45,15 @@ const ACTIONS = `动作（按顺序执行，至少一个）：
 
 export async function draftRule(app: App, userId: string, description: string, current?: Partial<RuleInput>, situationId?: string, within?: string[] | null): Promise<{ rule?: RuleInput; error?: string; summary?: string }> {
   const specs = listAgentSpecs(app).map((s) => `- ${s.name}${s.guest ? "（访客档案）" : ""}：${s.description}`).join("\n") || "（还没有 Agent 档案）";
-  const allowed = ruleScope(app, userId, within);
-  const contexts = listContexts(app, { activeOnly: true, userId })
+  const allowed = await ruleScope(app, userId, within);
+  const contexts = (await listContexts(app, { activeOnly: true, userId }))
     .filter(c => (c.kind === "place" || c.kind === "item") && (!c.spaceId || !allowed || allowed.has(c.spaceId))).slice(0, 60)
     .map((c) => `- ${c.id}：「${truncate(c.name, 40)}」（${c.kind === "item" ? "一件事" : `${c.chats.length} 个群`}）${c.note ? `：${truncate(c.note, 80)}` : ""}`).join("\n") || "（还没有关注）";
-  const botName = one<{ value: string }>(app.db, "select value from kv where key = 'lark_bot_name'")?.value;
-  const backends = listAgentProfiles(app, userId).filter((p) => p.installed).map((p) => {
-    const models = probeFor(app, p, userId)?.models ?? [];
+  const botName = (await one<{ value: string }>(app.db, "select value from kv where key = 'lark_bot_name'"))?.value;
+  const backends = (await seqMap((await listAgentProfiles(app, userId)).filter((p) => p.installed), async (p) => {
+    const models = (await probeFor(app, p, userId))?.models ?? [];
     return `- ${p.id}${p.model ? `（默认模型 ${p.model}）` : ""}${models.length ? `：可选模型 ${models.slice(0, 12).join("、")}` : ""}`;
-  }).join("\n") || "（没有可用的后端）";
+  })).join("\n") || "（没有可用的后端）";
   const templates = listAnswers(app, "templates").filter(t => t.for === "message").map(t => `- ${t.id}：${t.name}${t.description ? `，${t.description}` : ""}`).join("\n");
   const prompt = [
     "把本人的一句话规则写成 omem 能执行的规则。只输出一个 JSON 对象，不要解释、不要代码块围栏。",
@@ -178,7 +179,7 @@ export async function aiJudge(app: App, rule: Pick<Rule, "description" | "condit
       : "",
   ].join("\n");
   const general = async () => {
-    const v = jsonIn<{ match?: boolean; reason?: string }>(await askModel(app, prompt, { task, userId: previewUser ?? ruleAccount(app, rule).userId, memberRouting: !!rule.userId, timeoutMs: 60_000 }));
+    const v = jsonIn<{ match?: boolean; reason?: string }>(await askModel(app, prompt, { task, userId: previewUser ?? (await ruleAccount(app, rule)).userId, memberRouting: !!rule.userId, timeoutMs: 60_000 }));
     return v && typeof v.match === "boolean" ? { yes: v.match, reason: String(v.reason ?? "") } : null;
   };
   const { judgeYesNo } = await import("../../kernel/asks/decision.ts");

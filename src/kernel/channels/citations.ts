@@ -1,3 +1,4 @@
+import { seqMap } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { canonicalSourceId } from "../../context/sources/links/duplicates.ts";
@@ -89,42 +90,42 @@ type LarkTarget = { chat: string; messageId: string | null; message?: string; th
 
 /** Apply the run's limits before resolving a direct address or looking up a chat position. */
 function citationFilter(app: App, runId?: string | null) {
-  let access: ReturnType<typeof citationAccess> | undefined;
-  return (ref: string, reader?: string) => {
+  let access: Awaited<ReturnType<typeof citationAccess>> | undefined;
+  return async (ref: string, reader?: string) => {
     if (!runId) return true;
-    if (access === undefined) access = citationAccess(app, runId);
+    if (access === undefined) access = await citationAccess(app, runId);
     if (!access || (reader && access.reader !== reader)) return false;
     const { scope, userId } = access;
     const m = /^(src|msg):([A-Za-z0-9_-]+)/.exec(ref);
     if (!m) return true;
     if (m[1] === "src") {
-      const id = canonicalSourceId(app, m[2]);
-      const row = one<{ space_id: string }>(app.db, "select space_id from sources where id=? and deleted_at is null", id);
-      return !!row && (!scope || scope.includes(row.space_id)) && readingForRun(app, runId, () => sourceVisible(app, userId, id)) === true;
+      const id = await canonicalSourceId(app, m[2]);
+      const row = await one<{ space_id: string }>(app.db, "select space_id from sources where id=? and deleted_at is null", id);
+      return !!row && (!scope || scope.includes(row.space_id)) && await readingForRun(app, runId, () => sourceVisible(app, userId, id)) === true;
     }
-    const row = one<{ space_id: string }>(app.db, "select c.space_id from messages m join conversations c on c.id=m.conversation_id where m.id=?", m[2]);
+    const row = await one<{ space_id: string }>(app.db, "select c.space_id from messages m join conversations c on c.id=m.conversation_id where m.id=?", m[2]);
     return !!row && (!scope || scope.includes(row.space_id));
   };
 }
 
 /** The Feishu message behind a reference, when there is one. */
-function larkTarget(app: App, ref: string): LarkTarget | null {
+async function larkTarget(app: App, ref: string): Promise<LarkTarget | null> {
   let m = /^src:([A-Za-z0-9_-]+)(?:#L(\d+)(?:-L(\d+))?)?$/.exec(ref);
   if (m) {
-    const id = canonicalSourceId(app, m[1]);
-    const s = one<{ uri: string }>(app.db, "select uri from sources where id = ? and deleted_at is null", id);
+    const id = await canonicalSourceId(app, m[1]);
+    const s = await one<{ uri: string }>(app.db, "select uri from sources where id = ? and deleted_at is null", id);
     const chat = s ? /^lark:(oc_[A-Za-z0-9]+)/.exec(s.uri)?.[1] : null;
     if (!chat) return null;
     if (!m[2]) return { chat, messageId: null };
     // Lines of this copy of the chat (each person may have their own), else the first copy kept on the row.
     const row =
-      one<{ message_id: string }>(app.db, "select message_id from lark_message_lines where source_id = ? and line between ? and ? order by line limit 1", id, Number(m[2]), Number(m[3] ?? m[2])) ??
-      one<{ message_id: string }>(app.db, "select message_id from lark_messages where source_id = ? and line between ? and ? order by line limit 1", id, Number(m[2]), Number(m[3] ?? m[2]));
+      await one<{ message_id: string }>(app.db, "select message_id from lark_message_lines where source_id = ? and line between ? and ? order by line limit 1", id, Number(m[2]), Number(m[3] ?? m[2])) ??
+      await one<{ message_id: string }>(app.db, "select message_id from lark_messages where source_id = ? and line between ? and ? order by line limit 1", id, Number(m[2]), Number(m[3] ?? m[2]));
     return { chat, messageId: row?.message_id ?? null };
   }
   m = /^msg:([A-Za-z0-9_-]+)$/.exec(ref);
   if (m) {
-    const r = one<{ meta: string; channel: string; external_id: string | null }>(app.db, "select m.meta, c.channel, c.external_id from messages m join conversations c on c.id = m.conversation_id where m.id = ?", m[1]);
+    const r = await one<{ meta: string; channel: string; external_id: string | null }>(app.db, "select m.meta, c.channel, c.external_id from messages m join conversations c on c.id = m.conversation_id where m.id = ?", m[1]);
     if (!r || !(r.channel === "lark" || r.channel.startsWith("lark:"))) return null;
     const meta = json<{ externalId?: string; larkMessageId?: string }>(r.meta, {});
     const messageId = meta.externalId ?? meta.larkMessageId ?? null;
@@ -132,39 +133,39 @@ function larkTarget(app: App, ref: string): LarkTarget | null {
     if (!messageId) return null;
     const [chat, thread] = (r.external_id ?? "").split("#");
     if (/^oc_/.test(chat)) return { chat, messageId, message: m[1], thread: /^omt_/.test(thread ?? "") ? thread : null };
-    const row = one<{ chat_id: string }>(app.db, "select chat_id from lark_messages where message_id = ?", messageId);
+    const row = await one<{ chat_id: string }>(app.db, "select chat_id from lark_messages where message_id = ?", messageId);
     return row ? { chat: row.chat_id, messageId, message: m[1] } : null;
   }
   return null;
 }
 
-function larkPosition(app: App, t: LarkTarget): number | null {
+async function larkPosition(app: App, t: LarkTarget): Promise<number | null> {
   if (!t.messageId) return null;
-  const pos = one<{ position: number | null }>(app.db, "select position from lark_messages where message_id = ?", t.messageId)?.position;
+  const pos = (await one<{ position: number | null }>(app.db, "select position from lark_messages where message_id = ?", t.messageId))?.position;
   if (pos !== null && pos !== undefined) return pos;
-  return t.message ? (one<{ p: number | null }>(app.db, "select json_extract(meta, '$.larkPosition') p from messages where id = ?", t.message)?.p ?? null) : null;
+  return t.message ? ((await one<{ p: number | null }>(app.db, "select json_extract(meta, '$.larkPosition') p from messages where id = ?", t.message))?.p ?? null) : null;
 }
 
-function sourceRow(app: App, id: string) {
-  return one<{ uri: string }>(app.db, "select uri from sources where id = ? and deleted_at is null", canonicalSourceId(app, id));
+async function sourceRow(app: App, id: string) {
+  return one<{ uri: string }>(app.db, "select uri from sources where id = ? and deleted_at is null", await canonicalSourceId(app, id));
 }
 
-function target(app: App, ref: string, chatId?: string): { url: string | null; shareable: boolean } {
+async function target(app: App, ref: string, chatId?: string): Promise<{ url: string | null; shareable: boolean }> {
   const ran = /^run:([A-Za-z0-9_-]+)$/.exec(ref);
   if (ran) {
     const base = webBase(app);
     return { url: base ? `${base}/#/runs/${encodeURIComponent(ran[1])}` : null, shareable: false };
   }
-  const lark = larkTarget(app, ref);
+  const lark = await larkTarget(app, ref);
   if (lark) {
-    const pos = larkPosition(app, lark);
+    const pos = await larkPosition(app, lark);
     // The chat the answer goes to, opened at its end, is where the reader already is: a copy says more.
     if (pos !== null || lark.chat !== chatId) return { url: chatLink(lark.chat, pos, lark.thread), shareable: false };
     return { url: null, shareable: true };
   }
   const src = /^src:([A-Za-z0-9_-]+)/.exec(ref);
   if (src) {
-    const s = sourceRow(app, src[1]);
+    const s = await sourceRow(app, src[1]);
     if (!s) return { url: null, shareable: false };
     const url = externalUrl(s.uri);
     return url ? { url, shareable: false } : { url: null, shareable: true };
@@ -173,8 +174,8 @@ function target(app: App, ref: string, chatId?: string): { url: string | null; s
 }
 
 /** Where a reference opens outside omem without a share (a web or Feishu document, a Feishu message), or null. */
-export function citationUrl(app: App, ref: string): string | null {
-  return target(app, normalize(ref)).url;
+export async function citationUrl(app: App, ref: string): Promise<string | null> {
+  return (await target(app, normalize(ref))).url;
 }
 
 const failedAt = new WeakMap<App, Map<string, number>>();
@@ -198,9 +199,9 @@ export async function prefetchLarkPositions(app: App, mds: string[], runId?: str
       const raw = m[2] ?? m[5];
       if (!raw || !/^(src|msg):/.test(raw)) continue;
       const ref = normalize(raw);
-      if (!allowed(ref, reader)) continue;
-      const t = larkTarget(app, ref);
-      if (t?.messageId && larkPosition(app, t) === null) {
+      if (!await allowed(ref, reader)) continue;
+      const t = await larkTarget(app, ref);
+      if (t?.messageId && await larkPosition(app, t) === null) {
         ids.add(t.messageId);
         if (t.message) messages.set(t.messageId, t.message);
       }
@@ -210,9 +211,9 @@ export async function prefetchLarkPositions(app: App, mds: string[], runId?: str
   try {
     // In this context as it is: whoever it is for, with whatever checks it carries (citation-readers.ts).
     for (const { messageId, position: pos } of await handler.positions(app, missing)) {
-      run(app.db, "update lark_messages set position = ? where message_id = ?", pos, messageId);
+      await run(app.db, "update lark_messages set position = ? where message_id = ?", pos, messageId);
       const own = messages.get(messageId);
-      if (own) run(app.db, "update messages set meta = json_set(meta, '$.larkPosition', ?) where id = ?", pos, own);
+      if (own) await run(app.db, "update messages set meta = json_set(meta, '$.larkPosition', ?) where id = ?", pos, own);
     }
   } catch (e) {
     let failures = failedAt.get(app);
@@ -252,20 +253,20 @@ const titleOf = (md: string) =>
     .find(Boolean)
     ?.slice(0, 80) ?? "";
 
-function originOf(app: App, chatId?: string) {
+async function originOf(app: App, chatId?: string) {
   if (!chatId) return "";
-  const name = one<{ title: string }>(app.db, "select title from sources where uri = ? and deleted_at is null", `lark:${chatId}`)?.title
-    ?? one<{ title: string }>(app.db, "select title from conversations where external_id = ? or external_id like ? order by updated_at desc limit 1", chatId, `${chatId}#%`)?.title;
+  const name = (await one<{ title: string }>(app.db, "select title from sources where uri = ? and deleted_at is null", `lark:${chatId}`))?.title
+    ?? (await one<{ title: string }>(app.db, "select title from conversations where external_id = ? or external_id like ? order by updated_at desc limit 1", chatId, `${chatId}#%`))?.title;
   return /^oc_/.test(chatId) ? `飞书 · ${name || chatId}` : name || chatId;
 }
 
 /** Several pieces of one message (a card's Markdown blocks): numbered together, one share. */
-export function resolveCitationsNow(app: App, mds: string[], opts: CiteOptions = {}): string[] {
+export async function resolveCitationsNow(app: App, mds: string[], opts: CiteOptions = {}): Promise<string[]> {
   const allowed = citationFilter(app, opts.runId);
   const pieces = mds.map((md) => splitCode(md ?? ""));
   // Pass 1: find citations, decide trailing or inline, and where each goes.
-  const perPiece: Entry[][][] = pieces.map((segs, pi) =>
-    segs.map((seg, si) => {
+  const perPiece: Entry[][][] = await seqMap(pieces, (segs, pi) =>
+    seqMap(segs, async (seg, si) => {
       if (seg.code) return [];
       const out: Entry[] = [];
       for (const m of seg.text.matchAll(CITE)) {
@@ -274,27 +275,26 @@ export function resolveCitationsNow(app: App, mds: string[], opts: CiteOptions =
         const raw = m[2] ?? (m[3] !== undefined ? `wiki:${m[3].trim()}` : m[5]);
         const label = m[1] !== undefined ? m[1].trim() || null : m[3] !== undefined ? (m[4] ?? m[3].split(/[:/]/).pop() ?? m[3]).trim() : null;
         const ref = normalize(raw!);
-        const t = allowed(ref) ? target(app, ref, opts.chatId) : { url: null, shareable: false };
+        const t = await allowed(ref) ? await target(app, ref, opts.chatId) : { url: null, shareable: false };
         const keep = opts.keepLabel === true || (opts.keepLabel && opts.keepLabel.has(pi));
         const trailing = !(keep && label) && isTrailing(seg.text, start, end, label, out.at(-1) ?? null);
         out.push({ seg: si, start, end, ref, label, trailing, url: t.url, shareable: t.shareable });
       }
       return out;
-    }),
-  );
+    }));
   const flat = perPiece.flat(2);
   // Everything shareable goes into one share for the message.
   const wanted: ShareRef[] = [];
   for (const e of flat) if (e.shareable && !wanted.some((w) => w.ref === e.ref)) wanted.push({ ref: e.ref, label: e.label ?? "" });
   // Only what a run sends gets a share (an answer, an agent's message); notifications and cards
   // without a run keep to direct links.
-  const share = wanted.length && opts.runId && !opts.directOnly ? prepareShare(app, { refs: wanted, runId: opts.runId, origin: originOf(app, opts.chatId) }) : null;
+  const share = wanted.length && opts.runId && !opts.directOnly ? await prepareShare(app, { refs: wanted, runId: opts.runId, origin: await originOf(app, opts.chatId) }) : null;
   for (const e of flat) if (e.shareable && share) e.url = share.link(e.ref);
   // Numbers for the trailing ones that open something, in reading order; the same target keeps its number.
   const marks = new Map<string, number>();
   for (const e of flat) if (e.trailing && e.url && !(opts.named && e.label) && !marks.has(e.ref)) marks.set(e.ref, marks.size + 1);
   // Pass 2: write it out.
-  const out = pieces.map((segs, pi) =>
+  const out = await seqMap(pieces.map((segs, pi) =>
     segs
       .map((seg, si) => {
         if (seg.code) return seg.text;
@@ -314,20 +314,20 @@ export function resolveCitationsNow(app: App, mds: string[], opts: CiteOptions =
         return out + seg.text.slice(at);
       })
       .join(""),
-  ).map((md) => localPathLinks(app, md.replace(/\[([^\]]*)\]\(#\/[^)]*\)/g, "$1")));
-  if (share && flat.some((e) => e.shareable && e.url)) share.save(marks, titleOf(out.join("\n")));
+  ), (md) => localPathLinks(app, md.replace(/\[([^\]]*)\]\(#\/[^)]*\)/g, "$1")));
+  if (share && flat.some((e) => e.shareable && e.url)) await share.save(marks, titleOf(out.join("\n")));
   return out;
 }
 
 /** The same without reading missing Feishu positions first (for code that cannot wait). */
-export function resolveCitationsSync(app: App, md: string, opts: CiteOptions = {}): string {
-  return resolveCitationsNow(app, [md], opts)[0];
+export async function resolveCitationsSync(app: App, md: string, opts: CiteOptions = {}): Promise<string> {
+  return (await resolveCitationsNow(app, [md], opts))[0];
 }
 
 /** One message's Markdown with its citations made usable outside omem (see the top of this file). */
 export async function resolveCitations(app: App, md: string, opts: CiteOptions = {}): Promise<string> {
   await prefetchLarkPositions(app, [md], opts.runId);
-  return resolveCitationsNow(app, [md], opts)[0];
+  return (await resolveCitationsNow(app, [md], opts))[0];
 }
 
 /** Plain titles, chart labels and notification summaries cannot display a clickable citation. */
@@ -362,7 +362,7 @@ export async function resolveCardCitations(app: App, card: Record<string, unknow
     return text;
   });
   await prefetchLarkPositions(app, texts, opts.runId);
-  const done = resolveCitationsNow(app, texts, { ...opts, keepLabel: opts.keepLabel ?? cells });
+  const done = await resolveCitationsNow(app, texts, { ...opts, keepLabel: opts.keepLabel ?? cells });
   let index = 0;
   return map(card, () => done[index++]) as Record<string, unknown>;
 }
@@ -372,9 +372,9 @@ export async function resolveCardCitations(app: App, card: Record<string, unknow
  * nothing in a chat app. A file inside a repository space becomes `仓库 · 路径:行`, anything else
  * keeps its label and file name as plain text; real files are meant to go as attachments.
  */
-export function localPathLinks(app: App, md: string) {
+export async function localPathLinks(app: App, md: string) {
   if (!/\]\((?:file:\/\/)?(?:\/|[A-Za-z]:[\\/])/.test(md)) return md;
-  const repos = all<{ name: string; root_path: string }>(app.db, "select name, root_path from spaces where root_path is not null and root_path != ''")
+  const repos = (await all<{ name: string; root_path: string }>(app.db, "select name, root_path from spaces where root_path is not null and root_path != ''"))
     .map((r) => ({ name: r.name, root: r.root_path.replace(/[\\/]+$/, "") }))
     .sort((a, b) => b.root.length - a.root.length);
   return md.replace(/\[([^\]]*)\]\(((?:file:\/\/)?(?:\/|[A-Za-z]:[\\/])[^)\s]*)\)/g, (_all, label: string, target: string) => {

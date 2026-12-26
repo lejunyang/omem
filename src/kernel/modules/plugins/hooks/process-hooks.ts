@@ -20,13 +20,13 @@ type Entry<T> = {
   /** Platforms the manifest lets it connect to. */
   connectors?: readonly string[];
   def: T;
-  context(app: App, userId: string, spaceId: string, signal: AbortSignal): CallContext;
+  context(app: App, userId: string, spaceId: string, signal: AbortSignal): CallContext | Promise<CallContext>;
 };
 export const stageGates = new Map<string, Entry<StageGate>>();
 /** Remember only declarations from a successfully loaded plugin, including for older owner settings. */
-export function rememberGateScopes(app: App, plugin: string) {
+export async function rememberGateScopes(app: App, plugin: string) {
   for (const [id, entry] of stageGates) {
-    if (entry.plugin === plugin) run(app.db, "insert or replace into kv(key,value) values(?,?)",
+    if (entry.plugin === plugin) await run(app.db, "insert or replace into kv(key,value) values(?,?)",
       "flow-gate-scope:" + id, JSON.stringify({ ...entry.def.applies, spaces: entry.spaces }));
   }
 }
@@ -70,15 +70,15 @@ export function registerProcessHooks(manifest: PluginManifest, undo: (() => void
   const spaces = pluginSpaces(manifest).map(s => s.id);
   const lifetime = new AbortController();
   undo.push(() => lifetime.abort());
-  const context: Entry<Subscription>["context"] = (app, userId, spaceId, callSignal) => {
+  const context: Entry<Subscription>["context"] = async (app, userId, spaceId, callSignal) => {
     const signal = AbortSignal.any([lifetime.signal, callSignal]);
     return {
       userId, spaceId, signal,
-      ...(manifest.permissions.credential ? { credential: pluginLogins(app, userId, manifest.id) } : {}),
+      ...(manifest.permissions.credential ? { credential: await pluginLogins(app, userId, manifest.id) } : {}),
       async connection(provider) {
         signal.throwIfAborted();
         if (!manifest.connectors.some(c => c.provider === provider)) throw new Error("连接未获授权");
-        const c = pluginConnection(app, userId, provider);
+        const c = await pluginConnection(app, userId, provider);
         if (!c) return null;
         return {
           ...c,

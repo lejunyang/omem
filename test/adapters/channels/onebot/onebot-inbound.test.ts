@@ -33,13 +33,13 @@ describe("OneBot 入站空间和群前文", () => {
       resolve(s);
     }));
     const port = (wss.address() as { port: number }).port;
-    runtime = await boot(testHome({
+    runtime = await boot(await testHome({
       agents: { default: "fake", profiles: [{ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread" } }] },
       sessions: { mergeMs: 0 },
       onebot: { url: `ws://127.0.0.1:${port}`, ownerUserId: "42" },
     }, "omem-onebot-inbound-"), { port: 0, quiet: true, background: false });
-    groupSpace = createSpace(runtime.app, { name: "项目 A 群聊" }).id;
-    privateSpace = createSpace(runtime.app, { name: "项目 A 私聊" }).id;
+    groupSpace = (await createSpace(runtime.app, { name: "项目 A 群聊" })).id;
+    privateSpace = (await createSpace(runtime.app, { name: "项目 A 私聊" })).id;
     runtime.app.config.onebot.groupSpaces = { "7": groupSpace, "8": groupSpace };
     runtime.app.config.onebot.defaultSpace = privateSpace;
     await startOneBot(runtime.app);
@@ -48,7 +48,7 @@ describe("OneBot 入站空间和群前文", () => {
 
   afterAll(async () => {
     await channelOf(runtime.app, "onebot")?.stop?.();
-    releaseAll();
+    await releaseAll();
     await runtime.server.close();
     for (const client of wss.clients) client.terminate();
     await new Promise<void>((resolve) => wss.close(() => resolve()));
@@ -60,9 +60,9 @@ describe("OneBot 入站空间和群前文", () => {
     }
     socket.send(JSON.stringify({ post_type: "message", message_type: "group", group_id: 7, user_id: 42, self_id: 1, sender: { nickname: "主人" }, message: [{ type: "at", data: { qq: "1" } }, { type: "text", data: { text: " 项目 A 现在怎么安排" } }] }));
     await expect.poll(() => sent.find((s) => s.params.group_id === 7), { timeout: 30000 }).toBeDefined();
-    const thread = one<{ id: string; space_id: string }>(runtime.app.db, "select id,space_id from conversations where channel=? and external_id=? limit 1", "onebot", "group:7")!;
+    const thread = (await one<{ id: string; space_id: string }>(runtime.app.db, "select id,space_id from conversations where channel=? and external_id=? limit 1", "onebot", "group:7"))!;
     expect(thread.space_id).toBe(groupSpace);
-    const message = one<{ text: string; meta: string }>(runtime.app.db, "select text,meta from messages where conversation_id=? and role='user' order by created_at desc limit 1", thread.id)!;
+    const message = (await one<{ text: string; meta: string }>(runtime.app.db, "select text,meta from messages where conversation_id=? and role='user' order by created_at desc limit 1", thread.id))!;
     expect(message.text).toBe("项目 A 现在怎么安排");
     const context = JSON.parse(message.meta).context;
     expect(context).toContain("小王: 接口文档已更新");
@@ -76,18 +76,18 @@ describe("OneBot 入站空间和群前文", () => {
   it("主人私聊的首条消息在 defaultSpace 的项目空间建立会话并回到同一私聊", async () => {
     socket.send(JSON.stringify({ post_type: "message", message_type: "private", user_id: 42, self_id: 1, message: "项目 A 私聊进展" }));
     await expect.poll(() => sent.find((s) => s.params.user_id === 42), { timeout: 30000 }).toBeDefined();
-    expect(one(runtime.app.db, "select space_id,user_id from conversations where channel=? and external_id=? limit 1", "onebot", "private:42")).toEqual({ space_id: privateSpace, user_id: "owner" });
+    expect(await one(runtime.app.db, "select space_id,user_id from conversations where channel=? and external_id=? limit 1", "onebot", "private:42")).toEqual({ space_id: privateSpace, user_id: "owner" });
     const reply = sent.find((s) => s.params.user_id === 42)!;
     expect(reply.action).toBe("send_private_msg");
     expect(JSON.parse(reply.params.message).msgs).toEqual(["项目 A 私聊进展"]);
   }, 40000);
 
   it("主人通过 identities 登记的另一个私聊身份仍使用 defaultSpace", async () => {
-    linkIdentity(runtime.app, "owner", "onebot", "12");
+    await linkIdentity(runtime.app, "owner", "onebot", "12");
     const before = sent.length;
     socket.send(JSON.stringify({ post_type: "message", message_type: "private", user_id: 12, message: "项目 A 的另一个私聊身份" }));
     await expect.poll(() => sent.length, { timeout: 30000 }).toBe(before + 1);
-    expect(one(runtime.app.db, "select space_id,user_id from conversations where channel=? and external_id=? limit 1", "onebot", "private:12")).toEqual({ space_id: privateSpace, user_id: "owner" });
+    expect(await one(runtime.app.db, "select space_id,user_id from conversations where channel=? and external_id=? limit 1", "onebot", "private:12")).toEqual({ space_id: privateSpace, user_id: "owner" });
     expect(sent.at(-1)).toMatchObject({ action: "send_private_msg", params: { user_id: 12 } });
   }, 40000);
 
@@ -107,9 +107,9 @@ describe("OneBot 入站空间和群前文", () => {
     expect(JSON.parse(result).msgs).toEqual([""]);
     await expect.poll(() => sent.length, { timeout: 30000 }).toBe(before + 1);
     expect(sent.at(-1)).toMatchObject({ action: "send_group_msg", params: { group_id: 8, message: result } });
-    const thread = one<{ id: string; space_id: string }>(runtime.app.db, "select id,space_id from conversations where channel=? and external_id=? limit 1", "onebot", "group:8")!;
+    const thread = (await one<{ id: string; space_id: string }>(runtime.app.db, "select id,space_id from conversations where channel=? and external_id=? limit 1", "onebot", "group:8"))!;
     expect(thread.space_id).toBe(groupSpace);
-    const message = one<{ text: string; meta: string }>(runtime.app.db, "select text,meta from messages where conversation_id=? and role='user' order by created_at desc limit 1", thread.id)!;
+    const message = (await one<{ text: string; meta: string }>(runtime.app.db, "select text,meta from messages where conversation_id=? and role='user' order by created_at desc limit 1", thread.id))!;
     expect(message.text).toBe("");
     expect(JSON.parse(message.meta).context).toBe(input.context);
   }, 40000);
@@ -143,34 +143,34 @@ describe("OneBot 入站空间和群前文", () => {
     socket.send(JSON.stringify({ post_type: "message", message_type: "private", user_id: 42, message: "接收回执" }));
     await expect.poll(() => answer.mock.calls.length).toBe(1);
     expect(answer.mock.calls[0][1].text).toBe("接收回执");
-    const source = one<{ id: string }>(runtime.app.db, "select id from sources where uri=? and space_id=? limit 1", "onebot:group:7", groupSpace)!;
-    const text = sourceText(runtime.app, source.id);
+    const source = (await one<{ id: string }>(runtime.app.db, "select id from sources where uri=? and space_id=? limit 1", "onebot:group:7", groupSpace))!;
+    const text = await sourceText(runtime.app, source.id);
     expect(text).toContain("没有点名");
     expect(text).toContain("99: @1");
     expect(sent).toHaveLength(before);
   });
 
   it("通知按主人和成员身份发到各自私聊，会话补发按原群地址分段", async () => {
-    const member = createUser(runtime.app, { name: "小王" });
-    linkIdentity(runtime.app, member.id, "onebot", "14");
-    expect(reach(runtime.app, member.id, "onebot")).toEqual({ channel: "onebot", chatId: "private:14", kind: "p2p" });
+    const member = await createUser(runtime.app, { name: "小王" });
+    await linkIdentity(runtime.app, member.id, "onebot", "14");
+    expect(await reach(runtime.app, member.id, "onebot")).toEqual({ channel: "onebot", chatId: "private:14", kind: "p2p" });
     const before = sent.length;
-    notify(runtime.app, { userId: "owner", title: "主人提醒", body: "项目 A", urgency: "urgent" });
-    notify(runtime.app, { title: "成员提醒", body: "项目 A", userId: member.id, urgency: "urgent" });
+    await notify(runtime.app, { userId: "owner", title: "主人提醒", body: "项目 A", urgency: "urgent" });
+    await notify(runtime.app, { title: "成员提醒", body: "项目 A", userId: member.id, urgency: "urgent" });
     await expect.poll(() => sent.length).toBe(before + 2);
     expect(sent.slice(before)).toEqual(expect.arrayContaining([
       expect.objectContaining({ action: "send_private_msg", params: { user_id: 42, message: "主人提醒\n项目 A" } }),
       expect.objectContaining({ action: "send_private_msg", params: { user_id: 14, message: "成员提醒\n项目 A" } }),
     ]));
-    const thread = one<{ id: string }>(runtime.app.db, "select id from conversations where channel=? and external_id=? limit 1", "onebot", "group:7")!;
+    const thread = (await one<{ id: string }>(runtime.app.db, "select id from conversations where channel=? and external_id=? limit 1", "onebot", "group:7"))!;
     expect(await deliverToThread(runtime.app, thread.id, "a".repeat(3000) + "后续进展")).toBe(true);
     await expect.poll(() => sent.length).toBe(before + 4);
     expect(sent.slice(-2).map((s) => s.params)).toEqual([{ group_id: 7, message: "a".repeat(3000) }, { group_id: 7, message: "后续进展" }]);
   });
 
   it("未绑主人时，已登记成员的私聊同样提示绑定", async () => {
-    const member = createUser(runtime.app, { name: "小林" });
-    linkIdentity(runtime.app, member.id, "onebot", "13");
+    const member = await createUser(runtime.app, { name: "小林" });
+    await linkIdentity(runtime.app, member.id, "onebot", "13");
     runtime.app.config.onebot.ownerUserId = "";
     const answer = vi.spyOn(common, "answerFromChannel");
     const before = sent.length;
@@ -188,11 +188,11 @@ describe("OneBot 入站空间和群前文", () => {
     inst.stop!(); inst.stop!();
     await closed;
     expect(channelOf(runtime.app, "onebot")).toBeNull();
-    expect(reach(runtime.app, "owner", "onebot")).toBeNull();
-    const thread = one<{ id: string }>(runtime.app.db, "select id from conversations where channel=? and external_id=? limit 1", "onebot", "group:7")!;
+    expect(await reach(runtime.app, "owner", "onebot")).toBeNull();
+    const thread = (await one<{ id: string }>(runtime.app.db, "select id from conversations where channel=? and external_id=? limit 1", "onebot", "group:7"))!;
     expect(await deliverToThread(runtime.app, thread.id, "关闭后补发")).toBe(false);
     const before = sent.length;
-    notify(runtime.app, { userId: "owner", title: "关闭后提醒", urgency: "urgent" });
+    await notify(runtime.app, { userId: "owner", title: "关闭后提醒", urgency: "urgent" });
     // notify delivery is asynchronous; this waits for the same event loop as the sink dispatch.
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(sent).toHaveLength(before);

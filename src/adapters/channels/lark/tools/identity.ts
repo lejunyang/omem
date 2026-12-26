@@ -46,10 +46,10 @@ export function larkToolIdentity(name: string, args: Record<string, unknown>) {
 export async function larkRuleApprover(app: App, id: string) {
   const { resolveMention } = await import("../identity/lark-people.ts");
   const person = await resolveMention(app, id);
-  return "all" in person ? null : identityOwner(app, "lark", person.userId);
+  return "all" in person ? null : await identityOwner(app, "lark", person.userId);
 }
 
-export function runWithLarkIdentity(ctx: ToolContext, tool: Tool, args: Record<string, unknown>) {
+export async function runWithLarkIdentity(ctx: ToolContext, tool: Tool, args: Record<string, unknown>) {
   const { app, runId } = ctx;
   const owner = ctx.userId;
   const citationRead = LARK_TOOL_IDENTITIES[tool.name] === "bot-with-user-read";
@@ -57,22 +57,22 @@ export function runWithLarkIdentity(ctx: ToolContext, tool: Tool, args: Record<s
   const invoke = () => withBot(ctx.larkBot, () => tool.handler(ctx, args));
   if (userId !== owner) {
     // A rule's agent action names its rule; a 持续跟进 working for a member (knobs.forMember) is its own rule.
-    const situation = runId ? situationOfRun(app, runId, owner) : null;
-    const ruleId = runId && ((getRun(app, runId).input.rule as { id?: string } | undefined)?.id ?? (situation ? `situation:${situation.contextId}` : undefined));
+    const situation = runId ? await situationOfRun(app, runId, owner) : null;
+    const ruleId = runId && (((await getRun(app, runId)).input.rule as { id?: string } | undefined)?.id ?? (situation ? `situation:${situation.contextId}` : undefined));
     if (!ruleId || !runId) throw new HttpError(403, "找不到这次换身份的规则");
     const actor = { userId, ruleId, runId };
     if (citationRead) return asRuleLarkUser(app, actor, invoke, { citationPositionsOnly: true });
-    return asRuleLarkUser(app, actor, () => {
+    return asRuleLarkUser(app, actor, async () => {
       // These tools can use local data in ordinary runs; check the connection up front when delegated.
-      if (tool.name === "lark_message_file" || tool.name === "list_lark_chats") ownerOnly(ctx, "messages");
-      if (tool.name === "lark_wiki_crawl" && (args.action === "start" || args.action === "continue")) ownerOnly(ctx, "docs");
-      if (tool.name === "import_url") ownerOnly(ctx, "docs");
+      if (tool.name === "lark_message_file" || tool.name === "list_lark_chats") await ownerOnly(ctx, "messages");
+      if (tool.name === "lark_wiki_crawl" && (args.action === "start" || args.action === "continue")) await ownerOnly(ctx, "docs");
+      if (tool.name === "import_url") await ownerOnly(ctx, "docs");
       return invoke();
     }, {
-      afterWrite(command) {
+      async afterWrite(command) {
         const operation = commandPath(command).join(" ");
-        audit(app, userId, "lark.run-as.write", ruleId, { runId, tool: tool.name, operation });
-        addRunEvent(app, runId, "status", { text: `以${userName(app, userId)}的身份写入飞书（${operation}）`, actingAs: userId });
+        await audit(app, userId, "lark.run-as.write", ruleId, { runId, tool: tool.name, operation });
+        await addRunEvent(app, runId, "status", { text: `以${await userName(app, userId)}的身份写入飞书（${operation}）`, actingAs: userId });
       },
     });
   }

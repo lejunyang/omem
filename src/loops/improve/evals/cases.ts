@@ -1,3 +1,4 @@
+import { seqMap } from "../../../core/seq.ts";
 import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -118,11 +119,11 @@ const addRange = (m: Ranges, id: string, from?: number, to?: number) => {
 };
 
 /** The references of an answer: sources with their line ranges, memories, Wiki pages. */
-export function citedIn(app: App, answer: string, spaceId: string) {
+export async function citedIn(app: App, answer: string, spaceId: string) {
   const sources: Ranges = new Map();
   const memories = new Set<string>();
   const pages = new Set<string>();
-  for (const m of answer.matchAll(/src:([\w-]+)(?:#L(\d+)(?:-L?(\d+))?)?/g)) addRange(sources, canonicalSourceId(app, m[1]), m[2] ? Number(m[2]) : undefined, m[3] ? Number(m[3]) : undefined);
+  for (const m of answer.matchAll(/src:([\w-]+)(?:#L(\d+)(?:-L?(\d+))?)?/g)) addRange(sources, await canonicalSourceId(app, m[1]), m[2] ? Number(m[2]) : undefined, m[3] ? Number(m[3]) : undefined);
   for (const m of answer.matchAll(/mem:(m[0-9a-z]{8,})/g)) memories.add(m[1]);
   for (const m of answer.matchAll(/\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/g)) {
     const [a, b] = m[1].includes(":") ? [m[1].split(":")[0].trim(), m[1].split(":").slice(1).join(":").trim()] : [spaceId, m[1].trim()];
@@ -132,7 +133,7 @@ export function citedIn(app: App, answer: string, spaceId: string) {
 }
 
 /** What the recorded calls read: sources (with the lines asked for), memories, pages. */
-function readIn(app: App, tape: TapeEntry[], spaceId: string) {
+async function readIn(app: App, tape: TapeEntry[], spaceId: string) {
   const sources: Ranges = new Map();
   const memories = new Set<string>();
   const pages = new Set<string>();
@@ -144,35 +145,35 @@ function readIn(app: App, tape: TapeEntry[], spaceId: string) {
       if (ref.startsWith("mem:")) memories.add(ref.slice(4));
       else if (!ref.startsWith("msg:")) {
         const from = typeof a.from === "number" ? a.from : 1;
-        addRange(sources, canonicalSourceId(app, ref), from, typeof a.to === "number" ? a.to : from + 399);
+        addRange(sources, await canonicalSourceId(app, ref), from, typeof a.to === "number" ? a.to : from + 399);
       }
     }
     if (e.name === "recall") for (const m of e.text.matchAll(/mem:(m[0-9a-z]{8,})/g)) memories.add(m[1]);
     if (e.name === "read_page" && typeof a.page === "string") {
       const slug = a.page.replace(/^wiki:/, "");
-      const sp = typeof a.space === "string" ? a.space : slug.includes("/") && one(app.db, "select 1 from spaces where id = ?", slug.split("/")[0]) ? slug.split("/")[0] : spaceId;
+      const sp = typeof a.space === "string" ? a.space : slug.includes("/") && await one(app.db, "select 1 from spaces where id = ?", slug.split("/")[0]) ? slug.split("/")[0] : spaceId;
       pages.add(`${sp}/${typeof a.space !== "string" && slug.startsWith(sp + "/") ? slug.slice(sp.length + 1) : slug}`);
     }
   }
   return { sources, memories, pages };
 }
 
-function freezeSource(app: App, id: string, ranges: [number, number][], role: "cited" | "read", asOf: string, citedAt: string, cuts: string[], hideMessages?: ReadonlySet<string>): FrozenSource | string {
-  const row = one<{ id: string; space_id: string; kind: string; uri: string; title: string; hash: string; captured_at: string; updated_at: string; deleted_at: string | null }>(
+async function freezeSource(app: App, id: string, ranges: [number, number][], role: "cited" | "read", asOf: string, citedAt: string, cuts: string[], hideMessages?: ReadonlySet<string>): Promise<FrozenSource | string> {
+  const row = await one<{ id: string; space_id: string; kind: string; uri: string; title: string; hash: string; captured_at: string; updated_at: string; deleted_at: string | null }>(
     app.db, "select id, space_id, kind, uri, title, hash, captured_at, updated_at, deleted_at from sources where id = ?", id);
   if (!row) return `引用的材料 ${id} 已经找不到了，没有冻结到`;
   if (row.deleted_at) return `材料《${row.title || row.uri}》已经移除，没有冻结到`;
   // A case keeps its own copy, for whoever keeps the evaluation set: nothing 仅私下 goes into one.
-  if (privatelyHeld(app, "source", [id]).size) return `引用的材料 ${id} 设成了仅私下，没有冻结`;
-  const body = sourceText(app, id);
+  if ((await privatelyHeld(app, "source", [id])).size) return `引用的材料 ${id} 设成了仅私下，没有冻结`;
+  const body = await sourceText(app, id);
   let lines = body.split("\n");
   let hiddenLines: FrozenSource["hiddenLines"];
   if (TIME_CUT_KINDS.has(row.kind)) {
     // A chat or conversation keeps what had been said by the question's time.
-    const vis = visibleLines(app, { asOf, hideMessages }, id, body);
+    const vis = await visibleLines(app, { asOf, hideMessages }, id, body);
     const last = vis.lastIndexOf(true);
-    if (cuts.length) hiddenLines = Object.fromEntries(cuts.map((at) => {
-      const flags = at === asOf ? vis : visibleLines(app, { asOf: at, hideMessages }, id, body);
+    if (cuts.length) hiddenLines = Object.fromEntries(await seqMap(cuts, async (at) => {
+      const flags = at === asOf ? vis : await visibleLines(app, { asOf: at, hideMessages }, id, body);
       const ranges: [number, number][] = [];
       for (let i = 0; i <= last; i++) {
         if (flags[i] && vis[i]) continue;
@@ -212,15 +213,15 @@ function mergeRanges(ranges: [number, number][], max: number): [number, number][
   return out;
 }
 
-function freezePage(app: App, id: string, role: "cited" | "read", asOf: string): FrozenPage | string {
+async function freezePage(app: App, id: string, role: "cited" | "read", asOf: string): Promise<FrozenPage | string> {
   const [spaceId, ...rest] = id.split("/");
   try {
-    const p = readPage(app, spaceId, rest.join("/"));
+    const p = await readPage(app, spaceId, rest.join("/"));
     if (p.meta.visibility === "private") return `引用的页面 ${id} 设成了仅私下，没有冻结`;
-    const row = one<{ hash: string; updated_at: string }>(app.db, "select hash, updated_at from pages where id = ?", p.id);
+    const row = await one<{ hash: string; updated_at: string }>(app.db, "select hash, updated_at from pages where id = ?", p.id);
     const updatedAt = row?.updated_at ?? p.updatedAt;
     // Rewritten after the question (often from this very conversation): freeze the version it had then.
-    const then = updatedAt > asOf ? pageAsOf(app, spaceId, p.slug, asOf) : null;
+    const then = updatedAt > asOf ? await pageAsOf(app, spaceId, p.slug, asOf) : null;
     if (then) return { id: p.id, spaceId, slug: p.slug, title: String(then.meta.title ?? p.slug), summary: String(then.meta.summary ?? ""), body: then.body, hash: `git:${then.hash}`, updatedAt: then.at, role };
     return { id: p.id, spaceId, slug: p.slug, title: String(p.meta.title ?? p.slug), summary: String(p.meta.summary ?? ""), body: p.body, hash: row?.hash ?? sha256(p.body), updatedAt, role, ...(updatedAt > asOf ? { changedBeforeFreeze: true } : {}) };
   } catch {
@@ -246,28 +247,28 @@ export class CaseAlreadyCollected extends HttpError {
 }
 
 export async function collectCase(app: App, runId: string, input: CollectInput): Promise<EvalCase> {
-  return judgeOriginal(app, saveCase(app, runId, input));
+  return judgeOriginal(app, await saveCase(app, runId, input));
 }
 
 /** Save the original turns, evidence and recordings before asking the judge. */
-function saveCase(app: App, runId: string, input: CollectInput): EvalCase {
+async function saveCase(app: App, runId: string, input: CollectInput): Promise<EvalCase> {
   const userId = privateStudyUser(input.userId);
-  const { anchor, questions } = caseQuestions(app, runId, input, userId);
+  const { anchor, questions } = await caseQuestions(app, runId, input, userId);
   const q = questions[0];
-  const turns = questions.map((turn) => originalTurn(app, turn));
+  const turns = await seqMap(questions, (turn) => originalTurn(app, turn));
   const session = turns.length > 1;
   const kind = session ? "session" : "ask";
   const baseRunId = turns.some((t) => t.runId === anchor.run.id) ? anchor.run.id : q.run.id;
   const selectedIds = JSON.stringify(turns.map((t) => t.runId));
-  const checkDuplicate = () => {
-    const dup = one<{ id: string }>(app.db, `select c.id from eval_cases c where c.user_id = ? and (c.status != 'deleted' or ? = 'assistant') and (
+  const checkDuplicate = async () => {
+    const dup = await one<{ id: string }>(app.db, `select c.id from eval_cases c where c.user_id = ? and (c.status != 'deleted' or ? = 'assistant') and (
       (c.kind = 'session' and exists (select 1 from json_each(c.turns) t where json_extract(t.value, '$.runId') in (select value from json_each(?))))
       or (c.kind = 'ask' and ? = 'ask' and c.base_run_id = ?)
       or (c.status = 'deleted' and c.base_run_id in (select value from json_each(?)))) order by c.kind = 'session' desc limit 1`,
       userId, input.by, selectedIds, kind, baseRunId, selectedIds);
     if (dup) throw new CaseAlreadyCollected(dup.id);
   };
-  checkDuplicate();
+  await checkDuplicate();
 
   const missing: string[] = [];
   const writes = new Map(toolList().map((t) => [t.name, !!t.write]));
@@ -286,7 +287,7 @@ function saveCase(app: App, runId: string, input: CollectInput): EvalCase {
   for (const [i, turn] of questions.entries()) {
     const id = turn.run.id;
     const recorded = readTape(app, id);
-    const entries = recorded ?? tapeFromEvents(app, id, guarded, (name) => writes.get(name));
+    const entries = recorded ?? await tapeFromEvents(app, id, guarded, (name) => writes.get(name));
     if (!recorded && entries.length) tapeFrom = "events";
     else if (recorded && tapeFrom === "none") tapeFrom = "recorded";
     tape.push(...(session ? entries.map((e) => ({ ...e, turn: i + 1 })) : entries));
@@ -296,23 +297,23 @@ function saveCase(app: App, runId: string, input: CollectInput): EvalCase {
       const reason = recorded ? `有 ${lost.length} 次外部查询的返回太长，录像没留全（${names}）` : `这次问答早于工具录像，有 ${lost.length} 次外部查询只剩运行记录里的结尾，重跑时查不回来（${names}）`;
       missing.push(session ? `第 ${i + 1} 轮：${reason}` : reason);
     }
-    merge(cited, citedIn(app, turn.answer, turn.spaceId), turn.asOf);
-    merge(read, readIn(app, entries, turn.spaceId));
-    for (const m of all<{ memory_id: string }>(app.db, "select distinct memory_id from memory_recalls where run_id = ?", id)) read.memories.add(m.memory_id);
+    merge(cited, await citedIn(app, turn.answer, turn.spaceId), turn.asOf);
+    merge(read, await readIn(app, entries, turn.spaceId));
+    for (const m of await all<{ memory_id: string }>(app.db, "select distinct memory_id from memory_recalls where run_id = ?", id)) read.memories.add(m.memory_id);
   }
   const lastAsOf = turns.at(-1)!.asOf;
   const cuts = session ? [...new Set(turns.map((t) => t.asOf))] : [];
-  const hideMessages = session ? answerMessageIds(app, turns.map((t) => t.runId)) : undefined;
+  const hideMessages = session ? await answerMessageIds(app, turns.map((t) => t.runId)) : undefined;
 
   const sources: FrozenSource[] = [];
   let chars = 0;
-  const take = (id: string, ranges: [number, number][], role: "cited" | "read") => {
+  const take = async (id: string, ranges: [number, number][], role: "cited" | "read") => {
     if (sources.some((s) => s.id === id)) return;
     if (sources.length >= MAX_SOURCES || chars > MAX_CHARS) {
       if (role === "cited") missing.push(`引用的材料太多，${id} 没有冻结`);
       return;
     }
-    const f = freezeSource(app, id, ranges, role, lastAsOf, firstCited.get(id) ?? lastAsOf, cuts, hideMessages);
+    const f = await freezeSource(app, id, ranges, role, lastAsOf, firstCited.get(id) ?? lastAsOf, cuts, hideMessages);
     if (typeof f === "string") {
       // A source the run read and then did not use is not worth a note.
       if (role === "cited") missing.push(f);
@@ -323,13 +324,13 @@ function saveCase(app: App, runId: string, input: CollectInput): EvalCase {
     chars += f.segments.reduce((n, s) => n + s.text.length, 0);
     sources.push(f);
   };
-  for (const [id, ranges] of cited.sources) take(id, [...ranges, ...(read.sources.get(id) ?? [])], "cited");
-  for (const [id, ranges] of [...read.sources].reverse()) take(id, ranges, "read");
+  for (const [id, ranges] of cited.sources) await take(id, [...ranges, ...(read.sources.get(id) ?? [])], "cited");
+  for (const [id, ranges] of [...read.sources].reverse()) await take(id, ranges, "read");
 
   const memories: FrozenMemory[] = [];
   const memIds = [...new Set([...cited.memories, ...read.memories])];
   if (memIds.length)
-    for (const m of all<{ id: string; space_id: string; kind: string; subject: string | null; content: string; created_at: string }>(app.db, "select id, space_id, kind, subject, content, created_at from memories where visibility <> 'private' and id in (select value from json_each(?))", JSON.stringify(memIds))) {
+    for (const m of await all<{ id: string; space_id: string; kind: string; subject: string | null; content: string; created_at: string }>(app.db, "select id, space_id, kind, subject, content, created_at from memories where visibility <> 'private' and id in (select value from json_each(?))", JSON.stringify(memIds))) {
       if (m.created_at > lastAsOf) continue;
       memories.push({ id: m.id, spaceId: m.space_id, kind: m.kind, subject: m.subject ?? "", content: m.content.replace(/\n（撤回原因：[\s\S]*$/, ""), createdAt: m.created_at, role: cited.memories.has(m.id) ? "cited" : "read" });
     }
@@ -338,9 +339,9 @@ function saveCase(app: App, runId: string, input: CollectInput): EvalCase {
   const pages: FrozenPage[] = [];
   for (const id of new Set([...cited.pages, ...read.pages])) {
     const role = cited.pages.has(id) ? "cited" : "read";
-    const f = freezePage(app, id, role, firstCited.get(id) ?? lastAsOf);
+    const f = await freezePage(app, id, role, firstCited.get(id) ?? lastAsOf);
     if (typeof f === "string") {
-      if (role === "cited" && one(app.db, "select 1 from spaces where id = ?", id.split("/")[0])) missing.push(f);
+      if (role === "cited" && await one(app.db, "select 1 from spaces where id = ?", id.split("/")[0])) missing.push(f);
       continue;
     }
     if (f.changedBeforeFreeze) missing.push(`Wiki 页面「${f.title}」在提问之后改过，冻结的是现在的版本`);
@@ -371,21 +372,21 @@ function saveCase(app: App, runId: string, input: CollectInput): EvalCase {
   const original = turns.at(-1)!.original;
   const dir = caseDir(app, id);
   try {
-    tx(app.db, () => {
-      checkDuplicate();
+    await tx(app.db, async () => {
+      await checkDuplicate();
       mkdirSync(join(dir, "sources"), { recursive: true, mode: 0o700 });
       mkdirSync(join(dir, "pages"), { recursive: true, mode: 0o700 });
       for (const s of sources) writeJson(join(dir, "sources", `${s.id}.json`), s);
       pages.forEach((p, i) => writeJson(join(dir, "pages", `${i + 1}.json`), p));
       writeJson(join(dir, "memories.json"), memories);
       writeFileSync(join(dir, "tape.jsonl"), tape.map((e) => JSON.stringify(e)).join("\n") + (tape.length ? "\n" : ""), { mode: 0o600 });
-      run(app.db,
+      await run(app.db,
         `insert into eval_cases(id, kind, status, user_id, space_id, title, question, context, as_of, base_run_id, replay_id, evolution_id, original, turns, reference, reference_from, rubric, tags, added_by, signal, complete, missing, materials, created_at, updated_at)
          values(?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         id, kind, userId, q.spaceId, truncate(q.question.replace(/\s+/g, " "), 80), q.question, q.context, q.asOf, baseRunId, input.replayId ?? null, input.evolutionId ?? null, JSON.stringify(original), JSON.stringify(turns), reference, reference ? "owner" : null,
         JSON.stringify(rubric), JSON.stringify(cleanTags(input.tags)), input.by, input.signal ?? null, missing.length ? 0 : 1, JSON.stringify(missing), JSON.stringify(materials), at, at,
       );
-      writeJson(join(dir, "case.json"), getCase(app, id, userId));
+      writeJson(join(dir, "case.json"), await getCase(app, id, userId));
     });
   } catch (e) {
     rmSync(dir, { recursive: true, force: true });
@@ -398,14 +399,14 @@ const cleanTags = (tags?: string[]) => [...new Set((tags ?? []).map((t) => t.tri
 
 // ------------------------------------------------------------------ reading and editing
 
-export function getCase(app: App, id: string, userId: string): EvalCase {
-  const r = one<Row>(app.db, "select * from eval_cases where id = ? and user_id = ?", id, userId);
+export async function getCase(app: App, id: string, userId: string): Promise<EvalCase> {
+  const r = await one<Row>(app.db, "select * from eval_cases where id = ? and user_id = ?", id, userId);
   if (!r || r.status === "deleted") throw new HttpError(404, `没有这道评测题：${id}`);
   return toCase(r);
 }
 
 export type CaseFilter = { userId: string; status?: "active" | "stale" | "retired" | "all"; tag?: string; q?: string; runId?: string; addedBy?: "owner" | "assistant"; limit?: number };
-export function listCases(app: App, f: CaseFilter): EvalCase[] {
+export async function listCases(app: App, f: CaseFilter): Promise<EvalCase[]> {
   const where = ["user_id = ?", "status != 'deleted'"];
   const params: (string | number)[] = [f.userId];
   if (f.status && f.status !== "all") {
@@ -423,7 +424,7 @@ export function listCases(app: App, f: CaseFilter): EvalCase[] {
   if (f.runId) {
     const userId = f.userId;
     let id = f.runId;
-    try { id = resolveCaseRun(app, id, userId).id; } catch (e) { if (!(e instanceof HttpError && e.status === 404)) throw e; }
+    try { id = (await resolveCaseRun(app, id, userId)).id; } catch (e) { if (!(e instanceof HttpError && e.status === 404)) throw e; }
     where.push("(base_run_id = ? or exists (select 1 from json_each(eval_cases.turns) t where json_extract(t.value, '$.runId') = ?))");
     params.push(id, id);
   }
@@ -432,26 +433,26 @@ export function listCases(app: App, f: CaseFilter): EvalCase[] {
     const like = `%${f.q.trim().replace(/[%_]/g, " ")}%`;
     params.push(like, like, like);
   }
-  return all<Row>(app.db, `select * from eval_cases where ${where.join(" and ")} order by created_at desc limit ?`, ...params, Math.min(f.limit ?? 2000, 5000)).map(toCase);
+  return (await all<Row>(app.db, `select * from eval_cases where ${where.join(" and ")} order by created_at desc limit ?`, ...params, Math.min(f.limit ?? 2000, 5000))).map(toCase);
 }
 
 /** The cases an evaluation runs when nothing else is said: active ones (stale ones only when pinned). */
-export function defaultSet(app: App, userId: string) {
-  return all<Row>(app.db, "select * from eval_cases where user_id = ? and (status = 'active' or (status = 'stale' and pinned = 1)) order by created_at", userId).map(toCase);
+export async function defaultSet(app: App, userId: string) {
+  return (await all<Row>(app.db, "select * from eval_cases where user_id = ? and (status = 'active' or (status = 'stale' and pinned = 1)) order by created_at", userId)).map(toCase);
 }
 
 /** `default`, `all`, `tag:<标签>`, or case ids separated by commas. */
-export function resolveSet(app: App, spec: string, userId: string): EvalCase[] {
+export async function resolveSet(app: App, spec: string, userId: string): Promise<EvalCase[]> {
   const s = spec.trim();
   if (!s || s === "default") return defaultSet(app, userId);
-  if (s === "all") return listCases(app, { userId, status: "all" }).filter((c) => c.status !== "retired").reverse();
-  if (s.startsWith("tag:")) return defaultSet(app, userId).filter((c) => c.tags.includes(s.slice(4).trim()));
-  return s.split(/[,\s]+/).filter(Boolean).map((id) => getCase(app, id, userId));
+  if (s === "all") return (await listCases(app, { userId, status: "all" })).filter((c) => c.status !== "retired").reverse();
+  if (s.startsWith("tag:")) return (await defaultSet(app, userId)).filter((c) => c.tags.includes(s.slice(4).trim()));
+  return seqMap(s.split(/[,\s]+/).filter(Boolean), (id) => getCase(app, id, userId));
 }
 
 export type CasePatch = { reference?: string; rubric?: string[]; tags?: string[]; pinned?: boolean; status?: "active" };
 export async function updateCase(app: App, id: string, patch: CasePatch, userId: string): Promise<EvalCase> {
-  const c = getCase(app, id, userId);
+  const c = await getCase(app, id, userId);
   const sets: string[] = [];
   const params: (string | number | null)[] = [];
   const reference = patch.reference?.trim();
@@ -477,8 +478,8 @@ export async function updateCase(app: App, id: string, patch: CasePatch, userId:
     if (c.status === "retired" && !existsSync(join(caseDir(app, id), "tape.jsonl"))) throw new HttpError(400, "这道题淘汰时冻结的材料已经清掉了，放不回来；可以从原来那次问答重新收");
     sets.push("status = 'active'", "drift_streak = 0");
   }
-  if (sets.length) run(app.db, `update eval_cases set ${sets.join(", ")}, updated_at = ? where id = ?`, ...params, now(), id);
-  const next = getCase(app, id, userId);
+  if (sets.length) await run(app.db, `update eval_cases set ${sets.join(", ")}, updated_at = ? where id = ?`, ...params, now(), id);
+  const next = await getCase(app, id, userId);
   if (sets.length) writeCaseFile(app, next);
   return patch.reference !== undefined ? judgeOriginal(app, next) : next;
 }
@@ -493,17 +494,17 @@ async function judgeOriginal(app: App, c: EvalCase): Promise<EvalCase> {
   const resolvedAt = await originalResolution(app, c);
   if (resolvedAt === undefined) return getCase(app, c.id, c.userId);
   // A second edit may have replaced the reference while the judge was running.
-  run(app.db, `update eval_cases set original = ?, updated_at = ? where id = ? and reference = ? and status != 'deleted' and json_type(original, '$.resolvedAt') is null`,
+  await run(app.db, `update eval_cases set original = ?, updated_at = ? where id = ? and reference = ? and status != 'deleted' and json_type(original, '$.resolvedAt') is null`,
     JSON.stringify({ ...c.original, resolvedAt }), now(), c.id, c.reference);
-  const next = getCase(app, c.id, c.userId);
+  const next = await getCase(app, c.id, c.userId);
   writeCaseFile(app, next);
   return next;
 }
 
 /** Removes a case: its frozen files go, the row stays (as deleted) so earlier results still name it. */
-export function deleteCase(app: App, id: string, userId: string) {
-  getCase(app, id, userId);
-  run(app.db, "update eval_cases set status = 'deleted', updated_at = ? where id = ?", now(), id);
+export async function deleteCase(app: App, id: string, userId: string) {
+  await getCase(app, id, userId);
+  await run(app.db, "update eval_cases set status = 'deleted', updated_at = ? where id = ?", now(), id);
   rmSync(caseDir(app, id), { recursive: true, force: true });
 }
 
@@ -525,22 +526,22 @@ export function loadFrozen(app: App, id: string): { pack: FrozenPack; tape: Tape
 }
 
 /** What the page shows of a case's frozen material: each piece with how it stands today, each call with whether a re-run can be answered from it. */
-export function caseMaterials(app: App, id: string, userId: string) {
-  const c = getCase(app, id, userId);
+export async function caseMaterials(app: App, id: string, userId: string) {
+  const c = await getCase(app, id, userId);
   const { pack, tape } = loadFrozen(app, id);
   return {
     case: c,
-    health: caseHealth(app, c, pack, tape),
-    sources: [...pack.sources.values()].map((s) => ({ id: s.id, title: s.title || s.uri, uri: s.uri, kind: s.kind, role: s.role, lines: s.lines, whole: s.whole, ranges: s.ranges, updatedAt: s.updatedAt, changedBeforeFreeze: !!s.changedBeforeFreeze, standing: pack.sourceStanding(app, s.id), chars: s.segments.reduce((n, x) => n + x.text.length, 0) })),
-    memories: [...pack.memories.values()].map((m) => ({ id: m.id, kind: m.kind, subject: m.subject, content: truncate(m.content, 300), role: m.role, standing: pack.memoryStanding(app, m.id) })),
-    pages: [...pack.pages.values()].map((p) => ({ id: p.id, title: p.title, role: p.role, updatedAt: p.updatedAt, changedBeforeFreeze: !!p.changedBeforeFreeze, standing: pack.pageStanding(app, p.id) })),
+    health: await caseHealth(app, c, pack, tape),
+    sources: await seqMap([...pack.sources.values()], async (s) => ({ id: s.id, title: s.title || s.uri, uri: s.uri, kind: s.kind, role: s.role, lines: s.lines, whole: s.whole, ranges: s.ranges, updatedAt: s.updatedAt, changedBeforeFreeze: !!s.changedBeforeFreeze, standing: await pack.sourceStanding(app, s.id), chars: s.segments.reduce((n, x) => n + x.text.length, 0) })),
+    memories: await seqMap([...pack.memories.values()], async (m) => ({ id: m.id, kind: m.kind, subject: m.subject, content: truncate(m.content, 300), role: m.role, standing: await pack.memoryStanding(app, m.id) })),
+    pages: await seqMap([...pack.pages.values()], async (p) => ({ id: p.id, title: p.title, role: p.role, updatedAt: p.updatedAt, changedBeforeFreeze: !!p.changedBeforeFreeze, standing: await pack.pageStanding(app, p.id) })),
     calls: tape.map((e) => ({ at: e.at, turn: e.turn, t: e.t, name: e.name, args: truncate(e.t === "command" ? (Array.isArray(e.args) ? (e.args as string[]).join(" ") : "") : JSON.stringify(e.args ?? {}), 400), size: e.cut ?? e.text.length, preview: truncate(e.text, 300), how: e.write ? "write" : e.live ? "live" : replayable(e) ? "replay" : "lost", ...(e.isError || (e.code ?? 0) !== 0 ? { failed: true } : {}) })),
   };
 }
 
 /** One frozen piece in full, for the page: a source's kept lines, a page's body, or what a recorded call returned. */
-export function frozenPiece(app: App, id: string, kind: "source" | "page" | "call", ref: string, userId: string): { title: string; text: string; note: string } {
-  getCase(app, id, userId);
+export async function frozenPiece(app: App, id: string, kind: "source" | "page" | "call", ref: string, userId: string): Promise<{ title: string; text: string; note: string }> {
+  await getCase(app, id, userId);
   const { pack, tape } = loadFrozen(app, id);
   if (kind === "source") {
     const s = pack.sources.get(ref);
@@ -570,13 +571,13 @@ export type Health = { health: "stable" | "frozen" | "drifted"; notes: string[] 
  * evidence is gone with no copy, or outside calls the answer relied on cannot be answered — the
  * case is not scored this time.
  */
-export function caseHealth(app: App, c: EvalCase, pack: FrozenPack, tape: TapeEntry[]): Health {
+export async function caseHealth(app: App, c: EvalCase, pack: FrozenPack, tape: TapeEntry[]): Promise<Health> {
   const notes: string[] = [];
   let frozen = false;
   let drifted = false;
   const name = (id: string) => pack.sources.get(id)?.title || pack.sources.get(id)?.uri || id;
   for (const g of c.materials.gold.sources) {
-    const st = pack.sourceStanding(app, g.id);
+    const st = await pack.sourceStanding(app, g.id);
     if (st === "frozen") {
       frozen = true;
       notes.push(`材料《${name(g.id)}》在收题后改过或已移除，用冻结的副本`);
@@ -586,7 +587,7 @@ export function caseHealth(app: App, c: EvalCase, pack: FrozenPack, tape: TapeEn
     }
   }
   for (const id of c.materials.gold.pages) {
-    const st = pack.pageStanding(app, id);
+    const st = await pack.pageStanding(app, id);
     if (st === "frozen") {
       frozen = true;
       notes.push(`Wiki 页面「${pack.pages.get(id)?.title ?? id}」在收题后改过，用冻结的副本`);
@@ -596,7 +597,7 @@ export function caseHealth(app: App, c: EvalCase, pack: FrozenPack, tape: TapeEn
     }
   }
   for (const id of c.materials.gold.memories) {
-    const st = pack.memoryStanding(app, id);
+    const st = await pack.memoryStanding(app, id);
     if (st === "frozen") {
       frozen = true;
       notes.push(`引用的一条记忆已经不在库里，用冻结的副本`);
@@ -615,13 +616,13 @@ export function caseHealth(app: App, c: EvalCase, pack: FrozenPack, tape: TapeEn
 }
 
 /** After an evaluation: a case that drifted again counts up, and leaves the default set at STALE_AFTER unless pinned. */
-export function noteHealth(app: App, c: EvalCase, health: Health["health"]) {
+export async function noteHealth(app: App, c: EvalCase, health: Health["health"]) {
   if (health !== "drifted") {
-    if (c.driftStreak) run(app.db, "update eval_cases set drift_streak = 0 where id = ?", c.id);
+    if (c.driftStreak) await run(app.db, "update eval_cases set drift_streak = 0 where id = ?", c.id);
     return;
   }
   const streak = c.driftStreak + 1;
-  run(app.db, "update eval_cases set drift_streak = ?, status = case when ? >= ? and pinned = 0 and status = 'active' then 'stale' else status end, updated_at = ? where id = ?", streak, streak, STALE_AFTER, now(), c.id);
+  await run(app.db, "update eval_cases set drift_streak = ?, status = case when ? >= ? and pinned = 0 and status = 'active' then 'stale' else status end, updated_at = ? where id = ?", streak, streak, STALE_AFTER, now(), c.id);
 }
 
 // ------------------------------------------------------------------ the assistant's own picks
@@ -633,9 +634,9 @@ export function noteHealth(app: App, c: EvalCase, health: Health["health"]) {
  * them are kept, the oldest the owner never touched (no reference, no rubric, not pinned) are
  * retired and their files removed. Old recordings are swept on the way.
  */
-export function collectNightly(app: App, opts: { now?: Date; max?: number } = {}) {
+export async function collectNightly(app: App, opts: { now?: Date; max?: number } = {}) {
   const since = new Date((opts.now ?? new Date()).getTime() - app.config.replay.days * 86400_000).toISOString();
-  const rows = all<HistoryRow>(
+  const rows = await all<HistoryRow>(
     app.db,
     `select id, kind, user_id, beneficiary_id, space_id, status, input, output, ai, error, created_at, started_at, finished_at from runs
       where kind = 'ask' and status = 'done' and quiet = 0 and created_at > ? and coalesce(user_id, 'owner') = 'owner'
@@ -646,37 +647,37 @@ export function collectNightly(app: App, opts: { now?: Date; max?: number } = {}
   );
   const added: EvalCase[] = [];
   const picked: { runId: string; signal: "negative" | "correction" }[] = [];
-  const userId = hostAccount(app).userId;
+  const userId = (await hostAccount(app)).userId;
   for (const r of rows) {
-    if (!ownsExample(app, r, userId)) continue;
-    const q = questionOf(app, r, userId);
+    if (!await ownsExample(app, r, userId)) continue;
+    const q = await questionOf(app, r, userId);
     if (!q || !q.answer.trim()) continue;
-    const signal = signalOf(app, q, null);
+    const signal = await signalOf(app, q, null);
     if (signal === "negative" || signal === "correction") picked.push({ runId: r.id, signal });
   }
   // Negative reactions first, then corrections; the newest of each.
   picked.sort((a, b) => (a.signal === b.signal ? 0 : a.signal === "negative" ? -1 : 1));
   for (const p of picked) {
     if (added.length >= (opts.max ?? NIGHTLY_MAX)) break;
-    try { added.push(saveCase(app, p.runId, { userId, by: "assistant", signal: p.signal, tags: [SIGNAL_LABEL[p.signal]] })); }
+    try { added.push(await saveCase(app, p.runId, { userId, by: "assistant", signal: p.signal, tags: [SIGNAL_LABEL[p.signal]] })); }
     catch (e) { if (!(e instanceof CaseAlreadyCollected)) console.warn(`[omem] 评测集：没能收进 ${p.runId}：${(e as Error).message}`); }
   }
-  const extra = all<{ id: string }>(
+  const extra = await all<{ id: string }>(
     app.db,
     `select id from eval_cases where added_by = 'assistant' and status in ('active', 'stale') and pinned = 0 and reference = '' and rubric = '[]'
       order by created_at desc limit -1 offset ?`,
     AUTO_KEEP,
   );
   for (const e of extra) {
-    run(app.db, "update eval_cases set status = 'retired', updated_at = ? where id = ?", now(), e.id);
+    await run(app.db, "update eval_cases set status = 'retired', updated_at = ? where id = ?", now(), e.id);
     rmSync(caseDir(app, e.id), { recursive: true, force: true });
   }
   const swept = sweepTapes(app);
   const result = { at: now(), added: added.map((c) => c.id), retired: extra.length, swept };
-  run(app.db, "insert into kv(key, value) values('eval_collect_last', ?) on conflict(key) do update set value = excluded.value", JSON.stringify(result));
+  await run(app.db, "insert into kv(key, value) values('eval_collect_last', ?) on conflict(key) do update set value = excluded.value", JSON.stringify(result));
   return result;
 }
 
-export function collectStatus(app: App) {
-  return json<{ at: string; added: string[]; retired: number; swept: number } | null>(one<{ value: string }>(app.db, "select value from kv where key = 'eval_collect_last'")?.value, null);
+export async function collectStatus(app: App) {
+  return json<{ at: string; added: string[]; retired: number; swept: number } | null>((await one<{ value: string }>(app.db, "select value from kv where key = 'eval_collect_last'"))?.value, null);
 }

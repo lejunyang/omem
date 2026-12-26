@@ -1,3 +1,4 @@
+import { seqMap } from "../../../src/core/seq.ts";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, createWriteStream, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
@@ -49,49 +50,49 @@ export async function snapshot(app: App): Promise<Fetched> {
   rmSync(archive);
   return { dbDir: dir, libraryDir: join(dir, "library"), filesDir: join(dir, "files"), fetchedFiles: readdirSync(join(dir, "files")) };
 }
-export const pull = async (to: App, from: App) => { const copy = await snapshot(from); try { return mergeLibrary(to, copy).wiki!; } finally { cleanupFetched(copy.dbDir); } };
+export const pull = async (to: App, from: App) => { const copy = await snapshot(from); try { return (await mergeLibrary(to, copy)).wiki!; } finally { cleanupFetched(copy.dbDir); } };
 
-const chatText = (app: App) => one<{ id: string }>(app.db, "select id from sources where uri = 'lark:oc_a'")!.id;
+const chatText = async (app: App) => (await one<{ id: string }>(app.db, "select id from sources where uri = 'lark:oc_a'"))!.id;
 /**
  * A private chat and what was written from it over dozens of commits: a page on it alone (whose name says it), one on
  * other things too that moved once, one that cited it once, a copy a merge put aside, and the reasons given with them;
  * and pages that have nothing to do with it.
  */
-export function written(app: App) {
+export async function written(app: App) {
   app.config.timezone = "UTC";
-  const space = member(app, "mei", "小梅");
-  createSpace(app, { id: "proj", name: "项目 A" });
-  addMember(app, "proj", "mei", "editor");
-  capture(app, "mei", "oc_a", [message("oc_a", "a1", `暗号定成${MARK}，先别告诉别人，周五之前名单发给你`, wang), message("oc_a", "a2", "好，值班改成两周一轮", mei)]);
-  const chat = chatText(app), doc = upsertSource(app, { spaceId: space, kind: "doc", uri: "note/duty", title: "值班", text: "值班两周一轮\n周一上午十点交接" }).id;
+  const space = await member(app, "mei", "小梅");
+  await createSpace(app, { id: "proj", name: "项目 A" });
+  await addMember(app, "proj", "mei", "editor");
+  await capture(app, "mei", "oc_a", [message("oc_a", "a1", `暗号定成${MARK}，先别告诉别人，周五之前名单发给你`, wang), message("oc_a", "a2", "好，值班改成两周一轮", mei)]);
+  const chat = await chatText(app), doc = (await upsertSource(app, { spaceId: space, kind: "doc", uri: "note/duty", title: "值班", text: "值班两周一轮\n周一上午十点交接" })).id;
   const page = (slug: string, title: string, body: string, message?: string, at = space) => writePage(app, at, slug, { meta: { title }, body }, { actor: "agent", ...(message ? { message } : {}) });
-  for (let i = 0; i < 8; i++) page(`notes/n${i}`, `笔记 ${i}`, `第 ${i} 条笔记，和别的都没关系`);
-  page(`secret/${MARK}`, MARK, `小王把暗号定成${MARK}，周五之前发名单。[聊天](src:${chat}#L1)`, `agent: create ${space}/secret/${MARK} — 聊天里说到${MARK} (run r1)`);
-  page("old/rota", "值班", `值班两周一轮。[值班](src:${doc}#L1)\n\n交接时对的暗号是${MARK}，先别往外说。[聊天](src:${chat}#L1)`, `agent: create ${space}/old/rota — 按聊天补上${MARK}`);
-  page("old/rota", "值班", `${readPage(app, space, "old/rota").body}\n周一上午十点交接。[值班](src:${doc}#L2)`);
-  movePages(app, space, [{ from: "old/rota", to: "duty" }]);
-  page("people/wang", "小王", `小王管名单，暗号${MARK}也是他定的，周五之前给。[聊天](src:${chat}#L1)`);
-  page("people/wang", "小王", `小王管值班。[值班](src:${doc}#L1)`);
-  page("people/wang.remote", "小王", `从别处来的一份：小王定的暗号是${MARK}。[聊天](src:${chat}#L1)`);
+  for (let i = 0; i < 8; i++) await page(`notes/n${i}`, `笔记 ${i}`, `第 ${i} 条笔记，和别的都没关系`);
+  await page(`secret/${MARK}`, MARK, `小王把暗号定成${MARK}，周五之前发名单。[聊天](src:${chat}#L1)`, `agent: create ${space}/secret/${MARK} — 聊天里说到${MARK} (run r1)`);
+  await page("old/rota", "值班", `值班两周一轮。[值班](src:${doc}#L1)\n\n交接时对的暗号是${MARK}，先别往外说。[聊天](src:${chat}#L1)`, `agent: create ${space}/old/rota — 按聊天补上${MARK}`);
+  await page("old/rota", "值班", `${(await readPage(app, space, "old/rota")).body}\n周一上午十点交接。[值班](src:${doc}#L2)`);
+  await movePages(app, space, [{ from: "old/rota", to: "duty" }]);
+  await page("people/wang", "小王", `小王管名单，暗号${MARK}也是他定的，周五之前给。[聊天](src:${chat}#L1)`);
+  await page("people/wang", "小王", `小王管值班。[值班](src:${doc}#L1)`);
+  await page("people/wang.remote", "小王", `从别处来的一份：小王定的暗号是${MARK}。[聊天](src:${chat}#L1)`);
   git(app.libraryDir, "rm", "-q", `${space}/wiki/people/wang.remote.md`);
   git(app.libraryDir, "commit", "-qm", "user: 收拾一下");
-  for (let i = 0; i < 8; i++) page(`notes/n${i}`, `笔记 ${i}`, `第 ${i} 条笔记，改过一次`);
+  for (let i = 0; i < 8; i++) await page(`notes/n${i}`, `笔记 ${i}`, `第 ${i} 条笔记，改过一次`);
   return { space, chat, doc };
 }
 const made = new Map<string, Promise<string[]>>();
 /** Data directories as `make` leaves them: that takes dozens of commits, so it is done once and each test gets copies. */
 export async function prepared(name: string, make: () => Promise<App[]>): Promise<App[]> {
   if (!made.has(name)) made.set(name, make().then((apps) => apps.map((app) => { app.db.close(); return app.home; })));
-  return (await made.get(name)!).map((home) => {
+  return seqMap(await made.get(name)!, async (home) => {
     const to = mkdtempSync(join(tmpdir(), "omem-history-"));
     cpSync(home, to, { recursive: true });
-    const app = testApp(to);
+    const app = await testApp(to);
     app.config.timezone = "UTC";
     return app;
   });
 }
 export async function erase(app: App) {
-  const e = confirm(app, "mei", { scope: { kind: "chat", source: chatText(app) }, now: true });
+  const e = await confirm(app, "mei", { scope: { kind: "chat", source: await chatText(app) }, now: true });
   await goOn(app);
   return e.id;
 }

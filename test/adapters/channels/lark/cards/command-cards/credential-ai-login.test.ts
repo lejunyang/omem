@@ -34,18 +34,18 @@ function same(name: string, actual: unknown) {
 /** The AI login card as the kernel reaches it now; the fixture came from identity/lark-ai-login.ts called directly. */
 const login = () => aiLoginChannel()!;
 
-let app: ReturnType<typeof testApp>;
+let app: Awaited<ReturnType<typeof testApp>>;
 const calls: { api: string; args: unknown }[] = [];
 const members = vi.fn();
-beforeEach(() => {
+beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-12-13T11:00:00Z"));
-  app = testApp();
+  app = await testApp();
   app.config.timezone = "Asia/Shanghai";
   testLarkConfig(app).ownerOpenId = "ou_owner";
-  createUser(app, { id: "holder", name: "持有人甲" });
-  linkIdentity(app, "holder", "lark", "ou_holder");
-  rememberPerson(app, { botOpenId: "ou_holder", cliOpenId: "ou_cli_holder", name: "持有人甲" });
+  await createUser(app, { id: "holder", name: "持有人甲" });
+  await linkIdentity(app, "holder", "lark", "ou_holder");
+  await rememberPerson(app, { botOpenId: "ou_holder", cliOpenId: "ou_cli_holder", name: "持有人甲" });
   calls.length = 0;
   const record = (api: string) => async (args: { data?: { content?: string } }) => {
     calls.push({ api, args: args.data?.content ? { ...args, data: { ...args.data, content: JSON.parse(args.data.content) } } : args });
@@ -70,26 +70,26 @@ it.each([
 ])("凭据确认：$name 的提问、私聊卡和群里提醒等于迁移前", async ({ name, channel, group }) => {
   registerLarkAsks(app, () => "ou_owner");
   expect(credentialConfirmChannel()).toBeDefined();
-  const thread = createThread(app, { userId: "owner", title: "核对项目 A", key: "oc_trigger#topic", channel, spaceId: "personal", settings: { group } });
-  const r = createRun(app, { userId: "owner", kind: "ask", title: "核对项目", input: { conversationId: thread.id } });
+  const thread = await createThread(app, { userId: "owner", title: "核对项目 A", key: "oc_trigger#topic", channel, spaceId: "personal", settings: { group } });
+  const r = await createRun(app, { userId: "owner", kind: "ask", title: "核对项目", input: { conversationId: thread.id } });
   const controller = new AbortController();
   const waiting = confirmCredential(app, r.id, "owner", "holder", "sample:key", "project:A", "sample show 'project A'", controller.signal);
-  await vi.waitFor(() => expect(listAsks(app, { userId: "holder", status: "pending" })).toHaveLength(1));
-  const ask = listAsks(app, { userId: "holder", status: "pending" })[0];
+  await vi.waitFor(async () => expect(await listAsks(app, { userId: "holder", status: "pending" })).toHaveLength(1));
+  const ask = (await listAsks(app, { userId: "holder", status: "pending" }))[0];
   await vi.waitFor(() => expect(calls.some((c) => c.api === "create")).toBe(true));
   if (group) await vi.waitFor(() => expect(calls.some((c) => c.api === "request")).toBe(true));
   await answerAsk(app, ask.id, { by: "holder", approved: true, choice: 0 });
   expect(await waiting).toBe(true);
-  const { expiresAt: _, sentAt: __, ...context } = JSON.parse(one<{ context: string }>(app.db, "select context from asks where id = ?", ask.id)!.context) as Record<string, unknown>;
+  const { expiresAt: _, sentAt: __, ...context } = JSON.parse((await one<{ context: string }>(app.db, "select context from asks where id = ?", ask.id))!.context) as Record<string, unknown>;
   same(name, stable({ question: ask.question, options: ask.options, ui: ask.ui, context, calls: calls.filter((c) => c.api !== "patch"), members: members.mock.calls.length }, [ask.id, r.id, thread.id]));
 });
 
 it("AI 登录卡：私聊、群里只给发起人看、话题里另发提示，和状态消息的去处等于迁移前", async () => {
-  createUser(app, { id: "ann", name: "小安" });
-  linkIdentity(app, "ann", "lark", "ou_ann");
-  const group = createThread(app, { userId: "ann", title: "群", key: "oc_group#om_root", channel: "lark", spaceId: "personal", settings: { group: true } });
-  const chat = createThread(app, { userId: "ann", title: "私聊", key: "oc_dm", channel: "lark", spaceId: "personal", settings: { group: false } });
-  const web = createThread(app, { userId: "ann", title: "网页", key: null, channel: "web", spaceId: "personal", settings: {} });
+  await createUser(app, { id: "ann", name: "小安" });
+  await linkIdentity(app, "ann", "lark", "ou_ann");
+  const group = await createThread(app, { userId: "ann", title: "群", key: "oc_group#om_root", channel: "lark", spaceId: "personal", settings: { group: true } });
+  const chat = await createThread(app, { userId: "ann", title: "私聊", key: "oc_dm", channel: "lark", spaceId: "personal", settings: { group: false } });
+  const web = await createThread(app, { userId: "ann", title: "网页", key: null, channel: "web", spaceId: "personal", settings: {} });
   const wheres = {
     private: { userId: "ann" },
     group: { userId: "ann", thread: group, replyTo: "om_ask", inThread: true, senderId: "ou_sender" },
@@ -100,7 +100,7 @@ it("AI 登录卡：私聊、群里只给发起人看、话题里另发提示，�
   const out: Record<string, unknown> = {};
   for (const [key, where] of Object.entries(wheres)) {
     calls.length = 0;
-    const reachable = login().reachable(app, where);
+    const reachable = await login().reachable(app, where);
     const card = await login().card(app, where, "示例 AI", "请用自己的账号授权，完成后这次运行会继续。", { url: "https://auth.example.test/device", code: "WXYZ-1234" } as never, key === "group")
       .then(() => "ok", (e: Error) => e.message);
     const qr = await login().card(app, where, "示例 AI", "扫码授权", { qr: "data:image/png;base64," + Buffer.from("png").toString("base64") } as never).then(() => "ok", (e: Error) => e.message);

@@ -10,9 +10,9 @@ export type Usage = { input: number; output: number; cached?: number; runs: numb
 export type ProgressAttempt = { runId: string; status: Run["status"]; startedAt?: string; endedAt?: string; queuedMs: number; runMs?: number; usage: Usage; local: boolean; device: string; deviceName?: string; mode?: "borrow" | "remote"; access?: "read" | "write"; remoteRunId?: string; remoteUrl?: string; deadline?: string; lateAt?: string };
 export type Reader = { user: string; spaces?: string[] | null };
 
-export function visibleRuns(app: App, reader: Reader, alias = "r") {
-  const audience = runAudience(app, reader.user);
-  const review = runAudience(app, reader.user, "code.review.view");
+export async function visibleRuns(app: App, reader: Reader, alias = "r") {
+  const audience = await runAudience(app, reader.user);
+  const review = await runAudience(app, reader.user, "code.review.view");
   const clauses: string[] = [], params: string[] = [];
   if (audience && review) {
     const read = runPredicate(audience, alias), code = runPredicate(review, alias);
@@ -35,9 +35,9 @@ export type Node = {
   access?: "read" | "write" | null; peer: string | null; onlyChecks: string | null; splitOnly: number | null; stage: string | null; trial: string | null; flowStart: string | null; round: number | null;
 };
 const bound = 4096;
-export function rootRun(app: App, id: string, reader: Reader) {
-  const v = visibleRuns(app, reader);
-  const rows = all<{ id: string }>(app.db, `with recursive ancestors(id,parent,depth) as (
+export async function rootRun(app: App, id: string, reader: Reader) {
+  const v = await visibleRuns(app, reader);
+  const rows = await all<{ id: string }>(app.db, `with recursive ancestors(id,parent,depth) as (
     select r.id,coalesce(r.parent_id,json_extract(r.input,'$.continueFrom')),0 from runs r where r.id=? and ${v.sql}
     union all select r.id,coalesce(r.parent_id,json_extract(r.input,'$.continueFrom')),a.depth+1
     from ancestors a join runs r on r.id=a.parent where a.depth<100 and ${v.sql})
@@ -48,9 +48,9 @@ export function rootRun(app: App, id: string, reader: Reader) {
 /** One bounded, permission-filtered forest per request. Descendants beyond an unreadable run stay private. */
 // Keep each recursive edge as an indexed lookup. Unary + removes the CTE column's TEXT
 // affinity so SQLite can seek the JSON expression index; CROSS JOIN keeps the tree outermost.
-export function runForest(app: App, seeds: string[], reader: Reader) {
-  const v = visibleRuns(app, reader);
-  const rows = all<Node>(app.db, `with recursive tree(id) as (
+export async function runForest(app: App, seeds: string[], reader: Reader) {
+  const v = await visibleRuns(app, reader);
+  const rows = await all<Node>(app.db, `with recursive tree(id) as (
     select r.id from runs r where r.id in (select value from json_each(?)) and ${v.sql}
     union select r.id from tree cross join runs r indexed by runs_parent on r.parent_id=tree.id where ${v.sql}
     union select r.id from tree cross join runs r indexed by runs_continue_from on json_extract(r.input,'$.continueFrom')=+tree.id
@@ -65,7 +65,7 @@ export function runForest(app: App, seeds: string[], reader: Reader) {
     from tree cross join runs r on r.id=tree.id order by created,r.id`, JSON.stringify(seeds), ...v.params, ...v.params, ...v.params);
   if (rows.length > bound) throw new HttpError(413, "关联运行超过单次进度查询上限");
   // Only explicit split token totals count. A later context-window snapshot has no billing fields.
-  const totals = all<{ run_id: string; input: number; output: number; cached: number | null }>(app.db, `select e.run_id,
+  const totals = await all<{ run_id: string; input: number; output: number; cached: number | null }>(app.db, `select e.run_id,
     json_extract(e.data,'$.input') input,json_extract(e.data,'$.output') output,json_extract(e.data,'$.cached') cached
     from json_each(?) ids join run_events e on e.run_id=ids.value
     and e.seq=(select max(seq) from run_events indexed by progress_tokens where run_id=ids.value and type='usage'

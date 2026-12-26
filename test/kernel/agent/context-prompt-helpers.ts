@@ -7,7 +7,7 @@ import { agentProfileSchema } from "../../../src/core/config.ts";
 import { testApp } from "../../helpers.ts";
 import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { createUser, updateUser, addMember } from "../../../src/core/users.ts";
-import { all, run } from "../../../src/core/db.ts";
+import { all, run, dbLater } from "../../../src/core/db.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
 import { writePage } from "../../../src/context/wiki/pages/storage.ts";
@@ -79,35 +79,35 @@ async function seedDemo(app: App, branch: Branch) {
   app.config.agents.default = "baseline";
   app.config.agents.profiles = [agentProfileSchema.parse({ id: "baseline", transport: "acp", command: process.execPath,
     args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_PROMPT_LOG: join(home, "received.jsonl"), FAKE_THREAD_SAY: "正在核对项目 A。" } })];
-  updateUser(app, "owner", { name: "示例用户" });
-  createUser(app, { id: "demo-member", name: "示例成员", role: "member" });
+  await updateUser(app, "owner", { name: "示例用户" });
+  await createUser(app, { id: "demo-member", name: "示例成员", role: "member" });
   mkdirSync(join(home, "project-a"));
-  const project = createSpace(app, { id: "project-a", name: "项目 A", kind: "project", rootPath: join(home, "project-a") });
-  addMember(app, project.id, "demo-member", "editor");
-  updateSpace(app, project.id, { settings: { skills: ["project-check"] } });
+  const project = await createSpace(app, { id: "project-a", name: "项目 A", kind: "project", rootPath: join(home, "project-a") });
+  await addMember(app, project.id, "demo-member", "editor");
+  await updateSpace(app, project.id, { settings: { skills: ["project-check"] } });
   put(join(app.libraryDir, project.id, "SPACE.md"), "# 项目 A\n\n核对配送改造的规则和验收材料。\n");
   put(join(app.libraryDir, "_skills", "project-check", "SKILL.md"), "---\nname: project-check\ndescription: 核对项目 A 的规则和验收依据\nstatus: active\n---\n\n先读验收材料，再逐项核对。\n");
   put(join(app.libraryDir, "_skills", "delivery-check", "SKILL.md"), "---\nname: delivery-check\ndescription: 核对配送时限和费用\nstatus: active\n---\n\n逐项核对配送时限。\n");
   put(join(app.libraryDir, "_users", "owner", "skills", "own-check", "SKILL.md"), "---\nname: own-check\ndescription: 为示例用户检查材料出处\nstatus: active\n---\n\n给结论贴原文出处。\n");
   put(join(app.libraryDir, "_agents", "demo-checker.md"), "---\nname: demo-checker\ndescription: 核对项目 A 的验收\nstatus: active\ntools: [search, read_source, read_skill, recall]\ninstructions: 用项目 A 的验收规则核对，并引用原文。\n---\n\n核对配送验收，结论附依据。\n");
   forgetSkillCache();
-  writePage(app, "personal", "state/work", { meta: { title: "工作近况" }, body: "## 摘要\n\n项目 A 正在核对配送规则，下一步完成验收。\n" }, { commit: false, actor: "user" });
+  await writePage(app, "personal", "state/work", { meta: { title: "工作近况" }, body: "## 摘要\n\n项目 A 正在核对配送规则，下一步完成验收。\n" }, { commit: false, actor: "user" });
   utimesSync(join(app.libraryDir, "personal", "wiki", "state", "work.md"), new Date(FIXED_NOW), new Date(FIXED_NOW));
   // A note gives the demonstration library a real source as well as derived knowledge.
   const { upsertSource } = await import("../../../src/context/sources/store.ts");
   await upsertSource(app, { spaceId: project.id, kind: "note", uri: "note/project-a", title: "配送验收笔记", text: "项目 A 的普通配送须在七天内送达。" });
-  const memory = (kind: "preference" | "experience" | "fact", content: string, userId: string, agent?: string, index = 0) => {
-    const m = remember(app, { spaceId: project.id, kind, subject: "配送验收", content, userId, agent, createdBy: "user", folder: agent ? "验收/规则" : "" });
-    run(app.db, "update memories set updated_at=? where id=?", new Date(Date.parse(FIXED_NOW) - index * 1000).toISOString(), m.id);
+  const memory = async (kind: "preference" | "experience" | "fact", content: string, userId: string, agent?: string, index = 0) => {
+    const m = await remember(app, { spaceId: project.id, kind, subject: "配送验收", content, userId, agent, createdBy: "user", folder: agent ? "验收/规则" : "" });
+    await run(app.db, "update memories set updated_at=? where id=?", new Date(Date.parse(FIXED_NOW) - index * 1000).toISOString(), m.id);
   };
-  memory("preference", "先给结论，再列出原文依据。", "owner");
-  memory("preference", "检查结果按验收项逐条写。", "demo-member");
+  await memory("preference", "先给结论，再列出原文依据。", "owner");
+  await memory("preference", "检查结果按验收项逐条写。", "demo-member");
   const count = branch.includes("experience-over-threshold") ? 13 : 2;
-  for (let i = 0; i < count; i++) memory("experience", `配送规则 ${i + 1}：验收时先核对生效日期。`, "owner", "assistant", i);
-  memory("experience", "核对配送验收时先读规则正文。", "owner", "demo-checker");
-  memory("fact", "项目 A 的普通配送时限为七天。", "owner");
-  memory("experience", "配送验收先按订单类型分组。", "owner");
-  const item = upsertItem(app, undefined, { title: "项目 A 配送验收", kind: "line", spaceId: project.id, userId: "owner" }, "user");
+  for (let i = 0; i < count; i++) await memory("experience", `配送规则 ${i + 1}：验收时先核对生效日期。`, "owner", "assistant", i);
+  await memory("experience", "核对配送验收时先读规则正文。", "owner", "demo-checker");
+  await memory("fact", "项目 A 的普通配送时限为七天。", "owner");
+  await memory("experience", "配送验收先按订单类型分组。", "owner");
+  const item = await upsertItem(app, undefined, { title: "项目 A 配送验收", kind: "line", spaceId: project.id, userId: "owner" }, "user");
   const vectors = branch === "with-vectors" || branch === "task-with-vectors";
   // Fixed vectors leave all retrieval/threshold code in place; no local model is loaded.
   if (vectors) {
@@ -131,18 +131,18 @@ export function portableText(text: string, home: string) {
   return text.replace(/<DATA_DIR>(?:[\\/][^\s`）)]+)*/g, path => path.replaceAll("\\", "/"));
 }
 
-function runContext(app: App, threadId: string, userId: string, messageId: string, focus?: string, denyTools?: string[]): RunContext {
-  const r = createRun(app, { userId, kind: "ask", title: "核对配送验收", spaceId: "project-a", lane: threadId,
+async function runContext(app: App, threadId: string, userId: string, messageId: string, focus?: string, denyTools?: string[]): Promise<RunContext> {
+  const r = await createRun(app, { userId, kind: "ask", title: "核对配送验收", spaceId: "project-a", lane: threadId,
     input: { conversationId: threadId, messageIds: [messageId], ...(focus ? { itemId: focus } : {}), ...(denyTools ? { denyTools } : {}) } });
-  run(app.db, "update runs set status='running',started_at=? where id=?", FIXED_NOW, r.id);
-  return { app, run: getRun(app, r.id), signal: new AbortController().signal,
-    event: (type, data) => {
+  await run(app.db, "update runs set status='running',started_at=? where id=?", FIXED_NOW, r.id);
+  return { app, run: await getRun(app, r.id), signal: new AbortController().signal,
+    event: (type, data) => dbLater(async () => {
       if (type === "prompt") {
         const d = data as { texts: { system?: string; message: string }; systemSent: boolean };
         boundary.receipts.push({ system: d.texts.system ?? "", message: d.texts.message, systemSent: d.systemSent });
       }
-      addRunEvent(app, r.id, type, data);
-    }, output: data => setRunOutput(app, r.id, data) };
+      await addRunEvent(app, r.id, type, data);
+    }), output: data => setRunOutput(app, r.id, data) };
 }
 
 /** The legacy generator: prepareRun is reached through runRole or threadTurn, never reimplemented here. */
@@ -156,7 +156,7 @@ export async function generatePrompt(branch: Branch, real = false) {
   boundary.receipts = [];
   await stubAgentBoundary();
   const home = mkdtempSync(join(tmpdir(), "omem-prompt-baseline-"));
-  const app = testApp(home);
+  const app = await testApp(home);
   let server: FastifyInstance | undefined;
   try {
     const item = await seedDemo(app, branch);
@@ -172,30 +172,30 @@ export async function generatePrompt(branch: Branch, real = false) {
         ...(branch === "replay" ? { replay: { view: { asOf: FIXED_NOW }, tools: ["search", "read_source", "read_skill", "recall"] } } : {}) });
     } else {
       const userId = branch === "member" ? "demo-member" : "owner";
-      const t = createThread(app, { id: "baseline-thread", userId, spaceId: "project-a", channel: "web", title: "项目 A 配送验收",
+      const t = await createThread(app, { id: "baseline-thread", userId, spaceId: "project-a", channel: "web", title: "项目 A 配送验收",
         settings: { profile: "baseline", ...(branch === "with-profile" ? { spec: "demo-checker" } : {}) } });
       let turnNumber = 0;
       const turn = async (text: string) => {
-        const id = addMessage(app, t.id, "user", text, null, { userId, ...(branch === "with-focus" ? { itemId: item.id } : {}), ...(branch === "guest" ? { asker: "示例访客", larkSenderId: "demo-guest" } : {}) });
-        const m = threadMessages(app, t.id, { limit: 1 }).find(m => m.id === id)!;
-        const ctx = runContext(app, t.id, userId, m.id, branch === "with-focus" ? item.id : undefined,
+        const id = await addMessage(app, t.id, "user", text, null, { userId, ...(branch === "with-focus" ? { itemId: item.id } : {}), ...(branch === "guest" ? { asker: "示例访客", larkSenderId: "demo-guest" } : {}) });
+        const m = (await threadMessages(app, t.id, { limit: 1 })).find(m => m.id === id)!;
+        const ctx = await runContext(app, t.id, userId, m.id, branch === "with-focus" ? item.id : undefined,
           branch === "scene-capability-changed" && turnNumber++ === 0 ? ["remember", "supersede"] : undefined);
         const result = await threadTurn(ctx, t.id, [m], userId);
-        run(app.db, "update runs set status='done',finished_at=? where id=?", FIXED_NOW, ctx.run.id);
+        await run(app.db, "update runs set status='done',finished_at=? where id=?", FIXED_NOW, ctx.run.id);
         return result;
       };
       await turn("核对项目 A 的配送验收。");
       if (["session-continue", "session-rebuild", "work-state-updated", "scene-capability-changed"].includes(branch)) {
         vi.setSystemTime(new Date(Date.parse(FIXED_NOW) + 60_000));
-        addMessage(app, t.id, "assistant", "规则已经核对。", null, { userId });
+        await addMessage(app, t.id, "assistant", "规则已经核对。", null, { userId });
         if (branch === "session-rebuild") {
-          releaseAll();
-          updateThread(app, t.id, { agentSession: null, agentTurns: 0, summary: "项目 A 的配送规则已经核对，正在准备验收。", summaryAt: FIXED_NOW });
+          await releaseAll();
+          await updateThread(app, t.id, { agentSession: null, agentTurns: 0, summary: "项目 A 的配送规则已经核对，正在准备验收。", summaryAt: FIXED_NOW });
           // Rebuild at the configured limit also discards per-person session state.
           app.config.sessions.maxTurns = 1;
         }
         if (branch === "work-state-updated") {
-          writePage(app, "personal", "state/work", { meta: { title: "工作近况" }, body: "## 摘要\n\n项目 A 已完成规则核对，开始逐项验收。\n" }, { commit: false, actor: "user" });
+          await writePage(app, "personal", "state/work", { meta: { title: "工作近况" }, body: "## 摘要\n\n项目 A 已完成规则核对，开始逐项验收。\n" }, { commit: false, actor: "user" });
           const at = new Date(Date.parse(FIXED_NOW) + 60_000);
           utimesSync(join(app.libraryDir, "personal", "wiki", "state", "work.md"), at, at);
         }
@@ -204,10 +204,10 @@ export async function generatePrompt(branch: Branch, real = false) {
     }
     const receipts = boundary.receipts.map(r => ({ ...r, system: portableText(r.system, home), message: portableText(r.message, home) }));
     const received = real ? readFileSync(join(home, "received.jsonl"), "utf8").trimEnd().split("\n").map(line => portableText(JSON.parse(line) as string, home)) : [];
-    const writes = real ? all<{ data: string }>(app.db, "select data from run_events where type='tool-write' order by seq limit 20").map(r => JSON.parse(r.data) as { name: string }) : [];
+    const writes = real ? (await all<{ data: string }>(app.db, "select data from run_events where type='tool-write' order by seq limit 20")).map(r => JSON.parse(r.data) as { name: string }) : [];
     return { receipts, received, writes };
   } finally {
-    releaseAll();
+    await releaseAll();
     await server?.close();
     closeReadProcess(app);
     setEmbedderForTests(null);

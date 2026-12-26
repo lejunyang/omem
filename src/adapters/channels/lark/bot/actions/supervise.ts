@@ -6,5 +6,5 @@ export const actionHandlers = { supervisor: handleSupervisor } satisfies CardAct
 async function handleSupervisor({ app, inter, operatorUser, value }: CardActionContext) {
   const { supervisorCardAction } = await loadLongTaskCard();
   const op = supervisorOperations[String(value?.action ?? "") as keyof typeof supervisorOperations];
-  return supervisorCardAction(app, String(inter.payload.longTaskId), op, operatorUser());
+  return supervisorCardAction(app, String(inter.payload.longTaskId), op, await operatorUser());
 }

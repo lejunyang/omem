@@ -79,7 +79,7 @@ export function registerCiTools(api: PluginApi) {
     async handler(ctx, a) {
       const h = await hub(ctx, true);
       const { owner, repo, runId } = runOf(a);
-      needWrite(h, "重跑 Actions");
+      await needWrite(h, "重跑 Actions");
       await gh(h, `/repos/${owner}/${repo}/actions/runs/${runId}/${a.all ? "rerun" : "rerun-failed-jobs"}`, { method: "POST", body: {}, what: `重跑运行 ${runId}` });
       return `已请求${a.all ? "全部" : "只重跑失败的任务"}：${owner}/${repo} 运行 ${runId}。过一会儿用 github_run 看结果。`;
     },
@@ -95,7 +95,7 @@ export function registerCiTools(api: PluginApi) {
     async handler(ctx, a) {
       const h = await hub(ctx, true);
       const { owner, repo, runId } = runOf(a);
-      needWrite(h, "取消 Actions 运行");
+      await needWrite(h, "取消 Actions 运行");
       await gh(h, `/repos/${owner}/${repo}/actions/runs/${runId}/cancel`, { method: "POST", body: {}, what: `取消运行 ${runId}` });
       return `已请求取消 ${owner}/${repo} 运行 ${runId}。`;
     },
@@ -111,7 +111,7 @@ export function registerCiTools(api: PluginApi) {
     async handler(ctx, a) {
       const h = await hub(ctx, true);
       const { owner, repo } = repoRef(a.repo);
-      needWrite(h, "触发工作流");
+      await needWrite(h, "触发工作流");
       await gh(h, `/repos/${owner}/${repo}/actions/workflows/${encodeURIComponent(a.workflow)}/dispatches`, { method: "POST", body: { ref: a.ref, ...(a.inputs ? { inputs: Object.fromEntries(Object.entries(a.inputs).map(([k, v]) => [k, String(v)])) } : {}) }, what: `触发工作流 ${a.workflow}` });
       return `已触发 ${owner}/${repo} 的工作流 ${a.workflow}（${a.ref}）。运行要几秒才出现：用 github_runs workflow=${a.workflow} 看。`;
     },

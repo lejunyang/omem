@@ -1,5 +1,5 @@
 import type { App } from "../../../core/app.ts";
 
 export const bound: {
-  queueWorkState?: (app: App) => void;
+  queueWorkState?: (app: App) => unknown;
 } = {};

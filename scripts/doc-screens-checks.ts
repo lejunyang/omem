@@ -18,8 +18,8 @@ type Check = {
   problems?: { rule: string; text: string; words?: string[] }[]; answers?: { ask: string; said: string; sure: number; failed: boolean }[];
   revised?: string; revisedProblems?: { rule: string; text: string; words?: string[] }[]; outcome: Outcome; ms: number; preferred?: "original" | "revised";
 };
-function add(app: App, c: Check) {
-  run(app.db, "insert into output_checks(id,run_id,at,output,target,template,audience,mode,text,problems,answers,revised,revised_problems,outcome,ms,preferred) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+async function add(app: App, c: Check) {
+  await run(app.db, "insert into output_checks(id,run_id,at,output,target,template,audience,mode,text,problems,answers,revised,revised_problems,outcome,ms,preferred) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
     newId("oc"), c.run_id, c.at, c.output, c.target ?? "", c.template, c.audience ?? null, c.mode ?? "revise", c.text, JSON.stringify(c.problems ?? []), JSON.stringify(c.answers ?? []),
     c.revised ?? null, c.revised === undefined ? null : JSON.stringify(c.revisedProblems ?? []), c.outcome, c.ms, c.preferred ?? null);
 }
@@ -79,7 +79,7 @@ const DOC_AFTER = `## 本周重点
 继续推进上线准备。`;
 
 /** Returns the run whose page shows the looked-over texts. */
-export function seedOutputChecks(app: App): string {
+export async function seedOutputChecks(app: App): Promise<string> {
   saveAnswer(app, "templates", "weekly", {
     name: "周报", description: "每周五发给大家看的进展", for: "document", first: "本周最要紧的结论", limits: { first: 40 }, check: "revise",
     checks: [
@@ -95,13 +95,13 @@ export function seedOutputChecks(app: App): string {
   answerDecisions();
 
   const finish = (id: string, at: string) => run(app.db, "update runs set status = 'done', created_at = ?, started_at = ?, finished_at = ? where id = ?", at, at, at, id);
-  const main = createRun(app, { userId: "owner", kind: "agent", spaceId: "shop", title: "退款接口报警：查影响，更新值班记录" });
-  setRunOutput(app, main.id, { answer: "37 笔退款晚到账，14:20 已经恢复，不用处理。值班记录和周报都更新了。", answerStyle: { template: "alert", audiences: ["product-ops"], document: "weekly" } });
-  addRunEvent(app, main.id, "status", { text: "回答方式：报警通报（规则「报警值班」）、写给产品运营（群里说话的人）；写文档按周报" });
-  finish(main.id, ago(2));
+  const main = await createRun(app, { userId: "owner", kind: "agent", spaceId: "shop", title: "退款接口报警：查影响，更新值班记录" });
+  await setRunOutput(app, main.id, { answer: "37 笔退款晚到账，14:20 已经恢复，不用处理。值班记录和周报都更新了。", answerStyle: { template: "alert", audiences: ["product-ops"], document: "weekly" } });
+  await addRunEvent(app, main.id, "status", { text: "回答方式：报警通报（规则「报警值班」）、写给产品运营（群里说话的人）；写文档按周报" });
+  await finish(main.id, ago(2));
   const clear = "不读代码的人读得懂全文吗", needed = "第一句说了要不要处理吗", tidy = "没写自己怎么查的，也没写免责的话吗";
   const readable = `${clear}：没做到，现在是“充满接口、错误码、统计口径、日志这类排查细节”，要写成“讲的是用户遇到了什么、谁去处理”`;
-  add(app, {
+  await add(app, {
     run_id: main.id, at: ago(2.05), output: "lark-message", target: "oc_demo_duty", template: "alert", audience: "product-ops", text: ALERT_BEFORE,
     problems: [
       { rule: "question", text: `${needed}：没做到，现在是“没说：只有现象、失败率或数据”，要写成“说了：要谁处理、不用处理，或者已经恢复”` },
@@ -110,31 +110,31 @@ export function seedOutputChecks(app: App): string {
     answers: [{ ask: needed, said: "没做到", sure: 0.94, failed: true }, { ask: tidy, said: "没做到", sure: 0.91, failed: true }, { ask: clear, said: "没做到", sure: 0.61, failed: false }],
     revised: ALERT_AFTER, outcome: "revised", ms: 9400, preferred: "revised",
   });
-  add(app, {
+  await add(app, {
     run_id: main.id, at: ago(2.04), output: "lark-doc", target: "https://tenant.larkoffice.com/docx/DemoWeeklyReportOfTheRefundProject#append", template: "weekly", audience: "product-ops", text: DOC_BEFORE,
     problems: [{ rule: "question", text: "每个问题都写清楚了吗：没做到，现在是“只有名字或数字”，要写成“写了是什么、是不是老问题、要不要关注”" }],
     answers: [{ ask: "每个问题都写清楚了吗", said: "没做到", sure: 0.97, failed: true }],
     revised: DOC_AFTER, revisedProblems: [{ rule: "facts", text: "多出了原来没有、也没查到过的：20 单", words: ["20 单"] }], outcome: "revised", ms: 21_300,
   });
-  add(app, {
+  await add(app, {
     run_id: main.id, at: ago(2.03), output: "notify", target: "it_demo", template: "alert", audience: "dev", mode: "note", text: "退款接口报警已经恢复\n\n14:05 到 14:20 有 37 笔退款晚到账，系统已经补上。支付通道那边确认是机房切换引起的，今天不会再切，明天上午还有一次，到时候值班的人留意一下同样的报警。",
     problems: [{ rule: "question", text: "正文里只写要紧的吗：没做到，现在是“堆了好几处接口名、实例、错误码、失败率这些排查细节”，要写成“讲谁受影响、为什么、要谁做什么”" }], answers: [{ ask: needed, said: "做到", sure: 0.93, failed: false }, { ask: "正文里只写要紧的吗", said: "没做到", sure: 0.74, failed: true }], outcome: "noted", ms: 700,
   });
-  add(app, {
+  await add(app, {
     run_id: main.id, at: ago(2.02), output: "lark-message", target: "oc_demo_product", template: "alert", audience: "product-ops",
     text: "今天下午 RefundService 报了一阵错，已经恢复，用户那边不用处理，影响的单子还在统计，稍后补一个准确的数字给大家。",
     problems: [{ rule: "question", text: readable }], answers: [{ ask: needed, said: "做到", sure: 0.88, failed: false }, { ask: clear, said: "没做到", sure: 0.86, failed: true }],
     revised: "今天下午退款报了一阵错，影响了 42 位用户，已经恢复，用户那边不用处理，影响的单子还在统计，稍后补一个准确的数字给大家。",
     revisedProblems: [{ rule: "facts", text: "多出了原来没有、也没查到过的：42 位", words: ["42 位"] }], outcome: "original", ms: 12_800,
   });
-  add(app, {
+  await add(app, {
     run_id: main.id, at: ago(2.01), output: "answer", template: "alert", audience: "product-ops", text: "37 笔退款晚到账，14:20 已经恢复，不用处理。值班记录和周报都更新了，支付通道明天上午还会切一次机房，到时候再看。",
     answers: [{ ask: needed, said: "做到", sure: 0.96, failed: false }, { ask: clear, said: "做到", sure: 0.83, failed: false }], outcome: "passed", ms: 600,
   });
 
   // A month of counts: which output, by which template, how each ended.
-  const month = createRun(app, { userId: "owner", kind: "agent", spaceId: "shop", title: "报警值班" });
-  finish(month.id, ago(30));
+  const month = await createRun(app, { userId: "owner", kind: "agent", spaceId: "shop", title: "报警值班" });
+  await finish(month.id, ago(30));
   const bad = [{ rule: "question", text: "第一句说了要不要处理吗：没做到" }];
   for (const [output, template, ends] of [
     ["lark-message", "alert", { passed: 41, revised: 14, still: 3, original: 2 }],
@@ -145,7 +145,7 @@ export function seedOutputChecks(app: App): string {
     ["answer", "alert", { passed: 26, revised: 7, original: 1 }],
   ] as const) {
     let i = 0;
-    for (const [end, n] of Object.entries(ends)) for (let k = 0; k < n; k++) add(app, {
+    for (const [end, n] of Object.entries(ends)) for (let k = 0; k < n; k++) await add(app, {
       run_id: month.id, at: ago(6 + (i++ * 37) % 640), output, template, text: "示例", mode: end === "noted" ? "note" : "revise",
       ...(end === "passed" ? {} : { problems: bad }), ...(["revised", "still", "original"].includes(end) ? { revised: "示例", revisedProblems: end === "revised" ? [] : bad } : {}),
       outcome: end === "still" ? "revised" : end as Outcome, ms: ["passed", "noted"].includes(end) ? 480 + (k * 53) % 400 : (output === "lark-doc" ? 19_000 : 8000) + (k * 711) % 6000,

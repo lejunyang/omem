@@ -1,3 +1,4 @@
+import { seqMap } from "../../../../core/seq.ts";
 import { memberIn } from "../identity/chat-access.ts";
 import { larkConfig } from "../module/config.ts";
 import { createHash, randomBytes } from "node:crypto";
@@ -108,7 +109,7 @@ async function download(app: App, path: string, messageId: string | undefined, n
     // A JSON body is Feishu saying no (an error code), not the file.
     if (buf && buf.length && !(buf[0] === 0x7b && /"code"\s*:\s*[1-9]/.test(buf.subarray(0, 200).toString()))) {
       if (buf.length > MAX_ATTACHMENT_BYTES) return `超过 ${MAX_ATTACHMENT_BYTES / 1024 / 1024}MB，没有取`;
-      return saveAttachment(app, buf, name, "", userId);
+      return await saveAttachment(app, buf, name, "", userId);
     }
   } catch {}
   // The message's own resource, as the person or the bot can read it (lark-messages.ts).
@@ -119,8 +120,8 @@ async function download(app: App, path: string, messageId: string | undefined, n
       const { storedPath } = await import("../../../../kernel/db/stored-files.ts");
       const { readFileSync } = await import("node:fs");
       const file = await messageResourceFile(app, messageId, key);
-      const at = file && storedPath(app, file);
-      if (at) return saveAttachment(app, readFileSync(at), name, "", userId);
+      const at = file && await storedPath(app, file);
+      if (at) return await saveAttachment(app, readFileSync(at), name, "", userId);
     } catch {}
   }
   return "飞书没让取";
@@ -193,10 +194,10 @@ export async function describeMessages(app: App, messages: ActionMessage[], user
 }
 
 /** Where the picked messages were: each chat by name when omem knows it, with the message ids and the time span. */
-function whereFrom(app: App, messages: ActionMessage[]) {
+async function whereFrom(app: App, messages: ActionMessage[]) {
   const chats = [...new Set(messages.map((m) => m.openChatId).filter((x): x is string => !!x))];
-  const named = chats.map((id) => {
-    const name = one<{ name: string }>(app.db, "select name from lark_cursors where chat_id = ? and name != ''", id)?.name;
+  const named = await seqMap(chats, async (id) => {
+    const name = (await one<{ name: string }>(app.db, "select name from lark_cursors where chat_id = ? and name != ''", id))?.name;
     return name ? `「${name}」（chat_id=${id}）` : `chat_id=${id}`;
   });
   const times = messages.map((m) => m.createTime ?? 0).filter(Boolean);
@@ -205,8 +206,8 @@ function whereFrom(app: App, messages: ActionMessage[]) {
 }
 
 /** The open_id the main bot knows this user by (the page signed them in through that app). */
-export function openIdOf(app: App, userId: string) {
-  return userId === OWNER ? larkConfig(app).ownerOpenId : larkOpenIdOf(app, userId);
+export async function openIdOf(app: App, userId: string) {
+  return userId === OWNER ? larkConfig(app).ownerOpenId : await larkOpenIdOf(app, userId);
 }
 
 export type MessageActionResult = { conversationId: string; runId: string | null; chatId: string; chatName: string | null; link: string; attachments: number; problems: string[] };
@@ -252,7 +253,7 @@ export async function chatSource(app: App, userId: string, chatId: string): Prom
   const owner = userId === OWNER;
   const bot = await botInChat(chatId);
   // What omem captured is the owner's view: a member is told only what their own access shows.
-  const known = owner ? one<{ name: string; chat_mode: string }>(app.db, "select name, chat_mode from lark_cursors where chat_id = ?", chatId) : undefined;
+  const known = owner ? await one<{ name: string; chat_mode: string }>(app.db, "select name, chat_mode from lark_cursors where chat_id = ?", chatId) : undefined;
   let kind = modeOf(bot.mode) ?? modeOf(known?.chat_mode);
   let name = bot.name ?? (known?.name || null);
   // Not in the bot's view: the person who opened the action is in that chat (the owner may not be),
@@ -264,7 +265,7 @@ export async function chatSource(app: App, userId: string, chatId: string): Prom
   // A member names the chat themself (the page passes on what Feishu gave it): the bot answers there
   // only if they are in it, and they learn nothing about a chat they are not in.
   if (!owner) {
-    const member = bot.in ? group && (await memberIn(chatId, openIdOf(app, userId))) : own?.in === true;
+    const member = bot.in ? group && (await memberIn(chatId, await openIdOf(app, userId))) : own?.in === true;
     if (!member) return {
       kind: null, name: null, botIn: false, canHere: false, why: bot.in || own?.in === false ? "你不在这个群里" : (own?.problem ?? "用你的飞书连接查不到这个会话"), botOpenId,
       ...(own?.problem && { authorize: await inviteLink(app) }),
@@ -292,8 +293,8 @@ export async function mayInvite(app: App, userId: string) {
   if (userId === OWNER) return true;
   const { findConnection } = await import("../../../../kernel/identity/vault.ts");
   const { usableFeatures } = await import("../../../../kernel/identity/connections/connections.ts");
-  const c = findConnection(app, userId, "lark");
-  return !!c && usableFeatures(app, c).includes("chat-invite");
+  const c = await findConnection(app, userId, "lark");
+  return !!c && (await usableFeatures(app, c)).includes("chat-invite");
 }
 
 /**
@@ -346,10 +347,10 @@ export async function handleMessageAction(app: App, userId: string, input: Messa
   const instruction = input.instruction.trim();
   if (!instruction) throw new HttpError(400, "写一句要做什么");
   if (!input.messages.length) throw new HttpError(400, "没有收到消息");
-  const me = openIdOf(app, userId);
+  const me = await openIdOf(app, userId);
   const { sendLark, buildCard } = await import("../messages/lark-send.ts");
   const { lines, attachments, problems } = await describeMessages(app, input.messages, userId);
-  const from = whereFrom(app, input.messages);
+  const from = await whereFrom(app, input.messages);
 
   // Where the work happens: the person's private chat with the bot, or a group the bot makes for it.
   let chatId: string;
@@ -368,7 +369,7 @@ export async function handleMessageAction(app: App, userId: string, input: Messa
         const id = m.sender?.open_id;
         if (m.status === false || !id || seen.has(id) || !id.startsWith("ou_")) continue;
         seen.add(id);
-        const uid = one<{ user_id: string | null }>(app.db, "select user_id from lark_people where bot_open_id = ? and user_id is not null", id)?.user_id;
+        const uid = (await one<{ user_id: string | null }>(app.db, "select user_id from lark_people where bot_open_id = ? and user_id is not null", id))?.user_id;
         resolved.people.push({ openId: id, name: m.sender?.name || id, email: null, ids: { openId: id, ...(uid ? { userId: uid } : {}) } });
       }
     }
@@ -378,8 +379,8 @@ export async function handleMessageAction(app: App, userId: string, input: Messa
     chatName = made.name;
     if (made.failed.length) problems.push(`没拉进群：${made.failed.join("、")}`);
   } else {
-    const ownerChat = userId === OWNER ? one<{ value: string }>(app.db, "select value from kv where key = 'lark_owner_chat'")?.value : undefined;
-    if (!ownerChat && !me) throw new HttpError(400, `${userId === OWNER ? "你" : userName(app, userId)}还没和 omem 的机器人私聊过，机器人找不到你：先给机器人发一条消息`);
+    const ownerChat = userId === OWNER ? (await one<{ value: string }>(app.db, "select value from kv where key = 'lark_owner_chat'"))?.value : undefined;
+    if (!ownerChat && !me) throw new HttpError(400, `${userId === OWNER ? "你" : await userName(app, userId)}还没和 omem 的机器人私聊过，机器人找不到你：先给机器人发一条消息`);
     chatId = ownerChat ?? "";
     if (!ownerChat) {
       // A message to the person by open_id lands in their private chat with the bot, and says which chat that is.
@@ -401,9 +402,9 @@ export async function ensureBotHere(app: App, userId: string, chatId: string, sr
     const { asLarkUser } = await import("../auth/lark-user.ts");
     try {
       await asLarkUser(app, userId, () => inviteOwnBot(app, chatId, { requireJoined: via === "chat-action" }));
-      audit(app, userId, "lark.invite-own-bot", chatId, { via, name: src.name });
+      await audit(app, userId, "lark.invite-own-bot", chatId, { via, name: src.name });
     } catch (e) {
-      audit(app, userId, "lark.invite-own-bot", chatId, { via, name: src.name, error: (e as Error).message });
+      await audit(app, userId, "lark.invite-own-bot", chatId, { via, name: src.name, error: (e as Error).message });
       throw new HttpError(502, `没能用你的飞书身份把机器人拉进「${src.name ?? chatId}」：${(e as Error).message}`);
     }
   }
@@ -416,7 +417,7 @@ export async function ensureBotHere(app: App, userId: string, chatId: string, sr
  * is their OK. No opening card: the people there see only
  * the answer; the instruction itself stays between the person and omem.
  */
-async function answerInPlace(app: App, userId: string, h: { instruction: string; messages: ActionMessage[]; lines: string[]; attachments: Attachment[]; problems: string[]; from: ReturnType<typeof whereFrom> }): Promise<MessageActionResult> {
+async function answerInPlace(app: App, userId: string, h: { instruction: string; messages: ActionMessage[]; lines: string[]; attachments: Attachment[]; problems: string[]; from: Awaited<ReturnType<typeof whereFrom>> }): Promise<MessageActionResult> {
   if (h.from.chats.length !== 1) throw new HttpError(400, h.from.chats.length ? "这几条不在同一个会话里，选不了“当前群聊”" : "飞书没说这几条在哪个会话（客户端版本低于 3.40），选不了“当前群聊”");
   const chatId = h.from.chats[0];
   // The newest of the picked messages that still exists is the one the answer quotes.
@@ -442,14 +443,14 @@ async function answerInPlace(app: App, userId: string, h: { instruction: string;
   });
 }
 
-function openingCard(instruction: string, count: number, from: ReturnType<typeof whereFrom>, buildCard: (typeof import("../messages/lark-send.ts"))["buildCard"]) {
+function openingCard(instruction: string, count: number, from: Awaited<ReturnType<typeof whereFrom>>, buildCard: (typeof import("../messages/lark-send.ts"))["buildCard"]) {
   return buildCard({
     title: "收到，正在处理",
     blocks: [{ markdown: `**要做的**：${truncate(instruction, 500)}` }, { note: `从消息快捷操作交来 ${count} 条消息${from.named.length ? `，来自 ${from.named.map((x) => x.replace(/（chat_id=[^）]+）/, "")).join("、")}` : ""}` }],
   });
 }
 
-async function handOver(app: App, userId: string, h: { chatId: string; chatName: string | null; isGroup: boolean; here?: { who: string; joined: boolean }; opening: string; instruction: string; lines: string[]; attachments: Attachment[]; problems: string[]; from: ReturnType<typeof whereFrom> }): Promise<MessageActionResult> {
+async function handOver(app: App, userId: string, h: { chatId: string; chatName: string | null; isGroup: boolean; here?: { who: string; joined: boolean }; opening: string; instruction: string; lines: string[]; attachments: Attachment[]; problems: string[]; from: Awaited<ReturnType<typeof whereFrom>> }): Promise<MessageActionResult> {
   const { receive } = await import("../../../../kernel/agent/session/inbox.ts");
   const { botChannel } = await import("./lark-bots.ts");
   const context = [
@@ -467,7 +468,7 @@ async function handOver(app: App, userId: string, h: { chatId: string; chatName:
         : "",
   ].filter((x) => x !== "").join("\n");
   // In place, the turn belongs to that group's space, as when it is captured; otherwise to the person's usual one.
-  const spaceId = h.here ? (await import("../../../../kernel/identity/capture-space.ts")).captureSpace(app, "lark", h.chatId, userId) : userId === OWNER ? larkConfig(app).defaultSpace || undefined : undefined;
+  const spaceId = h.here ? await (await import("../../../../kernel/identity/capture-space.ts")).captureSpace(app, "lark", h.chatId, userId) : userId === OWNER ? larkConfig(app).defaultSpace || undefined : undefined;
   const r = await receive(app, {
     channel: botChannel("main"),
     chatId: h.chatId,
@@ -488,13 +489,13 @@ async function handOver(app: App, userId: string, h: { chatId: string; chatName:
     const { markAddressed } = await import("../../../../loops/rules/store.ts");
     const { noteHandling } = await import("../../../../kernel/runs/handling.ts");
     for (const id of h.from.ids.filter((x): x is string => !!x)) {
-      markAddressed(app, `lark:${id}`);
-      noteHandling(app, { event: id, actor: "direct", decision: "taken", by: OWNER, runId: r.runId ?? null, reason: "本人用消息快捷操作交给了助手" });
+      await markAddressed(app, `lark:${id}`);
+      await noteHandling(app, { event: id, actor: "direct", decision: "taken", by: OWNER, runId: r.runId ?? null, reason: "本人用消息快捷操作交给了助手" });
     }
   }
   if (r.runId && h.here?.joined) {
     const { addRunEvent } = await import("../../../../kernel/agent/runs/events.ts");
-    addRunEvent(app, r.runId, "status", { text: "已用你的飞书身份把机器人拉进当前群", chatId: h.chatId, actingAs: userId });
+    await addRunEvent(app, r.runId, "status", { text: "已用你的飞书身份把机器人拉进当前群", chatId: h.chatId, actingAs: userId });
   }
   if (r.runId) void showProgress(app, h.chatId, h.opening, r.runId, userId);
   return {
@@ -516,7 +517,7 @@ async function showProgress(app: App, chatId: string, messageId: string, runId: 
     const { waitForAnswerRun } = await import("../../../../kernel/agent/run/runs.ts");
     const { withBot } = await import("../bot-context.ts");
     await withBot("main", async () => {
-      const progress = startReplyProgress(app, { chatId, messageId, inThread: false }, runId, { bubble: showThinking(app, userId === OWNER), fallbackCard: false });
+      const progress = await startReplyProgress(app, { chatId, messageId, inThread: false }, runId, { bubble: showThinking(app, userId === OWNER), fallbackCard: false });
       try {
         await waitForAnswerRun(app, runId);
       } finally {
