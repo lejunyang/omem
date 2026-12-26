@@ -1,6 +1,6 @@
 // The implementations behind the lark manifest's run kinds, schedules and start (module/data.ts, start.ts, bound.ts).
 // Loaded with the module's tools (tools/index.ts, through src/app/module-code.ts): wherever a data directory is opened.
-import { dbTurn, oneAtATime, dbAfter } from "../../../../core/db.ts";
+import { dbTurn, oneAtATime, dbAfter, dbBegun, dbStart } from "../../../../core/db.ts";
 import type { App } from "../../../../core/app.ts";
 import { larkConfig } from "./config.ts";
 import { personalContextSpaces } from "../../../../kernel/identity/context-ownership.ts";
@@ -127,10 +127,10 @@ export async function startLark({ app, background }: { app: App; background: boo
     const { noteOwnerLarkName } = await import("../../../../core/users.ts");
     void (await import("../identity/lark-auth.ts")).cliUser().then((u) => dbAfter(() => noteOwnerLarkName(app, u?.name)), () => {});
     const { startLarkBot } = await import("../bot/lark-bot.ts");
-    dbTurn(() => startLarkBot(app)).then((b) => { bot = b; }, (e) => console.warn("[omem] 飞书机器人启动失败：", e.message));
+    dbTurn(() => startLarkBot(app)).then((b) => { bot = b; }, (e) => console.warn("[omem] 飞书机器人启动失败：", e.message)); await dbBegun();
     if (larkConfig(app).bots.some((b) => b.enabled)) {
       const { startLarkBots } = await import("../bot/lark-bots.ts");
-      void dbTurn(() => startLarkBots(app));
+      await dbStart(() => startLarkBots(app));
     }
   }
   return stop;

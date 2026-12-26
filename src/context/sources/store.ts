@@ -433,7 +433,7 @@ export async function readSource(app: App, id: string, from?: number, to?: numbe
   return { source: { ...source, lines: total }, lineStart: start, lineEnd: end, text: total ? sliceLines(text, start, end) : "" };
 }
 
-export async function listSources(app: App, opts: { userId?: string; spaceId?: string; kind?: string; q?: string; limit?: number; offset?: number; includeDeleted?: boolean; updatedSince?: string; level?: string; label?: string }) {
+export async function listSources(app: App, opts: { userId?: string; spaceId?: string; spaceIds?: string[] | null; kind?: string; q?: string; limit?: number; offset?: number; includeDeleted?: boolean; updatedSince?: string; level?: string; label?: string }) {
   const where: string[] = [];
   const params: (string | number)[] = [];
   if (opts.userId) {
@@ -444,6 +444,11 @@ export async function listSources(app: App, opts: { userId?: string; spaceId?: s
   if (opts.spaceId) {
     where.push("space_id = ?");
     params.push(opts.spaceId);
+  }
+  // Several spaces, or every one (null); never the temporary index of a branch being worked on.
+  if (opts.spaceIds !== undefined) {
+    where.push("space_id not in (select id from spaces where kind = 'worktree')");
+    if (opts.spaceIds) { where.push("space_id in (select value from json_each(?))"); params.push(JSON.stringify(opts.spaceIds)); }
   }
   if (opts.level) {
     where.push(opts.level === "normal" ? `${levelSql("sources")} is null` : `${levelSql("sources")} = ?`);

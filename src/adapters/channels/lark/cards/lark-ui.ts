@@ -1,9 +1,11 @@
 import type { App } from "../../../../core/app.ts";
 import { truncate } from "../../../../core/util.ts";
 import { readFileSync } from "node:fs";
-import { changeText, LOCAL_HOST, metricTone, viewText, type Tone, type ViewComponent } from "../../../../kernel/asks/ui-blocks.ts";
+import { changeText, chartMarksText, LOCAL_HOST, metricTone, viewText, type Tone, type ViewComponent } from "../../../../kernel/asks/ui-blocks.ts";
 import type { CiteOptions } from "../../../../kernel/channels/citations.ts";
 import { linkedText, linkTable, plainLabel, resolveView } from "./card-links.ts";
+import { shortDay } from "../../../../kernel/charts/pen.ts";
+import { asPicture, cardNote, cardTheme, cardUnit, chartElement, chartKey, drawChart } from "./card-charts.ts";
 import { botOfChannel } from "../bot-context.ts";
 import { cardText, larkClientFor, type CardBlock, type Target } from "../messages/lark-send.ts";
 import { one } from "../../../../core/db.ts";
@@ -12,27 +14,11 @@ import { one } from "../../../../core/db.ts";
  * Display components in a Feishu card (docs/v2/kernel/interactive-ui.md, “卡片里直接画”), drawn with the
  * card's own elements in one quiet style (docs/v2/adapters/lark-cards.md): metrics as tiles on a light grey
  * surface, a conclusion or risk on the same grey with a coloured icon, options side by side, tables
- * with a grey header, charts (VChart) in the same series colours as the web. Colour only marks values and
+ * with a grey header, charts in the theme of report charts (card-charts.ts). Colour only marks values and
  * states, always with an arrow, icon or word beside it. A card takes at most five tables and five
  * charts; any beyond that are written out as text.
  */
 const MAX_PER_CARD = 5;
-
-/**
- * Series colours, in this order, so a series has the same colour here as on the web: the light values
- * of `--chart-1`…`--chart-8` in web/src/styles.css (a card has no CSS variables; test/kernel/asks/ui-blocks.test.ts
- * checks the two stay the same). Mid-tones, so they also read on a dark card.
- */
-export const SERIES = ["#2e6a48", "#c4922c", "#3f66a3", "#c27650", "#1f7480", "#9a7cb5", "#7a8b3a", "#a3506f"];
-/** One series is the blue of `--chart-seq-3`; the highlighted label takes `--chart-accent` (light values). */
-export const SEQ = "#4a6aab";
-export const ACCENT = "#d9481f";
-/** Hairline grid, baseline and small labels, as `--chart-grid`, `--chart-axis` and `--muted` (light). */
-const GRID = "#e8e5dd";
-const AXIS = "#c6c1b6";
-const MUTED = "#7a7f88";
-/** The reference line of a goal: dashed, in the secondary ink. */
-const GOAL = "#4b5059";
 
 /**
  * Callout tones: every callout sits on the same light grey, only its icon is coloured; the card header
@@ -76,81 +62,6 @@ function table(c: Extract<ViewComponent, { type: "table" }>): Record<string, unk
     rows: c.rows.map((r) => Object.fromEntries(c.columns.map((_, i) => [`c${i}`, r[i] === null || r[i] === undefined || r[i] === "" ? (numeric[i] ? null : "") : numeric[i] ? Number(r[i]) : String(r[i])]))),
     margin: "4px 0px 0px 0px",
   };
-}
-
-/**
- * A VChart spec for one chart, in the web's colours (packages/plugin-sdk/charts.ts) as far as a card
- * goes: the categorical slots for several series and the blue for one, thin marks, straight lines, a
- * hairline grid on the value axis only and no axis line or ticks there, small grey labels, a dotted
- * goal line, values on the marks when there are few, a thin ring for shares. VChart cannot draw the
- * web's shapes (columns as rungs, rows as ticks, the dial of a hundred ticks, hairline areas) or the
- * entrance; nor names at the line ends, a written peak or the accent on one label: those fall back
- * to the legend and the labels.
- */
-export function chartSpec(c: Extract<ViewComponent, { type: "chart" }>): Record<string, unknown> {
-  const small = { fontSize: 10, fill: MUTED };
-  if (c.kind === "pie") {
-    const s = c.series[0];
-    const parts = s.values.map((v) => Math.max(0, v ?? 0)), total = parts.reduce((a, b) => a + b, 0) || 1;
-    // The share rides in the name, so the legend and the labels both carry it.
-    const values = c.labels.map((l, i) => ({ type: `${l} ${Math.round((parts[i] / total) * 100)}%`, value: s.values[i] ?? 0 }));
-    return {
-      type: "pie", data: { values }, valueField: "value", categoryField: "type", color: SERIES,
-      outerRadius: 0.8, innerRadius: 0.64, padAngle: 0.6, pie: { style: { stroke: "#ffffff", lineWidth: 1 } },
-      label: { visible: true, style: { fontSize: 11 } }, legends: { visible: true, orient: "right" },
-    };
-  }
-  const several = c.series.length > 1;
-  const stack = several && !!c.stack && c.kind !== "line";
-  const horizontal = c.kind === "hbar";
-  // A null value stays null: VChart breaks the line there and draws no column.
-  const values = c.series.flatMap((s) => c.labels.map((l, i) => ({ x: l, s: s.name, v: s.values[i] })));
-  const points = c.labels.length * (stack ? 1 : c.series.length);
-  const labelled = points <= 12;
-  const valueAxis = { orient: horizontal ? "bottom" : "left", grid: { visible: true, style: { stroke: GRID, lineWidth: 1, lineDash: [] } }, domainLine: { visible: false }, tick: { visible: false }, label: { style: small } };
-  const labelAxis = { orient: horizontal ? "left" : "bottom", grid: { visible: false }, domainLine: { visible: true, style: { stroke: AXIS, lineWidth: 1 } }, tick: { visible: false }, label: { style: { ...small, fontSize: horizontal ? 12 : 10 } } };
-  const base: Record<string, unknown> = {
-    data: { values }, color: several ? SERIES : [SEQ], axes: [valueAxis, labelAxis],
-    legends: { visible: several, orient: c.kind === "line" ? "top" : "bottom", item: { label: { style: { fontSize: 11 } } } },
-  };
-  if (several) base.seriesField = "s";
-  if (c.goal !== undefined) {
-    base.markLine = [{ [horizontal ? "x" : "y"]: c.goal, line: { style: { stroke: GOAL, lineWidth: 1, lineDash: [2, 3] } }, label: { visible: true, text: `目标 ${c.goal}`, position: "insideEndTop", labelBackground: { visible: false }, style: small } }];
-  }
-  if (c.kind === "line" || c.kind === "area") {
-    // Straight from point to point, as on the web; a single line keeps a small dot per point.
-    const line = { style: { lineWidth: several ? 1.75 : 1.5, curveType: "monotone" } };
-    return {
-      ...base,
-      type: c.kind,
-      xField: "x",
-      yField: "v",
-      ...(c.kind === "area" ? { stack, area: { style: { fillOpacity: stack ? 0.5 : several ? 0.07 : 0.12 } } } : {}),
-      line,
-      point: c.kind === "line" && !several && c.labels.length <= 45 ? { style: { size: c.labels.length <= 14 ? 5 : 4 } } : { visible: false },
-      ...(labelled && !several ? { label: { visible: true, style: { fontSize: 11 } } } : {}),
-    };
-  }
-  const nonNegative = c.series.every((s) => s.values.every((v) => (v ?? 0) >= 0));
-  // Slightly rounded at the data end, square at the baseline; stacked segments stay square.
-  const radius = stack || !nonNegative ? 0 : horizontal ? [0, 2, 2, 0] : [2, 2, 0, 0];
-  const grouped = several && !stack ? ["x", "s"] : "x";
-  return {
-    ...base,
-    type: "bar",
-    ...(horizontal ? { direction: "horizontal", xField: "v", yField: grouped } : { xField: grouped, yField: "v" }),
-    ...(stack ? { stack: true } : {}),
-    barMaxWidth: horizontal ? 10 : several && !stack ? 12 : 20,
-    ...(several && !stack ? { barGapInGroup: 2 } : {}),
-    bar: { style: { cornerRadius: radius } },
-    ...(labelled ? { label: { visible: true, position: stack ? "inside" : horizontal ? "right" : "top", style: { fontSize: 11 } } } : {}),
-  };
-}
-
-function chart(c: Extract<ViewComponent, { type: "chart" }>): Record<string, unknown> {
-  // An hbar grows with its rows; the others keep the card's usual proportions.
-  const tall = c.kind === "hbar" ? (c.labels.length * Math.max(1, c.stack ? 1 : c.series.length) > 8 ? "1:1" : "4:3") : c.kind === "pie" ? "4:3" : undefined;
-  return { tag: "chart", chart_spec: chartSpec(c), ...(tall ? { aspect_ratio: tall } : {}), preview: true, margin: "0px 0px 0px 0px" };
 }
 
 /** Value size by length, so a long figure still fits a third of a phone. */
@@ -284,14 +195,20 @@ export const STORED_IMAGE = /^\/api\/files\/([a-f0-9]{16}\.[a-z0-9]+)$/;
 /**
  * Each image a view shows, uploaded with the bot that will post the card: a web address is fetched
  * (never this machine's own addresses, whose API trusts local requests), a file the host stored is read
- * from disk (`app`). A failure keeps its reason, which the card says in place of the picture.
+ * from disk (`app`). A failure keeps its reason, which the card says in place of the picture. A chart with
+ * more to point out than the card's own component can place is drawn here too (`chartKey`); when that
+ * fails the component draws it and the marks go under it in words.
  */
 export async function cardImages(view: ViewComponent[], bot?: string | null, app?: App): Promise<Map<string, CardImage>> {
   const out = new Map<string, CardImage>();
   for (const c of view) {
+    if (c.type === "chart" && app && asPicture(c)) {
+      try { out.set(chartKey(c), { key: await uploadPicture(await drawChart(app, c), bot) }); } catch (e) { console.warn(`[omem] 图表“${c.title}”没画成图片，改用卡片自带的图表：${(e as Error).message}`); }
+      continue;
+    }
     if (c.type !== "image" || !c.url || out.has(c.url)) continue;
     try {
-      out.set(c.url, { key: await uploadImage(c.url, bot, app) });
+      out.set(c.url, { key: await uploadPicture(await imageBytes(c.url, app), bot) });
     } catch (e) {
       out.set(c.url, { error: truncate((e as Error).message || "上传失败", 80) });
     }
@@ -299,7 +216,7 @@ export async function cardImages(view: ViewComponent[], bot?: string | null, app
   return out;
 }
 
-async function uploadImage(url: string, bot?: string | null, app?: App): Promise<string> {
+async function imageBytes(url: string, app?: App): Promise<Buffer> {
   let image: Buffer;
   const stored = STORED_IMAGE.exec(url);
   if (stored) {
@@ -324,6 +241,9 @@ async function uploadImage(url: string, bot?: string | null, app?: App): Promise
     if (Number(res.headers.get("content-length") ?? 0) > IMAGE_MAX) throw new Error("图片超过 10MB");
     image = Buffer.from(await res.arrayBuffer());
   }
+  return image;
+}
+async function uploadPicture(image: Buffer, bot?: string | null): Promise<string> {
   if (image.length > IMAGE_MAX) throw new Error("图片超过 10MB");
   let d: any;
   try {
@@ -355,11 +275,12 @@ function image(c: Extract<ViewComponent, { type: "image" }>, keys?: Map<string, 
 }
 
 /** Decide what the card can show before resolving references. Hidden cells must not join a share. */
-function visibleComponents(view: ViewComponent[], linked?: boolean) {
+function visibleComponents(view: ViewComponent[], linked?: boolean, images?: Map<string, CardImage>) {
   let tables = 0, charts = 0;
   const shown: ViewComponent[] = [];
   for (const c of view) {
     if (c.type === "page" && linked) continue;
+    if (c.type === "chart" && images?.has(chartKey(c))) { shown.push({ type: "image", url: chartKey(c), alt: plainLabel(c.title) }); continue; }
     if (c.type === "markdown" || c.type === "page" || (c.type === "table" && ++tables > MAX_PER_CARD) || (c.type === "chart" && ++charts > MAX_PER_CARD)) {
       shown.push({ type: "markdown", text: truncate(viewText([c]), 3000) });
     } else if (c.type === "table") {
@@ -378,15 +299,16 @@ function visibleComponents(view: ViewComponent[], linked?: boolean) {
  */
 export async function viewCardBlocks(app: App, view: ViewComponent[], opts: { linked?: boolean; images?: Map<string, CardImage>; cite?: CiteOptions } = {}): Promise<CardBlock[]> {
   const out: CardBlock[] = [];
-  for (const c of await resolveView(app, visibleComponents(view, opts.linked), opts.cite ?? {})) {
+  for (const c of await resolveView(app, visibleComponents(view, opts.linked, opts.images), opts.cite ?? {})) {
     if (c.type === "table") {
       if (c.title) out.push(caption(c.title));
       out.push({ element: linkTable(table(c)) });
       if (c.note) out.push({ note: linkedText(c.note) });
     } else if (c.type === "chart") {
-      out.push(caption(c.title, c.unit));
-      out.push({ element: chart(c) });
-      if (c.note) out.push({ note: linkedText(c.note) });
+      out.push(caption(c.title, cardUnit(c)));
+      out.push({ element: chartElement(c, cardTheme(app, c)) });
+      const note = [asPicture(c) ? chartMarksText({ ...c, partial: undefined }, shortDay) : "", cardNote(c)].filter(Boolean).join("。");
+      if (note) out.push({ note: linkedText(note) });
     } else if (c.type === "metric") out.push(...metrics(c));
     else if (c.type === "callout") out.push(callout(c));
     else if (c.type === "compare") out.push(...compare(c));
@@ -412,7 +334,7 @@ export function viewFullyDrawn(view: ViewComponent[], images?: Map<string, CardI
   for (const c of view) {
     if (c.type === "page") return false;
     if (c.type === "table" && ++tables > MAX_PER_CARD) return false;
-    if (c.type === "chart" && ++charts > MAX_PER_CARD) return false;
+    if (c.type === "chart" && !images?.has(chartKey(c)) && ++charts > MAX_PER_CARD) return false;
     if (c.type === "markdown" && c.text.length > 3000) return false;
     if (c.type === "image" && !(c.url && images?.get(c.url) && "key" in images.get(c.url)!)) return false;
   }

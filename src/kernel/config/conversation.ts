@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CHART_STYLES, parseThemeColor } from "../charts/theme.ts";
 
 export const sessionOthersSchema = z.enum(["follow", "material", "separate"]);
 export type SessionOthers = z.infer<typeof sessionOthersSchema>;
@@ -74,6 +75,15 @@ export const pairingSchema = z.object({
     rewrite: { ...s.rewrite, enabled: preset === "custom" && s.rewrite.enabled } };
 });
 
+const chartsSchema = z.object({
+  /** 写进飞书文档的图。 */
+  document: z.enum(CHART_STYLES).default("press"),
+  /** 飞书卡片里的图表和单独发的图片。 */
+  message: z.enum(CHART_STYLES).default("lark"),
+  /** 主题色：THEME_COLORS 里的一个，或 #rrggbb；空的用风格自己的。 */
+  color: z.string().max(12).default("").transform((s, ctx) => parseThemeColor(s) ?? (ctx.addIssue({ code: "custom", message: `不认识的主题色 ${s}：写颜色名或 #1c5d99` }), z.NEVER)),
+});
+
 export const conversationFields = {
   /** 回答方式（src/kernel/agent/answer/）。 */
   answers: z.object({
@@ -83,7 +93,9 @@ export const conversationFields = {
     outputs: z.record(z.string().min(1).max(120), z.object({
       mode: z.enum(["off", "note", "revise"]).optional(), template: z.string().trim().min(1).max(48).optional(),
     })).default({}),
-  }).default({ defaultAudience: "product-ops", outputs: {} }),
+    /** 报告图表的样子（src/kernel/charts/）：风格按去处定，主题色另选；没指定的图按这里画。 */
+    charts: chartsSchema.default(() => chartsSchema.parse({})),
+  }).default(() => ({ defaultAudience: "product-ops", outputs: {}, charts: chartsSchema.parse({}) })),
   pairing: pairingSchema.default(() => pairingSchema.parse({})),
   sessions: z
     .object({

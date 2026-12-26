@@ -100,7 +100,7 @@ it.each([true, false])("编码交办和分支评审用同一个受益人，替�
   const { app, ctx, children, close } = await fixture(forMember);
   try {
     const args = { repo_spaces: ["shop"], task: "核对退款" };
-    const code = await callTool(ctx, "delegate_code", args);
+    const code = await callTool(ctx, "delegate_code", { ...args, conditions: [] });
     expect(code.isError, code.text).toBe(false);
     const review = await callTool(ctx, "review_branch", { ...args, branch: "refund" });
     expect(review.isError, review.text).toBe(false);
@@ -115,7 +115,7 @@ it("交办要先批准时只有受益人能答，执行时继续按同一成员�
   try {
     app.config.approvals.tools = ["delegate_code"];
     app.config.approvals.waitSeconds = 0;
-    const submit = () => callTool(ctx, "delegate_code", { repo_spaces: ["shop"], task: "查退款" });
+    const submit = () => callTool(ctx, "delegate_code", { repo_spaces: ["shop"], task: "查退款", conditions: [] });
     expect((await submit()).isError).toBe(false);
     const [card] = await listAsks(app, { userId: "dev", status: "pending" });
     expect(card).toMatchObject({ userId: "dev", answerers: ["dev"], conversationId: null });
@@ -142,7 +142,7 @@ it("卡片已收下回答、尚未执行时切回本人，不执行失效的交�
   try {
     app.config.approvals.tools = ["delegate_code"];
     app.config.approvals.waitSeconds = 0;
-    await callTool(ctx, "delegate_code", { repo_spaces: ["shop"], task: "查退款" });
+    await callTool(ctx, "delegate_code", { repo_spaces: ["shop"], task: "查退款", conditions: [] });
     const [card] = await listAsks(app, { userId: "dev", status: "pending" });
     await answerAsk(app, card.id, { by: "dev", approved: true, deferEffects: true });
     endActing(ctx.runId!);

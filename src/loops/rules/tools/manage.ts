@@ -61,6 +61,7 @@ export function registerListRulesTool() {
 
   def({
     name: "list_rules",
+    write: false,
     description: "列出任务规则：原话、条件、动作、是否启用、命中次数、所在空间。不给 space 时列当前空间和全局的；要改或挪别的空间里的规则，先用 space 找到它的 id。",
     schema: z.object({ space: z.string().optional().describe("只列这个空间的规则（空间 id）；写 all 列这次能读的所有空间的规则") }),
     handler: async (ctx, a) => {

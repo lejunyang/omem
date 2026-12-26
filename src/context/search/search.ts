@@ -18,7 +18,8 @@ import { queryText } from "./text-index.ts";
 import { searchRows } from "./read-process.ts";
 import { traceSearch } from "./trace.ts";
 import { withoutPrivate } from "../../kernel/identity/visibility/private.ts";
-import { unopenedWikiPages } from "./search-log.ts";
+import { type Candidate } from "./candidates.ts";
+import { recordCandidates, searchAside, searchResultRef, unopenedWikiPages } from "./search-log.ts";
 import { entryScope, projectEntryHits } from "./entry-hits.ts";
 import { andNot, searchOff, sourceColumns, type SearchOff } from "./context-off.ts";
 import { closedClassOf } from "../../kernel/modules/context-classes.ts";
@@ -54,6 +55,8 @@ export type Hit = {
   elsewhere?: { sourceId: string; title: string; spaceId: string }[];
   /** The source's text hash (for folding identical documents; not returned). */
   hash?: string;
+  /** Its place in each lane that found it (for the record of what a search chose from, candidates.ts; not returned). */
+  places?: Record<string, number>;
   /** What was noted of these lines when they were read (vectors/finding-vectors.ts), the first line of `snippet`. For the reranker; not returned: whoever hides the snippet hides this. */
   said?: string;
   /** Replay (agents/replay-view.ts): the document or page changed after the question's time. */
@@ -331,10 +334,14 @@ async function hydrateRoute(app: App, query: string, opts: SearchOptions, route:
 
 export async function search(app: App, query: string, opts: SearchOptions): Promise<Hit[]> {
   if (opts.record === false) return searchInner(app, query, opts);
-  return traceSearch(app, query, opts.spaces, () => searchInner(app, query, opts));
+  let from: Candidate[] = [];
+  const hits = await traceSearch(app, query, opts.spaces, () => searchInner(app, query, opts, (list) => { from = list; }));
+  await recordCandidates(app, "search", hits.length, from);
+  return hits;
 }
 
-async function searchInner(app: App, query: string, input: SearchOptions): Promise<Hit[]> {
+/** `chosenFrom`: told what the answer was cut from, in its order. */
+async function searchInner(app: App, query: string, input: SearchOptions, chosenFrom?: (list: Candidate[]) => void): Promise<Hit[]> {
   if (input.spaces?.length === 0) return [];
   const ov = await withOverlays(app, input.spaces, input.overlays);
   const opts: SearchOptions = { ...input, spaces: ov.spaces };
@@ -519,11 +526,12 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
       const add = (item.via === "全文" ? ftsWeight : 1) / (RRF_K + item.rank + 1);
       if (prev) {
         prev.score += add;
+        prev.places![item.via] ??= item.rank;
         if (item.hit.matchedAsk) prev.matchedAsk = item.hit.matchedAsk;
         if (item.hit.section !== undefined) Object.assign(prev, { snippet: item.hit.snippet, section: item.hit.section });
         if (item.hit.said) Object.assign(prev, { snippet: item.hit.snippet, said: item.hit.said });
         if (!prev.via.includes(item.via)) prev.via.push(item.via);
-      } else fused.set(item.key, { ...item.hit, score: add, via: [item.via] });
+      } else fused.set(item.key, { ...item.hit, score: add, via: [item.via], places: { [item.via]: item.rank } });
     }
   const shadow = await shadowedFiles(app, opts.spaces, ov.overlays);
   // “仅私下” leaves here, for every caller: what `userId` may not be given now (kernel/identity/visibility/private.ts).
@@ -572,6 +580,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
       if (dup) {
         dup.score += h.score / 2;
         for (const v of h.via) if (!dup.via.includes(v)) dup.via.push(v);
+        dup.places = { ...h.places, ...dup.places };
         if (h.type === "symbol" && dup.type === "chunk") dup.path = h.path;
         continue;
       }
@@ -585,6 +594,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
     if (out.length >= want) break;
   }
   if (reranking) await rerankHits(app, query, out, opts, unopened);
+  chosenFrom?.(out.map((h) => ({ ref: searchResultRef(h), line: h.lineStart, score: h.score, rerank: h.rerank, lanes: h.places ?? {} })));
   out.splice(limit);
   // Which notes shaped what was returned (the review list is ordered by this).
   if (opts.countNotes !== false) await countNoteHits(app, out.flatMap((h) => h.noteIds ?? []));
@@ -592,6 +602,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
     delete h.noteIds;
     delete h.hash;
     delete h.said;
+    delete h.places;
   }
   return out;
 }
@@ -599,7 +610,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
 /**
  * Reorder the first `rerank.top` hits by the reranker's relevance (in place). A chunk is read
  * whole, as the agent would read it; other hits by title and snippet. Without scores (off,
- * timed out, failed) the fused order stays.
+ * timed out, failed) the fused order stays; with too much waiting only the first of them are scored, and go before the rest.
  */
 async function rerankHits(app: App, query: string, hits: Hit[], opts: SearchOptions, unopened: ReadonlyMap<string, number>) {
   const head = hits.slice(0, app.config.rerank.top);
@@ -614,8 +625,9 @@ async function rerankHits(app: App, query: string, hits: Hit[], opts: SearchOpti
     type: h.type, id: h.id, spaceId: h.spaceId, sourceId: h.sourceId, sourceKind: h.sourceKind,
     text: `${h.path || h.title}\n${h.access === "check" || !h.said ? "" : `${h.said}\n`}${(h.type === "chunk" && h.access !== "check" && chunks.get(h.id)) || h.snippet}`.slice(0, 4000),
   }));
-  const { scores, provider } = await rerankScores(app, query, candidates, opts);
+  const { scores, provider } = await rerankScores(app, query, candidates, { ...opts, aside: searchAside(app) });
   if (!scores) return;
+  head.length = scores.length;
   head.forEach((h, i) => (h.rerank = provider === "local" ? Math.round(scores[i] * 1000) / 1000 : scores[i]));
   // Preserve the provider's raw relevance. External rerankers can also return negative scores.
   const relevance = (h: Hit) => {

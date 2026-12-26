@@ -23,12 +23,19 @@ export type Tool = {
   /** The arguments as JSON Schema, when the tool checks them elsewhere (an isolated plugin's process). */
   jsonSchema?: Record<string, unknown>;
   /**
-   * Large parameters few calls use, by name with what to say of them in the tool list of a run that has omem_help: the
-   * list sits in every session's context, so how to write them is only in the tool's help. Checked in full either way.
+   * Parameters with a large shape or a long description that few calls use, by name with what to say of them in the tool
+   * list of a run that has omem_help: the list sits in every session's context, so the rest is only in the tool's help.
+   * Checked in full either way.
    */
   brief?: Record<string, string>;
+  /** Other names models call an argument by, with the tool's own: `slug` for `page`, as page links are written. Taken as given, never listed. */
+  also?: Record<string, string>;
   /** Offered to a run only when this says so for its person (a platform tool, once they connected one). */
   available?: (app: App, userId: string, turn?: Pick<ToolContext, "role" | "runId">) => boolean | Promise<boolean>;
+  /**
+   * Whether it changes anything; `false` says for sure that it does not. Those are listed with MCP's `readOnlyHint`, by
+   * which Codex and Claude Code run several of them called in one answer at the same time, and any other tool on its own.
+   */
   write?: boolean;
   writes?: Writes;
   /** The built-in module the tool belongs to (kernel/modules/switch.ts); none for the ones still in agents/tools.ts and for plugins'. */
@@ -38,7 +45,7 @@ export type Tool = {
 
 export const tools: Tool[] = [];
 
-export const def = <S extends z.ZodObject>(t: { name: string; description: string; schema: S; write?: boolean; writes?: Writes<z.infer<S>>; available?: Tool["available"]; brief?: { [K in keyof z.infer<S>]?: string }; handler: (ctx: ToolContext, args: z.infer<S>) => Promise<string | ImageToolOutput> | string }) => {
+export const def = <S extends z.ZodObject>(t: { name: string; description: string; schema: S; write?: boolean; writes?: Writes<z.infer<S>>; available?: Tool["available"]; brief?: { [K in keyof z.infer<S>]?: string }; also?: Record<string, keyof z.infer<S> & string>; handler: (ctx: ToolContext, args: z.infer<S>) => Promise<string | ImageToolOutput> | string }) => {
   tools.push(t as unknown as Tool);
 };
 

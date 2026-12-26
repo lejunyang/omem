@@ -12,6 +12,7 @@ import { OWNER } from "../../../core/users.ts";
 import { cancelAsk, createAsk, registerAskHandler, releaseAsk, setAskResult, type Ask } from "../../../kernel/asks/asks.ts";
 import { codeAssistantFor, codeChainFor, queueNextCodeRound, reportConversation, saveCodeChain, wakeAssistantForTasks, type CodeChain } from "../tasks/code-chain.ts";
 import { addCodeNote, endQuotaWait, latestRound, pendingNotes, roundStage } from "../code-steer.ts";
+import { requireLessonReason } from "../code-lessons.ts";
 import { assertStageCoverage, checkEvidenceText, runStageChecks } from "../checks/code-check-plan.ts";
 import { hasBranchSyncRequests } from "../branch/code-round-sync.ts";
 import { ownGit, pushHint, requirePushLogins } from "../branch/delegation-remote.ts";
@@ -429,6 +430,7 @@ async function ensureOwnerAsks(app: App, rootId: string) {
  */
 export async function settleTask(app: App, rootId: string, seq: number, a: { action: "retry" | "skip" | "owner" | "later"; text: string; ownerWords: boolean; question?: string; options?: string[] }, by: string) {
   const t = await getTask(app, rootId, seq);
+  if ((a.action === "later" || a.action === "skip") && !a.ownerWords) await requireLessonReason(app, `${taskLabel(seq)} `, t.origin.findings ?? [], a.text);
   // A review fix still to do may be set aside or turned down too: the assistant judges it against what the work is for.
   if ((a.action === "later" || a.action === "skip") && t.state === "todo") {
     if (t.kind !== "fix" && !a.ownerWords) throw new HttpError(409, `${taskLabel(seq)} 是需求本身的一项，只有本人能说不做或以后再做`);

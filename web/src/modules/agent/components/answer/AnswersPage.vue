@@ -12,9 +12,10 @@ import { answerLists } from "../../lib/answer-lists";
 import { type AnswerFile, type AnswerKind, type AnswerLists, type Template } from "../../lib/answers";
 import { MODES } from "../../lib/answer-check";
 import AnswerEditor from "./AnswerEditor.vue";
+import ChartLook from "./ChartLook.vue";
 
 /**
- * Agent 页 → 回答方式（docs/v2/kernel/answer-style.md 第 5 节）：左边“给谁看”“消息模板”“文档模板”三组清单，右边是选中的那一份。
+ * Agent 页 → 回答方式（docs/v2/kernel/answer-style.md 第 5 节）：左边“给谁看”“消息模板”“文档模板”三组清单，右边是选中的那一份；清单最后是图表的风格和主题色（`kind=charts`）。
  * 选中的记在地址里（`?tab=answers&kind=templates&id=alert`，新建是 `new=1`）。只有能管 Agent 的人进得来；
  * “认不出角色时按哪一种”是设置里的一项，能改设置的人才能改。
  */
@@ -30,6 +31,7 @@ async function load() {
 onMounted(load);
 
 const kind = computed<AnswerKind | null>(() => (route.query.kind === "audiences" || route.query.kind === "templates" ? route.query.kind : null));
+const charts = computed(() => route.query.kind === "charts");
 const creating = computed(() => !!kind.value && route.query.new === "1");
 const id = computed(() => (!creating.value && typeof route.query.id === "string" ? route.query.id : null));
 const rows = (k: AnswerKind) => (k === "audiences" ? lists.value!.audiences : lists.value!.templates);
@@ -110,11 +112,16 @@ async function setDefault(v: string) {
               </span>
             </button>
           </template>
+          <div class="group row"><span>图表 · 画出来的图长什么样</span></div>
+          <button type="button" class="li" :class="{ on: charts }" @click="go({ kind: 'charts' })">
+            <span class="grow"><strong class="ellipsis">风格和主题色</strong><span class="muted small clamp">写进文档的、发在消息里的各用哪种风格</span></span>
+          </button>
         </template>
       </div>
     </aside>
     <main class="detail">
       <AnswerEditor v-if="lists && kind && (creating || file)" :key="`${kind}:${file?.id ?? `new-${route.query.for ?? ''}`}`" :kind="kind" :file="file" :lists="lists" @saved="saved" @removed="removed" @dirty="(on) => (dirty = on)" />
+      <ChartLook v-else-if="charts" />
       <div v-else-if="!lists && !error && kind" class="pad"><Skeleton variant="lines" :rows="12" /></div>
       <div v-else class="empty">
         <Icon name="layers" :size="34" />

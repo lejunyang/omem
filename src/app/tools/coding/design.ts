@@ -62,6 +62,7 @@ function registerDesignDraftTools() {
 
   def({
     name: "read_design",
+    write: false,
     description: "读一份方案（自己的方案、别人的方案的评估、变更说明）：事实、整体行为表、不一致的地方、整体意见，逐个决定的栏目（约定片段和行为表）、不选的做法、要本人定的问题、意见和状态。design_id 直接取；run_id 取这次交办 / 分支评审 / 评估运行对应的；item_id 取事项上最新的一份。",
     schema: z.object({
       design_id: z.string().optional(),

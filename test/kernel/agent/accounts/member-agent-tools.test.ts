@@ -36,6 +36,14 @@ it("offers skill and agent discovery to a contributor without management rights"
     for (const name of ["list_skills", "read_skill", "list_agents", "list_ai_backends"]) expect(prepared.tools).toContain(name);
     for (const name of ["save_skill", "save_agent"]) expect(prepared.tools).not.toContain(name);
     expect(prepared.system).toContain(skill);
+    // A run's own list: at hand from the start in Claude Code, and the index of the rest where that shows it whole.
+    const listed = async (agent: string): Promise<{ name: string; description: string; inputSchema: { properties: { tool: { description: string } } }; _meta?: object }[]> => (await server.inject({ method: "POST", url: "/mcp",
+      headers: { authorization: "Bearer " + prepared.token, accept: "application/json, text/event-stream", "user-agent": agent }, payload: { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} } })).json().result.tools;
+    const claude = await listed("claude-code/2.1.312 (sdk-ts)"), index = (l: typeof claude) => l.find(t => t.name === "omem_call")!, whole = index(await listed("codex-mcp-client/1"));
+    expect(claude.filter(t => !t._meta)).toEqual([]);
+    expect(whole.description.length).toBeGreaterThan(2048);
+    expect(claude.filter(t => t.description.length > 2048)).toEqual([]);
+    expect(index(claude).inputSchema.properties.tool.description.split("\n\n").slice(1)).toEqual(whole.description.split("\n\n").slice(1));
     const ctx = (await toolContextForToken(app, prepared.token))!;
     expect(await callTool(ctx, "read_skill", { name: skill })).toMatchObject({ isError: false, text: expect.stringContaining("逐条核对材料") });
     app.db.prepare("insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values(?,'agents.view','global','','deny','0','owner')").run(userId);
@@ -52,6 +60,7 @@ it("applies the observer's permissions across personal HTTP, MCP and an ACP assi
   const directory = (await server.inject({ url: "/api/tools", headers })).json().tools;
   const mcpNames = (await mcp("tools/list", {})).tools.map((t: {name: string}) => t.name);
   expect(mcpNames).toEqual(directory.map((t: {name: string}) => t.name));
+  expect(directory.some((t: object) => "_meta" in t)).toBe(false);
   expect(mcpNames).toContain("list_sources");
   expect(mcpNames).not.toContain("save_note");
   const actions = [{ name: "list_sources", args: { space: spaceId }, denied: false },

@@ -26,7 +26,7 @@ export function registerCodeSteeringTools() {
     schema: z.object({
       basis: z.string().trim().min(1).max(3000).optional().describe("跟进的依据：引用任务书条目、本人补充的原文或本长任务运行 ID"),
       run_id: z.string().describe("交办或分支评审的任一运行 id（r…），或最初发起交办的 ask 运行 id"),
-      task: z.string().max(20000).optional().describe("这一轮要做什么、本人补充的要求或原话；只改之后的评审、只给问题定改不改时不写"),
+      task: z.string().max(20000).optional().describe("这一轮要做什么、本人补充的要求或原话；你自己加的要求单独写在“助手补充的条件”下面，不混在本人的话里。只改之后的评审、只给问题定改不改时不写"),
       when: z.enum(["next", "now"]).optional().describe("now：交给正在进行的这一轮（不等它结束、不另开一轮）；默认 next：开下一轮"),
       fix: z.array(z.number().int()).optional().describe("按评审结论改：要改的问题编号"),
       later: z.array(z.number().int()).optional().describe("这次暂不改的问题编号"),

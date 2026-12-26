@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import { availableParallelism } from "node:os";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { closeReadProcess, readProcess, SearchTimeout, type ReadJob } from "../../../src/context/search/read-process.ts";
-import { fitRerankProcesses, rerankScores, rerankStatus } from "../../../src/context/search/rerank.ts";
+import { fitRerankProcesses, rerankScores, rerankStatus, roomFor } from "../../../src/context/search/rerank.ts";
 import { vectorChanges } from "../../../src/context/search/vectors/vectors.ts";
 import { sqliteTestApp } from "../../helpers.ts";
 
@@ -230,7 +230,7 @@ describe("reranking processes kept in memory", () => {
     expect(rerankStatus(app)).toMatchObject({ processes: { loaded: 2 } });
   });
 
-  it("shares one question out between the idle processes, and puts the scores back in the order given", async () => {
+  it("shares each question out between the processes, busy or not, and puts the scores back in the order given", async () => {
     rerank();
     await load(fitRerankProcesses(app));
     // 退, 退退, … : the length says which passage it is.
@@ -249,15 +249,19 @@ describe("reranking processes kept in memory", () => {
     for (const w of workers) answer(w);
     await expect(both).resolves.toMatchObject({ scores: passages.map((p) => p.length / 100) });
 
-    // Only one is idle: the second question goes there whole, and so does an answer that may stop halfway.
+    // An answer that may stop halfway stays whole. The next question's other share waits behind it.
     const first = ask(true);
     await tick();
     expect(given(workers[0])).toEqual(passages);
     const second = ask();
     await tick();
-    expect(given(workers[1])).toHaveLength(20);
+    expect(given(workers[1])).toHaveLength(10);
     for (const w of workers) answer(w);
-    await Promise.all([first, second]);
+    await tick();
+    expect(given(workers[0])).toHaveLength(10);
+    answer(workers[0]);
+    await first;
+    await expect(second).resolves.toMatchObject({ scores: passages.map((p) => p.length / 100) });
 
     // One share out of time: no scores at all, the search keeps its order.
     const late = ask();
@@ -265,6 +269,32 @@ describe("reranking processes kept in memory", () => {
     answer(workers[0]);
     workers[1].reply(null);
     await expect(late).resolves.toMatchObject({ scores: null });
+  });
+
+  it("gives a question the passages that fit in the time behind what is waiting, and fewer when nobody waits for it", async () => {
+    rerank();
+    await load(fitRerankProcesses(app));
+    const candidates = Array.from({ length: 40 }, (_, i) => ({ type: "chunk" as const, id: String(i), spaceId: "personal", text: "退".repeat(i + 1) }));
+    const ask = (aside = false) => rerankScores(app, "退款", candidates, { userId: "owner", aside });
+    const answer = () => { for (const w of workers) if (w.jobs[0]) w.reply((w.jobs[0].job as { passages: string[] }).passages.map((p) => p.length / 100)); return tick(); };
+    // The first answers say how long one takes: 20 in each process, 200 ms a passage.
+    for (let i = 0; i < 8; i++) {
+      const timed = ask();
+      await vi.advanceTimersByTimeAsync(4000);
+      await answer();
+      expect((await timed).scores).toHaveLength(40);
+    }
+    // Seven of the ten seconds hold 70 passages: all of one question, 30 of the next, and for a third there is no point in waiting.
+    const whole = ask(), rest = ask(), none = ask();
+    await expect(none).resolves.toEqual({ scores: null, provider: null });
+    for (let i = 0; i < 4; i++) await answer();
+    expect((await whole).scores).toHaveLength(40);
+    expect((await rest).scores).toEqual(Array.from({ length: 30 }, (_, i) => (i + 1) / 100));
+    expect(rerankStatus(app)).toMatchObject({ cut: 2 });
+    const busy = { ahead: 20, each: 200 }, o = { budgetMs: 10_000, processes: 2 };
+    expect([roomFor(40, o, busy), roomFor(40, { ...o, aside: true }, busy), roomFor(40, { ...o, aside: true }, { ...busy, ahead: 40 })]).toEqual([40, 20, 0]);
+    // A short list costs little and always goes in, and with nothing waiting a batch does.
+    expect([roomFor(8, o, { ...busy, ahead: 500 }), roomFor(40, o, { ahead: 0, each: 5000 }), roomFor(40, o, { ahead: 8, each: 5000 })]).toEqual([8, 8, 0]);
   });
 
   it("drops to the number set, keeping one that is loaded, and lets them go when switched off", async () => {

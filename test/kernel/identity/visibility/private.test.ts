@@ -114,7 +114,7 @@ it("设成仅私下：他私聊和网页里照常用，群里问、主人问、�
 it("偏好来自仅私下的聊天也照样生效，不能设成仅私下；别的记忆按各自的来", async () => {
   const f = await setup();
   await f.set("private");
-  const told = async (runId: string) => (await readingForRun(f.app, runId, () => standingLessons(f.app, f.own, "writer", "assistant", false))).text;
+  const told = async (runId: string) => (await readingForRun(f.app, runId, () => standingLessons(f.app, f.own, "writer", ["assistant"], false))).text;
   expect(await told("r_group")).toContain(`提到${WORD}时先给结论`);
   expect(await told("r_dm")).toContain(`提到${WORD}时先给结论`);
   expect(await f.tool("r_group", "recall", { query: "食堂 面条", space: f.own })).toContain("食堂周五有面条");

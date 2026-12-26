@@ -15,18 +15,21 @@ import { __testHandlers, addRunEvent, createRun, runUser, getRun, setRunOutput }
 import { releaseBackgroundSessions } from "../../../src/kernel/agent/session/background-sessions.ts";
 import { peerWorkspace } from "../../../src/loops/coding/peer-code.ts";
 import { peerReviewTask } from "../../../src/loops/coding/review/review-chain.ts";
-import { taskReview } from "../../../src/loops/coding/code-loop.ts";
-import { listTasks, taskText } from "../../../src/loops/coding/tasks/code-tasks.ts";
+import { ruleDispute, settleTask, taskReview } from "../../../src/loops/coding/code-loop.ts";
+import { listTasks, taskForFinding, taskText, updateTask } from "../../../src/loops/coding/tasks/code-tasks.ts";
 import { codeChainFor } from "../../../src/loops/coding/tasks/code-chain.ts";
-import { createThread } from "../../../src/kernel/agent/session/threads.ts";
+import { addMessage, createThread } from "../../../src/kernel/agent/session/threads.ts";
 import { all, one, run, dbLater } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
+import { addMember, createUser, personalSpaceId } from "../../../src/core/users.ts";
+import { setSandboxSupportForTests } from "../../../src/kernel/agent/sandbox/sandbox.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { testApp } from "../../helpers.ts";
 
 const apps: Awaited<ReturnType<typeof testApp>>[] = [];
 const appFor = async () => { const app = await testApp(); apps.push(app); await createSpace(app, { id: "demo", name: "示例商城", kind: "repo" }); await createSpace(app, { id: "other", name: "示例仓库乙", kind: "repo" }); return app; };
 afterEach(async () => {
+  setSandboxSupportForTests(undefined);
   await releaseBackgroundSessions();
   for (const app of apps.splice(0)) {
     const home = resolve(app.home);
@@ -105,6 +108,83 @@ describe("repository lessons", () => {
     ctx.writable = ["demo"];
     expect((await callTool(ctx, "propose_repo_lesson", { space: "demo", text: convention, findings: [f] })).isError).toBe(false);
     expect((await callTool(ctx, "propose_repo_lesson", { space: "other", text: convention })).isError).toBe(true);
+  });
+  it("puts what the owner asks for in conversation in force at once, in their words, and nobody else's", async () => {
+    const app = await appFor();
+    await createUser(app, { id: "member", name: "小林" });
+    const turn = async (text: string, userId = "owner", meta: Record<string, unknown> = {}): Promise<ToolContext> => {
+      const chat = await createThread(app, { userId, channel: "web", spaceId: personalSpaceId(userId) });
+      const ask = await createRun(app, { userId, kind: "ask", title: "对话", spaceId: personalSpaceId(userId), input: { conversationId: chat.id, messageIds: [await addMessage(app, chat.id, "user", text, null, { userId, ...meta })] } });
+      return { userId, app, runId: ask.id, spaceId: "demo", spaces: null, tools: new Set(["propose_repo_lesson"]), actor: "agent", role: "assistant" };
+    };
+    const propose = async (ctx: ToolContext, args: object) => { const r = await callTool(ctx, "propose_repo_lesson", { space: "demo", ...args }); return { ...r, json: r.isError ? null : JSON.parse(r.text) }; };
+    app.config.review.lessons = { auto: false, max: 30 };
+    const words = "这种监听以后别再写了，直接在事件里调用", text = "不要为了触发某个功能加监听：在引起变化的事件里直接调用";
+    // Copied a little loosely: spacing and punctuation do not matter, the words do.
+    const first = await propose(await turn(`改得不对。${words}。`), { text, owner_request: "这种监听以后别再写了 直接在事件里调用" });
+    expect(first.json).toMatchObject({ state: "on", evidence: 1 });
+    expect(await listLessons(app, "demo")).toMatchObject([{ id: first.json.id, text, state: "on", created_by: "owner", evidence: [{ note: expect.stringContaining("本人说：这种监听") }] }]);
+    expect(await all(app.db, "select id from notifications")).toHaveLength(0);
+    expect(await lessonsText(app, ["demo"])).toContain(text);
+    // Not said this turn, or said by somebody else in it: not their word for it.
+    const other = "接口地址从统一的常量文件里取，不要写死";
+    for (const ctx of [await turn("看看这个改动"), await turn("接口地址以后不要写死", "owner", { speaker: { name: "小王" } })])
+      expect(await propose(ctx, { text: other, owner_request: "接口地址以后不要写死", same_as: "none" })).toMatchObject({ isError: true, text: expect.stringContaining("照抄本人这一轮说过") });
+    // A member's word is a proposal.
+    await addMember(app, "demo", "member", "editor");
+    await run(app.db, "update spaces set root_path = ? where id = 'demo'", app.home);
+    setSandboxSupportForTests({ ok: true });
+    const asked = await propose(await turn("接口地址以后不要写死", "member"), { text: other, owner_request: "接口地址以后不要写死", same_as: "none" });
+    expect(asked.json, asked.text).toMatchObject({ state: "proposed" });
+    // The owner takes back what they turned off, in new words; nobody else does.
+    await saveLesson(app, "demo", { ...(await listLessons(app, "demo")).find(l => l.id === first.json.id)!, state: "off" });
+    expect((await proposeLesson(app, "coach", { space: "demo", text, runId: (await code(app)).id })).state).toBe("off");
+    const again = await propose(await turn("还是不要加监听，除非数据来自别的页面"), { text: "不要为了触发某个功能加监听，数据来自别的页面时除外", owner_request: "还是不要加监听", same_as: first.json.id });
+    expect(again.json).toMatchObject({ id: first.json.id, state: "on", text: "不要为了触发某个功能加监听，数据来自别的页面时除外" });
+    // More in force than are handed on: some would reach nobody.
+    app.config.review.lessons.max = 1;
+    const late = await propose(await turn("以后提示文案都放进多语言文件"), { text: "提示文案放进多语言文件，不要直接写在组件里", owner_request: "以后提示文案都放进多语言文件", same_as: "none" });
+    expect(late.json).toMatchObject({ state: "on", warning: expect.stringContaining("带不上") });
+  });
+  it("asks which convention a new one restates, and adds the evidence of a reworded one to it", async () => {
+    const app = await appFor(), a = await code(app), b = await code(app);
+    const first = await proposeLesson(app, "review-lead", { space: "demo", text: convention, runId: a.id });
+    expect(first.state).toBe("proposed");
+    const reworded = "读材料的语句要带上所在的仓库空间，不要全库扫";
+    await expect(() => proposeLesson(app, "review-lead", { space: "demo", text: reworded, runId: b.id })).rejects.toThrow(`lesson:${first.id}（待启用）：${convention}`);
+    expect(await listLessons(app, "demo")).toHaveLength(1);
+    expect(await proposeLesson(app, "review-lead", { space: "demo", text: reworded, runId: b.id, sameAs: `lesson:${first.id}` })).toMatchObject({ id: first.id, text: convention, state: "on" });
+    expect((await proposeLesson(app, "review-lead", { space: "demo", text: "写入材料后必须更新对应的搜索索引", runId: b.id, sameAs: "none" })).state).toBe("proposed");
+    await expect(() => proposeLesson(app, "review-lead", { space: "demo", text: reworded, runId: b.id, sameAs: "lesson0missing" })).rejects.toThrow("没有这条仓库约定");
+  });
+  it("takes a reason about the convention to set aside a finding that cites it, whoever sets it aside", async () => {
+    const app = await appFor(), l = await saveLesson(app, "demo", { text: convention }), off = await saveLesson(app, "demo", { text: "写入材料后必须更新对应的搜索索引", state: "off" });
+    const work = await code(app, "demo", { taskMode: true });
+    await setRunOutput(app, work.id, { reviewPlan: { checks: ["reviewer"], maxRounds: 6, metrics: {}, reasons: [] } });
+    const raise = (title: string, evidence: string[], detail = "") => ({ severity: "minor" as const, title, detail, suggestion: "", evidence, confidence: "high" as const });
+    await recordReview(app, { codeRunId: work.id, round: 1, check: "reviewer", verdict: "approved", summary: "", findings: [raise("查询没有限定空间", [`lesson:${l.id}`]), raise("同一个问题的另一处", [], `见 lesson:${l.id}`), raise("没有更新索引", [`lesson:${off.id}`])] });
+    const [breaks, twin, closed] = await roundFindings(app, work.id, 1);
+    // The lists that leave the evidence out say which convention it is.
+    expect(await leadTask(app, await getRun(app, work.id), { checks: ["reviewer"], maxRounds: 2, reasons: [], metrics: {} } as never, "材料", [], "")).toContain(`违反约定 lesson:${l.id}] 查询没有限定空间`);
+    const lead: ToolContext = { userId: "owner", app, runId: work.id, spaceId: "demo", spaces: null, tools: null, actor: "agent", role: "review-lead" };
+    const rule = (rulings: object[]) => callTool(lead, "rule_review", { rulings, verdict: "approve", summary: "只剩写法问题" });
+    const rest = [{ id: twin.id, decision: "accept" }, { id: closed.id, decision: "reject", note: "只是写法偏好" }];
+    for (const decision of ["reject", "defer"]) {
+      const refused = await rule([{ id: breaks.id, decision, note: "只是写法偏好，不影响功能" }, ...rest]);
+      expect(refused).toMatchObject({ isError: true, text: expect.stringContaining(convention) });
+    }
+    // Merged into one that is turned down goes with it.
+    expect((await rule([{ id: closed.id, decision: "reject", note: "只是写法偏好" }, { id: breaks.id, decision: "merge", into: closed.id }, { id: twin.id, decision: "accept" }])).isError).toBe(true);
+    expect((await rule([{ id: breaks.id, decision: "reject", note: `lesson:${l.id} 说的是查询，这里只读一条已知编号的记录` }, ...rest])).isError).toBe(false);
+    // The fix it became: neither the assistant nor a dispute drops it as a matter of taste. The owner's word is enough.
+    const task = await taskForFinding(app, work.id, twin, "review-lead");
+    expect(await taskText(app, task)).toContain(`违反约定 lesson:${l.id}`);
+    await expect(() => settleTask(app, work.id, task.seq, { action: "later", text: "只是写法偏好", ownerWords: false }, "assistant")).rejects.toThrow(convention);
+    await updateTask(app, work.id, task.seq, { state: "disputed" });
+    await expect(() => ruleDispute(app, work.id, task.seq, { decision: "coder", note: "不影响功能" })).rejects.toThrow(convention);
+    await updateTask(app, work.id, task.seq, { state: "assistant" });
+    await settleTask(app, work.id, task.seq, { action: "later", text: "先不改", ownerWords: true }, "owner");
+    expect((await listTasks(app, work.id)).find(t => t.seq === task.seq)).toMatchObject({ state: "wontdo", answer: "先不改" });
   });
   it("supplies similar accepted history across delegations only, with existing lessons and bounded lines", async () => {
     const app = await appFor(), old = await code(app), current = await code(app), other = await code(app, "other");

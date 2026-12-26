@@ -66,15 +66,28 @@ export function toolSchemas(filter?: Set<string> | null) {
 /** What an MCP client lists: the run's core tools, plus omem_help / omem_call for the rest (tool-help.ts). */
 export function mcpTools(filter?: Set<string> | null) {
   const { direct, rest } = splitDirect(toolSchemas(filter));
-  return rest.length ? [...direct.map(inBrief), ...metaSchemas(rest)] : direct;
+  return (rest.length ? [...direct.map(inBrief), ...metaSchemas(rest)] : direct).map(hinted);
 }
 
-/** Tool.brief: the parameter stays, taking anything of its kind; what it says instead of its shape is the brief text. */
+/** A tool that changes nothing (Tool.write false) says so in MCP's own words: a client may run several of those at once. */
+const hinted = <T extends { name: string }>(t: T): T & { annotations?: { readOnlyHint: true } } =>
+  t.name === "omem_help" || tools.find((x) => x.name === t.name)?.write === false ? { ...t, annotations: { readOnlyHint: true } } : t;
+
+/**
+ * What a run of omem's own lists, marked for Claude Code to load at the start: by default it keeps MCP tools behind a
+ * search of its own, and nearly every run spent its first round on that.
+ */
+export const atHand = <T extends { name: string }>(listed: T[]) => listed.map((t) => ({ ...t, _meta: { "anthropic/alwaysLoad": true } }));
+
+/** Tool.brief: the parameter stays; an object or a list takes anything of its kind, and what is said of it is the brief text. */
 function inBrief<T extends { name: string; inputSchema: Record<string, unknown> }>(t: T): T {
   const brief = tools.find((x) => x.name === t.name)?.brief;
   if (!brief) return t;
   const { $defs: _, ...schema } = t.inputSchema as { $defs?: unknown; properties: Record<string, { type?: string }> };
   const any = { type: "object", additionalProperties: true };
-  const loose = Object.entries(brief).map(([name, description]) => [name, schema.properties[name].type === "array" ? { type: "array", items: any, description } : { ...any, description }]);
+  const loose = Object.entries(brief).map(([name, description]) => {
+    const own = schema.properties[name];
+    return [name, own.type === "array" ? { type: "array", items: any, description } : own.type === "object" ? { ...any, description } : { ...own, description }];
+  });
   return { ...t, inputSchema: { ...schema, properties: { ...schema.properties, ...Object.fromEntries(loose) } } };
 }

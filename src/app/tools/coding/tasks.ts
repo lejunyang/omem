@@ -130,7 +130,7 @@ export function registerReportTestsTool() {
         name: z.string().min(1).max(300).describe("用例名，和测试代码里的一致"),
         file: z.string().max(500).optional().describe("测试文件（仓库里的相对路径）"),
         status: z.enum(["passed", "failed", "skipped"]),
-        mode: z.string().max(40).optional().describe("怎么跑的：如 单元、组件（jsdom）、浏览器、真机、人工"),
+        mode: z.string().max(100).optional().describe("怎么跑的：如 单元、组件（jsdom）、浏览器、真机、人工"),
         note: z.string().max(1000).optional().describe("失败时：哪一步、期望什么、实际什么；人工验证写做了什么"),
         artifacts: z.array(z.string().min(1).max(1000)).max(10).optional().describe("这个用例的截图、录屏、报告：工作区里的路径或 $OMEM_ARTIFACTS 下的文件"),
       })).min(1).max(200),

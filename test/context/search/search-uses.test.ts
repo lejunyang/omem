@@ -5,8 +5,10 @@ import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../src/core/users.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { search } from "../../../src/context/search/search.ts";
+import { setRerankerForTests } from "../../../src/context/search/rerank.ts";
 import { beginSearchLog, finishSearchLog, recordSearch, recordSearchCites, recordSearchOpen } from "../../../src/context/search/search-log.ts";
 import { searchRun } from "../../../src/context/search/trace.ts";
+import { pruneCandidates, unpackCandidates } from "../../../src/context/search/candidates.ts";
 import { pruneUses } from "../../../src/context/search/uses/uses.ts";
 import { embedPending, embedPendingUses, resetEmbedder, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
 import { createRun, type RunKind } from "../../../src/kernel/agent/run/runs.ts";
@@ -46,7 +48,7 @@ async function turn(app: App, userId: string, query: string, use: { cites?: stri
 const ready = async (app: App) => { while (await embedPending(app)) {} while (await embedPendingUses(app)) {} };
 const found = async (app: App, userId: string, query: string, extra: object = {}) =>
   (await search(app, query, { userId, visible: await hitFilter(app, userId), types: ["chunk"], ...extra })).filter((h) => h.via.includes("以往用过")).map((h) => h.sourceId);
-afterEach(resetEmbedder);
+afterEach(() => { resetEmbedder(); setRerankerForTests(null); });
 
 describe("materials past questions came to rest on", () => {
   it("brings them back for a question put another way, the cited ones first", async () => {
@@ -80,6 +82,36 @@ describe("materials past questions came to rest on", () => {
     await turn(app, "lin", "连不上别的", {});
     await turn(app, "lin", "连不上又一个", { cites: [cited], kind: "guest" });
     expect((await one<{ n: number }>(app.db, "select count(*) n from search_uses"))!.n).toBe(1);
+    app.db.close();
+  });
+
+  it("keeps what a search chose from, more than it gave, and which of it the turn then used", async () => {
+    const { app, cited, opened, secret } = await setup();
+    app.config.rerank.enabled = true;
+    // The passage about names first, whatever the lanes said.
+    setRerankerForTests((_, texts) => texts.map((t) => (/解析/.test(t) ? 0.9 : /证书/.test(t) ? 0.4 : 0.1)));
+    const ask = async (userId: string, kind: RunKind = "ask") => {
+      const r = await createRun(app, { kind, title: "问证书", spaceId: "team", userId, input: {} });
+      await beginSearchLog(app, { id: r.id, kind, input: {}, userId, spaceId: "team" });
+      await searchRun.run(r.id, async () => search(app, "证书 解析 密钥", { userId, visible: await hitFilter(app, userId), types: ["chunk"], limit: 1 }));
+      return r.id;
+    };
+    const rows = (runId: string) => all<{ kind: string; shown: number; list: string; used: string | null }>(app.db, "select kind, shown, list, used from search_candidates where run_id = ?", runId);
+    const mine = await ask("mei"), [row] = await rows(mine), list = unpackCandidates(row.list);
+    expect(row).toMatchObject({ kind: "search", shown: 1, used: null });
+    expect(list.map((c) => c.ref)).toEqual([`src:${opened}`, `src:${cited}`, `src:${secret}`]);
+    expect(list[0]).toMatchObject({ line: 1, rerank: 0.9, lanes: { 全文: expect.any(Number) } });
+    expect(list[0].age).toBeLessThan(1);
+    // Given one, it went on to open the one shown and cite the one that was not.
+    await recordSearchOpen(app, mine, `src:${opened}`);
+    await recordSearchCites(app, mine, `见 [材料](src:${cited}#L1)。`);
+    await finishSearchLog(app, mine);
+    expect(JSON.parse((await rows(mine))[0].used!)).toEqual([[0, 1], [1, 2]]);
+    // Only what this person may see was ever chosen from; a guest's turn is not kept.
+    expect(unpackCandidates((await rows(await ask("lin")))[0].list).map((c) => c.ref)).not.toContain(`src:${secret}`);
+    expect(await rows(await ask("lin", "guest"))).toEqual([]);
+    expect(await pruneCandidates(app)).toBe(0);
+    expect(await pruneCandidates(app, Date.now() + 91 * 86_400_000)).toBe(2);
     app.db.close();
   });
 

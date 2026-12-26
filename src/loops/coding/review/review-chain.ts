@@ -1,6 +1,7 @@
 import { seqEach, seqFlatMap, seqMap } from "../../../core/seq.ts";
 import { requireCodeUser } from "../review-decisions.ts";
 import { repoLessonsForTask } from "../injection.ts";
+import { breaksText } from "../code-lessons.ts";
 import type { App } from "../../../core/app.ts";
 import { citeFinding } from "../../../context/sources/links/cite-anchors.ts";
 import type { RoleName } from "../../../core/config.ts";
@@ -320,6 +321,7 @@ export const TASK_RULING = [
   "每条先问它和这次交办的关系：照需求和代码现在实际被调用的方式（谁调、怎么调、同时几个调用方、输入从哪来），它会不会让验收标准做不到、让用户或调用方拿到错的结果、丢数据或留下安全问题？",
   "- 会：接受，再判断能不能不问本人就改。说得清（哪里、什么情况下、错在哪）、改法明确、改动不大好回退的直接改，不按严重程度划线，一条“提示”符合也改。需求没说清或材料矛盾、用户看得到的行为有几种合理做法、超出原需求、数据迁移 / 对外接口 / 性能与成本的取舍、改动大不好回退的，在 `owner` 里写给本人的问题（一两句话，说清分歧和影响）和两三个选项；本人回答前这一项停着，别的项照做；",
   "- 问题成立，但只在现在的用法碰不到的情况下出现（假想的并发客户端、协议被故意乱用、极少见的时序、需求没要求的加固）：`defer` 记成以后再做，note 写要什么条件才会碰到。它不挡这次交付，同一分支的下一次交办会接上。评审项标的严重程度不改变这个判断；",
+  "- 引用了仓库约定（lesson:<id>）、代码确实违反了的：接受，不用再问上面那一句；",
   "- 说不清问题在哪、只是风格偏好且项目没有约定的：驳回。",
   "和“已有的修改项”说的是同一件事的（等本人决定、还在改的也算），`merge` 并在 `task` 填那一项（如 T5），不要再接受成新的一项。已完成的项没改好或改出了新问题，accept / defer 为新的一项，`follows` 填那一项。同一处连着修了几层还在出问题，多半是做法不对或在磨用不到的边界：越往后越要严格地问它是不是需求真要的，宿主也会把超过两层的交给助手判断。",
   "verdict：没有要改的写 approve（只有 defer 的也是），有要改的写 revise；只有方案本身的分歧挡住了整件事才 escalate。",
@@ -334,7 +336,7 @@ export async function leadTask(app: App, run: Run, plan: ReviewPlan, reviewTask:
   const fmt = async (f: Awaited<ReturnType<typeof roundFindings>>[number]) => {
     const info = infos.get(lookBase(f.check_name));
     const blocking = info && blocksAt(f.severity, info.blocks);
-    return `- #${f.id} [${checkLabel(infos, f.check_name)} · ${SEVERITY_LABEL[f.severity]}${blocking ? " · 达到阻塞级别" : ""}] ${f.file_path ? `${f.file_path}${f.line ? `:${f.line}` : ""} ` : ""}${f.title}${f.detail ? `\n  ${await citeFinding(app, f.id, truncate(f.detail, 600))}` : ""}${f.owner_suggestion?.trim() ? `\n  建议（本人改写）：${truncate(f.owner_suggestion.trim(), 800)}` : f.suggestion ? `\n  建议：${truncate(f.suggestion, 400)}` : ""}`;
+    return `- #${f.id} [${checkLabel(infos, f.check_name)} · ${SEVERITY_LABEL[f.severity]}${blocking ? " · 达到阻塞级别" : ""}${breaksText(f)}] ${f.file_path ? `${f.file_path}${f.line ? `:${f.line}` : ""} ` : ""}${f.title}${f.detail ? `\n  ${await citeFinding(app, f.id, truncate(f.detail, 600))}` : ""}${f.owner_suggestion?.trim() ? `\n  建议（本人改写）：${truncate(f.owner_suggestion.trim(), 800)}` : f.suggestion ? `\n  建议：${truncate(f.suggestion, 400)}` : ""}`;
   };
   const now = await roundFindings(app, run.id, round);
   const chain = await chainOf(app, run);

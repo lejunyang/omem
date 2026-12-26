@@ -40,8 +40,8 @@ export async function runContextBase(app: App, runId: string | null, userId: str
  */
 type MemoryHits = Awaited<ReturnType<typeof passiveForTurn>>;
 type WorkFields = { ownerTurn: boolean; hasItem: boolean; inject: boolean; brief: string };
-/** memory.lessons：预算好的 told，另带入口实际的取数用户和经验归属（own = spec?.name ?? roleName）。 */
-export type LessonsEntryInput = InjectionInput<"environment"> & { told: LessonSet; canRecall: boolean; userId: string; own: string };
+/** memory.lessons：预算好的 told，另带入口实际的取数用户和经验归属（own = lessons.ts ownNames）。 */
+export type LessonsEntryInput = InjectionInput<"environment"> & { told: LessonSet; canRecall: boolean; userId: string; own: string[] };
 export type SkillsMountedEntryInput = InjectionInput<"environment"> & { mounted: Awaited<ReturnType<typeof mountedSkills>> };
 export type SkillsIndexEntryInput = InjectionInput<"environment"> & Awaited<ReturnType<typeof skillIndexEntries>> & { namedSkills?: readonly string[]; compact: boolean };
 export type SkillsPersonalEntryInput = InjectionInput<"environment"> & { personalSkills: string; guest: boolean; boardAccess: boolean; shadow: boolean; replay: boolean };
@@ -115,7 +115,7 @@ export function declaredBudget(id: string): number {
 }
 
 export type EnvironmentInputs = {
-  told: LessonSet; canRecall: boolean; own: string;
+  told: LessonSet; canRecall: boolean; own: string[];
   skillSpaces: readonly { name: string; settings: Record<string, unknown> }[]; namedSkills?: string[]; skillsOutside?: ReadonlySet<string>; compact: boolean;
   userId: string; guest: boolean; boardAccess: boolean; shadow: boolean; replay: boolean;
   roleName: string; spec: AgentsIndexEnvironmentInput["spec"]; agentUse: string;

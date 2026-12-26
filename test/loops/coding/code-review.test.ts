@@ -277,8 +277,9 @@ describe("a delegation driven by tasks", () => {
       ] });
       const [f] = await roundFindings(app, r.id, 2);
       const ctx = { userId: "owner", app, runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "review-lead" } as ToolContext;
-      const rule = (decision: string, note: string) => callTool(ctx, "rule_review", { rulings: [{ id: f.id, decision, note }], verdict: "revise", summary: "改" });
-      expect((await rule("defer", "以为碰不到")).isError).toBe(false);
+      const rule = (decision: string, note: string, more = {}) => callTool(ctx, "rule_review", { rulings: [{ id: f.id, decision, note }], verdict: "revise", summary: "改", ...more });
+      // No design to hold the code against: the ruling stands without that part.
+      expect(await rule("defer", "以为碰不到", { decisions: [{ id: "D1", done: "yes" }] })).toMatchObject({ isError: false, text: expect.stringContaining("decisions 没有记") });
       expect((await rule("accept", "订单列表里就有空订单")).isError).toBe(false);
       const { tasksFromRuling, isLater } = await import("../../../src/loops/coding/tasks/code-tasks.ts");
       const [t] = await tasksFromRuling(app, r.id, await roundFindings(app, r.id, 2), { ...((await getRun(app, r.id)).output.reviewLeadDraft as object), by: "lead" } as never);

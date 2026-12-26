@@ -19,7 +19,7 @@ export function registerSituationTools() {
     description: "本人明确说某件事已经开始或现在要开始时，用已有持续跟进规则的名字或 id 和这次的范围手动开一次跟进。不要把假设或询问当开始。",
     handler: async (ctx, a) => startFromChat(ctx, a, await ownerAskedThisTurn(ctx), sp => writeSpace(ctx, sp, "items.edit")) });
 
-  def({ name: "read_situation_review", schema: readSituationReviewArgs,
+  def({ name: "read_situation_review", write: false, schema: readSituationReviewArgs,
     description: "分页读本次跟进的影子回复或后来真人答复；after用next，真人分页另带message，more=false才读完。",
     handler: async (ctx, a) => {
       const i = await situationOfRun(ctx.app, ctx.runId, ctx.userId);

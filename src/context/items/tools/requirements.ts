@@ -29,6 +29,7 @@ const reqFields = {
 export function registerRequirementReadTools() {
   def({
     name: "req_tree",
+    write: false,
     description: "看一个空间的需求树（系统 → 模块 → 页面 → 功能，功能下挂测试点）：每行一个节点，带固定 id、类型、是否待本人确认、最近一次评审的状态。under 只看某个节点以下；tests=false 不列测试点。",
     schema: z.object({
       space: z.string().optional(),
@@ -54,6 +55,7 @@ export function registerRequirementReadTools() {
 
   def({
     name: "req_read",
+    write: false,
     description: "读一个需求点：所在路径、需求原文、验收、依据、测试点、关联的其他需求点（可以在别的业务空间）、每次修改的时间线（更正 / 业务变更及原因）、最近一次评审里的实现状态和代码位置。",
     schema: z.object({ id: z.string().describe("需求点 id（q…，或 req:q…）") }),
     handler: async (ctx, a) => {

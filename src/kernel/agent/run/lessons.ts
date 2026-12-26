@@ -21,31 +21,39 @@ import { privateFilter } from "../../identity/visibility/private.ts";
  */
 type Lesson = { id: string; kind: string; subject: string; content: string; agent: string | null; embedding: Uint8Array | null };
 
-/** `spec`: whose own memories count besides the shared ones — a profile, a built-in role, or `assistant` for the main assistant. */
-async function lessonRows(app: App, spaceId: string, userId: string, spec: string | null, vectors = false, view?: RunView) {
+/**
+ * Whose own memories a run carries besides the shared ones: its profile's or its role's (`assistant` for the main
+ * assistant), and every check's in a review session that covers several (review/sessions.ts).
+ */
+export const ownNames = (r: { role: string; spec?: { name: string } | null; checks?: readonly string[] }): string[] =>
+  r.spec ? [r.spec.name] : r.checks?.length ? [...r.checks] : [r.role];
+
+/** `own`: whose own memories count besides the shared ones (`ownNames`). */
+async function lessonRows(app: App, spaceId: string, userId: string, own: readonly string[], vectors = false, view?: RunView) {
   // With review on, only memories the reviewer (or the owner) accepted are handed to every run:
   // a bad lesson repeated in every prompt costs more than a missing one.
   const vetted = app.config.memory.review.enabled ? "and (created_by = 'user' or review_verdict = 'keep')" : "";
   // A replay arm: the lessons as they stood at the question's time, minus what its variant leaves out.
   const w = memoryWhere(view, "memories");
   const allowed = await spacesWithCapability(app, userId, "memories.view");
-  const own = await privateFilter(app, userId, "memories");
+  const readable = await privateFilter(app, userId, "memories");
+  const mine = `agent in (${own.map(() => "?").join(",")})`;
   return (await all<Lesson>(
     app.db,
     // A profile's own experience goes with it whatever space it runs in (an investigator learns from
     // the on-call groups of one project space and is called from the personal space).
-    `select id, kind, subject, content, agent, ${vectors ? "embedding" : "null as embedding"} from memories where ${view ? w.sql : "status = 'active'"} ${vetted} ${allowed ? "and space_id in (select value from json_each(?))" : ""} and (agent is null or agent = ?) and (
-       (kind = 'preference' and space_id in (?, ?) and coalesce(user_id, 'owner') = ?) or (kind = 'experience' and (space_id = ? or agent = ?))
-     ) and ${own.sql} order by kind = 'preference' desc, agent is not null desc, updated_at desc limit 2000`,
+    `select id, kind, subject, content, agent, ${vectors ? "embedding" : "null as embedding"} from memories where ${view ? w.sql : "status = 'active'"} ${vetted} ${allowed ? "and space_id in (select value from json_each(?))" : ""} and (agent is null or ${mine}) and (
+       (kind = 'preference' and space_id in (?, ?) and coalesce(user_id, 'owner') = ?) or (kind = 'experience' and (space_id = ? or ${mine}))
+     ) and ${readable.sql} order by kind = 'preference' desc, agent is not null desc, updated_at desc limit 2000`,
     ...(view ? w.params : []),
     ...(allowed ? [JSON.stringify(allowed)] : []),
-    spec ?? "",
+    ...own,
     personalSpaceId(userId),
     spaceId,
     userId,
     spaceId,
-    spec ?? "",
-    ...own.params,
+    ...own,
+    ...readable.params,
   )).map((r) => ({ ...r, content: asOfContent(view, r.content) }));
 }
 
@@ -54,8 +62,8 @@ async function lessonRows(app: App, spaceId: string, userId: string, spec: strin
  * recall accounting learns they were used) and can correct one that turns out wrong. Preferences
  * are how to work, not something to cite.
  */
-const lessonLines = (rows: Lesson[]) => {
-  const lines = rows.map((r) => `- ${r.kind === "preference" ? "偏好" : `经验 mem:${r.id}`}${r.agent ? "（本档案）" : ""}${r.subject ? `（${r.subject}）` : ""}：${r.content}`);
+const lessonLines = (rows: Lesson[], own: readonly string[]) => {
+  const lines = rows.map((r) => `- ${r.kind === "preference" ? "偏好" : `经验 mem:${r.id}`}${!r.agent ? "" : own.length > 1 ? `（${r.agent} 专用）` : "（本档案）"}${r.subject ? `（${r.subject}）` : ""}：${r.content}`);
   if (rows.some((r) => r.kind === "experience")) lines.push("结论用到了哪条经验，照常写它的 mem:<id>；发现哪条不对，用这个编号更正。");
   return lines.join("\n");
 };
@@ -71,28 +79,39 @@ export function formatLessons(told: LessonSet, canRecall: boolean): string {
 /** Preferences a conversation carries whatever it turns out to be about. */
 const STANDING_PREFS = 60;
 /**
- * A profile's own experience is told whole while there is this little of it. Past that a run gets
- * this many: the closest to its task, or for a conversation, having no task yet, the newest. One
- * number for both, so a profile that learns a thirteenth thing is not told fewer than before. The
- * rest it looks up by folder, or passive recall brings it when a message or task is close to it.
+ * How much of a profile's own experience a run is told: the closest to its task, or for a conversation,
+ * having no task yet, the newest. The rest it looks up by folder, or passive recall brings it when a
+ * message or task is close to it.
  */
-const OWN_WHOLE = 12;
+const OWN_TOLD = 12;
 const OWN_PREFS = 16;
 /**
- * Shared preferences and experience a task run is told: the closest to the task, at most this many,
- * and only those at or above `memory.lessonFloor` (a summary of a chat is not told how the owner
- * wants refunds calculated because that happened to be the least distant of what there is).
+ * Shared preferences and experience a task run is told: the closest to the task, at most this many.
+ * Like its own experience, only those at or above `memory.lessonFloor` (a summary of a chat is not told how
+ * the owner wants refunds calculated because that happened to be the least distant of what there is). On 40 real
+ * tasks the ones below it were a quarter of what was told and 2 of the 61 that would have changed a step; telling
+ * only the closest three or four would have lost half of those (docs/v2/context/recall.md).
  */
 const TASK_LESSONS = 8;
 /** A task can be a whole diff; what it is about is at its start. */
 export const ABOUT_CHARS = 2000;
+/**
+ * A task this short reads like a question, and a memory whose question (search/asks) is close to it is let in by that.
+ * Against a longer task a question only orders: of 83 memories let in that way on real tasks, one was of any use.
+ */
+const ASKED_CHARS = 200;
 
-async function lessonSet(app: App, rows: Lesson[], own: string, left: number, canRecall: boolean, userId: string, view?: RunView): Promise<LessonSet> {
-  const where = left > 0 && canRecall ? await ownFolderNote(app, own, 12, await spacesWithCapability(app, userId, "memories.view")) : "";
+async function lessonSet(app: App, rows: Lesson[], own: readonly string[], left: number, canRecall: boolean, userId: string, view?: RunView): Promise<LessonSet> {
+  const folders: string[] = [];
+  if (left > 0 && canRecall) {
+    const allowed = await spacesWithCapability(app, userId, "memories.view");
+    for (const name of own) folders.push(await ownFolderNote(app, name, 12, allowed));
+  }
+  const where = folders.filter(Boolean).join("\n");
   const note = where ? `你自己的经验还有 ${left} 条没列在这里，按目录放着；做到相关的事时用 recall(folder="目录", query="关键词") 查：\n${where}` : "";
   // The citations of what is told read as they are now (sources/cite-anchors.ts); a replay arm's as they stood then.
   const told = view ? rows : await seqMap(rows, async (r) => ({ ...r, content: await citeText(app, `mem:${r.id}`, r.content, { footer: false }) }));
-  return { text: lessonLines(told), recallNote: note, ids: rows.map((r) => r.id) };
+  return { text: lessonLines(told, own), recallNote: note, ids: rows.map((r) => r.id) };
 }
 
 /**
@@ -100,11 +119,11 @@ async function lessonSet(app: App, rows: Lesson[], own: string, left: number, ca
  * experience while it is small. Shared experience and whatever did not fit reach a turn through
  * passive recall (sessions.ts), which is told these ids so it does not repeat them.
  */
-export async function standingLessons(app: App, spaceId: string, userId: string, own: string, canRecall: boolean): Promise<LessonSet> {
+export async function standingLessons(app: App, spaceId: string, userId: string, own: readonly string[], canRecall: boolean): Promise<LessonSet> {
   const rows = await lessonRows(app, spaceId, userId, own);
   const prefs = rows.filter((r) => r.kind === "preference").slice(0, STANDING_PREFS);
   const exp = rows.filter((r) => r.kind === "experience" && r.agent);
-  const shown = exp.slice(0, OWN_WHOLE);
+  const shown = own.flatMap((n) => exp.filter((r) => r.agent === n).slice(0, OWN_TOLD));
   return lessonSet(app, [...prefs, ...shown], own, exp.length - shown.length, canRecall, userId);
 }
 
@@ -112,17 +131,19 @@ export async function standingLessons(app: App, spaceId: string, userId: string,
 const IDLE_WAIT_MS = 10_000;
 
 /**
- * For a task: the profile's or role's own preferences, its own experience (whole while small, else
- * the closest to the task), and of the shared lessons only the closest to the task (cosine on memory
- * vectors; the newest without vectors). A coder is not told how the owner swipes back on a phone, and
- * an investigator with hundreds of cases is told the ones like this one, not the last ones it wrote.
+ * For a task: the profile's or role's own preferences, and of its own experience and the shared lessons
+ * the closest to the task (cosine on memory vectors; the newest without vectors). A coder is not told
+ * how the owner swipes back on a phone, and an investigator with hundreds of cases is told the ones
+ * like this one, not the last ones it wrote.
+ * A session of several review checks is told as much of each one's own as that check would be alone.
  */
-async function taskLessons(app: App, spaceId: string, userId: string, own: string, about: string, canRecall: boolean, view?: RunView): Promise<LessonSet> {
+async function taskLessons(app: App, spaceId: string, userId: string, own: readonly string[], description: string, task: string, canRecall: boolean, view?: RunView): Promise<LessonSet> {
   const rows = await lessonRows(app, spaceId, userId, own, true, view);
   const mine = rows.filter((r) => r.agent);
   const exp = mine.filter((r) => r.kind === "experience");
   const shared = rows.filter((r) => !r.agent);
-  const q = shared.length || exp.length > OWN_WHOLE ? await embedQuery(app, about.slice(0, ABOUT_CHARS), "query", [spaceId]).catch(() => null) : null;
+  const expOf = (name: string) => exp.filter((r) => r.agent === name);
+  const q = shared.length || exp.length ? await embedQuery(app, `${description}\n${task}`.slice(0, ABOUT_CHARS), "query", [spaceId]).catch(() => null) : null;
   // The questions' vectors are read in the search process, behind whatever its lane is doing: after a
   // restart that is loading every vector, for minutes on a large library. No answer in time (or the
   // process gone) leaves the memories' own vectors to decide, as before there were question vectors;
@@ -139,31 +160,31 @@ async function taskLessons(app: App, spaceId: string, userId: string, own: strin
     return [];
   })).map(r => r.id));
   const eligible = (r: Lesson) => !idle.has(r.id);
-  /** `whole`: a list this short is told whole (a profile's own experience while it is small). */
-  const closest = (list: Lesson[], n: number, whole: number) => {
-    if (list.length <= whole || !q) return list.filter(eligible).slice(0, n);
+  /** `near` is what lets one in: what it says, or against a short task (or without a vector of its own yet) a question it answers. */
+  const closest = (list: Lesson[], n: number) => {
+    if (!q) return list.filter(eligible).slice(0, n);
     const scored = list.flatMap((r) => {
-      const s = Math.max(memoryScore(r.embedding, q), questionScores.get(r.id) ?? -Infinity);
-      if (s === -Infinity) return [];
-      return [{ r, s }];
+      const said = memoryScore(r.embedding, q), question = questionScores.get(r.id) ?? -Infinity, s = Math.max(said, question);
+      return s === -Infinity ? [] : [{ r, s, near: said === -Infinity || task.length <= ASKED_CHARS ? s : said }];
     });
     // No vectors yet (just written, or the model changed): the newest, as without a model.
     if (!scored.length) return list.filter(eligible).slice(0, n);
-    return scored.filter((x) => x.s >= floor && eligible(x.r)).sort((a, b) => b.s - a.s).slice(0, n).map((x) => x.r);
+    return scored.filter((x) => x.near >= floor && eligible(x.r)).sort((a, b) => b.s - a.s).slice(0, n).map((x) => x.r);
   };
-  const told = closest(exp, OWN_WHOLE, OWN_WHOLE);
-  const prefs = mine.filter((r) => r.kind === "preference" && eligible(r)).slice(0, OWN_PREFS);
-  return lessonSet(app, [...prefs, ...told, ...closest(shared, TASK_LESSONS, 0)], own, exp.length - told.length, canRecall, userId, view);
+  const told = own.flatMap((n) => closest(expOf(n), OWN_TOLD));
+  const prefs = own.flatMap((n) => mine.filter((r) => r.agent === n && r.kind === "preference" && eligible(r)).slice(0, OWN_PREFS));
+  return lessonSet(app, [...prefs, ...told, ...closest(shared, TASK_LESSONS)], own, exp.length - told.length, canRecall, userId, view);
 }
 
-type LessonInput = { role: RoleName; spec?: AgentSpec; spaceId: string; userId: string; task: string; replay?: ReplayArm };
+type LessonInput = { role: RoleName; spec?: AgentSpec; checks?: readonly string[]; spaceId: string; userId: string; task: string; replay?: ReplayArm };
 
 /** The lessons that bear on a task run (a conversation gets the standing ones instead, see prepareRun). */
 export async function lessonsOfTask(app: App, input: LessonInput): Promise<LessonSet> {
   if (input.role === "guest") return { text: "", ids: [] };
-  const tools = input.spec ? (input.spec.tools.length ? expandTools(input.spec.tools) : DEFAULT_SPEC_TOOLS) : loadRole(input.role, app).tools;
-  return taskLessons(app, input.spec?.space && !input.spaceId ? input.spec.space : input.spaceId, input.userId, input.spec?.name ?? input.role, `${input.spec?.description ?? loadRole(input.role, app).description}
-${input.task}`, tools.includes("recall"), input.replay?.view);
+  const own = ownNames(input);
+  const tools = input.spec ? (input.spec.tools.length ? expandTools(input.spec.tools) : DEFAULT_SPEC_TOOLS) : own.flatMap((n) => loadRole(n, app).tools);
+  return taskLessons(app, input.spec?.space && !input.spaceId ? input.spec.space : input.spaceId, input.userId, own,
+    input.spec?.description ?? loadRole(input.role, app).description, input.task, tools.includes("recall"), input.replay?.view);
 }
 
 /** The ids of the lessons a task run is told (a replay records what the original run had in view). */

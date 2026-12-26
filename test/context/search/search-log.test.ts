@@ -9,7 +9,7 @@ import { upsertSource } from "../../../src/context/sources/store.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 import { writePage } from "../../../src/context/wiki/store.ts";
 import { search, type Hit } from "../../../src/context/search/search.ts";
-import { beginSearchLog, finishSearchLog, isSearchAnswer, pruneSearchLog, recordSearch, recordSearchCites, recordSearchOpen, type SearchResult } from "../../../src/context/search/search-log.ts";
+import { beginSearchLog, finishSearchLog, isSearchAnswer, pruneSearchLog, recordSearch, recordSearchCites, recordSearchOpen, searchAside, type SearchResult } from "../../../src/context/search/search-log.ts";
 import { setRerankerForTests } from "../../../src/context/search/rerank.ts";
 import { searchRun } from "../../../src/context/search/trace.ts";
 import { callTool } from "../../../src/agents/tools.ts";
@@ -36,6 +36,15 @@ async function begin(app: Awaited<ReturnType<typeof setup>>, id = "turn", kind =
 async function log(app: Awaited<ReturnType<typeof setup>>) { return (await one<{ results: string; opened: string; cited: string; opened_other: number; query: string }>(app.db, "select * from search_log order by rowid desc"))!; }
 
 describe("search log", () => {
+  it("tells the searches nobody waits for from those of an answer and of a rule's run", async () => {
+    const app = await setup();
+    await begin(app);
+    await begin(app, "rule", "agent", { rule: { id: "r" } });
+    await begin(app, "page", "wiki-write");
+    const aside = (id: string) => searchRun.run(id, () => searchAside(app));
+    expect([aside("turn"), aside("rule"), aside("page"), searchAside(app)]).toEqual([false, false, true, false]);
+  });
+
   it("downranks only after ten answer results in thirty days and restores the page on open", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     onTestFinished(() => { vi.useRealTimers(); });

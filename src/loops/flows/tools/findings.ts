@@ -98,6 +98,7 @@ export function registerFindingTools() {
 
   def({
     name: "read_findings",
+    write: false,
     description: "读整理结果：按事项（item_id）、材料（source）或群（chat_id）读，可按时间（since / before）截取，新的在前。每条带引用；对结论有疑问时用 read_source 回到材料，确认有误用 revise_source_finding 修订。只返回你能看到全部引用材料的、没有作废的；include_revised 时附上每条之前的版本。",
     schema: z.object({
       item_id: z.string().optional(), source: z.string().optional(), chat_id: z.string().optional(),
@@ -183,6 +184,7 @@ export function registerFindingTools() {
 
   def({
     name: "read_profile",
+    write: false,
     description: "读群或人的画像：subject 写 chat:<群 id> 或 person:<open_id / 邮箱 / 人物卡页面 people/…>。只给你能看到全部引用材料的事实。过期的默认不给（include_stale 时带上并标出）：最近在谈的事两周、人在做的事三周、谁在推和关键人物一个月没有新引用，或在做的事指向的事项已经结束。",
     schema: z.object({ subject: z.string().trim().min(1), include_stale: z.boolean().optional() }),
     handler: async (ctx, a) => {

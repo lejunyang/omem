@@ -202,6 +202,7 @@ export async function overwriteLocal(home: string, fetched: Fetched | string) {
         await run(db, "update ask_vectors set embedding = null where embedding is not null");
         await run(db, "delete from page_vectors");
         await run(db, "delete from search_uses");
+        await run(db, "delete from search_candidates");
         await run(db, "update source_findings set embedding = null where embedding is not null");
         for (const s of await all<{ id: string; root_path: string }>(db, "select id, root_path from spaces where root_path is not null"))
           await run(db, "update spaces set settings = json_set(settings, '$.remoteRootPath', root_path), root_path = null where id = ?", s.id);

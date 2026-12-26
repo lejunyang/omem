@@ -75,5 +75,9 @@ it("members who can read their run do not receive raw inputs and outputs from it
   const result = await callTool(ctx, "read_run", { run_id: r.id });
   expect(result.isError).toBe(false);
   expect(result.text).not.toMatch(/demo_query|RAW_RESULT|svc\.export\.api/);
-  expect(await callTool(ctx, "read_run", { run_id: r.id, call: 1 })).toMatchObject({ isError: true, text: expect.stringContaining("只有本人能读调用详情") });
+  // Asked for one call: the run's own result, and that the call is not theirs to see.
+  const one = await callTool(ctx, "read_run", { run_id: r.id, call: 1 });
+  expect(one).toMatchObject({ isError: false, text: expect.stringContaining("单次调用的内容只有本人能看") });
+  expect(one.text).toContain(`运行 ${r.id}`);
+  expect(one.text).not.toMatch(/demo_query|RAW_RESULT|svc\.export\.api/);
 });
