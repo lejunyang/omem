@@ -230,7 +230,7 @@ PostgreSQL 的升级起点固定在第 296 版（`POSTGRES_FIRST_VERSION`）。�
 每次在 SQLite 的 `migrations` 末尾追加一版，都要提交对应的 `schema/postgres/migrations/<四位版本号>.sql`，下一份是 `0297.sql`。
 
 1. 运行 `node scripts/sql-pg-migration.ts <版本>`。生成器从 SQLite 基线分别建到上一版和这一版，对比两版结构，生成 PostgreSQL 的结构变更，再翻译迁移里的数据语句。遇到无法生成的改动，按 TODO 手写并删掉脚本中占位的报错语句。
-2. 运行 `node scripts/sql-pg-schema.ts` 更新基线。`test/kernel/db/db-entry-postgres.test.ts` 核对 `baseline.sql` 第二行的版本是否等于 `SCHEMA_VERSION`（SQLite 基线版本加上后续迁移数），并逐版检查脚本。缺脚本时会列出生成命令。
+2. 运行 `node scripts/sql-pg-schema.ts` 更新基线（加 `--check` 只看有没有过期，不写文件）。`test/kernel/db/db-entry-postgres.test.ts` 核对 `baseline.sql` 第二行的版本是否等于 `SCHEMA_VERSION`（SQLite 基线版本加上后续迁移数），并逐版检查脚本。缺脚本时会列出生成命令。
 
 `omem setup database --migrate` 先用 `refreshCompat` 在一个事务里重放 `compat.sql`。`create or replace` 能补函数、替换函数体。参数名或返回类型变了，PostgreSQL 会拒绝替换并报错。`--check` 发现缺函数时会提示运行 `--migrate`。
 
