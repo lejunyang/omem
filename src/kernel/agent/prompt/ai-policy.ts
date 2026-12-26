@@ -125,7 +125,8 @@ export async function roleGroupProfiles(app: App, role: string, userId: string):
   return (await profilesFor(app, groupItems(app, id), allProfiles(app.config), !!group?.spread, userId)).filter(x => x.available).map(x => x.p);
 }
 export async function groupPick(app: App, id: string, userId: string, scope?: PolicyScope, includeUnavailable = false, accepts?: (profile: AgentProfile) => boolean | Promise<boolean>): Promise<PickAI | undefined> {
-  const group = app.config.agents.groups.find(g => g.name === id || g.id === id);
+  const { groups } = app.config.agents;
+  const group = groups.find(g => g.id === id) ?? groups.find(g => g.name === id);
   const found = await seqFind(await profilesFor(app, groupItems(app, group?.id ?? id), allProfiles(app.config), !!group?.spread, userId, scope?.memberOwn), async x => (x.available || includeUnavailable) && !await policyReason(scope, x.p) && (!accepts || await accepts(x.p)));
   return found && pickOf(found.p);
 }

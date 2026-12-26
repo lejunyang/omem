@@ -238,9 +238,12 @@ it("帮你回复优先用角色绑定的组，受类别限制，组里都不能�
     a.profiles.push(profile("base", "regular"), profile("first", "mini"), profile("second", "mini"));
     a.roles["first-look"] = "base";
     a.roleGroups["first-look"] = "quick";
+    // A different group's display name must not shadow the configured ID.
+    a.groups.push({ id: "other", name: "quick", items: [{ profile: "base" }] });
     a.groups.push({ id: "quick", name: "快看", items: [{ profile: "first" }, { profile: "second", model: "fast", effort: "high" }] });
     a.policy = policySchema.parse({ classes: { watch: { deny: ["ai:first"] } } });
     expect(await quickRoleAI(app, "first-look", "owner")).toMatchObject({ profileId: "second", model: "fast", effort: "high" });
+    expect(await groupPick(app, "快看", "owner", policyScope(app, "first-look"))).toMatchObject({ profile: "second" });
     a.disabled.second = {};
     expect(await quickRoleAI(app, "first-look", "owner")).toMatchObject({ profileId: "base" });
   } finally { app.db.close(); }
