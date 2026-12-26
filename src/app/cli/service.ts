@@ -69,8 +69,10 @@ export function serviceCommands(program: Command, { home, open, runningServer }:
     .description("数据库：不带参数看大小和空闲页；vacuum 回收空闲页让文件变小（要先停服务；库多大就要多少空闲磁盘，十几 GB 的库要几分钟）")
     .action(async (action: string | undefined) => {
       const app = await open();
-      if (dbBackend(app.db) === "postgres") {
+      const backend = dbBackend(app.db);
+      if (backend !== "sqlite") {
         app.db.close();
+        if (backend === "mysql") throw new Error("omem db 只支持 SQLite，当前数据库是 MySQL，表大小请查 information_schema.tables");
         throw new Error("omem db 看的是 SQLite 文件的大小和空闲页；当前数据库是 PostgreSQL，用数据库自己的工具（VACUUM、pg_total_relation_size）。");
       }
       const file = join(app.home, "omem.db");

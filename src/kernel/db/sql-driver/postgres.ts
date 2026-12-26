@@ -5,7 +5,7 @@ import { HISTORY_COLUMNS, type Column, type Result, type Transport, type TxState
 
 type Field = { name: string; dataTypeID: number; tableID: number; columnID: number };
 type PgResult = { fields: Field[]; rows: WireValue[][]; rowCount: number | null; command: string };
-type Protocol = { on(event: string, listener: (message: { status: string }) => void): void; once(event: string, listener: () => void): void; removeListener(event: string, listener: () => void): void; parse(config: { text: string }): void; describe(config: { type: string; name: string }): void; sync(): void; stream: { destroy(): void } };
+type Protocol = { on(event: string, listener: (message: { status: string }) => void): void; once(event: string, listener: () => void): void; removeListener(event: string, listener: () => void): void; parse(config: { text: string }): void; describe(config: { type: string; name: string }): void; sync(): void; stream: { destroy(): void; destroyed: boolean } };
 type PgQuery = { submit(connection: Protocol): void };
 type PgClient = {
   ref(): void; unref(): void;
@@ -59,7 +59,7 @@ export async function openPostgres(dir: string, options: PostgresOptions, signal
     } catch (error) { return failed(error, /^\s*commit\b/i.test(sql)); }
   };
   return {
-    get transaction() { return transaction; }, execute, destroy,
+    get transaction() { return transaction; }, get lost() { return !!disconnected || client.connection.stream.destroyed; }, execute, destroy,
     async describe(sql) {
       check();
       const query = new pg.Query({ text: sql, rowMode: "array", types });

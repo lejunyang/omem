@@ -29,12 +29,12 @@ export const IMPORT_PROGRESS_TABLE = "omem_import_progress";
 export const IMPORT_COMMAND = "omem setup database --import-sqlite";
 
 /** Source checkout: <root>/schema/postgres; built package: dist/src/kernel/db/sql-driver → <root>/schema/postgres. */
-export function schemaDir(): string {
-  for (const url of [new URL("../../../../schema/postgres/", import.meta.url), new URL("../../../../../schema/postgres/", import.meta.url)]) {
+export function schemaDir(backend: "postgres" | "mysql" = "postgres"): string {
+  for (const url of [new URL(`../../../../schema/${backend}/`, import.meta.url), new URL(`../../../../../schema/${backend}/`, import.meta.url)]) {
     const dir = fileURLToPath(url);
     if (existsSync(join(dir, "baseline.sql"))) return dir;
   }
-  throw new Error("这份 omem 里没有 PostgreSQL 基线脚本（schema/postgres/baseline.sql）");
+  throw new Error(`这份 omem 里没有 ${backend === "mysql" ? "MySQL" : "PostgreSQL"} 基线脚本（schema/${backend}/baseline.sql）`);
 }
 export function baselineVersion(dir = schemaDir()): number {
   const match = /SQLite 最终结构版本 (\d+)/.exec(readFileSync(join(dir, "baseline.sql"), "utf8").slice(0, 400));
@@ -96,11 +96,11 @@ export function checkSchemaVersion(state: SchemaState, required = requiredVersio
   checkModuleVersions(state.moduleVersions);
 }
 
-function checkModuleVersions(versions: Record<string, number>, allowOlder = false) {
+export function checkModuleVersions(versions: Record<string, number>, allowOlder = false, backend = "PostgreSQL") {
   for (const m of modules()) {
     const current = versions[m.id] ?? 0, required = m.migrations?.length ?? 0;
-    if (!allowOlder && current < required) throw new DatabaseVersionError(`PostgreSQL 模块 ${m.id} 的结构版本是 ${current}，这一版 omem 需要 ${required}`, MIGRATE_COMMAND);
-    if (current > required) throw new DatabaseVersionError(`PostgreSQL 模块 ${m.id} 的结构版本是 ${current}，比这一版 omem（${required}）新；先升级 omem`);
+    if (!allowOlder && current < required) throw new DatabaseVersionError(`${backend} 模块 ${m.id} 的结构版本是 ${current}，这一版 omem 需要 ${required}`, MIGRATE_COMMAND);
+    if (current > required) throw new DatabaseVersionError(`${backend} 模块 ${m.id} 的结构版本是 ${current}，比这一版 omem（${required}）新；先升级 omem`);
   }
 }
 

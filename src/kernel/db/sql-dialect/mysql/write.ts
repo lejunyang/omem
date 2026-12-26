@@ -91,6 +91,7 @@ export function writeSql(sql:string,known:Map<string,TableShape>): (Statement & 
     if (replace && table.triggers?.includes("delete")) return {error:"REPLACE 会额外触发删除触发器"};
     const values=top(p,into+2,"values");
     const query=values===p.length;
+    if (projection && query && (top(p,into+2,"from","union")<p.length)) return {error:"RETURNING 的来源查询可能有多行"};
     if (replace && query && top(p,into+2,"from")<p.length) return {error:"REPLACE 的来源查询可能有多行，数不出写了几行"};
     const cols=p[into+2]?.text==="(" ? splitArgs(p.slice(into+3,closing(p,into+2))).map(a=>key(a[0])) : table.columns;
     const end=values<p.length ? closing(p,values+1) : p.length;
@@ -181,10 +182,10 @@ export function writeSql(sql:string,known:Map<string,TableShape>): (Statement & 
     const pk=table.primaryKey.length===1 && !p.slice(set+1,where).some(t=>key(t)===table.primaryKey[0]) ? table.primaryKey[0] : rowid;
     const id=q(pk);
     const type=table.columnTypes?.[pk] ?? "bigint";
-    write.before={...statement(`${prefix} select ${del ? projection+",":""}${id} as __key from ${target}${extra} ${predicate} for update`),purpose:del?"rows":"keys"};
+    write.before={...statement(`${prefix} select ${del ? projection+",":""}${id} as __key from ${target}${extra} ${predicate} order by ${q(rowid)} for update`),purpose:del?"rows":"keys"};
     write.changes="locked";
     const ids=`${id} in (select k from ${native.json_table}($keys,'$[*]' columns(k ${type} path '$')) as _ids)`;
-    if(!del) write.after=statement(`select ${projection} from ${q(name)} where ${ids}`);
+    if(!del) write.after=statement(`select ${projection} from ${q(name)} where ${ids} order by ${q(rowid)}`);
     return done(body+" where "+ids);
   }
   // 1093：只隔离子查询里的目标表，保留相关条件对外层别名的引用。

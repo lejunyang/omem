@@ -1,5 +1,5 @@
 import { openSqliteFile, sqliteExec, all, exec, iterate, tx, dbAfter } from "../../core/db.ts";
-import { openPostgres } from "../../kernel/db/sql-driver/open.ts";
+import { openMysqlDb, openPostgres, selectedBackend } from "../../kernel/db/sql-driver/open.ts";
 import type { PostgresDriver } from "../../kernel/db/sql-driver/index.ts";
 import type { DatabaseTarget } from "../../kernel/db/database.ts";
 import { dirname, join } from "node:path";
@@ -7,14 +7,14 @@ import type { App } from "../../core/app.ts";
 import type { ReadJob } from "./read-process.ts";
 import type { VectorChange } from "./vectors/vectors.ts";
 
-// The service's database: the SQLite file read-only, or its own PostgreSQL connection (DatabaseTarget JSON).
-const postgres = process.argv[2].startsWith("{") ? JSON.parse(process.argv[2]) as DatabaseTarget : undefined;
-const home = postgres ? postgres.home : dirname(process.argv[2]);
+// The service's database: the SQLite file read-only, or its own external connection (DatabaseTarget JSON).
+const target = process.argv[2].startsWith("{") ? JSON.parse(process.argv[2]) as DatabaseTarget : undefined;
+const home = target ? target.home : dirname(process.argv[2]);
 // PostgreSQL: every transaction starts read-only, so SQL sent here cannot change data. The text query alone
 // runs in its own read-write transaction: it takes the index coordinator's share lock (FOR SHARE), and the
 // coordinator makes sure its state table exists.
-const pg = postgres ? await openPostgres(postgres.home, postgres, { readOnly: true }) : undefined;
-const db = pg ? pg.db : openSqliteFile(process.argv[2], { readOnly: true });
+const pg = target && selectedBackend(target) === "postgres" ? await openPostgres(target.home, target, { readOnly: true }) : undefined;
+const db = pg ? pg.db : target ? await openMysqlDb(home, target, { readOnly: true }) : openSqliteFile(process.argv[2], { readOnly: true });
 // Reuse one backend for text jobs only. Opening it on PostgreSQL must be inside readWrite.
 const indexApp = { home, db } as App;
 /**
@@ -79,7 +79,7 @@ async function peerRows(sql: string, limit: number) {
 // The vector lane holds the loaded matrices: it waits longer before giving their memory back.
 const idleMs = Number(process.argv[3]) || 300_000;
 process.removeAllListeners("warning");
-if (!postgres) await sqliteExec(db, "pragma query_only = on; pragma busy_timeout = 1000;");
+if (!target) await sqliteExec(db, "pragma query_only = on; pragma busy_timeout = 1000;");
 let modelKey = "";
 let idle: ReturnType<typeof setTimeout>;
 let queue = Promise.resolve();
@@ -114,6 +114,8 @@ process.on("message", (message: { id: number; job: ReadJob; deadline?: number; o
       return result;
     };
     try {
+      if (target && !pg && ["ask-vectors", "memory-vectors", "page-vectors", "finding-vectors", "search-uses", "prepare", "vector"].includes(job.op))
+        throw new Error("MySQL 还没接上向量检索");
       await bound(message.deadline);
       let result: unknown;
       if (job.op === "sql") result = await measure(`${job.stage ?? "read"}.sql`, async () => all(db, job.sql, ...job.params));

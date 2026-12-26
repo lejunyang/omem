@@ -237,6 +237,10 @@ omem 自己写的内容用什么语言，由配置文件里的 `language` 定，
 
 默认用 SQLite，不用管。资料很多、已有 PostgreSQL 时可以换过去。只有实例主人能改。
 
+用 SQLite 时，`omem db` 看数据库状态，`omem db vacuum` 收回删掉内容占的空间，收之前要停服务。
+
+#### PostgreSQL
+
 ```json
 {
   "database": {
@@ -271,7 +275,43 @@ omem service start
 - **全文排序**：`postgres.textRanking` 默认 **`auto`**，也可以指定 `ts_rank`、`bm25` 或 `pg_textsearch`。
 - **超时**：连接 `connectionTimeoutMillis` 默认 **5000**，单次操作 `deadlineMillis` 默认 **30000**，单位毫秒。
 
-用 SQLite 时，`omem db` 看数据库状态，`omem db vacuum` 收回删掉内容占的空间，收之前要停服务。
+#### MySQL（测试用）
+
+**全文和向量检索还没接上，请勿用于正式环境。** 现在可以在空库试用读写。从 SQLite 搬入要等后续版本。
+
+准备一个 MySQL 8.0.31 或更新版的空库，运行 `omem setup database` 选择 MySQL，或在配置里填写以下内容。
+
+```json
+{
+  "database": {
+    "backend": "mysql",
+    "mysql": {
+      "host": "db.example.com",
+      "port": 3306,
+      "database": "omem",
+      "user": "omem",
+      "ssl": true,
+      "connectionTimeoutMillis": 5000,
+      "deadlineMillis": 30000
+    }
+  }
+}
+```
+
+密码放进 `OMEM_MYSQL_PASSWORD`，或写进 `~/.omem/secrets/mysql.json`，内容为 `{"password":"…"}`，权限设为 `600`。`passwordEnv` 可以改密码变量名。连接串可放在 `OMEM_MYSQL_URL`，写进配置的 `connectionString` 必须去掉密码。
+
+`ssl` 打开 TLS，也可填写含 `ca`、`cert`、`key` 的对象。连接和单次查询的期限都按毫秒算，上例填的是默认值。
+
+```bash
+omem setup database --install-driver  # 把 mysql2 装到数据目录
+omem setup database --check           # 查看版本和权限，空库会提示初始化
+omem setup database --init            # 在空库建表
+omem setup database --check           # 确认结构完整
+```
+
+- 安装账号需要建表、建索引、建视图、建函数和触发器的权限。开启二进制日志时，按检查结果请管理员设置 `log_bin_trust_function_creators`。
+- 初始化中断后再运行 `--init`。程序先检查库里有哪些对象，发现外来表就停下，其余情况清理上次登记的对象后重建。
+- 升级时运行 `omem setup database --migrate`。中断后再运行一次，从上次完成的语句之后继续。服务启动时只核对版本。
 
 ### 诊断
 

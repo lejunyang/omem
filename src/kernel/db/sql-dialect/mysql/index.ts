@@ -57,6 +57,7 @@ export function mysqlTranslation(sql: string, known: Map<string,TableShape>): Tr
   if (p.at(-1)?.text === ";") p.pop();
 
   const w = (i: number) => word(p[i]);
+  if (w(0) === "explain") plan.columns = [];
   const src = querySources(p,known);
   if (p.some(t => /^(\w+_fts|chunks_vec|vec_chunks|bm25|fts5|match)$/.test(word(t)))) return fail("virtual-table","全文和向量查询交给专用适配");
   if (w(0)==="pragma") {

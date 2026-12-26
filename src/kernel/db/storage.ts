@@ -21,8 +21,9 @@ export async function storageStatus(app: App) {
 export function startStorageScan(app: App) {
   if (running) return running.done;
   // The scan reads the SQLite file itself (dbstat, free pages) from a child process.
-  if (dbBackend(app.db) === "postgres") {
-    lastError = "占用扫描按 SQLite 文件统计（dbstat、空闲页），当前数据库是 PostgreSQL，暂不支持；表的大小用数据库自己的工具看（pg_total_relation_size）";
+  const backend = dbBackend(app.db);
+  if (backend !== "sqlite") {
+    lastError = backend === "mysql" ? "占用扫描只支持 SQLite，当前数据库是 MySQL，表大小请查 information_schema.tables" : "占用扫描按 SQLite 文件统计（dbstat、空闲页），当前数据库是 PostgreSQL，暂不支持；表的大小用数据库自己的工具看（pg_total_relation_size）";
     return Promise.resolve();
   }
   const js = resolve(here, "storage-scan.js");
