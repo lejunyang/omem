@@ -209,7 +209,8 @@ export function mysqlTranslation(sql: string, known: Map<string,TableShape>): Tr
     }
     if (fn==="json_extract") {
       if (a.length!==2) return fail("json-path","只支持一个 JSON 路径");
-      const raw=`${native.json_extract}(${x},${y})`;
+      const doc=w(end+1)==="collate" && w(end+2)==="nocase" ? `nullif(${x},_utf8mb4'')` : x;
+      const raw=`${native.json_extract}(${doc},${y})`;
       if (alias) { plan.json.push(alias); replace(i,end,`cast(${raw} as char)`); continue; }
       if (w(i-1)==="by" && w(i-2)==="order" && !["is","=","!="].includes(w(end+1)||p[end+1]?.text)) {
         replace(i,end,jsonOperand(raw));
@@ -278,13 +279,27 @@ export function mysqlTranslation(sql: string, known: Map<string,TableShape>): Tr
     }
     if (op==="collate" && w(i+1)==="nocase") {
       const start=atomStart(p,i-1);
-      replace(start,i+1,fold(render(p.slice(start,i)))); i=start;continue;
+      const val=fold(render(p.slice(start,i))), sign=p[i+2]?.text;
+      if ([">=",">","<=","<"].includes(sign) && p[i+3]?.kind==="parameter") {
+        // 前缀相同的两个长地址仍要比较全文，边界不能排除前缀相等的行。
+        const bound=fold(p[i+3].text);
+        replace(start,i+3,`(left(${val},191) ${sign[0]}= left(${bound},191) and ${val} ${sign} ${bound})`);
+      } else replace(start,i+1,val);
+      i=start;continue;
     }
     if (!["like","glob","is","=","!=","<>",">","<",">=","<="].includes(op)) continue;
-    let right=i+1;
+    // SQLite 用一元 + 去掉列亲和性，前面已去掉符号。比较时要取到右边的整列。
+    const unary=p[i+1]?.text==="";
+    let right=i+(unary?2:1);
     let sign=op;
     if (op==="is") {
       const neg=w(right)==="not"; if(neg) right++;
+      // 函数索引以有无向量开头。MySQL 要把这个表达式和常量比较，才能按键查找。
+      if (w(right)==="null" && w(i-1)==="embedding" && refs(i-1).some(r=>r.table && ["chunks","memories","ask_vectors"].includes(r.table.name))) {
+        const start=atomStart(p,i-1);
+        replace(start,right,`((${render(p.slice(start,right+1))})=1)`);
+        i=start; continue;
+      }
       if (w(right)==="null" || ["true","false"].includes(w(right))) continue;
       const distinct=w(right)==="distinct";
       if (distinct) right+=2;
@@ -320,7 +335,10 @@ export function mysqlTranslation(sql: string, known: Map<string,TableShape>): Tr
       const j=(jl??jr)!, arg=jl?r:l, col=jl?rightCol:leftCol;
       const other=jl?p[right]:p[last], val=jl?l:r;
       const test=(x:string,y:string)=>jl ? compare(x,y):compare(y,x);
-      if (other.kind==="number" || other.kind==="string" || other.kind==="parameter" || col) {
+      if (jl && j.prefix && sign==="=" && unary && p[right+1]?.text==="." && !numeric.test(col ?? "")) {
+        // MySQL 的函数索引只认与常量比较的范围。先排除没有关联字段的行，再按完整 ID 连接。
+        value=`(${j.prefix}>=_utf8mb4'' and ${test(val,arg)})`;
+      } else if (other.kind==="number" || other.kind==="string" || other.kind==="parameter" || col) {
         const string=other.kind==="string" || col && !numeric.test(col);
         const param=other.kind==="parameter";
         const num=jsonNumber(j.raw);

@@ -7,7 +7,8 @@ import {
 } from "./sql-schema.ts";
 import { generateTriggers, updateEvents } from "./sql-mysql-triggers.ts";
 
-import { jsonIndexValue } from "../src/kernel/db/sql-dialect/mysql/json.ts";
+import { fold } from "../src/kernel/db/sql-dialect/mysql/functions.ts";
+import { jsonIndexValue, scalar } from "../src/kernel/db/sql-dialect/mysql/json.ts";
 const root = resolve(import.meta.dirname, "..");
 type Index = CheckTable["indexes"][number];
 const collation = "utf8mb4_0900_bin";
@@ -125,17 +126,30 @@ function indexes(table: CheckTable, defs: string[], lengths: Record<string, numb
       if (!digest) continue;
     }
     // 普通索引保留能放下的连续左侧列，只有无界文本用前缀。
-    const terms: string[] = [];
-    let bytes = 0;
+    // MySQL 的普通索引包含全表。向量状态统计先按有无向量取行，再按空间、状态等原来的键筛选。
+    const vector = ["chunks", "memories", "ask_vectors"].includes(table.name)
+      && ["space_id", "status"].includes(parts[0].name!) && condition?.match(/\bembedding is (?:not )?null\b/i)?.[0];
+    const terms: string[] = vector ? [`(${vector})`] : [];
+    let bytes = vector ? 4 : 0;
+    // 问法存成 JSON 文本，前两个字符足以定位空数组，原查询仍比较全文。
+    if (index.name === "pages_without_asks" || index.name === "memories_without_asks") {
+      terms.push('"asks"(2)');
+      bytes += 8;
+      if (table.name === "memories") { terms.push('"status"'); bytes += widths.fixed * 4; }
+    }
     for (const p of parts) {
       bytes += p.bytes;
       if (bytes > 3072 || terms.length === 16) break;
-      if (p.name) {
+      if (p.nocase) {
+        // 与查询一起只折叠 ASCII，保留 SQLite NOCASE 的顺序。
+        const value = p.name ? p.sql : p.expr.replace(/json_extract\(([^,]+),\s*('[^']+')\)/i,
+          (_, doc, path) => scalar(`json_extract(nullif(${q(doc)},_utf8mb4''),${path})`));
+        terms.push(`(left(${fold(value)},191))` + p.desc);
+      } else if (p.name) {
         const prefix = types[p.name] === "longtext" ? `(${p.width})` : "";
         terms.push(p.sql + prefix + p.desc);
       } else {
-        const col = p.nocase ? "utf8mb4_0900_as_ci" : collation;
-        terms.push((p.numeric ? `(${p.sql})` : `(${expression(p.expr, table, {width:p.width,collation:col})})`) + p.desc);
+        terms.push((p.numeric ? `(${p.sql})` : `(${expression(p.expr, table, {width:p.width,collation})})`) + p.desc);
       }
     }
     defs.push(`key ${q(index.name + (index.unique ? "_prefix" : ""))} (${terms})`);

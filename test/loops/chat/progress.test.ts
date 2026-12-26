@@ -6,7 +6,8 @@ import { createSpace } from "../../../src/core/spaces.ts";
 import { createUser, createApiToken, addMember } from "../../../src/core/users.ts";
 import { rmSync } from "node:fs";
 import { pgMode, testApp } from "../../helpers.ts";
-import { postgresPlan, sqlitePlan } from "../../db-backends.ts";
+import { mysqlMode } from "../../test-database.ts";
+import { mysqlPlan, postgresPlan, sqlitePlan } from "../../db-backends.ts";
 import { run } from "../../../src/core/db.ts";
 import { canReadRun } from "../../../src/kernel/identity/permissions.ts";
 import { addMaterials } from "../../../src/context/items/work/materials.ts";
@@ -376,15 +377,21 @@ describe("进度投影", () => {
   it("从事项找关联运行时按索引查子运行、续轮和用量", async () => {
     const { app, item, add } = await fixture();
     await add("code", "code", null, { itemId: item.id }, { reviewPlan: { checks: ["style"] } });
-    const prepare = vi.spyOn(app.db, "prepare");
+    const spy = vi.spyOn(await import("../../../src/core/db.ts"), "all");
     const code = (await itemProgress(app, item.id, owner)).find(v => v.kind === "code")!;
-    const queries = prepare.mock.calls.map(([sql]) => sql);
-    prepare.mockRestore();
+    const queries = spy.mock.calls.map(([, sql]) => sql);
+    spy.mockRestore();
     expect(code.rounds).toMatchObject([{ runId: "code" }]);
     const indexes = ["progress_board_item", "progress_tokens", "progress_review_checks", "progress_code_takeovers"];
     const used = queries.filter(q => q.includes("with recursive tree") || indexes.some(index => q.includes(index)));
     const params = (q: string) => Array((q.match(/\?/g) ?? []).length).fill("[]");
     const expected = ["runs_parent", "runs_continue_from", ...indexes];
+    if (mysqlMode) {
+      const plans = await seqFlatMap(used, async q => (await mysqlPlan(app.db, q, params(q)))!);
+      const keys = plans.flatMap(r => r.possible_keys?.split(",") ?? []);
+      for (const index of expected) expect(keys).toContain(index);
+      return;
+    }
     if (pgMode) {
       // PostgreSQL: runs and run_events sized like a real library's, nothing reads either table whole,
       // including the recursive walk over child runs and rounds.
