@@ -7,7 +7,7 @@ import { lastIngest } from "../intake/ingest-result.ts";
 import { readingDetails } from "../intake/reading.ts";
 import { supportsReadingTier } from "../intake/reading-tier.ts";
 import type { App } from "../../../core/app.ts";
-import { all, one, run, dbTurn } from "../../../core/db.ts";
+import { all, one, run, dbRead } from "../../../core/db.ts";
 import { HttpError } from "../../../core/util.ts";
 import { hiddenSourceIds, sourceReadable } from "../../../kernel/identity/visibility.ts";
 import { hiddenPrivate } from "../../../kernel/identity/visibility/private.ts";
@@ -24,7 +24,7 @@ import { closedClassOf, closedClassRules, requireContextOpen, requireOpenClass }
 
 export function registerSourceReadRoutes(server: FastifyInstance, app: App) {
   // The catalog of a space, one level at a time (sources/catalog.ts): counts and levels follow the filters.
-  server.get("/api/sources/tree", async (req) => dbTurn(async () => {
+  server.get("/api/sources/tree", async (req) => dbRead(async () => {
     // `fold=1` (the web tree): ignored sources are counted apart, lone knowledge-base pages share one folder.
     const o = q(z.object({ space: z.string(), node: z.string().default(""), kind: z.string().optional(), level: z.enum(LEVELS).optional(), q: z.string().optional(), fold: z.string().optional() }), req.query);
     if (!(await scopeFor(app, who(req), [o.space]) ?? [o.space]).includes(o.space)) throw new HttpError(403, `不能访问空间 ${o.space}`);
@@ -59,7 +59,7 @@ export function registerSourceReadRoutes(server: FastifyInstance, app: App) {
     const o = q(z.object({ space: z.string(), kind: z.string().optional(), q: z.string().optional() }), req.query);
     return listSourcePaths(app, { userId: who(req), spaceId: o.space, kind: o.kind, q: o.q });
   });
-  server.get("/api/sources/resolve", async (req) => dbTurn(async () => {
+  server.get("/api/sources/resolve", async (req) => dbRead(async () => {
     const o = q(z.object({ uri: z.string().min(1), space: z.string().optional() }), req.query);
     const [id] = await resolveSourceUris(app, [o]);
     if (!id || !await sourceReadable(app, who(req), id)) throw new HttpError(404, `找不到材料 ${o.uri}`);
@@ -96,7 +96,7 @@ export function registerSourceReadRoutes(server: FastifyInstance, app: App) {
     const { started } = await m.startCiteBackfill(app, o);
     return { started, ...await m.citeBackfillReport(app) };
   });
-  server.get("/api/sources/:id", async (req) => dbTurn(async () => {
+  server.get("/api/sources/:id", async (req) => dbRead(async () => {
     const id = (req.params as { id: string }).id;
     // `window`: that many lines to start with, a chat's latest and anything else's first.
     // `holder`: the material whose citation this is (page:…, mem:…, design:<id>@<版本>, finding:…): `cite` says where its passage is now (sources/cite-anchors.ts).

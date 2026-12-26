@@ -1,6 +1,6 @@
 import type { App } from "../../core/app.ts";
 import { all, one, dbTurnAtFirstQuery } from "../../core/db.ts";
-import { syncSpan } from "../../kernel/base/diagnostics/loop-monitor.ts";
+import { mark } from "../../kernel/base/diagnostics/loop-monitor.ts";
 import { effectiveLevel, LEVELS, NOTE_ACTIVE_SQL, nodeLevels, scheduleNodeLevels, scheduleNodeLevelsLater, sourceRow, type Level } from "./intake/attention.ts";
 import { type NodeKind, type CatalogNode, type CatalogRow, type Catalog, ROOT, type WikiRow, type WikiData, ROW_SQL, toRow, isWikiUri, nodeOrder, type Chat, type Ctx, addToChat, tokensOf, placeRow, branchOf, chatsOf } from "./catalog/placement.ts";
 import { addLeaves, addUncaptured, patchCatalog, patchNeedsWiki, sourcesUnder } from "./catalog/patch.ts";
@@ -297,15 +297,14 @@ async function sameSources(app: App, cat: Catalog) {
 }
 
 export async function buildCatalog(app: App, spaceId: string): Promise<Catalog> {
-  return syncSpan("目录树：整棵重建", async () => {
-    const t0 = performance.now();
-    const cat = await build(app, spaceId);
-    const ms = performance.now() - t0;
-    stats.builds++;
-    stats.buildMs += ms;
-    stats.buildMaxMs = Math.max(stats.buildMaxMs, Math.round(ms));
-    return cat;
-  });
+  mark("目录树：整棵重建");
+  const t0 = performance.now();
+  const cat = await build(app, spaceId);
+  const ms = performance.now() - t0;
+  stats.builds++;
+  stats.buildMs += ms;
+  stats.buildMaxMs = Math.max(stats.buildMaxMs, Math.round(ms));
+  return cat;
 }
 
 async function build(app: App, spaceId: string): Promise<Catalog> {

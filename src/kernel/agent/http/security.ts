@@ -5,7 +5,7 @@ import { sep } from "node:path";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
-import { tx, dbTurn, dbBegun } from "../../../core/db.ts";
+import { tx, dbTurn, dbBegun, dbRead } from "../../../core/db.ts";
 import { clearOperationFact, listOperationFacts, operationEffectSchema, operationFactSchema, operationPluginSchema, setOperationFact } from "../commands/operation-facts.ts";
 import { protectedCommandsSchema } from "../../base/protected-commands.ts";
 import { declaredPaths } from "../credentials/credential-registry.ts";
@@ -18,7 +18,7 @@ import { q, authOf, who } from "../../http/request.ts";
 
 export function registerSecurityRoutes(server: FastifyInstance, app: App) {
   // conformance: the sandbox conformance matrix's last result (agents/sandbox-conformance.ts) and whether it is of the current fingerprint.
-  server.get("/api/security/sandbox", async () => dbTurn(async () => ({ ...await (await import("../run/own-run.ts")).sandboxStatus(app),
+  server.get("/api/security/sandbox", async () => dbRead(async () => ({ ...await (await import("../run/own-run.ts")).sandboxStatus(app),
     conformance: await (await import("../sandbox/sandbox-conformance.ts")).conformanceStatus(app) })));
   server.post("/api/security/sandbox/conformance", async req => {
     const { namedReport, runConformance } = await import("../sandbox/sandbox-conformance.ts");

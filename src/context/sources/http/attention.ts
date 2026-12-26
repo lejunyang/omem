@@ -4,7 +4,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { addSourceNote, applyAttentionRulesToExisting, deleteAttentionRule, LEVEL_LABELS, LEVELS, levelCounts, levelOf, listAttentionRules, NOTE_KINDS, removeSourceNote, saveAttentionRule, selectSources, setAttention, setReadingTier, sourceFilter, sourceNotes, reviewQueue, reviewSourceNote, reviewNodeLevel, reviewLevelAudit } from "../intake/attention.ts";
 import type { App } from "../../../core/app.ts";
-import { tx, dbTurn } from "../../../core/db.ts";
+import { tx, dbRead } from "../../../core/db.ts";
 import { HttpError } from "../../../core/util.ts";
 import { hiddenSourceIds, setVisibility, sourceVisible, viewersOf } from "../../../kernel/identity/visibility.ts";
 import { OWNER, scopeFor } from "../../../core/users.ts";
@@ -45,7 +45,7 @@ export function registerSourceAttentionRoutes(server: FastifyInstance, app: App)
   });
 
   // How much a source matters (sources/attention.ts).
-  server.get("/api/sources/levels", async (req) => dbTurn(async () => {
+  server.get("/api/sources/levels", async (req) => dbRead(async () => {
     const o = q(z.object({ space: z.string().optional() }), req.query);
     return { counts: await levelCounts(app, await spacesWithCapability(app, who(req), "sources.view"), o.space), labels: LEVEL_LABELS };
   }));
@@ -86,7 +86,7 @@ export function registerSourceAttentionRoutes(server: FastifyInstance, app: App)
     return addSourceNote(app, { sourceId: (req.params as { id: string }).id, ...b, by: who(req) === OWNER ? "owner" : "member" });
   });
   // What waits for the owner: agents' notes and folder levels, by impact (sources/attention.ts reviewQueue).
-  server.get("/api/sources/review", async (req) => dbTurn(async () => {
+  server.get("/api/sources/review", async (req) => dbRead(async () => {
     const o = q(z.object({ space: z.string() }), req.query);
     if (!(await scopeFor(app, who(req), [o.space]) ?? [o.space]).includes(o.space)) throw new HttpError(403, `不能访问空间 ${o.space}`);
     const queue = await reviewQueue(app, o.space);

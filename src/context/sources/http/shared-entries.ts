@@ -1,4 +1,4 @@
-import { dbTurn } from "../../../core/db.ts";
+import { dbRead } from "../../../core/db.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
@@ -18,7 +18,7 @@ export function registerSharedEntryRoutes(server: FastifyInstance, app: App) {
     return { entries: await listEntries(app, who(req), b.space, b.limit) };
   });
   server.get("/api/source-entries/:id", async req => resolveEntry(app, who(req), q(id, req.params).id));
-  server.get("/api/source-entries/:id/text", async req => dbTurn(async () => {
+  server.get("/api/source-entries/:id/text", async req => dbRead(async () => {
     const r = q(z.object({ from: z.coerce.number().int().min(1).optional(), to: z.coerce.number().int().min(1).optional() }), req.query);
     return readEntry(app, who(req), q(id, req.params).id, r);
   }));

@@ -1,4 +1,4 @@
-import { dbTurn } from "../../../core/db.ts";
+import { dbRead } from "../../../core/db.ts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
@@ -50,7 +50,7 @@ export function registerTrackingRoutes(server: FastifyInstance, app: App, who: (
     await createGroup(app, await item(req), who(req));
     return itemGroups(app, await item(req), who(req));
   });
-  server.get("/api/tracking/:space", async req => dbTurn(async () => settings(space(req), who(req))));
+  server.get("/api/tracking/:space", async req => dbRead(async () => settings(space(req), who(req))));
   server.put("/api/tracking/:space", async req => {
     const id = space(req), patch = q(trackingPatch, req.body), chatId = patch.report?.chatId;
     if (chatId && chatId !== (await trackingOf(app, id)).report.chatId) await requireReportChat(app, id, who(req), chatId);

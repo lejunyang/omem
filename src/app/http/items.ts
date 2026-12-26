@@ -8,7 +8,7 @@ import { checkProviderEdit, configureTarget, decideProviderWrite, externalView, 
 import { itemProviders } from "../../kernel/modules/plugins/hooks/process-hooks.ts";
 import { itemFlowSummaries } from "../../loops/flows/http.ts";
 import type { App } from "../../core/app.ts";
-import { all, one, dbTurn } from "../../core/db.ts";
+import { all, one, dbRead } from "../../core/db.ts";
 import { getSpace } from "../../core/spaces.ts";
 import { HttpError } from "../../core/util.ts";
 import { sourceReadable } from "../../kernel/identity/visibility.ts";
@@ -191,7 +191,7 @@ function registerItemPageRoutes(server: FastifyInstance, app: App) {
   });
   // 需求 → 发现 → 方案 → 交付, read-only from the links already stored (items/chain.ts).
   server.get("/api/items/:id/chain", async (req) => (await import("../../context/items/work/chain.ts")).itemChain(app, (req.params as { id: string }).id, who(req)));
-  server.get("/api/items/:id", async (req) => dbTurn(async () => {
+  server.get("/api/items/:id", async (req) => dbRead(async () => {
     const id = (req.params as { id: string }).id;
     const item = await requireItem(app, id, who(req), "read");
     requireOpenClass("items", item, `读工作线 ${id}`);

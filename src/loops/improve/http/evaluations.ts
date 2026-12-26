@@ -1,5 +1,5 @@
 import { seqFilter } from "../../../core/seq.ts";
-import { dbTurn } from "../../../core/db.ts";
+import { dbRead } from "../../../core/db.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
@@ -10,7 +10,7 @@ import { q, who } from "../../../kernel/http/request.ts";
 
 export async function registerEvaluationRoutes(server: FastifyInstance, app: App) {
   // Nightly replay (agents/replay.ts): status, recent replays and their verdicts, run one by hand, adopt / ignore a suggestion.
-  server.get("/api/replays", async (req) => dbTurn(async () => {
+  server.get("/api/replays", async (req) => dbRead(async () => {
     const o = q(z.object({ limit: z.coerce.number().int().min(1).max(200).default(30) }), req.query ?? {});
     const m = await import("../replay.ts");
     const status = await m.replayStatus(app);
@@ -44,11 +44,11 @@ export async function registerEvaluationRoutes(server: FastifyInstance, app: App
   const evalRunId = z.string().regex(/^ev[0-9a-z]{6,40}$/);
   const evalSourceRunId = z.string().regex(/^r[0-9a-z]{6,40}$/);
   const evalRange = { scope: z.enum(["session", "turn"]).optional(), from: evalSourceRunId.optional(), to: evalSourceRunId.optional() };
-  server.get("/api/evals/status", async () => dbTurn(async () => {
+  server.get("/api/evals/status", async () => dbRead(async () => {
     const [{ evalStatus }, { collectStatus }] = await Promise.all([import("../evals/run.ts"), import("../evals/cases.ts")]);
     return { ...await evalStatus(app), lastCollect: await collectStatus(app) };
   }));
-  server.get("/api/evals/options", async (req) => dbTurn(async () => {
+  server.get("/api/evals/options", async (req) => dbRead(async () => {
     const userId = who(req);
     const [{ resolveRunProfile }, { roleHistory }, { listSkills }] = await Promise.all([import("../../../kernel/agent/run/runner.ts"), import("../../../kernel/agent/prompt/builtin-roles.ts"), import("../../../kernel/agent/prompt/specs.ts")]);
     const { backendAvailable } = await import("../../../kernel/agent/backends/availability.ts");

@@ -1,5 +1,5 @@
 import { seqFlatMap, seqMap } from "../../../core/seq.ts";
-import { dbTurn } from "../../../core/db.ts";
+import { dbTurn, dbRead } from "../../../core/db.ts";
 import { networkInterfacesView, networkPoliciesView, pollNetworkPolicies, refreshNetworkPolicies } from "../egress/network-policy.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -24,7 +24,7 @@ export async function registerAgentLoadRoutes(server: FastifyInstance, app: App)
   // Models in use now against their limits, and how each did in the last 7 days.
   // Network conditions are local owner settings; interface names and affected runs stay private.
   await networkPoliciesView(app);
-  server.get("/api/agents/network-policies", async (req) => dbTurn(async () => {
+  server.get("/api/agents/network-policies", async (req) => dbRead(async () => {
     ownerOnly(req);
     return { policies: app.config.agents.networkPolicies, states: await networkPoliciesView(app), interfaces: networkInterfacesView() };
   }));
@@ -44,7 +44,7 @@ export async function registerAgentLoadRoutes(server: FastifyInstance, app: App)
     if (!app.config.agents.networkPolicies.some((p) => p.id === id)) throw new HttpError(404, "没有这份网络条件");
     return { states: await refreshNetworkPolicies(app, id, true) };
   });
-  server.get("/api/agents/load", async (req) => dbTurn(async () => {
+  server.get("/api/agents/load", async (req) => dbRead(async () => {
     const c = await import("../backends/capacity.ts");
     if (who(req) !== OWNER) return { now: c.loadReport(app, who(req)), recent: await c.recentStats(app) };
     const q = await import("../accounts/quota.ts");

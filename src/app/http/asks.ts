@@ -6,7 +6,7 @@ import { addIgnoreRule } from "../../kernel/asks/notify-lessons.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
-import { all, one, dbTurn } from "../../core/db.ts";
+import { all, one, dbRead } from "../../core/db.ts";
 import { outletSettings } from "../../core/config.ts";
 import { HttpError } from "../../core/util.ts";
 import { canReadRun } from "../../kernel/identity/permissions.ts";
@@ -107,7 +107,7 @@ export function registerAskRoutes(server: FastifyInstance, app: App) {
   });
 
   server.get("/api/approvals/ladder", async req => seqMap([...new Set([...app.config.approvals.tools, ...(app.config.approvals.report ?? [])])], async (tool) => ({ tool, rung: toolAlwaysApproves(tool) ? "ask" : rungOf(app, tool), streak: await approvalStreak(app, tool, who(req)) })));
-  server.get("/api/notify/outlets", async req => dbTurn(async () => {
+  server.get("/api/notify/outlets", async req => dbRead(async () => {
     const { listOutlets } = await import("../../kernel/modules/plugins/services/notifier.ts");
     const { user } = q(z.object({ user: z.string().min(1).optional() }), req.query);
     return { outlets: await listOutlets(app, who(req), user) };

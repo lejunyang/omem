@@ -3,7 +3,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
-import { all, dbTurn } from "../../../core/db.ts";
+import { all, dbRead } from "../../../core/db.ts";
 import { who } from "../../../kernel/http/request.ts";
 
 export function registerDistillRoutes(server: FastifyInstance, app: App) {
@@ -16,7 +16,7 @@ export function registerDistillRoutes(server: FastifyInstance, app: App) {
     return { nominations: rows, backfill: await backfillProgress(app) };
   });
   // What was there before nominating existed (old lookups, judged tasks, work files): what it comes to, and the owner's go.
-  server.get("/api/distill/backlog", async () => dbTurn(async () => (await import("../distill.ts")).backlogEstimate(app)));
+  server.get("/api/distill/backlog", async () => dbRead(async () => (await import("../distill.ts")).backlogEstimate(app)));
   server.post("/api/distill/backlog", async (req) => {
     const { BACKLOG_PARTS, startBacklog, backlogEstimate } = await import("../distill.ts");
     const b = z.object({ start: z.array(z.enum(BACKLOG_PARTS)).min(1) }).parse(req.body ?? {});

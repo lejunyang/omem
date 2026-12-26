@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { all, apart, dbAfter, dbEvent, dbLater, exec, inTx, iterate, one, openDb, run, setKv, startDbThreads, stopDbThreads, tx, dbBegun, dbStart, dbTurn, withinTx, type Db } from "../../../src/core/db.ts";
+import { all, apart, dbAfter, dbEvent, dbLater, dbRead, exec, inTx, iterate, one, openDb, run, setKv, startDbThreads, stopDbThreads, tx, dbBegun, dbStart, dbTurn, withinTx, type Db } from "../../../src/core/db.ts";
 import { turnsIdle, turnWatch } from "../../../src/kernel/db/turn.ts";
 import { isDbBusy } from "../../../src/kernel/db/busy.ts";
 import { openSqliteFile } from "../../../src/kernel/db/sync.ts";
@@ -102,6 +102,39 @@ describe.each([["on threads", true], ["where it is asked", false]])("queries %s"
     expect(log.length).toBeGreaterThan(200);
   }, 60_000);
 
+  it("what only reads waits for nobody, and starts over in a turn when it comes to a write", async () => {
+    const said: string[] = [], left: Promise<unknown>[] = [];
+    let go!: () => void;
+    const gate = new Promise<void>((r) => (go = r));
+    await Promise.all([value(), value(), value()]); // the threads that read are up
+    // Somebody is at a run of writes; whoever only reads is through before that is over.
+    const writer = dbTurn(async () => { await add(); go(); for (let i = 0; i < 20; i++) await add(); said.push("writer"); });
+    await gate;
+    expect(await dbRead(async () => { await value(); await value(); said.push("reader"); return "seen"; })).toBe("seen");
+    await writer;
+    if (threads) expect(said).toEqual(["reader", "writer"]);
+    // Twenty that add one after having looked: each starts over and holds, whether it says so, swallows it or uses a transaction.
+    let tries = 0;
+    await Promise.all(Array.from({ length: 21 }, (_, i) => dbRead(async () => {
+      tries++;
+      const v = await value();
+      if (i % 3 === 0) await run(db, "update n set v = ? where id = 1", v + 1);
+      else if (i % 3 === 1) await run(db, "update n set v = ? where id = 1", v + 1).catch(() => {});
+      else await tx(db, () => run(db, "update n set v = ? where id = 1", v + 1));
+    })));
+    expect(await value()).toBe(42);
+    expect(tries).toBe(42);
+    // What it starts with a turn of its own writes, then and later, and does not make it start over.
+    tries = 0;
+    await dbRead(async () => { tries++; left.push(dbTurn(async () => { await add(); await later(5); await add(); }), (async () => { await later(5); await run(db, "update n set v = v + 10 where id = 1"); })()); await value(); });
+    await Promise.all(left);
+    expect(tries).toBe(1);
+    expect(await value()).toBe(54);
+    await expect(dbRead(async () => { await value(); throw new Error("no such page"); })).rejects.toThrow("no such page");
+    // In a turn already it is part of that.
+    expect(await dbTurn(() => dbRead(async () => { await add(); return value(); }))).toBe(55);
+  });
+
   it("an event nobody waits for says what went wrong and is over", async () => {
     const failed: unknown[] = [], was = turnWatch.failed;
     turnWatch.failed = (e) => failed.push((e as Error).message);
@@ -145,6 +178,22 @@ describe.each([["on threads", true], ["where it is asked", false]])("queries %s"
     expect(saw).toBe(12);
     await end;
     expect(await value()).toBe(13);
+  });
+
+  it("what was started and left running does not get in between later on", async () => {
+    const said: string[] = [], left: Promise<void>[] = [];
+    await dbTurn(async () => {
+      for (const who of ["a", "b", "c"]) left.push(dbTurn(async () => { await value(); said.push(who); await later(1); for (let i = 0; i < 3; i++) { await add(); said.push(who); await later(1); } }));
+      await value();
+      said.push("goes on");
+      await later(10);
+      // Back with a run of queries of its own: the ones it left running wait until it is through.
+      for (let i = 0; i < 30; i++) { await add(); said.push("mine"); }
+    });
+    await Promise.all(left);
+    expect(said.slice(0, 4)).toEqual(["a", "b", "c", "goes on"]);
+    expect(said.lastIndexOf("mine") - said.indexOf("mine")).toBe(29);
+    expect(await value()).toBe(39);
   });
 
   it("goes on by itself when who started it is done", async () => {

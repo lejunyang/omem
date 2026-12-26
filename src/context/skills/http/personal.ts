@@ -2,7 +2,7 @@ import { deletePersonalSkill, listPersonalSkills, mayOwnSkills, PERSONAL_SKILL_L
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
-import { all, dbTurn } from "../../../core/db.ts";
+import { all, dbRead } from "../../../core/db.ts";
 import { HttpError } from "../../../core/util.ts";
 import { q, who } from "../../../kernel/http/request.ts";
 
@@ -47,7 +47,7 @@ export function registerPersonalSkillRoutes(server: FastifyInstance, app: App) {
     return { raw: readPersonalSkillFile(app, who(req), req.params.name, path) };
   });
   // 数据页: who has skills of their own and how much they are used, what is worth offering to the team now, and what was offered.
-  server.get("/api/skills/personal-stats", async () => dbTurn(async () => {
+  server.get("/api/skills/personal-stats", async () => dbRead(async () => {
     const m = await import("../skill-promote.ts");
     const shares = await all<{ status: string; n: number }>(app.db, "select status, count(*) n from profile_proposals where kind = 'share' group by status");
     return { people: (await m.personalSkillStats(app)).filter((p) => p.skills > 0), hints: await m.promoteHints(app), shares: Object.fromEntries(shares.map((s) => [s.status, s.n])) };

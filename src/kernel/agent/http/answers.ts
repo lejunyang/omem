@@ -1,4 +1,4 @@
-import { dbTurn } from "../../../core/db.ts";
+import { dbRead } from "../../../core/db.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
@@ -33,7 +33,7 @@ export function registerAnswerRoutes(server: FastifyInstance, app: App) {
   server.delete("/api/answers/:kind/:id", async req => { const { kind, id } = q(at, req.params); return deleteAnswer(app, kind, id); });
   server.get("/api/answers/:kind/:id/history", async req => { const { kind, id } = q(at, req.params); return { history: answerHistory(app, kind, id) }; });
 
-  server.get("/api/me/answers", async req => dbTurn(async () => answerPreference(app, who(req))));
+  server.get("/api/me/answers", async req => dbRead(async () => answerPreference(app, who(req))));
   server.put("/api/me/answers", async req => saveAnswerPreference(app, who(req),
     q(z.strictObject({ audience: z.string().max(48).nullish(), extra: z.string().trim().max(500).optional() }), req.body)));
 }

@@ -13,9 +13,11 @@ import type { Db } from "./sync.ts";
  *   somebody else's) others get in, and its next query waits until they are through. So it never holds others up for
  *   longer than its own queries take, and two of them cannot wait for each other for ever.
  * - What comes round by itself later (a timer, an event) is on its own, and after it (dbAfter, dbEvent).
- * - A turn inside a turn is part of it. Several side by side take theirs one after the other, and the outer one's
- *   own next query comes after them: `void dbTurn(…)` has done its first stretch by then, as it always had.
+ * - A turn inside a turn is part of it for its first stretch, until it first waits for something else. Several side by
+ *   side take theirs one after the other, and the outer one's own next query comes after them: `void dbTurn(…)` has
+ *   done that stretch by then, as it always had. What it does later comes when nobody is at it, whoever started it.
  * - A write outside any turn is a turn of its own; a read outside waits for nobody.
+ * - What only shows something (dbRead) is outside; should it come to a write after all, it starts over in a turn.
  */
 export type OpenTx = { db: Db; id: number; parts: number };
 export class Turn {
@@ -29,6 +31,13 @@ export class Turn {
   line: { turn: Turn; go: () => void }[] = [];
   taking: Promise<void> | null = null;
   tx: OpenTx | null = null;
+  /** It has had its first stretch: from then on it is on its own, but for the transaction it was started in. */
+  loose = false;
+  /** Not a turn at all: the first try of a dbRead, which is not to write. */
+  reading: { wants: boolean; over: boolean } | null = null;
+  private readonly born: OpenTx | null;
+  /** Where it was started, for the service's log (turnWatch). */
+  readonly from: { stack?: string } | null = null;
   asked = 0;
   since = 0;
   /** What it last asked for: names it when it held others up. */
@@ -36,7 +45,12 @@ export class Turn {
   private checking = false;
   /** Told once its first stretch is done (dbBegun). */
   private begun: (() => void)[] | null = [];
-  constructor(parent: Turn | null) { this.parent = parent; }
+  constructor(parent: Turn | null) {
+    this.parent = parent; this.born = txOver(parent);
+    if (parent && turnWatch.seen) Error.captureStackTrace(this.from = {}, Turn);
+  }
+  /** Whose turn it needs to have its own. */
+  above(): Turn { return this.loose && !(this.born && txOver(this.parent) === this.born) ? root : within(this.parent); }
 
   first(): Promise<void> | undefined { return this.begun ? new Promise<void>((go) => { this.begun!.push(go); }) : undefined; }
   rested() { const told = this.begun; this.begun = null; for (const go of told ?? []) go(); }
@@ -48,20 +62,22 @@ export class Turn {
     soon(() => { this.checking = false; if (this.held && !this.busy) release(this); });
   }
 }
+/** The transaction open around it. */
+const txOver = (t: Turn | null | undefined): OpenTx | null => { for (; t; t = t.parent) if (t.tx) return t.tx; return null; };
 // The real one, whatever a test puts in its place.
 const soon = globalThis.setImmediate;
 const root = new Turn(null);
 root.held = true;
 const store = new AsyncLocalStorage<Turn | undefined>();
 
-export type TurnSeen = { waited: number; held: number; last: string };
+export type TurnSeen = { waited: number; held: number; last: string; from?: string };
 /** Told of every turn that is over or given up: the service's figures, and the load tests'. */
 export const turnWatch: { seen?: (t: TurnSeen) => void; failed: (e: unknown) => void } = {
   failed: (e) => console.error("[omem] 后写的一步没有做成：", e),
 };
 
 /** Who a turn is part of: not one that has ended and given it up. */
-const within = (t: Turn | null | undefined): Turn => { while (t?.parent && t.over && !t.held) t = t.parent; return t ?? root; };
+const within = (t: Turn | null | undefined): Turn => { while (t?.parent && t.over && !t.held) t = t.parent; return t && !t.reading ? t : root; };
 /** The turn this code runs in; null outside any. What a turn that is over left running is in whatever that one was part of. */
 export const currentTurn = (): Turn | null => { const t = within(store.getStore()); return t === root ? null : t; };
 
@@ -78,10 +94,11 @@ function next(parent: Turn) {
   const w = parent.line.shift();
   if (w) { hold(parent, w.turn); w.go(); }
 }
-const seen = (t: Turn) => turnWatch.seen?.({ waited: t.since - t.asked, held: performance.now() - t.since, last: t.last });
+const seen = (t: Turn) => turnWatch.seen?.({ waited: t.since - t.asked, held: performance.now() - t.since, last: t.last, get from() { return t.from?.stack; } });
 function release(t: Turn) {
   const parent = t.parent!;
   t.held = false;
+  t.loose = true;
   if (parent === root) seen(t);
   t.asked = 0;
   parent.child = null;
@@ -101,7 +118,7 @@ export const apart = <T>(fn: () => T): T => store.exit(fn);
 
 /** Without waiting, when nobody is in the way. */
 function takeNow(t: Turn): boolean {
-  const parent = (t.parent = within(t.parent));
+  const parent = (t.parent = t.above());
   if (!parent.held && (parent.taking || !takeNow(parent))) return false;
   if (parent.child) return false;
   parent.busy++;
@@ -110,7 +127,7 @@ function takeNow(t: Turn): boolean {
 }
 async function take(t: Turn): Promise<void> {
   for (;;) {
-    const parent = (t.parent = within(t.parent));
+    const parent = (t.parent = t.above());
     if (!parent.held) { await ensure(parent); continue; }
     parent.busy++;
     if (!parent.child) { hold(parent, t); return; }
@@ -209,8 +226,31 @@ export async function inTurn<T>(t: Turn, name: string, send: () => Promise<T>): 
 
 /** The transaction this code runs in, if it is on `db`. */
 export function openTxOf(db: Db): OpenTx | null {
-  for (let t: Turn | null | undefined = store.getStore(); t; t = t.parent) if (t.tx) return t.tx.db === db ? t.tx : null;
-  return null;
+  const tx = txOver(store.getStore());
+  return tx?.db === db ? tx : null;
+}
+/**
+ * What only shows something, a page above all: it neither waits for those who write nor keeps them waiting. Some write in
+ * passing now and then (a mark that was missing, a guess that is settled). What was read up to there may no longer hold
+ * by then, so it is given up and runs again, in a turn. For what may be done twice up to its first write, therefore, and
+ * has not answered anybody by then. What it starts with a turn of its own is none of this.
+ */
+export async function dbRead<T>(fn: () => T | Promise<T>): Promise<T> {
+  if (currentTurn()) return fn();
+  const first = new Turn(null), reading: NonNullable<Turn["reading"]> = (first.reading = { wants: false, over: false });
+  const done = await store.run(first, async () => fn()).then((value) => ({ value }), (error: unknown) => ({ error }));
+  reading.over = true;
+  // Also when it swallowed the refusal and went on without having written.
+  if (reading.wants) return dbTurn(fn);
+  if ("error" in done) throw done.error;
+  return done.value;
+}
+/** Before a write outside any turn: refused in the first try of a dbRead. */
+export function mayWrite() {
+  const r = store.getStore()?.reading;
+  if (!r || r.over) return;
+  r.wants = true;
+  throw new Error("只读的一段要写库：占住这一轮再来一遍");
 }
 /** Tests: whether anybody has or waits for a turn. */
 export const turnsIdle = () => !root.child && !root.line.length;

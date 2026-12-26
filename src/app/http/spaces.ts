@@ -1,11 +1,10 @@
-import { seqMap } from "../../core/seq.ts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { cloneRepository, initRepository } from "../../kernel/base/repositories.ts";
 import { scheduleSpaceSync } from "../../kernel/agent/jobs.ts";
 import type { App } from "../../core/app.ts";
 import { all } from "../../core/db.ts";
-import { createSpace, deleteSpace, findSpace, getSpace, listSpaces, spaceContent, relatedSpaces, relateSpaces, repositoryParent, setSpaceParent, unrelateSpaces, updateSpace } from "../../core/spaces.ts";
+import { createSpace, deleteSpace, findSpace, getSpace, listSpaces, spaceContent, relatedSpaces, relatedSpacesOfAll, relateSpaces, repositoryParent, setSpaceParent, unrelateSpaces, updateSpace } from "../../core/spaces.ts";
 import { HttpError, slugify } from "../../core/util.ts";
 import { spaceSettings } from "../../kernel/config/setting-levels.ts";
 import { can, requirePerm } from "../../kernel/identity/permissions.ts";
@@ -21,8 +20,9 @@ export function registerSpaceRoutes(server: FastifyInstance, app: App) {
     const counts = new Map((await all<{ space_id: string; n: number }>(app.db, "select space_id, count(*) n from sources where deleted_at is null group by space_id")).map((r) => [r.space_id, r.n]));
     const pages = new Map((await all<{ space_id: string; n: number }>(app.db, "select space_id, count(*) n from pages group by space_id")).map((r) => [r.space_id, r.n]));
     const allowed = await accessibleSpaces(app, who(req));
-    return seqMap((await listSpaces(app))
-      .filter((s) => allowed === null || allowed.includes(s.id)), async (s) => ({ ...spaceView(s, req), sources: counts.get(s.id) ?? 0, pages: pages.get(s.id) ?? 0, related: (await relatedSpaces(app, s.id)).filter((r) => allowed === null || allowed.includes(r.space)) }));
+    const related = await relatedSpacesOfAll(app);
+    return (await listSpaces(app)).filter((s) => allowed === null || allowed.includes(s.id))
+      .map((s) => ({ ...spaceView(s, req), sources: counts.get(s.id) ?? 0, pages: pages.get(s.id) ?? 0, related: (related.get(s.id) ?? []).filter((r) => allowed === null || allowed.includes(r.space)) }));
   });
   // Related spaces: the owner adds or removes; removing one an agent added keeps it from coming back.
   server.post("/api/spaces/:id/related", async (req) => {

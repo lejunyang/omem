@@ -4,7 +4,7 @@ import { spacesWithCapability } from "../../kernel/identity/capabilities.ts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
-import { all, one, dbTurn } from "../../core/db.ts";
+import { all, one, dbRead } from "../../core/db.ts";
 import { findSpace } from "../../core/spaces.ts";
 import { accessibleSpaces, canWrite, OWNER } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
@@ -74,7 +74,7 @@ export function registerDesignRoutes(server: FastifyInstance, app: App, who: (re
     };
   });
 
-  server.get("/api/designs/:id/diff", async (req) => dbTurn(async () => {
+  server.get("/api/designs/:id/diff", async (req) => dbRead(async () => {
     const o = parse(z.object({ decision: z.string().min(1) }), req.query);
     const design = await visible(req, (req.params as { id: string }).id);
     const result = await designDiff(app, design, o.decision, await runAudience(app, who(req), "code.review.view"));

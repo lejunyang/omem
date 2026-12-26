@@ -1,4 +1,4 @@
-import { dbTurn } from "../../core/db.ts";
+import { dbTurn, dbRead } from "../../core/db.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
@@ -10,7 +10,7 @@ import { sectionList, sectionParams } from "./filters.ts";
 
 export function registerInsightRoutes(server: FastifyInstance, app: App) {
   // `sections=a,b`: only those are counted; a section's own filters come as `<section>.<key>` (filters.ts).
-  server.get("/api/insights", async (req) => dbTurn(async () => {
+  server.get("/api/insights", async (req) => dbRead(async () => {
     const { insights, insightFilters, readAhead } = await import("./insights.ts");
     const query = req.query as Record<string, unknown>;
     const filters = q(insightFilters, req.query), sections = sectionList(query.sections);
@@ -23,7 +23,7 @@ export function registerInsightRoutes(server: FastifyInstance, app: App) {
     return usageStats(app, who(req), q(usageQuery, req.query));
   });
   // The page's first read: the sections in order, their groups and own filters, the key numbers, the filters' choices.
-  server.get("/api/insights/overview", async (req) => dbTurn(async () => {
+  server.get("/api/insights/overview", async (req) => dbRead(async () => {
     const { insightsOverview, insightFilters } = await import("./insights.ts");
     return insightsOverview(app, who(req), q(insightFilters, req.query));
   }));
@@ -59,14 +59,14 @@ export function registerInsightRoutes(server: FastifyInstance, app: App) {
     const f = normalizeFilters(app, q(insightFilters.pick({ from: true, to: true, space: true }), req.query));
     return knowledgeGaps(app, { from: f.start, to: f.end, spaceId: f.space });
   });
-  server.get("/api/insights/records", async (req) => dbTurn(async () => {
+  server.get("/api/insights/records", async (req) => dbRead(async () => {
     const { insightRecords, insightFilters, readAhead } = await import("./insights.ts");
     const o = q(insightFilters.extend({ metric: z.string().max(800), offset: z.coerce.number().int().min(0).default(0) }), req.query);
     await readAhead(app, who(req), o, [o.metric.split(":")[0]]);
     return insightRecords(app, who(req), o, o.metric, o.offset, sectionParams(req.query));
   }));
   // One number taken apart for the data page's drawer: by day, by scene / agent / space / model / who / where, and its records.
-  server.get("/api/insights/breakdown", async (req) => dbTurn(async () => {
+  server.get("/api/insights/breakdown", async (req) => dbRead(async () => {
     const { insightBreakdown, insightFilters, readAhead } = await import("./insights.ts");
     const o = q(insightFilters.extend({
       metric: z.string().max(800), offset: z.coerce.number().int().min(0).default(0), q: z.string().max(200).optional(),

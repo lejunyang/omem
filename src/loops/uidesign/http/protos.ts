@@ -2,7 +2,7 @@ import { seqMap } from "../../../core/seq.ts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
-import { one, dbTurn } from "../../../core/db.ts";
+import { one, dbRead } from "../../../core/db.ts";
 import { accessibleSpaces, canWrite, nameForOthers, OWNER } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
@@ -69,7 +69,7 @@ export function registerUiDesignProtoRoutes(server: FastifyInstance, app: App, w
     }), req.query);
     return seqMap(await listProtos(app, who(req), { spaceId: q.space, status: q.status, limit: q.limit }), (p) => forWeb(p, who(req)));
   });
-  server.get("/api/uidesign/protos/:id", async (req) => dbTurn(async () => {
+  server.get("/api/uidesign/protos/:id", async (req) => dbRead(async () => {
     await readProto(app, who(req), id(req));
     await settleProtoPromotion(app, id(req));
     return view(req);

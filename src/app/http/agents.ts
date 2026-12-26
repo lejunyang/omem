@@ -1,4 +1,4 @@
-import { dbTurn } from "../../core/db.ts";
+import { dbRead } from "../../core/db.ts";
 import { seqMap } from "../../core/seq.ts";
 import { ROLE_TOOLS, TOOL_GROUPS } from "../../agents/tool-help.ts";
 import { existsSync } from "node:fs";
@@ -70,7 +70,7 @@ export function registerAgentSpecRoutes(server: FastifyInstance, app: App) {
     return canReadProfileDetails(who(req)) ? roles : roles.map(({ name, description, group }) => ({ name, description, group }));
   });
   // What a profile form offers: backends, omem tools (and which write), the default tool set of a spec.
-  server.get("/api/profile-options", async (req) => dbTurn(async () => {
+  server.get("/api/profile-options", async (req) => dbRead(async () => {
     const userId = who(req);
     const profiles = await listAgentProfiles(app, userId);
     return {
@@ -85,7 +85,7 @@ export function registerAgentSpecRoutes(server: FastifyInstance, app: App) {
       defaultTools: DEFAULT_SPEC_TOOLS,
     };
   }));
-  server.get("/api/roles/:name", async (req) => dbTurn(async () => {
+  server.get("/api/roles/:name", async (req) => dbRead(async () => {
     const name = (req.params as { name: string }).name;
     if (!isBuiltinRole(name)) throw new HttpError(404, `没有内置角色 ${name}`);
     const r = loadRole(name, app);
@@ -202,7 +202,7 @@ export function registerAgentCatalogRoutes(server: FastifyInstance, app: App) {
   // The npm adapter behind an ACP backend (src/kernel/agent/backends/adapter.ts), or the version a backend added from the
   // ACP registry was added at (agents/registry-update.ts): installed and newest version, and the install or
   // upgrade job running in the background (`?quick=1` skips asking for the newest version).
-  server.get("/api/agents/:id/adapter", async (req) => dbTurn(async () => {
+  server.get("/api/agents/:id/adapter", async (req) => dbRead(async () => {
     const { adapterStatus, hasAdapter, adapterJob, canInstall } = await import("../../kernel/agent/backends/adapter.ts");
     const id = (req.params as { id: string }).id;
     const owner = who(req) === OWNER;
@@ -223,7 +223,7 @@ export function registerAgentCatalogRoutes(server: FastifyInstance, app: App) {
   });
   // This machine's own login to a backend (agents/machine-login.ts): state, start, the pasted code, cancel.
   // `:id` is the account backend (an ACP agent and its CLI fallback share it). Owner only (route rules).
-  server.get("/api/agents/:id/machine-login", async (req) => dbTurn(async () => {
+  server.get("/api/agents/:id/machine-login", async (req) => dbRead(async () => {
     const m = await import("../../kernel/agent/accounts/machine-login.ts");
     const id = (req.params as { id: string }).id;
     return (req.query as { check?: string }).check ? m.checkMachineLogin(app, id) : m.machineLogin(app, id);
@@ -268,7 +268,7 @@ export function registerAgentCatalogRoutes(server: FastifyInstance, app: App) {
   });
 
   // Official ACP registry: agents beyond the built-in catalog, runnable via npx / uvx / a downloaded binary.
-  server.get("/api/agent-registry", async (req) => dbTurn(async () => {
+  server.get("/api/agent-registry", async (req) => dbRead(async () => {
     const { fetchRegistry, registryOptions } = await import("../../kernel/agent/backends/catalog.ts");
     const { registryAlias } = await import("../../setup.ts");
     const have = new Set((await listAgentProfiles(app, who(req))).filter((p) => p.installed).map((p) => p.id));
