@@ -3,8 +3,8 @@ import { answerAsk, listAsks } from "../../../../src/kernel/asks/asks.ts";
 import { gateOperation } from "../../../../src/kernel/agent/commands/command-gate.ts";
 import { saveOperationRules } from "../../../../src/kernel/agent/commands/operation-policy.ts";
 import type { ToolContext } from "../../../../src/kernel/tools/context.ts";
-import { run } from "../../../../src/core/db.ts";
-import { testApp } from "../../../helpers.ts";
+import { dbTurn, run } from "../../../../src/core/db.ts";
+import { until, testApp } from "../../../helpers.ts";
 
 async function fixture() {
   const app = await testApp();
@@ -12,8 +12,10 @@ async function fixture() {
   await run(app.db,"insert into runs(id,kind,status,title,input,created_at) values('rtest','ask','running','test','{}',?)",new Date().toISOString());
   const ctx: ToolContext = {userId: "owner", app,runId:"rtest",spaceId:"personal",spaces:null,tools:null,actor:"agent"};
   const invoke = (cwd="/a", member="owner", argv=["write"]) => gateOperation(app,{...ctx,userId:member},{kind:"command",executable:"acme",argv,cwd});
-  const ask = async () => {
-    await new Promise(r => setTimeout(r,20));
+  const listeners = app.events.listenerCount("outlet-close");
+  const ask = async (waiting = 1) => {
+    // 每个 answerOf 订阅一次关闭事件。两次请求都在等同一张卡后才批准。
+    await until(() => app.events.listenerCount("outlet-close") === listeners + waiting);
     return (await listAsks(app,{status:"pending"}))[0]!;
   };
   return {app,ctx,rule:rule!,invoke,ask};
@@ -44,8 +46,8 @@ it("limits rule-wide approval to the live run and refuses wider choices for anot
 });
 it("persists only the approved rule and consumes competing once requests atomically", async () => {
   const {app,invoke,ask} = await fixture();
-  const pair = [invoke(),invoke()];
-  await answerAsk(app,(await ask()).id,{approved:true,by:"owner",choice:0});
+  const pair = [dbTurn(() => invoke()), dbTurn(() => invoke())];
+  await answerAsk(app,(await ask(2)).id,{approved:true,by:"owner",choice:0});
   expect((await Promise.all(pair)).map(v=>v.decision).sort()).toEqual(["allow","deny"]);
   const next = invoke();
   await answerAsk(app,(await ask()).id,{approved:true,by:"owner",choice:2});
@@ -58,8 +60,8 @@ it("reserves once for a single ACP prompt and atomically consumes only at its wr
   const op = { kind: "command" as const, executable: "acme", argv: ["write"], cwd: "/a" };
   const check = (stage: "before-wrapper" | "wrapper", commandTurn: string) =>
     gateOperation(app, { ...ctx, commandTurn }, op, { stage });
-  const pair = [check("before-wrapper", "original"), check("before-wrapper", "original")];
-  await answerAsk(app, (await ask()).id, { approved: true, by: "owner", choice: 0 });
+  const pair = [dbTurn(() => check("before-wrapper", "original")), dbTurn(() => check("before-wrapper", "original"))];
+  await answerAsk(app, (await ask(2)).id, { approved: true, by: "owner", choice: 0 });
   expect((await Promise.all(pair)).map(r => r.decision).sort()).toEqual(["allow", "deny"]);
   expect((await check("wrapper", "next")).decision).toBe("pending");
   expect((await Promise.all([check("wrapper", "original"), check("wrapper", "original")]))
