@@ -6,6 +6,7 @@ import { classIds, internalKinds, runClass, runClasses } from "../../../../src/k
 import { categoryCatalog, taskOrigin, resolveCategory } from "../../../../src/kernel/agent/ai/categories.ts";
 import { moveOldSettings, saveConfig, loadConfig } from "../../../../src/core/config.ts";
 import { policySchema } from "../../../../src/kernel/agent/ai/ai-policy-schema.ts";
+import { quickRoleAI } from "../../../../src/kernel/agent/backends/quick-role-ai.ts";
 import { chooseAI } from "../../../../src/kernel/agent/backends/choose-ai.ts";
 import { declarePluginBackends } from "../../../../src/kernel/agent/backends/catalog.ts";
 import { groupPick, inHours, matchesSelector, policyReason, policyScope } from "../../../../src/kernel/agent/prompt/ai-policy.ts";
@@ -230,6 +231,32 @@ it("后端按 Agent 程序认，没指定模型时只用已知的默认模型族
   expect(matchesSelector("model:gemini", { id: "unknown-gemini-wrapper" })).toBe(false);
   expect(matchesSelector("model:gemini", { id: "antigravity-acp", model: "custom-model" })).toBe(false);
 });
+it("帮你回复优先用角色绑定的组，受类别限制，组里都不能用时退回角色默认", async () => {
+  const app = await testApp();
+  try {
+    const a = app.config.agents;
+    a.profiles.push(profile("base", "regular"), profile("first", "mini"), profile("second", "mini"));
+    a.roles["first-look"] = "base";
+    a.roleGroups["first-look"] = "quick";
+    a.groups.push({ id: "quick", name: "快看", items: [{ profile: "first" }, { profile: "second", model: "fast", effort: "high" }] });
+    a.policy = policySchema.parse({ classes: { watch: { deny: ["ai:first"] } } });
+    expect(await quickRoleAI(app, "first-look", "owner")).toMatchObject({ profileId: "second", model: "fast", effort: "high" });
+    a.disabled.second = {};
+    expect(await quickRoleAI(app, "first-look", "owner")).toMatchObject({ profileId: "base" });
+  } finally { app.db.close(); }
+});
+
+it("前台回应选省组时使用前台运行所属的类别", async () => {
+  const app = await testApp();
+  try {
+    const a = app.config.agents;
+    a.profiles.push(profile("first", "mini"), profile("second", "mini"));
+    a.groups.find(g => g.id === "cheap")!.items = [{ profile: "first" }, { profile: "second" }];
+    a.policy = policySchema.parse({ assign: { front: "background" }, classes: { background: { deny: ["ai:first"] } } });
+    expect(await quickRoleAI(app, "front-desk", "owner")).toMatchObject({ profileId: "second" });
+  } finally { app.db.close(); }
+});
+
 it("角色用一个 AI 组：额度明确充足才用标了 quota 的项，同档的几个挑空位多的，其余排在换后端的前面", async () => {
   const app = await testApp();
   const strong = { ...profile("strongcli", "big"), source: "claude" }, a = profile("alpha", "sol"), b = profile("beta", "sol"), c = profile("gamma", "astra");

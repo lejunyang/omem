@@ -39,13 +39,14 @@
 
 运行种类 `first-look`（`src/kernel/agent/first-look/first-look.ts` 的 `firstLookRun`），角色 `first-look`（`src/loops/rules/roles/first-look.md`）：只读工具（`search`、`scan`、`read_source`、`read_page`、`recall`、`read_conversation`），必须用交结果的 `first_look_outcome(outcome, text, evidence?, next?)` 结束（在 `ROLE_TOOLS` 里，只给这个角色）。
 
-**选哪个 AI**（`firstLookAI`）：
+**快模型的选择顺序**（`firstLookAI`）
 
-1. 本人在设置里给角色 `first-look` 指定了后端或模型（`agents.roles` / `agents.roleModels`）：用它；
-2. 否则有便宜档 `agents.tiers.cheap`：用它，effort 取 `low`（后端没有 `low` 时用档上写的，再没有用它最低的一档）；
-3. 否则默认后端，用它最低的 effort。
+1. 角色绑了 AI 组（`agents.roleGroups`）时，先从组里挑符合本次任务规则、能用的 AI，沿用组里的模型和思考强度。
+2. 组里没有合适的，或没绑组，再看给角色指定的后端和模型（`agents.roles`、`agents.roleModels`）。
+3. 角色没有指定 AI 时，从省组（`cheap`）里挑。思考强度优先用 `low`，不支持时用组里写的，没写就用最低档。
+4. 省组也没有合适的，就用默认后端的最低档。
 
-**时间**：90 秒（`FIRST_LOOK_BUDGET_MS`）。超时、出错、没交结论都按 `escalate` 处理（`by: "host"`），这种结论不发到群里，只告诉本人。
+快模型有 **90 秒**（`FIRST_LOOK_BUDGET_MS`）。超时或出错前已经交了结论，仍用这份结论。没有交结论时按 `escalate` 处理（`by: "host"`），不发第一条。后续处理和每天的上限见下表。
 
 **`quiet`**：快模型判断没有要答的、本人也不用知道时交它（`text` 一句写为什么）。宿主不发第一条（`stages.first.to` 为 `none`，原因“帮你回复认为不用处理”），不起深查，处理记录记 `ignored`；关注里这几条同样从这一批拿走，会话里留一条“看过这几条，不用处理”。持续跟进照常跟这一次。加它之前，“不用回”只能当 `answered` 交，结论写着“无需回复”的卡片照样发给本人。
 
