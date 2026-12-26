@@ -306,8 +306,9 @@ export function registerToolRoutes(server: FastifyInstance, app: App) {
           const loan = await credentialExecution(ctx, entry, b.args, live, controller.signal, !!b.stream, b.cwd, b.retryDenied, b.retryUnknown);
           if (!await live()) return { decision: "deny", message: "运行或操作规则已变化，请重新执行" };
           if (loan && "decision" in loan && loan.decision === "deny") return { decision: loan.decision, message: loan.message };
-          const retryRead = ctx.userId !== OWNER && (app.config.credentials.lending !== "off" && !!await lendResource(ctx, entry, b.args, b.cwd) ||
-            ownerFallback(app, ctx) && (await readOnlyCall(ctx, entry, b.args, b.cwd)).read);
+          const mode = app.config.credentials.lending;
+          const retryRead = mode !== "off" && (mode === "auto" || ctx.userId !== OWNER) && !!await lendResource(ctx, entry, b.args, b.cwd) ||
+            ownerFallback(app, ctx) && (await readOnlyCall(ctx, entry, b.args, b.cwd)).read;
           // His own login in the run's executor: the wrapper reports the outcome, which counts as his.
           if (loan && "executor" in loan) return { ...decision, report: true, retryRead, permit: await allowed() };
           const execution = loan && "execution" in loan ? loan.execution : undefined;
@@ -358,7 +359,7 @@ export function registerToolRoutes(server: FastifyInstance, app: App) {
     if (result.reason !== "denied" || app.config.credentials.lending === "off" || (await import("../../loops/rules/run-as.ts")).actingAs(ctx.runId)) return result;
     const entry = credentialCommand(call.command, call.args);
     if (!entry || !await lendResource(ctx, entry, call.args, call.cwd)) return result;
-    return requester === OWNER
+    return requester === OWNER && app.config.credentials.lending !== "auto"
       ? { ...result, notice: "需要继续查时，可原样再运行一次；omem 会按设置尝试借用有权限的登录。" }
       : { ...result, retryDenied: true };
   });

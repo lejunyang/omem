@@ -420,7 +420,8 @@ function emit(fd, bytes) {
 }
 async function finishOutcome(code, output) {
   // A success too when omem asked (a report about this command waits for proof that it was right).
-  const streams = held ? {
+  // Only an unclassified nonzero exit can need the original streams for a fallback.
+  const streams = held && code !== 0 ? {
     stdout: Buffer.concat(held.filter(([fd]) => fd === 1).map(([, bytes]) => bytes)).toString("base64"),
     stderr: Buffer.concat(held.filter(([fd]) => fd === 2).map(([, bytes]) => bytes)).toString("base64"),
   } : undefined;
