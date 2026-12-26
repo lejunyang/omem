@@ -175,6 +175,15 @@ describe("渠道注册表", async () => {
     expect(await reach(app, "u-nobody")).toBeNull();
   });
 
+  it("长消息分段不会把表情或生僻字拆成两半", async () => {
+    const { inst, sent } = textChannel(app, "fake-unicode", { maxLength: 4 });
+    register(app, inst);
+    const text = "资料见📚和𠀀字";
+    await sendTo(app, { channel: inst.id, chatId: "room", kind: "group" }, text);
+    expect(sent.map((s) => s.text)).toEqual(["资料见", "📚和", "𠀀字"]);
+    expect(sent.map((s) => Buffer.from(s.text).toString()).join("")).toBe(text);
+  });
+
   it("clearChannels 清空后能恢复，原来的撤销函数照样有效", async () => {
     const { inst, sent } = textChannel(app, "fake-reset", { owner: "owner-r" });
     const undo = register(app, inst);
