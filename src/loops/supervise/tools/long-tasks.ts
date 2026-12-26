@@ -6,6 +6,8 @@ import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { runThread, space, inScope, writeSpace } from "../../../kernel/tools/scope.ts";
 import { getLongTask, longTaskInThread, startLongTaskSchema, startLongTask, changeLongTask } from "../long-tasks.ts";
 import { canWrite } from "../../../core/users.ts";
+import { readersFor } from "../../../kernel/identity/run-subjects.ts";
+import { findItem } from "../../../context/items/store.ts";
 import { itemAccess } from "../../../context/items/access.ts";
 import { findThread } from "../../../kernel/agent/session/threads.ts";
 import { longTaskText } from "../supervisor-command.ts";
@@ -29,7 +31,15 @@ async function supervisorTask(ctx: ToolContext, id: string | undefined, write: b
   const thread = await runThread(ctx);
   const task = id ? await getLongTask(ctx.app, id) : thread ? await longTaskInThread(ctx.app, thread) : null;
   const user = ctx.userId;
-  if (!task || !await itemAccess(ctx.app, user, task, "read")) throw new HttpError(404, "找不到长任务；在其他会话请传 task_id");
+  const missing = () => new HttpError(404, "找不到长任务；在其他会话请传 task_id");
+  if (!task || !await itemAccess(ctx.app, user, task, "read")) throw missing();
+  const member = readersFor(ctx)[1];
+  if (!write && member) {
+    // A task row carries the goal, but only the linked item carries its private flag.
+    const item = await findItem(ctx.app, task.itemId);
+    if (!item || !await itemAccess(ctx.app, member, task, "read") ||
+        !await itemAccess(ctx.app, user, item, "read") || !await itemAccess(ctx.app, member, item, "read")) throw missing();
+  }
   await space(ctx, task.spaceId);
   if (write) {
     if (task.userId !== user || !await canWrite(ctx.app, user, task.spaceId)) throw new HttpError(403, "需要任务发起人和所在空间的编辑权限");

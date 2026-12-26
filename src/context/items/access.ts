@@ -1,5 +1,7 @@
 import { seqFlatMap } from "../../core/seq.ts";
 import { can } from "../../kernel/identity/permissions.ts";
+import { readersFor } from "../../kernel/identity/run-subjects.ts";
+import type { ToolContext } from "../../kernel/tools/context.ts";
 import { capabilityAccess } from "../../kernel/identity/capabilities.ts";
 import type { App } from "../../core/app.ts";
 import { OWNER, scopeFor } from "../../core/users.ts";
@@ -13,6 +15,14 @@ export async function itemScope(app: App, userId: string, spaces: string[] | nul
   const readable = access.range("items.view", true);
   const spaceIds = requested ? requested.filter(id => !readable || readable.includes(id)) : readable;
   return { viewer: userId, userId: userId === OWNER ? undefined : userId, spaceIds: spaceIds ?? undefined, sharedSpaces: access.range("items.view") ?? undefined };
+}
+
+/** Item discovery may have its own space list. It still needs the grants of both readers. */
+export async function itemToolScope(ctx: ToolContext, spaces: string[] | null) {
+  const first = await itemScope(ctx.app, ctx.userId, spaces);
+  const member = readersFor(ctx)[1];
+  const also = member ? await itemScope(ctx.app, member, first.spaceIds ?? null) : undefined;
+  return { ...first, spaceIds: also?.spaceIds ?? first.spaceIds, also };
 }
 
 type Mode = "read" | "write" | "operate" | "flow";

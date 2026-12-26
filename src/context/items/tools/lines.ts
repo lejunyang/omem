@@ -4,6 +4,7 @@ import { lineStateSchema, proposeSchema } from "../work/line-schemas.ts";
 import { HttpError, localStamp, truncate } from "../../../core/util.ts";
 import { CHANGE_TYPES } from "../changes/changes.ts";
 import { OWNER, nameForOthers, findUser } from "../../../core/users.ts";
+import { readersFor } from "../../../kernel/identity/run-subjects.ts";
 import { findItem } from "../store.ts";
 
 // The lines module's tools (src/context/items/lines/module.ts): in the registry only while it is on.
@@ -29,7 +30,7 @@ export function registerWorkLineTools() {
     }),
     handler: async (ctx, a) => {
       const { teamLineOverview } = await import("../members/line-overview.ts");
-      const view = await teamLineOverview(ctx.app, a.line, ctx.userId, Date.now(), a.stallDays, ctx.spaces);
+      const view = await teamLineOverview(ctx.app, a.line, readersFor(ctx).at(-1)!, Date.now(), a.stallDays, ctx.spaces);
       const { line, people } = view;
       const names = new Map(people.map(p => [p.userId, p.name]));
       const stamp = (at: string) => localStamp(at, ctx.app.config.timezone);

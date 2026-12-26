@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
-import { run } from "../../../src/core/db.ts";
-import { createSpace } from "../../../src/core/spaces.ts";
-import { addMember, createUser, personalSpaceId, removeMember } from "../../../src/core/users.ts";
-import { addRunEvent, createRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
-import { assignRun, releaseAssignment } from "../../../src/kernel/identity/run-subjects.ts";
-import { testApp } from "../../helpers.ts";
+import { callTool, type ToolContext } from "../../../../src/agents/tools.ts";
+import { run } from "../../../../src/core/db.ts";
+import { createSpace } from "../../../../src/core/spaces.ts";
+import { addMember, createUser, personalSpaceId, removeMember } from "../../../../src/core/users.ts";
+import { addRunEvent, createRun, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
+import { assignRun, releaseAssignment } from "../../../../src/kernel/identity/run-subjects.ts";
+import { testApp } from "../../../helpers.ts";
 
 let app: Awaited<ReturnType<typeof testApp>>, ctx: ToolContext;
 const member = "lin", team = "team";
