@@ -31,6 +31,7 @@ export type ShareMode = "query" | "sync";
 export type Share = { space: string; name: string; mode: ShareMode; kinds: string[] };
 export const DEFAULT_KINDS = ["wiki", "memory", "doc"];
 const MAX_TEXT = 400_000;
+export const FED_SEARCH_SPACES = 50;
 
 // ---- serving -------------------------------------------------------------------
 
@@ -275,20 +276,34 @@ export type PeerHit = FedHit & { peer: string };
 /** Search the spaces subscribed to on other servers, live; a server that does not answer in time is left out. */
 export async function peerSearch(app: App, query: string, opts: { peer?: string; limit?: number; timeoutMs?: number } = {}) {
   const byPeer = new Map<string, string[]>();
-  for (const s of await listSubscriptions(app)) if (!opts.peer || s.peer === opts.peer) byPeer.set(s.peer, [...(byPeer.get(s.peer) ?? []), s.remoteSpace]);
+  for (const s of await listSubscriptions(app)) {
+    if (opts.peer && s.peer !== opts.peer) continue;
+    const spaces = byPeer.get(s.peer) ?? [];
+    spaces.push(s.remoteSpace);
+    byPeer.set(s.peer, spaces);
+  }
+  const limit = opts.limit ?? 8;
   const missed: string[] = [];
   const results = await Promise.all(
     [...byPeer].map(async ([peer, spaces]) => {
+      const hits: PeerHit[] = [];
+      const until = Date.now() + (opts.timeoutMs ?? 5000);
+      // The request has a space limit. Its result count and time budget apply to the whole peer.
       try {
-        const hits = await peerJson<FedHit[]>(app, peer, "/api/fed/search", { query, spaces, limit: opts.limit ?? 8 }, opts.timeoutMs ?? 5000);
-        return hits.map((h) => ({ ...h, peer }) as PeerHit);
+        for (let i = 0; i < spaces.length && hits.length < limit; i += FED_SEARCH_SPACES) {
+          const remaining = until - Date.now();
+          if (remaining <= 0) { missed.push(peer); break; }
+          const batch = spaces.slice(i, i + FED_SEARCH_SPACES);
+          const found = await peerJson<FedHit[]>(app, peer, "/api/fed/search", { query, spaces: batch, limit: limit - hits.length }, remaining);
+          hits.push(...found.map(h => ({ ...h, peer })));
+        }
       } catch {
         missed.push(peer);
-        return [];
       }
+      return hits.slice(0, limit);
     }),
   );
-  return { hits: results.flat().slice(0, (opts.limit ?? 8) * Math.max(1, byPeer.size)), missed };
+  return { hits: results.flat(), missed };
 }
 
 const aliasOf = async (app: App, peer: string, entity: string, remoteId: string) => (await one<{ local_id: string }>(app.db, "select local_id from peer_aliases where peer = ? and entity = ? and remote_id = ?", peer, entity, remoteId))?.local_id ?? null;

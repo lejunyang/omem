@@ -229,11 +229,11 @@ export function peerCommands(program: Command, open: () => App | Promise<App>, r
     .option("--via <peer>", "经由哪个设备转发")
     .option("--url <url>", "覆盖配对码里的地址")
     .action(async (code: string, o) => {
-      const { addPeer, peerJson } = await import("../peers.ts");
+      const { addPeer, probePeer } = await import("../peers.ts");
       const app = await open();
       const p = await addPeer(app, code, { via: o.via, url: o.url });
       try {
-        const d = await peerJson<{ node: string; version: string | null }>(app, p.id, "/api/diag", undefined, 20_000);
+        const d = await probePeer(app, p.id, 20_000);
         console.log(`已添加设备 ${p.id}${p.via ? `（经 ${p.via}）` : `（${p.url}）`}，连接正常：${d.node} · ${d.version ?? "版本未知"}`);
       } catch (e) {
         console.log(`已添加设备 ${p.id}，但现在连不上：${(e as Error).message}\n对方上线后直接用即可，不用重新配对；地址变了用 omem peer url ${p.id} <新地址>。`);

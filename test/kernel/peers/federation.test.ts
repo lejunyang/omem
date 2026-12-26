@@ -4,9 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { can } from "../../../src/kernel/identity/permissions.ts";
-import { one } from "../../../src/core/db.ts";
+import { one, run, withinTx } from "../../../src/core/db.ts";
 import { fedSearch, fedSource, peerRead, peerSearch, revokeShareAccount, shareInvite, subscribe, syncSubscription } from "../../../src/kernel/peers/federation.ts";
-import { addPeer } from "../../../src/kernel/peers/peers.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { boot } from "../../../src/main.ts";
 import { readyHome } from "../../helpers.ts";
@@ -43,7 +42,8 @@ describe("sharing between servers", async () => {
     const r = await shareInvite(A, { label: "server-b", shares: [{ space: "handbook", mode: "sync", kinds: ["wiki", "memory", "doc"] }], url: A.baseUrl! });
     serviceUser = r.userId;
     expect((await one<{ kind: string }>(A.db, "select kind from users where id = ?", serviceUser))!.kind).toBe("service");
-    await addPeer(B, r.code);
+    const added = await b.server.inject({ method: "POST", url: "/api/peer/add", payload: { code: r.code } });
+    expect(added.json()).toMatchObject({ id: "server-a", online: true, error: null });
     // What A gives this account: the doc and the page, not the chat (kind not shared) or the other space.
     expect((await fedSearch(A, serviceUser, { query: "报销" })).map((h) => h.space)).not.toContain("secret");
     expect((await fedSearch(A, serviceUser, { query: "薪资 机密" })).length).toBe(0);
@@ -53,6 +53,7 @@ describe("sharing between servers", async () => {
     const token = /"token":"([^"]+)"/.exec(Buffer.from(r.code.slice(6), "base64url").toString())![1];
     expect((await fetch(`${A.baseUrl}/api/spaces/secret`, { headers: { authorization: `Bearer ${token}` } })).status).toBe(403);
     expect((await fetch(`${A.baseUrl}/api/settings`, { headers: { authorization: `Bearer ${token}` } })).status).toBe(403);
+    expect((await fetch(`${A.baseUrl}/api/diag`, { headers: { authorization: `Bearer ${token}` } })).status).toBe(403);
   });
 
   it("searches the other server live, and brings a source here to cite it", async () => {
@@ -90,8 +91,31 @@ describe("sharing between servers", async () => {
     expect((await readPage(B, "server-a-handbook", "travel")).body).toContain("45 天");
   });
 
+  it("reports a connected service account as online without requiring device diagnostics", async () => {
+    const status = await b.server.inject({ method: "GET", url: "/api/peers/server-a/status" });
+    expect(status.statusCode).toBe(200);
+    expect(status.json()).toMatchObject({ online: true, agents: [] });
+  });
+
+  it("can find a result beyond the first fifty subscribed spaces", async () => {
+    // Older subscriptions that A no longer shares still count towards the request limit.
+    await withinTx(B.db, async () => {
+      for (let i = 0; i < 50; i++) {
+        const id = `other-${i}`;
+        await run(B.db, "insert into peer_subscriptions(id, peer, remote_space, local_space, created_at) values(?, 'server-a', ?, ?, '2020-01-01')", id, id, id);
+      }
+    });
+    try {
+      const r = await peerSearch(B, "住宿标准", { limit: 1 });
+      expect(r.missed).toEqual([]);
+      expect(r.hits).toMatchObject([{ peer: "server-a", space: "handbook" }]);
+    } finally { await run(B.db, "delete from peer_subscriptions where id like 'other-%'"); }
+  });
+
   it("stops at once when A stops sharing", async () => {
     await revokeShareAccount(A, serviceUser);
+    const status = await b.server.inject({ method: "GET", url: "/api/peers/server-a/status" });
+    expect(status.json()).toMatchObject({ online: false, agents: [] });
     const r = await peerSearch(B, "报销");
     expect(r.hits).toEqual([]);
     expect(r.missed).toEqual(["server-a"]);

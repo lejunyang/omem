@@ -4,6 +4,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { hostname, networkInterfaces } from "node:os";
 import { join } from "node:path";
 import type { App } from "../../core/app.ts";
+import type { NodeCard } from "./mesh.ts";
 import { activeUser, createApiToken, findUser } from "../../core/users.ts";
 import { hostAccount } from "../identity/space-jobs.ts";
 import { HttpError } from "../../core/util.ts";
@@ -314,10 +315,23 @@ async function backFetch(app: App, p: Peer, path: string, init: RequestInit & { 
 
 export async function peerJson<T = unknown>(app: App, id: string, path: string, body?: unknown, timeoutMs?: number): Promise<T> {
   const res = await peerFetch(app, id, path, body === undefined ? { timeoutMs } : { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" }, timeoutMs });
+  return peerReply<T>(id, res);
+}
+
+async function peerReply<T>(id: string, res: Response): Promise<T> {
   const text = await res.text();
   const data = text ? (() => { try { return JSON.parse(text); } catch { return text; } })() : null;
   if (!res.ok) throw new Error(`${id}：${(data as { error?: string })?.error ?? res.statusText}`);
   return data as T;
+}
+
+/** A shared service account can read its card but cannot run device diagnostics. */
+export async function probePeer(app: App, id: string, timeoutMs: number): Promise<{ node: string; version: string | null; card?: NodeCard }> {
+  const res = await peerFetch(app, id, "/api/diag", { timeoutMs });
+  if (res.status !== 403) return peerReply(id, res);
+  await res.body?.cancel();
+  const card = await peerJson<NodeCard>(app, id, "/api/fed/card", undefined, timeoutMs);
+  return { node: card.node, version: null, card };
 }
 
 /** The code version this instance runs (git commit of the package, if it is a checkout). */
