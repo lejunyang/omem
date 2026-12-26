@@ -57,7 +57,7 @@ async function trial(home: string, last: Kept, requireAll: boolean, matrix: Matr
     const settings = existsSync(join(home, "config.json")) ? JSON.parse(readFileSync(join(home, "config.json"), "utf8")) : {};
     const agents = requireAll ? { ...settings.agents, ownSandbox: { ...settings.agents?.ownSandbox, mode: "require", includeKinds: [], excludeKinds: [] } } : settings.agents;
     writeFileSync(join(own, "config.json"), JSON.stringify({ agents, security: settings.security }), { mode: 0o600 });
-    return await evaluate(() => matrix ? matrix(own, last.commands ?? []) : runMatrix(own, home, last));
+    return await evaluate(() => matrix ? matrix(own, last.commands ?? []) : runMatrix(own, home, last, requireAll));
   } finally {
     rmSync(own, { recursive: true, force: true });
     rmSync(homeStore(own, canonical(homedir()), "owner").root, { recursive: true, force: true });
@@ -97,25 +97,28 @@ export async function assessAll(home: string, matrix?: Matrix): Promise<GateResu
     const ran = new Set(backends.map(p => sha256(p.id)));
     const absent = last?.backends?.filter(id => !ran.has(id)).length ?? 0;
     const unknown = [!last?.commands && "凭据命令清单", !last?.logins && "登录遮罩清单", !last?.backends && "后端计划清单"].filter(Boolean);
-    const incomplete = !!(unknown.length || unavailable.length || missing.length || !backends.length || absent);
+    const unresolved = checks.some(c => c.id === "executor-commands" && (c.status === "skipped" ||
+      [c.detail?.different, c.detail?.uncertain].some(names => Array.isArray(names) && names.length)));
+    const incomplete = !!(unknown.length || unavailable.length || missing.length || !backends.length || absent || unresolved);
     const lines = [
       "本人本地运行试验（require，全部类型）。现有设置未改动。",
       `${report.plans.length} 个计划，${checks.filter(c => c.status === "ok").length} 项通过，${failures.length} 项失败，${unavailable.length} 个计划不可用，${checks.filter(c => c.status === "skipped").length} 项跳过。`,
       ...(unknown.length ? [`覆盖不完整，缺少服务留存的${unknown.join("、")}。请在设置里重新检查兼容矩阵后再试。`] : []),
+      ...(unresolved ? ["覆盖不完整，执行器有未核实的程序入口，请在实际运行中确认。"] : []),
       ...(!last?.logins ? ["只查命令位置，跳过启动抽查。"] : []),
       ...(!backends.length ? ["没有找到已安装的本地后端。"] : []),
       ...(absent ? [`服务上次检查的 ${absent} 个后端计划本次未覆盖。独立试验不加载插件，请在设置里复查。`] : []),
       ...missing.map(id => `${id} 无法确认资料可读且不能写回。`),
       ...unavailable.map(p => `· ${p.name} 未执行，${p.reason}`),
       ...failures.map(f => `· ${f.plan} · ${f.name}，${f.reason}`),
-      ...report.plans.flatMap(p => p.checks.filter(c => c.status === "skipped" || c.id === "declared-commands" && c.status === "ok").map(c => `· ${p.name} · ${c.id}，${c.reason}`)),
+      ...report.plans.flatMap(p => p.checks.filter(c => c.status === "skipped" || ["declared-commands", "executor-commands"].includes(c.id) && c.status === "ok").map(c => `· ${p.name} · ${c.id}，${c.reason}`)),
       "只检验本机挂载和程序入口。模型会话、真实登录、业务读写和远端运行需另验。",
     ];
     return { ok: !failures.length && !incomplete, incomplete, lines };
   });
 }
 
-async function runMatrix(home: string, live: string, { commands, logins, lookupOnlyNames }: Kept) {
+async function runMatrix(home: string, live: string, { commands, logins, lookupOnlyNames }: Kept, requireAll: boolean) {
   const [{ App }, m] = await Promise.all([import("../../../core/app.ts"), import("./sandbox-conformance.ts")]);
   const app = await App.open(home);
   try {
@@ -124,7 +127,7 @@ async function runMatrix(home: string, live: string, { commands, logins, lookupO
     const box = app.config.agents.ownSandbox;
     box.hidden = [...box.hidden, canonical(live)];
     box.loginPaths = [...new Set([...(box.loginPaths ?? defaultLoginPaths), ...(logins ?? []).map(rel => "~/" + rel)])];
-    const report = await m.runConformance(app, { force: true, deps: { async open(a, plan, scratch, phase) {
+    const report = await m.runConformance(app, { force: true, deps: { assessExecutor: requireAll ? commands ?? [] : undefined, async open(a, plan, scratch, phase) {
       const opened = await m.realConformanceDeps.open(a, plan, scratch, phase, commands);
       if (plan === "lent" && "view" in opened) {
         if (!logins) opened.view.lookupOnly = true;

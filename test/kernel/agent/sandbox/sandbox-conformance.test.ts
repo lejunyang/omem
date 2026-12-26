@@ -66,6 +66,17 @@ it("每个检查项有名字和归类，每个计划只列存在的检查项", a
     expect(new Set(ids).size).toBe(ids.length);
     for (const plan of await conformancePlans(app)) for (const id of plan.checks) expect(ids, `${plan.id} 的 ${id}`).toContain(id);
     expect((await conformancePlans(app)).map(p => p.id).slice(0, 7)).toEqual(OWN_PLANS);
+    if (process.platform === "linux") {
+      // The backend can start the native binary without an npm wrapper on PATH.
+      vi.stubEnv("XDG_DATA_HOME", app.home);
+      const cli = app.config.agents.profiles.find(p => p.transport === "doubao-cli")!;
+      cli.command = "doubao";
+      cli.env = { PATH: app.home };
+      const installed = join(app.home, "doubao_cli", "app", "current");
+      mkdirSync(installed, { recursive: true });
+      writeFileSync(join(installed, cli.command), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+      expect((await conformancePlans(app)).map(p => p.id)).toContain("backend:doubao-cli");
+    }
   } finally { app.db.close(); }
 });
 
@@ -304,6 +315,11 @@ it.skipIf(process.platform !== "linux")("假账号目录和执行器的登录夹
     expect(existsSync(join(app.home, "sandbox", "conformance"))).toBe(false);
     const executor = await realConformanceDeps.open(app, "executor", scratch, 1);
     expect("skipped" in executor).toBe(false);
+    writeFileSync(join(scratch.cwd, "fixture-local"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    vi.stubEnv("PATH", scratch.cwd + ":" + process.env.PATH);
+    expect("assessCommands" in executor && executor.assessCommands?.(["fixture-local"])).toMatchObject({
+      id: "executor-commands", status: "fail", detail: { missing: ["fixture-local"] },
+    });
     expect(readdirSync(home).filter(name => name.startsWith(".omem-conformance-")).length).toBeGreaterThan(1);
     "cleanup" in executor && executor.cleanup!();
     rmSync(scratch.root, { recursive: true, force: true });

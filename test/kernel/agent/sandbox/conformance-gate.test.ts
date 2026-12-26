@@ -1,9 +1,10 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { assessAll, gateUpgrade, keepForGate } from "../../../../src/kernel/agent/sandbox/conformance-gate.ts";
+import { assessExecutorPrograms, probePrograms } from "../../../../src/kernel/agent/sandbox/conformance-commands.ts";
 import { sandboxSupport } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
 import type { ConformanceFailure, ConformanceReport } from "../../../../src/kernel/agent/sandbox/sandbox-conformance.ts";
 
@@ -85,6 +86,15 @@ it("全类型试验只在临时目录清空筛选，旧失败和资料读不到�
   expect(result.ok).toBe(true);
   expect(result.incomplete).toBe(false);
   expect(result.lines.join("\n")).toContain("留待会话验证");
+  const executor = { id: "executor-commands", status: "skipped" as const, reason: "无法静态确认 example" };
+  const uncertain: ConformanceReport = { ...complete, plans: [...complete.plans, { id: "executor", name: "执行器", status: "done", checks: [executor] }] };
+  const trial = await assessAll(home, async () => ({ report: uncertain, failures: [] }));
+  expect(trial).toMatchObject({ ok: false, incomplete: true });
+  expect(trial.lines.join("\n")).toContain("无法静态确认 example");
+  expect((await gateUpgrade(home, async () => ({ report: uncertain, failures: [] }))).ok).toBe(true);
+  uncertain.plans.at(-1)!.checks[0] = { ...executor, status: "fail", detail: { missing: ["absent"], uncertain: ["example"] } };
+  expect(await assessAll(home, async () => ({ report: uncertain, failures: [failure("executor-commands")] })))
+    .toMatchObject({ ok: false, incomplete: true });
   expect((await assessAll(home, async () => ({ report: complete, failures: [failure("login-hidden")] }))).ok).toBe(false);
   keepForGate(home, [], [], [], [...complete.plans, { id: "backend:plugin" }]);
   const fewer = await assessAll(home, async () => ({ report: complete, failures: [] }));
@@ -134,7 +144,8 @@ it("命令清单全量查位置，区分宿主缺失、沙箱丢失、启动受�
     writeFileSync(join(root, name), "#!/bin/sh\n" + answer + "\n", { mode: 0o755 });
   }
   const probe = (lookupOnly: boolean, lookupOnlyNames: string[] = []) => {
-    const ctx = { cwd: root, commands: [...commands, "hidden", "../bad", "-e"], missingCommands: ["absent"], lookupOnly, lookupOnlyNames };
+    const inventory = [...commands, "hidden", "../bad", "-e"].map(name => [name, join(root, name)] as const);
+    const ctx = { cwd: root, ...probePrograms(inventory), missingCommands: ["absent"], lookupOnly, lookupOnlyNames };
     const r = spawnSync(process.execPath, ["src/kernel/agent/sandbox/sandbox-conformance-probe.ts", "one", "declared-commands", JSON.stringify(ctx)],
       { encoding: "utf8", env: { HOME: root, PATH: root } });
     expect(r.status, r.stderr).toBe(0);
@@ -146,6 +157,30 @@ it("命令清单全量查位置，区分宿主缺失、沙箱丢失、启动受�
   } });
   expect(probe(true)).toMatchObject({ status: "fail", detail: { started: [], blocked: [], hidden: ["hidden"], lookupOnly: commands } });
   expect(probe(false, ["example-1"])).toMatchObject({ detail: { blocked: [], lookupOnly: ["example-1"], started: expect.arrayContaining(["example-12"]) } });
+});
+
+it("代跑不能换成同名程序，执行器排除可写位置，版本管理器只查位置，报告不带路径", () => {
+  const first = join(root, "first"), second = join(root, "second"), shims = join(root, "shims");
+  for (const dir of [first, second, shims]) mkdirSync(dir);
+  const write = (file: string) => writeFileSync(file, "#!/bin/sh\necho called > called\n", { mode: 0o755 });
+  for (const file of [join(first, "same"), join(first, "only"), join(second, "same"), join(second, "manager")]) write(file);
+  symlinkSync(join(second, "manager"), join(shims, "managed"));
+  vi.stubEnv("PATH", [first, second, shims].join(":"));
+  const inventory = [["same", join(first, "same")], ["only", join(first, "only")], ["managed", join(shims, "managed")]] as const;
+  const check = assessExecutorPrograms(inventory, [first]);
+  expect(check).toMatchObject({ status: "fail", detail: { missing: ["only"], different: ["same"], uncertain: ["managed"] } });
+  expect(JSON.stringify(check)).not.toContain(root);
+  expect(assessExecutorPrograms(inventory, [])).toMatchObject({ status: "skipped", detail: { uncertain: ["managed"] } });
+  expect(assessExecutorPrograms(inventory.slice(0, 2), [])?.status).toBe("ok");
+  const entries = probePrograms(inventory);
+  expect(JSON.stringify(entries)).not.toContain(root);
+  rmSync(first, { recursive: true });
+  const r = spawnSync(process.execPath, ["src/kernel/agent/sandbox/sandbox-conformance-probe.ts", "one", "declared-commands", JSON.stringify({ cwd: root, ...entries })],
+    { encoding: "utf8", env: { HOME: root, PATH: process.env.PATH } });
+  expect(r.status, r.stderr).toBe(0);
+  expect(JSON.parse(r.stdout)).toMatchObject({ status: "fail", detail: { hidden: ["same", "only"], lookupOnly: ["managed"], started: [] } });
+  expect(r.stdout).not.toContain(root);
+  expect(existsSync(join(root, "called"))).toBe(false);
 });
 
 it.skipIf(!support.ok)("脚本在真实的沙箱里跑完整张矩阵，不留下东西 " + (support.reason ?? ""), () => {
