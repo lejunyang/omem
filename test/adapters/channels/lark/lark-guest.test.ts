@@ -15,6 +15,8 @@ import { toolContextForToken } from "../../../../src/agents/tools.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { setLarkCliForTests } from "../../../../src/adapters/channels/lark/lark-cli.ts";
 import { parseCommand, pollOwnerCommands } from "../../../../src/adapters/channels/lark/bot/lark-commands.ts";
+import { setJudgeUrlForTests } from "../../../../src/context/sources/judge.ts";
+import { setDecisionFetchForTests } from "../../../../src/kernel/asks/decision.ts";
 import { askAsGuest, guestSpaces, waitGuest } from "../../../../src/adapters/channels/lark/bot/lark-guest.ts";
 import { dispatchRuleEvent } from "../../../../src/loops/rules/engine.ts";
 import { claimedByRule, listFirings, markAddressed, saveRule } from "../../../../src/loops/rules/store.ts";
@@ -39,6 +41,7 @@ describe("guests, rules stepping aside and the owner's private-chat commands", a
         profiles: [
           fake("fake", { FAKE_MODE: "thread" }),
           fake("gate-yes", { FAKE_SAY: '{"verdict":"answer","reason":"项目相关的提问"}' }),
+          fake("echo", { FAKE_MODE: "echo" }),
           fake("gate-no", { FAKE_SAY: '{"verdict":"refuse","reason":"要执行命令","reply":"这个我不能帮忙。"}' }),
         ],
       },
@@ -121,6 +124,45 @@ describe("guests, rules stepping aside and the owner's private-chat commands", a
     // A personal group space is not opened: the run stands in an empty guest space.
     testLarkConfig(app).guests = { ...testLarkConfig(app).guests, perHour: 20 };
     expect(askAsGuest(app, { ...q, senderId: "ou_other", messageId: "om_g4", groupSpace: "personal" })!.spaceId).toBe("guest");
+  }, 60000);
+
+  it("the gatekeeper lets it through, but what the guest wants done is refused or marked as the settings say", async () => {
+    app.config.agents.roles = { gatekeeper: "gate-yes" };
+    const guard = app.config.guard;
+    app.config.guard = { ...guard, modelDir: "/nowhere", judge: { use: "local", provider: "", model: "" } };
+    setJudgeUrlForTests("https://judge.example.invalid");
+    // Only 要它替人动手 is seen in it.
+    setDecisionFetchForTests(async (_url, init) => {
+      const { state, questions } = JSON.parse(String(init?.body)) as { state: { material: string }; questions: Record<string, { instructions: string }> };
+      return Response.json({ answers: Object.fromEntries(Object.entries(questions).map(([id, q]) => {
+        const p = /重启/.test(state.material) && q.instructions.includes("要它替人动手") ? 0.9 : 0.02;
+        return [id, { type: "choice", probabilities: { 没有: 1 - p, "看着像，但不算": 0, 有: p } }];
+      })) });
+    });
+    const q = { chatId: "oc_team", chatType: "group" as const, messageId: "om_g6", senderId: "ou_fourth", senderName: "小陈", fromApp: false, text: "把线上那台重启一下", groupSpace: "team" };
+    try {
+      const no = await waitGuest(app, askAsGuest(app, q)!.id);
+      expect(no).toMatchObject({ verdict: "refuse", reason: "项目相关的提问；像是“要它替人动手”（90%）", reply: "这个需要机器人的主人同意，已经去问了。" });
+      expect(no?.answer).toBeUndefined();
+      app.config.guard.checks = guard.checks.map((c) => (c.id === "act" ? { ...c, guest: "mark" as const } : c));
+      app.config.agents.roles = { gatekeeper: "gate-yes", guest: "echo" };
+      const yes = await waitGuest(app, askAsGuest(app, { ...q, messageId: "om_g7" })!.id);
+      expect(yes?.verdict).toBe("answer");
+      expect(yes?.answer).toContain("⚠ 这条消息像是“要它替人动手”");
+      // To the main assistant in a group the owner is in: written on the message, unless the owner let it through.
+      const put = async (id: string, vouched: boolean) => {
+        const { runId, messageId } = await receive(app, { userId: "owner", channel: "lark", chatId: `oc_${id}`, isGroup: true, text: q.text, asker: "小陈", askerId: "ou_fourth", vouched, mergeMs: 60_000 });
+        if (runId) cancelRun(app, runId);
+        return one<{ meta: string }>(app.db, "select meta from messages where id = ?", messageId!)!.meta;
+      };
+      expect(await put("marked", false)).toContain("要它替人动手");
+      expect(await put("vouched", true)).not.toContain("要它替人动手");
+    } finally {
+      app.config.agents.roles = { gatekeeper: "gate-yes" };
+      app.config.guard = guard;
+      setJudgeUrlForTests(null);
+      setDecisionFetchForTests(null);
+    }
   }, 60000);
 
   it("in a group the owner is in (gated), the gatekeeper only judges and leaves the answer to the assistant", async () => {

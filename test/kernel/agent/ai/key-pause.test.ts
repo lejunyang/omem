@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { setJudgeUrlForTests } from "../../../../src/context/sources/judge.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
 import { keyedProfiles } from "../../../../src/core/config.ts";
 import { all } from "../../../../src/core/db.ts";
@@ -35,6 +36,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   setModelListFetchForTests(null);
   setDecisionFetchForTests(null);
+  setJudgeUrlForTests(null);
   setRelayFetchForTests(null);
   useRelayBase(null);
   resetDecisionCooldownForTests();
@@ -160,8 +162,8 @@ it("决策只跳过当天额度用完的模型，only 单独试答清掉该模�
 });
 
 it("内置决策提供方连续失败只在进程内退避", async () => {
-  app.config.guard.provider = "startlux";
-  app.config.guard.url = "https://judge.example.invalid/";
+  app.config.guard.modelDir = "/nowhere";
+  setJudgeUrlForTests("https://judge.example.invalid/");
   const send = vi.fn(auth);
   setDecisionFetchForTests(send);
   for (let i = 0; i < 3; i++) {

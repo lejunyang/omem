@@ -61,7 +61,7 @@
 
 - **签名接口** `POST /api/lark/jsapi-sign { url }` → `{ appId, timestamp, nonceStr, signature }`。只给已登录的会话（`self`），要求 `lark.webApp` 打开；`url` 的来源必须是设置里的网页地址（`webUrl`），防止拿去给别的页面签名。jsapi_ticket 用主机器人的应用身份取（`/open-apis/jssdk/ticket/get`），按到期时间缓存在内存，提前五分钟换。
 - **提交接口** `POST /api/lark/message-action { messages, instruction, deliver: "dm" | "group" | "here", groupName?, inviteSenders? }`（权限同 `POST /api/ask`）：
-  - 消息内容来自前端（飞书只把它交给页面），宿主只当材料：正文按注入标记（`guard.ts`）提示，指令只认本人在输入框里写的那句。
+  - 消息内容来自前端（飞书只把它交给页面），宿主只当材料：正文按外来内容检查（`guard.ts`）提示，指令只认本人在输入框里写的那句。
   - 拼成一轮交给 `receive()`：`text` 是本人写的指令；`context` 是选中的消息（同合并转发的写法：`- 发送人 时间: 正文`），加上“来自 chat_id=…，消息 id …；要看前后文用 lark_read 按时间读这个会话”。`contextLabel` 写“快捷操作选中的消息”。
   - 选私聊或新建跟踪群时，先由机器人在目标会话发一张“收到，正在处理”卡片（要做什么、几条、来自哪个群），这一轮以它为 `externalMessageId`，回答引用它，卡片下面有思考气泡。私聊的会话 id：本人用记下的 `lark_owner_chat`；没有记下的（成员、本人从没私聊过）按 open_id 发卡片，飞书回的 `chat_id` 就是私聊（`sendLark` 现在带回 `chatId`）。
   - `deliver: dm` 时地址是和机器人的私聊会话（和私聊发消息同一个线程）；`group` 时先建群，再以该群为地址 `receive()`。
