@@ -167,4 +167,107 @@ describe.skipIf(process.env.OMEM_TEST_BUILT_WEB !== "1")("网页切换与返回"
     await page.getByText("展开成功").waitFor();
     expect(await more.count()).toBe(0);
   });
+
+  const requirement = { type: "requirement", id: "node", title: "退款规则", spaceId: "shop", snippet: "仅退已发货商品" };
+  it("搜索需求点时写明类型，打开对应的需求节点", async () => {
+    await notifications();
+    await page.route("**/api/search?*", r => r.fulfill({ json: { hits: [requirement] } }));
+    await page.route("**/api/requirements?*", r => r.fulfill({ json: { nodes: [] } }));
+    await page.route("**/api/requirements/node", r => r.fulfill({ json: {
+      node: { ...requirement, kind: "feature", confirmed: true, status: "active", body: "需求正文", refs: [], tests: [] },
+      versions: [], path: [], links: [], children: [], works: [], testResults: [],
+    } }));
+    await page.getByRole("button", { name: "搜索", exact: true }).click();
+    await page.locator(".palette input").fill("退款");
+    const row = page.locator(".palette .row-item").filter({ hasText: "退款规则" });
+    expect(await row.locator(".badge").innerText()).toBe("需求");
+    await row.click();
+    await page.waitForURL("**/#/code/reqs/node");
+    await page.getByText("需求正文").waitFor();
+    expect(await page.locator(".drawer").count()).toBe(0);
+  });
+
+  it("全局搜索失败会提示重试，重试成功但没有结果才显示没命中", async () => {
+    await notifications();
+    const failed = await hold("/api/search?*");
+    await page.keyboard.press("Control+k");
+    await page.locator(".palette input").fill("改期");
+    await failed.reply({ error: "暂时不可用" }, 503);
+    expect(await page.locator(".palette").innerText()).not.toContain("没有直接命中");
+    const retry = await hold("/api/search?*");
+    await page.getByRole("button", { name: "重试" }).click();
+    await retry.reply({ hits: [] });
+    await page.getByText(/没有直接命中/).waitFor();
+    expect(await page.locator(".palette [role=alert]").count()).toBe(0);
+  });
+
+  it("按编号或搜正文其中一路失败，仍能打开另一路结果", async () => {
+    await notifications();
+    await page.route("**/api/lookup?*", r => r.fulfill({ json: { hits: [{ type: "message", id: "msg123456", title: "原消息" }] } }));
+    await page.keyboard.press("Meta+k");
+    const input = page.locator(".palette input");
+    const failed = await hold("/api/search?*");
+    await input.fill("msg123456");
+    await failed.reply({}, 503);
+    expect(await page.locator(".palette [role=alert]").count()).toBe(1);
+    expect(await page.locator(".id-hit").innerText()).toContain("原消息");
+    const lookup = await hold("/api/lookup?*");
+    const text = await hold("/api/search?*");
+    await input.fill("msg987654");
+    await lookup.reply({}, 503);
+    await text.reply({ hits: [requirement] });
+    expect(await page.locator(".palette [role=alert]").count()).toBe(1);
+    expect(await page.locator(".palette").innerText()).toContain("退款规则");
+    expect(await page.locator(".id-hit").count()).toBe(0);
+  });
+
+  it("Esc 只关命令面板，焦点回到抽屉。在全部空间选项上也能关闭", async () => {
+    await notifications("[原消息](msg:first)");
+    await page.route("**/api/messages/first", r => r.fulfill({ json: { text: "第一层" } }));
+    await page.getByRole("link", { name: "原消息" }).click();
+    await page.getByText("第一层").waitFor();
+    for (const tab of [false, true]) {
+      await page.keyboard.press("Control+k");
+      await page.locator(".palette input").waitFor();
+      if (tab) await page.keyboard.press("Tab");
+      await page.keyboard.press("Escape");
+      expect(await page.locator(".palette").count()).toBe(0);
+      expect(await page.locator(".drawer:focus").count()).toBe(1);
+    }
+  });
+
+  it("搜索已关闭时切换空间，不再发起旧查询", async () => {
+    await page.clock.install();
+    await notifications();
+    const queries: string[] = [];
+    await page.route("**/api/search?*", r => {
+      queries.push(new URL(r.request().url()).searchParams.get("q")!);
+      return r.fulfill({ json: { hits: [] } });
+    });
+    await page.keyboard.press("Control+k");
+    await page.locator(".palette input").fill("旧词");
+    await page.getByText(/没有直接命中/).waitFor();
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "打开菜单" }).click();
+    await page.getByRole("combobox", { name: "当前空间" }).click();
+    await page.getByRole("option", { name: /示例商城/ }).click();
+    await page.locator(".space-pick").getByText("示例商城").waitFor();
+    await page.clock.fastForward(500);
+    await page.getByText("项目 A", { exact: true }).waitFor();
+    expect(queries).toEqual(["旧词"]);
+  });
+
+  it("按方向键选到长列表末尾，当前结果仍在面板里看得见", async () => {
+    await notifications();
+    const hits = Array.from({ length: 14 }, (_, i) => ({ ...requirement, id: "n" + i, title: "规则 " + (i + 1) }));
+    await page.route("**/api/search?*", r => r.fulfill({ json: { hits } }));
+    await page.keyboard.press("Control+k");
+    const input = page.locator(".palette input");
+    await input.fill("规则");
+    await page.getByText("规则 14", { exact: true }).waitFor();
+    for (let i = 0; i < 14; i++) await input.press("ArrowDown");
+    const active = page.locator(".palette .row-item.on");
+    expect(await active.innerText()).toContain("规则 14");
+    expect(await active.evaluate(el => el.getBoundingClientRect().bottom <= el.parentElement!.getBoundingClientRect().bottom + 1)).toBe(true);
+  });
 });
