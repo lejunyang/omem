@@ -82,17 +82,25 @@ export function usesIndex(plan: string, index: string): boolean {
   });
 }
 
-/**
- * Both plans in one call, for tests that assert SQLite's plan and check the PostgreSQL side differently:
- * exactly one of the two is set. `indexes` go to postgresPlan; on PostgreSQL each must be used with a
- * condition (usesIndex), checked here.
- */
-export async function queryPlan(db: Db, sql: string, params: SqlParams = [], indexes: string[] = []): Promise<{ sqlite: string; postgres: null } | { sqlite: null; postgres: string }> {
+type MysqlStep = { table: string; type: string; possible_keys: string | null; key: string | null; Extra: string | null };
+export async function mysqlPlan(db: Db, sql: string, params: SqlParams = []) {
+  if (dbBackend(db) !== "mysql") return null;
+  return all<MysqlStep>(db, `explain format=traditional ${sql}`, ...params);
+}
+
+// 小样本时 MySQL 可能选全表扫描。和大表计划检查一样，核对哪些索引能按条件取行。
+export async function queryPlan(db: Db, sql: string, params: SqlParams = [], indexes: string[] = []) {
   const sqlite = await sqlitePlan(db, sql, ...params);
-  if (sqlite) return { sqlite: sqlite.join("\n"), postgres: null };
+  if (sqlite) return { sqlite: sqlite.join("\n"), postgres: null, mysql: null };
+  const mysql = await mysqlPlan(db, sql, params);
+  if (mysql) {
+    const keys = mysql.flatMap(row => row.possible_keys?.split(",") ?? []);
+    for (const index of indexes) expect(keys, sql).toContain(index.endsWith("_pkey") ? "PRIMARY" : index);
+    return { sqlite: null, postgres: null, mysql };
+  }
   const postgres = (await postgresPlan(db, sql, params, indexes))!;
   for (const index of indexes) expect(usesIndex(postgres, index), `${index} 没有按条件使用：\n${postgres}`).toBe(true);
-  return { sqlite: null, postgres };
+  return { sqlite: null, postgres, mysql: null };
 }
 
 let failures = 0;

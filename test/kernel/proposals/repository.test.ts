@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { all, one, SCHEMA_VERSION } from "../../../src/core/db.ts";
+import { mysqlMode } from "../../test-database.ts";
 import { testApp, pgMode } from "../../helpers.ts";
 import type { App } from "../../../src/core/app.ts";
 import { decodeProposalCursor, insertProposal, listMergedProposals, listProposals,
@@ -10,7 +11,11 @@ it("新库直接有提议表，只有两个业务索引", async () => {
   const app = await testApp();
   try {
     expect(await all(app.db, "select * from proposals")).toEqual([]);
-    if (pgMode) {
+    if (mysqlMode) {
+      expect(await one(app.db, "select version from omem_schema_version")).toEqual({ version: SCHEMA_VERSION });
+      const keys = await all(app.db, "select distinct index_name as name from information_schema.statistics where table_schema=database() and table_name='proposals' and non_unique=1 order by name");
+      expect(keys).toEqual([{ name: "proposals_kind_time" }, { name: "proposals_state_time" }]);
+    } else if (pgMode) {
       expect(await one(app.db, "select version from omem_schema_version")).toEqual({ version: SCHEMA_VERSION });
     } else {
       expect(await one(app.db, "pragma user_version")).toEqual({ user_version: SCHEMA_VERSION });
