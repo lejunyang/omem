@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import "../../../src/kernel/agent/jobs.ts";
 import { answerAsk, getAsk, listAsks } from "../../../src/kernel/asks/asks.ts";
 import { codeChainFor, trySettleCodeChain } from "../../../src/loops/coding/tasks/code-chain.ts";
@@ -192,6 +192,26 @@ describe("designs and delegations without an agent", async () => {
     const d = await createDesign(app, { spaceId: "shop-api", title: "小王的退款方案", origin: "external", author: "小王", repos: ["shop-api"], userId: OWNER });
     return submitRevision(app, d.id, { decisions: [{ kind: "change", title: "退款金额改由订单服务计算", concerns: [{ level: "problem", text: "对账读的是落库前的金额" }] }] });
   };
+
+  it("waits for confirmation if the designer disconnects after handing in a version", async () => {
+    const runner = await import("../../../src/kernel/agent/run/runner.ts");
+    const r = await createRun(app, { userId: "owner", kind: "code", spaceId: "shop-api", title: "退款", input: { design: "always" } });
+    const agent = vi.spyOn(runner, "runRole").mockImplementationOnce(async () => {
+      const d = (await designForWork(app, r.id))!;
+      await submitRevision(app, d.id, { decisions: [{ kind: "remove", title: "删除重复合计", fields: { removes: { brief: "页面合计" }, users: { brief: "退款页" }, fallback: { brief: "改用接口" }, cleanup: { brief: "不涉及" } } }] }, { runId: r.id });
+      throw new Error("交稿后连接断开");
+    });
+    try {
+      const stage = await designStage(app, { run: r, task: "改退款", spaces: ["shop-api"], cwd: dir, signal: new AbortController().signal, event: () => {}, pre: null });
+      expect(stage.wait).toBe(true);
+      const d = await designForWork(app, r.id);
+      expect(d).toMatchObject({ revision: 1, status: "review" });
+      expect((await getRun(app, r.id)).output).toMatchObject({ verdict: "awaiting-design", designWait: { designId: d!.id, by: "owner" } });
+      expect((await listAsks(app, { status: "pending" })).filter((a) => a.handler === "design-confirm" && a.runId === r.id)).toHaveLength(1);
+    } finally {
+      agent.mockRestore();
+    }
+  });
 
   it("takes an existing design as the baseline (design_id), and refuses one that is not ready", async () => {
     const ext = await external();

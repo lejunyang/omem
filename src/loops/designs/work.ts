@@ -90,6 +90,14 @@ export async function designStage(app: App, o: {
     res = await runDesigner(app, { design: d, run: root, task: o.task, cwd: o.cwd, spaces: o.spaces, signal: o.signal, event: o.event, resumeSessionId: resume });
   } catch (e) {
     if (o.signal.aborted) throw e;
+    // submit_design persists the version before the agent's final reply can reach us.
+    const saved = await getDesign(app, d.id);
+    if (saved.revision > before && saved.runId === root.id) {
+      o.event("status", { phase: "design", text: `写方案的会话中断，已收到第 ${saved.revision} 版` });
+      if (saved.status === "approved") return { wait: false, design: saved };
+      await confirm(app, root, saved);
+      return { wait: true };
+    }
     o.event("status", { phase: "design", text: `写方案没能完成（${truncate((e as Error).message, 200)}）` });
   }
   if (res?.sessionId) await setRunOutput(app, root.id, { designSession: res.sessionId });
