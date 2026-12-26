@@ -285,6 +285,7 @@ describe("沉淀：回扫只提名，写作交给 Wiki 角色", () => {
       expect(call.tools!.has("save_skill")).toBe(false);
       expect(call.task).toContain("被纠正过");
       expect(await tool("read_run", { run_id: `run:${evidence.id}`, call: 1 })).toContain("status=OPEN");
+      for (const page of ["退款 A+/失败", "cases/退款 失败"]) expect(await tool("settle_nominations", { items: [{ id: ids[0], decision: "page", page }] })).toContain("不能有空格");
       await tool("settle_nominations", { items: [
         { id: ids[0], decision: "page", page: "cases/退款失败" },
         { id: ids[1], decision: "page", page: "cases/退款失败" },

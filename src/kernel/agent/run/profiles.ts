@@ -13,7 +13,7 @@ import { HttpError, json, truncate } from "../../../core/util.ts";
 import { resolveRoleProfile } from "../backends/models.ts";
 import { backendAvailable } from "../backends/availability.ts";
 import { NetworkUnavailableError } from "../egress/network-policy.ts";
-import { choosableProfiles, sourceOf, excluded, isModelQuotaMessage, isQuotaMessage, markOutOfQuota, noteFailure, outOfQuotaUntil } from "../backends/capacity.ts";
+import { choosableProfiles, sourceOf, excluded, isModelQuotaMessage, isQuotaMessage, markOutOfQuota, noteFailure, outOfQuotaUntil, pagesAtOnce } from "../backends/capacity.ts";
 import type { RunClass } from "./run-classes.ts";
 import { candidateProfiles } from "../backends/choose-ai.ts";
 import { quotaPressure } from "../accounts/quota.ts";
@@ -23,6 +23,7 @@ import { OWNER, scopeFor, userName } from "../../../core/users.ts";
 import type { AgentSpec } from "../prompt/specs.ts";
 import { ROLE_TOOLS } from "../../../agents/tool-help.ts";
 import { accountPolicy, isAiMember, memberAccountPlan, MemberOwnerQuotaChanged, remindOwnAiLogin, selectedMemberAccount, unisolatedReason, withAccount } from "../accounts/accounts.ts";
+import { isLent } from "../accounts/member.ts";
 import { memberOrderCandidates, memberRunOrder, unavailableReason } from "../accounts/member-run-ai.ts";
 import { payerOf } from "../accounts/run-account.ts";
 import { ownerMayTakeSpaceWork, spaceWorkPayer } from "../accounts/space-payer.ts";
@@ -142,7 +143,7 @@ export async function recordIsolation(app: App, runId: string | null, userId: st
     // For background space work the selected login must be the payer's own.
     // A grant to borrow somebody else's credential cannot substitute for it.
     const matches = work ? use.requester === choice?.holder && use.holder === choice.holder
-      : use.requester === userId && (use.holder === userId || accountPolicy(app, use.backend) === "owner");
+      : use.requester === userId && (use.holder === userId || isLent(app, profile) || accountPolicy(app, use.backend) === "owner");
     if (!matches || !await mayUseCredential(app, use))
       throw new Error("凭据或出借设置已变化，请重新选择账号");
     if (use.holder !== userId) {
@@ -275,14 +276,14 @@ export async function failoverProfiles(app: App, actor: Actor, first: AgentProfi
 }
 
 /**
- * Whose quota a background run of this role, working for this account, would start on now, or why no AI can take it.
+ * Whose quota a background run of this role, working for this account, would start on now (and how many pages that AI writes at a time), or why no AI can take it.
  * Judged on the AIs the run itself would take: a member's by the owner's order for members, else those the rule
  * for this kind of work names, or without such a rule the role's own (not its fallbacks). So a role bound to one
  * backend is not held up by it while the rule sends its runs to another.
  */
-export async function startingAccount(app: App, role: RoleName, userId: string): Promise<{ payer: string } | { problem: string }> {
+export async function startingAccount(app: App, role: RoleName, userId: string): Promise<{ payer: string; pages: number } | { problem: string }> {
   const actor = { role }, scope = actorScope(app, actor);
-  const starts = async (p: AgentProfile) => ({ payer: await payerOf(app, p, userId) ?? userId });
+  const starts = async (p: AgentProfile) => ({ payer: await payerOf(app, p, userId) ?? userId, pages: pagesAtOnce(app, p) });
   const [first] = await isAiMember(app, userId) ? await memberOrderCandidates(app, userId, await memberRunOrder(app, scope)) : [];
   if (first) return starts(first);
   const list = await failoverProfiles(app, actor, await resolveRunProfile(app, { actor, userId }), undefined, userId, scope ?? null);
