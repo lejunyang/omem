@@ -90,7 +90,9 @@ const lines = (file: string) => (existsSync(file) ? readFileSync(file, "utf8").s
 const jsonLines = (file: string) =>
   lines(file).flatMap((l) => {
     try {
-      return [JSON.parse(l)];
+      // 和后台读取对应关系时一样，只认对象。文件末尾可能还没写完。
+      const row = JSON.parse(l);
+      return row && typeof row === "object" && !Array.isArray(row) ? [row] : [];
     } catch {
       return [];
     }
@@ -194,7 +196,7 @@ export async function readRecording(app: App, id: string, userId: string, o: { p
         : replay?.steps?.length
           ? `\n## 步骤\n\n${replay.steps.slice(0, 60).map(replayLine).join("\n")}`
           : recorded.length
-            ? `\n## 步骤\n\n${recorded.slice(0, 60).map((x) => stepLine(x, r.dir)).join("\n")}${recorded.length > 60 ? `\n……共 ${recorded.length} 步，part=steps from=61 接着看` : ""}`
+            ? `\n## 步骤\n\n${recorded.slice(0, 60).map((x) => stepLine(x, r.dir)).join("\n")}${recorded.length > 60 ? `\n……共 ${recorded.length} 步，part=steps from=${recorded[60].id} 接着看` : ""}`
             : "",
       evidence ? apiOverview(evidence) : "",
       replay?.skipped?.length ? `\n## 没能成为步骤的操作\n\n${replay.skipped.slice(0, 20).map((x: any) => `- ${x.reason ?? ""}${x.summary ? `：${typeof x.summary === "string" ? x.summary : JSON.stringify(x.summary)}` : ""}`).join("\n")}` : "",
@@ -217,9 +219,16 @@ export async function readRecording(app: App, id: string, userId: string, o: { p
   if (part === "steps") {
     const steps = jsonLines(join(r.dir, "steps.jsonl"));
     if (!steps.length) return readRecording(app, id, userId, { part: "replay", from, limit });
+    const remaining = steps.filter((s) => s.id >= from);
+    if (!remaining.length) return "没有更多录制步骤。";
     const noisy = new Set((evidence?.endpoints ?? []).filter((e) => e.noise).flatMap((e) => e.requests.map((q) => `${q.method} ${q.url}`)));
-    const page = steps.filter((s) => s.id >= from).slice(0, limit);
-    return page.map((s) => stepLine({ ...s, network: (s.network ?? []).filter((n: any) => !noisy.has(`${String(n.method ?? "").toUpperCase()} ${n.url ?? ""}`)) }, r.dir)).join("\n") + (steps.some((s) => s.id > (page.at(-1)?.id ?? 0)) ? `\n……from=${(page.at(-1)?.id ?? 0) + 1} 接着看` : "");
+    const page = remaining.slice(0, limit);
+    const next = remaining[limit];
+    const text = page.map((s) => {
+      const network = (s.network ?? []).filter((n: any) => !noisy.has(`${String(n.method ?? "").toUpperCase()} ${n.url ?? ""}`));
+      return stepLine({ ...s, network }, r.dir);
+    }).join("\n");
+    return next ? `${text}\n……from=${next.id} 接着看` : text;
   }
   if (!evidence?.endpoints.length) return "这次录制没有记下请求。";
   const list = evidence.endpoints;
