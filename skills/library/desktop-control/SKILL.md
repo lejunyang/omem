@@ -46,6 +46,11 @@ aad do focus  <id> --role Edit
 
 Linux 沙箱中的 `aad` 与下面的浏览器脚本共用本轮执行器。照常通过脚本打开、登记和截图；沙箱里读不到脚本时用 `aad omem-browser open|close|list …`（参数同脚本），效果一样。自己起的 Chrome 没有请求守卫，`aad` 会报 `BROWSER.REQUEST_GATE` 不操作它。沙箱中浏览器由宿主选择，同一份资料同时只在一个运行使用，另一个运行另选资料名。结束本轮会关闭浏览器，托管资料里的登录会保留。
 
+成员自己的任务要用统一登录时，先看 `aad omem-browser list`。插件技能指明了对应的专用资料、列表里有这个名字，就用 `aad omem-browser open @插件:凭据 --url <业务页 HTTPS 网址>`，即使 `enabled` 是 false 也用这一条。只能用列表里匹配的名字。
+
+- 返回 `pending: true` 时，宿主已向成员申请。告诉成员查看飞书私聊卡片或账号页，停在这里。不要再发起登录、发二维码或轮询。
+- 收到授权完成的消息后，用同一条命令打开原网址，按返回的 `port` 设置 `AAD_CDP_PORT`。专用资料不能借出、复制或录制。成员拒绝或验证失败就停下。
+
 浏览器页面通过调试端口接入，命令和桌面窗口相同（`apps` 里 `kind` 是 `browser`，`provider` 是 `browser.cdp`）：
 
 本机受管运行使用宿主给出的资料目录 `OMEM_BROWSER_PROFILES`。下面的 `open` 成功后返回 `sessionId`，本人可以在远程页找到这个标签页。若使用独立的 `aad mcp`，用 `browser_open` 按无窗口方式打开 `profile_dir=$OMEM_BROWSER_PROFILES/<资料名>`，随即执行 `node browser.mjs register <资料名> --page-id <browser_open 返回的 page_id>`。登记过的浏览器在你的会话收起时由 omem 关掉（本人正在远程页看着的，等本人离开后再关）；对话里接着问时它还开着，可以接着用。替本人以外的人跑时，浏览器只开在沙箱的执行器里，每个请求都经过这一轮的出网代理；执行器里只有这一轮那个人自己的浏览器资料，公司站点和单点登录这类内网地址照常打得开；运行 omem 的这台机器上的地址打不开，本人也可以用操作规则拒绝某些站点。环境里有 `OMEM_DESKTOP_TOOLS=off`、没有 `OMEM_BROWSER_PROFILES` 时（回答访客、只读核查，或替别人跑又没进沙箱），这一轮没有浏览器和桌面：不要自己起 Chrome、不要换资料目录或去开别人的资料，告诉对方这一步要请谁来做。

@@ -270,6 +270,25 @@ export type MemberModelSource = {
   catalog(ctx: CredentialContext): Promise<MemberSourceModel[]>;
   forward(ctx: CredentialContext, request: {runtime: ModelRuntime; model: string; body: Record<string,unknown>; signal: AbortSignal}): Promise<Response>;
 };
+/** A trusted, in-process plugin may prepare a member's private browser after that member consents.
+ * Verify the current login and return its stable account id and only the login origin's cookies.
+ * Return null for a missing/expired login, throw on verification errors. Times are Unix milliseconds.
+ * The host sets Secure, HttpOnly and host-only scope. This result must never be sent to a tool or UI. */
+export type CredentialBrowser = {
+  origin: string;
+  /** Optional one-click login. Only issue an HTTPS challenge here. Do not log in or poll until
+   * complete is called with a fresh context after consent. Return null if already signed in. */
+  prepareLogin?(ctx: CredentialContext): Promise<{
+    url: string;
+    expiresInSec: number;
+    complete(ctx: CredentialContext): Promise<{ user: string; expiresAt?: number }>;
+  } | null>;
+  session(ctx: CredentialContext): Promise<{
+    subject: string;
+    expiresAt?: number;
+    cookies: { name: string; value: string; path?: string; sameSite?: "Lax" | "Strict" | "None"; expiresAt?: number }[];
+  } | null>;
+};
 export type CredentialDef = {
   modelSource?: MemberModelSource;
   /** Unique within the plugin; the full name is `<plugin>:<id>`. */
@@ -306,7 +325,7 @@ export type CredentialDef = {
   logout?(ctx: CredentialContext): Promise<void>;
   /** After a login or a refresh: write the credential where this person's tools look for it. */
   provide?(ctx: CredentialContext): Promise<void>;
-  provides: { backends?: string[]; commands?: CredentialCommand[]; downloads?: CredentialDownload[] };
+  provides: { backends?: string[]; commands?: CredentialCommand[]; downloads?: CredentialDownload[]; browser?: CredentialBrowser };
   /** Query access for req.user (the subject), using ctx only to authenticate the query.
    * For command lending, req.user is the requester if only a login is missing, or the consenting
    * holder if the requester lacks access and is borrowing the holder's read permission.
@@ -337,6 +356,8 @@ export type CredentialApi = {
   supportsDownloads?: true;
   /** Older hosts omit this flag: they reject `credential` in an outcome rule and ignore it in an outcome verdict. */
   supportsOutcomeCredential?: true;
+  /** A member can separately authorize a private browser profile backed by this login. */
+  supportsBrowserLogin?: true;
   /** Older hosts omit this flag: they reject a command's `hosts`. */
   supportsGitHosts?: true;
   /** Check the host's declaration rules without reading values or claiming a variable. */

@@ -101,6 +101,7 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "POST /api/credentials/:kind/login": "self",
   "POST /api/credentials/:kind/login/input": "self",
   "PUT /api/credentials/:kind/sharing": "self",
+  "PUT /api/credentials/:kind/browser": "self",
   "DELETE /api/credentials/:kind": "self",
   "GET /api/me": "self",
   "GET /api/me/sessions/settings": "self",

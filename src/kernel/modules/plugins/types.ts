@@ -358,6 +358,7 @@ export type PluginApi = import("../../../../packages/plugin-sdk/server.ts").Proc
   supportsCommandQueries?: true;
   supportsDownloads?: true;
   supportsOutcomeCredential?: true;
+  supportsBrowserLogin?: true;
   supportsGitHosts?: true;
   acceptsCommandLoginEnv?(key: string): boolean;
   credential(def: import("../../agent/credentials/credential-registry.ts").CredentialDef): void;

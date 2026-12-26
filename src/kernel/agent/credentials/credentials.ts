@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { z } from "zod";
-import type { CredentialContext, CredentialPrompt, CredentialShow, CredentialStep } from "../../../../packages/plugin-sdk/credential.ts";
+import type { CredentialBrowser, CredentialContext, CredentialPrompt, CredentialShow, CredentialStep } from "../../../../packages/plugin-sdk/credential.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run, dbBegun, dbTurn, dbStart, dbAfter } from "../../../core/db.ts";
 import { activeUser, findUser, nameForOthers, OWNER, userName } from "../../../core/users.ts";
@@ -17,6 +17,7 @@ import { accountEntry, accountEnv, accountHome, accountStatePaths, clearAccountP
 import { sandboxSupport } from "../sandbox/sandbox.ts";
 import { accountCatalog } from "../backends/catalog.ts";
 import { backendLoginReady, credentialReady, credentialWaits } from "./credential-wait.ts";
+import { browserLoginView, cancelBrowserRequest, forgetBrowserLogin } from "./browser/grants.ts";
 
 export { registerCredential } from "./credential-registry.ts";
 import { commandDeclarations, commandStateRels, credentialKindsForBackend, credentialMethod, credentialMethods, declaredPaths, defaultSharingScope, rememberedCredentialCommands, requireCredential, type CredentialMethod } from "./credential-registry.ts";
@@ -99,11 +100,12 @@ export function modelLoginLifetime(app:App,member:string,kind:string) {
   const current=keys.get(key)??new AbortController();keys.set(key,current);modelLogins.set(app,keys);
   return current.signal;
 }
-function revokeModelLogin(app:App,id:string,kind:string) {
+async function revokeModelLogin(app:App,id:string,kind:string) {
   const keys=modelLogins.get(app),key=JSON.stringify([id,kind]);keys?.get(key)?.abort();keys?.delete(key);
+  await forgetBrowserLogin(app, id, kind);
 }
 async function save(app: App, userId: string, kind: string, hold: Hold) {
-  if (hold.state!=="logged-in") revokeModelLogin(app,userId,kind);
+  if (hold.state!=="logged-in") await revokeModelLogin(app,userId,kind);
   await run(app.db, `insert into credential_holds(user_id,kind,state,account_name,expires_at,refresh_at,check_day,checked_at,sharing,notified,last_used_at,error,provision,supplied_backends)
     values(?,?,?,?,?,?,?,?,?,?,?,?,?,?) on conflict(user_id,kind) do update set state=excluded.state,account_name=excluded.account_name,
     expires_at=excluded.expires_at,refresh_at=excluded.refresh_at,check_day=excluded.check_day,checked_at=excluded.checked_at,
@@ -350,7 +352,7 @@ type LoginReply = { url?: string; code?: string; done?: boolean; page?: true;
 /** What a login asked the person, waiting for their answer (`answerCredentialInput`); `id` names this one question. */
 type Question = { id: string; prompt: CredentialPrompt; answer(value: string): void; fail(e: Error): void };
 type Pending = { method: CredentialMethod; abort: AbortController; signal?: AbortSignal; reply: Promise<LoginReply>; url?: string; code?: string; text?: string;
-  question?: Question; notice?: string; noticeLink?: string;
+  question?: Question; notice?: string; noticeLink?: string; finished: Promise<AbortSignal | null>;
   /** When the official link shown last stops working, if the plugin said. */
   linkUntil?: number };
 /** What a person may type into a login's question: one line, at most 8 KB. */
@@ -375,10 +377,22 @@ export async function renewOrLogin(app: App, id: string, kind: string, why?: str
 }
 /** Its link is already on another card, or being fetched. */
 export const credentialLoginPending = (app: App, id: string, kind: string) => logins.has(keyOf(app, id, kind));
+export function pendingBrowserAttempt(app: App, id: string, kind: string) {
+  const p = logins.get(keyOf(app, id, kind));
+  if (!p?.url || p.question || p.code || p.text || p.signal?.aborted || !p.linkUntil || p.linkUntil <= Date.now()) return;
+  const url = new URL(p.url);
+  if (url.protocol === "https:" && !url.username && !url.password)
+    return { url: p.url, until: p.linkUntil, reply: p.reply, finished: p.finished };
+}
 /** How long the person has, in minutes: the login as a whole ends after 11, an official link often sooner. */
 const linkMinutes = (p: Pending) => Math.max(1, Math.min(11, p.linkUntil ? Math.floor((p.linkUntil - Date.now()) / MINUTE + 0.5) : 11));
 /** `why`: said before the link when omem starts the login on its own (inviteCredential). `card`: the notification whose button asked for it, which then shows the link. */
 export async function startCredentialLogin(app: App, id: string, kind: string, why?: string, notifyPrivate = true, card?: string): Promise<LoginReply> {
+  return (await beginLogin(app, id, kind, why, notifyPrivate, card)).reply;
+}
+export type PreparedLogin = NonNullable<Awaited<ReturnType<NonNullable<CredentialBrowser["prepareLogin"]>>>>;
+async function beginLogin(app: App, id: string, kind: string, why?: string, notifyPrivate = true, card?: string,
+    prepared?: PreparedLogin, cancel?: AbortSignal): Promise<Pending> {
   const m = requireCredential(kind);
   const owner = id === OWNER;
   if (owner && !m.ownerLogin) throw new HttpError(400, "用的是这台机器上已有的登录，请在本机授权");
@@ -387,17 +401,22 @@ export async function startCredentialLogin(app: App, id: string, kind: string, w
   if (!owner && !support.ok) throw new HttpError(400, "成员凭据需要账号沙箱：" + support.reason);
   if (!owner) await ensureAccountHome(app, id);
   const key = keyOf(app, id, kind), pending = logins.get(key);
-  if (pending) return pending.reply;
+  cancel?.throwIfAborted();
+  if (prepared && (owner || pending)) throw new HttpError(409, "请使用当前的登录申请");
+  if (pending) return pending;
   const abort = new AbortController();
   let resolve!: (v: LoginReply) => void, reject!: (e: unknown) => void;
-  const p: Pending = { method: m, abort, reply: new Promise((yes, no) => { resolve = yes; reject = no; }), notice: card };
-  revokeModelLogin(app,id,kind);
+  let finish!: (lifetime: AbortSignal | null) => void;
+  const p: Pending = { method: m, abort, reply: new Promise((yes, no) => { resolve = yes; reject = no; }), notice: card,
+    finished: new Promise(done => { finish = done; }) };
   logins.set(key, p);
+  try { await revokeModelLogin(app,id,kind); }
+  catch (error) { logins.delete(key); finish(null); reject(error); return p; }
   let replied = false, signedIn = false;
   const answer = (fn: () => void) => { if (!replied) { replied = true; clearTimeout(first); fn(); } };
   const first = setTimeout(() => abort.abort(new Error("60 秒内没有给出登录链接")), 60_000);
   const timeout = AbortSignal.timeout(660_000);
-  const signal = AbortSignal.any([abort.signal, m.signal, timeout]);
+  const signal = AbortSignal.any([abort.signal, m.signal, timeout, ...(cancel ? [cancel] : [])]);
   p.signal = signal;
   // A question still open when the login ends (timed out, cancelled, logged out) is answered by no one.
   signal.addEventListener("abort", () => p.question?.fail(new Error("登录已结束")), { once: true });
@@ -436,7 +455,9 @@ export async function startCredentialLogin(app: App, id: string, kind: string, w
         p.question = q;
         return asked;
       }) as CredentialShow;
-      const result = loginResult.parse(await untilAbort(signal, () => owner ? m.ownerLogin!(ctx, show) : m.login(ctx, show)));
+      if (prepared) await show({ url: prepared.url, expiresInSec: prepared.expiresInSec });
+      const result = loginResult.parse(await untilAbort(signal, () =>
+        prepared ? prepared.complete(ctx) : owner ? m.ownerLogin!(ctx, show) : m.login(ctx, show)));
       signedIn = true;
       if (!owner && m.provide) await untilAbort(signal, () => m.provide!(ctx));
       signal.throwIfAborted();
@@ -450,6 +471,7 @@ export async function startCredentialLogin(app: App, id: string, kind: string, w
       await credentialReady(app, id, kind, m.name);
       for (const backend of m.provides.backends) await backendLoginReady(app, id, backend);
       answer(() => resolve({ done: true }));
+      finish(m.provides.browser ? modelLoginLifetime(app, id, kind) : null);
     } catch (e) {
       const reason = e instanceof Error ? e.message.replace(/\s+/g, " ").slice(0, 200) : "";
       if (!signal.aborted) console.warn(`[omem] ${m.name} 登录没有完成（${id}）：${reason}`);
@@ -466,9 +488,13 @@ export async function startCredentialLogin(app: App, id: string, kind: string, w
         else if (notifyPrivate && (!owner || hold.state !== "logged-in")) await reminder(app, id, m, "failed");
       } else if (p.notice) await settleLoginCard(app, id, m, p, "cancelled");
       answer(() => reject(new HttpError(502, signal.aborted ? "登录取消或超时，请重试" : "授权或供给失败，请重新登录")));
-    } finally { clearTimeout(first); abort.abort(); p.question?.fail(new Error("登录已结束")); if (logins.get(key) === p) logins.delete(key); }
+    } finally { finish(null); clearTimeout(first); abort.abort(); p.question?.fail(new Error("登录已结束")); if (logins.get(key) === p) logins.delete(key); }
   }));
-  return p.reply;
+  return p;
+}
+/** Follow exactly this attempt, even if the member leaves the page for the provider. */
+export function browserCredentialLogin(app: App, id: string, kind: string, cancel: AbortSignal, prepared?: PreparedLogin) {
+  return beginLogin(app, id, kind, undefined, false, undefined, prepared, cancel);
 }
 /**
  * What the person entered for the question their login is waiting on (`show({ input })`), from their own web
@@ -634,11 +660,12 @@ export async function suppliedCredentialKind(app: App, id: string, backend: stri
     // Checking a newly advertised backend must not turn a shared file into a native login.
     ?? (!hasIndependentLogin ? credentialKindsForBackend(backend).find(m => held.has(m.kind))?.kind : undefined);
 }
-export function logoutCredential(app: App, id: string, kind: string, actor = id) {
+export async function logoutCredential(app: App, id: string, kind: string, actor = id) {
   if (id === OWNER) throw new HttpError(400, "用的是这台机器上已有的登录，请在本机退出");
   const key = keyOf(app, id, kind);
-  revokeModelLogin(app,id,kind);
   logins.get(key)?.abort.abort();
+  await cancelBrowserRequest(app, id, kind);
+  await revokeModelLogin(app,id,kind);
   return serial(key, async () => {
     const row = await one(app.db, "select 1 from credential_kinds where kind=?", kind);
     if (!row) throw new HttpError(404, "没有这个凭据种类");
@@ -752,7 +779,7 @@ export async function myCredentials(app: App, id: string) {
     where status='active' and disabled_at is null and kind='person' and id not in (?,?)
     order by id limit 200`, OWNER, id) : [];
   return { ...(memberCredentials && { lending: app.config.credentials.lending }), candidates,
-    credentials: await seqMap(credentialMethods(), m => viewOf(app, id, m, holds.get(m.kind) ?? emptyHold(id))) };
+    credentials: await seqMap(credentialMethods(), async m => ({ ...await viewOf(app, id, m, holds.get(m.kind) ?? emptyHold(id)), browser: await browserLoginView(app, id, m) })) };
 }
 export async function allCredentials(app: App) {
   const rows = await all<Row & { holder_name: string | null }>(app.db, `select h.*, u.name as holder_name from credential_holds h

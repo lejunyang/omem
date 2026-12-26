@@ -11,6 +11,8 @@ import { HttpError } from "../../../core/util.ts";
 import { launchedGuarded } from "../bridge/browser-guard.ts";
 import { closeBrowserAt } from "../profiles.ts";
 import { attachAgentPage, closeSession, releaseAgentBrowser } from "../sessions.ts";
+import { audit } from "../../../kernel/identity/permissions.ts";
+import { applyBrowserLogin } from "./login.ts";
 
 /** Read Chrome's announcement from the profile chosen by the host for this run.
  * Verify the live target's own launch directory over CDP before attaching assist. */
@@ -25,6 +27,9 @@ export async function registerAgentBrowser(app: App, opts: {
   lent?: { id: string; lender: string; mode: string; dir: string; launchDir: string };
 }) {
   if (opts.lent && !opts.viewer) throw new HttpError(403, "借来的浏览器资料只能在沙箱执行器里打开");
+  const login = opts.viewer?.login;
+  if ((login || opts.profile.startsWith("@")) && (!login || login.profile !== opts.profile ||
+      login.root !== opts.root || opts.lent || !await login.lease.valid())) throw new HttpError(403, "无效的专用浏览器资料");
   const dir = opts.lent?.dir ?? join(opts.root, opts.profile);
   const file = join(dir, "DevToolsActivePort");
   if (await realpath(file) !== (opts.lent ? join(opts.lent.dir, "DevToolsActivePort") : join(await realpath(opts.root), opts.profile, "DevToolsActivePort")))
@@ -73,6 +78,16 @@ export async function registerAgentBrowser(app: App, opts: {
       && launchArgs.some(arg => /^--proxy-server=http:\/\/127\.0\.0\.1:\d+$/.test(arg)) : await launchedGuarded(launchArgs);
     if (opts.userId !== OWNER && (!opts.viewer || !guarded)) throw new HttpError(403, "替别人跑的运行只能用沙箱执行器里开的浏览器：用 `aad omem-browser open` 重新打开（先关掉它）");
     const lend = opts.lent && { id: opts.lent.id, lender: opts.lent.lender, mode: opts.lent.mode };
+    if (login) {
+      if (!guarded || !await login.lease.valid()) throw new HttpError(403, "浏览器授权已失效");
+      if (login.prepared) {
+        const first = login.prepared;
+        login.prepared = undefined;
+        await applyBrowserLogin(socket, first);
+        login.port = port;
+        await audit(app, opts.userId, "credentials.browser.open", opts.profile, { source: "agent", runId: opts.runId });
+      } else if (login.port !== port) throw new HttpError(409, "请重新打开专用浏览器");
+    }
     const { session, added } = await attachAgentPage(app, { ...opts, lend, port, guarded, detach: () => socket.terminate() });
     if (added) {
       sessionId = session.id;
@@ -90,6 +105,7 @@ export async function registerAgentBrowser(app: App, opts: {
     }
     return { id: session.id };
   } catch (e) {
+    login?.terminate();
     socket.terminate();
     throw e;
   }

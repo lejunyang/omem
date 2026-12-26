@@ -22,6 +22,7 @@ import { type Session, useRemoteViewer } from "../lib/remote-viewer";
 type BrowserProfile = { browser: "chrome" | "edge" | "brave"; id: string; name: string };
 type RemoteStatus = {
   available: boolean; version: string | null; sessions: (Session | EndedGrant)[]; profiles: string[];
+  browserLogins?: { profile: string; name: string }[];
   windowAvailable: boolean; mayBrowse?: boolean; desktop?: boolean; device?: DeviceTool; emulator?: boolean;
 };
 type Recording = { id: string; kind: "browser" | "desktop"; goal: string; target: string; status: "recording" | "done" | "failed"; summary: Record<string, any>; conversationId: string | null; skill: string | null; createdAt: string };
@@ -45,6 +46,8 @@ const busy = ref("");
 const kind = ref<RemoteKind>("browser");
 const url = ref("");
 const profile = ref("");
+const browserLogins = ref<NonNullable<RemoteStatus["browserLogins"]>>([]);
+const privateProfile = computed(() => profile.value.startsWith("@"));
 const browserProfiles = ref<BrowserProfile[] | null>(null);
 const closeRunning = ref(false);
 /** A new profile: kept for good ("") or this many days. */
@@ -91,6 +94,8 @@ function setConversation(id: string | null) {
 }
 
 function applyAvailability(r: RemoteStatus) {
+  browserLogins.value = r.browserLogins ?? [];
+  if (privateProfile.value && !browserLogins.value.some(p => p.profile === profile.value)) profile.value = "";
   mayBrowse.value = r.mayBrowse ?? hasPerm("desktop.control");
   machine.value = r.desktop ?? hasPerm("desktop.control");
   deviceTool.value = r.device ?? null;
@@ -149,7 +154,7 @@ function openFromLink() {
   if (linkUsed || !mayBrowse.value || active.value) return;
   const p = typeof route.query.profile === "string" ? route.query.profile.trim().slice(0, 40) : "";
   const u = typeof route.query.url === "string" && /^https?:\/\//.test(route.query.url) ? route.query.url : "";
-  if (!p && !u) return;
+  if (p.startsWith("@") || !p && !u) return;
   linkUsed = true;
   const same = sessions.value.find((s) => s.mine !== false && s.kind === "browser" && p && s.browser?.profile === p);
   if (same) return void show(same);
@@ -194,6 +199,11 @@ async function refresh() {
   const gone = r.sessions.find((s): s is EndedGrant => isEnded(s) && s.id === a.id);
   if (!now) {
     if (a.grant) endHanded(a, gone?.ended);
+    else if (a.browser?.profile?.startsWith("@")) {
+      clearReconnect();
+      active.value = null;
+      lost.value = "专用浏览器已关闭";
+    }
     else if (a.kind === "device") {
       clearReconnect();
       active.value = null;
@@ -292,6 +302,7 @@ async function show(s: Session) {
 const BROWSER_NAMES: Record<string, string> = { chrome: "Chrome", edge: "Edge", brave: "Brave" };
 const profileOptions = computed<SelectOption<string>[]>(() => [
   { value: "", label: "临时资料", hint: "关掉就清空" },
+  ...browserLogins.value.map(p => ({ value: p.profile, label: p.name, hint: "使用已授权的登录", group: "我的专用资料" })),
   ...profiles.value.map((p) => ({ value: p, label: p, hint: "保留登录", group: "omem 的长期资料" })),
   { value: "__new", label: "新建资料…", group: "omem 的长期资料" },
   ...(machine.value && !forMembers.value ? browserProfiles.value ?? [] : []).map((p) => ({ value: `copy:${p.browser}:${p.id}`, label: p.name, hint: `${BROWSER_NAMES[p.browser]} · ${p.id}`, group: "复制这台机器上浏览器的登录" })),
@@ -305,6 +316,7 @@ async function pickProfile(v: string) {
   closeRunning.value = false;
   if (v !== "__new") return void (profile.value = v);
   const name = await promptDialog("新建浏览器资料", { message: "登录过的网站会留在这份资料里，下次选它不用再登录。", placeholder: "例如 后台" });
+  if (name?.trim().startsWith("@")) return toast("专用资料由账号页授权后自动创建，请换个名称", "error");
   profile.value = name?.trim() ?? "";
   if (profile.value && !profiles.value.includes(profile.value)) {
     profiles.value.push(profile.value);
@@ -316,7 +328,7 @@ const created = ref<string[]>([]);
 /** After the profiles sheet: what is on disk, plus names picked here and not made yet. */
 function profilesChanged(names: string[]) {
   profiles.value = [...new Set([...names, ...created.value])];
-  if (profile.value && !profile.value.startsWith("copy:") && !profiles.value.includes(profile.value)) profile.value = "";
+  if (profile.value && !privateProfile.value && !profile.value.startsWith("copy:") && !profiles.value.includes(profile.value)) profile.value = "";
 }
 const isNew = computed(() => !!profile.value && created.value.includes(profile.value));
 const KEEP_OPTIONS: SelectOption<string>[] = [
@@ -534,8 +546,9 @@ const counts = (r: Recording) => {
             <div class="field">
               <span>浏览器资料</span>
               <UiSelect :model-value="profile" :options="profileOptions" aria-label="浏览器资料" :search-at="10" @update:model-value="pickProfile" />
-              <span v-if="copying" class="hint">把这份资料的登录复制到一份临时资料里打开，你平时用的资料不会被改动，关掉会话就删掉。个别网站的登录可能带不过来。</span>
-              <span v-else-if="!profile" class="hint">什么都没登录，关掉就清空。要保留登录，新建一份资料，或复制这台机器上浏览器的登录。</span>
+              <span v-if="privateProfile" class="hint">每次打开时验证你的登录，关闭后清理这次浏览的数据。仅限你和你的助手使用，可在账号页撤销。</span>
+              <span v-else-if="copying" class="hint">把这份资料的登录复制到一份临时资料里打开，你平时用的资料不会被改动，关掉会话就删掉。个别网站的登录可能带不过来。</span>
+              <span v-else-if="!profile" class="hint">什么都没登录，关掉就清空。要保留登录，新建一份资料{{ machine && !forMembers ? "，或复制这台机器上浏览器的登录" : "" }}。</span>
               <span v-else class="hint">已经有浏览器开着这份资料时（比如助手刚用过），直接接过来，在它里面开一个新标签页。</span>
               <button v-if="profiles.length" type="button" class="btn ghost sm manage" @click="managing = true"><Icon name="settings" :size="13" />管理资料（{{ profiles.length }} 份）</button>
             </div>
@@ -544,7 +557,7 @@ const counts = (r: Recording) => {
               <UiSelect v-model="keepDays" :options="KEEP_OPTIONS" aria-label="新资料保留多久" />
               <span class="hint">只为这一次验证用的选临时：到期、又没有浏览器开着它时自动删除。要长期留着登录的选长期保留。</span>
             </div>
-            <UiCheckbox v-if="profile && !isNew" v-model="closeRunning" aria-label="关掉开着这份资料的浏览器，重新打开">关掉开着这份资料的浏览器，重新打开（会关闭它的所有窗口）</UiCheckbox>
+            <UiCheckbox v-if="profile && !privateProfile && !isNew" v-model="closeRunning" aria-label="关掉开着这份资料的浏览器，重新打开">关掉开着这份资料的浏览器，重新打开（会关闭它的所有窗口）</UiCheckbox>
             <div v-if="machine" class="field">
               <UiCheckbox v-model="forMembers" aria-label="给成员用">给成员用</UiCheckbox>
               <span class="hint">交给成员操作的浏览器要这样开：它访问不了这台机器上的地址（包括 omem 自己），不在电脑桌面上显示，也不复制本机浏览器的登录。普通的浏览器只能交给成员看。</span>

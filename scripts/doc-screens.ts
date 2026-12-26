@@ -3638,6 +3638,9 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
       if (route.request().method() !== "GET") return route.fallback();
       const data = await (await route.fetch()).json();
       for (const c of data.credentials) c.missingInstall = [];
+      const demo = data.credentials.find((c: { kind: string }) => c.kind === "acmeauth:demo");
+      if (demo) demo.browser = { profile: "@acmeauth:demo", origin: "https://login.example.com", enabled: false,
+        request: { id: "demo", target: "orders.example.com", until: Date.now() + 10 * 60_000, approving: false } };
       await route.fulfill({ json: data });
     });
   }, prepare: async (p) => {
