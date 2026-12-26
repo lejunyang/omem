@@ -9,7 +9,7 @@ import { recordAccess } from "../../../../src/kernel/agent/credentials/credentia
 import { credentialCommand, pluginOutcome } from "../../../../src/kernel/agent/credentials/credential-outcome.ts";
 import { confirmCredential, confirmOwnerWrite } from "../../../../src/kernel/agent/credentials/credential-confirm.ts";
 import { credentialReadOnly, describeCall, listOperationFacts, setOperationFact } from "../../../../src/kernel/agent/commands/operation-facts.ts";
-import { createRun, runEvents } from "../../../../src/kernel/agent/run/runs.ts";
+import { createRun, runEvents, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
 import { issueToolToken, revokeToolToken } from "../../../../src/agents/tools.ts";
 import { auditLog } from "../../../../src/kernel/identity/permissions.ts";
 import { handleCardAction } from "../../../../src/adapters/channels/lark/bot/lark-actions.ts";
@@ -95,6 +95,40 @@ it("含 describe 的命令离线时走拒绝分支", () => {
     { env: { ...process.env, OMEM_TOKEN: "", OMEM_URL: "" }, cwd: app.home });
   expect(out.status).toBe(126);
   expect(String(out.stderr)).toContain("没有 omem 运行的令牌");
+});
+
+it("静态只读遇到明确写入时不免审批，本人对操作的明确认定仍优先", async () => {
+  const entry = credentialCommand(name)!, input = call("declared");
+  const check = async () => credentialReadOnly(app, entry, input, await describeCall(app, entry, input));
+  const unattended = () => commandGate(app, context(OWNER, true), command("declared"), undefined, true);
+  expect((await unattended()).decision).toBe("allow"); // The description has no opinion.
+  description.mockReturnValue({ op: "declared", effect: "write" });
+  expect((await check()).read).toBe(false);
+  expect((await unattended()).decision).toBe("deny");
+  await setOperationFact(app, OWNER, { plugin, op: "declared", effect: "read" });
+  expect((await check()).read).toBe(true);
+  expect((await unattended()).decision).toBe("allow");
+  expect(legacy).not.toHaveBeenCalled();
+  expect(await pending()).toEqual([]);
+});
+
+it("替同事用本人登录时，静态只读也不能跳过本次禁止自动出借的限制", async () => {
+  description.mockReturnValue({ op: "declared", effect: "read", lendable: false });
+  const unattended = () => commandGate(app, context(OWNER, true), command("declared"), undefined, true);
+  expect((await unattended()).decision).toBe("deny");
+  const once = gate("declared", true);
+  const ask = await card();
+  expect(ask.userId).toBe(OWNER);
+  expect(ask.options.map(o => o.label).join()).not.toContain("只读");
+  await answerAsk(app, ask.id, { by: OWNER, approved: true, choice: 0 });
+  expect((await once).decision).toBe("allow");
+  const again = gate("declared", true);
+  await answerAsk(app, (await card()).id, { by: OWNER, approved: false });
+  expect((await again).decision).toBe("deny");
+  await setRunOutput(app, runId, { ownerLogin: true });
+  expect((await unattended()).decision).toBe("allow");
+  judge.mockReturnValue({ action: "deny" });
+  expect((await unattended()).decision).toBe("deny");
 });
 
 it("认定优先于插件与静态声明，每次调用的 lendable 约束仍生效，待认定按分钟计数", async () => {

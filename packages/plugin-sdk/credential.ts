@@ -153,6 +153,7 @@ export type CredentialCommand = {
   strictDescribe?: true;
   /** Classify the full invocation in the owner's read-only context, within 3 seconds. */
   describe?(call: CommandJudgeCall, ctx: CredentialContext): Promise<CommandDescription | null> | CommandDescription | null;
+  /** For ordinary calls, an explicit write in the effective description overrides a matching read pattern. */
   readOnly?: CommandMatch[];
   /**
    * Optional (hosts with `supportsCommandQueries`): the subcommand groups that have queries, offered to the
@@ -170,7 +171,9 @@ export type CredentialCommand = {
   /**
    * Optional: decides when a call comes in that this exact invocation only reads, for calls `readOnly` cannot
    * list (a generic RPC judged by its method name, a SQL statement, a command tree too large to enumerate).
-   * true counts as a `readOnly` match for lending and the owner fallback, never for resource prechecks.
+   * Legacy fallback for an unmatched call with no valid description. A true result can establish
+   * read-only intent, but cannot prove access or select another lender after a denial. An available
+   * resource precheck still applies when retrying with the owner's shared login.
    * Its context is the owner's (the login being lent), not the caller's; return false when unsure.
    */
   readOnlyCall?(call: CommandJudgeCall, ctx: CredentialContext): Promise<boolean> | boolean;
@@ -181,7 +184,8 @@ export type CredentialCommand = {
    * execution omem sees end, and again with `reported` when the agent says why it failed
    * (report_command_trouble): confirm it, correct the link or resource, or say it is something else
    * (`failed`), and omem goes by your answer instead of the agent's. null: no opinion (the declared
-   * `outcomes`, then the agent decide). Its context is the login that ran the call; within 3 seconds.
+   * `outcomes`, built-in error checks and any applicable agent report follow). Its context is
+   * the login that ran the call. Time limit: 3 seconds.
    */
   outcome?(call: CommandOutcomeCall, ctx: CredentialContext): Promise<CommandOutcomeVerdict | null> | CommandOutcomeVerdict | null;
   /**

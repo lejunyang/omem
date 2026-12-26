@@ -346,7 +346,6 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
   let sharedReadRetry = false;
   if (common?.reason === "denied" && !priorMessageDenial(frame, req.code) && !verdict && !hook && !declaredResult) {
     if (described?.dynamic) diagnosticDenial = "dynamic";
-    else if (described?.effect === "write") diagnosticDenial = "notRead";
     else {
       const memberRetry = req.code !== 0 && !req.retryOf && !onBehalf && memberFallback &&
         app.config.credentials.lending === "auto" && user === await runBeneficiary(app, runId);

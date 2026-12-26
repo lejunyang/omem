@@ -53,6 +53,25 @@ it.skipIf(!linuxSandbox).each(["缺资源", "缺预检", "只读回调", "插件
   expect(verify).toHaveBeenCalledTimes(mode === "缺资源" || mode === "缺预检" ? 0 : 1);
 });
 
+it("静态只读遇到明确写入时不借本人登录，普通查询仍走原有兜底", async () => {
+  app.config.credentials.ownerFallback = true;
+  drop();
+  await registerFixture(undefined, ({ argv }) => argv.includes("--apply")
+    ? { op: "sample.apply", effect: "write" } : { op: "sample.show", effect: "unknown" });
+  const write = [...args, "--apply"];
+  const first = await gate(write);
+  expect(first.execution).toBeUndefined();
+  expect(first.retryRead).toBeFalsy();
+  expect((await unknownOutcome(unknownText, write)).retryUnknown).toBeFalsy();
+  const refused = await unknownOutcome("Error: HTTP 403 Forbidden", write);
+  expect(refused).toMatchObject({ reason: "failed", notice: expect.stringContaining("无法确认这条命令只读") });
+  expect(refused.retryDenied || refused.retryUnknown).toBeFalsy();
+  expect(verify).not.toHaveBeenCalled();
+  expect(executedCommands(runId, name, write).every(c => c.holder === "reader")).toBe(true);
+  expect((await gate(args)).execution.code).toBe(0);
+  expect(executedCommands(runId, name, args)[0]?.holder).toBe("owner");
+});
+
 it("垫片只让原来的成员只读兜底重查非零拒绝，仍核验实际调用、授权和次数", async () => {
   await readyUnknown();
   const legacy = ["inspect", "--project", "sample"], denied = "Error: HTTP 403 Forbidden";
