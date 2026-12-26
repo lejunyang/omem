@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { seqMap } from "../src/core/seq.ts";
 import { openDb, sqliteAll, sqliteOne, type Db } from "../src/core/db.ts";
 import { mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
@@ -239,6 +241,12 @@ export async function writeBaseline(root: string): Promise<void> {
   mkdirSync(driver, { recursive: true });
   writeFileSync(join(driver, "baseline-check.json"), JSON.stringify({ tables, functions }, null, 2) + "\n");
 }
+/** The same in a process of its own: reading the whole repository takes long enough, on a busy machine over a minute, to leave a test runner unanswered. */
+export async function generateBaselineApart(root: string): Promise<Record<string, string>> {
+  const { stdout } = await promisify(execFile)(process.execPath, ["--no-warnings", fileURLToPath(import.meta.url), "--print"], { cwd: root, maxBuffer: 1 << 28 });
+  return JSON.parse(stdout);
+}
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  await writeBaseline(resolve(dirname(fileURLToPath(import.meta.url)), "..")); console.log("已生成 schema/postgres/ 和 drivers/postgres/baseline-check.json");
+  if (process.argv[2] === "--print") process.stdout.write(JSON.stringify(await generateBaseline(resolve(dirname(fileURLToPath(import.meta.url)), ".."))));
+  else { await writeBaseline(resolve(dirname(fileURLToPath(import.meta.url)), "..")); console.log("已生成 schema/postgres/ 和 drivers/postgres/baseline-check.json"); }
 }
