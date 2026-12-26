@@ -30,13 +30,16 @@ export type OwnSandbox = OwnMountConfig & { guarded?: string; plan: ReturnType<t
 
 export { ownerMountPlan as ownMounts } from "./mount-plan.ts";
 
-export function ownSandboxEnv(base: NodeJS.ProcessEnv, run: NodeJS.ProcessEnv, secretEnv: string[]) {
+export function ownSandboxEnv(base: NodeJS.ProcessEnv, run: NodeJS.ProcessEnv, secretEnv: string[], scriptInputs?: NodeJS.ProcessEnv) {
   const out = { ...base };
   for (const key of Object.keys(out)) if (/^OMEM_/i.test(key)) delete out[key];
   Object.assign(out, run);
   // OMEM_AI_KEY / OMEM_AI_BASE_URL: a backend on a third party's key (config.ts keyedProfiles), as this launch set them.
   const runKeys = ["OMEM_TOKEN", "OMEM_URL", "OMEM_ARTIFACTS", "OMEM_RUN_DIR", "OMEM_BASE", "OMEM_COMMAND_GATE", "OMEM_DESKTOP_TOOLS", "OMEM_BROWSER_PROFILES", "OMEM_BROWSER_PROXY", "OMEM_AI_KEY", "OMEM_AI_BASE_URL"];
   for (const key of Object.keys(out)) if (secretEnv.includes(key) || (/^OMEM_/i.test(key) && !runKeys.includes(key))) delete out[key];
+  // Only the host's script runner supplies event fields. Neither the service nor a backend's env can opt in.
+  if (scriptInputs) for (const key of ["OMEM_WORKDIR", "OMEM_EVENT", "OMEM_RULE", "OMEM_PROBE", "OMEM_CAPTURES", "OMEM_ARGS"])
+    if (scriptInputs[key] !== undefined && !secretEnv.includes(key)) out[key] = scriptInputs[key];
   stripCommandLogin(out, run);
   Object.assign(out, privateTmpEnv());
   return out;

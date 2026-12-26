@@ -52,6 +52,11 @@ describe.skipIf(!tools)("MySQL 搬入与检索", () => {
     expect(server.mysql("select count(*) from memories").stdout.trim()).toBe("0");
     await exec(db, "delete from kv where length(key)>191; delete from audit_events where id>900");
     db.close();
+    const other = mysqlDriver(home, config);
+    try {
+      await other.native("select 1", []);
+      await expect(importSqlite({ home, config })).rejects.toThrow(/还有别的连接/);
+    } finally { await other.close(); }
     const stop = new AbortController();
     await expect(importSqlite({ home, config, signal: stop.signal, onBatch: table => {
       if (table === "audit_events") stop.abort();

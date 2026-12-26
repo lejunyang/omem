@@ -6,6 +6,7 @@ import { getRun } from "../../../../../src/kernel/agent/run/runs.ts";
 import { sayCard, setTurnCard, startProgress, startReplyProgress, turnCard } from "../../../../../src/adapters/channels/lark/cards/lark-progress.ts";
 import { setLarkClient } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { testApp } from "../../../../helpers.ts";
+import { run } from "../../../../../src/core/db.ts";
 
 let app: Awaited<ReturnType<typeof testApp>>;
 let replies: any[];
@@ -16,7 +17,7 @@ let reaction: () => Promise<any>;
 const at = { chatId: "oc_test", messageId: "om_question", inThread: true };
 async function task(status = "running") {
   const r = await createRun(app, { userId: "owner", kind: "ask", title: "问题", input: {} });
-  app.db.prepare("update runs set status=? where id=?").run(status, r.id);
+  await run(app.db, "update runs set status=? where id=?", status, r.id);
   return r.id;
 }
 beforeEach(async () => {

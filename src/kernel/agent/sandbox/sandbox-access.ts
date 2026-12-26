@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import { posix } from "node:path";
 import { accountOf } from "./sandbox.ts";
 import { canonical, shortPath, under } from "./own-sandbox.ts";
+import { inExternalHomeStore } from "./mount-plan.ts";
 import type { CommandSandbox } from "../commands/command-executor.ts";
 
 /**
@@ -46,10 +47,14 @@ export function sandboxView(scope: CommandSandbox | undefined): SandboxView | nu
 export type PathAccess = { access: "rw" | "ro" | "hidden" | "absent" | "tmp" | "layer"; by: string };
 const SYSTEM = ["/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc"];
 
+// Never follow a link from inside the private store to an otherwise accessible path.
+const viewPath = (path: string) => inExternalHomeStore(path) ? path : canonical(path);
+
 /** How the run's processes see `path` (absolute, or `~/…` for the HOME they see). */
 export function pathAccess(view: SandboxView, raw: string): PathAccess {
   const expanded = raw === "~" || raw.startsWith("~/") ? posix.join(view.home, raw.slice(1)) : raw;
-  const path = canonical(posix.resolve(expanded));
+  const path = viewPath(posix.resolve(expanded));
+  if (inExternalHomeStore(path)) return { access: "hidden", by: "identity" };
   if (view.masked.some(m => under(path, canonical(m)))) return { access: "hidden", by: "login" };
   const rank = { hidden: 0, tmp: 1, ro: 2, rw: 3 } as const;
   let best: { at: string; kind: keyof typeof rank } | undefined;
@@ -77,7 +82,8 @@ export function pathAccess(view: SandboxView, raw: string): PathAccess {
 
 /** The card-approved grant covering `path`, if any (the deepest one wins). */
 export function grantAt(view: SandboxView, raw: string) {
-  const path = canonical(raw);
+  const path = viewPath(posix.normalize(raw));
+  if (inExternalHomeStore(path)) return null;
   const covering = view.grants.filter(g => under(path, canonical(g.path)));
   return covering.sort((a, b) => b.path.length - a.path.length)[0] ?? null;
 }

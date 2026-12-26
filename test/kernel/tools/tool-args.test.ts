@@ -13,7 +13,7 @@ import { upsertItem } from "../../../src/context/items/store.ts";
 import { writePage } from "../../../src/context/wiki/store.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
-import { one } from "../../../src/core/db.ts";
+import { one, exec } from "../../../src/core/db.ts";
 import { testApp } from "../../helpers.ts";
 
 async function owner() {
@@ -142,7 +142,7 @@ describe("omem's own faults in tools", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     // A fault in a real handler: the table read_item reads is gone.
     const item = await upsertItem(app, undefined, { title: "核对退款", spaceId: "personal" }, "user");
-    app.db.exec("drop table item_events");
+    await exec(app.db, "drop table item_events");
     const out = await callTool(ctx, "read_item", { item_id: item.id });
     expect(out).toMatchObject({ isError: true });
     expect(recentToolBugs()[0]).toMatchObject({ tool: "read_item", n: 1 });

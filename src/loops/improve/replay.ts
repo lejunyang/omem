@@ -6,6 +6,7 @@ import { exampleRun, replayEvidence, ownsExample, privateStudyUser, studyRunUser
 import { recordRunAI } from "../../kernel/agent/accounts/run-account.ts";
 import { runAccess } from "../../kernel/agent/sandbox/own-sandbox.ts";
 import { ownRun } from "../../kernel/agent/run/own-run.ts";
+import { sandboxPlan, withSandboxPlan } from "../../kernel/agent/run/prepare.ts";
 import { toolSections } from "../../kernel/agent/prompt/instruction-sections.ts";
 import { backendCapabilities } from "../../kernel/agent/backends/capabilities.ts";
 import { mkdtempSync } from "node:fs";
@@ -347,11 +348,14 @@ export async function judgeCall(app: App, parent: ({ run: { id: string } } | { u
   const started = Date.now();
   try {
     const isolation = await ownRun(app, profile, cwd, true, id, { kind: o.kind });
-    if (isolation.note) await addRunEvent(app, id, "status", { text: isolation.note });
+    const capabilities = await backendCapabilities(profile);
+    const record = withSandboxPlan({ sandboxPlan: sandboxPlan(o.kind, profile, capabilities.where, isolation, true) },
+      e => addRunEvent(app, id, e.type, e));
+    if (isolation.note) await record({ type: "status", text: isolation.note });
     const scene = ["background", o.kind];
-    const system = toolSections(loadRole(o.role, app).body, new Set(), (await backendCapabilities(profile)).localTools, scene);
+    const system = toolSections(loadRole(o.role, app).body, new Set(), capabilities.localTools, scene);
     const access = runAccess(app.config.agents.fullAccess, { owner: true, box: isolation.box, allowWrites: false });
-    const res = await runBackend(app, profile, { cwd, ownSandbox: isolation.box, ...access, scene, system, prompt: o.prompt, allowWrites: false, modes: ["read-only"], signal: parent.signal }, (e) => dbLater(() => addRunEvent(app, id, e.type, e)));
+    const res = await runBackend(app, profile, { cwd, ownSandbox: isolation.box, ...access, scene, system, prompt: o.prompt, allowWrites: false, modes: ["read-only"], signal: parent.signal }, (e) => dbLater(() => record(e)));
     const text = replyOf(res).trim();
     await finishChild(app, id, null, { answer: text, ...o.output?.(text) });
     return { text, runId: id, ms: Date.now() - started };

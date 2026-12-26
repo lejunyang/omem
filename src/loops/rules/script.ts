@@ -1,11 +1,13 @@
 import { rulesEnabled } from "./module/activation.ts";
-import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { App } from "../../core/app.ts";
 import { notify, notifyRecurring } from "../../kernel/asks/notify.ts";
 import { ruleFailureCause } from "./failure.ts";
 import { hostAccount, requireHostRun } from "../../kernel/identity/space-jobs.ts";
+import { isOwner } from "../../kernel/identity/permissions.ts";
+import { sandboxExclusion } from "../../kernel/agent/sandbox/own-sandbox.ts";
 import { ruleAccount, scriptUser } from "./account.ts";
 import { COMMAND_OUTPUT_LIMIT, HttpError, truncate } from "../../core/util.ts";
 import { addRunEvent, createRun, getRun, setRunOutput, updateQueuedRun, cancelRun, type Run } from "../../kernel/agent/run/runs.ts";
@@ -167,12 +169,12 @@ export async function decideScript(app: App, payload: { runId: string }, approve
 }
 
 /** The program for a runtime, or why this machine cannot run it. */
-export function runtimeCommand(runtime: ScriptAction["runtime"]): { cmd: string; ext: string } {
+export function runtimeCommand(runtime: ScriptAction["runtime"], installed?: (command: string) => boolean): { cmd: string; ext: string } {
   if (runtime === "node") return { cmd: process.execPath, ext: ".mjs" };
   const candidates = runtime === "python" ? (process.platform === "win32" ? ["python", "py"] : ["python3", "python"]) : ["bash"];
   for (const cmd of candidates) {
-    const ok = spawnSync(cmd, ["--version"], { stdio: "ignore", windowsHide: true, timeout: 10_000 });
-    if (ok.status === 0) return { cmd, ext: runtime === "python" ? ".py" : ".sh" };
+    const ok = installed ? installed(cmd) : spawnSync(cmd, ["--version"], { stdio: "ignore", windowsHide: true, timeout: 10_000 }).status === 0;
+    if (ok) return { cmd, ext: runtime === "python" ? ".py" : ".sh" };
   }
   throw new HttpError(400, `这台机器上找不到 ${candidates.join(" / ")}，没法执行 ${runtime} 脚本`);
 }
@@ -195,27 +197,17 @@ export type ScriptResult = { code: number | null; stdout: string; stderr: string
  * removed afterwards. Never throws for the script's own failure: the caller reads `code` / `timedOut`.
  */
 export async function execScript(app: App, o: { runId: string; spaceId: string; runtime: ScriptAction["runtime"]; code: string; timeoutSec: number; stdin: string; env: Record<string, string>; signal?: AbortSignal; outputLimit?: number }): Promise<ScriptResult> {
-  const { cmd, ext } = runtimeCommand(o.runtime);
-  // Command rules apply to scripts too (agents/command-gate.ts): the wrappers in front of PATH, and a
-  // token that only identifies this run to the gate (no tools).
-  const { commandGateDir, withGatePath } = await import("../../kernel/agent/commands/command-gate.ts");
-  const gateDir = commandGateDir(app);
-  const { issueToolToken, revokeToolToken } = await import("../../agents/tools.ts");
   const userId = await scriptUser(app, o.runId, o.spaceId);
-  const dir = join(app.home, "rules", "scripts", o.runId);
-  mkdirSync(dir, { recursive: true });
-  const file = join(dir, `script${ext}`);
-  writeFileSync(file, o.code);
+  // A timed probe can be part of a wake instead of a run of its own. Use that run's actual kind.
+  const settings = app.config.agents.ownSandbox;
+  const boxed = settings.mode === "require" && await isOwner(app, userId) && userId === (await hostAccount(app)).userId
+    && !sandboxExclusion(settings, (await getRun(app, o.runId)).kind);
   const started = Date.now();
-  const gateToken = gateDir ? issueToolToken({ runId: o.runId, spaceId: o.spaceId, spaces: [], tools: new Set(), actor: "agent", userId }) : null;
-  const env = gateDir ? withGatePath({ ...baseEnv(o.env, dir), OMEM_URL: app.baseUrl, OMEM_TOKEN: gateToken! }, gateDir) : baseEnv(o.env, dir);
-  try {
-    const result = await new Promise<Omit<ScriptResult, "ms">>((resolve) => {
-      const p = spawn(cmd, [file], { cwd: dir, env, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+  const collect = (p: ChildProcessWithoutNullStreams, stop: () => void) =>
+    new Promise<Omit<ScriptResult, "ms">>((resolve) => {
       let stdout = "";
       let stderr = "";
       let timedOut = false;
-      const stop = () => p.kill(process.platform === "win32" ? undefined : "SIGKILL");
       const timer = setTimeout(() => ((timedOut = true), stop()), o.timeoutSec * 1000);
       if (o.signal?.aborted) stop();
       o.signal?.addEventListener("abort", stop, { once: true });
@@ -224,16 +216,45 @@ export async function execScript(app: App, o: { runId: string; spaceId: string; 
       p.on("error", (err) => (stderr += `\n${err.message}`));
       p.on("close", (code) => {
         clearTimeout(timer);
+        o.signal?.removeEventListener("abort", stop);
         resolve({ code, stdout, stderr, timedOut });
       });
       p.stdin.on("error", () => {});
       p.stdin.end(o.stdin);
     });
-    return { ...result, ms: Date.now() - started };
+  let dir: string | undefined;
+  try {
+    const { cmd, ext } = runtimeCommand(o.runtime, boxed ? (await import("../../kernel/agent/host/spawn.ts")).commandExists : undefined);
+    // Only a fresh directory under runs may be exposed through the private data mount.
+    dir = boxed ? mkdtempSync(join(realpathSync(app.runsDir), ".script-")) : join(app.home, "rules", "scripts", o.runId);
+    if (!boxed) mkdirSync(dir, { recursive: true });
+    const file = join(dir, `script${ext}`);
+    writeFileSync(file, o.code);
+    if (boxed) {
+      const { runSandboxedScript } = await import("../../kernel/agent/sandbox/sandbox-command.ts");
+      const result = await runSandboxedScript({ app, runId: o.runId, spaceId: o.spaceId, userId },
+        { command: cmd, file, cwd: dir, env: baseEnv({}, dir), inputs: o.env, signal: o.signal }, collect);
+      return { ...result, ms: Date.now() - started };
+    }
+    const { commandGateDir, withGatePath } = await import("../../kernel/agent/commands/command-gate.ts");
+    const { issueToolToken, revokeToolToken } = await import("../../agents/tools.ts");
+    const gateDir = commandGateDir(app);
+    const gateToken = gateDir ? issueToolToken({ runId: o.runId, spaceId: o.spaceId, spaces: [], tools: new Set(), actor: "agent", userId }) : null;
+    try {
+      const env = gateDir ? withGatePath({ ...baseEnv(o.env, dir), OMEM_URL: app.baseUrl, OMEM_TOKEN: gateToken! }, gateDir) : baseEnv(o.env, dir);
+      const p = spawn(cmd, [file], { cwd: dir, env, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+      const result = await collect(p, () => p.kill(process.platform === "win32" ? undefined : "SIGKILL"));
+      return { ...result, ms: Date.now() - started };
+    } finally { if (gateToken) await revokeToolToken(gateToken); }
+  } catch (error) {
+    if (!boxed) throw error;
+    // Keep startup failures on the same path as a non-zero exit: the probe's trial result,
+    // run events and the rule's failure notification all read stderr. Never retry on the host.
+    const message = o.signal?.aborted ? "脚本已取消" : "脚本沙箱启动失败：" + (error as Error).message;
+    return { code: null, stdout: "", stderr: message.slice(0, COMMAND_OUTPUT_LIMIT), timedOut: false, ms: Date.now() - started };
   } finally {
-    if (gateToken) await revokeToolToken(gateToken);
     // Nothing of the event or the code stays on disk once the output is in the run.
-    rmSync(dir, { recursive: true, force: true });
+    if (dir) rmSync(dir, { recursive: true, force: true });
   }
 }
 
@@ -249,7 +270,8 @@ export async function runScript(app: App, run: Run, signal?: AbortSignal) {
   const out = { exitCode: result.code, timedOut: result.timedOut, ms: result.ms, stdout: result.stdout, stderr: result.stderr, approvedBy: input.approval.decidedBy ?? null };
   if (!ok) {
     await notifyRecurring(app, ruleFailureCause(input.ruleId), { userId, title: `规则「${input.ruleName}」的脚本${result.timedOut ? "超时" : "失败"}`, body: truncate(result.stderr || result.stdout || `退出码 ${result.code}`, 600), link: `#/runs/${run.id}` });
-    throw new Error(result.timedOut ? `脚本超过 ${input.timeoutSec} 秒没结束，已停止` : `脚本退出码 ${result.code}：${truncate(result.stderr.trim() || result.stdout.trim(), 300)}`);
+    const detail = truncate(result.stderr.trim() || result.stdout.trim(), 300);
+    throw new Error(result.timedOut ? `脚本超过 ${input.timeoutSec} 秒没结束，已停止` : result.code === null && detail ? detail : `脚本退出码 ${result.code}：${detail}`);
   }
   return out;
 }

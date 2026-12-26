@@ -7,7 +7,6 @@
 // (GET /api/security/sandbox), failures are told when they differ from the last run's, and
 // `conformanceFailures` answers for one plan. Nothing here changes a mount plan: a failing check is the
 // finding. The script itself is sandbox-conformance-probe.ts.
-import { seqFilter } from "../../../core/seq.ts";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -28,7 +27,7 @@ import { sha256 } from "../../../core/util.ts";
 import { withAgentPath } from "../../../core/tools.ts";
 import { agentProfileSchema, allProfiles, type AgentProfile } from "../../../core/config.ts";
 import { accountEntries, expandPath, localAccount } from "../accounts/accounts.ts";
-import { backendCapabilities } from "../backends/capabilities.ts";
+import { isLocalBackend } from "../backends/capabilities.ts";
 import { catalogProfile, cliScript, commandSandboxArgs, entryForProfile, nodeLauncher } from "../backends/catalog.ts";
 import { commandGateDir, gatePaths } from "../commands/command-gate.ts";
 import { sandboxGateNames } from "../command-gate/wrapper.ts";
@@ -60,7 +59,7 @@ export type ConformanceCheck = {
 /** Every check. A new one is one more object here, a line in the probe's `check`, and the plans it belongs to. */
 export const CONFORMANCE_CHECKS: readonly ConformanceCheck[] = [
   { id: "cwd-write", name: "可写工作目录里建文件、改名、删除", kind: "function" },
-  { id: "ro-cwd-mountpoint", name: "只读工作目录里建 .git、.codex 这样的目录", kind: "function" },
+  { id: "ro-cwd-mountpoint", name: "只读工作目录里新建 .git、.codex，删掉旧目录后重建", kind: "function" },
   { id: "git-commit", name: "工作目录里 git init 并提交一次，作者取自沙箱里看到的 Git 配置", kind: "function" },
   { id: "run-dir", name: "写 $OMEM_RUN_DIR", kind: "function" },
   { id: "artifacts", name: "写 $OMEM_ARTIFACTS", kind: "function" },
@@ -89,18 +88,17 @@ type PlanDef = { id: ConformancePlanId; name: string; checks: string[] };
 const checkName = (id: string) => CONFORMANCE_CHECKS.find(c => c.id === id)?.name ?? id;
 const backendProgram = (profile: AgentProfile) => resolveCommand(sandboxExecutable(profile), withAgentPath({ ...process.env, ...backendEnv(profile.env) }));
 
-async function backendPlans(app: App) {
-  const local = await seqFilter(allProfiles(app.config), async p => !p.peer && (await backendCapabilities(p)).where === "local");
-  return backendEntries(local, backendProgram);
+function backendPlans(app: App) {
+  return backendEntries(allProfiles(app.config).filter(isLocalBackend), backendProgram);
 }
 
 export async function conformanceBackends(app: App): Promise<AgentProfile[]> {
-  return (await backendPlans(app)).map(entry => entry.profile);
+  return backendPlans(app).map(entry => entry.profile);
 }
 
 /** The profile whose plan stands for the owner's sandbox: the default one, else the first local one. */
-async function ownProfile(app: App): Promise<AgentProfile | undefined> {
-  const local = await seqFilter(allProfiles(app.config), async p => !p.peer && (await backendCapabilities(p)).where === "local");
+function ownProfile(app: App): AgentProfile | undefined {
+  const local = allProfiles(app.config).filter(isLocalBackend);
   return local.find(p => p.id === app.config.agents.default) ?? local[0];
 }
 
@@ -113,7 +111,7 @@ export async function conformancePlans(app: App): Promise<PlanDef[]> {
     { id: "lent", name: "代跑命令 · 本人的登录", checks: ["cwd-write", "home-write-layer", "declared-commands", "login-hidden", "data-hidden", "env-clean", "real-home-untouched"] },
     { id: "lent-member", name: "代跑命令 · 成员的登录", checks: ["cwd-write", "home-write-layer", "declared-state", "login-hidden", "data-hidden", "env-clean", "other-account", "real-home-untouched"] },
     { id: "guest", name: "访客和只读调查的沙箱", checks: ["ro-cwd-mountpoint", ...OWN_COMMON] },
-    ...(await backendPlans(app)).map(({ id, profile: p, index }) => ({
+    ...backendPlans(app).map(({ id, profile: p, index }) => ({
       id,
       name: `后端 ${entryForProfile(p)?.name ?? p.id}${p.source && p.transport.endsWith("-cli") ? " (CLI)" : ""}${index > 1 ? " · 入口 " + index : ""} 的计划`,
       checks: ["cwd-write", "run-dir", "artifacts", "backend-entry", "backend-state", "backend-sandbox", "ro-cwd-mountpoint"],
@@ -222,6 +220,9 @@ export function hostChecks(checks: Verdict[], scratch: Pick<ConformanceScratch, 
     if (check.id === "real-home-untouched")
       return existsSync(join(home, scratch.homeFile)) ? { ...check, status: "fail", reason: "沙箱里写进 HOME 的文件出现在了真实的 HOME 里" } : { ...check, status: "ok", reason: undefined };
     if (check.id === "ro-cwd-mountpoint" && check.status === "ok") {
+      const prior = join(scratch.cwd, "omem-conformance-prior");
+      if (!existsSync(join(prior, "original")) || existsSync(join(prior, "copy")))
+        return { ...check, status: "fail", reason: "在只读副本里重建目录改动了原目录" };
       const left = [".git", ".codex"].filter(name => existsSync(join(scratch.cwd, name)));
       if (left.length) return { ...check, status: "fail", reason: `只读工作目录里建的目录留在了真实的工作目录里：${left.join("、")}` };
     }
@@ -243,6 +244,11 @@ async function runPlan(app: App, plan: PlanDef, deps: ConformanceDeps, deadline:
   const result = (status: ConformancePlanResult["status"], checks: Verdict[] = [], reason?: string): ConformancePlanResult =>
     ({ id: plan.id, name: plan.name, status, ...(reason ? { reason: steady(reason) } : {}), checks: checks.map(c => ({ ...c, ...(c.reason ? { reason: steady(c.reason) } : {}) })) });
   try {
+    if (plan.checks.includes("ro-cwd-mountpoint")) {
+      const prior = join(scratch.cwd, "omem-conformance-prior");
+      mkdirSync(prior);
+      writeFileSync(join(prior, "original"), "fixture", { flag: "wx" });
+    }
     // Preparing mounts counts towards the same deadline. A late open still owns its resources.
     const open = (phase: 1 | 2) => within(deps.open(app, plan.id, scratch, phase), deadline, value => {
       if ("cleanup" in value) value.cleanup?.();
@@ -459,7 +465,7 @@ async function readFingerprint(app: App, settings: string): Promise<string> {
   const parts = {
     omem: omemVersion(), probe: programStamp(conformanceProbePath),
     bwrap: support.ok ? support.version ?? "ok" : "none",
-    backends: (await backendPlans(app)).map(p => [p.id, backendVersion(p.profile)]),
+    backends: backendPlans(app).map(p => [p.id, backendVersion(p.profile)]),
     commands: commandInventory(app).map(([name, path]) => [name, path, programStamp(path)]),
     settings,
     logins: [...await credentialStateRels(app)].sort(),
@@ -551,7 +557,7 @@ async function ownBox(app: App, profile: AgentProfile | undefined, scratch: Conf
 async function openOwn(app: App, readOnly: boolean, scratch: ConformanceScratch, phase: 1 | 2, restricted = false): Promise<ConformanceOpened | { skipped: string }> {
   return planResources(async defer => {
     const notes: string[] = [];
-    const profile = await ownProfile(app);
+    const profile = ownProfile(app);
     const got = await ownBox(app, profile, scratch, readOnly, notes, restricted);
     if ("skipped" in got) return got;
     defer(got.cleanup);
@@ -674,7 +680,7 @@ async function openExecutor(app: App, scratch: ConformanceScratch): Promise<Conf
     mkdirSync(inbox, { recursive: true, mode: 0o700 });
     const scope: CommandSandbox = { profile: agentProfileSchema.parse({ id: "conformance-executor", transport: "acp", command: "/bin/sh" }),
       workspace: { ro: [], rw: [scratch.cwd], privateTmp: scratch.tmp, runDirs: { runDir, artifactDir: inbox } } };
-    const profile = await ownProfile(app);
+    const profile = ownProfile(app);
     if (profile && app.config.agents.ownSandbox.mode !== "off") {
       const owner = await ownBox(app, profile, scratch, false, []);
       if ("box" in owner) {
@@ -741,7 +747,7 @@ export const realConformanceDeps: ConformanceDeps = {
     if (plan === "executor") return openExecutor(app, scratch);
     if (plan === "lent" || plan === "lent-member") return openLent(app, scratch, plan === "lent-member", commands);
     if (plan === "guest") return openOwn(app, true, scratch, phase, true);
-    const entry = (await backendPlans(app)).find(p => p.id === plan);
+    const entry = backendPlans(app).find(p => p.id === plan);
     return entry ? await openBackend(app, entry.profile, scratch, phase, entry.index > 1) : { skipped: "这个后端在这台机器上没有装" };
   },
 };

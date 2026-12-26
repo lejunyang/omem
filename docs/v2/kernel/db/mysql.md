@@ -269,7 +269,9 @@ OMEM_TEST_DATABASE=mysql pnpm exec vitest run test/kernel/db/db-entry-transactio
 - 进程用管理连接的 `get_lock` 占库，退出时自动释放。下次取库先比对表、列、索引、约束、触发器、函数和视图。结构变了就重建。结构相同就关闭外键检查，只清有行的表，恢复自增起点和 `--init` 写入的行。
 - 需要 SQLite 对照时用 `sqliteTestApp()`。只测 SQLite 文件的用例用 `sqliteOnly("原因")` 标明依赖。依赖真实 PostgreSQL 集群的用例留给 PostgreSQL 运行。
 
-在 Actions 手动运行 `mysql-suite`，八片各用运行机自带的 MySQL 8.0，每片 4 个进程，限时 60 分钟。各片独立报告失败用例。
+在 Actions 手动运行 `database-suite`，选 `mysql` 或 `postgres`，八片各用运行机自带的 MySQL 8.0 或 PostgreSQL 16，每片 4 个进程，限时 60 分钟。各片独立报告失败用例。
+
+测试里查库也走 `src/core/db.ts` 的入口。直接调 `app.db.prepare` 只在 SQLite 上有效。
 
 ### 应用测试里的差异
 
@@ -283,7 +285,7 @@ OMEM_TEST_DATABASE=mysql pnpm exec vitest run test/kernel/db/db-entry-transactio
 - MySQL 8.0 在触发器里按行号查联合视图，批量导入时会反复扫描材料表。新建库的触发器直接从当前行提取附件和原文件。消息更新时先清掉旧引用，资源列表为空时省去附件视图查询。
 - JSON 构造结果和普通文本合并时，MySQL 用文本列的 utf8mb4_0900_bin 排序规则。数组或对象嵌进另一层 JSON 时保留原类型。
 - 长聊天分词后可能超过 MySQL 默认的 64 MiB 报文上限。全文索引写入按 500 行和词串 8 MiB 拆批，单行独立写入时仍受服务器上限约束。
-- MySQL 序列化 JSON 会重排键，在分隔符旁加空格，算出的整数也可能带 `.0`。AI 规则提议按固定键序计算版本。更新文本列时去掉分隔符旁的空白，保留字符串里的空白。读取带默认值的字段时区分数字、字符串和布尔值。
+- MySQL 序列化 JSON 会重排键，在分隔符旁加空格，算出的整数也可能带 `.0`。AI 规则提议按固定键序计算版本。更新文本列时去掉分隔符旁的空白，保留字符串里的空白；超过 10 万字符的原样写入，去空白的正则在更长的字符串上会超过 MySQL 的步数上限。读取带默认值的字段时区分数字、字符串和布尔值。
 - SQLite 用 `[#-1]` 取数组末项，MySQL 用 `[last]`。翻译时只替换路径里的下标，写进字段的同名文字原样保留。
 
 ## 6. 分几件做

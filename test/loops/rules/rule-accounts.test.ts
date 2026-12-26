@@ -1,4 +1,6 @@
 import { seqMap } from "../../../src/core/seq.ts";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { afterEach, expect, it, vi } from "vitest";
 import "../../../src/main.ts";
@@ -8,14 +10,17 @@ import { all, one, run } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { createUser, personalSpaceId } from "../../../src/core/users.ts";
 import * as gate from "../../../src/kernel/agent/commands/command-gate.ts";
+import { ownSandboxEnv } from "../../../src/kernel/agent/sandbox/own-sandbox.ts";
+import { sandboxSupport, setSandboxSupportForTests } from "../../../src/kernel/agent/sandbox/sandbox.ts";
+import { addGrant } from "../../../src/kernel/agent/sandbox/sandbox-grants.ts";
 import { __testHandlers, createRun, getRun, type Run } from "../../../src/kernel/agent/run/runs.ts";
 import { setChatSettings } from "../../../src/kernel/agent/session/threads.ts";
 import { runSubjects } from "../../../src/kernel/identity/run-subjects.ts";
 import { queueRuleSupplement, runActions } from "../../../src/loops/rules/actions.ts";
 import { dispatchRuleEvent } from "../../../src/loops/rules/engine.ts";
 import { pollFastRules } from "../../../src/loops/rules/fast.ts";
-import { runProbes, saveProbe } from "../../../src/loops/rules/probes/probes.ts";
-import { decideScript, runScript } from "../../../src/loops/rules/script.ts";
+import { checkProbe, runProbes, saveProbe, tryProbe } from "../../../src/loops/rules/probes/probes.ts";
+import { decideScript, execScript, runScript } from "../../../src/loops/rules/script.ts";
 import { saveRule } from "../../../src/loops/rules/store.ts";
 import type { RuleEvent, RuleInput } from "../../../src/loops/rules/types.ts";
 import { testApp } from "../../helpers.ts";
@@ -33,6 +38,8 @@ const event = (id: string): RuleEvent => ({
 
 afterEach(async () => {
   setLarkCliForTests(null);
+  vi.unstubAllEnvs();
+  setSandboxSupportForTests(undefined);
   vi.restoreAllMocks();
   for (const app of apps.splice(0)) app.db.close();
   await setImmediate();
@@ -152,6 +159,8 @@ it("同一规则排着其他账号或其他空间的任务时，既不合并消�
 
 it("预查继承父运行的成员，命令检查也按该成员执行，不能借它进别人的空间", async () => {
   const { app, stored } = await setup();
+  app.config.agents.ownSandbox.mode = "require";
+  setSandboxSupportForTests({ ok: false, reason: "仅本人的脚本必须隔离" });
   const issue = vi.spyOn(tools, "issueToolToken");
   vi.spyOn(gate, "commandGateDir").mockReturnValue(app.home);
   await saveProbe(app, { name: "refund", description: "检查退款说明", runtime: "node", code: "console.log('ok')" }, "owner");
@@ -165,6 +174,105 @@ it("预查继承父运行的成员，命令检查也按该成员执行，不能�
   const [blocked] = await probe("personal");
   expect(blocked.ok).toBe(false);
   expect(issue).not.toHaveBeenCalled();
+});
+
+it("脚本的事件只来自本轮显式输入，普通后端和代跑都不会接收", () => {
+  const old = { OMEM_EVENT: "old", OMEM_WORKDIR: "old", OMEM_RULE: "old", OMEM_PROBE: "old", OMEM_ARGS: "old", OMEM_CAPTURES: "old" };
+  expect(ownSandboxEnv(old, old, [])).toEqual({ TMPDIR: "/tmp" });
+  expect(ownSandboxEnv(old, old, ["OMEM_RULE"], { OMEM_EVENT: "new", OMEM_RULE: "secret", OMEM_TOKEN: "extra", OMEM_OTHER: "extra" }))
+    .toEqual({ TMPDIR: "/tmp", OMEM_EVENT: "new" });
+});
+
+it("只在本人强制隔离且选中实际运行种类时拦住无法隔离的脚本", async () => {
+  const { app, save } = await setup();
+  const wake = await createRun(app, { userId: "owner", kind: "wake", spaceId: "personal", title: "检查" });
+  const sample = { name: "sample", description: "检查", runtime: "node" as const, code: "console.log('done')" };
+  await saveProbe(app, sample, "owner");
+  const check = () => checkProbe(app, "sample", {}, { runId: wake.id, spaceId: "personal" });
+  setSandboxSupportForTests({ ok: false, reason: "没有隔离能力" });
+  for (const mode of ["off", "prefer"] as const) {
+    app.config.agents.ownSandbox.mode = mode;
+    expect(await check()).toMatchObject({ ok: true, output: "done" });
+  }
+  app.config.agents.ownSandbox = { mode: "require", includeKinds: ["probe"], writable: [], hidden: [] };
+  expect(await check()).toMatchObject({ ok: true });
+  const [probe] = await runProbes(app, { names: ["sample"], spaceId: "personal", event: {}, texts: [] });
+  expect(probe).toMatchObject({ ok: false, output: expect.stringContaining("没有隔离能力") });
+  expect(await tryProbe(app, sample, {}, [])).toMatchObject({ ok: false, exitCode: null, stderr: expect.stringContaining("没有隔离能力") });
+  app.config.agents.ownSandbox.includeKinds = ["wake"];
+  expect(await check()).toMatchObject({ ok: false, error: expect.stringContaining("没有隔离能力") });
+  app.config.agents.ownSandbox.excludeKinds = ["wake"];
+  expect(await check()).toMatchObject({ ok: true });
+  app.config.agents.ownSandbox.includeKinds = [];
+  const rule = await save([{ type: "script", runtime: "node", code: sample.code, timeoutSec: 10, approval: { by: "none" } }]);
+  const [queued] = await runActions(app, rule, event("om_block"), "检查");
+  await expect(runScript(app, await getRun(app, queued.runId!))).rejects.toThrow("没有隔离能力");
+  vi.stubEnv("PATH", app.home);
+  expect(await tryProbe(app, { ...sample, runtime: "python" }, {}, []))
+    .toMatchObject({ ok: false, exitCode: null, stderr: expect.stringContaining("找不到") });
+  expect(readdirSync(app.runsDir).filter(x => x.startsWith(".script-"))).toEqual([]);
+});
+
+it.skipIf(!sandboxSupport().ok)("强制隔离本人脚本和预查，保留输入和命令检查，只写本轮临时目录", async () => {
+  const home = mkdtempSync("/var/tmp/omem-script-");
+  vi.stubEnv("HOME", home);
+  vi.stubEnv("CODEX_HOME", join(home, ".codex"));
+  vi.stubEnv("OMEM_ARGS", "old");
+  vi.stubEnv("SERVICE_KEY", "private");
+  const { app, save } = await setup();
+  app.baseUrl = "http://127.0.0.1:1";
+  const issue = vi.spyOn(tools, "issueToolToken");
+  const extra = join(home, "extra");
+  for (const name of [".ssh", ".codex", ".declared", ".custom", "extra", "granted"]) {
+    mkdirSync(join(home, name));
+    writeFileSync(join(home, name, "marker"), "private");
+  }
+  app.config.agents.ownSandbox = { mode: "require", writable: [extra], hidden: [], loginPaths: ["~/.custom"] };
+  app.config.security.protectedCommands = [{ name: "sample-account", state: [".declared"], loginEnv: [] }];
+  try {
+    await addGrant(app, "owner", { home, path: join(home, "granted"), scopeKind: "all", access: "rw" });
+    const code = `
+      import { readFileSync, writeFileSync, existsSync } from "node:fs";
+      const e = process.env;
+      if (readFileSync(0,"utf8") !== e.OMEM_EVENT || process.argv.length !== 2 || process.cwd() !== e.OMEM_WORKDIR) throw Error("input");
+      if ([e.SERVICE_KEY,e.OMEM_RUN_DIR,e.OMEM_ARTIFACTS,e.GIT_ASKPASS,e.OMEM_ARGS,e.OMEM_PROBE].some(Boolean)) throw Error("unexpected env");
+      if ([".ssh",".codex",".declared",".custom"].some(d=>existsSync(e.HOME+"/"+d+"/marker")) || existsSync(${JSON.stringify(join(app.home, "omem.db"))})) throw Error("private");
+      writeFileSync("temp","ok");
+      for (const d of ["extra","granted"]) try { writeFileSync(e.HOME+"/"+d+"/output","not persistent"); } catch {}
+      console.log(e.OMEM_RULE, JSON.parse(e.OMEM_EVENT).message.id, !!e.OMEM_COMMAND_GATE, !!e.OMEM_TOKEN);
+    `;
+    const rule = await save([{ type: "script", runtime: "node", code, timeoutSec: 10, approval: { by: "none" } }]);
+    const [queued] = await runActions(app, rule, event("om_sample"), "检查");
+    const job = await getRun(app, queued.runId!);
+    const result = await runScript(app, job);
+    expect(result).toMatchObject({ exitCode: 0, stdout: "查退款 om_sample true true\n" });
+    const [ctx] = issue.mock.calls.at(-1)!;
+    expect(ctx).toMatchObject({ userId: "owner", runId: job.id, spaces: [], tools: new Set(), spaceId: shop });
+    expect(ctx.commandSandbox?.own?.plan.rw).toHaveLength(1);
+    expect(ctx.commandSandbox?.own?.grants).toEqual([]);
+    expect(ctx.commandSandbox?.own?.dataView).toBeUndefined();
+    expect(existsSync(ctx.commandSandbox!.own!.plan.rw[0])).toBe(false);
+    expect(existsSync(join(extra, "output"))).toBe(false);
+    expect(existsSync(join(home, "granted", "output"))).toBe(false);
+    expect(await tools.toolContextForToken(app, issue.mock.results.at(-1)!.value)).toBeNull();
+
+    await saveProbe(app, { name: "example", description: "检查", runtime: "bash", match: "case (?<id>[0-9]+)",
+      code: 'read -r input || true; test "$input" = "$OMEM_EVENT" && echo "$OMEM_PROBE $OMEM_CAPTURES $OMEM_ARGS"' }, "owner");
+    const [probe] = await runProbes(app, { names: ["example"], spaceId: "personal", event: { args: { value: "a $b" } }, texts: ["case 17"] });
+    expect(probe).toMatchObject({ ok: true, output: 'example {"0":"case 17","1":"17","id":"17"} {"value":"a $b"}' });
+    const inputs = { runId: job.id, spaceId: shop, runtime: "node" as const, stdin: "", env: {}, timeoutSec: 4 };
+    expect(await execScript(app, { ...inputs, code: 'process.stdout.write("abcde");process.exitCode=3', outputLimit: 3 }))
+      .toMatchObject({ code: 3, stdout: "cde", timedOut: false });
+    expect(await execScript(app, { ...inputs, code: "setTimeout(()=>{},20000)", timeoutSec: 0.2 })).toMatchObject({ timedOut: true });
+    const controller = new AbortController();
+    const calls = issue.mock.calls.length;
+    const pending = execScript(app, { ...inputs, signal: controller.signal, code: "setTimeout(()=>{},20000)" });
+    await vi.waitFor(() => expect(issue.mock.calls.length).toBeGreaterThan(calls), { timeout: 5000 });
+    controller.abort();
+    expect(await pending).toMatchObject({ code: null, timedOut: false });
+    expect(await tools.toolContextForToken(app, issue.mock.results.at(-1)!.value)).toBeNull();
+    expect(readdirSync(app.runsDir).filter(x => x.startsWith(".script-"))).toEqual([]);
+  } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
 it("规则脚本归规则账号，审批和执行都拒绝换过账号的旧任务", async () => {

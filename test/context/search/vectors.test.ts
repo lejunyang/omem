@@ -173,7 +173,7 @@ describe("vector index loading", () => {
     const app = await testApp();
     const dir = mkdtempSync(join(tmpdir(), "omem-vec-"));
     try {
-      app.db.prepare("insert into kv(key, value) values('embedding_model', 'test:model')").run();
+      await run(app.db, "insert into kv(key, value) values('embedding_model', 'test:model')");
       await fill(app, "personal", 3000, spread);
       const first = new MemoryIndex({ snapshotDir: dir, snapshotMin: 1000 });
       await first.prepare(app, ["personal"]);
@@ -191,18 +191,18 @@ describe("vector index loading", () => {
       for (const q of [spread(5000), spread(3), spread(1)]) expect(await second.search(app, q, ["personal"], 10)).toEqual(await fresh(app, q, ["personal"]));
       // Additions after a snapshot load go to a segment of their own.
       const src = await upsertSource(app, { spaceId: "personal", kind: "note", uri: "extra", title: "补充", text: "补充材料" });
-      const extra = (app.db.prepare("select id from chunks where source_id = ?").get(src.id) as { id: number }).id;
+      const extra = (await one<{ id: number }>(app.db, "select id from chunks where source_id = ?", src.id))!.id;
       await run(app.db, "update chunks set embedding = ? where id = ?", blob(spread(6000)), extra);
       await second.prepare(app, ["personal"]);
       expect((await second.search(app, spread(6000), ["personal"], 1))[0].chunkId).toBe(extra);
       expect(await second.search(app, spread(4), ["personal"], 10)).toEqual(await fresh(app, spread(4), ["personal"]));
 
       // Another model, or a log pruned past the snapshot: not trusted, read in full.
-      app.db.prepare("update kv set value = 'test:other' where key = 'embedding_model'").run();
+      await run(app.db, "update kv set value = 'test:other' where key = 'embedding_model'");
       const third = new MemoryIndex({ snapshotDir: dir, snapshotMin: 1000 });
       await third.prepare(app, ["personal"]);
       expect(third.counters).toMatchObject({ snapshotReads: 0, fullLoads: 1 });
-      app.db.prepare("update kv set value = 'test:model' where key = 'embedding_model'").run();
+      await run(app.db, "update kv set value = 'test:model' where key = 'embedding_model'");
       const again = new MemoryIndex({ snapshotDir: dir, snapshotMin: 1000 });
       await again.prepare(app, ["personal"]);
       await again.prepare(app, []);
@@ -287,26 +287,26 @@ describe("vectors stored packed", () => {
     const app = await testApp();
     const dir = mkdtempSync(join(tmpdir(), "omem-vec-pack-"));
     try {
-      app.db.prepare("insert into kv(key, value) values('embedding_model', 'test:model')").run();
+      await run(app.db, "insert into kv(key, value) values('embedding_model', 'test:model')");
       await fill(app, "personal", 1200, spread);
       const idx = new MemoryIndex({ snapshotDir: dir, snapshotMin: 100 });
       await idx.prepare(app, ["personal"]);
       const before = await idx.search(app, spread(3), ["personal"], 10);
       await idx.prepare(app, ["personal"]);
       expect(idx.counters.snapshotWrites).toBe(1);
-      const logged = (app.db.prepare("select count(*) n from vector_log").get() as { n: number }).n;
-      const bytes = () => (app.db.prepare("select sum(length(embedding)) n from chunks").get() as { n: number }).n;
-      const was = bytes();
+      const logged = (await one<{ n: number }>(app.db, "select count(*) n from vector_log"))!.n;
+      const bytes = async () => (await one<{ n: number }>(app.db, "select sum(length(embedding)) n from chunks"))!.n;
+      const was = await bytes();
       await tx(app.db, async () => {
         for (const [i, id] of (await ids(app, "personal")).entries()) await run(app.db, "update chunks set embedding = ? where id = ?", pack(spread(i)), id);
       });
 
-      const rows = app.db.prepare("select embedding from chunks where embedding is not null").all() as { embedding: Uint8Array }[];
+      const rows = await all<{ embedding: Uint8Array }>(app.db, "select embedding from chunks where embedding is not null");
       expect(rows.every((r) => isPacked(r.embedding))).toBe(true);
-      expect(bytes()).toBe(1200 * (8 + 32));
-      expect(bytes()).toBeLessThan(was / 3);
+      expect(await bytes()).toBe(1200 * (8 + 32));
+      expect(await bytes()).toBeLessThan(was / 3);
       // Not a change: nothing logged, the loaded index and a fresh one (from its snapshot) answer the same.
-      expect((app.db.prepare("select count(*) n from vector_log").get() as { n: number }).n).toBe(logged);
+      expect((await one<{ n: number }>(app.db, "select count(*) n from vector_log"))!.n).toBe(logged);
       await idx.prepare(app, ["personal"]);
       expect(await idx.search(app, spread(3), ["personal"], 10)).toEqual(before);
       const again = new MemoryIndex({ snapshotDir: dir, snapshotMin: 100 });
@@ -316,7 +316,7 @@ describe("vectors stored packed", () => {
       // A real change to a packed row is still logged.
       const first = (await ids(app, "personal"))[0];
       await run(app.db, "update chunks set embedding = null where id = ?", first);
-      expect((app.db.prepare("select count(*) n from vector_log").get() as { n: number }).n).toBe(logged + 1);
+      expect((await one<{ n: number }>(app.db, "select count(*) n from vector_log"))!.n).toBe(logged + 1);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -336,7 +336,7 @@ describe("vectors stored packed", () => {
     const plan = await sqlitePlan(app.db, sql, 32);
     if (plan) expect(plan.join(" ")).toMatch(/USING INDEX chunks_unembedded/);
     else if (db.dbBackend(app.db) === "mysql") {
-      const mysql = (await mysqlPlan(app.db, sql, [32]))!;
+      const mysql = (await mysqlPlan(app.db, sql, [32]))!.rows;
       expect(mysql[0].key).toBe("chunks_unembedded");
       expect(mysql[0].type).not.toBe("ALL");
     }
@@ -371,7 +371,7 @@ describe("graph spaces", () => {
     const dir = graphDir();
     await createSpace(app, { id: "project-a", name: "项目 A", kind: "topic" });
     try {
-      app.db.prepare("insert into kv(key, value) values('embedding_model', 'test:model')").run();
+      await run(app.db, "insert into kv(key, value) values('embedding_model', 'test:model')");
       await fill(app, "personal", 800, spread);
       await fill(app, "project-a", 100, (i) => spread(i + 2000));
       const builds: string[] = [];
@@ -400,7 +400,7 @@ describe("graph spaces", () => {
       await run(app.db, "delete from chunks where id = ?", p[30]);
       await run(app.db, "update chunks set embedding = null where id = ?", p[40]);
       const src = await upsertSource(app, { spaceId: "personal", kind: "note", uri: "extra", title: "补充", text: "补充材料" });
-      const extra = (app.db.prepare("select id from chunks where source_id = ?").get(src.id) as { id: number }).id;
+      const extra = (await one<{ id: number }>(app.db, "select id from chunks where source_id = ?", src.id))!.id;
       await run(app.db, "update chunks set embedding = ? where id = ?", blob(spread(9002)), extra);
       await idx.prepare(app, both);
       expect(idx.stats().vectors).toBe(900 - 2 + 1);
@@ -422,7 +422,7 @@ describe("graph spaces", () => {
     const app = await testApp();
     const dir = graphDir();
     try {
-      app.db.prepare("insert into kv(key, value) values('embedding_model', 'test:model')").run();
+      await run(app.db, "insert into kv(key, value) values('embedding_model', 'test:model')");
       await fill(app, "personal", 400, spread);
       const idx = new MemoryIndex({ snapshotDir: dir, graph: inProcess(app, dir) });
       await idx.prepare(app, ["personal"]);
@@ -431,7 +431,7 @@ describe("graph spaces", () => {
       expect(idx.counters.graphOpens).toBe(1);
       idx.clear();
 
-      app.db.prepare("update kv set value = 'test:other' where key = 'embedding_model'").run();
+      await run(app.db, "update kv set value = 'test:other' where key = 'embedding_model'");
       const other = new MemoryIndex({ snapshotDir: dir, graph: inProcess(app, dir) });
       await other.prepare(app, ["personal"]);
       expect(other.counters).toMatchObject({ graphOpens: 0, fullLoads: 1 });

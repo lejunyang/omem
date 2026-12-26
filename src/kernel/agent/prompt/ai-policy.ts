@@ -9,7 +9,7 @@ import { builtinGroups, type AiGroup, type Policy } from "../ai/ai-policy-schema
 import { HttpError } from "../../../core/util.ts";
 import { modelDisplayName } from "../ai/ai-keys.ts";
 import { backendAvailable } from "../backends/availability.ts";
-import { excluded, hasRoom, limitOf, pressureRank, usedOf } from "../backends/capacity.ts";
+import { downReason, excluded, hasRoom, limitOf, pressureRank, usedOf } from "../backends/capacity.ts";
 import { automaticNames, backendProgram, commonBackendAliases, defaultModelFamilies, normalizeProgram } from "../backends/backend-names.ts";
 import { pairedIn } from "../../peers/peers.ts";
 import { userProbe } from "../../../loops/improve/probe.ts";
@@ -258,24 +258,39 @@ export const noMemberAI = (why: string) => new Error(NONE_FOR_MEMBER + why);
 /** A run that failed because no AI took it, in time or at all: nothing of its work was tried. */
 export const noAITook = (error: string | null | undefined) => [WAITED_OUT, NONE_FOR_MEMBER].some(p => error?.startsWith(p));
 
-/** A durable wait frees the worker slot. Re-entry checks availability and the same deadline. */
-export async function waitForPolicy(app: App, scope: PolicyScope, runId: string | null): Promise<never> {
+/** Only a candidate that passed all the run's checks can justify waiting for a free slot. */
+export async function checkPolicyCapacity(app: App, scope: PolicyScope, candidates: AgentProfile[], userId: string, runId: string | null, started: boolean) {
+  let full = false;
+  for (const p of candidates) {
+    if (!await backendAvailable(p, app.home, app, userId) || await excluded(app, p) || await downReason(app, p)) continue;
+    if (started || await hasRoom(app, p)) return;
+    full = true;
+  }
+  await waitForPolicy(app, scope, runId, { candidates, waitForSlot: full && scope.classId === "routine" });
+}
+
+/** A durable wait frees the worker slot. Only routine work waiting for capacity has no deadline. */
+export async function waitForPolicy(app: App, scope: PolicyScope, runId: string | null,
+  { candidates, waitForSlot }: { candidates?: AgentProfile[]; waitForSlot?: boolean } = {}): Promise<never> {
   const { getRun, setRunOutput, addRunEvent, ResumeRunAt } = await import("../run/runs.ts");
-  const text = runClasses[scope.classId].name + " 的 AI 范围内没有可用后端：" + scope.use.join("、");
+  const name = runClasses[scope.classId].name;
+  const text = scope.use.length ? name + "的 AI 范围内没有可用后端：" + scope.use.join("、") : name + "按当前规则没有可用的 AI";
   if (!runId) throw new Error(text);
-  const saved = (await getRun(app, runId)).output.aiPolicyWaitUntil;
-  const deadline = typeof saved === "number" ? saved : Date.now() + app.config.agents.queueTimeoutMinutes * 60_000;
-  if (Date.now() >= deadline) {
+  const { aiPolicyWaitUntil: saved, aiPolicyWaitSince: since } = (await getRun(app, runId)).output;
+  const now = Date.now();
+  const deadline = waitForSlot ? null : typeof saved === "number" ? saved : now + app.config.agents.queueTimeoutMinutes * 60_000;
+  if (deadline !== null && now >= deadline) {
     const { reportAiTimeout } = await import("./ai-wait-notice.ts");
     const { runBeneficiary } = await import("../../identity/run-subjects.ts");
     // Not being able to say so must not hide why the run failed.
-    try { await reportAiTimeout(app, scope, runId, await runBeneficiary(app, runId)); }
+    const waitedMs = typeof since === "number" && since <= now ? now - since : undefined;
+    try { await reportAiTimeout(app, scope, runId, await runBeneficiary(app, runId), now, { waitedMs, candidates }); }
     catch (e) { console.warn(`[omem] 等不到 AI 的提醒没有发出：${(e as Error).message}`); }
     throw new Error(WAITED_OUT + text);
   }
-  if (saved === undefined) {
-    await setRunOutput(app, runId, { aiPolicyWaitUntil: deadline });
-    await addRunEvent(app, runId, "status", { text: text + "，排队等待" });
+  if (saved !== deadline) {
+    await setRunOutput(app, runId, { aiPolicyWaitSince: since ?? now, aiPolicyWaitUntil: deadline });
+    await addRunEvent(app, runId, "status", { text: waitForSlot ? "AI 的并发名额已满，等有空位再继续" : text + "，排队等待" });
   }
-  throw new ResumeRunAt(Math.min(Date.now() + 30_000, deadline));
+  throw new ResumeRunAt(Math.min(now + 30_000, deadline ?? Infinity));
 }

@@ -6,12 +6,12 @@ import { omemInstallDir, sandboxSupport, type WorkspaceMounts } from "./sandbox.
 import type { OwnSandbox } from "./own-sandbox.ts";
 
 /** `discard`: what the run writes is dropped when it ends, whatever ends it. */
-export type HomeStore = { root: string; identity: string; home: string; discard?: boolean };
+export type HomeStore = { root: string; identity: string; home: string; discard?: boolean; privateWork?: boolean };
 /**
  * HOME's layer. With a mount point below HOME, `sources` starts with a stub of HOME's entries instead of
  * HOME, and `parts` layers or binds each entry on top (openHomeLayer).
  */
-export type HomeOverlay = { home: string; sources: string[]; upper: string; work: string; parts?: HomePart[] };
+export type HomeOverlay = { home: string; sources: string[]; upper: string; work: string; parts?: HomePart[]; workspace?: { upper: string; work: string } };
 /** A layer of its own on one entry below HOME, or a read-only bind of the real entry (a mount point, a big file). */
 export type HomePart = { path: string; sources: string[]; upper: string; work: string } | { path: string; bind: string };
 
@@ -67,9 +67,10 @@ export function splitHomeNote(home: string, hidden: string[] = []) {
     + `所在目录（${list(dirs)}）逐项分层：其中已有的子目录不能删除或改名，超过 1 MiB 的已有文件只读。`;
 }
 
-const support = new Map<string, { ok: boolean; reason?: string }>();
+type OverlaySupport = { ok: boolean; reason?: string; privateWork?: boolean };
+const support = new Map<string, OverlaySupport>();
 /** Whether a layer can be mounted on this machine at all (probed once per store); mount points below HOME split it instead. */
-export function overlaySupport(store: HomeStore) {
+export function overlaySupport(store: HomeStore): OverlaySupport {
   const box = sandboxSupport();
   if (!box.ok || !box.bwrap) return { ok: false, reason: box.reason ?? "缺少 bubblewrap" };
   const key = box.bwrap + ":" + store.root;
@@ -77,8 +78,8 @@ export function overlaySupport(store: HomeStore) {
   if (!known) {
     try {
       if (store.root.startsWith(store.home + "/")) throw new Error("身份层目录位于 HOME 内");
-      call(store.root, "probe", { bwrap: box.bwrap });
-      known = { ok: true };
+      const probe = call<{ privateWork: boolean }>(store.root, "probe", { bwrap: box.bwrap });
+      known = { ok: true, ...(probe.privateWork && { privateWork: true }) };
     } catch (error) { known = { ok: false, reason: (error as Error).message }; }
     support.set(key, known);
   }
@@ -130,9 +131,10 @@ export function openHomeLayer(store: HomeStore, hidden: string[], mounts: string
   const covered = [...masks.map(([rel]) => rel as string), ...mounts.filter(inside).map(p => relative(store.home, p))];
   type Part = { path: string; bind?: true; real?: boolean; sources?: string[]; upper?: string; work?: string };
   const { run, base, split, parts } = call<{ run: string; base?: string; split: boolean; parts: Part[] }>(store.root, "begin",
-    { identity: store.identity, masks, parents, ownerDir, discard: store.discard, home: real, submounts: homeSubmounts(store.home), covered, socketsHidden: !!view });
+    { identity: store.identity, masks, parents, ownerDir, discard: store.discard, privateWork: store.privateWork, home: real, submounts: homeSubmounts(store.home), covered, socketsHidden: !!view });
   const at = (rel: string) => join(store.home, rel);
   return { overlay: { home: store.home, sources: [split ? join(run, "skel") : lower, ...(base ? [base] : []), join(run, "mask")],
+    ...(store.privateWork && { workspace: { upper: join(run, "workspace-upper"), work: join(run, "workspace-work") } }),
     upper: join(run, "upper"), work: join(run, "work"), parts: parts.map((p): HomePart => p.bind ? { path: at(p.path), bind: join(lower, p.path) }
       : { path: at(p.path), sources: [...(p.real ? [join(lower, p.path)] : []), ...p.sources!], upper: p.upper!, work: p.work! }) },
   close: (discard = false) => call<boolean>(store.root, "finish", { identity: store.identity, run, discard }) };

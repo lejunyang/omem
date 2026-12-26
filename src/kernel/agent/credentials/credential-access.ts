@@ -52,7 +52,7 @@ async function sharedHolders(app: App, requester: string, kind: string, limit?: 
     where ${shares} and h.kind=? and (h.state='logged-in' or (h.user_id=? and h.state='none'))
     and (h.expires_at is null or h.expires_at>?) and h.user_id<>?
     and u.disabled_at is null and u.status='active' and u.kind='person'
-    order by (u.id=?) desc,h.last_used_at desc,u.id${limit === undefined ? "" : " limit ?"}`,
+    order by (u.id=?) desc,coalesce(h.last_used_at,'') desc,u.id${limit === undefined ? "" : " limit ?"}`,
     requester, kind, OWNER, Date.now(), requester, OWNER, ...(limit === undefined ? [] : [limit]));
 }
 
@@ -88,7 +88,7 @@ export async function lendingHolders(app: App, requester: string, kind: string, 
     left join credential_access a on a.kind=? and a.resource=? and a.user_id=u.id and a.observed_at>?
     where u.id<>? and u.disabled_at is null and u.status='active' and u.kind='person'
       and coalesce(a.allowed,1)=1 and (h.kind is not null or a.allowed=1)
-    order by a.allowed desc,(u.id=?) desc,h.last_used_at desc,u.id`, kind, kind, resource, cutoff(dynamic), requester, OWNER);
+    order by coalesce(a.allowed,0) desc,(u.id=?) desc,coalesce(h.last_used_at,'') desc,u.id`, kind, kind, resource, cutoff(dynamic), requester, OWNER);
 }
 
 const refreshes = new WeakMap<App, Map<string, Promise<void>>>();

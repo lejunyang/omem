@@ -266,7 +266,7 @@ async function loadPluginCode(app: App, p: LoadedPlugin) {
       p.logins.push(`${def.backend}:${def.id}`);
     },
     supportsMemberModelSources: true, supportsMemberCommandEnv: true, supportsOwnerCommandEnv: true, supportsMemberInstallView: true,
-    supportsDynamicCommandDescription: true, supportsDynamicGroup: true, supportsCommandInputs: true, supportsCommandDescribe: true, supportsCommandQueries: true,
+    supportsDynamicCommandDescription: true, supportsDynamicGroup: true, supportsCommandInputs: true, supportsCommandDescribe: true, supportsCommandQueries: true, supportsCommandLead: true,
     supportsDownloads: true, supportsOutcomeCredential: true, supportsBrowserLogin: true, supportsGitHosts: true,
     acceptsCommandLoginEnv: key => loginEnvSchema.safeParse([key]).success,
     credential(def) {

@@ -59,6 +59,23 @@ describe("the owner's sandbox (web/src/lib/sandbox.ts)", () => {
     expect(opts[2]).toEqual({ value: "new-kind", label: "new-kind" });
     expect(kindOptions({ ask: "问答" }, ["toString"]).map((o) => o.value)).toEqual(["ask", "toString"]);
   });
+  it("按服务登记顺序列出运行种类，保留已存的旧种类和自定义值，两个清单合并后去重", () => {
+    const labels = { ask: "问答", review: "评审", external: "外部 Agent" };
+    const saved = ["ask", "external", "old-kind", "old-kind", "toString"];
+    const registered = ["ask", "req-split", "tab-plan", "custom", "ask", "toString", "__proto__"];
+    expect(kindOptions(labels, saved, registered)).toEqual([
+      { value: "ask", label: "问答", hint: "ask" },
+      { value: "req-split", label: "拆需求点", hint: "req-split" },
+      { value: "tab-plan", label: "整理标签页", hint: "tab-plan" },
+      { value: "custom", label: "custom" },
+      { value: "toString", label: "toString" },
+      { value: "__proto__", label: "__proto__" },
+      { value: "external", label: "外部 Agent", hint: "external" },
+      { value: "old-kind", label: "old-kind" },
+    ]);
+    expect(kindOptions(labels, ["ask"], [])).toEqual([{ value: "ask", label: "问答", hint: "ask" }]);
+    expect(kindOptions(labels, ["old-kind", "old-kind"]).map(o => o.value)).toEqual(["ask", "review", "external", "old-kind"]);
+  });
   it("lists the HOME layers largest first, the owner as 你 and a member by name", () => {
     expect(fmtBytes(512)).toBe("512 B");
     expect(fmtBytes(1536)).toBe("1.5 KB");

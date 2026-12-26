@@ -1,6 +1,7 @@
 import { seqMap } from "../../../src/core/seq.ts";
-import { resolve } from "node:path";
-import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import "../../../src/kernel/agent/jobs.ts";
 import { cancelRun, createRun, getRun, listRuns, setRunOutput, startWorker, updateQueuedRun, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
 import { release } from "../../../src/loops/intake/listen-first-look.ts";
@@ -19,8 +20,9 @@ import { handlingOf } from "../../../src/kernel/runs/handling.ts";
 import { listNotifications } from "../../../src/kernel/asks/notify.ts";
 import { OWNER } from "../../../src/core/users.ts";
 import { runActions } from "../../../src/loops/rules/actions.ts";
+import { sandboxSupport } from "../../../src/kernel/agent/sandbox/sandbox.ts";
 import { deliverFirst, resolveDest, RULE_FIRST_LOOKS_PER_DAY, setFirstLookBudgetForTests, type Delivered, type FirstLookInput } from "../../../src/kernel/agent/first-look/first-look.ts";
-import { getProbe, listProbes, matchProbe, runProbes, saveProbe } from "../../../src/loops/rules/probes/probes.ts";
+import { getProbe, listProbes, matchProbe, runProbes, saveProbe, tryProbe } from "../../../src/loops/rules/probes/probes.ts";
 import { saveRule } from "../../../src/loops/rules/store.ts";
 import type { RuleEvent } from "../../../src/loops/rules/types.ts";
 import { startServer } from "../../../src/app/http/server.ts";
@@ -95,6 +97,33 @@ async function rule(name: string, actions: unknown[]) {
 }
 
 describe("预查库", () => {
+  it.skipIf(!sandboxSupport().ok)("本人沙箱里的预查仍经过命令规则，仅执行器可用命令声明的登录", async () => {
+    const home = mkdtempSync("/var/tmp/omem-probe-");
+    const { security, agents } = app.config;
+    const old = { rules: security.operationRules, sandbox: agents.ownSandbox, commands: security.protectedCommands };
+    try {
+      vi.stubEnv("HOME", home);
+      vi.stubEnv("PATH", join(home, "bin") + ":" + process.env.PATH);
+      vi.stubEnv("SAMPLE_PROBE_TOKEN", "fake");
+      for (const dir of ["bin", ".sample", ".other"]) mkdirSync(join(home, dir));
+      for (const dir of [".sample", ".other"]) writeFileSync(join(home, dir, "login"), "sample");
+      writeFileSync(join(home, "bin", "sample-reader"), '#!/bin/sh\ntest "$SAMPLE_PROBE_TOKEN" = fake && test -f "$HOME/.sample/login" && test ! -f "$HOME/.other/login" && echo ready\n', { mode: 0o755 });
+      agents.ownSandbox = { mode: "require", includeKinds: ["probe"], writable: [], hidden: [] };
+      security.protectedCommands = [{ name: "sample-reader", state: [".sample"], loginEnv: ["SAMPLE_PROBE_TOKEN"] },
+        { name: "other-reader", state: [".other"], loginEnv: [] }];
+      security.operationRules = [{ id: "probe-deny", enabled: true, revision: 1, action: "deny", title: "示例禁止", match: { kind: "command", executable: "sample-probe-cli" } }];
+      const code = 'set -e\ntest -z "$SAMPLE_PROBE_TOKEN"\ntest ! -f "$HOME/.sample/login"\ntest ! -f "$HOME/.other/login"\nsample-reader status\nsample-probe-cli status';
+      const tried = await tryProbe(app, { name: "example", description: "检查", runtime: "bash", code }, {}, []);
+      expect(tried, tried.stderr).toMatchObject({ ok: false, output: "ready\n", exitCode: 126, stderr: expect.stringContaining("示例禁止") });
+    } finally {
+      security.operationRules = old.rules;
+      security.protectedCommands = old.commands;
+      agents.ownSandbox = old.sandbox;
+      vi.unstubAllEnvs();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it("only the owner saves or deletes a probe, over HTTP too; the list leaves the code out", async () => {
     await expect(() => saveProbe(app, { ...UID_PROBE, name: "x" }, "u_member")).rejects.toThrow(/只能由本人/);
     const base = `http://127.0.0.1:${(server.server.address() as { port: number }).port}`;

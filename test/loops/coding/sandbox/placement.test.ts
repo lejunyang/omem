@@ -302,17 +302,25 @@ it("沙箱里写过的工作区：宿主的 Git 不跑里面的钩子，换人�
 }, 120_000);
 
 it("全程沙箱的交办：没有自己的 Git 目录时 .git 只读，忽略目录里的链接不挂", async () => {
+  mkdirSync(join(root, "src"));
+  writeFileSync(join(root, "src", "code.txt"), "tracked");
+  gitIn(root, "add", "src");
+  gitIn(root, "update-index", "--add", "--cacheinfo", "160000", gitIn(root, "rev-parse", "HEAD").trim(), "module");
+  gitIn(root, "commit", "-qm", "track sources and module");
   const wt = await lease((await round("wang")).id), slot = realpathSync(wt.slot);
   const outside = mkdtempSync(join(tmpdir(), "omem-placement-link-"));
   mkdirSync(join(slot, "node_modules"));
-  symlinkSync(outside, join(slot, "linked"), "junction");
-  writeFileSync(join(slot, ".gitignore"), "node_modules\nlinked\n");
+  const links = { linked: outside, local: join(slot, "src"), other: join(root, "src"),
+    dependency: join(slot, "module"), metadata: join(root, ".git", "objects") };
+  for (const [name, target] of Object.entries(links)) symlinkSync(target, join(slot, name), "junction");
+  writeFileSync(join(slot, ".gitignore"), ["node_modules", ...Object.keys(links), ""].join("\n"));
   const write = await workspaceMounts(app, [{ ...wt, commits: false }], undefined, "write", true);
   expect(write.ro).toContain(join(slot, ".git"));
   expect(write.pointers).toBeUndefined();
   expect((await workspaceMounts(app, [wt], "actor", "write", true)).ro).not.toContain(join(slot, ".git"));
   expect((await workspaceMounts(app, [wt], undefined, "read", true)).ignored).toEqual([join(slot, "node_modules")]);
-  expect((await workspaceMounts(app, [wt], undefined, "read")).ignored).toEqual(expect.arrayContaining([join(slot, "node_modules"), realpathSync(outside)]));
+  const review = await workspaceMounts(app, [wt, { space: wt.space, path: root }], undefined, "read");
+  expect(review.ignored?.sort()).toEqual([join(slot, "node_modules"), realpathSync(outside)].sort());
   rmSync(outside, { recursive: true, force: true });
 });
 

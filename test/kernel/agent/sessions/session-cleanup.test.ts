@@ -1,12 +1,14 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { startServer } from "../../../../src/app/http/server.ts";
 import { createApiToken, createUser, setUserRole } from "../../../../src/core/users.ts";
 import { App } from "../../../../src/core/app.ts";
 import { all, run } from "../../../../src/core/db.ts";
-import { sessionCleanup, recoverSessionCleanup, retryFailedSessionCleanup } from "../../../../src/kernel/agent/session/session-cleanup.ts";
+import { sessionCleanup, recoverSessionCleanup, retireRecordedSession, retryFailedSessionCleanup } from "../../../../src/kernel/agent/session/session-cleanup.ts";
+import { sandboxSupport, setSandboxSupportForTests } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
 import { saveDoubaoToken, setDoubaoFetchForTests } from "../../../../src/adapters/backends/doubao/doubao.ts";
 import { saveLarkSecret } from "../../../../src/adapters/channels/lark/lark-setup.ts";
 import { testApp, testLarkConfig } from "../../../helpers.ts";
@@ -193,6 +195,48 @@ async function acpApp(protocol: boolean) {
 }
 
 describe("unified ACP cleanup", () => {
+  it.skipIf(!sandboxSupport().ok)("切换到强制隔离后，旧会话删除和归档也必须进沙箱，启动失败留待重试", async () => {
+    const { app, profile } = await acpApp(true);
+    const home = mkdtempSync(join(tmpdir(), "session-owner-"));
+    const backend = join(home, "state"), log = join(backend, "deleted");
+    const cwd = join(app.home, "library", "personal"), hidden = join(app.home, "private");
+    mkdirSync(cwd, { recursive: true }); mkdirSync(backend);
+    writeFileSync(hidden, "hidden");
+    vi.stubEnv("HOME", home);
+    try {
+      profile.sessionHistory = { format: "codex-rollout", root: backend };
+      profile.env = { ...profile.env, FAKE_DELETE_LOG: log, FAKE_DELETE_FAIL_FILE: hidden };
+      const task = await createRun(app, { userId: "owner", kind: "ask", title: "旧会话" });
+      const cleanup = await sessionCleanup(app, profile, { cwd, runId: task.id, persistSession: true }, () => {});
+      await cleanup.created("previous");
+      app.config.agents.ownSandbox = { mode: "require", includeKinds: ["ask"], writable: [], hidden: [] };
+      setSandboxSupportForTests({ ok: false, reason: "暂不可用" });
+      const messages: string[] = [];
+      await retireRecordedSession(app, "previous", e => { if (e.type === "status") messages.push(e.text); });
+      expect(messages.join(" ")).toContain("暂不可用");
+      expect(await pending(app)).toMatchObject([{ session_id: "previous", ready: 1 }]);
+      expect(existsSync(log)).toBe(false);
+      setSandboxSupportForTests(undefined);
+      await due(app);
+      await recoverSessionCleanup(app, () => {});
+      expect(await pending(app)).toEqual([]);
+      expect(readFileSync(log, "utf8")).toBe("previous\n");
+
+      // Older sessions may lack a run or an existing working directory.
+      delete profile.env.FAKE_DELETE_LOG;
+      profile.env.FAKE_ARCHIVE_FAIL_FILE = hidden;
+      profile.archiveArgs = [resolve("test/fake-session-archive.ts"), log];
+      const orphan = await sessionCleanup(app, profile, { cwd: join(home, "missing") }, () => {});
+      await orphan.created("orphan");
+      await orphan.discard("orphan");
+      expect(await pending(app)).toEqual([]);
+      expect(readFileSync(log, "utf8")).toBe("previous\norphan\n");
+    } finally {
+      vi.unstubAllEnvs(); setSandboxSupportForTests(undefined);
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it("keeps a rule session for queued work and followed topics, then cleans after cancellation or expiry", async () => {
     const { app, profile, deleted } = await acpApp(true);
     const r = await createRun(app, { userId: "owner", kind: "agent", title: "规则的一批任务", lane: "rule:test", input: { rule: { id: "test" }, silent: {} } });

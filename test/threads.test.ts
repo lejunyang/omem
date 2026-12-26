@@ -48,7 +48,7 @@ describe("threads: continuity, merging, lanes, commands", async () => {
     expect(sent).toEqual([]); // The ordinary channel adapter owns the initial reply.
     const card = await createAsk(app, { runId: original.runId!, conversationId: original.thread.id, userId: "owner", question: "批量列出？", options: [{ label: "是" }] });
     await answerAsk(app, card.id, { choice: 0, text: "用表格一起列出", by: "owner" });
-    const pending = app.db.prepare("select id from runs where kind='ask' and status in ('queued','running') and lane=? order by created_at desc limit 1").get(original.thread.id) as { id: string };
+    const pending = (await one<{ id: string }>(app.db, "select id from runs where kind='ask' and status in ('queued','running') and lane=? order by created_at desc limit 1", original.thread.id))!;
     await answer(pending.id);
     expect(sent).toHaveLength(1);
     expect(JSON.parse(sent[0]).msgs[0]).toContain("用表格一起列出");
@@ -99,7 +99,8 @@ describe("threads: continuity, merging, lanes, commands", async () => {
     const third = await answer(c.runId);
     expect(third).toMatchObject({ session: first.session, resumed: true, cold: false });
     for (const { runId } of [a, b, c]) {
-      const plans = (await runEvents(app, runId!)).filter(e => e.type === "status").map(e => (e.data as { sandboxPlan?: unknown }).sandboxPlan).filter(Boolean);
+      const plans = (await runEvents(app, runId!)).filter(e => e.type === "status" || e.type === "session")
+        .map(e => (e.data as { sandboxPlan?: unknown }).sandboxPlan).filter(Boolean);
       expect(plans).toEqual([{ kind: "ask", backend: "acp", scope: "host", reason: "disabled", readOnly: true }]);
     }
 

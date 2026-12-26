@@ -7,6 +7,7 @@ import { importText } from "../../../src/context/sources/import.ts";
 import { purgeSource } from "../../../src/context/sources/store.ts";
 import { openHome } from "../../helpers.ts";
 import { postgresPlan, sqlitePlan, usesIndex } from "../../db-backends.ts";
+import { run, one } from "../../../src/core/db.ts";
 
 it("purging a source uses indexed lookups and preserves other sources", { timeout: 120_000 }, async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-purge-index-"));
@@ -15,7 +16,7 @@ it("purging a source uses indexed lookups and preserves other sources", { timeou
     await ensurePersonalSpace(app);
     const make = (uri: string) => importText(app, "personal", { uri, kind: "code", text: "export function example() { return 1; }" });
     const removed = await make("removed.ts"), kept = await make("kept.ts");
-    for (const source of [removed, kept]) app.db.prepare("insert into source_locations(origin_space,uri,source_id) values('personal',?,?)").run(source.id, source.id);
+    for (const source of [removed, kept]) await run(app.db, "insert into source_locations(origin_space,uri,source_id) values('personal',?,?)", source.id, source.id);
     for (const table of ["symbols", "source_locations"]) {
       const plan = await sqlitePlan(app.db, `delete from ${table} where source_id=?`, removed.id);
       if (plan) {
@@ -27,12 +28,12 @@ it("purging a source uses indexed lookups and preserves other sources", { timeou
         expect(usesIndex(pg, index), pg).toBe(true);
       }
     }
-    expect(app.db.prepare("select count(*) as n from symbols where source_id=?").get(kept.id)?.n).toBeGreaterThan(0);
+    expect((await one(app.db, "select count(*) as n from symbols where source_id=?", kept.id))?.n).toBeGreaterThan(0);
     await purgeSource(app, removed.id);
     for (const table of ["sources", "symbols", "source_locations"]) {
       const column = table === "sources" ? "id" : "source_id";
-      expect(app.db.prepare(`select count(*) as n from ${table} where ${column}=?`).get(removed.id)?.n).toBe(0);
-      expect(app.db.prepare(`select count(*) as n from ${table} where ${column}=?`).get(kept.id)?.n).toBeGreaterThan(0);
+      expect((await one(app.db, `select count(*) as n from ${table} where ${column}=?`, removed.id))?.n).toBe(0);
+      expect((await one(app.db, `select count(*) as n from ${table} where ${column}=?`, kept.id))?.n).toBeGreaterThan(0);
     }
   } finally {
     app.db.close();

@@ -66,7 +66,7 @@ export function commandExists(command: string) {
 
 /** `sandbox`: run for one user's own account, inside bubblewrap (agents/sandbox.ts); the profile carries it (`accountOf`). */
 /** `host`: start it under an agent host that keeps it running through a restart of omem (agents/hosted.ts). */
-type LaunchOptions = { commandLogin?: Record<string, string>; cwd: string; baseEnv?: NodeJS.ProcessEnv; directOnly?: boolean; env?: NodeJS.ProcessEnv; ownSandbox?: OwnSandbox; sandbox?: SandboxAccount; workspace?: WorkspaceMounts; host?: HostLaunch; sandboxProbe?: boolean };
+type LaunchOptions = { commandLogin?: Record<string, string>; scriptInputs?: NodeJS.ProcessEnv; cwd: string; baseEnv?: NodeJS.ProcessEnv; directOnly?: boolean; env?: NodeJS.ProcessEnv; ownSandbox?: OwnSandbox; sandbox?: SandboxAccount; workspace?: WorkspaceMounts; host?: HostLaunch; sandboxProbe?: boolean };
 export function launch(command: string, args: string[], opts: LaunchOptions & { stdin: "ignore" | number }): Omit<ChildProcessWithoutNullStreams, "stdin"> & { stdin: null };
 export function launch(command: string, args: string[], opts: LaunchOptions & { stdin?: "pipe" }): ChildProcessWithoutNullStreams;
 export function launch(command: string, args: string[], opts: LaunchOptions & { stdin?: "pipe" | "ignore" | number }) {
@@ -121,7 +121,7 @@ export function launch(command: string, args: string[], opts: LaunchOptions & { 
         try { view = openDataView(box.dataView, [...plan.ro, ...plan.rw, ...plan.hide, ...[...(box.masked ?? []), ...desktopPrivate].filter(existsSync), ...(plan.pointers ?? []).map(p => p.path), ...mountTargets(commands), ...[privateTmpAlias(plan.privateTmp)].filter(p => p !== undefined)], plan.links, resources && join(resources.dir, "data-view")); }
         catch (error) { box.onSandboxStatus?.("数据只读视图不可用，保留私有数据遮罩：" + (error as Error).message); }
       }
-      boxed = { file: sandboxSupport().bwrap!, env: ownSandboxEnv(base, { ...runEnv, PATH: env.PATH, OMEM_RUN_DIR: box.runDir }, box.secretEnv),
+      boxed = { file: sandboxSupport().bwrap!, env: ownSandboxEnv(base, { ...runEnv, PATH: env.PATH, OMEM_RUN_DIR: box.runDir }, box.secretEnv, opts.scriptInputs),
         ...bwrapArgs({ ...plan, masked: [...(plan.masked ?? []), ...desktopPrivate], dataView: view && { source: view.dir, path: box.data }, overlay: layer?.overlay, workLayer: box.workLayer, commandMounts: commands, network: box.network, cwd, command: box.network ? canonical(resolved.file) : resolved.file, args: [...resolved.prefix, ...args] }, ...configFiles) };
     } else boxed = opts.sandbox ? sandboxCommand(resolved, args, { ...runEnv, PATH: env.PATH }, opts.cwd, { ...opts.sandbox, masked: [...(opts.sandbox.masked ?? []), ...desktopPrivate] }, opts.workspace, base, ...configFiles) : null;
     // Restore only the selected command's declared values after the sandbox has stripped ambient credentials.
@@ -140,6 +140,9 @@ export function launch(command: string, args: string[], opts: LaunchOptions & { 
       boxed.env = { PATH: "/usr/bin:/bin" };
     }
     for (const grant of opts.ownSandbox?.grants ?? opts.workspace?.grants ?? []) boxed?.pinned.add(grant.path);
+    // A member's read-only review may have narrowed a grant to writable build directories.
+    if (opts.sandbox && opts.workspace?.grants?.length)
+      for (const path of opts.workspace.ignored ?? []) if (opts.workspace.rw.includes(path)) boxed?.pinned.add(path);
     // A folder a sandboxed delegation made in its worktree must still be one: a link put in its place would be followed out of it.
     for (const path of opts.ownSandbox?.plan.ignored ?? []) boxed?.pinned.add(path);
     // Recheck a credential file on the descriptor actually mounted: even if replaced between

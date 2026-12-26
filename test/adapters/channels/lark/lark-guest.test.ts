@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import * as acp from "../../../../src/kernel/agent/acp/acp.ts";
 import { prepareRun } from "../../../../src/kernel/agent/run/runner.ts";
-import { all, one } from "../../../../src/core/db.ts";
+import { all, one, run } from "../../../../src/core/db.ts";
 import { cancelRun, createRun, getRun, updateQueuedRun, waitForRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { setTurnCard, turnCard } from "../../../../src/adapters/channels/lark/cards/lark-progress.ts";
 import { setLarkClient } from "../../../../src/adapters/channels/lark/messages/lark-send.ts";
@@ -90,12 +90,12 @@ describe("guests, rules stepping aside and the owner's private-chat commands", a
     expect(await guestSpaces(app, "team")).toEqual(["team"]);
     // A business space opened to guests brings its repositories, as members' grants do.
     await createSpace(app, { id: "team-repo", name: "项目 A 后端", kind: "project" });
-    app.db.prepare("update spaces set parent_id = 'team' where id = 'team-repo'").run();
+    await run(app.db, "update spaces set parent_id = 'team' where id = 'team-repo'");
     expect(await guestSpaces(app, "team")).toEqual(["team", "team-repo"]);
     testLarkConfig(app).guests.spaces = ["team"];
     expect(await guestSpaces(app)).toEqual(["team", "team-repo"]);
     testLarkConfig(app).guests.spaces = [];
-    app.db.prepare("update spaces set parent_id = null where id = 'team-repo'").run();
+    await run(app.db, "update spaces set parent_id = null where id = 'team-repo'");
     const prep = await prepareRun(app, { actor: { role: "guest" }, spaceId: "team", spaces: ["team"], runId: null, lark: { chats: [] } });
     const ctx = (await toolContextForToken(app, prep.token))!;
     const tools = [...(ctx.tools ?? [])];

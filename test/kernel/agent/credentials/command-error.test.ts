@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { commandError, executionError, outputFrame, stderrTail } from "../../../../src/kernel/agent/credentials/command-error.ts";
+import { commandError, executionError, outputFrame, commandStreamTail } from "../../../../src/kernel/agent/credentials/command-error.ts";
 
 const link = "https://access.example.test/apply?target=table&op=read";
 const mcp = (payload: unknown, isError=true) => JSON.stringify({content:[{type:"text",text:JSON.stringify(payload)}],isError},null,2);
@@ -42,6 +42,12 @@ it("a successful command's own rows saying a job failed are data, not the call f
   expect(commandError(JSON.stringify({id:"job-1",status:"failed",name:"nightly"}),0)).toBeUndefined();
   expect(commandError('{"ts":1,"status":"ok"}\n{"ts":2,"status":"error","message":"permission denied for table x"}',0)).toBeUndefined();
   expect(commandError('{"status":"error","error":{"message":"permission denied"}}',0)).toMatchObject({reason:"denied"});
+  const entry = '{"status":"failed","error":"Access denied"}';
+  expect(commandError("Job history:\n  " + entry, 0)).toBeUndefined();
+  expect(commandError('{"status":"done"}\n' + entry, 0)).toBeUndefined();
+  expect(commandError('{"ok":true,"status":"failed","error":"Access denied"}', 0)).toBeUndefined();
+  expect(commandError("Loading…\n  " + entry + "\n[omem] note", 0)?.reason).toBe("denied");
+  expect(commandError("Job history:\n  " + entry, 1)?.reason).toBe("denied");
 });
 
 it("进度之后允许缩进的顶层结果，不能从数组、局部片段或示例里捞出一行", () => {
@@ -58,6 +64,7 @@ it("进度之后允许缩进的顶层结果，不能从数组、局部片段或�
 it("明确的服务拒绝可以带资源路径，系统错误和单独的文件路径仍不能认成服务拒绝", () => {
   for (const output of [
     '{"ok":false,"status":403,"error":{"code":"PERMISSION_DENIED","message":"permission denied: /projects/alpha"}}',
+    '{"ok":false,"message":"permission denied: /projects/alpha","error":{"code":"PERMISSION_DENIED"}}',
     '{"error":{"code":"AccessDenied","message":"cannot read /projects/alpha"}}',
     '{"httpStatus":403,"error":"permission denied: /projects/alpha"}',
     "HTTP 403 Forbidden: cannot read /projects/alpha",
@@ -77,11 +84,31 @@ it("an HTTP 400 error object whose own message says access was denied is a denia
   expect(commandError('{"ok":false,"error":{"status":400,"message":"invalid page size"}}',1)).toMatchObject({reason:"failed",definitive:true});
 });
 
+it("外层的明确系统或网络故障优先于同级 error 里的通用拒绝", () => {
+  for (const detail of [{ code: "EACCES" }, { message: "open ./state: permission denied" }, { code: "ECONNRESET" }, { message: "Connection reset by peer" },
+    { code: 503 }, { code: "504" }, { message: "HTTP 503" }, { message: "HTTP/1.1 500" }, { code: "PERMISSION_DENIED", message: "HTTP 503" }])
+    for (const error of ["Permission denied", { code: "PERMISSION_DENIED" }])
+      for (const exit of [0, 1]) {
+        const output = JSON.stringify({ ok: false, ...detail, error });
+        expect(commandError(output, exit), output).toMatchObject({ reason: "failed", definitive: true, applyUrl: null });
+      }
+  for (const status of [400, 403]) {
+    const output = JSON.stringify({ ok: false, status, error: { code: "PERMISSION_DENIED", applyUrl: link } });
+    expect(commandError(output, 1)).toMatchObject({ reason: "denied", applyUrl: link });
+  }
+});
+
 it("退出码 0、JSON 后面还有正文的是文档，里面的示例不算这次的结果", () => {
   const guide = '# 用法\n失败时返回：\n```json\n{"ok":false,"error":{"code":"NoPermission","message":"permission denied"}}\n```\n然后重试。\n';
   expect(commandError(guide, 0)).toBeUndefined();
   expect(commandError('正在查询…\n{"ok":false,"error":{"code":"NoPermission"}}\n[omem] 已提示\n', 0)?.reason).toBe("denied");
   expect(commandError(guide, 1)).toBeUndefined();
+  for (const heading of ["返回示例：", "用法示例:", "Examples:", "Sample response:", "Response example:", "Example response:", "例如："]) {
+    for (const exit of [0, 1]) {
+      expect(commandError(heading + '\n{"ok":false,"error":{"code":"NoPermission"}}', exit), heading).toBeUndefined();
+    }
+  }
+  expect(commandError('Example API error: Access denied', 1)?.reason).toBe("denied");
 });
 
 it("只取调用本身的错误对象或最后一条服务诊断，忽略命令进度、颜色和嵌套提示", () => {
@@ -139,6 +166,26 @@ it("只按终端实际报错解读包装内的错误码，不从正文或日志�
   expect(commandError('{"ok":true,"data":{"error":"connect ETIMEDOUT"}}', 0)).toBeUndefined();
 });
 
+it("HTTP 状态带原因短语时，终端、JSON 和 MCP 读到同一份服务错误", () => {
+  for (const [status, prefix] of [[400, "HTTP 400 Bad Request"], [403, "HTTP/1.1 403 Forbidden"], [403, "API returned error status 403"]] as const) {
+    for (const [error, expected] of [
+      [{ code: "TOKEN_EXPIRED" }, { reason: "failed", authentication: true }],
+      [{ code: "PERMISSION_DENIED", applyUrl: link }, { reason: "denied", applyUrl: link }],
+    ] as const) {
+      const message = prefix + ": " + JSON.stringify({ error });
+      for (const output of [message, JSON.stringify({ ok: false, error: { message } }),
+        JSON.stringify({ ok: false, status, message }),
+        JSON.stringify({ isError: true, content: [{ type: "text", text: message }] })])
+        expect(commandError(output, 1), output).toMatchObject(expected);
+    }
+  }
+  const message = 'HTTP 400 Bad Request: {"data":{"code":"PERMISSION_DENIED"}}';
+  expect(commandError(mcp({ message }), 1)).toMatchObject({ reason: "failed" });
+  expect(commandError("# Example\n" + message, 1)).toBeUndefined();
+  const outer = { ok: false, status: 403, message: 'HTTP 403 Forbidden: {"code":"PERMISSION_DENIED"}', applyUrl: link };
+  expect(commandError(JSON.stringify(outer), 1)).toMatchObject({ reason: "denied", applyUrl: link });
+});
+
 it("JSON 后的独立末行错误只阻止换登录，不把正文当作权限或登录证据", () => {
   const progress = '开始查询\n{"rows":[{"message":"permission denied"}]}\n';
   for (const line of ["HTTP 401", "retrying\nHTTP 401", "HTTP 503", "Error: socket hang up", "EACCES: permission denied, open '/tmp/a'"]) {
@@ -171,6 +218,67 @@ it("具名的读取拒绝要有明确服务错误，末行原因码可以否决�
   }
 });
 
+it("API 首行的拒绝不能盖过明确的末行故障，也不从后续说明推断拒绝", () => {
+  const denied = "API error: Access denied\n";
+  for (const tail of ["HTTP 401 Unauthorized", "HTTP 429", "HTTP 503", "Error: EACCES", "Error: socket hang up"])
+    expect(commandError(denied + tail, 1), tail).toMatchObject({ reason: "failed", definitive: true, applyUrl: null });
+  expect(commandError(denied + "See help for HTTP 401.", 1)).toMatchObject({ reason: "denied" });
+  expect(commandError("API error: invalid request\nHTTP 403 Forbidden", 1)?.reason).not.toBe("denied");
+  expect(commandError(denied + "HTTP 401", 0)).toBeUndefined();
+  for (const intro of ["Loading...", "[info] Calling service", "等待响应…"]) {
+    expect(commandError(intro + "\n" + denied + "Please request access.", 1)).toMatchObject({ reason: "denied" });
+    expect(commandError(intro + "\n" + denied + "HTTP 401", 1)).toMatchObject({ reason: "failed", authentication: true });
+  }
+  for (const intro of ["### Usage", "Query results", "HTTP 401", "Error: EACCES", "Example response:"])
+    expect(commandError(intro + "\n" + denied + "Please request access.", 1)?.reason).not.toBe("denied");
+});
+
+it("两个完整输出都报拒绝，没换行也认得，并优先保留明确的故障", () => {
+  const error = (out: string, err: string, output = out + err, code = 1) =>
+    executionError({ output, code, stdout: Buffer.from(out).toString("base64"), stderr: Buffer.from(err).toString("base64") });
+  const primary = '{"error":{"message":"permission denied","applyUrl":"' + link + '"}}', refusal = "Error: Access denied\n";
+  expect(error(primary, refusal)).toMatchObject({ reason: "denied", applyUrl: link });
+  expect(error(primary, refusal.trim(), refusal.trim() + primary)).toMatchObject({ reason: "denied", applyUrl: link });
+  for (const text of ['{"partial":', '{"rows":[]}', "### Usage\n" + primary, "loading…"]) {
+    expect(error(text, refusal), text).toMatchObject({ reason: "failed", definitive: true });
+    expect(error(text, refusal.trim(), refusal.trim() + text), text).toMatchObject({ reason: "failed", definitive: true });
+  }
+  expect(error(primary, refusal, "other" + primary + refusal)).toMatchObject({ reason: "failed", definitive: true });
+  for (const fault of ["HTTP 401", "HTTP 429", "HTTP 503", "EACCES: permission denied", "Error: socket hang up"]) {
+    for (const sep of ["", "\n"]) {
+      expect(error(fault + sep, refusal), fault).toMatchObject({ reason: "failed", definitive: true });
+      expect(error(primary + sep, fault), fault).toMatchObject({ reason: "failed", definitive: true });
+    }
+  }
+  expect(error(primary, refusal, primary + refusal, 0)).toBeUndefined();
+});
+
+it("成功退出只对已确认的错误信封复核冲突，不凭单独一条日志建立拒绝", () => {
+  const error = (out: string, err: string, output: string) =>
+    executionError({ output, code: 0, stdout: Buffer.from(out).toString("base64"), stderr: Buffer.from(err).toString("base64") });
+  const denial = '{"ok":false,"error":{"code":"PERMISSION_DENIED"}}\n';
+  const row = '{"code":"PERMISSION_DENIED","message":"access denied"}\n';
+  for (const success of ['{"ok":true}', '{"success":true}', '{"isError":false}']) {
+    for (const ending of ["", "\n"]) {
+      const out = success + ending, err = denial.trim() + ending;
+      for (const output of [out + err, err + out]) {
+        expect(error(out, err, output)).toMatchObject({ reason: "failed", definitive: true });
+        expect(error(err, out, output)).toMatchObject({ reason: "failed", definitive: true });
+      }
+    }
+  }
+  for (const fault of ["HTTP 401 Unauthorized\n", "HTTP 429\n", "HTTP 503\n", "EACCES: permission denied\n"]) {
+    for (const [a, b] of [[fault, denial], [denial, fault]] as const) {
+      expect(error(a, b, fault + denial), fault).toMatchObject({ reason: "failed", definitive: true });
+      expect(error(a, b, denial + fault), fault).toMatchObject({ reason: "failed", definitive: true });
+    }
+    expect(error(row, fault, fault + row)).toBeUndefined();
+    expect(error(denial, fault, "progress\n" + denial)?.reason).toBe("denied");
+  }
+  expect(error(denial, "progress\n", "progress\n" + denial)?.reason).toBe("denied");
+  expect(error(row, "HTTP 403\n", "HTTP 403\n" + row)).toBeUndefined();
+});
+
 it("区分拼接与单独的错误流，只允许单独的诊断阻止重查", () => {
   const error = (output: string, stderr: string, code = 1) =>
     executionError({ output, code, stderr: Buffer.from(stderr).toString("base64") });
@@ -188,6 +296,6 @@ it("区分拼接与单独的错误流，只允许单独的诊断阻止重查", (
   expect(error('{"partial":HTTP 403', "HTTP 403")).toMatchObject({ reason: "failed", definitive: true });
   expect(error('{"ok":true}', "HTTP 401", 0)).toBeUndefined();
   const long = "文".repeat(25_000) + "\nHTTP 503";
-  expect(stderrTail(Buffer.from(long).toString("base64"))).toEqual(long.slice(-20_000));
+  expect(commandStreamTail(Buffer.from(long).toString("base64"))).toEqual(long.slice(-20_000));
   expect(error("incomplete result", long)).toMatchObject({ reason: "failed", definitive: true });
 });

@@ -2,7 +2,8 @@ import { dbAfter } from "../../../core/db.ts";
 import { isAbsolute, win32 } from "node:path";
 import { commandGate } from "../../../kernel/agent/commands/command-gate.ts";
 import { evaluationExecution } from "../../../kernel/agent/credentials/credential-execution.ts";
-import { credentialArgs, credentialCommand } from "../../../kernel/agent/credentials/credential-outcome.ts";
+import { credentialArgs } from "../../../kernel/agent/credentials/credential-args.ts";
+import { credentialCommand } from "../../../kernel/agent/credentials/credential-outcome.ts";
 import { credentialReadOnly, describeCall, noteOperationFactHit } from "../../../kernel/agent/commands/operation-facts.ts";
 import { addRunEvent } from "../../../kernel/agent/run/runs.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
@@ -56,7 +57,7 @@ export async function liveCommand(ctx: ToolContext, call: { command: string; arg
   const entry = credentialCommand(call.command, call.args);
   if (!entry?.command.replay?.live?.length) return null;
   const { command, method } = entry;
-  const matches = credentialArgs(call.args).matches;
+  const matches = credentialArgs(call.args, command).matches;
   const age = Date.now() - Date.parse(view.asOf);
   if (!(age >= 0) || !command.readOnly?.some(matches) || !entry.command.replay.live.some(rule => age <= rule.days * 86400_000 && matches(rule.match))) return null;
 

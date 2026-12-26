@@ -1,4 +1,4 @@
-import { dbLater } from "../../../../src/core/db.ts";
+import { dbLater, run } from "../../../../src/core/db.ts";
 import { describe, expect, it } from "vitest";
 import { resolve } from "node:path";
 import { executionArgs, validateExecution, type Execution } from "../../../../src/kernel/agent/execution.ts";
@@ -93,7 +93,7 @@ describe("temporary AI choices", () => {
     expect(await queueReason(app, later)).toMatch(/^定时/);
 
     const failed = await createRun(app, { userId: await runUser(app, plan.id), kind: "wiki-write", spaceId: "personal", title: "写作 2", input: {}, parentId: plan.id });
-    app.db.prepare("update runs set status = 'failed' where id = ?").run(failed.id);
+    await run(app.db, "update runs set status = 'failed' where id = ?", failed.id);
     const other = { ...choice, model: "m2", effort: "low" };
     const res = await callTool(ctx, "switch_run_ai", { run_id: plan.id, execution: other });
     expect(res.isError).toBe(false);
@@ -105,7 +105,7 @@ describe("temporary AI choices", () => {
     const { createThread, findThread } = await import("../../../../src/kernel/agent/session/threads.ts");
     const conv = await createThread(app, { channel: "web", spaceId: "personal", userId: "owner" });
     const turn = await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "换个 AI 再试", input: { conversationId: conv.id, messageIds: [] } });
-    app.db.prepare("update runs set status = 'failed' where id = ?").run(turn.id);
+    await run(app.db, "update runs set status = 'failed' where id = ?", turn.id);
     expect((await callTool(ctx, "switch_run_ai", { run_id: turn.id, execution: other })).isError).toBe(false);
     expect((await findThread(app, conv.id))!.settings).toMatchObject({ profile: other.profile, model: "m2", effort: "low" });
     // The old turn points at the one that does it again: a chat channel waiting on it follows (channels/common.ts).
@@ -121,13 +121,13 @@ describe("temporary AI choices", () => {
     app.config.agents.roleModels.assistant = { second: { model: "m2", effort: "low" } };
     const thread = await createThread(app, { userId: "owner", channel: "lark", spaceId: "personal" });
     const original = await createRun(app, { userId: "owner", kind: "ask", title: "换到另一个后端", spaceId: "personal", lane: thread.id, input: { conversationId: thread.id, messageIds: ["msg-switch"] } });
-    const start = (id: string, ai: NonNullable<typeof original.ai>) =>
-      app.db.prepare("update runs set status = 'running', ai = ? where id = ?").run(JSON.stringify(ai), id);
+    const start = async (id: string, ai: NonNullable<typeof original.ai>) =>
+      await run(app.db, "update runs set status = 'running', ai = ? where id = ?", JSON.stringify(ai), id);
     const switchAI = (id: string, execution = requested) => callTool(
       { userId: "owner", app, runId: id, spaceId: "personal", spaces: null, tools: null, actor: "agent" },
       "switch_run_ai", { run_id: id, execution },
     );
-    start(original.id, { profile: "first", model: "m1" });
+    await start(original.id, { profile: "first", model: "m1" });
     expect((await switchAI(original.id, { ...requested, profile: "first" })).text).toContain("first · m1，本轮无需重开");
     expect((await getRun(app, original.id)).output.replacedBy).toBeUndefined();
     const replies = await Promise.all([switchAI(original.id), switchAI(original.id)]);
@@ -137,7 +137,7 @@ describe("temporary AI choices", () => {
       expect.stringContaining(`已由 ${replacement} 接手`),
     ]));
     expect((await getRun(app, replacement)).input).toMatchObject({ ai: requested, messageIds: ["msg-switch"] });
-    start(replacement, { profile: "second", model: "m2", effort: "low" });
+    await start(replacement, { profile: "second", model: "m2", effort: "low" });
     const explicit = { ...requested, model: "m2", effort: "low", reason: "确认会话已经在用这个 AI" };
     for (const execution of [explicit, requested]) {
       const reply = await switchAI(replacement, execution);
@@ -149,7 +149,7 @@ describe("temporary AI choices", () => {
     expect(await listRuns(app, { kind: "ask" })).toHaveLength(2);
 
     // Even if this attempt fell back, replaying the switch command must not start it again.
-    start(replacement, { profile: "first", model: "m1" });
+    await start(replacement, { profile: "first", model: "m1" });
     expect((await switchAI(replacement)).text).toContain("本轮实际使用 first · m1");
     expect((await getRun(app, replacement)).output.replacedBy).toBeUndefined();
 
@@ -189,7 +189,7 @@ describe("temporary AI choices", () => {
       const first = await startAgentWork(app, { assistantScope: ownerScope, askRunId: parent.id, rootConversationId: t.id, spaceId: "personal", title: "工作", agent: "specialist", task: "第一轮", startMessage: "核对", execution: choice });
       async function finish(id: string) {
         const out = await __testHandlers.get("agent")!({ app, run: await getRun(app, id), signal: new AbortController().signal, event: (type, data) => dbLater(() => addRunEvent(app, id, type, data)), output: (data) => setRunOutput(app, id, data) }) as Record<string, unknown>;
-        await setRunOutput(app, id, out); app.db.prepare("update runs set status='done' where id=?").run(id);
+        await setRunOutput(app, id, out); await run(app.db, "update runs set status='done' where id=?", id);
         const work = (await refreshWork(app, parent.id))!; work.rounds.find((r) => r.runId === id)!.status = "done"; await saveWork(app, work, [parent.id, ...work.rounds.map((r) => r.runId)]);
         return JSON.parse(String(out.answer)) as { resumed: boolean };
       }
@@ -207,11 +207,11 @@ describe("temporary AI choices", () => {
     const parent = await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "编码", input: { conversationId: t.id } });
     const review = { ...choice, profile: "first", model: "m2", effort: "low" };
     const first = await createRun(app, { userId: await runUser(app, parent.id), kind: "code", spaceId: "personal", title: "编码", input: { task: "修改", execution: choice, reviewExecution: review }, parentId: parent.id });
-    app.db.prepare("update runs set status='running' where id=?").run(first.id);
+    await run(app.db, "update runs set status='running' where id=?", first.id);
     const chain = (await codeChainFor(app, first))!;
     const next = (await queueNextCodeRound(app, chain, "修正", { resumeSessionId: "session-a" }))!;
     expect(next.run.input).toMatchObject({ execution: choice, reviewExecution: review, resumeSessionId: "session-a" });
-    app.db.prepare("update runs set status='done' where id=?").run(next.run.id);
+    await run(app.db, "update runs set status='done' where id=?", next.run.id);
     const third = (await queueNextCodeRound(app, next.chain, "换编码模型", { manual: true, execution: review, resumeSessionId: "session-a" }))!;
     expect(third.run.input).toMatchObject({ execution: review, reviewExecution: review });
     expect(third.run.input.resumeSessionId).toBeUndefined();

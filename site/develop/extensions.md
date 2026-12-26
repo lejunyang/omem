@@ -684,6 +684,7 @@ export default function register(api) {
         name: "acme",
         install: ["~/.local/share/acme"],
         stateFiles: [".acme/auth.json"],
+        ...(api.supportsCommandLead && { lead: ["--site=", "--json"] }),
         readOnly: [{ subcommand: ["ticket", "show"] }, { subcommand: ["whoami"] }],
         outcome(call) {
           if (call.code === 0) return { reason: "ok" };
@@ -736,6 +737,7 @@ Agent 运行登记过的命令时，omem 认出它属于哪份凭据，用对应
 | 字段 | 说明 |
 | --- | --- |
 | `name`、`subcommand` | 命令名。两份凭据共用一个程序时，用子命令前缀区分，长的优先 |
+| `lead` | 宿主支持 `api.supportsCommandLead` 时声明全局选项。例子里的 `--site=` 带值，`--json` 是开关 |
 | `install` | 安装目录，只读挂进成员沙箱 |
 | `state`、`stateFiles` | 它会写的目录和文件，相对主目录。登录文件写在 `stateFiles` |
 | `loginEnv` | 登录用的环境变量名 |
@@ -763,11 +765,13 @@ Agent 运行登记过的命令时，omem 认出它属于哪份凭据，用对应
 
 `call` 里有 `command`、`argv`、`cwd`、`member`、`runId`、`inputs`；`outcome` 还有 `code`、`output`（输出末尾）、`holder`（用谁的登录跑的）和 `reported`（Agent 自己报告的原因）。
 
+同一条只读声明可以覆盖 `--site cn --json ticket show` 和 `--site=cn ticket show`。不确定选项是否带值时，只有所有拆法都匹配才算命中子命令。也可用完整的 `args` 或由 `describe` 判断。需要精确匹配的选项或资源名出现两个不同的值时，不能只看最后一个。
+
 普通命令先看本人对操作的认定。没有认定时，`describe` 明确判写就不能靠只读前缀自动借用。比如 `show` 通常只读，`show --apply` 会写入，就对后者返回 `write`。未定性的调用仍能沿用静态只读声明。动态命令每次单独判断。
 
 业务群里另一位成员批准了卡片上的命令，omem 用他的登录执行前，最后一次 `describe` 会收到 `call.approvedBy`（批准人的用户 ID）。`member` 仍是发起人。自动借用登录时没有这个字段。插件可以据此逐条核对参数，仍不允许的调用返回 `lendable: false`。
 
-认准 `outcome` 很重要：omem 靠它决定发登录链接、发权限申请链接，还是找有权限的人代查。
+`outcome` 和 `outcomes` 都没给结论时，omem 再检查命令的通用报错。退出码为 0 时，单条响应中的失败状态和错误字段可说明本次调用失败。同样的内容夹在多条任务记录里，不能单独据此判断无权。标准输出和错误输出各有完整响应，一路明确成功、另一路明确失败时，通用判断保留原始输出，不改权限记录，也不换登录。
 
 ### 其他供给
 

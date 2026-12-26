@@ -5,16 +5,16 @@ import { all, openSqliteFile, type Db } from "../src/core/db.ts";
 import { readConfigDocument } from "../src/core/config.ts";
 import { omemHome } from "../src/core/home.ts";
 import { moduleList } from "../src/app/module-list.ts";
-import { runKinds } from "../src/kernel/agent/run/run-kinds.ts";
+import { registeredRunKinds } from "../src/kernel/agent/run/run-kinds.ts";
 import { agentProfileSchema } from "../src/kernel/config/agent.ts";
 import { databaseSchema, databaseSelection, type DatabaseConfig } from "../src/kernel/db/sql-driver/config.ts";
 
-const kinds = new Set<string>([...runKinds, ...moduleList.flatMap(m => Object.keys(m.runKinds ?? {}))]);
+const kinds = registeredRunKinds(moduleList);
 const kindOf = (name: unknown) => typeof name === "string" && kinds.has(name) ? name : "unknown";
 type Scope = "own" | "account" | "remote" | "host";
 type Selection = { kind: string; backend: string; access: string; scope: Scope; excluded?: boolean; degraded?: boolean };
 type Run = { id: string; kind: string; status: string };
-type Event = { run_id: string; data: string };
+type Event = { run_id: string; type: "status" | "session"; data: string };
 
 function selection(event: Record<string, unknown>, runKind: string): Selection | undefined {
   if ("sandboxPlan" in event) {
@@ -28,7 +28,8 @@ function selection(event: Record<string, unknown>, runKind: string): Selection |
   // Older releases only printed these status notes. Never infer the actual subtask,
   // a successful launch, or a backend from them. Never print a path or a raw kind.
   const t = event.text;
-  if (event.type !== "status" || typeof t !== "string") return;
+  // The query already selected status events. Older judges omit the redundant type in data.
+  if ((event.type !== undefined && event.type !== "status") || typeof t !== "string") return;
   const prior = { kind: kindOf(runKind), backend: "legacy", access: "unknown" };
   if (/^HOME (?:里写的东西本轮结束即丢。|的修改保存在本身份层。|只读：)/.test(t) && t.includes("在 omem 沙箱里。可写："))
     return { ...prior, scope: "own" };
@@ -64,10 +65,11 @@ export async function observeSandbox(db: Db, days = 7) {
   let legacy = 0, truncated = 0;
   for (let i = 0; i < runs.length; i += batch) {
     const part = runs.slice(i, i + batch);
-    const events = await all<Event>(db, `select run_id,data from run_events where run_id in (` + part.map(() => "?").join(",") + `)
-      and type='status' and (data like '%"sandboxPlan"%' or data like '%"sandboxRecovery"%' or data like '%在 omem 沙箱里。可写：%'
+    const events = await all<Event>(db, `select run_id,type,data from run_events where run_id in (` + part.map(() => "?").join(",") + `)
+      and ((type in ('status','session') and data like '%"sandboxPlan"%')
+        or (type='status' and (data like '%"sandboxRecovery"%' or data like '%在 omem 沙箱里。可写：%'
         or data like '%本人沙箱的运行类型%' or data like '%按运行类型排除本人沙箱%' or data like '%这台机器不能隔离本次运行%'
-        or data like '%云端或其他设备上的运行不在这台的沙箱里%') limit ?`, ...part.map(r => r.id), eventLimit + 1);
+        or data like '%云端或其他设备上的运行不在这台的沙箱里%'))) limit ?`, ...part.map(r => r.id), eventLimit + 1);
     const byRun = new Map<string, Record<string, unknown>[]>();
     if (events.length > eventLimit) truncated += part.length; // incomplete attempts cannot attest to one scope
     else for (const e of events) {
@@ -75,7 +77,8 @@ export async function observeSandbox(db: Db, days = 7) {
       try { data = JSON.parse(e.data); } catch { continue; }
       if (!data || typeof data !== "object") continue;
       const list = byRun.get(e.run_id) ?? [];
-      list.push(data as Record<string, unknown>);
+      const event = data as Record<string, unknown>;
+      list.push(e.type === "session" ? { sandboxPlan: event.sandboxPlan } : event);
       byRun.set(e.run_id, list);
     }
     for (const r of part) {

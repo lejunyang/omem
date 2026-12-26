@@ -11,6 +11,7 @@ import { agentProfileSchema, loadConfig } from "../../../../src/core/config.ts";
 import { createApiToken, createUser, OWNER } from "../../../../src/core/users.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
 import { testApp } from "../../../helpers.ts";
+import { one } from "../../../../src/core/db.ts";
 
 it("本人登记、修改、清除受保护命令，持久化和沙箱垫片随设置更新", async () => {
   const app = await testApp();
@@ -53,7 +54,7 @@ it("本人登记、修改、清除受保护命令，持久化和沙箱垫片随�
     for (const payload of invalid) expect((await save(payload)).statusCode).toBe(400);
     expect((await server.inject({ url, headers: headers(owner) })).json()).toEqual({ commands: [decl] });
     expect(loadConfig(app.home).security.protectedCommands).toEqual([decl]);
-    expect(app.db.prepare("select count(*) as n from audit_events where action='command.protected.settings'").get()?.n).toBe(1);
+    expect((await one(app.db, "select count(*) as n from audit_events where action='command.protected.settings'"))?.n).toBe(1);
     const approval = await server.inject({ method: "POST", url: "/api/command-gate", headers: headers(token),
       payload: { command: decl.name, args: [], cwd: home, stream: true } });
     expect(approval.json()).toMatchObject({ decision: "allow", permit: expect.any(String) });

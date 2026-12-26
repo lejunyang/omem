@@ -1,6 +1,6 @@
 import { afterAll, expect, it } from "vitest";
 import { performance } from "node:perf_hooks";
-import { tx } from "../../../../src/core/db.ts";
+import { tx, stmt, exec } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../../src/core/users.ts";
 import { now } from "../../../../src/core/util.ts";
@@ -23,34 +23,34 @@ await createUser(app, { id: "colleague", name: "小王" });
 await addMember(app, spaces[0], "colleague", "reader");
 
 const at = now();
-await tx(app.db, () => {
-  const src = app.db.prepare("insert into sources(id,space_id,kind,uri,title,hash,text,meta,captured_at,updated_at) values(?,?,?,?,?,?,?,?,?,?)");
-  const route = app.db.prepare("insert into source_routes(source_id,origin_space,mode,reason,decision_hash,pending) values(?,?,?,?,?,0)");
+await tx(app.db, async () => {
+  const src = stmt(app.db, "insert into sources(id,space_id,kind,uri,title,hash,text,meta,captured_at,updated_at) values(?,?,?,?,?,?,?,?,?,?)");
+  const route = stmt(app.db, "insert into source_routes(source_id,origin_space,mode,reason,decision_hash,pending) values(?,?,?,?,?,0)");
   const meta = (i: number) => JSON.stringify({ wikiSpaceId: `kb${i % N.kbs}`, wikiParentNodeToken: `P${i % N.folders}`, wikiSpaceName: `知识库 ${i % N.kbs}`, wikiPath: `目录 ${i % N.folders}` });
   for (let i = 0; i < N.personal; i++) {
-    src.run(`p${i}`, "personal", "doc", `https://tenant.larkoffice.com/wiki/PERSONALDOC${String(i).padStart(6, "0")}`, `个人文档 ${i}`, `h${i}`, `第 ${i} 份文档的正文`, meta(i), at, at);
-    route.run(`p${i}`, "personal", "fallback", "未命中归档规则，暂存个人空间", `h${i}`);
+    await src.run(`p${i}`, "personal", "doc", `https://tenant.larkoffice.com/wiki/PERSONALDOC${String(i).padStart(6, "0")}`, `个人文档 ${i}`, `h${i}`, `第 ${i} 份文档的正文`, meta(i), at, at);
+    await route.run(`p${i}`, "personal", "fallback", "未命中归档规则，暂存个人空间", `h${i}`);
   }
   for (let i = 0; i < N.other; i++) {
     const space = spaces[i % spaces.length];
-    src.run(`o${i}`, space, i % 3 ? "code" : "doc", `doc/${space}/${i}`, `其他 ${i}`, `x${i}`, "正文", i % 3 ? "{}" : meta(i), at, at);
+    await src.run(`o${i}`, space, i % 3 ? "code" : "doc", `doc/${space}/${i}`, `其他 ${i}`, `x${i}`, "正文", i % 3 ? "{}" : meta(i), at, at);
   }
-  const ws = app.db.prepare("insert into wiki_spaces(id,name,status,target_space,discovered_at) values(?,?,?,?,?)");
-  for (let k = 0; k < N.kbs; k++) ws.run(`kb${k}`, `知识库 ${k}`, k % 2 ? "mapped" : "new", k % 2 ? spaces[k % spaces.length] : null, at);
-  const item = app.db.prepare("insert into items(id,space_id,kind,title,source_refs,created_at,updated_at) values(?,?,?,?,?,?,?)");
-  for (let i = 0; i < N.items; i++) item.run(`i${i}`, spaces[i % spaces.length], "todo", `事项 ${i}`, JSON.stringify([`src:p${(i * 7) % N.personal}#L1`, `src:o${i}`]), at, at);
-  const mem = app.db.prepare("insert into memories(id,space_id,kind,content,source_refs,created_at,updated_at) values(?,?,?,?,?,?,?)");
-  for (let i = 0; i < N.memories; i++) mem.run(`m${i}`, spaces[i % spaces.length], "fact", `记忆 ${i}`, JSON.stringify([`src:p${(i * 11) % N.personal}#L2`]), at, at);
-  const page = app.db.prepare("insert into pages(id,space_id,slug,title,body,hash,updated_at) values(?,?,?,?,?,?,?)");
-  const cite = app.db.prepare("insert into page_cites(page_id,source_id,line_start,line_end,hash) values(?,?,1,1,'h')");
-  for (let i = 0; i < N.pages; i++) page.run(`${spaces[i % spaces.length]}/page-${i}`, spaces[i % spaces.length], `page-${i}`, `页面 ${i}`, "正文", "h", at);
-  for (let i = 0; i < N.cites; i++) cite.run(`${spaces[i % spaces.length]}/page-${i % N.pages}`, i % 4 ? `o${i % N.other}` : `p${(i * 13) % N.personal}`);
-  const msg = app.db.prepare("insert into lark_messages(message_id,chat_id,content,create_ms) values(?,?,?,?)");
-  for (let i = 0; i < N.messages; i++) msg.run(`msg${i}`, `oc_${i % 200}`, i % 10 ? `普通消息 ${i}` : `看这个 https://tenant.larkoffice.com/wiki/PERSONALDOC${String(i % N.personal).padStart(6, "0")}`, i);
+  const ws = stmt(app.db, "insert into wiki_spaces(id,name,status,target_space,discovered_at) values(?,?,?,?,?)");
+  for (let k = 0; k < N.kbs; k++) await ws.run(`kb${k}`, `知识库 ${k}`, k % 2 ? "mapped" : "new", k % 2 ? spaces[k % spaces.length] : null, at);
+  const item = stmt(app.db, "insert into items(id,space_id,kind,title,source_refs,created_at,updated_at) values(?,?,?,?,?,?,?)");
+  for (let i = 0; i < N.items; i++) await item.run(`i${i}`, spaces[i % spaces.length], "todo", `事项 ${i}`, JSON.stringify([`src:p${(i * 7) % N.personal}#L1`, `src:o${i}`]), at, at);
+  const mem = stmt(app.db, "insert into memories(id,space_id,kind,content,source_refs,created_at,updated_at) values(?,?,?,?,?,?,?)");
+  for (let i = 0; i < N.memories; i++) await mem.run(`m${i}`, spaces[i % spaces.length], "fact", `记忆 ${i}`, JSON.stringify([`src:p${(i * 11) % N.personal}#L2`]), at, at);
+  const page = stmt(app.db, "insert into pages(id,space_id,slug,title,body,hash,updated_at) values(?,?,?,?,?,?,?)");
+  const cite = stmt(app.db, "insert into page_cites(page_id,source_id,line_start,line_end,hash) values(?,?,1,1,'h')");
+  for (let i = 0; i < N.pages; i++) await page.run(`${spaces[i % spaces.length]}/page-${i}`, spaces[i % spaces.length], `page-${i}`, `页面 ${i}`, "正文", "h", at);
+  for (let i = 0; i < N.cites; i++) await cite.run(`${spaces[i % spaces.length]}/page-${i % N.pages}`, i % 4 ? `o${i % N.other}` : `p${(i * 13) % N.personal}`);
+  const msg = stmt(app.db, "insert into lark_messages(message_id,chat_id,content,create_ms) values(?,?,?,?)");
+  for (let i = 0; i < N.messages; i++) await msg.run(`msg${i}`, `oc_${i % 200}`, i % 10 ? `普通消息 ${i}` : `看这个 https://tenant.larkoffice.com/wiki/PERSONALDOC${String(i % N.personal).padStart(6, "0")}`, i);
 });
 // The seed went into the WAL in one go; checkpoint it now, or the first commits of the check pay for
 // copying it (a second or more on a busy disk), which is the seed's cost and not the check's.
-if (!sqliteOnly("WAL 检查点只有 SQLite 文件有")) app.db.exec("pragma wal_checkpoint(truncate)");
+if (!sqliteOnly("WAL 检查点只有 SQLite 文件有")) await exec(app.db, "pragma wal_checkpoint(truncate)");
 
 it("a sweep over a large library keeps every synchronous step short and finishes", async () => {
   let last = performance.now();

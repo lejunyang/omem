@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../../../../../src/core/app.ts";
 import { moving, rested, testApp } from "../../../../helpers.ts";
 import { dropFailure, failWrites } from "../../../../db-backends.ts";
-import { run } from "../../../../../src/core/db.ts";
+import { run, one } from "../../../../../src/core/db.ts";
 import { createThread, getThread, updateThread } from "../../../../../src/kernel/agent/session/threads.ts";
 import { createRun, runUser, getRun, setRunOutput } from "../../../../../src/kernel/agent/run/runs.ts";
 import { codeChainFor, queueNextCodeRound } from "../../../../../src/loops/coding/tasks/code-chain.ts";
@@ -274,7 +274,7 @@ it("shows a cancelled run as awaiting handling even if its review was already ap
   expect(card).toContain("运行已取消，等你处理");
   expect(card).not.toContain("完成，评审通过");
   expect((await getRun(app, ask.id)).output.codeChain).toMatchObject({ awaitingUser: true, waitReason: "failed" });
-  const message = app.db.prepare("select text from messages where run_id=?").get(code.id) as { text: string };
+  const message = (await one<{ text: string }>(app.db, "select text from messages where run_id=?", code.id))!;
   expect(message.text).toContain("已结束：cancelled");
   expect(message.text).toContain("等待本人处理");
 });

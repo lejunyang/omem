@@ -3,7 +3,7 @@ import { rmSync } from "node:fs";
 import { all, run, tx } from "../../../src/core/db.ts";
 import { sqliteTestApp, testApp } from "../../helpers.ts";
 import { testBackend } from "../../test-database.ts";
-import { dropFailure, failWrites, postgresPlan, sqlitePlan, usesIndex } from "../../db-backends.ts";
+import { dropFailure, failWrites, mysqlPlan, postgresPlan, sqlitePlan, usesIndex } from "../../db-backends.ts";
 
 const apps: Awaited<ReturnType<typeof testApp>>[] = [];
 afterEach(() => { for (const app of apps.splice(0)) { app.db.close(); rmSync(app.home, { recursive: true, force: true }); } });
@@ -27,6 +27,8 @@ for (const [backend, open] of backends) {
   it(`${backend}: the plan helpers answer on their own backend only`, async () => {
     const app = await open(); apps.push(app);
     const indexed = "select key from kv where key = ?", unindexed = "select key from kv where value = ?";
+    const mysql = await mysqlPlan(app.db, indexed, ["item_expiry_since"]);
+    if (backend !== "mysql") expect(mysql).toBeNull();
     if (backend === "sqlite") {
       expect((await sqlitePlan(app.db, indexed, "a"))!.join("\n")).toMatch(/SEARCH kv USING/);
       expect((await sqlitePlan(app.db, unindexed, "a"))!.join("\n")).toMatch(/SCAN kv/);
@@ -34,9 +36,12 @@ for (const [backend, open] of backends) {
     } else if (backend === "mysql") {
       expect(await sqlitePlan(app.db, indexed, "a")).toBeNull();
       expect(await postgresPlan(app.db, indexed, ["a"])).toBeNull();
-      expect(await all(app.db, "explain format=traditional " + indexed, "item_expiry_since")).toMatchObject([{ key: "PRIMARY" }]);
+      expect(mysql?.rows).toMatchObject([{ key: "PRIMARY" }]);
+      expect(mysql?.possible).toContain("PRIMARY");
       // value 有前缀索引，长度没有索引。
-      expect(await all(app.db, "explain format=traditional select * from kv where length(value)=?", 1)).toMatchObject([{ type: "ALL", key: null }]);
+      const scan = await mysqlPlan(app.db, "select * from kv where length(value)=?", [1]);
+      expect(scan?.rows).toMatchObject([{ type: "ALL", key: null, possible_keys: null }]);
+      expect(scan?.possible).toEqual([]);
     } else {
       expect(await sqlitePlan(app.db, indexed, "a")).toBeNull();
       const key = (await postgresPlan(app.db, indexed, ["a"], ["kv_pkey"]))!;

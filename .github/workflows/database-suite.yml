@@ -1,7 +1,13 @@
-name: mysql-suite
+name: database-suite
+run-name: 整套测试跑在 ${{ inputs.backend }} 上
 
 on:
   workflow_dispatch:
+    inputs:
+      backend:
+        type: choice
+        options: [mysql, postgres]
+        default: mysql
 
 permissions:
   contents: read
@@ -46,7 +52,8 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           bwrap --version
           bwrap --ro-bind / / --dev /dev --proc /proc --overlay-src /tmp --tmp-overlay /tmp true
-      - run: mysqld --version
+      - run: ${{ inputs.backend == 'mysql' && 'mysqld' || '/usr/lib/postgresql/16/bin/postgres' }} --version
       - run: pnpm exec vitest run --shard=${{ matrix.shard }}/8 --maxWorkers=4 --minWorkers=1 --exclude test/e2e/proposals-team.test.ts
         env:
-          OMEM_TEST_DATABASE: mysql
+          OMEM_TEST_DATABASE: ${{ inputs.backend }}
+          OMEM_PG_BIN: /usr/lib/postgresql/16/bin

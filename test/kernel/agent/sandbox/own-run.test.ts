@@ -3,10 +3,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { agentProfileSchema } from "../../../../src/core/config.ts";
+import { agentProfileSchema, ownSandboxSchema } from "../../../../src/core/config.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { registerCredential } from "../../../../src/kernel/agent/credentials/credential-registry.ts";
-import { addGrant } from "../../../../src/kernel/agent/sandbox/sandbox-grants.ts";
+import { addGrant, listGrants } from "../../../../src/kernel/agent/sandbox/sandbox-grants.ts";
+import { launchRun } from "../../../../src/kernel/agent/egress/egress-run.ts";
 import { hostAccount } from "../../../../src/kernel/identity/space-jobs.ts";
 import { ownRun, sandboxStatus } from "../../../../src/kernel/agent/run/own-run.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
@@ -16,7 +17,7 @@ import { prepareRun, sandboxKind } from "../../../../src/kernel/agent/run/runner
 import { sandboxPlan, withSandboxPlan } from "../../../../src/kernel/agent/run/prepare.ts";
 import { revokeToolToken } from "../../../../src/agents/tools.ts";
 import * as db from "../../../../src/core/db.ts";
-import { run } from "../../../../src/core/db.ts";
+import { run, stmt } from "../../../../src/core/db.ts";
 import { createUser, createApiToken } from "../../../../src/core/users.ts";
 import { setRoleFullAccess } from "../../../../src/kernel/agent/prompt/builtin-roles.ts";
 import { agentSpecSchema, saveAgentSpec } from "../../../../src/kernel/agent/prompt/specs.ts";
@@ -48,7 +49,7 @@ it("仅在本机本人运行按模式处理沙箱不可用", async () => {
   } finally { app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
 });
 
-it("一次尝试只给第一条已有状态附加沙箱计划，不带档案、模型、路径和自定义文本", () => {
+it("一次尝试只给首条状态或会话事件附加沙箱计划，不带会话标识、档案、模型、路径和自定义文本", () => {
   const profile = agentProfileSchema.parse({ id: "example", transport: "acp", command: "sample", model: "sample-model" });
   const member = { ...profile, ownAccount: { userId: "sample" } };
   const plan = sandboxPlan("free text", member, "local", {}, false);
@@ -57,11 +58,18 @@ it("一次尝试只给第一条已有状态附加沙箱计划，不带档案、�
   expect(remote).toEqual({ kind: "ask", scope: "remote", backend: "acp", readOnly: true });
   const emit = vi.fn(), attempt = withSandboxPlan({ sandboxPlan: plan }, emit);
   const tool = { type: "tool" as const, id: "1", title: "tool" }, status = { type: "status" as const, text: "ready" };
+  const session = { type: "session" as const, sessionId: "private-session", resumed: false };
   attempt(tool);
   attempt(status);
+  attempt(session);
   attempt(status);
-  withSandboxPlan({ sandboxPlan: remote }, emit)(status);
-  expect(emit.mock.calls).toEqual([[tool], [{ ...status, sandboxPlan: plan }], [status], [{ ...status, sandboxPlan: remote }]]);
+  const next = withSandboxPlan({ sandboxPlan: remote }, emit);
+  next(session);
+  next({ ...session, resumed: true });
+  next(status);
+  expect(session).not.toHaveProperty("sandboxPlan");
+  expect(emit.mock.calls).toEqual([[tool], [{ ...status, sandboxPlan: plan }], [session], [status],
+    [{ ...session, sandboxPlan: remote }], [{ ...session, resumed: true }], [status]]);
 });
 
 it("沙箱状态只给本人主目录与完全访问授权清单，规则查询走索引", async () => {
@@ -88,7 +96,7 @@ it("沙箱状态只给本人主目录与完全访问授权清单，规则查询�
     if (pg) {
       expect(pg).toContain("rules_full_access"); expect(pg).not.toMatch(/Seq Scan on rules\b/);
     }
-    const mysql = await mysqlPlan(app.db, sql);
+    const mysql = (await mysqlPlan(app.db, sql))?.rows;
     if (mysql) expect(mysql.find(r => r.table === "rules")?.key, JSON.stringify(mysql)).toBe("rules_full_access");
     await createUser(app,{id:"viewer",name:"查看成员",role:"admin"});
     const headers = { authorization: `Bearer ${await createApiToken(app, "viewer")}` };
@@ -127,7 +135,7 @@ it.skipIf(process.platform === "win32")("validates and returns the externally ed
   const url = app.baseUrl + "/api/security/sandbox";
   const patch = { mode: "require", writable: [], hidden: [], includeKinds: ["archive"], excludeKinds: ["ask"], fullAccess: "per-role" };
   const put = () => fetch(url, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(patch) });
-  const audits = app.db.prepare("select detail from audit_events where action = 'sandbox.settings'");
+  const audits = stmt(app.db, "select detail from audit_events where action = 'sandbox.settings'");
   const before = structuredClone(app.config.agents);
   const editBackend = (state: string) => {
     const profile = { id: "codex", transport: "acp", command: "fixture", env: { CODEX_HOME: state } };
@@ -146,7 +154,7 @@ it.skipIf(process.platform === "win32")("validates and returns the externally ed
       expect(await rejected.text()).toContain(invalid);
       expect(readFileSync(path, "utf8")).toBe(edited);
       expect(app.config.agents).toEqual(before);
-      expect(audits.all()).toHaveLength(0);
+      expect(await audits.all()).toHaveLength(0);
     }
     expect(readFileSync(file, "utf8")).toBe("keep");
 
@@ -155,12 +163,16 @@ it.skipIf(process.platform === "win32")("validates and returns the externally ed
     expect(saved.status).toBe(200);
     const status = await saved.json();
     const effective = { ...patch, fullAccess: "sandboxed" };
+    expect(status.runKinds).toEqual(expect.arrayContaining(["pair-second", "flow-stage", "triage"]));
+    expect(new Set(status.runKinds).size).toBe(status.runKinds.length);
+    expect(ownSandboxSchema.safeParse({ includeKinds: status.runKinds, excludeKinds: status.runKinds }).success).toBe(true);
+    expect(ownSandboxSchema.safeParse({ includeKinds: Array.from({ length: 257 }, (_, i) => "type-" + i) }).success).toBe(false);
     expect(status).toMatchObject({ ...effective, defaults: { exampleBackend: "codex", writable: expect.arrayContaining([valid]) } });
     expect(await (await fetch(url)).json()).toEqual(status);
     const agents = { profiles: [{ id: "codex", env: { CODEX_HOME: valid } }], ownSandbox: { mode: "require" }, fullAccess: "sandboxed" };
     expect(app.config.agents).toMatchObject(agents);
     expect(JSON.parse(readFileSync(path, "utf8")).agents).toMatchObject(agents);
-    expect(audits.all().map(row => JSON.parse(String(row.detail)))).toEqual([effective]);
+    expect((await audits.all()).map(row => JSON.parse(String(row.detail)))).toEqual([effective]);
   } finally {
     await server.close(); app.db.close();
     rmSync(app.home, { recursive: true, force: true }); rmSync(valid, { recursive: true, force: true });
@@ -221,7 +233,8 @@ it.skipIf(process.platform === "win32")("checks required state directories and o
 it("judges a delegation's review checks and lead as reviews for the sandbox filter, and gives them full access inside", () => {
   expect(sandboxKind({ scene: { kind: "code" } })).toBe("code");
   expect(sandboxKind({ scene: { kind: "code" }, reviewCheck: true })).toBe("review");
-  expect(sandboxKind({ scene: { kind: "code" }, reviewLead: true })).toBe("review");
+  expect(sandboxKind({ runKind: "code", scene: { kind: "code" }, reviewLead: true })).toBe("review");
+  expect(sandboxKind({ runKind: "pair-second", scene: { kind: "ask" } })).toBe("pair-second");
   expect(sandboxKind({})).toBeUndefined();
   // In the owner's sandbox a read-only review runs on the backend's full access (no approvals of its own to wait on), still not writable over ACP.
   expect(runAccess("sandboxed", { owner: true, box: { readOnly: true }, allowWrites: false })).toMatchObject({ fullAccess: true, acpWritable: false });
@@ -295,6 +308,47 @@ it.skipIf(process.platform !== "linux")("reports exactly the writable plan used 
 });
 
 const support = sandboxSupport();
+it.skipIf(process.platform !== "linux")("本人的额外可写目录只供本人普通运行，成员工作区和单独授权仍可写回", async () => {
+  const home = realpathSync(mkdtempSync(join("/var/tmp", "sandbox-extra-")));
+  vi.stubEnv("HOME", home);
+  if (!support.ok) setSandboxSupportForTests({ ok: true, bwrap: "/bin/echo" });
+  const app = await testApp(join(home, ".omem"));
+  try {
+    const { userId } = await hostAccount(app);
+    const member = await createUser(app, { id: "reader", name: "小林" });
+    const spaceId = "personal-reader";
+    const runId = (await createRun(app, { userId: member.id, spaceId, kind: "ask", title: "查资料" })).id;
+    const [work, extra, user, space, all] = ["work", "extra", "user", "space", "all"].map(dir => join(home, dir));
+    for (const path of [work, extra, user, space, all]) mkdirSync(path);
+    await addGrant(app, userId, { path: user, access: "rw", home, scopeKind: "user", scopeId: member.id });
+    await addGrant(app, userId, { path: space, access: "rw", home, scopeKind: "space", scopeId: spaceId });
+    await addGrant(app, userId, { path: all, access: "rw", home, scopeKind: "all" });
+    app.config.agents.ownSandbox = { mode: "require", hidden: [], writable: [extra] };
+    const profile = agentProfileSchema.parse({ id: "fixture", command: "/bin/sh", transport: "acp" });
+    const borrower = (await ownRun(app, profile, work, false, runId, { spaceId })).box!;
+    const restricted = (await ownRun(app, profile, work, true, null, { userId, restricted: true })).box!;
+    const regular = (await ownRun(app, profile, work, false, null, { userId })).box!;
+    if (support.ok) {
+      // A HOME layer can accept the write without changing the host file. Check the host after exit.
+      for (const [name, box] of [["member", borrower], ["restricted", restricted], ["regular", regular]] as const) {
+        const child = launch(profile.command, ["-ec", 'for dir in extra work user space all; do (echo test > "$HOME/$dir/$1") 2>/dev/null || :; done', "sh", name],
+          { cwd: work, ownSandbox: box });
+        expect((await once(child, "close"))[0]).toBe(0);
+      }
+      const writes = (path: string) => ["member", "restricted", "regular"].filter(name => existsSync(join(path, name)));
+      expect(writes(extra)).toEqual(["regular"]);
+      expect(writes(work)).toEqual(["member", "regular"]);
+      expect(writes(user)).toEqual(["member"]);
+      expect(writes(space)).toEqual(["member"]);
+      expect(writes(all)).toEqual(["member", "regular"]);
+    }
+    expect(regular.plan.rw).toContain(extra);
+    expect(borrower.plan.rw).toEqual(expect.arrayContaining([work, user, space, all]));
+    for (const box of [borrower, restricted]) expect(box.plan.rw).not.toContain(extra);
+    expect(restricted.grants).toEqual([]);
+  } finally { app.db.close(); rmSync(home, { recursive: true, force: true }); }
+});
+
 it.skipIf(process.platform !== "linux")("代跑只挂声明的登录，保留同名后端共用的目录和文件，不带本人额外授权", async () => {
   const home = realpathSync(mkdtempSync(join("/var/tmp", "loan-home-")));
   vi.stubEnv("HOME", home);
@@ -348,7 +402,7 @@ it.skipIf(process.platform !== "linux")("代跑只挂声明的登录，保留同
   } finally { unregister(); app.db.close(); rmSync(home, { recursive: true, force: true }); }
 });
 
-it.skipIf(!support.ok)("获准的 Git 命令能从额外目录启动，也能通过 -C 访问它 " + (support.reason ?? ""), async () => {
+it.skipIf(!support.ok)("获准的命令能用额外目录，重叠的读写授权仍遵守工作区只读 " + (support.reason ?? ""), async () => {
   const app = await testApp();
   const root = realpathSync(mkdtempSync(join(tmpdir(), "command-work-")));
   const home = join(root, "home"), cwd = join(root, "work"), bin = join(root, "bin");
@@ -362,6 +416,17 @@ it.skipIf(!support.ok)("获准的 Git 命令能从额外目录启动，也能通
   vi.stubEnv("CODEX_HOME", state);
   app.config.agents.ownSandbox = { mode: "require", writable: [extra], hidden: [hidden] };
   const profile = agentProfileSchema.parse({ id: "codex", command: "/bin/sh", transport: "acp" });
+  const outside = realpathSync(mkdtempSync(join("/var/tmp", "command-grants-")));
+  const review = join(outside, "review"), nested = join(review, "nested"), report = join(outside, "report"), reference = join(outside, "reference");
+  mkdirSync(nested, { recursive: true });
+  mkdirSync(reference);
+  writeFileSync(report, "");
+  writeFileSync(join(reference, "example"), "readable");
+  writeFileSync(join(bin, "sample-fetch"), [
+    "#!/bin/sh", 'for path in changed nested/changed "$2/changed"; do (echo changed > "$path") 2>/dev/null || :; done',
+    'cat "$2/example" > "$1"', "",
+  ].join("\n"), { mode: 0o755 });
+  app.config.security.protectedCommands = [{ name: "sample-fetch", state: [], loginEnv: [] }];
   const server = await startServer(app, { host: "127.0.0.1", port: 0, quiet: true });
   const prep = await prepareRun(app, { actor: { role: "coder" }, spaceId: "personal", runId: null, profile, cwd });
   try {
@@ -372,9 +437,25 @@ it.skipIf(!support.ok)("获准的 Git 命令能从额外目录启动，也能通
     child.stderr.on("data", chunk => err += chunk);
     expect((await once(child, "close"))[0], err).toBe(0);
     expect(readFileSync(join(repo, "result"), "utf8")).toBe("approved\napproved\n");
+
+    const { userId } = await hostAccount(app);
+    for (const path of [review, nested, report]) await addGrant(app, userId, { scopeKind: "user", scopeId: userId, access: "rw", path, home });
+    await addGrant(app, userId, { scopeKind: "user", scopeId: userId, access: "ro", path: reference, home });
+    const runId = (await createRun(app, { userId, kind: "code", spaceId: "personal", title: "检查" })).id;
+    const check = await prepareRun(app, { actor: { role: "reviewer" }, reviewCheck: true, spaceId: "personal", runId, profile, cwd: review });
+    try {
+      const p = await launchRun(check.profile, { ...check, app, runId, ownSandbox: check.isolation.box }, (_, ownSandbox) =>
+        launch("/bin/sh", ["-ec", 'sample-fetch "$1" "$2"', "sh", report, reference], { cwd: review, ownSandbox, env: check.mcp.env }));
+      p.stderr.on("data", chunk => err += chunk);
+      expect((await once(p, "close"))[0], err).toBe(0);
+      expect(readFileSync(report, "utf8")).toBe("readable");
+      for (const path of [review, nested, reference]) expect(existsSync(join(path, "changed"))).toBe(false);
+      expect((await listGrants(app)).map(g => g.hits)).toEqual([1, 1, 1, 1]);
+    } finally { await revokeToolToken(check.token); }
   } finally {
     await revokeToolToken(prep.token); await server.close(); app.db.close();
     rmSync(app.home, { recursive: true, force: true }); rmSync(root, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
   }
 });
 

@@ -11,6 +11,7 @@ import { createRun, getRun, type RunContext } from "../../../../../src/kernel/ag
 import { doclingScript, convertDocument } from "../../../../../src/context/sources/import.ts";
 import { setToolResolverForTests } from "../../../../../src/core/tools.ts";
 import { updateSpace } from "../../../../../src/core/spaces.ts";
+import { one, run, all } from "../../../../../src/core/db.ts";
 
 const apps: Awaited<ReturnType<typeof testApp>>[] = [];
 afterEach(() => { setLarkCliForTests(null); setToolResolverForTests(null); for (const app of apps.splice(0)) app.db.close(); });
@@ -30,34 +31,34 @@ it("advances history after saving a spreadsheet, persists parse errors and retri
   const input = { chatId: "oc_history", name: "项目 A", spaceId: "personal", target: 0, ingest: true };
   await historyPage(app, input);
   expect((await historyScan(app, input.chatId))?.phase).toBe("done");
-  const refs = () => JSON.parse((app.db.prepare("select resources from lark_messages where message_id='om_sheet'").get() as { resources: string }).resources).file_sheet;
-  const first = refs();
+  const refs = async () => JSON.parse((await one<{ resources: string }>(app.db, "select resources from lark_messages where message_id='om_sheet'"))!.resources).file_sheet;
+  const first = await refs();
   expect(existsSync(join(app.filesDir, first.file))).toBe(true);
   expect(first.parse.status).toBe("pending");
   expect(await missingResources(app, [input.chatId])).toEqual([]);
   await expect(parseLarkResource(await context(app, first.parse.runId))).rejects.toThrow("parser unavailable");
-  expect(refs().parse.status).toBe("failed");
+  expect((await refs()).parse.status).toBe("failed");
   expect((await historyScan(app, input.chatId))?.error).toBeUndefined();
   expect(readFileSync(join(app.filesDir, first.file), "utf8")).toBe("fixture");
   // Replay of the same page must not turn the failed parse into an endless retry loop.
   const resources = await keepResources(app, "personal", input.chatId, [{ ...message("om_sheet"), resources: [{ key: "file_sheet", local_path: first.file }] }], app.filesDir, true, true);
   await persistChatMessages(app, { ...input, messages: [message("om_sheet")], resources });
-  expect(app.db.prepare("select count(*) n from runs where kind='lark-resource-parse'").get()).toEqual({ n: 1 });
-  app.db.prepare("update runs set status='failed' where id=?").run(first.parse.runId);
+  expect(await one(app.db, "select count(*) n from runs where kind='lark-resource-parse'")).toEqual({ n: 1 });
+  await run(app.db, "update runs set status='failed' where id=?", first.parse.runId);
   writeFileSync(converter, 'console.log("| 字段 | 值 |\\n| --- | --- |\\n| 数量 | 2 |")');
   const original = await getRun(app, first.parse.runId);
   const retry = await createRun(app, { userId: "owner", kind: original.kind, title: original.title, spaceId: original.spaceId, input: original.input });
   await updateSpace(app, "personal", { settings: { autoIngest: true } });
   const result = await parseLarkResource(await context(app, retry.id));
   if (!("sourceId" in result)) throw new Error("Expected a parsed source");
-  expect(refs().parse).toEqual({ status: "done", runId: retry.id });
-  expect(refs().sourceId).toBe(result.sourceId);
-  const source = app.db.prepare("select text from sources where kind='chat'").get() as { text: string };
+  expect((await refs()).parse).toEqual({ status: "done", runId: retry.id });
+  expect((await refs()).sourceId).toBe(result.sourceId);
+  const source = (await one<{ text: string }>(app.db, "select text from sources where kind='chat'"))!;
   expect(source.text).toContain(`src:${result.sourceId}`);
   expect(source.text.match(/\(om_sheet\)/g)).toHaveLength(1);
-  expect(app.db.prepare("select input from runs where kind='ingest'").all().map(row => JSON.parse(String(row.input)).sourceIds)).toEqual([[result.sourceId]]);
+  expect((await all(app.db, "select input from runs where kind='ingest'")).map(row => JSON.parse(String(row.input)).sourceIds)).toEqual([[result.sourceId]]);
   await parseLarkResource(await context(app, retry.id));
-  expect(app.db.prepare("select count(*) n from runs where kind='ingest'").get()).toEqual({ n: 1 });
+  expect(await one(app.db, "select count(*) n from runs where kind='ingest'")).toEqual({ n: 1 });
 });
 
 it("treats covers as optional, still requires original videos, and ignores external URL copies", async () => {
@@ -103,14 +104,14 @@ it("cancels conversion without deleting the saved attachment or blocking the nex
   const resources = await keepResources(app, "personal", "oc_history", [m], app.home, true, true);
   await persistChatMessages(app, { chatId: "oc_history", spaceId: "personal", name: "项目 A", messages: [m], resources });
   const ref = resources.get(m.message_id)!.file_sheet;
-  const row = app.db.prepare("select id from runs where kind='lark-resource-parse'").get() as { id: string };
+  const row = (await one<{ id: string }>(app.db, "select id from runs where kind='lark-resource-parse'"))!;
   const controller = new AbortController();
   const task = parseLarkResource({ ...await context(app, row.id), signal: controller.signal });
   setTimeout(() => controller.abort(new Error("cancel fixture")), 30);
   await expect(task).rejects.toThrow("cancel fixture");
   expect(existsSync(join(app.filesDir, ref.file!))).toBe(true);
   expect(await missingResources(app, ["oc_history"])).toEqual([]);
-  const stored = app.db.prepare("select resources from lark_messages where message_id=?").get(m.message_id) as { resources: string };
+  const stored = (await one<{ resources: string }>(app.db, "select resources from lark_messages where message_id=?", m.message_id))!;
   expect(JSON.parse(stored.resources).file_sheet.parse.status).toBe("failed");
 });
 
@@ -119,9 +120,9 @@ it("can queue parsing of an already saved original without a new successful down
   writeFileSync(join(app.home, "sheet.xlsx"), "fixture");
   const resources = await keepResources(app, "personal", "oc_history", [{ ...m, resources: [{ key: "file_sheet", local_path: "sheet.xlsx" }] }], app.home, false, true);
   await persistChatMessages(app, { chatId: "oc_history", spaceId: "personal", name: "项目 A", messages: [m], resources });
-  expect(app.db.prepare("select count(*) n from runs").get()).toEqual({ n: 0 });
+  expect(await one(app.db, "select count(*) n from runs")).toEqual({ n: 0 });
   const reused = await keepResources(app, "personal", "oc_history", [{ ...m, resources: [{ key: "file_sheet", error: true }] }], app.home, true, true);
   await persistChatMessages(app, { chatId: "oc_history", spaceId: "personal", name: "项目 A", messages: [m], resources: reused });
-  expect(app.db.prepare("select count(*) n from runs where kind='lark-resource-parse'").get()).toEqual({ n: 1 });
+  expect(await one(app.db, "select count(*) n from runs where kind='lark-resource-parse'")).toEqual({ n: 1 });
   expect(await missingResources(app, ["oc_history"])).toEqual([]);
 });

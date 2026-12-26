@@ -117,6 +117,8 @@ export type CredentialCommand = {
    * `demo-cli tickets …` for one login, the rest of `demo-cli` for another; the longest prefix wins.
    */
   subcommand?: string[];
+  /** Global options before the subcommand. A trailing "=" takes a value ("--site="), otherwise a switch ("--json"). */
+  lead?: string[];
   /** Per member command: source under this trusted plugin's private cacheDir, target beneath a declared state directory.
    * Publish only immutable installation artifacts. Never put login or runtime data in the shared cache.
    * The invoking member's HOME and argv are untrusted inputs; they cannot authorize programs or sources. */
@@ -357,6 +359,8 @@ export type CredentialApi = {
   supportsCommandDescribe?: true;
   /** Older hosts omit this flag: they reject a command's `queries`. */
   supportsCommandQueries?: true;
+  /** Older hosts reject a command's `lead`. */
+  supportsCommandLead?: true;
   supportsDownloads?: true;
   /** Older hosts omit this flag: they reject `credential` in an outcome rule and ignore it in an outcome verdict. */
   supportsOutcomeCredential?: true;

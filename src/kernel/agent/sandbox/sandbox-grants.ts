@@ -17,6 +17,7 @@ import { OWNER } from "../../../core/users.ts";
 import { createAsk, registerAskHandler, type AskOption } from "../../asks/asks.ts";
 import { credentialStatePaths } from "../credentials/credentials.ts";
 import { canonical, defaultLoginPaths, normalizeSandbox, shortPath, under } from "./own-sandbox.ts";
+import { inExternalHomeStore } from "./mount-plan.ts";
 import { addRunEvent } from "../run/runs.ts";
 
 export type GrantScopeKind = "user" | "space" | "all";
@@ -72,6 +73,7 @@ export function credentialPath(path: string) {
 }
 
 export function grantProblem(path: string, reason = "") {
+  if (inExternalHomeStore(posix.normalize(path))) return "沙箱身份层的存储目录不能授权。";
   if (credentialWrite(reason) || credentialPath(path))
     return "凭据文件和刷新凭据的写入由凭据插件管理，不能授权该路径或改为开放上级目录。";
   if (path.split("/").some(p => /\.(?:tmp|temp|part|partial|swp)(?:[.-][a-z0-9_-]+)?$|^(?:tmp|temp)[.-][a-z0-9_-]{6,}$|.~$/i.test(p)))
@@ -97,7 +99,8 @@ export async function canGrantPath(
     home = canonical(input.home);
     const expanded = rawPath === "~" || rawPath.startsWith("~/") ? posix.join(home, rawPath.slice(1)) : rawPath;
     if (!posix.isAbsolute(expanded) || /[\x00-\x1f]/.test(expanded)) return { ok: false, reason: "路径需要是绝对路径或 ~/ 开头的路径" };
-    path = canonical(posix.resolve(expanded));
+    const resolved = posix.resolve(expanded);
+    path = inExternalHomeStore(resolved) ? resolved : canonical(resolved);
   } catch (e) {
     return { ok: false, reason: "路径无法规范化：" + (e as Error).message };
   }

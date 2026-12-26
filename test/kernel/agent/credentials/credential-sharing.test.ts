@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { queryPlan } from "../../../db-backends.ts";
+import { failWrites, mysqlPlan, queryPlan } from "../../../db-backends.ts";
 import { all, one, run } from "../../../../src/core/db.ts";
 import { createApiToken, createUser } from "../../../../src/core/users.ts";
 import { connectionSecrets, listConnections } from "../../../../src/kernel/identity/vault.ts";
@@ -12,6 +12,7 @@ import { agentProfileSchema, allProfiles } from "../../../../src/core/config.ts"
 import { canonical } from "../../../../src/kernel/agent/sandbox/own-sandbox.ts";
 import { sandboxStatus } from "../../../../src/kernel/agent/run/own-run.ts";
 import { setSandboxSupportForTests } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
+import { lendingHolders, recordAccess, selectReadLogin } from "../../../../src/kernel/agent/credentials/credential-access.ts";
 import { allCredentials, checkCredential, credentialHold, myCredentials, registerCredential, startCredentialLogin, setCredentialSharing, selectedCredential, tickCredentialChecks } from "../../../../src/kernel/agent/credentials/credentials.ts";
 import { requireCredential, retireCredentialPlugin } from "../../../../src/kernel/agent/credentials/credential-registry.ts";
 import type { CredentialDef } from "../../../../packages/plugin-sdk/credential.ts";
@@ -150,8 +151,13 @@ it("凭据声明拒绝错误 readOnly/resource/outcomes，保存声明且查询�
   const def = await add();
   expect((await one<{declaration:string}>(app.db, "select declaration from credential_kinds"))?.declaration).toContain("db:{option.instance}");
   await expect(() => registerCredential("invalid", { ...def, provides: { commands: [{ name: "x", readOnly: [{ subcommand: 1 } as never] }] } })).rejects.toThrow();
-  const plan = await queryPlan(app.db, "select * from credential_holds where kind=? and state='logged-in' order by last_used_at desc limit 32", ["sample:sso"], ["credential_lenders"]);
-  if (plan.sqlite !== null) expect(plan.sqlite).toContain("credential_lenders");
+  const sql = "select * from credential_holds where kind=? and state='logged-in' order by last_used_at desc limit 32";
+  const mysql = await mysqlPlan(app.db, sql, ["sample:sso"]);
+  if (mysql) expect(mysql.possible, JSON.stringify(mysql.rows)).toContain("credential_lenders");
+  else {
+    const plan = await queryPlan(app.db, sql, ["sample:sso"], ["credential_lenders"]);
+    if (plan.sqlite !== null) expect(plan.sqlite).toContain("credential_lenders");
+  }
 });
 it("插件必须声明权限并信任进程内运行；隔离方式解释原因", async () => {
   const make = (id: string, permission: boolean) => {
@@ -192,6 +198,9 @@ posixIt("出借按自己、本人、最近使用的成员选，逐后端覆盖�
     await setCredentialSharing(app, id, kind, { scope: "members", members: ["ann"] });
   }
   await credentialSucceeded(app, await choose("cora"));
+  expect((await credentialHold(app, "bob", kind)).lastUsedAt).toBeUndefined();
+  expect((await credentialHold(app, "cora", kind)).lastUsedAt).toBeDefined();
+  expect(await selectReadLogin(app, "ann", kind)).toBe("cora");
   const borrowed = await choose();
   expect(accountOf(borrowed)).toMatchObject({ userId: "cora", home: accountHome(app, "cora") });
   const runId = (await createRun(app, { kind: "ask", userId: "ann", title: "测试出借" })).id;
@@ -201,6 +210,13 @@ posixIt("出借按自己、本人、最近使用的成员选，逐后端覆盖�
   await setCredentialSharing(app, "owner", kind, { scope: "all" });
   await checkCredential(app, "owner", kind);
   expect(selectedCredential(await choose())?.holder).toBe("owner");
+  expect(await selectReadLogin(app, "ann", kind)).toBe("owner");
+  const candidates = async () => (await lendingHolders(app, "ann", kind, "db:sample")).map(row => row.id);
+  expect(await candidates()).toEqual(["owner", "cora", "bob"]);
+  await recordAccess(app, kind, "db:sample", "bob", true, runId);
+  expect(await candidates()).toEqual(["bob", "owner", "cora"]);
+  await recordAccess(app, kind, "db:sample", "bob", false, runId);
+  expect(await candidates()).toEqual(["owner", "cora"]);
   app.config.agents.accountIsolation = "require";
   expect(selectedCredential(await choose())?.holder).toBe("cora");
   app.config.agents.accountIsolation = "prefer";
@@ -237,7 +253,7 @@ posixIt("CLI 续接成功后即使最近使用时间写入失败也只执行一�
   try {
     expect((await turn()).mode).toBe("fresh");
     backend.mockClear();
-    app.db.exec("create temp trigger fail_recency before update of last_used_at on credential_holds begin select raise(abort,'recency unavailable'); end");
+    await failWrites(app.db, "credential_holds", "update of last_used_at", "recency unavailable");
     expect(await turn()).toMatchObject({ text: "完成", mode: "resumed" });
     expect(backend).toHaveBeenCalledTimes(1);
     expect(backend.mock.calls[0][1].resumeSessionId).toBe("session-test");

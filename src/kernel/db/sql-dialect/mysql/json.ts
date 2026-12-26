@@ -7,8 +7,10 @@ export const native = {
 };
 
 // 更新后的 JSON 写进文本列时，保留引号内的空白和转义，去掉分隔符旁的空白。
+// 单个字符串太长，正则会超过 MySQL 的步数上限（regexp_time_limit）报 3699：实测 16 万字符能过，24 万不行。
+// 超过 10 万字符的原样写入，内容一样，只多了分隔符旁的空格。
 export function compactJsonText(sql: string) {
-  return String.raw`regexp_replace(${sql},'("(?:[^"\\]++|\\.)*+")|[[:space:]]+','$1')`;
+  return String.raw`if(char_length(${sql})>100000,${sql},regexp_replace(${sql},'("(?:[^"\\]++|\\.)*+")|[[:space:]]+','$1'))`;
 }
 
 // 函数索引只作候选筛选。完整谓词另行比较 JSON null 和超过 191 字符的值。

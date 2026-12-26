@@ -164,7 +164,7 @@ it.skipIf(pgMode)("批量绑定只返回给定会话，并使用 chat_settings �
   expect([...(await route.bindings!(app, ["oc_watch", "oc_chat"])).keys()]).toEqual(["oc_watch", "oc_chat"]);
   const sql = `select channel, chat_id, settings from chat_settings
     where channel in ('lark', 'lark-watch') and chat_id between ? and ?`;
-  const mysql = await mysqlPlan(app.db, sql, ["oc_chat", "oc_watch"]);
+  const mysql = (await mysqlPlan(app.db, sql, ["oc_chat", "oc_watch"]))?.rows;
   if (mysql) {
     expect(mysql).toMatchObject([{ possible_keys: expect.stringContaining("PRIMARY") }]);
     return;

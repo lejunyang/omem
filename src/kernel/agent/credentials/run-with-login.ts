@@ -27,6 +27,12 @@ import { type Entry, collect, commandEnv, launchLent, withNotice, type Ran, THRO
 export const OWNER_COMMAND_SETUP_FAILED = "这条命令没有启动：omem 未能准备所选账号的命令隔离环境。请检查凭据声明中的目录和文件类型。";
 export type Caller = RunCaller & { userId: string; exactHolderApproval?: string; onOwnerSetupFailure?: () => void };
 
+/** Apply the holder's rules to this command. A precheck never carries a launch approval. */
+export async function holderAllows(ctx: Caller, entry: Entry, args: string[], holder: string, cwd = ctx.commandCwd, approved = false) {
+  const rule = decide(ctx.app, { kind: "command", executable: entry.command.name, argv: args, cwd }, { ...await operationWho(ctx), member: holder });
+  return rule.action === "allow" || rule.action === "log" || (rule.action === "approve" && approved);
+}
+
 /**
  * The requester's own login in a sandboxed run: the command runs in the run's executor, as it would when streamed
  * (command-executor.ts), so it sees this turn's /tmp and workspace. Never for someone else's login: a tool may read its
@@ -49,11 +55,10 @@ export async function runWith(ctx: Caller, entry: Entry, args: string[], holder:
   const signal = AbortSignal.any([runSignal, method.signal, AbortSignal.timeout(COMMAND_TIMEOUT_SEC * 1000)]);
   const checkLaunch = async (cwd: string) => {
     if (!await eligible()) throw new Error("出借设置或运行已变化");
-    const rule = decide(app, { kind: "command", executable: command.name, argv: args, cwd }, { ...await operationWho(ctx), member: holder });
     // The requester's own login: the command gate already decided this command for him, an approval included.
     // Or the owner approved this very call on his own login (ownerWriteExecution), or the holder did on a card (approvedExecution).
-    const approved = rule.action === "approve" && (holder === ctx.userId || owner && !!event?.ownerApproved || !!event?.holderApproved || holder === ctx.exactHolderApproval);
-    if (rule.action !== "allow" && rule.action !== "log" && !approved) throw new Error("持有人的命令规则需要另行放行");
+    const approved = holder === ctx.userId || owner && !!event?.ownerApproved || !!event?.holderApproved || holder === ctx.exactHolderApproval;
+    if (!await holderAllows(ctx, entry, args, holder, cwd, approved)) throw new Error("持有人的命令规则需要另行放行");
   };
   const start = async (cwd: string) => {
     await checkLaunch(cwd);

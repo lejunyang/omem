@@ -36,6 +36,9 @@ const transports = {
   doubao: { omemAccess: "none", cloudHttp: false, localTools: false, protectedCommands: false, where: "cloud" },
 } satisfies Record<AgentProfile["transport"], BackendCapabilities>;
 
+/** Sandbox planning only needs the transport and device. Probing optional capabilities may execute the configured command. */
+export const isLocalBackend = (profile: Pick<AgentProfile, "transport" | "peer">) => !profile.peer && transports[profile.transport].where === "local";
+
 /** The Doubao CLI has omem's tools over MCP once it speaks ACP (`doubao acp serve`); older ones through the shell. */
 export async function backendCapabilities(profile: Profile, ...account: [] | [app: App, userId: string]): Promise<BackendCapabilities> {
   if (profile.transport === "doubao-cli" && profile.command && doubaoFeatures({ command: profile.command, args: profile.args ?? [], peer: profile.peer }).acp) return { ...local, protectedCommands: false };

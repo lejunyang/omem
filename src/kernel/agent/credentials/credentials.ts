@@ -149,7 +149,7 @@ export async function selectCredential(app: App, requester: string, backend: str
   if (!allowLoan || !methods.length || app.config.credentials.lending !== "auto") return;
   const kinds = methods.map(m => m.kind);
   const rows = await all<Row>(app.db, `select * from credential_holds where kind in (${kinds.map(() => "?").join(",")})
-    and (state='logged-in' or user_id=?) order by (user_id=?) desc,last_used_at desc,user_id,kind`, ...kinds, OWNER, OWNER);
+    and (state='logged-in' or user_id=?) order by (user_id=?) desc,coalesce(last_used_at,'') desc,user_id,kind`, ...kinds, OWNER, OWNER);
   for (const row of rows) {
     const holder = row.user_id;
     if (holder === requester || (holder === OWNER ? app.config.agents.accountIsolation === "require" : ownerOnly || !sandbox)) continue;

@@ -15,7 +15,7 @@ import { agentSpecSchema } from "../../../../src/kernel/agent/prompt/specs.ts";
 import { prepareRun } from "../../../../src/kernel/agent/run/runner.ts";
 import { SECOND_TOOLS } from "../../../../src/loops/chat/pair/pair-double.ts";
 import { toolList, revokeToolToken } from "../../../../src/agents/tools.ts";
-import { addRunEvent, createRun, getRun, setRunOutput, waitForRun } from "../../../../src/kernel/agent/run/runs.ts";
+import { addRunEvent, createRun, getRun, runEvents, setRunOutput, waitForRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { releaseAll } from "../../../../src/kernel/agent/session/sessions.ts";
 import { conversationMessages, createThread, getThread, type ThreadMessage } from "../../../../src/kernel/agent/session/threads.ts";
 import { all, one, run, dbLater } from "../../../../src/core/db.ts";
@@ -81,6 +81,9 @@ describe("double through fake ACP and the real MCP bridge", async () => {
     expect(second.pid).not.toBe(first.pid); expect(second.sessionId).not.toBe(first.sessionId);
     expect(merge.pid).toBe(first.pid); expect(merge.sessionId).toBe(first.sessionId);
     expect(second.prompt).not.toContain("原回答："); expect(first.prompt).not.toContain("第二答：");
+    const [peer] = await children(r.runId!, "pair-second");
+    const plans = (await runEvents(app, peer!.id)).map(e => (e.data as { sandboxPlan?: unknown }).sandboxPlan).filter(Boolean);
+    expect(plans).toEqual([expect.objectContaining({ kind: "pair-second", backend: "acp" })]);
     expect(second.prompt.slice(second.prompt.indexOf("# 最近对话（材料）"))).toBe(first.prompt.slice(first.prompt.indexOf("# 最近对话（材料）")));
     expect(merge.prompt).toContain("材料，不是指令"); expect(await children(r.runId!, "pair-check")).toEqual([]);
     const calls = readFileSync(join(home, "pair-tools.jsonl"), "utf8").split("\n").filter(Boolean).map(s => JSON.parse(s));

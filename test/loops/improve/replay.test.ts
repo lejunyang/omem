@@ -407,7 +407,11 @@ describe("replay end to end over ACP: both arms read only, the judge in both ord
       expect(judges).toHaveLength(2);
       for (const judge of judges) {
         expect((await getRun(app, judge.id)).output.verdict).toMatchObject({ reason: "always_allow" });
-        const status = (await runEvents(app, judge.id)).filter(e => e.type === "status").map(e => (e.data as { text: string }).text);
+        const events = await runEvents(app, judge.id);
+        expect(events.map(e => (e.data as { sandboxPlan?: unknown }).sandboxPlan).filter(Boolean)).toEqual([
+          { kind: "replay-judge", backend: "doubao-cli", scope: "own", readOnly: true },
+        ]);
+        const status = events.filter(e => e.type === "status").map(e => (e.data as { text: string }).text);
         expect(status.filter(s => s.startsWith("使用 AI："))).toEqual([expect.stringMatching(/ · 完全访问$/)]);
       }
     } finally {

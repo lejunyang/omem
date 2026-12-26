@@ -7,8 +7,10 @@ import { expect, it, vi } from "vitest";
 import { answerAsk, listAsks } from "../../../../src/kernel/asks/asks.ts";
 import { accountHome } from "../../../../src/kernel/agent/accounts/accounts.ts";
 import { commandGate } from "../../../../src/kernel/agent/commands/command-gate.ts";
+import { executedCommands } from "../../../../src/kernel/agent/commands/command-record.ts";
 import { ownerLendLine } from "../../../../src/kernel/agent/credentials/credential-execution.ts";
 import { knownAccess, recordAccess } from "../../../../src/kernel/agent/credentials/credential-access.ts";
+import { credentialCommand } from "../../../../src/kernel/agent/credentials/credential-outcome.ts";
 import { credentialHold, inviteCredential, registerCredential, setCredentialSharing, startCredentialLogin } from "../../../../src/kernel/agent/credentials/credentials.ts";
 import { credentialWaits } from "../../../../src/kernel/agent/credentials/credential-wait.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
@@ -138,7 +140,7 @@ it("成员借用本人 HOME 的运行：只读命令照旧按出借和兜底处�
     expect(result).toMatchObject({ decision: "allow", report: false });
     expect(result.execution?.code).toBe(0);
     expect(result.notice).toContain("这次用");
-    // Global options before the subcommand still match the declaration.
+    credentialCommand(name, args)!.command.lead = ["--site="];
     expect((await gate(["--site", "cn", "show", "--project", "sample"], {}, borrowed)).notice).toContain("这次用");
     // A write never runs in the owner's environment the run has: refused, and he is asked to log in.
     const write = await gate(["edit", "--project", "sample"], {}, borrowed);
@@ -146,6 +148,62 @@ it("成员借用本人 HOME 的运行：只读命令照旧按出借和兜底处�
     expect(write.message).toContain("用户没有可用的示例账号登录，这条命令没有执行");
     expect(write.permit).toBeUndefined();
   } finally { await revokeToolToken(borrowed); }
+});
+
+async function checkOwnerLoan(argv: string[], borrowed: boolean) {
+  const result = await gate(argv);
+  expect(result.status).toBe(200);
+  const holders = executedCommands(runId, name, argv).map(call => call.holder);
+  const code = result.execution ? result.execution.code : "未执行";
+  expect.soft({ holders, code }, argv.join(" ")).toEqual(borrowed ? { holders: ["owner"], code: 0 } : { holders: [], code: "未执行" });
+}
+
+it("成员缺登录时，歧义前缀不能自动借本人登录，完整参数或插件认定的查询仍可借", async () => {
+  app.config.credentials.ownerFallback = true;
+  const command = credentialCommand(name, args)!.command;
+  const exact = ["--region", "demo", "inspect"];
+  command.readOnly!.push({ args: exact });
+  command.describe = ({ argv }) => argv.at(-1) === "status" ? { op: "sample.status", effect: "read" } : null;
+  for (const argv of [["--site", "show", "edit"], ["--json", "edit", "show"], ["--", "edit", "show"],
+    ["--", "--site", "show"], ["--unknown", "show"], [...args, "--project", "other"]])
+    await checkOwnerLoan(argv, false);
+  for (const argv of [["--site=cn", "show"], ["--", "show"], exact, ["--region", "demo", "status"], [...args, "--project=sample"]])
+    await checkOwnerLoan(argv, true);
+  expect(verify).not.toHaveBeenCalled();
+});
+
+it("条件资源不确定时不能退回无资源兜底，旧只读回调也要遵守已有的拒绝", async () => {
+  app.config.credentials.ownerFallback = true;
+  const command = credentialCommand(name, args)!.command;
+  const argv = ["--site", "cn", ...args];
+  command.resource = [{ match: { subcommand: ["show"] }, key: "project:{option.project}" }];
+  verify.mockResolvedValue({ allowed: false });
+  await recordAccess(app, kind, resource, "owner", false, runId);
+  command.describe = () => ({ op: "sample.query", effect: "read" });
+  await checkOwnerLoan(argv, false);
+  command.describe = undefined;
+  command.readOnly = [{ args: argv }];
+  await checkOwnerLoan(argv, false);
+  command.readOnly = [];
+  readOnlyCall.mockReturnValue(true);
+  await checkOwnerLoan(argv, false);
+  await checkOwnerLoan(args, false);
+  expect((await knownAccess(app, kind, resource, "owner"))?.allowed).toBe(0);
+  expect(verify).not.toHaveBeenCalled();
+});
+
+it("凭据声明区分带值选项和开关，只读条件里同名选项的值必须一致", async () => {
+  app.config.credentials.ownerFallback = true;
+  drop();
+  setDrop(await registerCredential("fixture", { id: "account", name: "示例账号", login,
+    provides: { commands: [{ name, lead: ["--site=", "--json"], state: [".sample"],
+      readOnly: [{ subcommand: ["show"] }, { subcommand: ["request"], options: { method: "GET" } }] }] },
+  }, () => ({}), app));
+  for (const argv of [["--site", "show", "edit"], ["--json", "edit", "show"], ["request", "--method", "POST", "--method=GET"],
+    ["request", "--method=GET", "--method", "POST"]])
+    await checkOwnerLoan(argv, false);
+  for (const argv of [["--site", "cn", "--json", "show"], ["--json", "show"], ["request", "--method=GET", "--method", "GET"]])
+    await checkOwnerLoan(argv, true);
 });
 
 it("成员借用本人 AI 登录、自己没登录时：写命令不执行、不用本人的登录，提醒他授权", async () => {

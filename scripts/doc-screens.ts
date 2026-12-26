@@ -3577,7 +3577,7 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     const home = "/home/demo", data = `${home}/.omem`;
     // The demo's conformance result and grant count come from the demo server; the fingerprint is the demo's, so it is not stale.
     await p.route("**/api/security/sandbox", async (route) => route.request().method() !== "GET" ? route.fallback() : route.fulfill({ json: {
-      ...await route.fetch().then((res) => res.json()).then((real: { grants?: number; conformance?: object | null }) => ({ grants: real.grants, conformance: real.conformance ? { ...real.conformance, stale: false } : null })),
+      ...await route.fetch().then((res) => res.json()).then((real: { grants?: number; conformance?: object | null; runKinds?: string[] }) => ({ runKinds: real.runKinds, grants: real.grants, conformance: real.conformance ? { ...real.conformance, stale: false } : null })),
       mode: "prefer", writable: [`${home}/work/tools`, `${home}/.config/acme`], hidden: [`${home}/private`], fullAccess: "sandboxed", includeKinds: ["thread-summary", "memory-organize", "first-look"],
       support: { ok: true, bwrap: "/usr/bin/bwrap", version: "0.9.0" },
       overlay: { ok: true }, layers: [{ identity: "owner", bytes: 186_400_000 }, { identity: "xiaolin", bytes: 23_800_000 }],
