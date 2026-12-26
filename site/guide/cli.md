@@ -61,6 +61,7 @@ omem wiki export shop .repo-review/wiki                 # 导出为仓库内可�
 # 事项与记忆
 omem items [-a]                                         # 列出当前事项（-a 含已完成的）
 omem todo "交报销单" --remind 2026-10-19T09:00+08:00     # 新建带提醒的待办（--due 截止时间，--kind 类型）
+omem todo "项目 A 发布" --kind line                      # 新建工作线，需启用工作线
 omem memory [-s <空间>]                                  # 列出当前有效的记忆
 omem memories stats|check|prune|rejections              # 按模型统计记忆质量、检查旧记忆、清理或查看被拒写入
 omem digest proj --mode triage --goal "…"               # 批量整理存量材料（triage 分级 / digest 精读）
@@ -161,7 +162,11 @@ omem uidesign lint --space <id> [路径…]                            # 用本�
 omem cloud-tools probe <后端档案>                        # 探测云端后端通过 HTTPS 调用本机只读工具的连通性
 ```
 
-运行 `omem modules disable uidesign` 并重启后，设计入口和相关设置会隐藏，旧确认卡失效，排队中的原型和修复任务会取消。已保存的设计数据、配置和改过的档案都保留。运行 `omem modules enable uidesign` 并重启就能重新使用。浏览器 Mock 可单独开关。
+`omem modules` 和 `omem context` 只读写设置文件，不用先启动服务或连接数据库。列表显示下次启动时的状态。命令行每次运行都读取新设置，已经启动的服务要重启才生效。
+
+运行 `omem modules disable uidesign` 并重启后，设计入口和相关设置会隐藏，旧确认卡失效，排队中的原型和修复任务会取消。设计数据、配置和改过的档案都保留。重新启用时，如果依赖的 `coding` 也关着，命令会提示先打开它。浏览器 Mock 可单独开关。
+
+只关工作线用 `omem context disable lines`，普通事项仍可查看和新建。关闭 `items` 会一并停用工作线。关闭 `memory` 后，`omem memory` 和 `omem memories` 都会提示记忆已关闭。
 
 ### 成员和多台设备
 

@@ -6830,7 +6830,8 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 依赖 | 被依赖的模块关着，依赖它的一起关并写明原因；依赖成环、id 重复时启动失败 | 同上（用测试里的假模块） |
 | 只关关注 | 群消息跳过关注，旧批次不能发言，规则交接返回失败。会议记录照存，独立规则仍能旁听和总结。 | `test/loops/intake/module-intake-off.test.ts`、`test/loops/intake/listen-items.test.ts`、`test/adapters/channels/lark/meeting-answers.test.ts` |
 | 只关规则 | 飞书仍记录进群成员，跳过进群事件。内置任务规则和插件规则都等重开后再导入，插件的 MCP 照常导入。 | `test/adapters/channels/lark/identity/guest-rules.test.ts`、`test/context/items/assigned-sweep.test.ts`、`test/kernel/modules/plugin-pack.test.ts` |
-| 命令行 | `omem modules` 列出每个模块开着还是关着；`omem modules disable uidesign` 把它写进 `config.json` 的 `modules.disabled` 并提示重启后生效，重复执行不改；不认识的 id 报错并列出可用的 | 同上；手动在临时数据目录跑过 |
+| 命令行开关模块 | 在空目录用 `omem modules disable coding` 后再 `enable uidesign`。只创建设置文件，列出依赖关系。关闭其他模块不会重复列出已经停用的模块，启用时说明哪个依赖仍关着。重复执行不改，未知 id 报错并列出可用的 | `test/kernel/modules.test.ts`，临时目录实跑 |
+| 命令行读写记忆、事项 | 关掉模块或种类，`memory`、`memories`、`items`、`todo` 拒绝读写相应数据。只关 `lines` 时普通事项照常，列表不含工作线，`todo --kind line` 拒绝创建。再开后原工作线可见 | `test/app/cli-work.test.ts` |
 | 模块配置 | 设计模块的旧配置读回不变；缺省时 `lintOnFinish`、`compareOnMigrated` 都开。保存别的设置和三方合并保留模块键及其他进程的改动；模块配置归清单声明的分区，错误类型和越权写入被拒 | `test/kernel/module-config.test.ts`（真实设置 HTTP 接口及配置读写） |
 | 其他设置入口保存 | 设计模块开着或关着时，保存成员助手设置后 `lintOnFinish: false`、`compareOnMigrated: false` 和扩展字段在内存、文件及重新读取时都保留；公共 schema 再解析后保存其他设置也保留全部模块键 | `test/kernel/module-config.test.ts`（真实成员设置 HTTP 接口及配置读写） |
 | 关闭模块的配置 | 关闭时设置接口不返回模块键，修改返回 400“模块已关闭”，混合请求全部拒绝；保存别的设置后文件原值仍在。重新打开后分区和配置恢复 | 同上 |
