@@ -53,6 +53,7 @@
 
 ## 唤醒
 <!-- groups: wake -->
+<!-- tools: wake -->
 
 - 等具体编码轮次结束用 `wake(note, on_run_end: {run_id, purpose?})`，不和 `after` 或 `on_message` 一起传。`run_id` 是这一轮的编码运行 id，不是会话 id；完成、失败和取消都触发。为同一个人设定时，相同会话、同一轮、同一目的的待触发唤醒只保留一个；没传 `purpose` 时按完整备注去重。超过 7 天没结束就不再等。
 

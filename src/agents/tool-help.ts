@@ -239,7 +239,7 @@ export function metaSchemas(rest: ToolInfo[]): ToolInfo[] {
   return [
     {
       name: "omem_help",
-      description: `查看 omem 工具的用法：topic 填 omem_call 里的工具名（可用逗号分隔多个）看完整说明和参数，已经单独列出的工具不用查；填分组 id（${TOOL_GROUPS.map((g) => g.id).join("、")}，或插件 id）看这一类的做法和要点；填说明里提到的节名只看那一节；不填列出本次能用的全部工具。`,
+      description: `查看 omem 工具的用法。topic 填工具名看完整参数（多个用逗号分隔），填分组 id（${TOOL_GROUPS.map((g) => g.id).join("、")}，或插件 id）看做法。分组和工具同名时用 group:分组名，如 group:wake。填节名只看那一节，不填列出本次能用的工具。`,
       inputSchema: { type: "object", properties: { topic: { type: "string", description: "工具名、分组 id、节名，或不填" } } },
     },
     {
@@ -262,8 +262,10 @@ export function helpText(allowed: ToolInfo[], topic?: string | null): string {
   const t = topic?.trim();
   if (!t)
     return `本次能用的 omem 工具（omem_help(topic=工具名) 看参数，omem_help(topic=分组) 看这类的做法）：\n\n${grouped(allowed)}\n\n${SHELL_NOTE}`;
-  // A group id, or a reference page several groups share.
-  const groups = TOOL_GROUPS.filter((g) => g.id === t || g.doc === t);
+  // A tool's brief schema may point here by name, even if a group shares it (wake).
+  const tool = allowed.some((x) => x.name === t);
+  const explicitGroup = t.startsWith("group:") ? t.slice(6) : null;
+  const groups = tool ? [] : TOOL_GROUPS.filter((g) => explicitGroup === null ? g.id === t || g.doc === t : g.id === explicitGroup);
   if (groups.length) {
     const dir = omemSkillDir(), asked = new Set(groups.map((g) => g.id));
     const docs = [...new Set(groups.map((g) => g.doc ?? g.id))].map((d) => { const page = helpPage(dir, d); return page ? groupPage(page, asked) : ""; });
@@ -274,7 +276,7 @@ export function helpText(allowed: ToolInfo[], topic?: string | null): string {
     return `${docs.filter(Boolean).join("\n\n")}\n\n${lists.join("\n\n")}`.trim();
   }
   const dir = omemSkillDir(), pages = new Map([...new Set(TOOL_GROUPS.map((g) => g.doc ?? g.id))].flatMap((d) => { const page = helpPage(dir, d); return page ? [[d, page] as const] : []; }));
-  const named = namedSection([...pages.values()], t);
+  const named = !tool && namedSection([...pages.values()], t);
   if (named) return named.text;
   if (/[\u4e00-\u9fff]/.test(t)) return `没有「${t}」这一节。${nearSections([...pages.values()], t).map((x, i) => `${i ? "" : "名字相近的："}「${x}」`).join("")}`;
   const names = t.split(/[,，\s]+/).filter(Boolean);

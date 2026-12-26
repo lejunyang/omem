@@ -95,7 +95,8 @@ omem skills [take-over [--dry-run] [--on]|restore|group <技能> <分组>] # 接
 # 作为 MCP 或工具给外部 Agent 调用
 omem mcp [--read-only] [--space <id>]                   # 启动 stdio MCP 服务供 Claude Code / Codex 接入
 omem tool [工具名] [JSON | 键=值 … | -f 文件]             # 在终端直接调用 omem 工具
-omem tool help [工具名|分组]                             # 查看工具分组说明
+omem tool help [工具名|分组|节名]                        # 看工具参数、分组用法或某一节说明
+omem tool help group:wake                              # 查唤醒和规则这一组，用 help wake 查唤醒工具的参数
 omem hook claude|codex                                  # 在 Claude Code / Codex 钩子中记录会话到知识库
 ```
 
