@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { all, dbAfter, inTx, one, run, withinTx } from "../../../core/db.ts";
 import { isDbBusy } from "../../db/busy.ts";
+import { currentTurn } from "../../db/turn.ts";
 import { runAudience, spacePredicate, spacesWith } from "../../identity/permissions.ts";
 import { runPredicate } from "../../identity/run-scope.ts";
 import { troubleSignature } from "./incident-text.ts";
@@ -28,7 +29,7 @@ export async function recordIncident(app: App, input: IncidentInput): Promise<In
   try {
     const scope = input.runId ? await telemetryRunScope(app, input.runId) : {};
     input = { ...scope, ...input };
-    const incident = await withinTx(app.db, async () => {
+    const write = () => withinTx(app.db, async () => {
       const at = new Date().toISOString();
       const fingerprint = input.fingerprint ?? createHash("sha256").update(troubleSignature(input.message)).digest("hex");
       const previous = await one<{ id: string; count: number; first_at: string }>(app.db,
@@ -49,6 +50,8 @@ export async function recordIncident(app: App, input: IncidentInput): Promise<In
       }
       return incident;
     });
+    // From what only reads (dbRead), in a turn of its own: a write of the reader's would make it start over, in a turn.
+    const incident = await (currentTurn() ? write() : dbAfter(write));
     emitTelemetry(app, `error.${input.area}`, () => ({ ...scope, spaceId: input.spaceId, userId: input.userId,
       fields: { metrics: { area: input.area, code: input.code, severity: input.severity, count: incident.count, firstAt: incident.firstAt, lastAt: incident.lastAt },
         meta: { message: input.message, fingerprint: createHash("sha256").update(incident.fingerprint).digest("hex") } } }));
