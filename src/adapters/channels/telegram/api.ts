@@ -30,6 +30,7 @@ export type TgMessage = {
   chat: { id: number; type: string; is_forum?: boolean };
   from?: { id: number; first_name?: string; username?: string };
   text?: string;
+  entities?: { type: string; offset: number; length: number }[];
   message_thread_id?: number;
   is_topic_message?: boolean;
   reply_to_message?: { message_id: number; from?: { username?: string }; text?: string };

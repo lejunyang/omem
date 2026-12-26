@@ -12,7 +12,8 @@ import { createThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { cancelAsk, createAsk, getAsk, reviseAsk } from "../../../../src/kernel/asks/asks.ts";
 import { notify } from "../../../../src/kernel/asks/notify.ts";
 import { channelOf } from "../../../../src/kernel/channels/registry.ts";
-import { setTelegramFetch, type TgUpdate } from "../../../../src/adapters/channels/telegram/api.ts";
+import { setTelegramFetch, type TgMessage, type TgUpdate } from "../../../../src/adapters/channels/telegram/api.ts";
+import { inbound } from "../../../../src/adapters/channels/telegram/bot.ts";
 import { startTelegram } from "../../../../src/adapters/channels/telegram/telegram.ts";
 import { readyHome } from "../../../helpers.ts";
 
@@ -97,6 +98,19 @@ describe("Telegram 渠道", async () => {
     expect(sent(-100)).toEqual([]);
     expect((await one<{ n: number }>(app.db, "select count(*) n from runs"))!.n).toBe(runs);
   }, 60_000);
+
+  it("群里只认完整的机器人用户名，给别人的命令和正文里的邮箱不算点名", async () => {
+    const group = (text: string, entities?: TgMessage["entities"]) =>
+      inbound(app, inst, { message_id: 1, chat: { id: -10, type: "group" }, from: { id: 1001 }, text, entities }, "omem_test_bot");
+    for (const text of ["@omem_test_bot2 查一下", "/help@another_bot", "通知 test@omem_test_bot.example"]) {
+      expect((await group(text))?.addressed).toBeFalsy();
+    }
+    expect(await group("@omem_test_bot2 请查一下 @Omem_Test_Bot")).toMatchObject({ addressed: true, text: "@omem_test_bot2 请查一下" });
+    expect(await group("@omem_test_bot", [{ type: "code", offset: 0, length: 14 }])).toMatchObject({ addressed: false, text: "@omem_test_bot" });
+    expect(await group("📝 @omem_test_bot", [{ type: "mention", offset: 3, length: 14 }])).toMatchObject({ addressed: true, text: "📝" });
+    expect(await group("/help@Omem_Test_Bot")).toMatchObject({ addressed: true, text: "/help" });
+    expect(await group("/help")).toMatchObject({ addressed: true, text: "/help" });
+  });
 
   it("没绑主人：陌生人的私聊回绑定提示，群里不回", async () => {
     app.config.telegram.ownerChatId = undefined;

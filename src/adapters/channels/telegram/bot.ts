@@ -7,6 +7,13 @@ import type { ChannelInstance, InboundMessage } from "../../../kernel/channels/c
 import { receiveMessage } from "../../../kernel/channels/registry.ts";
 import { topicParams, type TelegramApi, type TgCallback, type TgMessage, type TgUpdate } from "./api.ts";
 
+/** Trust the platform's mention ranges when available, so an example in code is left alone. */
+function mentionAt(text: string, bot: string, entities: TgMessage["entities"]) {
+  if (entities) return entities.find((e) => e.type === "mention" && text.slice(e.offset, e.offset + e.length).toLowerCase() === `@${bot}`)?.offset ?? -1;
+  for (const match of text.matchAll(/(?<!\w)@(\w+)/g)) if (match[1].toLowerCase() === bot) return match.index;
+  return -1;
+}
+
 /**
  * An incoming text as the host reads it, or null when it is not for the bot. In a group only messages
  * that mention the bot, reply to it or are a command count. Topics: only a message in a forum topic (or a
@@ -16,14 +23,18 @@ export async function inbound(app: App, inst: ChannelInstance, m: TgMessage, bot
   if (!m.text) return null;
   const group = m.chat.type !== "private";
   const sender = m.from ? String(m.from.id) : "";
-  const addressed = !group || (!!botName && m.text.includes(`@${botName}`)) || (!!botName && m.reply_to_message?.from?.username === botName) || m.text.startsWith("/");
+  const bot = botName?.toLowerCase();
+  const target = /^\/\w+@(\w+)/.exec(m.text)?.[1].toLowerCase();
+  if (group && target && target !== bot) return null;
+  const at = !bot ? -1 : target === bot ? m.text.indexOf("@") : mentionAt(m.text, bot, m.entities);
+  const addressed = !group || at >= 0 || (!!bot && m.reply_to_message?.from?.username?.toLowerCase() === bot) || m.text.startsWith("/");
   const topic = m.is_topic_message && m.message_thread_id ? String(m.message_thread_id) : undefined;
   return {
     address: { channel: inst.id, chatId: String(m.chat.id), kind: group ? "group" : "p2p", ...(topic ? { topicId: topic } : {}) },
     messageId: String(m.message_id),
     senderId: sender,
     ...(m.from?.first_name ? { senderName: m.from.first_name } : {}),
-    text: botName ? m.text.replace(`@${botName}`, "").trim() : m.text,
+    text: at >= 0 ? (m.text.slice(0, at) + m.text.slice(at + botName.length + 1)).trim() : m.text.trim(),
     addressed,
     // The owner's chats and every group start in telegram.defaultSpace; a member's private chat in theirs.
     ...(group || (!!sender && sender === await inst.owner?.()) ? { spaceId: app.config.telegram.defaultSpace } : {}),
