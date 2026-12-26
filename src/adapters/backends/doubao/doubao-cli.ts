@@ -7,6 +7,7 @@ import type { AgentProfile } from "../../../core/config.ts";
 import { sandboxStartError, idleTimeoutFor, idleWatchdog, launch, resolveCommand, stop, touchWhileBusy } from "../../../kernel/agent/host/spawn.ts";
 import { accountOf } from "../../../kernel/agent/sandbox/sandbox.ts";
 import { under } from "../../../kernel/agent/sandbox/own-sandbox.ts";
+import type { SessionScope } from "../../../kernel/agent/session/session-archive.ts";
 import { aiUsageText, type AgentEvent, type AgentRequest, type AgentResult } from "../../../kernel/agent/types.ts";
 import { boundToolCommand } from "../../../agents/tool-cli.ts";
 
@@ -317,9 +318,10 @@ function errorText(stdout: string, stderr: string) {
  * a command started in that moment fails at once with `service_unavailable` and works when started again.
  */
 export const DOUBAO_SERVICE_BUSY = /service_unavailable:/;
-async function check(exe: string, args: string[], account?: ReturnType<typeof accountOf>, timeoutMs = 60_000, env?: Record<string, string>): Promise<{ code: number | null; out: string }> {
+type Cleanup = { profile: AgentProfile; cwd: string; signal?: AbortSignal; scope?: SessionScope };
+async function check(exe: string, args: string[], account?: ReturnType<typeof accountOf>, timeoutMs = 60_000, cleanup?: Cleanup): Promise<{ code: number | null; out: string }> {
   for (let attempt = 1; ; attempt++) {
-    const r = await checkOnce(exe, args, account, timeoutMs, env);
+    const r = await checkOnce(exe, args, account, timeoutMs, cleanup);
     if (r.code === 0 || attempt >= 4 || !DOUBAO_SERVICE_BUSY.test(r.out)) return r;
     await new Promise(resolve => setTimeout(resolve, 1500 * attempt));
   }
@@ -337,27 +339,44 @@ export async function doubaoRetry<T>(start: () => Promise<T>, signal?: AbortSign
   }
 }
 
-/** One short invocation that fails during argument checks; returns what it printed. */
-function checkOnce(exe: string, args: string[], account?: ReturnType<typeof accountOf>, timeoutMs = 60_000, env?: Record<string, string>): Promise<{ code: number | null; out: string }> {
-  const r = resolveCommand(exe);
-  if (!r) return Promise.resolve({ code: null, out: `找不到命令 ${exe}` });
-  return new Promise((resolve) => {
-    // A user's own account: in their sandbox, from their account folder.
-    let child: ReturnType<typeof spawn>;
+/** A short probe or cleanup command. The native CLI still needs an empty regular file for stdin. */
+async function checkOnce(exe: string, args: string[], account: ReturnType<typeof accountOf>, timeoutMs: number, cleanup?: Cleanup): Promise<{ code: number | null; out: string }> {
+  const env = cleanup?.profile.env;
+  const signal = cleanup?.scope && cleanup.signal;
+  let child: ChildProcess;
+  if (cleanup?.scope) {
+    const { app, runId, workspace, ownSandbox } = cleanup.scope;
+    const { cwd, profile } = cleanup;
+    const { launchRun } = await import("../../../kernel/agent/egress/egress-run.ts");
+    child = await launchRun({ ...profile, command: exe }, { app, runId, workspace, ownSandbox, cwd, signal }, (sandbox, box) => {
+      signal?.throwIfAborted();
+      return emptyStdin(stdin => launch(exe, args, { cwd, workspace, ownSandbox: box, sandbox, env: withoutRunToken(env), stdin }));
+    });
+  } else {
+    const r = resolveCommand(exe);
+    if (!r) return { code: null, out: `找不到命令 ${exe}` };
     try {
       child = emptyStdin(stdin => account ? launch(exe, args, { cwd: account.home, stdin, sandbox: account, env }) : spawn(r.file, [...r.prefix, ...args], { stdio: [stdin, "pipe", "pipe"], windowsHide: true, cwd: tmpdir(), ...(env && { env: { ...process.env, ...env } }) }));
     } catch (e) {
-      return resolve({ code: null, out: (e as Error).message });
+      return { code: null, out: (e as Error).message };
     }
+  }
+  return new Promise((resolve, reject) => {
     let out = "";
     child.stdout?.on("data", (d: Buffer) => (out += d));
     child.stderr?.on("data", (d: Buffer) => (out += d));
-    const timer = setTimeout(() => stop(child as never), timeoutMs);
-    child.once("error", (e) => { clearTimeout(timer); resolve({ code: null, out: e.message }); });
-    child.once("close", (code) => {
+    const onAbort = () => stop(child);
+    const timer = setTimeout(onAbort, timeoutMs);
+    signal?.addEventListener("abort", onAbort, { once: true });
+    if (signal?.aborted) onAbort();
+    const finish = (code: number | null, text: string) => {
       clearTimeout(timer);
-      resolve({ code, out });
-    });
+      signal?.removeEventListener("abort", onAbort);
+      if (signal?.aborted) reject(new Error("CANCELLED"));
+      else resolve({ code, out: text });
+    };
+    child.once("error", e => finish(null, e.message));
+    child.once("close", code => finish(code, out));
   });
 }
 
@@ -439,12 +458,13 @@ export async function doubaoCliModels(profiles: AgentProfile[]): Promise<DoubaoC
  * session's folder, title and last update in `session/list` and `doubao --list`.
  * A conversation that is gone, or a session that never got one, is done.
  */
-export async function deleteDoubaoCliSession(profile: AgentProfile, sessionId: string, cwd: string, signal?: AbortSignal) {
+export async function deleteDoubaoCliSession(profile: AgentProfile, sessionId: string, cwd: string, signal?: AbortSignal, scope?: SessionScope) {
+  const cleanup = { profile, cwd, signal, scope };
   const conversation = /^\d+$/.test(sessionId) ? sessionId : /^conversation-(\d+)$/.exec(sessionId)?.[1]
-    ?? localConversationOf(profile, sessionId) ?? await conversationOf(profile, sessionId, cwd, signal);
+    ?? localConversationOf(profile, sessionId) ?? await conversationOf(cleanup, sessionId);
   if (!conversation) return;
   if (signal?.aborted) throw new Error("CANCELLED");
-  const r = await check(doubaoExecutable(profile), [...profile.args, "delete", conversation, "--yes"], accountOf(profile), 60_000, profile.env);
+  const r = await check(doubaoExecutable(profile), [...profile.args, "delete", conversation, "--yes"], accountOf(profile), 60_000, cleanup);
   if (r.code === 0 || /^not_found:/m.test(r.out)) return;
   throw new Error(`豆包 CLI 删除会话失败：${errorText(r.out, "")}`);
 }
@@ -475,13 +495,14 @@ export function localConversationOf(profile: AgentProfile, sessionId: string, ho
 /** Starting `doubao acp serve` alone takes about half a minute; listing a few pages of sessions takes more. */
 const LOOKUP_TIMEOUT_MS = 150_000;
 
-async function conversationOf(profile: AgentProfile, sessionId: string, cwd: string, signal?: AbortSignal): Promise<string | null> {
+async function conversationOf(cleanup: Cleanup, sessionId: string): Promise<string | null> {
+  const { profile, cwd, signal, scope } = cleanup;
   const { findAcpSession } = await import("../../../kernel/agent/acp/acp.ts");
-  const session = await doubaoRetry(() => findAcpSession(doubaoAcpProfile(profile), sessionId, cwd, signal, LOOKUP_TIMEOUT_MS), signal);
+  const session = await doubaoRetry(() => findAcpSession(doubaoAcpProfile(profile), sessionId, cwd, signal, LOOKUP_TIMEOUT_MS, scope), signal);
   if (!session) return null;
   const at = session.updatedAt ? Date.parse(session.updatedAt) : NaN;
   if (!session.title || Number.isNaN(at)) throw new Error("豆包没有给出这个会话的标题和更新时间，认不出它的会话编号");
-  const r = await check(doubaoExecutable(profile), [...profile.args, "--list", "--limit", "200", "--json"], accountOf(profile), LOOKUP_TIMEOUT_MS, profile.env);
+  const r = await check(doubaoExecutable(profile), [...profile.args, "--list", "--limit", "200", "--json"], accountOf(profile), LOOKUP_TIMEOUT_MS, cleanup);
   const hits = listedSessions(r.out).filter(s => s.title === session.title && Date.parse(s.updated_at ?? "") === at && (!s.cwd || !session.cwd || s.cwd === session.cwd));
   if (hits.length === 1) return hits[0].session_id;
   throw new Error(hits.length ? "豆包会话列表里有几条同名同时间的会话，认不出是哪一条" : `豆包会话列表里还找不到这个会话${r.code === 0 ? "" : `：${errorText(r.out, "")}`}`);
