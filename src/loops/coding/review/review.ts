@@ -427,10 +427,24 @@ export async function roundFindings(app: App, codeRunId: string, round: number) 
 
 /** review-lead's decisions, checked against this round's findings; unknown ids are refused. */
 export async function applyRulings(app: App, codeRunId: string, round: number, rulings: Ruling[]) {
-  const mine = new Set((await roundFindings(app, codeRunId, round)).map((f) => f.id));
+  const targets = new Map((await roundFindings(app, codeRunId, round)).map(f => [f.id, f.merged_into]));
   for (const r of rulings) {
-    if (!mine.has(r.id)) throw new HttpError(400, `问题 ${r.id} 不是这一轮的`);
-    if (r.decision === "merge" && !r.task && (!r.into || !mine.has(r.into) || r.into === r.id)) throw new HttpError(400, `问题 ${r.id} 合并到的 ${r.into ?? "（空）"} 不是这一轮的另一条问题`);
+    if (!targets.has(r.id)) throw new HttpError(400, `问题 ${r.id} 不是这一轮的`);
+    if (r.decision === "merge" && !r.task) {
+      if (!r.into || !targets.has(r.into) || r.into === r.id) throw new HttpError(400, `问题 ${r.id} 合并到的 ${r.into ?? "（空）"} 不是这一轮的另一条问题`);
+      targets.set(r.id, r.into);
+    } else targets.set(r.id, null);
+  }
+  // A later submission can complete a cycle via an earlier merge, or replace its target in this batch.
+  // Check the resulting chains before hiding any finding as a duplicate.
+  const checked = new Set<number>();
+  for (const r of rulings) {
+    const path = new Set<number>();
+    for (let id: number | null | undefined = r.id; id != null && !checked.has(id); id = targets.get(id)) {
+      if (path.has(id)) throw new HttpError(400, `问题 #${id} 出现循环合并，请保留一条问题，把重复的合到它。`);
+      path.add(id);
+    }
+    for (const id of path) checked.add(id);
   }
   await tx(app.db, async () => {
     for (const r of rulings) {
