@@ -94,6 +94,10 @@ export async function upsertGoal(app: App, id: string | undefined, input: Partia
   const g = await getGoal(app, id);
   if (g.userId !== input.userId) throw new HttpError(404, "学习目标不存在");
   const n = { ...g, ...Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined)) } as LearnGoal;
+  if (n.spaceId !== g.spaceId) {
+    n.lastFedAt = null;
+    n.lastRemindedAt = null;
+  }
   await run(
     app.db,
     "update learn_goals set space_id=?, title=?, detail=?, daily_new=?, remind_at=?, status=?, updated_at=?, last_fed_at=?, last_reminded_at=? where id=?",

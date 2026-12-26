@@ -1,6 +1,6 @@
 import { seqMap } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
-import { all } from "../../../core/db.ts";
+import { all, iterate } from "../../../core/db.ts";
 import { notify } from "../../../kernel/asks/notify.ts";
 import { HttpError, json, now, zoneMidnight } from "../../../core/util.ts";
 import { activeUser, canWrite, findUser } from "../../../core/users.ts";
@@ -10,7 +10,7 @@ import { readableSourceQuery, sourceVisible } from "../../../kernel/identity/vis
 import { privateFilter } from "../../../kernel/identity/visibility/private.ts";
 import { getSource } from "../../../context/sources/store.ts";
 import { learningProgress, studyStats } from "../cards.ts";
-import { getGoal, localClock, markFed, scheduledGoals, upsertGoal } from "../goals.ts";
+import { getGoal, localClock, markFed, scheduledGoals, upsertGoal, type LearnGoal } from "../goals.ts";
 import { createRun, type RunContext } from "../../../kernel/agent/run/runs.ts";
 import { agent } from "../../../kernel/agent/jobs/role.ts";
 
@@ -38,6 +38,20 @@ export async function tutor(ctx: RunContext) {
   return { summary: r.text.trim() };
 }
 
+/** A failed first feed must not lose the oldest day when the next day's job starts. */
+async function feedSince(app: App, goal: LearnGoal, through: string) {
+  if (goal.lastFedAt) return goal.lastFedAt;
+  let first = through;
+  for await (const r of iterate<{ input: string; started_at: string | null; created_at: string }>(app.db,
+    `select input, started_at, created_at from runs where user_id=? and kind='learn-feed' and space_id=?
+      and status='failed' and created_at >= ? order by created_at`, goal.userId, goal.spaceId, goal.createdAt)) {
+    if (json<{ goalId?: string }>(r.input, {}).goalId !== goal.id) continue;
+    first = r.started_at ?? r.created_at;
+    break;
+  }
+  return new Date(Date.parse(first) - 7 * 86400_000).toISOString();
+}
+
 /**
  * Daily feed for a learning goal: new cards from material that arrived in the
  * goal's space since the last feed, plus another angle on cards that keep
@@ -54,7 +68,7 @@ export async function feedGoal(ctx: RunContext) {
     return { quiet: true, summary: "今天已出过卡" };
   const visible = await isOwner(ctx.app, userId) ? null : await readableSourceQuery(ctx.app, userId, spaceId);
   const own = await privateFilter(ctx.app, userId, "sources");
-  const since = g.lastFedAt ?? new Date(Date.now() - 7 * 86400_000).toISOString();
+  const since = await feedSince(ctx.app, g, through);
   const fresh = await all<{ id: string; uri: string; title: string; kind: string }>(
     ctx.app.db,
     `select id, uri, title, kind from sources where space_id = ? and updated_at > ? and updated_at <= ? and deleted_at is null and kind != 'conversation'

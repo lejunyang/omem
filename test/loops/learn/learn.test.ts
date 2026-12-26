@@ -69,7 +69,9 @@ describe("learning goals", () => {
       const goal = await upsertGoal(app, undefined, { userId, title: "练习", spaceId: "personal" });
       const old = (await createCard(app, { userId, spaceId: "personal", front: "原空间例句", back: "释义", goalId: goal.id })).card;
       await run(app.db, "update cards set state = ? where id = ?", JSON.stringify({ lapses: 3 }), old.id);
-      await upsertGoal(app, goal.id, { userId, spaceId });
+      await upsertGoal(app, goal.id, { userId, lastFedAt: new Date().toISOString(), lastRemindedAt: new Date().toISOString() });
+      const moved = await upsertGoal(app, goal.id, { userId, spaceId });
+      expect(moved).toMatchObject({ lastFedAt: null, lastRemindedAt: null });
       const owner = await peerToolContext(app, { userId, session: "学习" }, null);
       const result = await callTool({ ...owner, spaces: [spaceId] }, "learning_progress", { goal: goal.id });
       expect(result.text).toContain("0 张卡");
@@ -159,32 +161,39 @@ describe("learning goals", () => {
 
   it("出卡执行中不再排队，失败不跳过材料，卡片备好后再提醒", async () => {
     const app = await testApp();
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-08-21T12:00:00Z") });
     const role = vi.spyOn(runner, "runRole").mockRejectedValueOnce(new Error("出卡失败"))
       .mockResolvedValue({ text: "已出卡", profileId: "fake" } as Awaited<ReturnType<typeof runner.runRole>>);
     try {
       const userId = "owner", spaceId = "personal";
       const goal = await upsertGoal(app, undefined, { userId, spaceId, title: "练习", remindAt: "00:00" });
-      await upsertSource(app, { spaceId, kind: "note", uri: "note:practice", title: "例题", text: "练习" });
+      const note = await upsertSource(app, { spaceId, kind: "note", uri: "note:practice", title: "例题", text: "练习" });
+      await run(app.db, "update sources set updated_at=? where id=?", "2026-08-15T00:00:00.000Z", note.id);
       const job = await createRun(app, { kind: "learn-feed", userId, spaceId, title: "出卡", taken: true, input: { goalId: goal.id } });
-      const feed = () => __testHandlers.get("learn-feed")!({ app, run: job, signal: new AbortController().signal, event() {}, output() {} });
+      const feed = (run: typeof job) => __testHandlers.get("learn-feed")!({ app, run, signal: new AbortController().signal, event() {}, output() {} });
       await learningTick(app);
       expect(await listRuns(app, { kind: "learn-feed" })).toHaveLength(1);
       expect((await getGoal(app, goal.id)).lastRemindedAt).toBeNull();
-      await expect(feed()).rejects.toThrow("出卡失败");
+      await expect(feed(job)).rejects.toThrow("出卡失败");
       expect((await getGoal(app, goal.id)).lastFedAt).toBeNull();
       await run(app.db, "update runs set status='failed' where id=?", job.id);
       await learningTick(app);
       expect(await listRuns(app, { kind: "learn-feed" })).toHaveLength(1);
-      await feed();
+      vi.setSystemTime(new Date("2026-08-22T12:00:00Z"));
+      await learningTick(app);
+      const retry = await listRuns(app, { kind: "learn-feed", status: "queued" });
+      expect(retry).toHaveLength(1);
+      await feed(retry[0]);
+      expect(role).toHaveBeenCalledTimes(2);
       expect(role.mock.calls[1][1].task).toContain("例题");
       expect((await getGoal(app, goal.id)).lastFedAt).toBeTruthy();
-      await feed();
+      await feed(retry[0]);
       expect(role).toHaveBeenCalledTimes(2);
       await createCard(app, { userId, spaceId, front: "例句", back: "释义", goalId: goal.id });
       await learningTick(app);
       await learningTick(app);
       expect((await listNotifications(app, userId)).filter(n => n.body.includes("1 张卡到期"))).toHaveLength(1);
-    } finally { role.mockRestore(); app.db.close(); }
+    } finally { vi.useRealTimers(); role.mockRestore(); app.db.close(); }
   });
 
   it("23:59 的提醒在跨过午夜的那次检查补上，每晚只发一次", async () => {
@@ -205,6 +214,18 @@ describe("learning goals", () => {
       vi.setSystemTime(new Date("2026-03-09T04:12:00Z")); // 夏令时，次日 00:12
       await learningTick(app);
       expect(await reminders()).toHaveLength(2);
+    } finally { vi.useRealTimers(); app.db.close(); }
+  });
+
+  it("冬令时多出的一小时不重复计算复习天数", async () => {
+    const app = await testApp();
+    app.config.timezone = "America/New_York";
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-02T04:30:00Z") }); // 11 月 1 日 23:30
+    try {
+      const userId = "owner";
+      const { card } = await createCard(app, { userId, spaceId: "personal", front: "例句", back: "释义" });
+      await reviewCard(app, card.id, 3, userId);
+      expect((await learningProgress(app, { userId })).streak).toBe(1);
     } finally { vi.useRealTimers(); app.db.close(); }
   });
 

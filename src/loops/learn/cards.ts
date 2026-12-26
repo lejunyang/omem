@@ -190,10 +190,12 @@ export async function learningProgress(app: App, filter: CardFilter, days = 30) 
   const since = new Date(Date.now() - days * 86400_000).toISOString();
   const reviews = await all<{ at: string; rating: number }>(app.db, `select r.at, r.rating from card_reviews r join cards c on c.id = r.card_id ${f.sql} and r.at >= ? order by r.at`, ...f.params, since);
   const recall = reviews.length ? reviews.filter((r) => r.rating >= 3).length / reviews.length : null;
-  const dayOf = (t: string | number) => zonedParts(t, app.config.timezone).date;
-  const dayset = new Set(reviews.map((r) => dayOf(r.at)));
+  // Count calendar dates. A local day can last 23 or 25 hours.
+  const calendar = new Intl.DateTimeFormat("sv-SE", { timeZone: app.config.timezone });
+  const dayset = new Set(reviews.map(r => calendar.format(Date.parse(r.at))));
+  const today = Date.parse(calendar.format(Date.now()));
   let streak = 0;
-  for (let d = Date.now(); dayset.has(dayOf(d)); d -= 86400_000) streak++;
+  for (let d = today; dayset.has(new Date(d).toISOString().slice(0, 10)); d -= 86400_000) streak++;
   const cards = (await all<Row>(app.db, `select * from cards c ${f.sql}`, ...f.params)).map(toCard);
   const weak = cards.filter((c) => c.lapses >= 2).sort((a, b) => b.lapses - a.lapses).slice(0, 15);
   const mature = cards.filter((c) => c.state === 2 && c.reps >= 4).length;
