@@ -119,6 +119,37 @@ it("发卡时批准后立即撤销令牌，迟到的处理不能挂载资料", a
   expect(await all(app.db, "select 1 from audit_events where action = 'browser.lend.start'")).toHaveLength(0);
 }, 6000);
 
+it("批准已经落库但借用尚未生效时撤销令牌，不等后续处理就结束等待", async () => {
+  const { app, ctx, args, lendAsk } = await fixture();
+  let reply: string | undefined;
+  const waiting = borrowProfile(ctx, args).then(text => { reply = text; });
+  const card = await lendAsk();
+  // Wait until the tool has sent the card, then pause the answer between its commit and the lend handler.
+  await expect.poll(async () => (await all<{ data: string }>(app.db, "select data from run_events where run_id = ?", ctx.runId))
+    .some(row => JSON.parse(row.data).askId === card.id)).toBe(true);
+  let paused = false, resume!: () => void;
+  const hold = new Promise<void>(resolve => { resume = resolve; });
+  app.events.on("outlet-close", async ask => {
+    if (ask.id !== card.id || ask.status !== "answered") return;
+    paused = true;
+    await hold;
+  });
+  const answer = answerAsk(app, card.id, { choice: 1, by: "member-b" });
+  try {
+    await expect.poll(() => paused).toBe(true);
+    expect(reply).toBeUndefined();
+    await revokeToolToken(ctx.token!);
+    await expect.poll(() => reply).toContain("没有借成");
+    expect((await getAsk(app, card.id)).status).toBe("answered");
+    expect(await lendsFor(ctx)).toEqual([]);
+  } finally {
+    resume();
+    await Promise.all([answer, waiting]);
+  }
+  expect((await getAsk(app, card.id)).result).toContain("没有借出");
+  expect(await all(app.db, "select 1 from audit_events where action = 'browser.lend.start'")).toHaveLength(0);
+}, 6000);
+
 it("主人收回资料会关掉这一次借用的写请求，仍在等批准的请求不能继续", async () => {
   const { app, ctx, borrow, gateAsk } = await fixture();
   await borrow(2);
