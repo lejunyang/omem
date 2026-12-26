@@ -95,8 +95,13 @@ describe("threads: continuity, merging, lanes, commands", async () => {
 
     // Process released (idle / restart): the agent's own session is resumed.
     await releaseThreadSession(a.thread.id);
-    const third = await answer((await receive(app, { userId: "owner", channel: "lark", chatId: "oc_dm", text: "第三句" })).runId);
+    const c = await receive(app, { userId: "owner", channel: "lark", chatId: "oc_dm", text: "第三句" });
+    const third = await answer(c.runId);
     expect(third).toMatchObject({ session: first.session, resumed: true, cold: false });
+    for (const { runId } of [a, b, c]) {
+      const plans = (await runEvents(app, runId!)).filter(e => e.type === "status").map(e => (e.data as { sandboxPlan?: unknown }).sandboxPlan).filter(Boolean);
+      expect(plans).toEqual([{ kind: "ask", backend: "acp", scope: "host", reason: "disabled", readOnly: true }]);
+    }
 
     // Session gone (other agent / too many turns): a fresh session gets the summary and recent messages.
     await releaseThreadSession(a.thread.id);

@@ -13,6 +13,7 @@ import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { runAccess, shortPath } from "../../../../src/kernel/agent/sandbox/own-sandbox.ts";
 import { sandboxSupport, setSandboxSupportForTests } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
 import { prepareRun, sandboxKind } from "../../../../src/kernel/agent/run/runner.ts";
+import { sandboxPlan, withSandboxPlan } from "../../../../src/kernel/agent/run/prepare.ts";
 import { revokeToolToken } from "../../../../src/agents/tools.ts";
 import { run } from "../../../../src/core/db.ts";
 import { createUser, createApiToken } from "../../../../src/core/users.ts";
@@ -33,13 +34,33 @@ it("仅在本机本人运行按模式处理沙箱不可用", async () => {
   setSandboxSupportForTests({ ok: false, reason: "不可用" });
   try {
     app.config.agents.ownSandbox.mode = "prefer";
-    expect((await ownRun(app, profile, app.home, true)).note).toContain("不可用");
+    const unavailable = await ownRun(app, profile, app.home, true);
+    expect(unavailable.note).toContain("不可用");
+    expect(sandboxPlan("ask", profile, "local", unavailable, true)).toEqual({
+      kind: "ask", backend: "acp", scope: "host", readOnly: true, reason: "unavailable", degraded: true,
+    });
     app.config.agents.ownSandbox.mode = "require";
     await expect(() => ownRun(app, profile, app.home, true)).rejects.toThrow("不可用");
     expect((await ownRun(app, { ...profile, peer: { id: "device", agent: "demo" } }, app.home, true)).box).toBeUndefined();
     const member = { ...profile, ownAccount: { userId: "member" } };
     expect((await ownRun(app, member, app.home, true)).box).toBeUndefined();
   } finally { app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
+});
+
+it("一次尝试只给第一条已有状态附加沙箱计划，不带档案、模型、路径和自定义文本", () => {
+  const profile = agentProfileSchema.parse({ id: "example", transport: "acp", command: "sample", model: "sample-model" });
+  const member = { ...profile, ownAccount: { userId: "sample" } };
+  const plan = sandboxPlan("free text", member, "local", {}, false);
+  expect(plan).toEqual({ kind: "unknown", scope: "account", backend: "acp", readOnly: false });
+  const remote = sandboxPlan("ask", { ...profile, peer: { id: "other", agent: "demo" } }, "local", {}, true);
+  expect(remote).toEqual({ kind: "ask", scope: "remote", backend: "acp", readOnly: true });
+  const emit = vi.fn(), attempt = withSandboxPlan({ sandboxPlan: plan }, emit);
+  const tool = { type: "tool" as const, id: "1", title: "tool" }, status = { type: "status" as const, text: "ready" };
+  attempt(tool);
+  attempt(status);
+  attempt(status);
+  withSandboxPlan({ sandboxPlan: remote }, emit)(status);
+  expect(emit.mock.calls).toEqual([[tool], [{ ...status, sandboxPlan: plan }], [status], [{ ...status, sandboxPlan: remote }]]);
 });
 
 it("沙箱状态只给本人主目录与完全访问授权清单，规则查询走索引", async () => {
@@ -219,8 +240,14 @@ it.skipIf(process.platform !== "linux")("只让选中的本人运行进沙箱，
     const profile = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/true" });
     const box = async (kind?: string | null) => (await ownRun(app, profile, join(home, "work"), false, null, { kind })).box;
     app.config.agents.ownSandbox = { mode: "require", hidden: [], writable: [], includeKinds: ["archive", "ask"], excludeKinds: ["ask"] };
-    expect(await box("archive")).toBeDefined();
-    expect(await box("ask")).toBeUndefined();
+    const own = await box("archive");
+    expect(own).toBeDefined();
+    expect(sandboxPlan(sandboxKind({ scene: { kind: "code" }, reviewCheck: true }), profile, "local", { box: own }, true))
+      .toEqual({ kind: "review", backend: "acp", scope: "own", readOnly: true });
+    const excluded = await ownRun(app, profile, join(home, "work"), false, null, { kind: "ask" });
+    expect(excluded.box).toBeUndefined();
+    expect(sandboxPlan("ask", profile, "local", excluded, false))
+      .toEqual({ kind: "ask", backend: "acp", scope: "host", readOnly: false, reason: "excluded" });
     expect(await box("new-kind")).toBeUndefined();
     expect(await box()).toBeUndefined();
     expect(await box(null)).toBeDefined();
