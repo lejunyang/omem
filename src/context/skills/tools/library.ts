@@ -1,13 +1,14 @@
 import { seqFilter } from "../../../core/seq.ts";
 import { z } from "zod";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
-import { OWNER, scopeFor, userName } from "../../../core/users.ts";
+import { readersFor } from "../../../kernel/identity/run-subjects.ts";
+import { OWNER, userName } from "../../../core/users.ts";
 import { mayOwnSkills, listPersonalSkills, findPersonalSkill, readPersonalSkillFile } from "../personal-skills.ts";
-import { skillIndexEntries, skillsOutsideScope, listSkills, skillUsable, findSkill } from "../../../kernel/agent/prompt/specs.ts";
+import { skillIndexEntries, listSkills, skillUsable, findSkill, hiddenGroupMembers } from "../../../kernel/agent/prompt/specs.ts";
 import { moduleDef } from "../../../kernel/tools/registry.ts";
 import { HttpError } from "../../../core/util.ts";
 import { loadSkillGroups } from "../skill-groups.ts";
-import { sharedSkillReader } from "../shared-reader.ts";
+import { hiddenSkills, sharedSkillReader } from "../shared-reader.ts";
 import { notePersonalSkillRead } from "../skill-promote.ts";
 import { ownTurn } from "../../../kernel/tools/turn.ts";
 import { markCarried } from "../../../kernel/base/diagnostics/injection-uses.ts";
@@ -17,22 +18,11 @@ import { markCarried } from "../../../kernel/base/diagnostics/injection-uses.ts"
  * Nobody's on a borrowed device or for work handed to another one, in a shadow run and in an evaluation
  * arm: those stay on the team's skills. Nor a member's the owner has not (or no longer) given 建自己的技能.
  */
-async function personalSkillUser(ctx: Pick<ToolContext, "app" | "boardAccess" | "shadow" | "view" | "userId">) {
-  if (ctx.boardAccess || ctx.shadow || ctx.view) return null;
+async function personalSkillUser(ctx: ToolContext) {
+  // A run shared by its initiator and beneficiary must not carry either person's private skills.
+  if (ctx.boardAccess || ctx.shadow || ctx.view || readersFor(ctx).length > 1) return null;
   const user = ctx.userId;
   return await mayOwnSkills(ctx.app, user) ? user : null;
-}
-
-export async function hiddenSkills(ctx: ToolContext) {
-  // A skill mounted on a space is read where that space is: a run on a borrowed device or handed out keeps to
-  // its own scope, a member's run to the spaces they can read without a profile widening their account. The owner's
-  // own runs read them all.
-  const member = ctx.userId !== OWNER;
-  const outside = ctx.boardAccess ? await skillsOutsideScope(ctx.app, ctx.profileSkills, ctx.spaces)
-    : member ? await skillsOutsideScope(ctx.app, undefined, await scopeFor(ctx.app, ctx.userId, ctx.spaces)) : undefined;
-  // An evaluation arm whose configuration runs without some skills.
-  const off = ctx.view?.hideSkills;
-  return off?.length ? new Set([...(outside ?? []), ...off]) : outside;
 }
 
 // The skills module's tools (src/context/skills/module.ts): in the registry only while it is on.
@@ -41,19 +31,12 @@ const def = moduleDef("skills");
 async function sharedReader(ctx: ToolContext) {
   const publishedOnly = ctx.role === "guest" || !!ctx.boardAccess || !!ctx.shadow || !!ctx.view;
   const outside = await hiddenSkills(ctx);
-  return sharedSkillReader(ctx.app, ctx.userId, { outside, publishedOnly });
+  const [caller, member] = readersFor(ctx);
+  return sharedSkillReader(ctx.app, member ?? caller, { outside, publishedOnly });
 }
 
 function groupsForReader(ctx: ToolContext, reader: Awaited<ReturnType<typeof sharedReader>>) {
-  const hidden = new Set(reader.outside);
-  if (!reader.manage) {
-    // Group descriptions and counts must not summarize hidden or unpublished skills.
-    const grouped = loadSkillGroups(ctx.app, hidden);
-    for (const name of Object.keys(grouped.skills)) {
-      const skill = findSkill(ctx.app, name);
-      if (!skill || !reader.visible(skill)) hidden.add(name);
-    }
-  }
+  const hidden = reader.manage ? new Set(reader.outside) : hiddenGroupMembers(ctx.app, reader.outside);
   return { hidden, state: loadSkillGroups(ctx.app, hidden) };
 }
 

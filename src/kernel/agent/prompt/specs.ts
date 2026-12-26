@@ -512,12 +512,7 @@ export async function deleteSkill(app: App, name: string, actor: "user" | "agent
   commitLibrary(app.libraryDir, `${actor}: delete skill ${name}`);
 }
 
-/**
- * Skills mounted on a space (its settings' `skills`): how this business or repository does things
- * (its test and requirement conventions, its scripts), kept in the data folder rather than the
- * repository. Runs in the space, and coding runs that touch the repository, get them first; other
- * runs are not offered them.
- */
+/** Space skills are offered to runs in the business or repository they are mounted on. */
 export function spaceSkillNames(settings: Record<string, unknown> | undefined): string[] {
   const v = settings?.skills;
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && !!x.trim()) : [];
@@ -537,14 +532,18 @@ export async function skillsOutsideScope(app: App, profileSkills: string[] | und
   return outside;
 }
 
-/**
- * The skills a run is told about. `names`: its own (a profile's or a role's regular skills), each
- * with its description; the rest only by name, so a specialist does not carry every runbook's
- * summary. Without `names` (the main assistant, which hands work out) every skill is described. `mounted`: the skills of the run's spaces, which go in their own
- * section (spaceSkillsText) and so are left out here; skills mounted on other spaces are left out too.
- * `compact`: the run is handed the descriptions of the skills close to each message or task
- * (skill-suggest.ts), so the groups are named in one line instead of described one by one.
- */
+/** Group summaries and counts must not describe an unpublished or inaccessible skill. */
+export function hiddenGroupMembers(app: App, outside?: ReadonlySet<string>) {
+  const hidden = new Set(outside), state = loadSkillGroups(app, hidden);
+  for (const name of Object.keys(state.skills)) {
+    try { if (skillEnabled(state, name) && findSkill(app, name)?.status === "active") continue; }
+    catch { /* An unreadable entry is skipped, as in listSkills. */ }
+    hidden.add(name);
+  }
+  return hidden;
+}
+
+/** Describe the named skills first, omit mounted ones, and use compact groups when suggestions supply details. */
 export async function skillIndex(app: App, names?: string[], mounted: string[] = [], outside?: ReadonlySet<string>, compact = false) {
   const { entries, groups } = await skillIndexEntries(app, mounted, outside ?? await skillsOutsideScope(app, names, []));
   return skillIndexText(entries, groups, names, compact);

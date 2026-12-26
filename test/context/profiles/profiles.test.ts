@@ -76,6 +76,9 @@ describe("built-in roles as profiles", () => {
       expect(hints(restricted)).not.toContain("save_skill");
       await assignRun(app, job.id, member, true);
       const assigned = await directory("owner", tools, job.id);
+      const inFlight = callTool(await ctxFor(app, { runId: job.id, tools: new Set(["list_agents", ...tools]) }), "list_agents", {});
+      releaseAssignment(job.id);
+      expect((await inFlight).text).toBe(assigned);
       await assignRun(app, job.id, member, false);
       const borrowed = await directory("owner", tools, job.id);
       for (const field of ["private-workspace", "private-search", "sample-tool", "sample-skill"]) {

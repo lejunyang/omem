@@ -6787,6 +6787,8 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 各人的技能互相看不到 | 小王存的技能，小林和本人的 `list_skills`、`read_skill` 都没有；团队技能列表里也没有 | `test/context/skills/personal-skills.test.ts`、`test/context/skills/personal-skills-tools.test.ts` |
 | 成员在自己的对话里存 | 没有管理权限的成员调 `save_skill` 不填 `scope`：存进他的个人层，提交记 `agent: … for <他>`，他收到一条通知，本人没有通知 | `test/context/skills/personal-skills-tools.test.ts` |
 | 不能存的情况 | 后台运行、没被打开“建自己的技能”的成员、带 `agent` 或脚本文件的：拒绝并说明。本人关掉开关后，他已有的技能不再出现在目录里 | 同上 |
+| 规则为成员使用技能 | 临时库里先用本人和成员各自查看，再切为成员做、撤销访问和切回本人。双方个人技能都不带入，普通成员只能读共同范围内已发布的说明和普通参考文件。准备运行前已切换时也过滤目录、挂载和推荐。撤销查看权限后不再提示。切回时已开始的技能和档案查询仍按调用时的范围返回 | `test/context/skills/personal-skills-tools.test.ts`、`test/kernel/agent/accounts/member-agent-tools.test.ts`、`test/context/profiles/profiles.test.ts` |
+| 为成员保存团队技能 | 只有双方都有管理权才允许。不能用个人录制，不能改范围外的技能，混合批次、整组开关和直接生效的技能提议也要拦。只借登录时仍用本人范围 | `test/context/skills/personal-skills-tools.test.ts` |
 | 重名和上限 | 新建时和团队技能、技能分组同名被拒；之后出现同名团队技能时个人的标成被盖住、不进目录；成员超过 30 个、正文超 20 KB、references 合计超 200 KB 被拒；任何人存 `browser/steps.json` 被拒 | `test/context/skills/personal-skills.test.ts` |
 | 删掉的不再自己存 | 他删掉助手写的个人技能后，助手同样的内容再存被拒；带 `owner_request` 时可以 | `test/context/skills/personal-skills-tools.test.ts` |
 | 本人收回团队技能 | 挂在档案、内置角色、空间上的被拒并列出位置；没挂的移到本人的个人层，团队里不再有 | `test/context/skills/personal-skills.test.ts` |

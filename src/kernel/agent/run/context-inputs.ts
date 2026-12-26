@@ -117,7 +117,7 @@ export function declaredBudget(id: string): number {
 export type EnvironmentInputs = {
   told: LessonSet; canRecall: boolean; own: string[];
   skillSpaces: readonly { name: string; settings: Record<string, unknown> }[]; namedSkills?: string[]; skillsOutside?: ReadonlySet<string>; compact: boolean;
-  userId: string; guest: boolean; boardAccess: boolean; shadow: boolean; replay: boolean;
+  userId: string; guest: boolean; boardAccess: boolean; shadow: boolean; replay: boolean; skillsView?: "none" | "shared";
   roleName: string; spec: AgentsIndexEnvironmentInput["spec"]; agentUse: string;
   /** The run's role's or profile's own `skills` (its declaration; none for a guest, a replay arm's hidden ones left out). */
   roleSkills: readonly string[];
@@ -143,12 +143,13 @@ export async function environmentBlocks(base: InjectionBase, input: EnvironmentI
   const { app, tools } = base;
   const env = { ...base, slot: "environment" as const };
   const { guest, boardAccess, shadow, replay, namedSkills } = input;
-  const mounted = guest || !tools.has("read_skill") ? [] : await mountedSkills(app, input.skillSpaces);
+  const canReadSkills = tools.has("read_skill") && input.skillsView !== "none";
+  const mounted = guest || !canReadSkills ? [] : await mountedSkills(app, input.skillSpaces);
   const mountedNames = mounted.map(s => s.name);
   const attached = [...taskSkills()].filter(name => !namedSkills?.includes(name));
-  const index = !tools.has("read_skill") ? { entries: [], groups: {} } : await skillIndexEntries(app, [...mountedNames, ...attached], input.skillsOutside ?? await skillsOutsideScope(app, namedSkills, []), guest ? namedSkills : undefined);
+  const index = !canReadSkills ? { entries: [], groups: {} } : await skillIndexEntries(app, [...mountedNames, ...attached], input.skillsOutside ?? await skillsOutsideScope(app, namedSkills, []), guest ? namedSkills : undefined);
   // The person's own skills (personal-skills.ts), in runs for them only: not a guest's turn, a borrowed device, a shadow run or a replay arm.
-  const personalSkills = !tools.has("read_skill") || guest || boardAccess || shadow || replay ? "" : (await seqMap(extensions("personalSkillLines"), async lines => await lines(app, input.userId))).filter(Boolean).join("\n");
+  const personalSkills = !canReadSkills || input.skillsView === "shared" || guest || boardAccess || shadow || replay ? "" : (await seqMap(extensions("personalSkillLines"), async lines => await lines(app, input.userId))).filter(Boolean).join("\n");
   const agents = input.roleName === "assistant" && !input.spec && input.agentUse ? listAgentSpecs(app) : [];
   // With the skills kind off the role keeps what it names itself, in full; with it on they are in the directory above.
   const named = contextActive("skills") || !input.roleSkills.length ? [] : await roleSkillTexts(app, input.roleSkills);

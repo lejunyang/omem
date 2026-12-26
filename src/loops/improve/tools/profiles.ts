@@ -6,7 +6,7 @@ import { guestSchema } from "../../../kernel/agent/prompt/guest-policy.ts";
 import { listRoleSummaries } from "../../../kernel/agent/prompt/builtin-roles.ts";
 import { meshAgents } from "../../../kernel/peers/mesh.ts";
 import { can, isOwner } from "../../../kernel/identity/permissions.ts";
-import { beneficiaryFor } from "../../../kernel/identity/run-subjects.ts";
+import { readersFor } from "../../../kernel/identity/run-subjects.ts";
 import { trimTools } from "../../../kernel/identity/tools.ts";
 import { contextToolNames } from "../../../kernel/tools/catalog.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
@@ -46,9 +46,9 @@ export function registerAgentProfileTools() {
     description: "列出 Agent 档案的用途和后端，以及本次可交办的内置角色。为本人办事时还会列出档案的工具和技能。",
     schema: z.object({ include_drafts: z.boolean().optional() }),
     handler: async (ctx, a) => {
-      const beneficiary = beneficiaryFor(ctx);
-      const available = await directoryTools(ctx, beneficiary);
-      const details = canReadProfileDetails(beneficiary) && await isOwner(ctx.app, ctx.userId);
+      const readers = readersFor(ctx);
+      const available = await directoryTools(ctx, readers[1] ?? readers[0]);
+      const details = readers.every(canReadProfileDetails) && await isOwner(ctx.app, ctx.userId);
       const list = listAgentSpecs(ctx.app, { includeDrafts: a.include_drafts });
       const specs = list.map(spec => profileLine(spec, details)).join("\n") || "还没有 Agent 档案。";
       const roles = listRoleSummaries(ctx.app);
