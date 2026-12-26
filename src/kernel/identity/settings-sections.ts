@@ -218,7 +218,8 @@ export const ownerControls: Record<string, string[]> = {
     "POST /api/plugins/:id/services/:name/start",
     "POST /api/plugins/:id/services/:name/stop",
   ],
-  "guard.modelDir": [],
+  // Which model reads what guests and others wrote, where that sends it, and where the local one is.
+  "guard": ["GET /api/guard", "POST /api/guard/try"],
   "documents.doclingArtifacts": [],
   "embeddings.model": [],
   "rerank.model": [],

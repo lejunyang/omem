@@ -4,7 +4,7 @@ import { one, run } from "../../core/db.ts";
 import { json, localStamp, now } from "../../core/util.ts";
 import { decisionChoices } from "../../kernel/agent/ai/ai-keys.ts";
 import { decideMany, DecisionCooling, decisionReady, type DecisionQuestion } from "../../kernel/asks/decision.ts";
-import { applyVerdicts, openAlerts } from "../../kernel/base/diagnostics/health.ts";
+import { applyVerdicts } from "../../kernel/base/diagnostics/health.ts";
 import { GUARD_CHECKS, type GUARD_KINDS, type GuardCheck } from "../../kernel/config/guard.ts";
 
 /**
@@ -84,14 +84,18 @@ function pieces(text: string, max: number) {
   return out;
 }
 
-const troubles = new WeakMap<App, { since: number; n: number; warned: number }>();
+const troubles = new WeakMap<App, { since: number; n: number; warned: number }>(), fine = new WeakSet<App>();
 function worked(app: App) {
+  // 启动后第一次、出过错后第一次查成：收起还开着的提醒。
+  if (fine.has(app)) return;
+  fine.add(app);
   troubles.delete(app);
-  if (openAlerts(app)[ALERT]) applyVerdicts(app, [{ kind: ALERT, bad: false, title: TITLE, body: "" }], 1);
+  applyVerdicts(app, [{ kind: ALERT, bad: false, title: TITLE, body: "" }], 1);
 }
 function failed(app: App, e: Error) {
   const at = Date.now(), t = troubles.get(app) ?? { since: at, n: 0, warned: 0 };
   troubles.set(app, t);
+  fine.delete(app);
   t.n++;
   if (at - t.warned >= 600_000) {
     t.warned = at;

@@ -1845,7 +1845,7 @@ git diff --check
 | QA10 | 抽检成员写的页面和定级。用两个关联空间重跑，只给抽检任务其中一处的读取范围。核对期间手工改页、重新定级或移动材料 | 成员不能发起全库抽检。抽检和交回修改归本机账号，报告能追到原作者。受限运行只检查允许的空间，旧版本不写结论、不交回修改 | `test/kernel/identity/quality-audit.test.ts` |
 | QA10a | 成员写页，本人用 `writerRuns` 补查。排队后改页，另试退出登录、停用成员和额度变化 | 成员只需页面结论工具。只补核没有结论的原版本，即使它已用完两次夜间抽检机会。账号不再能用时停止该次尝试，任务身份不变 | `test/kernel/identity/quality-audit.test.ts`、`test/kernel/identity/space-payer.test.ts` |
 | QA11 | 把拆出的新页、关了核对的空间里写的页、三轮后仍有意见的页和常读的普通页放在一起抽。用假 ACP 发布第三类页，再抽检 | 前三类优先，占用原有名额。抽到的原因分别写出原页路径、核对开关和剩余意见数。报告和抽检页把新结论计入 `wiki-write` | `test/context/sources/quality-audit.test.ts`、`test/context/wiki/wiki-verify.test.ts` |
-| QA12 | 抽检提两条：一条说法错了，一条说法对、引用没对准 | 前一条算写错，后一条算小问题；页面交回去后只有指出的那句变了，别的一字不动，再核对时只看那几段；交整页被拒 | `test/context/sources/quality-audit-run.test.ts`、`test/context/wiki/local-edit.test.ts`；真实模型待看 |
+| QA12 | 抽检提两条：一条说法错了，一条说法对、引用没对准 | 前一条算写错，后一条算小问题；页面交回去后只有指出的那句变了，别的一字不动，再核对时只看那几段；交整页被拒 | `test/context/sources/quality-audit-run.test.ts`、`test/context/wiki/pages/local-edit.test.ts`；真实模型待看 |
 | QA13 | 每晚“另外随机抽几页”设 2，看抽检页 | 多出两页“随机抽查”，核对通过后发布的页也抽得到；页面上单独写着随机抽的几页里几页有写错的 | `test/context/sources/quality-audit.test.ts` |
 
 ## 准备
