@@ -272,6 +272,8 @@ OMEM_TEST_DATABASE=mysql pnpm exec vitest run test/kernel/db/db-entry-transactio
 
 ### 应用测试里的差异
 
+- MySQL 序列化 JSON 会重排键，在分隔符旁加空格，算出的整数也可能带 `.0`。更新文本列时去掉分隔符旁的空白，保留字符串里的空白。读取带默认值的字段时区分数字、字符串和布尔值。
+
 - SQLite 用 `[#-1]` 取数组末项，MySQL 用 `[last]`。翻译时只替换路径里的下标，写进字段的同名文字原样保留。
 
 ## 6. 分几件做

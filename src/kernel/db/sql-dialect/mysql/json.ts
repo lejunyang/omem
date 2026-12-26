@@ -6,6 +6,11 @@ export const native = {
   json_merge_patch:"json_merge_patch", group_concat:"group_concat", datetime:"datetime", char:"char",
 };
 
+// 更新后的 JSON 写进文本列时，保留引号内的空白和转义，去掉分隔符旁的空白。
+export function compactJsonText(sql: string) {
+  return String.raw`regexp_replace(${sql},'("(?:[^"\\]++|\\.)*+")|[[:space:]]+','$1')`;
+}
+
 // 函数索引只作候选筛选。完整谓词另行比较 JSON null 和超过 191 字符的值。
 export function jsonIndexValue(doc: string, path: string, prefix?: {width:number;collation:string}) {
   // 不写明字符集，8.0 认不出查询里的和索引里的是同一个表达式。
