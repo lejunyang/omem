@@ -35,14 +35,23 @@ export type ReadJob =
   | { op: "rerank"; query: string; passages: string[]; config: Pick<Config, "rerank">; timeoutMs: number; partial?: boolean }
   | { op: "rerank-load"; config: Pick<Config, "rerank"> };
 type VectorStats = { spaces: number; vectors: number; bytes: number };
-type Reply = { id: number; result?: unknown; error?: string; timeout?: boolean; phases?: Parameters<typeof searchPhases>[0]; stats?: VectorStats };
+type Reply = { id: number; ready?: boolean; result?: unknown; error?: string; timeout?: boolean; phases?: Parameters<typeof searchPhases>[0]; stats?: VectorStats };
 export class SearchTimeout extends Error {
   constructor() { super("检索通道超时"); this.name = "SearchTimeout"; }
 }
 
+/** What a query gets when its caller names no limit, counted from the moment the process takes work. */
+const QUERY_MS = 5000;
+/** How long such a query waits for the process to start, and when a process that is still not up has hung. */
+const START_MS = 15_000, START_HUNG_MS = 60_000;
+
 /** A reusable read-only process; queue time counts towards the deadline. No shell or HTTP. */
 export class ReadProcess {
   private child: ChildProcess | null = null;
+  /** The process has opened the database and takes work. */
+  private up = false;
+  /** Requests waiting for that. */
+  private onUp = new Set<() => void>();
   private tail: Promise<unknown> = Promise.resolve();
   private seq = 0;
   // Replaced on stop so queued work for the killed child cannot start its replacement.
@@ -77,6 +86,25 @@ export class ReadProcess {
     const file = new URL(import.meta.url.endsWith(".ts") ? "./read-worker.ts" : "./read-worker.js", import.meta.url);
     const child = fork(fileURLToPath(file), [this.path, String(this.idleMs)], { serialization: "advanced", execArgv: [], stdio: ["ignore", "ignore", "inherit", "ipc"] });
     this.child = child;
+    this.up = false;
+    const hung = setTimeout(() => {
+      if (this.child !== child) return;
+      readCrashes.push({ at: Date.now(), why: `${START_HUNG_MS / 1000} 秒还没有启动完` });
+      this.setback();
+      this.active?.reject(new SearchTimeout());
+      this.stop();
+    }, START_HUNG_MS);
+    hung.unref();
+    const ready = (m: Reply) => {
+      if (!m.ready) return;
+      child.off("message", ready);
+      clearTimeout(hung);
+      if (this.child !== child) return;
+      this.up = true;
+      for (const go of [...this.onUp]) go();
+    };
+    child.on("message", ready);
+    child.on("exit", () => clearTimeout(hung));
     child.on("error", () => { if (this.child === child) this.active?.reject(new Error("检索进程无法启动")); });
     child.on("exit", (code, signal) => {
       if (this.child !== child) return;
@@ -87,6 +115,7 @@ export class ReadProcess {
       }
       this.active?.reject(new Error("检索进程已退出"));
       this.child = null;
+      this.up = false;
       this.model = null;
       this.unlisten?.(); this.unlisten = null;
       this.stats = { spaces: 0, vectors: 0, bytes: 0 };
@@ -121,7 +150,14 @@ export class ReadProcess {
 
   get pending() { return this.queue.waiting + (this.active ? 1 : 0); }
 
-  async request<T>(job: ReadJob, budgetMs = 5000): Promise<T> {
+  /** Starts the process ahead of the first question. */
+  warm() { this.start(); }
+
+  /**
+   * With `budgetMs` the caller waits that long and no longer. Without it, starting the process is not taken out of
+   * the query's time: on a busy machine the start alone outlasted it, and the search came back as if nothing matched.
+   */
+  async request<T>(job: ReadJob, budgetMs?: number): Promise<T> {
     const id = ++this.seq;
     const queue = this.queue;
     queue.waiting++;
@@ -131,10 +167,13 @@ export class ReadProcess {
       waiting = false;
       queue.waiting--;
     };
-    const deadline = Date.now() + budgetMs;
-    let timer: ReturnType<typeof setTimeout>;
+    // Not Date: the clock may be set, and tests hold it still.
+    let deadline = 0, timer: ReturnType<typeof setTimeout>;
+    const left = () => deadline - performance.now();
+    let expire!: () => void;
+    const arm = (ms: number) => { clearTimeout(timer); deadline = performance.now() + ms; timer = setTimeout(expire, ms); };
     const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
+      expire = () => {
         dequeue();
         // A request still running is abandoned and the process stopped, unless its work is worth
         // finishing (loading vectors: killing it threw a 20-second load away, and the next search
@@ -142,23 +181,32 @@ export class ReadProcess {
         // turn before a chat answer waits, so there every such turn started over).
         const abandon = () => {
           if (this.active?.id !== id) return;
+          // Still starting: it has not seen this request, and the next one needs it as much.
+          const starting = !this.up;
           this.active.reject(new SearchTimeout());
-          this.stop();
+          if (!starting) this.stop();
         };
         if (this.killOnTimeout) abandon();
         else if (this.hungMs && this.active?.id === id) setTimeout(abandon, this.hungMs).unref();
         reject(new SearchTimeout());
-      }, budgetMs);
+      };
     });
+    const counted = () => arm(QUERY_MS);
+    if (budgetMs !== undefined) arm(budgetMs);
+    else if (this.up) counted();
+    else { arm(START_MS); this.onUp.add(counted); }
     const work = this.tail.then(() => {
       dequeue();
       if (queue !== this.queue) throw new SearchTimeout();
-      if (Date.now() >= deadline) throw new SearchTimeout();
+      if (left() <= 0) throw new SearchTimeout();
       const child = this.start();
       if (job.op === "vector" || job.op === "prepare") this.listenForVectorChanges(child);
       return new Promise<Reply>((resolve, reject) => {
+        // What is left of the time in whole milliseconds, not when it ends: the process counts from when the message arrives.
+        const send = () => child.send({ id, job, left: Math.round(left()) }, (e) => { if (e) finish(new Error("检索进程通信失败")); });
         const finish = (e?: Error, value?: Reply) => {
           child.off("message", message);
+          this.onUp.delete(send);
           if (this.active?.id === id) this.active = null;
           if (e) reject(e); else resolve(value!);
         };
@@ -169,7 +217,8 @@ export class ReadProcess {
         };
         this.active = { id, reject: (e) => finish(e) };
         child.on("message", message);
-        child.send({ id, job, deadline }, (e) => { if (e) finish(new Error("检索进程通信失败")); });
+        // Sent once it is up, so that a request given up meanwhile is not run.
+        if (this.up) send(); else this.onUp.add(send);
       });
     });
     this.tail = work.catch(() => {});
@@ -178,8 +227,11 @@ export class ReadProcess {
       if (reply.phases) searchPhases(reply.phases);
       return reply.result as T;
     }
-    finally { clearTimeout(timer!); }
+    finally { clearTimeout(timer!); this.onUp.delete(counted); }
   }
+
+  /** Whether it takes work right away. */
+  get ready() { return this.up && !!this.child?.connected; }
 
   /** The process id while it runs. */
   get pid() { return this.child?.connected ? this.child.pid ?? null : null; }
@@ -189,6 +241,7 @@ export class ReadProcess {
     this.active?.reject(new Error("检索进程已停止"));
     this.child?.kill("SIGKILL");
     this.child = null;
+    this.up = false;
     this.model = null;
     this.unlisten?.(); this.unlisten = null;
     this.stats = { spaces: 0, vectors: 0, bytes: 0 };
@@ -226,13 +279,20 @@ class ReadPool {
     if (job.op === "rerank") job = { ...job, config: { rerank: perProcess(job.config.rerank) } };
     const size = job.op === "rerank" ? job.config.rerank.processes : this.lane === "rerank" ? 1 : laneSizes[this.lane];
     const free = this.workers.filter(w => w.pending === 0);
-    let worker = free.find(w => w.model !== null) ?? free.find(w => w.pid !== null) ?? free[0];
+    let worker = free.find(w => w.model !== null) ?? free.find(w => w.ready) ?? free.find(w => w.pid !== null) ?? free[0];
     if (!worker && this.workers.length < size) worker = this.add();
     worker ??= this.workers.reduce((shortest, next) => next.pending < shortest.pending ? next : shortest);
     const result = await worker.request<T>(job, budgetMs);
     // Scored: the model is in there now, whether or not this pool loaded it ahead.
     if (job.op === "rerank" && result) worker.model = rerankKey(job.config.rerank);
     return result;
+  }
+
+  /** Starts all of this lane's processes: a search sends several queries at once. */
+  warm() {
+    if (this.lane === "rerank") return;
+    while (this.workers.length < laneSizes[this.lane]) this.add();
+    for (const worker of this.workers) worker.warm();
   }
 
   private add() {

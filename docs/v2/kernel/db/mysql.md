@@ -267,7 +267,7 @@ OMEM_TEST_DATABASE=mysql pnpm exec vitest run test/kernel/db/db-entry-transactio
 - 每次运行启动一个临时 MySQL 实例，只监听本机。各测试进程共用实例，结束后停库并删除目录。测试进程和它启动的服务都从 `OMEM_SQL_DRIVER_DIR` 读取本次的 mysql2 驱动。
 - `testApp()`、`openHome()`、`readyHome()` 给每个新目录分一个库。同一用例里重开该目录仍读原库。用例结束后库回到进程内的池子，文件顶层和 `beforeAll` 打开的库保留到进程结束。
 - 进程用管理连接的 `get_lock` 占库，退出时自动释放。下次取库先比对表、列、索引、约束、触发器、函数和视图。结构变了就重建。结构相同就关闭外键检查，只清有行的表，恢复自增起点和 `--init` 写入的行。
-- 复用测试库时清空全文表并重建 InnoDB 的全文索引。检索结果测试先等读取进程启动，避免首次加载模块占满查询的 5 秒时限。
+- 复用测试库时清空全文表并重建 InnoDB 的全文索引。检索的 5 秒从读取进程就绪起算，首次加载模块的时间不算在内。
 - 需要 SQLite 对照时用 `sqliteTestApp()`。只测 SQLite 文件的用例用 `sqliteOnly("原因")` 标明依赖。依赖真实 PostgreSQL 集群的用例留给 PostgreSQL 运行。
 
 在 Actions 手动运行 `database-suite`，选 `mysql` 或 `postgres`，八片各用运行机自带的 MySQL 8.0 或 PostgreSQL 16，每片 4 个进程，限时 60 分钟。各片独立报告失败用例。

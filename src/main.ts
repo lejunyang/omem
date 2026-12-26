@@ -329,6 +329,9 @@ async function start(app: App, opts: BootOptions) {
         setTimeout(() => dbEvent(() => loop()), 30_000).unref();
       };
       setTimeout(() => dbEvent(() => loop()), 3000).unref();
+      // The processes that answer full-text queries: started now, the first search does not wait for them.
+      const warming = setTimeout(() => readProcess(app).warm(), 500).unref();
+      app.events.once("close", () => clearTimeout(warming));
       // Load the vector matrices before the first question needs them.
       if (app.config.embeddings.provider !== "none") setTimeout(() => {
         // A first load with no snapshot reads every vector (20+ s for a million); it is not cut short.

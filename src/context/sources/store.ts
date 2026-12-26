@@ -1,7 +1,8 @@
 import { seqEach } from "../../core/seq.ts";
 import { restrictedSourceFilter, type Visibility } from "../../kernel/identity/visibility.ts";
 import { prepareArchive, finishArchive, movable, moveSource } from "./intake/archive.ts";
-import { applyAttentionRules, effectiveLevel, levelSql, relocateNotes } from "./intake/attention.ts";
+import { applyAttentionRules, effectiveLevel, relocateNotes } from "./intake/attention.ts";
+import { levelSql } from "./intake/level-sql.ts";
 import { goneAnchors, relocateAnchors } from "./links/cite-anchors.ts";
 import { catalogSourceChanged, watchCatalog } from "./catalog.ts";
 import { aliasTarget } from "./links/duplicates.ts";

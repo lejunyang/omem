@@ -17,14 +17,6 @@ export function nodeChild(args: string[], options: { cwd?: string; env?: NodeJS.
   return execute(process.execPath, args, { ...options, encoding: "utf8", windowsHide: true });
 }
 
-/** 等全文读取进程启动完，再计检索本身的时间。 */
-export async function readyTextSearch(app: App) {
-  const { readProcess } = await import("../src/context/search/read-process.ts");
-  await Promise.all((["chunk", "page", "memory", "requirement"] as const).map(kind =>
-    readProcess(app).request({ op: "text-query", kind,
-      args: { terms: [], limit: 1 }, stage: "setup" }, 30_000)));
-}
-
 export type TestLarkConfig = LarkConfig;
 
 /** The writable `lark` section with its defaults, the module on or off: the same object adapters read. */

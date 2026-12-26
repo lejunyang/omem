@@ -22,7 +22,7 @@ import { addCheck, noteRevised } from "../../../src/kernel/agent/answer/check/st
 import { capMaterial, recordDecision } from "../../../src/kernel/asks/decision-log.ts";
 import { addMessage, createThread } from "../../../src/kernel/agent/session/threads.ts";
 import { keepPromptTexts } from "../../../src/kernel/agent/prompt/prompt-log.ts";
-import { readyTextSearch, testApp } from "../../helpers.ts";
+import { testApp } from "../../helpers.ts";
 import { capture, filesWith, finishedRun, mei, member, message, storedFile, tablesWith, textOf, wang } from "./fixture.ts";
 
 /**
@@ -138,7 +138,6 @@ describe("删掉一段私聊以后，哪里都搜不到它", async () => {
     for (const t of ["sources", "chunks", "lark_messages", "source_findings", "profile_facts", "source_notes", "memories", "pages", "items", "item_events", "item_changes", "decisions", "output_checks", "messages", "runs", "run_events", "notifications", "shares", "asks"]) expect(tables, t).toContain(t);
     expect(filesWith(app, MARK).length).toBeGreaterThanOrEqual(3);
     expect((await reads()).length).toBeGreaterThan(8);
-    await readyTextSearch(app);
     expect((await found()).length).toBeGreaterThan(3);
   });
 

@@ -10,7 +10,7 @@ import { hiddenPrivate, privateFilter } from "../../kernel/identity/visibility/p
 import { contextActive } from "../../kernel/modules/context-state.ts";
 import { listCodeWorks } from "../../loops/coding/tasks/code-works.ts";
 import { flaggedMetrics } from "../metrics/flagged.ts";
-import { levelSql } from "../sources/intake/attention.ts";
+import { levelSql } from "../sources/intake/level-sql.ts";
 
 /**
  * 一段时间里工作上变了什么，由宿主从各张表里直接算，不经模型（docs/v2/context/work-state.md“共用的变化清单”）。

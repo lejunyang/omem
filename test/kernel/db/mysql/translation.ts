@@ -127,6 +127,11 @@ export async function readCases(mysql:Client,db:Db) {
     ["select json_extract(?,'$.a')=? ok",JSON.stringify({a:"a".repeat(192)}),"a".repeat(191)+"b"],
     ["select value from json_each(?) where json_extract(value,'$.flag')",'[{"flag":true},{"flag":false},{"flag":"1x"},{"flag":"abc"}]'],
     ["select json_group_array(json_extract(value,'$.n')) a from json_each(?)",'[{"n":true},{"n":"1"},{"n":2}]'],
+    // 展开的是更前面一张表的列，中间隔着别的表。
+    ["select b.n,j.value from (select '[1,\"x\"]' v) a,(select 5 n) b,json_each(a.v) j order by j.key"],
+    ["select b.n,j.value from (select '[1]' v) a left join (select 1 n) b on b.n=2,json_each(a.v) j where j.value=1"],
+    // 只有关联上的行才是 JSON。
+    ["select a.id,j.value from (select 1 id,'{\"r\":[7]}' v union all select 2,'普通文本') a join (select 1 id) b on b.id=a.id,json_each(a.v,'$.r') j"],
     ["pragma table_info(profile_facts)"],
     ["select name from sqlite_master where type='table' and name='kv'"],
   ];

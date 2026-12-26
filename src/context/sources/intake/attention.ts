@@ -5,6 +5,7 @@ import { all, one, run, tx, withinTx, stmt, apart, dbRead, dbAfter } from "../..
 import { inBackground } from "../../../kernel/db/busy.ts";
 import { HttpError, json, newId, now, sha256, truncate } from "../../../core/util.ts";
 import { archiveCondition, matchesArchive, type ArchiveCondition } from "./archive.ts";
+import { levelSql } from "./level-sql.ts";
 import { RETRY_AFTER, seenBefore } from "../../shared/batch-results.ts";
 import { hashOf, passageOf, quoteOf, locate } from "../links/anchor.ts";
 import { catalog, catalogSourceChanged, nodePath, ROW_SQL, sourcesUnder, type Catalog, type CatalogRow } from "../catalog.ts";
@@ -68,10 +69,6 @@ export function effectiveLevel(r: { attention?: string | null; attention_by?: st
   if ((r.attention || r.attention_by) && RANK[nodeBy] <= RANK[(r.attention_by as SetBy | null) ?? "agent"]) return own;
   return { level: r.node_level as Level, by: nodeBy, inherited: true };
 }
-
-/** SQL for the effective level of `sources <alias>` (null = normal), the same rule as `effectiveLevel`. */
-export const levelSql = (a = "s") =>
-  `(case when ${a}.node_level is not null and ((${a}.attention is null and ${a}.attention_by is null) or instr('rule,agent,member,owner', coalesce(${a}.node_level_by, 'agent')) > instr('rule,agent,member,owner', coalesce(${a}.attention_by, 'agent'))) then nullif(${a}.node_level, 'normal') else ${a}.attention end)`;
 
 /**
  * Set the level of some sources. A lower-ranked setter never overrides a higher one (an agent cannot

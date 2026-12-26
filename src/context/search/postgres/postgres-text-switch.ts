@@ -8,7 +8,6 @@ import { postgresTextTables } from "./postgres-text-schema.ts";
 import { bm25Tables } from "./postgres-bm25-schema.ts";
 import { pgTextsearchTables } from "./postgres-pg-textsearch-schema.ts";
 import { postgresTextStateDdl, type PostgresTextState } from "./postgres-text-state.ts";
-import { prepareTextBatch, writeTextBatch } from "../text-reindex.ts";
 import type { TextRanking } from "./postgres-text-ranking.ts";
 import type { TextIndexBackend, TextKind, TextRecord, TextQuery, TextMatch, TextOwner } from "../text-index.ts";
 const kinds = ["chunk","page","memory","requirement"] as const;
@@ -96,6 +95,7 @@ export class PostgresTextSwitch implements TextIndexBackend {
       if (state.building !== initial.building || state.kind !== initial.kind || state.cursor !== initial.cursor) return false;
       if (!state.building) return true;
       const backend = this.backends[state.building], args = { job: "full" as const, after: state.cursor, limit };
+      const { prepareTextBatch, writeTextBatch } = await import("../text-reindex.ts");
       const prepared = await prepareTextBatch(this.app, backend, state.kind, args, owners);
       await writeTextBatch(this.db, backend, state.kind, args, prepared);
       if (!prepared.result.done) {
