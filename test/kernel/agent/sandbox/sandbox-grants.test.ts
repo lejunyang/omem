@@ -70,6 +70,12 @@ describe("canGrantPath：哪些路径能授权", () => {
       expect((await canGrantPath(app, { rawPath: raw, access: "ro", home })).ok, raw).toBe(false);
     for (const raw of ["/proc/1", "/sys/kernel", "/dev/null"])
       expect((await canGrantPath(app, { rawPath: raw, access: "ro", home })).ok, raw).toBe(false);
+    if (process.platform === "linux") {
+      const store = "/var/tmp/omem-home-" + process.getuid!();
+      for (const access of ["ro", "rw"] as const)
+        for (const rawPath of [store, join(store, "identity", "run", "workspace-upper")])
+          expect(await canGrantPath(app, { rawPath, access, home })).toMatchObject({ ok: false, reason: expect.stringContaining("身份层") });
+    }
   });
 
   posixIt("可写授权另外排除系统目录；普通目录可以", async () => {
@@ -177,6 +183,18 @@ describe("挂载计划和沙箱视图", () => {
     const view = sandboxView({ profile: { env: {} }, workspace: { ro: [], rw: [] }, own: { ...box, plan } } as never)!;
     expect(pathAccess(view, join(granted, "a.txt")).access).toBe("rw");
     expect(grantAt(view, join(granted, "a.txt"))).toMatchObject({ path: granted, access: "rw" });
+    if (process.platform === "linux") {
+      const store = "/var/tmp/omem-home-" + process.getuid!();
+      const parent = { ...view, rw: ["/var/tmp"], grants: [{ path: "/var/tmp", access: "rw" as const }] };
+      for (const path of ["/var/tmp", store + "-example"]) {
+        expect(pathAccess(parent, path)).toEqual({ access: "rw", by: "/var/tmp" });
+        expect(grantAt(parent, path)).toEqual(parent.grants[0]);
+      }
+      for (const path of [store, join(store, "private", "upper")]) {
+        expect(pathAccess(parent, path)).toEqual({ access: "hidden", by: "identity" });
+        expect(grantAt(parent, path)).toBeNull();
+      }
+    }
   });
 
   posixIt("本人沙箱端到端：ownRun 用上授权，不存在的目录进提示而不挂载", async () => {

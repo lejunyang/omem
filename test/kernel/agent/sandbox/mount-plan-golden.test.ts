@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { App } from "../../../../src/core/app.ts";
 import { agentProfileSchema } from "../../../../src/core/config.ts";
 import { ownMounts, ownSandboxEnv } from "../../../../src/kernel/agent/sandbox/own-sandbox.ts";
-import { bwrapArgs, omemInstallDir, sandboxCommand, setSandboxSupportForTests, type WorkspaceMounts } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
+import { bwrapArgs, omemInstallDir, sandboxCommand, setSandboxSupportForTests, type SandboxPlan, type WorkspaceMounts } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
 import { executorMounts, EXECUTOR_SCRATCH, type CommandSandbox } from "../../../../src/kernel/agent/commands/command-executor.ts";
 import { credentialMaskPlan, environmentLoginPaths } from "../../../../src/kernel/agent/sandbox/mount-plan.ts";
 
@@ -11,7 +11,8 @@ vi.hoisted(() => vi.resetModules());
 
 // bwrapArgs orders mounts by path depth, so where omem and Node are installed would move entries in the
 // snapshot. Both are pinned to invented paths of a fixed depth inside the fake filesystem below.
-const fixture = vi.hoisted(() => ({ install: "/mount-fixture/opt/a/b/c/install/omem", node: "/mount-fixture/opt/a/b/c/runtime/node/bin/node" }));
+const fixture = vi.hoisted(() => ({ install: "/mount-fixture/opt/a/b/c/install/omem", node: "/mount-fixture/opt/a/b/c/runtime/node/bin/node",
+  store: "/var/tmp/omem-home-" + process.getuid?.(), mode: 0o700, created: false }));
 vi.mock("node:url", async importOriginal => {
   const url = await importOriginal<typeof import("node:url")>();
   const agents = url.fileURLToPath(new URL("../../../../src/kernel/agent/", import.meta.url));
@@ -25,12 +26,17 @@ vi.mock("node:url", async importOriginal => {
 // no account, login or directory from the machine is recorded or used as a fixture.
 vi.mock("node:fs", async importOriginal => {
   const fs = await importOriginal<typeof import("node:fs")>();
-  const fake = (p: unknown) => String(p).startsWith("/mount-fixture");
+  const fake = (p: unknown) => String(p).startsWith("/mount-fixture") || String(p).startsWith(fixture.store);
   return { ...fs,
     existsSync: (p: Parameters<typeof fs.existsSync>[0]) => fake(p)
       ? !(String(p).startsWith(fixture.install + "/") && String(p).endsWith("/package.json") && String(p) !== fixture.install + "/package.json") : fs.existsSync(p),
-    realpathSync: (p: Parameters<typeof fs.realpathSync>[0]) => fake(p) ? String(p) : fs.realpathSync(p),
-    mkdirSync: (p: Parameters<typeof fs.mkdirSync>[0], o: Parameters<typeof fs.mkdirSync>[1]) => fake(p) ? undefined : fs.mkdirSync(p, o),
+    realpathSync: (p: Parameters<typeof fs.realpathSync>[0]) => p === "/mount-fixture/alias" && fixture.created ? fixture.store : fake(p) ? String(p) : fs.realpathSync(p),
+    lstatSync: (p: Parameters<typeof fs.lstatSync>[0], o: Parameters<typeof fs.lstatSync>[1]) => p === fixture.store
+      ? { uid: process.getuid?.(), mode: fixture.mode, isDirectory: () => true } : fs.lstatSync(p, o),
+    mkdirSync: (p: Parameters<typeof fs.mkdirSync>[0], o: Parameters<typeof fs.mkdirSync>[1]) => {
+      if (p === fixture.store) fixture.created = true;
+      if (!fake(p)) return fs.mkdirSync(p, o);
+    },
     accessSync: (p: Parameters<typeof fs.accessSync>[0], m: number) => fake(p) ? undefined : fs.accessSync(p, m),
     statSync: (p: Parameters<typeof fs.statSync>[0], o: Parameters<typeof fs.statSync>[1]) => fake(p)
       ? { isFile: () => /(?:acme|\.netrc)$/.test(String(p)), isDirectory: () => !/(?:acme|\.netrc)$/.test(String(p)) }
@@ -75,8 +81,39 @@ beforeEach(() => {
 });
 const realExecPath = process.execPath;
 afterEach(() => {
+  fixture.mode = 0o700;
+  fixture.created = false;
   vi.unstubAllEnvs(); setSandboxSupportForTests(undefined);
   Object.defineProperty(process, "execPath", { value: realExecPath, configurable: true, writable: true });
+});
+
+it.runIf(process.platform === "linux")("挂载外置身份层的父目录时只遮身份层，指针和别名不能另开入口", () => {
+  const store = fixture.store, sub = join(store, "identity", "workspace-upper"), other = store + "-example";
+  const args = (overrides: Partial<SandboxPlan>) => bwrapArgs({ cwd: work, command: "/bin/true", args: [], hide: [], ro: [], rw: [], ...overrides }).args;
+  // On the first run this link only starts resolving when the mask's mount point is created.
+  expect(() => args({ minimalRoot: true, ro: ["/var/tmp"], pointers: [{ source: join(root, "alias"), path: work }] })).toThrow(/身份层/);
+  for (const mode of [{}, { minimalRoot: true }, { network }]) {
+    const mounts = args({ ...mode, ro: ["/var/tmp"], rw: [other] });
+    expect(mounts.join(" ")).toContain("--ro-bind-try /var/tmp /var/tmp");
+    expect(mounts.join(" ")).toContain("--tmpfs " + store + " ");
+    expect(mounts.join(" ")).toContain("--bind " + other + " " + other);
+    for (const path of [store, sub, join(root, "alias")]) {
+      expect(() => args({ ...mode, ro: [path] })).toThrow(/身份层/);
+      expect(() => args({ ...mode, rw: ["/var/tmp", path] })).toThrow(/身份层/);
+    }
+    for (const source of [sub, "/var/tmp"]) {
+      const alias = [{ source, path: join(work, "alias") }];
+      for (const extra of [{ pointers: alias }, { binds: alias }, { installView: alias }, { privateTmp: source }])
+        expect(() => args({ ...mode, ...extra })).toThrow(/身份层/);
+    }
+    expect(() => args({ ...mode, pointers: [{ source: other, path: sub }] })).toThrow(/身份层/);
+    for (const source of [sub, join(root, "alias")])
+      expect(() => args({ ...mode, commandMounts: ["--ro-bind", source, work] })).toThrow(/身份层/);
+  }
+  // An unsafe private mount point must not turn into a writable bind over the fallback mask.
+  fixture.mode = 0o755;
+  expect(() => args({ minimalRoot: true, rw: ["/var/tmp"] })).toThrow(/身份层/);
+  expect(args({ minimalRoot: true, rw: [other] })).not.toContain(store);
 });
 
 it.each(["rw", "ro", "proxy", "grants", "state"])("三种计划的参数与环境：%s", async scenario => {
