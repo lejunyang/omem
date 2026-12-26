@@ -6,6 +6,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { upsertItem } from "../../../src/context/items/store.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 import { changeRange } from "../../../src/context/shared/range.ts";
+import { setAttention } from "../../../src/context/sources/intake/attention.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { one } from "../../../src/core/db.ts";
 import { addPeer, invite } from "../../../src/kernel/peers/peers.ts";
@@ -59,5 +60,20 @@ describe("“仅私下”跟着自己的设备走", async () => {
     await pull();
     expect(await one(B.db, "select text t from sources where id = ?", chat)).toEqual({ t: "第一行\n第二行" });
     expect(await here()).toEqual(["space", "space", "space"]);
+  }, 120_000);
+
+  pullIt("只标了“不进检索”，增量拉取也带过来；两边都标过时，后标的算数", async () => {
+    const level = async () => (await one<{ a: string | null }>(B.db, "select attention a from sources where id = ?", chat))!.a;
+    await pull();
+    expect(await level()).toBeNull();
+    await setAttention(A, [chat], "ignore", "owner");
+    await pull();
+    expect(await level()).toBe("ignore");
+    await new Promise(r => setTimeout(r, 20));
+    await setAttention(B, [chat], "reference", "owner");
+    await upsertSource(A, { spaceId: "personal", kind: "chat", uri: "lark:oc_dm1", title: "单聊", text: "第一行\n第二行\n第三行" });
+    await pull();
+    expect(await one(B.db, "select text t from sources where id = ?", chat)).toEqual({ t: "第一行\n第二行\n第三行" });
+    expect(await level()).toBe("reference");
   }, 120_000);
 });

@@ -40,8 +40,9 @@ if (opt.strip) {
   const virtual = master.filter((r) => r.type === 'table' && /^\s*create\s+virtual\s+table/i.test(r.sql)).map((r) => r.name);
   const shadowOf = (name) => virtual.find((v) => name.startsWith(v + '_'));
   const q = (name) => '"' + name.replace(/"/g, '""') + '"';
-  // A source set 仅私下 (or back) since is taken too: that alone does not move its own time.
-  if (/\bvisibility_at\b/.test(master.find((r) => r.type === 'table' && r.name === 'sources').sql)) CHANGED.sources = "max(updated_at, coalesce(visibility_at, ''))";
+  // A source set 仅私下 or 不进检索 (or back) since is taken too: that alone does not move its own time.
+  const apart = ['visibility_at', 'attention_at'].filter((c) => new RegExp('\\b' + c + '\\b').test(master.find((r) => r.type === 'table' && r.name === 'sources').sql));
+  if (apart.length) CHANGED.sources = 'max(updated_at, ' + apart.map((c) => 'coalesce(' + c + ", '')").join(', ') + ')';
   snap.exec('begin');
   for (const r of master) {
     if (r.type !== 'table' || shadowOf(r.name)) continue;
