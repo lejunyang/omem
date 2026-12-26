@@ -10,7 +10,7 @@ import { getRun } from "../../../kernel/agent/run/runs.ts";
 import { hasSyncStash, syncInProgress } from "./code-sync.ts";
 import type { Remote } from "./delegation-remote.ts";
 import type { WorktreeRef } from "./worktree-index.ts";
-import { addTree, leaseWorkspace, workDirOf } from "./workspaces.ts";
+import { addTree, guardResumedTree, leaseWorkspace, workDirOf } from "./workspaces.ts";
 import { extensions } from "../../../kernel/modules/extension-points.ts";
 
 const ID = ["-c", "user.name=omem", "-c", "user.email=omem@localhost"];
@@ -215,7 +215,7 @@ export async function branchWorktree(app: App, repo: Space, runId: string, path:
       const made = await addTree(app, root, runId, path, tip ?? ref.base);
       if (!made.ok) throw new Error(`在 ${repo.id} 创建工作区失败：${made.stderr}`);
     }
-  }
+  } else await guardResumedTree(app, root, runId, ref);
   return { wt: ref, note: placeOnBranch(root, ref, { fresh, naming }) };
 }
 

@@ -29,7 +29,7 @@ import { can } from "../../../kernel/identity/permissions.ts";
 import { cancelAsk, createAsk, registerAskHandler } from "../../../kernel/asks/asks.ts";
 import { createRun, getRun, setRunOutput, type RunContext } from "../../../kernel/agent/run/runs.ts";
 import type { WorktreeRef } from "../../coding/branch/worktree-index.ts";
-import { leasedTo, leaseWorkspace, releaseWorkspace, workDirOf } from "../../coding/branch/workspaces.ts";
+import { addTree, guardResumedTree, leasedTo, leaseWorkspace, releaseWorkspace, workDirOf } from "../../coding/branch/workspaces.ts";
 import type { ViewComponent } from "../../../kernel/asks/ui-blocks.ts";
 import { inProtoPaths, repoProtoGaps, type RepoProto } from "./repo-proto.ts";
 import type { HandoffArgs, SnapshotArgs } from "./proto-args.ts";
@@ -164,7 +164,10 @@ const branchTip = (root: string, branch: string) => git(root, ["rev-parse", "--v
 async function ensureWorkspace(app: App, p: UiProto, runId: string, repo: Space, fromBranch: string | undefined, log: (t: string) => void): Promise<WorktreeRef> {
   if (p.holderRunId) {
     const wt = (((await getRunSafe(app, p.holderRunId))?.output.worktrees ?? []) as WorktreeRef[]).find((w) => w.space === repo.id);
-    if (wt && existsSync(wt.path) && (!wt.slot || leasedTo(app, wt.slot) === p.holderRunId)) return wt;
+    if (wt && existsSync(wt.path) && (!wt.slot || leasedTo(app, wt.slot) === p.holderRunId)) {
+      await guardResumedTree(app, repo.rootPath!, runId, wt);
+      return wt;
+    }
   }
   const root = repo.rootPath!;
   const path = join(app.runsDir, runId, "work", repo.id);
@@ -183,7 +186,7 @@ async function ensureWorkspace(app: App, p: UiProto, runId: string, repo: Space,
   if (!slot) {
     mkdirSync(join(app.runsDir, runId, "work"), { recursive: true });
     git(root, ["worktree", "prune"]);
-    const made = git(root, ["worktree", "add", "-q", "--detach", path, tip ?? base!]);
+    const made = await addTree(app, root, runId, path, tip ?? base!);
     if (!made.ok) throw new Error(`在 ${repo.id} 建工作区失败：${made.stderr.trim().slice(0, 300)}`);
   }
   const dir = workDirOf({ path });
