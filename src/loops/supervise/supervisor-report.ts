@@ -506,7 +506,6 @@ registerAskHandler("supervisor-brief", async (app, ask, context) => {
       for (const key of ["constraints", "mustAsk"]) changes[key] = String(ask.value?.[key] ?? "").split("\n").map(s => s.trim()).filter(Boolean);
     }
     await confirmLongTaskBrief(app, task.id, changes, budget);
-    await patchSupervisorState(app, task.id, { briefAsk: null });
   });
   await refreshSupervisorCard(app, task.id);
 }, supervisorAnswerer);

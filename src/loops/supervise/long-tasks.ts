@@ -12,8 +12,9 @@ import { groupPick, policyScope } from "../../kernel/agent/prompt/ai-policy.ts";
 import { validateExecution } from "../../kernel/agent/execution.ts";
 import { aiLine } from "../../kernel/agent/ai/model-names.ts";
 import { setRunOutput } from "../../kernel/agent/run/runs.ts";
+import { cancelAsk, restoreWorkerQuestions } from "../../kernel/asks/asks.ts";
 import type { SupervisorReport } from "./supervisor-schema.ts";
-import { scheduleSupervisorTimer, supervisorState, wakeSupervisor } from "./supervisor.ts";
+import { patchSupervisorState, scheduleSupervisorTimer, supervisorState, wakeSupervisor } from "./supervisor.ts";
 import { createThread, getThread } from "../../kernel/agent/session/threads.ts";
 
 const verbatim = z.string().max(32000).refine(s => !!s.trim(), "内容不能为空");
@@ -173,14 +174,7 @@ function requireOpen(task: LongTask) {
 /** Caller has authenticated the owner of this task (HTTP, command or confirmation card). Budget fields are new totals. */
 export async function changeLongTask(app: App, id: string, command: LongTaskCommand): Promise<LongTask> {
   const task = await saveLongTaskChange(app, id, command);
-  if (command.action === "detach") {
-    const { restoreWorkerQuestions } = await import("../../kernel/asks/asks.ts");
-    if (task.sourceKind === "study" && task.sourceId) {
-      const { resumeStudyWithoutFollow } = await import("../studies/auto-follow.ts");
-      await resumeStudyWithoutFollow(app, task.sourceId);
-    }
-    await restoreWorkerQuestions(app, task.id);
-  }
+  if (command.action === "detach" || command.action === "end") await restoreWorkerQuestions(app, task.id);
   if (command.action !== "supplement") {
     const { refreshSupervisorCard } = await import("./supervisor-report.ts");
     await refreshSupervisorCard(app, id);
@@ -250,7 +244,14 @@ async function saveLongTaskChange(app: App, id: string, command: LongTaskCommand
     }
     if (c.action === "supplement" || c.action === "budget" || c.action === "ai")
       await addItemEvent(app, task.itemId, c.action, note, "user");
-    if (c.action === "detach" || c.action === "end") await closeFollowNotice(app, task);
+    if (c.action === "detach" || c.action === "end") {
+      await closeFollowNotice(app, task);
+      // Only the transition to ended hands back the study. A repeat click can arrive after a new follow-up took over.
+      if (task.sourceKind === "study" && task.sourceId) {
+        const { resumeStudyWithoutFollow } = await import("../studies/auto-follow.ts");
+        await resumeStudyWithoutFollow(app, task.sourceId);
+      }
+    }
     await wakeSupervisor(app, id, note, { immediate: true, owner: true });
     return getLongTask(app, id);
   });
@@ -271,6 +272,11 @@ export async function confirmLongTaskBrief(app: App, id: string, changes: Partia
     const at = now();
     await run(app.db, "update long_tasks set brief=?, confirmed_at=?, status=case when status='draft' then 'active' else status end, updated_at=? where id=?",
       JSON.stringify(brief), at, at, id);
+    const { briefAsk } = await supervisorState(app, id);
+    if (briefAsk) {
+      await cancelAsk(app, briefAsk, "本人已确认任务书");
+      await patchSupervisorState(app, id, { briefAsk: null });
+    }
     const note = "本人确认了任务书";
     await addItemEvent(app, task.itemId, "brief", note, "user");
     await wakeSupervisor(app, id, note, { immediate: true, owner: true });
