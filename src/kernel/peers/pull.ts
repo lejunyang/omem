@@ -373,7 +373,8 @@ export async function mergeLibrary(app: App, fetched: Fetched | string, opts: { 
         // Deleted here on purpose (identity/capture/blocks.ts): their copy does not bring it back.
         if (!s.deleted_at && await materialBlock(app, { spaceId: String(s.space_id) }, { uri: String(s.uri), originKey: s.origin_key as string | null })) { tally("sources").kept++; continue; }
         const have = await one(db, "select text, updated_at, deleted_at, visibility_at, attention_at from sources where id = ?", id) as { text: string; updated_at: string; deleted_at: string | null } & Record<string, string | null> | undefined;
-        for (const [at, set] of Object.entries(SET_APART)) if (have && s[at]) await run(db, `update sources set ${set.map((c) => `${c} = ?`).join(",")} where id = ? and coalesce(${at}, '') < ?`, ...set.map((c) => s[c]), id, s[at]);
+        if (have && s.visibility_at) await run(db, "update sources set visibility = ?, visibility_by = ?, visibility_at = ? where id = ? and coalesce(visibility_at, '') < ?", s.visibility, s.visibility_by, s.visibility_at, id, s.visibility_at);
+        if (have && s.attention_at) await run(db, "update sources set attention = ?, attention_by = ?, attention_at = ?, attention_reason = ?, attention_run = ? where id = ? and coalesce(attention_at, '') < ?", s.attention, s.attention_by, s.attention_at, s.attention_reason, s.attention_run, id, s.attention_at);
         const growing = (s.kind === "chat" || s.kind === "conversation") && !s.deleted_at && !have?.deleted_at;
         const wins = !have || (growing ? s.text !== have.text || s.updated_at > have.updated_at : s.updated_at > have.updated_at);
         if (!wins) { tally("sources").kept++; continue; }
