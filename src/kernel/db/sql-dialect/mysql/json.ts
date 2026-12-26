@@ -8,7 +8,8 @@ export const native = {
 
 // 函数索引只作候选筛选。完整谓词另行比较 JSON null 和超过 191 字符的值。
 export function jsonIndexValue(doc: string, path: string, prefix?: {width:number;collation:string}) {
-  const raw = `${native.json_extract}(nullif(${doc},''),${path})`;
+  // 不写明字符集，8.0 认不出查询里的和索引里的是同一个表达式。
+  const raw = `${native.json_extract}(nullif(${doc},_utf8mb4''),${path})`;
   if (prefix) return `left(${native.json_unquote}(${raw}) collate ${prefix.collation},${prefix.width})`;
   return `${native.json_unquote}(nullif(${raw},cast('null' as json))) collate utf8mb4_0900_bin`;
 }

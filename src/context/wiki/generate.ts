@@ -35,6 +35,8 @@ export async function generateWiki(app: App, input: {
   distill?: string[];
   /** The covered paragraphs of these pages, by their marks: only they are written, from what they still stand on (context/erasure/rewrite.ts). */
   erased?: string[];
+  /** 只改 `focus` 指出的几处，不重写整页（local-edit.ts）。 */
+  edit?: boolean;
   /** Plan only from these originals, merging into existing pages where the topic fits. */
   sourceIds?: string[];
   /** 只按现有的页面整理一份收录提纲提议，不规划页面（outline/）。 */
@@ -75,7 +77,7 @@ export async function generateWiki(app: App, input: {
       const p = existing.get(slug)!;
       return createRun(app, {
         kind: "wiki-write", spaceId, title: `写作：${p.title}`, userId, parentId: input.parentId,
-        input: { brief: { slug, title: p.title, kind: p.kind, question: p.summary || p.title, outline: "按本人的补充要求修改这一页，其余内容保留", entry_points: [] }, instructions: input.focus, readSpaces, ai: input.ai, correctionId: input.correctionId, ...(input.distill && { distill: input.distill, existed: true }), ...(input.erased && { erased: input.erased }) },
+        input: { brief: { slug, title: p.title, kind: p.kind, question: p.summary || p.title, outline: "按本人的补充要求修改这一页，其余内容保留", entry_points: [] }, instructions: input.focus, readSpaces, ai: input.ai, correctionId: input.correctionId, ...(input.edit && { edit: true }), ...(input.distill && { distill: input.distill, existed: true }), ...(input.erased && { erased: input.erased }) },
       });
     });
     // Reported together when the last of them ends (verify.ts).
@@ -92,8 +94,8 @@ export async function generateWiki(app: App, input: {
   });
 }
 
-/** Published checks and correction sweeps use the same checked writing handoff. */
+/** Published checks and correction sweeps use the same checked writing handoff, and change only what was found. */
 export async function sendPagesBack(app: App, input: { spaceId: string; pages: { slug: string; findings: import("./verify.ts").Finding[] }[]; focus: string; userId: string; parentId: string; readable?: string[] | null; notify?: boolean }) {
   const focus = [input.focus, ...input.pages.map((p) => `## ${p.slug}\n${p.findings.map((f) => `- [${f.kind}] “${f.quote}”：${f.problem}\n  依据：${f.basis}${f.fix ? `\n  建议：${f.fix}` : ""}`).join("\n")}`)].join("\n\n");
-  return await generateWiki(app, { ...input, pages: input.pages.map((p) => p.slug), focus }) as Awaited<ReturnType<typeof generateWiki>> & { writeRuns: string[]; generation: string };
+  return await generateWiki(app, { ...input, pages: input.pages.map((p) => p.slug), focus, edit: true }) as Awaited<ReturnType<typeof generateWiki>> & { writeRuns: string[]; generation: string };
 }

@@ -1,4 +1,4 @@
-import { dbLater } from "../../../core/db.ts";
+import { dbEvent } from "../../../core/db.ts";
 import type { DesktopViewer } from "../../../kernel/agent/commands/desktop-executor.ts";
 import { constants } from "node:fs";
 import { open, realpath } from "node:fs/promises";
@@ -44,7 +44,7 @@ export async function registerAgentBrowser(app: App, opts: {
   const socket = new WebSocket(address + "/devtools/page/" + opts.pageId, { handshakeTimeout: 5000, maxPayload: 1 << 20 });
   let sessionId: string | undefined;
   let launchArgs: string[] = [];
-  const ended = () => { if (sessionId) dbLater(() => closeSession(app, sessionId!)); };
+  const ended = () => { if (sessionId) dbEvent(() => closeSession(app, sessionId!)); };
   socket.on("error", ended).on("close", ended);
   try {
     await new Promise<void>((ok, fail) => {

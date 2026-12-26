@@ -1,5 +1,5 @@
 -- 由 node scripts/sql-pg-schema.ts 生成；不要手改。
--- SQLite 最终结构版本 331；PostgreSQL 16+。先安装 compat.sql。
+-- SQLite 最终结构版本 332；PostgreSQL 16+。先安装 compat.sql。
 begin;
 
 -- table: agent_hosts
@@ -1813,6 +1813,10 @@ CREATE INDEX run_artifacts_run on run_artifacts(run_id);
 
 -- index: run_artifacts_work
 CREATE INDEX run_artifacts_work on run_artifacts(work_id, created_at);
+
+-- index: run_yield_events
+CREATE INDEX run_yield_events on run_events(run_id, type, at)
+   where type in ('tool-write','summary-written','source-read','source-batch');
 
 -- index: ai_choice_at
 CREATE INDEX ai_choice_at on run_events(at) where type='status' and omem_compat.json_type(data,'$.choice')='object';

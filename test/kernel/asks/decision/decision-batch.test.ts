@@ -1,5 +1,6 @@
 import { rmSync } from "node:fs";
 import { afterEach, expect, it } from "vitest";
+import { setJudgeUrlForTests } from "../../../../src/context/sources/judge.ts";
 import { setKey } from "../../../../src/kernel/agent/ai/ai-keys.ts";
 import { all } from "../../../../src/core/db.ts";
 import { decide, decideMany, decisionOrder, DecisionRefused, resetDecisionCooldownForTests, setDecisionFetchForTests, type DecisionQuestion } from "../../../../src/kernel/asks/decision.ts";
@@ -9,6 +10,7 @@ import { testApp } from "../../../helpers.ts";
 const apps: Awaited<ReturnType<typeof testApp>>[] = [];
 afterEach(() => {
   setDecisionFetchForTests(null);
+  setJudgeUrlForTests(null);
   resetDecisionCooldownForTests();
   for (const app of apps.splice(0)) { app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
 });
@@ -77,8 +79,8 @@ it("System One 一次发送问题对象，only 选未列出的 Clef 并保留媒
 
 it("StartLux 把每道是 / 否题改成 choice，不启本地模型服务", async () => {
   const app = await setup();
-  app.config.guard.provider = "startlux";
-  app.config.guard.url = "https://judge.example.invalid/";
+  app.config.guard.modelDir = "/nowhere";
+  setJudgeUrlForTests("https://judge.example.invalid/");
   const calls = fake(() => ({ answers: { ...systemAnswers, relevant: { type: "choice", probabilities: { yes: 0.25, no: 0.75 } } } }));
   expect(await decideMany(app, "材料", questions, { task: "decision-test", only: { provider: "startlux", model: "" } })).toMatchObject({
     relevant: { choice: "no", probabilities: { yes: 0.25, no: 0.75 }, by: "StartLux-Decision（本机）" },

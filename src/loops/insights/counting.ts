@@ -30,6 +30,8 @@ export const DAILY_SQL = `select ${RUN_COLUMNS} from runs indexed by runs_insigh
  * from them, so choosing one does not take the others away); `runs`: after them.
  */
 export type Ctx = {
+  /** 只在计算上一段时指向本期。两段的查看人、空间和运行筛选相同。 */
+  current?: Ctx;
   app: App; viewer: string; owner: boolean; canReadAllRuns: boolean; f: Normal; runs: RunRow[]; base: RunRow[]; ids: Set<string>; records: Map<string, RecordRef[]>;
   runFilter: ReturnType<typeof visibleRuns>; link: (key: string) => string; names: Names;
 };
@@ -47,6 +49,7 @@ export function localDay(at: string | number, zone: string) {
   return formatter.format(new Date(at));
 }
 export const dayAdd = (s: string, n: number) => new Date(Date.parse(`${s}T00:00:00Z`) + n * 86400_000).toISOString().slice(0, 10);
+export const previousPeriod = (f: Normal) => ({ from: dayAdd(f.from, -f.days), to: dayAdd(f.from, -1), compare: false });
 function midnight(day: string, zone: string) {
   const target = Date.parse(`${day}T00:00:00Z`);
   let ms = target;

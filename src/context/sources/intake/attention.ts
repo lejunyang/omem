@@ -1,7 +1,7 @@
 import { seqFilter } from "../../../core/seq.ts";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
-import { all, one, run, tx, withinTx, stmt, dbEvent } from "../../../core/db.ts";
+import { all, one, run, tx, withinTx, stmt, apart, dbRead, dbAfter } from "../../../core/db.ts";
 import { inBackground } from "../../../kernel/db/busy.ts";
 import { HttpError, json, newId, now, sha256, truncate } from "../../../core/util.ts";
 import { archiveCondition, matchesArchive, type ArchiveCondition } from "./archive.ts";
@@ -176,29 +176,50 @@ export function nearestLevel(cat: Catalog, levels: Map<string, NodeLevel>, id: s
   return null;
 }
 
-/** Write each source's nearest folder level (`sources.node_level`) for a space; `ids`: only these sources. */
-export async function applyNodeLevels(app: App, spaceId: string, ids?: Iterable<string>) {
-  const levels = new Map((await nodeLevels(app, spaceId)).map((l) => [l.key, l]));
+async function nodeLevelChanges(app: App, spaceId: string, ids?: Iterable<string>) {
   const cat = await catalog(app, spaceId);
+  const levels = new Map((await nodeLevels(app, spaceId)).map((l) => [l.key, l]));
   const rows = ids ? [...new Set(ids)].flatMap((id) => cat.rows.get(id) ?? []) : [...cat.rows.values()];
   let seen = placed.get(app);
   if (!seen) placed.set(app, (seen = new Map()));
-  for (const r of rows) seen.set(r.id, placeOf(spaceId, r));
-  let changed = 0;
+  const changes = [];
+  for (const r of rows) {
+    seen.set(r.id, placeOf(spaceId, r));
+    const found = nearestLevel(cat, levels, r.id);
+    const level = found?.level ?? null;
+    const by = found?.by ?? null;
+    if (level === r.node_level && by === r.node_level_by) continue;
+    // 目录树的行会就地更新。排队前单独记下这次看到的两个值。
+    changes.push({ r, level, by, oldLevel: r.node_level, oldBy: r.node_level_by });
+  }
+  return changes;
+}
+
+async function writeNodeLevels(app: App, changes: Awaited<ReturnType<typeof nodeLevelChanges>>, scheduled: boolean) {
+  const missed: CatalogRow[] = [];
   await tx(app.db, async () => {
-    const up = stmt(app.db, "update sources set node_level = ?, node_level_by = ? where id = ?");
-    for (const r of rows) {
-      const found = nearestLevel(cat, levels, r.id);
-      const level = found?.level ?? null;
-      const by = found?.by ?? null;
-      if (level === r.node_level && by === r.node_level_by) continue;
-      await up.run(level, by, r.id);
+    const up = scheduled
+      ? stmt(app.db, `update sources set node_level = ?, node_level_by = ? where id = ?
+          and node_level is not distinct from ? and node_level_by is not distinct from ?`)
+      : stmt(app.db, "update sources set node_level = ?, node_level_by = ? where id = ?");
+    for (const { r, level, by, oldLevel, oldBy } of changes) {
+      if (!scheduled) await up.run(level, by, r.id);
+      else if (!(await up.run(level, by, r.id, oldLevel, oldBy)).changes) {
+        missed.push(r);
+        continue;
+      }
       r.node_level = level;
       r.node_level_by = by;
-      changed++;
     }
   });
-  return { changed };
+  return missed;
+}
+
+/** 设置、复核和采集交接沿用调用方的这一轮。 */
+export async function applyNodeLevels(app: App, spaceId: string, ids?: Iterable<string>) {
+  const changes = await nodeLevelChanges(app, spaceId, ids);
+  await writeNodeLevels(app, changes, false);
+  return { changed: changes.length };
 }
 
 /** One source as the tree reads it (catalog.ts ROW_SQL), with its space and whether it is deleted. */
@@ -245,7 +266,7 @@ export async function scheduleNodeLevels(app: App, spaceId?: string, sourceId?: 
   }
   if (started) return;
   const set = todo;
-  setTimeout(() => dbEvent(async () => {
+  setTimeout(() => apart(async () => {
     pending.delete(app);
     // One space per turn of the loop: a whole pass may build the space's tree (up to half a second on a
     // few thousand sources), and nine spaces in a row froze the service for seconds.
@@ -256,12 +277,31 @@ export async function scheduleNodeLevels(app: App, spaceId?: string, sourceId?: 
       const [s, which] = item;
       await timed(which === "all" ? "定时：目录关注程度" : "定时：目录关注程度（个别材料）", async () => {
         try {
-          await applyNodeLevels(app, s, which === "all" ? undefined : which);
+          const { changes, basis } = await dbRead(async () => {
+            const basis = JSON.stringify(await nodeLevels(app, s));
+            return { basis, changes: await nodeLevelChanges(app, s, which === "all" ? undefined : which) };
+          });
+          if (!changes.length) return;
+          const missed = await dbAfter(async () => JSON.stringify(await nodeLevels(app, s)) === basis ? await writeNodeLevels(app, changes, true) : null);
+          // 算好以后目录的档位又变了：这份结果作废，重算。
+          if (!missed) {
+            if (which === "all") await scheduleNodeLevels(app, s);
+            else for (const id of which) await scheduleNodeLevels(app, s, id, { moved: true });
+            return;
+          }
+          // 缓存里的旧值也得换掉，否则下次仍会冲突。只排这份材料，位置没变也要重算。
+          for (const r of missed) {
+            const row = await sourceRow(app, r.id);
+            if (!row) continue;
+            r.node_level = row.node_level;
+            r.node_level_by = row.node_level_by;
+            await scheduleNodeLevels(app, row.space_id, r.id, { row, moved: true });
+          }
         } catch (e) {
           console.warn(`[omem] 目录关注程度没有更新（${s}）：${(e as Error).message}`);
         }
       });
-      if (queue.length) setTimeout(() => dbEvent(() => next()), 200).unref?.();
+      if (queue.length) setTimeout(next, 200).unref?.();
     };
     await next();
   }), 3000).unref?.();
