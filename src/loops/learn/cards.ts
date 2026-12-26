@@ -85,20 +85,24 @@ export type CardFilter = { spaceId?: string; userId: string; goalId?: string };
 function where(f: CardFilter, extra: string[] = []) {
   const w = [...extra];
   const p: string[] = [];
-  if (f.spaceId) w.push("space_id = ?"), p.push(f.spaceId);
-  if (f.goalId) w.push("goal_id = ?"), p.push(f.goalId);
-  w.push("user_id = ?"), p.push(f.userId);
+  if (f.spaceId) w.push("c.space_id = ?"), p.push(f.spaceId);
+  if (f.goalId) {
+    // Moving a goal leaves its old cards in their original space.
+    w.push("c.goal_id = ?", "c.space_id = (select space_id from learn_goals where id = ? and user_id = ?)");
+    p.push(f.goalId, f.goalId, f.userId);
+  }
+  w.push("c.user_id = ?"), p.push(f.userId);
   return { sql: `where ${w.join(" and ")}`, params: p };
 }
 
 export async function dueCards(app: App, filter: CardFilter, limit = 50) {
   const w = where(filter, ["suspended = 0", "due_at <= ?"]);
-  return (await all<Row>(app.db, `select * from cards ${w.sql} order by due_at limit ?`, now(), ...w.params, limit)).map(toCard);
+  return (await all<Row>(app.db, `select * from cards c ${w.sql} order by due_at limit ?`, now(), ...w.params, limit)).map(toCard);
 }
 
 export async function listCards(app: App, filter: CardFilter) {
   const w = where(filter);
-  return (await all<Row>(app.db, `select * from cards ${w.sql} order by created_at desc limit 1000`, ...w.params)).map(toCard);
+  return (await all<Row>(app.db, `select * from cards c ${w.sql} order by created_at desc limit 1000`, ...w.params)).map(toCard);
 }
 
 /** rating: 1 again, 2 hard, 3 good, 4 easy */
@@ -128,8 +132,8 @@ function startOfToday(app: App) {
 export async function studyStats(app: App, f: CardFilter) {
   const filter = where(f);
   const counts = (await one<{ total: number; due: number }>(app.db,
-    `select count(*) total, count(case when suspended=0 and due_at <= ? then 1 end) due from cards ${filter.sql}`, now(), ...filter.params))!;
-  const today = (await one<{ n: number }>(app.db, `select count(*) n from card_reviews r join cards c on c.id = r.card_id ${filter.sql.replace(/\b(space_id|goal_id|user_id)\b/g, "c.$1")} and r.at >= ?`, ...filter.params, startOfToday(app)))?.n ?? 0;
+    `select count(*) total, count(case when suspended=0 and due_at <= ? then 1 end) due from cards c ${filter.sql}`, now(), ...filter.params))!;
+  const today = (await one<{ n: number }>(app.db, `select count(*) n from card_reviews r join cards c on c.id = r.card_id ${filter.sql} and r.at >= ?`, ...filter.params, startOfToday(app)))?.n ?? 0;
   return { ...counts, reviewedToday: today };
 }
 
@@ -139,15 +143,14 @@ export async function studyStats(app: App, f: CardFilter) {
  */
 export async function learningProgress(app: App, filter: CardFilter, days = 30) {
   const f = where(filter);
-  const cw = f.sql.replace(/\b(space_id|goal_id|user_id)\b/g, "c.$1");
   const since = new Date(Date.now() - days * 86400_000).toISOString();
-  const reviews = await all<{ at: string; rating: number }>(app.db, `select r.at, r.rating from card_reviews r join cards c on c.id = r.card_id ${cw} and r.at >= ? order by r.at`, ...f.params, since);
+  const reviews = await all<{ at: string; rating: number }>(app.db, `select r.at, r.rating from card_reviews r join cards c on c.id = r.card_id ${f.sql} and r.at >= ? order by r.at`, ...f.params, since);
   const recall = reviews.length ? reviews.filter((r) => r.rating >= 3).length / reviews.length : null;
   const dayOf = (t: string | number) => zonedParts(t, app.config.timezone).date;
   const dayset = new Set(reviews.map((r) => dayOf(r.at)));
   let streak = 0;
   for (let d = Date.now(); dayset.has(dayOf(d)); d -= 86400_000) streak++;
-  const cards = (await all<Row>(app.db, `select * from cards ${f.sql}`, ...f.params)).map(toCard);
+  const cards = (await all<Row>(app.db, `select * from cards c ${f.sql}`, ...f.params)).map(toCard);
   const weak = cards.filter((c) => c.lapses >= 2).sort((a, b) => b.lapses - a.lapses).slice(0, 15);
   const mature = cards.filter((c) => c.state === 2 && c.reps >= 4).length;
   return { reviews: reviews.length, recall, streak, cards: cards.length, mature, weak: weak.map((c) => ({ id: c.id, front: c.front, lapses: c.lapses })) };

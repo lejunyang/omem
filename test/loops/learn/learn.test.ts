@@ -59,6 +59,32 @@ describe("learning goals", () => {
     } finally { app.db.close(); }
   });
 
+  it("目标换空间后，进度、聊天复习和自动补卡都不带出原空间的卡片", async () => {
+    const app = await testApp();
+    const role = vi.spyOn(runner, "runRole").mockRejectedValue(new Error("没有新材料，不应调用模型"));
+    try {
+      const userId = "owner";
+      const spaceId = "practice";
+      await createSpace(app, { id: spaceId, name: "练习" });
+      const goal = await upsertGoal(app, undefined, { userId, title: "练习", spaceId: "personal" });
+      const old = (await createCard(app, { userId, spaceId: "personal", front: "原空间例句", back: "释义", goalId: goal.id })).card;
+      await run(app.db, "update cards set state = ? where id = ?", JSON.stringify({ lapses: 3 }), old.id);
+      await upsertGoal(app, goal.id, { userId, spaceId });
+      const owner = await peerToolContext(app, { userId, session: "学习" }, null);
+      const result = await callTool({ ...owner, spaces: [spaceId] }, "learning_progress", { goal: goal.id });
+      expect(result.text).toContain("0 张卡");
+      expect(result.text).not.toContain(old.front);
+      const review = await receive(app, { userId, channel: "lark", chatId: "oc_me", text: `/review ${goal.id}` });
+      expect(review.reply).toContain("没有到期的卡片");
+      const job = await createRun(app, { kind: "learn-feed", userId, spaceId, title: "补卡", input: { goalId: goal.id } });
+      await __testHandlers.get("learn-feed")!({ app, run: job, signal: new AbortController().signal, event() {}, output() {} });
+      expect(role).not.toHaveBeenCalled();
+      await createCard(app, { userId, spaceId, front: "新例句", back: "释义", goalId: goal.id });
+      expect(await studyStats(app, { userId, goalId: goal.id })).toMatchObject({ total: 1, due: 1 });
+      expect(await studyStats(app, { userId })).toMatchObject({ total: 2, due: 2 });
+    } finally { role.mockRestore(); app.db.close(); }
+  });
+
   it("排队后目标换人、换空间或成员失去权限，不能按旧授权出卡", async () => {
     const app = await testApp();
     const role = vi.spyOn(runner, "runRole").mockRejectedValue(new Error("不应调用模型"));
