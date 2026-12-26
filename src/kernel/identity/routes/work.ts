@@ -28,6 +28,8 @@ export const workRoutes: Record<string, RouteRule> = {
   "PUT /api/answers/:kind/:id": AGENTS,
   "DELETE /api/answers/:kind/:id": AGENTS,
   "GET /api/answers/:kind/:id/history": AGENTS,
+  "GET /api/charts": "self",
+  "GET /api/charts/preview": "self",
   "GET /api/me/answers": "self",
   "PUT /api/me/answers": "self",
   // The item page, its expiry and the sync of external items are the items module's (src/context/items/module/http.ts).

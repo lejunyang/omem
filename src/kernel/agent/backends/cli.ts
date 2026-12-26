@@ -20,7 +20,8 @@ export function claudeArgs(profile: AgentProfile, req: AgentRequest) {
   if (profile.model) args.push("--model", profile.model);
   if (profile.effort) args.push("--effort", profile.effort);
   const servers: Record<string, unknown> = {};
-  if (req.mcp) servers.omem = { command: req.mcp.stdio.command, args: req.mcp.stdio.args, env: { OMEM_URL: req.mcp.baseUrl, OMEM_TOKEN: req.mcp.token } };
+  // `alwaysLoad`: `claude -p` starts its first turn without waiting for its MCP servers, and that turn had none of omem's tools.
+  if (req.mcp) servers.omem = { command: req.mcp.stdio.command, args: req.mcp.stdio.args, env: { OMEM_URL: req.mcp.baseUrl, OMEM_TOKEN: req.mcp.token }, alwaysLoad: true };
   for (const [name, srv] of Object.entries(req.extraMcp ?? {})) servers[name] = "url" in srv ? { type: "http", url: srv.url, headers: srv.headers } : srv;
   if (Object.keys(servers).length) args.push("--mcp-config", JSON.stringify({ mcpServers: servers }));
   if (req.fullAccess) args.push("--permission-mode", "bypassPermissions");

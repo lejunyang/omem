@@ -46,4 +46,24 @@ describe("countable units in charts", () => {
     });
     expect(curve([[0, 1], [5, 2]])).toBe("M0.0,1.0 L5.0,2.0");
   });
+
+  it("标注：发生的事不把折线断开，挤在一起的字错成几行；换了口径的那种仍然断开", async () => {
+    const { cartesian } = await import("../../../packages/plugin-sdk/charts/cartesian.ts");
+    // Just enough of a document to draw into.
+    class El { attrs: Record<string, string> = {}; kids: (El | string)[] = []; style = {}; dataset = {}; classList = { add() {}, remove() {}, toggle() {} };
+      setAttribute(k: string, v: unknown) { this.attrs[k] = String(v); } getAttribute(k: string) { return this.attrs[k] ?? null; } append(...k: (El | string)[]) { this.kids.push(...k); } appendChild(k: El) { this.kids.push(k); return k; } addEventListener() {} getBoundingClientRect() { return { width: 0 }; }
+      set textContent(t: string) { this.kids = [t]; } set className(c: string) { this.attrs.class = c; } }
+    const doc = { createElement: () => new El(), createElementNS: () => new El(), createTextNode: (t: string) => t } as unknown as Document;
+    const all = (e: El): El[] => [e, ...e.kids.filter((k): k is El => k instanceof El).flatMap(all)];
+    const labels = Array.from({ length: 10 }, (_, k) => `2026-03-${String(k + 1).padStart(2, "0")}`);
+    const draw = (marks: object[]) => (cartesian(doc, { kind: "line", labels, series: [{ name: "访问", values: labels.map((_, k) => k * 3 + 2) }], marks } as never, 400) as unknown as El[]).flatMap(all);
+    // The line is one path; every stretch of it starts with an M.
+    const curves = (els: El[]) => els.find((e) => e.attrs.d && e.attrs.fill === "none")!.attrs.d.split("M").length - 1;
+    const at = (els: El[], text: string) => Number(els.find((e) => e.kids[0] === text)!.attrs.y);
+    const plain = draw([]), events = draw([{ label: labels[4], text: "新页面全量上线", on: true, joined: true }, { label: labels[5], text: "发布公告", on: true, joined: true }]), changed = draw([{ label: labels[5], text: "换了口径" }]);
+    expect(curves(plain)).toBe(1);
+    expect(curves(events)).toBe(1);
+    expect(curves(changed)).toBe(2);
+    expect(at(events, "新页面全量上线")).not.toBe(at(events, "发布公告"));
+  });
 });

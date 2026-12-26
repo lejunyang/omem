@@ -78,7 +78,7 @@ function answering(during?: () => void) {
     return { text: "接口超时，已经恢复。", profileId: "fake" } as Awaited<ReturnType<typeof runner.runRole>>;
   });
 }
-const sent = () => lark.take().requests.map(r => r.args as { path: { message_id: string }; data: { content: string } });
+const sent = () => lark.take().requests.map(r => r.args as { path: { message_id: string }; data: { content: string; msg_type: string } });
 
 it("规则的运行还在排队或在跑，认领到期也不转给有人找你；安静结束后才轮到它", () => {
   const id = ruleRun(["om_long"], { mention: true });
@@ -175,6 +175,22 @@ it("一轮处理几条报警，放掉的那条也能逐条回，同样写着运�
   expect(second.data.content).toContain(`id ${id}`);
   expect(other.data.content).not.toContain(`id ${id}`);
   expect(row("om_second")).toMatchObject({ actor: "rule", decision: "done" });
+});
+
+it("逐条回时写的是纯文本，也按 Markdown 发：加粗认得出，@ 的人还在，末尾有小字", async () => {
+  const id = ruleRun(["om_first", "om_second"]);
+  status(id, "running");
+  run(app.db, "insert into lark_people(name,user_id,bot_open_id,updated_at) values('小王','u_wang','ou_wang',?)", new Date().toISOString());
+  const ctx = toolContextForToken(app, issueToolToken({ userId, runId: id, actor: "agent", tools: null, spaces: null, spaceId: "personal", larkChats: [chatId] }))!;
+  for (const reply_to of ["om_second", "om_other"]) {
+    run(app.db, "insert into lark_messages(message_id,chat_id,create_ms) values(?,?,?)", reply_to, chatId, Date.now());
+    expect((await callTool(ctx, "lark_send", { reply_to, in_thread: true, mentions: ["ou_wang"], text: "**已经恢复。** @小王 看一下" })).text).toContain("已发送");
+  }
+  const [second, other] = sent();
+  expect(second.data.msg_type).toBe("interactive");
+  expect(second.data.content).toContain(`id ${id}`);
+  expect(second.data.content).toContain("<at id=u_wang>");
+  expect(other.data.msg_type).toBe("text");
 });
 
 it("失败时放掉、没人接的，重试能接着答；失败也照常报给本人", async () => {

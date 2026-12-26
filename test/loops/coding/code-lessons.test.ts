@@ -14,18 +14,21 @@ import { __testHandlers, addRunEvent, createRun, runUser, getRun, setRunOutput }
 import { releaseBackgroundSessions } from "../../../src/kernel/agent/session/background-sessions.ts";
 import { peerWorkspace } from "../../../src/loops/coding/peer-code.ts";
 import { peerReviewTask } from "../../../src/loops/coding/review/review-chain.ts";
-import { taskReview } from "../../../src/loops/coding/code-loop.ts";
-import { listTasks, taskText } from "../../../src/loops/coding/tasks/code-tasks.ts";
+import { ruleDispute, settleTask, taskReview } from "../../../src/loops/coding/code-loop.ts";
+import { listTasks, taskForFinding, taskText, updateTask } from "../../../src/loops/coding/tasks/code-tasks.ts";
 import { codeChainFor } from "../../../src/loops/coding/tasks/code-chain.ts";
-import { createThread } from "../../../src/kernel/agent/session/threads.ts";
+import { addMessage, createThread } from "../../../src/kernel/agent/session/threads.ts";
 import { all, one, run } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
+import { addMember, createUser, personalSpaceId } from "../../../src/core/users.ts";
+import { setSandboxSupportForTests } from "../../../src/kernel/agent/sandbox/sandbox.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { testApp } from "../../helpers.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];
 const appFor = () => { const app = testApp(); apps.push(app); createSpace(app, { id: "demo", name: "示例商城", kind: "repo" }); createSpace(app, { id: "other", name: "示例仓库乙", kind: "repo" }); return app; };
 afterEach(async () => {
+  setSandboxSupportForTests(undefined);
   await releaseBackgroundSessions();
   for (const app of apps.splice(0)) {
     const home = resolve(app.home);
@@ -104,6 +107,83 @@ describe("repository lessons", () => {
     ctx.writable = ["demo"];
     expect((await callTool(ctx, "propose_repo_lesson", { space: "demo", text: convention, findings: [f] })).isError).toBe(false);
     expect((await callTool(ctx, "propose_repo_lesson", { space: "other", text: convention })).isError).toBe(true);
+  });
+  it("puts what the owner asks for in conversation in force at once, in their words, and nobody else's", async () => {
+    const app = appFor();
+    createUser(app, { id: "member", name: "小林" });
+    const turn = (text: string, userId = "owner", meta: Record<string, unknown> = {}): ToolContext => {
+      const chat = createThread(app, { userId, channel: "web", spaceId: personalSpaceId(userId) });
+      const ask = createRun(app, { userId, kind: "ask", title: "对话", spaceId: personalSpaceId(userId), input: { conversationId: chat.id, messageIds: [addMessage(app, chat.id, "user", text, null, { userId, ...meta })] } });
+      return { userId, app, runId: ask.id, spaceId: "demo", spaces: null, tools: new Set(["propose_repo_lesson"]), actor: "agent", role: "assistant" };
+    };
+    const propose = async (ctx: ToolContext, args: object) => { const r = await callTool(ctx, "propose_repo_lesson", { space: "demo", ...args }); return { ...r, json: r.isError ? null : JSON.parse(r.text) }; };
+    app.config.review.lessons = { auto: false, max: 30 };
+    const words = "这种监听以后别再写了，直接在事件里调用", text = "不要为了触发某个功能加监听：在引起变化的事件里直接调用";
+    // Copied a little loosely: spacing and punctuation do not matter, the words do.
+    const first = await propose(turn(`改得不对。${words}。`), { text, owner_request: "这种监听以后别再写了 直接在事件里调用" });
+    expect(first.json).toMatchObject({ state: "on", evidence: 1 });
+    expect(listLessons(app, "demo")).toMatchObject([{ id: first.json.id, text, state: "on", created_by: "owner", evidence: [{ note: expect.stringContaining("本人说：这种监听") }] }]);
+    expect(all(app.db, "select id from notifications")).toHaveLength(0);
+    expect(lessonsText(app, ["demo"])).toContain(text);
+    // Not said this turn, or said by somebody else in it: not their word for it.
+    const other = "接口地址从统一的常量文件里取，不要写死";
+    for (const ctx of [turn("看看这个改动"), turn("接口地址以后不要写死", "owner", { speaker: { name: "小王" } })])
+      expect(await propose(ctx, { text: other, owner_request: "接口地址以后不要写死", same_as: "none" })).toMatchObject({ isError: true, text: expect.stringContaining("照抄本人这一轮说过") });
+    // A member's word is a proposal.
+    addMember(app, "demo", "member", "editor");
+    run(app.db, "update spaces set root_path = ? where id = 'demo'", app.home);
+    setSandboxSupportForTests({ ok: true });
+    const asked = await propose(turn("接口地址以后不要写死", "member"), { text: other, owner_request: "接口地址以后不要写死", same_as: "none" });
+    expect(asked.json, asked.text).toMatchObject({ state: "proposed" });
+    // The owner takes back what they turned off, in new words; nobody else does.
+    saveLesson(app, "demo", { ...listLessons(app, "demo").find(l => l.id === first.json.id)!, state: "off" });
+    expect(proposeLesson(app, "coach", { space: "demo", text, runId: code(app).id }).state).toBe("off");
+    const again = await propose(turn("还是不要加监听，除非数据来自别的页面"), { text: "不要为了触发某个功能加监听，数据来自别的页面时除外", owner_request: "还是不要加监听", same_as: first.json.id });
+    expect(again.json).toMatchObject({ id: first.json.id, state: "on", text: "不要为了触发某个功能加监听，数据来自别的页面时除外" });
+    // More in force than are handed on: some would reach nobody.
+    app.config.review.lessons.max = 1;
+    const late = await propose(turn("以后提示文案都放进多语言文件"), { text: "提示文案放进多语言文件，不要直接写在组件里", owner_request: "以后提示文案都放进多语言文件", same_as: "none" });
+    expect(late.json).toMatchObject({ state: "on", warning: expect.stringContaining("带不上") });
+  });
+  it("asks which convention a new one restates, and adds the evidence of a reworded one to it", () => {
+    const app = appFor(), a = code(app), b = code(app);
+    const first = proposeLesson(app, "review-lead", { space: "demo", text: convention, runId: a.id });
+    expect(first.state).toBe("proposed");
+    const reworded = "读材料的语句要带上所在的仓库空间，不要全库扫";
+    expect(() => proposeLesson(app, "review-lead", { space: "demo", text: reworded, runId: b.id })).toThrow(`lesson:${first.id}（待启用）：${convention}`);
+    expect(listLessons(app, "demo")).toHaveLength(1);
+    expect(proposeLesson(app, "review-lead", { space: "demo", text: reworded, runId: b.id, sameAs: `lesson:${first.id}` })).toMatchObject({ id: first.id, text: convention, state: "on" });
+    expect(proposeLesson(app, "review-lead", { space: "demo", text: "写入材料后必须更新对应的搜索索引", runId: b.id, sameAs: "none" }).state).toBe("proposed");
+    expect(() => proposeLesson(app, "review-lead", { space: "demo", text: reworded, runId: b.id, sameAs: "lesson0missing" })).toThrow("没有这条仓库约定");
+  });
+  it("takes a reason about the convention to set aside a finding that cites it, whoever sets it aside", async () => {
+    const app = appFor(), l = saveLesson(app, "demo", { text: convention }), off = saveLesson(app, "demo", { text: "写入材料后必须更新对应的搜索索引", state: "off" });
+    const work = code(app, "demo", { taskMode: true });
+    setRunOutput(app, work.id, { reviewPlan: { checks: ["reviewer"], maxRounds: 6, metrics: {}, reasons: [] } });
+    const raise = (title: string, evidence: string[], detail = "") => ({ severity: "minor" as const, title, detail, suggestion: "", evidence, confidence: "high" as const });
+    recordReview(app, { codeRunId: work.id, round: 1, check: "reviewer", verdict: "approved", summary: "", findings: [raise("查询没有限定空间", [`lesson:${l.id}`]), raise("同一个问题的另一处", [], `见 lesson:${l.id}`), raise("没有更新索引", [`lesson:${off.id}`])] });
+    const [breaks, twin, closed] = roundFindings(app, work.id, 1);
+    // The lists that leave the evidence out say which convention it is.
+    expect(leadTask(app, getRun(app, work.id), { checks: ["reviewer"], maxRounds: 2, reasons: [], metrics: {} } as never, "材料", [], "")).toContain(`违反约定 lesson:${l.id}] 查询没有限定空间`);
+    const lead: ToolContext = { userId: "owner", app, runId: work.id, spaceId: "demo", spaces: null, tools: null, actor: "agent", role: "review-lead" };
+    const rule = (rulings: object[]) => callTool(lead, "rule_review", { rulings, verdict: "approve", summary: "只剩写法问题" });
+    const rest = [{ id: twin.id, decision: "accept" }, { id: closed.id, decision: "reject", note: "只是写法偏好" }];
+    for (const decision of ["reject", "defer"]) {
+      const refused = await rule([{ id: breaks.id, decision, note: "只是写法偏好，不影响功能" }, ...rest]);
+      expect(refused).toMatchObject({ isError: true, text: expect.stringContaining(convention) });
+    }
+    // Merged into one that is turned down goes with it.
+    expect((await rule([{ id: closed.id, decision: "reject", note: "只是写法偏好" }, { id: breaks.id, decision: "merge", into: closed.id }, { id: twin.id, decision: "accept" }])).isError).toBe(true);
+    expect((await rule([{ id: breaks.id, decision: "reject", note: `lesson:${l.id} 说的是查询，这里只读一条已知编号的记录` }, ...rest])).isError).toBe(false);
+    // The fix it became: neither the assistant nor a dispute drops it as a matter of taste. The owner's word is enough.
+    const task = taskForFinding(app, work.id, twin, "review-lead");
+    expect(taskText(app, task)).toContain(`违反约定 lesson:${l.id}`);
+    expect(() => settleTask(app, work.id, task.seq, { action: "later", text: "只是写法偏好", ownerWords: false }, "assistant")).toThrow(convention);
+    updateTask(app, work.id, task.seq, { state: "disputed" });
+    expect(() => ruleDispute(app, work.id, task.seq, { decision: "coder", note: "不影响功能" })).toThrow(convention);
+    updateTask(app, work.id, task.seq, { state: "assistant" });
+    settleTask(app, work.id, task.seq, { action: "later", text: "先不改", ownerWords: true }, "owner");
+    expect(listTasks(app, work.id).find(t => t.seq === task.seq)).toMatchObject({ state: "wontdo", answer: "先不改" });
   });
   it("supplies similar accepted history across delegations only, with existing lessons and bounded lines", () => {
     const app = appFor(), old = code(app), current = code(app), other = code(app, "other");

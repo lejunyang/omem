@@ -27,6 +27,7 @@ import { hiddenPrivate } from "../../../kernel/identity/visibility/private.ts";
 export function registerSourceOutlineTool() {
   def({
     name: "source_outline",
+    write: false,
     description: "查看材料结构：Markdown 章节或代码符号（函数/类/类型）及其行号，用来决定读哪一段。",
     schema: z.object({ source: z.string(), space: z.string().optional() }),
     handler: async (ctx, a) => {

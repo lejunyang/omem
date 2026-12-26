@@ -110,7 +110,7 @@ it("起不了沙箱时凭空间角色的不能交办：接口、工具、页面�
   const review = await as("wang", "POST", "/api/review-branch", { repos: ["web"], branch: "main" });
   expect(review.json().error).toMatch(why);
   const ctx = toolContextForToken(app, issueToolToken({ runId: null, spaceId: "jia", spaces: null, tools: null, actor: "agent", userId: "wang" }))!;
-  const tool = await callTool(ctx, "delegate_code", { repo_spaces: ["web"], task: "修正退款" });
+  const tool = await callTool(ctx, "delegate_code", { repo_spaces: ["web"], task: "修正退款", conditions: [] });
   expect(tool.isError).toBe(true);
   expect(tool.text).toMatch(why);
   expect(codeRuns()).toBe(0);

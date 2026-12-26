@@ -35,6 +35,8 @@ export function registerArchiveTools() {
       const ids = (reading ? input.judge : input.sourceIds) as string[] | undefined;
       if (!ids?.includes(a.source_id)) throw new HttpError(403, reading ? "材料不在这次“归属待判断”的清单里：它的归属已经定了，照常整理" : "材料不在本次归档任务中");
       const s = getSource(ctx.app, a.source_id);
+      // The role text says “留下，space 填 stay”: the word itself comes as often as the space the task names under it.
+      if (a.space.trim() === "stay") a = { ...a, space: s.spaceId };
       writeSpace(ctx, s.spaceId, "sources.edit");
       // A member's document (sources/member-homing.ts): “personal” means where it is, and it only goes where that member may capture into.
       const homing = await import("../intake/member-homing.ts");

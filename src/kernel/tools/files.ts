@@ -62,6 +62,29 @@ export async function runSendFile(ctx: ToolContext, path: string): Promise<strin
 }
 
 /**
+ * The file a tool's `path` names (an image to show, the numbers of a chart), as this run sees it: the work's folders and $OMEM_ARTIFACTS
+ * (artifactRoots), the folders it may write, and its private /tmp (a sandboxed command's /tmp is a folder
+ * of this run on the host, agents/sandbox-tmp.ts). Links are resolved first; nothing outside those.
+ */
+export async function runFile(ctx: ToolContext, path: string, what: string): Promise<string> {
+  const artifact = await runArtifactFile(ctx, path);
+  if (artifact) return artifact;
+  const { realpathSync, statSync } = await import("node:fs");
+  const { posix, relative, resolve: resolvePath, sep } = await import("node:path");
+  const real = (p: string) => { try { return realpathSync(p); } catch { return null; } };
+  const box = ctx.commandSandbox;
+  const tmp = box?.workspace?.privateTmp ?? box?.own?.plan.privateTmp;
+  const roots = [...(ctx.runId ? await artifactRoots(ctx) : []), ...(box?.workspace?.rw ?? []), ...(tmp ? [tmp] : [])];
+  const bases = roots.map(real).filter((r): r is string => !!r);
+  const inTmp = isAbsolute(path) && (posix.normalize(path) === "/tmp" || posix.normalize(path).startsWith("/tmp/"));
+  const candidates = inTmp ? (tmp ? [join(tmp, relative("/tmp", posix.normalize(path)))] : []) : isAbsolute(path) ? [path] : roots.map((r) => resolvePath(r, path));
+  const found = candidates.map(real).find((p): p is string => !!p && bases.some((b) => p.startsWith(b + sep)));
+  if (!found || !statSync(found).isFile())
+    throw new HttpError(400, `找不到${what} ${path}：给工作区里的相对路径，或 $OMEM_ARTIFACTS、/tmp 下的文件${inTmp && !tmp ? "（这一轮没有沙箱里的 /tmp：把文件放进 $OMEM_ARTIFACTS）" : ""}`);
+  return found;
+}
+
+/**
  * A stored file the run can open with its own tools. A member's sandbox sees omem's files only
  * through a view fixed at launch, so a file stored during the run is copied into the run's scratch
  * folder (writable and visible in every sandbox). A copy, not a link: the agent may write there.

@@ -247,6 +247,7 @@ export function registerMemoryTools() {
 
   def({
     name: "list_memory_folders",
+    write: false,
     description: "查看一个空间的记忆目录：每个目录的路径、说明和条数，以及还没归档的条数。写记忆前用它选目录；某个目录里有哪些记忆用 recall(folder=…)。",
     schema: z.object({ space: z.string().optional() }),
     handler: (ctx, a) => folderTreeText(ctx.app, space(ctx, a.space)),

@@ -65,7 +65,7 @@ const urlPlaceholder = computed(() => providers.value.find((p) => p.id === draft
 const line = computed(() => {
   const r = rerank.value;
   if (!r?.enabled || dirty.value) return { text: "", bad: false };
-  const tail = r.timeouts ? `，${r.timeouts} 次超时没用上` : "";
+  const tail = (r.cut ? `，${r.cut} 次忙不过来、少排了几条` : "") + (r.timeouts ? `，${r.timeouts} 次超时没用上` : "");
   if (current.value.startsWith("plugin:")) {
     const p = rerankers.value.find((x) => `plugin:${x.id}` === current.value);
     if (!p) return { text: "插件停用了，现在用本机模型重排", bad: true };
