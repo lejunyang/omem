@@ -1,3 +1,5 @@
+import { dbTurn } from "../../core/db.ts";
+import { seqFilter } from "../../core/seq.ts";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -28,11 +30,10 @@ const textOf = (s: { name: string; description: string }) => `${s.name}：${s.de
 
 type Candidate = { name: string; description: string; group?: string; hash: string };
 
-function candidates(app: App, outside?: ReadonlySet<string>): Candidate[] {
+async function candidates(app: App, outside?: ReadonlySet<string>): Promise<Candidate[]> {
   const groups = loadSkillGroups(app, outside);
   const attached = taskSkills();
-  return listSkills(app, { exclude: outside })
-    .filter((s) => !attached.has(s.name) && skillUsable(app, s) && skillEnabled(groups, s.name))
+  return (await seqFilter(listSkills(app, { exclude: outside }), async (s) => !attached.has(s.name) && await skillUsable(app, s) && skillEnabled(groups, s.name)))
     .map((s) => ({ name: s.name, description: s.description, group: groupOf(groups, s.name), hash: hashOf(textOf(s)) }));
 }
 
@@ -84,7 +85,7 @@ export async function prepareSkillVectors(app: App): Promise<boolean> {
   const st = stateOf(app, model);
   // A build already under way may have started before the newest skill was saved: wait for it, then make what is still missing.
   if (st.building) await st.building;
-  const list = candidates(app);
+  const list = await candidates(app);
   if (list.some((c) => !st.vectors.has(c.hash))) await build(app, st, list);
   return list.every((c) => st.vectors.has(c.hash));
 }
@@ -93,11 +94,11 @@ export async function prepareSkillVectors(app: App): Promise<boolean> {
  * Whether a run starting now can rely on suggestions: the setting is on, there is a vector model and
  * every skill has its vector. Otherwise the missing vectors are made in the background for later runs.
  */
-export function skillSuggestReady(app: App): boolean {
+export async function skillSuggestReady(app: App): Promise<boolean> {
   const model = app.config.agents.skillSuggest.enabled ? embeddingId(app.config) : null;
   if (!model) return false;
   const st = stateOf(app, model);
-  const list = candidates(app);
+  const list = await candidates(app);
   if (!list.length) return false;
   if (list.every((c) => st.vectors.has(c.hash))) return true;
   if (!st.building && Date.now() >= st.retryAt) void build(app, st, list);
@@ -116,7 +117,7 @@ export async function skillTextVectors(app: App, texts: string[], sourceSpaces: 
   const hashes = new Map([...new Set(texts)].map(text => [text, hashOf(text)]));
   const missing = [...hashes].filter(([, hash]) => !st.vectors.has(hash));
   if (missing.length) {
-    st.building = (async () => {
+    st.building = dbTurn(async () => {
       try {
         const rows = await embedTexts(app, missing.map(([text]) => text), "passage", sourceSpaces);
         if (!rows || !stillSelected()) return;
@@ -126,7 +127,7 @@ export async function skillTextVectors(app: App, texts: string[], sourceSpaces: 
       } catch (e) {
         console.warn("[omem] 给技能说明算向量失败：", (e as Error).message);
       }
-    })().finally(() => { st.building = null; });
+    }).finally(() => { st.building = null; });
     await st.building;
   }
   if (!stillSelected()) return null;
@@ -164,7 +165,7 @@ export async function suggestSkills(app: App, input: { text: string; sourceSpace
   const text = input.text.trim();
   if (!model || text.length < 4) return [];
   const st = stateOf(app, model);
-  const list = candidates(app, input.outside).filter((c) => st.vectors.has(c.hash));
+  const list = (await candidates(app, input.outside)).filter((c) => st.vectors.has(c.hash));
   if (!list.some((c) => !input.exclude?.has(c.name))) return [];
   const q = await embedQuery(app, text, "query", undefined, [input.sourceSpace]);
   if (!q) return [];

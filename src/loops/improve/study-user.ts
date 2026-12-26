@@ -8,13 +8,13 @@ import { runSubjects, runUser } from "../../kernel/identity/run-subjects.ts";
 export type HistoryRow = RunRow & { user_id: string | null; beneficiary_id: string | null };
 
 /** Old children may only have a parent. A turn for a different beneficiary never becomes a private example. */
-export function ownsExample(app: App, row: Pick<HistoryRow, "id" | "user_id" | "beneficiary_id">, userId: string) {
-  return (row.user_id ?? runUser(app, row.id)) === userId && (row.beneficiary_id ?? userId) === userId;
+export async function ownsExample(app: App, row: Pick<HistoryRow, "id" | "user_id" | "beneficiary_id">, userId: string) {
+  return (row.user_id ?? await runUser(app, row.id)) === userId && (row.beneficiary_id ?? userId) === userId;
 }
 
-export function exampleRun(app: App, id: string, userId: string) {
-  const row = one<HistoryRow>(app.db, "select * from runs where id=?", id);
-  if (!row || !ownsExample(app, row, userId)) throw new HttpError(404, `没有这次运行：${id}`);
+export async function exampleRun(app: App, id: string, userId: string) {
+  const row = await one<HistoryRow>(app.db, "select * from runs where id=?", id);
+  if (!row || !await ownsExample(app, row, userId)) throw new HttpError(404, `没有这次运行：${id}`);
   return row;
 }
 
@@ -24,27 +24,27 @@ export function privateStudyUser(userId: string) {
   return userId;
 }
 
-export function studyRunUser(app: App, id: string) {
-  const userId = privateStudyUser(runUser(app, id));
-  if (runSubjects(app, id).beneficiaryId !== userId) throw new HttpError(403, "运行受益人与复盘或评测不匹配");
+export async function studyRunUser(app: App, id: string) {
+  const userId = privateStudyUser(await runUser(app, id));
+  if ((await runSubjects(app, id)).beneficiaryId !== userId) throw new HttpError(403, "运行受益人与复盘或评测不匹配");
   return userId;
 }
 
 export type HistoryMessage = { role: string; text: string; meta: string; created_at: string };
 
 /** A saved suggestion can outlive the job. Check the original and both answers again before writing. */
-export function replayEvidence(app: App, row: {
+export async function replayEvidence(app: App, row: {
   task_run_id: string | null; base_run_id: string; baseline_run_id: string | null; arm_run_id: string | null;
 }, userId: string) {
-  const base = exampleRun(app, row.base_run_id, userId);
-  for (const id of [row.task_run_id, row.baseline_run_id]) if (id) exampleRun(app, id, userId);
-  return { base, arm: row.arm_run_id ? exampleRun(app, row.arm_run_id, userId) : undefined };
+  const base = await exampleRun(app, row.base_run_id, userId);
+  for (const id of [row.task_run_id, row.baseline_run_id]) if (id) await exampleRun(app, id, userId);
+  return { base, arm: row.arm_run_id ? await exampleRun(app, row.arm_run_id, userId) : undefined };
 }
 
 /** Stop before another person's turn, including its attachments. Keep earlier context only within that boundary. */
-export function precedingMessages(app: App, conversation: string, asOf: string, turns: number, userId: string | undefined,
-  speaker: (m: HistoryMessage) => string, textOf: (m: HistoryMessage) => string) {
-  const rows = all<HistoryMessage & { run_id: string | null; user_id: string | null; beneficiary_id: string | null }>(app.db,
+export async function precedingMessages(app: App, conversation: string, asOf: string, turns: number, userId: string | undefined,
+  speaker: (m: HistoryMessage) => string | Promise<string>, textOf: (m: HistoryMessage) => string | Promise<string>) {
+  const rows = await all<HistoryMessage & { run_id: string | null; user_id: string | null; beneficiary_id: string | null }>(app.db,
     `select m.role,m.text,m.meta,m.created_at,m.run_id,r.user_id,r.beneficiary_id from messages m left join runs r on r.id=m.run_id
       where m.conversation_id=? and m.created_at<? and json_extract(m.meta,'$.command') is null order by m.created_at desc,m.rowid desc limit ?`,
     conversation, asOf, turns * 2);
@@ -52,10 +52,10 @@ export function precedingMessages(app: App, conversation: string, asOf: string, 
   let left = 32_000;
   for (const m of rows) {
     const sender = json<{ userId?: string }>(m.meta, {}).userId;
-    if (userId && ((sender && sender !== userId) || (m.run_id && !ownsExample(app, { ...m, id: m.run_id }, userId)))) break;
-    const label = `${speaker(m)}（${localStamp(m.created_at, app.config.timezone)}）：`;
+    if (userId && ((sender && sender !== userId) || (m.run_id && !await ownsExample(app, { ...m, id: m.run_id }, userId)))) break;
+    const label = `${await speaker(m)}（${localStamp(m.created_at, app.config.timezone)}）：`;
     if (left <= label.length + 1) break;
-    context.unshift(label + truncate(textOf(m), left - label.length - 1));
+    context.unshift(label + truncate(await textOf(m), left - label.length - 1));
     left -= context[0].length + 1;
   }
   return context.join("\n");

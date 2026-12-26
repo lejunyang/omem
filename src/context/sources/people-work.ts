@@ -1,3 +1,4 @@
+import { seqFilter, seqMap } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { json } from "../../core/util.ts";
@@ -25,16 +26,16 @@ export type PersonItem = { item: WorkItemRef; roles: string[]; facts: ProfileFac
 const userOf = (r: Reader) => r.userId ?? OWNER;
 
 /** A person's subject from what a caller has: `person:<…>`, an open_id or an email. */
-function personSubject(app: App, who: string): string {
+async function personSubject(app: App, who: string): Promise<string> {
   const w = who.trim();
-  return canonicalSubject(app, w.startsWith("person:") ? w : `person:${w}`).subject;
+  return (await canonicalSubject(app, w.startsWith("person:") ? w : `person:${w}`)).subject;
 }
 
 /** An item as a reader may see it, with the work line it is or hangs under. */
-function itemRef(app: App, id: string, userId: string): WorkItemRef | null {
-  const item = findItem(app, id);
-  if (!item || !itemAccess(app, userId, item, "read")) return null;
-  const parent = item.parentId ? findItem(app, item.parentId) : undefined;
+async function itemRef(app: App, id: string, userId: string): Promise<WorkItemRef | null> {
+  const item = await findItem(app, id);
+  if (!item || !await itemAccess(app, userId, item, "read")) return null;
+  const parent = item.parentId ? await findItem(app, item.parentId) : undefined;
   return {
     id: item.id, title: item.title, kind: item.kind, status: item.status, open: !isClosed(item.status),
     lineId: item.kind === "line" ? item.id : parent?.kind === "line" ? parent.id : null,
@@ -46,24 +47,23 @@ function itemRef(app: App, id: string, userId: string): WorkItemRef | null {
  * messages (kv, work-state-job.ts), else the id the main bot's settings name the owner by (configuredOwnerId,
  * never an extra bot's). Null when neither is known.
  */
-export function ownerSubject(app: App): string | null {
-  const id = one<{ value: string }>(app.db, "select value from kv where key = ?", OWNER_ID_KEY)?.value || configuredOwnerId(app);
-  return id ? `person:${personKey(app, id)}` : null;
+export async function ownerSubject(app: App): Promise<string | null> {
+  const id = (await one<{ value: string }>(app.db, "select value from kv where key = ?", OWNER_ID_KEY))?.value || configuredOwnerId(app);
+  return id ? `person:${await personKey(app, id)}` : null;
 }
 export const OWNER_ID_KEY = "profile_owner_id";
-export function noteOwnerId(app: App, id: string) {
-  run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", OWNER_ID_KEY, id);
+export async function noteOwnerId(app: App, id: string) {
+  await run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", OWNER_ID_KEY, id);
 }
 
 /**
  * What a person works on, as the reader may see it: current first, newest first; with `includePast`,
  * then what is over (its item closed, or nothing new cited it for three weeks), marked `current: false`.
  */
-export function personWork(app: App, who: string, reader: Reader = {}, opts: { includePast?: boolean; limit?: number } = {}): PersonWork[] {
+export async function personWork(app: App, who: string, reader: Reader = {}, opts: { includePast?: boolean; limit?: number } = {}): Promise<PersonWork[]> {
   const userId = userOf(reader);
-  return profileFacts(app, userId, personSubject(app, who), { scope: reader.scope ?? null, includeStale: true })
-    .filter((f) => f.aspect === "works_on")
-    .map((f) => ({ fact: f, item: f.itemId ? itemRef(app, f.itemId, userId) : null, current: !f.stale }))
+  return (await seqMap((await profileFacts(app, userId, await personSubject(app, who), { scope: reader.scope ?? null, includeStale: true }))
+    .filter((f) => f.aspect === "works_on"), async (f) => ({ fact: f, item: f.itemId ? await itemRef(app, f.itemId, userId) : null, current: !f.stale })))
     .filter((w) => opts.includePast || w.current)
     .sort((a, b) => Number(b.current) - Number(a.current) || (a.fact.updatedAt < b.fact.updatedAt ? 1 : -1))
     .slice(0, opts.limit ?? 8);
@@ -74,34 +74,34 @@ export function personWork(app: App, who: string, reader: Reader = {}, opts: { i
  * pointing there, and who the findings of those items name (with their part: driver, asker, decider,
  * helper). Most recent first. `owner` marks the owner (ownerSubject).
  */
-export function peopleOnItem(app: App, itemId: string, reader: Reader = {}, limit = 12): PersonOnItem[] {
+export async function peopleOnItem(app: App, itemId: string, reader: Reader = {}, limit = 12): Promise<PersonOnItem[]> {
   const userId = userOf(reader);
-  const item = findItem(app, itemId);
-  if (!item || !itemAccess(app, userId, item, "read")) return [];
-  const ids = [item.id, ...all<{ id: string }>(app.db, "select id from items where parent_id = ?", item.id).map((r) => r.id)];
+  const item = await findItem(app, itemId);
+  if (!item || !await itemAccess(app, userId, item, "read")) return [];
+  const ids = [item.id, ...(await all<{ id: string }>(app.db, "select id from items where parent_id = ?", item.id)).map((r) => r.id)];
   const out = new Map<string, PersonOnItem>();
-  const me = ownerSubject(app);
-  const at = (subject: string) => {
+  const me = await ownerSubject(app);
+  const at = async (subject: string) => {
     let p = out.get(subject);
-    if (!p) out.set(subject, (p = { subject, name: subjectName(app, subject, userId), owner: subject === me, roles: [], facts: [], lastAt: "" }));
+    if (!p) out.set(subject, (p = { subject, name: await subjectName(app, subject, userId), owner: subject === me, roles: [], facts: [], lastAt: "" }));
     return p;
   };
-  const factSubjects = all<{ subject: string }>(app.db, "select distinct subject from profile_facts where item_id in (select value from json_each(?)) and aspect = 'works_on' and superseded_at is null and retracted = 0", JSON.stringify(ids));
+  const factSubjects = await all<{ subject: string }>(app.db, "select distinct subject from profile_facts where item_id in (select value from json_each(?)) and aspect = 'works_on' and superseded_at is null and retracted = 0", JSON.stringify(ids));
   for (const { subject } of factSubjects) {
-    const canonical = subject.startsWith("person:") ? `person:${personKey(app, subject.slice(7))}` : subject;
-    for (const f of profileFacts(app, userId, canonical, { scope: reader.scope ?? null }))
+    const canonical = subject.startsWith("person:") ? `person:${await personKey(app, subject.slice(7))}` : subject;
+    for (const f of await profileFacts(app, userId, canonical, { scope: reader.scope ?? null }))
       if (f.aspect === "works_on" && f.itemId && ids.includes(f.itemId)) {
-        const p = at(canonical);
+        const p = await at(canonical);
         if (!p.facts.some((x) => x.id === f.id)) p.facts.push(f);
         if (!p.roles.includes("works_on")) p.roles.push("works_on");
         if (f.updatedAt > p.lastAt) p.lastAt = f.updatedAt;
       }
   }
   for (const id of ids)
-    for (const f of listFindings(app, userId, { item: id, limit: 200, scope: reader.scope ?? null }))
+    for (const f of await listFindings(app, userId, { item: id, limit: 200, scope: reader.scope ?? null }))
       for (const who of f.people) {
         if (!who.id) continue;
-        const p = at(`person:${personKey(app, who.id.replace(/^person:/, ""))}`);
+        const p = await at(`person:${await personKey(app, who.id.replace(/^person:/, ""))}`);
         if (!p.roles.includes(who.role)) p.roles.push(who.role);
         if (f.createdAt > p.lastAt) p.lastAt = f.createdAt;
       }
@@ -113,22 +113,22 @@ export function peopleOnItem(app: App, itemId: string, reader: Reader = {}, limi
  * facts point at, and those whose findings name them. Open ones only unless `includeClosed`; most
  * recent first.
  */
-export function personItems(app: App, who: string, reader: Reader = {}, opts: { includeClosed?: boolean; limit?: number } = {}): PersonItem[] {
+export async function personItems(app: App, who: string, reader: Reader = {}, opts: { includeClosed?: boolean; limit?: number } = {}): Promise<PersonItem[]> {
   const userId = userOf(reader);
-  const subject = personSubject(app, who);
-  const ids = personIds(app, subject.slice(7));
+  const subject = await personSubject(app, who);
+  const ids = await personIds(app, subject.slice(7));
   const out = new Map<string, PersonItem>();
-  const at = (itemId: string) => {
+  const at = async (itemId: string) => {
     if (out.has(itemId)) return out.get(itemId)!;
-    const item = itemRef(app, itemId, userId);
+    const item = await itemRef(app, itemId, userId);
     if (!item || (!item.open && !opts.includeClosed)) return null;
     const p: PersonItem = { item, roles: [], facts: [], lastAt: "" };
     out.set(itemId, p);
     return p;
   };
-  for (const f of profileFacts(app, userId, subject, { scope: reader.scope ?? null, includeStale: !!opts.includeClosed }))
+  for (const f of await profileFacts(app, userId, subject, { scope: reader.scope ?? null, includeStale: !!opts.includeClosed }))
     if (f.aspect === "works_on" && f.itemId) {
-      const p = at(f.itemId);
+      const p = await at(f.itemId);
       if (!p) continue;
       p.facts.push(f);
       if (!p.roles.includes("works_on")) p.roles.push("works_on");
@@ -137,18 +137,18 @@ export function personItems(app: App, who: string, reader: Reader = {}, opts: { 
   // Findings name people by the id they wrote under, which may be one the address book does not tie to their email.
   const key = subject.slice(7);
   const known = new Map<string, boolean>(ids.map((id) => [id, true]));
-  const isThem = (id: string) => {
+  const isThem = async (id: string) => {
     let v = known.get(id);
-    if (v === undefined) known.set(id, (v = personKey(app, id.replace(/^person:/, "")) === key));
+    if (v === undefined) known.set(id, (v = await personKey(app, id.replace(/^person:/, "")) === key));
     return v;
   };
   const cache = new Map<string, boolean>();
-  const rows = all<{ item_id: string; refs: string; people: string; created_at: string }>(app.db,
+  const rows = await all<{ item_id: string; refs: string; people: string; created_at: string }>(app.db,
     "select item_id, refs, people, created_at from source_findings where superseded_at is null and retracted = 0 and item_id is not null and people != '[]' order by created_at desc limit 2000");
   for (const r of rows) {
-    const mine = json<{ id: string; role: string }[]>(r.people, []).filter((x) => x.id && isThem(x.id));
-    if (!mine.length || !refsVisible(app, userId, json<string[]>(r.refs, []), reader.scope ?? null, cache)) continue;
-    const p = at(r.item_id);
+    const mine = await seqFilter(json<{ id: string; role: string }[]>(r.people, []), async (x) => x.id && await isThem(x.id));
+    if (!mine.length || !await refsVisible(app, userId, json<string[]>(r.refs, []), reader.scope ?? null, cache)) continue;
+    const p = await at(r.item_id);
     if (!p) continue;
     for (const x of mine) if (!p.roles.includes(x.role)) p.roles.push(x.role);
     if (r.created_at > p.lastAt) p.lastAt = r.created_at;

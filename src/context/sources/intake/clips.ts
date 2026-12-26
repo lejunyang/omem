@@ -57,9 +57,9 @@ export function imageExt(buf: Buffer): ".png" | ".jpg" | ".webp" | null {
   return null;
 }
 
-function storeImage(app: App, buf: Buffer, name: string) {
+async function storeImage(app: App, buf: Buffer, name: string) {
   mkdirSync(app.filesDir, { recursive: true });
-  if (!hasStoredFile(app, name)) {
+  if (!await hasStoredFile(app, name)) {
     writeFileSync(join(app.filesDir, name), buf);
     markStoredFileAdded(name);
   }
@@ -84,9 +84,9 @@ function imageText(body: string, images: ImageLink[]) {
 }
 
 export async function saveClip(app: App, userId: string, input: ClipInput) {
-  getSpace(app, input.space);
+  await getSpace(app, input.space);
   // Checked before any screenshot is kept: only into one of the sender's own conversations.
-  if (input.mode === "ask" && !input.turn) (await import("../../../adapters/remote/demos.ts")).noteTarget(app, userId, input.conversationId);
+  if (input.mode === "ask" && !input.turn) await (await import("../../../adapters/remote/demos.ts")).noteTarget(app, userId, input.conversationId);
   const clip = newId("clip");
   const diagnostic = input.diagnostic;
   const pageUrl = diagnostic ? diagnosticUrl(input.pageUrl || diagnostic.page.url) : input.pageUrl;
@@ -111,7 +111,7 @@ export async function saveClip(app: App, userId: string, input: ClipInput) {
   }
   const by = { userId, unseen: input.unseen };
   for (const img of images) {
-    storeImage(app, img.buf, img.name);
+    await storeImage(app, img.buf, img.name);
     img.sourceId = (await bringIn(app, {
       spaceId: input.space,
       kind: "image",
@@ -121,7 +121,7 @@ export async function saveClip(app: App, userId: string, input: ClipInput) {
       mime: img.ext === ".jpg" ? "image/jpeg" : `image/${img.ext.slice(1)}`,
       meta: { original: img.name, clip: meta ? { ...meta.clip, id: clip } : clip, ...(pageUrl ? { pageUrl } : {}) },
     }, by)).id;
-    noteBrought(app, img.sourceId, userId);
+    await noteBrought(app, img.sourceId, userId);
   }
   const text = imageText(input.text, images) + appendix;
   const imageSources = images.map((i) => ({ key: i.key, sourceId: i.sourceId }));
@@ -132,13 +132,13 @@ export async function saveClip(app: App, userId: string, input: ClipInput) {
       spaceId: input.space, title, text, kind: "note", uri: `clip/${clip}`,
       meta: pageUrl ? { ...meta, pageUrl } : meta,
     }, by);
-    noteBrought(app, note.id, userId);
-    const run = scheduleIngest(app, input.space, [note.id, ...images.map((i) => i.sourceId)]);
+    await noteBrought(app, note.id, userId);
+    const run = await scheduleIngest(app, input.space, [note.id, ...images.map((i) => i.sourceId)]);
     return { mode: "source" as const, sourceId: note.id, imageSources, ingestRun: run?.id ?? null };
   }
   if (!input.turn) {
     const { notePick } = await import("../../../adapters/remote/demos.ts");
-    const messageId = notePick(app, userId, input.conversationId!, { title: clipTitle, text, pageUrl, kind: meta?.clip.kind });
+    const messageId = await notePick(app, userId, input.conversationId!, { title: clipTitle, text, pageUrl, kind: meta?.clip.kind });
     return { mode: "note" as const, conversationId: input.conversationId!, messageId, imageSources };
   }
   const browser = userId === OWNER ? input.browser : undefined;

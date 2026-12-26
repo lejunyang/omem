@@ -1,3 +1,4 @@
+import { seqFilter, seqMap } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run, tx } from "../../../core/db.ts";
 import { HttpError, json, now, zonedParts, zoneMidnight } from "../../../core/util.ts";
@@ -11,20 +12,20 @@ export const asksBackfillConfig = z.object({ batchesPerDay: z.number().int().min
 export type AskCandidate = { target: string; spaceId: string; title: string; updatedAt: string; opened: number; cited: number };
 
 /** Counts missing metadata, independently of backfill eligibility or previous attempts. */
-export function pendingAsks(app: App, spaceIds: string[] | null) {
+export async function pendingAsks(app: App, spaceIds: string[] | null) {
   const scope = spaceIds === null ? "" : " and space_id in (select value from json_each(?))";
   const params = spaceIds === null ? [] : [JSON.stringify(spaceIds)];
-  const pages = one<{ n: number }>(app.db, `select count(*) n from pages where asks='[]' and visibility <> 'private'${scope}`, ...params)!.n;
+  const pages = (await one<{ n: number }>(app.db, `select count(*) n from pages where asks='[]' and visibility <> 'private'${scope}`, ...params))!.n;
   const at = now();
-  const memories = one<{ n: number }>(app.db, `select count(*) n from memories where asks='[]' and status='active' and visibility <> 'private'
-    and (valid_from is null or valid_from<=?) and (valid_to is null or valid_to>?)${scope}`, at, at, ...params)!.n;
+  const memories = (await one<{ n: number }>(app.db, `select count(*) n from memories where asks='[]' and status='active' and visibility <> 'private'
+    and (valid_from is null or valid_from<=?) and (valid_to is null or valid_to>?)${scope}`, at, at, ...params))!.n;
   return { pages, memories };
 }
 
 /** Opening/citation counters already exist independently of search logging. */
-export function askCandidates(app: App, spaceId?: string, exclude: string[] = []): AskCandidate[] {
+export async function askCandidates(app: App, spaceId?: string, exclude: string[] = []): Promise<AskCandidate[]> {
   const since = new Date(Date.now() - 30 * 86400_000).toISOString().slice(0, 10);
-  const candidates = all<AskCandidate>(app.db, `with candidates as (
+  const candidates = await all<AskCandidate>(app.db, `with candidates as (
     select 'page:'||p.id target, p.space_id spaceId, p.title, p.updated_at updatedAt,
       coalesce((select sum(n) from page_reads where space_id=p.space_id and slug=p.slug and day >= ?),0) opened,
       0 cited
@@ -45,28 +46,28 @@ export function askCandidates(app: App, spaceId?: string, exclude: string[] = []
     order by (case when c.target like 'page:%' then c.opened=0 else c.cited=0 end) desc, c.updatedAt desc, c.target limit 20`,
   // Pages and memories only while their kind is on (kernel/modules/context-state.ts: the wiki module off takes pages with it).
   since, contextActive("pages") ? 1 : 0, since, since, contextActive("memory") ? 1 : 0, now(), now(), spaceId ?? null, spaceId ?? null, JSON.stringify(exclude));
-  return !spaceId && candidates.length ? askCandidates(app, candidates[0].spaceId, exclude) : candidates;
+  return !spaceId && candidates.length ? await askCandidates(app, candidates[0].spaceId, exclude) : candidates;
 }
 
 type BackfillOptions = { spaceId?: string; limit?: number; at?: string };
 
 /** Preview and scheduling select the same bounded batches without counting a preview as an attempt. */
-export function planAsksBackfill(app: App, opts: BackfillOptions = {}): AskCandidate[][] {
-  const schedule = one<{ config: string }>(app.db, "select config from schedules where id='asks-backfill'");
+export async function planAsksBackfill(app: App, opts: BackfillOptions = {}): Promise<AskCandidate[][]> {
+  const schedule = await one<{ config: string }>(app.db, "select config from schedules where id='asks-backfill'");
   const config = asksBackfillConfig.parse(json(schedule?.config, {}));
   const at = opts.at ?? now();
   const since = zoneMidnight(zonedParts(at, app.config.timezone).date, app.config.timezone).toISOString();
-  const used = one<{ n: number }>(app.db, "select count(*) n from runs where kind='asks-backfill' and created_at>=?", since)!.n;
+  const used = (await one<{ n: number }>(app.db, "select count(*) n from runs where kind='asks-backfill' and created_at>=?", since))!.n;
   const available = Math.max(0, config.batchesPerDay - used);
   const limit = Math.min(opts.limit ?? available * 20, available * 20);
   const batches: AskCandidate[][] = [];
   const selected: string[] = [];
   for (let i = 0; i < available && selected.length < limit; i++) {
-    const candidates = askCandidates(app, opts.spaceId, selected).slice(0, limit - selected.length);
+    const candidates = (await askCandidates(app, opts.spaceId, selected)).slice(0, limit - selected.length);
     if (!candidates.length) break;
     const spaceId = candidates[0].spaceId;
-    const userId = spaceJobUser(app, spaceId);
-    const writable = userId ? candidates.filter(c => can(app, userId, c.target.startsWith("page:") ? "wiki.write" : "memory.write", spaceId)) : [];
+    const userId = await spaceJobUser(app, spaceId);
+    const writable = userId ? await seqFilter(candidates, c => can(app, userId, c.target.startsWith("page:") ? "wiki.write" : "memory.write", spaceId)) : [];
     if (writable.length) batches.push(writable);
     selected.push(...candidates.map(c => c.target));
   }
@@ -74,20 +75,20 @@ export function planAsksBackfill(app: App, opts: BackfillOptions = {}): AskCandi
 }
 
 /** Each run stays in one writable space; attempts and the daily cap survive restarts. */
-export function scheduleAsksBackfill(app: App, opts: BackfillOptions = {}) {
-  return tx(app.db, () => planAsksBackfill(app, opts).map(candidates => {
+export async function scheduleAsksBackfill(app: App, opts: BackfillOptions = {}) {
+  return tx(app.db, async () => seqMap(await planAsksBackfill(app, opts), async candidates => {
     const spaceId = candidates[0].spaceId;
-    const userId = spaceJobUser(app, spaceId);
+    const userId = await spaceJobUser(app, spaceId);
     if (!userId) throw new HttpError(403, "找不到要补问法的空间主人");
-    const job = createRun(app, { kind: "asks-backfill", spaceId, title: `补写问法：${candidates.length} 个对象`, userId, input: { targets: candidates.map(c => c.target), spaces: [spaceId] } });
-    for (const c of candidates) run(app.db, `insert into kv(key,value) values(?,json_object('runId',?))
+    const job = await createRun(app, { kind: "asks-backfill", spaceId, title: `补写问法：${candidates.length} 个对象`, userId, input: { targets: candidates.map(c => c.target), spaces: [spaceId] } });
+    for (const c of candidates) await run(app.db, `insert into kv(key,value) values(?,json_object('runId',?))
       on conflict(key) do update set value=json_set(kv.value,'$.runId',?)`, `asks_backfill:${c.target}`, job.id, job.id);
     return job;
   }));
 }
 
 export async function backfillAsks(ctx: RunContext) {
-  const { userId, spaceId } = requireSpaceJob(ctx.app, ctx.run);
+  const { userId, spaceId } = await requireSpaceJob(ctx.app, ctx.run);
   const queuedTargets = ctx.run.input.targets as string[];
   // A batch queued before restart may still contain pages.
   const targets = queuedTargets.filter(target => contextActive(target.startsWith("page:") ? "pages" : "memory"));
@@ -95,10 +96,10 @@ export async function backfillAsks(ctx: RunContext) {
   for (const target of targets) {
     const page = target.startsWith("page:");
     const row = page
-      ? one<{ space_id: string }>(ctx.app.db, "select space_id from pages where id=?", target.slice(5))
-      : one<{ space_id: string }>(ctx.app.db, "select space_id from memories where id=?", target.slice(4));
+      ? await one<{ space_id: string }>(ctx.app.db, "select space_id from pages where id=?", target.slice(5))
+      : await one<{ space_id: string }>(ctx.app.db, "select space_id from memories where id=?", target.slice(4));
     if (!row || row.space_id !== spaceId) throw new HttpError(403, "要补问法的对象已不在任务空间");
-    requirePerm(ctx.app, userId, page ? "wiki.write" : "memory.write", spaceId);
+    await requirePerm(ctx.app, userId, page ? "wiki.write" : "memory.write", spaceId);
   }
   const { runRole } = await import("../../../kernel/agent/run/runner.ts");
   let attempted = false;
@@ -110,17 +111,17 @@ export async function backfillAsks(ctx: RunContext) {
         ctx.event(e.type, e);
       } });
     attempted = true;
-    const written = one<{ n: number }>(ctx.app.db, `select count(*) n from (
+    const written = (await one<{ n: number }>(ctx.app.db, `select count(*) n from (
       select 'page:'||id target from pages where asks<>'[]'
       union all select 'mem:'||id from memories where asks<>'[]'
-    ) where target in (select value from json_each(?))`, JSON.stringify(targets))!.n;
+    ) where target in (select value from json_each(?))`, JSON.stringify(targets)))!.n;
     return { quiet: true, written, attempted: targets.length, summary: result.text };
   } catch (error) {
     attempted = attempted && !(error instanceof ResumeRunAt) && !isStopping();
     throw error;
   } finally {
-    if (attempted && !ctx.signal.aborted) tx(ctx.app.db, () => {
-      for (const target of targets) run(ctx.app.db, `update kv set value=json_set(value,'$.attempts',coalesce(json_extract(value,'$.attempts'),0)+1) where key=?`, `asks_backfill:${target}`);
+    if (attempted && !ctx.signal.aborted) await tx(ctx.app.db, async () => {
+      for (const target of targets) await run(ctx.app.db, `update kv set value=json_set(value,'$.attempts',coalesce(json_extract(value,'$.attempts'),0)+1) where key=?`, `asks_backfill:${target}`);
     });
   }
 }

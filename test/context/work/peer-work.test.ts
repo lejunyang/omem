@@ -7,55 +7,55 @@ import { reverseWorkBody, runIncomingWork } from "../../../src/context/work/peer
 import { getRun } from "../../../src/kernel/agent/run/runs.ts";
 
 it("配对令牌决定来源、作用域和接活策略，重发只建一条运行", async () => {
-  const app = testApp();
-  const caller = { token: createApiToken(app,"owner","peer:desk"), user: "owner" };
-  const other = { token: createApiToken(app,"owner","ordinary"), user: "owner" };
+  const app = await testApp();
+  const caller = { token: await createApiToken(app,"owner","peer:desk"), user: "owner" };
+  const other = { token: await createApiToken(app,"owner","ordinary"), user: "owner" };
   const req = { key: "try-1", from: "desk", space: "personal", goal: "读说明", accept: "给出行号", deadline: new Date(Date.now()+60000).toISOString() };
   const send = (args: object) => runPeerCommand(app,"work-accept",args,caller);
   try {
     await expect(send(req)).rejects.toThrow("关闭接活");
-    app.config.node.acceptWorkFrom = { [pairedTokens(app)[0].id]: "read" };
+    app.config.node.acceptWorkFrom = { [(await pairedTokens(app))[0].id]: "read" };
     await expect(send({ ...req, space: "missing" })).rejects.toThrow();
     await expect(send({ ...req, access: "write" })).rejects.toThrow("只接只读");
     await expect(runPeerCommand(app,"work-accept",req,other)).rejects.toThrow("配对令牌");
     const [first,second] = await Promise.all([send(req),send(req)]) as {runId: string}[];
     expect(second).toEqual(first);
-    expect(getRun(app,first.runId).title).toContain("desk");
-    await expect(runPeerCommand(app,"work-status",{key:req.key},{user:"owner",token:createApiToken(app,"owner","peer:other")})).rejects.toThrow("没有这次派单");
+    expect((await getRun(app,first.runId)).title).toContain("desk");
+    await expect(runPeerCommand(app,"work-status",{key:req.key},{user:"owner",token:await createApiToken(app,"owner","peer:other")})).rejects.toThrow("没有这次派单");
     await runPeerCommand(app,"work-cancel",{key:req.key},caller);
-    expect(getRun(app,first.runId).status).toBe("cancelled");
+    expect((await getRun(app,first.runId)).status).toBe("cancelled");
   } finally { app.db.close(); }
 });
 
 it("旧派单换了账号后不能查、重发或取消，撤销配对后不再开跑", async () => {
-  const app = testApp();
+  const app = await testApp();
   try {
-    const caller = { token: createApiToken(app, "owner", "peer:desk"), user: "owner" };
-    const pair = pairedTokens(app)[0].id;
+    const caller = { token: await createApiToken(app, "owner", "peer:desk"), user: "owner" };
+    const pair = (await pairedTokens(app))[0].id;
     app.config.node.acceptWorkFrom = { [pair]: "read" };
-    createUser(app, { id: "member", name: "小林" });
+    await createUser(app, { id: "member", name: "小林" });
     const req = { key: "retry", from: "desk", space: "personal", goal: "读说明", accept: "给出行号", deadline: new Date(Date.now()+60000).toISOString() };
     const accept = () => runPeerCommand(app, "work-accept", req, caller);
     const { runId } = await accept() as { runId: string };
-    const job = getRun(app, runId);
+    const job = await getRun(app, runId);
     const invoke = () => runIncomingWork({ app, run: job, signal: new AbortController().signal, event() {}, output() {} });
-    run(app.db, "update runs set user_id='member' where id=?", runId);
+    await run(app.db, "update runs set user_id='member' where id=?", runId);
     await expect(accept()).rejects.toMatchObject({ status: 403 });
     for (const command of ["work-status", "work-cancel"]) {
       await expect(runPeerCommand(app, command, { key: req.key }, caller)).rejects.toMatchObject({ status: 403 });
     }
     await expect(invoke()).rejects.toMatchObject({ status: 403 });
-    expect(getRun(app, runId).status).toBe("queued");
-    run(app.db, "update runs set user_id='owner' where id=?", runId);
-    expect(revokePairedToken(app, pair)).toBe(true);
+    expect((await getRun(app, runId)).status).toBe("queued");
+    await run(app.db, "update runs set user_id='owner' where id=?", runId);
+    expect(await revokePairedToken(app, pair)).toBe(true);
     await expect(invoke()).rejects.toThrow("设备配对已变化");
   } finally { app.db.close(); }
 });
 
 it("反向派单的凭据只对签发的命令、参数和反向令牌有效",async () => {
-  const app = testApp();
-  const paired = (label:string) => ({user:"owner",token:createApiToken(app,"owner","peer:" + label)});
-  const direct = paired("desk"), back = paired("back"), other = paired("independent");
+  const app = await testApp();
+  const paired = async (label:string) => ({user:"owner",token:await createApiToken(app,"owner","peer:" + label)});
+  const direct = await paired("desk"), back = await paired("back"), other = await paired("independent");
   app.config.node.acceptWork = "read";
   try {
     const req = {key:"try-1",from:"desk",space:"personal",goal:"读说明",accept:"给出行号",deadline:new Date(Date.now()+60000).toISOString()};

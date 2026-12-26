@@ -1,3 +1,5 @@
+import { seqMap } from "../../../core/seq.ts";
+import { dbTurn } from "../../../core/db.ts";
 import { once } from "node:events";
 import { closeSync, constants, existsSync, fstatSync, openSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
 import { request, type IncomingMessage, type ServerResponse } from "node:http";
@@ -130,7 +132,7 @@ function openDesktop(ctx: ToolContext, token: string, mounts: Mounts, start: Sta
     setTimeout(() => { req.destroy(); end(); }, 8000).unref();
     req.end();
   }
-  const ready = (async () => {
+  const ready = dbTurn(async () => {
     controller.signal.throwIfAborted();
     const worker = realpathSync(fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? "./desktop-worker.ts" : "./desktop-worker.js", import.meta.url)));
     const aad = mounts.file;
@@ -150,7 +152,7 @@ function openDesktop(ctx: ToolContext, token: string, mounts: Mounts, start: Sta
     await Promise.race([once(child.stdout, "data"), closed]);
     control = pinSocket(socket);
     return control;
-  })().catch(e => { close(); throw e; });
+  }).catch(e => { close(); throw e; });
   const endpoints = new Map<number, Promise<string>>();
   const viewer: DesktopViewer = {
     signal: controller.signal,
@@ -202,17 +204,17 @@ const line = (fd: number, text: string) => JSON.stringify([fd, Buffer.from(text)
 export async function runDesktop(ctx: ToolContext, token: string, mounts: Mounts, call: Call, start: Start,
   input: IncomingMessage, output: ServerResponse, signal: AbortSignal) {
   const lending = await import("../../../adapters/remote/lending.ts");
-  const refused = lending.refusedOpen(ctx, call.args) ?? await refusedNavigation(ctx, call.args);
+  const refused = await lending.refusedOpen(ctx, call.args) ?? await refusedNavigation(ctx, call.args);
   signal.throwIfAborted();
   if (refused) {
-    if (ctx.runId) addRunEvent(ctx.app, ctx.runId, "status", { text: "没有打开浏览器：" + refused, desktopRefused: navigationUrl(call.args) });
+    if (ctx.runId) await addRunEvent(ctx.app, ctx.runId, "status", { text: "没有打开浏览器：" + refused, desktopRefused: navigationUrl(call.args) });
     output.writeHead(200, { "content-type": "application/x-ndjson", "cache-control": "no-store" });
     output.end(line(2, "[omem] " + refused + "\n") + JSON.stringify([0, 126]) + "\n");
     return;
   }
   let session = sessions.get(token);
   if (!session) {
-    session = openDesktop(ctx, token, mounts, start, lending.lentMounts(ctx.app, token).map(({ source, path }) => ({ source, path })));
+    session = openDesktop(ctx, token, mounts, start, (await lending.lentMounts(ctx.app, token)).map(({ source, path }) => ({ source, path })));
     sessions.set(token, session);
   }
   const socketPath = await session.ready;
@@ -241,16 +243,16 @@ export async function runDesktop(ctx: ToolContext, token: string, mounts: Mounts
       if (ready && !output.write(ready)) await once(output, "drain", { signal });
     }
     exit += tail;
-    output.end((exit.startsWith("[0,") ? refusedMeanwhile(ctx, session, started) : "") + exit);
+    output.end((exit.startsWith("[0,") ? await refusedMeanwhile(ctx, session, started) : "") + exit);
   } finally { input.unpipe(req); req.destroy(); }
 }
 
 /** `[omem]` lines for the hosts the executor's proxy refused during one call (a redirect, a sign-in page, a later navigation). */
-function refusedMeanwhile(ctx: ToolContext, session: Session, since: number) {
+async function refusedMeanwhile(ctx: ToolContext, session: Session, since: number) {
   if (!ctx.runId) return "";
   const now = Date.now();
-  const fresh = runDenials(ctx.app, ctx.runId, { source: "executor", since })
+  const fresh = (await runDenials(ctx.app, ctx.runId, { source: "executor", since }))
     .filter(d => now - (session.told.get(d.host) ?? 0) > 5 * 60_000).slice(0, 3);
   for (const d of fresh) session.told.set(d.host, now);
-  return fresh.map(d => line(2, "[omem] 这次调用里浏览器有请求被拒绝：" + browserRefusalText(ctx.app, d.member, d.name, d) + "\n")).join("");
+  return (await seqMap(fresh, async d => line(2, "[omem] 这次调用里浏览器有请求被拒绝：" + await browserRefusalText(ctx.app, d.member, d.name, d) + "\n"))).join("");
 }

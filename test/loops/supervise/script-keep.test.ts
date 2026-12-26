@@ -13,7 +13,7 @@ import { pendingWakes } from "../../../src/loops/supervise/wakes.ts";
 import { openHome, testApp } from "../../helpers.ts";
 
 const MIN = 60_000;
-type App = ReturnType<typeof testApp>;
+type App = Awaited<ReturnType<typeof testApp>>;
 let app: App, conversation: string, printed: unknown, runs: number;
 
 /** What the saved script prints, without starting a program. An Error is a run that failed. */
@@ -26,11 +26,11 @@ function script() {
   vi.spyOn(wakeScripts()!, "check").mockImplementation(give);
   vi.spyOn(wakeScripts()!, "tryOnce").mockImplementation(async () => ({ ...await give(), runId: "r-try" }));
 }
-const contextIn = (conversationId: string, id = "r_setter") => {
-  run(app.db, "insert into runs(id,kind,space_id,status,title,input,user_id,created_at) values(?,?,?,?,?,?,?,?)", id, "ask", "personal", "running", "t", JSON.stringify({ conversationId }), OWNER, new Date().toISOString());
-  return toolContextForToken(app, issueToolToken({ userId: OWNER, runId: id, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
+const contextIn = async (conversationId: string, id = "r_setter") => {
+  await run(app.db, "insert into runs(id,kind,space_id,status,title,input,user_id,created_at) values(?,?,?,?,?,?,?,?)", id, "ask", "personal", "running", "t", JSON.stringify({ conversationId }), OWNER, new Date().toISOString());
+  return (await toolContextForToken(app, issueToolToken({ userId: OWNER, runId: id, spaceId: "personal", spaces: null, tools: null, actor: "agent" })))!;
 };
-let ctx: ReturnType<typeof contextIn>;
+let ctx: Awaited<ReturnType<typeof contextIn>>;
 const set = (on: Record<string, unknown> = {}, note = "错误多了就查原因") => callTool(ctx, "wake", { note, on_script: { script: "错误数", when: { field: "json.errors", op: "gte", value: "50" }, keep_watching: true, ...on } });
 const idOf = (text: string) => /唤醒 (r\S+?)[：，\s]/.exec(text)![1];
 const errors = (n: number, more: Record<string, unknown> = {}) => { printed = { errors: n, ...more }; };
@@ -40,25 +40,25 @@ const alone = () => pendingWakes(app, { conversationId: conversation });
 
 /** The next check, at its time: what the agent was woken with, or nothing. `over`: the watch ended with it. */
 async function check(id: string) {
-  const due = Date.parse(alone().find((w) => w.id === id)!.at!);
+  const due = Date.parse((await alone()).find((w) => w.id === id)!.at!);
   if (due > Date.now()) vi.setSystemTime(due);
-  const before = threadMessages(app, conversation).length;
-  const end = await Promise.resolve(__testHandlers.get("wake")!({ app, run: getRun(app, id), signal: new AbortController().signal } as never)).then((r) => r as { summary: string }, (e: Error) => e);
-  if (end instanceof ResumeRunAt) run(app.db, "update runs set not_before = ? where id = ?", end.at, id);
+  const before = (await threadMessages(app, conversation)).length;
+  const end = await Promise.resolve(__testHandlers.get("wake")!({ app, run: await getRun(app, id), signal: new AbortController().signal } as never)).then((r) => r as { summary: string }, (e: Error) => e);
+  if (end instanceof ResumeRunAt) await run(app.db, "update runs set not_before = ? where id = ?", end.at, id);
   else if (end instanceof Error) throw end;
-  else run(app.db, "update runs set status = 'done' where id = ?", id);
-  const messages = threadMessages(app, conversation);
+  else await run(app.db, "update runs set status = 'done' where id = ?", id);
+  const messages = await threadMessages(app, conversation);
   expect(messages.length - before).toBeLessThanOrEqual(1);
   return { woke: messages.length > before ? messages.at(-1)!.text : undefined, over: !(end instanceof Error), summary: end instanceof Error ? "" : end.summary };
 }
 const woke = async (id: string) => (await check(id)).woke;
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date(Date.now()).setSeconds(0, 0) });
-  app = testApp();
-  conversation = createThread(app, { spaceId: "personal", channel: "web", userId: OWNER }).id;
-  ctx = contextIn(conversation);
-  saveProbe(app, { name: "错误数", description: "查一个服务的错误数", runtime: "node", code: "console.log(1)" }, OWNER);
+  app = await testApp();
+  conversation = (await createThread(app, { spaceId: "personal", channel: "web", userId: OWNER })).id;
+  ctx = await contextIn(conversation);
+  await saveProbe(app, { name: "错误数", description: "查一个服务的错误数", runtime: "node", code: "console.log(1)" }, OWNER);
   script();
 });
 afterEach(async () => {
@@ -72,7 +72,7 @@ describe("叫醒以后接着盯", () => {
     errors(3);
     const r = await set({ keep_watching: { worse: { field: "json.errors", op: "gte", value: "200" } } });
     expect(r.text).toContain("没恢复前不再叫，除非 errors 至少 200，或者又过了 1 小时；恢复了叫一次");
-    const id = idOf(r.text), before = listRuns(app, { kind: "wake" }).length;
+    const id = idOf(r.text), before = (await listRuns(app, { kind: "wake" })).length;
     expect(await woke(id)).toBeUndefined();
     errors(60);
     const first = await woke(id), began = at();
@@ -89,8 +89,8 @@ describe("叫醒以后接着盯", () => {
     expect(await woke(id)).toBeUndefined();
     errors(240);
     expect(await woke(id)).toBeUndefined();
-    expect(alone()).toMatchObject([{ id, kind: "script", script: { wakes: 2, badSince: expect.any(String) } }]);
-    expect(alone()[0].detail).toContain("起异常，还没恢复");
+    expect(await alone()).toMatchObject([{ id, kind: "script", script: { wakes: 2, badSince: expect.any(String) } }]);
+    expect((await alone())[0].detail).toContain("起异常，还没恢复");
     errors(1);
     const over = await woke(id);
     expect(over).toContain(`恢复了：${began} 开始的异常，${at()} 起不再满足「errors 至少 50」`);
@@ -98,8 +98,8 @@ describe("叫醒以后接着盯", () => {
     expect(await woke(id)).toBeUndefined();
     errors(70);
     expect(await woke(id)).toContain("满足条件：errors 至少 50");
-    expect(listRuns(app, { kind: "wake" })).toHaveLength(before);
-    expect(alone()).toHaveLength(1);
+    expect(await listRuns(app, { kind: "wake" })).toHaveLength(before);
+    expect(await alone()).toHaveLength(1);
   });
 
   it("一直没恢复，过了说好的时间再叫一次，叫过以后重新算", async () => {
@@ -109,7 +109,7 @@ describe("叫醒以后接着盯", () => {
     const said: boolean[] = [];
     for (let i = 0; i < 8; i++) said.push(!!await woke(id));
     expect(said).toEqual([true, false, false, true, false, false, true, false]);
-    expect(threadMessages(app, conversation)[1].text).toContain("起一直没恢复：errors 至少 50");
+    expect((await threadMessages(app, conversation))[1].text).toContain("起一直没恢复：errors 至少 50");
   });
 
   it("要连续几次的：短时间越线、短时间回落都不叫", async () => {
@@ -166,25 +166,25 @@ describe("叫醒以后接着盯", () => {
     const last = await check(id);
     expect(last).toMatchObject({ over: true, woke: expect.stringMatching(/盯到了 .*，不再接着盯：.* 开始的异常还没恢复/) });
     expect(last.woke).toContain("还要盯就再设一次 on_script");
-    expect(alone()).toHaveLength(0);
+    expect(await alone()).toHaveLength(0);
 
     errors(1);
     const cancelled = idOf((await set()).text);
-    cancelRun(app, cancelled);
-    expect(alone()).toHaveLength(0);
+    await cancelRun(app, cancelled);
+    expect(await alone()).toHaveLength(0);
 
     const gone = idOf((await set()).text);
-    deleteProbe(app, "错误数", OWNER);
+    await deleteProbe(app, "错误数", OWNER);
     expect(await check(gone)).toMatchObject({ over: true, woke: expect.stringContaining("不在预查库里") });
-    saveProbe(app, { name: "错误数", description: "查一个服务的错误数", runtime: "node", code: "console.log(1)" }, OWNER);
+    await saveProbe(app, { name: "错误数", description: "查一个服务的错误数", runtime: "node", code: "console.log(1)" }, OWNER);
 
     const { context } = await saveSituation(app, OWNER, { name: "上线盯盘", note: "盯着上线", rule: { trigger: { event: "message", once: "event", waitMinutes: 0, unless: [] }, judge: "code", conditions: { field: "message.text", op: "contains", value: "上线" } } });
     const { instance } = await startSituation(app, OWNER, context.id, "项目 A 上线");
     conversation = instance.conversationId;
-    ctx = contextIn(conversation, "r_round");
+    ctx = await contextIn(conversation, "r_round");
     const r = await set({ at_most: "7d" });
     expect(r.text).toContain("盯到这一次跟进的窗口结束");
-    finishSituation(app, OWNER, instance.id, "没有异常");
+    await finishSituation(app, OWNER, instance.id, "没有异常");
     const n = runs;
     expect(await check(idOf(r.text))).toMatchObject({ over: true, woke: undefined, summary: expect.stringContaining("窗口已结束") });
     expect(runs).toBe(n);
@@ -197,18 +197,18 @@ describe("叫醒以后接着盯", () => {
     expect(await woke(id)).toBeTruthy();
     // From here on by the real clock, which the worker goes by.
     vi.useRealTimers();
-    run(app.db, "update runs set status = 'running', not_before = ? where id = ?", new Date(Date.now() - 1000).toISOString(), id);
+    await run(app.db, "update runs set status = 'running', not_before = ? where id = ?", new Date(Date.now() - 1000).toISOString(), id);
     const { home } = app;
     app.db.close();
-    app = openHome(home);
+    app = await openHome(home);
     try {
-      startWorker(app);
-      await vi.waitFor(() => expect(getRun(app, id)).toMatchObject({ status: "queued", output: { script: { checks: 3, wakes: 1 } } }), { timeout: 20_000 });
-      expect(threadMessages(app, conversation)).toHaveLength(1);
+      await startWorker(app);
+      await vi.waitFor(async () => expect(await getRun(app, id)).toMatchObject({ status: "queued", output: { script: { checks: 3, wakes: 1 } } }), { timeout: 20_000 });
+      expect(await threadMessages(app, conversation)).toHaveLength(1);
       errors(2);
-      run(app.db, "update runs set not_before = ? where id = ?", new Date(Date.now() - 1000).toISOString(), id);
-      await vi.waitFor(() => expect(threadMessages(app, conversation)).toHaveLength(2), { timeout: 20_000 });
-      expect(threadMessages(app, conversation)[1].text).toContain("恢复了");
+      await run(app.db, "update runs set not_before = ? where id = ?", new Date(Date.now() - 1000).toISOString(), id);
+      await vi.waitFor(async () => expect(await threadMessages(app, conversation)).toHaveLength(2), { timeout: 20_000 });
+      expect((await threadMessages(app, conversation))[1].text).toContain("恢复了");
     } finally { stopWorker(); }
   }, 60_000);
 });
@@ -230,7 +230,7 @@ describe("量太小不算", () => {
     errors(0, { requests: 900 });
     expect(await woke(id)).toBeUndefined();
     expect(await woke(id)).toContain("恢复了");
-    expect(alone()[0].script!.recent.filter((c) => c.thin)).toHaveLength(5);
+    expect((await alone())[0].script!.recent.filter((c) => c.thin)).toHaveLength(5);
   });
 
   it("只等一次的也能用；看不到量算没查成", async () => {
@@ -249,15 +249,15 @@ describe("中途改条件", () => {
   it("同一个脚本和参数再设一次是改原来那条：记录留着，以前的输出不重判，没写的沿用，间隔短了就早点查", async () => {
     errors(30);
     const id = idOf((await set({ every: "30m", at_most: "1d", keep_watching: { again_after: "6h" } })).text);
-    const { expiresAt } = alone()[0];
+    const { expiresAt } = (await alone())[0];
     await check(id);
     const n = runs;
     const r = await set({ when: { field: "json.errors", op: "gte", value: "20" }, every: "2m", keep_watching: undefined }, "二十个就查");
     expect(r.text).toContain(`已改原来的唤醒 ${id}，没有另设一个`);
     expect(r.text).toContain("又过了 6 小时");
     expect(runs).toBe(n);
-    expect(threadMessages(app, conversation)).toHaveLength(0);
-    expect(alone()).toMatchObject([{ id, note: "二十个就查", expiresAt, script: { condition: "errors 至少 20", every: "每 2 分钟", checks: 2 } }]);
+    expect(await threadMessages(app, conversation)).toHaveLength(0);
+    expect(await alone()).toMatchObject([{ id, note: "二十个就查", expiresAt, script: { condition: "errors 至少 20", every: "每 2 分钟", checks: 2 } }]);
     const from = Date.now();
     const text = await woke(id);
     expect(Date.now() - from).toBe(2 * MIN);
@@ -286,19 +286,19 @@ describe("中途改条件", () => {
       return { ok: true, output: '{"errors":3}', ms: 1 };
     });
     expect(await woke(id)).toContain("满足条件：errors 至少 2");
-    expect(getRun(app, id).output.script).toMatchObject({ checks: 2, hits: 1 });
+    expect((await getRun(app, id)).output.script).toMatchObject({ checks: 2, hits: 1 });
   });
 
   it("换了参数是新的一条；都只等一次的，各等各的", async () => {
     errors(3);
     const one = idOf((await set({ args: { service: "a" } })).text), two = idOf((await set({ args: { service: "b" } })).text);
     expect(two).not.toBe(one);
-    expect(alone().map((w) => w.script!.checks)).toEqual([1, 1]);
+    expect((await alone()).map((w) => w.script!.checks)).toEqual([1, 1]);
     const once = { args: { service: "c" }, keep_watching: undefined };
     const a = idOf((await set(once)).text), b = idOf((await set({ ...once, when: { field: "json.errors", op: "lte", value: "0" } })).text);
     expect(b).not.toBe(a);
     // One that waited once is made to go on, instead of a second beside it.
     expect(idOf((await set({ ...once, keep_watching: true, when: undefined })).text)).toBe(a);
-    expect(alone()).toHaveLength(4);
+    expect(await alone()).toHaveLength(4);
   });
 });

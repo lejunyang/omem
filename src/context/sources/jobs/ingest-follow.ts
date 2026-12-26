@@ -1,3 +1,4 @@
+import { seqFilter, seqFlatMap, seqMap } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
 import { run } from "../../../core/db.ts";
 import { roleTools } from "../../../kernel/agent/prompt/builtin-roles.ts";
@@ -22,7 +23,7 @@ export type WatchItem = { itemId: string; parts: Reading[] };
 
 declare module "../../../kernel/modules/extension-points.ts" {
   interface ExtensionPoints {
-    ingestWatchContext: (app: App, userId: string, itemIds: string[]) => string;
+    ingestWatchContext: (app: App, userId: string, itemIds: string[]) => string | Promise<string>;
     ingestFollow: (ctx: RunContext, userId: string, spaces: string[], reading: Reading[], copyLines?: Record<string, number[]>) => Promise<{
       briefs(): Promise<string[]>;
       finish(notHere: Set<string>): Promise<void>;
@@ -31,22 +32,21 @@ declare module "../../../kernel/modules/extension-points.ts" {
 }
 
 /** 预查和精读用同一份关联规则。查询词只对照这次分给这份副本的行。 */
-export function watchMatches(app: App, userId: string, watching: Item[], reading: Reading[], copyLines?: Record<string, number[]>) {
-  const items = watching.filter(i => (i.kind === "watch" || i.kind === "waiting") && i.userId === userId &&
-    !classify("items", i).length && itemAccess(app, userId, i, "read"));
+export async function watchMatches(app: App, userId: string, watching: Item[], reading: Reading[], copyLines?: Record<string, number[]>) {
+  const items = await seqFilter(watching, async i => (i.kind === "watch" || i.kind === "waiting") && i.userId === userId &&
+    !classify("items", i).length && await itemAccess(app, userId, i, "read"));
   const matches = new Map<string, { item: Item; parts: Reading[] }>();
   if (!items.length || !roleTools(app, "ingest").tools.includes("notify")) return matches;
-  const places = items.flatMap(item => itemMaterials(app, item.id)
-    .filter(m => m.kind === "source" || m.kind === "conversation")
-    .map(m => ({ itemId: item.id, kind: m.kind, ref: m.ref, chat: m.kind === "conversation" ? materialChat(app, m, userId) : undefined })));
+  const places = await seqFlatMap(items, async item => seqMap((await itemMaterials(app, item.id))
+    .filter(m => m.kind === "source" || m.kind === "conversation"), async m => ({ itemId: item.id, kind: m.kind, ref: m.ref, chat: m.kind === "conversation" ? await materialChat(app, m, userId) : undefined })));
   for (const part of reading) {
     const { sourceId, from, to } = part;
-    const s = getSource(app, sourceId);
+    const s = await getSource(app, sourceId);
     if (!supportsReadingTier(s)) continue;
     const chat = chatIdOf(s);
-    const tied = new Set(chat ? chatOpenItems(app, chat, userId).map(i => i.id) : []);
+    const tied = new Set(chat ? (await chatOpenItems(app, chat, userId)).map(i => i.id) : []);
     if (chat) for (const following of extensions("ingestItemsFollowing"))
-      for (const i of following(app, sourceId, userId)) tied.add(i.id);
+      for (const i of await following(app, sourceId, userId)) tied.add(i.id);
     for (const link of places) {
       if (link.kind === "source" ? link.ref === sourceId : s.uri === `conversation:${link.ref}` || chat && link.chat === chat)
         tied.add(link.itemId);
@@ -66,7 +66,7 @@ export function watchMatches(app: App, userId: string, watching: Item[], reading
         const query = item.watch?.query;
         if (!query || (item.watch?.spaces?.length && !item.watch.spaces.includes(s.spaceId))) continue;
         if (!words) {
-          const text = readSource(app, sourceId, from, to).text;
+          const text = (await readSource(app, sourceId, from, to)).text;
           const lines = selected ? text.split("\n").filter((_, i) => selected.includes(from + i)).join("\n") : text;
           words = new Set(terms(`${s.title}\n${lines}`));
         }
@@ -80,9 +80,9 @@ export function watchMatches(app: App, userId: string, watching: Item[], reading
 }
 
 /** 这批对上了本人在盯或在等的事项：巡检已经把它交给精读，轻判不能再把它跳过。 */
-export function watchedHere(app: App, userId: string, spaces: string[], reading: Reading[], copyLines?: Record<string, number[]>) {
+export async function watchedHere(app: App, userId: string, spaces: string[], reading: Reading[], copyLines?: Record<string, number[]>) {
   if (app.config.supervise.heartbeat.material !== "ingest" || !contextActive("items") || !contextActive("skills")) return false;
-  return watchMatches(app, userId, listItems(app, { status: "active", userId, spaceIds: spaces, limit: Number.MAX_SAFE_INTEGER }), reading, copyLines).size > 0;
+  return (await watchMatches(app, userId, await listItems(app, { status: "active", userId, spaceIds: spaces, limit: Number.MAX_SAFE_INTEGER }), reading, copyLines)).size > 0;
 }
 
 /** 预判跳过时只交接进度。要读时才取事项现状、技能副本和角色的模型设置。 */
@@ -95,8 +95,8 @@ export async function prepareIngestFollow(ctx: RunContext, userId: string, space
   const watch: string[] = [];
   let recent = "";
   if (app.config.supervise.heartbeat.material === "ingest") {
-    const open = listItems(app, { status: "active", userId, spaceIds: spaces, limit: Number.MAX_SAFE_INTEGER });
-    const matches = watchMatches(app, userId, open, reading, copyLines);
+    const open = await listItems(app, { status: "active", userId, spaceIds: spaces, limit: Number.MAX_SAFE_INTEGER });
+    const matches = await watchMatches(app, userId, open, reading, copyLines);
     if (matches.size) {
       const watchItems: WatchItem[] = [];
       for (const { item, parts } of matches.values()) {
@@ -104,10 +104,10 @@ export async function prepareIngestFollow(ctx: RunContext, userId: string, space
         const refs = parts.map(p => `src:${p.sourceId}#L${p.from}-L${p.to}`).join("、");
         watch.push(`- ${item.id} [${item.kind === "watch" ? "关注" : "等待"}] ${item.title}${item.waitingOn ? `（等 ${item.waitingOn}）` : ""}${item.watch?.query ? `，关注 ${item.watch.query}` : ""}${item.dueAt ? `，截止 ${item.dueAt}` : ""} · ${refs}`);
       }
-      const input = { ...getRun(app, ctx.run.id).input, watchItems };
-      run(app.db, "update runs set input=? where id=?", JSON.stringify(input), ctx.run.id);
+      const input = { ...(await getRun(app, ctx.run.id)).input, watchItems };
+      await run(app.db, "update runs set input=? where id=?", JSON.stringify(input), ctx.run.id);
       const [watchContext] = extensions("ingestWatchContext");
-      recent = watchContext(app, userId, [...matches.keys()]);
+      recent = await watchContext(app, userId, [...matches.keys()]);
     }
   }
   if (!follow && !watch.length) return;

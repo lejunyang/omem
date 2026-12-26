@@ -5,7 +5,7 @@ import type { App } from "../../../../core/app.ts";
 import { setRunOutput } from "../../../../kernel/agent/run/runs.ts";
 import type { EventBus } from "../../../../core/event-bus.ts";
 import { insertLarkSent } from "./sent-rows.ts";
-import { one, run } from "../../../../core/db.ts";
+import { one, run, dbTurnAtFirstQuery, dbTurn } from "../../../../core/db.ts";
 
 /**
  * Native "thinking process" bubble for a turn in Feishu, via the `message_cot`
@@ -374,9 +374,9 @@ async function pump(app: App, runId: string, st: State) {
     }
     if (!st.cotId) {
       await createBubble(st);
-      rememberOpen(app, runId, st);
+      await rememberOpen(app, runId, st);
       if (st.messageId && app.db) {
-        try { insertLarkSent(app, { messageId: st.messageId, chatId: st.chatId, runId, bot: st.bot, purpose: "progress" }); }
+        try { await insertLarkSent(app, { messageId: st.messageId, chatId: st.chatId, runId, bot: st.bot, purpose: "progress" }); }
         catch (e) { console.warn(`[omem] 记录飞书思考气泡失败：${(e as Error).message}`); }
       }
       if (st.recalling) return;
@@ -393,7 +393,7 @@ async function pump(app: App, runId: string, st: State) {
         await tolerant(st, append(st, evs));
         if (st.recalling) return;
         st.proven = true;
-        rememberOpen(app, runId, st);
+        await rememberOpen(app, runId, st);
       }
     } while (st.dirty && st.finish && !st.discard);
     const allSettled = st.entries.every((e, i) => e.kind === "reasoning" ? st.reasoningClosed.has(nodeId(st, i)) : st.toolSettled.has(e.id));
@@ -414,7 +414,7 @@ async function pump(app: App, runId: string, st: State) {
     // Delivery failure is not task failure. Recall the broken presentation instead of marking
     // a still-running task as "failed" in Feishu. Never retry ambiguous event uploads.
     try {
-      setRunOutput(app, runId, { thinkingDelivery: { status: "failed", ...error, at: new Date().toISOString() } });
+      await setRunOutput(app, runId, { thinkingDelivery: { status: "failed", ...error, at: new Date().toISOString() } });
     } catch { /* Recording a presentation failure must not interrupt the run. */ }
     if (st.messageId) {
       try { await api(st, "cleanup", "DELETE", `/open-apis/im/v1/messages/${encodeURIComponent(st.messageId)}`, undefined); } catch {}
@@ -428,7 +428,7 @@ async function pump(app: App, runId: string, st: State) {
     st.pumping = false;
     st.afterPump?.();
     st.afterPump = undefined;
-    if ((st.settled || st.disabled) && st.cotId) forgetOpen(app, runId);
+    if ((st.settled || st.disabled) && st.cotId) await forgetOpen(app, runId);
     if (st.settled || st.disabled) release(runId, st);
     else if (st.dirty) schedule(app, runId, st);
   }
@@ -444,16 +444,16 @@ const OPEN_KEY = "lark_cot_open";
  * number, the tool rows still spinning, the reasoning node still open.
  */
 type OpenBubble = { cotId: string; messageId: string; bot: string; chatId: string; next?: number; tools?: string[]; node?: string };
-function openBubbles(app: App): Record<string, OpenBubble> {
-  try { return JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = ?", OPEN_KEY)?.value ?? "{}"); } catch { return {}; }
+async function openBubbles(app: App): Promise<Record<string, OpenBubble>> {
+  try { return JSON.parse((await one<{ value: string }>(app.db, "select value from kv where key = ?", OPEN_KEY))?.value ?? "{}"); } catch { return {}; }
 }
-function saveOpen(app: App, list: Record<string, OpenBubble>) {
+async function saveOpen(app: App, list: Record<string, OpenBubble>) {
   try {
-    if (Object.keys(list).length) run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", OPEN_KEY, JSON.stringify(list));
-    else run(app.db, "delete from kv where key = ?", OPEN_KEY);
+    if (Object.keys(list).length) await run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", OPEN_KEY, JSON.stringify(list));
+    else await run(app.db, "delete from kv where key = ?", OPEN_KEY);
   } catch { /* The record only helps a later start; it must not break the bubble. */ }
 }
-function rememberOpen(app: App, runId: string, st: State) {
+async function rememberOpen(app: App, runId: string, st: State) {
   if (!st.cotId || !st.messageId || st.settled || st.closing) return;
   const open = st.entries.findIndex((e, i) => e.kind === "reasoning" && st.reasoningSent.has(nodeId(st, i)) && !st.reasoningClosed.has(nodeId(st, i)));
   const rec: OpenBubble = {
@@ -463,22 +463,22 @@ function rememberOpen(app: App, runId: string, st: State) {
   const text = JSON.stringify(rec);
   if (text === st.saved) return;
   st.saved = text;
-  saveOpen(app, { ...openBubbles(app), [runId]: rec });
+  await saveOpen(app, { ...await openBubbles(app), [runId]: rec });
 }
-function forgetOpen(app: App, runId: string) {
-  const list = openBubbles(app);
+async function forgetOpen(app: App, runId: string) {
+  const list = await openBubbles(app);
   if (!(runId in list)) return;
   delete list[runId];
-  saveOpen(app, list);
+  await saveOpen(app, list);
 }
 
 function newState(fields: Pick<State, "bot" | "chatId" | "turnId"> & Partial<State>): State {
   return { inThread: false, locate: false, entries: [], toolStarted: new Set(), toolSettled: new Set(), reasoningSent: new Map(), reasoningClosed: new Set(), disabled: false, pumping: false, queued: false, dirty: false, closing: false, requestSeq: 0, settled: false, prologueSent: false, proven: false, timeouts: 0, deferred: false, discard: false, waiters: [], timers: [], base: 0, ...fields };
 }
 
-function runState(app: App, runId: string): { status: string; quiet: boolean } | null {
+async function runState(app: App, runId: string): Promise<{ status: string; quiet: boolean } | null> {
   try {
-    const r = one<{ status: string; quiet: number | null; output: string | null }>(app.db, "select status, quiet, output from runs where id = ?", runId);
+    const r = await one<{ status: string; quiet: number | null; output: string | null }>(app.db, "select status, quiet, output from runs where id = ?", runId);
     if (!r) return null;
     let quiet = !!r.quiet;
     try { quiet ||= (JSON.parse(r.output || "{}") as { quiet?: unknown }).quiet === true; } catch {}
@@ -515,11 +515,11 @@ function follow(app: App) {
   const events = (app as { events?: EventBus }).events;
   if (!events || followed.has(events)) return;
   followed.add(events);
-  events.on("event", (e: { type: string; runId?: string; status?: string; event?: { type: string; data: unknown } }) => {
+  events.on("event", (e: { type: string; runId?: string; status?: string; event?: { type: string; data: unknown } }) => dbTurnAtFirstQuery(async () => {
     if (!e.runId || !states.get(e.runId)?.adopted) return;
     if (e.type === "run-event" && e.event) cotEvent(app, e.runId, e.event);
-    else if (e.type === "run" && (e.status === "done" || e.status === "failed" || e.status === "cancelled")) finishCot(app, e.runId, e.status === "done", e.status === "done" && !!runState(app, e.runId)?.quiet);
-  });
+    else if (e.type === "run" && (e.status === "done" || e.status === "failed" || e.status === "cancelled")) finishCot(app, e.runId, e.status === "done", e.status === "done" && !!(await runState(app, e.runId))?.quiet);
+  }));
 }
 
 /**
@@ -527,13 +527,13 @@ function follow(app: App) {
  * that ended meanwhile gets its bubble finished the way it ended; one that cannot be found is ended as interrupted.
  */
 export async function closeStaleBubbles(app: App) {
-  for (const [runId, b] of Object.entries(openBubbles(app))) {
+  for (const [runId, b] of Object.entries(await openBubbles(app))) {
     if (states.has(runId)) continue;
-    if (markedForRecall(app, runId, b.bot, b.chatId)) {
+    if (await markedForRecall(app, runId, b.bot, b.chatId)) {
       await recallCot(app, runId, b.bot, b.chatId);
       continue;
     }
-    const r = runState(app, runId);
+    const r = await runState(app, runId);
     if (r && (r.status === "queued" || r.status === "running")) {
       schedule(app, runId, adopt(app, runId, b, true), 0);
       continue;
@@ -550,7 +550,7 @@ export async function closeStaleBubbles(app: App) {
       await api(st, "complete", "POST", `/open-apis/im/v1/message_cot/complete/${encodeURIComponent(b.cotId)}`, {}, { message_id: b.messageId, reason: "error" });
       cotLog(st, "closed-stale");
     } catch { /* Gone or not ours any more: nothing else to do with it. */ }
-    forgetOpen(app, runId);
+    await forgetOpen(app, runId);
   }
 }
 
@@ -568,7 +568,7 @@ function schedule(app: App, runId: string, st: State, delay = 700) {
   st.dirty = true;
   if (st.pumping || st.queued || (st.deferred && !st.finish && !st.discard)) return;
   st.queued = true;
-  const t = setTimeout(() => { st.queued = false; void pump(app, runId, st); }, delay);
+  const t = setTimeout(() => { st.queued = false; void dbTurn(() => pump(app, runId, st)); }, delay);
   t.unref();
   st.timers.push(t);
 }
@@ -577,18 +577,18 @@ function schedule(app: App, runId: string, st: State, delay = 700) {
 /** `title`: a first line saying whose process this is (an agent's round in a work topic). */
 /** `defer`: nobody waits on this turn; show its process only if it ends with something to say. */
 /** `locate`: the anchor may since sit in a topic (a progress card opened one under it): follow it there. */
-export function startCot(app: App, runId: string, at: { chatId: string; originMessageId?: string; inThread?: boolean; title?: string; defer?: boolean; bot?: string; locate?: boolean }) {
+export async function startCot(app: App, runId: string, at: { chatId: string; originMessageId?: string; inThread?: boolean; title?: string; defer?: boolean; bot?: string; locate?: boolean }) {
   // The bubble belongs to the bot of the conversation it shows (lark.bots), the current one by default.
   const bot = at.bot ?? currentBot();
   // A bubble taken over after a restart: the turn's own progress claims it and routes its events from now on.
-  if (recalledRun(app, runId)) return false;
+  if (await recalledRun(app, runId)) return false;
   const held = states.get(runId);
   if (held?.adopted && !held.settled && !held.disabled) {
     held.adopted = false;
     return true;
   }
   if (!sdkFor(bot) || states.has(runId)) return false;
-  const left = openBubbles(app)[runId];
+  const left = (await openBubbles(app))[runId];
   if (left) {
     const st = adopt(app, runId, left, true);
     st.adopted = false;
@@ -717,13 +717,13 @@ export async function endCot(app: App, runId: string, opts: { ok: boolean; quiet
   await done;
 }
 
-function markedForRecall(app: App, runId: string, bot: string, chatId: string) {
-  const mark = recalledRun(app, runId);
+async function markedForRecall(app: App, runId: string, bot: string, chatId: string) {
+  const mark = await recalledRun(app, runId);
   return mark?.bot === bot && mark.chatId === chatId;
 }
 
-export function activeCotMessage(app: App, runId: string, bot: string, chatId: string) {
-  const st = states.get(runId) ?? openBubbles(app)[runId];
+export async function activeCotMessage(app: App, runId: string, bot: string, chatId: string) {
+  const st = states.get(runId) ?? (await openBubbles(app))[runId];
   if (st?.bot === bot && st.chatId === chatId) return st.messageId;
 }
 
@@ -731,13 +731,13 @@ export function activeCotMessage(app: App, runId: string, bot: string, chatId: s
 export async function recallCot(app: App, runId: string, bot: string, chatId: string): Promise<string | undefined> {
   let st = states.get(runId);
   if (!st) {
-    const b = openBubbles(app)[runId];
+    const b = (await openBubbles(app))[runId];
     if (!b || b.bot !== bot || b.chatId !== chatId) return;
     st = adopt(app, runId, b, false);
   }
   if (st.bot !== bot || st.chatId !== chatId) return;
   const bubble = st;
-  bubble.recalling ??= (async () => {
+  bubble.recalling ??= dbTurn(async () => {
     if (bubble.pumping) await new Promise<void>((resolve) => { bubble.afterPump = resolve; });
     const id = bubble.messageId;
     try {
@@ -750,9 +750,9 @@ export async function recallCot(app: App, runId: string, bot: string, chatId: st
     } catch { /* api logged the failure; the ordinary recall path can retry. */ }
     finally {
       bubble.settled = true;
-      forgetOpen(app, runId);
+      await forgetOpen(app, runId);
       release(runId, bubble);
     }
-  })();
+  });
   return bubble.recalling;
 }

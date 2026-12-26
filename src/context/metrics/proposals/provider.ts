@@ -18,24 +18,24 @@ export const metricPromotionProposalKind: ProposalKind = {
     let source, from: Level, targetSpaceId: string;
     if (to.level === "library") {
       // Space → library: lands in the configured library space (409 without one), adopted by settings managers.
-      source = spaceSource(app, ref.slice(4), caller.userId);
-      targetSpaceId = libraryLanding(app, source.spaceId);
+      source = await spaceSource(app, ref.slice(4), caller.userId);
+      targetSpaceId = await libraryLanding(app, source.spaceId);
       from = { level: "space", spaceId: source.spaceId };
     } else {
-      source = promotionSource(app, ref.slice(4), caller.userId);
-      if (!can(app, caller.userId, "sources.view", to.spaceId)) throw new HttpError(403, "请选择你能读的目标空间");
+      source = await promotionSource(app, ref.slice(4), caller.userId);
+      if (!await can(app, caller.userId, "sources.view", to.spaceId)) throw new HttpError(403, "请选择你能读的目标空间");
       targetSpaceId = to.spaceId;
       from = { level: "personal", userId: caller.userId, spaceId: source.spaceId };
     }
     const { excerpt, draft, ...submitted } = content;
     const body = { ...submitted, path: workUri(submitted.path).slice(5) };
-    const target = promotionTarget(app, targetSpaceId, source, body);
-    const old = target ? getSource(app, target.id) : null;
-    const published = publishedExcerpt(app, source, excerpt);
+    const target = await promotionTarget(app, targetSpaceId, source, body);
+    const old = target ? await getSource(app, target.id) : null;
+    const published = await publishedExcerpt(app, source, excerpt);
     return { ref: { kind: this.id, id: newId("p") }, from, to,
       title: `将「${parseDefinition(body.path, body.text).object}」${target ? "合入" : "晋升到"}${to.level === "library" ? "全库" : "团队空间"}`,
       change: { body, sourceId: source.id, sourceVersion: metricVersion(source), targetSpaceId, excerpt,
-        target: old ? { ...workGuard(app, old.id), path: old.uri.slice(5), title: old.title, text: sourceText(app, old.id) } : null },
+        target: old ? { ...await workGuard(app, old.id), path: old.uri.slice(5), title: old.title, text: await sourceText(app, old.id) } : null },
       origin: { type: caller.runId ? "agent" : "human", userId: caller.userId, runId: caller.runId },
       evidence: { refs: body.sourceRefs, published: [published] }, state: draft ? "draft" : "pending", nativeState: draft ? "draft" : "pending",
       version: "", decision: null, decided: null, expiresAt: null, undoUntil: null, resultRefs: [], createdAt: now() };
@@ -43,21 +43,21 @@ export const metricPromotionProposalKind: ProposalKind = {
   list: (app, query, caller) => listVisibleProposals(app, caller, { ...query, kind: "metric.promote" }),
   read: (app, id, caller) => readProposalDetail(app, caller, { kind: "metric.promote", id }),
   decision: (_app, p) => promotionDecision(p.to),
-  async validate(app, p) { checkedPromotion(app, p); },
+  async validate(app, p) { await checkedPromotion(app, p); },
   async preview(_app, p) {
     const change = metricPromotionChange.parse(p.change);
     return [{ label: p.to?.level === "library" ? "全库口径" : "团队口径", before: change.target?.text ?? null, after: change.body.text }];
   },
   async adopt(app, p) {
-    const { change } = checkedPromotion(app, p);
-    const result = replaceWorkFile(app, { spaceId: change.targetSpaceId, path: change.body.path,
+    const { change } = await checkedPromotion(app, p);
+    const result = await replaceWorkFile(app, { spaceId: change.targetSpaceId, path: change.body.path,
       title: parseDefinition(change.body.path, change.body.text).object, text: change.body.text, expected: change.target });
     return { ...p, resultRefs: [`src:${result.id}`], undoUntil: new Date(Date.now() + 7 * 86400_000).toISOString() };
   },
   async undo(app, p) {
     const { body, target, targetSpaceId } = metricPromotionChange.parse(p.change);
     const hash = sha256(body.text);
-    undoWorkFile(app, { spaceId: targetSpaceId, path: body.path, expected: { id: p.resultRefs[0].slice(4),
+    await undoWorkFile(app, { spaceId: targetSpaceId, path: body.path, expected: { id: p.resultRefs[0].slice(4),
       hash, writes: target?.hash === hash ? target.writes : (target?.writes ?? 0) + 1 }, before: target });
     return { ...p, state: "withdrawn", undoUntil: null };
   },

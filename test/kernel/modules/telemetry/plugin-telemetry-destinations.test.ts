@@ -8,9 +8,9 @@ import { forgetPlugin, getPlugin, loadPlugins, manifestSchema } from "../../../.
 import { describeTelemetry } from "../../../../src/kernel/modules/plugins/telemetry/telemetry.ts";
 import { telemetryGrant } from "../../../../src/kernel/modules/plugins/telemetry/telemetry-schema.ts";
 import { trustState, setTrust } from "../../../../src/kernel/modules/plugins/trust.ts";
-let app: ReturnType<typeof testApp>;
+let app: Awaited<ReturnType<typeof testApp>>;
 beforeEach(async () => {
-  app = testApp();
+  app = await testApp();
   const root = join(app.home, "plugins"), dir = join(root, "destination");
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "plugin.yaml"), `id: destination
@@ -21,28 +21,28 @@ permissions:
 `);
   await loadPlugins(app, [{ dir: root, source: "data" }]);
 });
-afterEach(() => { forgetPlugin("destination"); app.events.emit("close"); app.db.close(); });
-it("resolves this plugin's owner setting, marks unset, and keeps the declaration for trust comparisons", () => {
+afterEach(async () => { forgetPlugin("destination"); await app.events.emit("close"); app.db.close(); });
+it("resolves this plugin's owner setting, marks unset, and keeps the declaration for trust comparisons", async () => {
   const p = getPlugin("destination");
-  expect(describeTelemetry(app, p.manifest)?.declared).toMatchObject({ sendsTo: ["还没填地址", "https://static.example.org"], sendsToDeclared: ["setting:url", "https://static.example.org"] });
+  expect((await describeTelemetry(app, p.manifest))?.declared).toMatchObject({ sendsTo: ["还没填地址", "https://static.example.org"], sendsToDeclared: ["setting:url", "https://static.example.org"] });
   setTrust(app, "destination", p.dir, "inprocess", true, undefined, false, [], undefined, false, false, p.manifest.permissions.telemetry);
-  p.env.saveSettings!(app, "owner", { url: "https://collector.example.org" });
-  p.env.saveSettings!(app, "member", { url: "https://member.example.org" });
-  expect(describeTelemetry(app, p.manifest)?.declared.sendsTo[0]).toBe("https://collector.example.org");
+  await p.env.saveSettings!(app, "owner", { url: "https://collector.example.org" });
+  await p.env.saveSettings!(app, "member", { url: "https://member.example.org" });
+  expect((await describeTelemetry(app, p.manifest))?.declared.sendsTo[0]).toBe("https://collector.example.org");
   expect(trustState(app, "destination", p.dir, true, undefined, false, [], undefined, false, p.manifest.permissions.telemetry)).toBe("trusted");
   expect(p.manifest.permissions.telemetry?.sendsTo[0]).toBe("setting:url");
 });
-it.each(["metrics", "meta", "content"] as const)("audits destination changes at %s and revokes enabled content grants only", level => {
+it.each(["metrics", "meta", "content"] as const)("audits destination changes at %s and revokes enabled content grants only", async level => {
   const p = getPlugin("destination");
   app.config.plugins.telemetry.destination = telemetryGrant.parse({ enabled: true, level, content: level === "content" ? ["session"] : [] });
-  p.env.saveSettings!(app, "owner", { url: "https://collector.example.org" });
+  await p.env.saveSettings!(app, "owner", { url: "https://collector.example.org" });
   expect(app.config.plugins.telemetry.destination.enabled).toBe(level !== "content");
-  const rows = all<{ detail: string }>(app.db, "select detail from audit_events where action = 'plugins.telemetry.destination'");
+  const rows = await all<{ detail: string }>(app.db, "select detail from audit_events where action = 'plugins.telemetry.destination'");
   expect(rows).toHaveLength(1);
   expect(JSON.parse(rows[0].detail)).toMatchObject({ before: ["还没填地址", "https://static.example.org"], after: ["https://collector.example.org", "https://static.example.org"], disabled: level === "content" });
-  p.env.saveSettings!(app, "owner", { url: "https://collector.example.org", other: "changed" });
-  expect(all(app.db, "select id from audit_events where action = 'plugins.telemetry.destination'")).toHaveLength(1);
-  expect(all(app.db, "select id from notifications where title like '%上报授权已关闭%'")).toHaveLength(level === "content" ? 1 : 0);
+  await p.env.saveSettings!(app, "owner", { url: "https://collector.example.org", other: "changed" });
+  expect(await all(app.db, "select id from audit_events where action = 'plugins.telemetry.destination'")).toHaveLength(1);
+  expect(await all(app.db, "select id from notifications where title like '%上报授权已关闭%'")).toHaveLength(level === "content" ? 1 : 0);
 });
 it("HTTP content confirmation uses the resolved address and settings PUT revokes authorization", async () => {
   const server = await startServer(app, { port: 0 });

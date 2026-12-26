@@ -12,7 +12,7 @@ import { releaseAll } from "../../src/kernel/agent/session/sessions.ts";
 import { createThread } from "../../src/kernel/agent/session/threads.ts";
 import { changedSettings, sectionByPath, settingsPatch, settingsView } from "../../src/kernel/identity/settings-sections.ts";
 import { agentProfileSchema, configSchema, loadConfig, saveConfig } from "../../src/core/config.ts";
-import { run } from "../../src/core/db.ts";
+import { run, dbLater } from "../../src/core/db.ts";
 import { createSpace } from "../../src/core/spaces.ts";
 import { moduleConfig } from "../../src/kernel/modules/config.ts";
 import { syncModules } from "../../src/kernel/modules/host.ts";
@@ -52,35 +52,35 @@ it("模块配置按自己的 schema 补缺省值，核心 schema 仍只声明核
   expect(() => moduleConfig({ config }, "samplemodule", schema)).toThrow();
 });
 
-it("读取配置保留模块顶层键和原值，保存其他设置时仍在", () => {
+it("读取配置保留模块顶层键和原值，保存其他设置时仍在", async () => {
   const value = { active: false, count: 8, extra: { future: true } };
   const home = homeWith({ samplemodule: value });
   const config = loadConfig(home);
   expect(config).toHaveProperty("samplemodule", value);
   expect(moduleConfig({ config }, "samplemodule", schema)).toEqual({ active: false, count: 8 });
   config.language = "en";
-  saveConfig(config, home);
+  await saveConfig(config, home);
   expect(saved(home).samplemodule).toEqual(value);
   expect(loadConfig(home)).toHaveProperty("samplemodule", value);
 });
 
-it("三方合并保留另一方改过的模块键，并更新保存对象", () => {
+it("三方合并保留另一方改过的模块键，并更新保存对象", async () => {
   const home = homeWith({ samplemodule: { active: true, count: 3 } });
   const config = loadConfig(home);
   writeFileSync(join(home, "config.json"), JSON.stringify({ samplemodule: { active: false, count: 9 }, futuremodule: { setting: 1 } }));
   config.language = "en";
-  saveConfig(config, home);
+  await saveConfig(config, home);
   expect(saved(home)).toMatchObject({ language: "en", samplemodule: { active: false, count: 9 }, futuremodule: { setting: 1 } });
   expect(config).toHaveProperty("samplemodule", { active: false, count: 9 });
   expect(config).toHaveProperty("futuremodule", { setting: 1 });
 });
 
-it("公共 schema 解析后保存仍保留模块键和原值", () => {
+it("公共 schema 解析后保存仍保留模块键和原值", async () => {
   const value = { lintOnFinish: false, compareOnMigrated: false, future: { mode: "custom" } };
   const home = homeWith({ uidesign: value, samplemodule: { active: false } });
   const config = configSchema.parse(structuredClone(loadConfig(home)));
   config.language = "en";
-  saveConfig(config, home);
+  await saveConfig(config, home);
   expect(saved(home)).toMatchObject({ language: "en", uidesign: value, samplemodule: { active: false } });
   expect(loadConfig(home)).toHaveProperty("uidesign", value);
 });
@@ -88,7 +88,7 @@ it("公共 schema 解析后保存仍保留模块键和原值", () => {
 it.each([false, true])("保存成员助手设置后保留设计模块的关闭选项（模块关闭：%s）", async (disabled) => {
   const value = { lintOnFinish: false, compareOnMigrated: false, future: { mode: "custom" } };
   const home = homeWith({ modules: { disabled: disabled ? ["uidesign"] : [] }, uidesign: value });
-  const app = testApp(home);
+  const app = await testApp(home);
   const server = await startServer(app, { port: 0, quiet: true });
   try {
     const response = await server.inject({ method: "PUT", url: "/api/members/assist", payload: { defaults: { today: false } } });
@@ -103,7 +103,7 @@ it.each([false, true])("保存成员助手设置后保留设计模块的关闭�
 it("PUT 保存其他设置时保留设计模块的键，以及文件里其他进程的改动", async () => {
   const value = { lintOnFinish: false, compareOnMigrated: false };
   const home = homeWith({ uidesign: value });
-  const app = testApp(home);
+  const app = await testApp(home);
   const server = await startServer(app, { port: 0, quiet: true });
   try {
     const file = saved(home);
@@ -130,7 +130,7 @@ it("设计模块的已有配置读回不变，缺省值仍是两个开关都开"
 
 it("模块配置归清单声明的分区，保存时按 schema 校验和分区权限处理", async () => {
   const home = homeWith({});
-  const app = testApp(home);
+  const app = await testApp(home);
   const server = await startServer(app, { port: 0, quiet: true });
   try {
     expect(sectionByPath.uidesign).toBe("assistant");
@@ -151,7 +151,7 @@ it("模块配置归清单声明的分区，保存时按 schema 校验和分区�
 it("关闭模块后设置不返回它、修改被拒，保存其他设置仍留着原值，重新打开后恢复", async () => {
   const value = { lintOnFinish: false, compareOnMigrated: false, future: { mode: "custom" } };
   const home = homeWith({ modules: { disabled: ["uidesign"] }, uidesign: value });
-  const app = testApp(home);
+  const app = await testApp(home);
   const server = await startServer(app, { port: 0, quiet: true });
   try {
     expect(sectionByPath).not.toHaveProperty("uidesign");
@@ -178,36 +178,36 @@ it("关闭模块后设置不返回它、修改被拒，保存其他设置仍留�
 });
 
 it("关闭设计模块时交付检查直接跳过，不解析模块配置", async () => {
-  const app = testApp(homeWith({ modules: { disabled: ["uidesign"] }, uidesign: { lintOnFinish: "wrong" } }));
+  const app = await testApp(homeWith({ modules: { disabled: ["uidesign"] }, uidesign: { lintOnFinish: "wrong" } }));
   try {
     expect(await lintFinishedTask(app, { userId: "owner", rootId: "work", runId: "round", seq: 1, worktrees: [] }))
       .toEqual({ hold: false, note: null, reply: null, check: null });
-    expect(listChecks(app, null)).toEqual([]);
+    expect(await listChecks(app, null)).toEqual([]);
   } finally { app.db.close(); }
 });
 
 it("关闭设计模块时原型转正不自动对照，也不产生挂钩警告", async () => {
-  const app = testApp(homeWith({ modules: { disabled: ["uidesign"] } }));
+  const app = await testApp(homeWith({ modules: { disabled: ["uidesign"] } }));
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   const open = vi.fn(async () => ({ error: "不应启动预览" }));
   setOpenProductionForTests(open);
   watchMigratedCompare();
   try {
     const at = "2026-12-12T00:00:00Z";
-    run(app.db, `insert into uidesign_protos(id,space_id,repo_space_id,title,request,created_by,carrier,branch,status,version,confirmed_version,created_at,updated_at,stage,stages)
+    await run(app.db, `insert into uidesign_protos(id,space_id,repo_space_id,title,request,created_by,carrier,branch,status,version,confirmed_version,created_at,updated_at,stage,stages)
       values(?,?,?,?,?,?,?,?,?,1,1,?,?,?,?)`, "udp-disabled", "personal", "personal", "示例原型", "迁移示例页面", "owner", "repo", "proto/example", "confirmed", at, at, "confirmed", "[]");
-    recordStage(app, "udp-disabled", "migrated", { kind: "host" }, { runId: "promotion", version: 1 });
+    await recordStage(app, "udp-disabled", "migrated", { kind: "host" }, { runId: "promotion", version: 1 });
     await new Promise<void>(resolve => setImmediate(resolve));
-    expect(getProto(app, "udp-disabled").stage).toBe("migrated");
+    expect((await getProto(app, "udp-disabled")).stage).toBe("migrated");
     expect(open).not.toHaveBeenCalled();
     expect(warn).not.toHaveBeenCalled();
-    expect(listChecks(app, null)).toEqual([]);
+    expect(await listChecks(app, null)).toEqual([]);
   } finally { setOpenProductionForTests(null); warn.mockRestore(); app.db.close(); }
 });
 
 it("关闭设计模块时假 ACP Agent 经 finish_task 仍能交付一项到 done", async () => {
   const home = homeWith({ modules: { disabled: ["uidesign"] } });
-  const app = testApp(home);
+  const app = await testApp(home);
   const toolLog = join(home, "fake-tools.jsonl");
   app.config.agents.profiles.push(agentProfileSchema.parse({ id: "fake", transport: "acp", command: process.execPath,
     args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "tasks", FAKE_ONE_PER_TURN: "1", FAKE_TOOL_LOG: toolLog }, idleTimeoutMs: 60000 }));
@@ -220,31 +220,31 @@ it("关闭设计模块时假 ACP Agent 经 finish_task 仍能交付一项到 don
   writeFileSync(join(repo, "refund.ts"), "export const refund = 0;\n");
   git("add", "-A");
   git("commit", "-q", "-m", "初始示例");
-  createSpace(app, { id: "sample-web", name: "示例前端", kind: "repo", rootPath: repo });
+  await createSpace(app, { id: "sample-web", name: "示例前端", kind: "repo", rootPath: repo });
   const server = await startServer(app, { port: 0, quiet: true });
   try {
-    const thread = createThread(app, { userId: "owner", channel: "web", spaceId: "sample-web" });
-    const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "sample-web", title: "交办", input: { conversationId: thread.id } });
-    const root = createRun(app, { userId: runUser(app, ask.id), kind: "code", spaceId: "sample-web", title: "示例退款", parentId: ask.id,
+    const thread = await createThread(app, { userId: "owner", channel: "web", spaceId: "sample-web" });
+    const ask = await createRun(app, { userId: "owner", kind: "ask", spaceId: "sample-web", title: "交办", input: { conversationId: thread.id } });
+    const root = await createRun(app, { userId: await runUser(app, ask.id), kind: "code", spaceId: "sample-web", title: "示例退款", parentId: ask.id,
       input: { task: "退款只按未发货的行计算", repos: ["sample-web"], taskMode: true } });
-    codeChainFor(app, root);
-    run(app.db, "update runs set status = 'running' where id = ?", root.id);
-    const out = await __testHandlers.get("code")!({ app, run: getRun(app, root.id), signal: new AbortController().signal,
-      event: (type, data) => addRunEvent(app, root.id, type, data), output: data => setRunOutput(app, root.id, data) });
-    setRunOutput(app, root.id, out ?? {});
+    await codeChainFor(app, root);
+    await run(app.db, "update runs set status = 'running' where id = ?", root.id);
+    const out = await __testHandlers.get("code")!({ app, run: await getRun(app, root.id), signal: new AbortController().signal,
+      event: (type, data) => dbLater(() => addRunEvent(app, root.id, type, data)), output: data => setRunOutput(app, root.id, data) });
+    await setRunOutput(app, root.id, out ?? {});
     const calls = readFileSync(toolLog, "utf8").trim().split("\n").map(line => JSON.parse(line));
     expect(calls.filter(call => call.name === "finish_task" && call.args.task === "T1")).toEqual([
       expect.objectContaining({ args: expect.objectContaining({ task: "T1" }), error: null }),
     ]);
-    expect(listTasks(app, root.id)[0]).toMatchObject({ seq: 1, state: "done" });
-    expect(listChecks(app, null)).toEqual([]);
-  } finally { releaseAll(); await server.close(); app.db.close(); }
+    expect((await listTasks(app, root.id))[0]).toMatchObject({ seq: 1, state: "done" });
+    expect(await listChecks(app, null)).toEqual([]);
+  } finally { await releaseAll(); await server.close(); app.db.close(); }
 }, 120_000);
 
-it("真实 CLI：lint 保持输出和退出码，modules disable / enable 改开关且保留模块设置", () => {
+it("真实 CLI：lint 保持输出和退出码，modules disable / enable 改开关且保留模块设置", async () => {
   const value = { lintOnFinish: false, compareOnMigrated: false };
   const home = homeWith({ uidesign: value });
-  testApp(home).db.close();
+  (await testApp(home)).db.close();
   const specDir = join(home, "library", "_uidesign", "example-shop");
   mkdirSync(specDir, { recursive: true });
   writeFileSync(join(specDir, "tokens.json"), JSON.stringify({ color: { text: "#111" } }));

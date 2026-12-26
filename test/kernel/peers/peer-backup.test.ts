@@ -18,8 +18,8 @@ describe("backing up another device by itself", async () => {
   const homeB = mkdtempSync(join(tmpdir(), "omem-bk-laptop-"));
   writeFileSync(join(homeA, "config.json"), JSON.stringify({ node: { id: "server" } }));
   writeFileSync(join(homeB, "config.json"), JSON.stringify({ node: { id: "laptop" } }));
-  const a = await boot(readyHome(homeA), { port: 0, quiet: true, background: false });
-  const b = await boot(readyHome(homeB), { port: 0, quiet: true, background: false });
+  const a = await boot(await readyHome(homeA), { port: 0, quiet: true, background: false });
+  const b = await boot(await readyHome(homeB), { port: 0, quiet: true, background: false });
   stopWorker();
   afterAll(async () => {
     await b.server.close();
@@ -29,15 +29,15 @@ describe("backing up another device by itself", async () => {
   const A = a.app;
   const B = b.app;
   A.config.token = "owner-server";
-  importText(A, "personal", { title: "报销制度", text: "差旅报销在出差结束后 30 天内提交。", kind: "doc" });
-  await addPeer(B, invite(A, { userId: "owner", url: A.baseUrl! }).code);
+  await importText(A, "personal", { title: "报销制度", text: "差旅报销在出差结束后 30 天内提交。", kind: "doc" });
+  await addPeer(B, (await invite(A, { userId: "owner", url: A.baseUrl! })).code);
   const dir = join(mkdtempSync(join(tmpdir(), "omem-bk-copy-")), "server-data");
 
-  it("is set per device, never into this instance's own data directory", () => {
-    expect(() => setBackup(B, { peer: "nobody", to: dir })).toThrow(/没有名为 nobody 的设备/);
-    expect(() => setBackup(B, { peer: "server", to: B.home })).toThrow(/自己的数据目录/);
-    expect(setBackup(B, { peer: "server", to: dir, everyHours: 6 })).toMatchObject({ peer: "server", everyHours: 6, parts: ["library", "files", "repos"] });
-    expect(listBackups(B)).toEqual([expect.objectContaining({ peer: "server", running: false, paired: true })]);
+  it("is set per device, never into this instance's own data directory", async () => {
+    await expect(() => setBackup(B, { peer: "nobody", to: dir })).rejects.toThrow(/没有名为 nobody 的设备/);
+    await expect(() => setBackup(B, { peer: "server", to: B.home })).rejects.toThrow(/自己的数据目录/);
+    expect(await setBackup(B, { peer: "server", to: dir, everyHours: 6 })).toMatchObject({ peer: "server", everyHours: 6, parts: ["library", "files", "repos"] });
+    expect(await listBackups(B)).toEqual([expect.objectContaining({ peer: "server", running: false, paired: true })]);
   });
 
   it.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("pulls into the directory when the device answers (the real pull, in a process of its own)", async () => {
@@ -56,7 +56,7 @@ describe("backing up another device by itself", async () => {
     expect(existsSync(fresh)).toBe(true);
     // The copy is a data directory of its own, holding the server's document.
     const copy = App.open(dir);
-    expect(all<{ title: string }>(copy.db, "select title from sources where kind = 'doc'").map((s) => s.title)).toContain("报销制度");
+    expect((await all<{ title: string }>(copy.db, "select title from sources where kind = 'doc'")).map((s) => s.title)).toContain("报销制度");
     copy.db.close();
     // Not due again for six hours: the schedule's look does nothing.
     let pulls = 0;
@@ -69,16 +69,16 @@ describe("backing up another device by itself", async () => {
     const { existsSync } = await import("node:fs");
     const { openSqliteFile, sqliteExec } = await import("../../../src/core/db.ts");
     const old = openSqliteFile(join(dir, "omem.db"));
-    sqliteExec(old, "pragma user_version = 291");
+    await sqliteExec(old, "pragma user_version = 291");
     old.close();
     const r = await runBackup(B, "server");
     expect(r, r.problem).toMatchObject({ ran: true, summary: expect.stringContaining("第 291 版") });
     expect(r.problem).toBeUndefined();
     expect(existsSync(join(dir, "omem.db.v291"))).toBe(true);
     const copy = App.open(dir);
-    expect(all<{ title: string }>(copy.db, "select title from sources where kind = 'doc'").map((s) => s.title)).toContain("报销制度");
+    expect((await all<{ title: string }>(copy.db, "select title from sources where kind = 'doc'")).map((s) => s.title)).toContain("报销制度");
     copy.db.close();
-    expect(all<{ title: string }>(B.db, "select title from notifications where title like '%重新拉了一份'")).toHaveLength(1);
+    expect(await all<{ title: string }>(B.db, "select title from notifications where title like '%重新拉了一份'")).toHaveLength(1);
     // The next one is an ordinary pull again.
     expect((await runBackup(B, "server")).summary).not.toContain("291");
     expect(existsSync(join(dir, "omem.db.v291-2"))).toBe(false);
@@ -90,17 +90,17 @@ describe("backing up another device by itself", async () => {
     expect(newerThanHere(SCHEMA_VERSION)).toBe("");
     const said = newerThanHere(SCHEMA_VERSION + 2);
     expect(said).toContain(`只到第 ${SCHEMA_VERSION} 版`);
-    const told = () => all(B.db, "select id from notifications where title like '%备份不全%'").length;
+    const told = async () => (await all(B.db, "select id from notifications where title like '%备份不全%'")).length;
     setBackupPullerForTests(async () => ({ ok: true, output: `${said}\n合并完成（…）` }));
     expect(await runBackup(B, "server")).toMatchObject({ ran: true, behind: said, summary: expect.stringContaining("这次没带上") });
     await runBackup(B, "server");
-    expect(told()).toBe(1);
+    expect(await told()).toBe(1);
     setBackupPullerForTests(async () => ({ ok: true, output: "合并完成（…）" }));
     expect((await runBackup(B, "server")).behind).toBeUndefined();
   });
 
   it("a device that is away is only noted, and tried again at the next look", async () => {
-    setBackup(B, { peer: "server", to: dir, everyHours: 1 });
+    await setBackup(B, { peer: "server", to: dir, everyHours: 1 });
     B.db.prepare("delete from kv where key = 'peer_backup:server'").run();
     let pulls = 0;
     setBackupPullerForTests(async () => (pulls++, { ok: true, output: "材料 新增 1\n合并完成（…）" }));
@@ -111,24 +111,24 @@ describe("backing up another device by itself", async () => {
     writeFileSync(file, JSON.stringify((JSON.parse(saved) as object[]).map((p) => ({ ...p, url: "http://127.0.0.1:9", urls: ["http://127.0.0.1:9"] }))));
     await backupTick(B);
     expect(pulls).toBe(0);
-    expect(listBackups(B)[0]).toMatchObject({ away: true, problem: expect.any(String) });
-    expect(listBackups(B)[0].okAt).toBeUndefined();
+    expect((await listBackups(B))[0]).toMatchObject({ away: true, problem: expect.any(String) });
+    expect((await listBackups(B))[0].okAt).toBeUndefined();
     // Back in the evening: the next look pulls.
     writeFileSync(file, saved);
     await backupTick(B);
     expect(pulls).toBe(1);
-    expect(listBackups(B)[0]).toMatchObject({ summary: expect.stringContaining("材料 新增 1") });
-    expect(listBackups(B)[0].problem).toBeUndefined();
-    removeBackup(B, "server");
-    expect(listBackups(B)).toEqual([]);
+    expect((await listBackups(B))[0]).toMatchObject({ summary: expect.stringContaining("材料 新增 1") });
+    expect((await listBackups(B))[0].problem).toBeUndefined();
+    await removeBackup(B, "server");
+    expect(await listBackups(B)).toEqual([]);
   }, 60_000);
 
   it("tells the owner after three pulls in a row that failed, once, and leaves the device alone for longer each time", async () => {
     const { backupHoldOff } = await import("../../../src/kernel/peers/peer-backup.ts");
-    setBackup(B, { peer: "server", to: dir, everyHours: 1 });
+    await setBackup(B, { peer: "server", to: dir, everyHours: 1 });
     B.db.prepare("delete from kv where key = 'peer_backup:server'").run();
     const notices = () => all<{ title: string; body: string }>(B.db, "select title, body from notifications where title like 'server 的备份%' order by rowid");
-    const before = notices().length;
+    const before = (await notices()).length;
     // The laptop has no Feishu bot; the server has: the notice goes out from there too.
     setPushChannel(A, "lark", true);
     const sent = () => all<{ title: string; body: string }>(A.db, "select title, body from notifications where title like 'server 的备份%' order by rowid");
@@ -140,29 +140,29 @@ describe("backing up another device by itself", async () => {
       B.db.prepare("update kv set value = ? where key = 'peer_backup:server'").run(JSON.stringify({ ...s, triedAt: new Date(Date.now() - 7 * 3600_000).toISOString() }));
     };
     await backupTick(B);
-    expect(listBackups(B)[0]).toMatchObject({ fails: 1, away: false, problem: expect.stringContaining("没再收到数据") });
+    expect((await listBackups(B))[0]).toMatchObject({ fails: 1, away: false, problem: expect.stringContaining("没再收到数据") });
     // Twenty minutes have not passed: the next look does not have the device make another snapshot.
     await backupTick(B);
     expect(pulls).toBe(1);
-    expect(all(B.db, "select id from incidents where code='backup-failed'")).toHaveLength(1);
+    expect(await all(B.db, "select id from incidents where code='backup-failed'")).toHaveLength(1);
     later();
     await backupTick(B);
-    expect(notices().length).toBe(before);
+    expect((await notices()).length).toBe(before);
     later();
     await backupTick(B);
-    expect(listBackups(B)[0]).toMatchObject({ fails: 3 });
-    expect(notices().slice(before)).toEqual([expect.objectContaining({ title: "server 的备份连续 3 次没拉下来", body: expect.stringContaining("没再收到数据") })]);
-    await vi.waitFor(() => expect(sent()).toEqual([expect.objectContaining({ title: "server 的备份连续 3 次没拉下来（laptop 上的备份）", body: expect.stringContaining("没再收到数据") })]));
+    expect((await listBackups(B))[0]).toMatchObject({ fails: 3 });
+    expect((await notices()).slice(before)).toEqual([expect.objectContaining({ title: "server 的备份连续 3 次没拉下来", body: expect.stringContaining("没再收到数据") })]);
+    await vi.waitFor(async () => expect(await sent()).toEqual([expect.objectContaining({ title: "server 的备份连续 3 次没拉下来（laptop 上的备份）", body: expect.stringContaining("没再收到数据") })]));
     // A device that cannot push says so, and nothing is stored there.
     setPushChannel(A, "lark", false);
     const { runPeerCommand } = await import("../../../src/kernel/peers/peer-exec.ts");
     expect(await runPeerCommand(A, "backup-alert", { from: "laptop", title: "server 的备份一直没成功" })).toEqual({ pushed: false });
-    expect(sent().length).toBe(1);
+    expect((await sent()).length).toBe(1);
     // Told once: the fourth failure says nothing new.
     later();
     await backupTick(B);
     expect(pulls).toBe(4);
-    expect(notices().length).toBe(before + 1);
+    expect((await notices()).length).toBe(before + 1);
     // 20 minutes, 40, 80 … six hours at most; a device that was only away is looked for at every look.
     const at = Date.parse("2026-11-14T00:00:00.000Z");
     const tried = { triedAt: new Date(at).toISOString() };
@@ -177,9 +177,9 @@ describe("backing up another device by itself", async () => {
     setBackupPullerForTests(async () => ({ ok: true, output: "合并完成（…）" }));
     later();
     await backupTick(B);
-    expect(listBackups(B)[0].fails).toBeUndefined();
-    expect(listBackups(B)[0].problem).toBeUndefined();
-    removeBackup(B, "server");
+    expect((await listBackups(B))[0].fails).toBeUndefined();
+    expect((await listBackups(B))[0].problem).toBeUndefined();
+    await removeBackup(B, "server");
   }, 60_000);
 });
 

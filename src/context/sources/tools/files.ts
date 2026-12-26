@@ -17,10 +17,10 @@ export function registerSourceNoteTools() {
     handler: async (ctx, a) => {
       const id = await resolveSource(ctx, a.source);
       await requireReadable(ctx.app, ctx.userId, id);
-      const s = getSource(ctx.app, id);
-      inScope(ctx, s.spaceId, "材料", "sources.edit");
+      const s = await getSource(ctx.app, id);
+      await inScope(ctx, s.spaceId, "材料", "sources.edit");
       if (s.kind !== "image") throw new HttpError(400, "只能为图片材料补充描述");
-      const head = sourceText(ctx.app, id).split("\n")[0];
+      const head = (await sourceText(ctx.app, id)).split("\n")[0];
       await bringIn(ctx.app, { spaceId: s.spaceId, kind: s.kind, uri: s.uri, title: s.title, mime: s.mime, meta: { ...s.meta, describedAt: new Date().toISOString() }, text: `${head}\n\n${a.description.trim()}` }, { userId: ctx.userId });
       return `已为 ${s.uri} 补充描述`;
     },
@@ -33,7 +33,7 @@ export function registerSourceNoteTools() {
     writes: { output: "work-file", kind: "document", label: "工作文件", text: a => a.text, target: () => "" },
     schema: z.object({ title: z.string().optional(), text: z.string(), space: z.string().optional() }),
     handler: async (ctx, a) => {
-      const r = await bringText(ctx.app, writeSpace(ctx, a.space, "sources.edit"), { title: a.title, text: a.text }, { userId: ctx.userId });
+      const r = await bringText(ctx.app, await writeSpace(ctx, a.space, "sources.edit"), { title: a.title, text: a.text }, { userId: ctx.userId });
       return `已保存为材料 ${r.id}`;
     },
   });
@@ -48,16 +48,16 @@ export function registerSourceImportTools() {
     schema: z.object({ source: z.string().min(2), path: z.string().trim().min(1).max(200).optional(), space: z.string().optional(), why: z.string().trim().min(2).max(200) }),
     handler: async (ctx, a) => {
       const id = a.source.replace(/^src:/, "").split("#")[0];
-      const s = getSource(ctx.app, id);
+      const s = await getSource(ctx.app, id);
       if (s.kind !== "work") throw new HttpError(400, "只能挪工作文件");
-      const from = writeSpace(ctx, s.spaceId, "sources.edit");
-      const to = writeSpace(ctx, a.space ?? s.spaceId, "sources.edit");
+      const from = await writeSpace(ctx, s.spaceId, "sources.edit");
+      const to = await writeSpace(ctx, a.space ?? s.spaceId, "sources.edit");
       if (!a.path && to === from) throw new HttpError(400, "给 path 或 space：没有要改的");
       const { moveWorkFile, requireOpenWork, workUri } = await import("../work.ts");
       // Not out of a subclass that is off, nor into one (src/kernel/modules/context-classes.ts).
-      requireOpenWork(ctx.app, s.uri);
-      if (a.path) requireOpenWork(ctx.app, workUri(a.path));
-      const r = moveWorkFile(ctx.app, id, to, a.why, "manual", a.path);
+      await requireOpenWork(ctx.app, s.uri);
+      if (a.path) await requireOpenWork(ctx.app, workUri(a.path));
+      const r = await moveWorkFile(ctx.app, id, to, a.why, "manual", a.path);
       return `已挪到空间 ${r.spaceId} 的 ${r.uri.replace(/^work\//, "")}（src:${r.id}）`;
     },
   });
@@ -69,7 +69,7 @@ export function registerSourceImportTools() {
     write: true,
     schema: z.object({ url: z.string().url(), space: z.string().optional(), depth: z.number().int().min(0).max(5).optional() }),
     handler: async (ctx, a) => {
-      const r = await importUrl(ctx.app, writeSpace(ctx, a.space, "sources.edit"), a.url, { depth: a.depth, user: ctx.userId });
+      const r = await importUrl(ctx.app, await writeSpace(ctx, a.space, "sources.edit"), a.url, { depth: a.depth, user: ctx.userId });
       const linked = r.related?.length ? `；链接的文档新增或更新 ${r.related.length} 篇：${r.related.join("、")}` : "";
       const missing = r.missing?.length ? `；读不到 ${r.missing.length} 篇：${r.missing.map((m) => m.title || m.url).join("、")}` : "";
       return `已保存材料 ${r.id}（${r.status}）${linked}${missing}`;

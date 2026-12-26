@@ -9,13 +9,13 @@ export const data: Partial<ModuleManifest> = {
   },
   schedules: [
     { id: "memory-review", kind: "memory-review", cron: "20 * * * *", enabled: true, label: "复核新写入的记忆：保留、改写或撤回（可配置成与写入不同的模型；一个空间攒够一批、或等满设定的小时数才复核，没有新记忆时什么都不做）",
-      run: app => bound.scheduleMemoryReview!(app),
+      run: async app => await bound.scheduleMemoryReview!(app),
     },
     { id: "memory-organize", kind: "memory-organize", cron: "50 */2 * * *", enabled: true, label: "整理记忆目录：把还没归档的记忆放进目录，每周看一遍目录结构（拆、并、改名、补说明；没有新记忆时什么都不做）",
-      run: app => bound.scheduleMemoryOrganize!(app),
+      run: async app => await bound.scheduleMemoryOrganize!(app),
     },
     { id: "dream", kind: "dream", cron: "30 3 * * *", enabled: true, label: "每晚整理记忆与页面：合并重复和存量整理写下的经验记忆、处理冲突与过期、按不足信号补漏（第一次只看最近 7 天；没有新的记忆、事项和对话时不做，变化不多时攒几晚再做）",
-      run: app => bound.scheduleDream!(app),
+      run: async app => await bound.scheduleDream!(app),
     },
   ],
   pull: {

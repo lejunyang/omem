@@ -10,7 +10,7 @@ import { remember } from "../../../src/context/memory/store.ts";
 import { saveProbe } from "../../../src/loops/improve/probe.ts";
 import { testApp } from "../../helpers.ts";
 
-const app = testApp();
+const app = await testApp();
 app.baseUrl = "http://127.0.0.1:1";
 afterAll(() => app.db.close());
 
@@ -39,13 +39,13 @@ describe("read-only peer commands: agents, search, prompt, ide", () => {
     await expect(call("agent-upgrade", { id: "nothing-like-this" })).rejects.toThrow(/不是目录里带 npm 包的后端/);
     // Settings → AI uses the same checks: no adapter block for a backend without an installed catalog package.
     const adapter = await import("../../../src/kernel/agent/backends/adapter.ts");
-    expect(adapter.hasAdapter(app, "cursor")).toBe(false);
-    expect(adapter.hasAdapter(app, "doubao")).toBe(false);
+    expect(await adapter.hasAdapter(app, "cursor")).toBe(false);
+    expect(await adapter.hasAdapter(app, "doubao")).toBe(false);
     await expect(adapter.upgradeAdapter(app, "doubao")).rejects.toThrow(/不是目录里带 npm 包的后端/);
   });
 
   it("search returns the hits the agents' tool would see, with where they come from", async () => {
-    upsertSource(app, { spaceId: "personal", kind: "doc", uri: "lark:refund", title: "退款方案", text: "# 退款规则\n退款金额按已发货行计算，不含运费。\n".repeat(60) });
+    await upsertSource(app, { spaceId: "personal", kind: "doc", uri: "lark:refund", title: "退款方案", text: "# 退款规则\n退款金额按已发货行计算，不含运费。\n".repeat(60) });
     const hits = await call("search", { query: "退款金额", limit: 5 });
     expect(hits.length).toBeGreaterThan(0);
     expect(hits[0]).toMatchObject({ type: "chunk", title: "退款方案", uri: "lark:refund", kind: "doc", space: "personal" });
@@ -58,7 +58,7 @@ describe("read-only peer commands: agents, search, prompt, ide", () => {
 
   it("prompt shows the standing instructions without the tool token or MCP access", async () => {
     app.config.memory.review.enabled = false;
-    remember(app, { spaceId: "personal", kind: "preference", subject: "称呼", content: "称呼本人为老板。", createdBy: "user", userId: "owner" });
+    await remember(app, { spaceId: "personal", kind: "preference", subject: "称呼", content: "称呼本人为老板。", createdBy: "user", userId: "owner" });
     const r = await call("prompt", { space: "personal" });
     expect(r.actor).toEqual({ role: "assistant" });
     expect(r.system).toContain("# 角色：");
@@ -94,7 +94,7 @@ describe("read-only peer commands: agents, search, prompt, ide", () => {
     expect(adapterPackage({ command: "npx", args: ["-y", "@vendor/fake-acp@1.2.3", "--flag"] })).toEqual({ name: "@vendor/fake-acp", version: null, via: "npx" });
 
     app.config.agents.profiles = [agentProfileSchema.parse({ id: "fake-acp", transport: "acp", command: bin, args: [], model: "m1", effort: "low" })];
-    saveProbe(app, "fake-acp", { at: "2026-10-30T00:00:00.000Z", agent: "fake", models: ["m1", "m2"], efforts: ["low", "high"] });
+    await saveProbe(app, "fake-acp", { at: "2026-10-30T00:00:00.000Z", agent: "fake", models: ["m1", "m2"], efforts: ["low", "high"] });
     const list = await call("agents");
     expect(list.map((x: { id: string }) => x.id)).toEqual(expect.arrayContaining(["codex", "claude", "doubao", "fake-acp"]));
     const fake = list.find((x: { id: string }) => x.id === "fake-acp");
@@ -143,8 +143,8 @@ describe("read-only peer commands: agents, search, prompt, ide", () => {
 describe("schedule-set", () => {
   it("turns an existing schedule on or off and nothing else", async () => {
     const { ensureDefaultSchedules, listSchedules } = await import("../../../src/kernel/runs/scheduler.ts");
-    ensureDefaultSchedules(app);
-    const before = listSchedules(app).find((s) => s.id === "dream")!;
+    await ensureDefaultSchedules(app);
+    const before = (await listSchedules(app)).find((s) => s.id === "dream")!;
     const off = await call("schedule-set", { id: "dream", enabled: false });
     expect(off).toMatchObject({ id: "dream", enabled: false, cron: before.cron });
     expect((await call("schedule-set", { id: "dream", enabled: true })).enabled).toBe(true);

@@ -13,15 +13,15 @@ import { ledger, stageDrivers } from "../../../../src/loops/flows/ports/ledger-p
 import "../../../../src/app/module-code.ts";
 
 const drivers = () => stageDrivers().map((x) => [x.kind, x.order]);
-const runTrial = (app: Parameters<typeof getRun>[0], id: string) =>
-  __testHandlers.get("study-trial")!({ app, run: getRun(app, id), signal: new AbortController().signal, event: () => {}, output: () => {} });
+const runTrial = async (app: Parameters<typeof getRun>[0], id: string) =>
+  __testHandlers.get("study-trial")!({ app, run: await getRun(app, id), signal: new AbortController().signal, event: () => {}, output: () => {} });
 
 /** A flow started while the studies are off. Opening a data directory works the enabled set out again: switch it off after that. */
 async function withoutStudies(stages: object[]) {
-  const app = appFor();
+  const app = await appFor();
   setDisabledModules(["studies"]);
-  const item = upsertItem(app, undefined, { title: "示例商城退款", detail: "按行退款", spaceId: "personal" }, "user");
-  saveFlow(app, yaml(stages), "user");
+  const item = await upsertItem(app, undefined, { title: "示例商城退款", detail: "按行退款", spaceId: "personal" }, "user");
+  await saveFlow(app, yaml(stages), "user");
   await startFlow(app, item.id, "demo", owner);
   return { app, item, s: (id: string) => getStage(app, item.id, id) };
 }
@@ -48,14 +48,14 @@ describe("研究的阶段和台账经扩展点登记", () => {
 
   it("研究开着时试验阶段、定方向阶段和以前一样", async () => {
     const trials = await setup([stage("try", { by: { object: "trials" } })]);
-    expect(trials.s("try").state).toBe("done");
-    expect(stageLog(trials.app, trials.item.id).some((l) => l.note === "没有要做的试验")).toBe(true);
+    expect((await trials.s("try")).state).toBe("done");
+    expect((await stageLog(trials.app, trials.item.id)).some((l) => l.note === "没有要做的试验")).toBe(true);
     const plan = await setup([stage("plan", { tools: ["propose_directions"] }), stage("try", { by: { object: "trials" } })]);
-    expect(plan.s("plan").state).toBe("doing");
-    const task = String(getRun(plan.app, plan.s("plan").control.runId!).input.task);
+    expect((await plan.s("plan")).state).toBe("doing");
+    const task = String((await getRun(plan.app, (await plan.s("plan")).control.runId!)).input.task);
     expect(task).toContain("## 功能清单");
     expect(task).toContain("## 可以用的执行环境");
-    expect(flowView(plan.app, plan.item.id).flow).toMatchObject({ study: true, idleRounds: 0 });
+    expect((await flowView(plan.app, plan.item.id)).flow).toMatchObject({ study: true, idleRounds: 0 });
   });
 
   it.each([
@@ -64,34 +64,34 @@ describe("研究的阶段和台账经扩展点登记", () => {
     ["定方向", { tools: ["propose_directions"] }],
   ])("研究关掉时%s阶段 blocked、写明研究功能不可用，不建运行，流程照样能看、能停", async (_name, extra) => {
     const { app, item, s } = await withoutStudies([stage("a", extra)]);
-    expect(s("a")).toMatchObject({ state: "blocked", waitingOn: "owner", note: "无法开始：研究功能不可用" });
-    expect(all(app.db, "select id from runs where kind in ('flow-stage','study-trial')")).toEqual([]);
-    const view = flowView(app, item.id);
+    expect(await s("a")).toMatchObject({ state: "blocked", waitingOn: "owner", note: "无法开始：研究功能不可用" });
+    expect(await all(app.db, "select id from runs where kind in ('flow-stage','study-trial')")).toEqual([]);
+    const view = await flowView(app, item.id);
     expect(view.flow).toMatchObject({ study: false, idleRounds: 0 });
     expect(view.supervisor).toBeNull();
     // Its result still cannot be handed in by stage_report.
     await expect(reportStage(app, item.id, "a", { state: "done", note: "做完了", evidence: [] }, owner)).rejects.toThrow("研究方向和试验由专门的工具交结果");
     await stopFlow(app, item.id, "owner");
-    expect(itemFlow(app, item.id)!.endedAt).toBeTruthy();
+    expect((await itemFlow(app, item.id))!.endedAt).toBeTruthy();
   });
 
   it("研究关掉时本人可以直接把这一段点做完", async () => {
     const { app, item, s } = await withoutStudies([stage("a", { by: { object: "fixes" } }), stage("b", { by: "owner" })]);
     await ownerAction(app, item.id, "a", "done", "先不改了", "owner");
-    expect(s("a")).toMatchObject({ state: "done", note: "先不改了" });
+    expect(await s("a")).toMatchObject({ state: "done", note: "先不改了" });
   });
 
   it("研究关掉后，做到一半的试验阶段下一步 blocked，之前排上的试验运行开始前也 blocked", async () => {
     const { app, item, s } = await withoutStudies([stage("a", { by: { object: "trials" } })]);
     // As if it had started while the studies were on, with a trial's run queued.
-    const r = createRun(app, { kind: "study-trial", spaceId: "personal", userId: "owner", title: "试验",
-      input: { itemId: item.id, flowStartedAt: itemFlow(app, item.id)!.startedAt, stageId: "a", trialId: "st-none" } });
-    changeStage(app, item.id, "a", "doing", { waitingOn: null, control: { runId: r.id } }, owner, "按确认的方向逐个去试");
+    const r = await createRun(app, { kind: "study-trial", spaceId: "personal", userId: "owner", title: "试验",
+      input: { itemId: item.id, flowStartedAt: (await itemFlow(app, item.id))!.startedAt, stageId: "a", trialId: "st-none" } });
+    await changeStage(app, item.id, "a", "doing", { waitingOn: null, control: { runId: r.id } }, owner, "按确认的方向逐个去试");
     await expect(runTrial(app, r.id)).resolves.toMatchObject({ quiet: true });
-    expect(s("a")).toMatchObject({ state: "blocked", waitingOn: "owner", note: "无法开始：研究功能不可用" });
-    changeStage(app, item.id, "a", "doing", { waitingOn: null, control: {} }, owner, "按确认的方向逐个去试");
+    expect(await s("a")).toMatchObject({ state: "blocked", waitingOn: "owner", note: "无法开始：研究功能不可用" });
+    await changeStage(app, item.id, "a", "doing", { waitingOn: null, control: {} }, owner, "按确认的方向逐个去试");
     await advanceNow(app, item.id, "研究关掉以后");
-    expect(s("a")).toMatchObject({ state: "blocked", waitingOn: "owner", note: "无法开始：研究功能不可用" });
+    expect(await s("a")).toMatchObject({ state: "blocked", waitingOn: "owner", note: "无法开始：研究功能不可用" });
   });
 
   it("同一种阶段登记两次只用第一次的", () => {

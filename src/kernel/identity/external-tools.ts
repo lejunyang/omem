@@ -39,14 +39,14 @@ const header = (req: FastifyRequest, name: string) => {
 };
 
 /** Who is calling the tool routes with a person's credential, or null when the request has none of those. */
-export function externalCaller(app: App, req: FastifyRequest): PeerAgentScope | null {
+export async function externalCaller(app: App, req: FastifyRequest): Promise<PeerAgentScope | null> {
   if (!bearerToken(req)) return null;
-  const auth = resolveAuth(app, req);
+  const auth = await resolveAuth(app, req);
   if (!auth || auth.via !== "token") return null;
-  const u = findUser(app, auth.userId);
+  const u = await findUser(app, auth.userId);
   if (!u || u.disabledAt) throw new HttpError(403, "这个 omem 账号已停用");
   if (u.status === "pending") throw new HttpError(403, `你的 omem 账号（${u.name}）在等 omem 的主人批准，批准后重试`);
-  if (u.id !== OWNER && !can(app, u.id, "tools.external")) throw new HttpError(403, "你的角色不能在自己的电脑上用 omem 工具（需要“tools.external”权限，请联系 omem 的主人）");
+  if (u.id !== OWNER && !await can(app, u.id, "tools.external")) throw new HttpError(403, "你的角色不能在自己的电脑上用 omem 工具（需要“tools.external”权限，请联系 omem 的主人）");
   const caller = header(req, CLIENT_HEADERS.client) ?? "remote";
   const spaces = header(req, CLIENT_HEADERS.spaces)
     ?.split(",")

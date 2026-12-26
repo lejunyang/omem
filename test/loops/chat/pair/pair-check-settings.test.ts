@@ -5,7 +5,7 @@ import { runCommand } from "../../../../src/loops/chat/commands.ts";
 import { createThread, getThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { testApp } from "../../../helpers.ts";
 
-const apps: ReturnType<typeof testApp>[] = [];
+const apps: Awaited<ReturnType<typeof testApp>>[] = [];
 afterEach(() => { for (const app of apps.splice(0)) app.db.close(); });
 it("defaults checks off and validates budgets, length and channels", () => {
   expect(configSchema.parse({}).pairing).toMatchObject({ preset: "off", check: {
@@ -51,19 +51,19 @@ it.each([[false, false], [true, false], [true, true], [false, true]])(
     }
   });
 it("check commands retain the prior delivery and presets affect both switches", async () => {
-  const app = testApp(); apps.push(app);
-  const thread = createThread(app, { userId: "owner", spaceId: "personal", channel: "web" });
-  const command = (text: string) => runCommand(app, getThread(app, thread.id), text, { text, channel: "web", userId: "owner" });
+  const app = await testApp(); apps.push(app);
+  const thread = await createThread(app, { userId: "owner", spaceId: "personal", channel: "web" });
+  const command = async (text: string) => runCommand(app, await getThread(app, thread.id), text, { text, channel: "web", userId: "owner" });
   await command("/pair 检查 先拦");
-  expect(getThread(app, thread.id).settings.pairing).toEqual({ check: { enabled: true, deliver: "hold" } });
+  expect((await getThread(app, thread.id)).settings.pairing).toEqual({ check: { enabled: true, deliver: "hold" } });
   await command("/pair 检查");
-  expect(getThread(app, thread.id).settings.pairing?.check?.deliver).toBe("hold");
+  expect((await getThread(app, thread.id)).settings.pairing?.check?.deliver).toBe("hold");
   await command("/pair 稳");
-  expect(getThread(app, thread.id).settings.pairing).toMatchObject({ scout: { enabled: true }, check: { enabled: true } });
+  expect((await getThread(app, thread.id)).settings.pairing).toMatchObject({ scout: { enabled: true }, check: { enabled: true } });
   await command("/pair 省");
-  expect(getThread(app, thread.id).settings.pairing).toMatchObject({ scout: { enabled: true }, check: { enabled: false } });
+  expect((await getThread(app, thread.id)).settings.pairing).toMatchObject({ scout: { enabled: true }, check: { enabled: false } });
   await command("/pair 检查 先发后补");
   expect(await command("/pair")).toContain("检查 · 先发后补");
   await command("/pair 关");
-  expect(getThread(app, thread.id).settings.pairing).toMatchObject({ scout: { enabled: false }, check: { enabled: false } });
+  expect((await getThread(app, thread.id)).settings.pairing).toMatchObject({ scout: { enabled: false }, check: { enabled: false } });
 });

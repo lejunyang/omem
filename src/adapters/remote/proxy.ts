@@ -1,3 +1,4 @@
+import { dbTurn, dbTurnAtFirstQuery } from "../../core/db.ts";
 import { randomBytes } from "node:crypto";
 import { request, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { Socket } from "node:net";
@@ -12,7 +13,7 @@ import { grantEndReason } from "./grants.ts";
 
 export const REMOTE_BASE = "/remote";
 const VIEWER_COOKIE = "omem_remote_session";
-type Access = ReturnType<typeof viewerAccess>;
+type Access = Awaited<ReturnType<typeof viewerAccess>>;
 type Ticket = Access & { id: string; userId: string };
 const tickets = new WeakMap<App, Map<string, Ticket>>();
 
@@ -67,7 +68,7 @@ function operatingViewer(primary: Assist, grant: string) {
   } };
 }
 
-function route(app: App, req: IncomingMessage) {
+async function route(app: App, req: IncomingMessage) {
   const match = /^\/remote\/([\w-]+)([/?].*)?$/.exec(req.url ?? "");
   if (!match || !sameOrigin(req)) return 401 as const;
   const [, id, path = "/"] = match;
@@ -78,20 +79,20 @@ function route(app: App, req: IncomingMessage) {
     if (!ticket || ticket.id !== id) return 401 as const;
     userId = ticket.userId;
   } else if (req.headers.authorization) {
-    if (!req.headers.authorization.startsWith("Bearer ") || userForToken(app, req.headers.authorization.slice(7)) !== OWNER) return 401 as const;
+    if (!req.headers.authorization.startsWith("Bearer ") || await userForToken(app, req.headers.authorization.slice(7)) !== OWNER) return 401 as const;
     userId = OWNER;
   } else {
     if (jar[SESSION_COOKIE] || app.config.token || !trustedLocal(req, req.socket.remoteAddress ?? "", { refuseProxied: app.config.auth.enabled })) return 401 as const;
     userId = OWNER;
   }
-  const current = () => {
+  const current = async () => {
     try {
-      const access = viewerAccess(app, getSession(id), userId);
+      const access = await viewerAccess(app, getSession(id), userId);
       if (ticket && (access.mode !== ticket.mode || access.grantId !== ticket.grantId)) return null;
       return access;
     } catch { return null; }
   };
-  const access = current();
+  const access = await current();
   if (!access) return 404 as const;
   const session = getSession(id);
   let upstreamPath = path;
@@ -115,28 +116,28 @@ function route(app: App, req: IncomingMessage) {
   return { id, userId, path, upstreamPath, assist, session, access, current };
 }
 
-type Route = Exclude<ReturnType<typeof route>, number>;
+type Route = Exclude<Awaited<ReturnType<typeof route>>, number>;
 /** Wake even a silent connection when a grant ends, changes mode, or its member is disabled. */
-function watch(app: App, r: Route, close: () => void) {
+async function watch(app: App, r: Route, close: () => unknown) {
   let timer: NodeJS.Timeout | undefined;
-  const check = () => {
+  const check = async () => {
     clearTimeout(timer);
-    const access = r.current();
-    if (!access) return close();
+    const access = await r.current();
+    if (!access) return await close();
     if (access.expiresAt) timer = setTimeout(check, Math.min(2_147_483_647, Math.max(1, Date.parse(access.expiresAt) - Date.now())));
   };
-  const session = (id: string) => { if (id === r.id) check(); };
-  const member = (id: string) => { if (id === r.userId) check(); };
+  const session = (id: string) => dbTurnAtFirstQuery(async () => { if (id === r.id) await check(); });
+  const member = (id: string) => dbTurnAtFirstQuery(async () => { if (id === r.userId) await check(); });
   app.events.on("remote-access", session).on("member-access", member);
-  check();
+  await check();
   return () => {
     clearTimeout(timer);
     app.events.off("remote-access", session).off("member-access", member);
   };
 }
 
-export function proxyHttp(app: App, req: IncomingMessage, res: ServerResponse) {
-  const r = route(app, req);
+export async function proxyHttp(app: App, req: IncomingMessage, res: ServerResponse) {
+  const r = await route(app, req);
   if (typeof r === "number") { res.writeHead(r); res.end(); return; }
   if (r.path.startsWith("?")) {
     res.writeHead(302, { location: `/remote/${r.id}/${r.path}` });
@@ -145,15 +146,15 @@ export function proxyHttp(app: App, req: IncomingMessage, res: ServerResponse) {
   }
   const port = r.assist.port;
   const up = request({ hostname: "127.0.0.1", port, socketPath: r.assist.socketPath, path: r.upstreamPath, method: req.method,
-    headers: { accept: req.headers.accept ?? "*/*" } }, response => {
-    if (!r.current()) { response.destroy(); res.destroy(); return; }
+    headers: { accept: req.headers.accept ?? "*/*" } }, async response => {
+    if (!await r.current()) { response.destroy(); res.destroy(); return; }
     res.writeHead(response.statusCode ?? 502, { ...response.headers, "cache-control": "no-store", "referrer-policy": "no-referrer" });
-    pipeline(response, new Transform({ transform(chunk, _, cb) {
-      if (r.current()) cb(null, chunk);
+    pipeline(response, new Transform({ async transform(chunk, _, cb) {
+      if (await r.current()) cb(null, chunk);
       else cb(new Error("授权已结束"));
     } }), res, () => {});
   });
-  const unwatch = watch(app, r, () => { up.destroy(); res.destroy(); });
+  const unwatch = await watch(app, r, () => { up.destroy(); res.destroy(); });
   res.once("close", () => { unwatch(); up.destroy(); });
   up.on("error", () => { if (res.headersSent) res.destroy(); else { res.writeHead(502); res.end(); } });
   up.end();
@@ -172,9 +173,9 @@ function pictureRequest(data: RawData) {
 
 export function attachRemoteUpgrade(app: App, server: Server) {
   const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false });
-  server.on("upgrade", (req: IncomingMessage, socket: Socket, head: Buffer) => {
+  server.on("upgrade", (req: IncomingMessage, socket: Socket, head: Buffer) => dbTurn(async () => {
     if (!req.url?.startsWith("/remote/")) return;
-    const r = route(app, req);
+    const r = await route(app, req);
     if (typeof r === "number" || r.upstreamPath.split("?")[0] !== "/ws") return void socket.end("HTTP/1.1 401 Unauthorized\r\n\r\n");
     wss.handleUpgrade(req, socket, head, async client => {
       client.pause();
@@ -183,16 +184,16 @@ export function attachRemoteUpgrade(app: App, server: Server) {
         ? operatingViewer(primary, r.access.grantId) : null;
       let up: WebSocket | undefined;
       const connection = { userId: r.userId, mode: r.access.mode };
-      const close = () => {
+      const close = () => dbTurn(async () => {
         if (client.readyState !== WebSocket.OPEN) return;
-        const reason = r.access.grantId && grantEndReason(app, r.access.grantId);
+        const reason = r.access.grantId && await grantEndReason(app, r.access.grantId);
         if (reason) {
           client.resume();
           client.close(1008, reason);
         } else client.terminate();
         up?.terminate();
-      };
-      const unwatch = watch(app, r, close);
+      });
+      const unwatch = await watch(app, r, close);
       primary.proc.once("exit", close);
       client.on("error", close).once("close", () => {
         primary.proc.off("exit", close);
@@ -205,39 +206,39 @@ export function attachRemoteUpgrade(app: App, server: Server) {
       let endpoint = primary;
       if (operator) {
         try { endpoint = await operator.ready; } catch { return close(); }
-        if (client.readyState !== WebSocket.OPEN || !r.current()) return close();
+        if (client.readyState !== WebSocket.OPEN || !await r.current()) return close();
       }
       const path = operator ? `/ws?token=${encodeURIComponent(endpoint.token)}` : r.upstreamPath;
       const upstream = new WebSocket(endpoint.socketPath ? `ws+unix://${endpoint.socketPath}:${path}` : `ws://127.0.0.1:${endpoint.port}${path}`, { perMessageDeflate: false });
       up = upstream;
       upstream.on("error", close).once("close", close);
-      upstream.once("open", () => {
-        if (!r.current()) return close();
+      upstream.once("open", () => dbTurn(async () => {
+        if (!await r.current()) return close();
         // A read-only viewer may have connected to the primary process first.
         if (r.session.kind !== "desktop" && connection.mode === "operate") upstream.send('{"type":"take"}');
         r.session.connections.add(connection);
         r.session.device?.refreshLease?.();
         client.resume();
-      });
-      client.on("message", (data, binary) => {
-        if (!r.current()) return close();
+      }));
+      client.on("message", (data, binary) => dbTurn(async () => {
+        if (!await r.current()) return close();
         const allowed = connection.mode === "operate" ? data : !binary && pictureRequest(data);
         if (allowed && upstream.readyState === WebSocket.OPEN) upstream.send(allowed, { binary });
-      });
+      }));
       // A reservation watches permission and login changes, including on silent connections.
       // Avoid reloading all memberships on every video frame. Inputs still check on each message.
       let checkedUntil = 0;
-      upstream.on("message", (data, binary) => {
+      upstream.on("message", (data, binary) => dbTurn(async () => {
         const lease = r.session.device?.lease;
         if (lease?.expired) return close();
         if (!lease || r.access.grantId || Date.now() >= checkedUntil) {
-          if (!r.current()) return close();
+          if (!await r.current()) return close();
           checkedUntil = Date.now() + 1000;
         }
         if (client.readyState !== WebSocket.OPEN) return;
         upstream.pause();
-        client.send(data, { binary }, error => { if (error) close(); else upstream.resume(); });
-      });
+        client.send(data, { binary }, async error => { if (error) await close(); else upstream.resume(); });
+      }));
     });
-  });
+  }));
 }

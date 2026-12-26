@@ -22,21 +22,21 @@ import { testApp, testHome } from "../../../helpers.ts";
 const support = sandboxSupport();
 const networkSupport = egressSupport();
 const userId = "reader", spaceId = personalSpaceId(userId), profileId = "codex";
-let app: ReturnType<typeof testApp>, root: string, optional: string, calls: string, fault: string;
+let app: Awaited<ReturnType<typeof testApp>>, root: string, optional: string, calls: string, fault: string;
 const log = () => existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : [];
 const tokens: string[] = [];
-function prepare(cwd?: string) {
-  const runId = createRun(app, { userId, spaceId, kind: "ask", title: "测试", input: {} }).id;
-  const prep = prepareRun(app, { userId, spaceId, runId, cwd, profileId, actor: { role: "assistant" } });
+async function prepare(cwd?: string) {
+  const runId = (await createRun(app, { userId, spaceId, kind: "ask", title: "测试", input: {} })).id;
+  const prep = await prepareRun(app, { userId, spaceId, runId, cwd, profileId, actor: { role: "assistant" } });
   tokens.push(prep.token);
   return { ...prep, app, runId, ownSandbox: prep.isolation.box };
 }
-function grant() {
+async function grant() {
   return addGrant(app, "owner", { scopeKind: "user", scopeId: userId, access: "rw", path: optional, home: root });
 }
 
 describe.skipIf(process.platform !== "linux")("启动前探测与恢复", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     root = realpathSync(mkdtempSync(join(process.cwd(), ".sandbox-check-")));
     optional = join(root, "extra");
     mkdirSync(optional);
@@ -55,16 +55,16 @@ describe.skipIf(process.platform !== "linux")("启动前探测与恢复", () => 
       'if [ "$failure" = "$plan" ] || [ "$failure" = all ]; then echo "bwrap: mount failed" >&2; exit 1; fi',
     ].join("\n"), { mode: 0o700 });
     setSandboxSupportForTests({ ok: true, bwrap });
-    app = testApp(testHome({ agents: { profiles: [{ id: profileId, command: process.execPath, transport: "acp", env: { DEMO_SECRET: "fixture" } }] } }));
+    app = await testApp(await testHome({ agents: { profiles: [{ id: profileId, command: process.execPath, transport: "acp", env: { DEMO_SECRET: "fixture" } }] } }));
     app.baseUrl = "http://127.0.0.1:1";
-    createUser(app, { id: userId, name: "成员甲" });
-    ensureAccountHome(app, userId);
+    await createUser(app, { id: userId, name: "成员甲" });
+    await ensureAccountHome(app, userId);
     mkdirSync(spaceDir(app, spaceId), { recursive: true });
-    run(app.db, "insert into kv(key,value) values(?,?)", "agent_account:reader:codex", JSON.stringify({ state: "logged-in" }));
+    await run(app.db, "insert into kv(key,value) values(?,?)", "agent_account:reader:codex", JSON.stringify({ state: "logged-in" }));
   });
-  afterEach(() => {
-    for (const token of tokens.splice(0)) revokeToolToken(token);
-    flushTroubles(app);
+  afterEach(async () => {
+    for (const token of tokens.splice(0)) await revokeToolToken(token);
+    await flushTroubles(app);
     app.db.close();
     rmSync(app.home, { recursive: true, force: true });
     rmSync(root, { recursive: true, force: true });
@@ -73,9 +73,9 @@ describe.skipIf(process.platform !== "linux")("启动前探测与恢复", () => 
   });
 
   it("额外挂载失败，基础预检通过后只启动一次，命令不继承附加权限", async () => {
-    grant();
-    const req = prepare();
-    const commands = toolContextForToken(app, req.token)!.commandSandbox!;
+    await grant();
+    const req = await prepare();
+    const commands = (await toolContextForToken(app, req.token))!.commandSandbox!;
     expect(commands.workspace.rw).toContain(optional);
     writeFileSync(fault, "extra");
     const start = vi.fn(() => new ChildProcess());
@@ -86,19 +86,19 @@ describe.skipIf(process.platform !== "linux")("启动前探测与恢复", () => 
     expect(commands.workspace.ro).toEqual([req.cwd]);
     expect(commands.workspace.rw).not.toContain(optional);
     expect(commands.workspace.privateTmp).toBe(req.workspace!.privateTmp);
-    expect(listGrants(app)[0]).toMatchObject({ hits: 0, revokedAt: null });
-    expect(runEvents(app, req.runId).some(e => (e.data as { sandboxRecovery?: string }).sandboxRecovery === "minimal")).toBe(true);
+    expect((await listGrants(app))[0]).toMatchObject({ hits: 0, revokedAt: null });
+    expect((await runEvents(app, req.runId)).some(e => (e.data as { sandboxRecovery?: string }).sandboxRecovery === "minimal")).toBe(true);
     rmSync(fault);
-    const next = prepare();
+    const next = await prepare();
     await launchRun(next.profile, next, start);
     expect(next.workspace!.rw).toContain(optional);
-    expect(listGrants(app)[0].hits).toBe(1);
+    expect((await listGrants(app))[0].hits).toBe(1);
   });
 
   it("连续失败暂停同一配置，其他工作目录可用，定期探测通过后恢复", async () => {
     const start = vi.fn(() => new ChildProcess());
-    const attempt = (cwd?: string) => {
-      const req = prepare(cwd);
+    const attempt = async (cwd?: string) => {
+      const req = await prepare(cwd);
       return launchRun(req.profile, req, start);
     };
     writeFileSync(fault, "all");
@@ -120,10 +120,10 @@ describe.skipIf(process.platform !== "linux")("启动前探测与恢复", () => 
   });
 
   it("附加挂载连续失败只暂停附加部分，复查成功后立即恢复。并发复查只做一次", async () => {
-    grant();
+    await grant();
     const start = vi.fn(() => new ChildProcess());
     const attempt = async () => {
-      const req = prepare();
+      const req = await prepare();
       await launchRun(req.profile, req, start);
       return req.workspace!.rw;
     };
@@ -133,21 +133,21 @@ describe.skipIf(process.platform !== "linux")("启动前探测与恢复", () => 
     rmSync(fault);
     expect(await attempt()).not.toContain(optional);
     expect(log()).toEqual(["extra", "base", "extra", "base", "base"]);
-    expect(listGrants(app)[0].hits).toBe(0);
-    flushTroubles(app);
-    expect(all(app.db, "select distinct code, severity from incidents where area='sandbox'")).toEqual([{ code: "sandbox-minimal", severity: "warn" }]);
-    expect(all(app.db, "select title from notifications where title like '%沙箱%'")).toEqual([{ title: "已跳过附加挂载，基础沙箱预检通过" }]);
+    expect((await listGrants(app))[0].hits).toBe(0);
+    await flushTroubles(app);
+    expect(await all(app.db, "select distinct code, severity from incidents where area='sandbox'")).toEqual([{ code: "sandbox-minimal", severity: "warn" }]);
+    expect(await all(app.db, "select title from notifications where title like '%沙箱%'")).toEqual([{ title: "已跳过附加挂载，基础沙箱预检通过" }]);
     await Promise.all([recheckSandboxes(app), recheckSandboxes(app)]);
     expect(log()).toHaveLength(6);
     expect(await attempt()).toContain(optional);
     expect(start).toHaveBeenCalledTimes(4);
-    expect(listGrants(app)[0].hits).toBe(1);
+    expect((await listGrants(app))[0].hits).toBe(1);
   });
 
   it("不能用普通空间的预检结果解除其他工作目录的暂停", async () => {
     const start = vi.fn(() => new ChildProcess());
-    const attempt = () => {
-      const req = prepare(optional);
+    const attempt = async () => {
+      const req = await prepare(optional);
       return launchRun(req.profile, req, start);
     };
     writeFileSync(fault, "all");
@@ -161,16 +161,16 @@ describe.skipIf(process.platform !== "linux")("启动前探测与恢复", () => 
   });
 
   it("预检期间授权撤销，改用基础方案。取消时不降级，不重试已启动的后端", async () => {
-    const extra = grant(), start = vi.fn(() => new ChildProcess());
-    const req = prepare();
+    const extra = await grant(), start = vi.fn(() => new ChildProcess());
+    const req = await prepare();
     writeFileSync(fault, "slow");
     const pending = launchRun(req.profile, req, start);
     await vi.waitFor(() => expect(log()).toContain("extra"));
-    revokeGrant(app, "owner", extra.id);
+    await revokeGrant(app, "owner", extra.id);
     await pending;
     expect(log()).toEqual(["extra", "base"]);
     expect(req.workspace!.rw).not.toContain(optional);
-    const next = prepare();
+    const next = await prepare();
     const controller = new AbortController();
     const aborted = launchRun(next.profile, { ...next, signal: controller.signal }, start);
     controller.abort(new Error("cancelled"));
@@ -178,32 +178,32 @@ describe.skipIf(process.platform !== "linux")("启动前探测与恢复", () => 
     expect(start).toHaveBeenCalledOnce();
     rmSync(fault);
     const onceStarted = vi.fn(() => { throw new SandboxStartError("after start"); });
-    const final = prepare();
+    const final = await prepare();
     await expect(launchRun(final.profile, final, onceStarted)).rejects.toThrow("after start");
     expect(onceStarted).toHaveBeenCalledOnce();
   });
 
   it("授权卡答复后立即检查成员和空间，不启动 Agent、不记授权命中", async () => {
-    const req = prepare();
-    expect(offerSandboxGrant(app, { runId: req.runId, subject: userId, profileId, spaceId, home: accountOf(req.profile)!.home,
+    const req = await prepare();
+    expect(await offerSandboxGrant(app, { runId: req.runId, subject: userId, profileId, spaceId, home: accountOf(req.profile)!.home,
       path: optional, program: "sample", why: "只读", need: "write" })).toBe("asked");
-    const [ask] = listAsks(app, { status: "pending" });
+    const [ask] = await listAsks(app, { status: "pending" });
     await answerAsk(app, ask.id, { by: "owner", choice: 1 });
     expect(log()).toEqual(["extra"]);
-    expect(listGrants(app)[0].hits).toBe(0);
-    expect(listAsks(app, { status: "answered" })[0].result).toContain("预检通过");
+    expect((await listGrants(app))[0].hits).toBe(0);
+    expect((await listAsks(app, { status: "answered" }))[0].result).toContain("预检通过");
   });
 
   it("本人沙箱遇到无效的额外可写目录时仍保持原工作区只读，配置不变", async () => {
     mkdirSync(join(root, "home"));
     vi.stubEnv("HOME", join(root, "home"));
     app.config.agents.ownSandbox = { mode: "require", writable: [optional], hidden: [] };
-    const runId = createRun(app, { userId: "owner", spaceId: "personal", kind: "ask", title: "测试", input: {} }).id;
+    const runId = (await createRun(app, { userId: "owner", spaceId: "personal", kind: "ask", title: "测试", input: {} })).id;
     const cwd = join(root, "work");
     mkdirSync(cwd);
-    const req = prepareRun(app, { userId: "owner", spaceId: "personal", runId, cwd, profileId, actor: { role: "assistant" } });
+    const req = await prepareRun(app, { userId: "owner", spaceId: "personal", runId, cwd, profileId, actor: { role: "assistant" } });
     tokens.push(req.token);
-    const commands = toolContextForToken(app, req.token)!.commandSandbox!;
+    const commands = (await toolContextForToken(app, req.token))!.commandSandbox!;
     expect(req.isolation.box!.plan.ro).toContain(cwd);
     expect(commands.workspace.rw).toContain(optional);
     writeFileSync(fault, "extra");
@@ -219,8 +219,8 @@ describe.skipIf(process.platform !== "linux")("启动前探测与恢复", () => 
   });
 
   it("去掉只读子挂载会让它跟着父目录变可写时，拒绝降级", async () => {
-    addGrant(app, "owner", { scopeKind: "user", scopeId: userId, access: "ro", path: optional, home: root });
-    const req = prepare(root);
+    await addGrant(app, "owner", { scopeKind: "user", scopeId: userId, access: "ro", path: optional, home: root });
+    const req = await prepare(root);
     writeFileSync(fault, "extra");
     const start = vi.fn(() => new ChildProcess());
     await expect(launchRun(req.profile, req, start)).rejects.toThrow(SandboxStartError);
@@ -254,8 +254,8 @@ describe.skipIf(process.platform !== "linux")("启动前探测与恢复", () => 
     setSandboxSupportForTests(support);
     const marker = join(app.home, "private-marker");
     writeFileSync(marker, "hidden");
-    grant();
-    const req = prepare();
+    await grant();
+    const req = await prepare();
     expect(req.workspace!.rw).toContain(optional);
     rmSync(optional, { recursive: true });
     const child = await launchRun(req.profile, req, sandbox => launch(process.execPath, ["-e", [
@@ -268,9 +268,9 @@ describe.skipIf(process.platform !== "linux")("启动前探测与恢复", () => 
     expect((await once(child, "close"))[0], stderr).toBe(0);
     expect(readFileSync(join(req.cwd, "output"), "utf8")).toBe("once");
     expect(req.workspace!.rw).toEqual([req.cwd]);
-    expect(toolContextForToken(app, req.token)!.commandSandbox!.workspace.rw).not.toContain(optional);
-    expect(listGrants(app)[0]).toMatchObject({ hits: 0, revokedAt: null });
-    expect(runEvents(app, req.runId).some(e => (e.data as { sandboxRecovery?: string }).sandboxRecovery === "minimal")).toBe(true);
+    expect((await toolContextForToken(app, req.token))!.commandSandbox!.workspace.rw).not.toContain(optional);
+    expect((await listGrants(app))[0]).toMatchObject({ hits: 0, revokedAt: null });
+    expect((await runEvents(app, req.runId)).some(e => (e.data as { sandboxRecovery?: string }).sandboxRecovery === "minimal")).toBe(true);
   });
 
   it.skipIf(!support.ok)("本人真实沙箱降级后仍隐藏指定目录，工作区写入不落盘", async () => {
@@ -281,8 +281,8 @@ describe.skipIf(process.platform !== "linux")("启动前探测与恢复", () => 
     const marker = join(hidden, "marker");
     writeFileSync(marker, "hidden");
     app.config.agents.ownSandbox = { mode: "require", writable: [optional], hidden: [hidden] };
-    const runId = createRun(app, { userId: "owner", spaceId: "personal", kind: "ask", title: "测试", input: {} }).id;
-    const req = prepareRun(app, { userId: "owner", spaceId: "personal", runId, cwd, profileId, actor: { role: "assistant" } });
+    const runId = (await createRun(app, { userId: "owner", spaceId: "personal", kind: "ask", title: "测试", input: {} })).id;
+    const req = await prepareRun(app, { userId: "owner", spaceId: "personal", runId, cwd, profileId, actor: { role: "assistant" } });
     tokens.push(req.token);
     rmSync(optional, { recursive: true });
     const child = await launchRun(req.profile, { ...req, app, runId, ownSandbox: req.isolation.box }, (_member, ownSandbox) =>
@@ -296,15 +296,15 @@ describe.skipIf(process.platform !== "linux")("启动前探测与恢复", () => 
     expect((await once(child, "close"))[0], stderr).toBe(0);
     expect(existsSync(join(cwd, "discard"))).toBe(false);
     expect(req.isolation.box!.plan.rw).not.toContain(optional);
-    expect(runEvents(app, runId).some(e => (e.data as { sandboxRecovery?: string }).sandboxRecovery === "minimal")).toBe(true);
+    expect((await runEvents(app, runId)).some(e => (e.data as { sandboxRecovery?: string }).sandboxRecovery === "minimal")).toBe(true);
   }, 15_000);
 
   it.skipIf(!networkSupport.ok)("真实沙箱降级后网络仍隔离，保留本轮出网代理", async () => {
     setSandboxSupportForTests(support);
     app.config.security.egress.mode = "all-sandboxed";
     app.baseUrl = "http://127.0.0.1:41117";
-    grant();
-    const req = prepare();
+    await grant();
+    const req = await prepare();
     rmSync(optional, { recursive: true });
     const child = await launchRun(req.profile, req, sandbox => {
       expect(sandbox?.network?.socket).not.toBe("/dev/null");
@@ -319,15 +319,15 @@ describe.skipIf(process.platform !== "linux")("启动前探测与恢复", () => 
     child.stderr.on("data", bytes => { stderr += bytes; });
     expect((await once(child, "close"))[0], stderr).toBe(0);
     expect(req.workspace!.rw).toEqual([req.cwd]);
-    expect(listGrants(app)[0].hits).toBe(0);
+    expect((await listGrants(app))[0].hits).toBe(0);
   }, 15_000);
 
   it.skipIf(!support.ok)("真实沙箱内只执行一次任务，附加挂载生效，账号外私有文件不可见", async () => {
     setSandboxSupportForTests(support);
     const marker = join(app.home, "private-marker");
     writeFileSync(marker, "hidden");
-    grant();
-    const req = prepare();
+    await grant();
+    const req = await prepare();
     const child = await launchRun(req.profile, req, sandbox => launch(process.execPath, ["-e", [
       'const fs = require("node:fs")',
       'if (fs.existsSync(process.argv[1])) process.exit(1)',

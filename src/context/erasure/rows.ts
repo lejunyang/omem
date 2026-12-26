@@ -49,28 +49,28 @@ export const detailOf = (i: { detail: string }) => json<Detail>(i.detail, {});
 export const waits = (i: Pick<Item, "kind" | "state">) => i.state === "rewrite" || i.kind === "page" && i.state === "masked";
 
 /** Kept with what it has already: something of it may have come back and been taken again. */
-export function addPrints(app: App, id: string, passages: Passages, sole: Passages) {
-  const had = printsOf(app, id), everything = Passages.join([had.all, passages]);
-  run(app.db, "insert into erasure_prints(erasure_id, passages) values(?,?) on conflict(erasure_id) do update set passages = excluded.passages",
+export async function addPrints(app: App, id: string, passages: Passages, sole: Passages) {
+  const had = await printsOf(app, id), everything = Passages.join([had.all, passages]);
+  await run(app.db, "insert into erasure_prints(erasure_id, passages) values(?,?) on conflict(erasure_id) do update set passages = excluded.passages",
     id, JSON.stringify({ all: everything.encode(), sole: sole === passages && had.sole === had.all ? null : Passages.join([had.sole, sole]).encode() }));
 }
 /** The deletion's fingerprint: all its passages, and those nobody else still has. */
-export function printsOf(app: App, id: string): { all: Passages; sole: Passages } {
-  const stored = json<{ all: string; sole: string | null } | null>(one<{ passages: string }>(app.db, "select passages from erasure_prints where erasure_id = ?", id)?.passages, null);
+export async function printsOf(app: App, id: string): Promise<{ all: Passages; sole: Passages }> {
+  const stored = json<{ all: string; sole: string | null } | null>((await one<{ passages: string }>(app.db, "select passages from erasure_prints where erasure_id = ?", id))?.passages, null);
   const everything = Passages.decode(stored?.all ?? null);
   return { all: everything, sole: stored?.sole ? Passages.decode(stored.sole) : everything };
 }
 
 /** For going through the records: whose they are, what to look for. */
-export function contextOf(app: App, e: Row): SweepContext {
-  const items = itemsOf(app, e.id), targets = items.filter((i) => i.kind === "source" && i.class === "target");
+export async function contextOf(app: App, e: Row): Promise<SweepContext> {
+  const items = await itemsOf(app, e.id), targets = items.filter((i) => i.kind === "source" && i.class === "target");
   return {
-    erasureId: e.id, hold: Hold.open(app, e.id, e.erase_at <= now()), ...printsOf(app, e.id), people: peopleOf(app, e.user_id, targets.map((t) => t.space_id)),
+    erasureId: e.id, hold: await Hold.open(app, e.id, e.erase_at <= now()), ...await printsOf(app, e.id), people: await peopleOf(app, e.user_id, targets.map((t) => t.space_id)),
     sources: new Map(targets.map((t) => [t.ref, !detailOf(t).lines])), related: new Set(items.flatMap((i) => (i.kind === "run" ? [i.ref] : []))),
   };
 }
 /** Whose the materials in these spaces were; null: a team's, so anyone's records may have them. */
-export function peopleOf(app: App, userId: string, spaces: (string | null)[]): Set<string> | null {
-  const homes = new Map(all<{ id: string; owner_id: string | null }>(app.db, "select id, owner_id from spaces where kind = 'personal'").map((s) => [s.id, s.owner_id]));
+export async function peopleOf(app: App, userId: string, spaces: (string | null)[]): Promise<Set<string> | null> {
+  const homes = new Map((await all<{ id: string; owner_id: string | null }>(app.db, "select id, owner_id from spaces where kind = 'personal'")).map((s) => [s.id, s.owner_id]));
   return spaces.some((s) => !homes.has(s ?? "")) ? null : new Set([userId, ...spaces.flatMap((s) => homes.get(s!) ?? [])]);
 }

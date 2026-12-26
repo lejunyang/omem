@@ -9,13 +9,13 @@ import * as probe from "../../../src/loops/improve/probe.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 
 it("只有知识查看权的成员读取后端列表及缓存，无缓存不启动，刷新与改设置仍拒绝",async () => {
-  const app=testApp();
+  const app=await testApp();
   app.config.agents.profiles=[agentProfileSchema.parse({id:"fixture",name:"示例后端",transport:"acp",command:process.execPath,args:["--fixture-secret"],env:{FIXTURE_KEY:"fixture-secret"},cwd:"private-folder"})];
-  createUser(app,{id:"knowledge-viewer",name:"查看成员",role:"observer"});
-  run(app.db,"insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values(?,'settings.knowledge.view','global','','allow','0','owner')","knowledge-viewer");
-  const headers={authorization:`Bearer ${createApiToken(app,"knowledge-viewer")}`};
-  saveProbe(app,"fixture",{at:"2026-01-01",agent:"fixture",models:["shared-model"],efforts:["low"],error:"private-folder",modelNotes:{private:"fixture-secret"}});
-  saveProbe(app,"fixture",{at:"2026-01-02",agent:"fixture",models:["own-model"],efforts:["high"]},"knowledge-viewer");
+  await createUser(app,{id:"knowledge-viewer",name:"查看成员",role:"observer"});
+  await run(app.db,"insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values(?,'settings.knowledge.view','global','','allow','0','owner')","knowledge-viewer");
+  const headers={authorization:`Bearer ${await createApiToken(app,"knowledge-viewer")}`};
+  await saveProbe(app,"fixture",{at:"2026-01-01",agent:"fixture",models:["shared-model"],efforts:["low"],error:"private-folder",modelNotes:{private:"fixture-secret"}});
+  await saveProbe(app,"fixture",{at:"2026-01-02",agent:"fixture",models:["own-model"],efforts:["high"]},"knowledge-viewer");
   const launch=vi.spyOn(probe,"probeProfile").mockRejectedValue(new Error("测试不允许启动真实后端"));
   const server=await startServer(app,{port:0,quiet:true});
   try {
@@ -26,7 +26,7 @@ it("只有知识查看权的成员读取后端列表及缓存，无缓存不启�
     expect(response.body).not.toContain("fixture-secret");expect(response.body).not.toContain("private-folder");
     const test=await server.inject({method:"POST",url:"/api/agents/fixture/probe",headers,payload:{refresh:false}});
     expect(test.json()).toMatchObject({cached:true,readOnly:true,models:["own-model"]});
-    run(app.db,"delete from kv where key like 'probe:%'");
+    await run(app.db,"delete from kv where key like 'probe:%'");
     expect((await server.inject({method:"POST",url:"/api/agents/fixture/probe",headers,payload:{}})).json()).toMatchObject({readOnly:true,models:[],efforts:[]});
     expect((await server.inject({method:"POST",url:"/api/agents/fixture/probe",headers,payload:{refresh:true}})).statusCode).toBe(403);
     expect((await server.inject({method:"PUT",url:"/api/settings",headers,payload:{agents:{default:"fixture"}}})).statusCode).toBe(403);

@@ -35,7 +35,7 @@ import { testApp } from "../../helpers.ts";
  * comparison after a prototype is migrated. Figma is a fake answering the host's fetch; the headless
  * browser and the scene capture are stubs.
  */
-const app = testApp();
+const app = await testApp();
 const owner: ToolContext = { app, userId: OWNER, actor: "user", runId: null, spaceId: "shop", spaces: null, tools: null };
 const call = async (name: string, args: Record<string, unknown>, ctx = owner) => {
   const r = await callTool(ctx, name, args);
@@ -85,14 +85,14 @@ setAuthFetchForTests((async (url: string | URL | Request) => {
 const gitIn = (dir: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: dir, encoding: "utf8" }).trim();
 
 /** A prototype whose version 1 (confirmed) kept a probe per scene. */
-function seedProto(id: string, scenes: { name: string; probe: string | null }[], opts: { conversationId?: string; promoteRun?: string } = {}) {
+async function seedProto(id: string, scenes: { name: string; probe: string | null }[], opts: { conversationId?: string; promoteRun?: string } = {}) {
   const at = now();
-  run(app.db, `insert into uidesign_protos(id,space_id,repo_space_id,title,request,created_by,conversation_id,item_id,brief_id,designer,carrier,branch,base,status,version,confirmed_version,preview_id,holder_run_id,run_id,session_id,handoff,created_at,updated_at,stage,stages,promote,promote_run_id)
+  await run(app.db, `insert into uidesign_protos(id,space_id,repo_space_id,title,request,created_by,conversation_id,item_id,brief_id,designer,carrier,branch,base,status,version,confirmed_version,preview_id,holder_run_id,run_id,session_id,handoff,created_at,updated_at,stage,stages,promote,promote_run_id)
     values(?,?,?,?,?,?,?,null,null,null,'repo',?,null,'confirmed',1,1,null,null,null,null,null,?,?,'confirmed',?,?,?)`,
   id, "shop", "shop-web", "退款撤回弹窗", "退款详情页加撤回入口", OWNER, opts.conversationId ?? null, `proto/${id}`, at, at,
   JSON.stringify([{ stage: "confirmed", by: OWNER, via: "person", at, version: 1 }]),
   opts.promoteRun ? JSON.stringify({ runId: opts.promoteRun, by: OWNER, at, version: 1 }) : null, opts.promoteRun ?? null);
-  run(app.db, `insert into uidesign_proto_versions(id,proto_id,seq,commit_sha,run_id,note,scenes,checks,files,failing,ask_ids,confirmed_by,confirmed_at,created_at,updated_at)
+  await run(app.db, `insert into uidesign_proto_versions(id,proto_id,seq,commit_sha,run_id,note,scenes,checks,files,failing,ask_ids,confirmed_by,confirmed_at,created_at,updated_at)
     values(?,?,1,'abc',null,'第一版',?,?,'[]',0,null,?,?,?,?)`, `udv-${id}`, id,
   JSON.stringify(scenes.map((s) => ({ name: s.name, path: "/refund/1", url: null, opened: true, ...(s.probe ? { probe: s.probe } : {}) }))),
   JSON.stringify({ quick: null, lint: { skipped: "没有" }, pages: { captured: 0, errors: 0, warns: 0 }, scenes: { total: scenes.length, opened: scenes.length, failed: 0, unchecked: 0 } }), OWNER, at, at, at);
@@ -101,10 +101,10 @@ function seedProto(id: string, scenes: { name: string; probe: string | null }[],
 beforeAll(async () => {
   cpSync(join(import.meta.dirname, "../../fixtures", "uidesign", "example-spec"), join(app.libraryDir, "_uidesign", "example-shop"), { recursive: true });
   commitLibrary(app.libraryDir, "test: spec");
-  createSpace(app, { id: "shop", name: "示例商城" });
-  updateSpace(app, "shop", { settings: { uidesign: { spec: "example-shop" } } });
+  await createSpace(app, { id: "shop", name: "示例商城" });
+  await updateSpace(app, "shop", { settings: { uidesign: { spec: "example-shop" } } });
   await loadPlugins(app);
-  storeConnection(app, {
+  await storeConnection(app, {
     userId: OWNER, provider: "connect-figma", accountId: "o", accountName: "本人", accessToken: "tok-figma", expiresIn: 3600,
     scopes: ["current_user:read", "file_content:read", "file_metadata:read", "library_content:read"],
   });
@@ -136,21 +136,21 @@ describe("对照检查", () => {
     const text = await call("uidesign_check", { probe: actual, baseline: expected, target: "退款详情 · 审核中" });
     expect(text).toContain("对照：页面快照");
     expect(text).toContain("compare.relation.pad");
-    const [cmp] = listChecks(app, null, { target: "退款详情 · 审核中", kind: "compare" });
+    const [cmp] = await listChecks(app, null, { target: "退款详情 · 审核中", kind: "compare" });
     expect(cmp).toMatchObject({ kind: "compare", baseline: `probe:${expected}`, baselineProbeId: expected, probeId: actual, outcome: "errors" });
-    expect(listChecks(app, null, { target: "退款详情 · 审核中", kind: "page" })).toHaveLength(1);
-    const pad = checkFindings(app, cmp.id, "open").find((f) => f.rule === "compare.relation.pad")!;
-    updateFindings(app, { userId: OWNER, runId: null, conversationId: null }, null, [{ id: pad.id, status: "ignored", note: "卡片顶部留白按页面的来" }]);
+    expect(await listChecks(app, null, { target: "退款详情 · 审核中", kind: "page" })).toHaveLength(1);
+    const pad = (await checkFindings(app, cmp.id, "open")).find((f) => f.rule === "compare.relation.pad")!;
+    await updateFindings(app, { userId: OWNER, runId: null, conversationId: null }, null, [{ id: pad.id, status: "ignored", note: "卡片顶部留白按页面的来" }]);
     // Checked again (a new probe of the same page): the ignored one stays ignored, with its note.
     const again = saveProbe(app, null, page({ ids: "m" }), "shop");
     const text2 = await call("uidesign_check", { probe: again, baseline: expected, target: "退款详情 · 审核中", rules: false });
     expect(text2).not.toContain("compare.relation.pad");
-    const checks = listChecks(app, null, { target: "退款详情 · 审核中", kind: "compare" });
+    const checks = await listChecks(app, null, { target: "退款详情 · 审核中", kind: "compare" });
     expect(checks).toHaveLength(2);
     expect(checks[0].summary.ignored).toBeGreaterThanOrEqual(1);
-    expect(checkFindings(app, checks[0].id, "ignored").find((f) => f.rule === "compare.relation.pad")?.note).toBe("卡片顶部留白按页面的来");
+    expect((await checkFindings(app, checks[0].id, "ignored")).find((f) => f.rule === "compare.relation.pad")?.note).toBe("卡片顶部留白按页面的来");
     // rules=false: only the comparison.
-    expect(listChecks(app, null, { target: "退款详情 · 审核中", kind: "page" })).toHaveLength(1);
+    expect(await listChecks(app, null, { target: "退款详情 · 审核中", kind: "page" })).toHaveLength(1);
   });
 
   it("Figma 节点作基准（假 Figma）：宿主以调用者的连接读、存成快照、组件名按规范换；配不上时提示，给了对应关系就存下，下次自动用上", async () => {
@@ -160,7 +160,7 @@ describe("对照检查", () => {
     expect(figmaCalls).toBe(1);
     expect(first).toContain("对照：Figma 节点 1:2（K1）");
     expect(first).toContain("可以给出对应关系");
-    let [cmp] = listChecks(app, null, { kind: "compare", space: "shop" }).filter((c) => c.baseline === "figma:K1:1:2");
+    let [cmp] = (await listChecks(app, null, { kind: "compare", space: "shop" })).filter((c) => c.baseline === "figma:K1:1:2");
     expect(cmp.baselineProbeId).toMatch(/^prb/);
     expect(probeInfo(app, cmp.baselineProbeId!)?.space).toBe("shop");
     expect(readProbe(app, cmp.baselineProbeId!)?.source).toBe("figma");
@@ -169,14 +169,14 @@ describe("对照检查", () => {
     expect(second).toContain("已存下");
     expect(second).toContain("compare.relation.pad");
     expect(second).not.toContain("compare.component.name");
-    const kept = findPairs(app, "shop", "figma:K1:1:2", "/refund/1", "body");
+    const kept = await findPairs(app, "shop", "figma:K1:1:2", "/refund/1", "body");
     expect(kept?.pairs).toEqual([{ expected: "1:2", actual: ".refund-card" }]);
     // Next time, with a new probe of the same page (other node ids), the kept pairs are used.
     const later = saveProbe(app, null, page({ ids: "g" }), "shop");
     const third = await call("uidesign_check", { probe: later, baseline: "figma:K1:1:2", rules: false });
     expect(third).toContain(`用了存下的 1 对对应关系（${kept!.id}）`);
     expect(third).toContain("compare.relation.pad");
-    [cmp] = listChecks(app, null, { kind: "compare", space: "shop" });
+    [cmp] = await listChecks(app, null, { kind: "compare", space: "shop" });
     expect(cmp.summary.note).toMatch(/配对 \d+ 对/);
     // Pairs that do not name nodes of either tree are refused.
     await expect(call("uidesign_check", { probe: later, baseline: "figma:K1:1:2", pairs: [{ expected: "9:9", actual: ".nope" }] })).rejects.toThrow(/基准里没有 9:9；页面里没有 \.nope/);
@@ -194,19 +194,19 @@ describe("对照检查", () => {
 
   it("原型确认版本作基准：没写版本用确认的那一版；场景不对、没存快照都说清楚", async () => {
     const pendingProbe = saveProbe(app, null, page({ top: 24, ids: "p", scene: "pending" }), "shop-web");
-    seedProto("udpcmp1", [{ name: "pending", probe: pendingProbe }, { name: "failed", probe: null }]);
+    await seedProto("udpcmp1", [{ name: "pending", probe: pendingProbe }, { name: "failed", probe: null }]);
     const actual = saveProbe(app, null, page({ ids: "q", scene: "pending" }), "shop");
     const text = await call("uidesign_check", { probe: actual, baseline: "proto:udpcmp1:pending", rules: false });
     expect(text).toContain("对照：原型「退款撤回弹窗」第 1 版 · pending");
     expect(text).toContain("compare.relation.pad");
-    expect(listChecks(app, null, { kind: "compare", space: "shop" })[0]).toMatchObject({ baseline: "proto:udpcmp1:1:pending", baselineProbeId: pendingProbe });
+    expect((await listChecks(app, null, { kind: "compare", space: "shop" }))[0]).toMatchObject({ baseline: "proto:udpcmp1:1:pending", baselineProbeId: pendingProbe });
     await expect(call("uidesign_check", { probe: actual, baseline: "proto:udpcmp1:nosuch" })).rejects.toThrow(/没有场景 nosuch；有 pending、failed/);
     await expect(call("uidesign_check", { probe: actual, baseline: "proto:udpcmp1:failed" })).rejects.toThrow(/没有存页面快照/);
     await expect(call("uidesign_check", { probe: actual, baseline: "proto:udpcmp1:3:pending" })).rejects.toThrow(/没有第 3 版/);
     // Someone who cannot read the prototype's spaces does not see it.
-    createUser(app, { id: "wang", name: "小王" });
-    createSpace(app, { id: "wang-own", name: "小王的空间" });
-    addMember(app, "wang-own", "wang", "editor");
+    await createUser(app, { id: "wang", name: "小王" });
+    await createSpace(app, { id: "wang-own", name: "小王的空间" });
+    await addMember(app, "wang-own", "wang", "editor");
     const mine = saveProbe(app, null, page({ ids: "w" }), "wang-own");
     const wang: ToolContext = { ...owner, userId: "wang", spaceId: "wang-own", spaces: ["wang-own"] };
     const refused = await callTool(wang, "uidesign_check", { probe: mine, baseline: "proto:udpcmp1:pending" });
@@ -215,8 +215,8 @@ describe("对照检查", () => {
   });
 
   it("对应关系的接口：按能读的空间读、改、删", async () => {
-    createUser(app, { id: "lin", name: "小林" });
-    addMember(app, "shop", "lin", "editor");
+    await createUser(app, { id: "lin", name: "小林" });
+    await addMember(app, "shop", "lin", "editor");
     const web = Fastify();
     registerUiDesignCompareRoutes(web, app, (req) => String(req.headers["x-user"] ?? OWNER));
     const put = await web.inject({ method: "PUT", url: "/api/uidesign/pairs", headers: { "x-user": "lin" }, payload: { space: "shop", baseline: "figma:K9:3:4", page: "/orders", pairs: [{ expected: "3:4", actual: "#orders" }] } });
@@ -227,7 +227,7 @@ describe("对照检查", () => {
     expect(list.pairs).toMatchObject([{ id, root: "body" }]);
     expect((await web.inject({ url: `/api/uidesign/pairs/${id}`, headers: { "x-user": "wang" } })).statusCode).toBe(404);
     expect((await web.inject({ method: "DELETE", url: `/api/uidesign/pairs/${id}`, headers: { "x-user": "lin" } })).statusCode).toBe(200);
-    expect(findPairs(app, "shop", "figma:K9:3:4", "/orders", "body")).toBeNull();
+    expect(await findPairs(app, "shop", "figma:K9:3:4", "/orders", "body")).toBeNull();
     await web.close();
   });
 });
@@ -235,40 +235,40 @@ describe("对照检查", () => {
 describe("转正后自动对照", () => {
   const capturedUrls: string[] = [];
   it("起得来：逐个场景采正式代码的页面、和确认的版本对照、存检查、在原型的会话里说；不再出现的忽略沿用", async () => {
-    const conv = createThread(app, { spaceId: "shop", channel: "web", userId: OWNER });
+    const conv = await createThread(app, { spaceId: "shop", channel: "web", userId: OWNER });
     const a = saveProbe(app, null, page({ top: 24, ids: "a", scene: "pending" }), "shop-web");
     const b = saveProbe(app, null, page({ ids: "b", scene: "failed" }), "shop-web");
-    seedProto("udpmig1", [{ name: "pending", probe: a }, { name: "failed", probe: b }, { name: "gone", probe: null }], { conversationId: conv.id, promoteRun: "rpromote1" });
+    await seedProto("udpmig1", [{ name: "pending", probe: a }, { name: "failed", probe: b }, { name: "gone", probe: null }], { conversationId: conv.id, promoteRun: "rpromote1" });
     let stopped = 0;
     setOpenProductionForTests(async () => ({ address: (s) => `http://127.0.0.1:5999/refund/1?__mock=preset:${s.name}`, stop: () => void stopped++ }));
     setSceneCapture(async (url, o) => {
       capturedUrls.push(url);
       return { probe: page({ ids: `c${o.scene}`, url }) };
     });
-    const said = await compareMigrated(app, getProto(app, "udpmig1"));
+    const said = await compareMigrated(app, await getProto(app, "udpmig1"));
     expect(said).toContain("对照了 2 个场景");
     expect(said).toMatch(/pending：1 个错误/);
     expect(stopped).toBe(1);
     expect(capturedUrls).toEqual(["http://127.0.0.1:5999/refund/1?__mock=preset:pending", "http://127.0.0.1:5999/refund/1?__mock=preset:failed"]);
-    const [c] = listChecks(app, null, { target: "proto:udpmig1#scene=pending@code" });
+    const [c] = await listChecks(app, null, { target: "proto:udpmig1#scene=pending@code" });
     expect(c).toMatchObject({ kind: "compare", spaceId: "shop-web", baseline: "proto:udpmig1:1:pending", baselineProbeId: a, runId: "rpromote1", outcome: "errors" });
-    expect(threadMessages(app, conv.id, { limit: 10 }).map((m) => m.text).join("\n")).toContain("转成正式代码后的自动对照");
-    const pad = checkFindings(app, c.id, "open").find((f) => f.rule === "compare.relation.pad")!;
-    updateFindings(app, { userId: OWNER, runId: null, conversationId: null }, null, [{ id: pad.id, status: "ignored", note: "正式页面按新规范" }]);
-    expect(await compareMigrated(app, getProto(app, "udpmig1"))).toMatch(/pending：0 个错误/);
+    expect((await threadMessages(app, conv.id, { limit: 10 })).map((m) => m.text).join("\n")).toContain("转成正式代码后的自动对照");
+    const pad = (await checkFindings(app, c.id, "open")).find((f) => f.rule === "compare.relation.pad")!;
+    await updateFindings(app, { userId: OWNER, runId: null, conversationId: null }, null, [{ id: pad.id, status: "ignored", note: "正式页面按新规范" }]);
+    expect(await compareMigrated(app, await getProto(app, "udpmig1"))).toMatch(/pending：0 个错误/);
   });
 
   it("起不来、采不到、没有快照都只说明，不报错；设置关掉时不对照；挂在 migrated 上", async () => {
-    const conv = createThread(app, { spaceId: "shop", channel: "web", userId: OWNER });
+    const conv = await createThread(app, { spaceId: "shop", channel: "web", userId: OWNER });
     const a = saveProbe(app, null, page({ top: 24, ids: "x", scene: "pending" }), "shop-web");
-    seedProto("udpmig2", [{ name: "pending", probe: a }], { conversationId: conv.id, promoteRun: "rpromote2" });
+    await seedProto("udpmig2", [{ name: "pending", probe: a }], { conversationId: conv.id, promoteRun: "rpromote2" });
     setOpenProductionForTests(async () => ({ error: "起不了转正交办工作区的预览：这次交办在这个仓库没有工作区" }));
-    expect(await compareMigrated(app, getProto(app, "udpmig2"))).toContain("没有自动对照。转正本身不受影响");
+    expect(await compareMigrated(app, await getProto(app, "udpmig2"))).toContain("没有自动对照。转正本身不受影响");
     setOpenProductionForTests(async () => ({ address: () => "http://127.0.0.1:5999/", stop: () => {} }));
     setSceneCapture(async () => { throw new Error("打开 http://127.0.0.1:5999/ 返回 500"); });
-    expect(await compareMigrated(app, getProto(app, "udpmig2"))).toMatch(/pending：没对照成：打开 .* 返回 500[\s\S]*一个场景也没对照成|一个场景也没对照成[\s\S]*pending：没对照成/);
-    seedProto("udpmig3", [{ name: "pending", probe: null }], { conversationId: conv.id, promoteRun: "rpromote3" });
-    expect(await compareMigrated(app, getProto(app, "udpmig3"))).toContain("没有存页面快照");
+    expect(await compareMigrated(app, await getProto(app, "udpmig2"))).toMatch(/pending：没对照成：打开 .* 返回 500[\s\S]*一个场景也没对照成|一个场景也没对照成[\s\S]*pending：没对照成/);
+    await seedProto("udpmig3", [{ name: "pending", probe: null }], { conversationId: conv.id, promoteRun: "rpromote3" });
+    expect(await compareMigrated(app, await getProto(app, "udpmig3"))).toContain("没有存页面快照");
 
     // Through the stage listener: on `migrated` it compares (once registered), not when the setting is off.
     let opened = 0;
@@ -279,15 +279,15 @@ describe("转正后自动对照", () => {
     setSceneCapture(async (url) => ({ probe: page({ ids: "z", url }) }));
     watchMigratedCompare();
     (app.config as Record<string, unknown>).uidesign = { compareOnMigrated: false };
-    recordStage(app, "udpmig2", "migrated", { kind: "host" }, { runId: "rpromote2", version: 1 });
+    await recordStage(app, "udpmig2", "migrated", { kind: "host" }, { runId: "rpromote2", version: 1 });
     await new Promise((r) => setTimeout(r, 200));
     expect(opened).toBe(0);
     (app.config as Record<string, unknown>).uidesign = { compareOnMigrated: true };
-    seedProto("udpmig4", [{ name: "pending", probe: a }], { conversationId: conv.id, promoteRun: "rpromote4" });
-    recordStage(app, "udpmig4", "migrated", { kind: "host" }, { runId: "rpromote4", version: 1 });
-    await vi.waitFor(() => expect(listChecks(app, null, { target: "proto:udpmig4#scene=pending@code" })).toHaveLength(1));
+    await seedProto("udpmig4", [{ name: "pending", probe: a }], { conversationId: conv.id, promoteRun: "rpromote4" });
+    await recordStage(app, "udpmig4", "migrated", { kind: "host" }, { runId: "rpromote4", version: 1 });
+    await vi.waitFor(async () => expect(await listChecks(app, null, { target: "proto:udpmig4#scene=pending@code" })).toHaveLength(1));
     expect(opened).toBe(1);
-    expect(getProto(app, "udpmig4").stage).toBe("migrated");
+    expect((await getProto(app, "udpmig4")).stage).toBe("migrated");
   });
 });
 
@@ -307,50 +307,50 @@ describe("原型出版本时的页面检查进检查记录", () => {
     gitIn(repoDir, "commit", "-q", "-m", "init");
     const base = gitIn(repoDir, "rev-parse", "HEAD");
     gitIn(repoDir, "checkout", "-q", "-b", "proto/udpver1");
-    createSpace(app, { id: "shop-web", name: "示例商城前端", kind: "repo", rootPath: repoDir, parentId: "shop" });
-    updateSpace(app, "shop-web", { settings: { previewCommands: `原型: "${process.execPath}" server.mjs`, setupCommand: "none", uidesign: { repoProto: { command: "原型", sceneParam: "__mock=preset:{scene}", paths: ["src/**"] } } } });
-    const r = createRun(app, { userId: "owner", kind: "agent", spaceId: "shop-web", title: "原型", input: { uidesignProto: "udpver1" } });
-    run(app.db, "update runs set status = 'running' where id = ?", r.id);
-    setRunOutput(app, r.id, { worktrees: [{ path: repoDir, space: "shop-web", base, branch: "proto/udpver1" }] });
-    previewId = startPreview(app, { run: r.id, space: "shop-web" }).id;
+    await createSpace(app, { id: "shop-web", name: "示例商城前端", kind: "repo", rootPath: repoDir, parentId: "shop" });
+    await updateSpace(app, "shop-web", { settings: { previewCommands: `原型: "${process.execPath}" server.mjs`, setupCommand: "none", uidesign: { repoProto: { command: "原型", sceneParam: "__mock=preset:{scene}", paths: ["src/**"] } } } });
+    const r = await createRun(app, { userId: "owner", kind: "agent", spaceId: "shop-web", title: "原型", input: { uidesignProto: "udpver1" } });
+    await run(app.db, "update runs set status = 'running' where id = ?", r.id);
+    await setRunOutput(app, r.id, { worktrees: [{ path: repoDir, space: "shop-web", base, branch: "proto/udpver1" }] });
+    previewId = (await startPreview(app, { run: r.id, space: "shop-web" })).id;
     const at = now();
-    run(app.db, `insert into uidesign_protos(id,space_id,repo_space_id,title,request,created_by,conversation_id,item_id,brief_id,designer,carrier,branch,base,status,version,confirmed_version,preview_id,holder_run_id,run_id,session_id,handoff,created_at,updated_at)
+    await run(app.db, `insert into uidesign_protos(id,space_id,repo_space_id,title,request,created_by,conversation_id,item_id,brief_id,designer,carrier,branch,base,status,version,confirmed_version,preview_id,holder_run_id,run_id,session_id,handoff,created_at,updated_at)
       values('udpver1','shop','shop-web','退款撤回弹窗','加撤回入口',?,null,null,null,null,'repo','proto/udpver1',?,'drafting',0,null,?,?,?,null,null,?,?)`, OWNER, base, previewId, r.id, r.id, at, at);
     setProtoWaitForTests(60_000);
     // The scene's page: the title in a color that is not a token (token-color, an error).
     setSceneCapture(async (url, o) => ({ probe: page({ ids: `v${o.version}`, url, title: "#123456" }) }));
-    await vi.waitFor(() => expect(previewRoute(app, previewId).state).toBe("running"), { timeout: 60_000, interval: 500 });
+    await vi.waitFor(async () => expect((await previewRoute(app, previewId)).state).toBe("running"), { timeout: 60_000, interval: 500 });
   }, 90_000);
-  afterAll(() => {
+  afterAll(async () => {
     try {
-      stopPreview(app, previewId);
+      await stopPreview(app, previewId);
     } catch {
       // gone
     }
   });
 
   it("每个场景存快照和 page 检查，版本里记检查 id；下一版沿用被忽略的问题，不再算没过；uidesign_probe 认原型 id", async () => {
-    const runId = getProto(app, "udpver1").runId!;
+    const runId = (await getProto(app, "udpver1")).runId!;
     mkdirSync(join(repoDir, "src"), { recursive: true });
     writeFileSync(join(repoDir, "src", "note.txt"), "第一版\n");
     const v1text = await snapshotProto(app, runId, { note: "第一版", scenes: [{ name: "pending", path: "/refund/1" }] });
     expect(v1text).toContain("已存为第 1 版");
-    const [v1] = protoVersions(app, "udpver1");
+    const [v1] = await protoVersions(app, "udpver1");
     const s1 = v1.scenes[0];
     expect(s1.probe).toMatch(/^prb/);
     expect(s1.page?.errors).toBeGreaterThan(0);
     expect(v1.failing).toBe(true);
     expect(v1text).toContain(`检查 ${s1.page!.check}`);
-    const c1 = getCheck(app, s1.page!.check!);
+    const c1 = await getCheck(app, s1.page!.check!);
     expect(c1).toMatchObject({ kind: "page", target: "proto:udpver1#scene=pending", scene: "pending", spaceId: "shop-web", probeId: s1.probe });
-    const open = checkFindings(app, c1.id, "open").filter((f) => f.level === "error");
+    const open = (await checkFindings(app, c1.id, "open")).filter((f) => f.level === "error");
     expect(open.length).toBeGreaterThan(0);
-    updateFindings(app, { userId: OWNER, runId: null, conversationId: null }, null, open.map((f) => ({ id: f.id, status: "ignored" as const, note: "原型里先这样" })));
+    await updateFindings(app, { userId: OWNER, runId: null, conversationId: null }, null, open.map((f) => ({ id: f.id, status: "ignored" as const, note: "原型里先这样" })));
 
     writeFileSync(join(repoDir, "src", "note.txt"), "第二版\n");
     await snapshotProto(app, runId, { note: "第二版", scenes: [{ name: "pending", path: "/refund/1" }] });
-    const v2 = protoVersions(app, "udpver1")[1];
-    const c2 = getCheck(app, v2.scenes[0].page!.check!);
+    const v2 = (await protoVersions(app, "udpver1"))[1];
+    const c2 = await getCheck(app, v2.scenes[0].page!.check!);
     expect(c2.summary.ignored).toBe(open.length);
     expect(v2.scenes[0].page?.errors).toBe(0);
     expect(v2.failing).toBe(false);

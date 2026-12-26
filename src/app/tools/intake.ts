@@ -14,14 +14,14 @@ export function registerStayQuietTool() {
     }),
     handler: async (ctx, a) => {
       const { mayStayQuiet } = await import("../../loops/chat/quiet.ts");
-      const r = ctx.runId ? getRun(ctx.app, ctx.runId) : null;
-      if (!r || !mayStayQuiet(ctx.app, r)) throw new HttpError(409, "这一轮在回答别人的消息，不能不回：直接写回答。");
-      setRunOutput(ctx.app, r.id, { stayQuiet: a.reason, stayQuietState: a.state });
+      const r = ctx.runId ? await getRun(ctx.app, ctx.runId) : null;
+      if (!r || !await mayStayQuiet(ctx.app, r)) throw new HttpError(409, "这一轮在回答别人的消息，不能不回：直接写回答。");
+      await setRunOutput(ctx.app, r.id, { stayQuiet: a.reason, stayQuietState: a.state });
       // A 关注's batch looked at and left: a case of its own (channels/watch-trial.ts).
       const trial = await import("../../loops/intake/watch-trial.ts");
-      const listening = trial.contextOfRun(ctx.app, r.id);
-      if (listening) trial.noteQuiet(ctx.app, listening, r.id, ((r.input as { messageIds?: string[] }).messageIds ?? []), a.reason.trim());
-      addRunEvent(ctx.app, r.id, "status", { text: `这一轮不发回答：${a.reason.trim()}` });
+      const listening = await trial.contextOfRun(ctx.app, r.id);
+      if (listening) await trial.noteQuiet(ctx.app, listening, r.id, ((r.input as { messageIds?: string[] }).messageIds ?? []), a.reason.trim());
+      await addRunEvent(ctx.app, r.id, "status", { text: `这一轮不发回答：${a.reason.trim()}` });
       // A final message left empty fails on some providers ("empty stream"): a few words close the turn; they are not posted.
       return "好，这一轮不发回答。用一句很短的话（比如“已结束”）结束这一轮，不要留空：这句话不会发出去。";
     },
@@ -45,10 +45,10 @@ export function registerIntakeTools() {
       })).max(4).optional().describe("owner 且任务是“有人找本人”时：给本人选的两到四个做法，推荐的放第一个，会做成卡片按钮"),
     }),
     handler: async (ctx, a) => {
-      const r = ctx.runId ? getRun(ctx.app, ctx.runId) : null;
+      const r = ctx.runId ? await getRun(ctx.app, ctx.runId) : null;
       if (!r || r.kind !== "first-look") throw new HttpError(409, "只有“帮你回复”的运行用这个工具交结果");
       if (!a.text && a.outcome !== "escalate") throw new HttpError(400, "text 不能空：只有 escalate 在还没查实任何东西时可以留空");
-      setRunOutput(ctx.app, r.id, { firstLook: { outcome: a.outcome, text: a.text, ...(a.evidence ? { evidence: a.evidence } : {}), ...(a.next ? { next: a.next } : {}), ...(a.point ? { point: a.point } : {}), ...(a.outcome === "owner" && a.options?.length ? { options: a.options } : {}) } });
+      await setRunOutput(ctx.app, r.id, { firstLook: { outcome: a.outcome, text: a.text, ...(a.evidence ? { evidence: a.evidence } : {}), ...(a.next ? { next: a.next } : {}), ...(a.point ? { point: a.point } : {}), ...(a.outcome === "owner" && a.options?.length ? { options: a.options } : {}) } });
       return "已交。用一句很短的话结束这一轮。";
     },
   });
@@ -66,12 +66,12 @@ export function registerIntakeTools() {
       })).min(1).max(30),
     }),
     handler: async (ctx, a) => {
-      const r = ctx.runId ? getRun(ctx.app, ctx.runId) : null;
+      const r = ctx.runId ? await getRun(ctx.app, ctx.runId) : null;
       if (!r || r.kind !== "listen-triage") throw new HttpError(409, "只有关注分诊的运行用这个工具交结果");
       const known = new Set((r.input.contexts as string[] | undefined) ?? []);
       const unknown = a.results.filter((x) => !known.has(x.context)).map((x) => x.context);
       if (unknown.length) throw new HttpError(400, `这些不是这一批的关注：${unknown.join("、")}；用任务里列出的关注 id`);
-      setRunOutput(ctx.app, r.id, { triage: a.results });
+      await setRunOutput(ctx.app, r.id, { triage: a.results });
       return "已交。用一句很短的话结束这一轮。";
     },
   });

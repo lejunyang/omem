@@ -25,11 +25,11 @@ type Original = { id: string; space_id: string; hash: string; title: string; uri
 export type EntryCite = { entry: SourceEntry; originalId: string; state: EntryState; original: Original | null };
 
 /** What `src:<id>` stands for when `id` names a share entry (null when it does not). Nobody is judged here. */
-export function entryCite(app: App, id: string): EntryCite | null {
-  const entry = getEntry(app, id);
+export async function entryCite(app: App, id: string): Promise<EntryCite | null> {
+  const entry = await getEntry(app, id);
   if (!entry) return null;
-  const originalId = canonicalSourceId(app, entry.sourceId);
-  const original = one<Original>(app.db, "select id, space_id, hash, title, uri, kind, visibility, meta, deleted_at from sources where id = ?", originalId) ?? null;
+  const originalId = await canonicalSourceId(app, entry.sourceId);
+  const original = await one<Original>(app.db, "select id, space_id, hash, title, uri, kind, visibility, meta, deleted_at from sources where id = ?", originalId) ?? null;
   return { entry, originalId, original, state: entry.revokedAt ? "revoked" : !original || original.deleted_at ? "gone" : "active" };
 }
 
@@ -37,12 +37,12 @@ export function entryCite(app: App, id: string): EntryCite | null {
 export const entryCiteClosed = (c: EntryCite) => (c.state === "revoked" ? ENTRY_REVOKED : c.state === "gone" ? ORIGINAL_GONE : null);
 
 /** The original's text now (only for an entry that stands; the caller has judged the reader). */
-export const entryCiteText = (app: App, c: EntryCite) =>
-  c.state === "active" ? one<{ text: string }>(app.db, "select text from sources where id = ?", c.originalId)?.text ?? "" : "";
+export const entryCiteText = async (app: App, c: EntryCite) =>
+  c.state === "active" ? (await one<{ text: string }>(app.db, "select text from sources where id = ?", c.originalId))?.text ?? "" : "";
 
 /** Whether this person may read the cited text through the entry now; "check" while Feishu decides (nothing is asked here). */
-export function entryCiteOpen(app: App, userId: string, c: EntryCite): boolean | "check" {
-  return c.state === "active" ? sourceVisibleViaEntry(app, userId, c.originalId, c.entry.spaceId) : false;
+export async function entryCiteOpen(app: App, userId: string, c: EntryCite): Promise<boolean | "check"> {
+  return c.state === "active" ? await sourceVisibleViaEntry(app, userId, c.originalId, c.entry.spaceId) : false;
 }
 
 export type EntryCiteView = { state: EntryState | "hidden"; title: string; uri: string; note?: string };
@@ -54,10 +54,10 @@ const HIDDEN: EntryCiteView = { state: "hidden", title: "", uri: "" };
  * through it; the original's title and path only while it stands and they may; otherwise its state and
  * why. No viewer: hidden.
  */
-export function entryCiteView(app: App, viewer: string | undefined, c: EntryCite): EntryCiteView {
-  if (!viewer || !can(app, viewer, "sources.view", c.entry.spaceId)) return HIDDEN;
+export async function entryCiteView(app: App, viewer: string | undefined, c: EntryCite): Promise<EntryCiteView> {
+  if (!viewer || !await can(app, viewer, "sources.view", c.entry.spaceId)) return HIDDEN;
   if (c.state !== "active") return { state: c.state, title: "", uri: "", note: c.state === "revoked" ? ENTRY_REVOKED : ORIGINAL_GONE };
-  if (entryCiteOpen(app, viewer, c) === false) return HIDDEN;
+  if (await entryCiteOpen(app, viewer, c) === false) return HIDDEN;
   return { state: "active", title: c.original!.title, uri: c.original!.uri };
 }
 
@@ -74,11 +74,11 @@ function openToSpace(c: EntryCite) {
  * The entry a citation of `id` (an original, or an entry) can use in this space: one that stands there
  * for the same original and that the space's readers read as their own materials. Null when there is none.
  */
-export function entryIn(app: App, id: string, spaceId: string): string | null {
-  const cited = entryCite(app, id);
+export async function entryIn(app: App, id: string, spaceId: string): Promise<string | null> {
+  const cited = await entryCite(app, id);
   if (cited && cited.entry.spaceId === spaceId) return openToSpace(cited) ? cited.entry.id : null;
-  const original = cited ? cited.originalId : canonicalSourceId(app, id);
-  const live = liveEntry(app, original, spaceId);
-  const c = live && entryCite(app, live.id);
+  const original = cited ? cited.originalId : await canonicalSourceId(app, id);
+  const live = await liveEntry(app, original, spaceId);
+  const c = live && await entryCite(app, live.id);
   return c && openToSpace(c) ? c.entry.id : null;
 }

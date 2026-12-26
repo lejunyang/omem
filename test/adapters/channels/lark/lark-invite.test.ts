@@ -68,28 +68,28 @@ function fakeCli() {
   return { calls, actors, creates: () => calls.filter((c) => c[1] === "chat.members" && c[2] === "create"), createdAs: () => calls.flatMap((c, i) => (c[1] === "chat.members" && c[2] === "create" ? [actors[i]] : [])) };
 }
 
-function setup() {
-  const app = testApp();
+async function setup() {
+  const app = await testApp();
   app.config.approvals.waitSeconds = 0;
   testLarkConfig(app).appId = "cli_omem";
-  run(app.db, "insert into kv(key,value) values('lark_bot_name','omem 助手')");
+  await run(app.db, "insert into kv(key,value) values('lark_bot_name','omem 助手')");
   return app;
 }
 
 /** A turn of the assistant: answering the owner's own message, or not (a wake-up, a rule…). */
-function turn(app: App, opts: { ownerAsked: boolean }): ToolContext {
-  const thread = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
-  const messageIds = opts.ownerAsked ? [addMessage(app, thread.id, "user", "把机器人拉进项目 A 讨论群", null, {})] : [];
-  const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "拉人", input: { conversationId: thread.id, messageIds }, lane: "test-hold", notBefore: "2999-01-01T00:00:00Z" });
-  return { ...toolContextForToken(app, issueToolToken({ userId: "owner", runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: null }))!, runId: r.id };
+async function turn(app: App, opts: { ownerAsked: boolean }): Promise<ToolContext> {
+  const thread = await createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
+  const messageIds = opts.ownerAsked ? [await addMessage(app, thread.id, "user", "把机器人拉进项目 A 讨论群", null, {})] : [];
+  const r = await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "拉人", input: { conversationId: thread.id, messageIds }, lane: "test-hold", notBefore: "2999-01-01T00:00:00Z" });
+  return { ...(await toolContextForToken(app, issueToolToken({ userId: "owner", runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: null })))!, runId: r.id };
 }
 
 /** A turn in a Feishu group conversation (oc_a), asked by the owner or by a member. */
-function groupTurn(app: App, who: string): ToolContext {
-  const thread = createThread(app, { spaceId: "personal", channel: "lark", key: "oc_a#omt_1", settings: { group: true }, userId: "owner" });
-  const messageIds = [addMessage(app, thread.id, "user", "拉一下", null, who === "owner" ? {} : { userId: who })];
-  const r = createRun(app, { kind: "ask", spaceId: "personal", title: "拉人", input: { conversationId: thread.id, messageIds, ...(who === "owner" ? {} : { userId: who }) }, userId: who, lane: "test-hold", notBefore: "2999-01-01T00:00:00Z" });
-  return { ...toolContextForToken(app, issueToolToken({ runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", userId: who, larkChats: who === "owner" ? null : ["oc_a"] }))!, runId: r.id };
+async function groupTurn(app: App, who: string): Promise<ToolContext> {
+  const thread = await createThread(app, { spaceId: "personal", channel: "lark", key: "oc_a#omt_1", settings: { group: true }, userId: "owner" });
+  const messageIds = [await addMessage(app, thread.id, "user", "拉一下", null, who === "owner" ? {} : { userId: who })];
+  const r = await createRun(app, { kind: "ask", spaceId: "personal", title: "拉人", input: { conversationId: thread.id, messageIds, ...(who === "owner" ? {} : { userId: who }) }, userId: who, lane: "test-hold", notBefore: "2999-01-01T00:00:00Z" });
+  return { ...(await toolContextForToken(app, issueToolToken({ runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", userId: who, larkChats: who === "owner" ? null : ["oc_a"] })))!, runId: r.id };
 }
 
 /** omem's bot: in oc_a only; adds by its own open_ids. */
@@ -116,7 +116,7 @@ describe("lark_invite: people and bots into the owner's groups, as the owner", (
   });
 
   it("resolves people by unique name, email or open_id, and lists every problem at once", async () => {
-    const app = setup();
+    const app = await setup();
     fakeCli();
     const [r] = await resolveInvites(app, [{ chat_id: "oc_a", people: ["小王", "li2@example.com", ZHAO] }]);
     expect(r).toMatchObject({ chatId: "oc_a", chatName: "项目 A 讨论群" });
@@ -126,10 +126,10 @@ describe("lark_invite: people and bots into the owner's groups, as the owner", (
       { openId: ZHAO, name: "小赵", email: "zhao@example.com" },
     ]);
     // Remembered: next time from lark_people, with lark-cli's open_id.
-    expect(all(app.db, "select cli_open_id from lark_people where name = '小王'")).toEqual([{ cli_open_id: WANG }]);
+    expect(await all(app.db, "select cli_open_id from lark_people where name = '小王'")).toEqual([{ cli_open_id: WANG }]);
 
     // (A fresh library: 小李 above is now known locally, and a name known once is taken from there.)
-    const err = await resolveInvites(setup(), [
+    const err = await resolveInvites(await setup(), [
       { chat_id: "oc_a", people: ["小李", "小孙", id("f")] },
       { chat_id: "oc_p2p", people: ["小王"] },
       { chat_id: "oc_gone", bots: ["不认识的机器人"] },
@@ -147,42 +147,42 @@ describe("lark_invite: people and bots into the owner's groups, as the owner", (
   });
 
   it("knows omem's bot as self and other bots by name once seen in a group", async () => {
-    const app = setup();
+    const app = await setup();
     fakeCli();
     expect((await resolveInvites(app, [{ chat_id: "oc_a", bots: ["self"] }]))[0].bots).toEqual([{ appId: "cli_omem", name: "omem 助手" }]);
     expect((await resolveInvites(app, [{ chat_id: "oc_a", bots: ["cli_daily"] }]).catch((e: Error) => e.message))).toContain("不知道 cli_daily 是哪个机器人");
     const [r] = await resolveInvites(app, [{ chat_id: "oc_a", bots: ["日报助手"] }], ["oc_other"]);
     expect(r.bots).toEqual([{ appId: "cli_daily", name: "日报助手" }]);
-    expect(knownBots(app)).toEqual({ cli_daily: "日报助手" });
+    expect(await knownBots(app)).toEqual({ cli_daily: "日报助手" });
     // Learned: the app_id works from now on, without bots_seen_in.
     expect((await resolveInvites(app, [{ chat_id: "oc_a", bots: ["cli_daily"] }]))[0].bots[0].name).toBe("日报助手");
   });
 
   it("checks the submitted names against the policy and the resolved people against the invite approval", async () => {
-    const app = setup();
+    const app = await setup();
     const cli = fakeCli();
-    const ctx = turn(app, { ownerAsked: true });
+    const ctx = await turn(app, { ownerAsked: true });
     app.config.security.operationRules = [{ id: "invite", revision: 1, enabled: true, action: "approve",
       match: { kind: "tool", name: "lark_invite", args: [{ jsonPath: "$.invites[0].people[0]", regex: "^小王$" }] } }];
     await callTool(ctx, "lark_invite", { invites: [{ chat_id: "oc_a", people: ["小王"] }], reason: "联调" });
-    const [rule] = listAsks(app);
+    const [rule] = await listAsks(app);
     await answerAsk(app, rule.id, { approved: true, by: "owner" });
     expect(cli.creates()).toHaveLength(0);
-    const [invite] = listAsks(app, { status: "pending" });
+    const [invite] = await listAsks(app, { status: "pending" });
     expect(invite.question).toContain("wang@example.com");
     expect((await answerAsk(app, invite.id, { approved: true, by: "owner" })).result).toContain("已用本人身份");
     expect(cli.creates()).toHaveLength(1);
   });
 
   it("asks the owner once for people, runs the approved list in batches, and reports each group", async () => {
-    const app = setup();
+    const app = await setup();
     const cli = fakeCli();
-    const ctx = turn(app, { ownerAsked: true });
+    const ctx = await turn(app, { ownerAsked: true });
     const args = { invites: [{ chat_id: "oc_a", people: ["小王", "小赵", QIAN], bots: ["self"] }, { chat_id: "oc_b", people: ["wang@example.com"] }], reason: "项目 A 下周开始联调" };
     const held = await callTool(ctx, "lark_invite", args);
     expect(held.text).toContain("需要本人批准");
     expect(cli.creates()).toHaveLength(0);
-    const asks = listAsks(app);
+    const asks = await listAsks(app);
     expect(asks).toHaveLength(1);
     const q = asks[0].question;
     for (const s of ["项目 A 讨论群", "项目 B 值班群", "小王（wang@example.com）", "小赵（zhao@example.com）", "小钱", "机器人 omem 助手", "项目 A 下周开始联调", "一次全部执行"]) expect(q).toContain(s);
@@ -191,7 +191,7 @@ describe("lark_invite: people and bots into the owner's groups, as the owner", (
 
     // The same call again: no second card.
     expect((await callTool(ctx, "lark_invite", args)).text).toContain("正在等本人批准");
-    expect(listAsks(app)).toHaveLength(1);
+    expect(await listAsks(app)).toHaveLength(1);
 
     const answered = await answerAsk(app, asks[0].id, { approved: true, by: "owner" });
     const creates = cli.creates();
@@ -201,44 +201,44 @@ describe("lark_invite: people and bots into the owner's groups, as the owner", (
     expect(answered.result).toContain("等群主或管理员审批：小赵（zhao@example.com）");
     expect(answered.result).toContain("无效（离职、不可见或应用未启用）：小钱（qian@example.com）");
     expect(answered.result).toContain("拉进「项目 B 值班群」");
-    const log = audits(app);
+    const log = await audits(app);
     expect(log.map((a) => a.target)).toEqual(["oc_a", "oc_b"]);
     expect(JSON.parse(log[0].detail)).toMatchObject({ runId: ctx.runId, approved: true, result: { pending: ["小赵（zhao@example.com）"] } });
   });
 
   it("splits more than 50 people into batches", async () => {
-    const app = setup();
+    const app = await setup();
     const cli = fakeCli();
     const many = Array.from({ length: 60 }, (_, i) => `ou_${String(i).padStart(32, "0")}`);
-    for (const [i, x] of many.entries()) rememberPerson(app, { cliOpenId: x, name: `同事${i}`, email: `p${i}@example.com` });
-    const ctx = turn(app, { ownerAsked: true });
+    for (const [i, x] of many.entries()) await rememberPerson(app, { cliOpenId: x, name: `同事${i}`, email: `p${i}@example.com` });
+    const ctx = await turn(app, { ownerAsked: true });
     await callTool(ctx, "lark_invite", { invites: [{ chat_id: "oc_a", people: many }], reason: "全组进群" });
-    await answerAsk(app, listAsks(app)[0].id, { approved: true, by: "owner" });
+    await answerAsk(app, (await listAsks(app))[0].id, { approved: true, by: "owner" });
     expect(cli.creates().map((c) => JSON.parse(c[c.indexOf("--data") + 1]).id_list.length)).toEqual([50, 10]);
   });
 
   it("does nothing when the owner refuses", async () => {
-    const app = setup();
+    const app = await setup();
     const cli = fakeCli();
-    const ctx = turn(app, { ownerAsked: true });
+    const ctx = await turn(app, { ownerAsked: true });
     await callTool(ctx, "lark_invite", { invites: [{ chat_id: "oc_a", people: ["小王"] }], reason: "联调" });
-    await answerAsk(app, listAsks(app)[0].id, { approved: false, by: "owner", text: "先别拉" });
+    await answerAsk(app, (await listAsks(app))[0].id, { approved: false, by: "owner", text: "先别拉" });
     expect(cli.creates()).toHaveLength(0);
-    expect(audits(app)).toHaveLength(0);
+    expect(await audits(app)).toHaveLength(0);
   });
 
   it("adds bots it can name directly, tells the agent to report it, and audits", async () => {
-    const app = setup();
+    const app = await setup();
     const cli = fakeCli();
     // Not a turn the owner asked in: bots still join directly by default.
-    const ctx = turn(app, { ownerAsked: false });
+    const ctx = await turn(app, { ownerAsked: false });
     const out = await callTool(ctx, "lark_invite", { invites: [{ chat_id: "oc_a", bots: ["日报助手", "self"] }], reason: "日报发到这个群", bots_seen_in: ["oc_other"] });
     expect(out.isError).toBe(false);
     expect(out.text).toContain("已用本人身份把 机器人 日报助手、机器人 omem 助手 拉进「项目 A 讨论群」");
     expect(out.text).toContain("告诉本人");
-    expect(listAsks(app)).toHaveLength(0);
+    expect(await listAsks(app)).toHaveLength(0);
     expect(JSON.parse(cli.creates()[0][cli.creates()[0].indexOf("--data") + 1]).id_list).toEqual(["cli_daily", "cli_omem"]);
-    expect(JSON.parse(audits(app)[0].detail)).toMatchObject({ approved: false, bots: [{ appId: "cli_daily", name: "日报助手" }, { appId: "cli_omem", name: "omem 助手" }] });
+    expect(JSON.parse((await audits(app))[0].detail)).toMatchObject({ approved: false, bots: [{ appId: "cli_daily", name: "日报助手" }, { appId: "cli_omem", name: "omem 助手" }] });
     // A bare app_id omem has never seen is refused, not added.
     const bare = await callTool(ctx, "lark_invite", { invites: [{ chat_id: "oc_a", bots: ["cli_unknown"] }], reason: "试试" });
     expect(bare.isError).toBe(true);
@@ -247,52 +247,52 @@ describe("lark_invite: people and bots into the owner's groups, as the owner", (
   });
 
   it("with botApproval, bots wait too, except omem's own bot in a turn the owner asked for", async () => {
-    const app = setup();
+    const app = await setup();
     testLarkConfig(app).invite.botApproval = true;
     const cli = fakeCli();
-    expect((await callTool(turn(app, { ownerAsked: false }), "lark_invite", { invites: [{ chat_id: "oc_a", bots: ["self"] }], reason: "回复群里的问题" })).text).toContain("需要本人批准");
+    expect((await callTool(await turn(app, { ownerAsked: false }), "lark_invite", { invites: [{ chat_id: "oc_a", bots: ["self"] }], reason: "回复群里的问题" })).text).toContain("需要本人批准");
     expect(cli.creates()).toHaveLength(0);
-    const asked = turn(app, { ownerAsked: true });
+    const asked = await turn(app, { ownerAsked: true });
     expect((await callTool(asked, "lark_invite", { invites: [{ chat_id: "oc_a", bots: ["self"] }], reason: "回复群里的问题" })).text).toContain("拉进「项目 A 讨论群」");
     expect(cli.creates()).toHaveLength(1);
     // Another bot, even when the owner asked: waits.
     expect((await callTool(asked, "lark_invite", { invites: [{ chat_id: "oc_a", bots: ["日报助手"] }], reason: "日报", bots_seen_in: ["oc_other"] })).text).toContain("需要本人批准");
-    expect(listAsks(app)).toHaveLength(2);
+    expect(await listAsks(app)).toHaveLength(2);
   });
 
   it("asks for the whole call when people and bots are mixed, even in a turn the owner asked for", async () => {
-    const app = setup();
+    const app = await setup();
     const cli = fakeCli();
-    const out = await callTool(turn(app, { ownerAsked: true }), "lark_invite", { invites: [{ chat_id: "oc_a", bots: ["self"] }, { chat_id: "oc_b", people: ["小王"] }], reason: "联调" });
+    const out = await callTool(await turn(app, { ownerAsked: true }), "lark_invite", { invites: [{ chat_id: "oc_a", bots: ["self"] }, { chat_id: "oc_b", people: ["小王"] }], reason: "联调" });
     expect(out.text).toContain("需要本人批准");
     expect(cli.creates()).toHaveLength(0);
-    expect(listAsks(app)[0].question).toContain("机器人 omem 助手");
+    expect((await listAsks(app))[0].question).toContain("机器人 omem 助手");
   });
 
   it("adds people with omem's bot to the group it is being talked to in, without a card", async () => {
-    const app = setup();
+    const app = await setup();
     const cli = fakeCli();
     const adds = fakeBot();
-    rememberPerson(app, { cliOpenId: WANG, botOpenId: "ou_bot_wang", name: "小王", email: "wang@example.com" });
-    const out = await callTool(groupTurn(app, "owner"), "lark_invite", { invites: [{ chat_id: "oc_a", people: ["小王"] }], reason: "一起看问题" });
+    await rememberPerson(app, { cliOpenId: WANG, botOpenId: "ou_bot_wang", name: "小王", email: "wang@example.com" });
+    const out = await callTool(await groupTurn(app, "owner"), "lark_invite", { invites: [{ chat_id: "oc_a", people: ["小王"] }], reason: "一起看问题" });
     expect(out.text).toContain("已用机器人把 小王（wang@example.com） 拉进「项目 A 讨论群」");
     expect(adds).toEqual([{ chat: "oc_a", type: "open_id", ids: ["ou_bot_wang"] }]);
-    expect(listAsks(app)).toHaveLength(0);
+    expect(await listAsks(app)).toHaveLength(0);
     expect(cli.creates()).toHaveLength(0);
     // Another group: the owner's card as before, even from a group turn.
-    expect((await callTool(groupTurn(app, "owner"), "lark_invite", { invites: [{ chat_id: "oc_b", people: ["小王"] }], reason: "值班" })).text).toContain("需要本人批准");
+    expect((await callTool(await groupTurn(app, "owner"), "lark_invite", { invites: [{ chat_id: "oc_b", people: ["小王"] }], reason: "值班" })).text).toContain("需要本人批准");
   });
 
   it("a member's request waits for the owner's card; approved, the bot adds where it can and the owner's identity elsewhere", async () => {
-    const app = setup();
+    const app = await setup();
     const cli = fakeCli();
     const adds = fakeBot();
-    createUser(app, { id: "zhou", name: "小周" });
-    rememberPerson(app, { cliOpenId: WANG, botOpenId: "ou_bot_wang", name: "小王", email: "wang@example.com" });
-    const ctx = groupTurn(app, "zhou");
+    await createUser(app, { id: "zhou", name: "小周" });
+    await rememberPerson(app, { cliOpenId: WANG, botOpenId: "ou_bot_wang", name: "小王", email: "wang@example.com" });
+    const ctx = await groupTurn(app, "zhou");
     const out = await callTool(ctx, "lark_invite", { invites: [{ chat_id: "oc_a", people: ["小王"] }, { chat_id: "oc_b", people: ["小王"] }], reason: "小周要一起排查" });
     expect(out.text).toContain("不用让对方自己去找本人");
-    const [ask] = listAsks(app, { status: "pending" });
+    const [ask] = await listAsks(app, { status: "pending" });
     // The card is the owner's, and names who asked.
     expect(ask.userId).toBe("owner");
     expect(ask.question).toContain("小周 请助手");
@@ -304,47 +304,47 @@ describe("lark_invite: people and bots into the owner's groups, as the owner", (
     expect(answered.result).toContain("已用本人身份把 小王（wang@example.com） 拉进「项目 B 值班群」");
     expect(adds).toEqual([{ chat: "oc_a", type: "open_id", ids: ["ou_bot_wang"] }]);
     expect(cli.creates().map((c) => c[c.indexOf("--chat-id") + 1])).toEqual(["oc_b"]);
-    expect(JSON.parse(audits(app)[0].detail)).toMatchObject({ approved: true, requestedBy: "zhou" });
+    expect(JSON.parse((await audits(app))[0].detail)).toMatchObject({ approved: true, requestedBy: "zhou" });
   });
 
   it("a member's request for their own group: the bot adds who it can, the rest go on the owner's card", async () => {
-    const app = setup();
+    const app = await setup();
     const cli = fakeCli();
     const adds = fakeBot();
-    createUser(app, { id: "zhou", name: "小周" });
-    rememberPerson(app, { cliOpenId: WANG, botOpenId: "ou_bot_wang", name: "小王", email: "wang@example.com" });
-    rememberPerson(app, { cliOpenId: ZHAO, name: "小赵", email: "zhao@example.com" });
-    const out = await callTool(groupTurn(app, "zhou"), "lark_invite", { invites: [{ chat_id: "oc_a", people: ["小王", "小赵"] }], reason: "一起排查" });
+    await createUser(app, { id: "zhou", name: "小周" });
+    await rememberPerson(app, { cliOpenId: WANG, botOpenId: "ou_bot_wang", name: "小王", email: "wang@example.com" });
+    await rememberPerson(app, { cliOpenId: ZHAO, name: "小赵", email: "zhao@example.com" });
+    const out = await callTool(await groupTurn(app, "zhou"), "lark_invite", { invites: [{ chat_id: "oc_a", people: ["小王", "小赵"] }], reason: "一起排查" });
     expect(out.text).toContain("已用机器人把 小王（wang@example.com）");
     expect(out.text).toContain("需要本人批准");
     expect(adds).toHaveLength(1);
-    const [ask] = listAsks(app, { status: "pending" });
+    const [ask] = await listAsks(app, { status: "pending" });
     expect(ask.args).toEqual({ invites: [{ chat_id: "oc_a", people: [ZHAO] }], reason: "一起排查" });
     expect(cli.creates()).toHaveLength(0);
   });
 
   it("a member's request for groups they are in: their own card, their own identity for who the bot cannot add", async () => {
-    const app = setup();
+    const app = await setup();
     const cli = fakeCli();
     const adds = fakeBot();
-    createUser(app, { id: "zhou", name: "小周" });
-    storeConnection(app, { userId: "zhou", provider: "lark", accountId: "zhou_lark", accountName: "小周", scopes: scopesFor("lark", ["messages", "chat-invite", "docs"]), accessToken: "test-token" });
+    await createUser(app, { id: "zhou", name: "小周" });
+    await storeConnection(app, { userId: "zhou", provider: "lark", accountId: "zhou_lark", accountName: "小周", scopes: scopesFor("lark", ["messages", "chat-invite", "docs"]), accessToken: "test-token" });
     memberChats = ["oc_a", "oc_b"];
     try {
-      rememberPerson(app, { cliOpenId: WANG, botOpenId: "ou_bot_wang", name: "小王", email: "wang@example.com" });
-      const out = await callTool(groupTurn(app, "zhou"), "lark_invite", { invites: [{ chat_id: "oc_b", people: ["小王"] }], reason: "一起值班" });
+      await rememberPerson(app, { cliOpenId: WANG, botOpenId: "ou_bot_wang", name: "小王", email: "wang@example.com" });
+      const out = await callTool(await groupTurn(app, "zhou"), "lark_invite", { invites: [{ chat_id: "oc_b", people: ["小王"] }], reason: "一起值班" });
       expect(out.text).toContain("卡片发给了提出的人自己");
-      const [ask] = listAsks(app, { status: "pending" });
+      const [ask] = await listAsks(app, { status: "pending" });
       expect(ask.userId).toBe("zhou");
       expect(ask.question).toContain("以你的身份");
       const answered = await answerAsk(app, ask.id, { approved: true, by: "zhou" });
       expect(answered.result).toContain("已用小周的身份把 小王（wang@example.com） 拉进「项目 B 值班群」");
       expect(adds).toHaveLength(0);
       expect(cli.createdAs()).toEqual(["zhou"]);
-      expect(all(app.db, "select actor from audit_events where action = 'lark.invite'")).toEqual([{ actor: "zhou" }]);
+      expect(await all(app.db, "select actor from audit_events where action = 'lark.invite'")).toEqual([{ actor: "zhou" }]);
       // A group they are not in still goes to the owner; mixed lists are split.
       memberChats = ["oc_a"];
-      const mixed = await callTool(groupTurn(app, "zhou"), "lark_invite", { invites: [{ chat_id: "oc_a", people: ["小王"] }, { chat_id: "oc_b", people: ["小王"] }], reason: "x" });
+      const mixed = await callTool(await groupTurn(app, "zhou"), "lark_invite", { invites: [{ chat_id: "oc_a", people: ["小王"] }, { chat_id: "oc_b", people: ["小王"] }], reason: "x" });
       expect(mixed.text).toContain("分两次调用");
     } finally {
       memberChats = [];
@@ -352,10 +352,10 @@ describe("lark_invite: people and bots into the owner's groups, as the owner", (
   });
 
   it("is not for outside agents, nor for a member outside omem's own runs", async () => {
-    const app = setup();
+    const app = await setup();
     const cli = fakeCli();
-    const ctx = turn(app, { ownerAsked: true });
-    createUser(app, { id: "sun", name: "小孙" });
+    const ctx = await turn(app, { ownerAsked: true });
+    await createUser(app, { id: "sun", name: "小孙" });
     const other = await callTool({ ...ctx, userId: "sun", larkChats: undefined }, "lark_invite", { invites: [{ chat_id: "oc_a", bots: ["self"] }], reason: "x" });
     expect(other.isError).toBe(true);
     const outside = await callTool({ ...ctx, larkChats: undefined }, "lark_invite", { invites: [{ chat_id: "oc_a", bots: ["self"] }], reason: "x" });
@@ -364,7 +364,7 @@ describe("lark_invite: people and bots into the owner's groups, as the owner", (
   });
 
   it("rules bring omem's bot in through the same call", async () => {
-    const app = setup();
+    const app = await setup();
     const cli = fakeCli();
     await inviteOwnBot(app, "oc_a");
     expect(cli.creates()[0]).toEqual(expect.arrayContaining(["--member-id-type", "app_id", "--as", "user"]));
@@ -412,21 +412,21 @@ describe("lark_chat_create: a new group made by omem's bot, owned by whoever ask
     setLarkClient(null);
   });
 
-  function groupApp() {
-    const app = setup();
+  async function groupApp() {
+    const app = await setup();
     testLarkConfig(app).enabled = true;
     testLarkConfig(app).ownerOpenId = "ou_bot_owner";
-    rememberPerson(app, { botOpenId: "ou_bot_owner", userId: "u_owner", name: "本人" });
+    await rememberPerson(app, { botOpenId: "ou_bot_owner", userId: "u_owner", name: "本人" });
     return app;
   }
 
   it("the owner's own words: one call with everyone in it, the owner owns it, the bot posts first and audits", async () => {
-    const app = groupApp();
+    const app = await groupApp();
     fakeCli();
-    rememberPerson(app, { cliOpenId: WANG, userId: "u_wang", name: "小王", email: "wang@example.com" });
+    await rememberPerson(app, { cliOpenId: WANG, userId: "u_wang", name: "小王", email: "wang@example.com" });
     // The bot has not seen 小李 yet: found by email; 小赵 turns out not to be in the group afterwards.
     const bot = fakeGroupBot({ userIds: { "li2@example.com": "u_li2", "zhao@example.com": "u_zhao" }, members: (_t, d) => [d.owner_id, "u_wang", "u_li2"] });
-    const ctx = turn(app, { ownerAsked: true });
+    const ctx = await turn(app, { ownerAsked: true });
     const out = await callTool(ctx, "lark_chat_create", { name: "退款改造讨论", people: ["小王", "li2@example.com", ZHAO], message: "拉这个群聊一下退款改造的排期。", reason: "本人要和他们对齐退款改造" });
     expect(out.isError).toBe(false);
     expect(bot.made).toHaveLength(1);
@@ -437,8 +437,8 @@ describe("lark_chat_create: a new group made by omem's bot, owned by whoever ask
     expect(out.text).toContain("拉进了：小王（wang@example.com）、小李（li2@example.com）");
     expect(out.text).toContain("没拉进（离职、不可见、外部联系人，或机器人只认得 ta 的另一种 id）：小赵（zhao@example.com）");
     expect(bot.sent).toEqual([{ chat: "oc_new", content: expect.stringContaining("退款改造的排期") }]);
-    expect(listAsks(app)).toHaveLength(0);
-    const [a] = createAudits(app);
+    expect(await listAsks(app)).toHaveLength(0);
+    const [a] = await createAudits(app);
     expect(a.target).toBe("oc_new");
     expect(JSON.parse(a.detail)).toMatchObject({ name: "退款改造讨论", result: { failed: ["小赵（zhao@example.com）"] } });
     // The same call again in this run carries the same uuid: Feishu gives back the same group.
@@ -447,49 +447,49 @@ describe("lark_chat_create: a new group made by omem's bot, owned by whoever ask
   });
 
   it("not the owner's own words: a card first; approved, the group is made", async () => {
-    const app = groupApp();
+    const app = await groupApp();
     fakeCli();
-    rememberPerson(app, { cliOpenId: WANG, userId: "u_wang", name: "小王", email: "wang@example.com" });
+    await rememberPerson(app, { cliOpenId: WANG, userId: "u_wang", name: "小王", email: "wang@example.com" });
     const bot = fakeGroupBot();
-    const out = await callTool(turn(app, { ownerAsked: false }), "lark_chat_create", { name: "值班交接", people: ["小王"], reason: "规则要求交接" });
+    const out = await callTool(await turn(app, { ownerAsked: false }), "lark_chat_create", { name: "值班交接", people: ["小王"], reason: "规则要求交接" });
     expect(out.text).toContain("需要本人批准");
     expect(bot.made).toHaveLength(0);
-    const [ask] = listAsks(app, { status: "pending" });
+    const [ask] = await listAsks(app, { status: "pending" });
     expect(ask).toMatchObject({ userId: "owner", tool: "lark_chat_create", args: { name: "值班交接", people: [WANG], reason: "规则要求交接" } });
     expect(ask.question).toContain("新建群「值班交接」，你当群主");
     expect(ask.question).toContain("- 小王（wang@example.com）");
     const answered = await answerAsk(app, ask.id, { approved: true, by: "owner" });
     expect(answered.result).toContain("已用 omem 的机器人建群「值班交接」");
     expect(bot.made[0].data).toMatchObject({ owner_id: "u_owner", user_id_list: ["u_wang"] });
-    expect(JSON.parse(createAudits(app)[0].detail)).toMatchObject({ approved: true });
+    expect(JSON.parse((await createAudits(app))[0].detail)).toMatchObject({ approved: true });
   });
 
   it("a member's own words: the member owns the group, the owner is not in it, no card, and the run may post there", async () => {
-    const app = groupApp();
+    const app = await groupApp();
     fakeCli();
-    createUser(app, { id: "zhou", name: "小周" });
-    linkIdentity(app, "zhou", "lark", "ou_bot_zhou", { kind: "alias" });
+    await createUser(app, { id: "zhou", name: "小周" });
+    await linkIdentity(app, "zhou", "lark", "ou_bot_zhou", { kind: "alias" });
     // Only the bot's open_id is known for 小王, and none of the user_ids: the bot's open_ids it is.
-    rememberPerson(app, { cliOpenId: WANG, botOpenId: "ou_bot_wang", name: "小王", email: "wang@example.com" });
+    await rememberPerson(app, { cliOpenId: WANG, botOpenId: "ou_bot_wang", name: "小王", email: "wang@example.com" });
     const bot = fakeGroupBot();
-    const ctx = groupTurn(app, "zhou");
+    const ctx = await groupTurn(app, "zhou");
     const out = await callTool(ctx, "lark_chat_create", { name: "小周的排查群", people: ["小王"], reason: "小周要和小王排查" });
     expect(out.isError).toBe(false);
     expect(out.text).toContain("群主是小周");
     expect(bot.made[0].params.user_id_type).toBe("open_id");
     expect(bot.made[0].data).toMatchObject({ owner_id: "ou_bot_zhou", user_id_list: ["ou_bot_wang"] });
     expect(JSON.stringify(bot.made[0].data)).not.toContain("ou_bot_owner");
-    expect(listAsks(app)).toHaveLength(0);
+    expect(await listAsks(app)).toHaveLength(0);
     expect(ctx.larkChats).toContain("oc_new");
-    expect(JSON.parse(createAudits(app)[0].detail)).toMatchObject({ requestedBy: "zhou" });
+    expect(JSON.parse((await createAudits(app))[0].detail)).toMatchObject({ requestedBy: "zhou" });
   });
 
   it("lists every problem at once, and makes nothing", async () => {
-    const app = groupApp();
+    const app = await groupApp();
     fakeCli();
-    createUser(app, { id: "sun", name: "小孙" });
+    await createUser(app, { id: "sun", name: "小孙" });
     const bot = fakeGroupBot();
-    const ctx = groupTurn(app, "sun");
+    const ctx = await groupTurn(app, "sun");
     // 小孙 has never talked to the bot and has no email; 小钱's email the bot cannot resolve; nobody called 小张.
     const out = await callTool(ctx, "lark_chat_create", { name: "x", people: ["小钱", "小张"], bots: ["unknown-bot"], reason: "x" });
     expect(out.isError).toBe(true);
@@ -501,17 +501,17 @@ describe("lark_chat_create: a new group made by omem's bot, owned by whoever ask
   });
 
   it("is not for outside agents; a missing scope says how to fix it", async () => {
-    const app = groupApp();
+    const app = await groupApp();
     fakeCli();
-    rememberPerson(app, { cliOpenId: WANG, userId: "u_wang", name: "小王", email: "wang@example.com" });
+    await rememberPerson(app, { cliOpenId: WANG, userId: "u_wang", name: "小王", email: "wang@example.com" });
     const bot = fakeGroupBot({ createCode: 99991672 });
-    const ctx = turn(app, { ownerAsked: true });
+    const ctx = await turn(app, { ownerAsked: true });
     const outside = await callTool({ ...ctx, larkChats: undefined }, "lark_chat_create", { name: "x", people: ["小王"], reason: "x" });
     expect(outside.text).toContain("omem 自己的运行");
     expect(bot.made).toHaveLength(0);
     const out = await callTool(ctx, "lark_chat_create", { name: "x", people: ["小王"], reason: "x" });
     expect(out.isError).toBe(true);
     expect(out.text).toContain("im:chat:create");
-    expect(JSON.parse(createAudits(app)[0].detail).error).toContain("99991672");
+    expect(JSON.parse((await createAudits(app))[0].detail).error).toContain("99991672");
   });
 });

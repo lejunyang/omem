@@ -19,10 +19,10 @@ function groups(rows: Row[], key: (r: Row) => string) {
 }
 const kindOf = (r: Row) => r.kind ? runTaskLabel(r.kind) ?? KIND_LABEL[r.kind] ?? r.kind : r.entity === "item" ? "事项的变化" : "omem 自己的通知";
 
-export function noticesSection(c: Ctx): Section {
+export async function noticesSection(c: Ctx): Promise<Section> {
   const s = section("notices");
   // 改已经发出的那张卡、只留在网页的、渠道决定不推的和汇总本身都不是一条新的提醒。
-  const rows = all<Row>(c.app.db, `select n.id, n.at, n.title, r.id run_id, r.kind, json_extract(n.context, '$.entity') entity, json_extract(n.context, '$.daily') daily,
+  const rows = await all<Row>(c.app.db, `select n.id, n.at, n.title, r.id run_id, r.kind, json_extract(n.context, '$.entity') entity, json_extract(n.context, '$.daily') daily,
       case when json_extract(n.context, '$.urgency') = 'later' or json_extract(n.context, '$.pushed.channel') = 'bundle' then 1 else 0 end later
     from notifications n left join runs r on r.id = json_extract(n.context, '$.runId')
     where n.user_id = ? and n.at >= ? and n.at < ? and coalesce(json_extract(n.context, '$.urgency'), '') != 'silent' and json_extract(n.context, '$.quiet') is null
@@ -31,7 +31,7 @@ export function noticesSection(c: Ctx): Section {
   if (!rows.length) return { ...s, empty: "这段时间没有提醒过你。" };
   const ref = (r: Row): RecordRef => ({ id: r.id, at: r.at, label: r.title, link: "#/notifications", ...(r.run_id ? { run: r.run_id } : {}) });
   const of = (way: Way, list = rows) => list.filter((r) => wayOf(r) === way);
-  const limit = dailyLimit(c.app, c.viewer), today = localDay(Date.now(), c.app.config.timezone);
+  const limit = await dailyLimit(c.app, c.viewer), today = localDay(Date.now(), c.app.config.timezone);
   const days = Array.from({ length: c.f.days }, (_, i) => dayAdd(c.f.from, i)), ways = Object.keys(WAYS) as Way[];
   const byDay = groups(rows, (r) => localDay(r.at, c.app.config.timezone));
   const now = of("direct", byDay.get(today) ?? []);

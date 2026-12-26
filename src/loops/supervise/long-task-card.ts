@@ -19,14 +19,14 @@ export { ownerNotice } from "./supervisor-report.ts";
 export type LongTaskNotice = Pick<Notification, "title" | "body" | "link" | "entityId" | "runId" | "tone">;
 
 /** The notification carrier retains its existing entry; the channel owns its drawing. */
-export function longTaskCard(app: App, n: LongTaskNotice) {
-  return extensions("longTaskCards")[0]?.notice(app, n) ?? {};
+export async function longTaskCard(app: App, n: LongTaskNotice) {
+  return await extensions("longTaskCards")[0]?.notice(app, n) ?? {};
 }
 
 export type LongTaskCardOp = "pause" | "resume" | "end" | "detach" | "ai" | "wake" | "budget" | "brief";
 
 /** Progress controls are side actions: none answers or closes the task's card. */
-export function supervisorCardInput(app: App, task: LongTask, record: string): Parameters<typeof createAsk>[1] {
+export async function supervisorCardInput(app: App, task: LongTask, record: string): Promise<Parameters<typeof createAsk>[1]> {
   const closed = ["ended", "done"].includes(task.status);
   const actions = closed ? [] : [
     { text: task.status === "paused" ? "继续" : "暂停", action: `long-task:${task.status === "paused" ? "resume" : "pause"}:${task.id}` },
@@ -37,7 +37,7 @@ export function supervisorCardInput(app: App, task: LongTask, record: string): P
   ];
   return { userId: task.userId, decision: { action: "identity.use", ownerId: task.userId }, runId: null,
     conversationId: task.threadId, question: "长任务进度", allowText: false,
-    ui: { head: { title: "长任务进度", subtitle: `由 ${followAiLabel(task.ai)} 跟进` }, body: record, actions },
+    ui: { head: { title: "长任务进度", subtitle: `由 ${await followAiLabel(task.ai)} 跟进` }, body: record, actions },
     context: { handler: "supervisor", longTaskId: task.id, notificationOnly: true } };
 }
 
@@ -45,7 +45,7 @@ export function supervisorCardInput(app: App, task: LongTask, record: string): P
 declare module "../../kernel/modules/extension-points.ts" {
   interface ExtensionPoints {
     longTaskCards?: {
-      notice(app: App, n: LongTaskNotice): Record<string, unknown>;
+      notice(app: App, n: LongTaskNotice): Record<string, unknown> | Promise<Record<string, unknown>>;
       progress(app: App, task: LongTask, ask: Ask): Promise<void>;
     };
   }
@@ -53,24 +53,24 @@ declare module "../../kernel/modules/extension-points.ts" {
 
 /** Direct notifications and progress questions share the same operations and permissions. */
 export async function supervisorCardAction(app: App, taskId: string, op: LongTaskCardOp | undefined, userId: string | null) {
-  const task = getLongTask(app, taskId);
-  if (task.userId !== userId || !canWrite(app, task.userId, task.spaceId)) return { toast: { type: "error", content: "只有任务发起人可以操作" } };
+  const task = await getLongTask(app, taskId);
+  if (task.userId !== userId || !await canWrite(app, task.userId, task.spaceId)) return { toast: { type: "error", content: "只有任务发起人可以操作" } };
   if (!op) return { toast: { type: "error", content: "未知的长任务操作" } };
   if (op === "detach") {
     await changeLongTask(app, task.id, { action: "detach" });
     return { toast: { type: "success", content: "已退出自动跟进" } };
   }
   if (op === "brief") {
-    (await import("./supervisor-report.ts")).editAutoBrief(app, task);
+    await (await import("./supervisor-report.ts")).editAutoBrief(app, task);
     return { toast: { type: "info", content: "在话题里的卡片上修改任务书" } };
   }
   if (op === "ai") {
-    (await import("./supervisor-report.ts")).askFollowAi(app, task);
+    await (await import("./supervisor-report.ts")).askFollowAi(app, task);
     return { toast: { type: "info", content: "在话题里的卡片上选择跟进的 AI" } };
   }
   const args = { pause: "暂停", resume: "继续", end: "结束", budget: "加 3 小时", wake: "" }[op];
   if (op === "wake") return longTaskCardAction(app, { taskId, op, itemId: task.itemId, userId });
-  const thread = getThread(app, task.threadId);
+  const thread = await getThread(app, task.threadId);
   try {
     const reply = await supervisorCommand(app, thread, args, { userId: task.userId, channel: thread.channel, text: "/跟进 " + args });
     return { toast: { type: "info", content: String(reply).slice(0, 80) } };
@@ -81,7 +81,7 @@ export async function supervisorCardAction(app: App, taskId: string, op: LongTas
 }
 
 registerAskHandler("supervisor", async () => {}, undefined, undefined, undefined, async (app, _ask, context, by) => {
-  requireAnswerer(app, context, by);
+  await requireAnswerer(app, context, by);
   throw new HttpError(400, "请使用长任务卡上的操作按钮");
 });
 
@@ -96,19 +96,19 @@ export async function longTaskCardAction(app: App, input: { taskId: string; op: 
   const { changeLongTask, getLongTask } = await import("./long-tasks.ts");
   const { ownerNotice } = await import("./supervisor-report.ts");
   let task;
-  try { task = getLongTask(app, input.taskId); }
+  try { task = await getLongTask(app, input.taskId); }
   catch { return { toast: { type: "error", content: "没有这个长任务" } }; }
-  const asked = input.askId ? one<{ task: string | null }>(app.db, "select json_extract(context,'$.longTaskId') task from asks where id=?", input.askId)?.task : null;
+  const asked = input.askId ? (await one<{ task: string | null }>(app.db, "select json_extract(context,'$.longTaskId') task from asks where id=?", input.askId))?.task : null;
   if (input.askId ? asked !== task.id : task.itemId !== input.itemId) return { toast: { type: "error", content: "按钮与长任务不匹配" } };
-  if (!input.userId || task.userId !== input.userId || !canWrite(app, task.userId, task.spaceId)) return { toast: { type: "error", content: "只有任务发起人可以操作" } };
-  if (input.askId && one<{ handler: string }>(app.db, "select json_extract(context,'$.handler') handler from asks where id=?", input.askId)?.handler === "supervisor")
+  if (!input.userId || task.userId !== input.userId || !await canWrite(app, task.userId, task.spaceId)) return { toast: { type: "error", content: "只有任务发起人可以操作" } };
+  if (input.askId && (await one<{ handler: string }>(app.db, "select json_extract(context,'$.handler') handler from asks where id=?", input.askId))?.handler === "supervisor")
     return supervisorCardAction(app, task.id, input.op, input.userId);
   let toast: CardAction["toast"];
   try {
     if (input.op === "ai") {
       // Which AI is asked on a card of its own, in the task's conversation; this card changes when it is answered.
       if (task.status === "ended" || task.status === "done") throw new Error("这件长任务已结束");
-      (await import("./supervisor-report.ts")).askFollowAi(app, task);
+      await (await import("./supervisor-report.ts")).askFollowAi(app, task);
       return { toast: { type: "info", content: "在这件任务的会话里选跟进的 AI" } };
     }
     if (input.op === "budget" || input.op === "brief") return { toast: { type: "error", content: "未知的长任务操作" } };
@@ -118,8 +118,8 @@ export async function longTaskCardAction(app: App, input: { taskId: string; op: 
     // Already ended, or not paused any more: the card below shows how it stands.
     toast = { type: "info", content: (error as Error).message.slice(0, 80) };
   }
-  const now = getLongTask(app, task.id);
-  const notice = ownerNotice(app, now);
-  const { lastReport } = (await import("./supervisor.ts")).supervisorState(app, now.id);
-  return { toast, card: longTaskCard(app, { title: notice.title, body: notice.body, link: `#/items/${now.itemId}`, entityId: now.itemId, runId: lastReport, tone: notice.tone }) };
+  const now = await getLongTask(app, task.id);
+  const notice = await ownerNotice(app, now);
+  const { lastReport } = await (await import("./supervisor.ts")).supervisorState(app, now.id);
+  return { toast, card: await longTaskCard(app, { title: notice.title, body: notice.body, link: `#/items/${now.itemId}`, entityId: now.itemId, runId: lastReport, tone: notice.tone }) };
 }

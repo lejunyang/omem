@@ -24,7 +24,7 @@ const event: RuleEvent = { key: "lark:om_trigger", kind: "message", at: new Date
 const message = (id: string, text: string, sender = "ou_wang", time = at) => ({ message_id: id, chat_id: "oc_project", msg_type: "text",
   create_time: String(time), sender: { id: sender, name: sender === "ou_owner" ? "本人" : "小王", sender_type: "user" }, content: JSON.stringify({ text }) });
 
-beforeEach(() => { app = testApp(); testLarkConfig(app).appId = "cli_project"; });
+beforeEach(async () => { app = await testApp(); testLarkConfig(app).appId = "cli_project"; });
 afterEach(() => {
   vi.restoreAllMocks(); setLarkCliForTests(null); syncModules({ modules: { disabled: [] } });
   app.db.close(); rmSync(app.home, { recursive: true, force: true });
@@ -50,7 +50,7 @@ it.each([null, "omt_project"])("讨论经处理者保留原列表命令和消息
 });
 
 it("讨论仍在规则层合并存储、覆盖重复消息、排序和判参与", async () => {
-  run(app.db, "insert into lark_messages(message_id,chat_id,create_ms,sender_name,sender_kind,content) values(?,?,?,?,?,?)",
+  await run(app.db, "insert into lark_messages(message_id,chat_id,create_ms,sender_name,sender_kind,content) values(?,?,?,?,?,?)",
     "om_trigger", "oc_project", at, "小王", "user", "旧内容");
   setLarkCliForTests(async args => args[0] === "auth" ? { data: { identities: { user: { openId: "ou_owner" } } } }
     : { data: { messages: [message("om_trigger", "请查看"), message("om_owner", "我来查看", "ou_owner", at - 1000), message("om_old", "窗外", "ou_wang", at - 3600_000)] } });
@@ -78,7 +78,7 @@ it("搜索经处理者保留群点名、私聊命令和原规则事件字段", a
 });
 
 it("处理者使用指定人的登录，三种读取都保留该身份", async () => {
-  const member = createUser(app, { name: "小林", role: "member" });
+  const member = await createUser(app, { name: "小林", role: "member" });
   vi.spyOn(connections, "accessToken").mockResolvedValue("test-token");
   const seen: string[] = [];
   setLarkCliForTests(async args => {
@@ -113,8 +113,8 @@ it.each(["group", "p2p"] as const)("搜索的 %s 消息跨词、跨页重复时�
 });
 
 it("未点名的群消息先占去重位置，后续搜索不再转换或分派", async () => {
-  fastRule();
-  saveRule(app, { name: "项目 A 进度", description: "查看进度", enabled: true, trigger: { event: "message", fast: true },
+  await fastRule();
+  await saveRule(app, { name: "项目 A 进度", description: "查看进度", enabled: true, trigger: { event: "message", fast: true },
     conditions: { field: "message.text", op: "contains", value: "进度" }, actions: [{ type: "notify" }] } as never, "user", "owner");
   const convert = vi.spyOn(personal, "capturedRuleMessage");
   const dispatch = vi.spyOn(engine, "dispatchRuleEvent").mockResolvedValue(undefined);
@@ -131,13 +131,13 @@ it("未点名的群消息先占去重位置，后续搜索不再转换或分派"
   expect(dispatch).not.toHaveBeenCalled();
 });
 
-function fastRule() {
+async function fastRule() {
   return saveRule(app, { name: "项目 A", description: "查看消息", enabled: true, trigger: { event: "message", fast: true },
     conditions: { field: "message.text", op: "contains", value: "查看" }, actions: [{ type: "notify" }] } as never, "user", "owner");
 }
 
 it("快速搜索仍在规则层去重并只分派该批规则", async () => {
-  const rule = fastRule();
+  const rule = await fastRule();
   const dispatch = vi.spyOn(engine, "dispatchRuleEvent").mockResolvedValue(undefined);
   setLarkCliForTests(async args => args[0] === "auth" ? { data: { identities: { user: { openId: "ou_owner" } } } }
     : { data: { messages: args.includes("p2p") ? [message("om_request", "请查看"), message("om_request", "请查看")] : [], has_more: false } });
@@ -148,21 +148,21 @@ it("快速搜索仍在规则层去重并只分派该批规则", async () => {
 });
 
 it("未登录时保留原快速检查游标", async () => {
-  fastRule(); setLarkCliForTests(async () => ({ data: {} }));
+  await fastRule(); setLarkCliForTests(async () => ({ data: {} }));
   expect(await pollFastRules(app)).toBe(0);
-  expect(one(app.db, "select value from kv where key='rule_fast_since_ms'")).toBeUndefined();
+  expect(await one(app.db, "select value from kv where key='rule_fast_since_ms'")).toBeUndefined();
 });
 
 it("飞书关闭时讨论使用存储、快速检查不读取也不推进，重开恢复处理者", async () => {
-  fastRule();
-  run(app.db, "insert into lark_messages(message_id,chat_id,create_ms,sender_name,sender_kind,content) values(?,?,?,?,?,?)", "om_trigger", "oc_project", at, "小王", "user", "请查看");
+  await fastRule();
+  await run(app.db, "insert into lark_messages(message_id,chat_id,create_ms,sender_name,sender_kind,content) values(?,?,?,?,?,?)", "om_trigger", "oc_project", at, "小王", "user", "请查看");
   const cli = vi.fn(); setLarkCliForTests(cli);
   const channel = ruleContext("lark");
   syncModules({ modules: { disabled: ["lark"] } });
   expect(ruleContext("lark")).toBeNull();
   expect((await discussion(app, event)).map(m => m.id)).toEqual(["om_trigger"]);
   expect(await pollFastRules(app)).toBe(0);
-  expect(one(app.db, "select value from kv where key='rule_fast_since_ms'")).toBeUndefined();
+  expect(await one(app.db, "select value from kv where key='rule_fast_since_ms'")).toBeUndefined();
   expect(cli).not.toHaveBeenCalled();
   syncModules({ modules: { disabled: [] } });
   expect(ruleContext("lark")).toBe(channel);

@@ -21,9 +21,9 @@ function save(file: string, value: unknown) {
 export const readPoints = (evals: string, world: string) => read(wikiFile(evals, world, "points.json"), z.array(pointSchema), []);
 export const savePoints = (evals: string, world: string, points: Point[]) => save(wikiFile(evals, world, "points.json"), z.array(pointSchema).parse(points));
 /** `points.md`, for a person to tick off; what it says once that is done is taken over into the list. */
-export function exportPoints(evals: string, world: string, quote: (cite: Cite) => string | null): string {
+export async function exportPoints(evals: string, world: string, quote: (cite: Cite) => string | null | Promise<string | null>): Promise<string> {
   const file = wikiFile(evals, world, "points.md");
-  writeFileSync(file, pointsMarkdown(readPoints(evals, world), quote));
+  writeFileSync(file, await pointsMarkdown(readPoints(evals, world), quote));
   return file;
 }
 export function importPoints(evals: string, world: string): Point[] {

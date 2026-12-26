@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
-import { one, run } from "../../core/db.ts";
+import { one, run, dbTurn } from "../../core/db.ts";
 import { desktopControl } from "../../core/tools.ts";
 import { now } from "../../core/util.ts";
 import { finalJson, spawnAad } from "./browser/aad.ts";
@@ -37,18 +37,18 @@ export const DEFAULT_SETTINGS: RemoteSettings = { format: "auto", quality: 70, f
 
 const key = (userId: string) => `remote_settings:${userId}`;
 
-export function readSettings(app: App, userId: string): RemoteSettings {
+export async function readSettings(app: App, userId: string): Promise<RemoteSettings> {
   let saved: unknown = {};
   try {
-    saved = JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = ?", key(userId))?.value ?? "{}");
+    saved = JSON.parse((await one<{ value: string }>(app.db, "select value from kv where key = ?", key(userId)))?.value ?? "{}");
   } catch { /* unreadable: the defaults */ }
   const merged = remoteSettingsSchema.safeParse({ ...DEFAULT_SETTINGS, ...(saved as object) });
   return merged.success ? merged.data : { ...DEFAULT_SETTINGS };
 }
 
-export function saveSettings(app: App, userId: string, patch: Partial<RemoteSettings>): RemoteSettings {
-  const next = remoteSettingsSchema.parse({ ...readSettings(app, userId), ...patch });
-  run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", key(userId), JSON.stringify(next));
+export async function saveSettings(app: App, userId: string, patch: Partial<RemoteSettings>): Promise<RemoteSettings> {
+  const next = remoteSettingsSchema.parse({ ...await readSettings(app, userId), ...patch });
+  await run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", key(userId), JSON.stringify(next));
   return next;
 }
 
@@ -61,9 +61,9 @@ const PROBE_KEY = "remote_video_probe";
 let probing: Promise<VideoProbe> | null = null;
 
 /** The last check, if it was made with the aad installed now. */
-export function cachedProbe(app: App): VideoProbe | null {
+export async function cachedProbe(app: App): Promise<VideoProbe | null> {
   try {
-    const p = JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = ?", PROBE_KEY)?.value ?? "null") as VideoProbe | null;
+    const p = JSON.parse((await one<{ value: string }>(app.db, "select value from kv where key = ?", PROBE_KEY))?.value ?? "null") as VideoProbe | null;
     return p && p.aad === desktopControl.status().version ? p : null;
   } catch {
     return null;
@@ -74,18 +74,18 @@ export const probeRunning = () => probing !== null;
 
 /** Try each video encoder once (tens of seconds when a hardware one hangs); kept until aad changes. */
 export function probeVideo(app: App): Promise<VideoProbe> {
-  probing ??= (async () => {
+  probing ??= dbTurn(async () => {
     try {
       const report = await finalJson(spawnAad(["assist", "--probe-video"]), 180_000);
       const encoders: VideoProbe["encoders"] = {};
       for (const codec of VIDEO_CODECS) if (typeof report?.encoders?.[codec] === "string") encoders[codec] = report.encoders[codec];
       const p: VideoProbe = { at: now(), aad: desktopControl.status().version, ffmpeg: report?.ffmpeg?.path ?? null, encoders };
-      run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", PROBE_KEY, JSON.stringify(p));
+      await run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", PROBE_KEY, JSON.stringify(p));
       return p;
     } finally {
       probing = null;
     }
-  })();
+  });
   return probing;
 }
 

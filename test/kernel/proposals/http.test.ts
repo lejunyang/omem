@@ -1,3 +1,4 @@
+import { seqMap } from "../../../src/core/seq.ts";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { startServer } from "../../../src/app/http/server.ts";
@@ -11,9 +12,9 @@ import { testApp } from "../../helpers.ts";
 import { fixtureKind, promotionInput, proposalUsers } from "./fixtures.ts";
 
 const kind = fixtureKind("http.note");
-const app = testApp();
-proposalUsers(app);
-const tokens = Object.fromEntries(["author", "manager", "reader", "stranger"].map(id => [id, createApiToken(app, id)]));
+const app = await testApp();
+await proposalUsers(app);
+const tokens = Object.fromEntries(await seqMap(["author", "manager", "reader", "stranger"], async id => [id, await createApiToken(app, id)]));
 let server: FastifyInstance;
 beforeAll(async () => { server = await startServer(app, { port: 0, quiet: true }); });
 afterAll(async () => { await server?.close(); app.db.close(); });
@@ -35,7 +36,7 @@ it("种类只给公开能力；伪造来源和名单被忽略，决定者来自�
   const p = response.json<Proposal>();
   expect(p.origin).toEqual({ type: "human", userId: "author", runId: null });
   expect(p.from).toMatchObject({ userId: "author" });
-  expect(openProposalAsk(app, p.ref)!.policy.users).toEqual(["manager"]);
+  expect((await openProposalAsk(app, p.ref))!.policy.users).toEqual(["manager"]);
   expect((await request("author", "/api/proposals", { kind: kind.id, input: { ...promotionInput(), content: { text: 42 } } })).statusCode).toBe(400);
 });
 
@@ -44,22 +45,22 @@ it("同一个人的接口和卡片决定结果一致；无权的人两路均拒�
     const viaHttp = await propose(), viaCard = await propose();
     const denied = await request("reader", `${url(viaHttp)}/decide`, { version: viaHttp.version, action, userId: "manager" });
     expect(denied.statusCode).toBe(404);
-    const ask = openProposalAsk(app, viaCard.ref)!;
+    const ask = (await openProposalAsk(app, viaCard.ref))!;
     await expect(answerAsk(app, ask.id, { by: "reader", choice: action === "adopt" ? 0 : 1 })).rejects.toMatchObject({ status: 403 });
-    expect(getAsk(app, ask.id).status).toBe("pending");
+    expect((await getAsk(app, ask.id)).status).toBe("pending");
     const result = await request("manager", `${url(viaHttp)}/decide`, { version: viaHttp.version, action, note: "已核对" });
     expect(result.statusCode).toBe(200);
     await answerAsk(app, ask.id, { by: "manager", choice: action === "adopt" ? 0 : 1, text: "已核对" });
-    expect(result.json()).toMatchObject({ state: readProposal(app.db, viaCard.ref)!.state, decided: { by: "manager" } });
+    expect(result.json()).toMatchObject({ state: (await readProposal(app.db, viaCard.ref))!.state, decided: { by: "manager" } });
   }
 });
 
 it("通知入口锁定 ask 和 version，旧版本的所有动作返回409", async () => {
-  const p = await propose(), ask = openProposalAsk(app, p.ref)!;
+  const p = await propose(), ask = (await openProposalAsk(app, p.ref))!;
   expect((await request("manager", `${url(p)}?ask=${ask.id}&version=${p.version}`)).statusCode).toBe(200);
   expect((await request("manager", `${url(p)}?ask=old`)).statusCode).toBe(409);
   expect((await request("manager", `${url(p)}?version=old`)).statusCode).toBe(409);
-  updateProposalState(app.db, p.ref, p.version, { state: "pending" });
+  await updateProposalState(app.db, p.ref, p.version, { state: "pending" });
   for (const action of ["decide", "withdraw", "undo", "submit"]) {
     expect((await request("author", `${url(p)}/${action}`, { version: p.version, action: "adopt" })).statusCode).toBe(409);
   }
@@ -85,7 +86,7 @@ it("可见范围先于LIMIT，同时间游标稳定，途中新增不干扰下�
   for (let i = 0; i < 8; i++) {
     const p = { ...template, ref: { kind: kind.id, id: `page-${i}` }, state: "applied" as const,
       to: { level: "space" as const, spaceId: i % 3 ? "team-a" : "team-b" }, createdAt: "2090-01-01T00:00:00.000Z" };
-    insertProposal(app.db, { ...p, origin: { ...p.origin, userId: "author" } });
+    await insertProposal(app.db, { ...p, origin: { ...p.origin, userId: "author" } });
     if (i % 3) expected.push(`${p.ref.kind}:${p.ref.id}`);
   }
   let cursor: string | undefined;
@@ -95,7 +96,7 @@ it("可见范围先于LIMIT，同时间游标稳定，途中新增不干扰下�
     expect(response.statusCode, response.body).toBe(200);
     const page = response.json<ProposalPage>();
     seen.push(...page.entries.map(p => `${p.ref.kind}:${p.ref.id}`));
-    if (!cursor) insertProposal(app.db, { ...template, ref: { kind: kind.id, id: "newer" }, state: "applied",
+    if (!cursor) await insertProposal(app.db, { ...template, ref: { kind: kind.id, id: "newer" }, state: "applied",
       createdAt: "2091-01-01T00:00:00.000Z", origin: { ...template.origin, userId: "author" } });
     cursor = page.next ?? undefined;
   } while (cursor);

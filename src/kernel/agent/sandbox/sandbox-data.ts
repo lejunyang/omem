@@ -21,10 +21,10 @@ declare module "../../modules/extension-points.ts" {
 type Roots = { data: string; spaces: string[] | null; repos: Record<string, boolean> };
 export type SandboxData = Roots & SandboxAssets;
 
-function sandboxRoots(app: App, user: string): Roots {
+async function sandboxRoots(app: App, user: string): Promise<Roots> {
   const data = canonical(app.home);
-  const allowed = accessibleSpaces(app, user);
-  const known = listSpaces(app);
+  const allowed = await accessibleSpaces(app, user);
+  const known = await listSpaces(app);
   const spaces = allowed && known.map(s => s.id).filter(id => allowed.includes(id)).sort();
   const roots = new Map<string, boolean>();
   const repoDir = join(data, "repos");
@@ -40,34 +40,34 @@ function sandboxRoots(app: App, user: string): Roots {
     if (expected.startsWith(pulled + sep) && root !== expected) continue;
     if (root.startsWith(repoDir + sep)) grantRepo(root, space.id);
   }
-  for (const copy of all<{ space_id: string; checkout: string }>(app.db, "select space_id, checkout from pulled_repositories")) {
+  for (const copy of await all<{ space_id: string; checkout: string }>(app.db, "select space_id, checkout from pulled_repositories")) {
     const root = join(pulled, copy.checkout);
     if (dirname(root) === pulled && canonical(root) === root) grantRepo(root, copy.space_id);
   }
   return { data, spaces, repos: Object.fromEntries(roots) };
 }
 
-function sandboxScope(app: App, user: string, { spaces }: Roots): SandboxScope {
+async function sandboxScope(app: App, user: string, { spaces }: Roots): Promise<SandboxScope> {
   if (!spaces) return null;
-  const readable = spacesWithCapability(app, user, "sources.view");
-  const viewer = runAudience(app, user);
+  const readable = await spacesWithCapability(app, user, "sources.view");
+  const viewer = await runAudience(app, user);
   viewer?.spaces.sort();
   viewer?.ownSpaces?.sort();
   return {
-    spaces, viewer, restricted: restrictedSourceFilter(app, user),
+    spaces, viewer, restricted: await restrictedSourceFilter(app, user),
     readable: readable ? spaces.filter(s => readable.includes(s)) : spaces,
   };
 }
 
 /** Planning is synchronous, including for runs that reconnect without launching a process.
  * Only a new launch needs to enumerate publications. Its probe and command share one result. */
-export function sandboxData(app: App, user: string): SandboxData | (Roots & { load(): Promise<SandboxData> }) {
-  const roots = sandboxRoots(app, user);
-  if (!one(app.db, "select 1 from run_artifacts limit 1") &&
-      (!roots.spaces || !one(app.db, "select 1 from stored_file_refs where origin in ('sources','lark_messages') limit 1")))
+export async function sandboxData(app: App, user: string): Promise<SandboxData | (Roots & { load(): Promise<SandboxData> })> {
+  const roots = await sandboxRoots(app, user);
+  if (!await one(app.db, "select 1 from run_artifacts limit 1") &&
+      (!roots.spaces || !await one(app.db, "select 1 from stored_file_refs where origin in ('sources','lark_messages') limit 1")))
     return { ...roots, files: [], artifacts: [], artifactLinks: {} };
 
-  const scope = sandboxScope(app, user, roots);
+  const scope = await sandboxScope(app, user, roots);
   return { ...roots, async load() {
     const read = extensions("sandboxAssets")[0];
     if (!read) throw new SandboxStartError("沙箱的只读查询未注册");
@@ -75,8 +75,8 @@ export function sandboxData(app: App, user: string): SandboxData | (Roots & { lo
     try { assets = await read(app, scope); }
     catch (error) { throw new SandboxStartError("沙箱读取附件和产物失败：" + (error as Error).message); }
     // A queued request must not mount files under a space or role grant revoked while it waited.
-    const current = sandboxRoots(app, user);
-    if (!isDeepStrictEqual(current, roots) || !isDeepStrictEqual(sandboxScope(app, user, current), scope))
+    const current = await sandboxRoots(app, user);
+    if (!isDeepStrictEqual(current, roots) || !isDeepStrictEqual(await sandboxScope(app, user, current), scope))
       throw new SandboxStartError("准备沙箱期间可读范围已变化");
     return { ...roots, ...assets };
   } };

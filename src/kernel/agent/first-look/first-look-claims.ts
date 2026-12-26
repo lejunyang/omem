@@ -8,13 +8,13 @@ export function lookEntry(input: FirstLookInput, source: FirstLookInput["source"
     by: input.rule?.id ?? input.listen?.contextId ?? input.situation?.contextId ?? input.situationTeam?.contextId } as const;
 }
 
-export function noteLookVerdict(app: App, r: Run, input: FirstLookInput, messages: LookMessage[], verdict: Verdict | null, handling?: { decision: HandlingDecision; reason: string }) {
+export async function noteLookVerdict(app: App, r: Run, input: FirstLookInput, messages: LookMessage[], verdict: Verdict | null, handling?: { decision: HandlingDecision; reason: string }) {
   const events = messages.map(m => m.id);
   if (!events.length && input.situation) events.push(String(input.situation.event.key ?? `situation:${input.situation.instanceId}`));
   for (const event of events) {
     const entry = { ...lookEntry(input, input.source), event, verdict, runId: r.id };
-    if (handling) noteHandling(app, { ...entry, ...handling });
-    else noteVerdict(app, { ...entry, stage: "first-look" });
+    if (handling) await noteHandling(app, { ...entry, ...handling });
+    else await noteVerdict(app, { ...entry, stage: "first-look" });
   }
 }
 

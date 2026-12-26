@@ -4,7 +4,7 @@ import { hostAccount } from "../kernel/identity/space-jobs.ts";
 import { applyPreset, listPresets, previewPresetApplication, type PresetApplyReceipt } from "./preset-apply.ts";
 import { runningServer } from "./cli/runtime.ts";
 
-export function presetPreviewText(plan: ReturnType<typeof previewPresetApplication>) {
+export function presetPreviewText(plan: Awaited<ReturnType<typeof previewPresetApplication>>) {
   const value = (v: string | boolean | null) => v == null ? "未设置" : typeof v === "boolean" ? v ? "开" : "关" : v;
   const conflict = new Map(plan.conflicts.map(c => [c.phase + ":" + c.path, c]));
   return [
@@ -41,10 +41,10 @@ export async function applyCliPreset(app: App, userId: string, id: string, revis
   return await response.json() as PresetApplyReceipt;
 }
 
-export function presetsCommands(program: Command, open: () => App) {
-  const execute = async <T>(action: (app: App, userId: string) => T) => {
-    const app = open();
-    try { return await action(app, hostAccount(app).userId); }
+export function presetsCommands(program: Command, open: () => App | Promise<App>) {
+  const execute = async <T>(action: (app: App, userId: string) => T | Promise<T>) => {
+    const app = await open();
+    try { return await action(app, (await hostAccount(app)).userId); }
     finally { app.db.close(); }
   };
   const list = async () => {

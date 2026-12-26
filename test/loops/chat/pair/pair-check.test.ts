@@ -16,22 +16,22 @@ import { createUser, addMember } from "../../../../src/core/users.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { recordLarkSent } from "../../../../src/adapters/channels/lark/cards/lark-feedback.ts";
 
-it("checks disabled have no queries, promises, timers or runs", () => {
-  const app = testApp();
-  const t = createThread(app, { userId: "owner", spaceId: "personal", channel: "web" });
+it("checks disabled have no queries, promises, timers or runs", async () => {
+  const app = await testApp();
+  const t = await createThread(app, { userId: "owner", spaceId: "personal", channel: "web" });
   const msgs = [{ role: "user", text: "项目 A 的退款多久？", meta: {} }] as ThreadMessage[];
   const prepare = vi.spyOn(app.db, "prepare"); vi.useFakeTimers();
   const count = vi.getTimerCount();
   for (let i = 0; i < 1000; i++) {
     expect(checkSettings(app, t, "ask", {}, msgs, "owner")).toBeNull();
     expect(pairSettings(app, t, "ask", {}, msgs, "owner")).toBeNull();
-    expect(stopPair(app, t.id)).toBe(false);
+    expect(await stopPair(app, t.id)).toBe(false);
   }
   expect(prepare).not.toHaveBeenCalled(); expect(vi.getTimerCount()).toBe(count);
   vi.useRealTimers(); prepare.mockRestore(); app.db.close();
 });
-it("check gate filters kind, sender, channel and member independently", () => {
-  const app = testApp(), t = createThread(app, { userId: "owner", spaceId: "personal", channel: "web" });
+it("check gate filters kind, sender, channel and member independently", async () => {
+  const app = await testApp(), t = await createThread(app, { userId: "owner", spaceId: "personal", channel: "web" });
   t.settings.pairing = { check: { enabled: true } };
   const msgs = [{ role: "user", text: "项目 A 的退款多久？", meta: {} }] as ThreadMessage[];
   const choose = (kind = "ask", input = {}, messages = msgs, user = "owner") => checkSettings(app, t, kind, input, messages, user);
@@ -53,31 +53,31 @@ describe("check after generation through fake ACP and MCP", async () => {
       args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_PAIR_HOME: home } }] },
     sessions: { mergeMs: 0, liveMinutes: 5 }, pairing: { check: { enabled: true } },
   }));
-  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
   const threads: string[] = [];
-  afterEach(() => {
-    for (const id of threads.splice(0)) stopPair(app, id);
+  afterEach(async () => {
+    for (const id of threads.splice(0)) await stopPair(app, id);
     Object.assign(app.config.pairing.check, { enabled: true, deliver: "followup", holdSeconds: 45, budgetSeconds: 45, minAnswerChars: 80 });
     Object.assign(app.config.pairing.scout, { enabled: false, deliver: "followup", holdSeconds: 30, budgetSeconds: 60 });
   });
-  afterAll(async () => { releaseAll(); await server.close(); });
+  afterAll(async () => { await releaseAll(); await server.close(); });
   const go = (key: string, part = "check") => writeFileSync(join(home, `${key}.${part}.go`), "");
   const ready = (key: string, part = "check") => vi.waitFor(() => expect(existsSync(join(home, `${key}.${part}.ready`))).toBe(true), { timeout: 15_000 });
-  const source = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "check-refund", title: "退款规则", text: "项目 A 退款需要七天。" });
+  const source = await upsertSource(app, { spaceId: "personal", kind: "doc", uri: "check-refund", title: "退款规则", text: "项目 A 退款需要七天。" });
   const begin = async (key: string, suffix = "", long = true) => {
     const r = await ask(app, { userId: "owner", text: `项目 A 退款要多久？ @pair ${key} @ref src:${source.id} ${long ? "@long" : ""} ${suffix}` });
     threads.push(r.conversationId); return r;
   };
   const children = (id: string, kind = "pair-check") => app.db.prepare("select id,status,output from runs where parent_id=? and kind=?").all(id, kind) as { id: string; status: string; output: string }[];
   const settled = (id: string) => vi.waitFor(() => expect(pairForRun(app, id)).toBeUndefined(), { timeout: 15_000 });
-  const messages = (id: string) => conversationMessages(app, id).filter(m => m.role === "assistant");
+  const messages = async (id: string) => (await conversationMessages(app, id)).filter(m => m.role === "assistant");
 
   it.each(["short", "quiet", "disabled"])("skips the check for %s answers", async mode => {
     if (mode === "disabled") app.config.pairing.check.enabled = false;
     const r = await begin(`skip-${mode}`, mode === "quiet" ? "@work-gate" : "", mode !== "short");
     if (mode === "quiet") {
       await ready(`skip-${mode}`, "work");
-      setRunOutput(app, r.runId!, { stayQuiet: "这一轮选择不回" });
+      await setRunOutput(app, r.runId!, { stayQuiet: "这一轮选择不回" });
       go(`skip-${mode}`, "work");
     }
     await waitForRun(app, r.runId!); expect(children(r.runId!)).toEqual([]);
@@ -87,23 +87,23 @@ describe("check after generation through fake ACP and MCP", async () => {
     app.config.pairing.check.deliver = deliver;
     const key = `pass-${deliver}`, r = await begin(key, "@check-pass");
     await ready(key);
-    expect(messages(r.conversationId)).toHaveLength(deliver === "hold" ? 0 : 1);
+    expect(await messages(r.conversationId)).toHaveLength(deliver === "hold" ? 0 : 1);
     go(key); const work = await waitForRun(app, r.runId!); await settled(r.runId!);
     expect(work.output.answer).toContain("原回答："); expect(children(r.runId!, "pair-followup")).toEqual([]);
-    expect(messages(r.conversationId)).toHaveLength(1);
-    expect(pairChecks(app, r.runId!)).toHaveLength(5);
-    expect((messages(r.conversationId)[0].meta as { pairing?: unknown }).pairing).toMatchObject({ checked: true, gaps: 0, must: 0, checkChanged: false });
+    expect(await messages(r.conversationId)).toHaveLength(1);
+    expect(await pairChecks(app, r.runId!)).toHaveLength(5);
+    expect(((await messages(r.conversationId))[0].meta as { pairing?: unknown }).pairing).toMatchObject({ checked: true, gaps: 0, must: 0, checkChanged: false });
   });
   it.each(["followup", "hold"] as const)("must in %s revises once on the same session", async deliver => {
     app.config.pairing.check.deliver = deliver;
     const key = `must-${deliver}`, r = await begin(key);
-    await ready(key); expect(messages(r.conversationId)).toHaveLength(deliver === "hold" ? 0 : 1);
+    await ready(key); expect(await messages(r.conversationId)).toHaveLength(deliver === "hold" ? 0 : 1);
     go(key); await waitForRun(app, r.runId!); await settled(r.runId!);
     expect(children(r.runId!, "pair-followup")).toHaveLength(1);
     expect(children(r.runId!)).toHaveLength(1);
-    expect(messages(r.conversationId)).toHaveLength(deliver === "hold" ? 1 : 2);
-    expect(messages(r.conversationId).at(-1)!.text).toBe(deliver === "hold" ? "退款需要七天。" : "补充：退款需要七天。");
-    expect(pairChecks(app, r.runId!).find(g => g.result === "no")).toMatchObject({ state: "delivered", changed: 1 });
+    expect(await messages(r.conversationId)).toHaveLength(deliver === "hold" ? 1 : 2);
+    expect((await messages(r.conversationId)).at(-1)!.text).toBe(deliver === "hold" ? "退款需要七天。" : "补充：退款需要七天。");
+    expect((await pairChecks(app, r.runId!)).find(g => g.result === "no")).toMatchObject({ state: "delivered", changed: 1 });
     const revisions = readFileSync(join(home, "pair-revisions.jsonl"), "utf8").split("\n").filter(Boolean).map(s => JSON.parse(s));
     expect(revisions.find(r => r.key === key).prompt).toContain("对每条 must 说明理由");
     const turns = readFileSync(join(home, "pair-turns.jsonl"), "utf8").split("\n").filter(Boolean).map(s => JSON.parse(s))
@@ -115,8 +115,8 @@ describe("check after generation through fake ACP and MCP", async () => {
   it("minor is recorded without a revision", async () => {
     const r = await begin("minor", "@check-minor"); await ready("minor"); go("minor");
     await waitForRun(app, r.runId!); await settled(r.runId!);
-    expect(children(r.runId!, "pair-followup")).toEqual([]); expect(messages(r.conversationId)).toHaveLength(1);
-    expect(pairChecks(app, r.runId!).find(g => g.result === "no")).toMatchObject({ severity: "minor", state: "dropped", changed: null });
+    expect(children(r.runId!, "pair-followup")).toEqual([]); expect(await messages(r.conversationId)).toHaveLength(1);
+    expect((await pairChecks(app, r.runId!)).find(g => g.result === "no")).toMatchObject({ severity: "minor", state: "dropped", changed: null });
   });
   it("waits for the original Feishu receipt before sending a check supplement", async () => {
     const r = await ask(app, { userId: "owner", channel: "lark", text: `项目 A 退款要多久 @pair check-receipt @long` });
@@ -126,14 +126,14 @@ describe("check after generation through fake ACP and MCP", async () => {
     expect(children(r.runId!, "pair-followup")).toEqual([]);
     const send = vi.fn(async (..._args: unknown[]) => {}), remove = registerThreadSender("lark", send);
     try {
-      recordLarkSent(app, { messageId: "check-original", runId: r.runId!, conversationId: r.conversationId, purpose: "answer", bot: "main" });
+      await recordLarkSent(app, { messageId: "check-original", runId: r.runId!, conversationId: r.conversationId, purpose: "answer", bot: "main" });
       await settled(r.runId!); expect(send).toHaveBeenCalledTimes(1);
       expect(send.mock.calls[0][1]).toBe("补充：退款需要七天。");
     } finally { remove(); }
   });
   it("member check inherits worker identity and scope and rejects owner-only sources", async () => {
-    const member = createUser(app, { id: "check-member", name: "小林" });
-    const space = createSpace(app, { id: "check-shared", name: "项目 A" }); addMember(app, space.id, member.id, "reader");
+    const member = await createUser(app, { id: "check-member", name: "小林" });
+    const space = await createSpace(app, { id: "check-shared", name: "项目 A" }); await addMember(app, space.id, member.id, "reader");
     app.config.pairing.check.members = true;
     const r = await ask(app, { userId: member.id, spaceId: space.id, text: `项目 A 退款要多久 @pair check-member @long @ref src:${source.id} @check-pass` });
     threads.push(r.conversationId);
@@ -149,8 +149,8 @@ describe("check after generation through fake ACP and MCP", async () => {
     app.config.pairing.check.deliver = "hold";
     const key = suffix === "@quiet" ? "decline" : "same", r = await begin(key, suffix);
     await ready(key); go(key); const work = await waitForRun(app, r.runId!);
-    expect(work.output.answer).toContain("原回答："); expect(messages(r.conversationId)).toHaveLength(1);
-    expect(pairChecks(app, r.runId!).find(g => g.result === "no")).toMatchObject({ changed: 0 });
+    expect(work.output.answer).toContain("原回答："); expect(await messages(r.conversationId)).toHaveLength(1);
+    expect((await pairChecks(app, r.runId!)).find(g => g.result === "no")).toMatchObject({ changed: 0 });
   });
   it.each(["followup", "hold"] as const)("scout and checker merge into one %s revision", async deliver => {
     app.config.pairing.scout.enabled = true; app.config.pairing.check.deliver = deliver;
@@ -170,7 +170,7 @@ describe("check after generation through fake ACP and MCP", async () => {
     const key = `deadline-${stage}`, r = await begin(key, stage === "revision" ? "@revision-gate" : "");
     if (stage === "revision") { await ready(key); go(key); await ready(key, "revision"); }
     const work = await waitForRun(app, r.runId!);
-    expect(work.output.answer).toContain("原回答："); expect(messages(r.conversationId)).toHaveLength(1);
+    expect(work.output.answer).toContain("原回答："); expect(await messages(r.conversationId)).toHaveLength(1);
     expect(work.output.pairing).toMatchObject({ checkChanged: false }); go(key); go(key, "revision");
   });
   it("hold uses the longer bound once when both are enabled", async () => {

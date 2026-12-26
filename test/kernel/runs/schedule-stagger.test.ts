@@ -6,10 +6,10 @@ import { cronText } from "../../../web/src/modules/runs/lib/cron-text.ts";
 import { testApp } from "../../helpers.ts";
 
 describe("built-in schedules start off the hour", () => {
-  it("a new library gets the staggered crons", () => {
-    const app = testApp();
-    ensureDefaultSchedules(app);
-    const by = Object.fromEntries(listSchedules(app).map((s) => [s.id, s.cron]));
+  it("a new library gets the staggered crons", async () => {
+    const app = await testApp();
+    await ensureDefaultSchedules(app);
+    const by = Object.fromEntries((await listSchedules(app)).map((s) => [s.id, s.cron]));
     expect(by).toMatchObject({
       digest: "1-59/10 * * * *",
       "lark-readers": "3-59/10 * * * *",
@@ -28,29 +28,29 @@ describe("built-in schedules start off the hour", () => {
     });
   });
 
-  it("preserves stored crons even when they match an old default", () => {
-    const app = testApp();
-    ensureDefaultSchedules(app);
-    run(app.db, "update schedules set cron = '*/10 * * * *', enabled = 0, last_run_at = '2026-12-01T00:00:00.000Z' where id = 'digest'");
-    run(app.db, "update schedules set cron = '0 * * * *' where id = 'repo-sync'");
-    run(app.db, "update schedules set cron = '*/7 * * * *' where id = 'lark-readers'");
-    run(app.db, "update schedules set cron = '*/15 * * * *' where id = 'heartbeat'");
-    run(app.db, "update schedules set cron = '0 */2 * * *' where id = 'activity'");
-    ensureDefaultSchedules(app);
-    const row = (id: string) => one<{ cron: string; enabled: number; last_run_at: string | null }>(app.db, "select cron, enabled, last_run_at from schedules where id = ?", id)!;
-    expect(row("digest")).toEqual({ cron: "*/10 * * * *", enabled: 0, last_run_at: "2026-12-01T00:00:00.000Z" });
-    expect(row("repo-sync").cron).toBe("0 * * * *");
-    expect(row("heartbeat").cron).toBe("*/15 * * * *");
-    expect(row("lark-readers").cron).toBe("*/7 * * * *");
-    expect(row("activity").cron).toBe("0 */2 * * *");
+  it("preserves stored crons even when they match an old default", async () => {
+    const app = await testApp();
+    await ensureDefaultSchedules(app);
+    await run(app.db, "update schedules set cron = '*/10 * * * *', enabled = 0, last_run_at = '2026-12-01T00:00:00.000Z' where id = 'digest'");
+    await run(app.db, "update schedules set cron = '0 * * * *' where id = 'repo-sync'");
+    await run(app.db, "update schedules set cron = '*/7 * * * *' where id = 'lark-readers'");
+    await run(app.db, "update schedules set cron = '*/15 * * * *' where id = 'heartbeat'");
+    await run(app.db, "update schedules set cron = '0 */2 * * *' where id = 'activity'");
+    await ensureDefaultSchedules(app);
+    const row = async (id: string) => (await one<{ cron: string; enabled: number; last_run_at: string | null }>(app.db, "select cron, enabled, last_run_at from schedules where id = ?", id))!;
+    expect(await row("digest")).toEqual({ cron: "*/10 * * * *", enabled: 0, last_run_at: "2026-12-01T00:00:00.000Z" });
+    expect((await row("repo-sync")).cron).toBe("0 * * * *");
+    expect((await row("heartbeat")).cron).toBe("*/15 * * * *");
+    expect((await row("lark-readers")).cron).toBe("*/7 * * * *");
+    expect((await row("activity")).cron).toBe("0 */2 * * *");
     // Running it again changes nothing.
-    ensureDefaultSchedules(app);
-    expect(row("digest").cron).toBe("*/10 * * * *");
+    await ensureDefaultSchedules(app);
+    expect((await row("digest")).cron).toBe("*/10 * * * *");
   });
 
-  it("the crons parse, fire at the expected minutes, and the hour no longer starts with a pile-up", () => {
-    const app = testApp();
-    ensureDefaultSchedules(app);
+  it("the crons parse, fire at the expected minutes, and the hour no longer starts with a pile-up", async () => {
+    const app = await testApp();
+    await ensureDefaultSchedules(app);
     const from = new Date("2026-12-09T10:00:00Z");
     const minutes = (cron: string, n: number) => new Cron(cron, { paused: true, timezone: "UTC" }).nextRuns(n, from).map((d) => d.getUTCMinutes());
     expect(minutes("1-59/10 * * * *", 7)).toEqual([1, 11, 21, 31, 41, 51, 1]);
@@ -59,7 +59,7 @@ describe("built-in schedules start off the hour", () => {
     expect(minutes("15-59/20 * * * *", 4)).toEqual([15, 35, 55, 15]);
     // Every task that runs at least hourly: none on the hour, at most two in any one minute.
     const load = new Map<number, string[]>();
-    for (const s of listSchedules(app)) {
+    for (const s of await listSchedules(app)) {
       expect(() => new Cron(s.cron, { paused: true, timezone: "UTC" })).not.toThrow();
       if (s.cron.split(" ")[1] !== "*") continue;
       for (const m of new Set(minutes(s.cron, 60))) load.set(m, [...(load.get(m) ?? []), s.id]);

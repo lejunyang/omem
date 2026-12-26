@@ -52,8 +52,8 @@ export async function judgeBrowser(app: App, req: z.infer<typeof judgeSchema>): 
   const body = redactBody(req.body);
   const masked = redactedBodyPaths(body, req.body, req.redactedBodyPaths);
   url.hostname = url.hostname.replace(/\.$/, "");
-  const finish = (d: Decision) => {
-    audit(app, OWNER, "browser.judge", req.method + " " + url.host + url.pathname, {
+  const finish = async (d: Decision) => {
+    await audit(app, OWNER, "browser.judge", req.method + " " + url.host + url.pathname, {
       runId: ctx.runId, browserId: req.browserId, method: req.method, host: url.host, path: url.pathname,
       decision: d.decision, reason: d.reason, askId: d.askId,
     });
@@ -72,7 +72,7 @@ export async function judgeBrowser(app: App, req: z.infer<typeof judgeSchema>): 
       expiresAt: job?.task.expiresAt ?? Date.now() + app.config.browserBridge.timeoutSeconds * 1000 } });
   if (job) {
     if (!bridge.claimed(req.browserId, job.task.taskId)) {
-      if (decision.askId) cancelAsk(app, decision.askId, "浏览器任务已结束");
+      if (decision.askId) await cancelAsk(app, decision.askId, "浏览器任务已结束");
       return finish({ decision: "deny", reason: "default", message: "浏览器任务已结束" });
     }
     if (decision.decision === "pending" && decision.askId) {
@@ -83,8 +83,8 @@ export async function judgeBrowser(app: App, req: z.infer<typeof judgeSchema>): 
   return finish(decision);
 }
 
-export function browserPending(app: App, id: string) {
-  const pending = all<{ askId: string; runId: string | null; method: string; host: string; path: string; rule: string | null; body: string | null; reason: string | null; remember: number }>(app.db, `select id askId,run_id runId, json_extract(context,'$.browser.method') method,
+export async function browserPending(app: App, id: string) {
+  const pending = await all<{ askId: string; runId: string | null; method: string; host: string; path: string; rule: string | null; body: string | null; reason: string | null; remember: number }>(app.db, `select id askId,run_id runId, json_extract(context,'$.browser.method') method,
     json_extract(context,'$.browser.host') host,json_extract(context,'$.browser.path') path,json_extract(context,'$.browser.rule') rule,
     json_extract(context,'$.browser.body') body,json_extract(context,'$.browser.reason') reason,
     coalesce(json_extract(context,'$.ownerChoices'),0) remember

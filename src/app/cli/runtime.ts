@@ -61,7 +61,7 @@ export function cliRuntime(program: Command) {
   }
 
   async function runJob(make: (app: App, userId: string) => Made | Promise<Made>, opts: { stream?: boolean; children?: boolean; answer?: boolean } = {}) {
-    const local = open();
+    const local = await open();
     const remote = await runningServer(local);
     const booted = remote ? null : await boot(home(), { port: 0, quiet: true, background: false });
     const app = booted?.app ?? local;
@@ -75,7 +75,7 @@ export function cliRuntime(program: Command) {
     }
     const runId = ("runId" in created ? created.runId : created.id)!;
     const state = { last: "" };
-    const front = opts.answer && getRun(app, runId).kind === "front";
+    const front = opts.answer && (await getRun(app, runId)).kind === "front";
     const stream = opts.stream !== false && !front;
     let abortSse: AbortController | undefined;
     if (remote) {
@@ -107,9 +107,9 @@ export function cliRuntime(program: Command) {
         if (e.type === "run-event" && e.runId === runId) printEvent(e.event as never, stream, state);
       });
     let awaiting = runId;
-    const cancelRequested = () => {
+    const cancelRequested = async () => {
       for (const id of new Set([runId, awaiting, ...remaining.map(r => r.id)])) {
-        if (!["queued", "running"].includes(getRun(app, id).status)) continue;
+        if (!["queued", "running"].includes((await getRun(app, id)).status)) continue;
         // Running jobs must be stopped by the service that owns their abort controllers.
         if (remote) void fetch(`${remote}/api/runs/${id}/cancel`, {
           method: "POST", headers: app.config.token ? { authorization: `Bearer ${app.config.token}` } : {},
@@ -117,7 +117,7 @@ export function cliRuntime(program: Command) {
           const out = await res.json() as { error?: string };
           if (!res.ok) throw new Error(out.error ?? res.statusText);
         }).catch(e => console.error(`取消运行 ${id} 失败：${(e as Error).message}`));
-        else cancelRun(app, id);
+        else await cancelRun(app, id);
       }
     };
     process.on("SIGINT", cancelRequested);
@@ -125,7 +125,7 @@ export function cliRuntime(program: Command) {
     if (opts.answer && (front || r.id !== runId) && typeof r.output.answer === "string") process.stdout.write(r.output.answer);
     if (opts.children) {
       const { listRuns } = await import("../../kernel/agent/run/runs.ts");
-      for (const child of listRuns(app, { parentId: runId, limit: 200 }).reverse()) {
+      for (const child of (await listRuns(app, { parentId: runId, limit: 200 })).reverse()) {
         process.stderr.write(`\x1b[2m等待：${child.title}\x1b[0m\n`);
         const c = await waitForRun(app, child.id);
         process.stderr.write(`${c.status === "done" ? "✓" : "✗"} ${c.title}${c.error ? "：" + c.error : ""}\n`);

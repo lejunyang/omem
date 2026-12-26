@@ -14,8 +14,8 @@ import { insights, readAhead } from "../../../src/loops/insights/insights.ts";
 import { testApp } from "../../helpers.ts";
 
 /** Queries over whole tables answer from the read process: the service's own thread keeps running. */
-const apps: ReturnType<typeof testApp>[] = [];
-function setup() { const app = testApp(); apps.push(app); return app; }
+const apps: Awaited<ReturnType<typeof testApp>>[] = [];
+async function setup() { const app = await testApp(); apps.push(app); return app; }
 afterEach(() => {
   vi.restoreAllMocks();
   for (const app of apps.splice(0)) { closeReadProcess(app); app.db.close(); }
@@ -24,12 +24,12 @@ afterEach(() => {
 const here = () => { const all = vi.spyOn(db, "all"); return (part: string) => all.mock.calls.filter(([, sql]) => sql.includes(part)).length; };
 /** Never ends by itself. */
 const ENDLESS = "with recursive c(n) as (select 1 union all select n + 1 from c) select max(n) from c";
-const sql = (app: ReturnType<typeof testApp>, query: string) => runPeerCommand(app, "sql", { query });
+const sql = (app: Awaited<ReturnType<typeof testApp>>, query: string) => runPeerCommand(app, "sql", { query });
 
 describe("a query from another device", () => {
   it("runs in its own read process and answers with the first 500 rows", async () => {
-    const app = setup();
-    remember(app, { spaceId: "personal", kind: "fact", content: "项目 A 周二发布。" });
+    const app = await setup();
+    await remember(app, { spaceId: "personal", kind: "fact", content: "项目 A 周二发布。" });
     const ran = here();
     expect(await sql(app, "select count(*) n from memories")).toEqual([{ n: 1 }]);
     const rows = await sql(app, "with recursive c(n) as (select 1 union all select n + 1 from c where n < 100000) select n from c") as { n: number }[];
@@ -40,8 +40,8 @@ describe("a query from another device", () => {
   });
 
   it("refuses writes, also those the first look at the text lets through", async () => {
-    const app = setup();
-    remember(app, { spaceId: "personal", kind: "fact", content: "项目 A 周二发布。" });
+    const app = await setup();
+    await remember(app, { spaceId: "personal", kind: "fact", content: "项目 A 周二发布。" });
     await expect(sql(app, "delete from memories")).rejects.toMatchObject({ status: 400, message: expect.stringContaining("只允许") });
     await expect(sql(app, "with gone as (select id from memories) delete from memories where id in (select id from gone)")).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/^查询失败：/) });
     await expect(sql(app, "select nothing from memories")).rejects.toMatchObject({ status: 400, message: expect.stringContaining("nothing") });
@@ -49,7 +49,7 @@ describe("a query from another device", () => {
   });
 
   it("stops a query that runs past its time, while this thread goes on, and answers the next one", async () => {
-    const app = setup();
+    const app = await setup();
     const lane = readProcess(app, "peer-sql");
     await lane.request({ op: "peer-sql", sql: "select 1 n", limit: 1 }, 30_000);
     let ticks = 0;
@@ -65,7 +65,7 @@ describe("a query from another device", () => {
 
 describe("upkeep over whole tables", () => {
   it("does not hold up another upkeep query, a search or a diagnosis", async () => {
-    const app = setup();
+    const app = await setup();
     const slow = backgroundRows(app, "slow", ENDLESS, [], 4000).catch((e: Error) => e);
     expect(await backgroundRows(app, "quick", "select 1 n", [], 30_000)).toEqual([{ n: 1 }]);
     expect(await readProcess(app).request({ op: "sql", sql: "select 2 n", params: [] }, 30_000)).toEqual([{ n: 2 }]);
@@ -73,13 +73,13 @@ describe("upkeep over whole tables", () => {
   });
 
   it("asks for the idle memories there, and starts the run without them when they do not come", async () => {
-    const app = setup();
+    const app = await setup();
     app.config.memory.review.enabled = false;
-    const told = remember(app, { spaceId: "personal", kind: "experience", content: "发布前先跑回归测试" });
-    const unused = remember(app, { spaceId: "personal", kind: "experience", content: "周报先写结论" });
-    for (let i = 0; i < 20; i++) recordRecalls(app, [unused.id], { runId: `task-${i}`, via: "lesson" });
+    const told = await remember(app, { spaceId: "personal", kind: "experience", content: "发布前先跑回归测试" });
+    const unused = await remember(app, { spaceId: "personal", kind: "experience", content: "周报先写结论" });
+    for (let i = 0; i < 20; i++) await recordRecalls(app, [unused.id], { runId: `task-${i}`, via: "lesson" });
     const asOf = new Date().toISOString(), all = [{ id: told.id }, { id: unused.id }];
-    const direct = idleMemories(app.db, all, asOf);
+    const direct = await idleMemories(app.db, all, asOf);
     expect(direct.map(r => r.id)).toEqual([unused.id]);
     const ran = here();
     expect(await idleMemoriesAside(app, all, asOf)).toEqual(direct.map(r => ({ ...r })));
@@ -96,29 +96,29 @@ describe("upkeep over whole tables", () => {
   });
 
   it("counts them ahead of the report, and says so when it could not", async () => {
-    const app = setup();
-    const m = remember(app, { spaceId: "personal", kind: "experience", content: "周报先写结论" });
-    for (let i = 0; i < 20; i++) recordRecalls(app, [m.id], { runId: `task-${i}`, via: "lesson" });
+    const app = await setup();
+    const m = await remember(app, { spaceId: "personal", kind: "experience", content: "周报先写结论" });
+    for (let i = 0; i < 20; i++) await recordRecalls(app, [m.id], { runId: `task-${i}`, via: "lesson" });
     const ran = here();
     const read = async (from: string) => {
       await readAhead(app, "owner", { from, to: from }, ["knowledge"]);
-      return insights(app, "owner", { from, to: from }, { sections: ["knowledge"] }).sections[0];
+      return (await insights(app, "owner", { from, to: from }, { sections: ["knowledge"] })).sections[0];
     };
     expect((await read("2026-11-01")).metrics.find(x => x.key === "knowledge:idleMemories")).toMatchObject({ value: 1 });
     expect(ran("having max(used) = 0")).toBe(0);
 
-    const other = setup();
+    const other = await setup();
     vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.spyOn(readProcess(other, "background"), "request").mockRejectedValue(new SearchTimeout());
     await readAhead(other, "owner", { from: "2026-11-01", to: "2026-11-01" }, ["knowledge"]);
-    const s = insights(other, "owner", { from: "2026-11-01", to: "2026-11-01" }, { sections: ["knowledge"] }).sections[0];
+    const s = (await insights(other, "owner", { from: "2026-11-01", to: "2026-11-01" }, { sections: ["knowledge"] })).sections[0];
     expect(s.error).toBeUndefined();
     expect(s.notes.join()).toContain("没数出来");
     expect(ran("having max(used) = 0")).toBe(0);
   });
 
   it("reads who the owner deals with, the work to settle and the chats to sync there", async () => {
-    const app = setup();
+    const app = await setup();
     const ran = here();
     const asked = vi.spyOn(readProcess(app, "background"), "request");
     expect(await peopleDue(app, { since: "2026-11-01T00:00:00.000Z", limit: 3 })).toEqual([]);

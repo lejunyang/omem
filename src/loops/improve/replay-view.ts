@@ -94,10 +94,10 @@ export function memoryWhere(view: RunView | undefined, a = "m"): { sql: string; 
 }
 
 /** Which of these memories the view lets through. */
-export function visibleMemories(app: App, view: RunView | undefined, ids: string[]): Set<string> {
+export async function visibleMemories(app: App, view: RunView | undefined, ids: string[]): Promise<Set<string>> {
   if (!view || !ids.length) return new Set(ids);
   const w = memoryWhere(view, "m");
-  return new Set(all<{ id: string }>(app.db, `select m.id from memories m where m.id in (select value from json_each(?)) and ${w.sql}`, JSON.stringify([...new Set(ids)]), ...w.params).map((r) => r.id));
+  return new Set((await all<{ id: string }>(app.db, `select m.id from memories m where m.id in (select value from json_each(?)) and ${w.sql}`, JSON.stringify([...new Set(ids)]), ...w.params)).map((r) => r.id));
 }
 
 /** A memory retracted after as-of was still plain then: its retraction note would give the later correction away. */
@@ -114,10 +114,10 @@ export function sourceHidden(view: RunView | undefined, s: { captured_at: string
   return null;
 }
 
-export function sourceRows(app: App, ids: string[]): Map<string, SourceRow> {
+export async function sourceRows(app: App, ids: string[]): Promise<Map<string, SourceRow>> {
   if (!ids.length) return new Map();
   return new Map(
-    all<SourceRow>(app.db, `select s.id, s.kind, s.captured_at, s.updated_at, s.deleted_at, ${levelSql("s")} level from sources s where s.id in (select value from json_each(?))`, JSON.stringify([...new Set(ids)])).map((r) => [r.id, r]),
+    (await all<SourceRow>(app.db, `select s.id, s.kind, s.captured_at, s.updated_at, s.deleted_at, ${levelSql("s")} level from sources s where s.id in (select value from json_each(?))`, JSON.stringify([...new Set(ids)]))).map((r) => [r.id, r]),
   );
 }
 
@@ -131,7 +131,7 @@ const MINUTE = /^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2})|^\*\*[^*]{1,20}\*\*（(\d{4}-
  * from the minute it starts with (a line in the same minute as as-of counts as later). Lines without a
  * time (a message's continuation) go with the line before them.
  */
-export function visibleLines(app: App, view: RunView, sourceId: string, text: string): boolean[] {
+export async function visibleLines(app: App, view: RunView, sourceId: string, text: string): Promise<boolean[]> {
   const key = `lines|${sourceId}|${view.asOf}|${view.hideMessages ? "session" : ""}`;
   const cached = view.cache?.get(key) as { len: number; vis: boolean[] } | undefined;
   const lines = text.split("\n");
@@ -145,8 +145,8 @@ export function visibleLines(app: App, view: RunView, sourceId: string, text: st
     const b = l.startsWith("**") ? MSG_ID.exec(l)?.[1] : undefined;
     if (b) msgs.add(b);
   }
-  const larkMs = new Map(lark.size ? all<{ message_id: string; create_ms: number }>(app.db, "select message_id, create_ms from lark_messages where message_id in (select value from json_each(?))", JSON.stringify([...lark])).map((r) => [r.message_id, r.create_ms]) : []);
-  const msgMs = new Map(msgs.size ? all<{ id: string; created_at: string }>(app.db, "select id, created_at from messages where id in (select value from json_each(?))", JSON.stringify([...msgs])).map((r) => [r.id, Date.parse(r.created_at)]) : []);
+  const larkMs = new Map(lark.size ? (await all<{ message_id: string; create_ms: number }>(app.db, "select message_id, create_ms from lark_messages where message_id in (select value from json_each(?))", JSON.stringify([...lark]))).map((r) => [r.message_id, r.create_ms]) : []);
+  const msgMs = new Map(msgs.size ? (await all<{ id: string; created_at: string }>(app.db, "select id, created_at from messages where id in (select value from json_each(?))", JSON.stringify([...msgs]))).map((r) => [r.id, Date.parse(r.created_at)]) : []);
   let state = true;
   const vis = lines.map((l) => {
     const lid = LARK_ID.exec(l)?.[1];
@@ -170,16 +170,16 @@ export function visibleLines(app: App, view: RunView, sourceId: string, text: st
  * documents and pages changed after as-of are marked `later` (可能泄题). Memories superseded or
  * retracted after as-of show as they were then.
  */
-export function filterHits(app: App, view: RunView | undefined, hits: Hit[]): Hit[] {
+export async function filterHits(app: App, view: RunView | undefined, hits: Hit[]): Promise<Hit[]> {
   if (!view) return hits;
-  const mems = visibleMemories(app, view, hits.filter((h) => h.type === "memory").map((h) => h.id));
-  const srcs = sourceRows(app, hits.flatMap((h) => (h.sourceId ? [h.sourceId] : [])));
+  const mems = await visibleMemories(app, view, hits.filter((h) => h.type === "memory").map((h) => h.id));
+  const srcs = await sourceRows(app, hits.flatMap((h) => (h.sourceId ? [h.sourceId] : [])));
   const pageTimes = new Map(
     view.asOf && hits.some((h) => h.type === "page")
-      ? all<{ id: string; updated_at: string }>(app.db, "select id, updated_at from pages where id in (select value from json_each(?))", JSON.stringify(hits.filter((h) => h.type === "page").map((h) => h.id))).map((r) => [r.id, r.updated_at])
+      ? (await all<{ id: string; updated_at: string }>(app.db, "select id, updated_at from pages where id in (select value from json_each(?))", JSON.stringify(hits.filter((h) => h.type === "page").map((h) => h.id)))).map((r) => [r.id, r.updated_at])
       : [],
   );
-  const written = pagesWrittenAfter(app, view.asOf, [...pageTimes.keys()]);
+  const written = await pagesWrittenAfter(app, view.asOf, [...pageTimes.keys()]);
   const out: Hit[] = [];
   for (const h of hits) {
     if (h.type === "memory") {
@@ -198,8 +198,8 @@ export function filterHits(app: App, view: RunView | undefined, hits: Hit[]): Hi
     const s = h.sourceId ? srcs.get(h.sourceId) : undefined;
     if (!s || sourceHidden(view, s)) continue;
     if (view.asOf && TIME_CUT_KINDS.has(s.kind)) {
-      const text = all<{ text: string }>(app.db, "select text from sources where id = ?", s.id)[0]?.text ?? "";
-      const vis = visibleLines(app, view, s.id, text);
+      const text = (await all<{ text: string }>(app.db, "select text from sources where id = ?", s.id))[0]?.text ?? "";
+      const vis = await visibleLines(app, view, s.id, text);
       const from = h.lineStart ?? 1;
       const to = h.lineEnd ?? from;
       const keep: number[] = [];

@@ -27,7 +27,7 @@ const beforeSigned = (app: App, text: string, markAt: "anywhere" | "end") => {
 };
 
 let app: App;
-beforeEach(() => { app = testApp(); });
+beforeEach(async () => { app = await testApp(); });
 afterEach(() => {
   setDisabledModules([]);
   app.db.close();

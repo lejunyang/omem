@@ -20,8 +20,8 @@ const states: Record<Row["status"], ProposalState> = { pending: "pending", apply
 const select = `select p.*,i.space_id item_space,r.user_id run_user from item_update_proposals p
   join items i on i.id=p.item_id left join runs r on r.id=p.run_id`;
 
-function visibility(app: App, caller: ProposalCaller) {
-  const access = capabilityAccess(app, caller.userId), scope = accessibleSpaces(app, caller.userId);
+async function visibility(app: App, caller: ProposalCaller) {
+  const access = await capabilityAccess(app, caller.userId), scope = await accessibleSpaces(app, caller.userId);
   const where = ["(p.user_id=? or ?=1)"], params: SqlParams = [caller.userId, access.active && access.preset === "owner" ? 1 : 0];
   const restrict = (column: string, spaces: string[] | null) => {
     if (spaces === null) return;
@@ -45,28 +45,28 @@ function adapt(row: Row): Proposal {
     expiresAt: null, undoUntil: null, resultRefs: row.status === "apply" ? [`item:${row.item_id}`] : [], createdAt: row.created_at,
   };
 }
-function readRow(app: App, id: string, caller: ProposalCaller) {
-  const { where, params } = visibility(app, caller);
-  const row = one<Row>(app.db, `${select} where p.id=? and ${where.join(" and ")}`, id, ...params);
+async function readRow(app: App, id: string, caller: ProposalCaller) {
+  const { where, params } = await visibility(app, caller);
+  const row = await one<Row>(app.db, `${select} where p.id=? and ${where.join(" and ")}`, id, ...params);
   if (!row) throw new HttpError(404, "没有这条事项更新提议");
   return row;
 }
-function context(app: App, row: Row, caller: ProposalCaller): ToolContext & { userId: string } {
+async function context(app: App, row: Row, caller: ProposalCaller): Promise<ToolContext & { userId: string }> {
   return { app, userId: caller.userId, runId: caller.runId, actor: caller.runId ? "agent" : "user",
-    spaceId: row.from_space, spaces: accessibleSpaces(app, caller.userId), tools: null };
+    spaceId: row.from_space, spaces: await accessibleSpaces(app, caller.userId), tools: null };
 }
-function current(app: App, entry: Proposal, caller: ProposalCaller) {
+async function current(app: App, entry: Proposal, caller: ProposalCaller) {
   if (entry.ref.kind !== kindId) throw new HttpError(400, "事项提议种类不匹配");
-  const row = readRow(app, entry.ref.id, caller);
+  const row = await readRow(app, entry.ref.id, caller);
   if (adapt(row).version !== entry.version) throw new ProposalConflictError(entry.ref);
-  const ctx = context(app, row, caller);
-  checkItemUpdate(ctx, row.id);
+  const ctx = await context(app, row, caller);
+  await checkItemUpdate(ctx, row.id);
   return { row, ctx };
 }
 async function list(app: App, query: ProposalQuery, caller: ProposalCaller) {
   if (!Number.isInteger(query.limit) || query.limit < 1 || query.limit > 201) throw new HttpError(400, "提议提供方每批条数须为 1–201");
   if (query.kind !== undefined && query.kind !== kindId) return { entries: [], next: null };
-  const { where, params } = visibility(app, caller);
+  const { where, params } = await visibility(app, caller);
   // Waiting ones are for whose item it is: the installation owner reads others' once settled, and does not have them piling up.
   where.push("(p.status<>'pending' or p.user_id=?)"); params.push(caller.userId);
   if (query.state !== undefined) {
@@ -80,7 +80,7 @@ async function list(app: App, query: ProposalQuery, caller: ProposalCaller) {
     where.push("(p.created_at < ? or (p.created_at=? and (? < ? or (?=? and p.id > ?))))");
     params.push(cursor.createdAt, cursor.createdAt, cursor.kind, kindId, cursor.kind, kindId, cursor.id);
   }
-  const entries = all<Row>(app.db, `${select} where ${where.join(" and ")} order by p.created_at desc,p.id limit ?`, ...params, query.limit + 1)
+  const entries = (await all<Row>(app.db, `${select} where ${where.join(" and ")} order by p.created_at desc,p.id limit ?`, ...params, query.limit + 1))
     .map(adapt).sort(compareProposals);
   return { entries: entries.slice(0, query.limit), next: entries.length > query.limit ? encodeProposalCursor(entries[query.limit - 1]) : null };
 }
@@ -89,10 +89,10 @@ async function list(app: App, query: ProposalQuery, caller: ProposalCaller) {
 export const itemUpdateProposalKind: ProposalKind = {
   id: kindId, label: "事项更新", list,
   async read(app, id, caller) {
-    const row = readRow(app, id, caller), proposal = adapt(row);
+    const row = await readRow(app, id, caller), proposal = adapt(row);
     const actions: ("adopt" | "reject")[] = [];
     if (row.status === "pending") {
-      try { checkItemUpdate(context(app, row, caller), id); actions.push("adopt", "reject"); }
+      try { await checkItemUpdate(await context(app, row, caller), id); actions.push("adopt", "reject"); }
       catch (error) { if (!(error instanceof HttpError) || ![403, 404, 409].includes(error.status)) throw error; }
     }
     return { proposal, diff: await this.preview(app, proposal), actions,
@@ -100,20 +100,20 @@ export const itemUpdateProposalKind: ProposalKind = {
   },
   decision: () => null,
   async validate(app, entry, caller) {
-    const { row, ctx } = current(app, entry, caller);
+    const { row, ctx } = await current(app, entry, caller);
     const { validateItemRefs } = await import("../work/evidence.ts");
-    validateItemRefs(app, JSON.parse(row.source_refs), caller.userId, ctx.spaces);
+    await validateItemRefs(app, JSON.parse(row.source_refs), caller.userId, ctx.spaces);
   },
   async preview(_app, entry) { return [{ label: "追加进展", before: null, after: (entry.change as { note: string }).note }]; },
   async adopt(app, entry, caller) {
-    const { ctx } = current(app, entry, caller);
-    resolveItemUpdate(ctx, { proposal_id: entry.ref.id, action: "apply", reason: "采纳事项更新提议" });
-    return adapt(readRow(app, entry.ref.id, caller));
+    const { ctx } = await current(app, entry, caller);
+    await resolveItemUpdate(ctx, { proposal_id: entry.ref.id, action: "apply", reason: "采纳事项更新提议" });
+    return adapt(await readRow(app, entry.ref.id, caller));
   },
   async reject(app, entry, caller, note) {
-    const { ctx } = current(app, entry, caller);
-    resolveItemUpdate(ctx, { proposal_id: entry.ref.id, action: "reject", reason: note });
-    return adapt(readRow(app, entry.ref.id, caller));
+    const { ctx } = await current(app, entry, caller);
+    await resolveItemUpdate(ctx, { proposal_id: entry.ref.id, action: "reject", reason: note });
+    return adapt(await readRow(app, entry.ref.id, caller));
   },
   summary: entry => ({ text: entry.title, link: `#/items/${encodeURIComponent((entry.change as { itemId: string }).itemId)}` }),
 };

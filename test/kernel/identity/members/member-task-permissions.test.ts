@@ -12,41 +12,41 @@ import { saveRule } from "../../../../src/loops/rules/store.ts";
 import { testApp } from "../../../helpers.ts";
 
 describe("成员从材料页整理，以及从设置运行已授权的定时任务", async () => {
-  const fixture = testApp(), home = fixture.home;
+  const fixture = await testApp(), home = fixture.home;
   fixture.db.close();
   const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
   stopWorker();
   afterAll(async () => { stopScheduler(app); await server.close(); stopWorker(); app.db.close(); });
 
   const team = "project-a", hidden = "project-b";
-  for (const space of [team, hidden]) createSpace(app, { id: space, name: space });
-  const headers = (user: string) => ({ authorization: `Bearer ${createApiToken(app, user, "test")}` });
+  for (const space of [team, hidden]) await createSpace(app, { id: space, name: space });
+  const headers = async (user: string) => ({ authorization: `Bearer ${await createApiToken(app, user, "test")}` });
 
   it("只授予空间整理时，成员能预估和管理自己的批次，看不到别人的任务或限制材料", async () => {
-    const role = saveRole(app, { id: "digest-reader", name: "精读整理", scope: "space", permissions: ["space.read", "memory.write", "sources.digest"] });
+    const role = await saveRole(app, { id: "digest-reader", name: "精读整理", scope: "space", permissions: ["space.read", "memory.write", "sources.digest"] });
     for (const user of ["first", "second"]) {
-      createUser(app, { id: user, name: user });
-      addMember(app, team, user, role.id);
-      addMember(app, hidden, user, "editor");
+      await createUser(app, { id: user, name: user });
+      await addMember(app, team, user, role.id);
+      await addMember(app, hidden, user, "editor");
     }
-    const hdr = headers("first"), other = headers("second");
+    const hdr = await headers("first"), other = await headers("second");
     const payload = { space: team, mode: "digest", userId: "second", goal: "提取可复用的约定" };
     const options = await server.inject({ method: "GET", url: `/api/digest-jobs/options?space=${team}`, headers: hdr });
     expect(options.json()).toEqual({ canDigest: true, canTriage: false });
     for (const uri of ["公开", "受限"]) {
-      const doc = upsertSource(app, { spaceId: team, kind: "doc", uri, title: uri, text: uri });
-      if (uri === "受限") setVisibility(app, doc.id, "restricted");
+      const doc = await upsertSource(app, { spaceId: team, kind: "doc", uri, title: uri, text: uri });
+      if (uri === "受限") await setVisibility(app, doc.id, "restricted");
     }
-    const nJobs = () => one<{ n: number }>(app.db, "select count(*) n from digest_jobs")!.n;
-    const before = nJobs();
+    const nJobs = async () => (await one<{ n: number }>(app.db, "select count(*) n from digest_jobs"))!.n;
+    const before = await nJobs();
     const preview = await server.inject({ method: "POST", url: "/api/digest-jobs/preview", payload, headers: hdr });
     expect(preview.json()).toEqual({ matched: 1 });
-    expect(nJobs()).toBe(before);
+    expect(await nJobs()).toBe(before);
     expect((await server.inject({ method: "POST", url: "/api/digest-jobs/preview", headers: hdr,
       payload: { ...payload, mode: "unknown" } })).statusCode).toBe(400);
     expect((await server.inject({ method: "POST", url: "/api/digest-jobs", headers: hdr,
       payload: { ...payload, execution: { profile: "not-installed", source: "user" } } })).statusCode).toBe(400);
-    expect(nJobs()).toBe(before);
+    expect(await nJobs()).toBe(before);
     const create = await server.inject({ method: "POST", url: "/api/digest-jobs", payload, headers: hdr });
     expect(create.statusCode).toBe(200);
     const job = create.json();
@@ -56,7 +56,7 @@ describe("成员从材料页整理，以及从设置运行已授权的定时任�
     expect((await server.inject({ method: "POST", url: `/api/digest-jobs/${job.id}/pause`, headers: hdr })).json()).toMatchObject({ status: "paused" });
     expect((await server.inject({ method: "PUT", url: `/api/digest-jobs/${job.id}`, headers: hdr, payload: { batch: 9 } })).json().body.batch).toBe(9);
     // The owner sees a member's job and may stop it, but never resumes or re-paces it on the member's account.
-    const owner = headers("owner");
+    const owner = await headers("owner");
     const listed = (await server.inject({ method: "GET", url: "/api/digest-jobs?all=1", headers: owner })).json() as { id: string; mine: boolean }[];
     expect(listed.find(j => j.id === job.id)).toMatchObject({ mine: false });
     expect((await server.inject({ method: "POST", url: `/api/digest-jobs/${job.id}/resume`, headers: owner })).statusCode).toBe(404);
@@ -69,20 +69,20 @@ describe("成员从材料页整理，以及从设置运行已授权的定时任�
   });
 
   it("可见、改周期、立即运行独立；设置不泄露隐藏规则的定时行或成员私有参数", async () => {
-    const jobs = saveRole(app, { id: "job-runner", name: "运行定时任务", scope: "global", permissions: ["settings.assistant.view", "schedules.run", "rules.view"] });
-    const read = saveRole(app, { id: "job-viewer", name: "看定时任务", scope: "global", permissions: ["settings.assistant.view"] });
+    const jobs = await saveRole(app, { id: "job-runner", name: "运行定时任务", scope: "global", permissions: ["settings.assistant.view", "schedules.run", "rules.view"] });
+    const read = await saveRole(app, { id: "job-viewer", name: "看定时任务", scope: "global", permissions: ["settings.assistant.view"] });
     for (const [id, role] of [["operator", jobs.id], ["spectator", read.id]]) {
-      createUser(app, { id, name: id, role });
-      addMember(app, team, id, "reader");
+      await createUser(app, { id, name: id, role });
+      await addMember(app, team, id, "reader");
     }
     let count = 0;
     registerScheduleKind("example-check", () => { count++; });
-    upsertSchedule(app, { id: "example-check", kind: "example-check", cron: "0 1 * * *", enabled: false, config: { privateParam: "not-for-members" } });
+    await upsertSchedule(app, { id: "example-check", kind: "example-check", cron: "0 1 * * *", enabled: false, config: { privateParam: "not-for-members" } });
     const sharedRule = (spaceId: string) => saveRule(app, { spaceId, name: "例行通知", description: "提醒", enabled: true,
       trigger: { event: "schedule", cron: "0 9 * * *", once: "event", waitMinutes: 0, unless: [] }, conditions: null, judge: "code", actions: [{ type: "notify", urgent: false }] }, "user", "owner");
-    const secret = `rule:${sharedRule(hidden).id}`, visible = `rule:${sharedRule(team).id}`;
+    const secret = `rule:${(await sharedRule(hidden)).id}`, visible = `rule:${(await sharedRule(team)).id}`;
     stopScheduler(app);
-    const operator = headers("operator"), spectator = headers("spectator");
+    const operator = await headers("operator"), spectator = await headers("spectator");
     const listed = (await server.inject({ method: "GET", url: "/api/schedules", headers: operator })).json();
     const row = (id: string) => listed.schedules.find((s: { id: string }) => s.id === id);
     expect(row("example-check")).toMatchObject({ canRun: true, canEdit: false, canConfigure: false });

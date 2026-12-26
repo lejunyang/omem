@@ -12,7 +12,7 @@ export class LoginRequired extends HttpError {
 
 // The browser, endpoint and profile are never chosen by the requesting agent.
 export async function readEndpoint(ctx: ToolContext, request: QueryRequest, input: Record<string, string>,
-  check: () => void, expected?: Query["identity"]) {
+  check: () => unknown, expected?: Query["identity"]) {
   const query = parameters(request, input);
   const result = request.managed
     ? await (await import("./managed.ts")).readManaged(ctx.app, request, request.managed, query, check, expected)
@@ -21,21 +21,21 @@ export async function readEndpoint(ctx: ToolContext, request: QueryRequest, inpu
 }
 
 async function readExtension(ctx: ToolContext, request: QueryRequest, query: Record<string, string>,
-  check: () => void, expected?: Query["identity"]) {
+  check: () => unknown, expected?: Query["identity"]) {
   const bridge = browserBridge(ctx.app);
   const { origin, browserId, path } = request;
   const deadline = Date.now() + Math.min(60000, ctx.app.config.browserBridge.timeoutSeconds * 1000);
-  const current = () => {
-    check();
+  const current = async () => {
+    await check();
     const b = bridge.list().find(b => b.browserId === browserId);
     if (!b || !allowed(b, new URL(origin))) throw new LoginRequired();
     return b;
   };
-  const list = await getTabs(ctx, current(), deadline);
+  const list = await getTabs(ctx, await current(), deadline);
   const tab = list.tabs.find(t => new URL(t.url).origin === origin);
   if (!tab) throw new LoginRequired();
   async function inspect() {
-    current();
+    await current();
     const reply = await bridge.send(ctx, browserId, "login-state", { action: "inspect", origin, expiresAt: deadline }, tab!.tabId, deadline);
     const state = loginStateResultSchema.safeParse(reply.result);
     if (!reply.ok || reply.truncated?.length || !state.success) throw new LoginRequired();
@@ -50,7 +50,7 @@ async function readExtension(ctx: ToolContext, request: QueryRequest, query: Rec
   const identity = await inspect();
   const matches = (saved: Query["identity"]) => saved.label === identity.label && saved.profile === identity.profile && saved.probe === identity.probe;
   if (expected && !matches(expected)) throw new LoginRequired();
-  current();
+  await current();
   const r = await bridge.send(ctx, browserId, "fetch", { origin, method: "GET", path, query }, tab.tabId, deadline, undefined, "共享查询 · 只读");
   const status = r.result?.status;
   if (status === 401 || status === 403) throw new LoginRequired();
@@ -58,7 +58,7 @@ async function readExtension(ctx: ToolContext, request: QueryRequest, query: Rec
       !/^application\/(?:[\w.-]+\+)?json\s*(?:;|$)/i.test(String(r.result.contentType)))
     throw new HttpError(409, "查询失败或未收到完整 JSON，已停止返回结果");
   if (!matches(await inspect())) throw new LoginRequired();
-  current();
+  await current();
   try { return { identity, body: JSON.parse(r.result.text) as unknown }; }
   catch { throw new HttpError(409, "没有读到有效的 JSON"); }
 }

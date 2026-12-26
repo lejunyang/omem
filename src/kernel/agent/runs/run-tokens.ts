@@ -12,12 +12,12 @@ const count = (v: unknown) => typeof v === "number" && Number.isSafeInteger(v) &
  * as it is recorded counts every one of them once. `cached` stays while every turn reported it; `turn`
  * keeps this turn's own counts. Null when the counts are not whole numbers: nothing is recorded.
  */
-export function runTokenUsage(app: App, runId: string, data: unknown): Record<string, unknown> | null {
+export async function runTokenUsage(app: App, runId: string, data: unknown): Promise<Record<string, unknown> | null> {
   const { type: _type, input, output, cached, ...tags } = data as Record<string, unknown>;
   const turn: TokenCounts | null = count(input) !== undefined && count(output) !== undefined
     ? { input: input as number, output: output as number, ...(count(cached) !== undefined ? { cached: cached as number } : {}) } : null;
   if (!turn) return null;
-  const last = one<{ data: string }>(app.db, `select data from run_events indexed by progress_tokens where run_id=? and type='usage'
+  const last = await one<{ data: string }>(app.db, `select data from run_events indexed by progress_tokens where run_id=? and type='usage'
     and json_type(data,'$.input')='integer' and json_type(data,'$.output')='integer' order by seq desc limit 1`, runId);
   const before = last ? JSON.parse(last.data) as TokenCounts : null;
   return { ...tags, type: "usage", ...addTokenCounts(before, turn), turn };

@@ -9,11 +9,11 @@ import { fileAt, workPatches, WORKTREE } from "../../../src/loops/coding/tasks/c
 import { startServer } from "../../../src/app/http/server.ts";
 import { __testHandlers, addRunEvent, createRun, getRun, listRuns, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
-import { run } from "../../../src/core/db.ts";
+import { run, dbLater } from "../../../src/core/db.ts";
 import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { testApp } from "../../helpers.ts";
 
-const app = testApp();
+const app = await testApp();
 afterAll(() => app.db.close());
 
 const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" };
@@ -23,18 +23,18 @@ git("init", "-q", "-b", "main");
 writeFileSync(join(dir, "refund.ts"), "export function refundAmount() {\n  return 0;\n}\n");
 git("add", "-A");
 git("commit", "-q", "-m", "init");
-createSpace(app, { id: "shop-api", name: "订单服务", kind: "repo", rootPath: dir });
-updateSpace(app, "shop-api", { settings: { setupCommand: "none", checkCommand: "node -e \"process.exit(0)\"", peerCommands: "test: node -e \"console.log('tests ran')\"\nshot: node -e \"require('fs').writeFileSync(require('path').join(process.env.OMEM_ARTIFACTS, 'shot.txt'), 'list')\"" } });
+await createSpace(app, { id: "shop-api", name: "订单服务", kind: "repo", rootPath: dir });
+await updateSpace(app, "shop-api", { settings: { setupCommand: "none", checkCommand: "node -e \"process.exit(0)\"", peerCommands: "test: node -e \"console.log('tests ran')\"\nshot: node -e \"require('fs').writeFileSync(require('path').join(process.env.OMEM_ARTIFACTS, 'shot.txt'), 'list')\"" } });
 
 /** Run one queued round of the delegation as the job runner would. */
 async function runRound(id: string) {
-  run(app.db, "update runs set status = 'running' where id = ?", id);
+  await run(app.db, "update runs set status = 'running' where id = ?", id);
   const out = (await __testHandlers.get("code")!({
-    app, run: getRun(app, id), signal: new AbortController().signal,
-    event: (type, data) => addRunEvent(app, id, type, data),
+    app, run: await getRun(app, id), signal: new AbortController().signal,
+    event: (type, data) => dbLater(() => addRunEvent(app, id, type, data)),
     output: (data) => setRunOutput(app, id, data),
   })) as { verdict: string };
-  run(app.db, "update runs set status = 'done' where id = ?", id);
+  await run(app.db, "update runs set status = 'done' where id = ?", id);
   return out.verdict;
 }
 
@@ -68,17 +68,17 @@ describe("coding an outside Agent on another device does itself", () => {
     expect((await callTool(ctx, "code_workspace", { run_id: runId, action: "grep", pattern: "shipped" })).text).toMatch(/refund\.ts:2/);
     // Before the Agent hands anything in, the owner sees what it has changed so far: uncommitted edits and
     // new files too, read without touching the workspace's own index.
-    const wts = worktreesOf(app, runId);
+    const wts = await worktreesOf(app, runId);
     const [loose] = await workPatches(app, runId, wts, { userId: "owner", work: true });
     expect(loose.to).toBe(WORKTREE);
     expect(loose.patch).toContain("+  return lines.filter");
     expect(loose.patch).toContain("+++ b/lines.test.ts");
     expect(loose.patch).toContain("+++ b/tests/ui/new-dir/deep.test.ts");
     expect(execFileSync("git", ["status", "--porcelain"], { cwd: wts[0].path, encoding: "utf8" })).toContain("?? lines.test.ts");
-    expect(fileAt(app, wts, "shop-api", "lines.test.ts", WORKTREE)!.toString()).toBe("// shipped lines\n");
-    expect(fileAt(app, wts, "shop-api", "refund.ts", loose.from!)!.toString()).toContain("return 0;");
-    expect(fileAt(app, wts, "shop-api", "no-such.ts", WORKTREE)).toBeNull();
-    expect(() => fileAt(app, wts, "shop-api", "../outside.ts", WORKTREE)).toThrow(/路径/);
+    expect((await fileAt(app, wts, "shop-api", "lines.test.ts", WORKTREE))!.toString()).toBe("// shipped lines\n");
+    expect((await fileAt(app, wts, "shop-api", "refund.ts", loose.from!))!.toString()).toContain("return 0;");
+    expect(await fileAt(app, wts, "shop-api", "no-such.ts", WORKTREE)).toBeNull();
+    await expect(() => fileAt(app, wts, "shop-api", "../outside.ts", WORKTREE)).rejects.toThrow(/路径/);
     // Over HTTP (the web page's “变更” and the editor): a work not driven by tasks gives its whole change, not a refusal.
     const server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
     try {
@@ -107,21 +107,21 @@ describe("coding an outside Agent on another device does itself", () => {
     expect((await listArtifacts(app, runId)).map((a) => [a.name, a.source, a.caption])).toEqual([["shot.txt", "command", "命令 node -e \"require('fs').writeFileSync(require('path').join(process.env.OMEM_ARTIFACTS, 'shot.txt'), 'list')\""], ["lines.test.ts", "agent", "新加的测试"]]);
     expect((await callTool(ctx, "code_workspace", { run_id: runId, action: "git", git: "commit", message: "只退未发货的行" })).text).toMatch(/已提交/);
     // Everything committed: the change is between two commits.
-    const [committed] = await workPatches(app, runId, worktreesOf(app, runId), { userId: "owner", work: true });
+    const [committed] = await workPatches(app, runId, await worktreesOf(app, runId), { userId: "owner", work: true });
     expect(committed.to).toMatch(/^[0-9a-f]{40}$/);
     expect(committed.patch).toContain("+++ b/lines.test.ts");
-    expect(fileAt(app, worktreesOf(app, runId), "shop-api", "lines.test.ts", committed.to!)!.toString()).toBe("// shipped lines\n");
+    expect((await fileAt(app, await worktreesOf(app, runId), "shop-api", "lines.test.ts", committed.to!))!.toString()).toBe("// shipped lines\n");
     // A design over a work with no tasks: a decision's change is its files' part of the whole change.
     const { createDesign, getDesign, submitRevision } = await import("../../../src/loops/designs/store.ts");
     const { designDiff } = await import("../../../src/loops/designs/changes.ts");
-    const dsg = createDesign(app, { spaceId: "shop-api", title: "退款按行算", origin: "external", repos: ["shop-api"], workId: runId });
-    submitRevision(app, dsg.id, { decisions: [{ kind: "change", title: "只退未发货的行", files: ["refund.ts"] }], outside: ["shop-api/lines.test.ts"] });
-    const part = await designDiff(app, getDesign(app, dsg.id), "D1");
+    const dsg = await createDesign(app, { spaceId: "shop-api", title: "退款按行算", origin: "external", repos: ["shop-api"], workId: runId });
+    await submitRevision(app, dsg.id, { decisions: [{ kind: "change", title: "只退未发货的行", files: ["refund.ts"] }], outside: ["shop-api/lines.test.ts"] });
+    const part = await designDiff(app, await getDesign(app, dsg.id), "D1");
     expect(part.patches).toHaveLength(1);
     expect(part.patches[0]).toMatchObject({ space: "shop-api", from: committed.from, to: committed.to });
     expect(part.patches[0].patch).toContain("+++ b/refund.ts");
     expect(part.patches[0].patch).not.toContain("lines.test.ts");
-    expect((await designDiff(app, getDesign(app, dsg.id), "outside")).patches[0].patch).toContain("+++ b/lines.test.ts");
+    expect((await designDiff(app, await getDesign(app, dsg.id), "outside")).patches[0].patch).toContain("+++ b/lines.test.ts");
     // Another branch merged in: the conflict stays in the file, the Agent fixes it and commits.
     git("checkout", "-q", "-b", "feat/other", "main");
     writeFileSync(join(dir, "refund.ts"), "export function refundAmount() {\n  return -1;\n}\n");
@@ -134,9 +134,9 @@ describe("coding an outside Agent on another device does itself", () => {
     expect((await callTool(ctx, "code_workspace", { run_id: runId, action: "git", git: "commit", message: "合并 feat/other" })).text).toMatch(/已提交/);
     expect((await callTool(ctx, "code_workspace", { run_id: runId, action: "git", git: "log" })).text).toMatch(/合并 feat\/other/);
     // An older, unapplied delegation's saved changes taken over into this workspace.
-    const old = createRun(app, { userId: "owner", kind: "code", spaceId: "shop-api", title: "旧交办", input: { task: "旧的改动", repos: ["shop-api"] } });
-    run(app.db, "update runs set status = 'done' where id = ?", old.id);
-    setRunOutput(app, old.id, { repos: [{ space: "shop-api", diffStat: "", diffBytes: 1, check: null }] });
+    const old = await createRun(app, { userId: "owner", kind: "code", spaceId: "shop-api", title: "旧交办", input: { task: "旧的改动", repos: ["shop-api"] } });
+    await run(app.db, "update runs set status = 'done' where id = ?", old.id);
+    await setRunOutput(app, old.id, { repos: [{ space: "shop-api", diffStat: "", diffBytes: 1, check: null }] });
     mkdirSync(join(app.runsDir, old.id, "patches"), { recursive: true });
     writeFileSync(join(app.runsDir, old.id, "patches", "shop-api.patch"), "diff --git a/notes.md b/notes.md\nnew file mode 100644\n--- /dev/null\n+++ b/notes.md\n@@ -0,0 +1 @@\n+旧交办写的说明\n");
     expect((await callTool(ctx, "code_workspace", { run_id: runId, action: "import", from_run: old.id })).text).toMatch(/已导入交办 .*1 个文件改动/);
@@ -152,14 +152,14 @@ describe("coding an outside Agent on another device does itself", () => {
     const next = finished.match(/第 2 轮 (r\w+)/)![1];
     expect((await callTool(ctx, "code_workspace", { run_id: runId, action: "write", path: "x.ts", content: "" })).text).toMatch(/排队/);
     expect(await runRound(next)).toBe("awaiting-peer");
-    const round = getRun(app, next).output as { coderSummary: string; diffStat: string; check: { code: number } };
+    const round = (await getRun(app, next)).output as { coderSummary: string; diffStat: string; check: { code: number } };
     expect(round.coderSummary).toContain("退款按未发货的行计算");
     expect(round.diffStat).toMatch(/refund\.ts/);
     expect(round.check.code).toBe(0);
     expect((await callTool(ctx, "review_task", { run_id: next })).text).toContain("退款按未发货的行计算");
     const done = await callTool(ctx, "submit_review", { run_id: next, check: "reviewer", verdict: "approved", summary: "按行过滤正确", findings: [] });
     expect(done.text).toMatch(/都交齐了/);
-    expect(listRuns(app, { includeQuiet: true }).some((r) => r.kind === "review" && r.parentId === next)).toBe(true);
-    discardCodeRun(app, runId);
+    expect((await listRuns(app, { includeQuiet: true })).some((r) => r.kind === "review" && r.parentId === next)).toBe(true);
+    await discardCodeRun(app, runId);
   }, 120000);
 });

@@ -1,7 +1,7 @@
 import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join, sep } from "node:path";
 import { App } from "../../../core/app.ts";
-import { all, run, sqliteExec, stmt, tx } from "../../../core/db.ts";
+import { all, run, sqliteExec, stmt, tx, dbTurn } from "../../../core/db.ts";
 import { git, gitAvailable } from "../../../core/git.ts";
 import { ensureDefaultSchedules } from "../../../kernel/runs/scheduler.ts";
 import { textIndex } from "../../../context/search/text-index.ts";
@@ -26,12 +26,12 @@ export async function buildWorld({ evals, id, home, without, vectors }: BuildJob
   writeFileSync(join(home, "config.json"), JSON.stringify(safeConfig(world.settings, vectors), null, 2));
   const app = App.open(home);
   try {
-    sqliteExec(app.db, "pragma synchronous = off");
+    await sqliteExec(app.db, "pragma synchronous = off");
     const missing = new Set<string>(), here = new Set<string>(), known = new Set<string>();
     const partOf = (t: WorldTable, row: Row) => (typeof t.part === "function" ? t.part(row) : t.part);
     /** Rows as today's tables have them: a column no longer there is dropped, one that is new takes its default. */
-    const put = (t: WorldTable, verb = "insert or replace") => {
-      const columns = new Set(all<{ name: string }>(app.db, "select name from pragma_table_info(?)", t.name).map((c) => c.name));
+    const put = async (t: WorldTable, verb = "insert or replace") => {
+      const columns = new Set((await all<{ name: string }>(app.db, "select name from pragma_table_info(?)", t.name)).map((c) => c.name));
       let names: string[] | undefined, insert: ReturnType<typeof stmt>;
       for (const stored of eachLine<StoredRow>(rowsFile(dir, t.name))) {
         const row = { ...stored } as Row;
@@ -51,12 +51,12 @@ export async function buildWorld({ evals, id, home, without, vectors }: BuildJob
           names = Object.keys(row).filter((c) => columns.has(c));
           insert = stmt(app.db, `${verb} into ${t.name}(${names.map((c) => `"${c}"`).join(",")}) values(${names.map(() => "?").join(",")})`);
         }
-        insert!.run(...names.map((c) => row[c] ?? null));
+        await insert!.run(...names.map((c) => row[c] ?? null));
       }
     };
-    tx(app.db, () => {
-      sqliteExec(app.db, "pragma defer_foreign_keys = on");
-      for (const t of TABLES) if (!t.after) put(t);
+    await tx(app.db, async () => {
+      await sqliteExec(app.db, "pragma defer_foreign_keys = on");
+      for (const t of TABLES) if (!t.after) await put(t);
     });
 
     for (const f of eachLine<LibraryFile>(libraryFile(dir))) {
@@ -70,33 +70,33 @@ export async function buildWorld({ evals, id, home, without, vectors }: BuildJob
     }
 
     const sources = [...here];
-    for (let i = 0; i < sources.length; i += BATCH) tx(app.db, () => { for (const s of sources.slice(i, i + BATCH)) reindexSource(app, s); });
-    for (const { space_id } of all<{ space_id: string }>(app.db, "select distinct space_id from sources where kind = 'code'")) await resolveCodeRefs(app, space_id);
-    await textIndex(app).rebuild("memory");
-    while (backfillDocLinks(app)) { /* a batch at a time */ }
-    for (const s of world.spaces) syncWiki(app, s.id);
-    tx(app.db, () => afterIndex(app, put, dir));
+    for (let i = 0; i < sources.length; i += BATCH) await tx(app.db, async () => { for (const s of sources.slice(i, i + BATCH)) await reindexSource(app, s); });
+    for (const { space_id } of await all<{ space_id: string }>(app.db, "select distinct space_id from sources where kind = 'code'")) await resolveCodeRefs(app, space_id);
+    await (await textIndex(app)).rebuild("memory");
+    while (await backfillDocLinks(app)) { /* a batch at a time */ }
+    for (const s of world.spaces) await syncWiki(app, s.id);
+    await tx(app.db, () => afterIndex(app, put, dir));
 
-    ensureDefaultSchedules(app);
-    run(app.db, "update schedules set enabled = 0");
+    await ensureDefaultSchedules(app);
+    await run(app.db, "update schedules set enabled = 0");
     commitAt(app.libraryDir, world.at);
     if (vectors) await embedWorld(app);
-    sqliteExec(app.db, "pragma optimize");
+    await sqliteExec(app.db, "pragma optimize");
     writeFileSync(join(home, "world.json"), JSON.stringify({ id, at: world.at, user: world.user, without, ...(vectors && { vectors }), missing: [...missing], changed } satisfies Stamp));
   } finally { app.db.close(); }
 }
 
 /** Indexing a page takes it for written just now and its citations for checked: they are as old as they were. */
-function afterIndex(app: App, put: (t: WorldTable, verb?: string) => void, dir: string) {
-  run(app.db, "delete from page_cites");
-  run(app.db, "delete from cite_anchors");
-  for (const t of TABLES) if (t.after && t.name !== "pages") put(t);
-  run(app.db, "delete from page_cites where page_id not in (select id from pages)");
-  run(app.db, "delete from cite_anchors where holder like 'page:%' and substr(holder, 6) not in (select id from pages)");
-  run(app.db, "delete from cite_anchors where holder like 'mem:%' and substr(holder, 5) not in (select id from memories)");
-  for (const p of eachLine<Row>(rowsFile(dir, "pages"))) run(app.db, "update pages set created_at = ?, updated_at = ? where id = ?", p.created_at ?? p.updated_at, p.updated_at, p.id);
+async function afterIndex(app: App, put: (t: WorldTable, verb?: string) => unknown, dir: string) {
+  await run(app.db, "delete from page_cites");
+  await run(app.db, "delete from cite_anchors");
+  for (const t of TABLES) if (t.after && t.name !== "pages") await put(t);
+  await run(app.db, "delete from page_cites where page_id not in (select id from pages)");
+  await run(app.db, "delete from cite_anchors where holder like 'page:%' and substr(holder, 6) not in (select id from pages)");
+  await run(app.db, "delete from cite_anchors where holder like 'mem:%' and substr(holder, 5) not in (select id from memories)");
+  for (const p of eachLine<Row>(rowsFile(dir, "pages"))) await run(app.db, "update pages set created_at = ?, updated_at = ? where id = ?", p.created_at ?? p.updated_at, p.updated_at, p.id);
   // Those that are in the table alone, not in the page's own header, were taken out as it was indexed.
-  put(TABLES.find((t) => t.name === "page_aliases")!, "insert or ignore");
+  await put(TABLES.find((t) => t.name === "page_aliases")!, "insert or ignore");
 }
 
 /** One commit at the world's moment, so that what a run writes shows as a change, and packed: a copy is made for every run. */
@@ -110,6 +110,6 @@ function commitAt(library: string, at: string) {
 if (process.send) {
   process.on("disconnect", () => process.exit(0));
   process.once("message", (job: BuildJob) => {
-    buildWorld(job).then(() => ({}), (e: Error) => ({ error: e.message })).then((m) => process.send!(m, undefined, undefined, () => process.exit("error" in m ? 1 : 0)));
+    dbTurn(() => buildWorld(job)).then(() => ({}), (e: Error) => ({ error: e.message })).then((m) => process.send!(m, undefined, undefined, () => process.exit("error" in m ? 1 : 0)));
   });
 }

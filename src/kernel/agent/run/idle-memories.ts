@@ -26,6 +26,6 @@ export function idleParams(candidates: { id: string }[] | null, asOf: string): (
 }
 
 /** On the caller's thread: inside the read process, or for a caller that has none. */
-export function idleMemories(db: Db, candidates: { id: string }[] | null, asOf: string) {
+export async function idleMemories(db: Db, candidates: { id: string }[] | null, asOf: string) {
   return all<IdleMemory>(db, IDLE_SQL, ...idleParams(candidates, asOf));
 }

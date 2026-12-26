@@ -27,19 +27,19 @@ export function recordIdsIn(...texts: string[]) {
 }
 
 /** lark_write succeeded in a rule's run: remember what it wrote, for the window. */
-export function noteRuleWrite(app: App, tokens: string[], w: Omit<OwnWrite, "at">, at = Date.now()) {
-  withinTx(app.db, () => {
+export async function noteRuleWrite(app: App, tokens: string[], w: Omit<OwnWrite, "at">, at = Date.now()) {
+  await withinTx(app.db, async () => {
     for (const token of new Set(tokens.filter(Boolean))) {
-      const kept = writesTo(app, token, at).filter((x) => !(x.ruleId === w.ruleId && x.runId === w.runId));
-      const mine = writesTo(app, token, at).find((x) => x.ruleId === w.ruleId && x.runId === w.runId);
+      const kept = (await writesTo(app, token, at)).filter((x) => !(x.ruleId === w.ruleId && x.runId === w.runId));
+      const mine = (await writesTo(app, token, at)).find((x) => x.ruleId === w.ruleId && x.runId === w.runId);
       const merged: OwnWrite = { ...w, at, records: [...new Set([...(mine?.records ?? []), ...w.records])] };
-      run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", keyOf(token), JSON.stringify([...kept, merged].slice(-20)));
+      await run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", keyOf(token), JSON.stringify([...kept, merged].slice(-20)));
     }
   });
 }
 
-function writesTo(app: App, token: string, at = Date.now()): OwnWrite[] {
-  const v = one<{ value: string }>(app.db, "select value from kv where key = ?", keyOf(token))?.value;
+async function writesTo(app: App, token: string, at = Date.now()): Promise<OwnWrite[]> {
+  const v = (await one<{ value: string }>(app.db, "select value from kv where key = ?", keyOf(token)))?.value;
   return json<OwnWrite[]>(v ?? "[]", []).filter((x) => at - x.at < OWN_WRITE_WINDOW_MS + 60_000);
 }
 
@@ -47,10 +47,10 @@ function writesTo(app: App, token: string, at = Date.now()): OwnWrite[] {
  * Whether this document change is the rule's own write-back: made only by the owner, heard within the
  * window after the rule's run wrote this document, and — when that write named records — about one of them.
  */
-export function ownWriteOf(app: App, ruleId: string, e: RuleEvent): OwnWrite | undefined {
+export async function ownWriteOf(app: App, ruleId: string, e: RuleEvent): Promise<OwnWrite | undefined> {
   if (e.kind !== "doc" || !e.doc || !e.change?.byOwner) return undefined;
   const heard = Date.parse(e.change.heardAt ?? e.at) || Date.now();
-  return writesTo(app, e.doc.token).find(
+  return (await writesTo(app, e.doc.token)).find(
     (w) =>
       w.ruleId === ruleId &&
       heard >= w.at - EARLY_MS &&

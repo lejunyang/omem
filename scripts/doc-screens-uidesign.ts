@@ -26,14 +26,14 @@ import type { Finding, Probe, ProbeNode } from "../src/loops/uidesign/types.ts";
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
 
 /** The owner's Figma plugin, paired once and last seen with the refund design open (账号页 → Figma 插件). */
-export function seedFigmaPlugin(app: App) {
-  const { code } = createPairingCode(app, "owner", "设计稿电脑");
-  const { pairingId } = redeemPairingCode(app, code);
-  notePairingSeen(app, pairingId, { fileName: "示例商城 · 退款改造", page: "退款详情", version: "0.1.0" });
+export async function seedFigmaPlugin(app: App) {
+  const { code } = await createPairingCode(app, "owner", "设计稿电脑");
+  const { pairingId } = await redeemPairingCode(app, code);
+  await notePairingSeen(app, pairingId, { fileName: "示例商城 · 退款改造", page: "退款详情", version: "0.1.0" });
 }
 
-export function seedUiDesign(app: App, o: { space: string; itemId?: string; designer: string; asker: string }) {
-  seedFigmaPlugin(app);
+export async function seedUiDesign(app: App, o: { space: string; itemId?: string; designer: string; asker: string }) {
+  await seedFigmaPlugin(app);
   const specs = join(app.libraryDir, "_uidesign");
   mkdirSync(specs, { recursive: true });
   cpSync(fileURLToPath(new URL("../test/fixtures/uidesign/example-spec", import.meta.url)), join(specs, "acme-base"), { recursive: true });
@@ -82,8 +82,8 @@ export function seedUiDesign(app: App, o: { space: string; itemId?: string; desi
   mkdirSync(join(specs, "legacy-h5"), { recursive: true });
   writeFileSync(join(specs, "legacy-h5", "tokens.json"), JSON.stringify({ version: 1, color: { primary: "#1F6FEB" }, space: "4 8 12" }, null, 2) + "\n");
 
-  const s = getSpace(app, o.space);
-  updateSpace(app, o.space, { settings: {
+  const s = await getSpace(app, o.space);
+  await updateSpace(app, o.space, { settings: {
     ...s.settings,
     previewCommands: [s.settings.previewCommands, "原型: pnpm dev:mock"].filter(Boolean).join("\n"),
     uidesign: { spec: "shop-web", specs: [{ spec: "shop-h5", label: "移动端 H5", paths: ["wap/**"], pages: ["/m/**"], maxWidth: 500 }], fixPaths: ["src/pages/**", "src/blocks/**", "src/styles/**"], repoProto: { command: "原型", sceneParam: "__mock=preset:{scene}", scenes: ["mock/scenes/**/*.ts"], paths: ["src/pages/refund/**", "mock/**"], quickCheck: "pnpm typecheck" } },
@@ -91,8 +91,8 @@ export function seedUiDesign(app: App, o: { space: string; itemId?: string; desi
 
   // Two proposals: a spacing token the checks keep tripping on, and a rule's level.
   const by = { userId: "owner", runId: null, conversationId: null };
-  proposeSpecChange(app, { space: o.space, change: { kind: "token", path: "space", value: [0, 4, 8, 12, 16, 20, 24, 32, 48], reason: "退款弹窗和订单详情里 20px 的间距出现了 14 次，设计稿也用 20：把它加进间距档位，不再逐个记例外。", evidence: [] } }, by);
-  proposeSpecChange(app, { space: o.space, spec: "acme-base", change: { kind: "rule", value: { id: "text-overflow", level: "warn" }, reason: "表格里的长商品名设计上就是省略的，组件库的省略号在虚拟滚动里会丢，先降成提醒，等组件库修好再改回错误。", evidence: [] } }, by);
+  await proposeSpecChange(app, { space: o.space, change: { kind: "token", path: "space", value: [0, 4, 8, 12, 16, 20, 24, 32, 48], reason: "退款弹窗和订单详情里 20px 的间距出现了 14 次，设计稿也用 20：把它加进间距档位，不再逐个记例外。", evidence: [] } }, by);
+  await proposeSpecChange(app, { space: o.space, spec: "acme-base", change: { kind: "rule", value: { id: "text-overflow", level: "warn" }, reason: "表格里的长商品名设计上就是省略的，组件库的省略号在虚拟滚动里会丢，先降成提醒，等组件库修好再改回错误。", evidence: [] } }, by);
 
   // The brief the design assistant handed the designer.
   const briefId = "udb_demo_refund";
@@ -105,16 +105,16 @@ export function seedUiDesign(app: App, o: { space: string; itemId?: string; desi
       { label: "每行右侧直接写可退金额", note: "逐行看得清，但窄屏上表格会挤。" },
     ],
   };
-  run(app.db, `insert into uidesign_briefs(id,space_id,run_id,conversation_id,chat_id,asked_by,item_id,designer,requester,title,covered,pattern,decide,body,status,ask_id,overturned,decision,asked_at,lead_ms,created_at,updated_at,decided_at)
+  await run(app.db, `insert into uidesign_briefs(id,space_id,run_id,conversation_id,chat_id,asked_by,item_id,designer,requester,title,covered,pattern,decide,body,status,ask_id,overturned,decision,asked_at,lead_ms,created_at,updated_at,decided_at)
     values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,null,0,?,?,?,?,?,?)`,
     briefId, o.space, null, null, null, o.asker, o.itemId ?? null, o.designer, "owner", "退款弹窗里怎么展示部分退款的金额", "choice", "refund-dialog",
     "可退金额放在哪：表格上方的一条，还是每行右侧", JSON.stringify(body), "decided", "金额条放在商品表格上方；窄屏时每行只显示勾选框和商品名。", ago(60 * 26), 42 * 60_000, ago(60 * 25), ago(60 * 20), ago(60 * 20));
 
   // A prototype in the repository: two versions, the second confirmed.
   const protoId = "udp_demo_refund";
-  const r1 = createRun(app, { userId: "owner", kind: "agent", spaceId: o.space, title: "原型：退款弹窗（部分退款）", input: { uidesignProto: protoId } });
-  const r2 = createRun(app, { userId: "owner", kind: "agent", spaceId: o.space, title: "原型：退款弹窗（部分退款）（接着改）", input: { uidesignProto: protoId } });
-  for (const r of [r1, r2]) run(app.db, "update runs set status = 'done', finished_at = ? where id = ?", ago(60), r.id);
+  const r1 = await createRun(app, { userId: "owner", kind: "agent", spaceId: o.space, title: "原型：退款弹窗（部分退款）", input: { uidesignProto: protoId } });
+  const r2 = await createRun(app, { userId: "owner", kind: "agent", spaceId: o.space, title: "原型：退款弹窗（部分退款）（接着改）", input: { uidesignProto: protoId } });
+  for (const r of [r1, r2]) await run(app.db, "update runs set status = 'done', finished_at = ? where id = ?", ago(60), r.id);
   // Page probes of the second version's scenes (the baseline of a comparison once confirmed).
   const v2Probes: Record<string, string> = {};
   for (const name of ["default", "partial", "over-limit"]) v2Probes[name] = saveProbe(app, r2.id, refundProbe(`/pv/pvdemo/orders/10086?__mock=preset:${name}`, name), o.space);
@@ -124,7 +124,7 @@ export function seedUiDesign(app: App, o: { space: string; itemId?: string; desi
     { id: "page:text-overflow:n2:text", rule: "text-overflow", layer: "rule", level: "warn", node: ".acme-table-row:nth-of-type(3) > td.goods-name", expected: "省略号或换行", actual: "被裁掉", fix: "加 `text-overflow: ellipsis` 或允许两行", status: "open" },
     { id: "page:pattern-consistency:n3:pad", rule: "pattern-consistency", layer: "rule", level: "design", node: ".amount-bar", expected: "pad 12 16 12 16（退款金额条的样板）", actual: "pad 12 20 12 20", fix: "照样板改，或更新样板", status: "open" },
   ];
-  const pageCheck = recordCheck(app, { spaceId: o.space, runId: r2.id, kind: "page", target: `http://127.0.0.1:5173/pv/pvdemo/orders/10086?__mock=preset:default#scene=default`, scene: "default", spec: "shop-web", probeId: v2Probes.default, outcome: "warned", findings: page.filter((f) => f.rule !== "text-overflow"), summary: { nodes: 412 }, by: "owner" });
+  const pageCheck = await recordCheck(app, { spaceId: o.space, runId: r2.id, kind: "page", target: `http://127.0.0.1:5173/pv/pvdemo/orders/10086?__mock=preset:default#scene=default`, scene: "default", spec: "shop-web", probeId: v2Probes.default, outcome: "warned", findings: page.filter((f) => f.rule !== "text-overflow"), summary: { nodes: 412 }, by: "owner" });
   const scene = (name: string, title: string, page: { errors: number; warns: number; top: string[] } | null, opened = true, probe: string | null = null, check: string | null = null) => ({
     name, title, path: `/orders/10086?__mock=preset:${name}`, url: null, opened, ...(opened ? {} : { note: "返回 500：场景里缺订单详情接口的变体" }),
     shot: null, page: page ? { ...page, nodes: 412, ...(check ? { check } : {}) } : null, probe,
@@ -142,7 +142,7 @@ export function seedUiDesign(app: App, o: { space: string; itemId?: string; desi
     scene("over-limit", "金额超限", { errors: 0, warns: 1, top: ["text-overflow"] }, true, v2Probes["over-limit"]),
   ];
   const files = ["src/pages/refund/RefundDialog.vue", "src/pages/refund/RefundAmountBar.vue", "mock/scenes/refund.ts", "src/pages/order/OrderDetail.vue"];
-  run(app.db, `insert into uidesign_protos(id,space_id,repo_space_id,title,request,created_by,conversation_id,item_id,brief_id,designer,carrier,branch,base,status,version,confirmed_version,preview_id,holder_run_id,run_id,session_id,handoff,created_at,updated_at,stage,stages,promote,promote_run_id)
+  await run(app.db, `insert into uidesign_protos(id,space_id,repo_space_id,title,request,created_by,conversation_id,item_id,brief_id,designer,carrier,branch,base,status,version,confirmed_version,preview_id,holder_run_id,run_id,session_id,handoff,created_at,updated_at,stage,stages,promote,promote_run_id)
     values(?,?,?,?,?,?,null,?,?,?,'repo',?,?,'confirmed',2,2,null,?,?,null,?,?,?,'confirmed',?,null,null)`,
     protoId, o.space, o.space, "退款弹窗（部分退款）", "订单详情页加“部分退款”：弹窗里勾选已发货的商品行，按行显示可退金额（扣掉分摊的满减），金额超限时不能提交。三个场景：默认、部分发货、金额超限。",
     "owner", o.itemId ?? null, briefId, o.designer, `proto/${protoId}`, "a1b2c3d4e5", r1.id, r2.id,
@@ -152,23 +152,23 @@ export function seedUiDesign(app: App, o: { space: string; itemId?: string; desi
     run(app.db, `insert into uidesign_proto_versions(id,proto_id,seq,commit_sha,run_id,note,scenes,checks,files,failing,ask_ids,confirmed_by,confirmed_at,created_at,updated_at)
       values(?,?,?,?,?,?,?,?,?,?,'[]',?,?,?,?)`, `udv_demo_${seq}`, protoId, seq, seq === 1 ? "4c3b2a190807" : "9f8e7d6c5b4a", runId, note, JSON.stringify(scenes), JSON.stringify(c), JSON.stringify(files),
       failing ? 1 : 0, confirmed ? o.designer : null, confirmed ? ago(60 * 2) : null, at, at);
-  version(1, r1.id, "第一版：订单详情的“退款”按钮打开新弹窗，金额条在表格上方；默认和部分发货两个场景能看，金额超限的 Mock 还缺订单详情接口。", v1Scenes, checks(3, { errors: 3, warns: 1 }, 1), true, ago(60 * 22), false);
-  version(2, r2.id, "按批注改：间距换成档位里的 16 / 24，金额条用 refund-highlight 底色；补了金额超限的场景，超限时金额条下方写一行原因、确认按钮不可点。", v2Scenes, checks(0, { errors: 0, warns: 2 }, 0), false, ago(60 * 3), true);
+  await version(1, r1.id, "第一版：订单详情的“退款”按钮打开新弹窗，金额条在表格上方；默认和部分发货两个场景能看，金额超限的 Mock 还缺订单详情接口。", v1Scenes, checks(3, { errors: 3, warns: 1 }, 1), true, ago(60 * 22), false);
+  await version(2, r2.id, "按批注改：间距换成档位里的 16 / 24，金额条用 refund-highlight 底色；补了金额超限的场景，超限时金额条下方写一行原因、确认按钮不可点。", v2Scenes, checks(0, { errors: 0, warns: 2 }, 0), false, ago(60 * 3), true);
 
   const comment = (seq: number, ver: number, sceneName: string | null, text: string, who: { user: string | null; name: string }, source: string, status: string, fixedIn: number | null, reply: string | null, at: string, selector: string | null = null, patch: unknown = null) =>
     run(app.db, `insert into uidesign_comments(id,proto_id,space_id,seq,version,scene,selector,anchor,shot_id,body,images,author_user,author_key,author_name,source,status,batch_run,fixed_in,reply,reply_at,patch,created_at,updated_at)
       values(?,?,?,?,?,?,?,null,null,?,'[]',?,null,?,?,?,null,?,?,?,?,?,?)`, `udc_demo_${seq}`, protoId, o.space, seq, ver, sceneName, selector, text, who.user, who.name, source, status, fixedIn, reply, reply ? at : null, patch ? JSON.stringify(patch) : null, at, at);
-  comment(1, 1, "default", "金额条和表格之间的间距太挤了，按规范用 24。", { user: o.designer, name: "小林" }, "preview", "done", 2, "间距改成 24（space 档位）。", ago(60 * 20), ".refund-dialog > .amount-bar");
-  comment(2, 1, "partial", "未发货的行灰掉以后，最好在行尾写一句“未发货，不能退”。", { user: "owner", name: "本人" }, "web", "done", 2, "行尾加了灰字说明。", ago(60 * 19));
-  comment(3, 1, null, "金额超限的场景打不开，先补上。", { user: null, name: "产品小王" }, "lark", "done", 2, "补了订单详情接口的 Mock 变体。", ago(60 * 18));
-  comment(4, 2, "default", "确认按钮的禁用态对比度有点低，看看能不能用规范里的 text-secondary。", { user: o.designer, name: "小林" }, "preview", "open", null, null, ago(60 * 1), ".refund-dialog-foot .acme-btn-primary");
-  comment(5, 2, "over-limit", "超限提示的文案改成“最多可退 ¥128.40”，带上具体金额。", { user: null, name: "产品小王" }, "lark", "open", null, null, ago(40));
+  await comment(1, 1, "default", "金额条和表格之间的间距太挤了，按规范用 24。", { user: o.designer, name: "小林" }, "preview", "done", 2, "间距改成 24（space 档位）。", ago(60 * 20), ".refund-dialog > .amount-bar");
+  await comment(2, 1, "partial", "未发货的行灰掉以后，最好在行尾写一句“未发货，不能退”。", { user: "owner", name: "本人" }, "web", "done", 2, "行尾加了灰字说明。", ago(60 * 19));
+  await comment(3, 1, null, "金额超限的场景打不开，先补上。", { user: null, name: "产品小王" }, "lark", "done", 2, "补了订单详情接口的 Mock 变体。", ago(60 * 18));
+  await comment(4, 2, "default", "确认按钮的禁用态对比度有点低，看看能不能用规范里的 text-secondary。", { user: o.designer, name: "小林" }, "preview", "open", null, null, ago(60 * 1), ".refund-dialog-foot .acme-btn-primary");
+  await comment(5, 2, "over-limit", "超限提示的文案改成“最多可退 ¥128.40”，带上具体金额。", { user: null, name: "产品小王" }, "lark", "open", null, null, ago(40));
   // Style patches tweaked on the preview page: one written back into the source, one that could not be.
-  comment(6, 1, "default", "金额条：左右内边距 20 → 16（space.16），背景色换成 refund-highlight", { user: o.designer, name: "小林" }, "preview", "done", 2,
+  await comment(6, 1, "default", "金额条：左右内边距 20 → 16（space.16），背景色换成 refund-highlight", { user: o.designer, name: "小林" }, "preview", "done", 2,
     "写回了 src/blocks/RefundAmountBar.vue 的内边距和底色，用的 --space-16 和 --color-refund-highlight。", ago(60 * 19), ".refund-dialog > .amount-bar",
     { selector: ".refund-dialog > .amount-bar", tag: "div", text: "可退金额 ¥128.40", scope: "one", src: "src/blocks/RefundAmountBar.vue:12",
       changes: [{ prop: "padding-left", from: "20px", to: "16px", token: "space.16" }, { prop: "padding-right", from: "20px", to: "16px", token: "space.16" }, { prop: "background-color", from: "rgb(255, 243, 224)", to: "#FFF4E5", token: "color.refund-highlight" }] });
-  comment(7, 2, "default", "表格行：行高 44 → 40，商品名字号 15 → 14（font.size.14）。想让表格紧凑一点。", { user: o.designer, name: "小林" }, "preview", "open", null,
+  await comment(7, 2, "default", "表格行：行高 44 → 40，商品名字号 15 → 14（font.size.14）。想让表格紧凑一点。", { user: o.designer, name: "小林" }, "preview", "open", null,
     "表格行高由 @acme/ui 的 Table 的 size 决定，单独改一行要覆盖组件内部样式（规范不允许）；要改得把整张表换成 size=small，留给设计同学定。", ago(50), "tr.acme-table-row",
     { selector: "tr.acme-table-row", tag: "tr", text: "蓝牙耳机 Pro 2", scope: "all", count: 4,
       changes: [{ prop: "height", from: "44px", to: "40px", offScale: true }, { prop: "font-size", from: "15px", to: "14px", token: "font.size.14" }],
@@ -183,9 +183,9 @@ export function seedUiDesign(app: App, o: { space: string; itemId?: string; desi
     { id: "src:5", rule: "font-scale", layer: "source", level: "warn", file: "src/pages/order/OrderDetail.vue", line: 410, expected: "12 14 16 20 24", actual: "13px", fix: "换成 12 或 14", status: "ignored", note: "旧页面，下个月整页换掉" },
   ];
   // The branch that delegation works on: what “交给修复” offers as the branch to fix.
-  setRunOutput(app, r1.id, { worktrees: [{ space: o.space, branch: "feat/refund-dialog" }] });
-  recordCheck(app, { spaceId: o.space, runId: r1.id, workId: r1.id, taskSeq: 2, kind: "source", target: `task:${r1.id}:T2`, spec: "shop-web", outcome: "blocked", findings: src, summary: { files: 3 }, by: "host" });
-  const more = seedMore(app, o, protoId);
+  await setRunOutput(app, r1.id, { worktrees: [{ space: o.space, branch: "feat/refund-dialog" }] });
+  await recordCheck(app, { spaceId: o.space, runId: r1.id, workId: r1.id, taskSeq: 2, kind: "source", target: `task:${r1.id}:T2`, spec: "shop-web", outcome: "blocked", findings: src, summary: { files: 3 }, by: "host" });
+  const more = await seedMore(app, o, protoId);
   return { protoId, briefId, ...more };
 }
 
@@ -227,27 +227,27 @@ function filterProbe(url: string, scene: string, production: boolean): Probe {
  * into production code with its comparisons (node pairs, findings in every layer), and a style-only
  * delegation started from a check.
  */
-function seedMore(app: App, o: { space: string; itemId?: string; designer: string; asker: string }, mainProto: string) {
+async function seedMore(app: App, o: { space: string; itemId?: string; designer: string; asker: string }, mainProto: string) {
   // Briefs of each judgment: covered (one the designer overturned), uncovered.
   const brief = (id: string, title: string, covered: "yes" | "choice" | "no", status: string, overturned: boolean, leadMin: number, atMin: number) =>
     run(app.db, `insert into uidesign_briefs(id,space_id,run_id,conversation_id,chat_id,asked_by,item_id,designer,requester,title,covered,pattern,decide,body,status,ask_id,overturned,decision,asked_at,lead_ms,created_at,updated_at,decided_at)
       values(?,?,null,null,null,?,null,?,?,?,?,null,null,?,?,null,?,null,?,?,?,?,null)`,
       id, o.space, o.asker, o.designer, "owner", title, covered, JSON.stringify({ background: title, flow: "", states: [], options: [] }), status, overturned ? 1 : 0, ago(atMin + leadMin), leadMin * 60_000, ago(atMin), ago(atMin));
-  brief("udb_demo_coupon", "优惠券列表的空状态怎么画", "yes", "answered", false, 3, 60 * 50);
-  brief("udb_demo_badge", "退款中的订单用什么颜色的标签", "yes", "overturned", true, 6, 60 * 30);
-  brief("udb_demo_export", "导出账单的进度放在哪", "no", "waiting", false, 25, 60 * 8);
+  await brief("udb_demo_coupon", "优惠券列表的空状态怎么画", "yes", "answered", false, 3, 60 * 50);
+  await brief("udb_demo_badge", "退款中的订单用什么颜色的标签", "yes", "overturned", true, 6, 60 * 30);
+  await brief("udb_demo_export", "导出账单的进度放在哪", "no", "waiting", false, 25, 60 * 8);
 
   // A prototype already turned into production code: its promotion delegation and the comparisons after it.
   const protoId = "udp_demo_filter";
-  const promote = createRun(app, { userId: "owner", kind: "code", spaceId: o.space, title: "原型转正：订单列表的筛选栏", input: { task: "按交付包把订单列表的筛选栏迁成正式代码", repos: [o.space] } });
-  run(app.db, "update runs set status = 'done', finished_at = ? where id = ?", ago(60 * 5), promote.id);
-  setRunOutput(app, promote.id, { worktrees: [{ space: o.space, branch: "feat/order-filter" }] });
-  const pr = createRun(app, { userId: "owner", kind: "agent", spaceId: o.space, title: "原型：订单列表的筛选栏", input: { uidesignProto: protoId } });
-  run(app.db, "update runs set status = 'done', finished_at = ? where id = ?", ago(60 * 30), pr.id);
+  const promote = await createRun(app, { userId: "owner", kind: "code", spaceId: o.space, title: "原型转正：订单列表的筛选栏", input: { task: "按交付包把订单列表的筛选栏迁成正式代码", repos: [o.space] } });
+  await run(app.db, "update runs set status = 'done', finished_at = ? where id = ?", ago(60 * 5), promote.id);
+  await setRunOutput(app, promote.id, { worktrees: [{ space: o.space, branch: "feat/order-filter" }] });
+  const pr = await createRun(app, { userId: "owner", kind: "agent", spaceId: o.space, title: "原型：订单列表的筛选栏", input: { uidesignProto: protoId } });
+  await run(app.db, "update runs set status = 'done', finished_at = ? where id = ?", ago(60 * 30), pr.id);
   const confirmedProbes = { default: saveProbe(app, pr.id, filterProbe("/pv/pvdemo2/orders?__mock=preset:default", "default", false), o.space), empty: saveProbe(app, pr.id, filterProbe("/pv/pvdemo2/orders?__mock=preset:empty", "empty", false), o.space) };
   const fscene = (name: string, title: string, probe: string | null) => ({ name, title, path: `/orders?__mock=preset:${name}`, url: null, opened: true, shot: null, page: { errors: 0, warns: 0, nodes: 96, top: [] }, probe });
   const fchecks = { quick: { command: "pnpm typecheck", ok: true, code: 0, ms: 9_800, tail: "" }, lint: { errors: 0, warns: 0, files: 2, text: "" }, pages: { captured: 2, errors: 0, warns: 0 }, scenes: { total: 2, opened: 2, failed: 0, unchecked: 0 } };
-  run(app.db, `insert into uidesign_protos(id,space_id,repo_space_id,title,request,created_by,conversation_id,item_id,brief_id,designer,carrier,branch,base,status,version,confirmed_version,preview_id,holder_run_id,run_id,session_id,handoff,created_at,updated_at,stage,stages,promote,promote_run_id)
+  await run(app.db, `insert into uidesign_protos(id,space_id,repo_space_id,title,request,created_by,conversation_id,item_id,brief_id,designer,carrier,branch,base,status,version,confirmed_version,preview_id,holder_run_id,run_id,session_id,handoff,created_at,updated_at,stage,stages,promote,promote_run_id)
     values(?,?,?,?,?,?,null,null,null,?,'repo',?,?,'confirmed',3,3,null,null,?,null,null,?,?,'migrated',?,?,?)`,
     protoId, o.space, o.space, "订单列表的筛选栏", "订单列表顶部加筛选栏：关键词、订单状态、查询和重置；没有结果时显示空状态。", "owner", o.designer, `proto/${protoId}`, "a1b2c3d4e5", pr.id,
     ago(60 * 72), ago(60 * 4),
@@ -258,7 +258,7 @@ function seedMore(app: App, o: { space: string; itemId?: string; designer: strin
     JSON.stringify({ runId: promote.id, by: "owner", at: ago(60 * 20), version: 3, branch: "feat/order-filter" }), promote.id);
   for (const seq of [1, 2, 3]) {
     const scenes = seq === 3 ? [fscene("default", "默认", confirmedProbes.default), fscene("empty", "没有结果", confirmedProbes.empty)] : [fscene("default", "默认", null), fscene("empty", "没有结果", null)];
-    run(app.db, `insert into uidesign_proto_versions(id,proto_id,seq,commit_sha,run_id,note,scenes,checks,files,failing,ask_ids,confirmed_by,confirmed_at,created_at,updated_at)
+    await run(app.db, `insert into uidesign_proto_versions(id,proto_id,seq,commit_sha,run_id,note,scenes,checks,files,failing,ask_ids,confirmed_by,confirmed_at,created_at,updated_at)
       values(?,?,?,?,?,?,?,?,?,0,'[]',?,?,?,?)`, `udv_demo_f${seq}`, protoId, seq, `${seq}7aa66bb55cc`, pr.id, `第 ${seq} 版：筛选栏${seq === 3 ? "，按批注把查询按钮换成主按钮、加了重置" : ""}。`,
     JSON.stringify(scenes), JSON.stringify(fchecks), JSON.stringify(["src/pages/order/OrderFilter.vue", "mock/scenes/orders.ts"]), seq === 3 ? o.designer : null, seq === 3 ? ago(60 * 40) : null, ago(60 * (70 - seq * 10)), ago(60 * (70 - seq * 10)));
   }
@@ -267,7 +267,7 @@ function seedMore(app: App, o: { space: string; itemId?: string; designer: strin
   const actual = filterProbe("/pv/pvdemo3/orders?__mock=preset:default", "default", true);
   const actualId = saveProbe(app, promote.id, actual, o.space);
   const where = pageKey(actual);
-  savePairs(app, { spaceId: o.space, baseline: `proto:${protoId}:default`, page: where.page, root: where.root, pairs: [{ expected: ".order-filter", actual: ".order-filter-v2" }], by: o.designer });
+  await savePairs(app, { spaceId: o.space, baseline: `proto:${protoId}:default`, page: where.page, root: where.root, pairs: [{ expected: ".order-filter", actual: ".order-filter-v2" }], by: o.designer });
   const cmp = (rule: string, e: string, a: string, f: Omit<Finding, "id" | "rule" | "layer" | "status">): Finding => ({ id: `cmp:${rule}:${e}:${a}`, rule, layer: rule.split(".")[1] as Finding["layer"], status: "open", ...f });
   const findings: Finding[] = [
     cmp("compare.component.missing", "f12", "", { level: "error", expected: "重置", actual: "基准里有、页面里没找到" }),
@@ -279,18 +279,18 @@ function seedMore(app: App, o: { space: string; itemId?: string; designer: strin
     cmp("compare.size.width", "f2", "a2", { level: "warn", node: ".order-filter input.acme-input", expected: "360（固定）", actual: "320（固定）", delta: 40 }),
     cmp("compare.component.extra", "", "a20", { level: "design", node: ".order-filter .picked-count", file: "src/pages/order/OrderFilter.vue", line: 55, expected: "基准里没有", actual: "已选 3 项" }),
   ];
-  const compareCheck = recordCheck(app, {
+  const compareCheck = await recordCheck(app, {
     spaceId: o.space, runId: promote.id, workId: promote.id, kind: "compare", target: `proto:${protoId}#scene=default@code`, scene: "default", spec: "shop-web",
     probeId: actualId, baseline: `proto:${protoId}:3:default`, baselineProbeId: confirmedProbes.default, findings, outcome: "errors",
     summary: { nodes: 6, note: "对照：4 个错误、3 个提醒、1 处规范要改；用了存下的 1 对对应关系" }, by: "host",
   });
   const emptyActual = saveProbe(app, promote.id, filterProbe("/pv/pvdemo3/orders?__mock=preset:empty", "empty", false), o.space);
-  recordCheck(app, {
+  await recordCheck(app, {
     spaceId: o.space, runId: promote.id, workId: promote.id, kind: "compare", target: `proto:${protoId}#scene=empty@code`, scene: "empty", spec: "shop-web",
     probeId: emptyActual, baseline: `proto:${protoId}:3:empty`, baselineProbeId: confirmedProbes.empty, findings: [], outcome: "clean", summary: { nodes: 6, note: "按两边相同的选择器自动配了 5 对节点" }, by: "host",
   });
   // A source check of the promotion's task that was let through after being held up three times.
-  recordCheck(app, { spaceId: o.space, runId: promote.id, workId: promote.id, taskSeq: 1, kind: "source", target: `task:${promote.id}:T1`, spec: "shop-web", outcome: "released",
+  await recordCheck(app, { spaceId: o.space, runId: promote.id, workId: promote.id, taskSeq: 1, kind: "source", target: `task:${promote.id}:T1`, spec: "shop-web", outcome: "released",
     findings: [{ id: "src:9", rule: "spacing-scale", layer: "source", level: "error", file: "src/pages/order/OrderFilter.vue", line: 31, expected: "0 4 8 12 16 24 32 48 中的一档", actual: "10px", fix: "换成 8 或 12", status: "open" }], summary: { files: 1 }, by: "host" });
 
   // Two standalone pages: one still on its first version, one confirmed.
@@ -299,15 +299,15 @@ function seedMore(app: App, o: { space: string; itemId?: string; designer: strin
       values(?,?,?,?,?,?,null,null,null,?,'page',?,null,?,?,?,null,null,null,null,null,?,?,?,?,null,null)`,
       id, o.space, o.space, title, title, "owner", o.designer, `proto/${id}`, status, version, confirmed, ago(startedMin), ago(confirmedMin ?? startedMin),
       confirmed ? "confirmed" : null, confirmed ? JSON.stringify([{ stage: "confirmed", by: o.designer, via: "person", at: ago(confirmedMin!), version: confirmed }]) : null);
-  pageProto("udp_demo_coupon", "优惠券领取页", "drafting", 1, null, 60 * 6, null);
-  pageProto("udp_demo_progress", "售后进度页", "confirmed", 2, 2, 60 * 52, 60 * 45);
+  await pageProto("udp_demo_coupon", "优惠券领取页", "drafting", 1, null, 60 * 6, null);
+  await pageProto("udp_demo_progress", "售后进度页", "confirmed", 2, 2, 60 * 52, 60 * 45);
 
   // A style-only delegation started from the refund check: on a new fix/ branch, done, its findings checked again.
   const fixed = [
-    ...all<{ id: string }>(app.db, "select id from uidesign_findings where space_id = ? and file = ? and line = ?", o.space, "src/pages/refund/RefundDialog.vue", 142),
-    ...all<{ id: string }>(app.db, "select id from uidesign_findings where space_id = ? and file = ? and line = ?", o.space, "src/pages/refund/RefundAmountBar.vue", 31),
+    ...await all<{ id: string }>(app.db, "select id from uidesign_findings where space_id = ? and file = ? and line = ?", o.space, "src/pages/refund/RefundDialog.vue", 142),
+    ...await all<{ id: string }>(app.db, "select id from uidesign_findings where space_id = ? and file = ? and line = ?", o.space, "src/pages/refund/RefundAmountBar.vue", 31),
   ].map((r) => r.id);
-  const fix = createRun(app, {
+  const fix = await createRun(app, {
     userId: "owner", kind: "code", spaceId: o.space, title: "只改样式：退款弹窗的间距和金额条底色",
     input: {
       task: "只改样式：把退款弹窗里不在档位的间距和金额条的颜色换成规范的 token。", repos: [o.space], fromBranches: { [o.space]: "fix/refund-dialog-k7m2q9" },
@@ -315,9 +315,9 @@ function seedMore(app: App, o: { space: string; itemId?: string; designer: strin
       uidesignFix: { repo: o.space, from: "feat/refund-dialog", branch: "fix/refund-dialog-k7m2q9", paths: ["src/pages/**", "src/blocks/**", "src/styles/**"], findings: fixed, by: "owner" },
     },
   });
-  run(app.db, "update runs set status = 'done', finished_at = ? where id = ?", ago(30), fix.id);
-  setRunOutput(app, fix.id, { worktrees: [{ space: o.space, branch: "fix/refund-dialog-k7m2q9" }], fixStrikes: 0, fixSettled: ago(30), fixRecheck: { fixed, still: [], unchecked: [] } });
-  for (const id of fixed) run(app.db, "update uidesign_findings set status = 'fixed', note = ?, status_by = 'host', status_at = ?, updated_at = ? where id = ?", `只改样式的交办 ${fix.id} 改完后重查，没再出现`, ago(30), ago(30), id);
+  await run(app.db, "update runs set status = 'done', finished_at = ? where id = ?", ago(30), fix.id);
+  await setRunOutput(app, fix.id, { worktrees: [{ space: o.space, branch: "fix/refund-dialog-k7m2q9" }], fixStrikes: 0, fixSettled: ago(30), fixRecheck: { fixed, still: [], unchecked: [] } });
+  for (const id of fixed) await run(app.db, "update uidesign_findings set status = 'fixed', note = ?, status_by = 'host', status_at = ?, updated_at = ? where id = ?", `只改样式的交办 ${fix.id} 改完后重查，没再出现`, ago(30), ago(30), id);
   void mainProto;
   return { migratedProtoId: protoId, compareCheckId: compareCheck.id, fixRunId: fix.id };
 }
@@ -378,13 +378,13 @@ function sceneShot(scene: string, first: boolean): Buffer {
 /** The refund prototype's scenes get their screenshots (kept as artifacts of the version's run, as a real version's are). */
 export async function seedUiDesignShots(app: App, protoId: string) {
   const { attachBytes } = await import("../src/kernel/agent/run/artifacts.ts");
-  for (const v of all<{ id: string; seq: number; run_id: string; scenes: string }>(app.db, "select id, seq, run_id, scenes from uidesign_proto_versions where proto_id = ? order by seq", protoId)) {
+  for (const v of await all<{ id: string; seq: number; run_id: string; scenes: string }>(app.db, "select id, seq, run_id, scenes from uidesign_proto_versions where proto_id = ? order by seq", protoId)) {
     const scenes = JSON.parse(v.scenes) as { name: string; title?: string; opened: boolean; shot: { id: string; url: string } | null }[];
     for (const s of scenes) {
       if (!s.opened) continue;
       const art = await attachBytes(app, v.run_id, sceneShot(s.name, v.seq === 1), `${protoId}-v${v.seq}-${s.name}.png`, { source: "check", by: "host", caption: `第 ${v.seq} 版 · ${s.title ?? s.name}` });
       s.shot = { id: art.id, url: art.url };
     }
-    run(app.db, "update uidesign_proto_versions set scenes = ? where id = ?", JSON.stringify(scenes), v.id);
+    await run(app.db, "update uidesign_proto_versions set scenes = ? where id = ?", JSON.stringify(scenes), v.id);
   }
 }

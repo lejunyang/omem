@@ -1,3 +1,4 @@
+import { seqFlatMap } from "../../core/seq.ts";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
@@ -30,10 +31,10 @@ type Change = { sourceId: string; spaceId: string; chat: boolean; scope: Scope; 
 const changeOf = (p: Proposal) => p.change as Change;
 
 /** The lines of a material they said or are named in. */
-function linesOf(app: App, userId: string, s: { id: string; uri: string; text: string }): number[] {
-  const known = all<{ external_id: string; display: string }>(app.db, "select external_id, display from identities where user_id = ?", userId), channel = erasureOf(s.uri);
-  const names = [...new Set([findUser(app, userId)!.name, ...known.flatMap((k) => [k.display, ...channelErasures().flatMap((c) => c.names(app, k.external_id))])])].filter((n) => n.length > 1);
-  const out = new Set(known.flatMap((k) => channel?.find(app, [s.id], { person: k.external_id }).map((l) => l.line) ?? []));
+async function linesOf(app: App, userId: string, s: { id: string; uri: string; text: string }): Promise<number[]> {
+  const known = await all<{ external_id: string; display: string }>(app.db, "select external_id, display from identities where user_id = ?", userId), channel = erasureOf(s.uri);
+  const names = [...new Set([(await findUser(app, userId))!.name, ...await seqFlatMap(known, async (k) => [k.display, ...await seqFlatMap(channelErasures(), async (c) => await c.names(app, k.external_id))])])].filter((n) => n.length > 1);
+  const out = new Set(await seqFlatMap(known, async (k) => (await channel?.find(app, [s.id], { person: k.external_id }))?.map((l) => l.line) ?? []));
   s.text.split("\n").forEach((l, i) => { if (names.some((n) => l.includes(n))) out.add(i + 1); });
   return [...out].sort((a, b) => a - b);
 }
@@ -49,15 +50,15 @@ const decisionOf = (p: Proposal): Decision => ({ action: "space.manage", spaceId
 export const eraseRequestProposalKind: ProposalKind = {
   id: KIND, label: "申请删除", store: "proposals", schema: input, rejectReason: true,
   async create(app, raw, caller) {
-    const a = input.parse(raw), id = canonicalSourceId(app, a.source), right = eraseRight(app, caller.userId, id);
-    const s = one<{ id: string; space_id: string; uri: string; kind: string; text: string; hash: string; owner_id: string | null; home: string }>(app.db,
+    const a = input.parse(raw), id = await canonicalSourceId(app, a.source), right = await eraseRight(app, caller.userId, id);
+    const s = await one<{ id: string; space_id: string; uri: string; kind: string; text: string; hash: string; owner_id: string | null; home: string }>(app.db,
       "select s.id, s.space_id, s.uri, s.kind, s.text, s.hash, p.owner_id, p.kind home from sources s join spaces p on p.id = s.space_id where s.id = ? and s.deleted_at is null", id);
     if (!s || right === "none") throw new HttpError(404, "要找的内容不存在");
     if (right !== "apply") throw new HttpError(400, right === "shared" ? "你也采了这一份，直接撤掉自己那份就行" : "这份你能直接删，不用申请");
-    const theirs = linesOf(app, caller.userId, s), chat = s.kind === "chat";
+    const theirs = await linesOf(app, caller.userId, s), chat = s.kind === "chat";
     const lines = !chat ? [] : a.lines ? Array.from({ length: Math.min(Math.max(a.lines[1] - a.lines[0], 0), 20_000) + 1 }, (_, i) => a.lines![0] + i) : theirs;
     if (!(chat ? lines.some((n) => theirs.includes(n)) : theirs.length)) throw new HttpError(403, "只能申请删除有你说的话、或者写到你的材料");
-    for (const r of all<{ state: string; origin: string; change: string }>(app.db, "select state, origin, change from proposals where kind = ? and state in ('draft', 'pending', 'processing', 'rejected')", KIND)) {
+    for (const r of await all<{ state: string; origin: string; change: string }>(app.db, "select state, origin, change from proposals where kind = ? and state in ('draft', 'pending', 'processing', 'rejected')", KIND)) {
       const had = JSON.parse(r.change) as Change;
       if (had.sourceId !== id || json<{ userId?: string }>(r.origin, {}).userId !== caller.userId) continue;
       if (r.state !== "rejected") throw new HttpError(409, "这份材料你已经申请过了，等答复以后才能再提");
@@ -81,20 +82,20 @@ export const eraseRequestProposalKind: ProposalKind = {
   decision: (_app, p) => decisionOf(p),
   async validate(app, p, caller) {
     if (p.state !== "pending") return;
-    if (!["own", "manage"].includes(eraseRight(app, caller.userId, changeOf(p).sourceId))) throw new HttpError(403, "这份材料不归你删");
-    if (one(app.db, "select 1 from sources where id = ? and deleted_at is not null", changeOf(p).sourceId)) throw new HttpError(409, "这份材料已经删掉了");
+    if (!["own", "manage"].includes(await eraseRight(app, caller.userId, changeOf(p).sourceId))) throw new HttpError(403, "这份材料不归你删");
+    if (await one(app.db, "select 1 from sources where id = ? and deleted_at is not null", changeOf(p).sourceId)) throw new HttpError(409, "这份材料已经删掉了");
   },
   /** What it would take, by count: the person asking opens this too, and what was written from it is not theirs to see. */
   async preview(app, p) {
-    const c = changeOf(p), s = one<{ title: string; name: string; deleted_at: string | null }>(app.db, "select s.title, p.name, s.deleted_at from sources s join spaces p on p.id = s.space_id where s.id = ?", c.sourceId)!;
-    const note = decidedNote(app, p), reason = [{ label: "理由", before: null, after: c.reason }, ...(note ? [{ label: "答复", before: null, after: note }] : [])];
+    const c = changeOf(p), s = (await one<{ title: string; name: string; deleted_at: string | null }>(app.db, "select s.title, p.name, s.deleted_at from sources s join spaces p on p.id = s.space_id where s.id = ?", c.sourceId))!;
+    const note = await decidedNote(app, p), reason = [{ label: "理由", before: null, after: c.reason }, ...(note ? [{ label: "答复", before: null, after: note }] : [])];
     if (s.deleted_at) return [{ label: "材料", before: null, after: "已经删掉了" }, ...reason];
-    const [by] = decisionMakers(app, decisionOf(p)), impact = by && describe(app, by, makePlan(app, by, c.scope));
+    const [by] = await decisionMakers(app, decisionOf(p)), impact = by && await describe(app, by, await makePlan(app, by, c.scope));
     return [{ label: "材料", before: `「${s.title}」（${s.name}）${c.chat ? `的 ${said(c.lines)}` : ""}`, after: null }, ...reason,
       ...(impact && p.state === "pending" ? [{ label: "会影响", before: null, after: `只靠它写的 ${impact.only.length} 处一起删；还有别的依据的 ${impact.shared.length} 处去掉它以后重写` }] : [])];
   },
   async adopt(app, p, caller) {
-    const e = confirm(app, caller.userId, { scope: changeOf(p).scope, reason: `${userName(app, p.origin.userId!)}申请：${changeOf(p).reason}` });
+    const e = await confirm(app, caller.userId, { scope: changeOf(p).scope, reason: `${await userName(app, p.origin.userId!)}申请：${changeOf(p).reason}` });
     return { ...p, resultRefs: [`erasure:${e.id}`], undoUntil: null };
   },
   summary: (p) => ({ text: `理由：${changeOf(p).reason}`, link: `#/sources/${encodeURIComponent(changeOf(p).sourceId)}` }),

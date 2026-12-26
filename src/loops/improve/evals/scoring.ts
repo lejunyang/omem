@@ -62,7 +62,7 @@ function armText(c: EvalCase, a: Arm) {
 
 /** Judge the whole original sequence once, without running the assistant again. */
 export async function originalResolution(app: App, c: EvalCase): Promise<number | null | undefined> {
-  const judge = evalJudge(app);
+  const judge = await evalJudge(app);
   if (!judge.profile) return undefined;
   const prompt = [
     c.context ? `# 提问前的会话\n\n${c.context}` : "",

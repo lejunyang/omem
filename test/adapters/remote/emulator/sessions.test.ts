@@ -17,8 +17,8 @@ import { base, createOptions, createPhone, phones, stop } from "../../../../src/
 import { image } from "../../../../src/adapters/remote/emulator/release.ts";
 import { testApp } from "../../../helpers.ts";
 
-describe("personal Android phones", () => {
-  const app = testApp(), userId = "sam", spaceId = personalSpaceId(userId);
+describe("personal Android phones", async () => {
+  const app = await testApp(), userId = "sam", spaceId = personalSpaceId(userId);
   app.config.token = "test-owner";
   let server: Awaited<ReturnType<typeof startServer>>, token: string;
   const tokens = new Set<string>();
@@ -28,26 +28,26 @@ describe("personal Android phones", () => {
   const create = (opts: object = {}) => api("emulator/phones", "POST", { mode: "browser", ...opts });
   const at = (id: string) => "emulator/phones/" + id;
   const access = (id: string, access: string) => api(at(id) + "/access", "POST", { access });
-  function permit(capability: string) {
-    run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values(?,?,'global','','allow','','owner')", userId, capability);
+  async function permit(capability: string) {
+    await run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values(?,?,'global','','allow','','owner')", userId, capability);
   }
   beforeAll(async () => {
-    createUser(app, { id: userId, name: "成员" });
-    createSession(app, userId, { via: "link" });
-    token = createApiToken(app, userId);
+    await createUser(app, { id: userId, name: "成员" });
+    await createSession(app, userId, { via: "link" });
+    token = await createApiToken(app, userId);
     const disk = join(app.home, "test.img");
     await writeFile(disk, "abcdefgh");
     const files = new JSZip().file("index.html", "<head></head><body></body>");
     vi.spyOn(bundle, "loadRelease").mockResolvedValue({ disk, files });
     server = await startServer(app, { port: 0, quiet: true });
   });
-  afterEach(() => {
+  afterEach(async () => {
     vi.unstubAllEnvs();
-    for (const t of tokens) revokeToolToken(t);
+    for (const t of tokens) await revokeToolToken(t);
     tokens.clear();
-    for (const p of phones(app).values()) stop(app, p);
-    run(app.db, "delete from member_capability_overrides where user_id = ?", userId);
-    setUserRole(app, userId, "member");
+    for (const p of phones(app).values()) await stop(app, p);
+    await run(app.db, "delete from member_capability_overrides where user_id = ?", userId);
+    await setUserRole(app, userId, "member");
   });
   afterAll(async () => { vi.restoreAllMocks(); await server.close(); app.db.close(); });
 
@@ -72,11 +72,11 @@ describe("personal Android phones", () => {
     await vi.waitFor(() => expect(phones(app).get(p.id)?.state.phase).toBe("ready"));
     return ws;
   }
-  function toolRun(runId: string) {
-    run(app.db, "update runs set status='running' where id=?", runId);
-    const prep = prepareRun(app, { actor: { role: "assistant" }, runId, spaceId, userId, profileId: "codex" });
+  async function toolRun(runId: string) {
+    await run(app.db, "update runs set status='running' where id=?", runId);
+    const prep = await prepareRun(app, { actor: { role: "assistant" }, runId, spaceId, userId, profileId: "codex" });
     tokens.add(prep.token);
-    return toolContextForToken(app, prep.token)!;
+    return (await toolContextForToken(app, prep.token))!;
   }
   async function web(conversationId?: string) {
     const r = await api("ask", "POST", { conversationId, text: "查看当前手机", space: spaceId });
@@ -91,15 +91,15 @@ describe("personal Android phones", () => {
 
   it("checks the person, browser grant and optional networking separately from hosting and adb", async () => {
     expect((await create()).status).toBe(403);
-    permit("remote.browser");
+    await permit("remote.browser");
     expect((await api("emulator/status")).status).toBe(403);
     expect((await create()).status).toBe(403);
-    permit("emulator.browser");
+    await permit("emulator.browser");
     for (const role of ["viewer", "observer"]) {
-      setUserRole(app, userId, role);
+      await setUserRole(app, userId, role);
       expect((await create()).status).toBe(403);
     }
-    setUserRole(app, userId, "member");
+    await setUserRole(app, userId, "member");
     expect((await create({ mode: "host" })).status).toBe(403);
     expect((await create({ adb: true })).status).toBe(403);
     expect((await create({ network: true })).status).toBe(403);
@@ -119,7 +119,7 @@ describe("personal Android phones", () => {
   });
 
   it("a host-only member can view their own frames without browser, ADB or network privileges", async () => {
-    permit("emulator.host");
+    await permit("emulator.host");
     expect(await (await api("remote")).json()).toMatchObject({ mayBrowse: false, desktop: false, profiles: [] });
     expect((await api("remote/devices")).status).toBe(403);
     expect((await create()).status).toBe(403);
@@ -141,10 +141,10 @@ describe("personal Android phones", () => {
     expect(await (await api(at(phone.id) + "/frame")).json()).toEqual({ jpeg: "/9j/AA==" });
     expect((await api(at(other.id) + "/frame")).status).toBe(404);
     expect((await api(at(phone.id) + "/frame", "GET", undefined, "test-owner")).status).toBe(404);
-    permit("emulator.browser");
+    await permit("emulator.browser");
     const local = await open();
-    run(app.db, "update member_capability_overrides set revoked=1 where user_id=? and capability='emulator.host'", userId);
-    app.events.emit("member-access", userId);
+    await run(app.db, "update member_capability_overrides set revoked=1 where user_id=? and capability='emulator.host'", userId);
+    await app.events.emit("member-access", userId);
     await expect.poll(() => ws.readyState).toBe(WebSocket.CLOSED);
     expect([...phones(app).keys()]).toEqual([other.id, local.id]);
     expect((await api(at(phone.id) + "/frame")).status).toBe(404);
@@ -164,7 +164,7 @@ describe("personal Android phones", () => {
     const cookie = start.headers.get("set-cookie")!.split(";")[0];
     await ready({ id: phone.id, url, cookie });
     expect(opened).toHaveBeenCalledOnce();
-    stop(app, phone);
+    await stop(app, phone);
     // A real executable, but exits on Chromium's arguments without opening the page.
     vi.stubEnv("OMEM_EMULATOR_CHROME", process.execPath);
     const failed = await api("emulator/phones", "POST", { mode: "host" }, "test-owner");
@@ -174,19 +174,19 @@ describe("personal Android phones", () => {
   });
 
   it("returns control without stopping the phone when only the permission to ask is revoked", async () => {
-    permit("emulator.browser");
+    await permit("emulator.browser");
     const p = await open();
     const ws = await ready(p);
     expect((await access(p.id, "chat")).status).toBe(200);
-    run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values(?,'ask.send','global','','deny','','owner')", userId);
-    app.events.emit("member-access", userId);
+    await run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values(?,'ask.send','global','','deny','','owner')", userId);
+    await app.events.emit("member-access", userId);
     expect(ws.readyState).toBe(WebSocket.OPEN);
     expect(await (await api("emulator/status")).json()).toMatchObject({ chat: false, phones: [{ id: p.id, access: "off" }] });
     expect((await access(p.id, "chat")).status).toBe(403);
   });
 
   it("isolates the page, ranges and sockets from other tabs and origins", async () => {
-    permit("emulator.browser");
+    await permit("emulator.browser");
     const p = await open(), other = await open("other");
     const headers = { cookie: p.cookie }, url = p.url + "files/distros/" + image.name;
     expect((await fetch(url)).status).toBe(404);
@@ -214,10 +214,10 @@ describe("personal Android phones", () => {
   });
 
   it("binds the two tools to a real web turn and a separately enabled private channel only", async () => {
-    permit("emulator.browser");
+    await permit("emulator.browser");
     const p = await open(), ws = await ready(p);
     const authorized = await (await access(p.id, "chat")).json();
-    const status = (ctx: ReturnType<typeof toolRun>) => callTool(ctx, "emulator_status", {});
+    const status = (ctx: Awaited<ReturnType<typeof toolRun>>) => callTool(ctx, "emulator_status", {});
     expect((await web()).tools?.has("emulator_control")).toBe(false);
     const selected = await web(authorized.conversationId);
     expect(selected.tools?.has("emulator_control")).toBe(true);
@@ -230,7 +230,7 @@ describe("personal Android phones", () => {
     expect(request.action).toEqual({ kind: "screen" });
     ws.send(JSON.stringify({ id: request.id, result: { png: "iVBORw0KGgo=" } }));
     expect(await screen).toMatchObject({ isError: false, image: { mimeType: "image/png" } });
-    expect(runEvents(app, selected.runId!).some(e => e.type === "emulator")).toBe(true);
+    expect((await runEvents(app, selected.runId!)).some(e => e.type === "emulator")).toBe(true);
     const early = await chat("early", false);
     expect(early.tools?.has("emulator_status")).toBe(false);
     expect((await access(p.id, "direct")).status).toBe(200);
@@ -253,7 +253,7 @@ describe("personal Android phones", () => {
   });
 
   it("drops a stale response on takeover, rejects arbitrary actions and disconnects on close", async () => {
-    permit("emulator.browser");
+    await permit("emulator.browser");
     const p = await open(), ws = await ready(p);
     const grant = await (await access(p.id, "chat")).json();
     const ctx = await web(grant.conversationId);
@@ -269,7 +269,7 @@ describe("personal Android phones", () => {
     expect(await pending).toMatchObject({ isError: true });
     await access(p.id, "chat");
     expect((await use({ kind: "key", key: "back" })).isError).toBe(true);
-    run(app.db, "delete from member_capability_overrides where user_id = ?", userId);
+    await run(app.db, "delete from member_capability_overrides where user_id = ?", userId);
     expect((await api(at(p.id) + "/act", "POST", { kind: "screen" })).status).toBe(403);
     expect((await fetch(p.url, { headers: { cookie: p.cookie } })).status).toBe(404);
     ws.close();
@@ -277,8 +277,8 @@ describe("personal Android phones", () => {
   });
 
   it("refuses a loopback, non-web port and UDP on the network relay without opening a connection", async () => {
-    permit("emulator.browser");
-    permit("emulator.network");
+    await permit("emulator.browser");
+    await permit("emulator.network");
     const p = await open("online", true);
     await ready(p);
     const socket = connect(p, "wisp");

@@ -40,12 +40,12 @@ vi.mock("node:fs", async importOriginal => {
   };
 });
 
-it("借用登录的一次性空工作区不继承运行目录、产物目录或授权", () => {
+it("借用登录的一次性空工作区不继承运行目录、产物目录或授权", async () => {
   const box = { home, data, state: [], writable: [], hidden: [], runtime: [], secretEnv: [], readOnly: false, runDir, artifactDir,
     grantRo: [join(root, "reference")], grantRw: [join(root, "output")] };
   const plan = ownMounts(box, work, undefined, artifactDir);
   const profile = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/sh", env: { OMEM_RUN_DIR: runDir, OMEM_ARTIFACTS: artifactDir } });
-  const mounts = executorMounts({ home: data } as App, "owner", { profile, own: { ...box, plan }, workspace: { ro: [], rw: [] } },
+  const mounts = await executorMounts({ home: data } as App, "owner", { profile, own: { ...box, plan }, workspace: { ro: [], rw: [] } },
     { command: "acme", args: [], cwd: EXECUTOR_SCRATCH }, undefined, false, false);
   expect(mounts.env.OMEM_RUN_DIR).toBeUndefined();
   expect(mounts.env.OMEM_ARTIFACTS).toBeUndefined();
@@ -79,7 +79,7 @@ afterEach(() => {
   Object.defineProperty(process, "execPath", { value: realExecPath, configurable: true, writable: true });
 });
 
-it.each(["rw", "ro", "proxy", "grants", "state"])("三种计划的参数与环境：%s", scenario => {
+it.each(["rw", "ro", "proxy", "grants", "state"])("三种计划的参数与环境：%s", async scenario => {
   const ro = scenario === "ro";
   const grants = scenario === "grants" ? { ro: [join(root, "reference")], rw: [join(root, "output")] } : { ro: [], rw: [] };
   const workspace: WorkspaceMounts = { ro: ro ? [work] : [], rw: ro ? [] : [work], privateTmp: join(data, "sandbox/tmp/round/files") };
@@ -99,7 +99,7 @@ it.each(["rw", "ro", "proxy", "grants", "state"])("三种计划的参数与环�
   const scope: CommandSandbox = { profile: agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/sh" }), own: { ...box, plan }, workspace: plan.work };
   scope.workspace.privateTmp = workspace.privateTmp;
   const command = { name: "acme", state: scenario === "state" ? [".acme"] : [], stateFiles: [], install: [] };
-  const mounts = executorMounts(app, "owner", scope, { command: "acme", args: [], cwd: work }, command, false, false);
+  const mounts = await executorMounts(app, "owner", scope, { command: "acme", args: [], cwd: work }, command, false, false);
   const executor = { args: bwrapArgs({ ...scope.workspace, links: mounts.links, minimalRoot: true, network: box.network, ro: mounts.ro, rw: mounts.rw,
     privateDirs: [mounts.home], hide: [data, EXECUTOR_SCRATCH], masked: mounts.masked, cwd: work, command: mounts.file, args: [] }).args, env: mounts.env };
   expect(stable({ own, member: { args: member.args, env: member.env }, executor })).toMatchSnapshot();

@@ -1,3 +1,4 @@
+import { seqMap } from "../../../src/core/seq.ts";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -58,7 +59,7 @@ const change = { decisions: [{ kind: "change", title: "金额在订单行上算"
   behavior: { brief: "页面合计 → 订单行计算", table: { head: ["情况", "结果"], rows: [["部分发货", "按行计算"]] } },
   where: { brief: "app.ts" }, callers: { brief: "页面" }, migration: { brief: "不涉及" },
 } }] };
-type App = ReturnType<typeof testApp>;
+type App = Awaited<ReturnType<typeof testApp>>;
 const settle = async () => { for (let i = 0; i < 3; i++) await new Promise<void>(r => setImmediate(r)); };
 
 afterEach(async () => {
@@ -68,7 +69,7 @@ afterEach(async () => {
 });
 
 /** A repository space with one commit, a conversation the delegations report to, and the fake Agent. */
-function workspace(app: App) {
+async function workspace(app: App) {
   app.config.agents.profiles.push({ id: "fake", name: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: {}, idleTimeoutMs: 60_000 });
   app.config.agents.default = "fake";
   const dir = join(app.home, "repo");
@@ -77,22 +78,22 @@ function workspace(app: App) {
   writeFileSync(join(dir, "app.ts"), "export const value = 1;\n");
   git(dir, ["add", "."]);
   git(dir, ["-c", "user.name=Example", "-c", "user.email=example@example.com", "commit", "-qm", "初始代码"]);
-  createSpace(app, { id: "project-a", name: "项目 A", kind: "repo", rootPath: dir });
-  const t = createThread(app, { channel: "web", spaceId: "project-a", userId: OWNER });
-  const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "project-a", title: "交办", input: { conversationId: t.id } });
-  run(app.db, "update runs set status='done', finished_at=? where id=?", new Date().toISOString(), ask.id);
+  await createSpace(app, { id: "project-a", name: "项目 A", kind: "repo", rootPath: dir });
+  const t = await createThread(app, { channel: "web", spaceId: "project-a", userId: OWNER });
+  const ask = await createRun(app, { userId: "owner", kind: "ask", spaceId: "project-a", title: "交办", input: { conversationId: t.id } });
+  await run(app.db, "update runs set status='done', finished_at=? where id=?", new Date().toISOString(), ask.id);
   return ask;
 }
 
 /** A delegation's first round, the way the worker runs it, the settings wanting a design first. */
 async function delegation(app: App, ask: Run, title: string) {
-  const r = createRun(app, { userId: "owner", kind: "code", spaceId: "project-a", title, parentId: ask.id,
+  const r = await createRun(app, { userId: "owner", kind: "code", spaceId: "project-a", title, parentId: ask.id,
     input: { task: title, repos: ["project-a"], taskMode: false, preCheck: false, design: "always" } });
-  codeChainFor(app, r);
+  await codeChainFor(app, r);
   return r;
 }
-const round = (app: App, r: Run) => {
-  const ctx: RunContext = { app, run: getRun(app, r.id), signal: new AbortController().signal, event() {}, output: data => setRunOutput(app, r.id, data) };
+const round = async (app: App, r: Run) => {
+  const ctx: RunContext = { app, run: await getRun(app, r.id), signal: new AbortController().signal, event() {}, output: data => setRunOutput(app, r.id, data) };
   return runCodeTask(ctx);
 };
 
@@ -100,7 +101,7 @@ const round = (app: App, r: Run) => {
 function coderTurns() {
   const turns: { role: string; tools: Set<string>; system: string; task: string }[] = [];
   vi.spyOn(runner, "runRole").mockImplementation(async (app, input) => {
-    const prepared = prepareRun(app, { ...input, actor: { role: input.role! } });
+    const prepared = await prepareRun(app, { ...input, actor: { role: input.role! } });
     turns.push({ role: input.role!, tools: prepared.tools, system: prepared.system, task: input.task });
     return reply as Awaited<ReturnType<typeof runner.runRole>>;
   });
@@ -108,7 +109,7 @@ function coderTurns() {
 }
 
 it("全开时方案的分组、工具、交结果标记、角色、接口、运行种类、拉取顺序、消费者和扩展点照旧，没走方案的编码能交变更说明", async () => {
-  const app = testApp();
+  const app = await testApp();
   const server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
   try {
     expect(designsModule.adopts).toEqual({ roles: ["tech-designer"], runKinds: ["design"] });
@@ -141,37 +142,37 @@ it("全开时方案的分组、工具、交结果标记、角色、接口、运�
     expect(extensions("flowObjectKinds").map(k => k.kind)).toContain("design");
     expect(extensions("flowObjectStages").map(k => k.kind)).toEqual(["design"]);
     // A delegation told not to write one: the coder may describe its change (submit_design and the role's section on it).
-    const ask = workspace(app);
+    const ask = await workspace(app);
     const r = await delegation(app, ask, "调整功能");
-    run(app.db, "update runs set input=json_set(input,'$.design','never') where id=?", r.id);
+    await run(app.db, "update runs set input=json_set(input,'$.design','never') where id=?", r.id);
     const turns = coderTurns();
     expect((await round(app, r)).verdict).toBe("no-changes");
     expect(turns.map(t => t.role)).toEqual(["coder"]);
     expect(turns[0].tools.has("submit_design")).toBe(true);
     expect(turns[0].system).toContain("`submit_design` 交一份变更说明");
-    expect(designForWork(app, r.id)).toMatchObject({ origin: "derived", revision: 0 });
+    expect(await designForWork(app, r.id)).toMatchObject({ origin: "derived", revision: 0 });
   } finally { await server.close(); app.db.close(); }
 }, 120000);
 
 it("关着重启：旧确认卡失效、排队的评估取消，直接编码照常（不写方案、不交变更说明），等方案的交办能直接改，再开数据原样恢复", async () => {
-  let app = testApp();
+  let app = await testApp();
   const home = app.home;
-  const ask = workspace(app);
+  const ask = await workspace(app);
   // A delegation whose design waits on the owner's card, and someone else's design waiting to be assessed.
   const waiting = await delegation(app, ask, "调整金额");
-  const own = createDesign(app, { userId: "owner", spaceId: "project-a", title: "调整金额", origin: "own", workId: waiting.id });
-  submitRevision(app, own.id, change);
+  const own = await createDesign(app, { userId: "owner", spaceId: "project-a", title: "调整金额", origin: "own", workId: waiting.id });
+  await submitRevision(app, own.id, change);
   vi.spyOn(runner, "runRole").mockResolvedValue(reply as Awaited<ReturnType<typeof runner.runRole>>);
   expect((await round(app, waiting)).verdict).toBe("awaiting-design");
-  run(app.db, "update runs set status='done', finished_at=? where id=?", new Date().toISOString(), waiting.id);
-  const card = listAsks(app, { status: "pending" }).find(a => a.handler === "design-confirm" && a.runId === waiting.id)!;
+  await run(app.db, "update runs set status='done', finished_at=? where id=?", new Date().toISOString(), waiting.id);
+  const card = (await listAsks(app, { status: "pending" })).find(a => a.handler === "design-confirm" && a.runId === waiting.id)!;
   expect(card).toBeTruthy();
-  const external = createDesign(app, { userId: "owner", spaceId: "project-a", title: "示例方案", origin: "external", author: "小王" });
-  const assessment = createRun(app, { kind: "design", spaceId: "project-a", userId: "owner", title: "评估方案：示例方案", input: { designId: external.id, mode: "assess", readSpaces: ["project-a"] } }).id;
+  const external = await createDesign(app, { userId: "owner", spaceId: "project-a", title: "示例方案", origin: "external", author: "小王" });
+  const assessment = (await createRun(app, { kind: "design", spaceId: "project-a", userId: "owner", title: "评估方案：示例方案", input: { designId: external.id, mode: "assess", readSpaces: ["project-a"] } })).id;
   // Nothing else is left to the worker.
-  run(app.db, "update runs set status='done',finished_at=? where status='queued' and id<>?", new Date().toISOString(), assessment);
-  const stored = () => Object.fromEntries(tables.map(t => [t, all(app.db, `select * from ${t} order by 1, 2`)]));
-  const before = stored();
+  await run(app.db, "update runs set status='done',finished_at=? where status='queued' and id<>?", new Date().toISOString(), assessment);
+  const stored = async () => Object.fromEntries(await seqMap(tables, async t => [t, await all(app.db, `select * from ${t} order by 1, 2`)]));
+  const before = await stored();
   expect(before.designs).toHaveLength(2);
   await settle();
   app.db.close();
@@ -193,17 +194,17 @@ it("关着重启：旧确认卡失效、排队的评估取消，直接编码照�
   const worker = spawnSync(process.execPath, ["--input-type=module", "-e", script], { windowsHide: true, encoding: "utf8", timeout: 120000 });
   expect(worker.status, worker.error?.message ?? worker.stderr + worker.stdout).toBe(0);
 
-  app = testApp(home);
+  app = await testApp(home);
   let server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
   try {
     // The old card lapses at start-up and cannot be answered any more; the delegation still waits where it was.
-    expect(sweepStaleAsks(app).module).toBe(1);
-    expect(getAsk(app, card.id)).toMatchObject({ status: "cancelled", lapsedAs: "模块已关闭" });
+    expect((await sweepStaleAsks(app)).module).toBe(1);
+    expect(await getAsk(app, card.id)).toMatchObject({ status: "cancelled", lapsedAs: "模块已关闭" });
     expect((await server.inject({ method: "POST", url: `/api/asks/${card.id}/answer`, payload: { choice: 0 } })).statusCode).toBe(409);
-    const later = createAsk(app, { userId: "owner", runId: null, question: "示例", options: [{ label: "通过" }], context: { handler: "design-confirm", designId: own.id, rootId: waiting.id } });
+    const later = await createAsk(app, { userId: "owner", runId: null, question: "示例", options: [{ label: "通过" }], context: { handler: "design-confirm", designId: own.id, rootId: waiting.id } });
     await expect(answerAsk(app, later.id, { choice: 0, by: "owner" })).rejects.toMatchObject({ status: 409 });
-    expect(getAsk(app, later.id).lapsedAs).toBe("模块已关闭");
-    expect(getRun(app, waiting.id).output.verdict).toBe("awaiting-design");
+    expect((await getAsk(app, later.id)).lapsedAs).toBe("模块已关闭");
+    expect((await getRun(app, waiting.id)).output.verdict).toBe("awaiting-design");
     // Tools, groups, the hand-in mark, the role and routes are gone; the rest of coding stays.
     const ctx: ToolContext = { app, runId: ask.id, spaceId: "project-a", spaces: ["project-a", "personal"], tools: null, actor: "agent", userId: OWNER };
     for (const name of tools) {
@@ -231,14 +232,14 @@ it("关着重启：旧确认卡失效、排队的评估取消，直接编码照�
     expect(contextConsumers().some(c => consumers.includes(c.consumer.id))).toBe(false);
     expect(extensions("codeDesigns")).toEqual([]);
     expect(extensions("flowObjectKinds").some(k => k.kind === "design")).toBe(false);
-    expect(codeDesigns().detail(app, waiting.id)).toBeNull();
+    expect(await codeDesigns().detail(app, waiting.id)).toBeNull();
     // A flow stage that makes a design is blocked, and none is made.
-    const item = upsertItem(app, undefined, { spaceId: "personal", kind: "watch", title: "关着时开始的方案" }, "user");
-    saveFlow(app, YAML.stringify({ id: "design-flow", name: "示例方案", stages: [{ id: "write", name: "写方案", by: { object: "design" } }, { id: "check", name: "核对", by: "owner" }] }), "user");
+    const item = await upsertItem(app, undefined, { spaceId: "personal", kind: "watch", title: "关着时开始的方案" }, "user");
+    await saveFlow(app, YAML.stringify({ id: "design-flow", name: "示例方案", stages: [{ id: "write", name: "写方案", by: { object: "design" } }, { id: "check", name: "核对", by: "owner" }] }), "user");
     await startFlow(app, item.id, "design-flow", { actor: "owner", userId: "owner" });
-    expect(getStage(app, item.id, "write")).toMatchObject({ state: "blocked" });
-    expect(getStage(app, item.id, "write").note).toContain("方案功能不可用");
-    expect(stored()).toEqual(before);
+    expect(await getStage(app, item.id, "write")).toMatchObject({ state: "blocked" });
+    expect((await getStage(app, item.id, "write")).note).toContain("方案功能不可用");
+    expect(await stored()).toEqual(before);
 
     // Coding goes on without designs: a delegation that wants one first codes at once, with neither a design nor a change description.
     vi.restoreAllMocks();
@@ -250,30 +251,30 @@ it("关着重启：旧确认卡失效、排队的评估取消，直接编码照�
     expect(turns[0].tools.has("submit_design")).toBe(false);
     expect(turns[0].tools.has("finish_task") || turns[0].tools.has("report_tests")).toBe(true);
     expect(turns[0].system).not.toContain("submit_design");
-    expect(designForWork(app, fresh.id)).toBeNull();
-    expect(codeWork(app, fresh.id)!.design).toBeNull();
-    expect(stored()).toEqual(before);
+    expect(await designForWork(app, fresh.id)).toBeNull();
+    expect((await codeWork(app, fresh.id))!.design).toBeNull();
+    expect(await stored()).toEqual(before);
     // The delegation that waited goes on to code without its design when the owner says so (the design stays, for reference).
     const said = await callTool(ctx, "continue_code_run", { run_id: waiting.id, task: "不等方案了，直接改" });
     expect(said.isError, said.text).toBe(false);
     expect(said.text).toContain("不再等方案确认");
-    expect(getRun(app, waiting.id)).toMatchObject({ status: "queued" });
-    expect(designForWork(app, waiting.id)).toBeNull();
-    expect((await round(app, getRun(app, waiting.id))).verdict).toBe("no-changes");
+    expect(await getRun(app, waiting.id)).toMatchObject({ status: "queued" });
+    expect(await designForWork(app, waiting.id)).toBeNull();
+    expect((await round(app, await getRun(app, waiting.id))).verdict).toBe("no-changes");
     expect(turns.map(t => t.role)).toEqual(["coder", "coder"]);
     expect(turns[1].task).toContain("不等方案了，直接改");
     expect(turns[1].tools.has("submit_design")).toBe(false);
-    run(app.db, "update runs set status='done', finished_at=? where id in (?, ?)", new Date().toISOString(), waiting.id, fresh.id);
-    const after = stored();
+    await run(app.db, "update runs set status='done', finished_at=? where id in (?, ?)", new Date().toISOString(), waiting.id, fresh.id);
+    const after = await stored();
     expect(after.design_revisions).toEqual(before.design_revisions);
     expect(after.designs.map(d => ({ ...(d as object), work_id: null, updated_at: null }))).toEqual(before.designs.map(d => ({ ...(d as object), work_id: null, updated_at: null })));
-    expect(one(app.db, "select work_id from designs where id=?", own.id)).toEqual({ work_id: null });
+    expect(await one(app.db, "select work_id from designs where id=?", own.id)).toEqual({ work_id: null });
 
     writeHomeConfig(home, {});
     await server.close(); app.db.close();
-    app = testApp(home);
+    app = await testApp(home);
     server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
-    expect(stored()).toEqual(after);
+    expect(await stored()).toEqual(after);
     const view = await server.inject(`/api/designs/${own.id}`);
     expect(view.statusCode).toBe(200);
     expect(view.json()).toMatchObject({ id: own.id, title: "调整金额", revision: 1 });
@@ -289,13 +290,13 @@ it("关着重启：旧确认卡失效、排队的评估取消，直接编码照�
     expect(pullTables.filter(t => tables.includes(t.name))).toEqual(designsModule.pull!.tables);
     expect(extensions("codeDesigns")).toHaveLength(1);
     // A lapsed card stays lapsed and a cancelled assessment cancelled: the owner starts them again.
-    expect(getAsk(app, card.id).status).toBe("cancelled");
-    expect(getRun(app, assessment)).toMatchObject({ status: "cancelled", error: "模块 designs 已关闭" });
+    expect((await getAsk(app, card.id)).status).toBe("cancelled");
+    expect(await getRun(app, assessment)).toMatchObject({ status: "cancelled", error: "模块 designs 已关闭" });
   } finally { await server.close(); app.db.close(); }
 }, 240000);
 
-it("命令行按数据目录的开关列方案工具，所有新文件可单独原生加载", () => {
-  const home = testHome(closed);
+it("命令行按数据目录的开关列方案工具，所有新文件可单独原生加载", async () => {
+  const home = await testHome(closed);
   const env = { ...process.env, OMEM_URL: "", OMEM_TOKEN: "", OMEM_HOME: home };
   const cli = (...args: string[]) => spawnSync(process.execPath, ["src/cli.ts", ...args], { env, windowsHide: true, encoding: "utf8", timeout: 120000 });
   const help = cli("tool", "help");

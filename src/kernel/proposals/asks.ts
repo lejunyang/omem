@@ -23,8 +23,8 @@ export function toProposalAsk(row: Row): ProposalAsk {
   return { id: row.id, version: context.proposalVersion, policy: context.answerPolicy };
 }
 
-function latestAsk(app: App, ref: ProposalRef, status: "pending" | "answered", since = ""): ProposalAsk | undefined {
-  const row = one<Row>(app.db, `select id,context from asks where status=? and created_at>=? and json_extract(context,'$.handler')=?
+async function latestAsk(app: App, ref: ProposalRef, status: "pending" | "answered", since = ""): Promise<ProposalAsk | undefined> {
+  const row = await one<Row>(app.db, `select id,context from asks where status=? and created_at>=? and json_extract(context,'$.handler')=?
     and json_extract(context,'$.proposalKind')=? and json_extract(context,'$.proposalId')=? order by created_at desc limit 1`,
   status, since, PROPOSAL_ASK, ref.kind, ref.id);
   return row && toProposalAsk(row);
@@ -32,45 +32,45 @@ function latestAsk(app: App, ref: ProposalRef, status: "pending" | "answered", s
 
 export const openProposalAsk = (app: App, ref: ProposalRef) => latestAsk(app, ref, "pending");
 /** The open question follows its record to the version a decider edited it to. Inside the edit's transaction. */
-export function moveProposalAsk(app: App, id: string, version: string) {
-  const context = JSON.parse(one<Row>(app.db, "select id,context from asks where id=?", id)!.context) as Context;
-  run(app.db, "update asks set context=? where id=?", JSON.stringify({ ...context, proposalVersion: version }), id);
+export async function moveProposalAsk(app: App, id: string, version: string) {
+  const context = JSON.parse((await one<Row>(app.db, "select id,context from asks where id=?", id))!.context) as Context;
+  await run(app.db, "update asks set context=? where id=?", JSON.stringify({ ...context, proposalVersion: version }), id);
 }
 /** The question a record was decided on (asked after it was created): its saved recipients still bound who may undo the result. */
 export const decidedProposalAsk = (app: App, p: Proposal) => latestAsk(app, p.ref, "answered", p.createdAt);
 /** What whoever decided a record wrote with it; empty when they wrote nothing. */
-export function decidedNote(app: App, p: Proposal): string {
-  const ask = decidedProposalAsk(app, p);
-  return ask ? answerNote(one<{ answer: string | null }>(app.db, "select answer from asks where id=?", ask.id)!) : "";
+export async function decidedNote(app: App, p: Proposal): Promise<string> {
+  const ask = await decidedProposalAsk(app, p);
+  return ask ? answerNote((await one<{ answer: string | null }>(app.db, "select answer from asks where id=?", ask.id))!) : "";
 }
 /** The words after the choice in an answer. */
 export const answerNote = (ask: Pick<Ask, "answer">) => ask.answer?.split("：").slice(1).join("：") ?? "";
 
 /** Answers count only from the saved recipients who still hold the decision; nobody is added to an old card. */
-export function eligibleDeciders(app: App, ask: ProposalAsk): string[] {
-  const current = new Set(decisionMakers(app, ask.policy.decision));
+export async function eligibleDeciders(app: App, ask: ProposalAsk): Promise<string[]> {
+  const current = new Set(await decisionMakers(app, ask.policy.decision));
   return ask.policy.users.filter(id => current.has(id));
 }
 
-export function canDecide(app: App, ask: ProposalAsk, userId: string): boolean {
-  return ask.policy.users.includes(userId) && decisionMakers(app, ask.policy.decision).includes(userId);
+export async function canDecide(app: App, ask: ProposalAsk, userId: string): Promise<boolean> {
+  return ask.policy.users.includes(userId) && (await decisionMakers(app, ask.policy.decision)).includes(userId);
 }
 
 /** canDecide over many questions of one person: each distinct decision is resolved to its current holders once. */
-export function decidesFor(app: App, userId: string): (ask: ProposalAsk) => boolean {
+export function decidesFor(app: App, userId: string): (ask: ProposalAsk) => boolean | Promise<boolean> {
   const holds = new Map<string, boolean>();
-  return ask => {
+  return async ask => {
     if (!ask.policy.users.includes(userId)) return false;
     const key = JSON.stringify(ask.policy.decision);
     let held = holds.get(key);
-    if (held === undefined) holds.set(key, held = decisionMakers(app, ask.policy.decision).includes(userId));
+    if (held === undefined) holds.set(key, held = (await decisionMakers(app, ask.policy.decision)).includes(userId));
     return held;
   };
 }
 
 /** The answer list comes from the decision; nobody can pass approvers. Call inside the routing transaction. */
-export function askDeciders(app: App, kind: ProposalKind, proposal: Proposal, decision: Decision): Ask {
-  const who = proposal.origin.userId ? userName(app, proposal.origin.userId) : "创建人未记录";
+export async function askDeciders(app: App, kind: ProposalKind, proposal: Proposal, decision: Decision): Promise<Ask> {
+  const who = proposal.origin.userId ? await userName(app, proposal.origin.userId) : "创建人未记录";
   return createAsk(app, {
     runId: null, conversationId: null, decision, allowText: true,
     question: [`${who} 提议：${proposal.title}`, kind.summary(proposal).text, "打开提议查看改动再决定是否采纳。"].filter(Boolean).join("\n\n"),
@@ -80,9 +80,9 @@ export function askDeciders(app: App, kind: ProposalKind, proposal: Proposal, de
 }
 
 /** Only the explicit recipients: the deciders on the card. Sent after the routing transaction commits. */
-export function notifyDeciders(app: App, kind: ProposalKind, proposal: Proposal, ask: Ask, title = `有一条${kind.label}提议等你决定`) {
+export async function notifyDeciders(app: App, kind: ProposalKind, proposal: Proposal, ask: Ask, title = `有一条${kind.label}提议等你决定`) {
   for (const userId of ask.answerers ?? [ask.userId]) {
-    notify(app, { userId, askId: ask.id, title, body: proposal.title, link: `#/ui/${ask.id}`, urgency: "later" });
+    await notify(app, { userId, askId: ask.id, title, body: proposal.title, link: `#/ui/${ask.id}`, urgency: "later" });
   }
 }
 

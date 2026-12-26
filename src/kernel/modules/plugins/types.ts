@@ -59,13 +59,13 @@ export type PluginContext = {
    */
   runAs(): Promise<import("../../../loops/rules/run-as.ts").RunAsView | null>;
   /** Resolve source metadata in the material spaces this user granted to this call. */
-  materialSources(ids: string[]): Map<string, { title: string; lines: number }>;
+  materialSources(ids: string[]): Map<string, { title: string; lines: number }> | Promise<Map<string, { title: string; lines: number }>>;
   /** One of this plugin's blocks for this user (null when missing or someone else's). */
-  block(id: string): PluginBlockState | null;
+  block(id: string): PluginBlockState | null | Promise<PluginBlockState | null>;
   /** Replace a block's result (after grading the open questions, say); the page refreshes. */
-  setBlockResult(id: string, result: unknown): void;
+  setBlockResult(id: string, result: unknown): unknown;
   /** Put a block in one of this user's sessions of this plugin without an agent turn (drawn from a question bank, say). */
-  present(kind: string, data: unknown, conversationId: string): string;
+  present(kind: string, data: unknown, conversationId: string): string | Promise<string>;
   /**
    * This user's connection to a platform (docs/v2/kernel/multi-user.md, “插件扩展”), or null when they have not
    * connected it. `fetch` goes to the provider's `apiBase` only, with their token; the plugin never sees it.
@@ -91,9 +91,9 @@ export type PluginContext = {
   saveProbe?(probe: import("../../../../packages/plugin-sdk/probe.ts").Probe): Promise<{ id: string; space: string }>;
   /** This person's watches: things on a connected platform kept in sync as sources (src/kernel/modules/plugins/catalog/platforms.ts). Tool calls only. */
   watches?: {
-    add(input: { provider: string; kind: string; target: string; title?: string; space?: string }): PlatformWatch;
-    remove(id: string): boolean;
-    list(provider?: string): PlatformWatch[];
+    add(input: { provider: string; kind: string; target: string; title?: string; space?: string }): PlatformWatch | Promise<PlatformWatch>;
+    remove(id: string): boolean | Promise<boolean>;
+    list(provider?: string): PlatformWatch[] | Promise<PlatformWatch[]>;
   };
   /**
    * The call needs more access than this person's connection gives (a scope, an organization's
@@ -101,7 +101,7 @@ export type PluginContext = {
    * was told, the link, that the conversation goes on by itself once they authorize. Tool calls in
    * omem's process only (an isolated plugin has none).
    */
-  needAccess?(need: AccessNeed): string;
+  needAccess?(need: AccessNeed): string | Promise<string>;
   /**
    * A credential plugin's tool (`permissions.credential`): the caller's login of one of this plugin's own
    * credentials (`id` as registered with api.credential), as its callbacks see it with a read-only secret,
@@ -281,7 +281,7 @@ export type PluginBlock<S extends z.ZodObject = z.ZodObject> = {
   /** Display only (a chart): stored as shown, nothing to hand in. */
   display?: boolean;
   /** Normalize and check before storing (fill in ids…); throw to send the agent a reason. */
-  prepare?: (data: z.infer<S>, ctx: PluginContext, warnings: string[]) => z.infer<S>;
+  prepare?: (data: z.infer<S>, ctx: PluginContext, warnings: string[]) => z.infer<S> | Promise<z.infer<S>>;
   /** What the page may see before submission: leave out the answers. */
   publicView?: (data: z.infer<S>) => unknown;
   grade?: (ctx: PluginContext & { blockId: string }, data: z.infer<S>, answers: Record<string, unknown>) => BlockGrade | Promise<BlockGrade>;

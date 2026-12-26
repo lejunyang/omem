@@ -11,7 +11,7 @@ import { testApp } from "../test/helpers.ts";
 const baseline: typeof search | undefined = process.argv[2]
   ? (await import(pathToFileURL(resolve(process.argv[2])).href)).search
   : undefined;
-const app = testApp();
+const app = await testApp();
 const before: number[] = [];
 const after: number[] = [];
 async function timed(fn: typeof search, query: string, times: number[], warm: boolean) {
@@ -25,7 +25,7 @@ function summary(values: number[]) {
   return { queries: values.length, p50Ms: values[Math.ceil(values.length * 0.5) - 1], p95Ms: values[Math.ceil(values.length * 0.95) - 1] };
 }
 try {
-  for (let i = 0; i < 300; i++) upsertSource(app, {
+  for (let i = 0; i < 300; i++) await upsertSource(app, {
     spaceId: "personal", kind: "doc", uri: "sample/" + i, title: "示例" + i, text: `分组 ${i % 10} 测试资料 ${i}`,
   });
   for (let i = 0; i < 220; i++) {

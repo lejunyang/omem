@@ -101,13 +101,13 @@ export function registerRunGitRoutes(server: FastifyInstance, app: App) {
       const write = service === "git-receive-pack";
       const identity = await (await import("../../identity/login/cloud-identity.ts")).authenticateCloudIdentity(app, String(req.headers["x-omem-identity"] ?? "")).catch(() => undefined);
       let grant;
-      try { grant = authorizeCloudGit(app, secret, id, write, undefined, identity); }
+      try { grant = await authorizeCloudGit(app, secret, id, write, undefined, identity); }
       catch (error) {
         if (error instanceof HttpError && error.status === 401) reply.header("WWW-Authenticate", 'Basic realm="omem"');
         throw error;
       }
       const exchange = await runGitExchange(app, id);
-      validateCloudGitIdentity(app, grant, exchange.probe ? undefined : exchange.space, identity);
+      await validateCloudGitIdentity(app, grant, exchange.probe ? undefined : exchange.space, identity);
       reply.hijack();
       const operation = req.method === "POST";
       const title = write ? "云端 push" : "云端 clone / fetch";
@@ -117,12 +117,12 @@ export function registerRunGitRoutes(server: FastifyInstance, app: App) {
         if (operation) {
           const after = write ? await exchangeGit(exchange.path, ["rev-parse", `refs/heads/${exchange.branch}`]) : "";
           const accepted = status === 200 && (!write || before !== after);
-          gitRunEvent(app, id, title, accepted ? "completed" : "failed", write && before === after ? "交换分支未更新，推送被拒收或没有新提交" : undefined);
+          await gitRunEvent(app, id, title, accepted ? "completed" : "failed", write && before === after ? "交换分支未更新，推送被拒收或没有新提交" : undefined);
           if (write && before !== after && !exchange.deferred && !exchange.probe) await importRunGit(app, exchange);
         }
         reply.raw.end();
       } catch (error) {
-        if (operation && !exchange.stopped) gitRunEvent(app, id, title, "failed", (error as Error).message.replace(/oct_[\w-]+/g, "[云端凭据]").slice(0, 500));
+        if (operation && !exchange.stopped) await gitRunEvent(app, id, title, "failed", (error as Error).message.replace(/oct_[\w-]+/g, "[云端凭据]").slice(0, 500));
         if (!reply.raw.headersSent) reply.raw.writeHead(502, { "Content-Type": "text/plain; charset=utf-8" });
         reply.raw.end("Git 交换请求失败");
       }

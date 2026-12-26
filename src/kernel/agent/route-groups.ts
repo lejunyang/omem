@@ -33,12 +33,12 @@ export async function routeGroups(app: App, o: {
     return [g.id, (notes ? `${g.name}：${notes.slice(0, 500)}` : g.name) + (status ? `（${status}）` : "")];
   }));
   const question: DecisionQuestion = { type: "choice", instructions: "按任务类别、任务内容、各组的用途和本人的偏好，选择最适合的一组。", options };
-  const threshold = sceneThreshold(app, "route", null);
+  const threshold = await sceneThreshold(app, "route", null);
   const timeoutMs = o.conversation ? 8000 : 20000;
   const deadline = AbortSignal.timeout(timeoutMs);
   const signal = o.signal ? AbortSignal.any([deadline, o.signal]) : deadline;
   const tiered = app.config.ai.decision.routes?.route;
-  const [first] = tiered ? [] : decisionOrder(app);
+  const [first] = tiered ? [] : await decisionOrder(app);
   let result: Routing = { by: "static", order: ids, reason: "没有配置可用的决策模型，按默认先后" };
   await decideScene(app, "route", material, question, {
     only: first, signal: tiered ? o.signal : signal, ref: o.runId,

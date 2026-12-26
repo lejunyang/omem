@@ -87,7 +87,7 @@ try {
   assert.equal(toolList().some(t => t.name.startsWith("lark_")), false);
   assert.deepEqual(expandTools(["group:lark-msg", "group:lark-docs", "group:lark-owner", "group:lark-capture"]), []);
   assert.equal(roleNames.includes("kb-scout"), false);
-  assert.deepEqual(listSchedules(app).filter(s => s.id.startsWith("lark-")), []);
+  assert.deepEqual((await listSchedules(app)).filter(s => s.id.startsWith("lark-")), []);
   assert.equal((await fetch(base + "/api/lark/chats", { headers: { authorization: "Bearer z1-fixture-only" } })).status, 404);
   const session = await fetch(base + "/api/auth/session?lacking=1");
   assert.equal(session.status, 200);
@@ -116,7 +116,7 @@ try {
   const form = await until("表单的文字退路", () => sent("补充上线说明？"));
   assert.equal(form.body.reply_markup, undefined);
   assert.match(form.body.text!, /http:\/\/127\.0\.0\.1\/#\/ui\/[^\s]+/);
-  notify(app, { userId: "owner", title: "项目 A", body: "演示通知", urgency: "urgent" });
+  await notify(app, { userId: "owner", title: "项目 A", body: "演示通知", urgency: "urgent" });
   await until("通知发到本人私聊", () => sent("项目 A\n演示通知"));
 
   if (process.env.OMEM_REQUIRE_Z1_BROWSER === "1") {
@@ -139,7 +139,7 @@ try {
 } finally {
   await channelOf(app, "telegram")?.stop?.();
   stopWorker();
-  releaseAll();
+  await releaseAll();
   await server.close();
   app.db.close();
 }

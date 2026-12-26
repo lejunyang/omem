@@ -42,11 +42,11 @@ export const QUICK_MS = 10 * 60_000;
  * standalone page its own folder `protos/<id>/`, states by an address parameter, the workspace's preview command.
  */
 export async function protoConventions(app: App, p: Pick<UiProto, "id" | "carrier" | "spaceId" | "repoSpaceId">): Promise<RepoProto | null> {
-  const repo = getSpace(app, p.repoSpaceId);
+  const repo = await getSpace(app, p.repoSpaceId);
   if (p.carrier !== "page") return repoProtoOf(repo);
   const { previewCommands } = await import("../../../kernel/preview/previews.ts");
   const { pageConventions, playgroundOfProto } = await import("./playground.ts");
-  return pageConventions(p.id, playgroundOfProto(app, p), previewCommands(repo.settings));
+  return pageConventions(p.id, await playgroundOfProto(app, p), previewCommands(repo.settings));
 }
 
 /**
@@ -56,14 +56,14 @@ export async function protoConventions(app: App, p: Pick<UiProto, "id" | "carrie
  */
 export async function protoSpecChoice(app: App, p: Pick<UiProto, "id" | "carrier" | "spaceId" | "repoSpaceId">, page?: { path: string; width?: number }): Promise<SpecChoice | null> {
   if (page) {
-    const c = specNameFor(app, p.repoSpaceId, { page: page.path, ...(page.width ? { width: page.width } : {}) });
+    const c = await specNameFor(app, p.repoSpaceId, { page: page.path, ...(page.width ? { width: page.width } : {}) });
     if (c?.scope) return c;
   }
-  if (spaceSpecs(app, p.repoSpaceId).some((s) => !s.default)) {
+  if ((await spaceSpecs(app, p.repoSpaceId)).some((s) => !s.default)) {
     const cfg = await protoConventions(app, p).catch(() => null);
     for (const g of cfg?.paths ?? []) {
       const f = folderProbe(g);
-      const c = f ? specNameFor(app, p.repoSpaceId, { file: f }) : null;
+      const c = f ? await specNameFor(app, p.repoSpaceId, { file: f }) : null;
       if (c?.scope) return c;
     }
   }
@@ -96,13 +96,13 @@ export async function checkScenes(app: App, p: UiProto, cfg: RepoProto, list: Sn
   const { previewRoute } = await import("../../../kernel/preview/previews.ts");
   const { previewShare } = await import("../../../kernel/preview/preview-access.ts");
   // Where people open it: by path on the preview port, or on its own port (agents/preview-access.ts).
-  const share = p.previewId ? previewShare(app, p.previewId) : null;
-  let route: PreviewRoute = p.previewId ? previewRoute(app, p.previewId) : { state: "unknown" };
+  const share = p.previewId ? await previewShare(app, p.previewId) : null;
+  let route: PreviewRoute = p.previewId ? await previewRoute(app, p.previewId) : { state: "unknown" };
   // The dev server may still be coming up (or installing dependencies): wait a while.
   const until = Date.now() + sceneWaitMs;
   while (p.previewId && route.state === "starting" && Date.now() < until) {
     await new Promise((r) => setTimeout(r, 500));
-    route = previewRoute(app, p.previewId);
+    route = await previewRoute(app, p.previewId);
   }
   // Each scene's spec by its page and the viewport it was taken at (a repository with a mobile spec for some pages).
   const specFor = async (path: string, width?: number): Promise<{ spec: Spec | null; note: string }> => {
@@ -143,7 +143,7 @@ export async function checkScenes(app: App, p: UiProto, cfg: RepoProto, list: Sn
           const { saveProbe } = await import("../probe/store.ts");
           scene.probe = saveProbe(app, runId, probe, p.repoSpaceId);
           const { spec, note: specNote } = await specFor(s.path, probe.viewport?.[0]);
-          if (spec) scene.page = scenePageCheck(app, p, s.name, probe, scene.probe, spec, runId);
+          if (spec) scene.page = await scenePageCheck(app, p, s.name, probe, scene.probe, spec, runId);
           else if (specNote) scene.note = specNote;
         }
       } catch (e) {
@@ -159,13 +159,13 @@ export async function checkScenes(app: App, p: UiProto, cfg: RepoProto, list: Sn
  * A scene's page check, kept as a check of “this prototype, this scene” (checks.ts): what was ignored
  * on the last version stays ignored, and only what is still open counts against the version.
  */
-function scenePageCheck(app: App, p: UiProto, scene: string, probe: Probe, probeId: string, spec: Spec, runId: string): NonNullable<ProtoScene["page"]> {
+async function scenePageCheck(app: App, p: UiProto, scene: string, probe: Probe, probeId: string, spec: Spec, runId: string): Promise<NonNullable<ProtoScene["page"]>> {
   const r = checkProbe(probe, spec);
   const target = `proto:${p.id}#scene=${scene}`;
-  const findings = carryStatus(app, target, "page", r.findings);
+  const findings = await carryStatus(app, target, "page", r.findings);
   const open = findings.filter((f) => f.status === "open");
   const more = Object.values(r.more).reduce((n, x) => n + x, 0);
-  const c = recordCheck(app, {
+  const c = await recordCheck(app, {
     spaceId: p.repoSpaceId, runId, by: p.createdBy, kind: "page", target, scene, spec: spec.name, probeId, findings,
     outcome: open.some((f) => f.level === "error") ? "errors" : open.length ? "warned" : "clean",
     summary: { nodes: r.nodes, ...(more ? { note: `另有 ${more} 处同类问题没有逐条列出` } : {}) },
@@ -217,8 +217,8 @@ export async function withSceneLinks<P extends UiProto & { versions: ProtoVersio
   if (!p.previewId || p.status === "dropped") return p;
   const { adoptDirectPort } = await import("../../../kernel/preview/previews.ts");
   const { previewShare } = await import("../../../kernel/preview/preview-access.ts");
-  adoptDirectPort(app, p.previewId);
-  const share = previewShare(app, p.previewId, reqHost);
+  await adoptDirectPort(app, p.previewId);
+  const share = await previewShare(app, p.previewId, reqHost);
   const cfg = await protoConventions(app, p).catch(() => null);
   return { ...p, versions: p.versions.map((v) => ({ ...v, scenes: v.scenes.map((s) => ({ ...s, url: sceneLink(share, s.path, sceneValue(s), cfg?.sceneParam) })) })) };
 }

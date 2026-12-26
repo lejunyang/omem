@@ -1,3 +1,4 @@
+import { seqFlatMap } from "../../core/seq.ts";
 import { existsSync, lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { join, resolve, relative, isAbsolute } from "node:path";
 import type { App } from "../../core/app.ts";
@@ -41,9 +42,9 @@ export async function currentStudyCommit(app: App, repo: Space) {
 export async function captureBaseline(app: App, item: string) {
   const baseline: Record<string, string> = {};
   const headFallbacks = new Map<string, string>();
-  for (const repo of studyScope(app, item).repos) {
+  for (const repo of (await studyScope(app, item)).repos) {
     // A missing checkout must block the trial, not the owner's direction selection.
-    const current = await currentStudyCommit(app, getSpace(app, repo.id));
+    const current = await currentStudyCommit(app, await getSpace(app, repo.id));
     if (!current) continue;
     baseline[repo.id] = current.commit;
     if (current.usedHeadFallback) headFallbacks.set(repo.id, repo.name);
@@ -52,10 +53,10 @@ export async function captureBaseline(app: App, item: string) {
 }
 /** Never reset or clean a code work's checkout during verification. */
 export async function fixWorkspace(app: App, item: string, work: string) {
-  const w = codeWork(app, work);
+  const w = await codeWork(app, work);
   if (!w || w.item?.id !== item) throw new Error("交办不属于这个研究");
-  const refs = [...w.roundList].reverse().flatMap((r) => worktreesOf(app, r.id));
-  const selected = studyScope(app, item).repos.map((repo) => {
+  const refs = await seqFlatMap([...w.roundList].reverse(), (r) => worktreesOf(app, r.id));
+  const selected = (await studyScope(app, item)).repos.map((repo) => {
     const wt = refs.find((r) => r.space === repo.id);
     if (!wt || !existsSync(workDirOf(wt))) throw new Error(`${repo.name} 的交办工作区不可用`);
     return wt;
@@ -65,10 +66,10 @@ export async function fixWorkspace(app: App, item: string, work: string) {
   for (const wt of selected) commits[wt.space] = await checked(workDirOf(wt), ["rev-parse", "HEAD"]);
   return { cwd: workDirOf(selected[0]), commits, note: `## 交办工作区\n${selected.map((w) => `${w.space}：${workDirOf(w)}（${commits[w.space]}）`).join("\n")}` };
 }
-function saveRefs(app: App, owner: string, refs: WorktreeRef[]) {
-  withinTx(app.db, () => {
-    const r = getRun(app, owner);
-    run(app.db, "update runs set output=? where id=?", JSON.stringify({ ...r.output, worktrees: refs }), owner);
+async function saveRefs(app: App, owner: string, refs: WorktreeRef[]) {
+  await withinTx(app.db, async () => {
+    const r = await getRun(app, owner);
+    await run(app.db, "update runs set output=? where id=?", JSON.stringify({ ...r.output, worktrees: refs }), owner);
   });
 }
 function owned(app: App, owner: string, wt: WorktreeRef) {
@@ -90,7 +91,7 @@ function owned(app: App, owner: string, wt: WorktreeRef) {
  */
 export async function checkoutManaged(app: App, owner: string, repo: Space, base: string) {
   if (!repo.rootPath) throw new Error(`${repo.name} 没有仓库目录`);
-  const refs = worktreesOf(app, owner);
+  const refs = await worktreesOf(app, owner);
   let wt = refs.find((w) => w.space === repo.id);
   if (!wt || !existsSync(wt.path)) {
     const path = join(app.runsDir, owner, "work", repo.id);
@@ -102,7 +103,7 @@ export async function checkoutManaged(app: App, owner: string, repo: Space, base
     wt = { space: repo.id, path, branch: "", base, ...(slot ? { slot: slot.path } : {}) };
     const old = refs.findIndex((w) => w.space === repo.id);
     if (old >= 0) refs[old] = wt; else refs.push(wt);
-    saveRefs(app, owner, refs);
+    await saveRefs(app, owner, refs);
   }
   owned(app, owner, wt);
   const path = workDirOf(wt);
@@ -115,14 +116,14 @@ export async function checkoutManaged(app: App, owner: string, repo: Space, base
   return { ...wt, base };
 }
 export async function prepareWorkspace(app: App, d: Direction, runId: string) {
-  const repos = studyScope(app, d.item_id).repos, baseline = json<Record<string, string>>(d.baseline, {});
+  const repos = (await studyScope(app, d.item_id)).repos, baseline = json<Record<string, string>>(d.baseline, {});
   if (!repos.length) return { cwd: undefined, commits: {}, note: "这个研究没有登记仓库" };
   if (!d.workspace_run_id) await cleanupStudyWorkspaces(app, d.item_id);
   const owner = d.workspace_run_id ?? runId;
-  if (!d.workspace_run_id) run(app.db, "update study_directions set workspace_run_id=? where id=?", owner, d.id);
+  if (!d.workspace_run_id) await run(app.db, "update study_directions set workspace_run_id=? where id=?", owner, d.id);
   const selected: WorktreeRef[] = [];
   for (const r of repos) {
-    const repo = getSpace(app, r.id), base = baseline[r.id];
+    const repo = await getSpace(app, r.id), base = baseline[r.id];
     if (!repo.rootPath || !base) throw new Error(`${r.name} 没有确认方向时的基线提交；请重新定方向`);
     selected.push(await checkoutManaged(app, owner, repo, base));
   }
@@ -132,23 +133,23 @@ export async function prepareWorkspace(app: App, d: Direction, runId: string) {
 /** Give back what `owner` holds (checkoutManaged): leases returned, its own worktrees removed. What could not be is kept, and returned. */
 export async function releaseManaged(app: App, owner: string) {
   const remaining: WorktreeRef[] = [];
-  for (const wt of worktreesOf(app, owner)) {
+  for (const wt of await worktreesOf(app, owner)) {
     try {
       owned(app, owner, wt);
       if (!await releaseWorkspaceAsync(owner, wt) && existsSync(wt.path)) {
-        const root = getSpace(app, wt.space).rootPath;
+        const root = (await getSpace(app, wt.space)).rootPath;
         if (!root) throw new Error("仓库目录不可用，保留工作区登记");
         await checked(root, ["worktree", "remove", "--force", wt.path]);
         await checked(root, ["worktree", "prune"]);
       }
     } catch (e) { remaining.push(wt); console.warn(`[omem] 研究工作区清理失败：${(e as Error).message}`); }
   }
-  saveRefs(app, owner, remaining);
+  await saveRefs(app, owner, remaining);
   return remaining;
 }
 export async function cleanupStudyWorkspaces(app: App, item: string, onlyDirection?: string) {
-  const rows = all<Direction>(app.db, "select * from study_directions where item_id=? and workspace_run_id is not null", item);
+  const rows = await all<Direction>(app.db, "select * from study_directions where item_id=? and workspace_run_id is not null", item);
   for (const d of rows.filter((d) => !onlyDirection || d.id === onlyDirection)) {
-    if (!(await releaseManaged(app, d.workspace_run_id!)).length) run(app.db, "update study_directions set workspace_run_id=null where id=?", d.id);
+    if (!(await releaseManaged(app, d.workspace_run_id!)).length) await run(app.db, "update study_directions set workspace_run_id=null where id=?", d.id);
   }
 }

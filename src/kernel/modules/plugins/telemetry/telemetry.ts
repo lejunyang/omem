@@ -1,3 +1,4 @@
+import { dbTurn } from "../../../../core/db.ts";
 import { telemetryDestinations } from "./telemetry-destinations.ts";
 import { nodeId } from "../../../peers/peers.ts";
 import type { App } from "../../../../core/app.ts";
@@ -103,16 +104,16 @@ export function telemetryPacketEvent(app: App, entry: TelemetryEntry, packet: Te
 }
 
 /** A lazy fact lets the hot path return after a single in-memory set lookup. Nobody waits for the rest of it. */
-export function emitTelemetry(app: App, type: TelemetryType, make: TelemetryFact | (() => TelemetryFact)) {
-  if (subscribed.has(type)) void report(app, type, make);
+export function emitTelemetry(app: App, type: TelemetryType, make: TelemetryFact | (() => TelemetryFact | Promise<TelemetryFact>)) {
+  if (subscribed.has(type)) void dbTurn(() => report(app, type, make));
 }
-async function report(app: App, type: TelemetryType, make: TelemetryFact | (() => TelemetryFact)) {
+async function report(app: App, type: TelemetryType, make: TelemetryFact | (() => TelemetryFact | Promise<TelemetryFact>)) {
   try {
-    const fact = typeof make === "function" ? make() : make;
+    const fact = typeof make === "function" ? await make() : make;
     const targets = [...telemetrySubscriptions.entries()].map(([key, entry]) => ({ key, entry,
       grant: allowed(app, entry, type, fact.spaceId ?? null, fact.userId ?? null) })).filter(t => t.grant);
     if (!targets.length) return;
-    const clean = telemetryRedactor(app), at = now(), id = newId("te");
+    const clean = await telemetryRedactor(app), at = now(), id = newId("te");
     const envelope: TelemetryEventV1 = { v: 1, id, at, type, node: String(clean(nodeId(app))), spaceId: fact.spaceId ?? null,
       trace: fact.trace, entity: fact.entity, level: "metrics", data: {},
       actor: { kind: fact.actorKind ?? (!fact.userId ? "system" : fact.userId === OWNER ? "owner" : "member"), ...(fact.userId ? { id: fact.userId } : {}) } };
@@ -122,7 +123,7 @@ async function report(app: App, type: TelemetryType, make: TelemetryFact | (() =
         ...(level !== "metrics" ? { meta: clean(fact.fields.meta ?? {}, true) as Record<string, unknown> } : {}),
         ...(level === "content" && contentCategory[type] ? { content: clean(fact.fields.content ?? {}) as Record<string, unknown> } : {}) };
       const packet: TelemetryPacket = { telemetry: { ...envelope, id: `${id}:${key}`, level }, fields, userId: fact.userId ?? null };
-      if (durableTelemetry(type)) storePluginEvent(app, packet.telemetry, fact.userId ?? OWNER, [key], packet);
+      if (durableTelemetry(type)) await storePluginEvent(app, packet.telemetry, fact.userId ?? OWNER, [key], packet);
       else {
         const state = stateFor(app, entry);
         if (state.queue.length >= 5000) {
@@ -153,7 +154,7 @@ export async function callTelemetry(app: App, entry: TelemetryEntry, events: Tel
   const controller = new AbortController();
   const signal = AbortSignal.any([controller.signal, entry.lifetime.signal]);
   const store = pluginStore(app, entry.plugin, OWNER, "personal");
-  const ctx: TelemetryContext = { signal, settings: pluginSettings(app, entry.plugin, entry.manifest.settings, OWNER),
+  const ctx: TelemetryContext = { signal, settings: await pluginSettings(app, entry.plugin, entry.manifest.settings, OWNER),
     store: { get: async (collection, key) => { signal.throwIfAborted(); return store.get(collection, key); },
       put: async (collection, key, data) => { signal.throwIfAborted(); return store.put(collection, key, data); },
       delete: async (collection, key) => { signal.throwIfAborted(); return store.delete(collection, key); } } };
@@ -194,12 +195,12 @@ export async function flushTelemetry(app: App, entry?: TelemetryEntry) {
   }
   finally { schedule(entry, state); }
 }
-export function describeTelemetry(app: App, manifest: PluginManifest) {
+export async function describeTelemetry(app: App, manifest: PluginManifest) {
   const declared = manifest.permissions.telemetry;
   if (!declared) return null;
   const grant = app.config.plugins.telemetry[manifest.id] ?? telemetryGrant.parse({});
   // 订阅的全名，本人照它查失败的事件：omem plugin failed-events <全名>
   const subscriptions = [...telemetrySubscriptions.entries()].filter(([, e]) => e.plugin === manifest.id).map(([key]) => key);
-  const view = { ...declared, sendsToDeclared: declared.sendsTo, sendsTo: telemetryDestinations(declared, pluginSettings(app, manifest.id, manifest.settings, OWNER)) };
+  const view = { ...declared, sendsToDeclared: declared.sendsTo, sendsTo: telemetryDestinations(declared, await pluginSettings(app, manifest.id, manifest.settings, OWNER)) };
   return { declared: view, grant, effective: effectiveTelemetry(declared, grant), stats: telemetryStats(app, manifest.id), subscriptions };
 }

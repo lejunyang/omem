@@ -72,11 +72,11 @@ export const reads = (app: App) => read<{ by: string; for: string; space: string
 
 const KIND = "demoflow:account";
 /** 这个人登录示例系统。`lentTo`：把登录借给谁（不给就只自己用）。 */
-export function signIn(app: App, userId: string, lentTo: "all" | string[] = []) {
+export async function signIn(app: App, userId: string, lentTo: "all" | string[] = []) {
   if (userId !== "owner") mkdirSync(accountHome(app, userId), { recursive: true });
   const sharing = lentTo === "all" ? { scope: "all", members: [] } : lentTo.length ? { scope: "members", members: lentTo } : { scope: "self", members: [] };
-  run(app.db, `insert into credential_holds(user_id,kind,state,sharing) values(?,?,'logged-in',?)
+  await run(app.db, `insert into credential_holds(user_id,kind,state,sharing) values(?,?,'logged-in',?)
     on conflict(user_id,kind) do update set state=excluded.state,sharing=excluded.sharing`, userId, KIND, JSON.stringify(sharing));
-  storeConnection(app, { userId, provider: `credential:${KIND}`, accountId: KIND, accountName: "示例账号", scopes: [], accessToken: `token-${userId}` });
+  await storeConnection(app, { userId, provider: `credential:${KIND}`, accountId: KIND, accountName: "示例账号", scopes: [], accessToken: `token-${userId}` });
 }
 export const signOut = (app: App, userId: string) => run(app.db, "update credential_holds set state='missing' where user_id=? and kind=?", userId, KIND);

@@ -23,14 +23,14 @@ describe("成员 AI 顺序设置与工具提示", () => {
   let server: Awaited<ReturnType<typeof startServer>>;
   let memberHeaders: { authorization: string };
   beforeEach(async () => {
-    app = testApp();
+    app = await testApp();
     app.config.agents.profiles = [agentProfileSchema.parse({
       id: "demo", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")],
       transport: "acp", account: { owns: [".demo"], tokenEnv: "DEMO_TOKEN" },
     })];
     app.config.agents.default = "demo";
-    createUser(app, { id: "member", name: "示例成员" });
-    memberHeaders = { authorization: "Bearer " + createApiToken(app, "member") };
+    await createUser(app, { id: "member", name: "示例成员" });
+    memberHeaders = { authorization: "Bearer " + await createApiToken(app, "member") };
     server = await startServer(app, { port: 0, quiet: true });
     setSandboxSupportForTests({ ok: true, bwrap: "unused-fixture" });
   });
@@ -78,7 +78,7 @@ describe("成员 AI 顺序设置与工具提示", () => {
 
   it("成员即使获授设置编辑能力，也不能改成员 AI 顺序", async () => {
     for (const capability of ["settings.members.view", "settings.members.edit", "settings.ai.edit"]) {
-      run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by,updated_at) values('member',?,'global','','allow','0','owner','0')", capability);
+      await run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by,updated_at) values('member',?,'global','','allow','0','owner','0')", capability);
     }
     for (const method of ["GET", "PUT"] as const) {
       expect((await server.inject({ url: "/api/agent-accounts/members", method, headers: memberHeaders, ...(method === "PUT" ? { payload: members } : {}) })).statusCode).toBe(403);
@@ -115,12 +115,12 @@ describe("成员 AI 顺序设置与工具提示", () => {
     const missing = await list("member");
     expect(missing.memberAccount).toMatchObject({ loggedIn: false, status: "没登录（会先用别的）",
       order: [{ use: "own", status: "没登录（会先用别的）" }, { use: "owner", status: "借本人的（额度充足时）", model: "economy" }] });
-    ensureAccountHome(app, "member", accountEntry(app, "demo")!);
-    run(app.db, "insert into kv(key,value) values('agent_account:member:demo',?)", JSON.stringify({ state: "logged-in", user: "member@example.test" }));
+    await ensureAccountHome(app, "member", accountEntry(app, "demo")!);
+    await run(app.db, "insert into kv(key,value) values('agent_account:member:demo',?)", JSON.stringify({ state: "logged-in", user: "member@example.test" }));
     expect((await list("member")).memberAccount).toMatchObject({ loggedIn: true, status: "你自己登录了" });
     expect((await list("owner")).memberAccount).toBeUndefined();
     app.config.agents.members.login = "wait";
-    run(app.db, "delete from kv where key='agent_account:member:demo'");
+    await run(app.db, "delete from kv where key='agent_account:member:demo'");
     expect((await list("member")).memberAccount.status).toBe("没登录（等待授权）");
   });
 });

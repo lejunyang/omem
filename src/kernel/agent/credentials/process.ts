@@ -86,15 +86,15 @@ export function commandEnv(owner: boolean, guarded: string) {
 }
 
 type LentCall = { profile: AgentProfile; own?: OwnSandbox; command: string; args: string[]; cwd: string; owner: boolean;
-  commandLogin?: Record<string, string>; signal?: AbortSignal; check?: () => void };
+  commandLogin?: Record<string, string>; signal?: AbortSignal; check?: () => unknown };
 /**
  * A command on someone's login, started by omem in a throwaway directory apart from the run's own sandbox. The
  * conformance matrix starts its probe through here too (sandbox-conformance.ts): what it finds holds for real calls.
  */
 export function launchLent(ctx: ToolContext, { profile, own, command, args, cwd, owner, commandLogin, signal, check }: LentCall) {
   const { app, runId } = ctx;
-  return launchRun(profile, { app, runId, source: "executor", context: ctx, signal, ownSandbox: own }, (sandbox, ownSandbox) => {
-    check?.();
+  return launchRun(profile, { app, runId, source: "executor", context: ctx, signal, ownSandbox: own }, async (sandbox, ownSandbox) => {
+    await check?.();
     return launch(command, args, { cwd, sandbox, ownSandbox, commandLogin, baseEnv: commandEnv(owner, gatePaths(app.home).guarded), directOnly: true, stdin: "ignore" });
   });
 }
@@ -108,20 +108,20 @@ export type Caller = ToolContext & { runId: string; commandCwd?: string; operati
 export async function evaluationExecution(ctx: Caller, entry: Entry, args: string[], eligible: () => boolean, runSignal: AbortSignal) {
   const { app, runId } = ctx, { method, command } = entry;
   const signal = AbortSignal.any([runSignal, method.signal, AbortSignal.timeout(COMMAND_TIMEOUT_SEC * 1000)]);
-  const allowed = () => !signal.aborted && eligible() && availableLogin(app, OWNER, method.kind);
-  if (!allowed()) return null;
+  const allowed = async () => !signal.aborted && eligible() && await availableLogin(app, OWNER, method.kind);
+  if (!await allowed()) return null;
   const scratch = mkdtempSync(join(tmpdir(), "omem-eval-command-"));
   try {
     const cwd = realpathSync(scratch);
     const files = watchTapeFiles(args, cwd);
     const profile = catalogProfile({ id: method.kind, name: method.name, command: command.name });
-    const check = (cwd: string) => {
-      const { action } = decide(app, { kind: "command", executable: command.name, argv: args, cwd }, operationWho(ctx));
-      if (!allowed() || (action !== "allow" && action !== "log")) throw new Error("操作规则或登录已变化");
+    const check = async (cwd: string) => {
+      const { action } = decide(app, { kind: "command", executable: command.name, argv: args, cwd }, await operationWho(ctx));
+      if (!await allowed() || (action !== "allow" && action !== "log")) throw new Error("操作规则或登录已变化");
     };
     let child: ChildProcess & Pick<ChildProcessWithoutNullStreams, "stdout" | "stderr">;
     if (app.config.agents.ownSandbox.mode !== "off") {
-      const own = ownRun(app, profile, cwd, false, undefined, { kind: null, credentialState: command }).box;
+      const own = (await ownRun(app, profile, cwd, false, undefined, { kind: null, credentialState: command })).box;
       if (!own) return null;
       const commandSandbox = { profile, own, workspace: { rw: [cwd], ro: [] } };
       child = (await collectedExecution({ ...ctx, commandSandbox }, { command: command.name, args, cwd }, command, method, signal, check)).child;
@@ -130,8 +130,8 @@ export async function evaluationExecution(ctx: Caller, entry: Entry, args: strin
       const baseEnv = commandEnv(true, gatePaths(app.home).guarded);
       baseEnv.TMPDIR = baseEnv.TEMP = baseEnv.TMP = cwd;
       for (const key of command.loginEnv ?? []) if (process.env[key] !== undefined) baseEnv[key] = process.env[key];
-      child = await launchRun(profile, { app, runId, source: "executor", context: ctx, signal }, () => {
-        check(cwd);
+      child = await launchRun(profile, { app, runId, source: "executor", context: ctx, signal }, async () => {
+        await check(cwd);
         return launch(command.name, args, { cwd, baseEnv, directOnly: true, stdin: "ignore" });
       });
     }

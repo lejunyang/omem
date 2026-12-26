@@ -12,7 +12,7 @@ import { contextActive } from "../../src/kernel/modules/context-state.ts";
 import { disabledRunModule, handlers } from "../../src/kernel/runs/handlers.ts";
 import { loops, sharedPair, work } from "./modules-2c-cases.ts";
 
-it("2c 成对与全关：只移除关着环节的登记，重开恢复；事项、记忆、Wiki 仍在", () => {
+it("2c 成对与全关：只移除关着环节的登记，重开恢复；事项、记忆、Wiki 仍在", async () => {
   const shape = () => ({
     tools: toolList().map(t => t.name),
     roles: [...roleNames],
@@ -30,16 +30,16 @@ it("2c 成对与全关：只移除关着环节的登记，重开恢复；事项�
       expect(moduleSwitch().off.map(m => m.id).sort()).toEqual([...off.keys()].sort());
       for (const id of loops) {
         const { kind, input } = work[id];
-        expect(disabledRunModule({ kind, input: JSON.stringify(input) }, lookup), id).toBe(off.has(id) ? id : undefined);
+        expect(await disabledRunModule({ kind, input: JSON.stringify(input) }, lookup), id).toBe(off.has(id) ? id : undefined);
         const m = manifest.get(id)!;
         for (const r of m.roles ?? []) expect(roleNames.some(name => name === r.name), r.name).toBe(!off.has(id));
         for (const rule of Object.keys(m.routes?.rules ?? {})) expect(Object.hasOwn(ROUTE_RULES, rule), rule).toBe(!off.has(id));
       }
       for (const kind of ["items", "memory", "pages"]) expect(contextActive(kind), kind).toBe(true);
-      expect(disabledRunModule({ kind: "agent", input: "{}" }, lookup)).toBeUndefined();
+      expect(await disabledRunModule({ kind: "agent", input: "{}" }, lookup)).toBeUndefined();
       expect(handlers.has("heartbeat")).toBe(true);
-      expect(disabledRunModule({ kind: "wake", input: "{}" }, lookup)).toBeUndefined();
-      expect(disabledRunModule({ kind: "wake", input: '{"supervisorTimer":true}' }, lookup))
+      expect(await disabledRunModule({ kind: "wake", input: "{}" }, lookup)).toBeUndefined();
+      expect(await disabledRunModule({ kind: "wake", input: '{"supervisorTimer":true}' }, lookup))
         .toBe(off.has("supervise") ? "supervise" : undefined);
       syncModules({});
       expect(shape()).toEqual(allOn);

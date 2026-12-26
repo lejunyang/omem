@@ -44,14 +44,14 @@ const statuses = (events: AgentEvent[]) => events.filter((e) => e.type === "stat
 
 describe("choosing the AI before a run", () => {
   it.each(["group-no-token", "group-feature-off", "routing-no-token"] as const)("keeps the writing group's local order and records missing Doubao authorization: %s", async mode => {
-    const app = testApp();
+    const app = await testApp();
     try {
       const first = fakeAgent("local-first"), current = fakeAgent("local-current");
       const cloud = agentProfileSchema.parse({ id: "cloud", transport: "doubao", command: "doubao-openapi" });
       testLarkConfig(app).appId = "demo";
       if (mode === "group-feature-off") {
-        storeConnection(app, { userId: "owner", provider: "lark", accountId: "owner", accountName: "用户 A", scopes: DOUBAO_SCOPES, accessToken: "fake-owner-token", expiresIn: 7200 });
-        setFeatureOff(app, "owner", "lark", "doubao", true);
+        await storeConnection(app, { userId: "owner", provider: "lark", accountId: "owner", accountName: "用户 A", scopes: DOUBAO_SCOPES, accessToken: "fake-owner-token", expiresIn: 7200 });
+        await setFeatureOff(app, "owner", "lark", "doubao", true);
       }
       app.config.agents.profiles = [current, cloud, first];
       app.config.agents.routing.automatic = true;
@@ -74,7 +74,7 @@ describe("choosing the AI before a run", () => {
   });
 
   it.each(["class", "authorization", "tools", "class-before-tools"] as const)("records the actual reason a candidate was left out: %s", async why => {
-    const app = testApp();
+    const app = await testApp();
     try {
       const current = fakeAgent("local");
       const cloud = agentProfileSchema.parse({ id: "cloud", transport: "doubao", command: "doubao-openapi" });
@@ -99,7 +99,7 @@ describe("choosing the AI before a run", () => {
   });
 
   it("records the current backend's class restriction before its tool restriction", async () => {
-    const app = testApp();
+    const app = await testApp();
     try {
       const current = agentProfileSchema.parse({ id: "cloud", transport: "doubao", command: "doubao-openapi" });
       const local = fakeAgent("local");
@@ -122,7 +122,7 @@ describe("choosing the AI before a run", () => {
   });
 
   it("asks the decision model among the candidates, and keeps the run's own AI when choice is off or fails", async () => {
-    const app = testApp();
+    const app = await testApp();
     app.baseUrl = "http://127.0.0.1:1";
     app.config.agents.profiles.push(fakeAgent("slow"), fakeAgent("fast"));
     app.config.agents.default = "slow";
@@ -151,7 +151,7 @@ describe("choosing the AI before a run", () => {
   }, 60_000);
 
   it("offers only capable profiles when the default cannot deliver a role's result", async () => {
-    const app = testApp();
+    const app = await testApp();
     app.baseUrl = "http://127.0.0.1:1";
     app.config.agents.default = "doubao";
     app.config.agents.profiles.push(fakeAgent("candidate-a"), fakeAgent("candidate-b"));
@@ -166,7 +166,7 @@ describe("choosing the AI before a run", () => {
   });
 
   it("records every choice in the run, also when there was none and why", async () => {
-    const app = testApp();
+    const app = await testApp();
     app.baseUrl = "http://127.0.0.1:1";
     app.config.agents.profiles.push(fakeAgent("slow"), fakeAgent("fast"), fakeAgent("flaky"));
     app.config.agents.default = "slow";
@@ -185,7 +185,7 @@ describe("choosing the AI before a run", () => {
     // that just broke down is not offered (it would only be set aside after the pick), and one written
     // with an empty model is the backend's own model, not a model named "".
     app.config.agents.routing.choose.tasks = "decision";
-    noteFailure(app, allProfiles(app.config).find((p) => p.id === "flaky")!, "crash", "Agent 进程退出（1）");
+    await noteFailure(app, allProfiles(app.config).find((p) => p.id === "flaky")!, "crash", "Agent 进程退出（1）");
     const bodies = withDecision(app, () => ({ answers: [{ type: "choice", name: "q", choice: "keep", probabilities: [{ value: "keep", probability: 0.7 }] }] }));
     const kept: AgentEvent[] = [];
     expect((await runRole(app, { role: "summarizer", spaceId: "personal", runId: null, task: "总结", onEvent: (e) => kept.push(e) })).profileId).toBe("slow");
@@ -198,7 +198,7 @@ describe("choosing the AI before a run", () => {
   }, 60_000);
 
   it("never re-chooses an AI the caller named", async () => {
-    const app = testApp();
+    const app = await testApp();
     app.baseUrl = "http://127.0.0.1:1";
     app.config.agents.profiles.push(fakeAgent("slow"), fakeAgent("fast"));
     app.config.agents.default = "slow";
@@ -212,15 +212,15 @@ describe("choosing the AI before a run", () => {
 
 describe("the order to move on in follows the routing notes", () => {
   // The owner's notes say jia goes before yi; the static fallback list says yi first.
-  const setup = () => {
-    const app = testApp();
+  const setup = async () => {
+    const app = await testApp();
     app.baseUrl = "http://127.0.0.1:1";
     app.config.agents.profiles.push({ ...fakeAgent("def"), source: "claude" }, fakeAgent("yi"), fakeAgent("jia"), fakeAgent("dying", { FAKE_DIE: "1" }));
     app.config.agents.default = "def";
     app.config.agents.fallback = [{ profile: "yi" }, { profile: "jia" }];
     app.config.agents.routing = { automatic: true, guidance: "jia 优先于 yi", candidates: [{ profile: "yi", when: "普通任务" }, { profile: "jia", when: "普通任务" }], choose: { conversation: "decision", rules: "decision", tasks: "decision" }, pinnedFallback: "unavailable" };
     // The default account is nearly spent: it goes after the others when a slot is taken.
-    noteRateLimit(app, allProfiles(app.config).find((p) => p.id === "def")!, { type: "rate-limit", window: "five_hour", usedPercent: 97 });
+    await noteRateLimit(app, allProfiles(app.config).find((p) => p.id === "def")!, { type: "rate-limit", window: "five_hour", usedPercent: 97 });
     return app;
   };
   // A decision model that reads the notes: jia first, then yi, the rest after.
@@ -232,7 +232,7 @@ describe("the order to move on in follows the routing notes", () => {
   });
 
   it("the chooser ranks every option, the default nearly spent, and the run follows its order", async () => {
-    const app = setup();
+    const app = await setup();
     const bodies = byNotes(app);
     const events: AgentEvent[] = [];
     expect((await runRole(app, { role: "summarizer", spaceId: "personal", runId: null, task: "总结", onEvent: (e) => events.push(e) })).profileId).toBe("jia");
@@ -247,7 +247,7 @@ describe("the order to move on in follows the routing notes", () => {
   }, 60_000);
 
   it("a run that was not chosen for asks the decision model once when it has to move on, then uses that order a while", async () => {
-    const app = setup();
+    const app = await setup();
     app.config.agents.routing.choose.tasks = "off";
     const bodies = byNotes(app);
     const events: AgentEvent[] = [];
@@ -263,7 +263,7 @@ describe("the order to move on in follows the routing notes", () => {
   }, 60_000);
 
   it("a named AI that breaks down goes on in the notes' order too", async () => {
-    const app = setup();
+    const app = await setup();
     byNotes(app);
     const events: AgentEvent[] = [];
     const r = await runRole(app, { role: "summarizer", spaceId: "personal", runId: null, task: "总结", execution: { profile: "dying", source: "user", reason: "规则指定" }, onEvent: (e) => events.push(e) });
@@ -273,7 +273,7 @@ describe("the order to move on in follows the routing notes", () => {
   }, 60_000);
 
   it("without a decision model the static order stays, and the run says so", async () => {
-    const app = setup();
+    const app = await setup();
     app.config.agents.routing.choose.tasks = "off";
     const events: AgentEvent[] = [];
     expect((await runRole(app, { role: "summarizer", spaceId: "personal", runId: null, task: "总结", onEvent: (e) => events.push(e) })).profileId).toBe("yi");
@@ -300,24 +300,24 @@ describe("moving on when a backend breaks down", () => {
     expect(breakdownKind(new Error("Internal error：model `x` is unavailable because its metadata could not be resolved"))).toBeNull();
   });
 
-  it("sets a model aside after upstream errors in a row or a queue past the limit, and a backend after a crash", () => {
-    const app = testApp();
+  it("sets a model aside after upstream errors in a row or a queue past the limit, and a backend after a crash", async () => {
+    const app = await testApp();
     const p = (model: string) => ({ id: "acct", transport: "acp" as const, command: "x", args: [], env: {}, idleTimeoutMs: 1000, model });
     const now = Date.now();
-    expect(noteFailure(app, p("a"), "transient", "stream disconnected", now)).toBeNull();
-    expect(downReason(app, p("a"), now)).toBeNull();
-    expect(noteFailure(app, p("a"), "transient", "stream disconnected", now + 1000)).toContain("上游出错 2 次");
-    expect(downReason(app, p("a"), now + 2000)).toBeTruthy();
-    expect(downReason(app, p("b"), now + 2000)).toBeNull();
-    expect(downReason(app, p("a"), now + 20 * 60_000)).toBeNull();
-    noteFailure(app, p("b"), "queue", "排队超过 10 分钟仍未开始，已停止", now);
-    expect(downReason(app, p("b"), now + 1000)).toContain("排队");
-    noteFailure(app, p("c"), "crash", "Agent 进程退出（1）", now);
-    expect(downReason(app, p("zzz"), now + 1000)).toContain("进程退出");
+    expect(await noteFailure(app, p("a"), "transient", "stream disconnected", now)).toBeNull();
+    expect(await downReason(app, p("a"), now)).toBeNull();
+    expect(await noteFailure(app, p("a"), "transient", "stream disconnected", now + 1000)).toContain("上游出错 2 次");
+    expect(await downReason(app, p("a"), now + 2000)).toBeTruthy();
+    expect(await downReason(app, p("b"), now + 2000)).toBeNull();
+    expect(await downReason(app, p("a"), now + 20 * 60_000)).toBeNull();
+    await noteFailure(app, p("b"), "queue", "排队超过 10 分钟仍未开始，已停止", now);
+    expect(await downReason(app, p("b"), now + 1000)).toContain("排队");
+    await noteFailure(app, p("c"), "crash", "Agent 进程退出（1）", now);
+    expect(await downReason(app, p("zzz"), now + 1000)).toContain("进程退出");
   });
 
   it.each(["FAKE_DIE", "FAKE_TLS_DISCONNECT"])("a named AI moves on after %s unless fallback is off", async (failure) => {
-    const app = testApp();
+    const app = await testApp();
     app.baseUrl = "http://127.0.0.1:1";
     app.config.agents.profiles.push(fakeAgent("dying", { [failure]: "1" }), fakeAgent("spare"));
     app.config.agents.default = "spare";
@@ -333,7 +333,7 @@ describe("moving on when a backend breaks down", () => {
   }, 60_000);
 
   it("an Agent 档案 run moves to the fallback when its backend dies, and later runs try that backend last", async () => {
-    const app = testApp();
+    const app = await testApp();
     app.baseUrl = "http://127.0.0.1:1";
     app.config.agents.profiles.push(fakeAgent("dying", { FAKE_DIE: "1" }), fakeAgent("spare"));
     app.config.agents.default = "dying";
@@ -344,7 +344,7 @@ describe("moving on when a backend breaks down", () => {
     expect(r.profileId).toBe("spare");
     expect(statuses(events).some((t) => /改用 spare/.test(t))).toBe(true);
     const dying = allProfiles(app.config).find((p) => p.id === "dying")!;
-    expect(downReason(app, dying)).toBeTruthy();
+    expect(await downReason(app, dying)).toBeTruthy();
     const later: AgentEvent[] = [];
     expect((await runRole(app, { role: "assistant", spec, spaceId: "personal", runId: null, task: "再看", onEvent: (e) => later.push(e) })).profileId).toBe("spare");
   }, 60_000);
@@ -353,22 +353,22 @@ describe("moving on when a backend breaks down", () => {
     const home = mkdtempSync(join(tmpdir(), "omem-down-"));
     const agent = (id: string, env: Record<string, string>) => ({ id, transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", ...env } });
     writeFileSync(join(home, "config.json"), JSON.stringify({ agents: { default: "dying", fallback: [{ profile: "spare" }], profiles: [agent("dying", { [failure]: "1" }), agent("spare", {})] } }));
-    const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
+    const { app, server } = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
     try {
       const turn = async (text: string) => {
         const { runId } = await receive(app, { userId: "owner", channel: "web", chatId: "down", text, mergeMs: 0 });
         const r = await waitForRun(app, runId!);
         expect(r.error).toBeNull();
-        return { r, texts: runEvents(app, runId!).filter((e) => e.type === "status").map((e) => String((e.data as { text?: string }).text ?? "")) };
+        return { r, texts: (await runEvents(app, runId!)).filter((e) => e.type === "status").map((e) => String((e.data as { text?: string }).text ?? "")) };
       };
       const first = await turn("你好");
       expect(first.texts.some((t) => /dying 出错/.test(t) && /改用 spare/.test(t))).toBe(true);
-      releaseAll();
+      await releaseAll();
       const second = await turn("再问一句");
       expect(second.texts.some((t) => /出错/.test(t))).toBe(false);
       expect(second.r.profileId).toBe("spare");
     } finally {
-      releaseAll();
+      await releaseAll();
       server.close();
     }
   }, 60_000);
@@ -394,20 +394,20 @@ describe("moving on when a backend breaks down", () => {
       capacity: { limits: next === "unavailable" ? [{ profile: next, max: 0 }] : [] },
       profiles: [fakeAgent("primary", { FAKE_DIE: "1" }), hot, cold, fakeAgent("unavailable")],
     } }));
-    const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
+    const { app, server } = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
     try {
       const profile = allProfiles(app.config).find(p => p.id === "hot")!;
       await refreshQuota(app, profile, 0);
-      expect(loadAvoid(app, profile)).toContain("133%");
+      expect(await loadAvoid(app, profile)).toContain("133%");
       const { runId } = await receive(app, { userId: "owner", channel: "web", chatId: "load-fallback", text: "你好", mergeMs: 0 });
       const result = await waitForRun(app, runId!);
       expect(result.error).toBeNull();
       expect(result.profileId).toBe(expected);
-      const failovers = runEvents(app, runId!).flatMap(e => e.type === "status" && (e.data as { failover?: unknown }).failover ? [e.data] : []);
+      const failovers = (await runEvents(app, runId!)).flatMap(e => e.type === "status" && (e.data as { failover?: unknown }).failover ? [e.data] : []);
       expect(failovers).toHaveLength(1);
       expect(failovers[0]).toMatchObject({ failover: { from: "primary · m1", to: `${expected} · ${expected === "cold" ? "m2" : "m1"}` } });
     } finally {
-      releaseAll();
+      await releaseAll();
       await server.close();
       unregister();
       declarePluginBackends("sample-load", "示例负载", []);
@@ -422,16 +422,16 @@ describe("moving on when a backend breaks down", () => {
       { id: "dying", transport: "claude-cli", command: script },
       { id: "spare", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread" } },
     ] } }));
-    const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
+    const { app, server } = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
     try {
       const { runId } = await receive(app, { userId: "owner", channel: "web", chatId: "cli-down", text: "你好", mergeMs: 0 });
       const r = await waitForRun(app, runId!);
       expect(r.error).toBeNull();
       expect(r.profileId).toBe("spare");
-      const texts = runEvents(app, runId!).filter((e) => e.type === "status").map((e) => String((e.data as { text?: string }).text ?? ""));
+      const texts = (await runEvents(app, runId!)).filter((e) => e.type === "status").map((e) => String((e.data as { text?: string }).text ?? ""));
       expect(texts.some((t) => /dying 出错（Agent 退出码 1/.test(t) && /改用 spare/.test(t))).toBe(true);
     } finally {
-      releaseAll();
+      await releaseAll();
       server.close();
     }
   }, 60_000);
@@ -445,16 +445,16 @@ it("本人用 /agent 给当前会话点名时照用，并记录越过的规则",
       policy: { classes: { chat: { deny: ["backend:named"] } } }
     }
   }));
-  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
   try {
     await receive(app, { userId: "owner", channel: "web", chatId: "named", text: "/agent named", mergeMs: 0 });
     const { runId } = await receive(app, { userId: "owner", channel: "web", chatId: "named", text: "你好", mergeMs: 0 });
     const result = await waitForRun(app, runId!);
     expect(result.error).toBeNull();
     expect(result.ai?.profile).toBe("named");
-    expect(runEvents(app, runId!).some(e => String((e.data as { text?: string }).text).includes("本人点名，越过了「对话 不用 backend:named」"))).toBe(true);
+    expect((await runEvents(app, runId!)).some(e => String((e.data as { text?: string }).text).includes("本人点名，越过了「对话 不用 backend:named」"))).toBe(true);
   } finally {
-    releaseAll();
+    await releaseAll();
     await server.close();
   }
 }, 60000);

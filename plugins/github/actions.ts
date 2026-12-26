@@ -74,7 +74,7 @@ export async function jobLog(h: Hub, download: typeof fetch, owner: string, repo
   const text = await r.text();
   if (r.ok) return text;
   if (r.status === 410 || r.status === 404) throw new Error(`任务 ${jobId} 的日志没有了（过期或被删了）：HTTP ${r.status}`);
-  throw refused(h, r, text, `读任务 ${jobId} 的日志`);
+  throw await refused(h, r, text, `读任务 ${jobId} 的日志`);
 }
 
 export type RunSummary = { run: Run; jobs: Job[]; failed: { job: Job; steps: Step[]; log: string | null; logError?: string }[]; text: string };

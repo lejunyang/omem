@@ -74,8 +74,8 @@ afterAll(() => {
 const off = () => syncModules({ modules: { disabled: ["hooked"] } });
 let app: App;
 
-beforeEach(() => {
-  app = testApp();
+beforeEach(async () => {
+  app = await testApp();
   syncModules({});
   for (const fn of Object.values(h)) fn.mockClear();
 });
@@ -101,7 +101,7 @@ describe("agentTurns：agent 运行按 input 的标记分给模块", () => {
   });
 
   it("关着：照普通助手轮走", async () => {
-    run(app.db, "delete from rules where id = ?", ASSIGNED_SWEEP_RULE);
+    await run(app.db, "delete from rules where id = ?", ASSIGNED_SWEEP_RULE);
     off();
     expect(await __testHandlers.get("agent")!(ctx())).toEqual({ quiet: true });
     expect(h.turn).not.toHaveBeenCalled();
@@ -111,8 +111,8 @@ describe("agentTurns：agent 运行按 input 的标记分给模块", () => {
 describe("reviewFacts：评审事实", () => {
   const cond = { field: "change.hooked", op: "is", value: true } as const;
 
-  it("开着：reviewMetrics 带上模块算的值，评审设置列出它", () => {
-    const m = reviewMetrics([], [], "改一下", app);
+  it("开着：reviewMetrics 带上模块算的值，评审设置列出它", async () => {
+    const m = await reviewMetrics([], [], "改一下", app);
     expect(m["change.hooked"]).toBe(true);
     expect(h.fact).toHaveBeenCalledWith(app, []);
     expect(Object.keys(REVIEW_FIELDS).slice(-2)).toEqual(["change.hooked", "task.text"]);
@@ -120,9 +120,9 @@ describe("reviewFacts：评审事实", () => {
     expect(matchesReview(reviewCondition.parse(cond), m)).toBe(true);
   });
 
-  it("关着：没有这个值、设置里不列，写着它的条件照样能读，只是不成立", () => {
+  it("关着：没有这个值、设置里不列，写着它的条件照样能读，只是不成立", async () => {
     off();
-    const m = reviewMetrics([], [], "改一下", app);
+    const m = await reviewMetrics([], [], "改一下", app);
     expect("change.hooked" in m).toBe(false);
     expect(h.fact).not.toHaveBeenCalled();
     expect(REVIEW_FIELDS["change.hooked"]).toBeUndefined();
@@ -130,14 +130,14 @@ describe("reviewFacts：评审事实", () => {
     expect(matchesReview(reviewCondition.parse(cond), m as ReviewMetrics)).toBe(false);
   });
 
-  it("关了再开：设置里重新列出，值重新算上", () => {
+  it("关了再开：设置里重新列出，值重新算上", async () => {
     const fields = Object.keys(REVIEW_FIELDS);
     off();
     expect(REVIEW_FIELDS["change.hooked"]).toBeUndefined();
     syncModules({});
     expect(Object.keys(REVIEW_FIELDS)).toEqual(fields);
     expect(REVIEW_FIELD_HELP["change.hooked"]).toBe("测试模块算的事实。");
-    const m = reviewMetrics([], [], "改一下", app);
+    const m = await reviewMetrics([], [], "改一下", app);
     expect(m["change.hooked"]).toBe(true);
     expect(h.fact).toHaveBeenCalledTimes(1);
     expect(matchesReview(reviewCondition.parse(cond), m)).toBe(true);
@@ -145,14 +145,14 @@ describe("reviewFacts：评审事实", () => {
 });
 
 describe("workspaceHolders：模块占着的工作区不回收", () => {
-  it("开着：问模块，它占着就不算空闲", () => {
-    expect(workspaceIdle(app)("run_gone")).toBe(false);
+  it("开着：问模块，它占着就不算空闲", async () => {
+    expect(await workspaceIdle(app)("run_gone")).toBe(false);
     expect(h.holds).toHaveBeenCalledWith(app, "run_gone");
   });
 
-  it("关着：按普通规则判断", () => {
+  it("关着：按普通规则判断", async () => {
     off();
-    expect(workspaceIdle(app)("run_gone")).toBe(true);
+    expect(await workspaceIdle(app)("run_gone")).toBe(true);
     expect(h.holds).not.toHaveBeenCalled();
   });
 });
@@ -163,13 +163,13 @@ describe("pluginProbe：插件的 saveProbe", () => {
 
   it("开着：给 saveProbe，交给模块存", async () => {
     const probe = { source: "figma" as const, url: "figma://K1/1:2", viewport: [390, 800] as [number, number], dpr: 1, at: "2026-12-12T00:00:00Z", root: { id: "1", sel: "1:2", tag: "frame", box: [0, 0, 390, 800] as [number, number, number, number], style: {}, children: [] } };
-    expect(await pluginContext(app, env, call).saveProbe!(probe)).toEqual({ id: "probe_1", space: "personal" });
+    expect(await (await pluginContext(app, env, call)).saveProbe!(probe)).toEqual({ id: "probe_1", space: "personal" });
     expect(h.probe).toHaveBeenCalledWith(app, { runId: null, spaceId: "personal" }, probe);
   });
 
-  it("关着：插件上下文里没有 saveProbe", () => {
+  it("关着：插件上下文里没有 saveProbe", async () => {
     off();
-    expect(pluginContext(app, env, call).saveProbe).toBeUndefined();
+    expect((await pluginContext(app, env, call)).saveProbe).toBeUndefined();
   });
 
   // A data plugin run in its own process (sandbox.ts): its ctx always has saveProbe, which asks the host back.
@@ -207,23 +207,23 @@ describe("pluginProbe：插件的 saveProbe", () => {
 });
 
 describe("spaceSettings：空间设置里模块的键", () => {
-  it("开着：值变了交给模块清理后再存", () => {
-    updateSpace(app, "personal", { settings: { ...getSpace(app, "personal").settings, hooked: { a: 1 } } });
-    expect(getSpace(app, "personal").settings.hooked).toEqual({ a: 1, clean: true });
+  it("开着：值变了交给模块清理后再存", async () => {
+    await updateSpace(app, "personal", { settings: { ...(await getSpace(app, "personal")).settings, hooked: { a: 1 } } });
+    expect((await getSpace(app, "personal")).settings.hooked).toEqual({ a: 1, clean: true });
     expect(h.normalize).toHaveBeenCalledWith({ a: 1 }, undefined);
     h.normalize.mockClear();
-    updateSpace(app, "personal", { settings: { ...getSpace(app, "personal").settings, other: 1 } });
+    await updateSpace(app, "personal", { settings: { ...(await getSpace(app, "personal")).settings, other: 1 } });
     expect(h.normalize).not.toHaveBeenCalled();
   });
 
-  it("关着：值没变照存，变了 400", () => {
-    updateSpace(app, "personal", { settings: { ...getSpace(app, "personal").settings, hooked: { a: 1 } } });
+  it("关着：值没变照存，变了 400", async () => {
+    await updateSpace(app, "personal", { settings: { ...(await getSpace(app, "personal")).settings, hooked: { a: 1 } } });
     off();
     h.normalize.mockClear();
-    updateSpace(app, "personal", { settings: { ...getSpace(app, "personal").settings, other: 2 } });
-    expect(getSpace(app, "personal").settings).toMatchObject({ hooked: { a: 1, clean: true }, other: 2 });
-    expect(() => updateSpace(app, "personal", { settings: { ...getSpace(app, "personal").settings, hooked: { a: 2 } } })).toThrow("模块已关闭");
-    expect(getSpace(app, "personal").settings.hooked).toEqual({ a: 1, clean: true });
+    await updateSpace(app, "personal", { settings: { ...(await getSpace(app, "personal")).settings, other: 2 } });
+    expect((await getSpace(app, "personal")).settings).toMatchObject({ hooked: { a: 1, clean: true }, other: 2 });
+    await expect(async () => updateSpace(app, "personal", { settings: { ...(await getSpace(app, "personal")).settings, hooked: { a: 2 } } })).rejects.toThrow("模块已关闭");
+    expect((await getSpace(app, "personal")).settings.hooked).toEqual({ a: 1, clean: true });
     expect(h.normalize).not.toHaveBeenCalled();
   });
 });
@@ -273,7 +273,7 @@ describe("codeTurnGuards：编码轮的守卫", () => {
   const turn = [{ write: "src/a.css", text: "a { color: var(--text); }\n" }];
 
   beforeAll(async () => {
-    codeApp = testApp();
+    codeApp = await testApp();
     codeApp.config.agents.default = "fake";
     codeApp.config.agents.profiles = [agentProfileSchema.parse({ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "uidesign-fix", FAKE_FIX_TAG: `${process.pid}-${Date.now()}-` } })];
     codeApp.config.notify.quietStart = 0;
@@ -285,15 +285,15 @@ describe("codeTurnGuards：编码轮的守卫", () => {
     git("init", "-q", "-b", "main");
     git("add", "-A");
     git("commit", "-q", "-m", "init");
-    createSpace(codeApp, { id: "shop-web", name: "示例商城前端", kind: "repo", rootPath: repo });
-    updateSpace(codeApp, "shop-web", { settings: { setupCommand: "none" } });
+    await createSpace(codeApp, { id: "shop-web", name: "示例商城前端", kind: "repo", rootPath: repo });
+    await updateSpace(codeApp, "shop-web", { settings: { setupCommand: "none" } });
     // The coder reaches omem tools through the HTTP server.
     server = await startServer(codeApp, { port: 0, quiet: true });
-    startWorker(codeApp);
+    await startWorker(codeApp);
   }, 60_000);
   afterAll(async () => {
     stopWorker();
-    releaseAll();
+    await releaseAll();
     await server?.close();
   });
 
@@ -303,7 +303,7 @@ describe("codeTurnGuards：编码轮的守卫", () => {
     input: { task: `撤回按钮的颜色用 token。${script(turn, turn)}`, repos: ["shop-web"], taskMode: false, preCheck: false, design: "never", reviewTier: "light", hookedFix: true },
     userId: "owner",
   });
-  const round = (n: number) => waitForRun(codeApp, queueCodeWork(codeApp, request(n)).id);
+  const round = async (n: number) => waitForRun(codeApp, (await queueCodeWork(codeApp, request(n))).id);
 
   it("开着：每轮开始记、结束查，查出问题就在同一会话重做", async () => {
     h.after.mockResolvedValueOnce({ status: "越界了，回退重做", retry: "这一轮作废了，再来一次" });
@@ -322,7 +322,7 @@ describe("codeTurnGuards：编码轮的守卫", () => {
     expect(failed.status).toBe("failed");
     expect(String(failed.error)).toContain("连续越界，交办停下");
     expect(h.after).toHaveBeenCalledTimes(1);
-    expect(getRun(codeApp, failed.id).output.coderSummary).toBeUndefined();
+    expect((await getRun(codeApp, failed.id)).output.coderSummary).toBeUndefined();
   }, 180_000);
 
   it("只关扩展点所属模块：不记不查，普通编码轮仍能做完", async () => {
@@ -337,9 +337,9 @@ describe("codeTurnGuards：编码轮的守卫", () => {
   it("只关编码模块：拒绝新交办，并取消绕过入口留下的旧队列", async () => {
     syncModules({ modules: { disabled: ["coding"] } });
     expect(__testHandlers.has("code")).toBe(false);
-    expect(() => queueCodeWork(codeApp, request(4))).toThrow("模块 coding 已关闭");
+    await expect(() => queueCodeWork(codeApp, request(4))).rejects.toThrow("模块 coding 已关闭");
     // Bypass the enqueue guard to model a row already persisted before the module was closed.
-    const old = createRun(codeApp, { kind: "code", ...request(4) });
+    const old = await createRun(codeApp, { kind: "code", ...request(4) });
     const stopped = await waitForRun(codeApp, old.id);
     expect(stopped).toMatchObject({ status: "cancelled", error: "模块 coding 已关闭" });
     expect(h.start).not.toHaveBeenCalled();

@@ -47,10 +47,10 @@ const push = (u: Omit<TgUpdate, "update_id">) => queue.push({ update_id: nextUpd
 const message = (from: number, text: string, chat: { id: number; type: string } = { id: from, type: "private" }, extra: Record<string, unknown> = {}) =>
   push({ message: { message_id: nextMessage++, chat, from: { id: from, first_name: "小王" }, text, ...extra } });
 const sent = (chatId: string | number) => calls.filter((c) => c.method === "sendMessage" && String(c.body.chat_id) === String(chatId));
-async function until<T>(get: () => T | undefined | false, ms = 15_000): Promise<T> {
+async function until<T>(get: () => T | undefined | false | Promise<T | undefined | false>, ms = 15_000): Promise<T> {
   const end = Date.now() + ms;
   for (;;) {
-    const v = get();
+    const v = await get();
     if (v) return v;
     if (Date.now() > end) throw new Error("等不到");
     await new Promise((r) => setTimeout(r, 20));
@@ -66,36 +66,36 @@ describe("Telegram 渠道", async () => {
     telegram: { ownerChatId: "1001" },
   }));
   process.env.OMEM_TELEGRAM_TOKEN = "123:TEST";
-  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
   await startTelegram(app);
   const inst = channelOf(app, "telegram")!;
-  afterAll(async () => { await inst.stop?.(); setTelegramFetch(null); releaseAll(); await server.close(); });
+  afterAll(async () => { await inst.stop?.(); setTelegramFetch(null); await releaseAll(); await server.close(); });
   beforeEach(() => { calls.length = 0; });
 
   it("本人私聊：回答发回私聊，先发“正在输入”；新会话建在 telegram.defaultSpace 指定的项目空间", async () => {
-    const space = createSpace(app, { name: "项目 A" });
+    const space = await createSpace(app, { name: "项目 A" });
     app.config.telegram.defaultSpace = space.id;
     message(1001, "项目 A 进展");
     const reply = await until(() => sent(1001)[0]);
     expect(JSON.parse(reply.body.text).msgs).toEqual(["项目 A 进展"]);
     expect(calls.find((c) => c.method === "sendChatAction")?.body).toMatchObject({ chat_id: "1001", action: "typing" });
-    expect(one(app.db, "select space_id from conversations where channel='telegram' and external_id='1001'")).toEqual({ space_id: space.id });
+    expect(await one(app.db, "select space_id from conversations where channel='telegram' and external_id='1001'")).toEqual({ space_id: space.id });
     app.config.telegram.defaultSpace = "personal";
   }, 60_000);
 
   it("认人：绑了 telegram 的成员能对话；不认识的人和群里没点名的消息不开运行", async () => {
-    const member = createUser(app, { name: "小王" });
-    linkIdentity(app, member.id, "telegram", "2002");
+    const member = await createUser(app, { name: "小王" });
+    await linkIdentity(app, member.id, "telegram", "2002");
     message(2002, "帮我看看项目 A");
     await until(() => sent(2002)[0]);
-    expect(one<{ user_id: string }>(app.db, "select user_id from conversations where channel='telegram' and external_id='2002'")?.user_id).toBe(member.id);
-    const runs = one<{ n: number }>(app.db, "select count(*) n from runs")!.n;
+    expect((await one<{ user_id: string }>(app.db, "select user_id from conversations where channel='telegram' and external_id='2002'"))?.user_id).toBe(member.id);
+    const runs = (await one<{ n: number }>(app.db, "select count(*) n from runs"))!.n;
     message(3003, "你好");
     message(1001, "群里随便聊聊", { id: -100, type: "supergroup" });
     await settle();
     expect(sent(3003)).toEqual([]);
     expect(sent(-100)).toEqual([]);
-    expect(one<{ n: number }>(app.db, "select count(*) n from runs")!.n).toBe(runs);
+    expect((await one<{ n: number }>(app.db, "select count(*) n from runs"))!.n).toBe(runs);
   }, 60_000);
 
   it("没绑主人：陌生人的私聊回绑定提示，群里不回", async () => {
@@ -116,7 +116,7 @@ describe("Telegram 渠道", async () => {
     const reply = await until(() => sent(-300)[0]);
     expect(reply.body).toMatchObject({ chat_id: "-300", message_thread_id: 77 });
     expect(JSON.parse(reply.body.text).msgs).toEqual(["话题里的问题"]);
-    const thread = one<{ id: string; key: string }>(app.db, "select id, external_id key from conversations where channel='telegram' and external_id like '-300%'")!;
+    const thread = (await one<{ id: string; key: string }>(app.db, "select id, external_id key from conversations where channel='telegram' and external_id like '-300%'"))!;
     expect(thread.key).toBe("-300#77");
     await deliverToThread(app, thread.id, "后续结果");
     expect(sent(-300).at(-1)!.body).toMatchObject({ text: "后续结果", message_thread_id: 77 });
@@ -126,49 +126,49 @@ describe("Telegram 渠道", async () => {
   }, 60_000);
 
   it("通知：发到本人私聊；replaces 改原消息不另发；静默的新通知不发", async () => {
-    const first = notify(app, { userId: "owner", title: "等你决定", body: "项目 A 的方案", urgency: "urgent" });
+    const first = await notify(app, { userId: "owner", title: "等你决定", body: "项目 A 的方案", urgency: "urgent" });
     await until(() => sent(1001).find((c) => c.body.text === "等你决定\n项目 A 的方案"));
-    const kept = (id: string) => JSON.parse(one<{ context: string }>(app.db, "select context from notifications where id=?", id)!.context) as { telegramChat?: string; telegramMessage?: string };
-    const messageId = await until(() => kept(first.id).telegramMessage);
-    expect(kept(first.id).telegramChat).toBe("1001");
-    notify(app, { userId: "owner", title: "已决定", body: "用方案 A", urgency: "silent", replaces: first.id });
+    const kept = async (id: string) => JSON.parse((await one<{ context: string }>(app.db, "select context from notifications where id=?", id))!.context) as { telegramChat?: string; telegramMessage?: string };
+    const messageId = await until(async () => (await kept(first.id)).telegramMessage);
+    expect((await kept(first.id)).telegramChat).toBe("1001");
+    await notify(app, { userId: "owner", title: "已决定", body: "用方案 A", urgency: "silent", replaces: first.id });
     const edit = await until(() => calls.find((c) => c.method === "editMessageText"));
     expect(edit.body).toMatchObject({ chat_id: "1001", message_id: Number(messageId), text: "已决定\n用方案 A" });
-    const second = notify(app, { userId: "owner", title: "又变了", body: "改用方案 B", urgency: "urgent", replaces: first.id });
+    const second = await notify(app, { userId: "owner", title: "又变了", body: "改用方案 B", urgency: "urgent", replaces: first.id });
     await until(() => calls.filter((c) => c.method === "editMessageText").length === 2);
     expect(calls.filter((c) => c.method === "editMessageText")[1].body).toMatchObject({ message_id: Number(messageId), text: "又变了\n改用方案 B" });
     expect(sent(1001)).toHaveLength(1);
-    expect(await until(() => kept(second.id).telegramMessage)).toBe(messageId);
-    notify(app, { userId: "owner", title: "只在网页上", urgency: "silent" });
+    expect(await until(async () => (await kept(second.id)).telegramMessage)).toBe(messageId);
+    await notify(app, { userId: "owner", title: "只在网页上", urgency: "silent" });
     await settle();
     expect(sent(1001)).toHaveLength(1);
   });
 
   describe("长通知分片", () => {
-    const context = (id: string) => JSON.parse(one<{ context: string }>(app.db, "select context from notifications where id=?", id)!.context) as { telegramMessage?: string; telegramStale?: string | null };
-    const kept = (id: string) => context(id).telegramMessage;
+    const context = async (id: string) => JSON.parse((await one<{ context: string }>(app.db, "select context from notifications where id=?", id))!.context) as { telegramMessage?: string; telegramStale?: string | null };
+    const kept = async (id: string) => (await context(id)).telegramMessage;
     const long = (tag: string) => Array.from({ length: 500 }, (_, i) => `${tag}第 ${i + 1} 行明细`).join("\n");
     const method = (m: string) => calls.filter((c) => c.method === m);
 
     it("两条分片的旧通知换成一条：改第一条，删掉第二条，新通知只记一条", async () => {
-      const first = notify(app, { userId: "owner", title: "长清单", body: long("旧"), urgency: "urgent" });
-      const ids = (await until(() => kept(first.id)?.includes(",") && kept(first.id)))!.split(",");
+      const first = await notify(app, { userId: "owner", title: "长清单", body: long("旧"), urgency: "urgent" });
+      const ids = (await until(async () => (await kept(first.id))?.includes(",") && await kept(first.id)))!.split(",");
       expect(ids).toHaveLength(2);
       expect(sent(1001)).toHaveLength(2);
-      const second = notify(app, { userId: "owner", title: "清单已处理", body: "全部完成", urgency: "urgent", replaces: first.id });
+      const second = await notify(app, { userId: "owner", title: "清单已处理", body: "全部完成", urgency: "urgent", replaces: first.id });
       await until(() => kept(second.id));
       expect(method("editMessageText").map((c) => [String(c.body.message_id), c.body.text])).toEqual([[ids[0], "清单已处理\n全部完成"]]);
       expect(method("deleteMessage").map((c) => String(c.body.message_id))).toEqual([ids[1]]);
       expect(sent(1001)).toHaveLength(2);
-      expect(kept(second.id)).toBe(ids[0]);
+      expect(await kept(second.id)).toBe(ids[0]);
     });
 
     it("一条的旧通知换成两条分片：改第一条，补发第二条，两条拼起来是完整的新正文", async () => {
-      const first = notify(app, { userId: "owner", title: "短清单", body: "待处理", urgency: "urgent" });
+      const first = await notify(app, { userId: "owner", title: "短清单", body: "待处理", urgency: "urgent" });
       const id = await until(() => kept(first.id));
       const body = long("新");
-      const second = notify(app, { userId: "owner", title: "清单展开", body, urgency: "urgent", replaces: first.id });
-      const ids = (await until(() => kept(second.id)?.includes(",") && kept(second.id)))!.split(",");
+      const second = await notify(app, { userId: "owner", title: "清单展开", body, urgency: "urgent", replaces: first.id });
+      const ids = (await until(async () => (await kept(second.id))?.includes(",") && await kept(second.id)))!.split(",");
       expect(ids[0]).toBe(id);
       const [edit] = method("editMessageText");
       expect(String(edit.body.message_id)).toBe(id);
@@ -182,13 +182,13 @@ describe("Telegram 渠道", async () => {
     it("多余的旧分片删不掉（太久了）时改成“已过时”", async () => {
       failDelete = true;
       try {
-        const first = notify(app, { userId: "owner", title: "长清单二", body: long("旧"), urgency: "urgent" });
-        const ids = (await until(() => kept(first.id)?.includes(",") && kept(first.id)))!.split(",");
-        const second = notify(app, { userId: "owner", title: "清单二已处理", body: "完成", urgency: "urgent", replaces: first.id });
+        const first = await notify(app, { userId: "owner", title: "长清单二", body: long("旧"), urgency: "urgent" });
+        const ids = (await until(async () => (await kept(first.id))?.includes(",") && await kept(first.id)))!.split(",");
+        const second = await notify(app, { userId: "owner", title: "清单二已处理", body: "完成", urgency: "urgent", replaces: first.id });
         await until(() => kept(second.id));
         await until(() => method("editMessageText").length === 2);
         expect(method("editMessageText").map((c) => [String(c.body.message_id), c.body.text])).toEqual([[ids[0], "清单二已处理\n完成"], [ids[1], STALE]]);
-        expect(context(second.id).telegramStale).toBeNull();
+        expect((await context(second.id)).telegramStale).toBeNull();
       } finally { failDelete = false; }
     });
 
@@ -197,43 +197,43 @@ describe("Telegram 渠道", async () => {
       let ids: string[];
       let second: { id: string };
       try {
-        const first = notify(app, { userId: "owner", title: "长清单三", body: long("旧"), urgency: "urgent" });
-        ids = (await until(() => kept(first.id)?.includes(",") && kept(first.id)))!.split(",");
-        second = notify(app, { userId: "owner", title: "清单三已处理", body: "完成", urgency: "urgent", replaces: first.id });
+        const first = await notify(app, { userId: "owner", title: "长清单三", body: long("旧"), urgency: "urgent" });
+        ids = (await until(async () => (await kept(first.id))?.includes(",") && await kept(first.id)))!.split(",");
+        second = await notify(app, { userId: "owner", title: "清单三已处理", body: "完成", urgency: "urgent", replaces: first.id });
         await until(() => kept(second.id));
-        expect(kept(second.id)).toBe(ids[0]);
-        expect(context(second.id).telegramStale).toBe(ids[1]);
+        expect(await kept(second.id)).toBe(ids[0]);
+        expect((await context(second.id)).telegramStale).toBe(ids[1]);
       } finally { failDelete = failMark = false; }
       calls.length = 0;
-      const third = notify(app, { userId: "owner", title: "清单三已归档", body: "完成", urgency: "urgent", replaces: second.id });
+      const third = await notify(app, { userId: "owner", title: "清单三已归档", body: "完成", urgency: "urgent", replaces: second.id });
       await until(() => kept(third.id));
       expect(method("editMessageText").map((c) => [String(c.body.message_id), c.body.text])).toEqual([[ids[0], "清单三已归档\n完成"]]);
       expect(method("deleteMessage").map((c) => String(c.body.message_id))).toEqual([ids[1]]);
-      expect(context(third.id)).toMatchObject({ telegramMessage: ids[0], telegramStale: null });
+      expect(await context(third.id)).toMatchObject({ telegramMessage: ids[0], telegramStale: null });
     });
   });
 
   describe("提问卡", () => {
-    const conversation = () => one<{ id: string }>(app.db, "select id from conversations where channel='telegram' and external_id='1001'")?.id
-      ?? createThread(app, { spaceId: "personal", channel: "telegram", key: "1001", userId: "owner", settings: {} }).id;
+    const conversation = async () => (await one<{ id: string }>(app.db, "select id from conversations where channel='telegram' and external_id='1001'"))?.id
+      ?? (await createThread(app, { spaceId: "personal", channel: "telegram", key: "1001", userId: "owner", settings: {} })).id;
     const press = (from: number, data: string) => push({ callback_query: { id: `cb-${nextUpdate}`, from: { id: from }, data } });
     const acks = () => calls.filter((c) => c.method === "answerCallbackQuery");
     const edits = () => calls.filter((c) => c.method === "editMessageText");
     /** The card's sendMessage, once the message it became is kept on the ask (so later edits find it). */
     const card = async (askId: string) => {
       const msg = await until(() => sent(1001).find((c) => JSON.stringify(c.body.reply_markup ?? {}).includes(askId)));
-      await until(() => JSON.parse(one<{ context: string | null }>(app.db, "select context from asks where id=?", askId)?.context ?? "{}").telegramMessage);
+      await until(async () => JSON.parse((await one<{ context: string | null }>(app.db, "select context from asks where id=?", askId))?.context ?? "{}").telegramMessage);
       return msg;
     };
 
     it("会话在 Telegram 上的提问画成按钮卡；点按钮经 answerAsk 回答，卡改成“已回答”并去掉按钮，回调都应答", async () => {
-      const ask = createAsk(app, { runId: null, conversationId: conversation(), userId: "owner", question: "选哪个方案？", options: [{ label: "方案 A" }, { label: "方案 B" }] });
+      const ask = await createAsk(app, { runId: null, conversationId: await conversation(), userId: "owner", question: "选哪个方案？", options: [{ label: "方案 A" }, { label: "方案 B" }] });
       const msg = await card(ask.id);
       expect(msg.body.reply_markup.inline_keyboard).toEqual([[{ text: "1. 方案 A", callback_data: `a:${ask.id}:0` }], [{ text: "2. 方案 B", callback_data: `a:${ask.id}:1` }]]);
       expect(msg.body.text).toContain("选哪个方案？");
       press(1001, `a:${ask.id}:1`);
-      await until(() => getAsk(app, ask.id).status === "answered");
-      expect(getAsk(app, ask.id)).toMatchObject({ choice: 1, answer: "方案 B", answeredBy: "owner" });
+      await until(async () => (await getAsk(app, ask.id)).status === "answered");
+      expect(await getAsk(app, ask.id)).toMatchObject({ choice: 1, answer: "方案 B", answeredBy: "owner" });
       const edit = await until(() => edits()[0]);
       expect(edit.body).toMatchObject({ chat_id: "1001", text: "需要你回答：选哪个方案？\n\n已回答：方案 B", reply_markup: { inline_keyboard: [] } });
       expect(acks().map((c) => c.body)).toEqual([{ callback_query_id: expect.any(String), text: "已回答" }]);
@@ -241,59 +241,59 @@ describe("Telegram 渠道", async () => {
       press(1001, `a:${ask.id}:0`);
       await until(() => acks().length === 2);
       expect(acks()[1].body.text).toBe("已经处理过了");
-      expect(getAsk(app, ask.id).choice).toBe(1);
+      expect((await getAsk(app, ask.id)).choice).toBe(1);
     }, 60_000);
 
     it("回编号作答的旧办法仍然有效，回答后卡同样改掉", async () => {
-      const ask = createAsk(app, { runId: null, conversationId: conversation(), userId: "owner", question: "什么时候上线？", options: [{ label: "本周" }, { label: "下周" }] });
+      const ask = await createAsk(app, { runId: null, conversationId: await conversation(), userId: "owner", question: "什么时候上线？", options: [{ label: "本周" }, { label: "下周" }] });
       await card(ask.id);
       message(1001, "2");
-      await until(() => getAsk(app, ask.id).status === "answered");
-      expect(getAsk(app, ask.id)).toMatchObject({ choice: 1, answer: "下周" });
+      await until(async () => (await getAsk(app, ask.id)).status === "answered");
+      expect(await getAsk(app, ask.id)).toMatchObject({ choice: 1, answer: "下周" });
       expect((await until(() => edits().find((c) => String(c.body.text).includes("什么时候上线")))).body.text).toContain("已回答：下周");
     }, 60_000);
 
     it("失效后卡改成“已失效”；改了问题的提问改卡并保留按钮", async () => {
-      const ask = createAsk(app, { runId: null, conversationId: conversation(), userId: "owner", question: "要不要发周报？", options: [{ label: "发" }] });
+      const ask = await createAsk(app, { runId: null, conversationId: await conversation(), userId: "owner", question: "要不要发周报？", options: [{ label: "发" }] });
       await card(ask.id);
       await reviseAsk(app, ask.id, "要不要今天发周报？", { label: "不发" });
       const revised = await until(() => edits()[0]);
       expect(revised.body.text).toContain("要不要今天发周报？");
       expect(revised.body.reply_markup.inline_keyboard).toHaveLength(2);
-      cancelAsk(app, ask.id, "本人在网页上处理了");
+      await cancelAsk(app, ask.id, "本人在网页上处理了");
       const closed = await until(() => edits()[1]);
       expect(closed.body).toMatchObject({ text: "需要你回答：要不要今天发周报？\n\n已失效\n本人在网页上处理了", reply_markup: { inline_keyboard: [] } });
     });
 
     it("审批卡两个按钮；不认识的人、不是问他的、坏掉的按钮都应答并说明，提问不动", async () => {
-      const ask = createAsk(app, { runId: null, conversationId: conversation(), userId: "owner", kind: "approval", question: "允许删除临时分支？", tool: "example_tool", args: {} });
+      const ask = await createAsk(app, { runId: null, conversationId: await conversation(), userId: "owner", kind: "approval", question: "允许删除临时分支？", tool: "example_tool", args: {} });
       const msg = await card(ask.id);
       expect(msg.body.reply_markup.inline_keyboard).toEqual([[{ text: "批准", callback_data: `a:${ask.id}:y` }, { text: "拒绝", callback_data: `a:${ask.id}:n` }]]);
-      const member = createUser(app, { name: "小林" });
-      linkIdentity(app, member.id, "telegram", "5005");
+      const member = await createUser(app, { name: "小林" });
+      await linkIdentity(app, member.id, "telegram", "5005");
       press(6006, `a:${ask.id}:y`);
       press(5005, `a:${ask.id}:y`);
       press(1001, "unknown");
       await until(() => acks().length === 3);
       expect(acks().map((c) => c.body.text)).toEqual(["你不能回答这个提问", "没有这个提问", "这个按钮已经失效了"]);
-      expect(getAsk(app, ask.id).status).toBe("pending");
+      expect((await getAsk(app, ask.id)).status).toBe("pending");
       press(1001, `a:${ask.id}:n`);
-      await until(() => getAsk(app, ask.id).status === "answered");
-      expect(getAsk(app, ask.id).approved).toBe(false);
+      await until(async () => (await getAsk(app, ask.id)).status === "answered");
+      expect((await getAsk(app, ask.id)).approved).toBe(false);
       expect((await until(() => edits()[0])).body.text).toBe("需要你批准：允许删除临时分支？\n\n已拒绝");
       expect(acks()).toHaveLength(4);
     });
 
     it("带 handler 的宿主提问、带表单的提问不画按钮卡，退成文本（表单带网页链接）", async () => {
-      const host = createAsk(app, { runId: null, conversationId: conversation(), userId: "owner", question: "按评审计划改？", options: [{ label: "改" }, { label: "不改" }], context: { handler: "example-plan" } });
+      const host = await createAsk(app, { runId: null, conversationId: await conversation(), userId: "owner", question: "按评审计划改？", options: [{ label: "改" }, { label: "不改" }], context: { handler: "example-plan" } });
       const text = await until(() => sent(1001).find((c) => String(c.body.text).includes("按评审计划改？")));
       expect(text.body.reply_markup).toBeUndefined();
       expect(text.body.text).toContain("1. 改");
-      const form = createAsk(app, { runId: null, conversationId: conversation(), userId: "owner", question: "填一下上线信息", ui: { fields: [{ id: "date", label: "上线日期", type: "date", required: true }] } });
+      const form = await createAsk(app, { runId: null, conversationId: await conversation(), userId: "owner", question: "填一下上线信息", ui: { fields: [{ id: "date", label: "上线日期", type: "date", required: true }] } });
       const formText = await until(() => sent(1001).find((c) => String(c.body.text).includes("填一下上线信息")));
       expect(formText.body.reply_markup).toBeUndefined();
       expect(formText.body.text).toContain(`#/ui/${form.id}`);
-      expect(getAsk(app, host.id).status).toBe("pending");
+      expect((await getAsk(app, host.id)).status).toBe("pending");
     });
   });
 });

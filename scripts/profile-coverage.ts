@@ -22,7 +22,7 @@ const db = new DatabaseSync(path, { readOnly: true });
 db.exec("pragma busy_timeout = 5000");
 // Only what the counting reads: the database and an empty config (no App: opening one writes to its home).
 const app = { db, config: { lark: {}, timezone: "Asia/Shanghai" } } as never;
-const c = profileCoverage(app, { days: Number(opt("--days") ?? 14), unconfirmedDays: Number(opt("--unconfirmed") ?? 30) });
+const c = await profileCoverage(app, { days: Number(opt("--days") ?? 14), unconfirmedDays: Number(opt("--unconfirmed") ?? 30) });
 db.close();
 
 if (args.includes("--json")) {

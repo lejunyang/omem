@@ -30,9 +30,9 @@ function memberDefaults(app: App): MentionPrefs {
 }
 
 /** A member's values now, which of them are their own, and what each goes back to. */
-export function memberMentions(app: App, userId: string) {
+export async function memberMentions(app: App, userId: string) {
   const defaults = memberDefaults(app);
-  const own: Partial<MentionPrefs> = findUser(app, userId)?.settings.mentions ?? {};
+  const own: Partial<MentionPrefs> = (await findUser(app, userId))?.settings.mentions ?? {};
   const { perDay } = app.config.mentions.members;
   const pick = <K extends MentionPrefKey>(key: K) =>
     resolveSetting(`mentions.${key}`, defaults[key] as never, { personal: own[key] ?? null } as never).value as unknown as MentionPrefs[K];
@@ -47,13 +47,13 @@ export function memberMentions(app: App, userId: string) {
 }
 
 /** The settings of whoever this is done for: the owner's own, or this member's. */
-export function mentionSettings(app: App, userId: string): MentionSettings {
+export async function mentionSettings(app: App, userId: string): Promise<MentionSettings> {
   const base = app.config.mentions;
-  if (isOwner(app, userId)) return base;
-  const { values: v } = memberMentions(app, userId);
+  if (await isOwner(app, userId)) return base;
+  const { values: v } = await memberMentions(app, userId);
   return {
     ...base,
-    enabled: base.members.allow && v.enabled && activeUser(findUser(app, userId)),
+    enabled: base.members.allow && v.enabled && activeUser(await findUser(app, userId)),
     p2p: v.p2p,
     delayMinutes: v.delayMinutes,
     // The bot does not see whether a member has read a message.
@@ -69,9 +69,9 @@ export function mentionSettings(app: App, userId: string): MentionSettings {
 }
 
 /** A member changes their own; null goes back to the default. */
-export function setMemberMentions(app: App, userId: string, set: { [K in MentionPrefKey]?: MentionPrefs[K] | null }) {
-  if (isOwner(app, userId)) throw new HttpError(400, "本人的在 设置 → 代你回复 → 有人找你 里改");
-  const user = findUser(app, userId);
+export async function setMemberMentions(app: App, userId: string, set: { [K in MentionPrefKey]?: MentionPrefs[K] | null }) {
+  if (await isOwner(app, userId)) throw new HttpError(400, "本人的在 设置 → 代你回复 → 有人找你 里改");
+  const user = await findUser(app, userId);
   if (!user) throw new HttpError(404, "没有这个人");
   const { allow, perDay } = app.config.mentions.members;
   if (set.enabled && !allow) throw new HttpError(409, "还没有开放给成员用，打不开");
@@ -84,7 +84,7 @@ export function setMemberMentions(app: App, userId: string, set: { [K in Mention
     if (value === null) delete next[key];
     else if (value !== undefined) Object.assign(next, { [key]: value });
   }
-  updateUser(app, userId, { settings: { mentions: Object.keys(next).length ? next : undefined } });
+  await updateUser(app, userId, { settings: { mentions: Object.keys(next).length ? next : undefined } });
   // What they wrote for themselves stays out of the log everyone's changes go to.
-  audit(app, userId, "mentions.self", userId, { changed: Object.keys(set) });
+  await audit(app, userId, "mentions.self", userId, { changed: Object.keys(set) });
 }

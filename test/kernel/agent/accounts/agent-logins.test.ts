@@ -62,28 +62,28 @@ function writePlugin(id: string, yaml: string, code = PROBE) {
 const as = (user: string | null, path: string, init: RequestInit = {}) =>
   fetch(app.baseUrl + path, { ...init, headers: { ...(user ? { authorization: `Bearer ${tokens[user]}` } : {}), ...(init.body ? { "content-type": "application/json" } : {}) } });
 const login = (user: string, method = "loginprobe:sso") => as(user, "/api/me/agent-accounts/traex/login", { method: "POST", body: JSON.stringify({ method }) });
-async function until(fn: () => boolean, ms = 3000) {
+async function until(fn: () => boolean | Promise<boolean>, ms = 3000) {
   const end = Date.now() + ms;
-  while (!fn()) {
+  while (!await fn()) {
     if (Date.now() > end) throw new Error("等不到");
     await new Promise((r) => setTimeout(r, 10));
   }
 }
-const secretOf = (user: string) => {
-  const c = listConnections(app, user).find((x) => x.provider === "agent:traex:loginprobe:sso");
-  return c ? connectionSecrets(app, c.id)?.accessToken ?? null : null;
+const secretOf = async (user: string) => {
+  const c = (await listConnections(app, user)).find((x) => x.provider === "agent:traex:loginprobe:sso");
+  return c ? (await connectionSecrets(app, c.id))?.accessToken ?? null : null;
 };
 
 beforeEach(async () => {
   for (const k of ["__loginFail", "__expiresIn", "__refreshed", "__refreshNull", "__loggedOut"] as const) delete g[k];
-  app = testApp();
+  app = await testApp();
   setSandboxSupportForTests({ ok: true, bwrap: "/usr/bin/bwrap-missing" });
   writePlugin("loginprobe", "id: loginprobe\nname: 示例登录\npermissions:\n  agentLogin: [traex]\nsettings:\n  - { key: appKey, label: 应用标识, type: text, default: \"\" }\n");
   await loadPlugins(app, [{ dir: join(app.home, "plugins"), source: "data" }]);
   await trustPlugin(app, "loginprobe", "inprocess");
   for (const id of ["ann", "bob"]) {
-    createUser(app, { name: id, id });
-    tokens[id] = createApiToken(app, id, "test");
+    await createUser(app, { name: id, id });
+    tokens[id] = await createApiToken(app, id, "test");
   }
   server = await startServer(app, { port: 0, quiet: true });
 });
@@ -106,7 +106,7 @@ describe("插件提供的 AI 账号登录方式", () => {
     const traex = mine.backends.find((b: { id: string }) => b.id === "traex");
     expect(traex.methods).toEqual([{ id: "native", label: "TraeX 自己的登录" }, { id: "loginprobe:sso", label: "用示例公司账号登录", plugin: "loginprobe" }]);
     expect(mine.backends.find((b: { id: string }) => b.id === "codex").methods.map((m: { id: string }) => m.id)).toEqual(["native"]);
-    expect(describePlugin(getPlugin("loginprobe")).permissions.agentLogin).toEqual(["traex"]);
+    expect((await describePlugin(getPlugin("loginprobe"))).permissions.agentLogin).toEqual(["traex"]);
     const sdk: SdkLoginDef = { backend: "traex", id: "x", label: "x", login: async (ctx) => ({ user: ctx.userId }) };
     const host: AgentLoginDef = sdk;
     expect(host.id).toBe("x");
@@ -117,21 +117,21 @@ describe("插件提供的 AI 账号登录方式", () => {
     const r = await login("ann");
     expect(r.status).toBe(200);
     expect(await r.json()).toEqual({ url: "https://sso.example.test/device", code: "WXYZ-1234" });
-    const note = all<{ title: string; body: string }>(app.db, "select title, body from notifications where user_id = 'ann'").at(-1)!;
+    const note = (await all<{ title: string; body: string }>(app.db, "select title, body from notifications where user_id = 'ann'")).at(-1)!;
     expect(note.title).toContain("TraeX");
     expect(note.body).toContain("omem 为你");
     expect(note.body).toContain("https://sso.example.test/device");
     expect(note.body).toContain("WXYZ-1234");
-    await until(() => accountState(app, "ann", "traex").state === "logged-in");
-    const s = accountState(app, "ann", "traex");
+    await until(async () => (await accountState(app, "ann", "traex")).state === "logged-in");
+    const s = await accountState(app, "ann", "traex");
     expect(s).toMatchObject({ user: "ann@example.test", method: "loginprobe:sso" });
     expect(JSON.parse(readFileSync(join(accountHome(app, "ann"), ".trae", "credentials.json"), "utf8"))).toEqual({ user: "ann", appKey: "example_app", live: "example_app" });
-    expect(secretOf("ann")).toBe("refresh-ann");
+    expect(await secretOf("ann")).toBe("refresh-ann");
     // Not among the connected apps, not in the account folder.
     expect((await (await as("ann", "/api/auth/connections")).text())).not.toContain("refresh-ann");
     // Her runs on TraeX now start with her account.
     const traex = allProfiles(app.config).find((p) => p.id === "traex")!;
-    expect(withAccount(app, "ann", traex)).toMatchObject({ ownAccount: { userId: "ann" } });
+    expect(await withAccount(app, "ann", traex)).toMatchObject({ ownAccount: { userId: "ann" } });
     const view = (await (await as("ann", "/api/me/agent-accounts")).json()).backends.find((b: { id: string }) => b.id === "traex");
     expect(view).toMatchObject({ state: "logged-in", method: "loginprobe:sso", methodLabel: "用示例公司账号登录" });
   });
@@ -139,22 +139,22 @@ describe("插件提供的 AI 账号登录方式", () => {
   it("登录失败留下原因；不认识的登录方式 404", async () => {
     g.__loginFail = true;
     expect((await login("ann")).status).toBe(200);
-    await until(() => !!accountState(app, "ann", "traex").error);
-    expect(accountState(app, "ann", "traex")).toMatchObject({ state: "none", error: expect.stringContaining("示例公司账号拒绝了") });
+    await until(async () => !!(await accountState(app, "ann", "traex")).error);
+    expect(await accountState(app, "ann", "traex")).toMatchObject({ state: "none", error: expect.stringContaining("示例公司账号拒绝了") });
     expect((await login("ann", "loginprobe:nothing")).status).toBe(404);
   });
 
   it("续签：到期前 10 分钟（最短 1 分钟）安排；按 kv 里的时间续；返回 null 改成登录过期并告诉本人，目录留着", async () => {
     g.__expiresIn = 5 * 60_000;
     await login("ann");
-    await until(() => accountState(app, "ann", "traex").state === "logged-in");
-    const first = accountState(app, "ann", "traex");
+    await until(async () => (await accountState(app, "ann", "traex")).state === "logged-in");
+    const first = await accountState(app, "ann", "traex");
     expect(first.refreshAt! - Date.now()).toBeGreaterThan(50_000);
     expect(first.refreshAt! - Date.now()).toBeLessThanOrEqual(60_000);
     expect(await tickAgentLogins(app)).toBe(0);
     expect(await tickAgentLogins(app, Date.now() + 2 * 60_000)).toBe(1);
     expect(g.__refreshed).toEqual(["ann:refresh-ann"]);
-    const second = accountState(app, "ann", "traex");
+    const second = await accountState(app, "ann", "traex");
     expect(second.expiresAt! - Date.now()).toBeGreaterThan(7_000_000);
     expect(second.refreshAt).toBe(second.expiresAt! - 10 * 60_000);
     // 检查 runs the refresh too.
@@ -162,10 +162,10 @@ describe("插件提供的 AI 账号登录方式", () => {
     expect(g.__refreshed).toHaveLength(2);
     g.__refreshNull = true;
     expect(await tickAgentLogins(app, Date.now() + 3 * 3_600_000)).toBe(1);
-    expect(accountState(app, "ann", "traex")).toMatchObject({ state: "expired", error: expect.stringContaining("续不了") });
-    expect(loggedIn(app, "ann", "traex")).toBe(false);
+    expect(await accountState(app, "ann", "traex")).toMatchObject({ state: "expired", error: expect.stringContaining("续不了") });
+    expect(await loggedIn(app, "ann", "traex")).toBe(false);
     expect(existsSync(join(accountHome(app, "ann"), ".trae", "credentials.json"))).toBe(true);
-    expect(all<{ title: string }>(app.db, "select title from notifications where user_id = 'ann'").map((n) => n.title)).toContainEqual(expect.stringContaining("登录过期"));
+    expect((await all<{ title: string }>(app.db, "select title from notifications where user_id = 'ann'")).map((n) => n.title)).toContainEqual(expect.stringContaining("登录过期"));
     // Expired: nothing more to refresh.
     expect(await tickAgentLogins(app, Date.now() + 6 * 3_600_000)).toBe(0);
   });
@@ -173,21 +173,21 @@ describe("插件提供的 AI 账号登录方式", () => {
   it("退出：先调插件的 logout，再删秘密和目录；别人的登录不受影响；主人也能让他退出", async () => {
     await login("ann");
     await login("bob");
-    await until(() => accountState(app, "ann", "traex").state === "logged-in" && accountState(app, "bob", "traex").state === "logged-in");
+    await until(async () => (await accountState(app, "ann", "traex")).state === "logged-in" && (await accountState(app, "bob", "traex")).state === "logged-in");
     // Bob logging himself out touches only his own.
     expect((await as("bob", "/api/me/agent-accounts/traex", { method: "DELETE" })).status).toBe(200);
     expect(g.__loggedOut).toEqual(["bob:true"]);
-    expect(secretOf("bob")).toBeNull();
+    expect(await secretOf("bob")).toBeNull();
     expect(existsSync(accountHome(app, "bob"))).toBe(false);
-    expect(secretOf("ann")).toBe("refresh-ann");
-    expect(accountState(app, "ann", "traex").state).toBe("logged-in");
+    expect(await secretOf("ann")).toBe("refresh-ann");
+    expect((await accountState(app, "ann", "traex")).state).toBe("logged-in");
     const bobView = await (await as("bob", "/api/me/agent-accounts")).text();
     expect(bobView).not.toContain("ann@example.test");
     // A member cannot reach another's: the owner's route is refused, the owner's works and calls logout.
     expect((await as("bob", "/api/agent-accounts/ann/traex", { method: "DELETE" })).status).toBe(403);
     expect((await as(null, "/api/agent-accounts/ann/traex", { method: "DELETE" })).status).toBe(200);
     expect(g.__loggedOut).toEqual(["bob:true", "ann:true"]);
-    expect(secretOf("ann")).toBeNull();
+    expect(await secretOf("ann")).toBeNull();
     expect(existsSync(accountHome(app, "ann"))).toBe(false);
   });
 
@@ -201,7 +201,7 @@ describe("插件提供的 AI 账号登录方式", () => {
     await loadPlugins(app, [{ dir: join(app.home, "plugins"), source: "data" }]);
     await expect(trustPlugin(app, "badbackend", "inprocess")).rejects.toThrow(/不能按人登录/);
     // Untrusted: its method goes away at once.
-    untrustPlugin(app, "loginprobe");
+    await untrustPlugin(app, "loginprobe");
     expect(loginMethodsFor("traex")).toEqual([]);
     expect((await login("ann")).status).toBe(404);
     // Isolated: its code runs in its own process, which refuses the method.

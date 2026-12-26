@@ -164,8 +164,8 @@ onModuleSync(enabled => {
   pullTables.splice(0, pullTables.length, ...tables);
 });
 
-export function columns(db: DatabaseSync, table: string, schema = "main") {
-  return (sqliteAll(db, `pragma ${schema}.table_info(${table})`) as { name: string }[]).map((c) => c.name);
+export async function columns(db: DatabaseSync, table: string, schema = "main") {
+  return (await sqliteAll(db, `pragma ${schema}.table_info(${table})`) as { name: string }[]).map((c) => c.name);
 }
 
 type Source = Row & { id: string; space_id: string; uri: string; kind: string; text: string; updated_at: string; deleted_at: string | null };
@@ -220,10 +220,10 @@ export function rewriteRefs(text: string, prepared: RefMaps) {
 }
 
 /** Supervisor sessions, queued work and approval cards belong to the originating device. */
-export function pauseImportedLongTasks(db: DatabaseSync) {
-  run(db, "update items set status='snoozed' where id in (select item_id from long_tasks where status in ('draft','active')) and status='open'");
-  run(db, "update long_tasks set status='paused' where status in ('draft','active')");
-  run(db, "update long_tasks set state='{}' where state!='{}'");
+export async function pauseImportedLongTasks(db: DatabaseSync) {
+  await run(db, "update items set status='snoozed' where id in (select item_id from long_tasks where status in ('draft','active')) and status='open'");
+  await run(db, "update long_tasks set status='paused' where status in ('draft','active')");
+  await run(db, "update long_tasks set state='{}' where state!='{}'");
 }
 
 /** Mutate only the private snapshot, never the peer or existing local evidence. */
@@ -232,10 +232,10 @@ export function pauseImportedLongTasks(db: DatabaseSync) {
  * rows and more than a gigabyte of text: read in one piece, the merge ran out of memory. The caller may
  * change the rows it was given (by rowid); it does not add any.
  */
-function* paged(db: DatabaseSync, table: string, fields: string, size = 2000): Generator<Row> {
+async function* paged(db: DatabaseSync, table: string, fields: string, size = 2000): AsyncGenerator<Row> {
   const page = stmt(db, `select rowid as _rowid, ${fields} from ${table} where rowid > ? order by rowid limit ${size}`);
   for (let last = Number.MIN_SAFE_INTEGER; ; ) {
-    const rows = page.all(last) as Row[];
+    const rows = await page.all(last) as Row[];
     if (!rows.length) return;
     yield* rows;
     last = Number(rows.at(-1)!._rowid);
@@ -243,40 +243,40 @@ function* paged(db: DatabaseSync, table: string, fields: string, size = 2000): G
 }
 
 /** Converge the snapshot's entries with indexed, bounded batches of local candidates. */
-function prepareEntries(local: DatabaseSync, remote: DatabaseSync, prepared: Prepared) {
-  exec(remote, `create temporary table pull_entry_candidates as select * from source_entries;
+async function prepareEntries(local: DatabaseSync, remote: DatabaseSync, prepared: Prepared) {
+  await exec(remote, `create temporary table pull_entry_candidates as select * from source_entries;
     create unique index pull_entry_candidates_id on pull_entry_candidates(id);`);
-  for (const row of paged(remote, "pull_entry_candidates", "id,source_id")) {
+  for await (const row of paged(remote, "pull_entry_candidates", "id,source_id")) {
     const id = String(row.id), sourceId = String(row.source_id);
     const lines = prepared.lines.get(sourceId);
     if (lines) prepared.lines.set(id, lines);
-    run(remote, "update pull_entry_candidates set source_id=? where id=?", prepared.ids.get(sourceId) ?? sourceId, id);
+    await run(remote, "update pull_entry_candidates set source_id=? where id=?", prepared.ids.get(sourceId) ?? sourceId, id);
   }
   // Only keys are exposed through the attached private snapshot; candidates stay in its temp schema.
-  exec(remote, `create table pull_entry_keys(id text primary key,source_id text not null,space_id text not null);
+  await exec(remote, `create table pull_entry_keys(id text primary key,source_id text not null,space_id text not null);
     insert into pull_entry_keys select id,source_id,space_id from pull_entry_candidates;`);
   const page = stmt(remote, "select id from pull_entry_keys where id>? order by id limit 2000");
   const update = stmt(remote, `update pull_entry_candidates set space_id=?,source_id=?,proposal_id=?,created_by=?,created_at=?,
     revoked_at=?,revoked_by=?,revoke_reason=? where id=? and ?>coalesce(revoked_at,created_at)`);
   const insert = stmt(remote, `insert into pull_entry_candidates(id,space_id,source_id,proposal_id,created_by,created_at,revoked_at,revoked_by,revoke_reason)
     select ?,?,?,?,?,?,?,?,? where not exists(select 1 from pull_entry_candidates where id=?)`);
-  sqliteRun(local, "attach database ? as entry_pull", prepared.databasePath);
+  await sqliteRun(local, "attach database ? as entry_pull", prepared.databasePath);
   try {
     for (let last = ""; ; ) {
-      const keys = page.all(last) as { id: string }[];
+      const keys = await page.all(last) as { id: string }[];
       if (!keys.length) break;
-      const candidates = all<Row>(local, `with incoming as (
+      const candidates = await all<Row>(local, `with incoming as (
         select id,source_id,space_id from entry_pull.pull_entry_keys where id>? order by id limit 2000)
         select e.* from incoming i join source_entries e on e.id=i.id
         union select e.* from incoming i cross join source_entries e where e.source_id=i.source_id and e.space_id=i.space_id and e.revoked_at is null`, last);
       for (const row of candidates) {
         const values = [row.space_id,row.source_id,row.proposal_id,row.created_by,row.created_at,row.revoked_at,row.revoked_by,row.revoke_reason];
-        update.run(...values, row.id, row.revoked_at ?? row.created_at);
-        insert.run(row.id, ...values, row.id);
+        await update.run(...values, row.id, row.revoked_at ?? row.created_at);
+        await insert.run(row.id, ...values, row.id);
       }
       // A local winner may have been revoked and shared again since this alias was recorded.
       // Resolve its current live entry by the same original and target space, within this batch.
-      const aliases = all<{ remote_key: string; local_key: string }>(local, `with recursive incoming as (
+      const aliases = await all<{ remote_key: string; local_key: string }>(local, `with recursive incoming as (
         select id from entry_pull.pull_entry_keys where id>? order by id limit 2000), mapped(remote_key,local_key) as (
         select a.remote_key,a.local_key from incoming i join pull_aliases a on a.table_name='source_entries' and a.remote_key=i.id
         union select m.remote_key,a.local_key from mapped m join pull_aliases a on a.table_name='source_entries' and a.remote_key=m.local_key)
@@ -288,14 +288,14 @@ function prepareEntries(local: DatabaseSync, remote: DatabaseSync, prepared: Pre
       for (const alias of aliases) prepared.entryIds.set(alias.remote_key, alias.local_key);
       last = keys.at(-1)!.id;
     }
-  } finally { sqliteExec(local, "detach database entry_pull"); }
+  } finally { await sqliteExec(local, "detach database entry_pull"); }
   // The same rule as source merging: oldest (then id) stays; never delete a losing entry.
-  exec(remote, `create temporary table pull_entry_merges(id text primary key,into_id text not null);
+  await exec(remote, `create temporary table pull_entry_merges(id text primary key,into_id text not null);
     insert into pull_entry_merges select id,first_value(id) over (partition by source_id,space_id order by created_at,id)
     from pull_entry_candidates where revoked_at is null;`);
-  for (const row of all<{ id: string; into_id: string }>(remote, "select id,into_id from pull_entry_merges where id!=into_id"))
+  for (const row of await all<{ id: string; into_id: string }>(remote, "select id,into_id from pull_entry_merges where id!=into_id"))
     prepared.entryIds.set(row.id, row.into_id);
-  run(remote, `update pull_entry_candidates set revoked_at=?,revoked_by=null,
+  await run(remote, `update pull_entry_candidates set revoked_at=?,revoked_by=null,
     revoke_reason='拉取合并：并到条目 '||(select into_id from pull_entry_merges m where m.id=pull_entry_candidates.id)
     where id in (select id from pull_entry_merges where id!=into_id)`, now());
   for (const [id, into] of prepared.entryIds) {
@@ -305,55 +305,55 @@ function prepareEntries(local: DatabaseSync, remote: DatabaseSync, prepared: Pre
     prepared.aliases.push(["source_entries", id, target]);
   }
   // Close losers first, then map originals and insert any local candidate. The live index stays installed.
-  run(remote, `update source_entries as e set revoked_at=c.revoked_at,revoked_by=c.revoked_by,revoke_reason=c.revoke_reason
+  await run(remote, `update source_entries as e set revoked_at=c.revoked_at,revoked_by=c.revoked_by,revoke_reason=c.revoke_reason
     from pull_entry_candidates c where e.id=c.id and c.revoked_at is not null`);
-  run(remote, `update source_entries as e set space_id=c.space_id,source_id=c.source_id,proposal_id=c.proposal_id,
+  await run(remote, `update source_entries as e set space_id=c.space_id,source_id=c.source_id,proposal_id=c.proposal_id,
     created_by=c.created_by,created_at=c.created_at,revoked_at=c.revoked_at,revoked_by=c.revoked_by,revoke_reason=c.revoke_reason
     from pull_entry_candidates c where e.id=c.id`);
-  run(remote, `insert into source_entries select c.* from pull_entry_candidates c
+  await run(remote, `insert into source_entries select c.* from pull_entry_candidates c
     where not exists(select 1 from source_entries e where e.id=c.id)`);
-  exec(remote, "drop table pull_entry_keys");
+  await exec(remote, "drop table pull_entry_keys");
 }
 
 /** Inside the pull transaction, release live pairs before the generic insert pass takes their winner. */
-export function mergeEntryRevocations(db: DatabaseSync) {
-  return Number(run(db, `update main.source_entries as l set space_id=x.space_id,source_id=x.source_id,proposal_id=x.proposal_id,
+export async function mergeEntryRevocations(db: DatabaseSync) {
+  return Number((await run(db, `update main.source_entries as l set space_id=x.space_id,source_id=x.source_id,proposal_id=x.proposal_id,
     created_by=x.created_by,created_at=x.created_at,revoked_at=x.revoked_at,revoked_by=x.revoked_by,revoke_reason=x.revoke_reason
     from r.source_entries x where l.id=x.id and x.revoked_at is not null
-    and x.revoked_at>coalesce(l.revoked_at,l.created_at) and x.source_id in (select id from main.sources)`).changes);
+    and x.revoked_at>coalesce(l.revoked_at,l.created_at) and x.source_id in (select id from main.sources)`)).changes);
 }
 
 /** Open the snapshot before the merge copies any attachments or installs repositories. */
-export function copyForMerge(dir: string): string {
+export async function copyForMerge(dir: string): Promise<string> {
   const original = openDb(join(dir, "omem.db"), { snapshot: true });
   try {
     const databasePath = join(mkdtempSync(join(dir, "merge-")), "omem.db");
-    sqliteRun(original, "vacuum into ?", databasePath);
+    await sqliteRun(original, "vacuum into ?", databasePath);
     return databasePath;
   } finally { original.close(); }
 }
 
 /** A row changed in the private copy is no newer than it was. */
-export function dropSyncTriggers(remote: DatabaseSync) {
-  for (const t of all<{ name: string }>(remote, "select name from sqlite_master where type = 'trigger' and name glob '*_sync_*'")) exec(remote, `drop trigger ${t.name}`);
+export async function dropSyncTriggers(remote: DatabaseSync) {
+  for (const t of await all<{ name: string }>(remote, "select name from sqlite_master where type = 'trigger' and name glob '*_sync_*'")) await exec(remote, `drop trigger ${t.name}`);
 }
 
-export function prepareData(local: DatabaseSync, databasePath: string, paths: Map<string, string>): Prepared {
+export async function prepareData(local: DatabaseSync, databasePath: string, paths: Map<string, string>): Promise<Prepared> {
   const remote = openDb(databasePath);
-  sqliteExec(remote, "pragma foreign_keys = off");
-  dropSyncTriggers(remote);
+  await sqliteExec(remote, "pragma foreign_keys = off");
+  await dropSyncTriggers(remote);
   const prepared: Prepared = { databasePath, sources: [], ids: new Map(), entryIds: new Map(), lines: new Map(), aliases: [], moves: [] };
   try {
-    pauseImportedLongTasks(remote);
-    run(remote, "delete from situation_instances where status='active'");
+    await pauseImportedLongTasks(remote);
+    await run(remote, "delete from situation_instances where status='active'");
     const lookup = stmt(local, "select * from sources where space_id = ? and uri = ?");
     // A source the other side has moved to another space is not at its new place here. It is the one
     // where it used to be (a move records the place it leaves in `source_locations`), unless the other
     // side has something else there now; a copy made by an earlier pull also still has its id.
-    const named = !!sqliteOne(remote, "select 1 from sqlite_master where name = 'pull_source_keys'");
-    if (named) exec(remote, "create index if not exists pull_source_keys_place on pull_source_keys(space_id, uri)");
+    const named = !!await sqliteOne(remote, "select 1 from sqlite_master where name = 'pull_source_keys'");
+    if (named) await exec(remote, "create index if not exists pull_source_keys_place on pull_source_keys(space_id, uri)");
     const earlier = new Map<string, string[]>();
-    for (const p of all<{ source_id: string; origin_space: string }>(remote, "select source_id, origin_space from source_locations")) earlier.set(p.source_id, [...(earlier.get(p.source_id) ?? []), p.origin_space]);
+    for (const p of await all<{ source_id: string; origin_space: string }>(remote, "select source_id, origin_space from source_locations")) earlier.set(p.source_id, [...(earlier.get(p.source_id) ?? []), p.origin_space]);
     const other = stmt(remote, `select 1 from sources where space_id = ? and uri = ? and id != ? and deleted_at is null${named ? " union all select 1 from pull_source_keys where space_id = ? and uri = ? and id != ?" : ""} limit 1`);
     const byId = stmt(local, "select * from sources where id = ?");
     // A source here that the other side has too, under the same id, is that one. It does not stand for
@@ -363,30 +363,30 @@ export function prepareData(local: DatabaseSync, databasePath: string, paths: Ma
     // The same holds for a copy they merged into another source (sources/duplicates.ts) and may since
     // have purged: their alias names it, and a document captured there again at its address is a new
     // one (their two aliases would become one here).
-    const aliased = !!sqliteOne(remote, "select 1 from sqlite_master where name = 'source_aliases'");
+    const aliased = !!await sqliteOne(remote, "select 1 from sqlite_master where name = 'source_aliases'");
     const theirs = stmt(remote, `select 1 from sources where id = ?${named ? " union all select 1 from pull_source_keys where id = ?" : ""}${aliased ? " union all select 1 from source_aliases where alias_id = ?" : ""} limit 1`);
-    const taken = (s: Source, id: string) => s.id !== id && !!theirs.get(...[s.id, ...(named ? [s.id] : []), ...(aliased ? [s.id] : [])]);
-    const find = (id: string, space: string, uri: string) => {
-      const here = lookup.get(space, uri) as Source | undefined;
-      if (here && !taken(here, id)) return here;
+    const taken = async (s: Source, id: string) => s.id !== id && !!await theirs.get(...[s.id, ...(named ? [s.id] : []), ...(aliased ? [s.id] : [])]);
+    const find = async (id: string, space: string, uri: string) => {
+      const here = await lookup.get(space, uri) as Source | undefined;
+      if (here && !await taken(here, id)) return here;
       // The same id first: that is certain. A place it left may by now hold the remains of another
       // source that was deleted there, which is not it.
-      const same = byId.get(id) as Source | undefined;
+      const same = await byId.get(id) as Source | undefined;
       let was = same && same.uri === uri ? same : undefined;
       if (!was)
         for (const origin of earlier.get(id) ?? []) {
-          if (origin === space || other.get(...(named ? [origin, uri, id, origin, uri, id] : [origin, uri, id]))) continue;
-          const there = lookup.get(origin, uri) as Source | undefined;
-          if (there && !there.deleted_at && !taken(there, id)) { was = there; break; }
+          if (origin === space || await other.get(...(named ? [origin, uri, id, origin, uri, id] : [origin, uri, id]))) continue;
+          const there = await lookup.get(origin, uri) as Source | undefined;
+          if (there && !there.deleted_at && !await taken(there, id)) { was = there; break; }
         }
       if (was && !was.deleted_at) prepared.moves.push({ id: was.id, to: space });
       return was;
     };
-    for (const s of all<Source>(remote, "select * from sources")) {
-      const have = find(s.id, s.space_id, s.uri);
+    for (const s of await all<Source>(remote, "select * from sources")) {
+      const have = await find(s.id, s.space_id, s.uri);
       prepared.ids.set(s.id, have?.id ?? s.id);
       // Single messages deleted here on purpose do not come back with their copy of the chat.
-      if (s.kind === "chat" && !s.deleted_at) s.text = coverBlocked({ db: local }, s.space_id, s.text);
+      if (s.kind === "chat" && !s.deleted_at) s.text = await coverBlocked({ db: local }, s.space_id, s.text);
       if (have && !have.deleted_at && !s.deleted_at && (s.kind === "chat" || s.kind === "conversation")) {
         const remoteId = s.id;
         const merged = joinChat(have.text, s.text);
@@ -405,24 +405,24 @@ export function prepareData(local: DatabaseSync, databasePath: string, paths: Ma
     // A move does not change a source's own time, so a moved one is among these: its place here follows
     // in the merge (pull.ts).
     if (named)
-      for (const k of all<{ id: string; space_id: string; uri: string }>(remote, "select id, space_id, uri from pull_source_keys")) {
+      for (const k of await all<{ id: string; space_id: string; uri: string }>(remote, "select id, space_id, uri from pull_source_keys")) {
         if (prepared.ids.has(k.id)) continue;
-        const have = find(k.id, k.space_id, k.uri);
+        const have = await find(k.id, k.space_id, k.uri);
         prepared.ids.set(k.id, have?.id ?? k.id);
       }
 
-    prepareEntries(local, remote, prepared);
+    await prepareEntries(local, remote, prepared);
 
     // Line-bearing structured records need the mapping from the remote chat before its id changes.
     for (const name of ["lark_messages", "source_notes"])
-      for (const row of all<Row>(remote, `select rowid as _rowid, * from ${name} where source_id is not null`)) {
+      for (const row of await all<Row>(remote, `select rowid as _rowid, * from ${name} where source_id is not null`)) {
         const map = prepared.lines.get(row.source_id as string);
         if (!map) continue;
         if (name === "lark_messages" && row.line)
-          run(remote, `update ${name} set line = ?, sync_updated_at = sync_updated_at where rowid = ?`, map[Number(row.line) - 1] ?? row.line, row._rowid);
+          await run(remote, `update ${name} set line = ?, sync_updated_at = sync_updated_at where rowid = ?`, map[Number(row.line) - 1] ?? row.line, row._rowid);
         if (name === "source_notes" && row.line_start) {
           const [a, b] = mapRange(map, Number(row.line_start), Number(row.line_end ?? row.line_start));
-          run(remote, `update ${name} set line_start = ?, line_end = ? where rowid = ?`, a, b, row._rowid);
+          await run(remote, `update ${name} set line_start = ?, line_end = ? where rowid = ?`, a, b, row._rowid);
         }
       }
 
@@ -434,9 +434,9 @@ export function prepareData(local: DatabaseSync, databasePath: string, paths: Ma
     }
     for (const s of prepared.sources) s.meta = JSON.stringify(rewrite(JSON.parse(String(s.meta))));
     for (const t of pullTables) {
-      const fields = columns(remote, t.name).filter((c) => !["id", "sync_key", "sync_updated_at"].includes(c) && !(t.name === "source_entries" && c === "source_id"));
+      const fields = (await columns(remote, t.name)).filter((c) => !["id", "sync_key", "sync_updated_at"].includes(c) && !(t.name === "source_entries" && c === "source_id"));
       if (!fields.length) continue;
-      for (const row of paged(remote, t.name, fields.map((c) => `"${c.replaceAll('"', '""')}"`).join(","))) {
+      for await (const row of paged(remote, t.name, fields.map((c) => `"${c.replaceAll('"', '""')}"`).join(","))) {
         const changes: [string, SQLInputValue][] = [];
         for (const c of fields) {
           const v = row[c];
@@ -447,13 +447,13 @@ export function prepareData(local: DatabaseSync, databasePath: string, paths: Ma
           catch { next = rewrite(v) as string; }
           if (next !== v) changes.push([c, next]);
         }
-        if (changes.length) run(remote, `update ${t.name} set ${changes.map(([c]) => `"${c.replaceAll('"', '""')}" = ?`).join(",")} where rowid = ?`, ...changes.map(([, v]) => v), row._rowid);
+        if (changes.length) await run(remote, `update ${t.name} set ${changes.map(([c]) => `"${c.replaceAll('"', '""')}" = ?`).join(",")} where rowid = ?`, ...changes.map(([, v]) => v), row._rowid);
       }
     }
 
     const idMaps = new Map<string, Map<number, number>>();
     for (const t of pullTables.filter((t) => t.integer)) {
-      let next = Number((one(local, `select coalesce(max(id), 0) n from ${t.name}`) as { n: number }).n);
+      let next = Number((await one(local, `select coalesce(max(id), 0) n from ${t.name}`) as { n: number }).n);
       const idMap = new Map<number, number>();
       idMaps.set(t.name, idMap);
       // One lookup after another, each by an index: the row with the same sync key (the index on it
@@ -465,41 +465,41 @@ export function prepareData(local: DatabaseSync, databasePath: string, paths: Ma
       const paired = stmt(local, "select local_key from pull_aliases where table_name = ? and remote_key = ?");
       const natural = t.natural!.length === 1 && t.natural![0] === "sync_key" ? null : stmt(local, `select id, sync_key from ${t.name} where ${t.natural!.map((k) => `${k} is ?`).join(" and ")} limit 1`);
       const renumber = stmt(remote, `update ${t.name} set id = ?, sync_key = ? where id = ?`);
-      for (const row of all<Row>(remote, `select * from ${t.name} order by id`)) {
+      for (const row of await all<Row>(remote, `select * from ${t.name} order by id`)) {
         const key = String(row.sync_key ?? "");
-        let have = (key ? bySync.get(key) : undefined) as { id: number; sync_key: string } | undefined;
+        let have = (key ? await bySync.get(key) : undefined) as { id: number; sync_key: string } | undefined;
         if (!have && key) {
-          const local_key = (paired.get(t.name, key) as { local_key: string } | undefined)?.local_key;
-          if (local_key) have = bySync.get(local_key) as typeof have;
+          const local_key = (await paired.get(t.name, key) as { local_key: string } | undefined)?.local_key;
+          if (local_key) have = await bySync.get(local_key) as typeof have;
         }
-        have ??= natural?.get(...t.natural!.map((k) => row[k] as SQLInputValue)) as typeof have;
+        have ??= await natural?.get(...t.natural!.map((k) => row[k] as SQLInputValue)) as typeof have;
         if (have && have.sync_key !== row.sync_key) prepared.aliases.push([t.name, row.sync_key as string, have.sync_key]);
         const id = have?.id ?? ++next;
         idMap.set(Number(row.id), id);
-        renumber.run(-Number(row.id), have?.sync_key ?? (row.sync_key as string), row.id as number);
+        await renumber.run(-Number(row.id), have?.sync_key ?? (row.sync_key as string), row.id as number);
       }
       const settle = stmt(remote, `update ${t.name} set id = ? where id = ?`);
-      for (const [from, to] of idMap) settle.run(to, -from);
+      for (const [from, to] of idMap) await settle.run(to, -from);
       if (t.name === "code_tasks") {
         // A finding's task, and a task's findings (already renumbered above), in local ids.
-        for (const row of all<Row>(remote, "select id, task_id from review_findings where task_id is not null"))
-          run(remote, "update review_findings set task_id = ? where id = ?", idMap.get(Number(row.task_id)) ?? null, row.id);
+        for (const row of await all<Row>(remote, "select id, task_id from review_findings where task_id is not null"))
+          await run(remote, "update review_findings set task_id = ? where id = ?", idMap.get(Number(row.task_id)) ?? null, row.id);
         const findings = idMaps.get("review_findings") ?? new Map<number, number>();
-        for (const row of all<Row>(remote, "select id, origin from code_tasks")) {
+        for (const row of await all<Row>(remote, "select id, origin from code_tasks")) {
           const origin = JSON.parse(String(row.origin ?? "{}")) as { findings?: number[] };
           if (!origin.findings?.length) continue;
-          run(remote, "update code_tasks set origin = ? where id = ?", JSON.stringify({ ...origin, findings: origin.findings.map((f) => findings.get(f) ?? f) }), row.id);
+          await run(remote, "update code_tasks set origin = ? where id = ?", JSON.stringify({ ...origin, findings: origin.findings.map((f) => findings.get(f) ?? f) }), row.id);
         }
       }
       if (t.name === "review_findings") {
         // Lesson evidence travels with curated space settings; finding ids are device-local integers.
-        for (const row of all<Row>(remote, "select id, evidence from repo_lessons")) {
+        for (const row of await all<Row>(remote, "select id, evidence from repo_lessons")) {
           const evidence = JSON.parse(String(row.evidence)) as { finding?: number }[];
           for (const e of evidence) if (e.finding != null) e.finding = idMap.get(e.finding) ?? e.finding;
-          run(remote, "update repo_lessons set evidence=? where id=?", JSON.stringify(evidence), row.id);
+          await run(remote, "update repo_lessons set evidence=? where id=?", JSON.stringify(evidence), row.id);
         }
-        for (const row of all<Row>(remote, "select id, merged_into from review_findings where merged_into is not null"))
-          run(remote, "update review_findings set merged_into = ? where id = ?", idMap.get(Number(row.merged_into)) ?? null, row.id);
+        for (const row of await all<Row>(remote, "select id, merged_into from review_findings where merged_into is not null"))
+          await run(remote, "update review_findings set merged_into = ? where id = ?", idMap.get(Number(row.merged_into)) ?? null, row.id);
         // These are actionable numeric references, unlike the historical prose in reports.
         const remap = (v: unknown, key = ""): unknown => {
           if (typeof v === "number" && ["findingId", "findingIds", "into"].includes(key)) return idMap.get(v) ?? v;
@@ -511,13 +511,13 @@ export function prepareData(local: DatabaseSync, databasePath: string, paths: Ma
           return v;
         };
         for (const table of ["runs", "asks", "run_events"]) {
-          const fields = columns(remote, table).filter((c) => ["input", "output", "context", "args", "data"].includes(c));
-          for (const row of paged(remote, table, fields.join(",")))
+          const fields = (await columns(remote, table)).filter((c) => ["input", "output", "context", "args", "data"].includes(c));
+          for await (const row of paged(remote, table, fields.join(",")))
             for (const field of fields) {
               if (typeof row[field] !== "string") continue;
               try {
                 const value = JSON.stringify(remap(JSON.parse(row[field] as string)));
-                if (value !== row[field]) run(remote, `update ${table} set ${field} = ? where rowid = ?`, value, row._rowid);
+                if (value !== row[field]) await run(remote, `update ${table} set ${field} = ? where rowid = ?`, value, row._rowid);
               } catch { /* Plain historical text has no actionable numeric references. */ }
             }
         }

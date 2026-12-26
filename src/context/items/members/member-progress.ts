@@ -31,27 +31,27 @@ export const isTeamAsk = (c: { teamLineId?: unknown; nudge?: unknown }) => !!(c.
 const COOL = (itemId: string, userId: string) => `member_progress_unable:${itemId}:${userId}`;
 
 /** The person, by omem id or exact name. */
-function memberOf(app: App, who: string): User | null {
-  return findUser(app, who) ?? listUsers(app).find((u) => u.name === who.trim()) ?? null;
+async function memberOf(app: App, who: string): Promise<User | null> {
+  return await findUser(app, who) ?? (await listUsers(app)).find((u) => u.name === who.trim()) ?? null;
 }
 
 /** Whether this person may be asked about this item, and where they open it; throws why not. */
-export function checkProgressAsk(app: App, itemId: string, who: string): { item: Item; member: User; link: string } {
-  const item = one(app.db, "select 1 from items where id = ?", itemId) ? getItem(app, itemId) : null;
+export async function checkProgressAsk(app: App, itemId: string, who: string): Promise<{ item: Item; member: User; link: string }> {
+  const item = await one(app.db, "select 1 from items where id = ?", itemId) ? await getItem(app, itemId) : null;
   if (!item) throw new HttpError(404, `没有这件事项：${itemId}`);
   if (item.userId !== OWNER) throw new HttpError(403, "只能问本人自己的线或事项的进展");
   if (isClosed(item.status) || item.status === "candidate") throw new HttpError(409, "这件事已经结束了（或还只是候选），不用再问进展");
-  const member = memberOf(app, who);
+  const member = await memberOf(app, who);
   if (!member || member.id === OWNER) throw new HttpError(400, `没有这个成员：${who}（写 omem 用户的 id 或名字）`);
   if (member.disabledAt || member.status !== "active" || member.kind !== "person") throw new HttpError(400, `${member.name} 现在不能用 omem`);
   if (member.role === "observer") throw new HttpError(403, `${member.name} 是只读的观察者，不能回答进展`);
   // They read it on the work page (the line, item by item), or as an item they may read.
-  const sees = changeFilter(app, viewerOf(app, member.id));
-  const onLine = sees(item.id);
-  if (!onLine && !itemAccess(app, member.id, item, "read")) {
+  const sees = changeFilter(app, await viewerOf(app, member.id));
+  const onLine = await sees(item.id);
+  if (!onLine && !await itemAccess(app, member.id, item, "read")) {
     // The line it hangs under may be theirs to read: ask about that instead.
-    const root = rootOf(app, item.id);
-    const line = root !== item.id && sees(root) ? getItem(app, root) : null;
+    const root = await rootOf(app, item.id);
+    const line = root !== item.id && await sees(root) ? await getItem(app, root) : null;
     throw new HttpError(403, line
       ? `${member.name} 读不到「${item.title}」，但看得到它所在的线「${line.title}」（${line.id}）：改问这条线，问题里说清是哪一部分`
       : `${member.name} 读不到「${item.title}」：先让 ta 能读这件事所在的空间`);
@@ -60,29 +60,29 @@ export function checkProgressAsk(app: App, itemId: string, who: string): { item:
 }
 
 /** When they last said they cannot say now, if within the cooldown. */
-export function unableSince(app: App, itemId: string, userId: string, at = Date.now()) {
-  const v = one<{ value: string }>(app.db, "select value from kv where key = ?", COOL(itemId, userId))?.value;
+export async function unableSince(app: App, itemId: string, userId: string, at = Date.now()) {
+  const v = (await one<{ value: string }>(app.db, "select value from kv where key = ?", COOL(itemId, userId)))?.value;
   return v && at - Date.parse(v) < PROGRESS_COOLDOWN_MS ? v : null;
 }
 
-const questionText = (app: App, item: Item, question: string, link: string, by: string) =>
-  `「${item.title}」的进展：${question.trim()}\n\n[打开这件事](${link})\n\n你的回答会原样记到这件事上，并告诉${displayName(app, by)}。`;
+const questionText = async (app: App, item: Item, question: string, link: string, by: string) =>
+  `「${item.title}」的进展：${question.trim()}\n\n[打开这件事](${link})\n\n你的回答会原样记到这件事上，并告诉${await displayName(app, by)}。`;
 
 /** 提问归收件人。发起运行可能对他不可见，只在上下文里记来源。 */
-export function createProgressAsk(app: App, itemId: string, userId: string, question: string, context: Record<string, unknown>) {
-  return createAsk(app, {
+export async function createProgressAsk(app: App, itemId: string, userId: string, question: string, context: Record<string, unknown>) {
+  return (await createAsk(app, {
     runId: null, conversationId: null, userId, question, options: [{ label: UNABLE_OPTION }], allowText: true,
     context: { handler: PROGRESS_HANDLER, progressItem: itemId, ...context },
-  }).id;
+  })).id;
 }
 
 /** Ask (or ask again, revising the open question). Checked first; the caller decided it may be sent now. */
 export async function askMemberProgress(app: App, input: { itemId: string; member: string; question: string; runId?: string | null; by: string }) {
-  const { item, member, link } = checkProgressAsk(app, input.itemId, input.member);
-  const since = unableSince(app, item.id, member.id);
+  const { item, member, link } = await checkProgressAsk(app, input.itemId, input.member);
+  const since = await unableSince(app, item.id, member.id);
   if (since) throw new HttpError(409, `${member.name} 在 ${since.slice(0, 10)} 说了现在说不了，${PROGRESS_COOLDOWN_MS / 86_400_000} 天内不再问同一件事`);
-  const text = questionText(app, item, input.question, link, input.by);
-  const open = one<{ id: string }>(app.db, `select id from asks where status = 'pending' and user_id = ? and json_extract(context, '$.handler') = ?
+  const text = await questionText(app, item, input.question, link, input.by);
+  const open = await one<{ id: string }>(app.db, `select id from asks where status = 'pending' and user_id = ? and json_extract(context, '$.handler') = ?
     and json_extract(context, '$.progressItem') = ? order by created_at desc limit 1`, member.id, PROGRESS_HANDLER, item.id);
   let askId: string, updated = false;
   if (open) {
@@ -90,33 +90,33 @@ export async function askMemberProgress(app: App, input: { itemId: string; membe
     askId = open.id;
     updated = true;
   } else {
-    askId = createProgressAsk(app, item.id, member.id, text, { askedBy: input.by, toName: member.name, fromRun: input.runId ?? null });
+    askId = await createProgressAsk(app, item.id, member.id, text, { askedBy: input.by, toName: member.name, fromRun: input.runId ?? null });
   }
-  audit(app, input.by, "member-progress.ask", member.id, { itemId: item.id, askId, updated, runId: input.runId ?? null, question: truncate(input.question, 300) });
+  await audit(app, input.by, "member-progress.ask", member.id, { itemId: item.id, askId, updated, runId: input.runId ?? null, question: truncate(input.question, 300) });
   return { askId, updated, member: { id: member.id, name: member.name }, item: { id: item.id, title: item.title } };
 }
 
 registerAskHandler(PROGRESS_HANDLER, async (app, ask, ctx) => {
   const itemId = String(ctx.progressItem ?? "");
-  if (!one(app.db, "select 1 from items where id = ?", itemId)) return;
-  const item = getItem(app, itemId);
-  const who = userName(app, ask.userId);
+  if (!await one(app.db, "select 1 from items where id = ?", itemId)) return;
+  const item = await getItem(app, itemId);
+  const who = await userName(app, ask.userId);
   const team = isTeamAsk(ctx);
   const said = team && ask.choice === null ? ask.answer! : ask.answer?.replace(new RegExp(`^${UNABLE_OPTION}：?`), "").trim() ?? "";
   const asker = typeof ctx.askedBy === "string" ? ctx.askedBy : OWNER;
   if ((ask.choice === 0 && !said) || (team && said === UNABLE_OPTION)) {
-    setKv(app.db, COOL(item.id, ask.userId), now());
-    addItemEvent(app, item.id, "note", `问了${who}进展，${who}说现在说不了`, team ? "host" : "user");
+    await setKv(app.db, COOL(item.id, ask.userId), now());
+    await addItemEvent(app, item.id, "note", `问了${who}进展，${who}说现在说不了`, team ? "host" : "user");
     if (team) return;
-    notify(app, { userId: asker, title: `${who}现在说不了「${truncate(item.title, 30)}」的进展`, body: `${PROGRESS_COOLDOWN_MS / 86_400_000} 天内不再问 ta 这件事。`, urgency: "later", link: `#/work/${item.id}` });
+    await notify(app, { userId: asker, title: `${who}现在说不了「${truncate(item.title, 30)}」的进展`, body: `${PROGRESS_COOLDOWN_MS / 86_400_000} 天内不再问 ta 这件事。`, urgency: "later", link: `#/work/${item.id}` });
     return;
   }
-  run(app.db, "delete from kv where key = ?", COOL(item.id, ask.userId));
+  await run(app.db, "delete from kv where key = ?", COOL(item.id, ask.userId));
   // The answer word for word, once: keyed by this question.
-  recordChange(app, { itemId: item.id, type: "info", origin: "member", source: `ask:${ask.id}`,
+  await recordChange(app, { itemId: item.id, type: "info", origin: "member", source: `ask:${ask.id}`,
     summary: `${who}${ctx.together ? "（一起回答的）" : ""}：${said}`, detail: said, runId: null });
   if (team) return; // 共同的线由 tellLineChanges 汇总通知，别的回答就在那个群里。
-  notify(app, { userId: asker, title: `${who}回了「${truncate(item.title, 30)}」的进展`, body: truncate(said, 1500), urgency: "later", link: `#/work/${item.id}` });
+  await notify(app, { userId: asker, title: `${who}回了「${truncate(item.title, 30)}」的进展`, body: truncate(said, 1500), urgency: "later", link: `#/work/${item.id}` });
 }, (_app, ask, _ctx, by) => {
   if (by !== ask.userId) throw new HttpError(403, "只有被问的人能回答");
 });

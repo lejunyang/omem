@@ -58,8 +58,8 @@ it("模块贡献的权限只显示获准字段且保留按字段编辑", () => {
 
 it("关闭模块时不解析畸形原值；保存其他设置保持原样，恢复启用后必须校验", async () => {
   const value = { enabled: "invalid", future: { data: ["保留"] }, mentions: { enabled: false } };
-  const home = testHome({ modules: { disabled: ["lark"] }, lark: value });
-  const app = testApp(home);
+  const home = await testHome({ modules: { disabled: ["lark"] }, lark: value });
+  const app = await testApp(home);
   const server = await startServer(app, { port: 0, quiet: true });
   try {
     expect(app.config.mentions.enabled).toBe(false);
@@ -99,8 +99,8 @@ it("没被核心按字段拆开的模块设置仍走模块的路径：Telegram �
   expect(() => settingsPatch(configSchema.parse({}), { telegram: { enabled: true } })).toThrow("模块已关闭：telegram");
 });
 
-it("测试助手在模块关闭时补全默认值并保持可写配置引用", () => {
-  const app = testApp(testHome({ modules: { disabled: ["lark"] } }));
+it("测试助手在模块关闭时补全默认值并保持可写配置引用", async () => {
+  const app = await testApp(await testHome({ modules: { disabled: ["lark"] } }));
   try {
     syncModules(app.config);
     const raw = app.config as unknown as Record<string, unknown>;

@@ -9,13 +9,13 @@ import { fakeEmbedder, testApp } from "../../helpers.ts";
 afterEach(() => setEmbedderForTests(null));
 
 it("shows the same chat captured into two spaces once, naming the other copy", async () => {
-  const app = testApp();
-  createSpace(app, { id: "proj-a", name: "项目 A" });
-  createSpace(app, { id: "proj-b", name: "项目 B" });
+  const app = await testApp();
+  await createSpace(app, { id: "proj-a", name: "项目 A" });
+  await createSpace(app, { id: "proj-b", name: "项目 B" });
   // Two people's copies of one group: same origin, read at different times, so not the same text.
-  const a = upsertSource(app, { spaceId: "proj-a", kind: "chat", uri: "lark:oc_refund", title: "退款群", text: "小王：退款审批改成两级\n小李：收到" });
-  const b = upsertSource(app, { spaceId: "proj-b", kind: "chat", uri: "lark:oc_refund", title: "退款群", text: "小王：退款审批改成两级\n小李：收到\n小王：周三上线" });
-  const other = upsertSource(app, { spaceId: "proj-b", kind: "note", uri: "note-1", title: "笔记", text: "退款审批的规则另记一份" });
+  const a = await upsertSource(app, { spaceId: "proj-a", kind: "chat", uri: "lark:oc_refund", title: "退款群", text: "小王：退款审批改成两级\n小李：收到" });
+  const b = await upsertSource(app, { spaceId: "proj-b", kind: "chat", uri: "lark:oc_refund", title: "退款群", text: "小王：退款审批改成两级\n小李：收到\n小王：周三上线" });
+  const other = await upsertSource(app, { spaceId: "proj-b", kind: "note", uri: "note-1", title: "笔记", text: "退款审批的规则另记一份" });
   const hits = (await search(app, "退款审批", { userId: "owner", spaces: ["proj-a", "proj-b"] })).filter((h) => h.type === "chunk");
   const ids = hits.map((h) => h.sourceId);
   expect(ids.filter((id) => id === a.id || id === b.id)).toHaveLength(1);
@@ -34,29 +34,29 @@ it("shows the same chat captured into two spaces once, naming the other copy", a
 });
 
 it("embeds identical text once, in a batch or after", async () => {
-  const app = testApp();
+  const app = await testApp();
   app.config.embeddings.provider = "local";
   const base = fakeEmbedder();
   let embedded = 0;
   setEmbedderForTests({ id: base.id, async embed(texts) { embedded += texts.length; return base.embed(texts); } });
-  createSpace(app, { id: "proj-a", name: "项目 A" });
-  createSpace(app, { id: "proj-b", name: "项目 B" });
-  createSpace(app, { id: "proj-c", name: "项目 C" });
+  await createSpace(app, { id: "proj-a", name: "项目 A" });
+  await createSpace(app, { id: "proj-b", name: "项目 B" });
+  await createSpace(app, { id: "proj-c", name: "项目 C" });
   const doc = { kind: "doc" as const, uri: "https://tenant.larkoffice.com/docx/D1", title: "《差旅报销制度》", text: "出差住宿按城市分三档报销。" };
-  upsertSource(app, { ...doc, spaceId: "proj-a" });
-  upsertSource(app, { ...doc, spaceId: "proj-b" });
+  await upsertSource(app, { ...doc, spaceId: "proj-a" });
+  await upsertSource(app, { ...doc, spaceId: "proj-b" });
   while (await embedPending(app)) {}
   expect(embedded).toBe(1);
   // A third copy later: its vector is copied from the others.
-  upsertSource(app, { ...doc, spaceId: "proj-c" });
+  await upsertSource(app, { ...doc, spaceId: "proj-c" });
   // Same text under another title is another input: embedded on its own.
-  upsertSource(app, { ...doc, spaceId: "proj-c", uri: "note-2", kind: "note", title: "笔记" });
+  await upsertSource(app, { ...doc, spaceId: "proj-c", uri: "note-2", kind: "note", title: "笔记" });
   while (await embedPending(app)) {}
   expect(embedded).toBe(2);
-  const vecs = all<{ embedding: Uint8Array }>(app.db, "select embedding from chunks where title = ?", doc.title).map((r) => Buffer.from(r.embedding).toString("base64"));
+  const vecs = (await all<{ embedding: Uint8Array }>(app.db, "select embedding from chunks where title = ?", doc.title)).map((r) => Buffer.from(r.embedding).toString("base64"));
   expect(vecs).toHaveLength(3);
   expect(new Set(vecs).size).toBe(1);
-  expect(one<{ n: number }>(app.db, "select count(*) n from chunks where embedding is null")!.n).toBe(0);
+  expect((await one<{ n: number }>(app.db, "select count(*) n from chunks where embedding is null"))!.n).toBe(0);
   app.db.close();
 });
 

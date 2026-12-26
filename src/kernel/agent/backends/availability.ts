@@ -15,11 +15,11 @@ export function forgetAvailability() {
   available.clear();
 }
 /** Without an App this only checks the installation. A live check needs an account. */
-export function backendAvailable(profile: AgentProfile, home: string, ...account: [] | [app: App, userId: string]) {
+export async function backendAvailable(profile: AgentProfile, home: string, ...account: [] | [app: App, userId: string]) {
   if (profile.transport === "doubao") {
     if (!account.length) return doubaoTokenExists(home);
     const [app, userId] = account;
-    return !!doubaoTokenSource(app, userId, profile);
+    return !!await doubaoTokenSource(app, userId, profile);
   }
   // Whether the device still answers is the run's to find out; unpaired, it is gone.
   // One reached only over the connection it keeps here is there while that connection is.
@@ -27,7 +27,7 @@ export function backendAvailable(profile: AgentProfile, home: string, ...account
     const p = pairedIn(home).find((x) => x.id === profile.peer!.id);
     return !!p && (!backOnly(p) || backOnline(home, p.id));
   }
-  if (pluginBackendStatus(profile)?.memberModelSource && (!account.length || !sourceBackendEnabled(account[0],profile.source??profile.id))) return false;
+  if (pluginBackendStatus(profile)?.memberModelSource && (!account.length || !await sourceBackendEnabled(account[0],profile.source??profile.id))) return false;
   if (pluginBackendStatus(profile)?.available === false) return false;
   if (profile.keyRef && !keyOf(profile.keyRef, home)) return false;
   if (!available.has(profile.command)) available.set(profile.command, commandExists(profile.command));

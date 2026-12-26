@@ -20,7 +20,7 @@ const cli = vi.fn(async (args: string[]) => {
 });
 
 it.each(["oc_demo", "oc_single", "oc_closed", "oc_noname", "oc_outside", "oc_gone", "om_topic"])("绑群时读 %s：经扩展点和原来直接调 readChat 的结果、报错和 lark-cli 调用相同", async chat => {
-  const app = testApp();
+  const app = await testApp();
   setLarkCliForTests(cli);
   try {
     const settle = (p: Promise<string>) => p.then(name => ({ name }), (e: Error) => ({ error: e.message }));
@@ -34,17 +34,17 @@ it.each(["oc_demo", "oc_single", "oc_closed", "oc_noname", "oc_outside", "oc_gon
 });
 
 it("只有这台机器的主人能经扩展点读群", async () => {
-  const app = testApp();
+  const app = await testApp();
   setLarkCliForTests(cli);
   try {
     cli.mockClear();
-    const member = createUser(app, { name: "小王" });
+    const member = await createUser(app, { name: "小王" });
     await expect(situationChats("lark")!.readChat(app, member.id, "oc_demo")).rejects.toThrow("只有这台机器的主人能操作");
     expect(cli).not.toHaveBeenCalled();
   } finally { app.db.close(); }
 });
 
-it("飞书模块关着时没有读群的处理者", () => {
-  const app = testApp(testHome({ modules: { disabled: ["lark"] } }));
+it("飞书模块关着时没有读群的处理者", async () => {
+  const app = await testApp(await testHome({ modules: { disabled: ["lark"] } }));
   try { expect(situationChats("lark")).toBeNull(); } finally { app.db.close(); }
 });

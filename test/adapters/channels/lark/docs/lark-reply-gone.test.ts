@@ -37,19 +37,19 @@ afterEach(() => {
 });
 
 async function setup(gone: string[]) {
-  const app = testApp();
+  const app = await testApp();
   testLarkConfig(app).ownerOpenId = "ou_owner";
-  run(app.db, "insert into kv(key,value) values('lark_owner_chat','oc_dm')");
+  await run(app.db, "insert into kv(key,value) values('lark_owner_chat','oc_dm')");
   const posts: Post[] = [];
   await setupLarkBot(app, "main", fakeClient(posts, new Set(gone)));
   // 小王 asked in a topic of the team chat; the topic's root is someone else's message.
-  run(app.db, "insert into lark_people(email,name,cli_open_id,bot_open_id,user_id,updated_at) values(null,'小王','ou_cli_wang','ou_wang','u_wang',?)", new Date().toISOString());
+  await run(app.db, "insert into lark_people(email,name,cli_open_id,bot_open_id,user_id,updated_at) values(null,'小王','ou_cli_wang','ou_wang','u_wang',?)", new Date().toISOString());
   const msg = (id: string, parent: string | null, sender: string, ms: number) =>
     run(app.db, "insert into lark_messages(message_id,chat_id,thread_id,parent_id,sender_id,sender_name,sender_kind,msg_type,content,create_ms) values(?,?,?,?,?,?,?,?,?,?)",
       id, "oc_team", "omt_1", parent, sender, "", "user", "text", "", ms);
-  msg("om_root", null, "ou_lin", 1000);
-  msg("om_q", "om_root", "ou_wang", 2000);
-  run(app.db, "insert into runs(id,kind,space_id,status,title,input,created_at) values('r_ans','ask','personal','done','问','{}',?)", new Date().toISOString());
+  await msg("om_root", null, "ou_lin", 1000);
+  await msg("om_q", "om_root", "ou_wang", 2000);
+  await run(app.db, "insert into runs(id,kind,space_id,status,title,input,created_at) values('r_ans','ask','personal','done','问','{}',?)", new Date().toISOString());
   return { app, posts };
 }
 
@@ -61,7 +61,7 @@ describe("the message a reply quotes was recalled", () => {
     expect(posts[0]).toMatchObject({ to: "om_root", inThread: true });
     expect(posts[0].text).toContain("<at id=ou_wang></at>");
     expect(posts[0].text).toContain("配置写错了");
-    const ev = one<{ data: string }>(app.db, "select data from run_events where run_id = 'r_ans' and type = 'status'");
+    const ev = await one<{ data: string }>(app.db, "select data from run_events where run_id = 'r_ans' and type = 'status'");
     expect(JSON.parse(ev!.data).text).toBe("原消息已撤回，改为回复在话题里另一条消息下");
   });
 
@@ -75,7 +75,7 @@ describe("the message a reply quotes was recalled", () => {
 
   it("not in a topic: straight into the chat it was asked in", async () => {
     const { app, posts } = await setup(["om_plain"]);
-    run(app.db, "insert into lark_messages(message_id,chat_id,sender_id,sender_kind,create_ms) values('om_plain','oc_other','ou_wang','user',3000)");
+    await run(app.db, "insert into lark_messages(message_id,chat_id,sender_id,sender_kind,create_ms) values('om_plain','oc_other','ou_wang','user',3000)");
     await sendLark({ replyTo: "om_plain", inThread: false }, { text: "好的" });
     expect(posts).toEqual([expect.objectContaining({ to: "oc_other" })]);
     expect(posts[0].text).toContain('<at user_id=\\"ou_wang\\"></at> 好的');

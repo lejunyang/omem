@@ -8,7 +8,7 @@ import { beginNetworkAttempt, networkPoliciesView, networkProfile, networkReason
 import { candidateProfiles } from "../../../../src/kernel/agent/backends/choose-ai.ts";
 import { runRole } from "../../../../src/kernel/agent/run/runner.ts";
 import { createRun, addRunEvent, flushRunText, type RunContext } from "../../../../src/kernel/agent/run/runs.ts";
-import { all } from "../../../../src/core/db.ts";
+import { all, dbLater } from "../../../../src/core/db.ts";
 import { threadTurn, releaseAll } from "../../../../src/kernel/agent/session/sessions.ts";
 import { createThread, addMessage, threadMessages, getThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { recoverSessionCleanup, sessionCleanup } from "../../../../src/kernel/agent/session/session-cleanup.ts";
@@ -26,7 +26,7 @@ vi.mock("node:os", async (original) => {
   } };
 });
 const cleanups: (() => void | Promise<unknown>)[] = [];
-afterEach(async () => { releaseAll(); for (const f of cleanups.splice(0).reverse()) await f(); tunUp = true; dockerUp = false; vi.restoreAllMocks(); });
+afterEach(async () => { await releaseAll(); for (const f of cleanups.splice(0).reverse()) await f(); tunUp = true; dockerUp = false; vi.restoreAllMocks(); });
 async function listen(server: Server) {
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   cleanups.push(async () => { server.closeAllConnections(); await new Promise<void>((r) => server.close(() => r())); });
@@ -35,11 +35,11 @@ async function listen(server: Server) {
 async function fixture() {
   let body = "ip=203.0.113.10\nloc=JP\n", hits = 0;
   const url = await listen(createServer((_req, res) => { hits++; res.end(body); }));
-  const app = testApp();
-  cleanups.push(() => {
-    stopNetworkPolicies(app);
+  const app = await testApp();
+  cleanups.push(async () => {
+    await stopNetworkPolicies(app);
     // These tests drive live ACP text streams without the job scheduler's final flush.
-    for (const { id } of all<{ id: string }>(app.db, "select id from runs")) flushRunText(app, id);
+    for (const { id } of await all<{ id: string }>(app.db, "select id from runs")) await flushRunText(app, id);
     app.db.close();
   });
   const first = agentProfileSchema.parse({ id: "guarded", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_DELAY: "10000" } });
@@ -73,11 +73,11 @@ it("runs resumed together after a start all wait for the first probe, not only t
   await new Promise((r) => setTimeout(r, 20));
   const two = refreshForRun(app, 50);
   await two;
-  expect(networkReason(app, first)).toBeNull();
+  expect(await networkReason(app, first)).toBeNull();
   await one;
   expect(hits).toBe(1);
   // Later checks keep the short wait: an expired result does not hold a run for the first-check allowance.
-  expect(networkPoliciesView(app)[0].status).toBe("ready");
+  expect((await networkPoliciesView(app))[0].status).toBe("ready");
 });
 
 it("filters automatic candidates and never lets a named backend bypass country or IP requirements", async () => {
@@ -85,7 +85,7 @@ it("filters automatic candidates and never lets a named backend bypass country o
   body("ip=203.0.113.11\nloc=US\n");
   app.config.agents.routing.candidates = [{ profile: "guarded", when: "处理材料" }];
   await refreshNetworkPolicies(app);
-  expect(candidateProfiles(app, undefined, "owner")).toEqual([]);
+  expect(await candidateProfiles(app, undefined, "owner")).toEqual([]);
   await expect(beginNetworkAttempt(app, app.config.agents.profiles[0])).rejects.toThrow("当前地区 US");
   const r = await runRole(app, { role: "summarizer", spaceId: "personal", runId: null, task: "总结材料", execution: { profile: "guarded", source: "user", reason: "本轮指定" } });
   expect(r.profileId).toBe("spare");
@@ -93,12 +93,12 @@ it("filters automatic candidates and never lets a named backend bypass country o
   await expect(runRole(app, { role: "summarizer", spaceId: "personal", runId: null, task: "总结材料", execution: { profile: "guarded", source: "user", reason: "本轮指定" } })).rejects.toThrow("当前地区 US");
   policy.require.countries = [];
   await refreshNetworkPolicies(app, policy.id, true);
-  expect(networkReason(app, app.config.agents.profiles[0])).toContain("不在允许的 IP");
+  expect(await networkReason(app, app.config.agents.profiles[0])).toContain("不在允许的 IP");
   body("ip=203.0.113.10\nloc=JP\n");
   await refreshNetworkPolicies(app, policy.id, true);
-  expect(networkPoliciesView(app)[0].status).toBe("recovering");
+  expect((await networkPoliciesView(app))[0].status).toBe("recovering");
   await refreshNetworkPolicies(app, policy.id, true);
-  expect(networkReason(app, app.config.agents.profiles[0])).toBeNull();
+  expect(await networkReason(app, app.config.agents.profiles[0])).toBeNull();
 });
 
 it("invalidates a live successful cache on TUN loss and requires two recovery confirmations", async () => {
@@ -109,15 +109,15 @@ it("invalidates a live successful cache on TUN loss and requires two recovery co
   await pollNetworkPolicies(app);
   expect(attempt.signal.aborted).toBe(true);
   expect(attempt.signal.reason.name).toBe("NetworkUnavailableError");
-  expect(networkReason(app, first)).toMatch(/接口/);
+  expect(await networkReason(app, first)).toMatch(/接口/);
   expect(hits()).toBe(1);
   attempt.close();
   tunUp = true;
   await pollNetworkPolicies(app);
   await refreshNetworkPolicies(app, policy.id);
-  expect(networkPoliciesView(app)[0].status).toBe("recovering");
+  expect((await networkPoliciesView(app))[0].status).toBe("recovering");
   await refreshNetworkPolicies(app, policy.id, true);
-  expect(networkReason(app, first)).toBeNull();
+  expect(await networkReason(app, first)).toBeNull();
 });
 
 it("discards an in-flight old success after policy edits or TUN loss", async () => {
@@ -127,8 +127,8 @@ it("discards an in-flight old success after policy edits or TUN loss", async () 
   const pending = refreshNetworkPolicies(app);
   await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
   tunUp = false; await pollNetworkPolicies(app); finish!(); await pending;
-  expect(networkReason(app, first)).toMatch(/接口/);
-  expect(networkPoliciesView(app)[0].status).toBe("unavailable");
+  expect(await networkReason(app, first)).toMatch(/接口/);
+  expect((await networkPoliciesView(app))[0].status).toBe("unavailable");
 });
 
 it("keeps monitoring TUN while a periodic remote probe is stuck", async () => {
@@ -157,7 +157,7 @@ it("keeps running work through a container interface appearing and an edit of th
   await pollNetworkPolicies(app);
   await refreshNetworkPolicies(app);
   expect(attempt.signal.aborted).toBe(false);
-  expect(networkReason(app, first)).toBeNull();
+  expect(await networkReason(app, first)).toBeNull();
   attempt.close();
 });
 
@@ -169,12 +169,12 @@ it("uses the configured proxy and fails closed when its port disappears", async 
   policy.probe.url = "http://egress.example.test/identity";
   await refreshNetworkPolicies(app);
   expect(paths).toEqual([policy.probe.url]);
-  expect(networkProfile(app, first).env.https_proxy).toBe(policy.connection.url);
+  expect((await networkProfile(app, first)).env.https_proxy).toBe(policy.connection.url);
   const attempt = await beginNetworkAttempt(app, first);
   proxy.closeAllConnections(); await new Promise<void>((r) => proxy.close(() => r()));
   await pollNetworkPolicies(app);
   expect(attempt.signal.aborted).toBe(true); attempt.close();
-  expect(networkReason(app, first)).toMatch(/代理端口/);
+  expect(await networkReason(app, first)).toMatch(/代理端口/);
 });
 
 it("uses HTTPS CONNECT without bypassing a rejecting proxy", async () => {
@@ -185,7 +185,7 @@ it("uses HTTPS CONNECT without bypassing a rejecting proxy", async () => {
   policy.probe.url = "https://egress.example.test/trace";
   await refreshNetworkPolicies(app);
   expect(authority).toBe("egress.example.test:443");
-  expect(networkReason(app, first)).toContain("代理连接失败：HTTP 403");
+  expect(await networkReason(app, first)).toContain("代理连接失败：HTTP 403");
 });
 
 it("supports JSON fields, rejects malformed identity, and normalizes IPv6 allowlists", async () => {
@@ -193,10 +193,10 @@ it("supports JSON fields, rejects malformed identity, and normalizes IPv6 allowl
   policy.probe.format = "json"; policy.probe.countryField = "location.code";
   policy.require.ips = ["2001:db8:0:0:0:0:0:1"];
   body(JSON.stringify({ ip: "2001:db8::1", location: { code: "jp" } }));
-  await refreshNetworkPolicies(app); expect(networkReason(app, first)).toBeNull();
+  await refreshNetworkPolicies(app); expect(await networkReason(app, first)).toBeNull();
   body("<html>not an identity</html>");
   await refreshNetworkPolicies(app, policy.id, true);
-  expect(networkReason(app, first)).not.toBeNull();
+  expect(await networkReason(app, first)).not.toBeNull();
 });
 
 it("checks the same IPv6 target through the declared proxy and stops on a confirmed country mismatch", async () => {
@@ -211,15 +211,15 @@ it("checks the same IPv6 target through the declared proxy and stops on a confir
   policy.probe.url = "http://egress.example.test/trace"; policy.require.ips = []; policy.ipv6.enabled = true;
   const lookup = vi.spyOn(Resolver.prototype, "resolve6").mockResolvedValue([{ address: "2001:db8::10", ttl: 300 }] as never);
   const attempt = await beginNetworkAttempt(app, first);
-  expect(networkPoliciesView(app)[0].ipv6?.observations[0].ip).toBe("2001:db8::20");
+  expect((await networkPoliciesView(app))[0].ipv6?.observations[0].ip).toBe("2001:db8::20");
   country = "CN";
   await refreshNetworkPolicies(app, policy.id, true);
   expect(paths).toEqual([policy.probe.url, "http://[2001:db8::10]/trace", policy.probe.url, "http://[2001:db8::10]/trace"]);
   expect(hosts).toEqual(Array(4).fill("egress.example.test"));
   expect(lookup).toHaveBeenCalledTimes(1);
   expect(attempt.signal.aborted).toBe(true); attempt.close();
-  expect(networkReason(app, first)).toContain("IPv6 目标路径出口");
-  expect(networkReason(app, first)).toContain("CN");
+  expect(await networkReason(app, first)).toContain("IPv6 目标路径出口");
+  expect(await networkReason(app, first)).toContain("CN");
 });
 
 it.each(["no-aaaa", "unreachable", "unknown-country"])("allows a verified default exit when IPv6 is uncertain (%s)", async (mode) => {
@@ -233,9 +233,9 @@ it.each(["no-aaaa", "unreachable", "unknown-country"])("allows a verified defaul
   policy.probe.url = `http://${mode}.example.test/trace`; policy.require.ips = []; policy.ipv6.enabled = true;
   vi.spyOn(Resolver.prototype, "resolve6").mockResolvedValue((mode === "no-aaaa" ? [] : [{ address: "2001:db8::10", ttl: 0 }]) as never);
   const attempt = await beginNetworkAttempt(app, first);
-  expect(networkReason(app, first)).toBeNull();
+  expect(await networkReason(app, first)).toBeNull();
   expect(attempt.signal.aborted).toBe(false); attempt.close();
-  expect(networkPoliciesView(app)[0].ipv6?.status).toBe(mode === "unknown-country" ? "observed" : "unknown");
+  expect((await networkPoliciesView(app))[0].ipv6?.status).toBe(mode === "unknown-country" ? "observed" : "unknown");
 });
 
 it("reports DNS config risks without gating execution and invalidates its cached check after file changes", async () => {
@@ -244,7 +244,7 @@ it("reports DNS config risks without gating execution and invalidates its cached
   writeFileSync(config, "ipv6: false\ndns:\n  enable: true\n  ipv6: false\ntun:\n  enable: true\n  strict-route: false\n  dns-hijack: [any:53]\n");
   policy.dns = { enabled: true, expectedServers: ["192.0.2.53"], mihomoConfig: config };
   const attempt = await beginNetworkAttempt(app, first);
-  let view = networkPoliciesView(app)[0];
+  let view = (await networkPoliciesView(app))[0];
   expect(view.status).toBe("ready");
   expect(view.dns?.warnings.join(" ")).toMatch(/TCP 53/);
   expect(view.dns?.warnings.join(" ")).toMatch(/strict-route/);
@@ -253,9 +253,9 @@ it("reports DNS config risks without gating execution and invalidates its cached
   writeFileSync(config, "dns: { enable: true }\ntun: { enable: false }\n");
   await vi.waitFor(async () => {
     await pollNetworkPolicies(app); await refreshNetworkPolicies(app);
-    expect(networkPoliciesView(app)[0].dns?.mihomo?.tunEnabled).toBe(false);
+    expect((await networkPoliciesView(app))[0].dns?.mihomo?.tunEnabled).toBe(false);
   }, { timeout: 5000, interval: 250 });
-  view = networkPoliciesView(app)[0];
+  view = (await networkPoliciesView(app))[0];
   expect(view.dns?.mihomo?.tunEnabled).toBe(false);
   expect(hits()).toBe(2);
   expect(attempt.signal.aborted).toBe(false); attempt.close();
@@ -276,41 +276,41 @@ it("restrict-new leaves current work alone; user cancellation stays cancellation
 
 it.each([false, true])("stops an ACP role attempt (pooled=%s) and hands completed writes to the next backend", async (reuseSession) => {
   const { app, spare } = await fixture();
-  const run = createRun(app, { userId: "owner", kind: "ingest", spaceId: "personal", title: "网络中断接手" });
+  const run = await createRun(app, { userId: "owner", kind: "ingest", spaceId: "personal", title: "网络中断接手" });
   let connected!: () => void;
   const ready = new Promise<void>((r) => { connected = r; });
   const task = runRole(app, { role: "summarizer", spaceId: "personal", runId: run.id, reuseSession, task: "总结材料", onEvent: (e) => {
     if (e.type === "status" && e.text.includes("已连接")) connected();
   } });
   await ready;
-  addRunEvent(app, run.id, "tool-write", { name: "save_note", args: { text: "已经保存的结论" } });
+  await addRunEvent(app, run.id, "tool-write", { name: "save_note", args: { text: "已经保存的结论" } });
   tunUp = false; await pollNetworkPolicies(app);
   const r = await task;
   expect(r.profileId).toBe("spare");
   expect(readFileSync(spare.env.FAKE_PROMPT_LOG, "utf8")).toContain("已经保存的结论");
-  expect(networkPoliciesView(app)[0].runs).toEqual([]);
+  expect((await networkPoliciesView(app))[0].runs).toEqual([]);
 }, 30000);
 
 it("switches a live conversation turn after TUN loss and keeps the replacement for the next turn", async () => {
   const { app } = await fixture();
-  const t = createThread(app, { userId: "owner", channel: "web", spaceId: "personal" });
-  addMessage(app, t.id, "user", "继续处理材料");
-  const run = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "网络中断对话", input: { conversationId: t.id } });
+  const t = await createThread(app, { userId: "owner", channel: "web", spaceId: "personal" });
+  await addMessage(app, t.id, "user", "继续处理材料");
+  const run = await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "网络中断对话", input: { conversationId: t.id } });
   let connected!: () => void;
   const ready = new Promise<void>((r) => { connected = r; });
-  const ctx: RunContext = { app, run, signal: new AbortController().signal, event: (type, data) => { addRunEvent(app, run.id, type, data); if (type === "status" && (data as { text: string }).text?.includes("已连接")) connected(); }, output: () => {} };
-  const turn = threadTurn(ctx, t.id, threadMessages(app, t.id), "owner");
+  const ctx: RunContext = { app, run, signal: new AbortController().signal, event: (type, data) => dbLater(async () => { await addRunEvent(app, run.id, type, data); if (type === "status" && (data as { text: string }).text?.includes("已连接")) connected(); }), output: () => {} };
+  const turn = threadTurn(ctx, t.id, await threadMessages(app, t.id), "owner");
   await ready; tunUp = false; await pollNetworkPolicies(app);
   expect((await turn).profileId).toBe("spare");
-  expect(getThread(app, t.id).settings.auto?.profile).toBe("spare");
+  expect((await getThread(app, t.id)).settings.auto?.profile).toBe("spare");
 }, 30000);
 
 it("defers session cleanup offline and preserves backend identity across derived proxy variables", async () => {
   const { app, first, policy } = await fixture();
   first.env.FAKE_DELETE_LOG = join(app.home, "network-cleanup.txt");
   await refreshNetworkPolicies(app);
-  const cleanup = await sessionCleanup(app, networkProfile(app, first), { cwd: app.home }, () => {});
-  cleanup.created("network-session");
+  const cleanup = await sessionCleanup(app, await networkProfile(app, first), { cwd: app.home }, () => {});
+  await cleanup.created("network-session");
   app.db.prepare("update session_cleanup set ready=1, retry_at='' where session_id=?").run("network-session");
   tunUp = false; await pollNetworkPolicies(app);
   await recoverSessionCleanup(app, () => {});
@@ -326,10 +326,10 @@ it("defers session cleanup offline and preserves backend identity across derived
 it("validates and persists conditions via owner settings and reports local interfaces", async () => {
   const { app, policy } = await fixture();
   const server = await startServer(app, { port: 0, quiet: true }); cleanups.push(() => server.close());
-  createUser(app, { id: "member", name: "示例成员" });
-  const headers = { authorization: `Bearer ${createApiToken(app, "member", "network-test")}` };
+  await createUser(app, { id: "member", name: "示例成员" });
+  const headers = { authorization: `Bearer ${await createApiToken(app, "member", "network-test")}` };
   for (const admin of [false, true]) {
-    if (admin) setUserRole(app, "member", "admin");
+    if (admin) await setUserRole(app, "member", "admin");
     for (const [method, url] of [["GET", "/api/agents/network-policies"], ["PUT", "/api/agents/network-policies"], ["POST", `/api/agents/network-policies/${policy.id}/check`]] as const) {
       expect((await server.inject({ method, url, headers, ...(method === "PUT" ? { payload: { policies: [] } } : method === "POST" ? { payload: {} } : {}) })).statusCode).toBe(403);
     }

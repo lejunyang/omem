@@ -19,15 +19,15 @@ afterEach(async () => {
   for (const app of apps.splice(0)) app.db.close();
   syncModules({ modules: { disabled: [] } });
 });
-function open(config: Record<string, unknown> = {}) {
-  const app = testApp(testHome(config));
+async function open(config: Record<string, unknown> = {}) {
+  const app = await testApp(await testHome(config));
   apps.push(app);
   return app;
 }
 const replyUnder = { channel: "lark", chatId: "oc_demo", kind: "group" as const, replyTo: "om_trigger", underMessage: {} };
 
 it("一段长文本分几条发：去重键第一条原样，后面每条各带序号；没有去重键时每条的 meta 不变", async () => {
-  const app = open();
+  const app = await open();
   const send = vi.fn<ChannelInstance["send"]>(async to => ({ channel: to.channel, chatId: to.chatId, messageId: "m1" }));
   undo.push(registerChannel(app, { id: "demo", provider: "demo", label: "演示", maxLength: 10, caps: {}, notice: false, direct: () => null, send }));
   const to = { channel: "demo", chatId: "c1", kind: "group" as const };
@@ -41,7 +41,7 @@ it("一段长文本分几条发：去重键第一条原样，后面每条各带�
 });
 
 it("飞书：回在消息下不带群 id、默认进话题；去重键是 uuid；没有 replyTo 时照普通地址发", async () => {
-  const app = open();
+  const app = await open();
   const lark = fakeLark();
   undo.push(() => lark.stop());
   const main = larkChannelInstance(app, "main");
@@ -58,7 +58,7 @@ it("飞书：回在消息下不带群 id、默认进话题；去重键是 uuid�
 });
 
 it("飞书：asCaller 在主实例上以调用方所在的机器人发、回执记那个机器人；在别的实例上仍用它自己的机器人，但 @ 按调用方查", async () => {
-  const app = open();
+  const app = await open();
   testLarkConfig(app).bots.push({ id: "helper", appId: "cli_helper", enabled: true } as never);
   const lark = fakeLark({ bots: ["main", "helper"] });
   undo.push(() => lark.stop());
@@ -85,7 +85,7 @@ it("Telegram 收到回在消息下、去重键和 asCaller 时不报错，照常
     return new Response(JSON.stringify({ ok: true, result: method === "sendMessage" ? { message_id: 7, chat: { id: 1001 } } : { id: 9, username: "demo_bot" } }));
   }) as typeof fetch);
   process.env.OMEM_TELEGRAM_TOKEN = "123:TEST";
-  const app = open({ telegram: { ownerChatId: "1001" } });
+  const app = await open({ telegram: { ownerChatId: "1001" } });
   await startTelegram(app);
   undo.push(() => setTelegramFetch(null), () => channelOf(app, "telegram")?.stop?.());
   const ref = await deliverTo(app, { channel: "telegram", chatId: "1001", kind: "p2p", replyTo: "5", underMessage: { inThread: true } }, "你好", { dedupeKey: "k", asCaller: true, plain: true });
@@ -97,7 +97,7 @@ it("OneBot 收到回在消息下、去重键和 asCaller 时不报错，照常�
   const wss = new WebSocketServer({ port: 0 });
   const sent: { action: string; params: Record<string, unknown> }[] = [];
   const connected = new Promise<void>(resolve => wss.once("connection", s => { s.on("message", d => sent.push(JSON.parse(String(d)))); resolve(); }));
-  const app = open({ onebot: { url: `ws://127.0.0.1:${(wss.address() as { port: number }).port}`, ownerUserId: "42" } });
+  const app = await open({ onebot: { url: `ws://127.0.0.1:${(wss.address() as { port: number }).port}`, ownerUserId: "42" } });
   await startOneBot(app);
   undo.push(() => new Promise<void>(resolve => { for (const c of wss.clients) c.terminate(); wss.close(() => resolve()); }), () => channelOf(app, "onebot")?.stop?.());
   await connected;

@@ -105,7 +105,7 @@ async function downloadMediaNow(app: App, token: string, type: "media" | "whiteb
     }
     const name = readdirSync(dir).find((n) => n.startsWith(token));
     if (!name) throw new Error("没有下载到文件");
-    return keepOriginal(app, withExtension(join(dir, name)));
+    return await keepOriginal(app, withExtension(join(dir, name)));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -16,8 +16,8 @@ const inputSchema = z.object({
 }).strict();
 const changeSchema = z.object({ name: inputSchema.shape.name, sourceVersion: z.string().min(1) }).strict();
 
-function source(app: App, userId: string, name: string) {
-  if (!mayOwnSkills(app, userId)) throw new HttpError(403, "自己的技能功能已关闭");
+async function source(app: App, userId: string, name: string) {
+  if (!await mayOwnSkills(app, userId)) throw new HttpError(403, "自己的技能功能已关闭");
   const skill = findPersonalSkill(app, userId, name);
   if (!skill || skill.status !== "active" || skill.shadowed)
     throw new HttpError(409, "技能已移除、停用或被团队技能替代，请重新确认");
@@ -31,7 +31,7 @@ export const skillHintProposalKind: ProposalKind = {
   async create(app, input, caller) {
     if (!app.config.agents.skillPromote.enabled) throw new HttpError(409, "技能晋升提示已关闭");
     const { name, runs, days } = inputSchema.parse(input);
-    const skill = source(app, caller.userId, name);
+    const skill = await source(app, caller.userId, name);
     return {
       ref: { kind: "skill.hint", id: "" },
       from: { level: "personal", userId: caller.userId, spaceId: personalSpaceId(caller.userId) }, to: null,
@@ -49,12 +49,12 @@ export const skillHintProposalKind: ProposalKind = {
       throw new HttpError(403, "只能提议自己的技能");
     if (p.expiresAt && Date.parse(p.expiresAt) <= Date.now()) throw new HttpError(409, "技能候选已到期，请重新确认");
     const { name, sourceVersion } = changeSchema.parse(p.change);
-    const skill = source(app, p.from.userId, name);
+    const skill = await source(app, p.from.userId, name);
     if (personalSkillVersion(app, skill) !== sourceVersion)
       throw new HttpError(409, "技能内容已变化，请重新确认");
     if (p.to) {
       if (p.to.level !== "space") throw new HttpError(400, "技能候选请选择团队空间");
-      checkShare(app, shareSchema.parse({
+      await checkShare(app, shareSchema.parse({
         from: p.from.userId, source: name, name, sourceVersion, to: p.to.spaceId,
         description: skill.description, body: skill.body,
         references: Object.fromEntries(skill.files.map(path => [path, readPersonalSkillFile(app, skill.userId, name, path)])),
@@ -80,7 +80,7 @@ export const skillHintProposalKind: ProposalKind = {
     if (p.from.level !== "personal" || p.to?.level !== "space")
       throw new HttpError(400, "技能候选须从个人提交到团队空间");
     const { name, sourceVersion } = changeSchema.parse(p.change);
-    const skill = source(app, p.from.userId, name);
+    const skill = await source(app, p.from.userId, name);
     if (personalSkillVersion(app, skill) !== sourceVersion)
       throw new HttpError(409, "技能内容已变化，请重新确认");
     const share = shareSchema.parse({
@@ -89,7 +89,7 @@ export const skillHintProposalKind: ProposalKind = {
       references: Object.fromEntries(skill.files.map(path => [path, readPersonalSkillFile(app, skill.userId, name, path)])),
     });
     // The kernel settles the record and notifies its owner after this file-backed write.
-    applyShare(app, share, p.ref.id, caller.userId, false);
+    await applyShare(app, share, p.ref.id, caller.userId, false);
     return { ...p, resultRefs: [`skill:${name}`], undoUntil: null };
   },
   summary(p) {
