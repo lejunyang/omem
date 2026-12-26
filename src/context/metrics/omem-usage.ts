@@ -107,14 +107,21 @@ export async function refreshTokenDays(app: App, created: Set<string>) {
   const read = dailyReader(app, tz);
   const definitions = DEFS.filter(d => d.id.startsWith("omem.token"));
   const coverage = definitions.find(d => d.id === "omem.token_runs")!;
+  const runs = DEFS.find(d => d.id === "omem.runs")!;
+  const total = (rows: Point[]) => rows.reduce((n, r) => n + Number(r.value), 0);
   const local = new Intl.DateTimeFormat("en-CA", { timeZone: tz });
   // A day at a time: counting them all would hold the write lock over every day.
   for (const day of new Set([...created].map(t => local.format(new Date(t))))) await withinTx(app.db, async () => {
-    const before = await one<{ n: number }>(app.db, "select sum(value) n from metric_points where metric_id='omem.token_runs' and at=?", day);
-    if (!before?.n) return;
+    const before = await one<{ tracked: number; runs: number }>(app.db, `select
+      sum(case when metric_id='omem.token_runs' then value else 0 end) tracked,
+      sum(case when metric_id='omem.runs' then value else 0 end) runs
+      from metric_points where metric_id in ('omem.token_runs','omem.runs') and at=?`, day);
+    if (!before?.tracked) return;
     // 直接核对将要写回的运行数。没记后端或模型、只报了用量的运行也算在内。
     const counts = await read(coverage, day);
-    if (counts.reduce((n, r) => n + Number(r.value), 0) < before.n) return;
+    if (total(counts) < before.tracked) return;
+    // 新补上一条用量可能刚好抵消一条已清理的运行，还要核对当天所有运行。
+    if (before.runs && total(await read(runs, day)) < before.runs) return;
     for (const def of definitions) {
       await run(app.db, "delete from metric_points where metric_id=? and at=?", def.id, day);
       await writeDay(app, def, day, at, def === coverage ? counts : await read(def, day));

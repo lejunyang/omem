@@ -91,3 +91,18 @@ it("补记用量时，完整性检查计入没记 AI 的用量，原始运行不
   expect(await metricPoints(app, "omem.tokens")).toEqual(complete);
   expect(await reported()).toBe(2);
 });
+
+it("新补上一条用量也不能抵消已清理的运行", async () => {
+  const app = await testApp(); apps.push(app);
+  app.config.timezone = "UTC";
+  const at = "2026-11-05T10:00:00.000Z";
+  await run(app.db, "insert into runs(id,kind,created_at,status,profile_id) values('original','ask',?,'done','codex-cli'),('late','ask',?,'done',null)", at, at);
+  await addRunEvent(app, "original", "usage", { input: 100, output: 1 });
+  await snapshotOmemUsage(app, { now: new Date("2026-11-06"), maxDays: 1 });
+  const complete = await metricPoints(app, "omem.tokens");
+  expect(complete.find(p => p.dims.part === "输入")?.value).toBe(100);
+  await run(app.db, "delete from runs where id='original'");
+  await addRunEvent(app, "late", "usage", { input: 7, output: 2 });
+  await refreshTokenDays(app, new Set([at]));
+  expect(await metricPoints(app, "omem.tokens")).toEqual(complete);
+});
