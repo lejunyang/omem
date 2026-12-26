@@ -25,7 +25,7 @@ import { replyOf } from "../../../kernel/agent/types.ts";
 import { reviewHeadsOf, sameReviewHeads } from "./review-resume.ts";
 import { reviewSessions, sessionBrief, sessionExecution, sessionName, sessionTools, type ReviewSession } from "./sessions.ts";
 import { type Out, type RoundContext, chainOf, roundOf, reviewContext, splitChangePoints, type TaskReviewOptions, crossFamilyExecution } from "./context.ts";
-import { REVIEW_RETRY_DELAY_MS, askRetry, onRetryAnswer, reviewDigest, reviewConclusion, flowTakesResult, askDone, onDoneAnswer, escalate, guardDoneAnswer, guardReviewAnswer } from "./decisions.ts";
+import { REVIEW_RETRY_DELAY_MS, askRetry, onRetryAnswer, guardRetryAnswer, reviewDigest, reviewConclusion, flowTakesResult, askDone, onDoneAnswer, escalate, guardDoneAnswer, guardReviewAnswer } from "./decisions.ts";
 
 export { type RoundContext, codeRunOf, reviewContext, splitChangePoints, requestSplit, currentPoints, type TaskReviewOptions, crossFamilyExecution } from "./context.ts";
 export { REVIEW_RETRY_DELAY_MS, setReviewRetryDelayForTests, conclusionText, reviewDigest, type ReviewConclusion, askDone, askConfirm } from "./decisions.ts";
@@ -402,7 +402,7 @@ async function onEscalationAnswer(app: App, ask: Ask, ctx: { codeRunId: string; 
 }
 
 registerAskHandler("review-plan", (app, ask, ctx) => onPlanAnswer(app, ask, ctx as { codeRunId: string }), guardReviewAnswer);
-registerAskHandler("review-retry", (app, ask, ctx) => onRetryAnswer(app, ask, ctx as { codeRunId: string; failed?: string[]; labels?: string[] }), guardReviewAnswer);
+registerAskHandler("review-retry", (app, ask, ctx) => onRetryAnswer(app, ask, ctx as { codeRunId: string; failed?: string[]; labels?: string[] }), guardRetryAnswer);
 registerAskHandler("review-done", (app, ask, ctx) => onDoneAnswer(app, ask, ctx as { codeRunId: string; labels: string[] }), async (app, ask, ctx, by, answer) => {
   await guardReviewAnswer(app, ask, ctx, by);
   await guardDoneAnswer(app, ctx, answer);

@@ -207,8 +207,7 @@ export async function splitChangePoints(app: App, codeRunId: string, rc: RoundCo
     userId: await runUser(app, run.id),
     execution: opts.execution ?? namedReviewAI(run.input as CodeInput, "split"),
   });
-  const saved = ((await getRun(app, run.id)).output as { changePoints?: { round: number } }).changePoints;
-  if (saved?.round !== roundOf(run)) throw new Error("没有提交变更点");
+  if (!await splitSubmitted(app, run, "changePoints")) throw new Error("没有提交变更点");
 }
 
 type SplitContext = { workspace: ReturnType<typeof reviewWorkspace>; spaces: string[]; indexed: string[]; reviewTask: string; execution?: import("../../../kernel/agent/execution.ts").Execution };
@@ -232,8 +231,20 @@ async function splitOntoDesign(app: App, run: Run, rc: RoundContext, c: SplitCon
     userId: await runUser(app, run.id),
     execution: c.execution,
   });
-  const saved = ((await getRun(app, run.id)).output as { designSplit?: { round: number } }).designSplit;
-  if (saved?.round !== roundOf(run)) throw new Error("没有把改动归到方案的决定上");
+  if (!await splitSubmitted(app, run, "designSplit")) throw new Error("没有把改动归到方案的决定上");
+}
+
+/** A retry or revision must submit again. A previous result of the same round stays visible on failure. */
+async function splitSubmitted(app: App, before: Run, key: "changePoints" | "designSplit") {
+  const prior = before.output[key] as { round: number; at?: string } | undefined;
+  const saved = (await getRun(app, before.id)).output[key] as typeof prior;
+  return saved?.round === roundOf(before) && (!prior || prior.round !== saved.round || prior.at !== saved.at);
+}
+
+/** Both the coding run itself and a separate review run can be writing this round's results. */
+export async function reviewBusy(app: App, run: Run) {
+  if (run.output.reviewStage && ["queued", "running"].includes(run.status)) return true;
+  return !!await one(app.db, "select 1 from runs where parent_id = ? and kind = 'review' and status in ('queued', 'running')", run.id);
 }
 
 /**
@@ -245,7 +256,7 @@ export async function requestSplit(app: App, runId: string, opts: { note?: strin
   const last = await getRun(app, (await workRuns(app, runId)).at(-1)!);
   if (last.kind !== "code" || !last.output.reviewPlan) throw new HttpError(400, "只有评审过的交办或分支评审能拆分需求");
   const revise = !!opts.revise && (await currentPoints(app, last)).length > 0;
-  if (await one(app.db, "select 1 from runs where parent_id = ? and kind = 'review' and status in ('queued', 'running')", last.id)) {
+  if (await reviewBusy(app, last)) {
     throw new HttpError(409, "这次评审还在进行，等它结束再拆分");
   }
   return createRun(app, {
