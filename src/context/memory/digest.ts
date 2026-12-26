@@ -231,6 +231,11 @@ async function nextBatch(app: App, job: DigestJob, taken: Set<string>) {
   return out;
 }
 
+/** A queued batch may have acquired a prerequisite after it was queued. */
+async function waitingForJob(app: App, job: DigestJob) {
+  return !!job.body.after && !!await one(app.db, "select 1 from digest_jobs where id = ? and status in ('active','paused')", job.body.after);
+}
+
 /**
  * Queue batches until the job has `parallel` in flight, or nothing is left. Returns the new runs.
  * `finishing` is the batch calling this as it ends (still marked running).
@@ -243,10 +248,7 @@ export async function queueNextBatch(app: App, id: string, finishing?: string) {
     await pauseForAccess(app, id);
     return [];
   }
-  if (job.body.after) {
-    const before = await one<{ status: string }>(app.db, "select status from digest_jobs where id = ?", job.body.after);
-    if (before && ["active", "paused"].includes(before.status)) return [];
-  }
+  if (await waitingForJob(app, job)) return [];
   const running = (await inflight(app, id)).filter((r) => r.id !== finishing);
   const taken = new Set(running.flatMap((r) => r.sourceIds));
   const c = await countDigest(app, job);
@@ -283,8 +285,12 @@ export async function updateDigestJob(app: App, userId: string, id: string, patc
   const p = Object.fromEntries(Object.entries(digestInput.pick({ parallel: true, batch: true, chars: true, after: true }).partial().parse(patch)).filter(([, v]) => v !== undefined));
   const job = await digestFor(app, userId, id);
   if (typeof p.after === "string" && p.after) {
-    if (p.after === id) throw new HttpError(400, "整理任务不能等待自己");
-    await digestFor(app, userId, p.after);
+    const seen = new Set([id]);
+    for (let after: string | undefined = p.after; after;) {
+      if (seen.has(after)) throw new HttpError(400, "整理任务不能直接或间接等待自己");
+      seen.add(after);
+      after = (await digestFor(app, userId, after)).body.after;
+    }
   }
   await run(app.db, "update digest_jobs set body = ?, updated_at = ? where id = ?", JSON.stringify({ ...job.body, ...p }), now(), id);
   await queueNextBatch(app, id);
@@ -469,10 +475,17 @@ async function runBatch(ctx: RunContext, mode: "triage" | "digest") {
   const { jobId, sourceIds: requested } = ctx.run.input as { jobId: string; sourceIds: string[] };
   const job = await getDigestJob(ctx.app, jobId);
   const userId = await requireBatchUser(ctx.app, ctx.run, job);
-  const hashes = await batchSources(ctx.app, userId, job.spaceId, requested);
-  // Started over after a restart: what was answered before it is not read again.
-  for (const [id, hash] of hashes) if (await one(ctx.app.db, "select 1 from digest_done where job_id = ? and source_id = ? and hash = ?", jobId, id, hash)) hashes.delete(id);
-  const sourceIds = [...hashes.keys()];
+  if (job.status !== "active" || await waitingForJob(ctx.app, job)) {
+    await run(ctx.app.db, "update digest_jobs set run_id = null where id = ? and run_id = ?", jobId, ctx.run.id);
+    return { quiet: true, summary: "整理任务已暂停、停止或在等前置任务，本批未开始" };
+  }
+  // Recheck the selection, permissions and completed versions together, keeping the original batch order.
+  const q = await pendingSql(ctx.app, job);
+  const rows = requested.length ? await all<{ id: string; hash: string }>(ctx.app.db,
+    `select s.id, s.hash ${q.from} and s.id in (${requested.map(() => "?").join(",")}) and (d.source_id is null or d.hash != s.hash)`,
+    ...q.params, ...requested) : [];
+  const hashes = new Map(rows.map(r => [r.id, r.hash]));
+  const sourceIds = [...new Set(requested)].filter(id => hashes.has(id));
   const reader = await isOwner(ctx.app, userId) ? { userId, scope: [job.spaceId] } : null;
   const b = job.body;
   const goal = b.goal ? `\n\n## 本人要的\n\n${b.goal}` : "";
