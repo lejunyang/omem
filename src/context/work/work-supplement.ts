@@ -20,7 +20,8 @@ type Target = { id: string; runId: string; title: string; task: string; board?: 
 type Supplement = Address & { workId: string; messageId: string; externalId: string; replyThread: string; targets: Target[]; quotedRun?: string };
 type Pending = { messageId: string; coordinatorId: string; workId: string; runId: string; userId: string; text: string; at: string; source: Address };
 const waitPrefix = (id: string) => `work-supplement:waiting:${id}/`;
-const staleReport = (id: string) => `work-supplement:obsolete-report:${id}`;
+export const obsoleteWorkReportPrefix = "work-supplement:obsolete-report:";
+const staleReport = (id: string) => obsoleteWorkReportPrefix + id;
 export const supersededWorkReports = (app: App, ids: string[]) => seqSome(ids, async id => !!await one(app.db, "select 1 from kv where key=?", staleReport(id)));
 const receiptKey = (s: Supplement) => `work-supplement:applied:${s.messageId}`;
 
@@ -194,7 +195,7 @@ export async function coordinateWorkSupplement(ctx: RunContext) {
   const { deliverToThread } = await import("../../kernel/agent/session/inbox.ts");
   const answer = result.queued.length || result.waiting.length
     ? [result.queued.length ? `已把补充加入 ${result.queued.length} 个相关子任务的待执行输入。` : "",
-      result.waiting.length ? `${result.waiting.length} 个相关子任务的补查已登记，等当前尝试结束再复核；没有热注入。` : ""].filter(Boolean).join("")
+      result.waiting.length ? `补查要求已记到 ${result.waiting.length} 个相关子任务，当前尝试不会中断。` : ""].filter(Boolean).join("")
     : "我还不能确定补充影响哪一块。请回复补充并指出子任务名，或引用对应的进度消息；没向各块广播。";
   const current = await refreshWork(ctx.app, d.workId);
   if (current && (await originalSender(ctx.app, current, d))?.id === d.replyThread)

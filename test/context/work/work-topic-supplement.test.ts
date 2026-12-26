@@ -6,10 +6,10 @@ import { all, one, run } from "../../../src/core/db.ts";
 import { createUser, linkIdentity, unlinkIdentity } from "../../../src/core/users.ts";
 import { createThread, addMessage, threadMessages } from "../../../src/kernel/agent/session/threads.ts";
 import { receive, registerThreadSender } from "../../../src/kernel/agent/session/inbox.ts";
-import { createRun, getRun, setRunOutput, type RunContext } from "../../../src/kernel/agent/run/runs.ts";
+import { createRun, getRun, queuedInLane, setRunOutput, type RunContext } from "../../../src/kernel/agent/run/runs.ts";
 import { userBy } from "../../../src/kernel/runs/run-trigger.ts";
 import { createAgentWork, onWorkRunSettled, queueAgentRound, refreshWork, workContext, type AssistantScope } from "../../../src/context/work/agent-work.ts";
-import { dispatchBoard, maintainBoards, readBoard, reviewBoard, settleBoardRun, type TaskPlan } from "../../../src/context/work/work-board.ts";
+import { cancelBoard, dispatchBoard, maintainBoards, readBoard, reviewBoard, settleBoardRun, type TaskPlan } from "../../../src/context/work/work-board.ts";
 import { coordinateWorkSupplement, supersededWorkReports, waitingWorkSupplements } from "../../../src/context/work/work-supplement.ts";
 import { testApp } from "../../helpers.ts";
 
@@ -168,6 +168,45 @@ it("补充处理时旧验收已排队，新报告仍有可执行的验收回合"
     if (!await supersededWorkReports(app, ids)) active.push(ids);
   }
   expect(active).toEqual([[attempts[0], next, attempts[2]]]);
+});
+
+it.each(["取消", "重做次数用完", "先交完最后一次报告"])("%s，过期报告不挡其他块验收", async reason => {
+  const { app, work, blocks, attempts, board, reports, classify, finish } = await openForSupplement();
+  let current = attempts[1];
+  if (reason !== "取消") {
+    for (let count = 0; count < 2; count++) {
+      await finish(current);
+      await reviewBoard(app, work.askRunId, [{ task: blocks[1], decision: "redo" }], work.askRunId);
+      current = (await board()).tasks[1].attempts.at(-1)!.runId;
+    }
+    await run(app.db, "update runs set status='running' where id=?", current);
+  }
+  await receive(app, inbound());
+  if (reason !== "先交完最后一次报告") await classify();
+  if (reason === "取消") await cancelBoard(app, work.askRunId, blocks[1]);
+  else {
+    await setRunOutput(app, current, { answer: "补充前的结论" });
+    await finish(current);
+  }
+  await finish(attempts[0]);
+  await finish(attempts[2]);
+  if (reason === "先交完最后一次报告") await classify();
+  expect(await supersededWorkReports(app, [current])).toBe(true);
+  const turn = (await queuedInLane(app, work.workConversationId, "ask"))!;
+  expect(turn.input.coordinate).toMatchObject({ sourceRunIds: [attempts[0], attempts[2]] });
+  const message = (await reports()).at(-1)!;
+  expect(message.text).not.toContain("补充前的结论");
+  if (reason !== "取消") {
+    expect(message.text).toContain("补查未完成");
+    const task = (await board()).tasks[1];
+    expect(task.report).toContain("重做次数已用完");
+    expect(task.attempts).toHaveLength(3);
+    expect(task.attempts[2].result).toBe("补充前的结论");
+    await expect(reviewBoard(app, work.askRunId, [{ task: blocks[1], decision: "accept" }], turn.id)).rejects.toThrow("早于发起人的补充");
+    await reviewBoard(app, work.askRunId, [{ task: blocks[1], decision: "block", note: "待补查" }], turn.id);
+  }
+  await reviewBoard(app, work.askRunId, [blocks[0], blocks[2]].map(task => ({ task, decision: "accept" as const })), turn.id);
+  expect((await board()).status).toBe("summarized");
 });
 
 it("独立工作的补查保留原运行另外禁用的工具，不续借临时工具", async () => {

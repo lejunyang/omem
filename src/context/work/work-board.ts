@@ -1,5 +1,5 @@
 import { seqMap } from "../../core/seq.ts";
-import { consumeWorkSupplements, supersededWorkReports, waitingWorkSupplements, workSupplementTask } from "./work-supplement.ts";
+import { consumeWorkSupplements, obsoleteWorkReportPrefix, supersededWorkReports, waitingWorkSupplements, workSupplementTask } from "./work-supplement.ts";
 import { autoFollowFor } from "../../loops/supervise/auto-follow.ts";
 import { wakeSupervisor } from "../../loops/supervise/supervisor.ts";
 import { workAgentSpec, workCommand, type BoardDevice, type Destination } from "./work-device.ts";
@@ -14,6 +14,7 @@ import type { Execution } from "../../kernel/agent/execution.ts";
 import { backendLabel, modelLabel } from "../../kernel/agent/ai/model-names.ts";
 
 const active = "('pending','running','rejected')";
+const maxAttempts = 3;
 type Attempt = { runId: string; status: Run["status"]; queuedAt: string; startedAt: string | null; finishedAt: string | null; result: string | null; device: string; mode?: BoardDevice["mode"]; access?: BoardDevice["access"]; deadline?: string; key?: string; remoteRunId?: string; remoteUrl?: string; lateAt?: string };
 type Verdict = { by: string; at: string; decision: Decision["decision"]; note: string };
 type TaskRow = { id: string; work_id: string; seq: number; title: string; goal: string; accept: string; agent: string | null; execution: string | null; required: number; status: string; attempts: string; report: string; verdict: string | null; run_id: string; scope: string; space_id: string | null; deadline_minutes: number; deadline_at: string; created_at: string; updated_at: string };
@@ -67,7 +68,9 @@ export function reportPage(answer: string, runId: string, offset = 0) {
 
 type AttemptRow = { agent: string | null; task: string; entry: string; ai: string | null; profile_id: string | null; used: number | null; answer: string | null };
 async function snapshot(app: App, workId: string, full = false, visible?: ReadonlySet<string>) {
-  const rows = await all<TaskRow>(app.db, "select * from agent_work_tasks where work_id=? order by seq", workId);
+  const rows = await all<TaskRow & { obsolete: string | null }>(app.db,
+    `select t.*, s.key obsolete from agent_work_tasks t left join kv s on s.key=? || t.run_id
+     where t.work_id=? order by t.seq`, obsoleteWorkReportPrefix, workId);
   // `used`: the last context snapshot; a run's token totals are usage events without it (runs/run-tokens.ts).
   const attempts = await all<AttemptRow>(app.db, `select t.id task,a.value entry,r.ai,r.profile_id,json_extract(r.input,'$.spec') agent,
     (select json_extract(data,'$.used') from run_events where run_id=r.id and type='usage' and json_type(data,'$.used') in ('integer','real') order by seq desc limit 1) used,
@@ -84,10 +87,13 @@ async function snapshot(app: App, workId: string, full = false, visible?: Readon
         ai, backend: ai?.profile ?? a.profile_id, model: ai?.model ?? null, modelLabel: ai?.model ? await modelLabel(ai.model, ai.profile) : null, used: a.used,
         queuedMs: (e.startedAt ? Date.parse(e.startedAt) : end) - Date.parse(e.queuedAt), executionMs: e.startedAt ? end - Date.parse(e.startedAt) : 0 };
     });
+    const report = t.obsolete && (t.status === "done" || t.status === "failed")
+      ? "补查未完成，原报告早于发起人的补充，不能接受。" + (history.length >= maxAttempts ? "重做次数已用完，请标为阻塞。" : "")
+      : t.report;
     return { id: t.id, workId, seq: t.seq, title: t.title, goal: t.goal, accept: t.accept, agent: t.agent, required: !!t.required,
-      execution: t.execution ? JSON.parse(t.execution) : null, status: t.status, attempts: history, report: t.report,
+      execution: t.execution ? JSON.parse(t.execution) : null, status: t.status, attempts: history, report,
       verdict: t.verdict ? JSON.parse(t.verdict) as Verdict : null, deadlineAt: t.deadline_at, createdAt: t.created_at, updatedAt: t.updated_at,
-      ...(full ? { answer: attempts.find(a => a.task === t.id && a.answer)?.answer } : {}) };
+      ...(full ? { obsolete: !!t.obsolete, answer: t.obsolete ? undefined : attempts.find(a => a.task === t.id && a.answer)?.answer } : {}) };
   });
 }
 
@@ -125,7 +131,9 @@ async function coordinateIfReady(app: App, workId: string) {
     await wakeSupervisor(app, task.id, `任务板 ${workId} 的必选块已收齐，请用 work_status 查看结果，按验收条件用 work_review 提交决定。`);
     return;
   }
-  await enqueueCoordination(app, work, msg, tasks.filter(t => t.attempts.at(-1)?.finishedAt).map(t => t.attempts.at(-1)!.runId), `验收：${work.title}`);
+  // One obsolete source would suppress the entire turn, including reports from unrelated tasks.
+  const sources = tasks.filter(t => !t.obsolete && t.attempts.at(-1)?.finishedAt).map(t => t.attempts.at(-1)!.runId);
+  await enqueueCoordination(app, work, msg, sources, `验收：${work.title}`);
 }
 
 async function finishAttempt(app: App, t: TaskRow, status: string, report: string, at = now()) {
@@ -142,7 +150,14 @@ export async function queueSettledBoardSupplement(app: App, worker: Run) {
     const t = await one<TaskRow>(app.db, "select * from agent_work_tasks where run_id=? and status in ('done','failed')", worker.id);
     if (!t) return;
     const additions = await waitingWorkSupplements(app, worker);
-    if (!additions.length || (JSON.parse(t.attempts) as Attempt[]).length >= 3) return;
+    if (!additions.length) return;
+    if ((JSON.parse(t.attempts) as Attempt[]).length >= maxAttempts) {
+      // The original review may already be queued. It will be skipped now that this report is obsolete.
+      await consumeWorkSupplements(app, worker, additions);
+      await run(app.db, "update agent_work_tasks set notice=1 where id=?", t.id);
+      await coordinateIfReady(app, t.work_id);
+      return true;
+    }
     try {
       // A recheck inherits the worker that actually ran, including a borrowed backend's read-only scope.
       await attempt(app, t.work_id, t.id, { ...t, agent: String(worker.input.spec ?? t.agent ?? "assistant"),
@@ -182,7 +197,7 @@ export async function reviewBoard(app: App, workId: string, decisions: Decision[
       const status = { redo: "rejected", block: "blocked", accept: "accepted" }[d.decision];
       await run(app.db, "update agent_work_tasks set status=?, verdict=?, updated_at=? where id=?", status, JSON.stringify(verdict), at, t.id);
       if (d.decision === "redo") {
-        if (JSON.parse(t.attempts).length >= 3) throw new HttpError(400, "每块最多重做 2 次，请接受或标阻塞");
+        if (JSON.parse(t.attempts).length >= maxAttempts) throw new HttpError(400, `每块最多重做 ${maxAttempts - 1} 次，请接受或标阻塞`);
         const execution = d.device === "local" ? d.execution : d.execution ?? JSON.parse(t.execution ?? "null") ?? undefined;
         await run(app.db, "update agent_work_tasks set notice=1, execution=? where id=?", JSON.stringify(execution ?? null), t.id);
         const agent = d.boardDevice?.mode === "remote" ? t.agent ?? undefined : workAgentSpec(app, t.agent ?? undefined, t.space_id!)?.name ?? "assistant";
