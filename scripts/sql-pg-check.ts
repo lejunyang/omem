@@ -15,6 +15,8 @@ import { setTimeout } from 'node:timers/promises';
 export const PG_NOT_FOUND = 78;
 export interface PgTools { initdb: string; pg_ctl: string; psql: string }
 export function findPostgres(env: NodeJS.ProcessEnv = process.env): PgTools | undefined {
+  // MySQL 测试进程的驱动目录属于 mysql2。只跳过需要真 PostgreSQL 实例的用例。
+  if (env.OMEM_TEST_MYSQL) return undefined;
   const dirs = [...(env.PATH ?? "").split(delimiter), ...(env.OMEM_PG_BIN ? [env.OMEM_PG_BIN] : [])];
   const suffix = process.platform === "win32" ? ".exe" : "";
   const tools = Object.fromEntries(["initdb", "pg_ctl", "psql"].map(name => [name, dirs.map(dir => join(dir, name + suffix)).find(existsSync)]));

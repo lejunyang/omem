@@ -229,6 +229,21 @@ SQLite 的 `returning` 先于 AFTER 补列，MySQL 读回的是 BEFORE 补列后
 
 在 `test/kernel/db/mysql` 运行真库测试时，先找 `OMEM_MYSQL_BIN`，再找 PATH。测试用临时目录安装驱动，也可把 `OMEM_MYSQL_DRIVER_DIR` 指向装好的测试驱动。和 PostgreSQL 一起测时，`OMEM_SQL_DRIVER_DIR` 指向 PostgreSQL 驱动。
 
+### 用 MySQL 跑应用测试
+
+设置 `OMEM_TEST_DATABASE=mysql` 后运行 Vitest。例如在仓库根目录运行下面的命令。
+
+```bash
+OMEM_TEST_DATABASE=mysql pnpm exec vitest run test/kernel/db/db-entry-transactions.test.ts test/kernel/runs/run-trigger.test.ts
+```
+
+- 每次运行启动一个临时 MySQL 实例，只监听本机。各测试进程共用实例，结束后停库并删除目录。测试进程和它启动的服务都从 `OMEM_SQL_DRIVER_DIR` 读取本次的 mysql2 驱动。
+- `testApp()`、`openHome()`、`readyHome()` 给每个新目录分一个库。同一用例里重开该目录仍读原库。用例结束后库回到进程内的池子，文件顶层和 `beforeAll` 打开的库保留到进程结束。
+- 进程用管理连接的 `get_lock` 占库，退出时自动释放。下次取库先比对表、列、索引、约束、触发器、函数和视图。结构变了就重建。结构相同就关闭外键检查，只清有行的表，恢复自增起点和 `--init` 写入的行。
+- 需要 SQLite 对照时用 `sqliteTestApp()`。只测 SQLite 文件的用例用 `sqliteOnly("原因")` 标明依赖。依赖真实 PostgreSQL 集群的用例留给 PostgreSQL 运行。
+
+在 Actions 手动运行 `mysql-suite`，八片各用运行机自带的 MySQL 8.0，每片 4 个进程，限时 60 分钟。各片独立报告失败用例。
+
 ## 6. 分几件做
 
 | 件 | 内容 | 依赖 |
@@ -236,4 +251,4 @@ SQLite 的 `returning` 先于 AFTER 补列，MySQL 读回的是 BEFORE 补列后
 | M1 | 临时 MySQL 的起停、表结构和触发器的生成器、`schema/mysql/` | 无 |
 | M2 | 已完成（2026-12-26）。读写翻译、静态预编译、录制重放和大表计划见第 3 节 | M1 |
 | M3 | 已完成（2026-12-26）。引擎、连接设置、`omem setup database` 的安装、检查、初始化、升级 | PostgreSQL 异步化、M1 |
-| M4 | 全文检索、向量读取、从 SQLite 搬入、测试整套在 MySQL 上跑一遍并修 | M2、M3 |
+| M4 | 全文检索、向量读取、从 SQLite 搬入。应用测试已接入 MySQL 夹具，整套由手动工作流分八片运行 | M2、M3 |

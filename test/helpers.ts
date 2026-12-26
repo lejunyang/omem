@@ -6,30 +6,29 @@ import { App } from "../src/core/app.ts";
 import { ensurePersonalSpace } from "../src/core/spaces.ts";
 import { dbTurn, one, run } from "../src/core/db.ts";
 import { turnsIdle } from "../src/kernel/db/turn.ts";
-import { pgMode, recopyTestDatabase, usePostgresHome } from "./postgres-test-db.ts";
-/** `describe.skipIf(sqliteOnly("…"))` for tests of what only a SQLite file has; see test/postgres-test-db.ts. */
-export { pgMode, sqliteOnly } from "./postgres-test-db.ts";
+import { testBackend, useDatabaseHome } from "./test-database.ts";
+export { pgMode, sqliteOnly } from "./test-database.ts";
 
 export type TestLarkConfig = LarkConfig;
 
 /** The writable `lark` section with its defaults, the module on or off: the same object adapters read. */
 export const testLarkConfig = (app: Pick<App, "config">): TestLarkConfig => larkConfig(app);
 
-export async function testApp(at?: string) { return openTestApp(at, pgMode ? "postgres" : "sqlite"); }
-/** A SQLite app also when the run is on PostgreSQL: for tests that compare the two backends or test the SQLite file itself. */
+export async function testApp(at?: string) { return openTestApp(at, testBackend); }
+/** A SQLite app also on PostgreSQL or MySQL: for tests that compare the two backends or test the SQLite file itself. */
 export async function sqliteTestApp(at?: string) { return openTestApp(at, "sqlite"); }
 
 /**
  * App.open for a data directory the test set up itself (its config.json written first), on the run's
- * backend: with OMEM_TEST_DATABASE=postgres the home gets a database of its own like testApp()'s, and
+ * backend: on PostgreSQL or MySQL the home gets a database of its own like testApp()'s, and
  * opening it again (App.open(home) or openHome(home)) reaches the same database. Unlike testApp() it
  * changes no settings and creates no personal space.
  */
-export async function openHome(home: string) { return openOn(home, pgMode ? "postgres" : "sqlite"); }
+export async function openHome(home: string) { return openOn(home, testBackend); }
 
 /**
  * A new data directory with `config` as its config.json, for tests that start the service on it themselves
- * (`boot(home)`, a child process): with OMEM_TEST_DATABASE=postgres it already has its database, reset
+ * (`boot(home)`, a child process): on PostgreSQL or MySQL it already has its database, reset
  * like testApp()'s, so whatever opens it next reaches that database.
  */
 export async function testHome(config: Record<string, unknown> = {}, prefix = "omem-test-") {
@@ -40,19 +39,19 @@ export async function testHome(config: Record<string, unknown> = {}, prefix = "o
 
 /**
  * A data directory the test made and filled itself (config.json written or not), about to be started with
- * `boot(home)` or handed to a child process: `boot(readyHome(home), …)`. With OMEM_TEST_DATABASE=postgres
+ * `boot(home)` or handed to a child process: `boot(readyHome(home), …)`. On PostgreSQL or MySQL
  * the home gets its database now (reset like testApp()'s; one it already has is kept), on SQLite nothing
  * changes. Returns the directory.
  */
 export async function readyHome(home: string) {
   holdOffUnlessSet(home);
-  if (pgMode) (await openHome(home)).db.close();
+  if (testBackend !== "sqlite") (await openHome(home)).db.close();
   return home;
 }
 
 /**
  * Replaces config.json of a home testApp() or testHome() made, keeping its `database` section: on
- * PostgreSQL that names the home's database, and without it the next App.open (boot, a child process)
+ * PostgreSQL and MySQL that names the home's database, and without it the next App.open (boot, a child process)
  * would start an empty SQLite file instead.
  */
 export function writeHomeConfig(home: string, config: Record<string, unknown>) {
@@ -95,9 +94,8 @@ async function fromTemplate(home: string) {
   return true;
 }
 
-async function openOn(home: string, backend: "sqlite" | "postgres") {
-  // OMEM_TEST_DATABASE=postgres: this home gets its own database in the run's shared PostgreSQL cluster.
-  const reused = backend === "postgres" ? await usePostgresHome(home) : undefined;
+async function openOn(home: string, backend: typeof testBackend) {
+  const reused = backend === "sqlite" ? undefined : await useDatabaseHome(home);
   const copied = backend === "sqlite" && await fromTemplate(home);
   let app = await App.open(home);
   if (copied) {
@@ -109,12 +107,12 @@ async function openOn(home: string, backend: "sqlite" | "postgres") {
   // Reset writes the pooled database. Finish before the background text index can change its tables.
   if (reused && (await dbTurn(() => one<{ r: string }>(app.db, "select omem_test.reset() as r")))!.r !== "ok") {
     // A test before changed its structure: copy the template again.
-    app.db.close(); await recopyTestDatabase(reused); app = await App.open(home);
+    app.db.close(); await (await import("./postgres-test-db.ts")).recopyTestDatabase(reused); app = await App.open(home);
   }
   return app;
 }
 
-async function openTestApp(at: string | undefined, backend: "sqlite" | "postgres") {
+async function openTestApp(at: string | undefined, backend: typeof testBackend) {
   const app = await openOn(at ?? mkdtempSync(join(tmpdir(), "omem-test-")), backend);
   await ensurePersonalSpace(app);
   // Tests exercise notify/items directly, not the ingest first-nudge grace window.
