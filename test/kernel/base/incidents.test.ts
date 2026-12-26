@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { testApp } from "../../helpers.ts";
 import { createUser, personalSpaceId } from "../../../src/core/users.ts";
 import { createRun } from "../../../src/kernel/agent/run/runs.ts";
-import { all, one, run, tx } from "../../../src/core/db.ts";
+import { all, dbRead, one, run, tx } from "../../../src/core/db.ts";
 import { cleanupIncidents, INCIDENT_LIMIT, incidentQuery, installIncidentHandlers, listIncidents, recordIncident } from "../../../src/kernel/base/diagnostics/incidents.ts";
 import { troubleSignature } from "../../../src/kernel/base/diagnostics/incident-text.ts";
 let app: Awaited<ReturnType<typeof testApp>>;
@@ -22,6 +22,13 @@ it("merges cleaned fingerprints within ten minutes and separates areas, codes an
   expect((await recordIncident(app, failure))?.id).not.toBe(first.id);
   expect(await listIncidents(app, incidentQuery.parse({ area: "tool", limit: 2 }), "owner")).toHaveLength(2);
   expect(await listIncidents(app, incidentQuery.parse({ since: new Date().toISOString() }), "owner")).toHaveLength(1);
+});
+it("recorded while only reading, it neither starts the reader over nor waits in its way", async () => {
+  const said = vi.spyOn(console, "error").mockImplementation(() => {});
+  let times = 0;
+  const seen = await dbRead(async () => { times++; return recordIncident(app, failure); });
+  expect([times, seen?.count, said.mock.calls]).toEqual([1, 1, []]);
+  expect(await one(app.db, "select count(*) n from incidents")).toEqual({ n: 1 });
 });
 it("同类故障按原运行分别统计，筛选权限后再取最近一条", async () => {
   const userId = (await createUser(app, { id: "reader", name: "小林" })).id;
