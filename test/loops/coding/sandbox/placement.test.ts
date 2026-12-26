@@ -6,7 +6,7 @@ import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { callTool, issueToolToken, toolContextForToken } from "../../../../src/agents/tools.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
-import { git } from "../../../../src/core/git.ts";
+import { git, SANDBOXED_TREE } from "../../../../src/core/git.ts";
 import { one } from "../../../../src/core/db.ts";
 import { createSpace, getSpace, updateSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser, OWNER, setUserRole } from "../../../../src/core/users.ts";
@@ -15,7 +15,9 @@ import { createRun, getRun, runEvents, setRunOutput } from "../../../../src/kern
 import { readRunFile } from "../../../../src/kernel/agent/run/run-file.ts";
 import { setSandboxSupportForTests } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
 import { auditLog, delegationInSandbox, saveRole } from "../../../../src/kernel/identity/permissions.ts";
+import { hostAccount } from "../../../../src/kernel/identity/space-jobs.ts";
 import { guardResumedTree, leaseWorkspace, releaseWorkspace, repositorySandbox, setupDone, setupKey, workspaceMounts } from "../../../../src/loops/coding/branch/workspaces.ts";
+import { runCodeTask } from "../../../../src/loops/coding/code.ts";
 import { requireSandboxHere } from "../../../../src/loops/coding/run/checks.ts";
 import { createCodeRound } from "../../../../src/loops/supervise/supervisor-code.ts";
 import { testApp } from "../../../helpers.ts";
@@ -193,6 +195,37 @@ const lease = async (runId: string) => {
   const path = join(app.runsDir, runId, "work", "web");
   return { space: "web", path, slot: (await leaseWorkspace(app, await getSpace(app, "web"), runId, path, () => {}))!.path, commits: true, branch: "", base: "" };
 };
+
+it("强制沙箱后，旧式交办续用或重建非提交工作树时先保护 Git，保留未提交改动", async () => {
+  const { userId } = await hostAccount(app);
+  const own = await round(userId);
+  const held = await lease(own.id);
+  const base = gitIn(root, "rev-parse", "HEAD").trim();
+  const local = join(held.path, "local.txt");
+  writeFileSync(local, "未完成");
+  const stop = new Error("已准备好工作树");
+  const prepare = async (runId = own.id) => runCodeTask({
+    app, run: await getRun(app, runId), signal: new AbortController().signal, event: () => {},
+    output: () => { throw stop; },
+  });
+  const marked = (dir: string) => readFileSync(join(gitIn(dir, "rev-parse", "--absolute-git-dir").trim(), SANDBOXED_TREE), "utf8");
+  app.config.agents.ownSandbox.mode = "require";
+  await setRunOutput(app, own.id, { worktrees: [{ ...held, base, commits: false }] });
+  await expect(prepare()).rejects.toBe(stop);
+  expect(marked(held.path)).toBe(userId);
+  expect(readFileSync(local, "utf8")).toBe("未完成");
+  await expect(guardResumedTree(app, root, own.id, { ...held, path: root })).rejects.toThrow("工作树链接与登记的工作区不一致");
+  releaseWorkspace(own.id, held);
+  const next = await round(userId, { continueFrom: own.id, round: 2 });
+  await expect(prepare(next.id)).rejects.toBe(stop);
+  expect(marked(held.path)).toBe(userId);
+  expect(gitIn(held.path, "rev-parse", "HEAD").trim()).toBe(base);
+  expect((await getRun(app, own.id)).output.worktrees).toEqual([{ path: held.path, space: held.space, base, branch: "", commits: false }]);
+  await expect(prepare(next.id)).rejects.toBe(stop);
+  await setRunOutput(app, own.id, { worktrees: [{ space: "web", path: root, base, branch: "main", inPlace: true }] });
+  await expect(prepare()).rejects.toThrow("独立的 Git 工作树");
+  expect(existsSync(join(root, ".git", SANDBOXED_TREE))).toBe(false);
+});
 
 it("沙箱里写过的工作区：宿主的 Git 不进里面嵌套的仓库，它的配置能指定要跑的命令", async () => {
   const trap = join(app.home, "filter-ran").replace(/\\/g, "/");

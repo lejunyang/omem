@@ -20,7 +20,7 @@ import { resolveRunProfile, runRole } from "../../kernel/agent/run/runner.ts";
 import type { ReviewPlan } from "./review/review.ts";
 import { getRun, ResumeRunAt, setRunOutput, type Run, type RunContext } from "../../kernel/agent/run/runs.ts";
 import { indexWorktree, type WorktreeRef } from "./branch/worktree-index.ts";
-import { setupCommandFor, setupDone, setupKey, workDirOf } from "./branch/workspaces.ts";
+import { addTree, guardResumedTree, setupCommandFor, setupDone, setupKey, workDirOf } from "./branch/workspaces.ts";
 import { branchWorktree, changeBase, planBranch, settleRound, temporaryWorkBranch, siblingsText } from "./branch/code-branch.ts";
 import { gentle, remoteOf } from "./branch/delegation-remote.ts";
 import { replyOf } from "../../kernel/agent/types.ts";
@@ -85,6 +85,15 @@ export async function runCodeTask(ctx: RunContext) {
     const path = join(workDir, repo.id);
     const log = (text: string) => ctx.event("status", { text });
     const was = known.find((w) => w.space === repo.id);
+    // A retry or review reads the root's checkout even if this round stops during setup.
+    // Recreated review trees can have a new tip even at the same path.
+    const recordTree = async (wt: WorktreeRef) => {
+      worktrees.push(wt);
+      if (was && (!wt.commits || was.slot !== wt.slot || was.path !== wt.path)) {
+        known[known.indexOf(was)] = wt;
+        await setRunOutput(app, rootRunId, { worktrees: known });
+      }
+    };
     // A work branch: every round places a workspace (kept, or lent again) on the branch's latest commit.
     if (was?.commits || (!was && !input.branches)) {
       const plan = was ?? await planBranch(repo, rootRunId, { from: input.fromBranches?.[repo.id], name: input.branchNames?.[repo.id], base: input.startCommits?.[repo.id] }, gentle(await remoteOf(app, run.id), log));
@@ -92,31 +101,27 @@ export async function runCodeTask(ctx: RunContext) {
       if (temporary && canNameBranch) nameable.add(repo.id);
       const naming = temporary && input.peerCoder ? "git" : nameable.has(repo.id) ? "tool" : undefined;
       const { wt, note } = await branchWorktree(app, repo, rootRunId, path, plan, log, naming);
-      worktrees.push(wt);
-      if (was && (was.slot !== wt.slot || was.path !== wt.path)) {
-        // A retry or review reads the root's checkout even if this round stops during setup.
-        known[known.indexOf(was)] = wt;
-        await setRunOutput(app, rootRunId, { worktrees: known });
-      }
+      await recordTree(wt);
       branchNotes[repo.id] = note;
       if (!was) log(`${repo.id} 的工作分支 ${wt.branch}（${wt.newBranch ? `从${wt.cutFrom ? ` ${wt.cutFrom} 的` : ""} ${wt.base.slice(0, 8)} 切出` : `已有分支，从 ${wt.base.slice(0, 8)} 接着做`}），工作区 ${workDirOf(wt)}`);
       continue;
     }
     if (was && existsSync(was.path)) {
+      await guardResumedTree(app, repo.rootPath!, rootRunId, was);
       worktrees.push(was);
       continue;
     }
     if (input.branches) {
       const wt = await checkoutBranch(app, repo, rootRunId, input.branches[repo.id], path, input.fetch !== false, log);
-      worktrees.push(wt);
+      await recordTree(wt);
       log(`已在 ${wt.slot ? `复用工作区 ${wt.slot}` : path} 检出 ${repo.id} 的分支 ${wt.ref}（${wt.tip!.slice(0, 8)}），评审它相对 ${wt.baseRef} 的改动（分叉点 ${wt.base.slice(0, 8)}）`);
       continue;
     }
     // An older delegation whose worktree is gone: a plain worktree at the commit it began from.
     const wt = was!;
-    const made = git(repo.rootPath!, ["worktree", "add", "-q", "--detach", path, wt.start ?? wt.base]);
+    const made = await addTree(app, repo.rootPath!, rootRunId, path, wt.start ?? wt.base);
     if (!made.ok) throw new Error(`在 ${repo.id} 创建工作区失败：${made.stderr}`);
-    worktrees.push({ ...wt, path, slot: undefined, inPlace: undefined });
+    await recordTree({ ...wt, path, slot: undefined, inPlace: undefined });
   }
   if (chain) {
     const { saveCodeChain } = await import("./tasks/code-chain.ts");

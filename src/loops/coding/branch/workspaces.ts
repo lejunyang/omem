@@ -159,9 +159,15 @@ export async function repositorySandbox(app: App, runId: string) {
 
 /** A lease can predate the owner's switch to require. Mark it before the next operation
  * without cleaning the user's existing changes, or writing to a checkout it points at. */
-function guardExisting(tree: string, common: string, userId: string) {
+function guardExisting(wt: WorktreeRef, common: string, userId: string) {
+  if (wt.inPlace) throw new Error("旧交办使用原仓库目录，沙箱需要独立的 Git 工作树。请保留原目录里的改动，重新发起交办。");
+  const dir = wt.slot ?? wt.path;
+  if (isLink(dir)) throw new Error(`工作树目录变成了符号链接：${dir}`);
+  const tree = realpathSync(dir);
   const mark = join(worktreeAdmin(tree, common), SANDBOXED_TREE);
+  if (wt.slot && realpathSync(wt.path) !== tree) throw new Error("工作树链接与登记的工作区不一致");
   if (!existsSync(mark)) writeFileSync(mark, userId, { flag: "wx" });
+  return tree;
 }
 
 export async function guardResumedTree(app: App, root: string, runId: string, wt: WorktreeRef) {
@@ -169,7 +175,7 @@ export async function guardResumedTree(app: App, root: string, runId: string, wt
   if (!scope) return;
   const common = commonDir(root);
   if (!common) throw new Error(`找不到 ${wt.space} 的 Git 公共目录`);
-  guardExisting(realpathSync(wt.slot ?? wt.path), common, scope.userId);
+  guardExisting(wt, common, scope.userId);
 }
 
 /** No repository script needs the original config or remotes, including those in a
@@ -178,11 +184,9 @@ export async function repositoryMounts(app: App, actor: string, userId: string, 
   const root = (await getSpace(app, wt.space)).rootPath;
   const common = root && commonDir(root);
   if (!common) throw new Error(`找不到 ${wt.space} 的 Git 公共目录`);
-  const dir = wt.slot ?? wt.path;
-  if (isLink(dir)) throw new Error(`工作树目录变成了符号链接：${dir}`);
-  const target = realpathSync(dir);
-  guardExisting(target, common, userId);
-  const mount = await memberGitMount(app, actor, wt.space, target, common, wt.branch);
+  const target = guardExisting(wt, common, userId);
+  const review = !wt.commits && wt.tip !== undefined ? { base: wt.base, tip: wt.tip } : undefined;
+  const mount = await memberGitMount(app, actor, wt.space, target, common, wt.branch, review);
   const ro = [join(common, "objects")], rw = [target];
   (wt.commits ? rw : ro).push(mount.dir);
   return { ro, rw, pointers: [{ source: mount.pointer, path: join(target, ".git") }] };
