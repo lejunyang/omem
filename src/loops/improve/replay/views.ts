@@ -77,15 +77,13 @@ async function replayRows(app: App, viewer: RunAudience | undefined,
 }
 
 async function replayViews(app: App, rows: ReplayRow[]) {
+  if (!rows.length) return [];
   const effects = new Map<string, EffectRow[]>();
-  for (let i = 0; i < rows.length; i += 200) {
-    const ids = rows.slice(i, i + 200).map(r => r.id);
-    for (const e of await all<EffectRow>(app.db, `select replay_id, id, effect, target_kind, target_id, note, status from replay_effects
-      where replay_id in (${ids.map(() => "?").join(",")}) order by at`, ...ids)) {
-      const list = effects.get(e.replay_id) ?? [];
-      list.push(e);
-      effects.set(e.replay_id, list);
-    }
+  for (const e of await all<EffectRow>(app.db, `select replay_id, id, effect, target_kind, target_id, note, status from replay_effects
+    where replay_id in (select value from json_each(?)) order by at`, JSON.stringify(rows.map(r => r.id)))) {
+    const list = effects.get(e.replay_id) ?? [];
+    list.push(e);
+    effects.set(e.replay_id, list);
   }
   return rows.map(r => toView(r, effects.get(r.id)));
 }
