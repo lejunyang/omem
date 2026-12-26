@@ -277,9 +277,18 @@ export async function scheduleNodeLevels(app: App, spaceId?: string, sourceId?: 
       const [s, which] = item;
       await timed(which === "all" ? "定时：目录关注程度" : "定时：目录关注程度（个别材料）", async () => {
         try {
-          const changes = await dbRead(() => nodeLevelChanges(app, s, which === "all" ? undefined : which));
+          const { changes, basis } = await dbRead(async () => {
+            const basis = JSON.stringify(await nodeLevels(app, s));
+            return { basis, changes: await nodeLevelChanges(app, s, which === "all" ? undefined : which) };
+          });
           if (!changes.length) return;
-          const missed = await dbAfter(() => writeNodeLevels(app, changes, true));
+          const missed = await dbAfter(async () => JSON.stringify(await nodeLevels(app, s)) === basis ? await writeNodeLevels(app, changes, true) : null);
+          // 算好以后目录的档位又变了：这份结果作废，重算。
+          if (!missed) {
+            if (which === "all") await scheduleNodeLevels(app, s);
+            else for (const id of which) await scheduleNodeLevels(app, s, id, { moved: true });
+            return;
+          }
           // 缓存里的旧值也得换掉，否则下次仍会冲突。只排这份材料，位置没变也要重算。
           for (const r of missed) {
             const row = await sourceRow(app, r.id);
