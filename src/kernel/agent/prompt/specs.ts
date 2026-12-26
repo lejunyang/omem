@@ -1,4 +1,5 @@
 import { seqEvery, seqFilter } from "../../../core/seq.ts";
+import { requireCategory } from "../ai/categories.ts";
 import { validatePolicy } from "./ai-policy.ts";
 import { guestSchema, validateGuestCommands, validateGuestSpec } from "./guest-policy.ts";
 import { classPolicySchema, classSchema, specAiSchema } from "../ai/ai-policy-schema.ts";
@@ -56,8 +57,7 @@ export const agentSpecSchema = z.object({
   /** Where the Agent page lists it: the owner's own grouping of profiles, a few words. Nothing else goes by it. */
   group: z.string().trim().max(24).optional(),
   template: z.string().trim().max(48).optional(), docTemplate: z.string().trim().max(48).optional(), // 消息模板（不填就是“问答”）、文档模板（不填不指定）的 id，../answer/files.ts
-  /** Backend agent profile id (codex, claude, …); empty = the assistant's. */
-  class: classSchema.optional(),
+  class: classSchema.nullable().transform(v => v ?? undefined).optional(),
   ai: specAiSchema.optional(),
   agent: z.string().optional(),
   model: z.string().optional(),
@@ -120,9 +120,6 @@ function checkSpecName(name: string) {
   if (isBuiltinRole(name)) throw new HttpError(400, `${name} 是内置角色的名字，换一个；要调整内置角色，在 Agent 页打开它自定义`);
   return name;
 }
-
-// ---- agents ---------------------------------------------------------------
-
 export function listAgentSpecs(app: App, opts: { includeDrafts?: boolean } = {}): AgentSpec[] {
   const dir = agentsDir(app);
   const out: AgentSpec[] = [];
@@ -180,6 +177,7 @@ export function saveAgentSpec(app: App, input: Omit<Partial<z.input<typeof agent
   const prev = findAgentSpec(app, input.name);
   const { prompt, ...rest } = input;
   const merged = agentSpecSchema.parse({ ...(prev ?? {}), ...Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined)), ...(rest.guest === null ? { guest: undefined } : {}) }); // `guest: null` takes the guest block off
+  if (merged.class) requireCategory(app.config.agents.policy, merged.class);
   validateGuestCommands(merged.guest);
   for (const field of ["template", "docTemplate"] as const) requireTemplate(app, merged[field], field, prev?.[field]);
   // `group:<id>` is expanded when the profile runs (tool-help.ts expandTools): a group that does not exist would silently give nothing.
@@ -596,7 +594,6 @@ export function readRaw(app: App, kind: "agent" | "skill", name: string) {
   if (kind === "agent") checkProfile(app, name, splitFrontmatter(raw).meta.plugin);
   return raw;
 }
-
 /** Save an edited file after checking it parses; invalid content is rejected, not written. */
 export function saveRaw(app: App, kind: "agent" | "skill", name: string, raw: string) {
   if (kind === "agent") checkSpecName(name);
@@ -604,7 +601,9 @@ export function saveRaw(app: App, kind: "agent" | "skill", name: string, raw: st
   const { meta, body } = splitFrontmatter(raw);
   if (kind === "agent") {
     checkProfileWrite(app, name, meta.plugin);
-    validateGuestCommands(agentSpecSchema.parse({ ...meta, name }).guest);
+    const spec = agentSpecSchema.parse({ ...meta, name });
+    if (spec.class) requireCategory(app.config.agents.policy, spec.class);
+    validateGuestCommands(spec.guest);
     for (const field of ["template", "docTemplate"] as const) requireTemplate(app, meta[field] as string | undefined, field, findAgentSpec(app, name)?.[field]);
     if (!body) throw new HttpError(400, "需要写 system prompt（正文）");
     mkdirSync(agentsDir(app), { recursive: true });

@@ -93,10 +93,11 @@ export async function restoreAccount(app: App, input: HeldInput, profile: AgentP
   }
   if (!member) return profile;
   if (saved.lent) {
-    const { actorScope } = await import("../run/profiles.ts");
+    const { runScope } = await import("../run/profiles.ts");
+    const { getRun } = await import("../run/runs.ts");
     const { memberRunOrder } = await import("../accounts/member-run-ai.ts");
     const actor = input.spec ? { spec: input.spec } : { role: input.role };
-    const scope = actorScope(app, actor, input.reviewLead || input.reviewCheck ? "review" : kind);
+    const scope = runScope(app, actor, input.reviewLead || input.reviewCheck ? "review" : kind, input.runId ? (await getRun(app, input.runId)).input : {});
     const candidates = scope?.lend && scope.classId === saved.lent ? await memberRunOrder(app, scope) : [];
     if (!candidates.some(c => c.use === saved.use && c.profile.id === profile.id && lentFor in c.profile))
       throw new Error("这类运行已不允许借用原来的 AI 账号");

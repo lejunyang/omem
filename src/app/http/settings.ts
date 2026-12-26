@@ -1,11 +1,16 @@
 import { seqMap } from "../../core/seq.ts";
-import { dbTurn, dbRead } from "../../core/db.ts";
+import { all, dbTurn, dbRead } from "../../core/db.ts";
 import { registerMemberModelRoutes } from "../../kernel/agent/http/member-models.ts";
 import { registerDecisionRecordRoutes } from "../../kernel/asks/http/decision-records.ts";
 import { registerDecisionPlanRoutes } from "../../kernel/asks/http/decision-plans.ts";
 import { groupsSchema, policySchema } from "../../kernel/agent/ai/ai-policy-schema.ts";
 import { policyBackends, policyUsage, validatePolicy } from "../../kernel/agent/prompt/ai-policy.ts";
-import { classIds, runClasses } from "../../kernel/agent/run/run-classes.ts";
+import { categoryCatalog, categoryName, categoryRoutes, isBuiltinClass } from "../../kernel/agent/ai/categories.ts";
+import type { Policy } from "../../kernel/agent/ai/ai-policy-schema.ts";
+import type { RunClass } from "../../kernel/agent/run/run-classes.ts";
+import { listAgentSpecs } from "../../kernel/agent/prompt/specs.ts";
+import { listRules } from "../../loops/rules/store.ts";
+import { rulesEnabled } from "../../loops/rules/module/activation.ts";
 import { embeddingId, modelChange, replaceIndex, retainedIndexPreview } from "../../context/search/vectors/embedding-index.ts";
 import { resumeEmbedding } from "../../context/search/vectors/embeddings.ts";
 import { changedSettings, sectionByPath, sections, settingsPatch, settingsView, ownerSettings, type Section } from "../../kernel/identity/settings-sections.ts";
@@ -33,6 +38,26 @@ import { modelSource } from "../../context/search/local-models.ts";
 import { CATEGORY_KINDS, categoryStatus, decisionStatus, decisionStatuses, findAnthropicUrl, inheritedKeyVars, keyHint, keyOf, MODEL_CACHE_MS, type ModelField, modelChoices, readKeys, noteModelAccess, readModelCache, refreshModels, setKey, testProvider, tryBackendModel } from "../../kernel/agent/ai/ai-keys.ts";
 import { backendNameTable, modelNameTable } from "../../kernel/agent/ai/model-names.ts";
 import { q, authOf, who } from "../../kernel/http/request.ts";
+
+/** Moving sources is independent of explicit selections. Do not leave a rule or a profile pointing at a missing category. */
+async function checkCategoryRemoval(app: App, next: Policy) {
+  const current = app.config.agents.policy;
+  const removed = (Object.keys(current.categories ?? {}) as RunClass[]).filter(id => !isBuiltinClass(id) && !next.categories?.[id]);
+  if (!removed.length) return;
+  const specs = listAgentSpecs(app, { includeDrafts: true });
+  const rules = rulesEnabled() ? await listRules(app) : [];
+  // A delayed rule and the run it started both hold snapshots, even after the rule was edited.
+  const pending = (await all<{ input: string }>(app.db, "select input from runs where status in ('queued','running') and kind in ('agent','rule-fire') and input like '%\"category\"%'"))
+    .map(row => JSON.parse(row.input) as { rule?: { category?: RunClass }; actions?: { type: string; category?: RunClass }[] });
+  for (const id of removed) {
+    const profiles = specs.filter(s => s.class === id).length;
+    const selected = rules.filter(r => r.actions.some(a => a.type === "agent" && a.category === id)).length;
+    const active = pending.filter(p => p.rule?.category === id || Array.isArray(p.actions) && p.actions.some(a => a.type === "agent" && a.category === id)).length;
+    const used = [profiles && profiles + " 个档案", selected && selected + " 条规则", active && active + " 个未结束的任务"].filter(Boolean);
+    if (used.length) throw new HttpError(409, used.join("、") + "仍指定了「" + categoryName(current, id) + "」，" +
+      (active ? "请等任务结束后再删除" : "请先把它们改到其他类别或改回自动"));
+  }
+}
 
 export async function registerSettingsRoutes(server: FastifyInstance, app: App) {
   registerMemberModelRoutes(server,app);
@@ -124,7 +149,10 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
     const save = prepareConfigSave(next, app.home);
     const candidate = save.candidate;
     if (proposed.ai?.some(path => ["agents.groups", "agents.profiles", "ai.providers", "ai", "commands"].includes(path))) validateCommandNames(candidate, app.home, commandNames);
-    if (proposed.ai?.some(path => path === "agents.groups" || path === "agents.policy")) validatePolicy({ config: candidate }, candidate.agents.policy);
+    if (proposed.ai?.some(path => path === "agents.groups" || path === "agents.policy")) {
+      validatePolicy({ config: candidate }, candidate.agents.policy);
+      await checkCategoryRemoval(app, candidate.agents.policy);
+    }
     // Which cloud backends may call tools over HTTP is the owner's, signed in as themselves (not a request trusted only for coming from this machine).
     if (JSON.stringify(candidate.agents.cloudTools) !== JSON.stringify(app.config.agents.cloudTools) && (who(req) !== OWNER || authOf(req)?.via === "local"))
       throw new HttpError(403, "只有本人可以修改云端工具设置");
@@ -211,9 +239,11 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
   });
   // Every model ID with a name (endpoints, probed names) and every backend's name: the pages' one table for showing them (kernel/agent/ai/model-names.ts).
   server.get("/api/ai/model-names", async () => ({ names: await modelNameTable(), backends: backendNameTable() }));
-  server.get("/api/ai/policy", async req => dbRead(async () => ({
-    classes: Object.fromEntries(classIds.map(id => [id, { ...runClasses[id], order: app.config.agents.policy.classes[id]?.order ?? (id === "coding" || id === "review" ? "fixed" : "choose") }])), groups: app.config.agents.groups, policy: app.config.agents.policy, usage: await policyUsage(app), backends: await policyBackends(app, who(req)),
-  })));
+  server.get("/api/ai/policy", async req => dbRead(async () => {
+    const { groups, policy } = app.config.agents;
+    const events = new Map((rulesEnabled() ? await listRules(app) : []).map(r => [r.id, r.trigger.event]));
+    return { classes: categoryCatalog(policy), routes: categoryRoutes, groups, policy, usage: await policyUsage(app, events), backends: await policyBackends(app, who(req)) };
+  }));
   // 设置 → 系统 → 命令: every slash command in one list. Changes go through PUT /api/settings (aliases
   // on agents.profiles, shortcuts on commands), which checks the names against each other.
   server.get("/api/commands", async (req) => dbRead(async () => {
@@ -244,6 +274,7 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
     }
     const save = prepareConfigSave(next, app.home);
     validatePolicy({ config: save.candidate }, save.candidate.agents.policy);
+    await checkCategoryRemoval(app, save.candidate.agents.policy);
     if (field === "groups") validateCommandNames(save.candidate, app.home, commandNames);
     await save.write();
     Object.assign(app.config, save.candidate);

@@ -6,7 +6,8 @@ import { storedChannelSemantics } from "../channels/stored-semantics.ts";
 import { writtenBy } from "../identity/chat-readers.ts";
 import { runUser } from "../identity/run-subjects.ts";
 import { decide, decideMany, decisionReady, describeDecision, type DecisionOptions, type DecisionQuestion, type DecisionResult } from "./decision.ts";
-import { runClasses, type RunClass } from "../agent/run/run-classes.ts";
+import { categoryName } from "../agent/ai/categories.ts";
+import { type RunClass } from "../agent/run/run-classes.ts";
 import { QUIET_HANDLED } from "./notify.ts";
 import { completionRate, DECISION_SCENES, isPersonal, type DecisionScene, type DecisionReport, type RouteResults, type RouteClassReport } from "./decision-scenes.ts";
 import { json, newId, now, untilAbort } from "../../core/util.ts";
@@ -259,7 +260,7 @@ async function routeReport(app: App, since: string): Promise<RouteClassReport[]>
   const classes = new Map<RunClass, RouteClassReport>();
   for (const { classId, ordering, ...results } of rows) {
     const empty = { completed: 0, settled: 0, pending: 0 };
-    const row = classes.get(classId) ?? { classId, name: runClasses[classId].name, decision: empty, static: empty };
+    const row = classes.get(classId) ?? { classId, name: categoryName(app.config.agents.policy, classId), decision: empty, static: empty };
     row[ordering] = results;
     classes.set(classId, row);
   }

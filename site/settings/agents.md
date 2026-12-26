@@ -131,7 +131,7 @@ tools: [group:read, group:wiki, -write_page, notify]
 description: 排查示例商城的线上报警，给出影响范围、原因和下一步；报警群里的消息和“看一下这个错误”交给它
 group: 值班
 template: alert
-class: agents
+class: alerts
 ai:
   use: [strong, "ai:codex"]
   deny: ["model:qwen"]
@@ -166,7 +166,7 @@ spaces: [infra]
 | `ai.use` | 不限 | 能用的组或 AI，按先后。写法同 [AI 规则](./ai#在文件里写类别规则) |
 | `ai.deny` | 无 | 不用的后端、你自己登录的账号、模型系列、key 或具体 AI |
 | `ai.strict` | `false` | “只用这些”：用不了时只在 `use` 里换，都不行就排队等 |
-| `class` | `agents` | 归到哪个[任务类别](./ai#任务类别) |
+| `class` | 跟随任务来源 | 可填内置或自定义的[任务类别](./ai#任务类别)编号。规则里单独选的类别优先，档案改回自动时删去这一行 |
 | `tools` | 默认只读工具 | 工具名、`group:<分组>`、`-<工具名>` |
 | `writes` | `false` | 可以改工作目录里的文件 |
 | `fullAccess` | `false` | 完全访问，只有本人在网页或文件里能改 |

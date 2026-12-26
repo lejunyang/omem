@@ -4,6 +4,7 @@ import { workRepos, backendEligibilityReason } from "./backend-eligibility.ts";
 import { routeGroups } from "../route-groups.ts";
 import { profilesFor, groupItems, policyScope, policyReason, scopedProfiles, pickOf, type PolicyScope } from "../prompt/ai-policy.ts";
 import { builtinGroups, type AiGroup } from "../ai/ai-policy-schema.ts";
+import { isBuiltinClass } from "../ai/categories.ts";
 import { runClasses, type RunClass } from "../run/run-classes.ts";
 import { modelDisplayName } from "../ai/ai-keys.ts";
 import type { App } from "../../../core/app.ts";
@@ -51,6 +52,8 @@ export type ChooseResult = { pick: AiChoice | null; order: AgentProfile[]; by: O
  */
 export type ChoiceRecord = {
   class?: RunClass;
+  className?: string;
+  route?: string;
   ai?: AiPick;
   scope?: string[];
   excluded?: string[];
@@ -185,32 +188,32 @@ export async function chooseAI(
   const rejected: string[] = [];
   const repositoryCount = (await workRepos(app, o.runId ?? null)).length;
   const rejectReason = async (p: AgentProfile) => {
-    const why = await backendEligibilityReason(app, p, { userId: o.userId, classId: scope?.classId, repositoryCount, protectedCommands: o.protectedCommands, protectedCommandWrite: o.protectedCommandWrite }) ?? await policyReason(scope, p)
+    const why = await backendEligibilityReason(app, p, { userId: o.userId, classId: scope?.purpose, repositoryCount, protectedCommands: o.protectedCommands, protectedCommandWrite: o.protectedCommandWrite }) ?? await policyReason(scope, p)
       ?? (o.accepts && !await o.accepts(p) ? "本次任务需要 omem 工具" : undefined);
     if (why) rejected.push(await label(pickOf(p)) + "（" + why + "）");
     return why;
   };
-  const record = (x: Omit<ChoiceRecord, "scene" | "current">) => o.onRecord?.({ scene: o.scene, current, ai: pickOf(o.current), ...(scope && { class: scope.classId, scope: scope.groups.map(g => g.name), deny: scope.deny.map(d => d.selector), said: scope.said, excluded: [...new Set(rejected)] }), ...x });
+  const record = (x: Omit<ChoiceRecord, "scene" | "current">) => o.onRecord?.({ scene: o.scene, current, ai: pickOf(o.current), ...(scope && { class: scope.classId, className: scope.className, route: scope.route, scope: scope.groups.map(g => g.name), deny: scope.deny.map(d => d.selector), said: scope.said, excluded: [...new Set(rejected)] }), ...x });
   const skip = (reason: string) => {
     record({ outcome: "skipped", reason });
     return null;
   };
   const configuredGroups = scope && !scope.use.length ? await unrestrictedGroups(app, scope, o.current) : [];
-  if (scope && (scope.use.length || scope.deny.length || scope.order === "fixed" || configuredGroups.length || ["coding", "review"].includes(scope.classId))) {
+  if (scope && (scope.use.length || scope.deny.length || scope.order === "fixed" || configuredGroups.length || ["coding", "review"].includes(scope.purpose))) {
     const listedAll = [o.current, ...await candidateProfiles(app, rejected, o.userId)];
-    await seqEach(listedAll, rejectReason);
     const catalog = allProfiles(app.config);
     const member = await isAiMember(app, o.userId) ? o.userId : undefined;
     const usable = async (p: AgentProfile): Promise<AgentProfile[]> => {
-      if (await rejectReason(p)) return [];
-      const plan = member ? await memberAccountPlan(app, member, p) : null;
-      return plan ? plan.kind === "ready" ? [plan.profile] : [] : [p];
+      const plan = member ? await memberAccountPlan(app, member, p, scope.memberOwn ? "prefer" : false) : null;
+      const candidate = plan?.kind === "ready" ? plan.profile : p;
+      if (await rejectReason(candidate) || plan && plan.kind !== "ready") return [];
+      return [candidate];
     };
     const candidates = await seqFlatMap(listedAll, usable);
-    const choose = scope.order === "choose" && !["coding", "review"].includes(scope.classId)
+    const choose = scope.order === "choose" && !["coding", "review"].includes(scope.purpose)
       && r.automatic && (scope.use.length > 0 || r.choose[o.scene] !== "off");
     const eligible = await seqFlatMap(scope.use.length ? scope.groups : choose ? configuredGroups : [], async g => {
-      const entries = await seqFlatMap(await profilesFor(app, g.items, catalog, !!app.config.agents.groups.find(x => x.id === g.id)?.spread, o.userId), async x => { const ps = await usable(x.p); return x.available ? ps.map(p => ({ ...x, p })) : []; });
+      const entries = await seqFlatMap(await profilesFor(app, g.items, catalog, !!app.config.agents.groups.find(x => x.id === g.id)?.spread, o.userId, scope.memberOwn), async x => { const ps = await usable(x.p); return x.available ? ps.map(p => ({ ...x, p })) : []; });
       return entries.length ? [{ id: g.id, name: g.name, items: entries.map(x => x.item), profiles: entries.map(x => x.p) }] : [];
     });
     await refreshLoads(app, [...candidates, ...eligible.flatMap(g => g.profiles)]);
@@ -411,7 +414,7 @@ export function choiceText(r: ChoiceRecord): string {
     const next = r.order?.slice(1) ?? [];
     const detail = !r.scope?.length && !r.excluded?.length ? choiceText({ ...r, class: undefined }) :
       "用 " + (r.picked ?? r.current) + "（" + r.reason + "）" + (next.length ? "；用不了依次换 " + next.join("、") : "");
-    return [runClasses[r.class].name + " · 范围：" + scope, detail,
+    return [(r.className ?? (isBuiltinClass(r.class) ? runClasses[r.class].name : "自定义类别")) + " · 范围：" + scope, detail,
     r.excluded?.length && "没进范围的：" + r.excluded.join("、")].filter(Boolean).join("\n");
   }
   const then = r.order && r.order.length > 1 ? `；用不了时依次换 ${r.order.slice(1).join("、")}` : "";

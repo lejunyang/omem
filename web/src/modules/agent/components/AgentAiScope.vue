@@ -18,7 +18,7 @@ import UiSelect from "../../../ui/UiSelect.vue";
  * leaves out of what the profile names is said beside it: those runs skip it.
  */
 type Backend = { id: string; name: string; installed: boolean; transport?: string; model?: string; effort?: string; probe?: Probe | null; pluginBackend?: PluginBackend };
-export type SpecAi = { class?: string; ai?: { use?: string[]; deny?: string[]; strict?: boolean }; agent?: string; model?: string; effort?: string };
+export type SpecAi = { class?: string | null; ai?: { use?: string[]; deny?: string[]; strict?: boolean }; agent?: string; model?: string; effort?: string };
 const props = defineProps<{ value: SpecAi; backends: Backend[]; unavailableBackends?: UnavailableBackend[]; defaultBackend: string }>();
 const emit = defineEmits<{ change: [patch: Partial<SpecAi>] }>();
 // Until the groups are saved once, the built-in ones stand for the old tiers.
@@ -30,10 +30,12 @@ onMounted(() => {
 const view = computed(() => aiPolicy.data);
 const policyBackends = computed(() => view.value?.backends ?? []);
 const groups = computed(() => effectiveGroups(view.value?.groups, aiOld.data?.tiers, aiOld.data?.candidates));
-const classId = computed(() => props.value.class || "agents");
-const classOptions = computed(() => Object.entries(view.value?.classes ?? {}).map(([id, c]) => ({ value: id, label: id === "agents" ? `${c.name}（默认）` : c.name, hint: c.description })));
-const className = computed(() => view.value?.classes[classId.value]?.name ?? "调查与交办");
+const classId = computed(() => props.value.class || view.value?.policy.assign?.agent || "agents");
+const classOptions = computed(() => [{ value: "", label: "自动 · 跟随任务来源" }, ...Object.entries(view.value?.classes ?? {}).map(([id, c]) => ({ value: id, label: c.name, hint: c.description }))]);
+const className = computed(() => view.value?.classes[classId.value]?.name ?? "主动调查与交办");
 const rule = computed(() => view.value?.policy.classes[classId.value]);
+const rangeName = computed(() => props.value.class ? "「" + className.value + "」" : "任务所属类别");
+const previewContext = computed(() => props.value.class ? "" : "主动交办时，");
 const use = computed(() => props.value.ai?.use ?? []);
 const deny = computed(() => props.value.ai?.deny ?? []);
 const strict = computed(() => !!props.value.ai?.strict);
@@ -59,12 +61,12 @@ const startConflict = computed(() => {
   if (!profile || !view.value) return "";
   const pick = { profile, ...(props.value.model ? { model: props.value.model } : {}), ...(props.value.effort ? { effort: props.value.effort } : {}) };
   const why = scopeReason(pick, { ...outside(true), use: use.value.length ? use.value : rule.value?.use ?? [], name: use.value.length ? "这个档案" : className.value }, groups.value, policyBackends.value, props.backends);
-  return why ? `先用的 ${aiText(pick, policyBackends.value)}：${why}，运行时会跳过它，换用范围里的。` : "";
+  return why ? `${previewContext.value}${why}，会跳过首选的 ${aiText(pick, policyBackends.value)}。` : "";
 });
 /** A single AI the profile lists that the category or the global rule leaves out. */
 const marks = computed(() => Object.fromEntries(use.value.filter((r) => r.startsWith("ai:")).flatMap((r) => {
   const why = view.value && scopeReason(parseAi(r.slice(3)), { ...outside(false), use: [] }, groups.value, policyBackends.value, props.backends);
-  return why ? [[r, `${why}，这一项不会用到`]] : [];
+  return why ? [[r, `${previewContext.value}${why}，这一项不会用到`]] : [];
 })));
 const denying = ref(false);
 /** The AI it starts with, as an entry of the list: with only that chosen, 只用这些 means just that one. */
@@ -77,18 +79,19 @@ const legacyOnly = computed(() => !use.value.length && !!(props.value.agent || p
   <div class="spec-ai">
     <div class="field">
       <span>类别</span>
-      <UiSelect :model-value="classId" :options="classOptions.length ? classOptions : [{ value: 'agents', label: '调查与交办（默认）' }]" aria-label="类别" @change="(v) => emit('change', { class: v })" />
-      <span v-if="view" class="hint category"><HelpTip :text="category.detail">这一类的规则：{{ category.line }}</HelpTip><RouterLink :to="{ path: '/settings', query: { tab: 'agents', section: 'rules', card: 'ai-rules' } }">改类别规则</RouterLink></span>
+      <UiSelect :model-value="value.class ?? ''" :options="classOptions" aria-label="类别" @change="(v) => emit('change', { class: v || null })" />
+      <span v-if="!value.class" class="hint">下面显示主动交办的范围。规则、后台和跨设备交办各用自己的类别。</span>
+      <span v-if="view" class="hint category"><HelpTip :text="category.detail">{{ className }} · {{ category.line }}</HelpTip><RouterLink :to="{ path: '/settings', query: { tab: 'agents', section: 'rules', card: 'ai-rules' } }">改类别规则</RouterLink></span>
     </div>
     <div class="field">
       <span>先用</span>
       <AiDefaults :model-value="value" :backends="backends" :unavailable-backends="unavailableBackends" :default-backend="defaultBackend" @update:model-value="(v) => emit('change', { agent: v.agent, model: v.model, effort: v.effort })" />
-      <span v-if="legacyOnly" class="hint">只写了这一个，没有限定范围：用不了时按“{{ className }}”的规则换。</span>
+      <span v-if="legacyOnly" class="hint">这只是首选，用不了时按{{ rangeName }}的规则换。</span>
       <p v-if="startConflict" class="small warn-text">{{ startConflict }}</p>
     </div>
     <div class="field">
       <span>能用的（按先后）</span>
-      <AiUseList :model-value="use" :groups="groups" :policy="policyBackends" :backends="backends" :marks="marks" :empty-text="`没有限定：按“${className}”的规则`" @update:model-value="(v) => setAi({ use: v })" />
+      <AiUseList :model-value="use" :groups="groups" :policy="policyBackends" :backends="backends" :marks="marks" :empty-text="`跟随${rangeName}的规则`" @update:model-value="(v) => setAi({ use: v })" />
     </div>
     <div class="field">
       <span>不用的</span>

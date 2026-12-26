@@ -211,7 +211,11 @@ export async function registerRuleOptionsRoutes(server: FastifyInstance, app: Ap
     const [{ FIELDS, EVENT_FIELDS, OMEM_TYPE_LABEL: OMEM_TYPE_LABELS }, { OPS }] = await Promise.all([import("../../../../loops/rules/types.ts"), import("../../../../kernel/base/conditions.ts")]);
     const { larkBotInfo } = await import("../messages/lark-send.ts");
     const { ruleGroups } = await import("../../../../loops/rules/destinations.ts");
+    const { categoryCatalog } = await import("../../../../kernel/agent/ai/categories.ts");
+    const categories = Object.entries(categoryCatalog(app.config.agents.policy)).map(([id, c]) => ({ id, name: c.name, description: c.description,
+      scheduled: c.kinds.includes("agent:schedule"), event: c.kinds.includes("agent:rule") }));
     return {
+      categories: who(req) === owner ? categories : undefined,
       fields: FIELDS,
       ops: OPS,
       eventFields: EVENT_FIELDS,
@@ -227,7 +231,7 @@ export async function registerRuleOptionsRoutes(server: FastifyInstance, app: Ap
       // `agent`: the backend each one runs on when a rule does not pick one (shown as the default).
       specs: [
         { name: "assistant", description: "主助手：未指定专用档案的日常任务", agent: await defaultBackendOf(async () => (await resolveRunProfile(app, { userId: who(req), actor: { role: "assistant" } })).id) },
-        ...await seqMap(listAgentSpecs(app), async (s) => ({ name: s.name, description: s.description, agent: await defaultBackendOf(async () => (await resolveRunProfile(app, { userId: who(req), actor: { spec: s } })).id) })),
+        ...await seqMap(listAgentSpecs(app), async (s) => ({ name: s.name, description: s.description, category: s.class, agent: await defaultBackendOf(async () => (await resolveRunProfile(app, { userId: who(req), actor: { spec: s } })).id) })),
       ],
       // The AI a rule's agent action may be pinned to (AiDefaults on the rules page).
       backends: await seqMap(await listAgentProfiles(app, who(req)), async (p) => ({ id: p.id, name: p.name ?? p.id, installed: p.installed, transport: p.transport, model: p.model, effort: p.effort, pluginBackend: p.pluginBackend, probe: await userProbe(app, who(req), p.id) })),

@@ -63,6 +63,7 @@ export const ownContexts = async (app: App, userId: string) =>
 
 async function checkAgent(app: App, userId: string, r: Definition, a: AgentAction) {
   if (a.spec !== "assistant") throw new HttpError(403, "自己的规则只能交给主助手");
+  if (a.category) throw new HttpError(403, "自己的规则按触发方式选任务类别");
   if (a.fullAccess || a.runAs || a.runAsAnyone || a.runAsFor || a.handover || a.firstLook || a.probes?.length || a.firstTo || a.allowUrgent || a.allowPrivate || a.ai)
     throw new HttpError(403, "自己的规则不能完全访问、用别人的身份、接手访客、先跑预查、加急、发只给某些人看的消息或指定用哪个 AI");
   if (a.reply === "silent" || a.failureTo === "chat") throw new HttpError(403, "自己的规则不能静默排查，失败也只告诉你");

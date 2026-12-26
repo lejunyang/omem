@@ -2,7 +2,7 @@
 
 四期服务端已接入（2026-11-27）；设置（后端与模型 → 规则）和 Agent 档案的网页编辑入口 2026-11-28 接上。各期进度见 [实现状态](../status.md)。和 [ai-models.md](ai-models.md) 的“运行前选 AI”“换后端的顺序”、[agent-accounts.md](agent-accounts.md) 的成员账号一起读。
 
-设置客户端读取 `GET /api/ai/policy` 的 `classes`、`groups`、`policy`、`usage` 和 `backends`（每个后端的程序、key、已知模型和自动命令词，用来把规则写法说成人话、给排除和别名提供候选），按类别显示运行类型、角色、规则来源与近七天各 AI 的次数。类别规则和组分别通过 `PUT /api/ai/policy`（规则对象）和 `PUT /api/ai/groups`（组数组）保存。档案编辑器使用档案的 `class`、`ai.use`、`ai.deny` 和 `ai.strict`，按同一规则提示角色默认值冲突。
+设置客户端读取 `GET /api/ai/policy` 的 `classes`、`routes`、`groups`、`policy`、`usage` 和 `backends`（每个后端的程序、key、已知模型和自动命令词，用来把规则写法说成人话、给排除和别名提供候选），按类别显示运行类型、角色、规则来源与近七天各 AI 的次数。类别规则和组分别通过 `PUT /api/ai/policy`（规则对象）和 `PUT /api/ai/groups`（组数组）保存。档案编辑器使用档案的 `class`、`ai.use`、`ai.deny` 和 `ai.strict`，按同一规则提示角色默认值冲突。
 
 一句话提案提交至 `POST /api/ai/policy/propose`，传 `{text}` 后用返回的 `runId` 查看运行；`output.askId` 指向发起人的确认卡。保存总体偏好仍走 `PUT /api/settings`，响应中的 `guidanceWarning` 可配合提案入口显示。决策报告 `GET /api/ai/decision/report` 的 `routes` 按类别提供模型排序和默认先后的完成数、已知结果数和待定数。
 
@@ -25,7 +25,14 @@
 
 ### 2.1 任务类别（宿主定，不靠模型猜）
 
-每次运行属于一个类别，由运行类型和角色查表得到（`src/kernel/agent/run/run-classes.ts`，新文件）。Agent 档案可以写 `class:` 声明自己属于哪一类。
+`src/kernel/agent/run/run-classes.ts` 登记内置类别，`src/kernel/agent/ai/categories.ts` 根据运行输入识别任务来源。宿主按下列顺序选 AI 规则，不读任务标题或正文来猜用途。
+
+1. 本人在规则页给交办动作指定的 `category`。
+2. Agent 档案明确写出的 `class`。
+3. `agents.policy.assign` 里为任务来源指定的类别。
+4. 来源默认的内置类别。缺少来源时看角色，最后归到 `other`。
+
+规则创建的运行记录 `input.rule.event` 和可选的 `category`。同一身份转交时保留它们。选择 AI、临时换 AI 和恢复托管时都从运行输入读取。更改来源归属只影响 AI 规则，后端能力、编码和评审的特殊限制、日常整理的排队方式仍按任务本来的用途判断。
 
 后端的 `allowClasses` 是硬约束，点名后端也要遵守。豆包 OpenAPI 默认只接 `chat`、`writing`、`lint`、`routine`；其他传输没写时不限类别。Agent 档案的 `cloud: false` 排除云端后端。`GET /api/ai/policy` 的后端信息返回有效 `allowClasses` 和 `allowClassesDefault`，修改沿用 `PUT /api/settings` 的 `agents.profiles`。角色 AI 组也按运行的用户检查可用性；成员自己的豆包云端授权不要求本人的豆包令牌或本机进程沙箱。
 
@@ -33,16 +40,22 @@
 | --- | --- | --- |
 | 日常整理 `routine` | ingest、archive、thread-summary、memory-review、item-settle、item-follow、commit-claim、learn-feed、note-review | 每来一批材料就跑，次数多、量大，要省、要稳 |
 | 巡检与分诊 `watch` | heartbeat、triage、mention、first-look、digest、problem-follow | 频繁，要快 |
+| Pair `pair` | pair-scout、pair-check、pair-watch、pair-second | 帮查、检查、盯着和双答 |
 | 对话 `chat` | ask、lark-command、guest | 本人在等 |
 | 写作 `writing` | wiki-plan / write / organize / resolve、distill、brief、dream、work-state | 输出长，要强 |
 | Wiki 巡检 `lint` | wiki-lint | 次数多，用省的就行；和写作分开配（2026-12-05 从写作里拆出） |
 | 编码 `coding` | code、design、req-split | 现在不进选型，按编码角色的设置 |
 | 评审 `review` | review、quality-audit、outcome-review、flow-review、profile-review | 同上，另有换家评审 |
-| 调查与交办 `agents` | agent（Agent 档案）、peer-agent | 内容差别大 |
+| 主动调查与交办 `agents` | agent、ai-policy-draft、agent-followup | 从对话交给助手或档案 |
+| 后台轻量任务 `background` | agent:background | 自动查看工作线、推进下一步、收尾、取指标 |
+| 报警与监控 `alerts` | agent:rule、rule-fire、rule-script | 非定时事件触发的交办、等待后执行、规则脚本 |
+| 定时报告与复杂规则 `scheduled` | agent:schedule | 定时触发的交办，其他规则也能指定 |
+| 跨设备交办 `peer` | agent:peer、peer-agent、peer-work | 设备派来的任务 |
+| 未分类任务 `other` | 无对应来源和角色 | 单独配置兜底 |
 | 流程与研究 `flows` | flow-stage、flow-runner、flow-reconcile、study-trial | 阶段里可写 `ai:` |
 | 长任务跟进 `supervise` | 长任务的跟进（[supervisor.md](../loops/supervisor.md)） | 要强、要稳定 |
 
-不进类别、不经规则的只有内部运行：探测（probe）、复盘的对比臂（replay、replay-arm：它们本来就是在比模型）。
+内部探测、试查和对比运行（`probe`、`queries-preview`、`replay`、`replay-arm`、`eval`、`eval-arm`）不参与分类。
 
 关注和持续跟进的会话里，一轮属于哪一类看这一轮里有没有人（`src/kernel/agent/session/sessions.ts`）：
 
@@ -54,7 +67,11 @@
 
 会话用 `/model` 或会话设置指定了 AI 时不改类别，照指定的用。档案自己写了 `class:` 的仍按档案的。
 
-设置页每个类别一行，点开看包括哪些运行类型和角色，以及近 7 天各用了哪些 AI、几次。
+`GET /api/ai/policy` 的 `routes` 给出来源和原来的归属，`classes` 给出当前归属。`policy.categories` 用稳定编号保存名称和说明，`custom-` 开头的编号代表自定义类别。最多 64 个自定义类别。内置类别能改显示名和说明。存量配置首次加载时，原 `agents` 的选择和排除复制给拆出的四类和未分类任务。新的配置保留 `assign`，即使为空也不再复制。
+
+设置页按近 7 天的选型记录预览影响。历史规则交办没记事件时，用还在的规则确定来源。明确指定类别的记录不随来源移动。删除自定义类别时，网页将来源移回默认类别，接口检查档案、规则、未完成的交办和延时动作。还有引用时返回 409。
+
+`memberOwn` 让成员优先用自己的登录。这份登录不受本类 `use` 和 `deny` 限制。全局与档案限制、账号可用性和例行任务允许的账号来源继续生效。共享、借用、密钥和设备后端没有该例外。它与 `lend` 互斥，编码和评审不使用这项例外。
 
 ### 2.2 AI 组（取代三个档位）
 
@@ -124,6 +141,7 @@ policy:
 3. **本人当场点名例外**：本人用命令或在对话里说“用 X”，照本人的来，运行记录写明越过了哪条规则。只放行点名的那一个，换备选时仍按范围。本人存成默认（`save`）的仍要过范围，保存时提示冲突。
    - **怎么核对**：助手填 `source: user` 只是说法，宿主去看本人在这个会话最近 24 小时的最后 10 句话里，有没有这个后端或模型的名字（`src/kernel/tools/named-ai.ts`）。群里别人说的、定时唤醒带来的、助手自己写的都不算；没有就照第 2 条拒绝，并告诉助手要本人点名。
    - **用在哪里**：`run_agent`、`dispatch_work`、继续工作、`switch_run_ai`，编码交办、评审、写 Wiki、评估方案的 `execution`，以及规则里的 AI。
+   - **自动续派**　协调轮只能沿用同一工作、同一话题、同一受益人、同一助手的上一轮选择。宿主检查本轮报告指向的子运行和其中已核实的 `execution.named`，沿用完整选择并重新校验。切换助手或另开工作时不继承。
    - **规则**：本人在规则页选的，或者点了名让助手写进去的，动作上记 `aiNamed`，以后每次运行都照用。助手改规则的其他地方时保留它，换成另一个 AI 要重新点名。成员保存的规则不越过。
 4. **起步**：`order: fixed` 时取 `use` 里第一个组的第一个能用的；`choose` 时才问决策模型（第 4 节）。
 5. **换后端**（故障、额度、排队、上游出错）：`failoverProfiles` 先按规则筛候选。`strict: true` 时只在范围内换，都用不了就排队等，超过 `queueTimeoutMinutes` 后失败并通知。已经用过 AI 的运行遇到名额占满，就地等到有空位，不回队列。
@@ -222,7 +240,7 @@ ai:
 ---
 ```
 
-旧写法 `agent` / `model` / `effort` 照旧，等于 `use` 只有这一项、`strict: false`。Agent 页的“默认 AI”换成“能用的 AI”：选组或具体 AI、可排除、勾“只用这些”。
+`agent` / `model` / `effort` 是档案优先尝试的 AI，仍须符合当前范围。档案省略 `class` 时跟随来源。更新档案时传 `class: null` 可恢复自动归类。
 
 档案的 `use` 全是具体 AI（`ai:…`）时按写的先后用，不再让决策模型在它们之间挑；含有组时仍按类别的 `order`。
 
@@ -236,7 +254,7 @@ ai:
 没进范围的：antigravity（规则）、claude（规则）、traex · gpt-6.1-sol（额度快用完）
 ```
 
-`ChoiceRecord` 加 `class`、`scope`（范围内的组和 AI）、`excluded`（被哪条规则排除）；换后端的 `failover` 事件加 `inScope`。
+`ChoiceRecord` 记录 `class`、`className`、`route`（随来源移动时）、`scope`（范围内的组和 AI）、`excluded`（被哪条规则排除）；换后端的 `failover` 事件加 `inScope`。
 
 ## 8. 分期
 
