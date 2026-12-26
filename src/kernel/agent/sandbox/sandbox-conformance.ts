@@ -31,7 +31,8 @@ import { accountEntries, expandPath, localAccount } from "../accounts/accounts.t
 import { backendCapabilities } from "../backends/capabilities.ts";
 import { catalogProfile, cliScript, commandSandboxArgs, entryForProfile, nodeLauncher } from "../backends/catalog.ts";
 import { commandGateDir, gatePaths } from "../commands/command-gate.ts";
-import { agentToolEnv } from "../../../agents/tool-cli.ts";
+import { sandboxGateNames } from "../command-gate/wrapper.ts";
+import { agentToolEnv, backendEnv, backendPath } from "../../../agents/tool-cli.ts";
 import { launchRun } from "../egress/egress-run.ts";
 import type { ToolContext } from "../../tools/context.ts";
 import { executorMounts, launchExecutor, type CommandSandbox } from "../commands/command-executor.ts";
@@ -86,7 +87,7 @@ export const CONFORMANCE_CHECKS: readonly ConformanceCheck[] = [
 const OWN_COMMON = ["run-dir", "artifacts", "tmp-roundtrip", "home-write-layer", "cache-read", "runtime", "gate-shim", "multi-name", "login-hidden", "data-hidden", "env-clean", "real-home-untouched"];
 type PlanDef = { id: ConformancePlanId; name: string; checks: string[] };
 const checkName = (id: string) => CONFORMANCE_CHECKS.find(c => c.id === id)?.name ?? id;
-const backendProgram = (profile: AgentProfile) => resolveCommand(sandboxExecutable(profile), withAgentPath({ ...process.env, ...profile.env }));
+const backendProgram = (profile: AgentProfile) => resolveCommand(sandboxExecutable(profile), withAgentPath({ ...process.env, ...backendEnv(profile.env) }));
 
 async function backendPlans(app: App) {
   const local = await seqFilter(allProfiles(app.config), async p => !p.peer && (await backendCapabilities(p)).where === "local");
@@ -504,11 +505,13 @@ async function planResources<T extends object>(build: (defer: (cleanup: () => vo
 const probeContext = (app: App, userId: string): ToolContext => ({ app, userId, actor: "agent", spaceId: "", spaces: [], tools: new Set(), runId: null });
 
 async function launchOwn(app: App, profile: AgentProfile, scratch: ConformanceScratch, box: OwnSandbox, inbox: string, ids: string[], view: ConformanceView): Promise<Verdict[]> {
+  // Only the backend's own check follows its PATH. Keep generic system probes on the service's tools.
+  const path = view.backendFiles ? backendPath(profile.env) : {};
   // The canary is in the service's environment before the sandbox starts: the sandbox's own environment must not carry it.
   const child = await launchRun(profile, { app, ownSandbox: box, context: probeContext(app, OWNER) }, (sandbox, ownSandbox) =>
     launch(process.execPath, [conformanceProbePath, "all", JSON.stringify(ids), JSON.stringify(view)], {
       cwd: scratch.cwd, baseEnv: { ...process.env, OMEM_CONFORMANCE_CANARY_TOKEN: scratch.tag },
-      env: { ...profile.env, ...agentToolEnv(app.home, "", "", commandGateDir(app, true)), OMEM_ARTIFACTS: inbox }, sandbox, ownSandbox }));
+      env: { ...profile.env, ...agentToolEnv(app.home, "", "", commandGateDir(app, true), path), OMEM_ARTIFACTS: inbox }, sandbox, ownSandbox }));
   return collect(child);
 }
 
@@ -525,7 +528,7 @@ async function ownBox(app: App, profile: AgentProfile | undefined, scratch: Conf
     defer(() => { rmSync(runRoot, { recursive: true, force: true }); rmSync(inbox, { recursive: true, force: true }); });
     // A run's artifact folder exists before its sandbox starts (agents/artifacts.ts).
     mkdirSync(inbox, { recursive: true, mode: 0o700 });
-    const got = await ownRun(app, profile, scratch.cwd, readOnly, scratch.runId, { userId: "owner", kind: null, inbox, restricted });
+    const got = await ownRun(app, profile, scratch.cwd, readOnly, scratch.runId, { userId: "owner", kind: null, inbox, restricted, env: backendPath(profile?.env) });
     if (!got.box) return { skipped: got.note ?? "这台机器上没有本人沙箱的计划" };
     const box = got.box;
     // What the checks write in HOME stays in a layer of their own: nothing of it joins the owner's.
@@ -690,7 +693,7 @@ async function openExecutor(app: App, scratch: ConformanceScratch): Promise<Conf
     const view: ConformanceView = { cwd: scratch.cwd, layered: false, gate: false, required: ["run-dir", "artifacts"], tmp: tmpContext(scratch, 1), homeFile: scratch.homeFile,
       state: { dir: rel, file: "login", content: "fixture", other: undeclared }, logins: logins(home), data: dataFiles(app) };
     return { view,
-      assessCommands: (names: string[]) => assessExecutorPrograms(commandInventory(app, names), scope.own?.plan.rw ?? [...scope.workspace.rw, runDir, inbox, home]),
+      assessCommands: (names: string[]) => assessExecutorPrograms(commandInventory(app, names), scope.own?.plan.rw ?? [...scope.workspace.rw, runDir, inbox, home], sandboxGateNames(app)),
       async run(ids, ctx) {
         // Only the probe is extra; the real executor builds and launches the namespace.
         mounts.ro.push(conformanceProbePath);

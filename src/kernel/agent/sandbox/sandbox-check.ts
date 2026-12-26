@@ -6,7 +6,7 @@ import { one } from "../../../core/db.ts";
 import { findSpace, spaceDir } from "../../../core/spaces.ts";
 import { activeUser, findUser } from "../../../core/users.ts";
 import { can, isOwner } from "../../identity/permissions.ts";
-import { agentToolEnv } from "../../../agents/tool-cli.ts";
+import { agentToolEnv, backendEnv } from "../../../agents/tool-cli.ts";
 import { accountEntryFor, accountHome, accountRun, localAccount, loggedIn } from "../accounts/state.ts";
 import { commandGateDir } from "../commands/command-gate.ts";
 import { ownRun, sandboxExecutable } from "../run/own-run.ts";
@@ -39,7 +39,8 @@ export async function checkSandboxTarget(app: App, target: SandboxTarget, runId?
     // Never turn a worktree or scratch path from an old run into an ordinary writable mount.
     if (target.cwd && cwd !== canonical(target.cwd)) return "skipped";
     const sandbox = owner ? undefined : entry ? await accountRun(app, userId, entry, false) : await localAccount(app, userId, profile.id);
-    const ownSandbox = owner ? (await ownRun(app, profile, cwd, true, null, { userId, spaceId, kind: null })).box : undefined;
+    const env = agentToolEnv(app.home, "", "", commandGateDir(app, true), backendEnv(profile.env));
+    const ownSandbox = owner ? (await ownRun(app, profile, cwd, true, null, { userId, spaceId, kind: null, env })).box : undefined;
     if (!sandbox && !ownSandbox) return "skipped";
     if (ownSandbox?.dataView && "load" in ownSandbox.dataView) ownSandbox.dataView = await ownSandbox.dataView.load();
     const grants = sandbox && await applyGrants(app, { userId, spaceId, home: sandbox.home, masked: sandbox.masked });
@@ -48,7 +49,6 @@ export async function checkSandboxTarget(app: App, target: SandboxTarget, runId?
     workspace.privateTmp = tmp.path;
     if (egressRequested(app.config, sandbox ? { ownAccount: sandbox } : profile, owner))
       (sandbox ?? ownSandbox)!.network = { socket: "/dev/null", secrets: join(app.home, "secrets") };
-    const env = agentToolEnv(app.home, "", "", commandGateDir(app, true), profile.env);
     await probeSandbox(sandboxExecutable(profile), { sandbox, ownSandbox, env, cwd, workspace });
     if (runId) await addRunEvent(app, runId, "status", { text: "挂载授权变更后，沙箱启动预检通过。", sandboxRecovery: "checked" });
     return "ok";

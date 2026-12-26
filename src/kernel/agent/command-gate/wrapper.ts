@@ -55,6 +55,14 @@ export function remoteOnlyGit(c: Pick<CredentialCommand, "subcommand" | "judge">
   return !c.judge && !!c.subcommand && REMOTE_GIT.has(c.subcommand[0]!);
 }
 
+const gateRules = (app: App) => currentRules(app).flatMap(r => r.enabled && r.match.kind === "command" ? [{ ...r.match, command: r.match.executable, action: r.action }] : []);
+function gateNames(sandbox: boolean, rules: { command: string }[], declared: string[]) {
+  return [...new Set([...(sandbox ? ["git", "aad", ...standardCommandLogins.keys()] : []), ...declared, ...rules.map(r => norm(r.command.trim())).filter(Boolean)])];
+}
+
+/** Names added by the sandbox and the active rules, independent of credential declarations. */
+export const sandboxGateNames = (app: App) => gateNames(true, gateRules(app), []);
+
 /**
  * The wrappers for the current rules and credential declarations under <home>/bin/guarded (stale ones removed); returns that
  * directory, or null when neither supplies a command.
@@ -63,7 +71,7 @@ export function syncCommandGate(home: string, rules: ({ command: string; args?: 
   const { guarded, script } = gatePaths(home);
   const declarations = commandDeclarations(configured);
   const declared = [...new Set(declarations.map(c => norm(c.name)))];
-  const names = [...new Set([...(sandbox ? ["git", "aad", ...standardCommandLogins.keys()] : []), ...declared, ...rules.map(r => norm(r.command.trim())).filter(Boolean)])];
+  const names = gateNames(sandbox, rules, declared);
   if (!names.length) {
     if (existsSync(guarded)) rmSync(guarded, { recursive: true, force: true });
     return null;
@@ -525,7 +533,7 @@ child.on("close", async (code, signal) => {
 
 /** The guarded directory for an agent process of this app (written now), or null. */
 export function commandGateDir(app: App, sandbox = false) {
-  const rules = currentRules(app).flatMap(r => r.enabled && r.match.kind === "command" ? [{ ...r.match, command: r.match.executable, action: r.action }] : []);
+  const rules = gateRules(app);
   const commands = app.config.security.protectedCommands;
   const sandboxHome = join(app.home, "bin", "sandbox");
   if (sandbox || existsSync(sandboxHome)) {

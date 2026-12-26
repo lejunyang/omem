@@ -43,7 +43,7 @@ import { skillBlock, skillSuggestReady, suggestSkills } from "../../../context/s
 import { DIRECT_ALL, expandTools, WEB_TOOL_NAMES } from "../../../agents/tool-help.ts";
 import { GUEST_ROLES, roleOverlay, rolesDir } from "../prompt/builtin-roles.ts";
 import { guestCommandsNote, guestToolForbidden } from "../prompt/guest-policy.ts";
-import { agentToolEnv } from "../../../agents/tool-cli.ts";
+import { agentToolEnv, backendEnv, backendPath } from "../../../agents/tool-cli.ts";
 import { mcpServersFor } from "../mcp-servers.ts";
 import { commandGateDir } from "../commands/command-gate.ts";
 import { watchCommandGate } from "../commands/command-gate-watch.ts";
@@ -260,8 +260,8 @@ export async function prepareRun(
   // A member's run uses their own account of the backend when they logged in to it (agents/accounts.ts);
   // not logged in to one that must be their own, it may move on in the run's fallback order (`own-or-other`).
   // A keyed Codex / Claude Code keeps a member's sessions in a config directory of their own (core/ai-keys.ts).
-  const profile = await hideLinkedFolders(app, input.runId, await ownModelProfile(app,withKeyedUser(input.profile ?? await accountProfile(app, { ...input, userId }), userId, OWNER),userId));
-  if (!input.shadow && !input.aside) await recordRunAI(app, input.runId, profile, false);
+  const selected = await hideLinkedFolders(app, input.runId, await ownModelProfile(app,withKeyedUser(input.profile ?? await accountProfile(app, { ...input, userId }), userId, OWNER),userId));
+  if (!input.shadow && !input.aside) await recordRunAI(app, input.runId, selected, false);
   if (role && input.runId && !input.shadow) await run(app.db, "update runs set roles = coalesce(roles, '|') || ? || '|' where id = ? and instr(coalesce(roles, ''), ?) = 0", roleName, input.runId, `|${roleName}|`);
   if (!app.baseUrl) throw new Error("omem 服务尚未启动，无法为 Agent 提供工具");
   const cwd = input.cwd ?? spec?.cwd ?? space.rootPath ?? spaceDir(app, space.id);
@@ -289,7 +289,12 @@ export async function prepareRun(
   if (!guestSpec && input.lark?.chats?.length) for (const t of ["lark_send", "lark_react", "lark_card", "lark_send_file", "notify"]) tools.add(t);
   // …and, for an agent working there, the host's approval card for a protected command it is about to run.
   if (input.lark?.chats?.length && (spec || roleName === "assistant") && !guest) tools.add("request_command_approval");
-  const baseCapabilities = await backendCapabilities(profile, app, userId);
+  const baseCapabilities = await backendCapabilities(selected, app, userId);
+  // Planning and startup must see the same PATH. Tool variables never include the backend's other settings.
+  const local = !selected.peer && baseCapabilities.where === "local";
+  const env = local ? backendEnv(selected.env) : selected.env;
+  const profile = env === selected.env ? selected : { ...selected, env };
+  const toolPath = local ? backendPath(env) : {};
   const access = input.runId && baseCapabilities.where === "cloud" ? await cloudAccess(app, profile, undefined, userId) : null;
   const capabilities: BackendCapabilities = access?.mode ? { ...baseCapabilities, omemAccess: (access.level ?? 0) >= 2 ? "cloud-cli" : "http", cloudHttp: access.mode } : baseCapabilities;
   // The protected commands through omem (run_protected_command, protected-run.ts): for a backend with this host's
@@ -388,7 +393,7 @@ export async function prepareRun(
   };
   const kind = sandboxKind(input), sandboxReadOnly = guestTurn || !allowWrites || !!input.shadow;
   const isolation = await ownRun(app, profile, cwd, sandboxReadOnly, input.runId,
-    { workspace: mounts, userId, spaceId: space.id, restricted: guestTurn || !!input.shadow || !!input.boardAccess || !!input.investigationTools || !!input.itemTakeoverRead, kind: userId === OWNER && !guestTurn && !input.shadow ? kind : null, inbox: input.inbox, env: agentToolEnv(app.home, toolBase, "", commandGateDir(app)) });
+    { workspace: mounts, userId, spaceId: space.id, restricted: guestTurn || !!input.shadow || !!input.boardAccess || !!input.investigationTools || !!input.itemTakeoverRead, kind: userId === OWNER && !guestTurn && !input.shadow ? kind : null, inbox: input.inbox, env: agentToolEnv(app.home, toolBase, "", commandGateDir(app), toolPath) });
   if (isolation.box?.isolatedNetwork) { base.hostname = "127.0.0.1"; toolBase = base.origin; }
   // Someone else's browser opens only in a desktop executor, which mounts that person's own profiles and nothing
   // else (desktop-executor.ts). A member's run outside any sandbox runs here as omem's own system user, where a
@@ -577,7 +582,7 @@ export async function prepareRun(
     parts: { common: common.length, role: body.length, environment: environment.length - lessons.length - skills.length - mounted.length - ownSkills.length - roleSkillsBlock.length, lessons: lessons.length, lessonCount: lessons ? lessons.split("\n").filter((l) => l.startsWith("- 偏好") || l.startsWith("- 经验")).length : 0, skills: skills.length + mounted.length + ownSkills.length + roleSkillsBlock.length },
     token,
     mcp: { url: `${toolBase}/mcp`, baseUrl: toolBase, token, stdio: mcpBridge(), env: {
-      ...agentToolEnv(app.home, toolBase, token, gateDir),
+      ...agentToolEnv(app.home, toolBase, token, gateDir, toolPath),
       ...(guestSpec ? { OMEM_GUEST_SPEC: guestSpec.name } : {}),
       ...(tmp && !profile.peer ? await sandboxPackageEnv(app, token, toolBase) : {}),
       ...(input.replay?.view.tape ? { OMEM_EVAL_REPLAY: "1" } : {}),

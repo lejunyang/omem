@@ -54,20 +54,26 @@ const standardLoginEnv: ReadonlyMap<string, readonly string[]> = new Map([
   ["npm", npmLogin], ["pnpm", npmLogin],
 ]);
 
-function program(app: App, name: string, writable: string[]): HostProgram {
-  if (name === "aad") {
-    const selected = toolFile("aad");
+// Keep these resolvers lazy. A static PATH assessment must not run an installer or a plugin.
+const fixedPrograms = new Map<string, (name: string) => string>([
+  ["aad", name => {
+    const selected = toolFile(name);
     if (!selected) throw new Error("宿主没有安装 aad");
-    const file = realpathSync(selected);
-    return { real: file, path: file, roots: [] };
-  }
-  if (name === "lark-cli") {
+    return selected;
+  }],
+  ["lark-cli", name => {
     const handler = commandMountHandlers().find(entry => entry.command === name);
     if (!handler) throw new Error("未安装 @larksuite/cli；请重新安装 omem 依赖");
-    const file = realpathSync(handler.installation().binary);
-    return { real: file, path: file, roots: [] };
-  }
-  return hostProgram(name, { writable, keepOut: [app.home] });
+    return handler.installation().binary;
+  }],
+]);
+export const executorUsesPath = (name: string) => !fixedPrograms.has(name);
+
+function program(app: App, name: string, writable: string[]): HostProgram {
+  const fixed = fixedPrograms.get(name);
+  if (!fixed) return hostProgram(name, { writable, keepOut: [app.home] });
+  const file = realpathSync(fixed(name));
+  return { real: file, path: file, roots: [] };
 }
 
 async function explainMissing(ctx: ToolContext, scope: CommandSandbox, name: string, error: unknown): Promise<never> {
