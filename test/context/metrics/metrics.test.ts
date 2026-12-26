@@ -158,6 +158,26 @@ describe("metrics", () => {
     }
   });
 
+  it("插件重采带时区的日值，沿用旧版同一时刻的记录，其他维度和小时值不动", async () => {
+    const app = await testApp(), providerId = "sample:day";
+    const date = day(1), midnight = `${date}T00:00:00+08:00`, utc = new Date(midnight).toISOString();
+    const pc = { 端: "电脑" }, mobile = { 端: "手机" };
+    metricProviders.set(providerId, {
+      plugin: "sample", spaces: [], def: { id: "day", label: "访问量", querySchema: z.string(),
+        collect: async (_ctx, req) => req.metrics.map(m => ({ metricId: m.id, at: midnight, value: 12, dims: pc })) },
+      context: (_app, userId, spaceId, signal) => ({ userId, spaceId, signal, connection: async () => null }),
+    });
+    try {
+      const daily = await defineMetric(app, { name: "访问日值", providerId, providerQuery: "visits", schedule: "daily" });
+      const hourly = await defineMetric(app, { name: "每小时访问量", providerId, providerQuery: "visits", schedule: "hourly" });
+      // The previous provider adapter always stored the UTC instant, including whole days.
+      await recordPoints(app, daily.id, [{ at: utc, value: 11, dims: pc }, { at: utc, value: 21, dims: mobile }]);
+      await collectDue(app, Date.now() + 86400_000);
+      expect(await metricPoints(app, hourly.id)).toMatchObject([{ at: utc, value: 12 }]);
+      expect(await metricPoints(app, daily.id)).toMatchObject([{ at: utc, value: 21, dims: mobile }, { at: midnight, value: 12, dims: pc }]);
+    } finally { metricProviders.delete(providerId); }
+  });
+
   it("keeps omem's own use day by day, once per day", async () => {
     const app = await testApp();
     const yesterday = new Date(Date.now() - 86400_000).toISOString();

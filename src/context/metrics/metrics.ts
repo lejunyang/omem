@@ -392,36 +392,47 @@ export const describeChange = (m: Metric, c: MetricChange) =>
  * (`tell`: "timeline" leaves the owner's notification to the caller). Returns the change of each series
  * touched; `fresh`: it was not past the threshold before these points; `ruled`: a rule acted on it.
  */
-export async function recordPoints(app: App, idOrName: string, given: { value: number; at?: string; dims?: Record<string, string>; note?: string }[], runId: string | null = null, opts: { defaultItemId?: string; tell?: "owner" | "timeline" | "none" } = {}) {
+export async function recordPoints(app: App, idOrName: string, given: { value: number; at?: string; dims?: Record<string, string>; note?: string }[], runId: string | null = null, opts: { defaultItemId?: string; tell?: "owner" | "timeline" | "none"; fromProvider?: boolean } = {}) {
   const m = await requireMetric(app, idOrName);
   if (m.status === "dropped") throw new HttpError(409, `本人不要指标「${m.name}」了，不用再记它的数`);
   if (!given.length) throw new HttpError(400, "没有要记的点");
   const at = now();
   const points: typeof given = [];
-  const days = new Map<string, number>();
+  const days = new Map<string, { index: number; stored: boolean; previous?: string }>();
   for (const p of given) {
     if (!Number.isFinite(p.value)) throw new HttpError(400, `不是数字：${p.value}`);
     if (!p.at || !isWholeDay(m, p.at)) { points.push(p); continue; }
     // A date and its midnight are one point per series, even on their first write in the same batch.
     const day = p.at.slice(0, 10), dims = dimsKey(p.dims), key = day + dims;
-    const index = days.get(key);
-    if (index !== undefined) {
-      points[index] = { ...p, at: points[index].at };
-      continue;
+    let slot = days.get(key);
+    if (slot) points[slot.index] = { ...p, at: points[slot.index].at };
+    else {
+      const there = (await all<{ at: string }>(app.db, "select at from metric_points where metric_id = ? and at >= ? and at < ? and dims = ?", m.id, day, `${day}T00:01`, dims)).map(r => r.at);
+      const saved = there.includes(p.at) ? p.at : there.find(t => isWholeDay(m, t));
+      slot = { index: points.length, stored: !!saved };
+      days.set(key, slot);
+      points.push({ ...p, at: saved ?? p.at });
     }
-    days.set(key, points.length);
-    const there = (await all<{ at: string }>(app.db, "select at from metric_points where metric_id = ? and at >= ? and at < ? and dims = ?", m.id, day, `${day}T00:01`, dims)).map(r => r.at);
-    points.push({ ...p, at: there.includes(p.at) ? p.at : there.find(t => isWholeDay(m, t)) ?? p.at });
+    // Older providers converted local midnight to a UTC timestamp. Rekey only that exact observation on refresh.
+    if (opts.fromProvider && !slot.stored && p.at.length > 10) {
+      const utc = new Date(p.at).toISOString();
+      if (!isWholeDay(m, utc)) slot.previous ??= utc;
+    }
   }
   const series = [...new Set(points.map((p) => dimsKey(p.dims)))];
   const latest = (d: string) => seriesPoints(app, m, json(d, {}));
-  const was = new Map(await seqMap(series, async (d) => [d, await latest(d)]));
-  await tx(app.db, async () => {
+  const was = await tx(app.db, async () => {
+    for (const { index, previous } of days.values()) if (previous) {
+      const p = points[index];
+      await run(app.db, "update metric_points set at = ? where metric_id = ? and at = ? and dims = ? and run_id is null", p.at!, m.id, previous, dimsKey(p.dims));
+    }
+    const before = new Map(await seqMap(series, async (d) => [d, await latest(d)]));
     for (const p of points) {
       await run(app.db, "insert into metric_points(metric_id,at,value,dims,note,run_id,created_at) values(?,?,?,?,?,?,?) on conflict(metric_id,at,dims) do update set value=excluded.value, note=excluded.note, run_id=excluded.run_id, created_at=excluded.created_at",
         m.id, p.at ?? at, p.value, dimsKey(p.dims), p.note ?? null, runId, at);
     }
     await run(app.db, "update metrics set last_at = ?, updated_at = ? where id = ?", at, at, m.id);
+    return before;
   });
   // A proposal (or a paused metric) is taken but never told: the owner has not said they want it.
   const tell = m.status === "active" && opts.tell !== "none";

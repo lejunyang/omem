@@ -79,7 +79,9 @@ async function collectProvider(app: App, batch: Metric[], at: number) {
     for (const m of batch) {
       if (!await sameBinding(app, m) || entry !== metricProviders.get(m.providerId!) || !await can(app, userId, "metrics.edit", m.spaceId)) continue;
       const rows = grouped.get(m.id)!;
-      if (rows.length) await recordPoints(app, m.id, rows.map(p => ({ at: p.at.length === 10 || isWholeDay(m, p.at) ? p.at : new Date(p.at).toISOString(), value: p.value, dims: p.dims, note: p.source })));
+      if (rows.length) await recordPoints(app, m.id, rows.map(p => ({
+        at: p.at.length === 10 || isWholeDay(m, p.at) ? p.at : new Date(p.at).toISOString(), value: p.value, dims: p.dims, note: p.source,
+      })), null, { fromProvider: true });
       if (await sameBinding(app, m)) await collectionResult(app, m, to);
     }
   } catch (e) {
