@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
+import { promisify } from "node:util";
 import { openSqliteFile, exec } from "../../../../src/core/db.ts";
 import { findPostgres, withPostgres, installSchema, checkEntries, splitStatements, errorKind, renderReport } from "../../../../scripts/sql-pg-check.ts";
-import { generateBaselineApart, inspectSchema, pgType } from "../../../../scripts/sql-pg-schema.ts";
+import { inspectSchema, pgType } from "../../../../scripts/sql-pg-schema.ts";
 import { sqliteFeatures, type SqlEntry } from "../../../../scripts/sql-inventory.ts";
 const tools = findPostgres();
 const skip = !tools ? "没找到 PostgreSQL（PATH / OMEM_PG_BIN）" : process.getuid?.() === 0 ? "initdb 拒绝 root；测试不使用 sudo" : "";
@@ -13,11 +14,11 @@ function entry(sql: string, staticSql = true): SqlEntry {
   return { file: "src/example.ts", line: 1, origin: "helper", sql, static: staticSql, kind: /^insert/.test(sql) ? "insert" : /^select/.test(sql) ? "select" : "other", sqlite: sqliteFeatures(sql), fragments: [], unresolved: !staticSql };
 }
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+// Reads every migration and source statement in one go: 40-65 s on a 4-core runner. In this process it
+// would keep the worker from hearing back from Vitest, which gives up after a minute.
 it("正式基线与完整迁移后的元数据逐字节一致（无需 PostgreSQL）", async () => {
-  for (const [file, expected] of Object.entries(await generateBaselineApart(resolve(".")))) {
-    expect(readFileSync(resolve("schema/postgres", file)).equals(Buffer.from(expected, "utf8")), `${file} 过期：运行 node scripts/sql-pg-schema.ts 重新生成`).toBe(true);
-  }
-}, 300_000); // reads every migration and source statement: about 70 s on a busy 4-core runner
+  await promisify(execFile)(process.execPath, ["--no-warnings", "scripts/sql-pg-schema.ts", "--check"]);
+}, 180_000);
 describe.skipIf(!!skip)(`PostgreSQL 临时实例${skip ? `：跳过，${skip}` : ""}`, () => {
   it("大文本管道跨块保留 UTF-8 多字节字符", async () => {
     await withPostgres(tools!, async pg => {
