@@ -140,6 +140,9 @@ export function launch(command: string, args: string[], opts: LaunchOptions & { 
       boxed.env = { PATH: "/usr/bin:/bin" };
     }
     for (const grant of opts.ownSandbox?.grants ?? opts.workspace?.grants ?? []) boxed?.pinned.add(grant.path);
+    // A member's read-only review may have narrowed a grant to writable build directories.
+    if (opts.sandbox && opts.workspace?.grants?.length)
+      for (const path of opts.workspace.ignored ?? []) if (opts.workspace.rw.includes(path)) boxed?.pinned.add(path);
     // A folder a sandboxed delegation made in its worktree must still be one: a link put in its place would be followed out of it.
     for (const path of opts.ownSandbox?.plan.ignored ?? []) boxed?.pinned.add(path);
     // Recheck a credential file on the descriptor actually mounted: even if replaced between

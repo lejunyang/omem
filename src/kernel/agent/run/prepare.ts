@@ -53,7 +53,7 @@ import { addRunEvent, runUser } from "./runs.ts";
 import { environmentBlocks, injectionBase, runContextBase, type ContextBase } from "./context-inputs.ts";
 import { canonical, runAccess, under } from "../sandbox/own-sandbox.ts";
 import { hideLinkedFolders, ownCommandWorkspace, ownRun } from "./own-run.ts";
-import { workspaceMountPlan } from "../sandbox/mount-plan.ts";
+import { memberWorkspaceWithGrants } from "../sandbox/mount-plan.ts";
 import { applyGrants } from "../sandbox/sandbox-grants.ts";
 import { registerSandboxPlan } from "../sandbox/sandbox-recovery.ts";
 import { workspaceMounts } from "../../../loops/coding/branch/workspaces.ts";
@@ -415,8 +415,6 @@ export async function prepareRun(
   }) : undefined;
   if (granted?.missing.length && input.runId)
     await addRunEvent(app, input.runId, "status", { text: "本轮跳过这台机器上不存在的授权路径。" + granted.missing.join("、") });
-  const withGrants = (work: WorkspaceMounts): WorkspaceMounts => granted?.grants.length
-    ? { ...work, ...workspaceMountPlan(work, granted), grants: granted.grants } : work;
   if (isolation.box && spec?.cwd && !input.cwd) {
     const target = canonical(cwd);
     if (under(target, isolation.box.data) && !under(target, canonical(space.rootPath ?? spaceDir(app, space.id))))
@@ -496,7 +494,7 @@ export async function prepareRun(
         artifactDir: input.inbox } };
   };
   const commandBase = isolation.box || account ? commandWork() : undefined;
-  const commandSandbox = commandBase && { profile, own: isolation.box, workspace: withGrants(commandBase) };
+  const commandSandbox = commandBase && { profile, own: isolation.box, workspace: memberWorkspaceWithGrants(commandBase, granted) };
   const showCommands = !guestTurn && !input.shadow && !input.boardAccess && !input.replay &&
     (capabilities.localTools && capabilities.protectedCommands || tools.has("run_protected_command"));
   const visible = showCommands ? await visibleCommands({ app, userId, actor: "agent", runId: input.runId, spaceId: space.id,
@@ -536,7 +534,7 @@ export async function prepareRun(
       const dir = canonical(cwd);
       const base = workspace ?? { ro: [], rw: dir === "/tmp" ? [] : [dir] };
       if (granted?.grants.length) minimal = { agent: base, command: commandBase! };
-      workspace = { ...withGrants(base), privateTmp: tmp.path };
+      workspace = { ...memberWorkspaceWithGrants(base, granted), privateTmp: tmp.path };
     }
     // The protected commands omem runs for the agent see this turn's /tmp too (a command started in
     // /tmp/<dir> runs there, and what it writes is there afterwards); the executor keeps its own
