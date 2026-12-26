@@ -69,7 +69,7 @@ export type OperationGrant = {
   /** On the caller's card: who already approved this command on a pre-request's card, and why it still comes to them. */
   preApproved?: string;
   /** Approving also lends the owner's login for this call (credential-execution.ts ownerLendLine): what the card says about it. */
-  ownerLend?: string;
+  ownerLend?: string; ownerLendKey?: string;
   /** A write in a browser profile lent with each write asked (remote/lending.ts): its owner may let the rest of the run's through. */
   lendChoice?: boolean;
 };
@@ -124,6 +124,8 @@ export type BrowserCheck = { body?: string; browserId: string; present: boolean;
 export type Decision = { reason?: "rule" | "presence" | "approval" | "default"; rule?: string; skill?: string; decision: "allow" | "deny" | "pending"; message?: string; /** The approval being waited for, when pending. */ askId?: string;
   /** The host runs this call on the holder's login. A guest loan uses sharing instead of card approval. */
   holder?: string; guestLoan?: string;
+  /** Only the actual wrapper call that consumed a single-use combined approval can present this to the host. */
+  ownerWrite?: { key: string; until: string; registration: AbortSignal };
   /** Host-only receipt for a consumed business card grant. Never supplied by or returned to the wrapper. */
   preApproval?: { approvedBy: string; finish(failure?: string): Promise<void> } };
 
@@ -137,7 +139,7 @@ export function signalDecision(ask: Ask) {
   return true;
 }
 
-export function waitDecision(id: string, ms: number, signal?: AbortSignal): Promise<Ask | null> {
+function waitDecision(id: string, ms: number, signal?: AbortSignal): Promise<Ask | null> {
   return new Promise((resolve) => {
     const set = waiting.get(id) ?? new Set();
     waiting.set(id, set);

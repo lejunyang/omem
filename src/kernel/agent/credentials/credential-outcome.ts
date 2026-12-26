@@ -229,38 +229,28 @@ export function classifyFailure(command: CredentialCommand, output: string, fail
 }
 
 /**
- * A member's write command his own login had no permission for, by member, command kind and exact
+ * A member's write command his own login had no permission for, by member, credential kind, executable and exact
  * arguments, for a day: running the very same command again asks the owner whether it may run on his
  * login this once (credential-execution.ts ownerWriteExecution). Kept in memory: after a restart the
  * member's login is simply tried first again.
  */
 const deniedWrites = new Map<string, number>();
 const DENIED_WRITE_MS = 86_400_000;
-const deniedKey = (user: string, kind: string, args: string[]) => [user, kind, digest(args)].join("\n");
-export function deniedWrite(user: string, kind: string, args: string[]) {
-  const at = deniedWrites.get(deniedKey(user, kind, args));
+const deniedKey = (user: string, kind: string, command: string, args: string[]) => digest([user, kind, executableName(command), args]);
+export function deniedWrite(user: string, kind: string, command: string, args: string[]) {
+  const at = deniedWrites.get(deniedKey(user, kind, command, args));
   return !!at && Date.now() - at < DENIED_WRITE_MS;
 }
-export function clearDeniedWrite(user: string, kind: string, args: string[]) { deniedWrites.delete(deniedKey(user, kind, args)); }
+export function clearDeniedWrite(user: string, kind: string, command: string, args: string[]) { deniedWrites.delete(deniedKey(user, kind, command, args)); }
 
 /** Only for explaining a failure. Git lends the SSH connection separately, never the whole command on this basis. */
 export function gitRemoteRead(command: string, args: string[]) {
   return executableName(command) === "git" && remoteGit(args, "read");
 }
 
-/**
- * The owner approved, on the command gate's card that already said so (command-gate.ts ownerLend), that this
- * call of a member's run uses his login: ownerWriteExecution takes that yes instead of a second card. In
- * memory, once, for half an hour; after a restart the owner is simply asked on the lending card.
- */
-const lentOnGate = new Map<string, number>();
-const lentKey = (runId: string, argsHash: string) => [runId, argsHash].join("\n");
-/** `argsHash`: the gate's digest of the argv (the card keeps no arguments in the clear). */
-export function noteOwnerLent(runId: string, argsHash: string) { lentOnGate.set(lentKey(runId, argsHash), Date.now()); }
-export function takeOwnerLent(runId: string, args: string[]) {
-  const key = lentKey(runId, digest(args)), at = lentOnGate.get(key);
-  lentOnGate.delete(key);
-  return !!at && Date.now() - at < 30 * 60_000;
+/** A gate card that also lends the owner's login is bound to one complete invocation. */
+export function writeLoanKey(runId: string, member: string, kind: string, command: string, args: string[], cwd: string) {
+  return digest([runId, member, kind, executableName(command), args, cwd]);
 }
 
 /** Why a credential command failed, as the plugin (its outcome hook or declared outcomes) or the agent's report (report_command_trouble) say. */
@@ -449,7 +439,7 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
       notice = "远端仓库拒绝了读取。请核对仓库地址和读取权限。";
     } else if (!read && description?.lendable !== false) {
       for (const [key, at] of deniedWrites) if (Date.now() - at >= DENIED_WRITE_MS) deniedWrites.delete(key);
-      deniedWrites.set(deniedKey(user, method.kind, req.args), Date.now());
+      deniedWrites.set(deniedKey(user, method.kind, command.name, req.args), Date.now());
       const effect = description?.effect === "unknown" ? "还未认定这条命令的性质。" : "这是写操作。";
       notice = (notice ? notice + " " : "") + `${effect}可以先让${await userName(app, user)}自己申请权限；要请${await nameForOthers(app, OWNER)}用他的${method.name}执行这一次，就原样再运行同一条命令，omem 会发卡片请他批准（只对这一次有效）。`;
     }

@@ -8,8 +8,6 @@ import { answerAsk, listAsks } from "../../../../src/kernel/asks/asks.ts";
 import { accountHome } from "../../../../src/kernel/agent/accounts/accounts.ts";
 import { commandGate } from "../../../../src/kernel/agent/commands/command-gate.ts";
 import { ownerLendLine } from "../../../../src/kernel/agent/credentials/credential-execution.ts";
-import { noteOwnerLent, takeOwnerLent } from "../../../../src/kernel/agent/credentials/credential-outcome.ts";
-import { digest } from "../../../../src/kernel/agent/commands/operation-policy.ts";
 import { knownAccess, recordAccess } from "../../../../src/kernel/agent/credentials/credential-access.ts";
 import { credentialHold, inviteCredential, registerCredential, setCredentialSharing, startCredentialLogin } from "../../../../src/kernel/agent/credentials/credentials.ts";
 import { credentialWaits } from "../../../../src/kernel/agent/credentials/credential-wait.ts";
@@ -546,13 +544,24 @@ it("本人在命令审批卡上已经同意借出自己的登录：执行时不�
     payload: { command: name, args: write, code: 0, output: JSON.stringify({ code: "DENIED" }) } });
   // Refused on his own login: a card to the owner says approving lends the owner's login for this call.
   expect(await ownerLendLine(app, ctx, name, write)).toContain("批准就用你的");
-  noteOwnerLent(runId, digest(write));
-  const ran = await gate(write);
+  app.config.security.operationRules = [{ id: "writes", revision: 1, enabled: true, action: "approve",
+    approval: { reuse: "window", waitSeconds: 3 }, match: { kind: "command", executable: name } }];
+  const attempt = gate(write);
+  const card = await vi.waitFor(async () => {
+    const ask = (await listAsks(app, { status: "pending" })).find(a => a.handler === "command-gate");
+    expect(ask?.question).toContain("批准就用你的");
+    return ask!;
+  });
+  // A channel may approve without an option index. A combined approval is still for one execution.
+  await answerAsk(app, card.id, { by: "owner", approved: true });
+  const ran = await attempt;
   expect(ran.execution?.code, JSON.stringify(ran)).toBe(0);
+  expect(ran).not.toHaveProperty("ownerWrite");
   expect(Buffer.from(ran.execution.stdout, "base64").toString()).toContain("sample-owner");
   expect((await listAsks(app, { userId: "owner", status: "pending" })).filter((x) => x.handler === "credential-owner-write")).toHaveLength(0);
-  // Taken once: lent on another call it is not.
-  expect(takeOwnerLent(runId, write)).toBe(false);
+  const [saved] = await all<{context: string}>(app.db, "select context from asks where id=?", card.id);
+  expect(JSON.parse(saved!.context)).toMatchObject({ used: 1, reuse: "once" });
+  expect(await all(app.db, "select 1 from audit_events where action='credentials.owner-write'")).toHaveLength(1);
 });
 
 it("审批卡发给本人时，若这条写命令已因成员自己没权限被拒，这张卡就是借账号的卡：写明借出，只能批这一次，批了不再另问", async () => {
@@ -570,7 +579,18 @@ it("审批卡发给本人时，若这条写命令已因成员自己没权限被�
     expect(card.options.map((o) => o.label)).toEqual(["只这一次"]);
     await answerAsk(app, card.id, { by: "owner", approved: true, choice: 0 });
     await vi.waitFor(async () => expect(await all(app.db, "select actor, action from audit_events where action = 'operation.approve'")).toHaveLength(1));
-    expect(takeOwnerLent(runId, write)).toBe(true);
+    // The owner approved, but no call for this working directory consumed that card.
+    // Changing to an allow rule must not attach their login to the next invocation.
+    app.config.security.operationRules = [];
+    const attempt = gate(write);
+    const separate = await vi.waitFor(async () => {
+      const current = (await listAsks(app, { status: "pending" })).find(a => a.handler === "credential-owner-write");
+      expect(current).toBeDefined();
+      return current!;
+    });
+    await answerAsk(app, separate.id, { by: "owner", choice: 1 });
+    expect((await attempt).decision).toBe("deny");
+    expect(await all(app.db, "select 1 from audit_events where action='credentials.owner-write'")).toHaveLength(0);
   } finally { app.config.security.operationRules = []; }
 });
 

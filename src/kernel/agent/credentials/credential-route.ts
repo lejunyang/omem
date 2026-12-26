@@ -10,7 +10,7 @@ export type CredentialCallFacts = {
   borrowedAi: boolean;
   reportsOutcomes: boolean;
   deniedWrite: boolean;
-  ownerApproval: "unchecked" | "missing" | "granted";
+  ownerApproval: boolean;
   fallbackContext: boolean;
   ownerFallbackEnabled: boolean;
   lending: "off" | "confirm" | "auto";
@@ -26,7 +26,6 @@ export type Route =
   | { kind: "unhandled" }
   | { kind: "retry-unknown" }
   | { kind: "deny"; reason: "lending-changed" | "no-loan" }
-  | { kind: "take-owner-approval" }
   | { kind: "owner-write"; approved: boolean }
   | { kind: "check-login"; accessResource: string }
   | { kind: "lend-denied"; resource: string }
@@ -39,8 +38,7 @@ export type Route =
 // 无有效运行或发起人 → 不处理
 // 要求重查未识别的失败 → 取上次结果，重新核对能否用本人登录重跑
 // 没权限后的重试，且资源不可借、本人已授权本轮或出借关闭 → 拒绝（条件已变化）
-// 成员曾被拒，插件允许出借且设置允许本人兜底，尚未取批准 → 消费闸门的一次性批准后继续判定
-// 同一前提下，已尝试取批准，且调用非只读或已取得批准 → 走本人批准的执行流程
+// 成员曾被拒，插件允许出借且设置允许本人兜底，调用非只读或已取得本次批准 → 走本人批准的执行流程
 // 非只读且 AI 没借本人的登录 → 不处理
 // 尚未检查自己的登录 → 查登录，有可借资源且能报告结局或借了 AI 登录、本人未授权本轮时也查权限记录
 // 查到自己无权，且出借打开 → 按已知无权尝试借用
@@ -63,10 +61,8 @@ export function routeCredentialCall(facts: CredentialCallFacts): Route {
 
   const canFallback = caller === "member" && facts.fallbackContext;
   const automaticFallback = facts.ownerFallbackEnabled && lending === "auto";
-  if (lendable && canFallback && automaticFallback && facts.deniedWrite) {
-    if (facts.ownerApproval === "unchecked") return { kind: "take-owner-approval" };
-    if (!readOnly || facts.ownerApproval === "granted") return { kind: "owner-write", approved: facts.ownerApproval === "granted" };
-  }
+  if (lendable && canFallback && automaticFallback && facts.deniedWrite && (!readOnly || facts.ownerApproval))
+    return { kind: "owner-write", approved: facts.ownerApproval };
 
   const borrowed = caller === "member" && facts.borrowedAi;
   if (!readOnly && !borrowed) return { kind: "unhandled" };
