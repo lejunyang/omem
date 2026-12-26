@@ -1,9 +1,11 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { testApp } from "../../../helpers.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
 import { all } from "../../../../src/core/db.ts";
+import * as config from "../../../../src/core/config.ts";
+import { HttpError } from "../../../../src/core/util.ts";
 import { forgetPlugin, getPlugin, loadPlugins, manifestSchema } from "../../../../src/kernel/modules/plugins/registry.ts";
 import { describeTelemetry } from "../../../../src/kernel/modules/plugins/telemetry/telemetry.ts";
 import { telemetryGrant } from "../../../../src/kernel/modules/plugins/telemetry/telemetry-schema.ts";
@@ -53,6 +55,14 @@ it("HTTP content confirmation uses the resolved address and settings PUT revokes
     expect(refused.statusCode).toBe(400);
     expect(refused.body).toContain("https://collector.example.org");
     expect(refused.body).not.toContain("setting:url");
+    const before = structuredClone(app.config.plugins);
+    const saving = vi.spyOn(config, "saveConfig").mockRejectedValue(new HttpError(409, "设置文件已改动"));
+    try {
+      const icon = await server.inject({ method: "PUT", url: "/api/plugins/destination/icon", payload: { icon: "book" } });
+      const failed = await server.inject({ method: "PUT", url: "/api/plugins/destination/telemetry", payload: { ...grant, confirmContent: true } });
+      expect([icon.statusCode, failed.statusCode]).toEqual([409, 409]);
+      expect(app.config.plugins).toEqual(before);
+    } finally { saving.mockRestore(); }
     expect((await server.inject({ method: "PUT", url: "/api/plugins/destination/telemetry", payload: { ...grant, confirmContent: true } })).statusCode).toBe(200);
     await server.inject({ method: "PUT", url: "/api/plugins/destination/settings", payload: { url: "" } });
     expect(app.config.plugins.telemetry.destination.enabled).toBe(false);

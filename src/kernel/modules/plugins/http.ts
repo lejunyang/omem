@@ -1,7 +1,7 @@
 import { dbEvent } from "../../../core/db.ts";
 import { seqMap } from "../../../core/seq.ts";
 import { telemetryGrant } from "./telemetry/telemetry-schema.ts";
-import { loadConfig, saveConfig } from "../../../core/config.ts";
+import { loadConfig } from "../../../core/config.ts";
 import { forgetFilters } from "../../identity/capture/filters.ts";
 import { audit } from "../../identity/permissions.ts";
 import { describeTelemetry } from "./telemetry/telemetry.ts";
@@ -27,7 +27,7 @@ import { packChoices, packPlugin, packSchema } from "./pack.ts";
 import type { PresetLookup } from "./scenario-metadata.ts";
 import { setTrust } from "./trust.ts";
 import { ensureService, serviceStatus, stopService, streamUse } from "./services/services.ts";
-import { publicSettings, savePluginSettings, settingsFields } from "./settings.ts";
+import { publicSettings, savePluginConfig, savePluginSettings, settingsFields } from "./settings.ts";
 import { pluginStore } from "./store.ts";
 import { createHookSecret, describeHooks, pluginHook, revokeHookSecret } from "./hooks/hooks.ts";
 import { recentHookDeliveries } from "./hooks/hook-inbox.ts";
@@ -97,8 +97,7 @@ export function registerPluginRoutes(server: FastifyInstance, app: App, who: (re
     const before = app.config.plugins.telemetry[id];
     if (grant.level === "content" && (before?.level !== "content" || (!before.enabled && grant.enabled) || grant.content.some(c => !before.content.includes(c))) && confirmContent !== true)
       throw new HttpError(400, `请确认内容上报：类别 ${grant.content.join("、") || declared.content.join("、")}；接收地址 ${(await describeTelemetry(app, p.manifest))!.declared.sendsTo.join("、") || "插件未声明"}。这些内容可能包含提示词、模型输出、思考、工具参数与结果或消息正文。确认后带 confirmContent: true。`);
-    app.config.plugins.telemetry[id] = grant;
-    await saveConfig(app.config, app.home);
+    await savePluginConfig(app, { telemetry: { ...app.config.plugins.telemetry, [id]: grant } });
     await audit(app, who(req), "plugins.telemetry", id, { before, after: grant });
     return describeTelemetry(app, p.manifest);
   });

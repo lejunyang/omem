@@ -1,6 +1,7 @@
 import { seqMap } from "../../../core/seq.ts";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
+import { saveConfig } from "../../../core/config.ts";
 import { all, dbTurn } from "../../../core/db.ts";
 import { accessibleSpaces, OWNER } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
@@ -29,6 +30,20 @@ export const settingFieldSchema = z.object({
 export type SettingField = z.infer<typeof settingFieldSchema>;
 
 const optionValues = (f: SettingField) => f.options.map((o) => (typeof o === "string" ? o : o.value));
+
+/** 设置页或命令行的改动在保存成功后才生效，写入失败时沿用原来的配置。 */
+export async function savePluginConfig(app: App, patch: Partial<App["config"]["plugins"]>) {
+  const next = { ...app.config, plugins: { ...app.config.plugins, ...patch } };
+  await saveConfig(next, app.home);
+  Object.assign(app.config, next);
+}
+
+export function savePluginEnabled(app: App, id: string, on: boolean) {
+  const disabled = new Set(app.config.plugins.disabled);
+  if (on) disabled.delete(id);
+  else disabled.add(id);
+  return savePluginConfig(app, { disabled: [...disabled] });
+}
 
 /** One value checked against its field; null when it does not fit (the default is used instead). */
 function coerce(f: SettingField, v: unknown): PluginSettings[string] | null {

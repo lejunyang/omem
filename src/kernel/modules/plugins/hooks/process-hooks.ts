@@ -57,13 +57,17 @@ export const deviceProviders = new Map<string, Entry<DeviceProvider> & {
 
 /** A normal unload can return devices while the provider is still running. Trust withdrawal stops code immediately. */
 export async function stopDeviceProviders(app: App, plugin: string) {
-  const waits: Promise<void>[] = [];
-  for (const [id, entry] of deviceProviders) {
-    if (entry.plugin !== plugin) continue;
+  const entries = [...deviceProviders].filter(([, entry]) => entry.plugin === plugin);
+  const results = await Promise.allSettled(entries.map(async ([id, entry]) => {
     entry.stopping ??= entry.closeSessions?.(app, id) ?? Promise.resolve();
-    waits.push(entry.stopping);
+    await entry.stopping;
+  }));
+  const failed = results.find(r => r.status === "rejected");
+  if (failed) {
+    // 插件仍在运行。已归还设备的来源也要重新开放，下次停用再查一遍。
+    for (const [, entry] of entries) delete entry.stopping;
+    throw failed.reason;
   }
-  await Promise.all(waits);
 }
 
 export function registerProcessHooks(manifest: PluginManifest, undo: (() => void)[], version = manifest.version): Omit<ProcessApi, "answerAsk"> {

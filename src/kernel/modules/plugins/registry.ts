@@ -22,7 +22,6 @@ import { fileURLToPath } from "node:url";
 import YAML from "yaml";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
-import { saveConfig } from "../../../core/config.ts";
 import { run } from "../../../core/db.ts";
 import { OWNER } from "../../../core/users.ts";
 import { asActing } from "../../../loops/rules/acting.ts";
@@ -37,8 +36,8 @@ import { describeHooks, registerHook } from "./hooks/hooks.ts";
 import { htmlToMarkdown } from "../../../context/sources/html.ts";
 import { blockTool, materialSpaceScope, pluginContext, type PluginEnv } from "./catalog/blocks.ts";
 import { ensureService, stopPluginServices } from "./services/services.ts";
-import { ownerSettings, pluginSettings, savePluginSettings } from "./settings.ts";
-import { acceptCredentialDeclarations, checkTelemetryTrust, codeHash, setTrust, setTrustPermanent, trustMode, trustPermanent, trustState, type RunMode } from "./trust.ts";
+import { ownerSettings, pluginSettings, savePluginConfig, savePluginEnabled, savePluginSettings } from "./settings.ts";
+import { acceptCredentialDeclarations, checkTelemetryTrust, codeHash, setTrust, setTrustPermanent, trustMode, trustPermanent, manifestTrust, type RunMode } from "./trust.ts";
 import { startSandbox } from "./services/sandbox.ts";
 import { forgetPluginToolCapabilities, setPluginToolCapabilities } from "../../identity/tools.ts"; import { materialWords } from "../../config/materials.ts"; import { pluginWrites } from "./tool-writes.ts";
 import { audit } from "../../identity/permissions.ts";
@@ -149,7 +148,7 @@ async function register(app: App, dir: string, manifest: PluginManifest, source:
     manifest,
     dir,
     source,
-    trust: source === "builtin" ? "builtin" : hasCode(dir, manifest) ? trustState(app, manifest.id, dir, linked, manifest.permissions.notify, manifest.permissions.embedder, manifest.backends, manifest.permissions.flow, manifest.permissions.credential, manifest.permissions.telemetry, manifest.permissions.material) : "none",
+    trust: source === "builtin" ? "builtin" : hasCode(dir, manifest) ? manifestTrust(app, { dir, linked, manifest }) : "none",
     linked,
     enabled: !app.config.plugins.disabled.includes(manifest.id),
     specs: [],
@@ -500,24 +499,20 @@ export function unloadCode(p: LoadedPlugin) {
 /** Its services and streams are usable only when its code may run. */
 export const codeRuns = (p: LoadedPlugin) => p.enabled && (p.trust === "builtin" || p.trust === "trusted");
 
-async function saveEnabled(app: App, id: string, on: boolean) {
-  const disabled = new Set(app.config.plugins.disabled);
-  if (on) disabled.delete(id);
-  else disabled.add(id);
-  app.config.plugins = { ...app.config.plugins, disabled: [...disabled] };
-  await saveConfig(app.config, app.home);
-}
-
 /** Turn a plugin on or off (config plugins.disabled): its code loads or unloads at once, no restart. */
 export async function setPluginEnabled(app: App, id: string, on: boolean) {
   const p = getPlugin(id);
-  if (!on && p.enabled) await stopDeviceProviders(app, id);
-  await saveEnabled(app, id, on);
+  await savePluginEnabled(app, id, on);
   if (p.enabled !== on) {
+    if (!on) {
+      try { await stopDeviceProviders(app, id); }
+      catch (error) { await savePluginEnabled(app, id, true); throw error; }
+    }
     unloadCode(p);
     p.enabled = on;
     try {
-      if (on && (p.trust === "builtin" || p.trust === "trusted")) await loadCode(app, p);
+      if (on && p.trust === "trusted") p.trust = manifestTrust(app, p);
+      if (codeRuns(p)) await loadCode(app, p);
       p.specs = readSpecs(p);
       if (on) {
         await seedSkills(app, p);
@@ -529,7 +524,7 @@ export async function setPluginEnabled(app: App, id: string, on: boolean) {
       unloadCode(p);
       p.enabled = false;
       p.specs = [];
-      await saveEnabled(app, id, false);
+      await savePluginEnabled(app, id, false);
       throw e;
     }
   }
@@ -591,8 +586,7 @@ export async function setPluginIcon(app: App, id: string, icon: string) {
   const icons = { ...app.config.plugins.icons };
   if (icon) icons[p.manifest.id] = icon;
   else delete icons[p.manifest.id];
-  app.config.plugins = { ...app.config.plugins, icons };
-  await saveConfig(app.config, app.home);
+  await savePluginConfig(app, { icons });
   return describePlugin(p);
 }
 
