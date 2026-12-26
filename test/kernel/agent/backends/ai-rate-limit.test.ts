@@ -77,6 +77,28 @@ describe("API key minute limits", () => {
     expect(queue.snapshot(Date.now())).toMatchObject({ requests: 0, tokens: 0 });
   });
 
+  it.each([5, 95])("keeps the next minute intact when a slow request reports %i tokens", async (actual) => {
+    const queue = aiRateLimit(app, makeProvider({ tpm: 100 }), ID)!;
+    const slow = await queue.acquire(60, live());
+    await vi.advanceTimersByTimeAsync(30_000);
+    await queue.acquire(30, live());
+    await vi.advanceTimersByTimeAsync(30_000);
+    slow(actual);
+    expect(queue.snapshot(Date.now())).toMatchObject({ requests: 1, tokens: 30 });
+    await queue.acquire(70, live());
+    await expect(queue.acquire(1, { ...live(), deadline: Date.now() + 1000 })).rejects.toBeInstanceOf(AiRateLimitWaitExpired);
+  });
+
+  it("applies late usage to Ark's debt without putting tokens back into the expired minute", async () => {
+    const queue = aiRateLimit(app, makeProvider({ tpm: 100 }, "ark"), ID)!;
+    const slow = await queue.acquire(250, live());
+    const next = queue.acquire(10, live());
+    await vi.advanceTimersByTimeAsync(AI_MINUTE);
+    slow(150);
+    await next;
+    expect(queue.snapshot(Date.now())).toMatchObject({ requests: 1, tokens: 10 });
+  });
+
   it("holds background work after the provider refused it, while an answer still gets its own try", async () => {
     const queue = aiRateLimit(app, makeProvider({ rpm: 100 }), ID)!;
     queue.defer(Date.now() + AI_MINUTE, 0);

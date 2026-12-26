@@ -167,10 +167,12 @@ class MinuteQueue {
       this.tokens += sent.tokens;
       this.level -= sent.tokens;
       const settle: Settle = (actual) => {
-        this.refill(Date.now());
+        const now = Date.now();
+        this.refill(now);
         this.level += sent.tokens - actual;
-        if (sent.at + AI_MINUTE <= Date.now()) {
-          // Out of the window already; only the bucket still counts it.
+        if (sent.at + AI_MINUTE <= now) {
+          // Expire the original reservation before replacing it. Only the bucket still counts it.
+          this.expire(now);
           sent.tokens = actual;
           if (this.bucket) this.pump();
           return;
