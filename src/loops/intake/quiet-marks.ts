@@ -53,12 +53,15 @@ export async function markRemind(app: App, userId: string, messageId: string, re
     else await dropRemindExample(app, userId, messageId);
     // 一次判断或一个案例可以涵盖多条消息，最后一条取消时才撤掉共用的标注。
     const remaining = new Set(remind ? [] : (await listRemindExamples(app, userId)).map(x => x.id));
-    const keep = new Set(remaining.size && runs.length ? (await all<{ run_id: string }>(app.db,
-      `select run_id from handled_messages where message_id in (${[...remaining].map(() => "?").join(",")}) and verdict = 'quiet' and run_id is not null`,
-      ...remaining)).map(r => r.run_id) : []);
-    // 只改“不用提醒”“不用看”的那次判断：同一次运行里别的判断和这句话无关。
-    for (const d of runs.length ? await all<{ id: string; ref: string; scene: string; taken: string; stop_choice: string | null }>(app.db, `select id, ref, scene, taken, stop_choice from decisions where ref in (${runs.map(() => "?").join(",")}) and scene in ('triage','watch') and adopted = 1`, ...runs) : []) {
-      if (keep.has(d.ref) || d.taken !== (d.stop_choice ?? DECISION_SCENES[d.scene as "triage" | "watch"].risky)) continue;
+    const excludeMarked = remaining.size ? `and not exists (
+      select 1 from handled_messages h where h.message_id in (${[...remaining].map(() => "?").join(",")})
+        and h.verdict = 'quiet' and h.run_id = d.ref)` : "";
+    // 只改“不用提醒”“不用看”的那次判断，同一次运行里别的判断和这句话无关。
+    const decisions = runs.length ? await all<{ id: string; scene: string; taken: string; stop_choice: string | null }>(app.db,
+      `select id, scene, taken, stop_choice from decisions d where ref in (${runs.map(() => "?").join(",")})
+        and scene in ('triage','watch') and adopted = 1 ${excludeMarked}`, ...runs, ...remaining) : [];
+    for (const d of decisions) {
+      if (d.taken !== (d.stop_choice ?? DECISION_SCENES[d.scene as "triage" | "watch"].risky)) continue;
       if (remind) await run(app.db, "update decisions set label = 'needed', label_why = ?, labelled_at = ? where id = ?", MARKED, at, d.id);
       else await run(app.db, "update decisions set label = null, label_why = null, labelled_at = null where id = ? and label_why = ?", d.id, MARKED);
     }

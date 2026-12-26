@@ -260,14 +260,18 @@ export async function collectOwnerReplies(app: App) {
   for (const c of await listContexts(app, { activeOnly: true, userId: (await hostAccount(app)).userId })) {
     if (!c.chats.length) continue;
     type Reply = { message_id: string; chat_id: string; parent_id: string; content: string; create_ms: number };
-    const query = `select message_id, chat_id, parent_id, content, create_ms from lark_messages
-      where sender_kind = 'owner' and parent_id is not null and chat_id in (${c.chats.map(() => "?").join(",")})`;
-    const mine = await all<Reply>(app.db, `${query} and create_ms > ? order by create_ms, message_id limit 200`, ...c.chats, from);
+    const pageSize = 200;
+    const replies = (tail?: Reply) => all<Reply>(app.db,
+      `select message_id, chat_id, parent_id, content, create_ms from lark_messages
+       where sender_kind = 'owner' and parent_id is not null and chat_id in (${c.chats.map(() => "?").join(",")})
+         and ${tail ? "create_ms = ? and message_id > ? order by message_id" : "create_ms > ? order by create_ms, message_id limit ?"}`,
+      ...c.chats, ...(tail ? [tail.create_ms, tail.message_id] : [from, pageSize]));
+    const mine = await replies();
     // 各关注共用时间游标。满一页时收齐最后一毫秒，游标不能越过任何一个关注的页尾。
-    if (mine.length === 200) {
+    if (mine.length === pageSize) {
       const last = mine.at(-1)!;
       through = Math.min(through, last.create_ms);
-      mine.push(...await all<Reply>(app.db, `${query} and create_ms = ? and message_id > ? order by message_id`, ...c.chats, last.create_ms, last.message_id));
+      mine.push(...await replies(last));
     }
     for (const m of mine) {
       latest = Math.max(latest, m.create_ms);

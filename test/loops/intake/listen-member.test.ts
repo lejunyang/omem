@@ -1,7 +1,8 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import * as db from "../../../src/core/db.ts";
 import { forgetReaders } from "../../../src/kernel/identity/chat-readers.ts";
 import { scopesFor } from "../../../src/kernel/identity/features.ts";
 import { storeConnection } from "../../../src/kernel/identity/vault.ts";
@@ -209,7 +210,21 @@ describe("成员的观察，同一个群只分诊一次", async () => {
       seen = { contexts: contexts.map((c) => c.id).sort(), messages: messages.map((m) => m.id) };
       return [{ context: owner.id, handle: true, messages: ["om_j1"], reason: "支付是本人值班的" }, { context: ann.id, handle: false, reason: "和小安负责的无关" }];
     });
-    const out = await runListenTriage({ app, run: await getRun(app, triages[0].id), signal: new AbortController().signal, event: () => {}, output: () => {} });
+    // 同时到达的消息按排队顺序看。四条会话记录只读一批，两个会话各找一次关注。
+    await run(app.db, "update messages set created_at = ? where run_id = ?", at(), triages[0].id);
+    const batch = await getRun(app, triages[0].id);
+    const reads = vi.spyOn(db, "all"), lookups = vi.spyOn(db, "one");
+    let out;
+    try {
+      out = await runListenTriage({ app, run: batch, signal: new AbortController().signal, event: () => {}, output: () => {} });
+      expect({
+        messages: reads.mock.calls.filter(([, sql]) => sql.includes("from messages where run_id")).length,
+        contexts: lookups.mock.calls.filter(([, sql]) => sql.includes("from listen_contexts where conversation_id")).length,
+      }).toEqual({ messages: 1, contexts: 2 });
+    } finally {
+      reads.mockRestore();
+      lookups.mockRestore();
+    }
     await run(app.db, "update runs set status = 'done' where id = ?", triages[0].id);
     expect(seen).toEqual({ contexts: [owner.id, ann.id].sort(), messages: ["om_j1", "om_j2"] });
     expect(out.triage).toEqual(expect.arrayContaining([expect.objectContaining({ context: owner.id, handle: true, by: "triage" }), expect.objectContaining({ context: ann.id, handle: false })]));
