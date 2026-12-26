@@ -34,3 +34,17 @@ it("starts conversations beyond 100 waiting background jobs and background jobs 
     // Worker owns a process-local interval; Vitest disposes this isolated worker's database.
   }
 });
+
+it("leaves a run to whoever made it and works on it itself, a worker with nothing else to do included", async () => {
+  const app = await testApp();
+  const started: string[] = [];
+  registerHandler("ingest", async ctx => { started.push(ctx.run.id); });
+  await startWorker(app);
+  const own = await createRun(app, { userId: "owner", kind: "ingest", title: "自己接着跑", taken: true });
+  const next = await createRun(app, { userId: "owner", kind: "ingest", title: "交给队列" });
+  await waitForRun(app, next.id);
+  expect(started).toEqual([next.id]);
+  const row = await getRun(app, own.id);
+  expect(row.status).toBe("running");
+  expect(row.startedAt).toBeTruthy();
+});

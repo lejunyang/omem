@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { openSqliteFile, exec } from "../../../../src/core/db.ts";
 import { findPostgres, withPostgres, installSchema, checkEntries, splitStatements, errorKind, renderReport } from "../../../../scripts/sql-pg-check.ts";
-import { generateBaseline, inspectSchema, pgType } from "../../../../scripts/sql-pg-schema.ts";
+import { generateBaselineApart, inspectSchema, pgType } from "../../../../scripts/sql-pg-schema.ts";
 import { sqliteFeatures, type SqlEntry } from "../../../../scripts/sql-inventory.ts";
 const tools = findPostgres();
 const skip = !tools ? "没找到 PostgreSQL（PATH / OMEM_PG_BIN）" : process.getuid?.() === 0 ? "initdb 拒绝 root；测试不使用 sudo" : "";
@@ -14,10 +14,10 @@ function entry(sql: string, staticSql = true): SqlEntry {
 }
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 it("正式基线与完整迁移后的元数据逐字节一致（无需 PostgreSQL）", async () => {
-  for (const [file, expected] of Object.entries(await generateBaseline(resolve(".")))) {
+  for (const [file, expected] of Object.entries(await generateBaselineApart(resolve(".")))) {
     expect(readFileSync(resolve("schema/postgres", file)).equals(Buffer.from(expected, "utf8")), `${file} 过期：运行 node scripts/sql-pg-schema.ts 重新生成`).toBe(true);
   }
-}, 120_000); // generateBaseline reads every migration and source statement: about 30 s on a 4-core runner
+}, 300_000); // reads every migration and source statement: about 70 s on a busy 4-core runner
 describe.skipIf(!!skip)(`PostgreSQL 临时实例${skip ? `：跳过，${skip}` : ""}`, () => {
   it("大文本管道跨块保留 UTF-8 多字节字符", async () => {
     await withPostgres(tools!, async pg => {
