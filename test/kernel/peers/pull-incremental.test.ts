@@ -267,7 +267,7 @@ describe("the snapshot a pull takes", async () => {
 
   pullIt("a backup's copy also has what stays with the device, whole each time; an ordinary pull does not", async () => {
     const kind = (declaration: string) => run(A.db, "insert into credential_kinds(kind,plugin,declaration) values('demo','sample',?) on conflict(kind) do update set declaration = excluded.declaration", declaration);
-    const plan = (app: typeof A, id: string) => run(app.db, `insert into decision_plan_layers(id,task,scope,scope_id,patch,status,"by",by_user,reason,created_at) values(?,'ingest-precheck','global','','{}','active','user','owner','锁题','2026-12-20')`, id);
+    const plan = (app: typeof A, id: string) => run(app.db, `insert into decision_plan_layers(id,task,scope,scope_id,patch,status,"by",by_user,reason,created_at) values(?,?,'global','','{}','active','user','owner','锁题','2026-12-20')`, id, `task-${id}`);
     const question = (app: typeof A, id: string) => run(app.db, "insert into eval_cases(id,space_id,title,question,as_of,added_by,created_at,updated_at) values(?,'handbook','报销期限','报销期限是几天','2026-12-20','owner','2026-12-20','2026-12-20')", id);
     const frozen = (home: string, id: string) => { mkdirSync(join(home, "evals", id), { recursive: true }); writeFileSync(join(home, "evals", id, "case.json"), "{}"); };
     kind("一"); plan(A, "server-1"); question(A, "ec-1"); frozen(homeA, "ec-1");

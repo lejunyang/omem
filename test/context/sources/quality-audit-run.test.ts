@@ -167,7 +167,7 @@ it("exposes owner routes, settings round trips, page titles and a validated read
   expect(result).toHaveProperty("waiting");
   expect(JSON.stringify(result)).not.toContain('"findings"');
   expect(peerCommands.quality.schema.safeParse({ shell: "anything" }).success).toBe(false);
-  expect(all(app.db, "select * from quality_audits")).toHaveLength(4);
+  expect(all(app.db, "select * from quality_audits")).toHaveLength(5);
 });
 
 it("audits levels in the page audit's run via ACP, offers owner suggestions, and reports separate accuracy", async () => {

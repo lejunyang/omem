@@ -17,12 +17,15 @@ export const OWN_TABLES = {
 
 /** Within the merge's transaction, the snapshot attached as `r`. What was taken, in words. */
 export function takeOwnTables(db: DatabaseSync): string {
-  return Object.entries(OWN_TABLES).map(([table, label]) => {
-    const cols = columns(db, table).filter((c) => columns(db, table, "r").includes(c)).map((c) => `"${c}"`).join(",");
+  const taken: string[] = [];
+  for (const [table, label] of Object.entries(OWN_TABLES)) {
+    const theirs = columns(db, table, "r");
+    const cols = columns(db, table).filter((c) => theirs.includes(c)).map((c) => `"${c}"`).join(",");
     run(db, `delete from main.${table}`);
     if (cols) run(db, `insert into main.${table}(${cols}) select ${cols} from r.${table}`);
-    return `${label} ${one<{ n: number }>(db, `select count(*) n from main.${table}`)!.n}`;
-  }).join("、");
+    taken.push(`${label} ${one<{ n: number }>(db, `select count(*) n from main.${table}`)!.n}`);
+  }
+  return taken.join("、");
 }
 
 /** The frozen materials of the evaluation set, after the merge went in. */

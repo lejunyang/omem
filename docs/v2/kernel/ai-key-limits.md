@@ -37,12 +37,12 @@ Codex 和 Claude Code 自己会压缩，但要等上下文快满（Codex 约 25 
 
 | 在跑什么 | 怎么接 |
 | --- | --- |
-| 后台任务、规则、访客回答 | 先换到没有 TPM 上限的 AI；没有合适的，就在原来的 key 上开新会话，一次运行最多换 3 次，再满就按已有的写完 |
+| 后台任务、规则、访客回答 | 先换到没有 TPM 上限的 AI；没有合适的，就在原来的 key 上开新会话，一次运行最多换 3 次，再满就按已有的写完；要说的都已经发出去了，就调 `stay_quiet` 结束，不再写总结。重启后接回来的那一轮也一样 |
 | 和你的对话 | 先按已有的把这次的话答完，下一句话开新会话，带上对话记录 |
 
 **换到谁**：这次运行允许用的 AI 里，排在后面、没有 TPM 上限、现在能用的第一个（`src/kernel/agent/run/handover.ts`）。允许用哪些照旧看档案和 AI 规则：打开了“只用这些”、名单里又全是有上限的 key，就不会换出去。换走不算原来的 key 出错，不冷却它。
 
-压缩和换会话都写进运行的过程里。实现：`src/kernel/agent/ai/key-budget.ts`（算阈值）、`src/kernel/agent/acp/compaction.ts`（数次数、写交接）、`src/kernel/agent/acp/run-acp.ts`（换会话）。
+压缩和换会话都写进运行的过程里。实现：`src/kernel/agent/ai/key-budget.ts`（算阈值）、`src/kernel/agent/acp/compaction.ts`（数次数、写交接）、`src/kernel/agent/acp/run-acp.ts`（换会话）、`src/kernel/agent/run/runner.ts`（重启后接回来的那一轮）。
 
 ## 4. 排了多久在哪里看
 

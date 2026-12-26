@@ -19,6 +19,7 @@ import { reviewProfileAllowed } from "../backends/models.ts";
 import { runBackend } from "./dispatch.ts";
 import { agentSend } from "./agent-send.ts";
 import { type LeftBecause, passOn, uncappedNext, whyMoved } from "./handover.ts";
+import { SessionHandover } from "../acp/compaction.ts";
 import { backgroundTurn } from "../session/background-sessions.ts";
 import { recallForTask } from "../session/recall.ts";
 import { backendAvailable } from "../backends/availability.ts";
@@ -174,6 +175,8 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
     input.worktreeAccess || input.reviewCheck || input.reviewLead || input.preCheck || input.role === "coder" ||
     runKind === "code" || runKind === "review" || runKind === "study-trial" || runKind === "peer-trial");
   const actor: Actor = input.spec ? { spec: input.spec } : { role: input.role };
+  /** The turn taken back after a restart filled its session: what it wrote for the next one. */
+  let handed: SessionHandover | undefined;
   const hostSlot = input.runId && !input.shadow && !input.replay ? { runId: input.runId, slot: input.hostSlot ?? input.checkName ?? input.spec?.name ?? input.role } : undefined;
   if (hostSlot) {
     const { pendingCloudTurn } = await import("./dispatch.ts");
@@ -207,12 +210,16 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
         try {
           const handle = await openAcp(prep.profile, {
             app, host: hostSlot, attached, cwd: prep.cwd, mcp: prep.mcp, workspace: prep.workspace,
-            ownSandbox: prep.isolation.box, signal: input.signal,
+            ownSandbox: prep.isolation.box, signal: input.signal, handover: true,
           }, input.onEvent ?? (() => {}));
           try {
             const result = await handle.prompt("", input.onEvent ?? (() => {}), input.signal);
             return { ...result, profileId: profile.id, ai: { profile: profile.id, model: ai.model ?? undefined, effort: ai.effort ?? undefined } };
+          } catch (e) {
+            if (!(e instanceof SessionHandover)) throw e;
+            handed = e;
           } finally { handle.close(); }
+          await handle.stopped;
         } finally { revokeToolToken(prep.token); }
       }
       revokeToolToken(prep.token);
@@ -576,6 +583,8 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   try {
     for (let i = 0; i < chain.length; i++) {
       requireMemberSpend(spend,chain[i]);
+      const after = i === 0 && handed && passOn(app, chain, 0, handed, input.userId, emit);
+      if (after) { revokeToolToken(base.token); ({ carry, leftBecause } = after); lastError = handed; failed = true; continue; }
       const retry = retrySame?.index === i ? retrySame : undefined;
       retrySame = undefined;
       // The named AI is out of quota or past the owner's daily cap: go straight to the next.
