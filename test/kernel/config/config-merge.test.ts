@@ -4,8 +4,36 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { configSchema, loadConfig, mergeConfig, saveConfig } from "../../../src/core/config.ts";
 import { groupItems } from "../../../src/kernel/agent/prompt/ai-policy.ts";
-import { settingsPatch } from "../../../src/kernel/identity/settings-sections.ts";
+import { changedSettings, settingsPatch } from "../../../src/kernel/identity/settings-sections.ts";
 import { testLarkConfig } from "../../helpers.ts";
+
+it("不同实例不共用默认的对象和列表，省略整段或只写部分字段都一样", () => {
+  const policy = { id: "example", name: "示例", backends: ["example"], probe: { url: "https://example.com" } };
+  for (const input of [{}, { agents: { networkPolicies: [policy] }, guard: {}, materials: {}, feedback: {}, mentions: {}, media: {} }]) {
+    const first = configSchema.parse(input), second = configSchema.parse(input);
+    const shared: string[] = [];
+    function compare(a: unknown, b: unknown, path: string) {
+      if (!a || typeof a !== "object" || !b || typeof b !== "object") return;
+      if (a === b) shared.push(path);
+      else for (const [key, child] of Object.entries(a)) compare(child, (b as Record<string, unknown>)[key], path + "." + key);
+    }
+    compare(first, second, "config");
+    expect(shared).toEqual([]);
+    expect(first.materials.judge).not.toBe(first.guard.judge);
+  }
+});
+
+it("配置文件只写了一部分时，保存无关设置不改变决策门槛", async () => {
+  const home = mkdtempSync(join(tmpdir(), "omem-partial-config-"));
+  writeFileSync(join(home, "config.json"), "{}");
+  const config = loadConfig(home);
+  expect(config.ai.decision.thresholds).toBeDefined();
+  const next = { ...config, language: "en" };
+  const changes = await saveConfig(next, home, candidate => changedSettings(config, candidate, section => section === "system", false));
+  expect(changes).toEqual({ system: ["language"] });
+  expect(next.ai.decision).toEqual(config.ai.decision);
+  expect(next.ai.decision).toEqual(loadConfig(home).ai.decision);
+});
 
 it("merges only what changed since loading", () => {
   const base = { a: 1, b: { c: 2, d: [1] }, e: { f: 1 } };

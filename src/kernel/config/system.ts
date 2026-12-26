@@ -103,7 +103,7 @@ export const systemFields = {
    */
   /** Per-plugin choices of the owner that are not the plugin's own settings: the nav icon. */
   /** Plugins: the nav icon the owner chose, and the ones turned off (their code does not load). */
-  plugins: z.object({ telemetry: z.record(z.string(), telemetryGrant).default({}), eventSpaces: z.record(z.string(), z.array(z.string())).default({}), icons: z.record(z.string(), z.string()).default({}), disabled: z.array(z.string()).default([]) }).default({ telemetry: {}, eventSpaces: {}, icons: {}, disabled: [] }),
+  plugins: z.object({ telemetry: z.record(z.string(), telemetryGrant).default({}), eventSpaces: z.record(z.string(), z.array(z.string())).default({}), icons: z.record(z.string(), z.string()).default({}), disabled: z.array(z.string()).default([]) }).prefault({}),
   remoteGrants: z.object({ defaultHours: z.number().positive().max(8760).default(2), maxHours: z.number().positive().max(8760).default(24) }).default({ defaultHours: 2, maxHours: 24 }),
   shares: z.object({ expiryDays: z.number().int().min(0).max(3650).default(0) }).default({ expiryDays: 0 }),
   /**
@@ -123,7 +123,7 @@ export const systemFields = {
       /** Platforms offered on the account page for connecting (plugin connectors); Feishu and the login providers always are. */
       connectors: z.array(z.string()).default([]),
     })
-    .default({ enabled: false, providers: ["lark"], primary: null, signup: {}, sessionDays: 30, connectors: [] }),
+    .prefault({}),
   /**
    * The owner's time zone (IANA name): schedules, quiet hours, daily counts and every time shown in
    * the web pages and messages. Starts as the machine's own zone; a name this runtime does not know
@@ -154,7 +154,7 @@ export const systemFields = {
     }).default({ bareModel: "prefix", typo: true }),
     /** A word several backends answer to (gemini, codex…): the backend it means, before the automatic order. */
     prefer: z.record(z.string(), z.string()).default({}),
-  }).default({ shortcuts: [], match: { bareModel: "prefix", typo: true }, prefer: {} }),
+  }).prefault({}),
   language: z.string().default("zh-CN"),
   /**
    * 后台任务（含唤醒、持续跟进、有人找你、规则与会议）同时最多: runs nobody waits on (ingest, wiki, dream…,
@@ -182,7 +182,7 @@ export const systemFields = {
         })
         .default({}),
     })
-    .default({ web: {} }),
+    .prefault({}),
   /**
    * Previews of a delegation's workspace (docs/v2/loops/coding/preview.md): stopped after this long with no connection.
    * `port`: a separate listener that opens previews by path (`/pv/<id>/`) for members and key links; it
@@ -243,9 +243,9 @@ export const systemFields = {
           minBytes: z.number().int().min(0).default(100 * 1024),
           deleteOriginals: z.boolean().default(true),
         })
-        .default({ enabled: false, types: ["image", "video", "audio"], mode: "lossy", quality: "medium", maxSide: 0, minBytes: 100 * 1024, deleteOriginals: true }),
+        .prefault({}),
     })
-    .default({ concurrency: 2, auto: { enabled: false, types: ["image", "video", "audio"], mode: "lossy", quality: "medium", maxSide: 0, minBytes: 100 * 1024, deleteOriginals: true } }),
+    .prefault({}),
   /**
    * Diagnostics of omem itself. `heapSampling`: the service samples where the V8 heap's live objects
    * were allocated, in process (node:inspector, no port), and saves the samples under

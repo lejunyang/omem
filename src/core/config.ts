@@ -209,11 +209,16 @@ export function loadConfig(home = omemHome()): Config {
   // keep it local now.
   if (raw.host === "127.0.0.1") delete raw.host;
   moveOldSettings(raw);
-  const config = configSchema.parse(raw);
+  const config = effectiveConfig(configSchema.parse(raw));
+  loadedAs.set(resolve(home), structuredClone(config));
+  return config;
+}
+
+/** The merged candidate must have the same defaults and overrides as a fresh load of the same file. */
+function effectiveConfig(config: Config): Config {
   config.ai.decision.thresholds ??= decisionThresholdDefaults();
   if (process.env.OMEM_PORT) config.port = Number(process.env.OMEM_PORT);
   config.database = databaseSelection(config.database);
-  loadedAs.set(resolve(home), structuredClone(config));
   return config;
 }
 
@@ -325,9 +330,8 @@ export function prepareConfigSave(config: Config, home: string) {
   if (merged !== config) {
     const r = configSchema.safeParse((merged as { host?: string }).host === "127.0.0.1" ? { ...(merged as object), host: undefined } : merged);
     if (!r.success) throw new HttpError(409, "设置文件合并后未通过校验，请检查后再保存");
-    parsed = r.data;
+    parsed = effectiveConfig(r.data);
   }
-  if (parsed && process.env.OMEM_PORT) parsed.port = Number(process.env.OMEM_PORT);
   const candidate = parsed ?? config;
   async function write() {
     const security = candidate.security;

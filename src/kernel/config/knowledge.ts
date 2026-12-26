@@ -236,7 +236,7 @@ export const knowledgeFields = {
         })
         .default({ enabled: true, threshold: 0.6, limit: 5, rerank: false }),
     })
-    .default({ maxChars: 400, longChars: 180, lessonFloor: 0.55, duplicateThreshold: 0.72, review: { enabled: true, batch: 30, minBatch: 10, maxWaitHours: 24, citedPerDay: 20 }, compare: [], passive: { enabled: true, threshold: 0.6, limit: 5, rerank: false } }),
+    .prefault({}),
   embeddings: z
     .object({
       provider: z.string().regex(/^(none|local|openai|api|plugin:[a-z0-9-]+:[a-z0-9-]+)$/).transform(p => p === "openai" ? "api" : p).default("none"),
@@ -270,7 +270,7 @@ export const knowledgeFields = {
       first: z.number().int().min(0).max(20).default(8),
       later: z.number().int().min(0).max(20).default(3),
     }).default({ enabled: true, first: 8, later: 3 }),
-  }).default({ retrievers: [], uses: true, opening: { enabled: true, first: 8, later: 3 } }),
+  }).prefault({}),
   /**
    * Reranking (search/rerank.ts): a cross-encoder reads the question with each of the first `top`
    * fused hits and reorders them; with `memory.passive.rerank` passive recall keeps only memories it scores at least
@@ -309,7 +309,7 @@ export const knowledgeFields = {
       /** Docling layout/table models (a directory prepared by `omem setup`); without it Docling reads DOCX only. */
       doclingArtifacts: z.string().optional(),
     })
-    .default({ engines: ["docling", "pdftotext", "pandoc"] }),
+    .prefault({}),
   /**
    * The nightly audit (quality/audit.ts): pages the agents wrote on their own (while taking material
    * in, fixing pages after a source changed, distilling…) are sampled and read by the checker role.

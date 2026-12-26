@@ -40,16 +40,16 @@ export const networkPolicySchema = z.object({
     timeoutMs: z.number().int().min(200).max(30000).default(3000),
     maxAgeSeconds: z.number().int().min(60).max(86400).default(3600),
   }),
-  require: z.object({ countries: z.array(z.string().regex(/^[A-Z]{2}$/)).max(250).default([]), ips: z.array(z.string().refine((s) => !!isIP(s), "请输入有效的 IP 地址")).max(100).default([]) }).default({ countries: [], ips: [] }),
+  require: z.object({ countries: z.array(z.string().regex(/^[A-Z]{2}$/)).max(250).default([]), ips: z.array(z.string().refine((s) => !!isIP(s), "请输入有效的 IP 地址")).max(100).default([]) }).prefault({}),
   ipv6: z.object({
     enabled: z.boolean().default(false),
     doh: z.array(networkUrl.refine((s) => new URL(s).protocol === "https:", "DoH 须使用 HTTPS")).max(5).default(["https://dns.google/resolve", "https://cloudflare-dns.com/dns-query"]),
-  }).default({ enabled: false, doh: ["https://dns.google/resolve", "https://cloudflare-dns.com/dns-query"] }),
+  }).prefault({}),
   dns: z.object({
     enabled: z.boolean().default(false),
     expectedServers: z.array(z.string().refine((s) => !!isIP(s), "请输入 DNS 服务器的 IP 地址")).max(20).default([]),
     mihomoConfig: z.string().trim().min(1).max(4096).optional(),
-  }).default({ enabled: false, expectedServers: [] }),
+  }).prefault({}),
   onFailure: z.enum(["stop-and-fallback", "restrict-new"]).default("stop-and-fallback"),
 });
 export type NetworkPolicy = z.infer<typeof networkPolicySchema>;
@@ -318,7 +318,7 @@ export const agentFields = {
       progress: z.object({ messages: z.enum(["milestones", "all"]).default("milestones"), thinking: z.enum(["all", "own", "off"]).default("own") }).default({ messages: "milestones", thinking: "own" }),
       profiles: z.array(agentProfileSchema).default([]),
       networkPolicies: networkPoliciesSchema,
-      ownSandbox: ownSandboxSchema.default({ mode: "off", writable: [], hidden: [] }),
+      ownSandbox: ownSandboxSchema.prefault({}),
       fullAccess: fullAccessMode.default("per-role"),
       /** Only the backend's ACP permission mode, for writable owner/member runs. */
       backendFullAccess: z.array(z.string().min(1)).default([]),
@@ -439,5 +439,5 @@ export const agentFields = {
       extraDirs: z.array(z.string().min(1)).max(20).default([]),
       autoOrganize: z.boolean().default(true),
     })
-    .default({ takeOver: false, everyMinutes: 10, extraDirs: [], autoOrganize: true }),
+    .prefault({}),
 };
