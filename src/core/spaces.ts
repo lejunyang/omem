@@ -1,6 +1,6 @@
 import { seqFilter, seqFlatMap, seqSome } from "./seq.ts";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve, sep } from "node:path";
 import { z } from "zod";
 import { browserSitesSchema } from "../loops/mocks/site-settings.ts";
 import { modules } from "../kernel/modules/sync.ts";
@@ -353,11 +353,19 @@ export async function spaceContent(app: App, id: string): Promise<{ table: strin
   const rows = await readProcess(app).request<{ table: string; n: number }[]>({ op: "sql", stage: "space-content", sql,
     params: tables.flatMap(t => t === "chunks" ? [id, id] : [id]),
   }, 60_000);
-  return rows.filter(r => r.n > 0).map(r => ({ table: r.table, label: CONTENT_LABEL[r.table] ?? r.table, count: Number(r.n) }));
+  const shelved = shelvedSlugs(app, id).length;
+  return [...rows.filter(r => r.n > 0).map(r => ({ table: r.table, label: CONTENT_LABEL[r.table] ?? r.table, count: Number(r.n) })),
+    ...(shelved ? [{ table: "shelved", label: "收起的 Wiki 页", count: shelved }] : [])];
+}
+
+/** Wiki pages put away (context/wiki/pages/shelved.ts): only files, no table knows of them. */
+export function shelvedSlugs(app: App, id: string): string[] {
+  const dir = join(spaceDir(app, id), "shelved");
+  return existsSync(dir) ? readdirSync(dir, { recursive: true, encoding: "utf8" }).filter(n => n.endsWith(".md")).map(n => n.slice(0, -3).split(sep).join("/")) : [];
 }
 
 async function hasSpaceContent(app: App, id: string) {
-  return seqSome(await spaceContentTables(app), async t => t === "chunks"
+  return shelvedSlugs(app, id).length > 0 || seqSome(await spaceContentTables(app), async t => t === "chunks"
     ? !!await one(app.db, "select 1 from chunks where space_id = ? and embedding is not null limit 1", id) || !!await one(app.db, "select 1 from chunks where space_id = ? and embedding is null limit 1", id)
     : !!await one(app.db, `select 1 from ${quotedTable(t)} where space_id = ? limit 1`, id));
 }

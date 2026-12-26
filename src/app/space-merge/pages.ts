@@ -1,11 +1,12 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { App } from "../../core/app.ts";
 import { all, run, setKv } from "../../core/db.ts";
+import { shelvedSlugs } from "../../core/spaces.ts";
 import { sha256 } from "../../core/util.ts";
 import { textIndex } from "../../context/search/text-index.ts";
 import { fileChanges, rewriteLinks } from "../../context/wiki/store.ts";
-import { indexPageLinks, indexPageText, pageFile, parsePage, serializePage } from "../../context/wiki/pages/storage.ts";
+import { indexPageLinks, indexPageText, pageFile, parsePage, serializePage, shelvedFile } from "../../context/wiki/pages/storage.ts";
 import type { Pair } from "./rows.ts";
 
 const destination = (dir: string, slug: string) => dir ? `${dir}/${slug}` : slug;
@@ -13,19 +14,33 @@ const destination = (dir: string, slug: string) => dir ? `${dir}/${slug}` : slug
 export async function pageConflicts(app: App, { from, into, dir }: Pair) {
   const slugs = async (space: string) => (await all<{ slug: string }>(app.db, "select slug from pages where space_id = ?", space)).map(r => r.slug);
   const live = await slugs(into);
-  return (await slugs(from)).map(s => destination(dir, s)).filter(s =>
-    existsSync(pageFile(app, into, s)) || live.some(t => t === s || t.startsWith(s + "/") || s.startsWith(t + "/")));
+  return [...(await slugs(from)).map(s => destination(dir, s)).filter(s =>
+    existsSync(pageFile(app, into, s)) || live.some(t => t === s || t.startsWith(s + "/") || s.startsWith(t + "/"))),
+  ...shelvedSlugs(app, from).map(s => destination(dir, s)).filter(s => existsSync(shelvedFile(app, into, s))).map(s => `${s}（收起的）`)];
+}
+
+/** Pages put away go along as they are, only their links follow; they stay put away. */
+function moveShelved(app: App, { from, into, dir }: Pair, map: Map<string, string>, files: ReturnType<typeof fileChanges>) {
+  for (const slug of shelvedSlugs(app, from)) {
+    const old = shelvedFile(app, from, slug), to = shelvedFile(app, into, destination(dir, slug));
+    files.before(old);
+    files.before(to);
+    mkdirSync(dirname(to), { recursive: true });
+    writeFileSync(to, rewriteLinks(readFileSync(old, "utf8"), from, { space: from, into, map }));
+    rmSync(old);
+  }
 }
 
 /** Keep citation hashes, visibility and vectors. Only paths, links and searchable text change. */
 export async function moveWiki(app: App, { from, into, dir }: Pair, files: ReturnType<typeof fileChanges>) {
   const pages = await all<{ space_id: string; slug: string; id: string }>(app.db,
     `select space_id,slug,id from pages where space_id = ? or id in
-      (select from_id from page_links where to_id in (select id from pages where space_id = ?))`, from, from);
+      (select from_id from page_links where to_id like ?)`, from, from + "/%");
   const moved = pages.filter(p => p.space_id === from);
   const map = new Map(moved.map(p => [p.slug, destination(dir, p.slug)]));
   const aliases = await all<{ alias: string; slug: string }>(app.db, "select alias,slug from page_aliases where space_id = ?", from);
   const occupied = new Set((await all<{ alias: string }>(app.db, "select alias from page_aliases where space_id = ?", into)).map(r => r.alias));
+  for (const slug of shelvedSlugs(app, from)) if (!map.has(slug)) map.set(slug, destination(dir, slug));
   for (const { alias, slug } of aliases) if (!map.has(alias) && map.has(slug)) map.set(alias, map.get(slug)!);
   for (const [old, slug] of map) {
     await setKv(app.db, `merged-page/${from}/${old}`, JSON.stringify({ space: into, slug }));
@@ -33,6 +48,7 @@ export async function moveWiki(app: App, { from, into, dir }: Pair, files: Retur
     await run(app.db, "update kv set key = ? where key = ? and not exists (select 1 from kv where key = ?)",
       checks, `wiki-checks:${from}/${old}`, checks);
   }
+  moveShelved(app, { from, into, dir }, map, files);
   if (moved.length) await (await textIndex(app)).remove("page", moved.map(p => p.id));
   const links = [];
   for (const p of pages) {

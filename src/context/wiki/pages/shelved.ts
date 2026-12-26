@@ -1,9 +1,9 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, sep } from "node:path";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import type { App } from "../../../core/app.ts";
 import { dbRead, dbTurn, one, run } from "../../../core/db.ts";
 import { commitLibrary } from "../../../core/git.ts";
-import { spaceDir } from "../../../core/spaces.ts";
+import { shelvedSlugs } from "../../../core/spaces.ts";
 import { HttpError, now } from "../../../core/util.ts";
 import { audit, can } from "../../../kernel/identity/permissions.ts";
 import { seesPrivateIn } from "../../../kernel/identity/visibility/private.ts";
@@ -39,15 +39,10 @@ export async function requireEditable(app: App, user: string, space: string, pat
 }
 
 export async function listShelved(app: App, user: string, space: string) {
-  const dir = join(spaceDir(app, space), "shelved");
   const pages = [];
-  if (existsSync(dir)) {
-    for (const name of readdirSync(dir, { recursive: true, encoding: "utf8" })) {
-      if (!name.endsWith(".md")) continue;
-      const slug = name.slice(0, -3).split(sep).join("/");
-      const page = await readShelved(app, user, space, slug);
-      if (page) pages.push({ slug, title: page.meta.title, summary: page.meta.summary ?? "", ...page.shelved });
-    }
+  for (const slug of shelvedSlugs(app, space)) {
+    const page = await readShelved(app, user, space, slug);
+    if (page) pages.push({ slug, title: page.meta.title, summary: page.meta.summary ?? "", ...page.shelved });
   }
   return pages;
 }
@@ -69,9 +64,11 @@ async function linkers(app: App, user: string, ids: string[]) {
 async function staleSinceWritten(app: App, space: string, slug: string, shelvedAt: string) {
   const id = `${space}/${slug}`;
   const at = (await one<{ at: string | null }>(app.db, "select max(at) at from page_writes where space_id = ? and slug = ?", space, slug))?.at ?? shelvedAt;
-  const changed = "source_id in (select s.id from page_cites c join sources s on s.id = c.source_id where c.page_id = ? and s.updated_at > ?)";
-  await run(app.db, `update cite_anchors set state = 'changed' where holder = ? and state in ('same', 'moved') and ${changed}`, `page:${id}`, id, at);
-  await run(app.db, `update page_cites set hash = '' where page_id = ? and ${changed}`, id, id, at);
+  // 引用锚按段落记状态，整篇引用的靠内容哈希，两处都要改。
+  await run(app.db, `update cite_anchors set state = 'changed' where holder = ? and state in ('same', 'moved')
+    and source_id in (select s.id from page_cites c join sources s on s.id = c.source_id where c.page_id = ? and s.updated_at > ?)`, `page:${id}`, id, at);
+  await run(app.db, `update page_cites set hash = '' where page_id = ?
+    and source_id in (select id from sources where updated_at > ?)`, id, at);
 }
 
 type Change = { slugs: string[]; why: string; dryRun?: boolean } | { slugs: string[] };
