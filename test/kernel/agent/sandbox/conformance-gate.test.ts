@@ -5,11 +5,13 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { App } from "../../../../src/core/app.ts";
 import { agentProfileSchema, configSchema } from "../../../../src/core/config.ts";
+import { dbBackend, one, sqliteFilePath } from "../../../../src/core/db.ts";
+import * as database from "../../../../src/kernel/db/database.ts";
 import { commandSandboxArgs } from "../../../../src/kernel/agent/backends/catalog.ts";
 import { sandboxGateNames } from "../../../../src/kernel/agent/command-gate/wrapper.ts";
 import { assessAll, gateUpgrade, keepForGate } from "../../../../src/kernel/agent/sandbox/conformance-gate.ts";
 import { assessExecutorPrograms, backendFiles, probePrograms } from "../../../../src/kernel/agent/sandbox/conformance-commands.ts";
-import { sandboxSupport } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
+import { sandboxSupport, setSandboxSupportForTests } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
 import type { ConformanceFailure, ConformanceReport } from "../../../../src/kernel/agent/sandbox/sandbox-conformance.ts";
 
 const support = sandboxSupport();
@@ -66,6 +68,46 @@ it("在自己的数据目录里跑，只带沙箱相关的设置，跑完删掉"
   expect(own).not.toBe(home);
   expect(existsSync(own)).toBe(false);
   expect(readdirSync(root)).toEqual([".omem"]);
+});
+
+it("升级与全类型试验忽略外库连接环境，只在临时 SQLite 留下兼容报告", async () => {
+  keepForGate(home, []);
+  const snapshot = join(home, "service", "sandbox-conformance.json");
+  const before = readFileSync(snapshot, "utf8");
+  const conformance = await import("../../../../src/kernel/agent/sandbox/sandbox-conformance.ts");
+  const original = conformance.runConformance;
+  const external = vi.spyOn(database, "openDatabase").mockRejectedValue(new Error("不应通过服务数据库入口连接"));
+  setSandboxSupportForTests({ ok: false, reason: "fixture" });
+  const dirs: string[] = [];
+  const check = vi.spyOn(conformance, "runConformance").mockImplementation(async (app, opts) => {
+    dirs.push(app.home);
+    expect(app.home).not.toBe(home);
+    expect(app.config.database).toEqual({ backend: "sqlite" });
+    expect(dbBackend(app.db)).toBe("sqlite");
+    expect(sqliteFilePath(app.db)).toBe(join(app.home, "omem.db"));
+    const result = await original(app, { ...opts, deps: { ...opts!.deps!, fingerprint: async () => "fixture" } });
+    const row = await one<{ value: string }>(app.db, "select value from kv where key = ?", "sandbox_conformance");
+    expect(JSON.parse(row!.value)).toMatchObject({ fingerprint: "fixture", available: false });
+    return result;
+  });
+  try {
+    vi.stubEnv("OMEM_SQL_DRIVER_DIR", join(root, "missing-driver"));
+    for (const [backend, gate] of [["postgres", assessAll], ["mysql", gateUpgrade]] as const) {
+      vi.stubEnv("OMEM_DATABASE_BACKEND", backend);
+      vi.stubEnv("OMEM_" + backend.toUpperCase() + "_URL", backend + "://example.invalid/test");
+      await gate(home);
+      expect(process.env.OMEM_DATABASE_BACKEND).toBe(backend);
+    }
+    expect(external).not.toHaveBeenCalled();
+    expect(dirs).toHaveLength(2);
+    expect(dirs.some(dir => existsSync(dir))).toBe(false);
+    expect(existsSync(join(home, "omem.db"))).toBe(false);
+    expect(readFileSync(snapshot, "utf8")).toBe(before);
+  } finally {
+    check.mockRestore();
+    external.mockRestore();
+    setSandboxSupportForTests(undefined);
+  }
 });
 
 it("全类型试验只在临时目录清空筛选，旧失败和资料读不到都不能算通过", async () => {

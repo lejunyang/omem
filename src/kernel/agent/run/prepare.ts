@@ -227,14 +227,14 @@ export function sandboxPlan(kind: string | undefined, profile: AgentProfile, whe
     ...(reason && { reason }), ...(reason === "unavailable" && { degraded: true }) };
 }
 
-/** Annotate just the first existing status of this attempt, even when there is no isolation note. */
+/** Some CLIs announce a session without a status. Annotate only the first of either per attempt. */
 export function withSandboxPlan<T>(prep: Pick<PreparedRun, "sandboxPlan">, emit: (event: AgentEvent) => T) {
   let noted = false;
   return (event: AgentEvent) => {
-    if (noted || event.type !== "status") return emit(event);
+    if (noted || (event.type !== "status" && event.type !== "session")) return emit(event);
     noted = true;
-    const status = { ...event, sandboxPlan: prep.sandboxPlan };
-    return emit(status);
+    const annotated = { ...event, sandboxPlan: prep.sandboxPlan };
+    return emit(annotated);
   };
 }
 

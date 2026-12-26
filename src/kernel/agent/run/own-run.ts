@@ -1,4 +1,3 @@
-import { seqFilter } from "../../../core/seq.ts";
 import { existsSync, lstatSync, mkdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
@@ -18,7 +17,7 @@ import { credentialStatePaths } from "../credentials/credentials.ts";
 import { expandPath } from "../accounts/accounts.ts";
 import { acpCatalog, accountCatalog, accountOnlyCatalog, catalogProfile } from "../backends/catalog.ts";
 import { sourceOf } from "../backends/capacity.ts";
-import { backendCapabilities } from "../backends/capabilities.ts";
+import { isLocalBackend } from "../backends/capabilities.ts";
 import { accountOf, egressRequested, omemInstallDir, sandboxSupport, type WorkspaceMounts } from "../sandbox/sandbox.ts";
 import { resolveCommand } from "../host/spawn.ts";
 import { doubaoExecutable } from "../../../adapters/backends/doubao/doubao-cli.ts";
@@ -101,7 +100,7 @@ export function ownCommandWorkspace(box: OwnSandbox): WorkspaceMounts {
 
 export async function ownRun(app: App, profile: AgentProfile, cwd: string, readOnly: boolean, runId?: string | null, context: MountContext = {}): Promise<{ box?: OwnSandbox; note?: string; reason?: "excluded" | "unavailable" }> {
   const settings = app.config.agents.ownSandbox;
-  const local = !profile.peer && (await backendCapabilities(profile)).where === "local";
+  const local = isLocalBackend(profile);
   // A delegation that stays in the sandbox gets a box whatever the owner chose for his own runs.
   const stays = await delegationInSandbox(app, runId);
   if (settings.mode === "off" && !stays || accountOf(profile)) return {};
@@ -240,7 +239,7 @@ async function planRun(app: App, profile: AgentProfile | undefined, cwd: string,
 export async function sandboxStatus(app: App, config = app.config) {
   const home = canonical(homedir()), data = canonical(app.home);
   const sample = join(data, "workspaces", "example", "1");
-  const profiles = await seqFilter(allProfiles(config), async p => !p.peer && (await backendCapabilities(p)).where === "local");
+  const profiles = allProfiles(config).filter(isLocalBackend);
   const backends = profiles.map(p => {
     const state = backendState(p, config.agents.profiles);
     return { id: p.id, state: [...state.dirs, ...state.existing] };

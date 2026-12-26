@@ -99,7 +99,8 @@ describe("threads: continuity, merging, lanes, commands", async () => {
     const third = await answer(c.runId);
     expect(third).toMatchObject({ session: first.session, resumed: true, cold: false });
     for (const { runId } of [a, b, c]) {
-      const plans = (await runEvents(app, runId!)).filter(e => e.type === "status").map(e => (e.data as { sandboxPlan?: unknown }).sandboxPlan).filter(Boolean);
+      const plans = (await runEvents(app, runId!)).filter(e => e.type === "status" || e.type === "session")
+        .map(e => (e.data as { sandboxPlan?: unknown }).sandboxPlan).filter(Boolean);
       expect(plans).toEqual([{ kind: "ask", backend: "acp", scope: "host", reason: "disabled", readOnly: true }]);
     }
 

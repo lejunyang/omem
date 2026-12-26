@@ -47,7 +47,7 @@ it("仅在本机本人运行按模式处理沙箱不可用", async () => {
   } finally { app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
 });
 
-it("一次尝试只给第一条已有状态附加沙箱计划，不带档案、模型、路径和自定义文本", () => {
+it("一次尝试只给首条状态或会话事件附加沙箱计划，不带会话标识、档案、模型、路径和自定义文本", () => {
   const profile = agentProfileSchema.parse({ id: "example", transport: "acp", command: "sample", model: "sample-model" });
   const member = { ...profile, ownAccount: { userId: "sample" } };
   const plan = sandboxPlan("free text", member, "local", {}, false);
@@ -56,11 +56,18 @@ it("一次尝试只给第一条已有状态附加沙箱计划，不带档案、�
   expect(remote).toEqual({ kind: "ask", scope: "remote", backend: "acp", readOnly: true });
   const emit = vi.fn(), attempt = withSandboxPlan({ sandboxPlan: plan }, emit);
   const tool = { type: "tool" as const, id: "1", title: "tool" }, status = { type: "status" as const, text: "ready" };
+  const session = { type: "session" as const, sessionId: "private-session", resumed: false };
   attempt(tool);
   attempt(status);
+  attempt(session);
   attempt(status);
-  withSandboxPlan({ sandboxPlan: remote }, emit)(status);
-  expect(emit.mock.calls).toEqual([[tool], [{ ...status, sandboxPlan: plan }], [status], [{ ...status, sandboxPlan: remote }]]);
+  const next = withSandboxPlan({ sandboxPlan: remote }, emit);
+  next(session);
+  next({ ...session, resumed: true });
+  next(status);
+  expect(session).not.toHaveProperty("sandboxPlan");
+  expect(emit.mock.calls).toEqual([[tool], [{ ...status, sandboxPlan: plan }], [session], [status],
+    [{ ...session, sandboxPlan: remote }], [{ ...session, resumed: true }], [status]]);
 });
 
 it("沙箱状态只给本人主目录与完全访问授权清单，规则查询走索引", async () => {
