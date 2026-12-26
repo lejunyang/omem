@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { expect, it, vi } from "vitest";
 import { startServer } from "../../../../src/app/http/server.ts";
 import { prepareRun } from "../../../../src/kernel/agent/run/runner.ts";
+import { registerCredential } from "../../../../src/kernel/agent/credentials/credential-registry.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { callTool, revokeToolToken, toolContextForToken } from "../../../../src/agents/tools.ts";
 import { sandboxSupport } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
@@ -21,7 +22,15 @@ it.skipIf(!support.ok)("沙箱里的运行：run_protected_command 交给本轮�
   writeFileSync(join(bin, "samplecli"), '#!/bin/sh\ntest "$SAMPLE_TOKEN" = fixture || exit 4\ncat "$HOME/.fixture/value" || exit 2\nprintf "\\n"\nread line\nprintf "%s" "$line" >&2\nexit 17\n', { mode: 0o755 });
   vi.stubEnv("HOME", home); vi.stubEnv("OMEM_DESKTOP_TOOLS", "off"); vi.stubEnv("PATH", bin + ":" + process.env.PATH);
   vi.stubEnv("SAMPLE_TOKEN", "fixture");
-  const profile = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/sh", account: { dirs: [".backend"], owns: [".backend"] } });
+  const absent = "standalone-fixture", suite = "suite-fixture";
+  // A program that only the model's terminal can see, not the service's executor.
+  writeFileSync(join(cwd, absent), "#!/bin/sh\necho wrong-path\n", { mode: 0o755 });
+  writeFileSync(join(bin, suite), "#!/bin/sh\necho suite-ran\n", { mode: 0o755 });
+  const drop = await registerCredential("fixture", {
+    id: "account", name: "示例账号", async login() { return { user: "sample" }; },
+    provides: { commands: [{ name: absent }, { name: suite, subcommand: ["project"] }] },
+  }, () => ({}), app);
+  const profile = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/sh", env: { PATH: cwd + ":" + process.env.PATH }, account: { dirs: [".backend"], owns: [".backend"] } });
   app.config.agents.profiles = [profile];
   app.config.security.protectedCommands = [{ name: "samplecli", state: [".fixture"], loginEnv: ["SAMPLE_TOKEN"] }];
   const server = await startServer(app, { host: "127.0.0.1", port: 0, quiet: true });
@@ -33,6 +42,15 @@ it.skipIf(!support.ok)("沙箱里的运行：run_protected_command 交给本轮�
     expect(prep.isolation.box).toBeDefined();
     // Made when the agent starts (spawn.ts); this test runs the tool without one.
     if (prep.isolation.box?.runDir) mkdirSync(prep.isolation.box.runDir, { recursive: true });
+    const help = suite + " project --help";
+    expect(prep.system).toContain(help);
+    const missing = await callTool(await ctx(), "run_protected_command", { command: absent, args: ["query", "private-arg"], cwd });
+    expect(missing.text).toContain(help);
+    expect(missing.text).not.toMatch(/wrong-path|suite-ran|private-arg/);
+    expect(missing.text).not.toContain(bin);
+    const report = await callTool({ ...await ctx(), tools: new Set(["report_command_trouble", "run_protected_command"]) },
+      "report_command_trouble", { command: absent, args: ["query", "private-arg"], kind: "missing_tool", why: "未安装" });
+    expect(report.text).toContain(help);
     const out = await callTool(await ctx(), "run_protected_command", { command: "samplecli", args: [], stdin: "from stdin\n", cwd });
     expect(out.text, out.text).toMatch(/^退出码 17/);
     expect(out.text).toContain("stdout：\nready");
@@ -41,7 +59,19 @@ it.skipIf(!support.ok)("沙箱里的运行：run_protected_command 交给本轮�
     const denied = await callTool(await ctx(), "run_protected_command", { command: "samplecli", args: [], cwd });
     expect(denied.text).toMatch(/^退出码 126/);
     expect(denied.text).toContain("示例拒绝");
+    app.config.security.operationRules[0]!.match = { kind: "command", executable: absent };
+    const refused = await callTool(await ctx(), "run_protected_command", { command: absent, args: [], cwd });
+    expect(refused.text).toContain("示例拒绝");
+    expect(refused.text).not.toContain(help);
+    // The suite's help can itself be out of scope. Re-evaluate for a running agent as well.
+    app.config.security.operationRules[0]!.match = { kind: "command", executable: suite, subcommand: ["project"] };
+    const hidden = await callTool(await ctx(), "run_protected_command", { command: absent, args: [], cwd });
+    expect(hidden.text).not.toContain(suite);
+    const restricted = await prepareRun(app, { actor: { role: "coder" }, spaceId: "personal", runId, profile, cwd });
+    try { expect(restricted.system).not.toContain(suite); }
+    finally { await revokeToolToken(restricted.token); }
   } finally {
+    drop();
     await revokeToolToken(prep.token); await server.close(); vi.unstubAllEnvs();
     app.db.close(); rmSync(app.home, { recursive: true, force: true }); rmSync(root, { recursive: true, force: true });
   }

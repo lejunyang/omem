@@ -34,7 +34,8 @@ import { stop } from "../host/spawn.ts";
 import { onToolTokenRevoked, toolContextForToken } from "../../../agents/tools.ts";
 import type { ToolContext } from "../../tools/context.ts";
 import { commandMountHandlers } from "./channel-points.ts";
-import { hostProgram, type HostProgram } from "./program-path.ts";
+import { hostProgram, MissingProgram, type HostProgram } from "./program-path.ts";
+import { commandLookup, MissingCommandEntry, relatedEntry, visibleCommands } from "./command-entry.ts";
 import { actingAs } from "../../../loops/rules/acting.ts";
 import { credentialMaskPlan, EXECUTOR_SCRATCH, privateTmpEnv, runDirectoryMountPlan, workspaceMountPlan } from "../sandbox/mount-plan.ts";
 
@@ -67,6 +68,14 @@ function program(app: App, name: string, writable: string[]): HostProgram {
     return { real: file, path: file, roots: [] };
   }
   return hostProgram(name, { writable, keepOut: [app.home] });
+}
+
+async function explainMissing(ctx: ToolContext, scope: CommandSandbox, name: string, error: unknown): Promise<never> {
+  if (error instanceof MissingProgram) {
+    const entry = relatedEntry(name, commandLookup(scope), await visibleCommands(ctx));
+    if (entry) throw new MissingCommandEntry(name, entry);
+  }
+  throw error;
 }
 
 /** npm's global settings live inside its prefix: hidden from a member when they hold the administrator's registry login. */
@@ -294,7 +303,8 @@ export async function collectedExecution(ctx: ToolContext, call: Call, command: 
   const place = executorCwd(executionScope, call.cwd);
   const run = { ...call, cwd: place.cwd };
   const git = call.command === "git" && remoteGit(call.args), npm = call.command === "npm" || call.command === "pnpm";
-  const mounts = await executorMounts(ctx.app, user, executionScope, run, command, git, npm, user === OWNER ? undefined : method);
+  const mounts = await executorMounts(ctx.app, user, executionScope, run, command, git, npm, user === OWNER ? undefined : method)
+    .catch(error => explainMissing(ctx, executionScope, call.command, error));
   if (isolatedLogin) Object.assign(mounts.env, await commandLogin(ctx.app, user, method, command, call.args, signal));
   const child = await launchExecutor(ctx, executionScope, mounts, run, user, git, signal, async () => await check(place.cwd));
   return { child, shared: place.shared };
@@ -375,7 +385,8 @@ export async function executionPermit(ctx: ToolContext, token: string, call: Cal
       const isolatedLogin = entry && commandLoginProvider(user, entry.command);
       const executionScope = isolatedLogin ? { ...scope, workspace: { ro: [], rw: [] } } : scope;
       const place = desktop ? { cwd: call.cwd, shared: true } : executorCwd(executionScope, call.cwd);
-      const mounts = await executorMounts(app, user, executionScope, { ...call, cwd: place.cwd }, command, git, npm, asRequester ? entry!.method : undefined);
+      const mounts = await executorMounts(app, user, executionScope, { ...call, cwd: place.cwd }, command, git, npm, asRequester ? entry!.method : undefined)
+        .catch(error => explainMissing(ctx, executionScope, call.command, error));
       const { home, ro, rw, file, env, masked, links } = mounts;
       const run = { ...call, cwd: place.cwd, args: memberSshArgs(call.command, call.args, home, user !== OWNER) };
       signal.throwIfAborted();

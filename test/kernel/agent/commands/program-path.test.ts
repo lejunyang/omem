@@ -1,8 +1,8 @@
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { hostProgram, shimManager } from "../../../../src/kernel/agent/commands/program-path.ts";
+import { hostProgram, inspectHostProgram, shimManager } from "../../../../src/kernel/agent/commands/program-path.ts";
 
 // Every install here is made up in a temporary directory: what matters is the shape a manager leaves on PATH,
 // not which manager it is.
@@ -28,6 +28,23 @@ describe.skipIf(process.platform === "win32")("命令在哪", () => {
     vi.stubEnv("HOME", home);
   });
   afterEach(() => { vi.unstubAllEnvs(); rmSync(root, { recursive: true, force: true }); });
+
+  it("提示入口时不运行版本管理器、不推荐拦截垫片或工作区程序", () => {
+    file(at("bin/guarded/tool"));
+    file(at("work/tool"));
+    const real = file(at("local/tool"));
+    vi.stubEnv("PATH", path(at("bin/guarded") + "/", at("work"), at("local")));
+    expect(inspectHostProgram("tool", [at("work")])).toBe(real);
+    expect(hostProgram("tool", { writable: [at("work")] }).path).toBe(real);
+    file(at("work/private"));
+    link(at("local/private"), at("work/private"));
+    expect(inspectHostProgram("private", [at("work")])).toBeUndefined();
+    link(at("local/managed"), file(at("mgr/example-shim")));
+    file(at("mgr/example"), `#!/bin/sh\necho called > "${at("called")}"\n`);
+    expect(inspectHostProgram("managed", [])).toBeUndefined();
+    expect(existsSync(at("called"))).toBe(false);
+    expect(inspectHostProgram("missing", [])).toBeNull();
+  });
 
   it("PATH 上就是程序本身或指向它的链接：直接用，谁装的都一样", () => {
     const real = file(at("pkgs/tool-1.2/bin/tool"));

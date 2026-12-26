@@ -363,13 +363,27 @@ it.skipIf(!linuxSandbox)("插件的 outcome 认出纯文字的没权限：和声
   expect(result.notice).toContain("没有这个资源的权限");
 });
 
-it("成员的运行说明里写明这些命令用谁的登录由 omem 决定，主人的运行里不写", async () => {
+it("命令登录说明区分 AI 登录和命令登录，不预告借用成功、发链接或自动继续", async () => {
   const { commandLoginNote } = await import("../../../../src/kernel/agent/credentials/credential-execution.ts");
   expect(await commandLoginNote(app, "owner")).toBe("");
-  expect(await commandLoginNote(app, "reader")).toContain(name);
-  expect(await commandLoginNote(app, "reader")).not.toContain("接着查");
+  const member = await commandLoginNote(app, "reader");
+  expect(member).toContain(name);
+  expect(member).toContain("用谁的登录由 omem 决定");
+  expect(member).toContain("命令登录和本轮 AI 登录分开");
+  expect(member).toContain("出借范围、隔离设置和权限核验");
+  expect(member).toContain("写操作失败不要自行重试");
+  expect(member).toContain("不打印令牌");
   app.config.credentials.ownerFallback = true;
-  expect(await commandLoginNote(app, "reader")).toContain("接着查");
+  app.config.agents.accountIsolation = "require";
+  expect(await commandLoginNote(app, "reader")).toBe(member);
+  app.config.security.egress.mode = "all-sandboxed";
+  expect(await commandLoginNote(app, "reader")).toBe(member);
+  drop();
+  await registerFixture(async () => ({ user: "sample" }));
+  const owner = await commandLoginNote(app, "owner");
+  expect(owner).toContain(name);
+  expect(owner).toContain("只有 [omem] 明确说明");
+  expect(owner).not.toContain("接入 AI 账号");
 });
 
 it("借用流程先执行调用者的插件判定，拒绝时不预检或借用", async () => {
