@@ -7,7 +7,7 @@ import { audit } from "../../kernel/identity/permissions.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run, dbTurn, dbStart, dbLater, dbEvent, dbAfter } from "../../core/db.ts";
 import { activeUser, findUser, nameForOthers, OWNER, userName } from "../../core/users.ts";
-import { HttpError, newId, now, truncate } from "../../core/util.ts";
+import { HttpError, json, newId, now, truncate } from "../../core/util.ts";
 import { accountHome } from "../../kernel/agent/accounts/accounts.ts";
 import { cancelAsk, conversationOfRun, createAsk, getAsk, registerAskHandler, setAskResult, type Ask } from "../../kernel/asks/asks.ts";
 import { findMember, gateOperation, type Decision } from "../../kernel/agent/commands/command-gate.ts";
@@ -164,11 +164,11 @@ type AskRow = { id: string; status: string; user_id: string; choice: number | nu
 
 /** Asks of one handler, newest first; the context is read here, not in SQL (test/kernel/db/dialect/sql-inventory.test.ts). */
 async function asksOf(app: App, handler: string, status: string, userId?: string, mentions = "") {
-  // `mentions` narrows the scan to contexts holding that text; the JSON is still checked below.
+  // A JSON update may add whitespace. SQL only narrows the scan, the parsed fields decide.
   const rows = (await all<AskRow>(app.db, `select id, status, user_id, choice, approved, context from asks where status = ? and context like ? and context like ?
-    order by coalesce(answered_at, created_at) desc`, status, `%"handler":"${handler}"%`, `%${mentions.replace(/[%_\\]/g, "%")}%`))
+    order by coalesce(answered_at, created_at) desc`, status, `%"handler"%"${handler}"%`, `%${mentions.replace(/[%_\\]/g, "%")}%`))
     .filter(r => !userId || r.user_id === userId);
-  return rows.map(r => ({ ...r, ctx: JSON.parse(r.context ?? "{}") as Record<string, unknown> })).filter(r => r.ctx.handler === handler);
+  return rows.map(r => ({ ...r, ctx: json<Record<string, unknown>>(r.context, {}) })).filter(r => r.ctx?.handler === handler);
 }
 
 async function patchAskContext(app: App, id: string, patch: Record<string, unknown>) {
@@ -455,9 +455,10 @@ export async function lendWatch(app: App, ctx: ToolContext, own: { revision: str
   for (const l of lent) {
     const theirs = await lenderWatch(app, ctx, l);
     theirs.watch.forEach(add);
-    revisions.push(l.id, l.mode, l.runWide, theirs.revision);
+    const held = await holdsWrites(app, l);
+    revisions.push(l.id, l.mode, held, theirs.revision);
     // aad can only name the methods to pause, not the ones to let by: everything, and the reads answered at once.
-    if (await holdsWrites(app, l)) add(writeWatch);
+    if (held) add(writeWatch);
   }
   return { revision: digest(revisions).slice(0, 16), watch };
 }
@@ -471,7 +472,9 @@ async function holdsWrites(app: App, l: Lend) {
   if (l.mode === "write" || l.runWide) return false;
   // The owner picked 这次运行里一律放行 on one of the cards (command-gate.ts keeps it as a run-wide grant).
   const ruleId = lendRuleId(l);
-  if ((await asksOf(app, "command-gate", "answered", l.lender, ruleId)).some(r => r.approved === 1 && r.ctx.ruleId === ruleId && r.ctx.scope === "run")) {
+  const answered = await asksOf(app, "command-gate", "answered", l.lender, ruleId);
+  if (l.runWide) return false; // A concurrent refresh already recorded the same answer.
+  if (answered.some(r => r.approved === 1 && r.ctx.ruleId === ruleId && r.ctx.scope === "run")) {
     l.runWide = true;
     await audit(app, l.lender, "browser.lend.run-wide", l.profile, { lendId: l.id, runId: l.runId });
     return false;
