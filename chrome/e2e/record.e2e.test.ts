@@ -43,6 +43,7 @@ test("不开 DevTools 录 fetch/XHR 正文，跳过 SSE、大正文截断；开�
   // 已授权的页面即使不录制也为诊断读取一次 JSON。停止录制后不应多出第二次 clone。
   expect(result.beforeClones).toBe(1);
   expect(result.afterStopClones).toBe(1);
+  expect(result.keptLateHar).toBe(false);
   expect(result.attachedTabs).toBe(0);
   expect(result.fetchInitiator).toBe(true);
   expect(result.xhrInitiator).toBe(true);

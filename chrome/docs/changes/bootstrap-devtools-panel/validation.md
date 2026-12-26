@@ -1,5 +1,11 @@
 # 验证记录
 
+## 2026-12-27 接着录时只合并本段请求
+
+- `recording-network.test.ts` 覆盖停录后迟到的 webRequest、DevTools HAR 和页面钩子记录，以及前后两段相隔不到三秒、请求地址相同的情况。接着录的第一毫秒发起的请求也应保留。
+- `pnpm --filter omem-chrome run check` 通过类型检查、124 个文件的 953 项单测和构建。录制的浏览器测试驱动另外通过 TypeScript 检查。
+- `pnpm --filter omem-chrome run test:e2e -- e2e/record.e2e.test.ts` 两项通过。无头 Chromium 运行本地测试页和真实扩展，在接着录后模拟一条迟到的 HAR 消息，核对 IndexedDB 没有保存这条请求。未手动打开 DevTools。
+
 ## 2026-12-19 网页诊断、侧边栏对话和 JSON 响应
 
 - 扩展类型检查、950 项单测和构建通过。Chromium 全套 136 项首轮通过 134 项，连接切换和标签页恢复各失败一项。包含这两项的 9 个文件单独复测，26 项均通过。切页收起对话的键盘操作也已单独验证。

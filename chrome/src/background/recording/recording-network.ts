@@ -18,6 +18,12 @@ export function createRecordingNetwork(
   let pending = Promise.resolve();
   // ---------- 请求 ----------
 
+  // 接着录沿用同一个会话编号。各来源都按请求发起时间判断，防止停录期间的请求在恢复后才交到后台。
+  function currentSession(tabId: number, at: number): RecordingSession | null {
+    const session = getSession();
+    return session && recording(tabId) && at >= (session.bodyStartedAt ?? session.startedAt) ? session : null;
+  }
+
   function decodeBody(body: BodyDetails["requestBody"]): { requestBody?: string; requestBodyTruncated?: boolean } {
     if (!body || body.error) return {};
     let text = "";
@@ -46,7 +52,7 @@ export function createRecordingNetwork(
     const next = pending.then(async () => {
       if (!active || getSession() !== active) return;
       const session = active;
-      const partner = findPartner(recent, incoming);
+      const partner = findPartner(recent, incoming, session.bodyStartedAt ?? session.startedAt);
       let record = incoming;
       if (partner) {
         record = mergeRequests(partner, incoming);
@@ -75,7 +81,7 @@ export function createRecordingNetwork(
 
   const onBeforeRequest = (details: BodyDetails) =>
     whenReady(() => {
-      if (!recording(details.tabId) || !/^(https?|wss?):/.test(details.url)) return;
+      if (!currentSession(details.tabId, details.timeStamp) || !/^(https?|wss?):/.test(details.url)) return;
       inflight.set(details.requestId, {
         id: `wr-${details.requestId}-${Math.round(details.timeStamp)}`,
         tabId: details.tabId,
@@ -112,17 +118,16 @@ export function createRecordingNetwork(
 
   /** DevTools 页面送来的记录（带响应体）：和 webRequest 记的同一个请求合并，没有对应的就单独记。 */
   async function takeHar(tabId: number, entries: RecordedRequest[]): Promise<void> {
-    if (!recording(tabId)) return;
-    for (const entry of entries) await keep({ ...entry, tabId, source: "devtools" });
+    for (const entry of entries) {
+      if (currentSession(tabId, entry.at)) await keep({ ...entry, tabId, source: "devtools" });
+    }
   }
-
 
   /** 不信页面给的 tabId 或来源；正文消息只是一份材料，不触发请求、脚本或设置变化。 */
   async function takeHook(tabId: number, json: unknown): Promise<boolean> {
-    const session = getSession();
-    if (!session || !recording(tabId)) return false;
+    if (!recording(tabId)) return false;
     const body = parseHookBody(json);
-    if (!body || body.sessionId !== session.id || body.at < session.startedAt || body.at > Date.now() + 3000) return false;
+    if (!body || body.sessionId !== currentSession(tabId, body.at)?.id || body.at > Date.now() + 3000) return false;
     const clipped = clipBody(body.body);
     await keep({ id: `hook-${crypto.randomUUID()}`, tabId, at: body.at, method: body.method, url: redactUrl(body.url), type: body.type,
       status: body.status, mimeType: body.mimeType, responseBody: body.mocked && body.body === "" ? "" : clipped.body, responseBodyTruncated: clipped.truncated || body.truncated,
