@@ -36,9 +36,10 @@ export async function runReqSplit(ctx: RunContext) {
   const tree = await reqTree(ctx.app, spaceId, { tests: false, depth: 4 });
   // How the owner fixed earlier splits in this space: the same kind of thing should come out right now.
   const fixes = await ownerCorrections(ctx.app, { spaceId, limit: 15 });
+  const alsoRead = await materialSpaces(ctx.app, itemId, user);
   const task = [
     `给事项 ${itemId} 拆需求点，写进空间 ${spaceId} 的需求树。`,
-    await materialsBrief(ctx.app, itemId, user),
+    await materialsBrief(ctx.app, itemId, user, { spaces: [spaceId, ...alsoRead] }),
     tree.length ? `空间 ${spaceId} 现有的需求树（前四层，不含测试点；完整的用 req_tree 看）：\n${tree.map((n) => `${"  ".repeat(n.depth)}- ${n.id} ${n.title}`).join("\n")}` : `空间 ${spaceId} 还没有需求树。`,
     fixes.lines.length ? `## 本人以前对拆分结果的修改（同样的问题这次不要再出现）\n\n${fixes.lines.join("\n")}` : "",
     note ? `## 本人的要求\n\n${note}` : "",
@@ -47,7 +48,7 @@ export async function runReqSplit(ctx: RunContext) {
   const r = await runRole(ctx.app, {
     role: "req-splitter",
     spaceId,
-    alsoRead: await materialSpaces(ctx.app, itemId, user),
+    alsoRead,
     task,
     runId: ctx.run.id,
     signal: ctx.signal,

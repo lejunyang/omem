@@ -16,6 +16,7 @@ import { modules, setKnownModules } from "../../../../src/kernel/modules/sync.ts
 import { codeDesigns } from "../../../../src/loops/coding/extension-points.ts";
 import { runCodeTask } from "../../../../src/loops/coding/code.ts";
 import { codeWork } from "../../../../src/loops/coding/tasks/code-works.ts";
+import { runReqSplit, startReqSplit } from "../../../../src/loops/coding/tasks/req-split.ts";
 import { designDigestOf, reviewContext, splitChangePoints, SPLIT_BRIEF } from "../../../../src/loops/coding/review/context.ts";
 import { createDesign, decideDesign, designCounts, designForWork, getDesign, submitRevision } from "../../../../src/loops/designs/store.ts";
 import { designCoderText, designDigest, designReviewText } from "../../../../src/loops/designs/work.ts";
@@ -84,8 +85,11 @@ describe("编码方案扩展点", () => {
       expect(coder.mock.calls[0][1].role).toBe("coder");
       expect(coder.mock.calls[0][1].addTools).toContain("submit_design");
       expect(coder.mock.calls[0][1].task).not.toContain("## 方案");
+      const split = await startReqSplit(app, { itemId: String(r.input.itemId), userId: "owner" });
+      await runReqSplit({ ...context, run: split, output: data => setRunOutput(app, split.id, data) });
+      expect(coder.mock.calls[1][1]).toMatchObject({ role: "req-splitter", alsoRead: ["project-a"] });
       // The owner can read both spaces, but only the attached requirement belongs to this round.
-      for (const task of [coder.mock.calls[0][1].task, (await reviewContext(app, r.id)).brief]) {
+      for (const task of [coder.mock.calls[0][1].task, (await reviewContext(app, r.id)).brief, coder.mock.calls[1][1].task]) {
         expect(task).toContain("核对订单金额");
         expect(task).not.toMatch(/个人对账清单|单独记账/);
       }
