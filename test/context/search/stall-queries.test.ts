@@ -46,7 +46,7 @@ it("scans committed source text in the read process and keeps line, context and 
   expect(reader.pids).toHaveLength(1);
 });
 
-it("returns only matching lines and their context from the read process, not whole texts", async () => {
+it("counts every matching line but returns only the requested matches and context from the read process", async () => {
   const { app, ctx } = await setup();
   const filler = Array.from({ length: 5000 }, (_, i) => `普通消息 ${i}`);
   filler[2500] = "这里提到退款";
@@ -60,25 +60,23 @@ it("returns only matching lines and their context from the read process, not who
   expect(rows[0].text).toBeUndefined();
   expect(rows[0].matched).toEqual([2500]);
   expect(Object.keys(rows[0].snippets!).map(Number)).toEqual([2499, 2500, 2501]);
-});
-
-it("counts every match but sends only the first requested lines across unfiltered sources", async () => {
-  const { app, ctx } = await setup();
+  // Unfiltered sources share the display limit even when the last one only contributes to totals.
+  request.mockClear();
   for (const [date, text] of [
     ["2026-02-01", "第二份\n退款 ReFuNd\n退款\n尾行"],
     ["2026-01-01", "第一份\nREFUND"],
     ["2026-03-01", "第三份退款"],
   ]) await upsertSource(app, { spaceId: "personal", kind: "note", uri: date, title: "示例", text, meta: { date } });
-  const request = vi.spyOn(readProcess(app), "request");
-  const result = await callTool(ctx, "scan", { terms: ["退款", "ReFund"], context: 1, limit: 2 });
-  expect(result.text).toContain("3 个材料共 4 行命中，显示前 2 行");
-  expect(result.text).toContain("（2026-01-01，1 处）\nL2: 第一份 ⏎ REFUND");
-  expect(result.text).toContain("（2026-02-01，2 处）\nL2: 第二份 ⏎ 退款 ReFuNd ⏎ 退款");
-  expect(result.text).not.toContain("第三份");
+  const limited = await callTool(ctx, "scan", { terms: ["退款", "ReFund"], source_kind: "note", context: 1, limit: 2 });
+  expect(limited.text).toContain("3 个材料共 4 行命中，显示前 2 行");
+  expect(limited.text).toContain("（2026-01-01，1 处）\nL2: 第一份 ⏎ REFUND");
+  expect(limited.text).toContain("（2026-02-01，2 处）\nL2: 第二份 ⏎ 退款 ReFuNd ⏎ 退款");
+  expect(limited.text).not.toContain("第三份");
   expect(await request.mock.results[0].value).toMatchObject({
     rows: [{ matched: [1] }, { matched: [1] }], omittedSources: 1, omittedHits: 1,
   });
   expect((await callTool(ctx, "scan", { terms: ["无此词", "UnKnOwN"] })).text).toBe("0 个材料共 0 行命中；有效记忆 0 条。");
+  expect(reader.pids).toHaveLength(1);
 });
 
 it("counts only sources and lines with visible matches when replaying chats and conversations", async () => {
