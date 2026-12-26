@@ -55,8 +55,9 @@ describe("skill directory editor", () => {
     } finally { syncModules({}); app.db.close(); }
   });
 
-  it("给本人写的长档案挂技能时保留正文，助手仍不能改成长篇说明", async () => {
+  it("给本人写的长档案挂技能时保留正文，助手仍不能改成长篇说明", async ({ onTestFinished }) => {
     const app = await testApp();
+    onTestFinished(() => app.db.close());
     const ctx = { app, userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: new Set(["save_skill"]), actor: "agent" as const };
     const name = "sample-reader";
     const original = saveAgentSpec(app, { name, description: "核对材料", prompt: "核对原文。".repeat(801), fullAccess: true, status: "draft" }, "user");
