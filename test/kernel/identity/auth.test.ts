@@ -195,7 +195,9 @@ describe("logging in", async () => {
     app.config.auth.providers = ["lark", "gh"];
     app.config.auth.signup = { gh: "open" };
     const first = await loginAs("octo", { provider: "gh" });
-    const octo = (await (await me(first.cookie)).json()).id;
+    const account = await (await me(first.cookie)).json();
+    expect(account).toMatchObject({ role: "member", status: "active" });
+    const octo = account.id;
     expect((await remote("/api/conversations", { cookie: `omem_sid=${first.cookie}` })).status).toBe(200);
 
     app.config.auth.primary = "lark";
