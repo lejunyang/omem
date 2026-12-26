@@ -2,6 +2,7 @@ import { setImmediate as yieldLoop } from "node:timers/promises";
 import type { SqlParams, SqlRow } from "../sync.ts";
 import { Readers, type DbEngine, type How, type WriteMode } from "../engine.ts";
 import { translate, type Translation } from "../sql-dialect/index.ts";
+import { splitStatements } from "../sql-dialect/lexer.ts";
 import type { MysqlPlan } from "../sql-dialect/mysql/index.ts";
 import type { Slot, Statement, Write } from "../sql-dialect/mysql/write.ts";
 import { Connection, Scans } from "./connection.ts";
@@ -117,6 +118,9 @@ export class MysqlDriver implements DbEngine {
   private async query(conn: Session, how: How, sql: string, params: SqlParams) {
     const t = this.plan(sql), plan = t.mysql!, w = plan.write;
     const args = reorderParameters(t.parameters, params);
+    // 脚本以写入开头时逐条执行：写入要按计划拆成几步，不能连着后面的语句一起送。
+    const script = how === "exec" && w ? splitStatements(sql) : [];
+    if (script.length > 1) { for (const one of script) await this.query(conn, how, one, []); return; }
     if (how === "exec" && !w) { await conn.call(c => c.script(t.sql)); return; }
     const own = w && (w.before || w.setup || w.after) && !conn.inTransaction;
     if (own) await this.begin(true);

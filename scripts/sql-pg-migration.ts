@@ -18,7 +18,7 @@ import { translate } from "../src/kernel/db/sql-dialect/index.ts";
 import { tokenize, isCode, word } from "../src/kernel/db/sql-dialect/lexer.ts";
 import { migrationName, POSTGRES_FIRST_VERSION } from "../src/kernel/db/sql-driver/schema.ts";
 import { inspectSchema, type CheckSchema, type SchemaObject } from "./sql-pg-schema.ts";
-import { splitStatements } from "./sql-pg-check.ts";
+import { splitStatements } from "../src/kernel/db/sql-dialect/lexer.ts";
 import { modules } from "../src/kernel/modules/host.ts";
 import { migrateModules } from "../src/kernel/modules/migrations.ts";
 

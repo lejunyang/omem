@@ -46,6 +46,15 @@ export function tokenize(sql: string, dialect: "sqlite" | "postgres" = "sqlite")
 export const isCode = (t: Token) => t.kind !== "space" && t.kind !== "comment";
 export const word = (t: Token | undefined) => t && ["identifier", "keyword"].includes(t.kind) ? t.text.toLowerCase() : "";
 export const identifier = (t: Token | undefined) => !t ? "" : t.kind === "quoted" ? t.text.slice(1, -1).replaceAll('""', '"') : t.text;
+export function splitStatements(sql: string): string[] {
+  const result: string[] = []; let start = 0;
+  const tokens = tokenize(sql).tokens;
+  for (const t of tokens) if (t.kind === "punctuation" && t.text === ";") {
+    const part = sql.slice(start, t.start); if (tokenize(part).tokens.some(isCode)) result.push(part); start = t.end;
+  }
+  const tail = sql.slice(start); if (tokenize(tail).tokens.some(isCode)) result.push(tail);
+  return result;
+}
 /**
  * Index of the first code token after an `explain` prefix (`explain`, `explain analyze verbose`,
  * `explain (format text)`), `at` itself when there is none: the statement it describes starts there.

@@ -1576,7 +1576,7 @@
       }
     },
     "rowid": {
-      "count": 106,
+      "count": 107,
       "files": {
         "src/adapters/channels/lark/bot/messages.ts": 1,
         "src/adapters/channels/lark/bot/replies.ts": 1,
@@ -1637,7 +1637,8 @@
         "src/loops/situations/watch.ts": 2,
         "src/loops/studies/push.ts": 2,
         "src/loops/studies/scope.ts": 1,
-        "src/loops/studies/store.ts": 2
+        "src/loops/studies/store.ts": 2,
+        "src/loops/supervise/wakes.ts": 1
       }
     },
     "glob": {

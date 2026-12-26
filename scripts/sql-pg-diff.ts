@@ -11,8 +11,8 @@ import { decodeValue, encodeValue, compareRows, summarizeRows, jsonProjections, 
 import { sqliteErrorKind, type SqlInvocation } from "../src/kernel/db/sql-record.ts";
 import type { SqlSegment } from "./sql-pg-diff-capture.ts";
 import { translate, RULES, type Translation } from "../src/kernel/db/sql-dialect/index.ts";
-import { tokenize, isCode, word, identifier } from "../src/kernel/db/sql-dialect/lexer.ts";
-import { findPostgres, withPostgres, PG_NOT_FOUND, errorKind, splitStatements, type PgInstance } from "./sql-pg-check.ts";
+import { tokenize, isCode, word, identifier, splitStatements } from "../src/kernel/db/sql-dialect/lexer.ts";
+import { findPostgres, withPostgres, PG_NOT_FOUND, errorKind, type PgInstance } from "./sql-pg-check.ts";
 import { inspectSchema, quoteName, type CheckSchema, type CheckTable } from "./sql-pg-schema.ts";
 import { knowledgeQuery } from "../src/context/wiki/miss-leads.ts";
 import { registerBrowserUrlFunctions } from "../src/context/search/browser/browser-context-query.ts";

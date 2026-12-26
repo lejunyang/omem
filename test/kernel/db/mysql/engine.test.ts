@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { findMysql, withMysql, type startMysql } from "../../../../scripts/sql-mysql-check.ts";
-import { all, dbBackend, iterate, one, run, sqlDriverDb, type SqlParams, type Db } from "../../../../src/core/db.ts";
+import { all, dbBackend, exec, iterate, one, run, sqlDriverDb, type SqlParams, type Db } from "../../../../src/core/db.ts";
 import { MysqlDriver } from "../../../../src/kernel/db/sql-driver/mysql-driver.ts";
 import { isDbBusy } from "../../../../src/kernel/db/busy.ts";
 import { command, connectionFailures } from "./connection-failures.ts";
@@ -107,6 +107,10 @@ async function compare(db: Db, sqlite: Db) {
   expect(await all(db, "select * from omem_writer")).toEqual([{ singleton: 1 }]);
   expect(await all(db, "pragma table_info(omem_writer)")).toMatchObject([{ name: "singleton" }]);
   await expect(one(db, "select missing_column from kv")).rejects.toMatchObject({ errno: 1054, column: "missing_column" });
+  await expect(one(db, "select 1 from missing_table")).rejects.toMatchObject({ errno: 1146, table: "missing_table" });
+  await exec(db, "insert or ignore into kv values('script',';'); -- ;\n update kv set value=value||'!' where key='script';");
+  expect(await one(db, "select value from kv where key='script'")).toEqual({ value: ";!" });
+  await exec(db, "delete from kv where key='script'");
   const insert = "insert into kv(key,value) values(?,?)";
   const upsert = insert + " on conflict(key) do update set value=excluded.value";
   const check = async (sql: string, ...params: SqlParams) => {
