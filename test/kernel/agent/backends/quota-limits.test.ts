@@ -1,5 +1,5 @@
 import { join, resolve } from "node:path";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { AgentProfile } from "../../../../src/core/config.ts";
 import { cliScript } from "../../../../src/kernel/agent/backends/catalog.ts";
@@ -58,7 +58,13 @@ describe("plan usage limits", () => {
       expect(codexCommand(profile)).toEqual({ command: process.execPath, args: [script] });
       expect(codexCommand({ ...profile, args: [script, "exec"] })).toBeNull();
       expect(codexCommand({ ...profile, args: ["relative.js"] })).toBeNull();
-      expect(await refreshQuota(app, profile, 0)).toMatchObject({ via: "codex-app-server", windows: [{ name: "5h", usedPercent: 17 }] });
+      symlinkSync(process.execPath, join(app.home, "nodejs"));
+      const configured = { ...profile, command: "nodejs", env: { PATH: ".::" + app.home } };
+      expect(codexCommand(configured)).toEqual({ command: "nodejs", args: [script] });
+      expect(codexCommand({ ...configured, command: "node", env: { PATH: "." } })).toBeNull();
+      writeFileSync(join(app.home, "fixture-cli"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+      expect(codexCommand({ ...configured, command: "fixture-cli", args: [] })).toEqual({ command: "fixture-cli", args: [] });
+      expect(await refreshQuota(app, configured, 0)).toMatchObject({ via: "codex-app-server", windows: [{ name: "5h", usedPercent: 17 }] });
     } finally { app.db.close(); }
   });
 

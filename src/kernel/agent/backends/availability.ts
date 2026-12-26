@@ -1,7 +1,8 @@
 import { sourceBackendEnabled } from "../credentials/member-models.ts";
+import { backendPath } from "../../../agents/tool-cli.ts";
 import type { AgentProfile } from "../../../core/config.ts";
 import { doubaoTokenExists } from "../../../adapters/backends/doubao/doubao.ts";
-import { commandExists } from "../host/spawn.ts";
+import { commandExists, resolveCommand } from "../host/spawn.ts";
 import { backOnly, pairedIn } from "../../peers/peers.ts";
 import { backOnline } from "../../peers/peer-back.ts";
 import { keyOf } from "../ai/ai-keys.ts";
@@ -30,6 +31,9 @@ export async function backendAvailable(profile: AgentProfile, home: string, ...a
   if (pluginBackendStatus(profile)?.memberModelSource && (!account.length || !await sourceBackendEnabled(account[0],profile.source??profile.id))) return false;
   if (pluginBackendStatus(profile)?.available === false) return false;
   if (profile.keyRef && !keyOf(profile.keyRef, home)) return false;
+  // Two configured PATHs can name different installs. The command-only cache belongs to the service PATH.
+  const path = backendPath(profile.env);
+  if (Object.keys(path).length) return !!resolveCommand(profile.command, { ...process.env, ...path });
   if (!available.has(profile.command)) available.set(profile.command, commandExists(profile.command));
   return available.get(profile.command)!;
 }

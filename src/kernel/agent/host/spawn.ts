@@ -7,7 +7,7 @@ import { openHomeLayer } from "../sandbox/sandbox-home.ts";
 import { withPinnedBinds } from "../sandbox/bwrap-spawn.ts";
 import { commandMounts, mountTargets } from "../commands/command-mounts.ts";
 import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { accessSync, constants, existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { delimiter, dirname, extname, isAbsolute, join } from "node:path";
 import { withAgentPath } from "../../../core/tools.ts";
 import { canonical, ownSandboxEnv, under, type OwnSandbox } from "../sandbox/own-sandbox.ts";
@@ -23,12 +23,15 @@ import { MissingProgram } from "../commands/program-path.ts";
 export function resolveCommand(command: string, env: NodeJS.ProcessEnv = process.env): { file: string; prefix: string[] } | null {
   const isWin = process.platform === "win32";
   const exts = isWin ? (env.PATHEXT ?? ".EXE;.CMD;.BAT;.COM").split(";").map((e) => e.toLowerCase()) : [""];
-  const candidates = isAbsolute(command) || command.includes("/") || command.includes("\\") ? [command] : (env.PATH ?? env.Path ?? "").split(delimiter).filter(Boolean).map((d) => join(d, command));
+  const path = env.PATH ?? env.Path ?? (isWin ? Object.entries(env).find(([key]) => key.toUpperCase() === "PATH")?.[1] : undefined);
+  const candidates = isAbsolute(command) || command.includes("/") || command.includes("\\") ? [command] : (path ?? "").split(delimiter).filter(Boolean).map((d) => join(d, command));
   for (const base of candidates) {
     for (const ext of extname(base) ? [""] : exts) {
       const file = base + ext;
       try {
         accessSync(file, isWin ? constants.F_OK : constants.X_OK);
+        // A searchable directory is not an executable and must not hide a later PATH hit.
+        if (!statSync(file).isFile()) continue;
         if (isWin && /\.(cmd|bat)$/i.test(file)) {
           // npm shims just run `node <script>`: call node directly so arguments
           // (JSON, quotes) are not re-parsed by cmd.exe.

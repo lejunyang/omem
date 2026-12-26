@@ -3,8 +3,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { agentProfileSchema } from "../../../../src/core/config.ts";
+import type { App } from "../../../../src/core/app.ts";
+import { agentProfileSchema, configSchema } from "../../../../src/core/config.ts";
 import { commandSandboxArgs } from "../../../../src/kernel/agent/backends/catalog.ts";
+import { sandboxGateNames } from "../../../../src/kernel/agent/command-gate/wrapper.ts";
 import { assessAll, gateUpgrade, keepForGate } from "../../../../src/kernel/agent/sandbox/conformance-gate.ts";
 import { assessExecutorPrograms, backendFiles, probePrograms } from "../../../../src/kernel/agent/sandbox/conformance-commands.ts";
 import { sandboxSupport } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
@@ -234,6 +236,38 @@ it("代跑不能换成同名程序，执行器排除可写位置，版本管理�
   expect(JSON.parse(r.stdout)).toMatchObject({ status: "fail", detail: { hidden: ["same", "only"], lookupOnly: ["managed"], started: [] } });
   expect(r.stdout).not.toContain(root);
   expect(existsSync(join(root, "called"))).toBe(false);
+});
+
+it("全类型静态核对已安装的规则命令和标准登录程序，跳过专用入口和未安装的可选程序", () => {
+  const first = join(root, "first"), second = join(root, "second"), shims = join(root, "shims"), called = join(root, "called");
+  for (const dir of [first, second, shims, join(first, "optional")]) mkdirSync(dir);
+  const program = (dir: string, name: string) => writeFileSync(join(dir, name), '#!/bin/sh\necho started > "' + called + '"\n', { mode: 0o755 });
+  for (const name of ["git", "ssh", "sample", "disabled", "other-tool", "aad", "lark-cli"]) program(first, name);
+  for (const name of ["git", "sample", "manager"]) program(second, name);
+  symlinkSync(join(second, "manager"), join(shims, "forwarded"));
+  vi.stubEnv("PATH", [first, second, shims].join(":"));
+  const operationRules = ["sample", "forwarded", "optional", "absent", "disabled"].map(executable =>
+    ({ id: executable, revision: 1, enabled: executable !== "disabled", match: { kind: "command", executable }, action: "approve" }));
+  operationRules.push({ ...operationRules[0]!, id: "another", match: { kind: "command", executable: "sample" } });
+  const tool = { id: "another-tool", revision: 1, enabled: true, match: { kind: "tool", name: "other-tool" }, action: "allow" };
+  const app = { config: configSchema.parse({ security: { operationRules: [...operationRules, tool] } }) } as App;
+  const names = sandboxGateNames(app);
+  expect(names).not.toContain("disabled");
+  expect(names).not.toContain("other-tool");
+  expect(names.filter(name => name === "sample")).toHaveLength(1);
+  const legacy = { config: configSchema.parse({ security: { commandRules: [{ command: "sample" }] } }) } as App;
+  expect(assessExecutorPrograms([], [first], sandboxGateNames(legacy))).toMatchObject({
+    status: "fail", detail: { missing: ["ssh"], different: ["git", "sample"], uncertain: [] },
+  });
+  const check = assessExecutorPrograms([["sample", join(first, "sample")]], [first], names);
+  expect(check).toMatchObject({ status: "fail", detail: { missing: ["ssh"], different: ["sample", "git"], uncertain: ["forwarded"] } });
+  expect(JSON.stringify(check)).not.toContain(root);
+  expect(assessExecutorPrograms([], [], names)).toMatchObject({ status: "skipped", detail: { missing: [], different: [], uncertain: ["forwarded"] } });
+  rmSync(join(shims, "forwarded"));
+  expect(assessExecutorPrograms([], [], names)?.status).toBe("ok");
+  vi.stubEnv("PATH", shims);
+  expect(assessExecutorPrograms([], [], names)).toBeUndefined();
+  expect(existsSync(called)).toBe(false);
 });
 
 it.skipIf(!support.ok)("脚本在真实的沙箱里跑完整张矩阵，不留下东西 " + (support.reason ?? ""), () => {

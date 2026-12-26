@@ -3,6 +3,7 @@ import { isAbsolute } from "node:path";
 import type { AgentProfile } from "../../../core/config.ts";
 import { sha256 } from "../../../core/util.ts";
 import { baseSource, nodeLauncher } from "../backends/catalog.ts";
+import { executorUsesPath } from "../commands/command-executor.ts";
 import { inspectHostProgram, shimManager } from "../commands/program-path.ts";
 import type { ConformancePlanId, Verdict } from "./sandbox-conformance.ts";
 
@@ -55,12 +56,19 @@ export function probePrograms(inventory: Inventory) {
 
 /** Only for the all-kinds assessment. The executor trusts a narrower set of PATH
  * entries than a lent launch does. Do not run a manager to find out where a shim goes. */
-export function assessExecutorPrograms(inventory: Inventory, writable: string[]): Verdict | undefined {
+export function assessExecutorPrograms(inventory: Inventory, writable: string[], guarded: readonly string[] = []): Verdict | undefined {
   const missing: string[] = [], different: string[] = [], uncertain: string[] = [];
+  // Ordinary guarded programs have no lent launch. Compare the service's own PATH
+  // with the executor's trusted subset, without adding these names to startup probes.
+  const programs = new Map<string, string | null | undefined>(inventory);
+  for (const name of guarded) {
+    if (!programs.has(name) && executorUsesPath(name)) programs.set(name, inspectHostProgram(name, []));
+  }
   let checked = 0;
-  for (const [name, file] of inventory) {
-    if (!file) continue; // Optional programs missing on the host are already listed by the lent plan.
+  for (const [name, file] of programs) {
+    if (file === null || !executorUsesPath(name)) continue;
     checked++;
+    if (file === undefined) { uncertain.push(name); continue; }
     const selected = inspectHostProgram(name, writable);
     if (selected === null) missing.push(name);
     else if (!selected || shimManager(file) !== undefined) uncertain.push(name);
@@ -72,7 +80,7 @@ export function assessExecutorPrograms(inventory: Inventory, writable: string[])
   if (!checked) return;
   const reason = [`静态核对宿主已装的 ${checked} 个命令`,
     missing.length && "执行器没有可信入口 " + missing.join("、"),
-    different.length && "执行器和代跑选择了不同的程序 " + different.join("、"),
+    different.length && "执行器和宿主选择了不同的程序 " + different.join("、"),
     uncertain.length && "转发程序或目标无法静态确认 " + uncertain.join("、")].filter(Boolean).join("。");
   return { id: "executor-commands", status: missing.length ? "fail" : different.length || uncertain.length ? "skipped" : "ok",
     reason, detail: { missing, different, uncertain } };

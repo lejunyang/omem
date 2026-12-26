@@ -3,7 +3,7 @@
  * agent process gets so the command speaks with that run's token (same tools and spaces as MCP).
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, posix, resolve, win32 } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 /** One JSON object, `key=value` pairs (a value that parses as JSON is JSON), or a file (`-` = stdin). */
@@ -69,6 +69,29 @@ function shimDir(home: string) {
   }
 }
 
+function pathKey(platform: NodeJS.Platform) {
+  return platform === "win32" ? Object.keys(process.env).find(k => k.toUpperCase() === "PATH") ?? "PATH" : "PATH";
+}
+
+/** Only the selected backend's search path belongs alongside the tool variables.
+ * An empty or entirely relative override means no search directories, never the cwd or a host fallback. */
+export function backendPath(env: NodeJS.ProcessEnv = {}, platform: NodeJS.Platform = process.platform): Record<string, string> {
+  const windows = platform === "win32", paths = windows ? win32 : posix;
+  const value = env.PATH ?? (windows ? env.Path ?? Object.entries(env).find(([k]) => k.toUpperCase() === "PATH")?.[1] : undefined);
+  if (value === undefined) return {};
+  const dirs = value.split(paths.delimiter).filter(dir => paths.isAbsolute(dir) && (!windows || paths.parse(dir).root.length > 1));
+  return { [pathKey(platform)]: dirs.join(paths.delimiter) };
+}
+
+/** A later merge with the gated PATH must not leave an ungated Windows spelling behind. */
+export function backendEnv(env: Record<string, string>, platform: NodeJS.Platform = process.platform) {
+  const path = backendPath(env, platform);
+  if (!Object.keys(path).length || (platform !== "win32" && path.PATH === env.PATH)) return env;
+  const result = { ...env };
+  if (platform === "win32") for (const name of Object.keys(result)) if (name.toUpperCase() === "PATH") delete result[name];
+  return Object.assign(result, path);
+}
+
 /**
  * Environment for an agent process of a run: its tool token, and `omem` on PATH. `gateDir`: the
  * command rules' wrappers (command-gate.ts), put in front of everything else.
@@ -76,7 +99,7 @@ function shimDir(home: string) {
 export function agentToolEnv(home: string, baseUrl: string, token: string, gateDir: string | null = null, profileEnv: Record<string, string> = {}): Record<string, string> {
   const env: Record<string, string> = { ...profileEnv, OMEM_URL: baseUrl, OMEM_TOKEN: token };
   // Windows spells it Path; keep the one key the process already has.
-  const key = Object.keys(process.env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
+  const key = pathKey(process.platform);
   const dir = shimDir(home);
   const profileKey = process.platform === "win32" ? Object.keys(profileEnv).find((k) => k.toUpperCase() === "PATH") : key;
   const profilePath = profileKey && profileEnv[profileKey];

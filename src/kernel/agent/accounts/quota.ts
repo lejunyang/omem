@@ -9,6 +9,7 @@ import { hostAccount } from "../../identity/space-jobs.ts";
 import { one, run, dbTurn, dbAfter } from "../../../core/db.ts";
 import type { AgentProfile } from "../../../core/config.ts";
 import { catalogEntry, cliScript, nodeLauncher } from "../backends/catalog.ts";
+import { backendEnv, backendPath } from "../../../agents/tool-cli.ts";
 import { codexNoPluginPrefetch } from "../backends/codex-launch.ts";
 import { accountOf } from "../sandbox/sandbox.ts";
 import { reconcileAccountQuota, sourceOf } from "../backends/capacity.ts";
@@ -247,12 +248,14 @@ export function parseCodexRateLimits(r: { rateLimits?: CodexSnapshot; rateLimits
 
 /** Prefer the configured CLI, then `codex` on PATH or the one the codex-acp package carries. */
 export function codexCommand(p: AgentProfile): { command: string; args: string[] } | null {
-  if (p.transport === "codex-cli" && resolveCommand(p.command)) {
+  const path = p.transport === "codex-cli" ? backendPath(p.env) : {};
+  if (p.transport === "codex-cli" && resolveCommand(p.command, { ...process.env, ...path })) {
     if (!nodeLauncher(p.command)) return { command: p.command, args: [] };
     // Without a fixed entry point, Node would treat "app-server" as a local script.
     const script = cliScript(p);
     return script ? { command: p.command, args: [script] } : null;
   }
+  if (Object.keys(path).length) return null;
   if (resolveCommand("codex")) return { command: "codex", args: [] };
   const found = resolveCommand(p.command);
   if (!found) return null;
@@ -272,7 +275,8 @@ async function readCodex(p: AgentProfile, signal?: AbortSignal, timeoutMs = 20_0
   if (!cmd) throw new Error("找不到 codex 命令（app-server）");
   // A user's own account: the same command in their sandbox, in their account folder (CODEX_HOME there).
   const account = accountOf(p);
-  const child = launch(cmd.command, [...cmd.args, "app-server", ...codexNoPluginPrefetch], { cwd: account?.home ?? process.cwd(), env: p.env, sandbox: account });
+  const env = p.transport === "codex-cli" ? backendEnv(p.env) : p.env;
+  const child = launch(cmd.command, [...cmd.args, "app-server", ...codexNoPluginPrefetch], { cwd: account?.home ?? process.cwd(), env, sandbox: account });
   const onAbort = () => stop(child);
   signal?.addEventListener("abort", onAbort, { once: true });
   if (signal?.aborted) onAbort();
