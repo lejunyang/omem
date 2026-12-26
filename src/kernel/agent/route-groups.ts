@@ -1,7 +1,8 @@
 import type { App } from "../../core/app.ts";
 import { decisionOrder, type DecisionQuestion, type DecisionResult } from "../asks/decision.ts";
 import { decideScene, sceneThreshold } from "../asks/decision-log.ts";
-import { runClasses, type RunClass } from "./run/run-classes.ts";
+import { categoryCatalog } from "./ai/categories.ts";
+import { type RunClass } from "./run/run-classes.ts";
 
 type Group = { id: string; name: string; items: { note?: string; status?: string }[] };
 type Routing = { order: string[]; reason: string; by: "decision" | "static" };
@@ -24,7 +25,7 @@ export async function routeGroups(app: App, o: {
   const ids = groups.map(g => g.id);
   if (ids.length < 2) return { order: ids, by: "static", reason: ids.length ? "只有一个允许的组" : "没有允许的组" };
 
-  const category = runClasses[o.classId];
+  const category = categoryCatalog(app.config.agents.policy)[o.classId];
   const guidance = app.config.agents.routing.guidance.trim();
   const material = { 类别: `${category.name}：${category.description}`, 任务: o.task.slice(0, 1500), ...(guidance && { 本人的总体偏好: guidance }), ...(o.guidance && { 成员的选型偏好: o.guidance }) };
   const options = Object.fromEntries(groups.map(g => {

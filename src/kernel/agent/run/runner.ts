@@ -4,7 +4,7 @@ import { ModelRestrictedError, modelRestrictionNotices } from "../backends/model
 import { loadRole } from "../load-role.ts";
 import { workRepos, backendEligibilityReason } from "../backends/backend-eligibility.ts";
 import { runGitWorktrees } from "../git/run-git.ts";
-import { checkPolicyCapacity, waitForPolicy, groupPick, groupProfiles, policyReason, scopedProfiles, pickOf } from "../prompt/ai-policy.ts";
+import { checkPolicyCapacity, waitForPolicy, groupPick, groupProfiles, loginPolicyReason, policyReason, scopedProfiles, pickOf } from "../prompt/ai-policy.ts";
 import { credentialSucceeded } from "../credentials/credentials.ts";
 import type { InstructionScene } from "../prompt/instruction-sections.ts";
 import { dataActive } from "../../../context/metrics/definitions.ts";
@@ -47,7 +47,7 @@ import type { CodingRecovery } from "../../../loops/coding/code-recovery.ts";
 import { SandboxStartError, sandboxRetry } from "../sandbox/sandbox.ts";
 import type { WorktreeRef } from "../../../loops/coding/branch/worktree-index.ts";
 import { type LessonSet, lessonsOfTask, type ReplayArm } from "./lessons.ts";
-import { planSpaceWork, remoteCompletionUnknown, skipFailedBackend, type Actor, resolveRunProfile, readableSpaces, recordRunAI, accountProfile, recordIsolation, requireIsolation, distinctProfiles, isBackendDown, noteBreakdown, quietSet, quietAfterAll, actorScope, failoverProfiles, isRetryableAgentError, noteQuota, handInTools, takeRestart, restartNote } from "./profiles.ts";
+import { planSpaceWork, remoteCompletionUnknown, skipFailedBackend, type Actor, resolveRunProfile, readableSpaces, recordRunAI, accountProfile, recordIsolation, requireIsolation, distinctProfiles, isBackendDown, noteBreakdown, quietSet, quietAfterAll, runScope, failoverProfiles, isRetryableAgentError, noteQuota, handInTools, takeRestart, restartNote } from "./profiles.ts";
 import { type LarkAccess, turnHeader, prepareRun, taskSkillHints, reportAiUsage, withSandboxPlan } from "./prepare.ts";
 import { injectionBase, taskBlocks } from "./context-inputs.ts";
 import { backendLabel, modelLabel } from "../ai/model-names.ts";
@@ -238,8 +238,8 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
       else if (result) { await finishInbox(); return result; }
     }
   }
-  const scope = actorScope(app, actor, input.reviewCheck || input.reviewLead ? "review" : runKind);
   const runInput = json<{ ai?: Execution; task?: unknown; turnContext?: unknown; conversationId?: string; threadId?: string; routine?: boolean; sharedLine?: boolean; accountUses?: unknown; ownAccountOnly?: boolean; protectedCommandWrite?: boolean }>(row?.input ?? "{}", {});
+  const scope = runScope(app, actor, input.reviewCheck || input.reviewLead ? "review" : runKind, runInput);
   const ownAI = input.ownAI || runKind === "code" || runKind === "review";
   const member = input.role !== "guest" && input.role !== "gatekeeper" && !input.borrow && !input.shadow && !input.replay && await isAiMember(app, input.userId) ? input.userId : undefined;
   // Routine work on a member's line (items/member-routine.ts): only the account sources the owner allows for them, in order.
@@ -311,13 +311,13 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   // every tool this run must hand its result in with is among the tools the owner lets a cloud backend call.
   const overHttp = async (profile: AgentProfile) => required.length > 0 && !!input.runId && (await backendCapabilities(profile)).where === "cloud"
     && !!(await cloudAccess(app, profile, undefined, input.userId)).mode && required.every(t => app.config.agents.cloudTools.tools.some(name => name === t));
-  const commandWrite = !!input.protectedCommandWrite || runInput.protectedCommandWrite === true || (!!await prefersProtectedCommands(app, { classId: scope?.classId, parentRunId: row?.parent_id }) &&
+  const commandWrite = !!input.protectedCommandWrite || runInput.protectedCommandWrite === true || (!!await prefersProtectedCommands(app, { classId: scope?.purpose, parentRunId: row?.parent_id }) &&
     (input.spec ? input.spec.writes : loadRole(input.role, app).writes));
   const repositoryCount = input.worktrees?.length ?? (await workRepos(app, input.runId)).length;
-  const cloudTrees = input.runId && ["coding", "review"].includes(scope?.classId ?? "") ? await runGitWorktrees(app, input.runId) : [];
-  const eligibility = async (profile: AgentProfile) => backendEligibilityReason(app, profile, { userId: input.userId, classId: scope?.classId, cloud: input.spec?.cloud, guest: input.guestTurn || input.role === "guest" || input.role === "gatekeeper", repositoryCount, protectedCommandWrite: commandWrite, protectedCommands: await prefersProtectedCommands(app, { classId: scope?.classId, parentRunId: row?.parent_id }) });
+  const cloudTrees = input.runId && ["coding", "review"].includes(scope?.purpose ?? "") ? await runGitWorktrees(app, input.runId) : [];
+  const eligibility = async (profile: AgentProfile) => backendEligibilityReason(app, profile, { userId: input.userId, classId: scope?.purpose, cloud: input.spec?.cloud, guest: input.guestTurn || input.role === "guest" || input.role === "gatekeeper", repositoryCount, protectedCommandWrite: commandWrite, protectedCommands: await prefersProtectedCommands(app, { classId: scope?.purpose, parentRunId: row?.parent_id }) });
   const cloudWorkspace = async (profile: AgentProfile) => !input.requiresLocal && cloudTrees.length === 1 && profile.transport === "doubao" &&
-    ["coding", "review"].includes(scope?.classId ?? "") && (await cloudAccess(app, profile, undefined, input.userId)).level === 3 && app.config.agents.cloudTools.git;
+    ["coding", "review"].includes(scope?.purpose ?? "") && (await cloudAccess(app, profile, undefined, input.userId)).level === 3 && app.config.agents.cloudTools.git;
   const workspaceBackend = async (profile: AgentProfile) => await hasHostTools(profile) || await cloudWorkspace(profile) || !!(input.awayReview && profile.peer) && (await backendCapabilities(profile)).omemAccess === "mcp";
   const supports = async (profile: AgentProfile) => !await eligibility(profile) && (!needsHost || await workspaceBackend(profile))
     && (!needsAccess || ["mcp", "shell-bridge", "cloud-cli"].includes((await backendCapabilities(profile, app, input.userId)).omemAccess) || await overHttp(profile));
@@ -337,7 +337,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   // A step on its role's own AI (a page check, a note review: `ownAI`) leaves the run's pick aside, not the owner's order for members.
   const ownStep = !!input.ownAI && !!scope && !(input.borrow || input.shadow || input.replay || input.reviewCheck || input.reviewLead || input.checkName);
   const order = member && !uses && !login && (app.config.agents.members.order.length || scope?.lend) && (ownStep || !ownAI && !internal) &&
-    scope?.classId !== "coding" && scope?.classId !== "review" ? await memberRunOrder(app, scope, async p => await supports(p) && meetsFloor(p)) : undefined;
+    scope?.purpose !== "coding" && scope?.purpose !== "review" ? await memberRunOrder(app, scope, async p => await supports(p) && meetsFloor(p)) : undefined;
   const namedAI = !!(execution || specified || input.profileId || input.model || input.effort);
   const unnamed = !namedAI && !input.resumeSessionId && !input.spec?.agent && !input.spec?.model && !input.spec?.effort;
   const memberOrder = unnamed ? order : undefined;
@@ -356,7 +356,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   const routineOrder = uses && app.config.agents.members.order.length ? await memberRunOrder(app, scope, async p => await supports(p) && meetsFloor(p)) : undefined;
   // Watching and the like check live state with the protected commands (capabilities.ts): unless the
   // AI was named for this run, the backends that can run them go first and the others after them.
-  const needsCommands = !internal && await prefersProtectedCommands(app, { classId: scope?.classId, parentRunId: row?.parent_id });
+  const needsCommands = !internal && await prefersProtectedCommands(app, { classId: scope?.purpose, parentRunId: row?.parent_id });
   const steerCommands = needsCommands && !login && !execution && !specified && !memberOrder && !shared && !input.resumeSessionId && !input.profileId && !input.model && !input.effort;
   const say = async (text: string) => {
     const event = { type: "status" as const, text };
@@ -382,7 +382,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   else if (specified) await notChosen("成员指定了个人默认 AI");
   else if (shared) await notChosen("按后台角色的共享后端设置选择", shared.profile);
   else if (memberOrder) await notChosen("按成员 AI 顺序选择", memberOrder[0]?.profile);
-  else if (scope?.classId === "coding" || scope?.classId === "review") await notChosen("编码和评审按各自角色的设置，不在运行前自动选");
+  else if (scope?.purpose === "coding" || scope?.purpose === "review") await notChosen("编码和评审按各自角色的设置，不在运行前自动选");
   else if (input.resumeSessionId) await notChosen("接着之前的 Agent 会话，沿用它的 AI");
   else if (input.profileRole || input.profileId || input.model || input.effort) await notChosen("发起这次运行时已经定了 AI");
   else {
@@ -404,7 +404,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
     : member && raw && !supervising ? await seqFilter(await failoverProfiles(app, aiActor, raw, own, input.userId, scope ?? null), async p => p !== raw && await supports(p) && meetsFloor(p)) : [];
   if (shared?.login) memberAlternatives.push(shared.login);
   // A role's AI this run's AI policy leaves out is not one to ask a member to log in to: an allowed failover leads.
-  const memberRaw = raw && await policyReason(scope, raw) ? await seqFind(memberAlternatives, async p => !await policyReason(scope, p)) ?? raw : raw;
+  const memberRaw = raw && await loginPolicyReason(app, input.userId, scope, raw) ? await seqFind(memberAlternatives, async p => !await policyReason(scope, p)) ?? raw : raw;
   if (memberRaw) requireMemberSpend(requestedSpend ?? memberSpend(raw),memberRaw);
   const memberOptions = { userId: input.userId, runId: input.runId, threadId: runInput.conversationId ?? runInput.threadId, pinned: specified || execution?.source === "user" || supervising,
     uses, waitForLogin: supervising, signal: input.signal, order: memberOrder ?? routineOrder, scope, fallbackOrder: memberFallback,
@@ -453,7 +453,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
     if (p.id === shared?.id) return [];
     const low = !meetsFloor(p);
     if (low && !coding?.quotaSwitch) return [];
-    const plan = member ? sources ? await routinePlan(app, member, p, sources) : await memberAccountPlan(app, member, p) : null;
+    const plan = member ? sources ? await routinePlan(app, member, p, sources) : await memberAccountPlan(app, member, p, scope?.memberOwn ? "prefer" : false) : null;
     const ready = plan ? (plan.kind === "ready" ? plan.profile : null) : await accountBlocked(app, input.userId, p) ? null : await accountFor(app, input.userId, p);
     if (!ready) return [];
     if (await excluded(app, ready)) {
@@ -507,7 +507,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
     const actual = chain[0];
     await emitChoice({
       scene, outcome: "skipped", current: await aiLabel(pickOf(primary)), reason: "按角色设置", ...choiceRecorded, ...(actual && { ai: pickOf(actual) }),
-      ...(scope && { class: scope.classId, scope: scope.groups.map(g => g.name), deny: scope.deny.map(d => d.selector), said: scope.said, excluded: [...new Set([...(choiceRecorded?.excluded ?? []), ...reasons])] }),
+      ...(scope && { class: scope.classId, className: scope.className, route: scope.route, scope: scope.groups.map(g => g.name), deny: scope.deny.map(d => d.selector), said: scope.said, excluded: [...new Set([...(choiceRecorded?.excluded ?? []), ...reasons])] }),
       ...(actual && (scope?.use.length || scope?.deny.length) && { picked: await aiLabel(pickOf(actual)), order: await seqMap(chain, p => aiLabel(pickOf(p))) })
     });
   }
@@ -680,7 +680,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
           // The turn may live on through a restart of omem; the re-run takes it back by run and role or check (hosted.ts).
           hostSlot: hostSlot?.slot,
           leaveFull: async () => await uncappedNext(app, chain, i, input.userId) > 0,
-          cloudGit: await cloudWorkspace(profile) ? scope?.classId === "coding" && !codeReview && (input.role === "coder" || prep.allowWrites) ? "write" as const : "read" as const : undefined,
+          cloudGit: await cloudWorkspace(profile) ? scope?.purpose === "coding" && !codeReview && (input.role === "coder" || prep.allowWrites) ? "write" as const : "read" as const : undefined,
           queueTimeoutMs: input.queueUntil === undefined ? app.config.agents.queueTimeoutMinutes * 60_000 : Math.max(1, input.queueUntil - Date.now()),
           // Someone is waiting on this run (an answer, a colleague's question): ahead of background work in an
           // API key's queue, and no minutes there (ai-relay.ts).

@@ -84,9 +84,8 @@ export function useSpecEditor(catalog: ReturnType<typeof useAgentCatalog>) {
       } else if (rawMode.value && !creating.value) await put(`/api/library-files/agent/${encodeURIComponent(name)}`, { raw: raw.value });
       else {
         const f = form.value;
-        // A category once written cannot be emptied (the file keeps its last value): the default one is written instead.
-        const savedClass = fullSpec.value?.class;
-        const cls = f.class && f.class !== "agents" ? f.class : savedClass ? "agents" : undefined;
+        // null clears an explicit category. An omitted field keeps the value on disk.
+        const cls = f.class || (fullSpec.value?.class ? null : undefined);
         await put(`/api/agents/${encodeURIComponent(name)}`, {
           description: f.description.trim(),
           group: f.group?.trim() ?? "",
@@ -95,7 +94,7 @@ export function useSpecEditor(catalog: ReturnType<typeof useAgentCatalog>) {
           agent: f.agent ?? "",
           model: f.model?.trim() ?? "",
           effort: f.effort ?? "",
-          ...(cls ? { class: cls } : {}),
+          class: cls,
           ai: f.ai ?? {},
           tools: f.tools,
           mcpServers: f.mcpServers,

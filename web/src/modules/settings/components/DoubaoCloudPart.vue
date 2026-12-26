@@ -24,12 +24,14 @@ const emit = defineEmits<{ save: [agents: Record<string, unknown>, note: string]
 const name = computed(() => props.profile.name ?? props.profile.id);
 const policy = computed(() => aiPolicy.data?.backends.find((b) => b.id === props.profile.id));
 const classes = computed(() => aiPolicy.data?.classes ?? {});
-const className = (id: string) => classes.value[id]?.name ?? id;
+// Cloud permissions follow what the task does, even after the AI rule is renamed or moved.
+const classInfo = (id: string) => classes.value[id]?.original ?? classes.value[id];
+const className = (id: string) => classInfo(id)?.name ?? id;
 const ownList = computed(() => props.profile.allowClasses);
 /** What it may take now: its own list, else the server's level defaults (`allowClasses` in the rules' view). */
 const effective = computed(() => ownList.value ?? policy.value?.allowClasses ?? []);
 const mode = computed<"level" | "own">(() => (ownList.value ? "own" : "level"));
-const classOptions = computed(() => Object.entries(classes.value).map(([id, c]) => ({ value: id, label: c.name, hint: c.description })));
+const classOptions = computed(() => Object.entries(classes.value).filter(([, c]) => c.builtin !== false).map(([id]) => ({ value: id, label: className(id), hint: classInfo(id).description })));
 
 /** The profile as written in the configuration, with a change; an unset field is left out. */
 function saveProfile(patch: Partial<Pick<DoubaoProfile, "allowClasses" | "cloudCommands">>, note: string) {
@@ -87,7 +89,8 @@ const row = computed(() => cloud.value?.profiles.find((p) => p.backend === props
       <span class="muted lbl">能接的任务</span>
       <UiSegmented :model-value="mode" size="sm" aria-label="能接的任务按什么定" :options="[{ value: 'level', label: '按级别默认' }, { value: 'own', label: '自己选' }]" @change="setMode" />
     </div>
-    <p v-if="mode === 'level'" class="small muted">现在：{{ effective.map(className).join("、") || "—" }}。L2 起加巡检与分诊、调查与交办，L3 再加编码、评审。</p>
+    <p class="small muted">按任务本来的用途授权。在 AI 规则里改名或移动来源，不会改变这里的权限。</p>
+    <p v-if="mode === 'level'" class="small muted">现在可接{{ effective.map(className).join("、") || "—" }}。L2 起加巡检与分诊、主动调查与交办，L3 再加编码、评审。</p>
     <UiSelect v-else :model-value="effective" multiple size="sm" width="100%" aria-label="能接的任务类别" :options="classOptions" @change="(v) => setClasses(v as string[])" />
     <div class="row small">
       <span class="grow">只读任务用云端的命令行<span class="muted">：L2 起，探测到的命令只给巡检、分诊、取数用，执行不经过 omem 审批</span></span>

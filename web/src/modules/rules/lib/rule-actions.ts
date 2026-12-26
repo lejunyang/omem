@@ -53,6 +53,15 @@ export function useRuleActions(editor: ReturnType<typeof useRuleEditor>) {
     for (const b of backends) seedProbe(b.id, b.probe);
     return fullAccessHint(id ? backends.find((b) => b.id === id) : undefined) + (id ? "" : "（用的是档案或助手的默认后端）");
   }
+  function categoryOptions(spec: string) {
+    const categories = options.value.categories ?? [];
+    const declared = options.value.specs.find(s => s.name === spec)?.category;
+    const auto = categories.find(c => declared ? c.id === declared : form.value?.trigger.event === "schedule" ? c.scheduled : c.event);
+    return [
+      { value: "", label: "自动" + (auto ? " · " + auto.name : ""), hint: declared ? "跟随档案" : "按触发方式归类" },
+      ...categories.map(c => ({ value: c.id, label: c.name, hint: c.description })),
+    ];
+  }
   function toggleAI(a: AgentAction, on: boolean) {
     a.ai = on ? { profile: specAgent(a.spec) || options.value.backends?.find((b) => b.installed)?.id || "" } : undefined;
     touch();
@@ -274,7 +283,7 @@ export function useRuleActions(editor: ReturnType<typeof useRuleEditor>) {
 
   return {
     replyOptions, agentReplyOptions, REPLY_HINT, spaceName, spaceOptions, destinationValue, conversationOptions,
-    scheduleReplyOptions, specOptions, specAgent, accessHint, toggleAI, setAI, addPick, addAction, moveAction,
+    scheduleReplyOptions, specOptions, specAgent, categoryOptions, accessHint, toggleAI, setAI, addPick, addAction, moveAction,
     meetingRule, docRule, objectRule, omemRule, triggerOptions, destRule, isOwner, SCRIPT_HINT, approvalOptions,
     delayUnit, setDelay, docLinks, clampInt, meetingKindOptions, setCallNames, confirmOptions, setConfirmation,
     targetChats, ORIGIN, forwardOptions, setForwardTarget, setWaitChat, addOptions, condFields, objectKindOptions,

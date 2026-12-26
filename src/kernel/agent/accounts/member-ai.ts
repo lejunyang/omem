@@ -1,5 +1,5 @@
 import { resolveRunProfile } from "../run/runner.ts";
-import { policyReason, policyScope } from "../prompt/ai-policy.ts";
+import { loginPolicyReason, policyScope } from "../prompt/ai-policy.ts";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { allProfiles } from "../../../core/config.ts";
@@ -30,7 +30,7 @@ export async function setMemberAi(app: App, userId: string, patch: unknown): Pro
   }
   if (next.profile || next.model || next.effort) {
     const effective = await resolveRunProfile(app, { userId, actor: { role: "assistant" }, profileId: next.profile, model: next.model, effort: next.effort });
-    const conflict = await policyReason(policyScope(app, "ask"), effective);
+    const conflict = await loginPolicyReason(app, userId, policyScope(app, "ask"), effective);
     if (conflict) throw new HttpError(400, conflict);
   }
   const saved = { profile: next.profile || undefined, model: next.model || undefined, effort: next.effort || undefined, guidance: next.guidance || undefined };

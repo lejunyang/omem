@@ -3,7 +3,7 @@ import type { AgentProfile } from "../../../core/config.ts";
 import { one } from "../../../core/db.ts";
 import { json } from "../../../core/util.ts";
 import { backendCapabilities, backendCloudLevel, runsProtectedCommands } from "./capabilities.ts";
-import { runClasses, type RunClass } from "../run/run-classes.ts";
+import { runClasses, type BuiltinClass } from "../run/run-classes.ts";
 import { doubaoAuthorizationReason, doubaoTokenSource } from "../../../adapters/backends/doubao/doubao-auth.ts";
 
 /** Defaults widen with confirmed capabilities; an explicit list stays authoritative. */
@@ -14,7 +14,7 @@ export async function backendAllowedClasses(profile: AgentProfile, app: App, use
   return profile.transport === "doubao" ? doubaoAllowedClasses(profile, await backendCloudLevel(app, profile, userId)) : profile.allowClasses;
 }
 /** Hard constraints apply to explicit picks, automatic choice and every fallback. */
-export async function backendEligibilityReason(app: App, profile: AgentProfile, o: { userId: string; classId?: RunClass; cloud?: boolean; guest?: boolean; protectedCommands?: boolean; protectedCommandWrite?: boolean; repositoryCount?: number }) {
+export async function backendEligibilityReason(app: App, profile: AgentProfile, o: { userId: string; classId?: BuiltinClass; cloud?: boolean; guest?: boolean; protectedCommands?: boolean; protectedCommandWrite?: boolean; repositoryCount?: number }) {
   const classes = await backendAllowedClasses(profile, app, o.userId);
   const classId = o.classId ?? "agents";
   if (o.cloud === false && (await backendCapabilities(profile)).where === "cloud") return "这个档案设置 cloud: false，只派给本机后端";

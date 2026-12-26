@@ -231,6 +231,13 @@ export function moveOldSettings(raw: Record<string, any>) {
   // (and a missing `candidates` group) reads them where they are (agents/ai-policy.ts groupItems), so
   // the settings page that still edits them keeps working. Saving groups (PUT /api/ai/groups) moves them.
   moveItemPush(raw);
+  // An existing installation may be protecting paid logins. Give each newly split
+  // route its own copy once, so editing one of them cannot silently change another.
+  const policy = raw.agents?.policy;
+  if (policy?.classes?.agents && policy.assign === undefined && policy.categories === undefined) {
+    for (const id of ["background", "alerts", "scheduled", "peer", "other"]) policy.classes[id] ??= structuredClone(policy.classes.agents);
+    policy.assign = {};
+  }
   // Review tiers went away on 2026-12-14 (review-lead picks the checks for every change): the list is dropped, and the next save leaves it out of the file.
   if (raw?.review && typeof raw.review === "object") delete raw.review.tiers;
   const old = raw?.lark?.mentions;
@@ -333,6 +340,12 @@ export function prepareConfigSave(config: Config, home: string) {
     const security = candidate.security;
     const persisted: Record<string, unknown> = { ...(merged as Config), security: { egress: security.egress, operationRules: security.operationRules,
       ...(security.protectedCommands.length > 0 && { protectedCommands: security.protectedCommands }) } };
+    // Mark a new assignment table on disk even when every source uses its default.
+    // Parsing an unrelated settings patch must not itself appear to change the AI policy.
+    const agents = (merged as Config).agents;
+    if (agents?.policy?.classes?.agents && !agents.policy.assign && !agents.policy.categories) {
+      persisted.agents = { ...agents, policy: { ...agents.policy, assign: {} } };
+    }
     await withConfigWriter(home, target => {
       if (configBytes(target) !== before) throw new HttpError(409, "设置已在别处修改，请重新读取后再保存");
       writeConfigDocument(target, persisted);

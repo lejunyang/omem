@@ -479,7 +479,7 @@ describe.skipIf(process.platform !== "linux")("成员的 AI 选择和飞书登�
     // No room anywhere: nothing to fall back to.
     await expect(choose()).rejects.toThrow();
     app.config.agents.capacity.perModel = cap;
-    const scope: Parameters<typeof memberRunOrder>[1] = { classId: "chat", groups: [], use: [], deny: [{ selector: "ai:alternate", rule: "测试排除" }], strict: false, order: "fixed", said: [], members: [] };
+    const scope: Parameters<typeof memberRunOrder>[1] = { classId: "chat", className: "对话", purpose: "chat", groups: [], use: [], deny: [{ selector: "ai:alternate", rule: "测试排除" }], strict: false, order: "fixed", said: [], members: [] };
     expect((await memberRunOrder(app, scope)).map(x => x.profile.id)).not.toContain("alternate");
   });
 

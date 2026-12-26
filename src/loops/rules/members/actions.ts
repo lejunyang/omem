@@ -83,7 +83,7 @@ export async function ownAgent(app: App, rule: Rule, a: AgentAction, e: RuleEven
       assistantScope: { spaces: null, userId, denyTools: unattendedDenied(), lark },
       ...(reply === "auto" ? { replyAt: { ...at!, inThread: a.ownTopic || !!m!.topicId } } : {}),
       ...(reply === "none" ? {} : { ownReply: at }),
-      rule: { id: rule.id, name: rule.name, own: true, wants: rule.description, template: a.template, docTemplate: a.docTemplate, merge: a.merge, mergeReply: a.mergeReply },
+      rule: { id: rule.id, name: rule.name, event: rule.trigger.event, own: true, wants: rule.description, template: a.template, docTemplate: a.docTemplate, merge: a.merge, mergeReply: a.mergeReply },
       triggers: slot.triggers, ...("resumeFromRun" in slot && slot.resumeFromRun ? { resumeFromRun: slot.resumeFromRun } : {}),
       ...routineRunInput(app, userId),
     },

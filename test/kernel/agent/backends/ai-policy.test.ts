@@ -3,6 +3,8 @@ import { expect, it } from "vitest";
 import { testApp } from "../../../helpers.ts";
 import { runKinds } from "../../../../src/kernel/agent/run/run-kinds.ts";
 import { classIds, internalKinds, runClass, runClasses } from "../../../../src/kernel/agent/run/run-classes.ts";
+import { categoryCatalog, taskOrigin, resolveCategory } from "../../../../src/kernel/agent/ai/categories.ts";
+import { moveOldSettings, saveConfig, loadConfig } from "../../../../src/core/config.ts";
 import { policySchema } from "../../../../src/kernel/agent/ai/ai-policy-schema.ts";
 import { chooseAI } from "../../../../src/kernel/agent/backends/choose-ai.ts";
 import { declarePluginBackends } from "../../../../src/kernel/agent/backends/catalog.ts";
@@ -19,6 +21,50 @@ it("每一种运行恰有一个归属，内部对比不受档案规则影响", (
   expect(runClass("agent", "supervisor")).toBe("supervise");
   expect(runClass("replay", "ingest", "routine")).toBeUndefined();
 });
+it("同为交办，按入口分开，改名和移动只影响选型，档案及规则可以另选", () => {
+  const policy = policySchema.parse({ categories: { agents: { name: "对话交办" }, "custom-report": { name: "报告" } },
+    assign: { "agent:schedule": "custom-report", code: "custom-report", "ask:watch": "alerts" } });
+  const decide = (input: Record<string, unknown>) => resolveCategory(policy, "agent", "assistant", undefined, taskOrigin("agent", input));
+  expect(decide({ task: "每周定时写周报" })).toMatchObject({ classId: "agents", className: "对话交办", route: "agent" });
+  expect(decide({ fromPeer: "device" })?.classId).toBe("peer");
+  expect(decide({ lineWrapUp: true })?.classId).toBe("background");
+  expect(decide({ routine: true, rule: { event: "message" } })?.classId).toBe("alerts");
+  expect(decide({ rule: { event: "schedule" } })).toMatchObject({ classId: "custom-report", purpose: "scheduled" });
+  expect(resolveCategory(policy, "agent", undefined, "writing", taskOrigin("agent", { rule: { event: "schedule" } }))?.classId).toBe("writing");
+  expect(resolveCategory(policy, "agent", undefined, "writing", taskOrigin("agent", { rule: { event: "doc", category: "custom-report" } }))?.classId).toBe("custom-report");
+  expect(resolveCategory(policy, "code")).toMatchObject({ classId: "custom-report", purpose: "coding" });
+  expect(resolveCategory(policy, "ask", "assistant", undefined, { route: "ask:watch" })).toMatchObject({ classId: "alerts", purpose: "watch" });
+  expect(resolveCategory(policy, "unknown")?.classId).toBe("other");
+  expect(resolveCategory(policy, "eval", "assistant", "custom-report")).toBeUndefined();
+  const catalog = categoryCatalog(policy);
+  expect(catalog["custom-report"].kinds.sort()).toEqual(["agent:schedule", "code"]);
+  expect(catalog.scheduled.kinds).not.toContain("agent:schedule");
+  expect(() => resolveCategory(policy, "agent", undefined, "custom-missing")).toThrow("找不到任务类别");
+  for (const bad of [{ categories: { "custom-a": { name: "对话" } } }, { categories: { bad: { name: "无编号" } } },
+    { assign: { agent: "custom-missing" } }, { classes: { "custom-missing": {} } }, { assign: { nonsense: "agents" } },
+    { classes: { agents: { memberOwn: true, lend: true } } }]) expect(policySchema.safeParse(bad).success).toBe(false);
+});
+
+it("只在读旧配置时拆出原交办限制，之后各自保存或清空", async () => {
+  const raw = { agents: { policy: { classes: { agents: { use: ["ai:first"], deny: ["ai:second"], strict: true } } } } };
+  moveOldSettings(raw);
+  const split = policySchema.parse(raw.agents.policy);
+  for (const id of ["background", "alerts", "scheduled", "peer", "other"] as const) expect(split.classes[id]).toEqual(split.classes.agents);
+  delete split.classes.scheduled;
+  split.classes.agents!.use = [];
+  moveOldSettings({ agents: { policy: split } });
+  expect(split.classes.scheduled).toBeUndefined();
+  expect(split.classes.alerts?.use).toEqual(["ai:first"]);
+  const app = await testApp();
+  try {
+    app.config.agents.policy = policySchema.parse({ classes: { agents: { deny: ["ai:first"] } } });
+    await saveConfig(app.config, app.home);
+    const reloaded = loadConfig(app.home).agents.policy;
+    expect(reloaded.assign).toEqual({});
+    expect(reloaded.classes.scheduled).toBeUndefined();
+  } finally { app.db.close(); }
+});
+
 it("跨午夜的时段和各选择器按后端、模型族、具体配置或密钥匹配", () => {
   expect(["19:59", "20:00", "08:59", "09:00"].map(t => inHours("20:00-09:00", t))).toEqual([false, true, true, false]);
   for (const id of ["claude", "claude-cli", "claude@demo"]) expect(matchesSelector("backend:claude", profile(id, "other"))).toBe(true);
@@ -155,6 +201,19 @@ it("近七天的选择计入类别，包括升级前只有运行类型的记录"
   for (const id of ids) await addRunEvent(app, id, "status", { choice: { current: "first · gemini-neon", picked: "second · gpt-sol · low" } });
   await sql(app.db, "update run_events set at='2000-01-01' where run_id=?", ids[2]);
   expect(await policyUsage(app)).toEqual([{ class: "routine", profile: "second", model: "gpt-sol", effort: "low", count: 2 }]);
+  const past = await createRun(app, { userId: "owner", kind: "agent", title: "旧交办", input: { rule: { id: "report" } } });
+  for (const choice of [{ class: "agents" }, { class: "supervise" }, { class: "custom-summary", className: "汇总" },
+    { class: "custom-moved", className: "研究", route: "agent:schedule" }]) {
+    await addRunEvent(app, past.id, "status", { choice: { ...choice, picked: "second" } });
+  }
+  for (const kind of ["peer-work", "rule-fire"] as const) {
+    const old = await createRun(app, { kind, title: "旧交办", userId: "owner" });
+    await addRunEvent(app, old.id, "status", { choice: { class: "agents", picked: "second" } });
+  }
+  const preview = await policyUsage(app, new Map([["report", "schedule"]]));
+  expect(preview.map(p => p.route)).toEqual(expect.arrayContaining(["peer-work", "rule-fire"]));
+  expect(preview.filter(p => p.route === "agent:schedule").map(p => p.class).sort()).toEqual(["agents", "custom-moved"]);
+  expect(preview.filter(p => !p.route).map(p => p.class).sort()).toEqual(["custom-summary", "supervise"]);
   app.db.close();
 });
 
