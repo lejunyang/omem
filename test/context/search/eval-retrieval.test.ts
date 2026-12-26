@@ -1,9 +1,26 @@
 import { expect, it } from "vitest";
-import { checkedCorpus, fillVectors, judgedQueries, scoreRanking, titleOf } from "../../../scripts/eval/retrieval.ts";
+import { checkedCorpus, fillVectors, judgedQueries, retrievalNumbers, scoreRanking, titleOf } from "../../../scripts/eval/retrieval.ts";
 import { resetEmbedder, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
 import { embeddingId, storedModel } from "../../../src/context/search/vectors/embedding-index.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { fakeEmbedder, testApp } from "../../helpers.ts";
+
+it.each(["--limit", "--fts-weight", "--rerank-top", "--rerank-tokens"])("rejects a missing or invalid %s", (name) => {
+  expect(() => retrievalNumbers([name])).toThrow(name);
+  for (const value of ["--vector", " ", "typo", "NaN", "Infinity", "-1"]) {
+    expect(() => retrievalNumbers([name, value])).toThrow(name);
+  }
+  if (name !== "--fts-weight") for (const value of ["0", "0.5", "1e30"]) {
+    expect(() => retrievalNumbers([name, value])).toThrow(name);
+  }
+});
+
+it("keeps defaults distinct from zero or fractional weights", () => {
+  expect(retrievalNumbers([])).toEqual({ limitQ: 100000, ftsWeight: undefined, rerankTop: undefined, rerankTokens: undefined });
+  expect(retrievalNumbers(["--fts-weight", "0"]).ftsWeight).toBe(0);
+  expect(retrievalNumbers(["--limit", "50", "--fts-weight", "0.3", "--rerank-top", "20", "--rerank-tokens", "512"]))
+    .toEqual({ limitQ: 50, ftsWeight: 0.3, rerankTop: 20, rerankTokens: 512 });
+});
 
 it("distinguishes an empty set, a query with no positives and a missed positive", () => {
   const ungraded = { id: "q1", text: "缺少证据", rels: { a: 0, b: -1 } };

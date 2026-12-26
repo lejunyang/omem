@@ -56,6 +56,7 @@ node scripts/eval-retrieval.ts .scratch/bench/t2retrieval/corpus.jsonl .scratch/
 `--home` 用独立的评测目录。复用时会核对文档 ID、标题和正文。换语料或向量模型要换空目录，旧库不会清空。向量没算完就停止，模型可用后用原命令继续。脚本只用本机向量和重排，不调用召回插件。
 
 - `--limit` 先截取问题，再排除没有正例的题。`queries` 是参与计分的题数，`withoutEvidence` 是排除的题数。问题集为空或全无正例时报错，有正例但没找到的题按零分算。
+- `--limit`、`--rerank-top`、`--rerank-tokens` 只接受正整数。融合时的全文权重 `--fts-weight` 可以是 0 或正的有限数，默认 0.5。参数缺值或数值不合法时，在打开评测库前报错。
 - `avgMs`、`p95Ms` 统计每问调用 `search` 的耗时，含首次启动读进程，不含建库和补向量。
 - `partialQueries` 统计检索记录中有通道超时或报错的题数。开向量时看 `vectorQueries`（向量返回过候选），开重排时看 `rerankedQueries`（结果里至少一条有重排分）。这些题仍按实际返回的顺序计分。
 

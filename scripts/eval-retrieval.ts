@@ -22,7 +22,7 @@ const { upsertSource } = await import("../src/context/sources/store.ts");
 const { search } = await import("../src/context/search/search.ts");
 const { searchLatency } = await import("../src/context/search/trace.ts");
 const { readProcessStats } = await import("../src/context/search/read-process.ts");
-const { checkedCorpus, fillVectors, judgedQueries, scoreRanking, titleOf } = await import("./eval/retrieval.ts");
+const { checkedCorpus, fillVectors, judgedQueries, retrievalNumbers, scoreRanking, titleOf } = await import("./eval/retrieval.ts");
 
 const args = process.argv.slice(2);
 const flag = (name: string) => args.includes(name);
@@ -32,14 +32,12 @@ const opt = (name: string, fallback: string) => {
 };
 const [corpusPath, queriesPath] = args.filter((a, i) => !a.startsWith("--") && !args[i - 1]?.startsWith("--"));
 const home = opt("--home", join(process.cwd(), ".scratch", "eval-home"));
-const limitQ = Number(opt("--limit", "100000"));
+const { limitQ, ftsWeight, rerankTop, rerankTokens } = retrievalNumbers(args);
 const vectorOnly = flag("--vector-only");
 const vector = flag("--vector") || vectorOnly;
 const rerank = flag("--rerank");
-const ftsWeight = opt("--fts-weight", "") ? Number(opt("--fts-weight", "")) : undefined;
 
 if (!corpusPath || !queriesPath) throw new Error("需要 corpus.jsonl 和 queries.jsonl。");
-if (!Number.isSafeInteger(limitQ) || limitQ < 1) throw new Error("--limit 须为正整数。");
 const read = <T>(p: string): T[] => readFileSync(p, "utf8").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
 const input = read<Query>(queriesPath).slice(0, limitQ);
 const queries = judgedQueries(input);
@@ -55,8 +53,8 @@ app.config.rerank = {
   provider: "local",
   enabled: rerank,
   timeoutMs: 120_000,
-  top: Number(opt("--rerank-top", String(app.config.rerank.top))),
-  maxTokens: Number(opt("--rerank-tokens", String(app.config.rerank.maxTokens))),
+  top: rerankTop ?? app.config.rerank.top,
+  maxTokens: rerankTokens ?? app.config.rerank.maxTokens,
   ...(rerankModel && !rerankModel.startsWith("--") ? { model: rerankModel } : {}),
 };
 

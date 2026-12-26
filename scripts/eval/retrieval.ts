@@ -8,6 +8,20 @@ export type Document = { id: string; text: string; title?: string };
 export type Query = { id: string; text: string; rels: Record<string, number> };
 export const titleOf = (d: Document) => d.title ?? d.text.slice(0, 40);
 
+/** Validate before opening the library. In particular a blank value must not turn into zero. */
+export function retrievalNumbers(args: readonly string[]) {
+  const read = (name: string) => {
+    const i = args.indexOf(name);
+    if (i < 0) return undefined;
+    const raw = args[i + 1]?.trim(), value = Number(raw);
+    const weight = name === "--fts-weight";
+    const valid = weight ? Number.isFinite(value) && value >= 0 : Number.isSafeInteger(value) && value > 0;
+    if (!raw || !valid) throw new Error(`${name} 须为${weight ? "非负有限数" : "正整数"}。`);
+    return value;
+  };
+  return { limitQ: read("--limit") ?? 100000, ftsWeight: read("--fts-weight"), rerankTop: read("--rerank-top"), rerankTokens: read("--rerank-tokens") };
+}
+
 /** Check the source rows themselves, including libraries made before this check existed. */
 export async function checkedCorpus(app: App, docs: Document[]) {
   const rows = await all<{ id: string; uri: string; hash: string; title: string; kind: string; space_id: string; deleted_at: string | null }>(
