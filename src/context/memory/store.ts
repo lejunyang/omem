@@ -287,9 +287,14 @@ export async function replaceMemoryAsks(app: App, id: string, asks: string[]) {
 }
 
 /** `viewer`: who the list is given to (仅私下 ones only to their own person, src/kernel/identity/visibility/private.ts); left out by upkeep that shows it to nobody. */
-export async function listMemories(app: App, opts: { viewer?: string; spaceId?: string; /** only these spaces (what someone other than the owner can read) */ spaceIds?: string[]; status?: string; kind?: string; subject?: string; tag?: string; /** that folder and everything under it; null = not filed */ folder?: string | null; agent?: string | readonly string[] | null; /** "visible" (default): shared + that spec; "own": that spec only */ agentScope?: "own" | "visible"; review?: "pending" | "keep" | "rewrite" | "retract"; limit?: number; offset?: number }) {
+export async function listMemories(app: App, opts: { viewer?: string; ids?: string[]; spaceId?: string; /** only these spaces (what someone other than the owner can read) */ spaceIds?: string[]; status?: string; kind?: string; subject?: string; tag?: string; /** that folder and everything under it; null = not filed */ folder?: string | null; agent?: string | readonly string[] | null; /** "visible" (default): shared + that spec; "own": that spec only */ agentScope?: "own" | "visible"; review?: "pending" | "keep" | "rewrite" | "retract"; limit?: number; offset?: number }) {
   const where: string[] = [];
   const params: string[] = [];
+  if (opts.ids) {
+    if (!opts.ids.length) return [];
+    where.push(`id in (${opts.ids.map(() => "?").join(",")})`);
+    params.push(...opts.ids);
+  }
   if (opts.viewer) {
     const own = await privateFilter(app, opts.viewer, "memories");
     where.push(own.sql);

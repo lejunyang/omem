@@ -24,15 +24,16 @@ export function registerMemoryRoutes(server: FastifyInstance, app: App) {
       req.query,
     );
     const folder = o.unfiled ? null : normalizeFolder(o.folder) || undefined;
-    const inFolder = (m: { folder: string }) => (folder === undefined ? true : folder === null ? !m.folder : m.folder === folder || m.folder.startsWith(folder + "/"));
     // No space named: everything this person can read (all of it for the owner).
     if (o.space) await requirePerm(app, who(req), "memories.view", o.space);
     const readable = o.space ? undefined : (await spacesWithCapability(app, who(req), "memories.view") ?? undefined);
-    if (o.q) {
-      const hits = await search(app, o.q, { userId: who(req), spaces: o.space ? [o.space] : readable, types: ["memory"], limit: 100, includeHistory: o.status === "all" });
-      return (await seqMap(hits, (h) => getMemory(app, h.id))).filter((m) => (!o.tag || m.tags?.includes(o.tag)) && (!o.kind || m.kind === o.kind) && inFolder(m));
-    }
-    return listMemories(app, { viewer: who(req), spaceId: o.space, spaceIds: readable, status: o.status ?? "active", kind: o.kind, tag: o.tag, folder, review: o.review, limit: 5000 });
+    const filters = { viewer: who(req), spaceId: o.space, spaceIds: readable, status: o.status ?? "active", kind: o.kind, tag: o.tag, folder, review: o.review };
+    if (!o.q) return listMemories(app, { ...filters, limit: 5000 });
+    const hits = await search(app, o.q, { userId: who(req), spaces: o.space ? [o.space] : readable, types: ["memory"], limit: 100, includeHistory: filters.status !== "active" });
+    // One lookup applies the same filters as the ordinary list. Keep the order of the search hits.
+    const matches = await listMemories(app, { ...filters, ids: hits.map(h => h.id) });
+    const byId = new Map(matches.map(m => [m.id, m]));
+    return hits.flatMap(h => byId.get(h.id) ?? []);
   }));
   // Folders: the tree on the memory page, its upkeep by hand, and an on-demand organizing pass.
   server.get("/api/memory-folders", async (req) => {
