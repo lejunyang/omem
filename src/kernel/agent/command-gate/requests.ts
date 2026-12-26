@@ -139,23 +139,29 @@ export function signalDecision(ask: Ask) {
   return true;
 }
 
-function waitDecision(id: string, ms: number, signal?: AbortSignal): Promise<Ask | null> {
-  return new Promise((resolve) => {
+/** A new card can be answered as soon as it is saved. Start listening before that, but only time the wait after delivery. */
+export function listenForDecision(app: App, id: string, signal?: AbortSignal) {
+  const stop = new AbortController();
+  const until = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
+  // Cancellation closes a card without running its answer handler. An approval still waits for that handler.
+  const cancelled = (ask: Ask) => { if (ask.id === id && ask.status === "cancelled") signalDecision(ask); };
+  const answer = new Promise<Ask | null>((resolve) => {
     const set = waiting.get(id) ?? new Set();
     waiting.set(id, set);
     const done = (a: Ask | null) => {
-      signal?.removeEventListener("abort", abort);
-      clearTimeout(timer);
-      set.delete(done as (a: Ask) => void);
+      app.events.off("outlet-close", cancelled);
+      until.removeEventListener("abort", abort);
+      set.delete(done);
       if (!set.size) waiting.delete(id);
       resolve(a);
     };
-    const timer = setTimeout(() => done(null), ms);
     const abort = () => done(null);
-    set.add(done as (a: Ask) => void);
-    if (signal?.aborted) abort();
-    else signal?.addEventListener("abort",abort,{once:true});
+    set.add(done);
+    app.events.on("outlet-close", cancelled);
+    if (until.aborted) abort();
+    else until.addEventListener("abort", abort, { once: true });
   });
+  return { answer, close: () => stop.abort() };
 }
 
 /**
@@ -163,23 +169,23 @@ function waitDecision(id: string, ms: number, signal?: AbortSignal): Promise<Ask
  * It starts to wait before it reads: an answer given while the card is being read is not missed. An answered card
  * counts once its handler has written down what was granted, which is a moment after its status says so.
  */
-export async function answerOf(app: App, id: string, ms: number, signal?: AbortSignal): Promise<Ask | null> {
+export async function answerOf(app: App, id: string, ms: number, signal?: AbortSignal, opening?: ReturnType<typeof listenForDecision>): Promise<Ask | null> {
   if (signal?.aborted) return null;
-  const stop = new AbortController();
-  const answer = waitDecision(id, ms, signal ? AbortSignal.any([signal, stop.signal]) : stop.signal);
-  // Cancellation closes a card without running its answer handler. An approval still waits for that handler.
-  const cancelled = (ask: Ask) => { if (ask.id === id && ask.status === "cancelled") signalDecision(ask); };
-  app.events.on("outlet-close", cancelled);
+  const listener = opening ?? listenForDecision(app, id, signal);
+  const timer = setTimeout(listener.close, ms).unref();
   try {
     const ask = await getAsk(app, id);
-    if (ask.status === "pending") return await answer;
+    if (signal?.aborted) return null;
     if (ask.status === "cancelled") return ask;
+    // A new card's handler may be deferred even after a refusal was saved. It needs to see this caller
+    // still waiting, or it would also wake the conversation as though the command had timed out.
+    if (opening || ask.status === "pending") return await listener.answer;
     const c = await contextOf(app, id);
     const written = !c.ruleId || !!c.grantUntil || !ask.approved && !c.pre;
-    return signal?.aborted ? null : written ? ask : await answer;
+    return signal?.aborted ? null : written ? ask : await listener.answer;
   } finally {
-    app.events.off("outlet-close", cancelled);
-    stop.abort();
+    clearTimeout(timer);
+    listener.close();
   }
 }
 

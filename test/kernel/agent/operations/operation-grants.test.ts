@@ -1,9 +1,11 @@
-import { expect, it } from "vitest";
-import { answerAsk, listAsks } from "../../../../src/kernel/asks/asks.ts";
-import { gateOperation } from "../../../../src/kernel/agent/commands/command-gate.ts";
+import { expect, it, vi } from "vitest";
+import { answerAsk, cancelAsk, getAsk, listAsks } from "../../../../src/kernel/asks/asks.ts";
+import { gateOperation, signalDecision } from "../../../../src/kernel/agent/commands/command-gate.ts";
+import { contextOf } from "../../../../src/kernel/agent/command-gate/requests.ts";
+import { createThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { saveOperationRules } from "../../../../src/kernel/agent/commands/operation-policy.ts";
 import type { ToolContext } from "../../../../src/kernel/tools/context.ts";
-import { run } from "../../../../src/core/db.ts";
+import { all, run } from "../../../../src/core/db.ts";
 import { testApp } from "../../../helpers.ts";
 
 async function fixture() {
@@ -18,6 +20,46 @@ async function fixture() {
   };
   return {app,ctx,rule:rule!,invoke,ask};
 }
+it("命令发卡时就有答复只交给原调用，超时后的批准才唤醒重试", async () => {
+  const { app, invoke } = await fixture();
+  const thread = await createThread(app, { userId: "owner", spaceId: "personal", channel: "web" });
+  await run(app.db, "update runs set user_id='owner',input=? where id='rtest'", JSON.stringify({ conversationId: thread.id }));
+  const messages = () => all<{ text: string }>(app.db, "select text from messages where conversation_id=?", thread.id);
+  const emit = app.emit.bind(app), count = app.events.listenerCount("outlet-close");
+  let reply = "approve", id = "";
+  const delivery = vi.spyOn(app, "emit").mockImplementation(async event => {
+    await emit(event);
+    if (event.type !== "ask" || event.status !== "pending") return;
+    id = event.id;
+    if (reply === "fail") throw new Error("发卡失败");
+    if (reply === "late") return;
+    if (reply === "cancel") await cancelAsk(app, id, "已撤回");
+    else await answerAsk(app, id, { by: "owner", approved: reply === "approve", choice: 0, deferEffects: reply === "defer" });
+    if (reply !== "defer") expect(app.events.listenerCount("outlet-close")).toBe(count);
+  });
+  try {
+    for (reply of ["approve", "refuse", "defer", "cancel"]) {
+      const response = await invoke("/a", "owner", [reply]);
+      expect(response.decision).toBe(reply === "approve" ? "allow" : "deny");
+      const grant = await contextOf(app, id);
+      expect(!!grant.used).toBe(reply === "approve");
+      expect(grant).not.toHaveProperty("retryRunId");
+      expect(await messages()).toEqual([]);
+      expect(app.events.listenerCount("outlet-close")).toBe(count);
+    }
+    reply = "fail";
+    await expect(invoke("/a", "owner", [reply])).rejects.toThrow("发卡失败");
+    expect(app.events.listenerCount("outlet-close")).toBe(count);
+    expect(signalDecision(await getAsk(app, id))).toBe(false);
+    await cancelAsk(app, id);
+    reply = "late";
+    expect((await invoke("/a", "owner", [reply])).decision).toBe("pending");
+    expect(app.events.listenerCount("outlet-close")).toBe(count);
+    await answerAsk(app, id, { by: "owner", approved: true, choice: 0 });
+    expect(await contextOf(app, id)).toHaveProperty("retryRunId", expect.any(String));
+    expect(await messages()).toEqual([{ text: expect.stringContaining("原样重新执行") }]);
+  } finally { delivery.mockRestore(); app.db.close(); }
+});
 it("binds a late one-shot approval to the member, directory and rule revision", async () => {
   const {app,rule,invoke,ask} = await fixture();
   expect((await invoke()).decision).toBe("pending");
