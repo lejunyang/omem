@@ -43,7 +43,7 @@ export async function createCorrection(app: App, spaceId: string, input: z.input
   const id = newId("wc"), at = now();
   await run(app.db, 'insert into page_corrections(id,space_id,slug,wrong,"right","by",at,pipeline,updated_at) values(?,?,?,?,?,?,?,?,?)', id, spaceId, page.slug, data.wrong, data.right, userId, at, pipeline, at);
   const focus = `本人指出这一页有错：${data.wrong} → 应该是 ${data.right}。按这条指正修改，查阅材料和代码，其余正确内容保留。`;
-  const rewrite = await generateWiki(app, { spaceId, pages: [page.slug], correctionId: id, focus, userId, parentId: opts.parentId, readable: allowed, writable: opts.writable, notify: false }) as Awaited<ReturnType<typeof generateWiki>> & { generation: string; writeRuns: string[] };
+  const rewrite = await generateWiki(app, { spaceId, pages: [page.slug], correctionId: id, focus, edit: true, userId, parentId: opts.parentId, readable: allowed, writable: opts.writable, notify: false }) as Awaited<ReturnType<typeof generateWiki>> & { generation: string; writeRuns: string[] };
   if (!app.config.wiki.corrections.sweep) {
     await run(app.db, "update page_corrections set status = 'swept', updated_at = ? where id = ?", now(), id);
     return { id, sweepRunId: null, writeRuns: rewrite.writeRuns };

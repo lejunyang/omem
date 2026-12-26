@@ -20,9 +20,9 @@ type Stage = <T>(id: string, label: string, work: () => Promise<T>) => Promise<T
 const MAX_ASKS = 8;
 const MATERIAL_CHARS = 11_000;
 
-/** 会不会考这一页：目录说明页和案例不考；只重写被删依据那几段的运行不考（别的段落改不了）。 */
+/** 会不会考这一页：目录说明页和案例不考；只重写被删依据那几段、只改几处的运行不考（别的段落改不了）。 */
 export const examines = async (ctx: RunContext, slug: string, kind: string) =>
-  !isIndex(slug, kind) && kind !== "case" && !ctx.run.input.erased && await decisionReady(ctx.app, "wiki-exam");
+  !isIndex(slug, kind) && kind !== "case" && !ctx.run.input.erased && !ctx.run.input.edit && await decisionReady(ctx.app, "wiki-exam");
 
 /** 写作任务里预先告诉写作者的那句话。 */
 export const EXAM_NOTICE = "交稿后会先拿计划里的问题考这一页，第一个问题在开头两三句就要答上。";
