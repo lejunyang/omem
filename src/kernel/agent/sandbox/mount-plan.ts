@@ -19,12 +19,17 @@ export function workspaceMountPlan(workspace?: Pick<WorkspaceMounts, "ro" | "rw"
   return { ro: [...(workspace?.ro ?? []), ...(grants?.ro ?? [])], rw: [...(workspace?.rw ?? []), ...(grants?.rw ?? [])] };
 }
 
+/** An ignored link's target can be a build cache, never a read-only tree itself or its parent. */
+function ignoredBuildDirs(work?: WorkspaceMounts) {
+  return work?.ignored?.filter(dir => !work.ro.some(root => under(root, dir))) ?? [];
+}
+
 /** The member's Agent and its executor can have different read-only roots. Apply grants
  * to each workspace separately, keeping their records for revalidation before launch. */
 export function memberWorkspaceWithGrants(work: WorkspaceMounts, granted?: Pick<AppliedGrants, "ro" | "rw" | "grants">): WorkspaceMounts {
   if (!granted?.grants.length) return work;
   const ro = [...work.ro, ...granted.ro];
-  const ignored = (work.ignored ?? []).filter(dir => !work.ro.some(root => under(root, dir)));
+  const ignored = ignoredBuildDirs(work);
   const rw = new Set(work.rw);
   for (const path of granted.rw) {
     if (!work.ro.some(root => under(path, root)) || ignored.some(dir => under(path, dir))) {
@@ -194,7 +199,9 @@ export function ownerMountPlan(box: OwnMountConfig, cwd: string, workspace?: Wor
   // What Git ignores in a read-only worktree (workspaces.ts ignoredDirs) is the one thing writable inside
   // a read-only folder; never a folder holding HOME, the data folder or the whole root.
   const ignored: string[] = [];
-  for (const p of workspace?.ignored ?? []) {
+  for (const p of ignoredBuildDirs(workspace)) {
+    // An explicit read-only grant also covers any build caches below it.
+    if (box.grantRo?.some(root => under(p, root))) continue;
     if (bindable(p) && p !== "/" && ![box.home, box.data].some(dir => under(dir, p)) && !writable.some(w => under(p, w))) { writable.push(p); ignored.push(p); }
   }
   const links = (workspace?.links ?? []).filter(link => visible(link.path) && visible(link.target));

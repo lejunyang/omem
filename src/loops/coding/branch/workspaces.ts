@@ -1,6 +1,6 @@
 import { seqMap } from "../../../core/seq.ts";
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { App } from "../../../core/app.ts";
 import { git, gitAsync, SANDBOXED_TREE, TREE_GUARD } from "../../../core/git.ts";
 import { getSpace, type Space } from "../../../core/spaces.ts";
@@ -108,7 +108,10 @@ export async function workspaceMounts(app: App, trees: (Pick<WorktreeRef, "space
     if (trees.length > 1 && tree.slot) links.push({ path: join(realpathSync(dirname(tree.path)), basename(tree.path)), target });
     return target;
   });
-  if (access === "read") return { ro: [...ro, ...workdirs], rw: [], links, ignored: workdirs.flatMap(dir => ignoredDirs(dir, !within)) };
+  if (access === "read") {
+    const roots = [...ro, ...workdirs];
+    return { ro: roots, rw: [], links, ignored: workdirs.flatMap(dir => ignoredDirs(dir, !within, roots)) };
+  }
   return { ro: [...ro], rw: [...workdirs, ...metadata], links, ...(pointers.length ? { pointers } : {}) };
 }
 
@@ -118,7 +121,7 @@ export async function workspaceMounts(app: App, trees: (Pick<WorktreeRef, "space
  * write, as running its tests does (vitest's `node_modules/.vite-temp`). Tracked files stay read-only.
  * `links`: false leaves the linked ones out.
  */
-export function ignoredDirs(dir: string, links = true): string[] {
+export function ignoredDirs(dir: string, links = true, readOnly: readonly string[] = [real(dir)]): string[] {
   const r = git(dir, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory"]);
   if (!r.ok) return [];
   const out: string[] = [];
@@ -129,6 +132,9 @@ export function ignoredDirs(dir: string, links = true): string[] {
       if (st.isSymbolicLink()) {
         if (!links) continue;
         const target = realpathSync(path);
+        // Git ignored the link, not its target. Each assigned tree reports its own real
+        // caches, so a link must never open its sources, submodules or Git metadata.
+        if (readOnly.some(root => target === root || target.startsWith(root + sep))) continue;
         if (statSync(target).isDirectory()) out.push(target);
       } else if (st.isDirectory()) out.push(path);
     } catch { /* gone meanwhile, or a link leading nowhere */ }
