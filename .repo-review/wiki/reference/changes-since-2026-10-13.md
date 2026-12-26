@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-26
 ---
 
+## 2026-12-26　MySQL M1 的临时库、表结构和触发器
+
+- `node scripts/sql-mysql-check.ts` 在本机启动临时 MySQL，装入基线，退出时停库并删除实例目录。它和 PostgreSQL 共用端口分配、Windows 模板复制和退出清理。
+- `node scripts/sql-mysql-schema.ts` 从 SQLite 空库生成表结构、列清单和触发器。长文本按全文摘要判重，查询用前缀索引。
+- `test/kernel/db/mysql/` 逐表核对结构，验证条件唯一键，用相同数据对照 80 个触发器。步骤和差异见 [接 MySQL](../../../docs/v2/kernel/db/mysql.md)。
+
 ## 2026-12-26　查库不再占住主线程
 
 - **服务里的查询都在别的线程上跑**：一条查几十秒的语句只慢它自己，网页、机器人和其他任务照常回应。数据库还是 SQLite，没有迁移，没有新设置。
