@@ -1,9 +1,10 @@
 import { seqMap } from "../../../../src/core/seq.ts";
+import { getEventListeners } from "node:events";
 import { rmSync } from "node:fs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { CredentialDef } from "../../../../packages/plugin-sdk/credential.ts";
 import { credentialOutcome } from "../../../../src/kernel/agent/credentials/credential-outcome.ts";
-import { alreadyResumed, cancelCredentialWaits, credentialReady, credentialWaits, waitForCredential } from "../../../../src/kernel/agent/credentials/credential-wait.ts";
+import { alreadyResumed, cancelCredentialWaits, credentialReady, credentialWaits, waitForCredential, waitUntilCredentialReady } from "../../../../src/kernel/agent/credentials/credential-wait.ts";
 import { checkCredential, credentialHold, myCredentials, registerCredential, startCredentialLogin, stopCredentialLogins } from "../../../../src/kernel/agent/credentials/credentials.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { addMessage, createThread } from "../../../../src/kernel/agent/session/threads.ts";
@@ -42,6 +43,69 @@ afterEach(async () => {
 });
 async function until(fn: () => boolean | Promise<boolean>) { for (let i = 0; i < 200; i++) { if (await fn()) return; await new Promise((r) => setTimeout(r, 5)); } throw new Error("状态未更新"); }
 const cards = () => all<{ title: string; link: string | null; tone: string | null }>(app.db, "select title, link, json_extract(context, '$.tone') tone from notifications order by at, rowid");
+
+it("借用在首次检查登录期间撤销会立即结束，迟到的结果不影响下一次等待", async () => {
+  const settled = (p: Promise<boolean>) => Promise.race([p, new Promise<null>(resolve => setImmediate(() => resolve(null)))]);
+  for (const late of [false, true]) {
+    const stop = new AbortController();
+    let release!: (ready: boolean) => void;
+    const first = vi.fn(() => new Promise<boolean>(resolve => { release = resolve; }));
+    const cancelled = waitUntilCredentialReady(app, "owner", kind, first, stop.signal);
+    expect(first).toHaveBeenCalledOnce();
+    stop.abort();
+    expect(await settled(cancelled)).toBe(false);
+    expect(getEventListeners(stop.signal, "abort")).toHaveLength(0);
+
+    const next = new AbortController();
+    const check = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
+    const waiting = waitUntilCredentialReady(app, "owner", kind, check, next.signal);
+    release(late);
+    await Promise.resolve();
+    await credentialReady(app, "owner", kind, "示例授权");
+    expect(await settled(waiting)).toBe(true);
+    expect(getEventListeners(next.signal, "abort")).toHaveLength(0);
+    await credentialReady(app, "owner", kind, "示例授权");
+    expect(check).toHaveBeenCalledTimes(2);
+    expect(first).toHaveBeenCalledOnce();
+  }
+});
+
+it("登录尚未就绪时取消会移除订阅，已取消的请求不发起检查", async () => {
+  const stop = new AbortController(), ready = vi.fn(() => false);
+  const waiting = waitUntilCredentialReady(app, "owner", kind, ready, stop.signal);
+  await Promise.resolve();
+  expect(getEventListeners(stop.signal, "abort")).toHaveLength(1);
+  stop.abort();
+  expect(await waiting).toBe(false);
+  expect(getEventListeners(stop.signal, "abort")).toHaveLength(0);
+  expect(await waitUntilCredentialReady(app, "owner", kind, ready, stop.signal)).toBe(false);
+  await credentialReady(app, "owner", kind, "示例授权");
+  expect(ready).toHaveBeenCalledOnce();
+});
+
+it("同一次登录唤醒多个借用请求，一个检查报错不妨碍其他请求", async () => {
+  const { signal } = new AbortController();
+  const failed = vi.fn().mockResolvedValueOnce(false).mockRejectedValue(new Error("检查失败"));
+  const check = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+  const first = expect(waitUntilCredentialReady(app, "owner", kind, failed, signal)).rejects.toThrow("检查失败");
+  const second = waitUntilCredentialReady(app, "owner", kind, check, signal);
+  await credentialReady(app, "owner", kind, "示例授权");
+  await first;
+  expect(await second).toBe(true);
+  expect(getEventListeners(signal, "abort")).toHaveLength(0);
+});
+
+it("首次登录检查已就绪或失败时清理订阅，检查中撤销则不采用成功结果", async () => {
+  const stop = new AbortController(), { signal } = stop;
+  const ready = vi.fn(() => true), failed = vi.fn(async () => { throw new Error("检查失败"); });
+  expect(await waitUntilCredentialReady(app, "owner", kind, ready, signal)).toBe(true);
+  await expect(waitUntilCredentialReady(app, "owner", kind, failed, signal)).rejects.toThrow("检查失败");
+  expect(getEventListeners(signal, "abort")).toHaveLength(0);
+  expect(await waitUntilCredentialReady(app, "owner", kind, () => { stop.abort(); return true; }, signal)).toBe(false);
+  await credentialReady(app, "owner", kind, "示例授权");
+  expect(ready).toHaveBeenCalledOnce();
+  expect(failed).toHaveBeenCalledOnce();
+});
 
 it("本人的凭据可以在 omem 里登录：卡片直接打开官方页面，完成后变成有效", async () => {
   expect((await myCredentials(app, "owner")).credentials[0]).toMatchObject({ machine: true, login: true });
