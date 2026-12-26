@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { canonical } from "./own-sandbox.ts";
+import { sha256 } from "../../../core/util.ts";
+import { canonical, defaultLoginPaths } from "./own-sandbox.ts";
 import { homeStore } from "./sandbox-home.ts";
 import type { ConformanceFailure, ConformanceReport } from "./sandbox-conformance.ts";
 
@@ -12,17 +13,18 @@ import type { ConformanceFailure, ConformanceReport } from "./sandbox-conformanc
  */
 
 const file = (home: string) => join(home, "service", "sandbox-conformance.json");
-type Kept = { failures: Pick<ConformanceFailure, "plan" | "id">[]; commands: string[] };
+type Kept = { failures: Pick<ConformanceFailure, "plan" | "id">[]; commands: string[]; logins?: string[]; backends?: string[] };
 const key = (f: Pick<ConformanceFailure, "plan" | "id">) => `${f.plan}|${f.id}`;
 
 /**
- * The running service's failures and the names of the commands its plugins declare, beside its database: the gate
- * must not open that database with newer code, and loads no plugin.
+ * The running service's failures, command names and relative paths to mask (never login contents).
+ * The gate must not open the live database with newer code, and loads no plugin.
  */
-export function keepForGate(home: string, failures: ConformanceFailure[], commands: string[] = []) {
+export function keepForGate(home: string, failures: ConformanceFailure[], commands: string[] = [], logins: string[] = [], plans: { id: string }[] = []) {
   try {
+    const backends = plans.filter(p => p.id.startsWith("backend:")).map(p => sha256(p.id));
     mkdirSync(dirname(file(home)), { recursive: true, mode: 0o700 });
-    writeFileSync(file(home) + ".new", JSON.stringify({ failures: failures.map(({ plan, id }) => ({ plan, id })), commands } satisfies Kept), { mode: 0o600 });
+    writeFileSync(file(home) + ".new", JSON.stringify({ failures: failures.map(({ plan, id }) => ({ plan, id })), commands, logins, backends } satisfies Kept), { mode: 0o600 });
     renameSync(file(home) + ".new", file(home));
   } catch (error) { console.warn(`[omem] 兼容检查的结果没有留给下次更新对照：${(error as Error).message}`); }
 }
@@ -36,39 +38,85 @@ function kept(home: string): Kept | null {
 export const newFailures = (failures: ConformanceFailure[], before: Set<string>) => failures.filter(f => f.id !== "plan" && !before.has(key(f)));
 
 export type GateResult = { ok: boolean; lines: string[] };
+type Matrix = (home: string, commands: string[]) => Promise<{ report: ConformanceReport; failures: ConformanceFailure[] }>;
 
-/**
- * Runs the matrix twice at most: what fails once under a machine's load passes the second time. The matrix gets a
- * data directory of its own next to the real one, with the settings the sandboxes depend on.
- */
-export async function gateUpgrade(home: string, matrix?: (home: string, commands: string[]) => Promise<{ report: ConformanceReport; failures: ConformanceFailure[] }>): Promise<GateResult> {
-  const last = kept(home);
-  if (!last) return { ok: true, lines: ["这个版本还没有留下兼容检查的结果，这次不比对"] };
-  const before = new Set(last.failures.map(key));
+async function trial(home: string, last: Kept, requireAll: boolean, matrix: Matrix | undefined, evaluate: (run: () => ReturnType<Matrix>) => Promise<GateResult>) {
   const parent = dirname(canonical(home));
   const own = mkdtempSync(join(parent, basename(home).startsWith(".") ? ".omem-gate-" : "omem-gate-"));
   try {
-    const settings = existsSync(join(home, "config.json")) ? JSON.parse(readFileSync(join(home, "config.json"), "utf8")) as Record<string, unknown> : {};
-    writeFileSync(join(own, "config.json"), JSON.stringify({ agents: settings.agents, security: settings.security }), { mode: 0o600 });
-    const run = matrix ?? runMatrix;
-    let { report, failures } = await run(own, last.commands);
-    if (!report.available) return { ok: true, lines: [report.reason ?? "这台机器不支持沙箱"] };
-    if (newFailures(failures, before).length) ({ report, failures } = await run(own, last.commands));
-    const added = newFailures(failures, before);
-    return added.length
-      ? { ok: false, lines: [`新版本有 ${added.length} 项沙箱检查没有通过，现在的版本能通过：`, ...added.map(f => `· ${f.plan} · ${f.name}：${f.reason}`)] }
-      : { ok: true, lines: [`${report.plans.flatMap(p => p.checks).filter(c => c.status === "ok").length} 项通过，没有新的失败`] };
+    const settings = existsSync(join(home, "config.json")) ? JSON.parse(readFileSync(join(home, "config.json"), "utf8")) : {};
+    const agents = requireAll ? { ...settings.agents, ownSandbox: { ...settings.agents?.ownSandbox, mode: "require", includeKinds: [], excludeKinds: [] } } : settings.agents;
+    writeFileSync(join(own, "config.json"), JSON.stringify({ agents, security: settings.security }), { mode: 0o600 });
+    return await evaluate(() => matrix ? matrix(own, last.commands) : runMatrix(own, home, last));
   } finally {
     rmSync(own, { recursive: true, force: true });
     rmSync(homeStore(own, canonical(homedir()), "owner").root, { recursive: true, force: true });
   }
 }
 
-async function runMatrix(home: string, commands: string[]) {
+/**
+ * Runs the matrix twice at most: what fails once under a machine's load passes the second time. The matrix gets a
+ * data directory of its own next to the real one, with the settings the sandboxes depend on.
+ */
+export async function gateUpgrade(home: string, matrix?: Matrix): Promise<GateResult> {
+  const last = kept(home);
+  if (!last) return { ok: true, lines: ["这个版本还没有留下兼容检查的结果，这次不比对"] };
+  const before = new Set(last.failures.map(key));
+  return trial(home, last, false, matrix, async run => {
+    let { report, failures } = await run();
+    if (!report.available) return { ok: true, lines: [report.reason ?? "这台机器不支持沙箱"] };
+    if (newFailures(failures, before).length) ({ report, failures } = await run());
+    const added = newFailures(failures, before);
+    return added.length
+      ? { ok: false, lines: [`新版本有 ${added.length} 项沙箱检查没有通过，现在的版本能通过：`, ...added.map(f => `· ${f.plan} · ${f.name}：${f.reason}`)] }
+      : { ok: true, lines: [`${report.plans.flatMap(p => p.checks).filter(c => c.status === "ok").length} 项通过，没有新的失败`] };
+  });
+}
+
+/** Unlike an upgrade, a dry run needs the whole matrix, including old failures and missing data views. */
+export async function assessAll(home: string, matrix?: Matrix): Promise<GateResult> {
+  if (!statSync(home, { throwIfNoEntry: false })?.isDirectory()) return { ok: false, lines: ["找不到指定的数据目录，请核对 --home。"] };
+  const last = kept(home);
+  return trial(home, last ?? { commands: [], failures: [] }, true, matrix, async run => {
+    const { report, failures } = await run();
+    if (!report.available) return { ok: false, lines: [report.reason ?? "这台机器不支持沙箱"] };
+    const checks = report.plans.flatMap(p => p.checks);
+    const unavailable = report.plans.filter(p => p.status === "unavailable");
+    const missing = ["own-rw", "own-ro"].filter(id => !report.plans.find(p => p.id === id)?.checks.some(c => c.id === "data-view" && c.status === "ok"));
+    const backends = report.plans.filter(p => p.id.startsWith("backend:"));
+    const ran = new Set(backends.map(p => sha256(p.id)));
+    const absent = last?.backends?.filter(id => !ran.has(id)).length;
+    const lines = [
+      "本人本地运行试验（require，全部类型）。现有设置未改动。",
+      `${report.plans.length} 个计划，${checks.filter(c => c.status === "ok").length} 项通过，${failures.length} 项失败，${unavailable.length} 个计划不可用，${checks.filter(c => c.status === "skipped").length} 项跳过。`,
+      ...(!last ? ["服务还没有留存凭据命令清单，本次无法核对。"] : !last.logins ? ["旧清单缺少登录遮罩路径，只查命令位置，跳过启动抽查。"] : []),
+      ...(!backends.length ? ["没有找到已安装的本地后端。"] : []),
+      ...(absent === undefined ? ["没有上次服务的后端清单，请对照设置里的兼容矩阵。"] :
+        absent ? [`服务上次检查的 ${absent} 个后端计划本次未覆盖。独立试验不加载插件，请在设置里复查。`] : []),
+      ...missing.map(id => `${id} 无法确认资料可读且不能写回。`),
+      ...unavailable.map(p => `· ${p.name} 未执行，${p.reason}`),
+      ...failures.map(f => `· ${f.plan} · ${f.name}，${f.reason}`),
+      ...report.plans.flatMap(p => p.checks.filter(c => c.status === "skipped" || c.id === "declared-commands" && c.status === "ok").map(c => `· ${p.name} · ${c.id}，${c.reason}`)),
+      "只检验本机挂载和程序入口。模型会话、真实登录、业务读写和远端运行需另验。",
+    ];
+    return { ok: !failures.length && !unavailable.length && !missing.length && !!backends.length && !absent, lines };
+  });
+}
+
+async function runMatrix(home: string, live: string, { commands, logins }: Kept) {
   const [{ App }, m] = await Promise.all([import("../../../core/app.ts"), import("./sandbox-conformance.ts")]);
   const app = App.open(home);
   try {
-    const report = await m.runConformance(app, { force: true, deps: { open: (a, plan, scratch, phase) => m.realConformanceDeps.open(a, plan, scratch, phase, commands), notify: () => {} } });
+    // The data dir in a plan is the fixture. Keep the real one hidden too. Restore the
+    // plugin masks without running plugin code or opening a real account.
+    const box = app.config.agents.ownSandbox;
+    box.hidden = [...box.hidden, canonical(live)];
+    box.loginPaths = [...(box.loginPaths ?? defaultLoginPaths), ...(logins ?? []).map(rel => "~/" + rel)];
+    const report = await m.runConformance(app, { force: true, deps: { async open(a, plan, scratch, phase) {
+      const opened = await m.realConformanceDeps.open(a, plan, scratch, phase, commands);
+      if (!logins && plan === "lent" && "view" in opened) opened.view.lookupOnly = true;
+      return opened;
+    }, notify: () => {} } });
     return { report, failures: m.failuresOf(report) };
   } finally { app.db.close(); }
 }
