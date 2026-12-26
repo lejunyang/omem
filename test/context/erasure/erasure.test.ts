@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { App } from "../../../src/core/app.ts";
-import { all, one, run } from "../../../src/core/db.ts";
+import { all, one, run, tx } from "../../../src/core/db.ts";
 import { now } from "../../../src/core/util.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
@@ -280,13 +280,22 @@ describe("主动删除", () => {
     const app = await open(), space = await member(app, "mei", "小梅");
     const lines = Array.from({ length: 20_000 }, (_, i) => `[2026-11-01 08:00] 小王: 第 ${i} 条，说的是项目 A 的第 ${i % 97} 件事 (om_big${i})`);
     const chat = (await upsertSource(app, { spaceId: space, kind: "chat", uri: "lark:oc_big", title: "大群", text: lines.join("\n"), meta: { chatId: "oc_big", chatMode: "group" } })).id;
-    await run(app.db, "begin");
-    for (let i = 0; i < lines.length; i++) {
-      await run(app.db, "insert into lark_messages(message_id, chat_id, sender_id, sender_name, sender_kind, msg_type, content, create_ms, source_id, line, resources, reactions, mentions) values(?,?,?,?,?,?,?,?,?,?,'{}','[]','[]')", `om_big${i}`, "oc_big", i % 3 ? "ou_wang" : "ou_lin", i % 3 ? "小王" : "小林", "user", "text", `第 ${i} 条`, 1_793_520_000_000 + i * 1000, chat, i + 1);
-      await run(app.db, "insert into lark_message_lines(source_id, message_id, line) values(?,?,?)", chat, `om_big${i}`, i + 1);
-    }
-    await run(app.db, "commit");
-    for (let i = 0; i < 1000; i++) await run(app.db, "insert into memories(id, space_id, kind, subject, content, status, source_refs, created_at, updated_at) values(?,?,'fact',?,?,'active',?,?,?)", `m_big${i}`, space, `第 ${i} 条`, `记下第 ${i} 条`, JSON.stringify([`src:${chat}#L${i * 20 + 1}`]), now(), now());
+    await tx(app.db, async () => {
+      for (let start = 0; start < lines.length; start += 10_000) {
+        await run(app.db, `with recursive n(i) as (values(${start}) union all select i+1 from n where i<${start + 9_999})
+          insert into lark_messages(message_id, chat_id, sender_id, sender_name, sender_kind, msg_type, content, create_ms, source_id, line, resources, reactions, mentions)
+          select 'om_big'||i,'oc_big',case when i%3=0 then 'ou_lin' else 'ou_wang' end,case when i%3=0 then '小林' else '小王' end,
+            'user','text','第 '||i||' 条',1793520000000+i*1000,?,i+1,'{}','[]','[]' from n`, chat);
+      }
+      await run(app.db, `insert into lark_message_lines(source_id, message_id, line)
+        select source_id, message_id, line from lark_messages where source_id=? order by line`, chat);
+      const memories = Array(100).fill("(?,?,'fact',?,?,'active',?,?,?)").join(",");
+      for (let start = 0; start < 1000; start += 100) {
+        const batch = Array.from({ length: 100 }, (_, i) => start + i);
+        await run(app.db, `insert into memories(id, space_id, kind, subject, content, status, source_refs, created_at, updated_at) values${memories}`,
+          ...batch.flatMap(i => [`m_big${i}`, space, `第 ${i} 条`, `记下第 ${i} 条`, JSON.stringify([`src:${chat}#L${i * 20 + 1}`]), now(), now()]));
+      }
+    });
     const timed = async <T>(work: () => T | Promise<T>) => { const at = performance.now(); return { value: await work(), ms: performance.now() - at }; };
     const whole = await timed(() => preview(app, "mei", { kind: "chat", source: chat }));
     expect(whole.value.only).toHaveLength(1000);

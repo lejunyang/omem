@@ -397,12 +397,13 @@ it("aggregates level accuracy across writer pipelines in the same window without
 it("bounds a nightly pass over 100k sources, sharing one catalog across four folders and reading only sampled titles", async () => {
   const app = await setup();
   // 分批写入同一批材料，给每条插入语句留出建索引和运行触发器的时间。
+  const at = (await one<{ stamp: string }>(app.db, "select datetime('now') stamp"))!.stamp;
   for (let from = 0; from < 100_000; from += 10_000) {
     await run(app.db, `with recursive n(i) as (values(${from + 1}) union all select i+1 from n where i<${from + 10_000})
       insert into sources(id,space_id,kind,uri,title,hash,text,captured_at,updated_at,attention,attention_by,attention_at)
       select 'large-'||i,'personal','doc','library/' || case when i%2=0 then 'a/' else 'b/' end || case when i%4=0 then 'deep/' else '' end || i||'.md',
-        '示例材料 '||i,'hash','示例正文',datetime('now'),datetime('now'),
-        case when i%14=0 then 'ignore' else null end, case when i%14=0 then 'agent' else 'owner' end,datetime('now') from n`);
+        '示例材料 '||i,'hash','示例正文',?,?,
+        case when i%14=0 then 'ignore' else null end, case when i%14=0 then 'agent' else 'owner' end,? from n`, at, at, at);
   }
   // Seed decisions without warming the catalog: measure the cold nightly pass, not setting levels.
   for (const [key, level] of [['dir:library', 'reference'], ['dir:library/a', 'ignore'], ['dir:library/b', 'normal'], ['dir:library/a/deep', 'focus']])

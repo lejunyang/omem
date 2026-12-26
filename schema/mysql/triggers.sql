@@ -161,20 +161,24 @@ create trigger file_refs_lark_messages_update after update on lark_messages for 
 begin
   if (not (old.message_id <=> new.message_id) or not (old.resources <=> new.resources) or not (old.source_id <=> new.source_id)) then
     delete from stored_file_refs where origin='lark_messages' and ref=old.message_id;
-    insert into stored_file_refs(origin,ref,name,target)
-    select distinct 'lark_messages',ref,name,target from file_refs_lark_messages
-    where pos=new.rowid and name!='' and target is not null
-    on duplicate key update origin='lark_messages';
+    if json_length(new.resources)>0 then
+      insert into stored_file_refs(origin,ref,name,target)
+      select distinct 'lark_messages',ref,name,target from file_refs_lark_messages
+      where pos=new.rowid and name!='' and target is not null
+      on duplicate key update origin='lark_messages';
+    end if;
   end if;
 end//
 
 create trigger file_refs_lark_messages_insert after insert on lark_messages for each row follows situation_human_insert
 begin
   delete from stored_file_refs where origin='lark_messages' and ref=new.message_id;
-  insert into stored_file_refs(origin,ref,name,target)
-  select distinct 'lark_messages',ref,name,target from file_refs_lark_messages
-  where pos=new.rowid and name!='' and target is not null
-  on duplicate key update origin='lark_messages';
+  if json_length(new.resources)>0 then
+    insert into stored_file_refs(origin,ref,name,target)
+    select distinct 'lark_messages',ref,name,target from file_refs_lark_messages
+    where pos=new.rowid and name!='' and target is not null
+    on duplicate key update origin='lark_messages';
+  end if;
 end//
 
 create trigger file_refs_messages_delete after delete on messages for each row

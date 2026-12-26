@@ -232,6 +232,10 @@ async function compareTriggers(mysql: Client, db: Db, schema: CheckSchema) {
     `insert into lark_messages(message_id,chat_id,create_ms,source_id,resources)
       values('m','c',1,'source-a','{"image":{"file":"a.png"},"attachment":{"file":"b.txt","sourceId":"source-b"}}')`,
   ] });
+  cases.push({ group: "附件引用", name: "消息移除最后一个附件", seed: cases[0].seed, tables: ["lark_messages", "stored_file_refs"], writes: [
+    `insert into lark_messages(message_id,chat_id,create_ms,source_id,resources) values('m','c',1,'source-a','[{"file":"a.png"}]')`,
+    `update lark_messages set resources='{}' where message_id='m'`,
+  ] });
   const cascade = cases.find(c => c.group === "向量日志" && c.name === "级联删除与回滚")!;
   cases.push({ ...cascade, name: "级联删除保留向量日志", writes: cascade.writes.filter(s => !["begin","rollback"].includes(s)) });
   const prefix = "例".repeat(270);
