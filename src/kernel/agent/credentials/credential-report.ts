@@ -11,9 +11,9 @@ import { nameForOthers, userName } from "../../../core/users.ts";
 import { beneficiaryFor } from "../../identity/run-subjects.ts";
 import { applicationUrl } from "./credential-access.ts";
 import { describeCall } from "../commands/operation-facts.ts";
-import { commandWords, credentialCommand, gitRemoteRead, pluginOutcome, type CommandTrouble } from "./credential-outcome.ts";
+import { applyHostAllowed, commandWords, credentialCommand, gitRemoteRead, pluginOutcome, type CommandTrouble } from "./credential-outcome.ts";
 import { reportedFailure } from "./credential-execution.ts";
-import { baseName, type ExecutedCommand } from "../commands/command-record.ts";
+import { baseName, executedCommands, type ExecutedCommand } from "../commands/command-record.ts";
 import { rememberReport } from "../../../loops/improve/command-learning.ts";
 import { addRunEvent, getRun } from "../run/runs.ts";
 import type { ToolContext } from "../../tools/context.ts";
@@ -32,7 +32,9 @@ const tail = (text: string, limit: number) => text.length <= limit ? text : `（
 export function checkedApplyUrl(a: { apply_url?: string }, output: string, reason: string) {
   if (!a.apply_url) return { applyUrl: null, dropped: "" };
   const url = applicationUrl(a.apply_url);
-  if (!url || !output.includes(a.apply_url)) return { applyUrl: null, dropped: "给的申请链接不在这次命令的输出里（或不是 http(s) 链接），没有采用。" };
+  const links = output.match(/https?:\/\/[^\s\\<>"'`\p{Cc}\p{Cf}（）【】\[\]，。；]+/giu);
+  if (!url || !links?.some(link => link === url || link.replace(/[).,;]+$/, "") === url))
+    return { applyUrl: null, dropped: "给的申请链接不在这次命令的输出里（或不是完整的 http(s) 链接），没有采用。" };
   if (reason !== "denied") return { applyUrl: null, dropped: "申请链接只在没有权限时采用。" };
   return { applyUrl: url, dropped: "" };
 }
@@ -48,20 +50,26 @@ export async function reportCredentialTrouble(ctx: ToolContext & { runId: string
   const othersLogin = last.holder !== requester && !last.onBehalf;
   if (othersLogin && said !== "denied")
     throw new HttpError(409, `这次的输出来自${await nameForOthers(app, last.holder)}的登录，他的登录状态由 omem 自己检查，不用报告；把没查到的告诉对方`);
-  const { applyUrl, dropped } = checkedApplyUrl(a, last.output, said);
+  let { applyUrl, dropped } = checkedApplyUrl(a, last.output, said);
+  if (applyUrl && !applyHostAllowed(entry.command, applyUrl)) {
+    applyUrl = null;
+    dropped = "申请链接的域名不在插件允许的范围里，没有采用。";
+  }
   last.reported = true;
   const words = [entry.command.name, ...commandWords(a.args, 4)].join(" ");
   // The plugin's own code reads the report first: its answer goes, the agent's only when it has none.
   const description = await describeCall(app, entry, { command: last.command, argv: last.args, cwd: last.cwd, member: requester, runId });
   const plugin = await pluginOutcome(app, entry, { holder: last.holder, runId, command: last.command, args: last.args, cwd: last.cwd, code: last.code, output: last.output },
     { kind: said, ...(applyUrl ? { applyUrl } : {}), ...(a.resource ? { resource: a.resource } : {}), why: a.why }, description);
+  if (entry.method.signal.aborted || executedCommands(runId, last.command, last.args)[0] !== last)
+    throw new HttpError(409, "插件或执行结果已变化，请以最新结果为准");
   if (!plugin && description?.dynamic) {
-    await addRunEvent(app, runId, "status", { text: "本次查询的失败原因未经插件确认，保留原错误和登录状态，未借用其他账号。", commandTrouble: { kind: entry.method.kind, holder: last.holder, check: "unconfirmed" } });
+    await addRunEvent(app, runId, "status", { text: "本次查询的失败原因未经插件确认，保留原错误和登录状态，未借用其他账号。", commandTrouble: { executionId: last.executionId, kind: entry.method.kind, holder: last.holder, check: "unconfirmed" } });
     return "没有证据确认这次查询是登录或权限问题，保留原错误，不切换账号、不发登录提醒。";
   }
   if (plugin && (plugin.reason === "failed" || plugin.reason === "ok")) {
     await addRunEvent(app, runId, "status", { text: `Agent 报告 ${words} ${KIND_TEXT[said]}，${entry.method.name}的插件判断不是：${plugin.why ?? (plugin.reason === "ok" ? "这次执行成功了" : "别的失败")}`.slice(0, 600),
-      commandTrouble: { kind: entry.method.kind, holder: last.holder, reason: said, plugin: plugin.reason } });
+      commandTrouble: { executionId: last.executionId, kind: entry.method.kind, holder: last.holder, reason: said, plugin: plugin.reason } });
     return `${entry.method.name}的插件看了这次输出，判断${plugin.reason === "ok" ? "这次执行没有失败" : "不是没登录、登录过期或没权限"}${plugin.why ? "：" + plugin.why : ""}。omem 没有按“${KIND_TEXT[said]}”处理，照常处理这次失败。`;
   }
   const judged = plugin?.reason === "failed" || plugin?.reason === "ok" ? undefined : plugin?.reason;
@@ -71,17 +79,19 @@ export async function reportCredentialTrouble(ctx: ToolContext & { runId: string
   const trouble: CommandTrouble = { reason, applyUrl: reason === "denied" ? plugin?.applyUrl ?? applyUrl : null, ...(plugin?.resource ? { resource: plugin.resource } : {}),
     ...(plugin?.credential ? { credential: plugin.credential } : {}), ...(plugin ? {} : { unconfirmed: true as const }) };
   // Going on is the run's own work: it stops when the run ends, and in any case within a command's time limit.
-  const live = async () => !["done", "failed", "cancelled"].includes((await getRun(app, runId)).status);
+  const { operationRules, commandRules } = app.config.security;
+  const live = async () => !["done", "failed", "cancelled"].includes((await getRun(app, runId)).status) &&
+    operationRules === app.config.security.operationRules && commandRules === app.config.security.commandRules && !entry.method.signal.aborted;
   const { outcome, follow, holder } = await reportedFailure({ ...ctx, runId }, entry, a.args, trouble, last, live, AbortSignal.timeout(COMMAND_TIMEOUT_SEC * 1000), async () => {
     await addRunEvent(app, runId, "status", { text: `Agent 报告 ${words} ${KIND_TEXT[said]}${judged && reason !== said ? `，插件判断是${KIND_TEXT[reason]}` : plugin ? "，插件确认" : ""}：${a.why}`.slice(0, 600),
-      commandTrouble: { kind: entry.method.kind, holder: last.holder, reason, applyUrl: trouble.applyUrl, resource: plugin?.resource ?? a.resource ?? null, ...(plugin ? { plugin: plugin.reason } : {}) } });
+      commandTrouble: { executionId: last.executionId, kind: entry.method.kind, holder: last.holder, reason, applyUrl: trouble.applyUrl, resource: plugin?.resource ?? a.resource ?? null, ...(plugin ? { plugin: plugin.reason } : {}) } });
     // The plugin had no opinion: what happens next (the same command on another login, a renewed login) may prove the
     // agent right, and then omem recognizes this output itself (command-learning.ts). Kept before going on, which may prove it.
     if (!plugin) await rememberReport(app, { plugin: entry.method.kind, program: baseName(last.command), words: commandWords(a.args, 4).join(" "), kind: reason, argsHash: last.key,
       holder: last.holder, runId, output: last.output, why: a.why, applyUrl: trouble.applyUrl });
   });
   if (outcome.reason === "failed") {
-    await addRunEvent(app, runId, "status", { text: `Agent 报告 ${words} ${KIND_TEXT[said]}，未按账号失效处理。`, commandTrouble: { kind: entry.method.kind, holder, reason, check: "unconfirmed" } });
+    await addRunEvent(app, runId, "status", { text: `Agent 报告 ${words} ${KIND_TEXT[said]}，未按账号失效处理。`, commandTrouble: { executionId: last.executionId, kind: entry.method.kind, holder, reason, check: "unconfirmed" } });
     return outcome.notice!;
   }
   // The member's executor can reach the remote over a borrowed SSH connection.

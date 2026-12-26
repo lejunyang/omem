@@ -16,9 +16,10 @@ export function registerAccessTools() {
 
   def({
     name: "report_command_trouble", write: true,
-    description: "刚经 omem 运行的命令失败了（输出末尾有 omem 的提示），而输出说的是没登录、登录过期、没有权限、被 omem 的沙箱挡住或找不到程序时，报告原因，omem 核对后接着处理：命令归凭据插件的交给插件判断并发登录或申请链接、按设置换有权限的登录重查；沙箱和找不到程序由 omem 按这一轮的沙箱设置和 PATH 查过再答复，能改设置的会问本人；omem 处理不了的记给本人。command 和 args 照抄刚才运行的（不含 shell 引号）；kind：no_login 没登录 / expired 登录过期 / denied 没权限 / sandbox 被沙箱挡住 / missing_tool 找不到程序；sandbox 和 missing_tool 要写 target（被挡住的路径、网络地址或程序名）；apply_url 只在输出里给了申请权限的链接时照抄；why 一句话引用输出里说明原因的那一段。没登录、过期、没权限只能报告这一轮半小时内经 omem 运行过、失败了的那次执行，每次执行报告一次。",
+    description: "刚经 omem 运行的命令失败了（输出末尾有 omem 的提示），而输出说的是没登录、登录过期、没有权限、被 omem 的沙箱挡住或找不到程序时，报告原因，omem 核对后接着处理：命令归凭据插件的交给插件判断并发登录或申请链接、按设置换有权限的登录重查；沙箱和找不到程序由 omem 按这一轮的沙箱设置和 PATH 查过再答复，能改设置的会问本人；omem 处理不了的记给本人。填 command 和提示中的 execution_id，不必抄参数。没有编号时才填运行时的 args（不含 shell 引号）。kind：no_login 没登录 / expired 登录过期 / denied 没权限 / sandbox 被沙箱挡住 / missing_tool 找不到程序；sandbox 和 missing_tool 要写 target（被挡住的路径、网络地址或程序名）；apply_url 只在输出里给了申请权限的链接时照抄；why 一句话引用输出里说明原因的那一段。没登录、过期、没权限只能报告这一轮半小时内经 omem 运行过、失败了的那次执行，每次执行报告一次。",
     schema: z.object({
-      command: z.string().trim().min(1).max(200), args: z.array(z.string().max(100_000)).max(10_000),
+      command: z.string().trim().min(1).max(200), args: z.array(z.string().max(100_000)).max(10_000).optional(),
+      execution_id: z.string().regex(/^[a-f0-9]{16}$/).optional().describe("失败提示里的执行编号，和 args 至少填一个"),
       kind: z.enum(["no_login", "expired", "denied", "sandbox", "missing_tool"]),
       target: z.string().trim().min(1).max(1024).optional().describe("sandbox：被挡住的路径（绝对路径或 ~/ 开头）、网络地址或程序名；missing_tool：找不到的程序名，默认是 command"),
       access: z.enum(["read", "write"]).optional().describe("sandbox 且 target 是路径时：要读还是要写，默认读"),
