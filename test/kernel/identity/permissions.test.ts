@@ -618,7 +618,7 @@ describe("roles and permissions", async () => {
     await notify(app, { userId: "ann", title: "给安的", urgency: "silent" });
     await notify(app, { userId: "owner", title: "给本人的", urgency: "silent" });
     expect(((await json("ann", "/api/notifications")) as { notifications: { title: string }[] }).notifications.map((n) => n.title)).toEqual(["给安的"]);
-    const conv = app.db.prepare("insert into conversations(id,space_id,channel,title,created_at,updated_at,user_id) values('c_bob','team','web','x',?,?,'bob')").run(new Date().toISOString(), new Date().toISOString());
+    const conv = await sqlRun(app.db, "insert into conversations(id,space_id,channel,title,created_at,updated_at,user_id) values('c_bob','team','web','x',?,?,'bob')", new Date().toISOString(), new Date().toISOString());
     expect(conv.changes).toBe(1);
     expect((await as("ann", "/api/conversations/c_bob", { method: "DELETE" })).status).toBe(404);
     expect((await as("bob", "/api/conversations/c_bob", { method: "DELETE" })).status).toBe(200);

@@ -14,6 +14,7 @@ import { revokeToolToken, toolContextForToken } from "../../../../src/agents/too
 import { agentProfileSchema } from "../../../../src/core/config.ts";
 import { createUser, personalSpaceId } from "../../../../src/core/users.ts";
 import { testApp } from "../../../helpers.ts";
+import { run as dbRun } from "../../../../src/core/db.ts";
 
 let app: Awaited<ReturnType<typeof testApp>>;
 beforeEach(async () => { app = await testApp(); });
@@ -60,7 +61,7 @@ it("同事的消息只并入自己正在使用临时目录的会话轮次", asyn
   const a = await receive(app, { userId: "owner", ...chat, askerId: "guest-a" });
   const same = await receive(app, { userId: "owner", ...chat, askerId: "guest-a" });
   expect(same.runId).toBe(a.runId);
-  app.db.prepare("update runs set status='running' where id=?").run(a.runId);
+  await dbRun(app.db, "update runs set status='running' where id=?", a.runId);
   const b = await receive(app, { userId: "owner", ...chat, askerId: "guest-b" });
   expect(b.runId).not.toBe(a.runId);
   expect(await takeSteering(app, a.runId!)).toBeNull();

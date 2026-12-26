@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { testApp } from "../../helpers.ts";
 import { dropFailure, failWrites } from "../../db-backends.ts";
-import { dbTurn, run } from "../../../src/core/db.ts";
+import { dbTurn, run, all } from "../../../src/core/db.ts";
 import { createThread } from "../../../src/kernel/agent/session/threads.ts";
 import { codeChainFor, settleCodeChain, trySettleCodeChain } from "../../../src/loops/coding/tasks/code-chain.ts";
 import { cancelRun, createRun, runUser, getRun, registerHandler, startWorker, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
@@ -88,7 +88,7 @@ it("wakes the assistant once in the asking conversation when the chain stops, wi
   await waitForRun(app, code.id);
   await trySettleCodeChain(app, code.id);
   await trySettleCodeChain(app, code.id);
-  const wakes = app.db.prepare("select input, lane from runs where kind = 'ask' and json_extract(input, '$.handoff.runId') = ?").all(code.id) as { input: string; lane: string }[];
+  const wakes = await all<{ input: string; lane: string }>(app.db, "select input, lane from runs where kind = 'ask' and json_extract(input, '$.handoff.runId') = ?", code.id);
   expect(wakes).toHaveLength(1);
   const input = JSON.parse(wakes[0].input);
   expect(wakes[0].lane).toBe(input.conversationId);

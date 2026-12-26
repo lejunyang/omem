@@ -246,7 +246,7 @@ describe("logging in", async () => {
     expect((await receive(app, { channel: "lark", chatId: "oc_g", text: "/login", userId: "li", isGroup: true })).reply).toMatch(/私聊/);
     // Expired.
     const old = await createLoginLink(app, "li", "lark");
-    app.db.prepare("update login_links set expires_at = '2000-01-01' where used_at is null").run();
+    await run(app.db, "update login_links set expires_at = '2000-01-01' where used_at is null");
     expect(cookieOf(await remote(`/api/auth/link/${old}`, { method: "POST" }))).toBeUndefined();
   });
 

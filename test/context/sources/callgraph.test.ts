@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, vi } from "vitest";
 import { callTool } from "../../../src/agents/tools.ts";
-import { all, one, run, tx } from "../../../src/core/db.ts";
+import { all, one, run, tx, exec } from "../../../src/core/db.ts";
 import { openCodeImport, resolveCodeRefs } from "../../../src/context/sources/code/callgraph.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { syncDirectorySpace } from "../../../src/context/sources/import.ts";
@@ -368,7 +368,7 @@ describe("scan", () => {
     await syncDirectorySpace(app, "locks", undefined, "owner");
     const settled = await edges(app, "locks");
     expect(settled).toEqual(["src/a.ts#a -> src/b.ts#b"]);
-    app.db.exec("create table written(n integer); create trigger written_refs after update on code_refs begin insert into written values (1); end");
+    await exec(app.db, "create table written(n integer); create trigger written_refs after update on code_refs begin insert into written values (1); end");
     const written = async () => (await one<{ n: number }>(app.db, "select count(*) n from written"))!.n;
     await resolveCodeRefs(app, "locks");
     expect(await written()).toBe(0);

@@ -8,6 +8,7 @@ import { roleGroups, upkeepRoles } from "../../../../src/core/config.ts";
 import { runClass } from "../../../../src/kernel/agent/run/run-classes.ts";
 import { expandTools } from "../../../../src/agents/tool-help.ts";
 import { testApp } from "../../../helpers.ts";
+import { run } from "../../../../src/core/db.ts";
 
 const cleanup: (() => void)[] = [];
 afterEach(() => cleanup.splice(0).forEach(f => f()));
@@ -59,8 +60,8 @@ it("closed records reject results and the shared cleanup keeps ninety days", asy
   const { app, worker, checker, rec } = await fixture();
   await addPairVerdict(app, rec, checker.id, verdict("minor"));
   const recent = new Date().toISOString(), old = new Date(Date.now() - 91 * 86400_000).toISOString();
-  app.db.prepare("update pair_checks set at=? where item<>1").run(old);
-  app.db.prepare("update pair_checks set at=? where item=1").run(recent);
+  await run(app.db, "update pair_checks set at=? where item<>1", old);
+  await run(app.db, "update pair_checks set at=? where item=1", recent);
   await prunePairNotes(app);
   expect(await pairChecks(app, worker.id)).toHaveLength(1);
   closePairRecord(app, rec);

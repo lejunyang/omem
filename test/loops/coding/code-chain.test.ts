@@ -7,7 +7,7 @@ import { createRun, getRun, listRuns, runUser, setRunOutput } from "../../../src
 import { createUser } from "../../../src/core/users.ts";
 import { pendingView } from "../../../src/context/items/pending.ts";
 import { requestSplit } from "../../../src/loops/coding/review/review-chain.ts";
-import { run } from "../../../src/core/db.ts";
+import { run, one } from "../../../src/core/db.ts";
 import { callTool } from "../../../src/agents/tools.ts";
 import { settleCodeChain } from "../../../src/adapters/channels/lark/cards/lark-code-progress.ts";
 import { testApp } from "../../helpers.ts";
@@ -153,7 +153,7 @@ describe("delegated coding chains", () => {
     expect(await turns()).toHaveLength(1);
     expect(await trySettleCodeChain(app, code.id)).toBe(true);
     expect(await turns()).toMatchObject([{ id: queued, parentId: ask.id, input: { handoff: { kind: "code", runId: code.id } } }]);
-    const records = ((await turns())[0].input.messageIds as string[]).map(id => app.db.prepare("select text from messages where id=?").get(id)?.text);
+    const records = await Promise.all(((await turns())[0].input.messageIds as string[]).map(async id => (await one(app.db, "select text from messages where id=?", id))?.text));
     expect(records).toEqual([expect.stringContaining("退款是否兼容旧订单？")]);
     expect(records[0]).toContain("退款可否拆成两次？");
     const id = first.text.match(/ask\w+/)![0];

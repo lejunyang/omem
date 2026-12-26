@@ -15,6 +15,7 @@ import { configSchema } from "../../../src/core/config.ts";
 import { ROUTE_RULES } from "../../../src/kernel/identity/routes.ts";
 import { ownerControls, ownerSettings, settingSections } from "../../../src/kernel/identity/settings-sections.ts";
 import { startServer } from "../../../src/app/http/server.ts";
+import { run, all, stmt } from "../../../src/core/db.ts";
 
 it("maps every schema key including optional settings, and reserves identity and host controls", () => {
   expect(Object.keys(settingSections).sort()).toEqual(Object.keys(configSchema.shape).sort());
@@ -34,11 +35,11 @@ it("projects sections, rejects mixed writes atomically and audits changed keys w
     const get = (url: string) => server.inject({ url, headers });
     const put = (payload: object) => server.inject({ method: "PUT", url: "/api/settings", headers, payload });
     expect((await get("/api/me")).json().ownerName).toBe("主人");
-    app.db.prepare("update users set name=? where id='owner'").run("项目负责人");
+    await run(app.db, "update users set name=? where id='owner'", "项目负责人");
     expect((await get("/api/me")).json().ownerName).toBe("项目负责人");
     expect((await get("/api/settings")).statusCode).toBe(403);
     for (const capability of ["settings.assistant.view", "settings.assistant.edit", "settings.security.view", "settings.channels.edit"]) {
-      app.db.prepare("insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by,updated_at) values('reader',?,'global','','allow','0','owner','0')").run(capability);
+      await run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by,updated_at) values('reader',?,'global','','allow','0','owner','0')", capability);
     }
     expect((await get("/api/settings/sections")).json().sections.assistant).toEqual({ view: true, edit: true });
     for (const patch of [{ ownerOpenId: "ou_example" }, { capture: { space: "example" } }, { knowledge: { direction: "示例" } }]) {
@@ -79,7 +80,7 @@ it("projects sections, rejects mixed writes atomically and audits changed keys w
     const saved = await put({ ...view.config, port: app.config.port, timezone: tz });
     expect(saved.statusCode, saved.body).toBe(200);
     expect(saved.json().config).not.toHaveProperty("port");
-    const audit = app.db.prepare("select actor,detail from audit_events where action='settings.update'").all();
+    const audit = await all(app.db, "select actor,detail from audit_events where action='settings.update'");
     expect(audit).toEqual([{ actor: "reader", detail: JSON.stringify({ changes: { assistant: ["timezone"] } }) }]);
   } finally { await server.close(); app.db.close(); }
 });
@@ -91,7 +92,7 @@ it("guards the review settings form; the old tier list is gone", async () => {
     await saveRole(app, { id: "delegator", name: "编码交办", scope: "global", permissions: ["code.delegate"] });
     for (const [id, role, effect] of [["review-reader", "member", "allow"], ["coder", "delegator", "deny"]]) {
       await createUser(app, { id, role, name: id });
-      app.db.prepare("insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values(?,'settings.assistant.view','global','',?,'0','owner')").run(id, effect);
+      await run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values(?,'settings.assistant.view','global','',?,'0','owner')", id, effect);
       const headers = { authorization: "Bearer " + await createApiToken(app, id) };
       const get = (url: string) => server.inject({ url, headers });
       const reader = effect === "allow";
@@ -103,7 +104,7 @@ it("guards the review settings form; the old tier list is gone", async () => {
         const payload = { tiers: [{ id: "light", name: "轻", when: null, checks: ["reviewer"], maxRounds: 1 }], checks: {}, rereviewAllEvery: 4 };
         const save = () => server.inject({ method: "PUT", url: "/api/review-settings", headers, payload });
         expect((await save()).statusCode).toBe(403);
-        app.db.prepare("insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values(?,'settings.assistant.edit','global','','allow','0','owner')").run(id);
+        await run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values(?,'settings.assistant.edit','global','','allow','0','owner')", id);
         app.config.review.excludedModels = ["example-model"];
         expect((await save()).statusCode).toBe(200);
         expect((await get("/api/review-settings")).json()).toMatchObject({ rereviewAllEvery: 4, excludedModels: ["example-model"] });
@@ -134,8 +135,8 @@ it("成员读插件列表、详情和改图标都能渲染权限，服务命令�
   try {
     await createUser(app, { id: "reader", name: "用户", role: "observer" });
     const headers = { authorization: "Bearer " + await createApiToken(app, "reader") };
-    const grant = app.db.prepare("insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values('reader',?,'global','','allow','0','owner')");
-    grant.run("settings.ai.view");
+    const grant = stmt(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values('reader',?,'global','','allow','0','owner')");
+    await grant.run("settings.ai.view");
     const url = "/api/plugins/probe";
     const owner = (await server.inject({ url })).json();
     expect(owner).toMatchObject({ dir, services: [{ command: "node private-service.mjs" }], permissions: { services: ["node private-service.mjs"] } });
@@ -153,7 +154,7 @@ it("成员读插件列表、详情和改图标都能渲染权限，服务命令�
     });
     expect(card).not.toHaveProperty("dir");
     expect(detail.body).not.toContain("private-service.mjs");
-    grant.run("settings.ai.edit");
+    await grant.run("settings.ai.edit");
     const edited = await server.inject({ method: "PUT", url: url + "/icon", headers, payload: { icon: "star" } });
     expect(edited.statusCode).toBe(200);
     expect(edited.json()).toEqual({ ...card, icon: "star", iconChosen: true });
@@ -223,7 +224,7 @@ it("整机诊断仅本人可读，旧 settings.manage 权限不能读取私有�
   await createUser(app, { id: "manager", name: "成员", role: "settings-admin" });
   const headers = { authorization: "Bearer " + await createApiToken(app, "manager") };
   savePeers(app, [{ id: "device", url: "https://device.example.org", token: "fixture", addedAt: "2026-01-01" }]);
-  app.db.prepare("insert into runs(id,kind,status,title,error,space_id,user_id,created_at) values('past','agent','failed','私有任务','示例错误','personal','owner','2026-01-01')").run();
+  await run(app.db, "insert into runs(id,kind,status,title,error,space_id,user_id,created_at) values('past','agent','failed','私有任务','示例错误','personal','owner','2026-01-01')");
   const server = await startServer(app, { port: 0, quiet: true });
   try {
     expect((await server.inject({ url: "/api/settings?section=system", headers })).statusCode).toBe(200);
@@ -258,15 +259,15 @@ it("checks section grants on the card APIs and omits host settings from member r
     };
     for (const [area, ...urls] of Object.values(groups)) {
       for (const url of urls) expect((await get(url)).statusCode, url).toBe(403);
-      app.db.prepare("insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values('cards',?,'global','','allow','0','owner')").run(`settings.${area}.view`);
+      await run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values('cards',?,'global','','allow','0','owner')", `settings.${area}.view`);
       for (const url of urls) expect((await get(url)).statusCode, url).toBe(200);
     }
     await createSpace(app, { id: "proj", name: "项目" });
     await addMember(app, "proj", "cards", "reader");
     for (const id of ["shown", "hidden"]) {
       const src = await upsertSource(app, { spaceId: "proj", kind: "chat", uri: `lark:${id}`, title: id, text: "一段聊天" });
-      app.db.prepare("insert into lark_cursors(chat_id,name) values(?,?)").run(id,id);
-      if (id === "hidden") app.db.prepare("update sources set visibility='restricted' where id=?").run(src.id);
+      await run(app.db, "insert into lark_cursors(chat_id,name) values(?,?)", id, id);
+      if (id === "hidden") await run(app.db, "update sources set visibility='restricted' where id=?", src.id);
     }
     expect((await get("/api/lark/captured")).json().chats.map((c: {chatId: string}) => c.chatId)).toEqual(["shown"]);
     app.config.ai.providers = [{ id: "demo", name: "测试", kind: "openai", baseUrl: "https://example.com/private", backends: [] }];

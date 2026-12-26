@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { testApp } from "../../helpers.ts";
-import { all } from "../../../src/core/db.ts";
+import { all, exec } from "../../../src/core/db.ts";
 import { addPoints, applyVerdicts, BAD_HOURS, ensureHealthMetrics, GOOD_HOURS, healthLines, healthReport, healthSeries, judgeHours, sourceLabel, startHealth } from "../../../src/kernel/base/diagnostics/health.ts";
 import { resetLoopStats, startLoopMonitor, stopLoopMonitor, timed } from "../../../src/kernel/base/diagnostics/loop-monitor.ts";
 import { diag } from "../../../src/kernel/peers/peer-exec.ts";
@@ -156,7 +156,7 @@ it("says sources in words", () => {
 });
 
 it("diag answers with what it has when a part fails", async () => {
-  app.db.exec("drop table lark_cursors");
+  await exec(app.db, "drop table lark_cursors");
   const d = await diag(app);
   expect(d.lark).toMatchObject({ 没拿到: expect.stringContaining("lark_cursors") });
   expect(d.counts).toMatchObject({ runsQueued: 0 });

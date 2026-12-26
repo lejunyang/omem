@@ -60,7 +60,7 @@ it("creates a task from a multiline command and applies the topic controls to th
   expect(await send("/跟进 结束")).toContain("已结束");
   expect(await runCommand(app, thread, "/跟进 暂停", { userId: "owner", text: "" })).toContain("长任务话题");
   expect(await runCommand(app, thread, "/跟进 启动", { userId: "owner", text: "", asker: "访客" })).toContain("自己的会话");
-  expect(app.db.prepare("select count(*) as n from long_tasks").get()).toEqual({ n: 1 });
+  expect(await one(app.db, "select count(*) as n from long_tasks")).toEqual({ n: 1 });
 });
 
 it("starts with a concrete group pick and keeps an English goal on the following line", async () => {
