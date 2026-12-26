@@ -5910,6 +5910,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 
 | 编号 | 操作 | 预期 | 自动化 |
 |---|---|---|---|
+| sb-00 | 用已断开的连接启动沙箱命令，重用该许可。再取消正在等待的命令 | 第一次不启动，第二次拒绝。运行中的命令停止后才记录取消，之后没有延迟写入。本人登记和凭据插件两条路都覆盖 | `test/kernel/agent/commands/command-executor.test.ts` |
 | sb-01 | 沙箱里的运行，Agent 在 /tmp/w1 下跑受保护命令；再从 / 跑一次 | 前者 cwd 是 /tmp/w1，写出的文件 Agent 之后读得到；后者在执行器临时目录跑，stderr 有“隔离目录”一行 | `test/kernel/agent/commands/command-executor.test.ts`、`test/kernel/agent/sandbox/sandbox-tmp.test.ts` |
 | sb-02 | 成员自己的登录跑只读凭据命令，输出 300000 字节；命令自己把文件写到 /tmp/w1 | Agent 拿到完整输出；超过上限时 stderr 末尾有“输出超过 N MB”；写出的文件在本轮 /tmp 里 | `test/kernel/agent/credentials/credential-execution.test.ts` |
 | sb-03 | 本人登录兜底跑的只读命令 | 输出完整，stderr 有“一次性的隔离目录”一行 | `test/kernel/agent/credentials/credential-execution.test.ts` |
