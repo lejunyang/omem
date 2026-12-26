@@ -442,12 +442,13 @@ export async function defaultSet(app: App, userId: string) {
 }
 
 /** `default`, `all`, `tag:<标签>`, or case ids separated by commas. */
-export async function resolveSet(app: App, spec: string, userId: string): Promise<EvalCase[]> {
+export async function resolveSet(app: App, spec: string | string[], userId: string): Promise<EvalCase[]> {
+  if (Array.isArray(spec)) return seqMap(new Set(spec), (id) => getCase(app, id, userId));
   const s = spec.trim();
   if (!s || s === "default") return defaultSet(app, userId);
   if (s === "all") return (await listCases(app, { userId, status: "all" })).filter((c) => c.status !== "retired").reverse();
   if (s.startsWith("tag:")) return (await defaultSet(app, userId)).filter((c) => c.tags.includes(s.slice(4).trim()));
-  return seqMap(s.split(/[,\s]+/).filter(Boolean), (id) => getCase(app, id, userId));
+  return resolveSet(app, s.split(/[,\s]+/).filter(Boolean), userId);
 }
 
 export type CasePatch = { reference?: string; rubric?: string[]; tags?: string[]; pinned?: boolean; status?: "active" };

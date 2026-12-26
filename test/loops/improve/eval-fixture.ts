@@ -31,7 +31,8 @@ const FAKE = { id: "fake", transport: "acp" as const, command: process.execPath,
 export async function pastAsk(app: App, question: string, answer: string, opts: { minutesAgo?: number; conv?: string; meta?: Record<string, unknown> } = {}) {
   const conv = opts.conv ?? await ensureConversation(app, { spaceId: "personal" });
   const q = await addMessage(app, conv, "user", question, null, opts.meta);
-  const r = await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: question, input: { conversationId: conv, messageIds: [q] } });
+  // 历史回答由夹具补齐，已启动的工作线程不应再执行一遍。
+  const r = await createRun(app, { userId: "owner", kind: "ask", taken: true, spaceId: "personal", title: question, input: { conversationId: conv, messageIds: [q] } });
   const reply = await addMessage(app, conv, "assistant", answer, r.id);
   const t = at(-(opts.minutesAgo ?? 60));
   await run(app.db, "update messages set created_at = ? where id = ?", t, q);
