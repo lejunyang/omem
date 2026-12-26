@@ -113,7 +113,8 @@ posixIt("登录卡写链接能用几分钟；过期后同一张卡片给按钮�
   await startCredentialLogin(app, "ann", kind);
   expect((await cards())[0]).toMatchObject({ link: "https://auth.example.test/device", body: expect.stringContaining("链接 5 分钟内有效") });
   ends[0]!.fail(new Error("二维码失效"));
-  await until(async () => (await cards()).length === 2);
+  // Said that it failed, then the link is taken off the first card.
+  await until(async () => { const seen = await cards(); return seen.length === 2 && seen[0]!.link === null; });
   const ended = (await cards())[1]!;
   expect(ended).toMatchObject({ title: "示例授权 没有登录成功", loginKind: kind });
   expect((await cards())[0]!.link).toBeNull();

@@ -272,6 +272,23 @@ describe.each([["on threads", true], ["where it is asked", false]])("queries %s"
     expect(await value()).toBe(12);
   });
 
+  it("a transaction that waits for something else keeps the others out and does not lock up with them", async () => {
+    const said: string[] = [], was = turnWatch.idleInTx;
+    turnWatch.idleInTx = (last) => { said.push(last); };
+    try {
+      const slow = tx(db, async () => {
+        const v = await value();
+        await later(30);
+        await dbTurn(async () => { await later(30); await run(db, "update n set v = ? where id = 1", v + 1); });
+      });
+      await later(10);
+      // A write by itself, one in a turn and another transaction: all of them come after it.
+      await Promise.all([slow, run(db, "update n set v = v + 10 where id = 1"), dbTurn(add), tx(db, add)]);
+      expect(await value()).toBe(13);
+      expect(new Set(said)).toEqual(new Set(["select v from n where id = 1"]));
+    } finally { turnWatch.idleInTx = was; }
+  });
+
   it("a write that fails does not take its neighbours with it", async () => {
     const r = await Promise.allSettled([run(db, "insert into n(id, v) values(5, 1)"), run(db, "insert into n(id, v) values(1, 1)"), run(db, "insert into n(id, v) values(6, 1)")]);
     expect(r.map((x) => x.status)).toEqual(["fulfilled", "rejected", "fulfilled"]);

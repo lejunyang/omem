@@ -55,11 +55,18 @@ export class Turn {
   first(): Promise<void> | undefined { return this.begun ? new Promise<void>((go) => { this.begun!.push(go); }) : undefined; }
   rested() { const told = this.begun; this.begun = null; for (const go of told ?? []) go(); }
 
-  /** Idle at the end of this round of the event loop: whatever it waits for, it is not the database. */
+  /**
+   * Idle at the end of this round of the event loop: whatever it waits for, it is not the database. With a transaction
+   * open it is kept all the same: the next one to write would wait for that transaction, which would wait for this turn.
+   */
   check() {
     if (!this.parent || !this.held || this.busy || this.checking) return;
     this.checking = true;
-    soon(() => { this.checking = false; if (this.held && !this.busy) release(this); });
+    soon(() => {
+      this.checking = false;
+      if (!this.held || this.busy) return;
+      if (this.tx && !this.over) turnWatch.idleInTx(this.last); else release(this);
+    });
   }
 }
 /** Where the code that asks is: past our own frames and those of the async storage, of which there are up to seven. */
@@ -80,9 +87,16 @@ const root = new Turn(null);
 root.held = true;
 const store = new AsyncLocalStorage<Turn | undefined>();
 
+const told = new Set<string>();
 export type TurnSeen = { waited: number; held: number; last: string; from?: string };
 /** Told of every turn that is over or given up: the service's figures, and the load tests'. */
-export const turnWatch: { seen?: (t: TurnSeen) => void; /** A dbRead that came to this write and starts over. */ again?: (write: string) => void; failed: (e: unknown) => void } = {
+export const turnWatch: { seen?: (t: TurnSeen) => void; /** A dbRead that came to this write and starts over. */ again?: (write: string) => void; failed: (e: unknown) => void; /** A transaction, after this statement, waits for something that is not the database, and all who write wait for it. */ idleInTx: (last: string) => void } = {
+  idleInTx: (last) => {
+    const what = last.replace(/\s+/g, " ").slice(0, 160);
+    if (told.has(what) || told.size >= 200) return;
+    told.add(what);
+    console.warn(`[omem] 事务里等了数据库以外的事，这期间别的写入都在等它。前一条语句：${what}`);
+  },
   failed: (e) => console.error("[omem] 后写的一步没有做成：", e),
 };
 

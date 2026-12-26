@@ -415,7 +415,7 @@ describe("阶段运行接入", () => {
       await startFlow(app, item.id, "runtime", { actor: "owner" });
       await vi.waitFor(async () => expect((await getStage(app, item.id, "check")).state).toBe("done"), { timeout: 5000 });
       expect(fake).toHaveBeenCalledTimes(1);
-      expect((await getStage(app, item.id, "finish")).state).toBe("doing");
+      await vi.waitFor(async () => expect((await getStage(app, item.id, "finish")).state).toBe("doing"), { timeout: 5000 });
       expect((await stageLog(app, item.id)).some((l) => l.actor === "demo-worker" && !!l.runId)).toBe(true);
     } finally { fake.mockRestore(); stopWorker(); }
   });

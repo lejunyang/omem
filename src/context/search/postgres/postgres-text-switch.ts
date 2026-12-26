@@ -86,6 +86,8 @@ export class PostgresTextSwitch implements TextIndexBackend {
   }
   /** Page owner locks precede the state lock; a changed checkpoint discards the read batch. */
   async step(limit = 100): Promise<boolean> {
+    // 查询用不到，重建时才加载。放在事务外面：事务里只查库。
+    const { prepareTextBatch, writeTextBatch } = await import("../text-reindex.ts");
     return tx(this.db, async () => {
       const initial = (await this.state())!;
       // Owner writers update pages before taking the index lock. Keep the same order here.
@@ -95,7 +97,6 @@ export class PostgresTextSwitch implements TextIndexBackend {
       if (state.building !== initial.building || state.kind !== initial.kind || state.cursor !== initial.cursor) return false;
       if (!state.building) return true;
       const backend = this.backends[state.building], args = { job: "full" as const, after: state.cursor, limit };
-      const { prepareTextBatch, writeTextBatch } = await import("../text-reindex.ts");
       const prepared = await prepareTextBatch(this.app, backend, state.kind, args, owners);
       await writeTextBatch(this.db, backend, state.kind, args, prepared);
       if (!prepared.result.done) {

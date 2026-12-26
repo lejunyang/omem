@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { setupBoardPeers as setup } from "./work-board-peer-fixture.ts";
+import { until } from "../../helpers.ts";
 import type { App } from "../../../src/core/app.ts";
 import { all, run, dbLater } from "../../../src/core/db.ts";
 import { now } from "../../../src/core/util.ts";
@@ -378,9 +379,12 @@ it("borrow 派单由 worker 认领，在本机只读并交报告，只排一次�
   try {
     const attempt = await waitForRun(f.here,t.attempts[0].runId);
     expect(attempt.status,attempt.error ?? "").toBe("done");
+    // The board takes the report over once the run is done.
+    await until(async () => (await readBoard(f.here,f.id)).tasks[0].status === "done");
     const board = await readBoard(f.here,f.id);
     await waitForRun(f.here,board.tasks[1].attempts[0].runId);
     const coordinators = () => all<{id:string}>(f.here.db,"select id from runs where parent_id=? and kind='ask'",f.id);
+    await until(async () => (await coordinators()).length > 0);
     expect(await coordinators()).toHaveLength(1);
     const review = await waitForRun(f.here,(await coordinators())[0].id);
     expect(review.status,review.error ?? "").toBe("done");

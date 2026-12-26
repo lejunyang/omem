@@ -207,7 +207,7 @@ describe("流程上下文跟进", () => {
     await noteItemChange(t.app, a.id, { ...finding, item: t.item.id, refs: [`${first}-${second.split("#")[1]}`], fold });
     await noteItemChange(t.app, b.id, { ...finding, item: other.id, refs: [`${second}-${third.split("#")[1]}`], fold: "in-scope",
       steps: [{ who: "me-read", step: "核对保存", done_when: "查到原因" }] });
-    await Promise.all([finishFollow(t.app, a), finishFollow(t.app, b)]);
+    for (const r of [a, b]) await finishFollow(t.app, r);
     expect(await listAsks(t.app, { runId: a.id })).toHaveLength(fold === "ask" ? 1 : 0);
     expect(await listAsks(t.app, { runId: b.id })).toHaveLength(0);
     expect((await recentChanges(t.app, other.id))[0]).toMatchObject({ status: "elsewhere", detail: expect.stringContaining(t.item.title), steps: [{ status: "skipped" }] });

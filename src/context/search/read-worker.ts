@@ -1,6 +1,5 @@
 import { openSqliteFile, sqliteExec, all, exec, iterate, tx, dbAfter } from "../../core/db.ts";
 import { openMysqlDb, openPostgres, selectedBackend } from "../../kernel/db/sql-driver/open.ts";
-import type { PostgresDriver } from "../../kernel/db/sql-driver/index.ts";
 import type { DatabaseTarget } from "../../kernel/db/database.ts";
 import { dirname, join } from "node:path";
 import type { App } from "../../core/app.ts";
@@ -22,7 +21,7 @@ const indexApp = { home, db } as App;
  * `fn` in a transaction that may write, on this connection opened read-only: PostgreSQL refuses row locks
  * (`select … for share`) and DDL in a read-only transaction, and `set transaction` must come first in it.
  */
-const readWrite = <T>(driver: PostgresDriver, fn: () => Promise<T>) => tx(db, async () => { await driver.native("set transaction read write"); return fn(); }, { mode: "deferred" });
+const readWrite = <T>(fn: () => Promise<T>) => tx(db, async () => { await exec(db, "set transaction read write"); return fn(); }, { mode: "deferred" });
 /**
  * The service stops this process when a request runs past its deadline; PostgreSQL would go on running the
  * query. Each job sets statement_timeout to what is left of its budget (and a second more), so the server
@@ -136,7 +135,7 @@ process.on("message", (message: { id: number; job: ReadJob; left?: number; op?: 
       else if (job.op === "text-query") {
         const { textIndex } = await import("./text-index.ts");
         const query = async () => await (await textIndex(indexApp)).query(job.kind, job.args);
-        result = await measure(`${job.stage}.sql`, async () => pg ? await readWrite(pg.driver, query) : await query());
+        result = await measure(`${job.stage}.sql`, async () => pg ? await readWrite(query) : await query());
       }
       else if (job.op === "ask-vectors" || job.op === "memory-vectors") {
         const { scanAskVectors, scanMemoryVectors } = await import("./asks/ask-vectors.ts");

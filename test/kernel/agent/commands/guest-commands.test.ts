@@ -80,9 +80,11 @@ async function member(id: string, name: string, loggedIn: boolean) {
 const gate = (ctx: Awaited<ReturnType<typeof turn>>, args: string[], name = command) =>
   commandGate(app, ctx, { command: name, args, cwd: app.home, credentialExecution: true });
 const audits = async () => (await auditLog(app)).filter(row => row.action === "credentials.command");
-const pending = async () => (await listAsks(app, { status: "pending" })).filter(a => a.handler === "command-gate");
+const asks = async (status?: "pending") => (await listAsks(app, { status })).filter(a => a.handler === "command-gate");
+const pending = () => asks("pending");
+/** The one waiting for an answer, once it has been sent: it is stored first. */
 async function card() {
-  await vi.waitFor(async () => expect(await pending()).toHaveLength(1), { timeout: 5000 });
+  await vi.waitFor(async () => { expect(await pending()).toHaveLength(1); expect(destinations.length).toBeGreaterThanOrEqual((await asks()).length); }, { timeout: 5000 });
   return (await pending())[0]!;
 }
 const rule = { id: "guest-rule", enabled: true, revision: 1, scope: { guest: true }, match: { kind: "command", executable: command } } as const;
