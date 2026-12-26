@@ -120,8 +120,8 @@ describe("question backfill", () => {
       { meta: { title: slug }, body: "检查声明" }, { commit: false }));
     const mems = await seed(app, 3);
     for (const [i, days] of [31, 1, 30].entries()) {
-      await run(app.db, "insert into page_reads(space_id,slug,day,n) values('personal',?,date('now',?),1)", pages[i].slug, `-${days} day`);
-      await run(app.db, "insert into memory_recalls(memory_id,at,used,purpose) values(?,strftime('%Y-%m-%dT%H:%M:%fZ','now',?),1,'answer')", mems[i].id, `-${days} day`);
+      await run(app.db, "insert into page_reads(space_id,slug,day,n) values('personal',?,date('now',? || ' day'),1)", pages[i].slug, -days);
+      await run(app.db, "insert into memory_recalls(memory_id,at,used,purpose) values(?,strftime('%Y-%m-%dT%H:%M:%fZ','now',? || ' day'),1,'answer')", mems[i].id, -days);
       // Let recently used objects be newer: only the 30-day window can put cold ones first.
       await run(app.db, "update pages set updated_at=? where id=?", `2026-01-0${i + 1}`, pages[i].id);
       await run(app.db, "update memories set updated_at=? where id=?", `2026-02-0${i + 1}`, mems[i].id);
@@ -149,7 +149,7 @@ describe("question backfill", () => {
       for (const job of jobs) {
         expect(await cancelRun(app, job.id)).toMatchObject({ status: "cancelled", startedAt: null });
       }
-      expect(await all(app.db, "select value from kv where key like 'asks_backfill:%'"))
+      expect(await all(app.db, "select value from kv where key like 'asks_backfill:%' order by rowid"))
         .toEqual(jobs.flatMap(job => (job.input.targets as string[]).map(() => ({ value: JSON.stringify({ runId: job.id }) }))));
     }
     expect(await planAsksBackfill(app, { limit: 60 })).toEqual(expected);

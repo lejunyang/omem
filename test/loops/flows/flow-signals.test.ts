@@ -175,7 +175,8 @@ describe("Git 完成信号", () => {
     expect((await t.s()).state).toBe("done");
   });
   it("没有交办或没有远端都继续等，不重复记原因", async () => {
-    const t = await setup();
+    // 由用例发起检查，避免本人阶段自动巡检读到准备中的仓库。
+    const t = await setup({ by: "wait" });
     await run(t.app.db, "delete from item_materials where item_id=? and kind='run'", t.item.id);
     await checkGitSignals(t.app); await checkGitSignals(t.app);
     expect(await signals(t.app)).toHaveLength(1); expect((await signals(t.app))[0].outcome).toContain("没有关联");
@@ -190,7 +191,7 @@ describe("Git 完成信号", () => {
     await checkGitSignals(t.app); expect((await t.s()).state).toBe("done");
   });
   it("合并目标未指定时读取远端的自定义默认分支", async () => {
-    const t = await setup({ type: "git.merged" });
+    const t = await setup({ type: "git.merged", by: "wait" });
     const wt = (await getRun(t.app, t.work.id)).output.worktrees as Record<string, unknown>[];
     delete wt[0].cutFrom; await setRunOutput(t.app, t.work.id, { worktrees: wt });
     git(t.repos[0].remote, ["symbolic-ref", "HEAD", "refs/heads/trunk"]);
@@ -289,7 +290,7 @@ describe("Git 完成信号", () => {
     await checkGitSignals(t.app); expect((await t.s(action === "restart" ? "check" : "push")).state).toBe("doing"); expect(await signals(t.app)).toHaveLength(0);
   });
   it("只留三十天的信号记录，没有等待阶段时也清理", async () => {
-    const t = await setup();
+    const t = await setup({ by: "wait" });
     await run(t.app.db, "insert into flow_signals(at,type,keys,item_id,stage_id,outcome) values(?,?,?,?,?,?)", "2000-01-01", "git.pushed", "[]", t.item.id, "push", "旧记录");
     await ownerAction(t.app, t.item.id, "push", "done", "本人核对", "owner");
     await checkGitSignals(t.app); expect(await signals(t.app)).toHaveLength(0);

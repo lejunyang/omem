@@ -20,6 +20,7 @@ import { storedFileReadable } from "../../../../src/kernel/identity/stored-files
 import { MaterialHeld } from "../../../../src/kernel/identity/capture/screen.ts";
 import { capture, lin, message, tablesWith, textOf, wang } from "../../erasure/fixture.ts";
 import { testApp } from "../../../helpers.ts";
+import { mysqlMode, pgMode } from "../../../test-database.ts";
 import { addFilter, salary } from "./fixture.ts";
 
 let app: App;
@@ -132,7 +133,10 @@ it("聊天按行对应：引用里的也打码，之后的消息只看新的，�
   expect(lines[1]).toContain("月薪 ［已隐去：薪资］ (om_2)");
   expect(lines[2]).toContain("↩ 回复 小王「我的月薪 ［已隐去：薪资］」: 知道了 (om_3)");
   expect(await textOf(app, id)).toContain("30000");
-  expect((await tablesWith(app, "30000")).sort()).toEqual(["chunks.text", "lark_messages.content", "sources.text"]);
+  const expected = ["chunks.text", "lark_messages.content", "sources.text"];
+  if (pgMode) expected.push("chunks_bm25_df.term", "chunks_bm25_terms.term");
+  if (mysqlMode) expected.push("chunks_text.body", "text_df.term");
+  expect((await tablesWith(app, "30000")).sort()).toEqual(expected.sort());
   const before = filter.seen.length;
   await capture(app, "owner", CHAT, [say("4", "月薪 40000")], "group");
   expect(await catchUpAll(app)).toEqual([copy]);

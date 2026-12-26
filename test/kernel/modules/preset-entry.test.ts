@@ -13,7 +13,7 @@ import { createUser } from "../../../src/core/users.ts";
 import { HttpError } from "../../../src/core/util.ts";
 import { syncModules } from "../../../src/kernel/modules/host.ts";
 import { ensureDefaultSchedules, registerScheduleKind, restartScheduler } from "../../../src/kernel/runs/scheduler.ts";
-import { testApp, testHome } from "../../helpers.ts";
+import { testApp, testHome, until, rested } from "../../helpers.ts";
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); syncModules({}); });
 
@@ -212,11 +212,15 @@ it("CLI 由已打开同一数据目录的本机服务应用，正在运行的定
     vi.setSystemTime(new Date("2026-05-01T10:00:00Z"));
     await restartScheduler(app);
     await vi.advanceTimersByTimeAsync(1000);
+    await until(() => fired.length === 1);
+    await rested();
     expect(fired).toEqual(["activity"]);
     const plan = await previewPresetApplication(app, "owner", "on-call");
     await applyCliPreset(app, "owner", "on-call", plan.revision);
     expect(applied).toHaveBeenCalledOnce();
     await vi.advanceTimersByTimeAsync(1000);
+    await until(() => fired.length === 2);
+    await rested();
     expect(fired).toEqual(["activity", "heartbeat"]);
   } finally { app.db.close(); vi.useRealTimers(); await server.close(); }
 });

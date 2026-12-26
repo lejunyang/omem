@@ -19,7 +19,7 @@ import * as runner from "../../../../src/kernel/agent/run/runner.ts";
 import * as decision from "../../../../src/kernel/asks/decision.ts";
 import { batchChats } from "../../../../src/kernel/asks/plans/layers.ts";
 import { noteVerdict } from "../../../../src/kernel/runs/handling.ts";
-import { testApp } from "../../../helpers.ts";
+import { rested, testApp } from "../../../helpers.ts";
 import { answers } from "./precheck-model.ts";
 import { openBatch } from "./results/opened.ts";
 
@@ -85,14 +85,18 @@ describe("决策模型用不了时先等着", () => {
   it("常规档不起精读，已读位置不动，新行并进同一批，恢复后一起补判", async () => {
     const until = epoch + 3 * hour;
     first = () => { throw new decision.DecisionCooling(until); };
-    const tick = async (ms: number) => { vi.setSystemTime(epoch + ms - 2000); await vi.advanceTimersByTimeAsync(2000); };
+    const tick = async (ms: number) => {
+      vi.setSystemTime(epoch + ms - 2000);
+      await vi.advanceTimersByTimeAsync(2000);
+      await rested();
+    };
     try {
       await startWorker(app);
       const source = await append("chat:a", ["周五上线"]);
       const { id } = (await scheduleIngest(app, "personal", [source]))!;
       await tick(30 * minute);
-      await vi.waitFor(async () => expect(await getRun(app, id)).toMatchObject({ status: "queued", startedAt: null }));
-      expect(await due(id)).toBe(3 * hour);
+      await vi.waitFor(async () => expect(await due(id)).toBe(3 * hour));
+      expect(await getRun(app, id)).toMatchObject({ status: "queued", startedAt: null });
       expect(await ingestedTo(app, source)).toBe(0);
       expect(await events(id)).toContainEqual(expect.objectContaining({ text: expect.stringContaining("1 份先不读") }));
       await tick(60 * minute);

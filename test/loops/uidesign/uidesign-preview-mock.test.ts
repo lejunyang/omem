@@ -3,6 +3,7 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { expect, it, vi } from "vitest";
+import * as db from "../../../src/core/db.ts";
 import { createPreviewKey, previewCookie } from "../../../src/kernel/preview/preview-access.ts";
 import { answerByHook, type PreviewHookRequest } from "../../../src/kernel/preview/preview-hooks.ts";
 import { getPreview, startPreview } from "../../../src/kernel/preview/previews.ts";
@@ -109,22 +110,22 @@ it("预览端口按观看者选择场景并转发其余请求", async () => {
       expect(await res.json()).toEqual([{ state }]);
     };
 
-    const queries = vi.spyOn(app.db, "prepare");
+    const single = vi.spyOn(db, "one"), many = vi.spyOn(db, "all");
     try {
       await expectDev(await open("pending"), "<!doctype html><title>示例商城</title>");
       await expectDev(await get("api/refunds"), "dev:/api/refunds");
-      expect(queries.mock.calls.map(([sql]) => sql).filter(sql => /\b(?:mock_sets|spaces)\b/.test(sql))).toEqual([]);
-    } finally { queries.mockRestore(); }
+      expect([...single.mock.calls, ...many.mock.calls].map(([, sql]) => sql).filter(sql => /\b(?:mock_sets|spaces)\b/.test(sql))).toEqual([]);
+    } finally { single.mockRestore(); many.mockRestore(); }
 
     const bind = (set: string | null) => updateSpace(app, repo.id, { settings: { ...settings, uidesign: { previewMock: set ? { set } : null } } });
     await bind(local.id);
     await expectDev(await open("待审核退款"), "<!doctype html><title>示例商城</title>");
-    const cached = vi.spyOn(app.db, "prepare");
+    const cached = vi.spyOn(db, "one"), lists = vi.spyOn(db, "all");
     try {
       await expectPending();
       await expectPending();
-      expect(cached.mock.calls.filter(([sql]) => /\bfrom mock_sets\b/.test(sql))).toHaveLength(2);
-    } finally { cached.mockRestore(); }
+      expect([...cached.mock.calls, ...lists.mock.calls].filter(([, sql]) => /\bfrom mock_sets\b/.test(sql))).toHaveLength(2);
+    } finally { cached.mockRestore(); lists.mockRestore(); }
     await expectDev(await get("api/refunds", member), "dev:/api/refunds");
     const key = await createPreviewKey(app, preview.id, OWNER);
     const keyCookie = await cookieFor({ keyId: key.id });

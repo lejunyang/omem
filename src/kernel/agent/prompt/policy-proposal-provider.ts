@@ -1,7 +1,7 @@
 import type { App } from "../../../core/app.ts";
 import { all, one, type SqlParams } from "../../../core/db.ts";
 import { personalSpaceId } from "../../../core/users.ts";
-import { HttpError, sha256 } from "../../../core/util.ts";
+import { HttpError, sha256, stableJson } from "../../../core/util.ts";
 import { answerAsk, getAsk, toAsk, type Ask } from "../../asks/asks.ts";
 import { disabledAskModule } from "../../asks/handlers.ts";
 import { viewText } from "../../asks/ui-blocks.ts";
@@ -29,7 +29,7 @@ function adapt(row: Row, ask: Ask | null): Proposal {
     to: { level: "library" }, title: String(input.text), change: { text: input.text, draft: context.draft ?? null, revision: context.revision ?? null },
     origin: { type: "human", userId: row.user_id, runId: row.id }, evidence: { refs: [] }, state,
     nativeState: ask?.status ?? row.status,
-    version: sha256(JSON.stringify([row.id, row.user_id, row.space_id, row.input, context.draft, context.revision, context.answerPolicy,
+    version: sha256(stableJson([row.id, row.user_id, row.space_id, row.input, context.draft, context.revision, context.answerPolicy,
       ask ? [ask.id, ask.options, ask.status, ask.choice, ask.result, ask.answeredAt, ask.answeredBy] : [row.output, row.status]])), decision: null,
     decided: ask?.answeredBy && ask.answeredAt ? { by: ask.answeredBy, at: ask.answeredAt } : null,
     expiresAt: null, undoUntil: null, resultRefs: [], createdAt: row.created_at,

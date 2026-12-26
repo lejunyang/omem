@@ -212,8 +212,8 @@ create table "ask_vectors" (
   "ask" longtext not null,
   "embedding" longblob,
   primary key ("id"),
-  key "ask_vectors_embedded" ("space_id","target_type","target_id"),
-  key "ask_vectors_pending" ("space_id","id"),
+  key "ask_vectors_embedded" ((embedding is not null),"space_id","target_type","target_id"),
+  key "ask_vectors_pending" ((embedding is null),"space_id","id"),
   unique key "sqlite_autoindex_ask_vectors_1" ("target_type","target_id",(cast(unhex(sha2("ask",256)) as binary(32)))),
   key "sqlite_autoindex_ask_vectors_1_prefix" ("target_type","target_id","ask"(191))
 ) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
@@ -533,8 +533,8 @@ create table "sources" (
   key "sources_reading_empty" ("reading_empty"),
   key "sources_doc_token" ((left(json_unquote(json_extract(nullif("meta",_utf8mb4''),'$.documentId')) collate utf8mb4_0900_bin,191))),
   key "sources_definitions" ("space_id","captured_at","id","title"(191)),
-  key "sources_page_url" ((left(json_unquote(json_extract(nullif("meta",_utf8mb4''),'$.pageUrl')) collate utf8mb4_0900_as_ci,191)),"id","title"(191),"kind"),
-  key "sources_uri_browser" ("uri"(191),"id","title"(191),"kind"),
+  key "sources_page_url" ((left(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace((case json_type(json_extract(nullif("meta",_utf8mb4''),'$.pageUrl')) collate utf8mb4_0900_bin when _utf8mb4'NULL' then null when _utf8mb4'BOOLEAN' then if(json_unquote(json_extract(nullif("meta",_utf8mb4''),'$.pageUrl')) collate utf8mb4_0900_bin=_utf8mb4'true',_utf8mb4'1',_utf8mb4'0') else json_unquote(json_extract(nullif("meta",_utf8mb4''),'$.pageUrl')) collate utf8mb4_0900_bin end collate utf8mb4_0900_bin),_utf8mb4'A',_utf8mb4'a'),_utf8mb4'B',_utf8mb4'b'),_utf8mb4'C',_utf8mb4'c'),_utf8mb4'D',_utf8mb4'd'),_utf8mb4'E',_utf8mb4'e'),_utf8mb4'F',_utf8mb4'f'),_utf8mb4'G',_utf8mb4'g'),_utf8mb4'H',_utf8mb4'h'),_utf8mb4'I',_utf8mb4'i'),_utf8mb4'J',_utf8mb4'j'),_utf8mb4'K',_utf8mb4'k'),_utf8mb4'L',_utf8mb4'l'),_utf8mb4'M',_utf8mb4'm'),_utf8mb4'N',_utf8mb4'n'),_utf8mb4'O',_utf8mb4'o'),_utf8mb4'P',_utf8mb4'p'),_utf8mb4'Q',_utf8mb4'q'),_utf8mb4'R',_utf8mb4'r'),_utf8mb4'S',_utf8mb4's'),_utf8mb4'T',_utf8mb4't'),_utf8mb4'U',_utf8mb4'u'),_utf8mb4'V',_utf8mb4'v'),_utf8mb4'W',_utf8mb4'w'),_utf8mb4'X',_utf8mb4'x'),_utf8mb4'Y',_utf8mb4'y'),_utf8mb4'Z',_utf8mb4'z'),191)),"id","title"(191),"kind"),
+  key "sources_uri_browser" ((left(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace("uri",_utf8mb4'A',_utf8mb4'a'),_utf8mb4'B',_utf8mb4'b'),_utf8mb4'C',_utf8mb4'c'),_utf8mb4'D',_utf8mb4'd'),_utf8mb4'E',_utf8mb4'e'),_utf8mb4'F',_utf8mb4'f'),_utf8mb4'G',_utf8mb4'g'),_utf8mb4'H',_utf8mb4'h'),_utf8mb4'I',_utf8mb4'i'),_utf8mb4'J',_utf8mb4'j'),_utf8mb4'K',_utf8mb4'k'),_utf8mb4'L',_utf8mb4'l'),_utf8mb4'M',_utf8mb4'm'),_utf8mb4'N',_utf8mb4'n'),_utf8mb4'O',_utf8mb4'o'),_utf8mb4'P',_utf8mb4'p'),_utf8mb4'Q',_utf8mb4'q'),_utf8mb4'R',_utf8mb4'r'),_utf8mb4'S',_utf8mb4's'),_utf8mb4'T',_utf8mb4't'),_utf8mb4'U',_utf8mb4'u'),_utf8mb4'V',_utf8mb4'v'),_utf8mb4'W',_utf8mb4'w'),_utf8mb4'X',_utf8mb4'x'),_utf8mb4'Y',_utf8mb4'y'),_utf8mb4'Z',_utf8mb4'z'),191)),"id","title"(191),"kind"),
   key "sources_recent_in_space" ("space_id","updated_at" desc),
   key "sources_uri" ("uri"(191)),
   key "sources_agent_attention" ("space_id","attention_at"),
@@ -564,8 +564,8 @@ create table "chunks" (
   "text" longtext not null,
   "embedding" longblob,
   primary key ("id"),
-  key "chunks_unembedded" ("space_id"),
-  key "chunks_vector_space" ("space_id","id"),
+  key "chunks_unembedded" ((embedding is null),"space_id"),
+  key "chunks_vector_space" ((embedding is not null),"space_id","id"),
   key "chunks_text_head" ((char_length("text")),(substr("text", 1, 80))),
   key "chunks_source" ("source_id","ord"),
   foreign key ("source_id") references "sources" ("id") on update NO ACTION on delete CASCADE
@@ -2504,9 +2504,9 @@ create table "memories" (
   "rowid" bigint not null auto_increment unique,
   key "memories_visibility" ("visibility","space_id"),
   key "memories_run" ("run_id"),
-  key "memories_without_asks" ("space_id","valid_from","valid_to"),
-  key "memories_embedded" ("status","space_id"),
-  key "memories_unembedded" ("space_id"),
+  key "memories_without_asks" ("asks"(2),"status","space_id","valid_from","valid_to"),
+  key "memories_embedded" ((embedding is not null),"status","space_id"),
+  key "memories_unembedded" ((embedding is null),"space_id"),
   key "memories_folder" ("space_id","folder"),
   key "memories_review" ("reviewed_at","status"),
   key "memories_space" ("space_id","status"),
@@ -2938,7 +2938,7 @@ create table "pages" (
   key "pages_space_slug" ("space_id","slug"),
   key "pages_hash" ("id","hash"),
   key "pages_visibility" ("visibility","space_id"),
-  key "pages_without_asks" ("space_id"),
+  key "pages_without_asks" ("asks"(2),"space_id"),
   primary key ("id")
 ) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
 
@@ -3399,7 +3399,7 @@ create table "remote_recordings" (
   "created_at" varchar(40) not null,
   "finished_at" longtext,
   "rowid" bigint not null auto_increment unique,
-  key "remote_recordings_target" ("target"(191),"skill","created_at","user_id"),
+  key "remote_recordings_target" ((left(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace("target",_utf8mb4'A',_utf8mb4'a'),_utf8mb4'B',_utf8mb4'b'),_utf8mb4'C',_utf8mb4'c'),_utf8mb4'D',_utf8mb4'd'),_utf8mb4'E',_utf8mb4'e'),_utf8mb4'F',_utf8mb4'f'),_utf8mb4'G',_utf8mb4'g'),_utf8mb4'H',_utf8mb4'h'),_utf8mb4'I',_utf8mb4'i'),_utf8mb4'J',_utf8mb4'j'),_utf8mb4'K',_utf8mb4'k'),_utf8mb4'L',_utf8mb4'l'),_utf8mb4'M',_utf8mb4'm'),_utf8mb4'N',_utf8mb4'n'),_utf8mb4'O',_utf8mb4'o'),_utf8mb4'P',_utf8mb4'p'),_utf8mb4'Q',_utf8mb4'q'),_utf8mb4'R',_utf8mb4'r'),_utf8mb4'S',_utf8mb4's'),_utf8mb4'T',_utf8mb4't'),_utf8mb4'U',_utf8mb4'u'),_utf8mb4'V',_utf8mb4'v'),_utf8mb4'W',_utf8mb4'w'),_utf8mb4'X',_utf8mb4'x'),_utf8mb4'Y',_utf8mb4'y'),_utf8mb4'Z',_utf8mb4'z'),191)),"skill","created_at","user_id"),
   key "remote_recordings_user" ("user_id","created_at"),
   primary key ("id")
 ) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;

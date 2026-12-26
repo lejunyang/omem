@@ -3,6 +3,8 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, 
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
+import * as queries from "../../../../src/core/db.ts";
+import * as grants from "../../../../src/kernel/agent/credentials/browser/grants.ts";
 import { all, run } from "../../../../src/core/db.ts";
 import { createApiToken } from "../../../../src/core/users.ts";
 import { connectionSecrets, listConnections } from "../../../../src/kernel/identity/vault.ts";
@@ -363,13 +365,22 @@ it("登录排队时按该次请求拦截退出，即使插件再次重新登记"
   await startCredentialLogin(app, "ann", kind);
   undo.pop()!();
   await add({ ...def, provides: { backends: ["echo-b"] } });
+  // 卡在登记完这次登录、还没轮到执行插件的地方，等两次退出都查完再放行。
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const revoking = vi.spyOn(grants, "forgetBrowserLogin").mockImplementationOnce(() => gate);
   const queued = startCredentialLogin(app, "ann", kind);
-  undo.pop()!();
-  await add({ ...def, provides: { backends: ["echo-c"] } });
-  // Both DELETE calls inspect the pending request before it gets its turn in the queue.
-  const old = removeAccount(app, "ann", "echo-a"), pending = removeAccount(app, "ann", "echo-b");
-  await Promise.all([expect(old).rejects.toMatchObject({ status: 409 }), expect(pending).rejects.toMatchObject({ status: 409 }),
-    expect(queued).rejects.toThrow(/取消/)]);
+  try {
+    await until(() => revoking.mock.calls.length > 0);
+    undo.pop()!();
+    await add({ ...def, provides: { backends: ["echo-c"] } });
+    await Promise.all(["echo-a", "echo-b"].map(backend =>
+      expect(removeAccount(app, "ann", backend)).rejects.toMatchObject({ status: 409 })));
+  } finally {
+    revoking.mockRestore();
+    release();
+    await expect(queued).rejects.toThrow(/取消/);
+  }
 });
 
 posixIt("续签使用新的后端目录后，退出只清理两次实际供给的路径", async () => {
@@ -532,30 +543,33 @@ posixIt("总览和个人清单各查询一次持有，登录中的链接与验�
   await startCredentialLogin(app, "ann", "sample:pending");
   rmSync(accountHome(app, "bob"), { recursive: true });
   await run(app.db, "update credential_holds set expires_at=1 where user_id='ann' and kind=?", kind);
-  const queries = vi.spyOn(app.db, "prepare");
+  const many = vi.spyOn(queries, "all"), single = vi.spyOn(queries, "one");
   try {
     const own = await myCredentials(app, "ann");
     expect(own.credentials.map(c => c.state)).toEqual(["expired", "logging-in"]);
     expect(own.credentials[1]).toMatchObject({ url: "https://auth.example.test/pending", code: "DEMO" });
-    expect(queries.mock.calls).toHaveLength(3); // Caller profile, all holds, eligible candidates.
-    queries.mockClear();
+    expect([...many.mock.calls, ...single.mock.calls]).toHaveLength(3); // Caller profile, all holds, eligible candidates.
+    many.mockClear(); single.mockClear();
     const { people } = await allCredentials(app);
-    expect(queries.mock.calls).toHaveLength(1);
+    expect([...many.mock.calls, ...single.mock.calls]).toHaveLength(1);
     expect(people.map(p => p.credentials.map(c => c.state))).toEqual([["logging-in", "expired"], ["none"], ["unknown", "unknown"]]);
     for (const c of people.flatMap(p => p.credentials)) {
       expect(c).not.toHaveProperty("url");
       expect(c).not.toHaveProperty("code");
     }
   } finally {
-    queries.mockRestore();
+    many.mockRestore(); single.mockRestore();
     await logoutCredential(app, "ann", "sample:pending");
   }
 });
 
 posixIt("续签不响应取消也在两分钟内结束，不堵住退出", async () => {
-  await add({ provide: async () => {}, refresh: () => new Promise(() => {}) });
+  let begin!: () => void;
+  const started = new Promise<void>(resolve => { begin = resolve; });
+  await add({ provide: async () => {}, refresh: () => { begin(); return new Promise(() => {}); } });
   await startCredentialLogin(app, "ann", "sample:sso"); await until(async () => (await credentialHold(app, "ann", "sample:sso")).state === "logged-in");
   vi.useFakeTimers(); const job = refreshCredential(app, "ann", "sample:sso");
+  await started;
   await vi.advanceTimersByTimeAsync(120_001); await job;
   expect(await credentialHold(app, "ann", "sample:sso")).toMatchObject({ state: "logged-in", error: "正在重试续签：刷新访问令牌超时" });
   await logoutCredential(app, "ann", "sample:sso");

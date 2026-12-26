@@ -14,13 +14,13 @@ import { embedPending, embedQuery, resetEmbedder } from "../../../src/context/se
 
 it("kills a synchronous read on its deadline, keeps HTTP responsive, and restarts read-only", async () => {
   const app = await testApp();
-  const reader = new ReadProcess(dbBackend(app.db) === "postgres" ? JSON.stringify(databaseTarget(app)) : join(app.home, "omem.db"));
+  const reader = new ReadProcess(dbBackend(app.db) === "sqlite" ? join(app.home, "omem.db") : JSON.stringify(databaseTarget(app)));
   const server = await startServer(app, { port: 0, quiet: true });
   try {
     await reader.request({ op: "sql", sql: "select 1", params: [] });
     let ticks = 0;
     const timer = setInterval(() => ticks++, 5);
-    const slow = reader.request({ op: "sql", sql: "with recursive x(n) as (values(0) union all select n+1 from x where n < 1000000000) select sum(n) from x", params: [] }, 200);
+    const slow = reader.request({ op: "sql", sql: "with recursive x(n) as (select 1 union all select n+1 from x where n<1000) select max(a.n+b.n+c.n) slow_read from x a cross join x b cross join x c", params: [] }, 200);
     const failure = expect(slow).rejects.toMatchObject({ name: "SearchTimeout" });
     const queued = reader.request({ op: "sql", sql: "select 2", params: [] }, 20);
     await expect(queued).rejects.toMatchObject({ name: "SearchTimeout" });
@@ -33,7 +33,7 @@ it("kills a synchronous read on its deadline, keeps HTTP responsive, and restart
     expect(await one(app.db, "select count(*) n from spaces")).toMatchObject({ n: 1 });
     if (dbBackend(app.db) === "postgres") {
       // The killed read's query stops on the server too (statement_timeout), not only in the process.
-      const running = async () => (await one<{ n: number }>(app.db, "select count(*) n from pg_stat_activity where state = 'active' and query like '%1000000000%' and pid <> pg_backend_pid()"))!.n;
+      const running = async () => (await one<{ n: number }>(app.db, "select count(*) n from pg_stat_activity where state = 'active' and query like '%slow_read%' and pid <> pg_backend_pid()"))!.n;
       const until = Date.now() + 10_000;
       while (await running() > 0 && Date.now() < until) await new Promise(r => setTimeout(r, 200));
       expect(await running()).toBe(0);

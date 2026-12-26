@@ -1,10 +1,10 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { browserBridge } from "../../../../src/adapters/remote/bridge/browser-bridge.ts";
 import type { ToolContext } from "../../../../src/kernel/tools/context.ts";
-import { run } from "../../../../src/core/db.ts";
+import { one, run } from "../../../../src/core/db.ts";
 import { createApiToken, createUser } from "../../../../src/core/users.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
-import { testApp, rested } from "../../../helpers.ts";
+import { testApp, until } from "../../../helpers.ts";
 
 const info = { browserId: "home", name: "Chrome", version: "1", sites: ["example.test"], capabilities: ["bridge-v1:read"] };
 async function fixture() {
@@ -13,7 +13,9 @@ async function fixture() {
   const ctx: ToolContext = { userId: "owner", app, actor: "agent", runId: "r1", tools: null, spaces: null, spaceId: "personal" };
   const bridge = browserBridge(app);
   bridge.hello(info);
-  return { app, bridge, read: (tab: number) => bridge.send(ctx, "home", "read", {}, tab) };
+  const waitQueued = async (n: number) => expect(await until(async () =>
+    (await one<{ n: number }>(app.db, "select count(*) n from audit_events where action='browser.task'"))!.n === n)).toBe(true);
+  return { app, bridge, waitQueued, read: (tab: number) => bridge.send(ctx, "home", "read", {}, tab) };
 }
 afterEach(() => vi.useRealTimers());
 it("长轮询报告在场，25 秒返回，90 秒离线", async () => {
@@ -30,9 +32,9 @@ it("长轮询报告在场，25 秒返回，90 秒离线", async () => {
   await expect(bridge.poll("home", true)).rejects.toThrow("没连上");
 });
 it("各标签页独立领取，同页收到结果后才发下一项", async () => {
-  const { bridge, read } = await fixture();
+  const { bridge, read, waitQueued } = await fixture();
   const first = read(2), next = read(2), other = read(3);
-  await rested();
+  await waitQueued(3);
   const { tasks } = await bridge.poll("home", false);
   expect(tasks).toHaveLength(2);
   await bridge.result(tasks[0]!.taskId, { ok: true, result: { text: "页".repeat(100_000), data: "a".repeat(200_000), screenshot: "A".repeat(4 * 1024 * 1024 + 4) } });
@@ -44,10 +46,10 @@ it("各标签页独立领取，同页收到结果后才发下一项", async () =
   expect(await next).toEqual({ ok: false, error: "标签页已关闭" });
 });
 it.each(["cancelled", "done", "timeout"])("%s 撤销待领任务，通知已领取的任务停止", async status => {
-  const { bridge, read, app } = await fixture();
+  const { bridge, read, app, waitQueued } = await fixture();
   vi.useFakeTimers();
   const first = read(2), queued = read(2);
-  await rested();
+  await waitQueued(2);
   const task = (await bridge.poll("home", false)).tasks[0]!;
   if (status === "timeout") {
     await vi.advanceTimersByTimeAsync(120_000);

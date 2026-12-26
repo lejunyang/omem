@@ -91,9 +91,12 @@ async function manyOriginals(n: number) {
   const at = new Date().toISOString();
   const chunkOf = async (source: string) => (await one<{ id: number }>(app.db, "select id from chunks where source_id=?", source))!.id;
   await tx(app.db, async () => {
-    for (let i = 0; i < n; i++) {
-      await run(app.db, "insert into sources(id,space_id,kind,uri,title,hash,text,captured_at,updated_at) values(?,?,?,?,?,?,?,?,?)", `src-${i}`, "private-a", "note", `notes/${i}.md`, `笔记 ${i}`, `h${i}`, `第 ${i} 份笔记`, at, at);
-      await run(app.db, "insert into chunks(source_id,space_id,ord,kind,line_start,line_end,text,embedding) values(?,?,?,?,?,?,?,?)", `src-${i}`, "private-a", 0, "section", 1, 1, `第 ${i} 份笔记`, pack(new Float32Array(i === n - 1 ? [1, 0] : [0.1, 1])));
+    for (let start = 0; start < n; start += 100) {
+      const batch = Array.from({ length: Math.min(100, n - start) }, (_, offset) => start + offset);
+      await run(app.db, "insert into sources(id,space_id,kind,uri,title,hash,text,captured_at,updated_at) values " + batch.map(() => "(?,'private-a','note',?,?,?,?,?,?)").join(","),
+        ...batch.flatMap(i => [`src-${i}`, `notes/${i}.md`, `笔记 ${i}`, `h${i}`, `第 ${i} 份笔记`, at, at]));
+      await run(app.db, "insert into chunks(source_id,space_id,ord,kind,line_start,line_end,text,embedding) values " + batch.map(() => "(?,'private-a',0,'section',1,1,?,?)").join(","),
+        ...batch.flatMap(i => [`src-${i}`, `第 ${i} 份笔记`, pack(new Float32Array(i === n - 1 ? [1, 0] : [0.1, 1]))]));
     }
   });
   const team = await upsertSource(app, { spaceId: "team-shop", kind: "note", uri: "orders", title: "orders", text: "订单说明" });

@@ -9,7 +9,7 @@ import { allProfiles, configSchema, keyedModelEnv, keyedProfiles, providerFormat
 import { backendAvailable } from "../../../../src/kernel/agent/backends/availability.ts";
 import { backendHosts } from "../../../../src/kernel/agent/egress/egress-policy.ts";
 import { cachedProbe, probeProfile, saveProbe } from "../../../../src/loops/improve/probe.ts";
-import { testApp, readyHome } from "../../../helpers.ts";
+import { until, rested, testApp, readyHome } from "../../../helpers.ts";
 
 const servers: { close(): Promise<unknown> }[] = [];
 afterAll(async () => {
@@ -188,7 +188,8 @@ describe("API-key providers", () => {
       };
 
       const pending = tryBackendModel(probe, "test-key", fetcher, provider.kind, { app, provider });
-      await vi.advanceTimersByTimeAsync(0);
+      await until(() => sent.length === 1);
+      await rested();
       const first = { path: "/api/v3/chat/completions", at: 0 };
       expect(sent).toEqual([first]);
       expect(timeout.mock.calls).toEqual([[30_000]]);
@@ -198,6 +199,7 @@ describe("API-key providers", () => {
       expect(timeout.mock.calls).toEqual([[30_000]]);
 
       await vi.advanceTimersByTimeAsync(1);
+      await until(() => sent.length === 2);
       expect(sent).toEqual([first, { path: "/api/compatible/v1/messages", at: AI_MINUTE }]);
       expect(timeout.mock.calls).toEqual([[30_000], [30_000]]);
       expect(await pending).toMatchObject({ ok: true, served: "model-a" });

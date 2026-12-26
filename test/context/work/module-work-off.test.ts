@@ -240,7 +240,7 @@ it("关闭后经工具创建 Agent 工作会话和派活看板，HTTP 仍读工�
   await child(`
     import assert from "node:assert/strict";
     import "./src/main.ts";
-    import { openHome } from "./test/helpers.ts";
+    import { openHome, until } from "./test/helpers.ts";
     import { startServer } from "./src/app/http/server.ts";
     import { createRun, startWorker, stopWorker, waitForRun } from "./src/kernel/agent/run/runs.ts";
     import { releaseAll } from "./src/kernel/agent/session/sessions.ts";
@@ -277,6 +277,8 @@ it("关闭后经工具创建 Agent 工作会话和派活看板，HTTP 仍读工�
         const done = await waitForRun(app, id);
         assert.equal(done.status, "done", done.error);
       }
+      // 运行先结束，随后才把回执写回工作会话。
+      await until(async () => (await threadMessages(app, work.workConversationId)).some(m => m.role === "assistant"));
       const finished = (await http.inject("/api/agent-work/" + ask.id + "/board")).json();
       assert.ok(finished.tasks.every(t => t.status === "done"));
       assert.ok((await threadMessages(app, work.workConversationId)).some(m => m.role === "assistant"));

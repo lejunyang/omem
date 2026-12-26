@@ -96,7 +96,7 @@ describe("what somebody asked", () => {
     await pastAsk(app, "新规定是什么？", cite(late), { minutesAgo: 60 });
     await pastAsk(app, "能开发票吗？", `没有找到相关的记录。${cite(doc)}`, { minutesAgo: 60 });
     const wrong = await pastAsk(app, "能退现金吗？", cite(doc), { minutesAgo: 60 });
-    await run(app.db, "insert into feedback(channel, message_id, actor_id, emoji, polarity, run_id, on_bot, actor_kind, at) values('lark', 'm', 'owner', 'x', 'negative', ?, 1, 'user', ?)", wrong.runId, at(-59));
+    await run(app.db, "insert into feedback(id, channel, message_id, actor_id, emoji, polarity, run_id, on_bot, actor_kind, at) values('f1', 'lark', 'm', 'owner', 'x', 'negative', ?, 1, 'user', ?)", wrong.runId, at(-59));
     await pastAsk(app, "主管是谁？", `${cite(doc)}（mem:m12345678）`, { minutesAgo: 60 });
     await pastAsk(app, "那周末呢？", cite(doc), { minutesAgo: 50, conv: after.conv });
     await pastAsk(app, "你好", "你好。", { minutesAgo: 60 });

@@ -99,13 +99,13 @@ function checkCatalogue(mysql: Client, schema: CheckSchema) {
     "metric_points.dims", "mock_set_sites.host_pattern", "mock_set_sites.path_prefix", "operation_facts.op",
     "outlet_deliveries.ref", "owner_choices.target", "pair_notes.ref", "peer_grants.name",
     "platform_watches.target", "plugin_hook_deliveries.key", "plugin_hook_deliveries.name", "plugin_records.id",
-    "plugin_records.key", "pulled_repositories.checkout", "remote_recordings.target", "rules.name",
+    "plugin_records.key", "pulled_repositories.checkout", "rules.name",
     "sandbox_grants.path", "script_checks.args", "search_uses.text", "source_locations.uri",
     "source_reads.origin_key", "sources.origin_key", "sources.title", "sources.uri", "stored_file_refs.name",
     "stored_file_uploads.name", "symbols.name", "symbols.qname", "uidesign_briefs.title",
     "uidesign_checks.target", "uidesign_pairs.page", "uidesign_pairs.root",
   ];
-  expect(prefixes.sort()).toEqual(allowed.map(k => k + "\t191").sort());
+  expect(prefixes.sort()).toEqual([...allowed.map(k => k + "\t191"), "pages.asks\t2", "memories.asks\t2"].sort());
   for (const t of tables) {
     const meta = catalogue.find(m => m.name === t.name)!;
     expect(Object.keys(meta.maxLengths), t.name).toEqual(t.columns);
@@ -231,6 +231,10 @@ async function compareTriggers(mysql: Client, db: Db, schema: CheckSchema) {
     `update sources set meta='{"media":{"cover":"cover.png"}}' where id='source-a'`,
     `insert into lark_messages(message_id,chat_id,create_ms,source_id,resources)
       values('m','c',1,'source-a','{"image":{"file":"a.png"},"attachment":{"file":"b.txt","sourceId":"source-b"}}')`,
+  ] });
+  cases.push({ group: "附件引用", name: "消息移除最后一个附件", seed: cases[0].seed, tables: ["lark_messages", "stored_file_refs"], writes: [
+    `insert into lark_messages(message_id,chat_id,create_ms,source_id,resources) values('m','c',1,'source-a','[{"file":"a.png"}]')`,
+    `update lark_messages set resources='{}' where message_id='m'`,
   ] });
   const cascade = cases.find(c => c.group === "向量日志" && c.name === "级联删除与回滚")!;
   cases.push({ ...cascade, name: "级联删除保留向量日志", writes: cascade.writes.filter(s => !["begin","rollback"].includes(s)) });

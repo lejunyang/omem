@@ -17,7 +17,7 @@ import * as runner from "../../../../src/kernel/agent/run/runner.ts";
 import * as decision from "../../../../src/kernel/asks/decision.ts";
 import { decisionReport } from "../../../../src/kernel/asks/decision-log.ts";
 import { modelTask } from "../../../../src/kernel/modules/host.ts";
-import { testApp, testHome } from "../../../helpers.ts";
+import { rested, testApp, testHome } from "../../../helpers.ts";
 import { answers as answer, precheckIds } from "./precheck-model.ts";
 import { openBatch } from "./results/opened.ts";
 
@@ -416,6 +416,7 @@ it("队列每十分钟收到三行，停下来半小时才读一次，一直追�
   const tick = async (t: number) => {
     vi.setSystemTime(epoch + t * minute - 2000);
     await vi.advanceTimersByTimeAsync(2000);
+    await rested();
   };
   try {
     await startWorker(app);

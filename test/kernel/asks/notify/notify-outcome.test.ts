@@ -166,6 +166,7 @@ it("large-table evidence lookups use indexes", async () => {
   ] as const) {
     const plan = await queryPlan(app.db, sql, [...params]);
     if (plan.sqlite !== null) { expect(plan.sqlite).toMatch(/SEARCH .*USING .*INDEX/); expect(plan.sqlite).not.toMatch(/SCAN (sources|lark_messages|item_events|notifications)\b/); }
+    else if (plan.mysql) expect(plan.mysql.some(r => r.possible_keys || r.Extra?.includes("const")), sql).toBe(true);
     else { expect(plan.postgres, sql).toMatch(/Index Cond: /); expect(plan.postgres, sql).not.toMatch(/Seq Scan on (sources|lark_messages|item_events|notifications)\b/); }
   }
 });

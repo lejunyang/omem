@@ -13,7 +13,7 @@ import { registerPluginChannel } from "../../../../../src/kernel/modules/plugins
 import type { LoadedPlugin } from "../../../../../src/kernel/modules/plugins/registry.ts";
 import { all, run } from "../../../../../src/core/db.ts";
 import { createUser, linkIdentity } from "../../../../../src/core/users.ts";
-import { testApp, testLarkConfig } from "../../../../helpers.ts";
+import { rested, testApp, testLarkConfig } from "../../../../helpers.ts";
 
 describe("建议回退声明", async () => {
   const app = await testApp();
@@ -50,6 +50,7 @@ describe("建议回退声明", async () => {
       expect((await getAsk(a, ask.id)).shownAt).toBeNull();
       await vi.advanceTimersByTimeAsync(1);
     }
+    await rested();
     expect(show).toHaveBeenCalledExactlyOnceWith(a, expect.objectContaining({ id: ask.id }));
     expect((await getAsk(a, ask.id)).shownAt).not.toBeNull();
   };
@@ -98,6 +99,7 @@ describe("建议回退声明", async () => {
     await showSuggestions(app, ask.runId!);
     expect(show).toHaveBeenCalledOnce();
     await vi.advanceTimersByTimeAsync(LARK_SUGGESTION_FALLBACK_MS);
+    await rested();
     expect(show).toHaveBeenCalledOnce();
   });
 });
@@ -285,8 +287,9 @@ describe("飞书的网页文字回退", () => {
           "https://applink.feishu.cn/client/web_app/open?appId=cli_test&mode=sidebar&lk_target_url=https%3A%2F%2Fomem.example.test%2Flark%2F%23%2Fui%2Fview1",
         ]
       `);
-      expect(await all<{ text: string; meta: string }>(app.db, "select text, meta from messages where conversation_id=?", gone.id))
-        .toMatchObject([{ text: "[在网页上查看](https://omem.example.test/#/ui/view1)", meta: expect.stringContaining('"fallback":"owner-chat"') }]);
+      const messages = await all<{ text: string; meta: string }>(app.db, "select text, meta from messages where conversation_id=?", gone.id);
+      expect(messages.map(m => ({ text: m.text, meta: JSON.parse(m.meta) })))
+        .toMatchObject([{ text: "[在网页上查看](https://omem.example.test/#/ui/view1)", meta: { fallback: "owner-chat" } }]);
 
       inst.workLink = undefined;
       post.mockClear();

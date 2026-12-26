@@ -7,7 +7,7 @@ import { moveSource } from "../../../src/context/sources/intake/archive.ts";
 import { nearestLevel, nodeLevels, setAttention, setNodeLevel, type Level, type SetBy } from "../../../src/context/sources/intake/attention.ts";
 import { buildCatalog, catalog, catalogStats, chainOf, wikiNodesChanged, type Catalog } from "../../../src/context/sources/catalog.ts";
 import { appendToSource, deleteSource, upsertSource } from "../../../src/context/sources/store.ts";
-import { testApp } from "../../helpers.ts";
+import { advanceAndWait, testApp } from "../../helpers.ts";
 
 // Minutes of synchronous work in one file: the loop is let go between tests, or the runner takes the worker for lost.
 afterEach(async () => { vi.useRealTimers(); await new Promise<void>((done) => setImmediate(done)); });
@@ -210,7 +210,7 @@ describe("the cached tree takes source changes in place, exactly as building it 
       const before = catalogStats();
       for (let step = 0; step < 200; step++) {
         await r.pick(ops)();
-        await vi.advanceTimersByTimeAsync(3500);
+        await advanceAndWait(3000, 500);
         const kept = new Map(await seqMap(spaces, async (s) => [s, await catalog(app, s)]));
         // The trees to compare with read the knowledge-base nodes from the table, not the nodes kept in memory.
         wikiNodesChanged(app);
@@ -273,7 +273,7 @@ describe("source changes that do not need the whole tree", () => {
     const builds = catalogStats().builds;
     for (let i = 0; i < 20; i++) await upsertSource(app, { ...chat, text: `第一行\n新的一行 ${i}` });
     const month = (await upsertSource(app, { ...chat, uri: "lark:oc_n@2026-08", title: "通知群（2026-08 历史）", text: "更早的", meta: { ...chat.meta, month: "2026-08" } })).id;
-    await vi.advanceTimersByTimeAsync(4000);
+    await advanceAndWait(4000);
     expect(await catalog(app, "proj")).toBe(cat);
     expect(catalogStats().builds).toBe(builds);
     expect(chainOf(cat, month)).toEqual(["chat:group", "chat:oc_n", `src:${month}`]);
@@ -431,7 +431,7 @@ describe("knowledge-base pages are patched in place where the build order allows
     expect(await all(app.db, "select node_level from sources where id = ?", copy)).toEqual([{ node_level: "ignore" }]);
     const tree = await catalog(app, "proj");
     await deleteSource(app, first);
-    await vi.advanceTimersByTimeAsync(4000);
+    await advanceAndWait(4000);
     expect(await catalog(app, "proj")).toBe(tree);
     expect(chainOf(await catalog(app, "proj"), copy).at(-1)).toBe("wn:w3");
     expect(await all(app.db, "select node_level from sources where id = ?", copy)).toEqual([{ node_level: null }]);

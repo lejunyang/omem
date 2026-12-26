@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { testApp } from "../../helpers.ts";
+import { advanceAndWait, testApp } from "../../helpers.ts";
 import { all, exec } from "../../../src/core/db.ts";
 import { addPoints, applyVerdicts, BAD_HOURS, ensureHealthMetrics, GOOD_HOURS, healthLines, healthReport, healthSeries, judgeHours, sourceLabel, startHealth } from "../../../src/kernel/base/diagnostics/health.ts";
 import { resetLoopStats, startLoopMonitor, stopLoopMonitor, timed } from "../../../src/kernel/base/diagnostics/loop-monitor.ts";
@@ -61,7 +61,7 @@ it("keeps hourly points for three months and daily ones for good", async () => {
   const stop = await startHealth(app, { now: () => t });
   try {
     t = T0 + 60_000;
-    await vi.advanceTimersByTimeAsync(60_000);
+    await advanceAndWait(60_000);
     const left = await all<{ at: string; value: number }>(app.db, "select at, value from metric_points where metric_id = 'omem.health.memory' and value in (80, 100) order by at");
     expect(left.filter((p) => p.at.length > 10).map((p) => p.value)).toEqual([80]);
     expect(left.filter((p) => p.at.length === 10).map((p) => p.value)).toEqual([100, 80]);
@@ -138,7 +138,7 @@ it("keeps the numbers as the service runs: stalls under their source, in the hou
     await timed("定时：示例", () => { const end = performance.now() + 350; while (performance.now() < end); });
     await new Promise((r) => setTimeout(r, 250));
     vi.setSystemTime(Date.parse("2026-12-02T10:01:00Z"));
-    await vi.advanceTimersByTimeAsync(60_000);
+    await advanceAndWait(60_000);
     const report = await healthReport(app, Date.parse("2026-12-02T10:05:00Z"));
     const nine = report.hours.find((h) => h.at === "2026-12-02T09:00:00.000Z")!;
     expect(nine.stalls).toBe(1);
