@@ -10,7 +10,7 @@ import { citationUrl } from "../../channels/citations.ts";
 import { canReadRun } from "../../identity/permissions.ts";
 import { audit } from "../../identity/permissions.ts";
 import { addRunEvent } from "../run/runs.ts";
-import { createAsk, type Ask } from "../../asks/asks.ts";
+import { createAsk, getAsk, type Ask } from "../../asks/asks.ts";
 import type { ToolContext } from "../../tools/context.ts";
 import { commandLine, fence, type Approver, type Remember, withEntry, rememberLabel } from "./policy.ts";
 
@@ -154,6 +154,23 @@ export function waitDecision(id: string, ms: number, signal?: AbortSignal): Prom
     if (signal?.aborted) abort();
     else signal?.addEventListener("abort",abort,{once:true});
   });
+}
+
+/**
+ * The answer to a command's card, whether it is there already or still to come; null when it did not come in time.
+ * It starts to wait before it reads: an answer given while the card is being read is not missed. An answered card
+ * counts once its handler has written down what was granted, which is a moment after its status says so.
+ */
+export async function answerOf(app: App, id: string, ms: number, signal?: AbortSignal): Promise<Ask | null> {
+  const stop = new AbortController();
+  const answer = waitDecision(id, ms, signal ? AbortSignal.any([signal, stop.signal]) : stop.signal);
+  try {
+    const ask = await getAsk(app, id);
+    if (ask.status === "pending") return await answer;
+    const c = await contextOf(app, id);
+    const written = ask.status !== "answered" || !c.ruleId || !!c.grantUntil || !ask.approved && !c.pre;
+    return written ? ask : await answer;
+  } finally { stop.abort(); }
 }
 
 export async function record(app: App, runId: string | null, actor: string, action: string, c: { command: string; args: string[]; cwd: string; approver?: string; result: string; rule?: number; askId?: string; argsHash?: string }) {
