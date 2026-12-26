@@ -72,7 +72,7 @@
 ## 检查记录和问题清单：`uidesign_check`、`uidesign_findings`
 <!-- groups: uidesign -->
 
-每次检查（交付时的源码检查、`uidesign_lint(save: true)`、页面检查）都存一条记录，问题逐条带状态：`open`（待处理）、`fixed`（改好了）、`ignored`（不用改）。同一个对象再查时，忽略过的问题仍是忽略（按问题 id，行号挪了按规则、文件和值认），不用重复处理。
+每次检查（交付时的源码检查、`uidesign_lint(save: true)`、页面检查）都存一条记录，问题逐条带状态：`open`（待处理）、`fixed`（改好了）、`ignored`（不用改）。在同一空间重查同一个对象时，沿用上次忽略的问题和备注。先按问题 id 匹配，行号挪了就看规则、文件和值。
 
 - `uidesign_check(probe, target?, baseline?, pairs?, rules?, spec?)`：对一个页面快照跑页面检查，存成一次检查，返回问题清单和检查 id。`probe` 是页面快照的句柄。`target` 给这次检查的对象起名（哪个页面、哪个场景），再查同一个对象时按它沿用忽略过的问题；不给时用页面地址和场景。给了 `baseline` 时再做一次对照检查，见下一节；`rules: false` 只做对照。空间有几份规范时按快照的页面地址和视口宽度选，第一行写“用的是…规范 X”；`spec` 指定其中一份（不是这个空间能用的会报错并列出可选的）。
 - `uidesign_findings`：

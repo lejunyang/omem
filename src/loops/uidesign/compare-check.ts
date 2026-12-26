@@ -261,7 +261,7 @@ export async function compareAndRecord(app: App, c: CompareInput): Promise<Compa
     throw new HttpError(400, `没法对照：${(e as Error).message}`);
   }
   if (!c.spec) notes.push("这个空间没有设计规范：按默认容差比，组件的样式覆盖都不算预期内");
-  const findings = await carryStatus(app, c.target, "compare", result.findings);
+  const findings = await carryStatus(app, c.spaceId, c.target, "compare", result.findings);
   const open = findings.filter((f) => f.status === "open");
   const more = Object.values(result.more).reduce((n, x) => n + x, 0);
   const head = compareText(result, { perRule: 0 }).split("\n")[0];

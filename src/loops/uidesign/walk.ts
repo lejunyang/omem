@@ -284,7 +284,7 @@ export async function walkPage(app: App, userId: string, input: WalkInput): Prom
   const probeId = saveProbe(app, null, probe, space.id);
   const base = { spaceId: space.id, runId: null, target, scene: where.scene, probeId, spec: which.name, by: userId };
   const r = checkProbe(probe, spec);
-  const findings = await carryStatus(app, target, "page", r.findings);
+  const findings = await carryStatus(app, space.id, target, "page", r.findings);
   const open = findings.filter((f) => f.status === "open");
   const more = Object.values(r.more).reduce((n, x) => n + x, 0);
   const page = await recordCheck(app, {

@@ -71,7 +71,7 @@ def({
     for (const r of out.roots) {
       if (!r.result) continue;
       const target = `${workId ? `work:${workId}` : `run:${ctx.runId}`}${out.roots.length > 1 ? `@${r.space}` : ""}`;
-      const findings = await checks.carryStatus(ctx.app, target, "source", r.result.findings);
+      const findings = await checks.carryStatus(ctx.app, r.space, target, "source", r.result.findings);
       const open = findings.filter((f) => f.status === "open");
       const c = await checks.recordCheck(ctx.app, {
         spaceId: r.space, runId: ctx.runId, workId, kind: "source", target, spec: r.spec || null, by: ctx.userId, findings,
@@ -134,7 +134,7 @@ def({
       else {
         const { checkProbe } = await import("../check/page-rules.ts");
         const r = checkProbe(probe, spec);
-        const findings = await checks.carryStatus(ctx.app, target, "page", r.findings);
+        const findings = await checks.carryStatus(ctx.app, id, target, "page", r.findings);
         const open = findings.filter((f) => f.status === "open");
         const more = Object.values(r.more).reduce((n, x) => n + x, 0);
         const c = await checks.recordCheck(ctx.app, {

@@ -85,6 +85,23 @@ describe("走查这一页：POST /api/uidesign/walk", () => {
     expect(again.page.summary.ignored).toBe(1);
   });
 
+  it("同一页在两个空间各自走查，忽略和备注只留在原空间", async () => {
+    await createSpace(app, { id: "shop-next", name: "新版商城" });
+    await updateSpace(app, "shop-next", { settings: { uidesign: { spec: "example-shop" } } });
+    const url = "https://shop.example.test/refund/3";
+    const checkIn = async (space: string, user = OWNER) => (await post({ url, space, probe: collected(ROOT, url) }, user)).body as Done;
+    const first = await checkIn("shop-next");
+    const color = first.findings.find((f) => f.rule === "token-color")!;
+    const { updateFindings } = await import("../../../src/loops/uidesign/checks.ts");
+    await updateFindings(app, { userId: OWNER, runId: null, conversationId: null }, null, [{ id: color.id, status: "ignored", note: "新版品牌色" }]);
+    const other = await checkIn("shop", "lin");
+    expect(other.findings.find((f) => f.rule === "token-color")).toMatchObject({ status: "open" });
+    expect(other.page.summary.ignored).toBe(0);
+    const again = await checkIn("shop-next");
+    expect(again.findings.find((f) => f.rule === "token-color")).toMatchObject({ status: "ignored", note: "新版品牌色" });
+    expect((await listChecks(app, null, { target: url, space: "shop" })).map((c) => c.id)).toEqual([other.page.id]);
+  });
+
   it("没有规范、规范读不了、找不到空间时说清楚；指定的空间要能读", async () => {
     expect((await post({ url: "https://plain.example.test/a" })).body).toMatchObject({ state: "no-spec", space: { id: "plain" }, message: expect.stringContaining("还没有设计规范") });
     expect((await post({ url: "https://other.example.test/a", space: "bad" })).body).toMatchObject({ state: "bad-spec", spec: "broken" });
