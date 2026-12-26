@@ -1,6 +1,7 @@
 import { seqFlatMap, seqMap } from "../../../../src/core/seq.ts";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { testApp } from "../../../helpers.ts";
+import * as db from "../../../../src/core/db.ts";
 import { one, run, tx } from "../../../../src/core/db.ts";
 import { createSpace, updateSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createUser, personalSpaceId } from "../../../../src/core/users.ts";
@@ -46,8 +47,12 @@ async function share(app: App, uri: string, title: string): Promise<{ p: Proposa
   return { p, sourceId: s.id };
 }
 
-const insert = (app: App, table: string, row: Row) =>
-  run(app.db, `insert into ${table}(${Object.keys(row).join(",")}) values(${Object.keys(row).map(() => "?").join(",")})`, ...Object.values(row) as string[]);
+function insert(app: App, table: string, ...rows: Row[]) {
+  const columns = Object.keys(rows[0]);
+  const marks = `(${columns.map(() => "?").join(",")})`;
+  return run(app.db, `insert into ${table}(${columns.join(",")}) values${rows.map(() => marks).join(",")}`,
+    ...rows.flatMap(row => columns.map(c => row[c])) as string[]);
+}
 
 /**
  * `count` more adopted shares cloned from one real share, each with its own restricted original
@@ -58,25 +63,26 @@ async function hiddenShares(app: App, template: { p: Proposal; sourceId: string 
   const entry = (await one<Row>(app.db, "select * from source_entries where id=?", template.p.resultRefs[0].slice(4)))!;
   const proposal = (await one<Row>(app.db, "select * from proposals where kind=? and id=?", kind.id, template.p.ref.id))!;
   await tx(app.db, async () => {
-    for (let i = 0; i < count; i++) {
-      const sid = `s_hidden_${from + i}`, eid = `se_hidden_${from + i}`;
-      await insert(app, "sources", { ...source, id: sid, uri: `chat:hidden/${from + i}`, visibility: "restricted" });
-      await insert(app, "source_viewers", { source_id: sid, user_id: "peer", evidence: "granted", at: at(0) });
-      await insert(app, "source_entries", { ...entry, id: eid, source_id: sid });
-      await insert(app, "proposals", { ...proposal, id: `p_hidden_${from + i}`, result_refs: JSON.stringify([`src:${eid}`]), created_at: at(from + i) });
+    for (let i = 0; i < count; i += 50) {
+      const batch = Array.from({ length: Math.min(50, count - i) }, (_, j) => from + i + j);
+      await insert(app, "sources", ...batch.map(n => ({ ...source, id: `s_hidden_${n}`, uri: `chat:hidden/${n}`, visibility: "restricted" })));
+      await insert(app, "source_viewers", ...batch.map(n => ({ source_id: `s_hidden_${n}`, user_id: "peer", evidence: "granted", at: at(0) })));
+      await insert(app, "source_entries", ...batch.map(n => ({ ...entry, id: `se_hidden_${n}`, source_id: `s_hidden_${n}` })));
+      await insert(app, "proposals", ...batch.map(n => ({ ...proposal, id: `p_hidden_${n}`, result_refs: JSON.stringify([`src:se_hidden_${n}`]), created_at: at(n) })));
     }
   });
 }
 
 const setCreated = (app: App, p: Proposal, n: number) => run(app.db, "update proposals set created_at=? where kind=? and id=?", at(n), p.ref.kind, p.ref.id);
 
-/** Every SQL statement prepared while `fn` runs (each `all` / `one` prepares once). */
+/** 在翻译前统计查询，三种数据库走同一入口。 */
 async function counted<T>(app: App, fn: () => Promise<T>): Promise<{ value: T; sql: string[] }> {
-  const sql: string[] = [];
-  const db = app.db as unknown as { prepare: (s: string) => unknown };
-  const prepare = db.prepare;
-  db.prepare = (s: string) => { sql.push(s.replace(/\s+/g, " ")); return prepare.call(db, s); };
-  try { return { value: await fn(), sql }; } finally { db.prepare = prepare; }
+  const many = vi.spyOn(db, "all"), single = vi.spyOn(db, "one");
+  try {
+    const value = await fn();
+    const sql = [...many.mock.calls, ...single.mock.calls].filter(([target]) => target === app.db).map(([, s]) => s.replace(/\s+/g, " "));
+    return { value, sql };
+  } finally { many.mockRestore(); single.mockRestore(); }
 }
 
 /** What the share kind's `visibleTo` is handed, batch by batch, while `fn` runs. */

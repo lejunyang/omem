@@ -15,6 +15,7 @@ import { sandboxSupport, setSandboxSupportForTests } from "../../../../src/kerne
 import { prepareRun, sandboxKind } from "../../../../src/kernel/agent/run/runner.ts";
 import { sandboxPlan, withSandboxPlan } from "../../../../src/kernel/agent/run/prepare.ts";
 import { revokeToolToken } from "../../../../src/agents/tools.ts";
+import * as db from "../../../../src/core/db.ts";
 import { run } from "../../../../src/core/db.ts";
 import { createUser, createApiToken } from "../../../../src/core/users.ts";
 import { setRoleFullAccess } from "../../../../src/kernel/agent/prompt/builtin-roles.ts";
@@ -22,8 +23,8 @@ import { agentSpecSchema, saveAgentSpec } from "../../../../src/kernel/agent/pro
 import { withPinnedBinds } from "../../../../src/kernel/agent/sandbox/bwrap-spawn.ts";
 import { launch } from "../../../../src/kernel/agent/host/spawn.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
-import { pgMode, testApp } from "../../../helpers.ts";
-import { postgresPlan } from "../../../db-backends.ts";
+import { testApp } from "../../../helpers.ts";
+import { mysqlPlan, postgresPlan, sqlitePlan } from "../../../db-backends.ts";
 import { keyedHome, useKeyHome, withKeyedUser } from "../../../../src/kernel/agent/ai/ai-keys.ts";
 
 afterEach(() => { vi.unstubAllEnvs(); setSandboxSupportForTests(undefined); });
@@ -72,13 +73,7 @@ it("沙箱状态只给本人主目录与完全访问授权清单，规则查询�
   await run(app.db, `insert into rules(id,name,description,trigger,actions,created_by,created_at,updated_at)
     values('grant','完全访问规则','','{}',?,'user','0','0'),('plain','普通规则','','{}','[]','user','0','0')`,
     JSON.stringify([{type:"agent",spec:"assistant",fullAccess:true}],null,2));
-  const plans: string[]=[];
-  const prepare=app.db.prepare.bind(app.db);
-  vi.spyOn(app.db,"prepare").mockImplementation(sql => {
-    // PostgreSQL: the statement itself; its plan is checked below, outside this spy.
-    if(sql.includes("rules_full_access")) plans.push(...(pgMode ? [sql] : prepare("explain query plan " + sql).all().map(r=>String(r.detail))));
-    return prepare(sql);
-  });
+  const queries = vi.spyOn(db, "all");
   const server=await startServer(app,{port:0,quiet:true});
   try {
     const status=(await server.inject("/api/security/sandbox")).json();
@@ -86,20 +81,22 @@ it("沙箱状态只给本人主目录与完全访问授权清单，规则查询�
     expect(status.fullAccessGrants.roles).toContainEqual({id:"assistant",name:expect.any(String)});
     expect(status.fullAccessGrants.profiles).toEqual([{id:"inspect",name:"inspect"}]);
     expect(status.fullAccessGrants.rules).toEqual([{id:"grant",name:"完全访问规则"}]);
-    expect(plans.some(p=>p.includes("rules_full_access"))).toBe(true);
-    if (pgMode) {
-      vi.mocked(app.db.prepare).mockRestore();
-      // The partial index's predicate is the whole filter: it is walked, the table is not.
-      const pg = (await postgresPlan(app.db, plans[0], [], ["rules_full_access"]))!;
+    const [, sql] = queries.mock.calls.find(([, s]) => s.includes("rules_full_access"))!;
+    const sqlite = await sqlitePlan(app.db, sql);
+    if (sqlite) expect(sqlite.some(p => p.includes("rules_full_access"))).toBe(true);
+    const pg = await postgresPlan(app.db, sql, [], ["rules_full_access"]);
+    if (pg) {
       expect(pg).toContain("rules_full_access"); expect(pg).not.toMatch(/Seq Scan on rules\b/);
     }
+    const mysql = await mysqlPlan(app.db, sql);
+    if (mysql) expect(mysql.find(r => r.table === "rules")?.key, JSON.stringify(mysql)).toBe("rules_full_access");
     await createUser(app,{id:"viewer",name:"查看成员",role:"admin"});
     const headers = { authorization: `Bearer ${await createApiToken(app, "viewer")}` };
     expect((await server.inject({ url: "/api/security/sandbox", headers })).statusCode).toBe(403);
     const url = "/api/security/sandbox/layers/owner";
     expect((await server.inject({ method: "DELETE", url, headers })).statusCode).toBe(403);
     expect((await server.inject({ method: "DELETE", url })).statusCode).toBe(200);
-  } finally {await server.close();app.db.close();rmSync(app.home,{recursive:true,force:true});rmSync(home,{recursive:true,force:true});}
+  } finally {queries.mockRestore();await server.close();app.db.close();rmSync(app.home,{recursive:true,force:true});rmSync(home,{recursive:true,force:true});}
 });
 
 it.skipIf(process.platform === "win32")("opens a keyed Codex's config directory in the data directory, a member's own", async () => {
