@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { scoreSentences, type Samples } from "../../../../scripts/eval/capture-sentences.ts";
 import type { App } from "../../../../src/core/app.ts";
+import { decisionOn } from "../../../../src/kernel/identity/capture/checks.ts";
+import { judgeWhole, outdated } from "../../../../src/kernel/identity/capture/judge.ts";
 import { captureBook, saveCaptureRule, type CaptureCondition } from "../../../../src/kernel/identity/capture/rules.ts";
 import { testApp } from "../../../helpers.ts";
 import { fakeJudge } from "./fake-judge.ts";
@@ -52,4 +54,35 @@ it("只问还会改变结果的：前面的规则已经定了、结果一样的�
   // 最后剩下的那条说的和默认一样：问了也不改变什么。
   expect(open({ said: new Map([["乙", false], ["丙", false]]) })).toEqual([]);
   expect(open({ said: new Map([["乙", false], ["丙", false]]) }, "store")).toEqual(["甲"]);
+});
+
+it("整份材料先看本人再看全局，给类型选过处理方式就只看本人", async () => {
+  const conditions = (value: string): CaptureCondition => ({ all: [
+    { field: "kind", op: "in", value: ["doc", "event", "meeting"] },
+    { field: "about", op: "equals", value },
+  ] });
+  const global = await saveCaptureRule(app, "owner", { name: "面试", conditions: conditions("讲面试的"), collect: "skip" }, undefined, true);
+  await saveCaptureRule(app, "owner", { name: "停用", conditions: conditions("讲薪酬的"), collect: "skip", enabled: false }, undefined, true);
+  const own = await saveCaptureRule(app, "owner", { name: "培训", conditions: conditions("讲培训的"), collect: "store" });
+  const book = await captureBook(app, "owner", "lark");
+  expect([...book.sentences.keys()]).toEqual([own.id, global.id]);
+  for (const kind of ["doc", "event", "meeting"] as const) {
+    expect(book.open("collect", { kind }, "ingest").map((s) => s.rule)).toEqual([own.id, global.id]);
+    expect(book.open("collect", { kind }, { own: "ingest" }).map((s) => s.rule)).toEqual([own.id]);
+    expect(book.open("collect", { kind, said: new Map([["讲培训的", true]]) }, "ingest")).toEqual([]);
+  }
+});
+
+it("全局句子没判准，句子没改就沿用记录，改了才重判", async () => {
+  model = fakeJudge(app, () => 0.5);
+  const conditions = (value: string): CaptureCondition => ({ all: [{ field: "kind", op: "equals", value: "event" }, { field: "about", op: "equals", value }] });
+  const { id } = await saveCaptureRule(app, "owner", { name: "面试", conditions: conditions("面试安排"), collect: "skip" }, undefined, true);
+  const about = { channel: "lark", kind: "event", target: "lark:calendar:e1" };
+  const book = await captureBook(app, "owner", "lark");
+  expect(await judgeWhole(app, { userId: "owner", kind: "event", about, title: "项目 A", text: "安排时间", space: "personal", team: false, book, facts: { kind: "event" }, collect: "ingest", scope: "mine" })).toEqual({ open: true });
+  const [check] = (await decisionOn(app, { ...about, userId: "owner" }))!.checks;
+  expect(check).toMatchObject({ rule: id, result: "doubt" });
+  expect(await outdated(app, "owner", check)).toBe(false);
+  await saveCaptureRule(app, "owner", { conditions: conditions("面试或绩效沟通") }, id, true);
+  expect(await outdated(app, "owner", check)).toBe(true);
 });

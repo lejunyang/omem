@@ -189,7 +189,7 @@ async function captureChat(app: App, chat: LarkChat, c: CaptureCtx) {
     const heard = await hear(app, { userId, chatId: chat.chatId, name: chat.name, does: his, space: async () => (await his.place()).spaceId, messages: wanted }).catch(unlessHeld);
     if (!heard) return 0;
     // What only a sentence of his could have kept, and did not.
-    const messages = his.book.sentences.size ? await seqFilter(heard.messages, async (m) => (await his.of(m)).value !== "skip") : heard.messages, does = { ...his, ...(heard.scope ? his.lean(heard.scope) : {}) };
+    const messages = his.book.chatSentences ? await seqFilter(heard.messages, async (m) => (await his.of(m)).value !== "skip") : heard.messages, does = { ...his, ...(heard.scope ? his.lean(heard.scope) : {}) };
     const involved = involves(messages, owner, involvedThreads);
     // The chat cursor follows the listing itself; nested replies can be newer than hosts not fetched yet.
     const commitCursors = async () => {

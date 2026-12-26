@@ -6,7 +6,7 @@ import { channelMaterialsOf } from "../../../kernel/channels/material-points.ts"
 import { correct, decisionOn, noteChecks, openIn, type Check, type Waiting } from "../../../kernel/identity/capture/checks.ts";
 import { forget } from "../../../kernel/identity/capture/judge.ts";
 import { labelsOf, UNJUDGED } from "../../../kernel/identity/capture/labels.ts";
-import { captureRules, meansFit, sentenceOf, type CaptureRule } from "../../../kernel/identity/capture/rules.ts";
+import { captureRuleById, meansFit, sentenceOf, type CaptureRule } from "../../../kernel/identity/capture/rules.ts";
 import { audit } from "../../../kernel/identity/permissions.ts";
 import { changeRange } from "../../shared/range.ts";
 import { getSource } from "../store.ts";
@@ -71,7 +71,7 @@ const NOT_KEPT: Check["result"][] = ["skip", "held", "out"], OPEN: Check["result
 /** Their own word on one a model judged. `applies`: whether the rule is for it; `wrong`: the model had said otherwise. `gone`: it was not kept, and cannot be read any more. */
 export async function sayApplies(app: App, userId: string, what: { channel: string; kind: string; target: string; messageId: string; rule: string }, applies: boolean): Promise<{ gone: boolean; wrong: boolean }> {
   const about = { userId, channel: what.channel, kind: what.kind, target: what.target, messageId: what.messageId };
-  const row = await decisionOn(app, about), c = row?.checks.find((x) => x.rule === what.rule), rule = (await captureRules(app, userId)).find((r) => r.id === what.rule);
+  const row = await decisionOn(app, about), c = row?.checks.find((x) => x.rule === what.rule), rule = await captureRuleById(app, userId, what.rule);
   if (!row || !c) throw new HttpError(404, "没有这条记录，或它已经过了 90 天");
   if (!rule || !sentenceOf(rule.conditions)) throw new HttpError(409, "那条规则已经改掉或删掉了，按现在的规则来就行");
   const open = OPEN.includes(c.result), was = NOT_KEPT.includes(c.result), wrong = !open && !applies;
