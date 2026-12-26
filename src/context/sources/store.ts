@@ -172,8 +172,10 @@ export function upsertSource(app: App, input: UpsertInput): UpsertResult {
   const blocked = collected && (!existing || !!existing.deleted_at)
     && materialBlock(app, { spaceId: input.spaceId, userId: input.captureUserId ?? capturer(input) }, { uri: input.uri, originKey: originKeyOf(input) });
   if (blocked) return { id: existing?.id ?? blocked.sourceId, status: "unchanged" };
-  const parsed = input.meta?.parser || (existing && JSON.parse(existing.meta || "{}").parser);
-  const sameFormat = !parsed || (!!existing && sameJson(json(existing.meta, {}), input.meta ?? {}) && existing.title === input.title && existing.mime === (input.mime ?? null));
+  // 看过哪些段落（guard.ts）跟着这份材料走，改了哪段再看哪段。
+  const { guard, ...was } = json<Record<string, unknown>>(existing?.meta ?? "", {}), meta = { ...input.meta, ...(guard ? { guard } : {}) };
+  const parsed = input.meta?.parser || was.parser;
+  const sameFormat = !parsed || (!!existing && sameJson(was, input.meta ?? {}) && existing.title === input.title && existing.mime === (input.mime ?? null));
   if (existing && existing.hash === hash && !existing.deleted_at && sameFormat) {
     if (prepared) finishArchive(app, existing.id, prepared);
     return { id: existing.id, status: "unchanged" };
@@ -201,7 +203,7 @@ export function upsertSource(app: App, input: UpsertInput): UpsertResult {
         input.mime ?? null,
         hash,
         text,
-        JSON.stringify(input.meta ?? {}),
+        JSON.stringify(meta),
         at,
         originKeyOf(input),
         id,

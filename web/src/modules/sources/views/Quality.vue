@@ -7,10 +7,10 @@ import RichText from "../../../ui/RichText.vue";
 import HelpText from "../../../ui/HelpText.vue";
 import { fmtTime, runKindLabel } from "../../../store";
 
-type Finding = { kind: string; quote: string; problem: string; basis: string; fix?: string };
+type Finding = { kind: string; impact?: string; quote: string; problem: string; basis: string; fix?: string };
 type Audit = { category?: string; suggestedLevel?: string; reviewReason?: string; id: string; at: string; spaceId: string; target: string; title?: string; pipeline: string; writerAi: string; checkerAi: string; writerAiLabel: string; checkerAiLabel: string; verdict: string; why: string; findings: Finding[]; fixRun: string | null; auditRun: string | null };
 type Pipeline = { pipeline: string; audited: number; ok: number; style: number; wrong: number; unchecked: number; accuracy: number | null; flagged: boolean };
-type Overview = { settings: { days: number }; pipelines: Pipeline[]; recent: Audit[]; waiting: number };
+type Overview = { settings: { days: number }; pipelines: Pipeline[]; random?: { judged: number; wrong: number }; recent: Audit[]; waiting: number };
 const data = ref<Overview>();
 const error = ref("");
 const busy = ref(false);
@@ -19,7 +19,8 @@ const notice = ref("");
 let request = 0;
 const totals = computed(() => data.value?.pipelines.filter(p => p.pipeline !== "level").reduce((n, p) => ({ audited: n.audited + p.audited, wrong: n.wrong + p.wrong }), { audited: 0, wrong: 0 }));
 const levelLabels: Record<string, string> = { focus: "重点关注", normal: "一般关注", reference: "仅检索", ignore: "忽略" };
-const verdicts: Record<string, string> = { ok: "没问题", style: "只有写法问题", wrong: "有事实问题", unchecked: "没核完" };
+const verdicts: Record<string, string> = { ok: "没问题", style: "有小问题", wrong: "有写错的", unchecked: "没核完" };
+const impacts: Record<string, string> = { wrong: "说法错了", ref: "引用没对准", gap: "少写了条件" };
 const findingKinds: Record<string, string> = { cite: "引用", code: "代码", negative: "否定结论", conflict: "冲突", unsure: "尚未查清", wording: "表达", hedge: "含糊表达", length: "篇幅", offtopic: "和问题无关" };
 async function load() {
   const current = ++request;
@@ -63,9 +64,10 @@ onBeforeUnmount(() => { request++; off(); });
     <template v-if="data">
       <section class="block">
         <h2 class="section-title">近 {{ data.settings.days }} 天</h2>
-        <p class="lead">抽检 {{ totals?.audited }} 页，<span :class="{ bad: totals?.wrong }">{{ totals?.wrong }} 页有事实问题</span>；还有 {{ data.waiting }} 页等着抽</p>
+        <p class="lead">抽检 {{ totals?.audited }} 页，<span :class="{ bad: totals?.wrong }">{{ totals?.wrong }} 页有写错的</span>；还有 {{ data.waiting }} 页等着抽</p>
+        <p v-if="data.random?.judged" class="lead">其中随机抽的 {{ data.random.judged }} 页里 {{ data.random.wrong }} 页有写错的，这个更接近全部页面的情况</p>
         <table v-if="data.pipelines.length" class="figures">
-          <thead><tr><th>页面来源 / 定级</th><th>抽检</th><th>没问题</th><th class="opt">只有写法问题</th><th>不对</th><th class="opt">没核完</th><th>准确率</th></tr></thead>
+          <thead><tr><th>页面来源 / 定级</th><th>抽检</th><th>没问题</th><th class="opt">小问题</th><th>不对</th><th class="opt">没核完</th><th>准确率</th></tr></thead>
           <tbody>
             <tr v-for="p in data.pipelines" :key="p.pipeline">
               <th><span class="pcell"><span class="pname">{{ p.pipeline === "level" ? "定级" : (runKindLabel[p.pipeline] ?? p.pipeline) }}</span><span v-if="p.flagged" class="badge danger">加严：每页都看</span></span></th>
@@ -73,7 +75,7 @@ onBeforeUnmount(() => { request++; off(); });
             </tr>
           </tbody>
         </table>
-        <HelpText>比例按核完的页面计算，只有写法问题也计入没有事实问题；没核完的不计入。定级单列，准确率按判对 /（判对 + 判错）计算，不自动加严。</HelpText>
+        <HelpText>平时先挑可疑的页面看，所以比例会比全部页面低。小问题是引用没对准、少写了条件或写法不好，不算写错；没核完的不计入。定级单列，准确率按判对 /（判对 + 判错）计算，不自动加严。</HelpText>
       </section>
 
       <section class="block">
@@ -95,7 +97,7 @@ onBeforeUnmount(() => { request++; off(); });
               <summary>{{ a.findings.length ? `${a.findings.length} 个问题` : "抽到原因" }}<template v-if="a.fixRun || a.auditRun"> · 运行</template></summary>
               <p class="muted">抽到原因：{{ a.why }}</p>
               <div v-for="(f, i) in a.findings" :key="i" class="finding">
-                <strong>{{ findingKinds[f.kind] ?? f.kind }}</strong>
+                <strong>{{ findingKinds[f.kind] ?? f.kind }}<template v-if="f.impact">：{{ impacts[f.impact] ?? f.impact }}</template></strong>
                 <blockquote><Markdown :source="f.quote" :space="a.spaceId" compact /></blockquote>
                 <RichText tag="p" :text="f.problem" :space="a.spaceId" breaks />
                 <p class="muted">依据：<RichText :text="f.basis" :space="a.spaceId" /></p>

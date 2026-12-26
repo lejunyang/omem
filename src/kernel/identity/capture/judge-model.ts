@@ -26,7 +26,7 @@ const keyOf = (c: DecisionChoice) => (c.provider === LOCAL.provider ? "local" : 
 const LOOPBACK = /^(localhost|127\.0\.0\.1|\[::1\]|.*\.localhost)$/;
 const place = (url: string) => { const u = new URL(url); return LOOPBACK.test(u.hostname) ? "这台机器上，不发出去" : u.host; };
 function goesTo(app: App, c: DecisionChoice): string {
-  if (c.provider === LOCAL.provider) return `本机模型（${app.config.guard.url ? place(app.config.guard.url) : "这台机器上，不发出去"}）`;
+  if (c.provider === LOCAL.provider) return "本机模型（这台机器上，不发出去）";
   const p = app.config.ai.providers.find((x) => x.id === c.provider), url = p && (p.kind === "ark" ? arkDecisionUrl(p) : baseOf(p));
   return `${decisionStatus(app.config, c, app.home, true).detail}${url ? `（${place(url)}）` : ""}`;
 }
@@ -38,8 +38,8 @@ function named(app: App): DecisionChoice[] {
   return [...new Map(all.map((c) => { const { provider, model } = decisionStatus(app.config, c, app.home, true); return [keyOf({ provider, model }), { provider, model }]; })).values()];
 }
 /** What may be asked when nothing is picked: the tiers its task goes by, else each of the list. */
-function followed(app: App): DecisionChoice[] {
-  const { tiers = {}, routes } = app.config.ai.decision, route = routes?.[TASK];
+function followed(app: App, task: string): DecisionChoice[] {
+  const { tiers = {}, routes } = app.config.ai.decision, route = routes?.[task];
   return route ? route.flatMap((name) => [...tiers[name].models, ...tiers[name].shadow ?? []]) : decisionChoices(app.config);
 }
 
@@ -47,10 +47,10 @@ const one = (app: App, pick: DecisionChoice): Judge => {
   const s = decisionStatus(app.config, pick, app.home, true);
   return { key: keyOf(pick), label: pick.provider === LOCAL.provider ? "只用本机模型" : s.detail, goes: [goesTo(app, pick)], ready: s.ready, pick };
 };
-/** Everything the owner can choose from. */
-export function judges(app: App): Judge[] {
-  const goes = [...new Set(followed(app).map((c) => goesTo(app, c)))];
-  return [{ key: FOLLOW, label: "跟随 omem 的决策模型", goes, ready: decisionReady(app, TASK) }, ...named(app).filter((c) => c.provider !== LOCAL.provider).map((c) => one(app, c)), one(app, LOCAL)];
+/** Everything the owner can choose from, for the one-sentence rules or another task that is judged. */
+export function judges(app: App, task = TASK): Judge[] {
+  const goes = [...new Set(followed(app, task).map((c) => goesTo(app, c)))];
+  return [{ key: FOLLOW, label: "跟随 omem 的决策模型", goes, ready: decisionReady(app, task) }, ...named(app).filter((c) => c.provider !== LOCAL.provider).map((c) => one(app, c)), one(app, LOCAL)];
 }
 /** What the owner leaves to everyone, his own choice first. The one on this machine is always within it. */
 export function allowed(app: App): Judge[] {

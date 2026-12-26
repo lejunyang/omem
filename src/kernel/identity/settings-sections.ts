@@ -219,7 +219,6 @@ export const ownerControls: Record<string, string[]> = {
     "POST /api/plugins/:id/services/:name/stop",
   ],
   "guard.modelDir": [],
-  "guard.url": [],
   "documents.doclingArtifacts": [],
   "embeddings.model": [],
   "rerank.model": [],
