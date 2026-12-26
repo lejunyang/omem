@@ -125,14 +125,8 @@ export async function cleanItems(app: App, items: CleanupItem[]) {
   const failed: string[] = [];
   for (const run of new Set(items.filter((i) => i.kind === "discard").map((i) => i.run))) {
     try {
-      const root = String((await getRun(app, run)).input.continueFrom ?? run);
       const listed = new Set(items.filter(i => i.kind === "discard" && i.run === run).map(i => i.space));
-      // A discard returns every workspace, even when the preview was filtered by repository.
-      if ((await worktreesOf(app, root)).some(w => !listed.has(w.space))) {
-        failed.push(`${run}：清单只列出了部分仓库，不能丢弃整次交办。请列出全部仓库后再确认`);
-        continue;
-      }
-      await discardCodeRunAsync(app, run);
+      await discardCodeRunAsync(app, run, listed);
       done.push(`丢弃交办 ${run}`);
     } catch (e) {
       failed.push(`${run}：${(e as Error).message}`);

@@ -66,16 +66,18 @@ export async function runCodeTask(ctx: RunContext) {
   const chain = await codeChainFor(app, run);
   const continueFrom = (input as { continueFrom?: string }).continueFrom;
   const rootRunId = continueFrom ?? run.id;
+  const first = continueFrom ? await getRun(app, rootRunId) : run;
+  if (first.output.discardedAt) throw new HttpError(409, "这次交办已经丢弃，不能继续使用原工作区");
   const repos = await codeRepos(app, run.spaceId!, input.repos);
   const multi = repos.length > 1;
   const workDir = join(app.runsDir, rootRunId, "work");
   const patches = patchDir(app, run.id);
   // The notification title names the delegation. Its body identifies the round.
-  const workName = (await one<{ title: string }>(app.db, "select title from runs where id = ?", rootRunId))?.title ?? run.title;
+  const workName = first.title;
   const roundNo = Number((input as { round?: number }).round ?? 1);
   const inRound = roundNo > 1 ? `第 ${roundNo} 轮：` : "";
   const canNameBranch = await toolAllowed(app, owner, "name_work_branch");
-  const explicitNames = (continueFrom ? (await getRun(app, rootRunId)).input : input).branchNames as Record<string, string> | undefined;
+  const explicitNames = first.input.branchNames as Record<string, string> | undefined;
   const nameable = new Set<string>();
   mkdirSync(patches, { recursive: true });
   const known = await worktreesOf(app, rootRunId);

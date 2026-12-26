@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { repoRefsAsync, resolveRef, resolveRefAsync } from "../../../../src/core/git.ts";
 import { createSpace, findSpace } from "../../../../src/core/spaces.ts";
-import { all } from "../../../../src/core/db.ts";
+import { all, run } from "../../../../src/core/db.ts";
 import { dropWorktreeSpace, indexBranch, refreshBranchIndexes, sweepWorktreeSpaces } from "../../../../src/loops/coding/branch/worktree-index.ts";
 import { cleanItems } from "../../../../src/loops/coding/code-cleanup.ts";
 import { createRun, getRun, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
@@ -115,6 +115,7 @@ describe("批量 Git ref", () => {
       const path = join(root, "worktree");
       git(root, "worktree", "add", "-q", "-b", "work", path);
       await setRunOutput(app, r.id, { worktrees: [{ space: "repo", path, branch: "work", base }] });
+      await run(app.db, "update runs set status='done' where id=?", r.id);
       let ticked = false;
       const timer = setTimeout(() => { ticked = true; }, 0);
       const result = await cleanItems(app, [{ kind: "discard", run: r.id, title: r.title, space: "repo", path, changed: 0 }]);
@@ -141,7 +142,6 @@ describe("批量 Git ref", () => {
       const { upsertSource, getSource } = await import("../../../../src/context/sources/store.ts");
       const source = await upsertSource(app, { spaceId: "repo", uri: "note.ts", title: "note.ts", kind: "code", text: "export const note = true;\n" });
       const copy = (await all<{ id: string }>(app.db, "select id from sources where space_id = ?", index.space))[0].id;
-      const { run } = await import("../../../../src/core/db.ts");
       await run(app.db, "update spaces set settings = ? where id = ?", JSON.stringify({ repo: "repo", base: index.base, dropping: new Date().toISOString(), mergeCheck: { branch: "feature", commit: index.commit, baseRef: "main" } }), index.space);
       await dropWorktreeSpace(app, index.space);
       expect((await getSource(app, copy)).id).toBe(source.id);

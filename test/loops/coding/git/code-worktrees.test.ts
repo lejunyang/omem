@@ -108,12 +108,26 @@ describe("delegated coding across repositories", () => {
 
   it("does not discard the rest of a delegation when only one repository was listed", async () => {
     const { id, worktrees } = await finishedRun({ "shop-web": { "new.ts": "new\n" }, "shop-api": { "extra.ts": "extra\n" } });
+    const preview = await cleanupCandidates(app, { spaces: null, userId: null, runIds: [id] });
+    const next = await createRun(app, { userId: "owner", kind: "code", title: "继续", input: { continueFrom: id } });
+    expect(await cleanItems(app, preview.items)).toMatchObject({ done: [], failed: [expect.stringContaining("进行中")] });
+    await sql(app.db, "update runs set status='cancelled' where id=?", next.id);
+    expect(await cleanItems(app, preview.items)).toMatchObject({ done: [], failed: [expect.stringContaining("最新一轮")] });
     const partial = await cleanupCandidates(app, { spaces: new Set(["shop-web"]), userId: null, runIds: [id] });
     expect(await cleanItems(app, partial.items)).toMatchObject({ done: [], failed: [expect.stringContaining("清单只列出了部分仓库")] });
     expect(worktrees.every(t => existsSync(t.path))).toBe(true);
     const full = await cleanupCandidates(app, { spaces: null, userId: null, runIds: [id] });
-    expect((await cleanItems(app, full.items)).failed).toEqual([]);
+    const review = await createRun(app, { userId: "owner", kind: "review", title: "核对", input: { codeRunId: id } });
+    expect(await cleanItems(app, full.items)).toMatchObject({ done: [], failed: [expect.stringContaining("进行中")] });
+    await sql(app.db, "update runs set status='cancelled' where id=?", review.id);
+    const events = vi.spyOn(app, "emit");
+    try {
+      expect((await cleanItems(app, full.items)).failed).toEqual([]);
+      expect(events.mock.calls.filter(([e]) => e.type === "omem" && e.event.type === "code.discarded")).toHaveLength(1);
+    } finally { events.mockRestore(); }
     expect(worktrees.every(t => !existsSync(t.path))).toBe(true);
+    expect((await getRun(app, id)).output.discardedAt).toBeTruthy();
+    expect((await getRun(app, next.id)).output.discardedAt).toBeTruthy();
   });
 
   it("checks that every repository is a Git repository", async () => {
