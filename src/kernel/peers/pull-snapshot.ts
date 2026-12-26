@@ -20,6 +20,8 @@ const DEVICE = ["incidents", 'holiday_days', 'holiday_fetches', 'cloud_tool_usag
 const DERIVED = ['chunks', 'symbols', 'code_refs'];
 const VECTOR_TRIGGERS = ['vector_log_insert', 'vector_log_update', 'vector_log_delete'];
 DEVICE.push('command_trouble_reports', 'learned_command_troubles', 'command_trouble_proposals', 'operation_facts', 'sandbox_grants', 'situation_guest_asks', 'situation_escalations', 'situation_marks', 'plugin_hook_deliveries', 'decision_plan_layers', 'erasure_held', 'erasure_prints', ...${JSON.stringify(snapshotProviderTables)});
+// A copy kept as a backup has them too (pull-own.ts OWN_TABLES; the evaluation tables are never left out here).
+if (opt.own) for (const table of ['credential_kinds', 'decision_plan_layers']) DEVICE.splice(DEVICE.indexOf(table), 1);
 // The other side's clock when the snapshot was taken: what the next pull asks changes since.
 const takenAt = new Date().toISOString();
 // Only rows changed after this moment, for the tables that say when a row changed and are most of the
@@ -77,7 +79,7 @@ if (opt.strip) {
   if (has('vector_log')) snap.exec('delete from vector_log');
   for (const table of DEVICE) if (has(table)) snap.exec('delete from ' + table);
 }
-const manifest = { version: 1, home, parts, repositories: [], takenAt, since };
+const manifest = { version: 1, home, parts, repositories: [], takenAt, since, own: !!opt.own };
 const seen = new Map();
 function git(root, args, binary = false) {
   const r = spawnSync('git', ['--literal-pathspecs', '-C', root, ...args], {
