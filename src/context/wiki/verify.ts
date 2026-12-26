@@ -32,6 +32,7 @@ import { entryExcerpt, entryLines, quoted } from "./entry-lines.ts";
 import { runReadScope, runUser } from "../../kernel/identity/run-subjects.ts";
 import { spaceJobUser } from "../../kernel/identity/space-jobs.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
+import { wikiWritesItself } from "./auto-writing.ts";
 import { prepareWikiReading, wikiWriter } from "./reader.ts";
 import { json, newId, now, truncate } from "../../core/util.ts";
 import { createRun, getRun, ResumeRunAt, setRunOutput, type Run, type RunContext } from "../../kernel/agent/run/runs.ts";
@@ -725,6 +726,7 @@ export function queueResolve(app: App, spaceId: string, opts: { userId?: string;
  */
 export function resolveNightly(app: App) {
   const lapsed = lapseQuestions(app);
+  if (!wikiWritesItself(app)) return { lapsed, questions: 0, runs: [] };
   const day = new Date().toISOString().slice(0, 10);
   const bySpace = new Map<string, string[]>();
   for (const q of nightlyQuestionCandidates(app, day)) bySpace.set(q.spaceId, [...(bySpace.get(q.spaceId) ?? []), q.id]);

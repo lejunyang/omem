@@ -12,6 +12,7 @@ import { sourceVisible } from "../../kernel/identity/visibility.ts";
 import { HttpError, json, newId, now, truncate } from "../../core/util.ts";
 import { createRun, getRun, type Run, type RunContext } from "../../kernel/agent/run/runs.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
+import { wikiWritesItself } from "./auto-writing.ts";
 import { generateWiki } from "./generate.ts";
 import { pageExists, resolveSourceRef } from "./store.ts";
 import { refsIn } from "./questions.ts";
@@ -433,7 +434,9 @@ export async function scheduleDistill(app: App, at = Date.now()): Promise<Run[]>
   if (!moduleEnabled("wiki")) return [];
   settleWrites(app);
   queueLeads(app);
-  const started = [...await scheduleScout(app, at), ...startOutlines(app, at)];
+  const started = await scheduleScout(app, at);
+  if (!wikiWritesItself(app)) return started;
+  started.push(...startOutlines(app, at));
   const { runsPerDay, parallel } = limits(app).writing;
   const writing = all<{ user_id: string; payer: string | null }>(app.db, `select distinct r.user_id, coalesce(r.payer_id, b.payer_id) payer from runs r left join runs b on b.id = r.parent_id
     where r.status in ('queued','running') and (r.kind = 'distill' or b.kind = 'distill')`);

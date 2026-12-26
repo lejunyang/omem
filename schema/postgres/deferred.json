@@ -2547,27 +2547,27 @@
   "unresolvedRowidReferences": [
     {
       "file": "src/context/search/sqlite-text-index.ts",
-      "line": 33,
+      "line": 36,
       "sql": "select rowid from ${…} where ${…} = ?"
     },
     {
       "file": "src/context/search/sqlite-text-index.ts",
-      "line": 39,
+      "line": 42,
       "sql": "insert into ${…}(rowid,${…}) values(?,?,?)"
     },
     {
       "file": "src/context/search/sqlite-text-index.ts",
-      "line": 40,
+      "line": 43,
       "sql": "delete from ${…} where rowid = ?"
     },
     {
       "file": "src/context/search/sqlite-text-index.ts",
-      "line": 61,
+      "line": 64,
       "sql": "delete from ${…} where rowid = ?"
     },
     {
       "file": "src/context/search/sqlite-text-index.ts",
-      "line": 66,
+      "line": 69,
       "sql": "delete from ${…} where rowid = ?"
     },
     {
@@ -2627,17 +2627,17 @@
     },
     {
       "file": "src/kernel/peers/pull-snapshot.ts",
-      "line": 37,
+      "line": 39,
       "sql": "select type, name, sql from src.sqlite_master where sql is not null and name not like 'sqlite_%' order by rowid"
     },
     {
       "file": "src/kernel/peers/pull.ts",
-      "line": 217,
+      "line": 218,
       "sql": "select rowid as _rowid, * from ${…}"
     },
     {
       "file": "src/kernel/peers/pull.ts",
-      "line": 219,
+      "line": 220,
       "sql": "update ${…} set ${…} where rowid = ?"
     },
     {
