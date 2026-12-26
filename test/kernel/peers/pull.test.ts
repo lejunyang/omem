@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -117,9 +117,18 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
     const remote = await testApp();
     await writePage(local, "personal", "same", { meta: { title: "同名" }, body: "本地版本" });
     await writePage(remote, "personal", "same", { meta: { title: "同名" }, body: "远端版本" });
+    // A restored library uses Git's default quoting of non-ASCII paths.
+    execFileSync("git", ["-C", local.libraryDir, "config", "core.quotepath", "true"]);
+    const skill = "_skills/差旅报销";
+    for (const app of [local, remote]) {
+      mkdirSync(join(app.libraryDir, skill), { recursive: true });
+      writeFileSync(join(app.libraryDir, skill, "SKILL.md"), app === local ? "本机做法" : "对方做法");
+    }
     const f = snapshot(remote);
     const r = await mergeLibrary(local, { dbDir: f, libraryDir: join(f, "library"), filesDir: "", fetchedFiles: [] });
-    expect(r.wiki?.conflicts).toEqual(["personal/wiki/same.md"]);
+    expect(r.wiki?.conflicts).toEqual([`${skill}/SKILL.md`, "personal/wiki/same.md"]);
+    expect(readFileSync(join(local.libraryDir, skill, "SKILL.md"), "utf8")).toBe("本机做法");
+    expect(readFileSync(join(local.libraryDir, skill, "SKILL.remote.md"), "utf8")).toBe("对方做法");
     expect(readFileSync(join(local.libraryDir, "personal/wiki/same.md"), "utf8")).toContain("本地版本");
     expect(readFileSync(join(local.libraryDir, "personal/wiki/same.remote.md"), "utf8")).toContain("远端版本");
   });

@@ -510,7 +510,7 @@ function mergeWikiFiles(app: App, remoteLibrary: string, log: (s: string) => voi
   }
   const merge = git(lib, ["-c", "user.name=omem", "-c", "user.email=omem@localhost", "merge", "-q", "--no-edit", "--allow-unrelated-histories", "-m", "pull: merge remote library", "refs/omem/pulled"]);
   if (!merge.ok) {
-    const unmerged = git(lib, ["diff", "--name-only", "--diff-filter=U"]).stdout.split("\n").filter(Boolean);
+    const unmerged = git(lib, ["diff", "--name-only", "--diff-filter=U", "-z"]).stdout.split("\0").filter(Boolean);
     if (!unmerged.length) throw new Error(`知识库合并失败：${merge.stderr.trim().slice(-400)}`);
     for (const path of unmerged) {
       // Keep one side; save the other next to it so nothing is lost.
