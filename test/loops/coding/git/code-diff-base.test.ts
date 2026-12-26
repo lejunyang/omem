@@ -10,6 +10,7 @@ import type { WorktreeRef } from "../../../../src/loops/coding/branch/worktree-i
 import { git } from "../../../../src/core/git.ts";
 import { createSpace, getSpace } from "../../../../src/core/spaces.ts";
 import { testApp } from "../../../helpers.ts";
+import { one } from "../../../../src/core/db.ts";
 
 /**
  * The comparison base of a delegation on a reused branch (code-branch.ts changeBase / diffBase):
@@ -214,7 +215,7 @@ describe("delegations from before the comparison base was recorded", { timeout: 
     const t = await addTask(app, id, { title: "改", kind: "build", state: "coding" }, "coder");
     await updateTask(app, id, t.seq, { coderRun: id });
     await settleCodingRound(app, id, id, [wt], 1);
-    const row = app.db.prepare("select commits from code_tasks where work_id = ?").get(id) as { commits: string };
+    const row = (await one<{ commits: string }>(app.db, "select commits from code_tasks where work_id = ?", id))!;
     expect(JSON.parse(row.commits).shop).toEqual([mine]);
   });
 });

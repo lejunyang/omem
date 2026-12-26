@@ -4,7 +4,7 @@ import { callTool } from "../../../src/agents/tools.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { writePage } from "../../../src/context/wiki/store.ts";
 import { runWikiUpkeep, SETTLE_MS } from "../../../src/context/wiki/upkeep.ts";
-import { run } from "../../../src/core/db.ts";
+import { run, exec } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../src/core/users.ts";
 import { recordRecalls } from "../../../src/context/memory/recall-stats.ts";
@@ -60,7 +60,7 @@ it("按块取数：只算请求的块，其余的表坏了也不影响；不带 
   const second = vi.fn<InsightSection["build"]>(() => empty("second"));
   setModulesForTests([...moduleList, { id: "sample", label: "示例模块", extends: { insightSections: [sample("first", "usage", first), sample("second", "cost", second)] } }]); syncModules({});
   // The tables only 做得怎么样 and 知识用上了没有 read.
-  a.db.exec("drop table review_findings"); a.db.exec("drop table memory_recalls");
+  await exec(a.db, "drop table review_findings"); await exec(a.db, "drop table memory_recalls");
   const some = await insights(a, "owner", filters, { sections: ["tokens", "usage", "nothing"] });
   expect(some.sections.map(s => s.id)).toEqual(["usage", "tokens"]);
   expect(some.sections.every(s => !s.error)).toBe(true);
@@ -82,7 +82,7 @@ it("概览先给顺序、分组、块自己的筛选和关键数，不算别的�
   const later = vi.fn<InsightSection["build"]>(() => empty("later"));
   await run(a.db, "insert into runs(id,kind,created_at,status,trigger_by) values('before','ask','2026-10-25T02:00:00.000Z','done','user:owner')");
   setModulesForTests([...moduleList, { id: "sample", label: "示例模块", extends: { insightSections: [sample("later", "distill", later), { id: "loose", title: "无锚点", description: "示例", build: () => empty("loose") }] } }]); syncModules({});
-  a.db.exec("drop table review_findings");
+  await exec(a.db, "drop table review_findings");
   const o = await insightsOverview(a, "owner", { ...filters, compare: true });
   expect(later).not.toHaveBeenCalled();
   expect(o.groups.map(g => g.id)).toEqual(["use", "spend", "notify", "answers", "code", "knowledge", "more", "system"]);

@@ -3,6 +3,7 @@ import { atAsker } from "../../../src/loops/mentions/mention-reply.ts";
 import { realMentions } from "../../../src/adapters/channels/lark/identity/lark-people.ts";
 import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { testApp } from "../../helpers.ts";
+import { one } from "../../../src/core/db.ts";
 
 const apps: Awaited<ReturnType<typeof testApp>>[] = [];
 afterEach(() => { setLarkClient(null); for (const app of apps.splice(0)) app.db.close(); });
@@ -66,8 +67,8 @@ it("cards too: @名字 in a card's Markdown, when sent and when the card is upda
       patch: async ({ data }: any) => (posted.push(data.content), { code: 0, data: {} }),
     },
   } });
-  setMentionResolver((md, where) => {
-    const chatId = where.chatId ?? (where.replyTo ? (app.db.prepare("select chat_id from lark_sent where message_id = ?").get(where.replyTo) as { chat_id?: string } | undefined)?.chat_id : undefined);
+  setMentionResolver(async (md, where) => {
+    const chatId = where.chatId ?? (where.replyTo ? (await one<{ chat_id?: string }>(app.db, "select chat_id from lark_sent where message_id = ?", where.replyTo))?.chat_id : undefined);
     return realMentions(app, md, chatId ?? null);
   });
   try {

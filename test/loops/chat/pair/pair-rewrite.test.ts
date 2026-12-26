@@ -18,6 +18,7 @@ import { setDecisionFetchForTests } from "../../../../src/kernel/asks/decision.t
 import { boot } from "../../../../src/main.ts";
 import { readyHome, testApp } from "../../../helpers.ts";
 import { fakeDecisions } from "../../../kernel/agent/answer/check/fake-decisions.ts";
+import { all } from "../../../../src/core/db.ts";
 
 it("关着时不查库、不起定时器；只有主人自己的普通提问能用", async () => {
   const app = await testApp(), t = await createThread(app, { userId: "owner", spaceId: "personal", channel: "web" });
@@ -74,7 +75,7 @@ describe("经假 ACP 跑一遍", async () => {
     threads.push(r.conversationId);
     return r;
   };
-  const followups = (id: string) => app.db.prepare("select id,status,title from runs where parent_id=? and kind='pair-followup'").all(id) as { id: string; status: string; title: string }[];
+  const followups = async (id: string) => await all<{ id: string; status: string; title: string }>(app.db, "select id,status,title from runs where parent_id=? and kind='pair-followup'", id);
   const settled = (id: string) => vi.waitFor(() => expect(pairForRun(app, id)).toBeUndefined(), { timeout: 15_000 });
   const messages = async (id: string) => (await conversationMessages(app, id)).filter(m => m.role === "assistant") as (ThreadMessage & { meta: Record<string, any> })[];
   const turns = (key: string) => readFileSync(join(home, "pair-turns.jsonl"), "utf8").split("\n").filter(Boolean).map(s => JSON.parse(s)).filter(t => t.key === key);
@@ -87,7 +88,7 @@ describe("经假 ACP 跑一遍", async () => {
     await finish(r);
     expect(await messages(r.conversationId)).toHaveLength(1);
     expect((await messages(r.conversationId))[0].meta.pairing?.line ?? "").toBe("");
-    expect(followups(r.runId!)).toEqual([]);
+    expect(await followups(r.runId!)).toEqual([]);
     expect(await runChecks(app, r.runId!)).toEqual([expect.objectContaining({ output: "answer", target: "pair", outcome: "passed", problems: [] })]);
   });
 
@@ -104,7 +105,7 @@ describe("经假 ACP 跑一遍", async () => {
     expect(revised.text).toMatch(/^三天退款。\n\n退款时间/);
     expect(revised.meta).toMatchObject({ pairFollowup: true, pairRewrite: { of: original.id } });
     expect(original.meta.pairing.line).toBe(`触发了改写：${WHY}`);
-    expect(followups(r.runId!)).toEqual([expect.objectContaining({ status: "done", title: "改稿" })]);
+    expect(await followups(r.runId!)).toEqual([expect.objectContaining({ status: "done", title: "改稿" })]);
     const [first, second, ...more] = turns("both");
     expect(more).toEqual([]);
     expect(second.sessionId).toBe(first.sessionId);
@@ -186,7 +187,7 @@ describe("经假 ACP 跑一遍", async () => {
     else expect(await messages(r.conversationId)).toEqual([]);
     go(key, "check");
     await finish(r);
-    expect(followups(r.runId!)).toHaveLength(1);
+    expect(await followups(r.runId!)).toHaveLength(1);
     const revision = turns(key).filter(t => t.revision || t.restyle);
     expect(revision).toHaveLength(1);
     expect(revision[0].prompt).toContain("清单 2 [must]");
@@ -226,7 +227,7 @@ describe("经假 ACP 跑一遍", async () => {
     go("hold-pass", "check");
     await finish(r);
     expect((await messages(r.conversationId)).map(m => m.text.slice(0, 5))).toEqual(["原回答：退", "三天退款。"]);
-    expect(followups(r.runId!)).toHaveLength(1);
+    expect(await followups(r.runId!)).toHaveLength(1);
   });
 
   it("/stop 停下来不发新版；本人接着说话也停，下一句不用等它改完", async () => {
@@ -235,7 +236,7 @@ describe("经假 ACP 跑一遍", async () => {
     await ready("stop");
     await receive(app, { userId: "owner", conversationId: r.conversationId, text: "/stop", channel: "web" });
     await settled(r.runId!);
-    expect((await waitForRun(app, followups(r.runId!)[0].id)).status).toBe("cancelled");
+    expect((await waitForRun(app, (await followups(r.runId!))[0].id)).status).toBe("cancelled");
     expect((await messages(r.conversationId))[0].meta.pairing.line).toBe("没改成，用原回答");
     expect((await messages(r.conversationId)).filter(m => m.meta.pairFollowup)).toEqual([]);
 
@@ -254,7 +255,7 @@ describe("经假 ACP 跑一遍", async () => {
   it("飞书：等原回答真的发出去，新版引用它", async () => {
     const r = await begin("lark", "", "lark");
     await waitForRun(app, r.runId!);
-    expect(followups(r.runId!)).toEqual([]);
+    expect(await followups(r.runId!)).toEqual([]);
     const send = vi.fn(async (..._args: unknown[]) => {}), remove = registerThreadSender("lark", send);
     try {
       await recordLarkSent(app, { messageId: "om_original", runId: r.runId!, conversationId: r.conversationId, purpose: "answer", bot: "main" });

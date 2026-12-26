@@ -13,6 +13,7 @@ import { ruleAI } from "../../../src/loops/rules/actions.ts";
 import { getRule, saveRule } from "../../../src/loops/rules/store.ts";
 import { resolve } from "node:path";
 import { testApp } from "../../helpers.ts";
+import { run } from "../../../src/core/db.ts";
 
 let app: App, conversation: string;
 beforeEach(async () => {
@@ -80,7 +81,7 @@ it("换正在跑的 AI 同样认点名；会话之后也按点名的用", async 
   const asked = await turn(["太慢了，换 mybot"]);
   expect((await call(asked.id, "switch_run_ai", { run_id: work.id, execution: pick })).isError).toBe(false);
   expect((await getRun(app, work.id)).input.execution).toEqual({ ...pick, named: true });
-  app.db.prepare("update runs set status='failed' where id=?").run(asked.id);
+  await run(app.db, "update runs set status='failed' where id=?", asked.id);
   expect((await call(asked.id, "switch_run_ai", { run_id: asked.id, execution: pick })).isError).toBe(false);
   expect((await findThread(app, conversation))!.settings).toMatchObject({ profile: "mybot", ownerNamedAi: true });
 });

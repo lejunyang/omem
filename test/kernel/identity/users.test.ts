@@ -66,7 +66,7 @@ describe("users: identities, spaces, per-user turns and API", async () => {
     const ctx = (await toolContextForToken(app, token))!;
     expect((await callTool(ctx, "search", { query: "机密预算", space: "secret" })).text).toMatch(/不能访问|没有命中/);
     await callTool(ctx, "remember", { content: "回答用英文", kind: "preference" });
-    const pref = app.db.prepare("select user_id from memories where content = ?").get("回答用英文") as { user_id: string };
+    const pref = (await one<{ user_id: string }>(app.db, "select user_id from memories where content = ?", "回答用英文"))!;
     expect(pref.user_id).toBe("wang");
   });
 
