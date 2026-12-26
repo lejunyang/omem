@@ -153,8 +153,10 @@ async function planRun(app: App, profile: AgentProfile | undefined, cwd: string,
   const lent = context.credentialState !== undefined;
   const commandOnly = lent || context.repositoryCommand;
   const stays = commandOnly || await delegationInSandbox(app, runId);
-  // The folders the owner opened for his own runs (`writable`) are his.
-  const config = normalizeSandbox(stays ? { ...settings, writable: [] } : settings, home, data);
+  // Sharing the local backend does not share the owner's writable folders or personal skills.
+  const grantee = context.restricted || lent ? undefined : context.userId ?? await runUser(app, runId ?? null);
+  const personal = grantee === OWNER;
+  const config = normalizeSandbox(stays || !personal ? { ...settings, writable: [] } : settings, home, data);
   const declared = await credentialStatePaths(app);
   // The existing lending executor works in a host-created empty directory and receives only this declaration.
   const grantDirs = (context.credentialState?.state ?? []).map(rel => canonical(join(home, rel))).filter(path => declared.includes(path));
@@ -190,7 +192,7 @@ async function planRun(app: App, profile: AgentProfile | undefined, cwd: string,
     if (!statSync(file).isFile()) throw new Error("沙箱状态文件需要普通文件：" + file);
   }
   // The skill folders for the backend's own skill loading: not while the skills module is off (its catalog is closed).
-  const machineSkills = !commandOnly && !context.restricted && moduleEnabled("skills") && (context.userId ?? await runUser(app, runId ?? null)) === OWNER
+  const machineSkills = !commandOnly && personal && moduleEnabled("skills")
     ? [join(data, "library", "_skills"), join(data, "agent-skills", "hubs")] : [];
   if (machineSkills.length) {
     const ownSkills = personalSkillsDir(app, OWNER);
@@ -227,7 +229,7 @@ async function planRun(app: App, profile: AgentProfile | undefined, cwd: string,
   // Card-approved mounts for this user/space (sandbox-grants.ts): re-checked against the login layout now.
   // The synthetic "example" run of the status page must not count hits.
   // A restricted run (a guest's turn, a shadow, a read-only investigation) gets none: the owner approved them for ordinary runs.
-  const grants = context.restricted || lent ? { ro: [], rw: [], missing: [], grants: [], skipped: [] } : await applyGrants(app, { userId: context.userId ?? await runUser(app, runId ?? null), spaceId: context.spaceId ?? null,
+  const grants = grantee === undefined ? { ro: [], rw: [], missing: [], grants: [], skipped: [] } : await applyGrants(app, { userId: grantee, spaceId: context.spaceId ?? null,
     home, masked });
   const workspace = lent ? undefined : await context.workspace?.(readOnly);
   const planned = ownMounts({ ...box, grantRo: grants.ro, grantRw: grants.rw }, dir, workspace, context.inbox, program);
