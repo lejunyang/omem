@@ -252,9 +252,11 @@ export async function policyUsage(app: App) {
   return [...totals.values()];
 }
 
-const WAITED_OUT = "等待 AI 超时：";
-/** A run that failed because no AI came free in time: nothing of its work was tried. */
-export const waitedOutAI = (error: string | null | undefined) => !!error?.startsWith(WAITED_OUT);
+const WAITED_OUT = "等待 AI 超时：", NONE_FOR_MEMBER = "成员没有能用的 AI：";
+/** Where the owner's run waits, a member's fails at once: with no login of theirs there is nothing to wait for. */
+export const noMemberAI = (why: string) => new Error(NONE_FOR_MEMBER + why);
+/** A run that failed because no AI took it, in time or at all: nothing of its work was tried. */
+export const noAITook = (error: string | null | undefined) => [WAITED_OUT, NONE_FOR_MEMBER].some(p => error?.startsWith(p));
 
 /** A durable wait frees the worker slot. Re-entry checks availability and the same deadline. */
 export async function waitForPolicy(app: App, scope: PolicyScope, runId: string | null): Promise<never> {

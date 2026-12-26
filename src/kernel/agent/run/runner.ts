@@ -395,7 +395,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   const memberRaw = raw && await policyReason(scope, raw) ? await seqFind(memberAlternatives, async p => !await policyReason(scope, p)) ?? raw : raw;
   if (memberRaw) requireMemberSpend(requestedSpend ?? memberSpend(raw),memberRaw);
   const memberOptions = { userId: input.userId, runId: input.runId, threadId: runInput.conversationId ?? runInput.threadId, pinned: specified || execution?.source === "user" || supervising,
-    uses, waitForLogin: supervising, signal: input.signal, order: memberOrder ?? routineOrder, fallbackOrder: memberFallback,
+    uses, waitForLogin: supervising, signal: input.signal, order: memberOrder ?? routineOrder, scope, fallbackOrder: memberFallback,
     quiet: quiet === "own" && !scope?.lend || !!shared && !memberOrder, skipShared: shared?.id };
   const selection = { ...memberOptions, alternatives: memberAlternatives.filter(p => p !== memberRaw) };
   const primary = input.selectedProfile ?? shared?.profile ?? (borrowed ? peerProfile({
