@@ -15,7 +15,7 @@ import { accountFor } from "../../kernel/agent/accounts/accounts.ts";
 import { accountOf } from "../../kernel/agent/sandbox/sandbox.ts";
 import { doubaoCliModelSource, doubaoModels } from "../../adapters/backends/doubao/doubao.ts";
 import { sameModel } from "../../kernel/agent/backends/models.ts";
-import type { AgentEvent } from "../../kernel/agent/types.ts";
+import type { AgentEvent, AgentRequest } from "../../kernel/agent/types.ts";
 
 /**
  * The models and effort levels an ACP backend actually offers. Probes open
@@ -249,15 +249,17 @@ export async function probeAccount(app: App, userId: string, backend: string) {
   }
 }
 
-/** Probe a profile now (spawns the CLI briefly). */
-export async function probeProfile(profile: AgentProfile, ...account: [] | [app: App, userId: string]): Promise<ProbeInfo> {
+type ProbeScope = Pick<AgentRequest, "cwd" | "ownSandbox" | "workspace" | "runId" | "signal">;
+
+/** Probe a profile now (spawns the CLI briefly). A retry during a sandboxed turn stays in its sandbox. */
+export async function probeProfile(profile: AgentProfile, ...account: [] | [app: App, userId: string, scope?: ProbeScope]): Promise<ProbeInfo> {
   try {
-    const [app, userId] = account;
-    return app ? await withNetworkPolicy(app, profile, {}, (p, signal) => probeOn(p, app, signal, userId)) : await probeOn(profile);
+    const [app, userId, scope] = account;
+    return app ? await withNetworkPolicy(app, profile, { signal: scope?.signal, runId: scope?.runId }, (p, signal) => probeOn(p, app, signal, userId, scope)) : await probeOn(profile);
   } catch (e) { return { at: new Date().toISOString(), agent: profile.command, models: [], efforts: [], error: (e as Error).message.slice(0, 300) }; }
 }
 
-async function probeOn(profile: AgentProfile, app?: App, signal?: AbortSignal, userId?: string): Promise<ProbeInfo> {
+async function probeOn(profile: AgentProfile, app?: App, signal?: AbortSignal, userId?: string, scope?: ProbeScope): Promise<ProbeInfo> {
   // A third party's key: its models are the key's (config.ts keyedProfiles), not what the agent lists for its
   // vendor, and each model's thinking levels are what the key's listing says (Ark: `effort.supported_levels`).
   // Nothing to start. A model the listing says nothing about (an endpoint ID) gets none: the provider's default.
@@ -293,9 +295,10 @@ async function probeOn(profile: AgentProfile, app?: App, signal?: AbortSignal, u
     return { at: new Date().toISOString(), agent: profile.command, models: [], efforts: [], error: "命令行后端报不出可选的模型，可以手填" };
   try {
     // A user's own account: in their account folder (the sandbox mounts the folder it starts in writable).
-    const cwd = accountOf(profile)?.home ?? process.cwd();
-    const cleanup = app ? await sessionCleanup(app, profile, { cwd }, e => { if (e.type === "status") console.log(`[omem] ${e.text}`); }) : undefined;
-    const r = await runAcp({ ...profile, model: undefined, effort: undefined }, { app, cwd, cleanup, prompt: "", probe: true, signal }, () => {});
+    const cwd = accountOf(profile)?.home ?? scope?.cwd ?? process.cwd();
+    const cleanup = app ? await sessionCleanup(app, profile, { cwd, runId: scope?.runId }, e => { if (e.type === "status") console.log(`[omem] ${e.text}`); }) : undefined;
+    const r = await runAcp({ ...profile, model: undefined, effort: undefined }, { app, cwd, cleanup, prompt: "", probe: true, signal,
+      runId: scope?.runId, ownSandbox: scope?.ownSandbox, workspace: scope?.ownSandbox ? scope.workspace : undefined }, () => {});
     const opts = r.probe?.options ?? [];
     const modelOpt = opts.find((o) => o.id === "model" || o.category === "model");
     const effortOpt = opts.find((o) => o.id !== "model" && (o.category === "thought_level" || /effort|reasoning/i.test(o.id)));
@@ -323,14 +326,15 @@ async function probeOn(profile: AgentProfile, app?: App, signal?: AbortSignal, u
  * cut-down catalog the session got, not what the backend has: not saved, null, and the run waits as before.
  * Runs missing a model at the same time share one detection; a saved one is reused for some minutes.
  */
-const redetections = new WeakMap<App, Map<string, { at: number; done: Promise<ProbeInfo | null>; found?: boolean }>>();
+const redetections = new WeakMap<App | ProbeScope, Map<string, { at: number; done: Promise<ProbeInfo | null>; found?: boolean }>>();
 const REDETECT_REUSE_MS = 10 * 60_000, REDETECT_RETRY_MS = 60_000;
-export async function redetectModels(app: App, profile: AgentProfile, emitSetup: (e: AgentEvent) => void): Promise<ProbeInfo | null> {
+export async function redetectModels(app: App, profile: AgentProfile, emitSetup: (e: AgentEvent) => void, scope?: ProbeScope): Promise<ProbeInfo | null> {
   if (profile.keyModels || profile.transport !== "acp") return null;
   const userId = accountOf(profile)?.userId;
   const key = `${profile.id}@${userId ?? ""}`;
-  const mine = redetections.get(app) ?? new Map();
-  redetections.set(app, mine);
+  const owner = scope ?? app;
+  const mine = redetections.get(owner) ?? new Map();
+  redetections.set(owner, mine);
   const last = mine.get(key);
   if (last && (last.found === undefined || Date.now() - last.at < (last.found ? REDETECT_REUSE_MS : REDETECT_RETRY_MS))) return last.done;
   emitSetup({ type: "status", text: `${profile.name ?? profile.id} 这次没有列出指定的模型，先重新检测它的模型列表` });
@@ -338,7 +342,9 @@ export async function redetectModels(app: App, profile: AgentProfile, emitSetup:
   entry.done = dbTurn(async (): Promise<ProbeInfo | null> => {
     const { hostAccount } = await import("../../kernel/identity/space-jobs.ts");
     const before = await cachedProbe(app, profile.id, userId);
-    const probe = await probeProfile({ ...profile, model: undefined, effort: undefined }, app, userId ?? (await hostAccount(app)).userId);
+    const env = { ...profile.env };
+    if (scope) delete env.OMEM_TOKEN;
+    const probe = await probeProfile({ ...profile, env, model: undefined, effort: undefined }, app, userId ?? (await hostAccount(app)).userId, scope);
     if (probe.error || !probe.models.length) return null;
     if (before && !before.error && probe.models.length < Math.ceil(distinctModels(before) * 0.8)) return null;
     await saveProbe(app, profile.id, probe, userId);

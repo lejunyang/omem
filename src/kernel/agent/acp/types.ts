@@ -19,6 +19,8 @@ export type AcpOpenOptions = {
   env?: Record<string, string>;
   /** Continue an earlier agent session (resume, or load when only that is offered). */
   resumeSessionId?: string;
+  /** Some adapters need to list an older session on this connection before it can be resumed. */
+  beforeResume?: (list: () => Promise<unknown>) => Promise<unknown>;
   /** Standing instructions, as the session's system prompt when the agent takes one. */
   system?: string;
   probe?: boolean;

@@ -2,10 +2,10 @@ import { packageVersion } from "../../../core/version.ts";
 import { ClientSideConnection, ndJsonStream } from "@agentclientprotocol/sdk";
 import { Readable } from "node:stream";
 import type { AgentProfile } from "../../../core/config.ts";
-import { archiveSession } from "../session/session-archive.ts";
+import { archiveSession, launchSessionCommand, type SessionScope } from "../session/session-archive.ts";
 import { launchSwitches, requirePluginBackend } from "../backends/catalog.ts";
 import { codexAcpEnv } from "../backends/codex-launch.ts";
-import { launch, stop } from "../host/spawn.ts";
+import { stop } from "../host/spawn.ts";
 import { accountOf } from "../sandbox/sandbox.ts";
 import { isQuotaMessage } from "../backends/capacity.ts";
 import { agentRunError } from "../types.ts";
@@ -36,11 +36,12 @@ export function explain(error: unknown, profile: AgentProfile) {
 }
 
 /** A short connection of its own: start the agent, initialize, run `work`, stop it. */
-async function withAcpConnection<T>(profile: AgentProfile, cwd: string, env: Record<string, string> | undefined, signal: AbortSignal | undefined, work: (connection: ClientSideConnection, caps: { sessionCapabilities?: { delete?: unknown; list?: unknown } } | undefined) => Promise<T>, timeoutMs = 30_000): Promise<T> {
+async function withAcpConnection<T>(profile: AgentProfile, cwd: string, env: Record<string, string> | undefined, signal: AbortSignal | undefined, work: (connection: ClientSideConnection, caps: { sessionCapabilities?: { delete?: unknown; list?: unknown } } | undefined) => Promise<T>, timeoutMs = 30_000, scope?: SessionScope): Promise<T> {
   if (signal?.aborted) throw new Error("CANCELLED");
   requirePluginBackend(profile);
   const memoryOff = launchSwitches(profile);
-  const child = launch(profile.command, [...profile.args, ...memoryOff.args], { cwd, env: codexAcpEnv(profile, { ...memoryOff.env, ...profile.env, ...keyEnv(profile), ...env }), sandbox: accountOf(profile) });
+  const child = await launchSessionCommand(profile, [...profile.args, ...memoryOff.args], cwd,
+    codexAcpEnv(profile, { ...memoryOff.env, ...profile.env, ...keyEnv(profile), ...env }), signal, scope);
   const onAbort = () => stop(child);
   signal?.addEventListener("abort", onAbort, { once: true });
   let stderr = "";
@@ -74,11 +75,11 @@ async function withAcpConnection<T>(profile: AgentProfile, cwd: string, env: Rec
 }
 
 /** Delete a session through a connection of its own: start the agent, `session/delete`, stop it. */
-export async function deleteAcpSession(profile: AgentProfile, sessionId: string, cwd: string, env?: Record<string, string>, signal?: AbortSignal) {
+export async function deleteAcpSession(profile: AgentProfile, sessionId: string, cwd: string, env?: Record<string, string>, signal?: AbortSignal, scope?: SessionScope) {
   await withAcpConnection(profile, cwd, env, signal, async (connection, caps) => {
     if (!caps?.sessionCapabilities?.delete) throw Object.assign(new Error("该后端不支持自动清理会话：未声明 session/delete"), { unsupportedCleanup: true });
     await connection.deleteSession({ sessionId }).catch(e => { throw promptError(e); });
-  });
+  }, undefined, scope);
 }
 
 /**
@@ -88,18 +89,33 @@ export async function deleteAcpSession(profile: AgentProfile, sessionId: string,
 export async function findAcpSession(profile: AgentProfile, sessionId: string, cwd: string, signal?: AbortSignal, timeoutMs?: number): Promise<{ sessionId: string; cwd?: string | null; title?: string | null; updatedAt?: string | null } | null> {
   return withAcpConnection(profile, cwd, undefined, signal, async (connection, caps) => {
     if (!caps?.sessionCapabilities?.list) throw new Error("该后端没有 session/list");
-    for (const scope of [{ cwd }, {}]) {
-      let cursor: string | undefined;
-      for (let page = 0; page < 5; page++) {
-        const r = await connection.listSessions({ ...scope, ...(cursor ? { cursor } : {}) });
-        const hit = r.sessions.find(s => s.sessionId === sessionId);
-        if (hit) return hit;
-        cursor = r.nextCursor ?? undefined;
-        if (!cursor) break;
-      }
-    }
-    return null;
+    return lookup(connection, sessionId, cwd);
   }, timeoutMs);
+}
+
+async function lookup(connection: ClientSideConnection, sessionId: string, cwd: string, signal?: AbortSignal) {
+  for (const scope of [{ cwd }, {}]) {
+    let cursor: string | undefined;
+    for (let page = 0; page < 5; page++) {
+      if (signal?.aborted) return null;
+      const r = await connection.listSessions({ ...scope, ...(cursor ? { cursor } : {}) });
+      const hit = r.sessions.find(s => s.sessionId === sessionId);
+      if (hit) return hit;
+      cursor = r.nextCursor ?? undefined;
+      if (!cursor) break;
+    }
+  }
+  return null;
+}
+
+/** Best effort, with the short connection's original budget. Do not close the run's connection on timeout. */
+export async function listBeforeResume(connection: ClientSideConnection, sessionId: string, cwd: string) {
+  const stop = new AbortController();
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    await Promise.race([lookup(connection, sessionId, cwd, stop.signal),
+      new Promise<void>(resolve => { timer = setTimeout(resolve, 30_000); })]);
+  } finally { clearTimeout(timer); stop.abort(); }
 }
 
 /** Negotiate protocol deletion first; an archive command is only a fallback for unsupported agents. */
