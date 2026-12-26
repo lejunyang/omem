@@ -6638,6 +6638,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | PATH 上的程序是链接 | 链接目标经过链接目录（HOME 经 `/home/<名>` 链接到达）时，成员和本人的执行器里都补上同样的链接，程序能启动 | `test/kernel/agent/commands/channel/command-mounts.test.ts` |
 | 执行器里的命令垫片 | 上报结果后收到 `retryUnknown`，回闸门重查；成功替换成本人的结果，失败保留成员原结果 | `test/kernel/agent/credentials/credential-execution.test.ts` |
 | 不再提议改插件 | 一个插件攒够例子也不发提议、不发起编码交办；启动时取消还挂着的旧提议，例子的查看和删除接口保留 | `test/loops/improve/command-learning.test.ts` |
+| 本人交办的仓库脚本 | `require` 选中编码后，装依赖、检查均记 `executor=sandbox`，检查读得到装好的文件，提交回到原工作树。命令看不到服务密钥、AI 登录和别的仓库，写主目录不落到宿主。排除编码后保留原执行位置，空间角色交办仍强制隔离。原型快检按所属运行种类判断。不能提交的脚本仍能看 Git 状态，看不到远端地址，也写不了 Git 配置。旧工作区续轮保留改动，宿主不跑工作树内的钩子 |
 | 本人全类型试验 | `node scripts/sandbox-gate.ts --assess-all` 只在临时设置里使用 require 并清空种类筛选。两种本人工作目录都能读到临时补丁且无法写回。缺少视图、计划不可用、漏掉服务上次的后端、原有失败均返回非零。试验中断也清理临时目录，正式配置不变 | `test/kernel/agent/sandbox/conformance-gate.test.ts`、`sandbox-conformance.test.ts` |
 | 命令安装与启动 | 登记超过 12 个程序，查全每个位置，分列宿主缺失和仅沙箱缺失。抽查启动受阻记失败，不认版本参数的单列，不记录程序输出。旧清单缺少遮罩时只查位置 | `test/kernel/agent/sandbox/conformance-gate.test.ts` |
 | 兼容矩阵跑一遍 | 支持 bubblewrap、本人沙箱打开的机器上，服务启动 3 分钟后且没有运行在跑：`GET /api/security/sandbox` 的 `conformance` 里有 `own-rw`、`own-ro`、`account`、`executor` 和每个已装后端的计划，每项是 `ok`、`fail` 或带原因的 `skipped` | `test/kernel/agent/sandbox/sandbox-conformance.test.ts`；常驻服务器手动 |

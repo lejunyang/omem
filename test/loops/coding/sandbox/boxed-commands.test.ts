@@ -16,6 +16,7 @@ import { prepareRun } from "../../../../src/kernel/agent/run/runner.ts";
 import { runEvents, type Run } from "../../../../src/kernel/agent/run/runs.ts";
 import { ownMounts, ownSandboxEnv } from "../../../../src/kernel/agent/sandbox/own-sandbox.ts";
 import { accountOf, bwrapArgs, egressRequested, publicEnv, sandboxSupport } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
+import { hostAccount } from "../../../../src/kernel/identity/space-jobs.ts";
 import type { WorktreeRef } from "../../../../src/loops/coding/branch/worktree-index.ts";
 import { leaseWorkspace } from "../../../../src/loops/coding/branch/workspaces.ts";
 import { prepareTree, repositoryCommand } from "../../../../src/loops/coding/code.ts";
@@ -147,24 +148,48 @@ describe.skipIf(!support.ok)("真沙箱里跑 " + (support.reason ?? ""), () => 
     const setup = await prepareTree(app, run, wt, "mkdir -p node_modules && echo dep > node_modules/dep", new AbortController().signal);
     expect(setup.code, setup.output).toBe(0);
     expect(readFileSync(join(wt.slot!, "node_modules/dep"), "utf8")).toBe("dep\n");
+
+    // The owner uses the same repository command path, without making the delegation a member's.
+    const { userId } = await hostAccount(app);
+    const own = await createCodeRound(app, { kind: "code", userId, spaceId: "jia", title: "本人交办", input: { task: "改", repos: ["web"] } });
+    expect(own.input.executor).toBe("host");
+    await sql(app.db, "update runs set status = 'running' where id = ?", own.id);
+    app.config.agents.ownSandbox.mode = "require";
+    const path = join(app.runsDir, own.id, "work", "web");
+    const slot = (await leaseWorkspace(app, await getSpace(app, "web"), own.id, path, () => {}))!.path;
+    git(slot, "checkout", "-q", "-b", "owner-topic");
+    const tree = { ...wt, slot, path, branch: "owner-topic" };
+    const install = await prepareTree(app, own, tree, 'test -z "$DB_PASSWORD" && test ! -s ~/.codex/auth.json && echo ready > installed && echo private > ~/owner-setup', new AbortController().signal);
+    expect(install.code, install.output).toBe(0);
+    const verified = await repositoryCommand(app, own, tree, `test -z "$ACME_API_TOKEN" && test ! -s "${app.home}/omem.db" && test ! -s "${api}/.env" && test ! -s ~/.ssh/config && grep ready installed && git add installed && git commit -q -m "仓库检查" && echo private > ~/owner-check`, new AbortController().signal);
+    expect(verified.code, verified.output).toBe(0);
+    expect(git(slot, "log", "-1", "--format=%s", tree.branch)).toBe("仓库检查");
+    for (const file of ["owner-setup", "owner-check"]) expect(existsSync(join(home, file))).toBe(false);
+    expect((await runEvents(app, own.id)).map(e => e.data)).toEqual(expect.arrayContaining(["setup", "check"].map(operation =>
+      expect.objectContaining({ operation, executor: "sandbox", userId }))));
   }, 120_000);
 
   it("换不掉宿主的 Git 要看的 .git，评审已有分支时也一样", async () => {
     const pointer = readFileSync(join(wt.slot!, ".git"), "utf8");
     for (const tree of [wt, { ...wt, commits: false }]) {
-      const tried = await repositoryCommand(app, run, tree, `mkdir evil; rm -f .git; mv evil .git; echo "gitdir: $PWD/evil" > .git; git status --short >/dev/null && echo works`, new AbortController().signal);
+      const tried = await repositoryCommand(app, run, tree, `mkdir evil; rm -f .git; mv evil .git; echo "gitdir: $PWD/evil" > .git; git remote -v; git status --short >/dev/null && echo works; git config --local demo.note value && echo writable`, new AbortController().signal);
       expect(tried.output).toContain("works");
+      expect(tried.output).not.toContain(SECRET);
+      expect(tried.output.includes("writable")).toBe(tree.commits);
       expect(readFileSync(join(wt.slot!, ".git"), "utf8")).toBe(pointer);
     }
   }, 120_000);
 
   it("超时和取消时整个进程树一起停", async () => {
-    const running = () => execFileSync("ps", ["-eo", "args"], { encoding: "utf8" }).split("\n").filter(line => /^sleep 301[78]$/.test(line));
-    const slow = await check("sleep 3017 & setsid sleep 3018 & wait", 3000);
+    // Limit ps to sleep and this worker (at least one row even after all sleepers exit).
+    const sleep = `sleep 3017.${process.pid}`, detached = `sleep 3018.${process.pid}`;
+    const running = () => execFileSync("ps", ["-C", "sleep", "-p", String(process.pid), "-o", "args="], { encoding: "utf8" })
+      .split("\n").filter(line => line === sleep || line === detached);
+    const slow = await check(`${sleep} & setsid ${detached} & wait`, 3000);
     expect(slow.code).toBe(-1);
     expect(slow.output).toContain("命令超时");
     expect(running()).toEqual([]);
-    const cancelled = await repositoryCommand(app, run, wt, "sleep 3017 & wait", AbortSignal.timeout(3000));
+    const cancelled = await repositoryCommand(app, run, wt, `${sleep} & wait`, AbortSignal.timeout(3000));
     expect(cancelled.code).not.toBe(0);
     expect(running()).toEqual([]);
   }, 120_000);

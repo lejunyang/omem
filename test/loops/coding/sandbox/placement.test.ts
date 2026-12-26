@@ -15,7 +15,8 @@ import { createRun, getRun, runEvents, setRunOutput } from "../../../../src/kern
 import { readRunFile } from "../../../../src/kernel/agent/run/run-file.ts";
 import { setSandboxSupportForTests } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
 import { auditLog, delegationInSandbox, saveRole } from "../../../../src/kernel/identity/permissions.ts";
-import { leaseWorkspace, releaseWorkspace, setupDone, setupKey, workspaceMounts } from "../../../../src/loops/coding/branch/workspaces.ts";
+import { guardResumedTree, leaseWorkspace, releaseWorkspace, repositorySandbox, setupDone, setupKey, workspaceMounts } from "../../../../src/loops/coding/branch/workspaces.ts";
+import { requireSandboxHere } from "../../../../src/loops/coding/run/checks.ts";
 import { createCodeRound } from "../../../../src/loops/supervise/supervisor-code.ts";
 import { testApp } from "../../../helpers.ts";
 import { work } from "../code-loop-fixture.ts";
@@ -67,7 +68,31 @@ it("凭空间角色发起的记成在沙箱里跑，主人和有全局权限的�
   expect(wang.statusCode, wang.body).toBe(200);
   expect(wang.json().input.executor).toBe("sandbox");
   expect(zhao.json().input.executor).toBe("host");
-  expect((await round(OWNER)).input.executor).toBe("host");
+  const ownerId = OWNER;
+  const own = await round(ownerId);
+  expect(own.input.executor).toBe("host");
+  expect(await repositorySandbox(app, own.id)).toBeUndefined();
+  app.config.agents.ownSandbox.mode = "prefer";
+  expect(await repositorySandbox(app, own.id)).toBeUndefined();
+  app.config.agents.ownSandbox.mode = "require";
+  expect(await repositorySandbox(app, own.id)).toEqual({ member: false, userId: ownerId });
+  expect(await delegationInSandbox(app, own.id)).toBe(false);
+  const helper = await createRun(app, { kind: "agent", spaceId: "jia", userId: ownerId, title: "助手", input: { helperOf: own.id } });
+  const other = await createRun(app, { kind: "agent", spaceId: "jia", userId: ownerId, title: "快速检查", input: {} });
+  expect(await repositorySandbox(app, helper.id)).toEqual({ member: false, userId: ownerId });
+  expect(await repositorySandbox(app, other.id)).toEqual({ member: false, userId: ownerId });
+  expect(await repositorySandbox(app, zhao.json().id)).toBeUndefined();
+  setSandboxSupportForTests({ ok: false, reason: "测试机没有沙箱" });
+  await expect(requireSandboxHere(app, own.id)).rejects.toThrow("测试机没有沙箱");
+  app.config.agents.ownSandbox.includeKinds = ["review"];
+  expect(await repositorySandbox(app, own.id)).toBeUndefined();
+  app.config.agents.ownSandbox.includeKinds.push("code");
+  expect(await repositorySandbox(app, own.id)).toBeDefined();
+  expect(await repositorySandbox(app, helper.id)).toBeDefined();
+  expect(await repositorySandbox(app, other.id)).toBeUndefined();
+  app.config.agents.ownSandbox.excludeKinds = ["code"];
+  expect(await repositorySandbox(app, own.id)).toBeUndefined();
+  expect(await repositorySandbox(app, wang.json().id)).toEqual({ member: true, userId: "wang" });
   expect(await delegationInSandbox(app, wang.json().id)).toBe(true);
   expect(await delegationInSandbox(app, zhao.json().id)).toBe(false);
   expect(await delegationInSandbox(app, null)).toBe(false);
@@ -224,13 +249,23 @@ it("沙箱里写过的工作区：宿主的 Git 不跑里面的钩子，换人�
   expect(setupKey(wt.slot, "echo setup")).toBeNull();
   releaseWorkspace(next.id, mine);
   // The owner's runs on this host: nothing of it is left, and the repository's hooks work again.
-  const owner = await lease((await round(OWNER)).id);
+  const ownerRun = await round(OWNER);
+  const owner = await lease(ownerRun.id);
   expect(owner.slot).toBe(wt.slot);
   expect(existsSync(join(wt.slot, "node_modules"))).toBe(false);
   expect(existsSync(join(wt.slot, "b.txt"))).toBe(false);
   expect(setupKey(wt.slot, "echo setup")).not.toBeNull();
   plant(owner.path);
   expect(readFileSync(trap, "utf8")).toContain("ran");
+  // Switching to require guards an older lease too, keeping its uncommitted work.
+  rmSync(trap);
+  app.config.agents.ownSandbox.mode = "require";
+  writeFileSync(join(owner.path, "local.txt"), "unfinished");
+  await guardResumedTree(app, root, ownerRun.id, owner);
+  expect(readFileSync(join(owner.path, "local.txt"), "utf8")).toBe("unfinished");
+  plant(owner.path);
+  expect(existsSync(trap)).toBe(false);
+  await expect(guardResumedTree(app, root, ownerRun.id, { ...owner, slot: root })).rejects.toThrow("独立的 Git 工作树");
 }, 120_000);
 
 it("全程沙箱的交办：没有自己的 Git 目录时 .git 只读，忽略目录里的链接不挂", async () => {

@@ -4,7 +4,7 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { killPid } from "../../../kernel/base/procs.ts";
 import type { App } from "../../../core/app.ts";
-import { audit, delegationInSandbox } from "../../../kernel/identity/permissions.ts";
+import { audit } from "../../../kernel/identity/permissions.ts";
 import { all } from "../../../core/db.ts";
 import { git } from "../../../core/git.ts";
 import { HttpError, stripAnsi } from "../../../core/util.ts";
@@ -14,13 +14,13 @@ import { sandboxSupport } from "../../../kernel/agent/sandbox/sandbox.ts";
 import type { StartedCommand } from "../../../kernel/agent/sandbox/sandbox-command.ts";
 import { logCleanupError } from "../../../kernel/agent/sandbox/sandbox-tmp.ts";
 import type { WorktreeRef } from "../branch/worktree-index.ts";
-import { workDirOf, workspaceMounts } from "../branch/workspaces.ts";
+import { repositoryMounts, repositorySandbox, workDirOf } from "../branch/workspaces.ts";
 import { changeBase } from "../branch/code-branch.ts";
 
 /** A round of a delegation that stays in the sandbox stops before anything runs where there is none, as after an update that lost it. */
 export async function requireSandboxHere(app: App, runId: string) {
   const { ok, reason } = sandboxSupport();
-  if (!ok && await delegationInSandbox(app, runId)) throw new HttpError(409, `这次交办只能在沙箱里跑，这台机器现在起不了沙箱（${reason ?? "没有可用的沙箱"}）。请 omem 的主人装好沙箱，再重试这一轮`);
+  if (!ok && await repositorySandbox(app, runId)) throw new HttpError(409, `这次交办只能在沙箱里跑，这台机器现在起不了沙箱（${reason ?? "没有可用的沙箱"}）。请 omem 的主人装好沙箱，再重试这一轮`);
 }
 
 type Watch = (child: StartedCommand) => void;
@@ -34,18 +34,18 @@ export type CommandPlace = { start(command: string, cwd: string, env: Record<str
  * borrows the repository's objects, so its configuration and remotes stay outside.
  */
 export async function commandPlace(app: App, runId: string, wt: WorktreeRef): Promise<CommandPlace | undefined> {
-  if (!await delegationInSandbox(app, runId)) return;
+  const scope = await repositorySandbox(app, runId);
+  if (!scope) return;
   const actor = join(runId, "commands", randomUUID());
   return {
     async start(command, cwd, env, signal, watch) {
-      const workspace = await workspaceMounts(app, [wt], actor, "write", true);
-      if (workspace.pointers) workspace.ro = workspace.ro.map(common => join(common, "objects"));
+      const workspace = await repositoryMounts(app, actor, scope.userId, wt);
       const { startSandboxed } = await import("../../../kernel/agent/sandbox/sandbox-command.ts");
-      await startSandboxed({ app, runId, userId: await runUser(app, runId), spaceId: wt.space, workspace }, command, cwd, env, signal, watch);
+      await startSandboxed({ app, runId, ...scope, spaceId: wt.space, workspace }, command, cwd, env, signal, watch);
     },
     async end() {
       try {
-        await receiveMemberGit(app, actor, wt.space, wt.path, "", true);
+        if (wt.commits) await receiveMemberGit(app, actor, wt.space, wt.path, "", true);
         return "";
       } catch (e) {
         return `\n[omem] 命令里做的提交没有接到工作分支上：${(e as Error).message}`;
@@ -58,6 +58,7 @@ export async function commandPlace(app: App, runId: string, wt: WorktreeRef): Pr
 
 /** Start a command on this host, or in the sandbox `place` is. */
 export async function startCommand(command: string, cwd: string, env: Record<string, string>, signal: AbortSignal, place: CommandPlace | undefined, watch: Watch) {
+  signal.throwIfAborted();
   if (place) return place.start(command, cwd, { CI: "1", ...env }, signal, watch);
   const isWin = process.platform === "win32";
   // Verbatim on Windows, as Node's own `shell: true`: quotes inside the command reach cmd unescaped.
@@ -74,7 +75,11 @@ export function killCommand(child: StartedCommand) {
 export function shell(command: string, cwd: string, signal: AbortSignal, timeoutMs = 20 * 60_000, env: Record<string, string> = {}, place?: CommandPlace): Promise<{ code: number; output: string; ms: number }> {
   const started = Date.now();
   return new Promise((resolve) => {
+    let ended = false;
     const end = async (code: number, output: string) => {
+      // A failed spawn emits both error and close. Receive and remove the Git directory only once.
+      if (ended) return;
+      ended = true;
       const ms = Date.now() - started;
       resolve({ code, output: output + (await place?.end() ?? ""), ms });
     };
@@ -111,21 +116,23 @@ export function shell(command: string, cwd: string, signal: AbortSignal, timeout
 export type Check = { command: string; code: number; output: string; ms: number; commit?: string; base?: string; at?: string };
 
 /** Attribute the commands the host starts before launch, including a failed or interrupted invocation, and say where they run. */
-export async function recordHostCommand(app: App, run: Run, space: string, operation: "setup" | "check", helperRunId?: string) {
+async function planHostCommand(app: App, run: Run, wt: WorktreeRef, operation: "setup" | "check", helperRunId?: string) {
+  const space = wt.space;
   const userId = await runUser(app, run.id);
   const workId = String(run.input.continueFrom ?? run.id);
   const runId = helperRunId ?? run.id;
-  const boxed = await delegationInSandbox(app, runId);
+  const place = await commandPlace(app, runId, wt);
+  const boxed = !!place;
   const detail = { executor: boxed ? "sandbox" : "host", userId, workId, runId, ...(helperRunId && { roundId: run.id }), space, operation };
   await audit(app, "host", `code.${operation}`, runId, detail);
   await addRunEvent(app, runId, "status", { ...detail, text: `宿主${boxed ? "在沙箱里" : ""}为 ${userId} 的交办 ${workId} 在 ${space} ${operation === "setup" ? "准备依赖" : "执行仓库检查"}` });
-  return userId;
+  return { userId, place };
 }
 
 /** Prepare a worktree's dependencies; `helperRunId`: the coding helper whose worktree it is. */
 export async function prepareTree(app: App, run: Run, wt: WorktreeRef, command: string, signal: AbortSignal, helperRunId?: string) {
-  await recordHostCommand(app, run, wt.space, "setup", helperRunId);
-  return shell(command, workDirOf(wt), signal, undefined, undefined, await commandPlace(app, helperRunId ?? run.id, wt));
+  const { place } = await planHostCommand(app, run, wt, "setup", helperRunId);
+  return shell(command, workDirOf(wt), signal, undefined, undefined, place);
 }
 
 /** One execution path for repository checks and improvement measurements, including command rules. */
@@ -134,8 +141,7 @@ export async function repositoryCommand(app: App, run: Run, wt: WorktreeRef, com
   const { artifactInbox, collectInbox, takenText } = await import("../../../kernel/agent/run/artifacts.ts");
   const { commandGateDir, withGatePath } = await import("../../../kernel/agent/commands/command-gate.ts");
   const { issueToolToken, revokeToolToken } = await import("../../../agents/tools.ts");
-  const userId = await recordHostCommand(app, run, wt.space, "check");
-  const place = await commandPlace(app, run.id, wt);
+  const { userId, place } = await planHostCommand(app, run, wt, "check");
   const given = { ...(base ? { OMEM_BASE: base } : {}), OMEM_ARTIFACTS: artifactInbox(app, run.id) };
   // The sandbox brings its own gate, token and environment (sandbox-command.ts).
   const gate = place ? null : commandGateDir(app);

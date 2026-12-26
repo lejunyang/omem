@@ -58,6 +58,20 @@ async function committer(app: App, actor: string): Promise<GitIdentity> {
   return (await delegationInSandbox(app, runId) && await personIdentity(app, await runUser(app, runId))) || { name: "omem", email: "omem@localhost" };
 }
 
+/** Check the worktree's pointer in both directions before using the host-owned directory. */
+export function worktreeAdmin(tree: string, common: string) {
+  const dot = join(tree, ".git");
+  if (!lstatSync(dot).isFile()) throw new Error("成员提交需要独立的 Git 工作树");
+  const line = readFileSync(dot, "utf8").trim();
+  if (!line.startsWith("gitdir: ")) throw new Error("Git 工作树与登记仓库不一致");
+  const namedAdmin = resolve(tree, line.slice("gitdir: ".length));
+  const admin = join(realpathSync(dirname(namedAdmin)), basename(namedAdmin));
+  if (dirname(admin) !== join(common, "worktrees") || !lstatSync(admin).isDirectory() || realpathSync(admin) !== admin) throw new Error("Git 工作树与登记仓库不一致");
+  const registeredTree = readFileSync(join(admin, "gitdir"), "utf8").trim();
+  if (realpathSync(resolve(admin, registeredTree)) !== dot) throw new Error("Git 工作树与登记仓库不一致");
+  return admin;
+}
+
 /** Only the gitdir is writable in the agent namespace. The pointer and receipt stay host-owned. */
 export async function memberGitMount(app: App, actor: string, space: string, tree: string, common: string, branch?: string) {
   const root = location(app, actor, space);
@@ -65,15 +79,7 @@ export async function memberGitMount(app: App, actor: string, space: string, tre
   const pointer = join(root, "pointer");
   const stateFile = join(root, "state");
   if (!existsSync(stateFile)) {
-    const dot = join(tree, ".git");
-    if (!lstatSync(dot).isFile()) throw new Error("成员提交需要独立的 Git 工作树");
-    const line = readFileSync(dot, "utf8").trim();
-    if (!line.startsWith("gitdir: ")) throw new Error("Git 工作树与登记仓库不一致");
-    const namedAdmin = resolve(tree, line.slice("gitdir: ".length));
-    const admin = join(realpathSync(dirname(namedAdmin)), basename(namedAdmin));
-    if (dirname(admin) !== join(common, "worktrees") || !lstatSync(admin).isDirectory() || realpathSync(admin) !== admin) throw new Error("Git 工作树与登记仓库不一致");
-    const registeredTree = readFileSync(join(admin, "gitdir"), "utf8").trim();
-    if (realpathSync(resolve(admin, registeredTree)) !== dot) throw new Error("Git 工作树与登记仓库不一致");
+    const admin = worktreeAdmin(tree, common);
     const args = ["--git-dir", admin];
     const ref = git(common, [...args, "symbolic-ref", "-q", "HEAD"]).stdout.trim();
     if (ref && ref !== "refs/heads/" + branch) throw new Error("工作树已切换到其他分支");
