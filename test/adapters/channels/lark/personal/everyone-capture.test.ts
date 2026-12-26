@@ -1,18 +1,22 @@
-import { afterAll, afterEach, beforeEach, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 import { callTool } from "../../../../../src/agents/tools.ts";
 import { all, one, run } from "../../../../../src/core/db.ts";
 import { createApiToken, createUser, linkIdentity } from "../../../../../src/core/users.ts";
-import { captureBook, everyoneRules, refused, saveCaptureRule, saveCaptureSetting, theirWord, type CaptureFacts } from "../../../../../src/kernel/identity/capture/rules.ts";
+import { captureBook, everyoneRules, hasSentences, refused, saveCaptureRule, saveCaptureSetting, theirWord, type CaptureCondition, type CaptureFacts } from "../../../../../src/kernel/identity/capture/rules.ts";
+import { MaterialHeld } from "../../../../../src/kernel/identity/capture/screen.ts";
 import { setChatCapture } from "../../../../../src/kernel/identity/connections/connections.ts";
 import { scopesFor } from "../../../../../src/kernel/identity/features.ts";
 import { auditLog } from "../../../../../src/kernel/identity/permissions.ts";
 import { storeConnection } from "../../../../../src/kernel/identity/vault.ts";
 import { boot } from "../../../../../src/main.ts";
+import { importLarkDocument, readAs } from "../../../../../src/adapters/channels/lark/docs/import.ts";
 import { docRules } from "../../../../../src/adapters/channels/lark/docs/lark-doc-filter.ts";
 import { setLarkCliForTests } from "../../../../../src/adapters/channels/lark/lark-cli.ts";
 import { pollMembers } from "../../../../../src/adapters/channels/lark/lark-member-capture.ts";
 import { chatCapture } from "../../../../../src/adapters/channels/lark/personal/chats.ts";
+import { hear } from "../../../../../src/adapters/channels/lark/personal/screen.ts";
 import { testHome, testLarkConfig } from "../../../../helpers.ts";
+import { fakeJudge } from "../../../../kernel/identity/capture/fake-judge.ts";
 
 /** 主人写给所有人的全局规则（docs/v2/context/capture-privacy.md 3.8）：排在每个人自己说的后面、按类型的默认前面。 */
 const { app, server } = await boot(await testHome(), { port: 0, quiet: true, background: false });
@@ -34,6 +38,10 @@ beforeEach(async () => {
   for (const id of ["ann", "bob"]) await setChatCapture(app, id, { group: true, p2p: true, policies: {} });
   setLarkCliForTests(async (args, _cwd, who) => {
     if (args[0] === "auth") return { data: { identities: { user: { openId: "ou_owner" } } } };
+    if (args.includes("+fetch")) {
+      const key = args[args.indexOf("--doc") + 1].split("/").at(-1);
+      return { data: { document: { document_id: key, revision_id: 1, content: "<title>项目 A 手册</title>\n面试练习" } } };
+    }
     if (args.includes("+chat-list")) return { data: { chats: chats.filter((c) => !(args.includes("--exclude-muted") && c.muted)) } };
     if (args.includes("+chat-messages-list")) {
       const chat = args[args.indexOf("--chat-id") + 1];
@@ -123,12 +131,94 @@ it("只有主人能改，成员看得到；和各人自己的规则互不混；�
   expect(await one<{ by: string }>(app.db, "select updated_by \"by\" from capture_rules where id = ?", second)).toEqual({ by: "owner" });
 });
 
-it("只定怎么处理：不能定谁能看到，也不能写一句话说明", async () => {
+it("只定怎么处理，写一句话说明要排除所有聊天类型", async () => {
   const save = (rule: object) => call("owner", "POST", "/everyone-capture/rules", { name: "试试", ...rule });
   expect(await save({ conditions: NAMED("面试"), scope: "private" })).toMatchObject({ status: 400, body: { error: expect.stringContaining("谁能看到由每个人自己定") } });
   expect(await save({ conditions: NAMED("面试") })).toMatchObject({ status: 400 });
   expect(await save({ conditions: { field: "about", op: "equals", value: "聊到招聘的" }, collect: "skip" })).toMatchObject({ status: 400, body: { error: expect.stringContaining("一句话说明") } });
+  for (const kind of ["group", "topic", "p2p", "bot"]) {
+    const conditions = { all: [{ field: "kind", op: "in", value: ["doc", kind] }, about] };
+    expect(await save({ conditions, collect: "skip" })).toMatchObject({ status: 400, body: { error: "全局的一句话说明只能管文档、日程和妙记：在条件里限定类型" } });
+  }
+  expect(await save({ conditions: { all: [docs, about, about] }, collect: "skip" })).toMatchObject({ status: 400, body: { error: expect.stringContaining("最多写一句话") } });
   expect(await all(app.db, "select 1 from capture_rules")).toEqual([]);
+});
+
+const docs = { field: "kind", op: "equals", value: "doc" } as const;
+const about = { field: "about", op: "equals", value: "讲薪酬、绩效或面试的" } as const;
+const conditions: CaptureCondition = { all: [docs, about] };
+const globalRule = { name: "人事文档不收", conditions, collect: "skip" } as const;
+const url = (key: string) => `https://tenant.larkoffice.com/docx/${key}`;
+const stored = (key: string) => one<{ text: string; meta: string }>(app.db, "select text, meta from sources where space_id = ? and uri = ? and deleted_at is null", "personal-ann", url(key));
+const read = (key: string) => readAs(app, "ann", async () => {
+  const { skip, scope, judge } = await docRules(app, "ann");
+  return importLarkDocument(app, "personal-ann", url(key), { depth: 0, archive: true, skip, scope, judge });
+});
+
+it("成员看得到全局句子，审计隐去原句；拦下的文档能逐篇收回，判错三次也不提改写", async ({ onTestFinished }) => {
+  const model = fakeJudge(app, () => 0.98);
+  onTestFinished(model.stop);
+  const saved = await call("owner", "POST", "/everyone-capture/rules", globalRule);
+  expect(saved.status).toBe(200);
+  const { id } = saved.body.rule;
+  expect((await call("ann", "GET", "/my-capture")).body).toMatchObject({ rules: [], everyone: [{ id, conditions, says: expect.stringContaining(about.value) }] });
+  const view = await callTool({ app, runId: null, spaceId: "personal-ann", spaces: null, tools: null, actor: "user", userId: "ann", role: "assistant" }, "my_capture", { action: "view" });
+  expect(view.text).toContain(about.value);
+  const audit = (await auditLog(app, 20)).find((a) => a.target === id)!;
+  expect(audit.detail).toMatchObject({ to: { conditions: { all: [docs, { ...about, value: "…" }] } } });
+  for (const key of ["First", "Second", "Third"]) {
+    await expect(read(key)).rejects.toThrow("全局采集规则“人事文档不收”");
+    expect(await stored(key)).toBeUndefined();
+    expect((await call("ann", "GET", "/my-capture/not-kept")).body.rows).toMatchObject([{ kind: "doc", target: url(key), rule: id, ruleName: globalRule.name, everyone: true, sure: 0.98 }]);
+    expect(await call("ann", "POST", "/my-capture/judged", { kind: "doc", target: url(key), rule: id, applies: false })).toEqual({ status: 200, body: { gone: false, proposed: false } });
+    expect((await stored(key))?.text).toContain("面试练习");
+  }
+  expect(model.asked).toHaveLength(3);
+  expect(await all(app.db, "select id from proposals where kind = 'capture-sentence'")).toEqual([]);
+});
+
+it("个人规则照收或单独设过文档时，全局句子不问模型", async ({ onTestFinished }) => {
+  const model = fakeJudge(app, () => 1);
+  onTestFinished(model.stop);
+  await saveCaptureRule(app, "owner", globalRule, undefined, true);
+  const own = await saveCaptureRule(app, "ann", { name: "手册照收", conditions: NAMED("手册"), collect: "ingest" });
+  await read("Manual");
+  expect((await stored("Manual"))?.text).toContain("面试练习");
+  await saveCaptureRule(app, "ann", { enabled: false }, own.id);
+  await saveCaptureSetting(app, "ann", "lark", { kind: "doc", target: "Exception", collect: "store" });
+  await read("Exception");
+  expect((await stored("Exception"))?.text).toContain("面试练习");
+  expect(model.asked).toEqual([]);
+});
+
+it("只有全局句子时，群消息走原来的路径，机器人和成员都不问模型", async ({ onTestFinished }) => {
+  const model = fakeJudge(app, () => 1);
+  onTestFinished(model.stop);
+  const message = { message_id: "om_group", msg_type: "text", content: "面试练习", create_time: String(Date.now()) };
+  const receive = async () => {
+    const does = await (await chatCapture(app, "ann"))(lunch);
+    const heard = await hear(app, { ...lunch, userId: "ann", does, space: () => "personal-ann", messages: [message] });
+    return { policy: await does.of(message), messages: heard.messages, store: heard.store, scope: heard.scope };
+  };
+  const before = await receive();
+  await saveCaptureRule(app, "owner", globalRule, undefined, true);
+  expect(await hasSentences(app, "owner")).toBe(false);
+  expect(await receive()).toEqual(before);
+  expect(model.asked).toEqual([]);
+});
+
+it("全局句子用的模型停了一小时，文档从暂缓采集转为收下并标记还没判过", async ({ onTestFinished }) => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  onTestFinished(() => { vi.useRealTimers(); });
+  const model = fakeJudge(app, () => 1);
+  onTestFinished(model.stop);
+  model.down = true;
+  await saveCaptureRule(app, "owner", globalRule, undefined, true);
+  await expect(read("Later")).rejects.toBeInstanceOf(MaterialHeld);
+  expect(await stored("Later")).toBeUndefined();
+  vi.setSystemTime(Date.now() + 3600_000);
+  await read("Later");
+  expect(JSON.parse((await stored("Later"))!.meta)).toMatchObject({ labels: ["还没判过"], scopeBy: "unjudged", captureScope: "mine" });
 });
 
 it("助手看设置时说得出全局规则，也说明改不了", async () => {

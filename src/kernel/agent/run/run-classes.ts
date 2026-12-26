@@ -10,17 +10,23 @@ export const runClasses = {
   lint: { name: "Wiki 巡检", description: "定期检查页面有没有过时、断链、和材料对不上；次数多，用省的就行", kinds: ["wiki-lint"], roles: ["wiki-linter"] },
   coding: { name: "编码", description: "按编码角色的设置实现需求", kinds: ["code", "design", "req-split"], roles: ["coder", "tech-designer", "req-splitter", "business-analyst"] },
   review: { name: "评审", description: "按评审角色的设置独立检查", kinds: ["review", "quality-audit", "outcome-review", "flow-review", "profile-review", "replay-judge", "eval-judge", "speaking-review"], roles: ["reviewer", "review-business", "review-arch", "review-style", "review-history", "review-simplify", "review-lead", "replay-judge", "outcome-reviewer"] },
-  agents: { name: "调查与交办", description: "档案和其他设备承接的任务，内容差别大", kinds: ["agent", "ai-policy-draft", "agent-followup", "peer-agent", "peer-work", "rule-fire", "rule-script"], roles: [] },
+  agents: { name: "主动调查与交办", description: "从对话交给助手或档案的任务，包括后续调查", kinds: ["agent", "ai-policy-draft", "agent-followup"], roles: [] },
+  background: { name: "后台轻量任务", description: "自动检查工作线、事项收尾和例行采集", kinds: [], roles: [] },
+  alerts: { name: "报警与监控", description: "消息、文档、平台事件等触发的规则交办", kinds: ["rule-fire", "rule-script"], roles: [] },
+  scheduled: { name: "定时报告与复杂规则", description: "按时间触发的规则交办，其他规则也可以单独选这一类", kinds: [], roles: [] },
+  peer: { name: "跨设备交办", description: "其他设备交来的任务", kinds: ["peer-agent", "peer-work"], roles: [] },
+  other: { name: "未分类任务", description: "没有登记用途的运行，默认按角色选择 AI", kinds: [], roles: [] },
   flows: { name: "流程与研究", description: "按阶段推进，可以为每个阶段指定 AI", kinds: ["flow-stage", "flow-runner", "flows-request", "flow-reconcile", "flow-blocker-check", "study-trial", "peer-trial"], roles: ["flow-reconcile"] },
   supervise: { name: "长任务跟进", description: "长任务由一个固定的强模型跟进到底，要强、要稳定", kinds: ["supervise"], roles: ["supervisor"] },
 } satisfies Record<string, { name: string; description: string; kinds: string[]; roles: string[] }>;
-export type RunClass = keyof typeof runClasses;
-export const classIds = Object.keys(runClasses) as RunClass[];
+export type BuiltinClass = keyof typeof runClasses;
+export type RunClass = BuiltinClass | `custom-${string}`;
+export const classIds = Object.keys(runClasses) as BuiltinClass[];
 export const internalKinds = ["probe", "queries-preview", "replay", "replay-arm", "eval", "eval-arm"];
-export function runClass(kind?: string, role?: string, declared?: RunClass): RunClass | undefined {
+export function runClass(kind?: string, role?: string, declared?: BuiltinClass): BuiltinClass | undefined {
   if (kind && internalKinds.includes(kind)) return undefined;
   if (declared) return declared;
   if (role === "supervisor" || kind === "supervise") return "supervise";
   const lookup = (key: "kinds" | "roles", value?: string) => value && classIds.find(id => (runClasses[id][key] as string[]).includes(value));
-  return lookup("kinds", kind) || lookup("roles", role) || "agents";
+  return lookup("kinds", kind) || lookup("roles", role) || "other";
 }

@@ -155,7 +155,7 @@ it("checks both pair roles with the member's own cloud grant even when the insta
 it("cloud classes have known defaults, explicit empty means none, and local profiles remain unrestricted", async () => {
   const app = await setup(); ownerToken(app);
   expect(doubaoAllowedClasses(cloud)).toEqual(["chat", "writing", "lint", "routine"]);
-  expect(await backendEligibilityReason(app, cloud, { userId: "owner", classId: policyScope(app, "replay-arm")?.classId })).toBeTruthy();
+  expect(await backendEligibilityReason(app, cloud, { userId: "owner", classId: policyScope(app, "replay-arm")?.purpose })).toBeTruthy();
   expect(await backendEligibilityReason(app, cloud, { userId: "owner", classId: "chat" })).toBeUndefined();
   expect(await backendEligibilityReason(app, cloud, { userId: "owner", classId: "watch" })).toContain("不接");
   expect(await backendEligibilityReason(app, cloud, { userId: "owner", classId: "writing" })).toBeUndefined();

@@ -14,10 +14,11 @@ import { automaticNames, backendProgram, commonBackendAliases, defaultModelFamil
 import { pairedIn } from "../../peers/peers.ts";
 import { userProbe } from "../../../loops/improve/probe.ts";
 import { modelFamily } from "../backends/families.ts";
-import { selectedMemberAccount, type MemberAccountUse } from "../accounts/member.ts";
+import { isAiMember, memberAccountPlan, selectedMemberAccount, type MemberAccountUse } from "../accounts/member.ts";
 import { quotaPressure, quotaView } from "../accounts/quota.ts";
 import { accountEntryFor } from "../accounts/state.ts";
-import { runClass, runClasses, type RunClass } from "../run/run-classes.ts";
+import { categoryName, resolveCategory, type TaskOrigin } from "../ai/categories.ts";
+import { runClass, type BuiltinClass, type RunClass } from "../run/run-classes.ts";
 import type { AgentSpec } from "./specs.ts";
 
 type PickAI = { profile: string; model?: string; effort?: string };
@@ -98,15 +99,20 @@ export function groupProfiles(app: Pick<App, "config">, id: string): AgentProfil
  * only while its account's quota is known and not under pressure, and then before the others. `spread`: among items equally usable,
  * the one with the most free slots goes first (ties keep the owner's order), so busy ones hand over to the others.
  */
-export async function profilesFor(app: App, items: AiGroup["items"], profiles: AgentProfile[], spread = false, userId: string) {
+export async function profilesFor(app: App, items: AiGroup["items"], profiles: AgentProfile[], spread = false, userId: string, preferOwn = false) {
+  const member = preferOwn && await isAiMember(app, userId);
   const time = new Date().toLocaleTimeString("en-GB", { timeZone: app.config.timezone, hour: "2-digit", minute: "2-digit", hour12: false });
   const room = (p: AgentProfile) => Math.max(0, limitOf(app, p) - usedOf(app, p));
-  return (await seqMap(itemProfiles(items, profiles), async ({ p, item, index }) => {
+  return (await seqMap(itemProfiles(items, profiles), async ({ p: base, item, index }) => {
+    // A group must be checked against the same login the member will actually use.
+    const plan = member ? await memberAccountPlan(app, userId, base, "prefer") : undefined;
+    const p = plan?.kind === "ready" ? plan.profile : base;
+    const own = Number(member && selectedMemberAccount(p)?.use === "own" && !p.keyRef && !p.peer);
     const ample = item.quota !== "ok" || await (async () => { const q = await quotaPressure(app, p); return q.known && !q.plan; })();
     const available = ample && await backendAvailable(p, app.home, app, userId) && !await excluded(app, p);
     const rank = !available ? 4 : Math.max(await pressureRank(app, p), Number(!inHours(item.hours, time) || !await hasRoom(app, p)));
-    return { p, item, available, rank, ample: Number(item.quota === "ok"), free: spread ? room(p) : 0, index };
-  })).sort((a, b) => a.rank - b.rank || b.ample - a.ample || b.free - a.free || a.index - b.index);
+    return { p, item, available, rank, own, ample: Number(item.quota === "ok"), free: spread ? room(p) : 0, index };
+  })).sort((a, b) => a.rank - b.rank || b.own - a.own || b.ample - a.ample || b.free - a.free || a.index - b.index);
 }
 /**
  * A role set to run on a group (`agents.roleGroups`): the group's items in the order to try them now,
@@ -120,23 +126,25 @@ export async function roleGroupProfiles(app: App, role: string, userId: string):
 }
 export async function groupPick(app: App, id: string, userId: string, scope?: PolicyScope, includeUnavailable = false, accepts?: (profile: AgentProfile) => boolean | Promise<boolean>): Promise<PickAI | undefined> {
   const group = app.config.agents.groups.find(g => g.name === id || g.id === id);
-  const found = await seqFind(await profilesFor(app, groupItems(app, group?.id ?? id), allProfiles(app.config), !!group?.spread, userId), async x => (x.available || includeUnavailable) && !await policyReason(scope, x.p) && (!accepts || await accepts(x.p)));
+  const found = await seqFind(await profilesFor(app, groupItems(app, group?.id ?? id), allProfiles(app.config), !!group?.spread, userId, scope?.memberOwn), async x => (x.available || includeUnavailable) && !await policyReason(scope, x.p) && (!accepts || await accepts(x.p)));
   return found && pickOf(found.p);
 }
 export type PolicyScope = {
-  classId: RunClass; use: string[]; strict: boolean; order: "fixed" | "choose"; deny: { selector: string; rule: string }[];
+  classId: RunClass; purpose: BuiltinClass; className: string; route?: string;
+  memberOwn?: boolean;
+  use: string[]; strict: boolean; order: "fixed" | "choose"; deny: { selector: string; rule: string; category?: boolean }[];
   groups: AiGroup[]; said: string[]; members: PickAI[];
   /** The rule lends the owner's logins to members' runs of this class (member-run-ai.ts memberRunOrder); a list of the profile's own is not what was lent. */
   lend?: boolean;
   /** The AI the owner named for this one run: allowed whatever the rest says. */
   named?: PickAI;
 };
-export function policyScope(app: Pick<App, "config">, kind?: string, role?: string, spec?: Pick<AgentSpec, "ai" | "agent" | "model" | "effort" | "class">): PolicyScope | undefined {
-  const classId = runClass(kind, role, spec?.class);
-  if (!classId) return;
+export function policyScope(app: Pick<App, "config">, kind?: string, role?: string, spec?: Pick<AgentSpec, "ai" | "agent" | "model" | "effort" | "class">, origin?: TaskOrigin): PolicyScope | undefined {
   const config = app.config.agents;
+  const resolved = resolveCategory(config.policy, kind, role, spec?.class, origin);
+  if (!resolved) return;
+  const { classId, className: name } = resolved;
   const rule = config.policy.classes[classId];
-  const name = runClasses[classId].name;
   // Legacy agent/model/effort is a preference resolved by resolveRunProfile; it never widens the category.
   const use = spec?.ai?.use ?? rule?.use ?? [];
   const groups = use.map(ref => {
@@ -149,7 +157,8 @@ export function policyScope(app: Pick<App, "config">, kind?: string, role?: stri
   // includes its models, and a model-only selector includes its effort levels.
   const members = groups.flatMap(g => g.items.map(({ profile, model, effort }) => ({ profile, model, effort })));
   return {
-    classId, use, groups, members,
+    ...resolved, use, groups, members,
+    ...(rule?.memberOwn && !spec?.ai?.use && !["coding", "review"].includes(resolved.purpose) ? { memberOwn: true } : {}),
     // A profile that lists single AIs has already put them in order; only groups are weighed against the task.
     order: spec?.ai?.use?.length && use.every(ref => ref.startsWith("ai:")) ? "fixed" : rule?.order ?? (classId === "coding" || classId === "review" ? "fixed" : "choose"),
     strict: spec?.ai?.strict ?? rule?.strict ?? false,
@@ -157,7 +166,7 @@ export function policyScope(app: Pick<App, "config">, kind?: string, role?: stri
     said: rule?.said.map(s => s.text) ?? [],
     deny: [
       ...config.policy.deny.map(selector => ({ selector, rule: "全局规则" })),
-      ...(rule?.deny ?? []).map(selector => ({ selector, rule: name })),
+      ...(rule?.deny ?? []).map(selector => ({ selector, rule: name, category: true })),
       ...(spec?.ai?.deny ?? []).map(selector => ({ selector, rule: "Agent 档案" })),
     ],
   };
@@ -169,15 +178,24 @@ export function policyScope(app: Pick<App, "config">, kind?: string, role?: stri
 export async function policyReason(scope: PolicyScope | undefined, p: PolicyAI, use: MemberAccountUse | undefined = selectedMemberAccount(p as AgentProfile)?.use): Promise<string | undefined> {
   if (!scope || scope.named && sameAI(scope.named, p)) return;
   const served = p.keyRef && p.model ? await modelDisplayName(p.model) : p.model;
-  const blocked = scope.deny.find(d => !(use === "own" && d.selector.startsWith("login:")) && (matchesSelector(d.selector, p) || (served !== p.model && d.selector.startsWith("model:") && matchesSelector(d.selector, { ...p, model: served }))));
+  const own = scope.memberOwn && use === "own" && !p.keyRef && !p.peer;
+  const blocked = scope.deny.find(d => !(own && d.category) && !(use === "own" && d.selector.startsWith("login:")) && (matchesSelector(d.selector, p) || (served !== p.model && d.selector.startsWith("model:") && matchesSelector(d.selector, { ...p, model: served }))));
   if (blocked) return blocked.rule + " 不用 " + blocked.selector;
-  if (scope.use.length && !scope.members.some(m => sameAI(m, p))) return runClasses[scope.classId].name + " 只用 " + scope.use.join("、");
+  if (!own && scope.use.length && !scope.members.some(m => sameAI(m, p))) return scope.className + " 只用 " + scope.use.join("、");
 }
+/** A named choice has no account marker yet. Only a login the member can really use may pass the category. */
+export async function loginPolicyReason(app: App, userId: string, scope: PolicyScope | undefined, p: AgentProfile) {
+  const conflict = await policyReason(scope, p);
+  if (!conflict || !scope?.memberOwn || !await isAiMember(app, userId)) return conflict;
+  const plan = await memberAccountPlan(app, userId, p, "prefer");
+  return plan.kind === "ready" ? policyReason(scope, plan.profile) : conflict;
+}
+
 export async function scopedProfiles(app: App, scope: PolicyScope | undefined, options: AgentProfile[], includeOther = false, userId: string) {
   if (!scope || (!scope.use.length && !scope.deny.length)) return options;
   const catalog = allProfiles(app.config);
   const spreads = (id: string) => !!app.config.agents.groups.find(g => g.id === id)?.spread;
-  const ordered = await seqFlatMap(scope.groups, async g => (await profilesFor(app, g.items, catalog, spreads(g.id), userId)).filter(x => x.available).map(x => x.p));
+  const ordered = await seqFlatMap(scope.groups, async g => (await profilesFor(app, g.items, catalog, spreads(g.id), userId, scope.memberOwn)).filter(x => x.available).map(x => x.p));
   const available = async (p: AgentProfile) => await backendAvailable(p, app.home, app, userId) && !await excluded(app, p);
   const needAlternative = includeOther && !scope.use.length && !await seqSome(options, async p => !await policyReason(scope, p) && await available(p));
   const rest = needAlternative ? await seqFilter(catalog, available) : [];
@@ -231,21 +249,36 @@ export async function policyBackends(app: App, userId: string) {
     };
   });
 }
-export async function policyUsage(app: App) {
-  const rows = await all<{ kind: string; classId: string | null; pick: string | null; label: string; count: number }>(app.db, `select r.kind,
+/** In the editor, keep each source separate so a move can be previewed without replaying any work.
+ * Old rule runs did not record their event. Resolve it from the surviving rule, never from the task text. */
+export async function policyUsage(app: App, ruleEvents?: ReadonlyMap<string, string>) {
+  const rows = await all<{ kind: string; recorded: number; route: string | null; ruleId: string | null; classId: string | null; pick: string | null; label: string; count: number }>(app.db, `select r.kind,
     json_extract(e.data,'$.choice.class') classId,
     json_extract(e.data,'$.choice.ai') pick,
-    coalesce(json_extract(e.data,'$.choice.picked'),json_extract(e.data,'$.choice.current')) label,count(*) count
+    coalesce(json_extract(e.data,'$.choice.picked'),json_extract(e.data,'$.choice.current')) label,
+    case when json_extract(e.data,'$.choice.className') is null then 0 else 1 end recorded,
+    case when json_extract(e.data,'$.choice.className') is not null then json_extract(e.data,'$.choice.route')
+      when r.kind='agent' and json_extract(r.input,'$.fromPeer') is not null then 'agent:peer'
+      when r.kind='agent' and json_extract(r.input,'$.rule.id') is not null then 'agent:rule'
+      when r.kind='agent' and (json_extract(r.input,'$.metricCollect') is not null or json_extract(r.input,'$.lineWrapUp')=1
+        or json_extract(r.input,'$.lineNextAuto')=1 or json_extract(r.input,'$.routine')=1) then 'agent:background'
+      else r.kind end route,
+    case when r.kind='agent' and json_extract(e.data,'$.choice.className') is null then json_extract(r.input,'$.rule.id') end ruleId,
+    count(*) count
     from run_events e join runs r on r.id=e.run_id
     where e.type='status' and json_type(e.data,'$.choice')='object' and e.at>=?
-    group by 1,2,3,4`, new Date(Date.now() - 7 * 86400000).toISOString());
-  const totals = new Map<string, { class: string; profile: string; model?: string; effort?: string; count: number }>();
+    group by 1,2,3,4,5,6,7`, new Date(Date.now() - 7 * 86400000).toISOString());
+  const totals = new Map<string, { class: string; route?: string; profile: string; model?: string; effort?: string; count: number }>();
   for (const row of rows) {
     const cls = row.classId ?? runClass(row.kind);
     if (!cls || (!row.pick && !row.label)) continue;
     const ai: PickAI = row.pick ? JSON.parse(row.pick) : parseAI(row.label);
-    const key = JSON.stringify([cls, ai.profile, ai.model, ai.effort]);
-    const total = totals.get(key) ?? { class: cls, ...ai, count: 0 };
+    // A historical choice different from the kind's default was already pinned (e.g. a supervisor).
+    const home = runClass(row.kind);
+    const implicit = row.recorded || cls === home || cls === "agents" && (home === "alerts" || home === "peer");
+    const route = !ruleEvents || !implicit ? undefined : row.ruleId && ruleEvents.get(row.ruleId) === "schedule" ? "agent:schedule" : row.route;
+    const key = JSON.stringify([cls, route, ai.profile, ai.model, ai.effort]);
+    const total = totals.get(key) ?? { class: cls, ...(route ? { route } : {}), ...ai, count: 0 };
     total.count += row.count;
     totals.set(key, total);
   }
@@ -266,14 +299,14 @@ export async function checkPolicyCapacity(app: App, scope: PolicyScope, candidat
     if (started || await hasRoom(app, p)) return;
     full = true;
   }
-  await waitForPolicy(app, scope, runId, { candidates, waitForSlot: full && scope.classId === "routine" });
+  await waitForPolicy(app, scope, runId, { candidates, waitForSlot: full && scope.purpose === "routine" });
 }
 
 /** A durable wait frees the worker slot. Only routine work waiting for capacity has no deadline. */
 export async function waitForPolicy(app: App, scope: PolicyScope, runId: string | null,
   { candidates, waitForSlot }: { candidates?: AgentProfile[]; waitForSlot?: boolean } = {}): Promise<never> {
   const { getRun, setRunOutput, addRunEvent, ResumeRunAt } = await import("../run/runs.ts");
-  const name = runClasses[scope.classId].name;
+  const name = categoryName(app.config.agents.policy, scope.classId);
   const text = scope.use.length ? name + "的 AI 范围内没有可用后端：" + scope.use.join("、") : name + "按当前规则没有可用的 AI";
   if (!runId) throw new Error(text);
   const { aiPolicyWaitUntil: saved, aiPolicyWaitSince: since } = (await getRun(app, runId)).output;

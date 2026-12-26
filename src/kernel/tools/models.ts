@@ -8,6 +8,7 @@ import { canAccessRun } from "../identity/permissions.ts";
 import { beneficiaryFor } from "../identity/run-subjects.ts";
 import { HttpError } from "../../core/util.ts";
 import { findAgentSpec } from "../agent/prompt/specs.ts";
+import { taskOrigin } from "../agent/ai/categories.ts";
 import { policyScope } from "../agent/prompt/ai-policy.ts";
 import { findThread, updateThread } from "../agent/session/threads.ts";
 import { aiLine } from "../agent/ai/model-names.ts";
@@ -36,13 +37,13 @@ export function registerSwitchRunAiTool() {
       if (root.kind === "code" || root.kind === "review") throw new HttpError(400, "编码交办换 AI 用 continue_code_run 的 execution / review_execution");
       const targets = [root, ...(a.with_children === false ? [] : await seqFilter(await listRuns(ctx.app, { parentId: root.id, limit: 500 }), async (r) => await visible(r) && r.kind !== "code" && r.kind !== "review"))];
       const rootSpec = typeof root.input.spec === "string" ? findAgentSpec(ctx.app, root.input.spec) : null;
-      const execution = (await toolExecution(ctx, a.execution, await runUser(ctx.app, root.id), policyScope(ctx.app, root.kind, undefined, rootSpec ?? undefined)))!;
+      const execution = (await toolExecution(ctx, a.execution, await runUser(ctx.app, root.id), policyScope(ctx.app, root.kind, undefined, rootSpec ?? undefined, taskOrigin(root.kind, root.input))))!;
       if (a.member_default && (root.kind !== "ask" || !root.input.conversationId || execution.source !== "user" ||
         caller !== await runUser(ctx.app, root.id) || !await isAiMember(ctx.app, caller)))
         throw new HttpError(403, "只有成员在自己的对话中明确指定 AI 时，才能保存为个人默认");
       for (const target of targets) {
         const spec = typeof target.input.spec === "string" ? findAgentSpec(ctx.app, target.input.spec) : null;
-        await validateExecution(ctx.app, execution, await runUser(ctx.app, target.id), false, policyScope(ctx.app, target.kind, undefined, spec ?? undefined), execution.named);
+        await validateExecution(ctx.app, execution, await runUser(ctx.app, target.id), false, policyScope(ctx.app, target.kind, undefined, spec ?? undefined, taskOrigin(target.kind, target.input)), execution.named);
       }
       if (targets.some(r => r.input.boardTaskId && ["queued", "running", "failed"].includes(r.status)))
         throw new HttpError(409, "任务板子任务换 AI 请用 work_review 退回并指定 execution；只切换发起运行可传 with_children=false");

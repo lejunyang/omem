@@ -24,13 +24,16 @@ export async function checkCommandPick(app: App, thread: Thread, userId: string,
   const { actor } = threadActor(app, thread);
   const p = await resolveRunProfile(app, { userId, actor, profileId: pick.profile, model: pick.model, effort: pick.effort });
   if (!await backendAvailable(p, app.home, app, userId)) throw new Error(backendLabel(p.id) + " 现在不可用。");
+  const scope = actorScope(app, actor, "ask");
+  let effective = p;
   if (userId !== OWNER) {
     if (!await isAiMember(app, userId)) throw new Error("这个账号不能选择 AI。");
-    const plan = await memberAccountPlan(app, userId, p);
+    const plan = await memberAccountPlan(app, userId, p, scope?.memberOwn ? "prefer" : false);
     if (plan.kind === "blocked") throw new Error(plan.reason);
+    if (plan.kind === "ready") effective = plan.profile;
   }
   if (userId !== OWNER || save) {
-    const conflict = await policyReason(actorScope(app, actor, "ask"), p);
+    const conflict = await policyReason(scope, effective);
     if (conflict) throw new Error(conflict);
   }
   return p;

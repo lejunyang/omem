@@ -1,11 +1,18 @@
 import { afterAll, expect, it } from "vitest";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { createSpace } from "../../../src/core/spaces.ts";
+import { headCommit } from "../../../src/core/git.ts";
+import { addMember, createApiToken, createUser, personalSpaceId } from "../../../src/core/users.ts";
+import { search } from "../../../src/context/search/search.ts";
+import { embedPendingPages, resetEmbedder, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
 import { callTool, revokeToolToken, toolContextForToken, type ToolContext } from "../../../src/agents/tools.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { all, one, run } from "../../../src/core/db.ts";
 import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { prepareRun } from "../../../src/kernel/agent/run/runner.ts";
 import { importText } from "../../../src/context/sources/import.ts";
-import { pageExists, readPage } from "../../../src/context/wiki/store.ts";
+import { pageContext, pageExists, readPage, writePage } from "../../../src/context/wiki/store.ts";
+import { pageFile, shelvedFile } from "../../../src/context/wiki/pages/storage.ts";
 import { insights } from "../../../src/loops/insights/insights.ts";
 import { testApp } from "../../helpers.ts";
 
@@ -124,4 +131,138 @@ it("有人在对话里要这一页时直接新建（回答的那一轮和它交�
   // The shape checks still apply to a page asked for in the conversation.
   const empty = await callTool({ ...ctx, role: "assistant", runId: answer.id }, "write_page", { ...args, page: "guide/blank", body: "无" });
   expect(empty.isError).toBe(true);
+});
+
+it("预览给出反链，收起后只按路径读，恢复时保留原文、页面 id 和引用", async () => {
+  const slug = "travel/train", title = "车票改签手续", why = "项目 A 结束，留档 #1";
+  const saved = await writePage(app, spaceId, slug, { meta: { title, summary: "改签规定", aliases: ["old-train"] },
+    body: `改签要事先联系车站。[依据](src:${source.id}#L1)\n[[${slug}]]` });
+  const file = pageFile(app, spaceId, slug), stored = shelvedFile(app, spaceId, slug);
+  const raw = readFileSync(file, "utf8").replace("title:", "# 原样保留\ncustom: '001'\ntitle:").replace(/\r?\n/g, "\r\n") + "  \r\n";
+  writeFileSync(file, raw);
+  await writePage(app, spaceId, "travel/info", { meta: { title: "乘车须知" }, body: `[[${slug}|改签]] [[${slug}]] [[missing]]` });
+  const root = "/api/wiki/personal";
+  const count = async () => (await server.inject("/api/spaces")).json().find((s: { id: string }) => s.id === spaceId).pages;
+  const hits = async () => (await search(app, title, { userId: "owner", types: ["page"] })).map(p => p.id);
+  const vector = () => one(app.db, "select 1 from page_vectors where page_id = ?", saved.id);
+  const cites = () => one(app.db, "select 1 from page_cites where page_id = ?", saved.id);
+  await server.inject(root);
+  const before = await count();
+  const provider = app.config.embeddings.provider;
+  app.config.embeddings.provider = "local";
+  setEmbedderForTests({ id: "test:shelve", async embed(texts) { return texts.map(() => new Float32Array([1, 0])); } });
+  try { while (await embedPendingPages(app)) {} }
+  finally { resetEmbedder(); app.config.embeddings.provider = provider; }
+  expect(await vector()).toBeTruthy();
+  const shelve = (dryRun: boolean) => server.inject({ method: "POST", url: root + "/shelve", payload: { slugs: [slug], why, dryRun } });
+  const head = headCommit(app.libraryDir);
+  const preview = await shelve(true);
+  expect(headCommit(app.libraryDir)).toEqual(head);
+  expect(preview.json()).toEqual({ results: [{ slug, ok: true, backlinks: { count: 1, titles: ["乘车须知"] } }] });
+  expect(readFileSync(file, "utf8")).toBe(raw);
+  expect(existsSync(stored)).toBe(false);
+  expect(await hits()).toContain(saved.id);
+  expect(await one(app.db, "select 1 from audit_events where action = 'wiki.shelve'")).toBeFalsy();
+  expect((await shelve(false)).json()).toEqual(preview.json());
+  expect(headCommit(app.libraryDir)).not.toEqual(head);
+  expect(existsSync(file)).toBe(false);
+  expect(readFileSync(stored, "utf8")).toContain("shelvedBy:");
+  const tree = (await server.inject(root)).json();
+  expect(JSON.stringify(tree.nav)).not.toContain(slug);
+  expect(tree.aliases).not.toContain("old-train");
+  expect(await count()).toBe(before - 1);
+  expect(await vector()).toBeFalsy();
+  expect(await cites()).toBeFalsy();
+  expect(await hits()).not.toContain(saved.id);
+  expect((await pageContext(app, spaceId, "travel/info")).missingLinks).toEqual(["personal/missing"]);
+  const [entry] = (await server.inject(root + "/shelved")).json();
+  expect(entry).toEqual({ slug, title, summary: "改签规定", at: expect.any(String), by: "owner", why });
+  expect((await server.inject(`${root}/page/${slug}`)).json()).toMatchObject({ id: saved.id, body: expect.stringContaining("联系车站"), shelved: { at: entry.at, by: "owner", why } });
+  const read = await callTool(ctx, "read_page", { page: slug });
+  expect(read.text.startsWith(`这页在 ${entry.at.slice(0, 10)} 收起了，不再更新`)).toBe(true);
+  expect(read.text).toContain("联系车站");
+  const edit = await server.inject({ method: "PUT", url: `${root}/page/${slug}`, payload: { title, body: "新正文" } });
+  expect(edit.statusCode).toBe(409);
+  expect(edit.body).toContain("这页收起了，先恢复再改");
+  expect((await server.inject({ method: "POST", url: root + "/unshelve", payload: { slugs: [slug] } })).json()).toEqual({ results: [{ slug, ok: true }] });
+  expect(existsSync(stored)).toBe(false);
+  expect(readFileSync(file, "utf8")).toBe(raw);
+  expect((await readPage(app, spaceId, "old-train")).id).toBe(saved.id);
+  expect(await count()).toBe(before);
+  expect(await cites()).toBeTruthy();
+  expect(await hits()).toContain(saved.id);
+  expect(await all(app.db, "select action from audit_events where action in ('wiki.shelve','wiki.unshelve') order by id")).toEqual([{ action: "wiki.shelve" }, { action: "wiki.unshelve" }]);
+});
+
+it("只读成员只能打开收起的页，个人空间可以收起，恢复遇到同名新页时只跳过这一页", async () => {
+  const user = "reader-a", own = personalSpaceId(user);
+  await createUser(app, { id: user, name: "小林" });
+  const headers = { authorization: `Bearer ${await createApiToken(app, user, "test")}` };
+  await createSpace(app, { id: "travel", name: "项目 A" });
+  await addMember(app, "travel", user, "reader");
+  const payload = { slugs: ["a", "b"], why: "合并旧资料" };
+  for (const [slug, kind] of [["cases/old", "case"], ["people/lin", "person"], ["rules/index", "index"], ["state/work", "topic"]])
+    await writePage(app, "travel", slug, { meta: { title: slug, kind }, body: "旧正文" });
+  const kinds = await server.inject({ method: "POST", url: "/api/wiki/travel/shelve", payload: { slugs: ["cases/old", "people/lin", "rules/index", "state/work"], why: "不用了" } });
+  expect(kinds.json().results.map((r: { ok: boolean }) => r.ok)).toEqual([true, true, false, false]);
+  for (const space of ["travel", own]) for (const slug of payload.slugs)
+    await writePage(app, space, slug, { meta: { title: slug }, body: "旧正文" });
+  const post = { method: "POST" as const, url: "/api/wiki/travel/shelve", payload };
+  expect((await server.inject({ ...post, headers })).statusCode).toBe(403);
+  expect((await server.inject(post)).statusCode).toBe(200);
+  expect((await server.inject({ url: "/api/wiki/travel/page/a", headers })).json().body).toContain("旧正文");
+  const root = `/api/wiki/${own}`;
+  expect((await server.inject({ ...post, headers, url: root + "/shelve" })).statusCode).toBe(200);
+  expect((await server.inject({ url: root + "/shelved", headers })).json()).toHaveLength(2);
+  await writePage(app, own, "a", { meta: { title: "新页" }, body: "新正文" });
+  const result = await server.inject({ method: "POST", url: root + "/unshelve", headers, payload: { slugs: payload.slugs } });
+  expect(result.json().results).toEqual([{ slug: "a", ok: false, error: "原路径已被新页占用" }, { slug: "b", ok: true }]);
+  expect((await readPage(app, own, "a")).body).toContain("新正文");
+  expect((await readPage(app, own, "b")).body).toContain("旧正文");
+  expect((await server.inject({ url: root + "/shelved", headers })).json()).toMatchObject([{ slug: "a", by: user }]);
+  const file = pageFile(app, own, "b");
+  writeFileSync(file, readFileSync(file, "utf8").replace("title:", "visibility: private\ntitle:"));
+  await server.inject({ ...post, headers, url: root + "/shelve", payload: { slugs: ["b"], why: "留档" } });
+  expect((await server.inject({ url: root + "/page/b", headers })).json().shelved.by).toBe(user);
+  expect((await server.inject(root + "/page/b")).statusCode).toBe(404);
+  expect((await server.inject(root + "/shelved")).json()).toMatchObject([{ slug: "a" }]);
+});
+
+it("按标题和路径拦下自动提名，用户在对话里点名写的页照收并提示恢复", async () => {
+  const slug = "rules/calendar", title = "出差日期安排";
+  await writePage(app, spaceId, slug, { meta: { title }, body: "原文" });
+  await server.inject({ method: "POST", url: "/api/wiki/personal/shelve", payload: { slugs: [slug], why: "暂时不用" } });
+  const args = { kind: "knowledge", conclusion: title, detail: "出差之前先提交出差申请，写清地点和往返日期，说明出差缘由。" };
+  const auto = await createRun(app, { userId: "owner", kind: "ask", spaceId, title });
+  for (const target of [undefined, `page:personal/${slug}`]) {
+    const result = await callTool({ ...ctx, runId: auto.id }, "nominate_distill", { ...args, target });
+    expect(result.text).toContain("这页已经收起");
+  }
+  expect(await one(app.db, "select id from distill_nominations where run_id = ?", auto.id)).toBeFalsy();
+  const ask = await createRun(app, { userId: "owner", kind: "ask", spaceId, title, input: { answer: true } });
+  const result = await callTool({ ...ctx, role: "assistant", runId: ask.id }, "nominate_distill", args);
+  expect(result.isError, result.text).toBe(false);
+  expect(result.text).toContain("有一页收起了，恢复它可能更快");
+  expect(await one(app.db, "select status from distill_nominations where run_id = ?", ask.id)).toEqual({ status: "pending" });
+  const plan = await createRun(app, { userId: "owner", kind: "wiki-plan", spaceId, title, input: { auto: true } });
+  const brief = { slug, title: "新标题", kind: "guide", question: title, outline: title, entry_points: [] };
+  const submitted = await callTool({ ...ctx, role: "wiki-planner", runId: plan.id }, "submit_plan", { pages: [brief, { ...brief, slug: "other", title }] });
+  expect(submitted.text).toContain("这页已经收起");
+  expect(JSON.parse((await one<{ output: string }>(app.db, "select output from runs where id = ?", plan.id))!.output).plan).toEqual([]);
+});
+
+it("恢复不算重新核对：写完之后变过的材料，引用仍算已变化，没变的照旧", async () => {
+  const slug = "rules/hotel", id = `${spaceId}/${slug}`;
+  const text = (limit: string) => `住宿标准\n每晚不超过 ${limit} 元。`;
+  const doc = await importText(app, spaceId, { title: "住宿标准", text: text("三百"), uri: "note:hotel" });
+  await writePage(app, spaceId, slug, { meta: { title: "住宿报销" }, body: `[标准](src:${doc.id}#L2) [全文](src:${doc.id}) [审核](src:${source.id}#L1)` });
+  await run(app.db, "update page_writes set at = '2026-12-01T00:00:00.000Z' where slug = ?", slug);
+  await run(app.db, "update sources set updated_at = '2026-11-01T00:00:00.000Z' where id = ?", source.id);
+  const post = (path: string, payload: object) => server.inject({ method: "POST", url: `/api/wiki/personal/${path}`, payload });
+  await post("shelve", { slugs: [slug], why: "暂时不用" });
+  await importText(app, spaceId, { title: "住宿标准", text: text("四百"), uri: "note:hotel" });
+  expect((await post("unshelve", { slugs: [slug] })).json().results).toEqual([{ slug, ok: true }]);
+  const stale = Object.fromEntries((await pageContext(app, spaceId, slug)).sources.map(s => [s.title, s.stale]));
+  expect(stale).toEqual({ "住宿标准": true, "差旅制度": false });
+  expect(await one(app.db, "select 1 from cite_anchors where holder = ? and state = 'changed'", `page:${id}`)).toBeTruthy();
 });

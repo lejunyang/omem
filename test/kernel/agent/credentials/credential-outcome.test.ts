@@ -7,7 +7,7 @@ import { commandGateDir, gatePaths, withGatePath } from "../../../../src/kernel/
 import { reportCommandTrouble } from "../../../../src/kernel/agent/commands/command-trouble.ts";
 import { checkCredential, credentialHold, inviteCredential, registerCredential } from "../../../../src/kernel/agent/credentials/credentials.ts";
 import { requireCredential } from "../../../../src/kernel/agent/credentials/credential-registry.ts";
-import { applyHostAllowed, classifyFailure, commandResource, commandWords, credentialOutcome, executedCommands, troubleLogin } from "../../../../src/kernel/agent/credentials/credential-outcome.ts";
+import { applyHostAllowed, classifyFailure, clearDeniedWrite, commandResource, commandWords, credentialOutcome, deniedWrite, executedCommands, troubleLogin } from "../../../../src/kernel/agent/credentials/credential-outcome.ts";
 import { credentialWaits } from "../../../../src/kernel/agent/credentials/credential-wait.ts";
 import { knownAccess, whoCan } from "../../../../src/kernel/agent/credentials/credential-access.ts";
 import { issueToolToken, revokeToolToken } from "../../../../src/agents/tools.ts";
@@ -313,6 +313,43 @@ it("未声明资源的成员查询返回新式拒绝时展示原因，不用另�
   } finally { drop(); app.db.close(); rmSync(app.home,{recursive:true,force:true}); }
 });
 
+
+it("插件报告拒绝时，含糊的查询提示核对参数，不登记为下一次请本人批准的写入", async () => {
+  const app = await testApp();
+  app.config.credentials.ownerFallback = true;
+  await createUser(app, { id: "reader", name: "读者" });
+  const drop = await registerCredential("fixture", { id: "login", name: "示例", provides: { commands: [{
+    ...command, describe: ({ argv }) => argv.includes("edit") ? { op: "edit", effect: "write" }
+      : argv.includes("detail") ? { op: "detail", effect: "read" } : null,
+  }] }, async login() { return { user: "sample" }; } }, () => ({}), app);
+  const url = "https://access.example.test/apply";
+  const output = JSON.stringify({ status: 403, links: [url] });
+  const split = ["--site", "cn", "show", "--project", "demo"];
+  const write = [...split, "edit"];
+  try {
+    for (const userId of ["reader", "owner"]) {
+      const runId = (await createRun(app, { userId, kind: "ask", spaceId: "personal", title: "示例", input: {} })).id;
+      const submit = (args: string[], text = output) => credentialOutcome(app, userId, runId, { command: name, args, code: 1, output: text });
+      for (const args of [split, [...split, "detail"], ["--site", "cn", "show"], ["show", "--project=a", "--project=b"]]) {
+        const result = await submit(args);
+        expect(result).toMatchObject({ reason: "denied", applyUrl: url, notice: expect.stringContaining("有歧义") });
+        expect(result.notice).not.toMatch(/写操作|请他批准/);
+        expect(deniedWrite(userId, kind, name, args)).toBe(false);
+      }
+      expect((await submit(split, '{"ok":false,"error":"Access denied"}')).notice).toContain("有歧义");
+      expect(deniedWrite(userId, kind, name, split)).toBe(false);
+      expect((await submit(["--site=cn", "show", "--project", "demo"])).notice).toBeUndefined();
+      const confirmedWrite = await submit(write);
+      expect(deniedWrite(userId, kind, name, write)).toBe(userId === "reader");
+      if (userId === "reader") expect(confirmedWrite.notice).toContain("这是写操作");
+    }
+  } finally {
+    clearDeniedWrite("reader", kind, name, write);
+    drop();
+    app.db.close();
+    rmSync(app.home, { recursive: true, force: true });
+  }
+});
 
 it("同一命令按结果到达顺序处理，慢插件不能把早先的失败变成最新执行或覆盖较新的权限", async () => {
   const app = await testApp();

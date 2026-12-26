@@ -1,6 +1,6 @@
 import { seqFilter, seqFlatMap, seqSome } from "./seq.ts";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve, sep } from "node:path";
 import { z } from "zod";
 import { browserSitesSchema } from "../loops/mocks/site-settings.ts";
 import { modules } from "../kernel/modules/sync.ts";
@@ -323,8 +323,20 @@ export async function unrelateSpaces(app: App, a: string, b: string, by: "owner"
 const SPACE_BOOKKEEPING = new Set(["space_members", "change_log", "metrics", "vector_log", "page_reads", "page_helps", "git_commit_cursors", "pulled_repositories", "batch_results"]);
 const CONTENT_LABEL: Record<string, string> = { sources: "材料", chunks: "材料切块", pages: "Wiki 页面", memories: "记忆", items: "事项", runs: "运行", conversations: "对话", rules: "规则", schedules: "定时任务", designs: "方案", req_nodes: "需求", repo_lessons: "仓库约定", plugin_records: "插件记录", symbols: "代码符号", code_refs: "代码引用" };
 
-async function spaceContentTables(app: App) {
-  return seqFilter((await all<{ name: string }>(app.db, "select name from sqlite_master where type = 'table'")).map(t => t.name), async t => !SPACE_BOOKKEEPING.has(t) && (await all<{ name: string }>(app.db, `pragma table_info("${t.replace(/"/g, "")}")`)).some(c => c.name === "space_id"));
+export async function spaceContentTables(app: App, includeBookkeeping = false) {
+  return seqFilter((await all<{ name: string }>(app.db, "select name from sqlite_master where type = 'table'")).map(t => t.name), async t => (includeBookkeeping || !SPACE_BOOKKEEPING.has(t)) && (await all<{ name: string }>(app.db, `pragma table_info("${t.replace(/"/g, "")}")`)).some(c => c.name === "space_id"));
+}
+
+/** Resolve a bookmark before checking access to the space where the page now lives. */
+export async function mergedPage(app: App, space: string, slug: string) {
+  let target: { space: string; slug: string } | null = null;
+  slug = slug.replace(/\.md$/, "").replace(/^\/+|\/+$/g, "");
+  for (;;) {
+    const row = await one<{ value: string }>(app.db, "select value from kv where key = ? and not exists (select 1 from spaces where id = ?)", `merged-page/${space}/${slug}`, space);
+    if (!row) return target;
+    target = JSON.parse(row.value) as { space: string; slug: string };
+    ({ space, slug } = target);
+  }
 }
 const quotedTable = (t: string) => `"${t.replaceAll('"', '""')}"`;
 
@@ -341,11 +353,19 @@ export async function spaceContent(app: App, id: string): Promise<{ table: strin
   const rows = await readProcess(app).request<{ table: string; n: number }[]>({ op: "sql", stage: "space-content", sql,
     params: tables.flatMap(t => t === "chunks" ? [id, id] : [id]),
   }, 60_000);
-  return rows.filter(r => r.n > 0).map(r => ({ table: r.table, label: CONTENT_LABEL[r.table] ?? r.table, count: Number(r.n) }));
+  const shelved = shelvedSlugs(app, id).length;
+  return [...rows.filter(r => r.n > 0).map(r => ({ table: r.table, label: CONTENT_LABEL[r.table] ?? r.table, count: Number(r.n) })),
+    ...(shelved ? [{ table: "shelved", label: "收起的 Wiki 页", count: shelved }] : [])];
+}
+
+/** Wiki pages put away (context/wiki/pages/shelved.ts): only files, no table knows of them. */
+export function shelvedSlugs(app: App, id: string): string[] {
+  const dir = join(spaceDir(app, id), "shelved");
+  return existsSync(dir) ? readdirSync(dir, { recursive: true, encoding: "utf8" }).filter(n => n.endsWith(".md")).map(n => n.slice(0, -3).split(sep).join("/")) : [];
 }
 
 async function hasSpaceContent(app: App, id: string) {
-  return seqSome(await spaceContentTables(app), async t => t === "chunks"
+  return shelvedSlugs(app, id).length > 0 || seqSome(await spaceContentTables(app), async t => t === "chunks"
     ? !!await one(app.db, "select 1 from chunks where space_id = ? and embedding is not null limit 1", id) || !!await one(app.db, "select 1 from chunks where space_id = ? and embedding is null limit 1", id)
     : !!await one(app.db, `select 1 from ${quotedTable(t)} where space_id = ? limit 1`, id));
 }

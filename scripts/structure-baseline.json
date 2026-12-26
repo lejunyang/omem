@@ -17,6 +17,7 @@
   ],
   "channelSql": [
     "src/adapters/remote/demos.ts",
+    "src/app/space-merge/rows.ts",
     "src/app/tools/reminders.ts",
     "src/app/tools/rules.ts",
     "src/context/items/changes/changes.ts",

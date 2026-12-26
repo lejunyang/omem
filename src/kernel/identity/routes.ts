@@ -1,3 +1,4 @@
+import { mergedPage } from "../../core/spaces.ts";
 import { modules, onModuleSync } from "../modules/sync.ts";
 import { ownerControls } from "./settings-sections.ts";
 import { requireMemberAction } from "./member-management.ts";
@@ -154,6 +155,8 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "PATCH /api/spaces/:id": s("space.manage", "p.id"),
   // Deleting an empty space: the owner's (core/spaces.ts deleteSpace).
   "DELETE /api/spaces/:id": "owner",
+  "POST /api/spaces/:id/merge": "owner",
+  "GET /api/spaces/:id/merge": "owner",
   "POST /api/spaces/:id/parent": s("space.manage", "p.id"),
   "GET /api/spaces/:id/repo-suggestions": s("space.manage", "p.id"),
   "POST /api/spaces/:id/related": s("space.manage", "p.id"),
@@ -535,6 +538,11 @@ async function requireNotPrivate(app: App, req: FastifyRequest, userId: string, 
 }
 
 export async function checkRoute(app: App, req: FastifyRequest, userId: string) {
+  if (routeKey(req) === "GET /api/wiki/:space/page/*") {
+    const params = req.params as { space: string; "*": string };
+    const moved = await mergedPage(app, params.space, params["*"]);
+    if (moved) Object.assign(params, { space: moved.space, "*": moved.slug });
+  }
   const owner = await isOwner(app, userId);
   const rule = ROUTE_RULES[routeKey(req)] ?? ROUTE_RULES[`* ${req.routeOptions.url}`];
   if (rule && typeof rule === "object" && "at" in rule) await requireNotPrivate(app, req, userId, rule.at);

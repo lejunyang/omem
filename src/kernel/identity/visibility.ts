@@ -45,6 +45,8 @@ export async function hasFeishuIdentity(app: App, userId: string) {
 }
 const larkAccessSpace = async (app: App, spaceId: string) => !!(await findSpace(app, spaceId))?.settings.larkAccess;
 const docToken = (r: Row) => (r.kind === "doc" ? (json<{ documentId?: string }>(r.meta, {}).documentId ?? null) : null);
+export const docLinkOpen = async (app: App, token: string) =>
+  !!await one(app.db, "select 1 from lark_doc_public where token = ? and open = 1", token);
 /** Read in full only by those Feishu lets view it: the space's setting, or the document's own. */
 const feishuDecides = async (app: App, r: Row) => !!docToken(r) && (r.visibility === "lark-access" || await larkAccessSpace(app, r.space_id));
 export type Visibility = "space" | "restricted" | "lark-access" | "private";
@@ -141,7 +143,7 @@ async function originalLimits(app: App, userId: string, r: Row): Promise<boolean
   if (r.visibility === "restricted" && !await can(app, userId, "space.manage", r.space_id) && !await one(app.db, "select 1 from source_viewers where source_id = ? and user_id = ?", r.id, userId)) return false;
   if (await feishuDecides(app, r)) {
     // The whole company may read it by link (auth/lark-readers-sync.ts): anyone here with a Feishu identity.
-    if (await one(app.db, "select 1 from lark_doc_public where token = ? and open = 1", docToken(r)) && await hasFeishuIdentity(app, userId)) return true;
+    if (await docLinkOpen(app, docToken(r)!) && await hasFeishuIdentity(app, userId)) return true;
     const c = await one<{ allowed: number; checked_at: string }>(app.db, "select allowed, checked_at from source_access where source_id = ? and user_id = ?", r.id, userId);
     if (c && Date.now() - Date.parse(c.checked_at) < DAY_MS) return !!c.allowed;
     return "check";

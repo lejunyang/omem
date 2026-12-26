@@ -3,6 +3,7 @@ import { get } from "../../../api";
 import { modelFamily } from "../../../../../src/kernel/agent/backends/families";
 import type { QuotaView } from "./quota-load";
 import { modelLabel } from "./model-names";
+import type { CategoryView, ClassOrder } from "./category-edit";
 
 /**
  * AI rules and groups (docs/v2/kernel/ai-policy.md, `GET /api/ai/policy`): what the settings page, the
@@ -13,11 +14,7 @@ import { modelLabel } from "./model-names";
 export type AiPick = { profile: string; model?: string; effort?: string };
 export type GroupItem = AiPick & { hours?: string; note?: string };
 export type AiGroup = { id: string; name: string; items: GroupItem[] };
-export type ClassOrder = "choose" | "fixed";
-/** `lend`: members' runs of the class try `use` on the owner's logins before their own. */
-export type ClassRule = { use: string[]; deny: string[]; order: ClassOrder; strict: boolean; lend?: boolean; said: { text: string; at: string }[] };
-export type Policy = { deny: string[]; classes: Partial<Record<string, ClassRule>> };
-export type RunClassInfo = { name: string; description: string; kinds: string[]; roles: string[]; order: ClassOrder };
+export type { ClassOrder, ClassRule, Category, CategoryRoute, Policy, RunClassInfo, PolicyUsage } from "./category-edit";
 /**
  * `program`: what a `backend:` rule matches, and a `login:` one where `login` says people log in to it; `names`: the command words it answers to by itself.
  * `allowClasses`: the run classes it may take (a Doubao profile without its own list: the defaults of
@@ -27,8 +24,7 @@ export type PolicyBackend = {
   id: string; name: string; program: string; installed: boolean; key?: { id: string; name: string }; login?: boolean; models: string[]; modelNames?: Record<string, string>; names: string[];
   allowClasses?: string[]; allowClassesDefault?: boolean; quota?: QuotaView | null;
 };
-export type PolicyUsage = { class: string; profile: string; model?: string; effort?: string; count: number };
-export type PolicyView = { classes: Record<string, RunClassInfo>; groups: AiGroup[]; policy: Policy; usage: PolicyUsage[]; backends: PolicyBackend[] };
+export type PolicyView = CategoryView & { groups: AiGroup[]; backends: PolicyBackend[] };
 
 export const BUILTIN_GROUPS: Record<string, string> = { strong: "强", standard: "标准", cheap: "省" };
 export const defaultOrder = (classId: string): ClassOrder => (classId === "coding" || classId === "review" ? "fixed" : "choose");

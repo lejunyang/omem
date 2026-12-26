@@ -59,7 +59,9 @@ export function registerArchiveTools() {
       const kept = target === s.spaceId || (await findSpace(ctx.app, target))?.kind === "personal";
       const candidates = await seqFilter(a.candidates ?? [], async (id) => await findSpace(ctx.app, id) && id !== s.spaceId);
       // Which run judged it: a 整理 reading it, or the 归属判断 run (sources/homing.ts homingOverview; a restarted 整理 knows what it filed).
-      const by = { judgedIn: reading ? "ingest" : "archive", run: ctx.runId };
+      const unsure = a.verdict === "unsure" || (candidates.length > 0 && a.verdict !== "personal");
+      const by = { judgedIn: reading ? "ingest" : "archive", run: ctx.runId,
+        ...(member && s.kind === "doc" && kept && unsure ? { allowed: await homing.teamSpacesFor(ctx.app, member) } : {}) };
       const then = reading ? "接着照常整理它。" : "";
       // A member's document goes only once it is ready to (intake/doc-homing.ts); a chat they said may be shared is never “finished”.
       const gate = member && !kept && s.kind === "doc" ? await (await import("../intake/doc-homing.ts")).holdMemberDoc(ctx.app, s.id, member, target, a.hash, ctx.runId, by) : null;
@@ -80,7 +82,7 @@ export function registerArchiveTools() {
       if (!kept && member) await homing.markFiled(ctx.app, filed.id, member, byAccess);
       if (unjudged) await run(ctx.app.db, "update source_routes set reason = ? where source_id = ?", a.reason + unjudged, filed.id);
       if (kept) {
-        const verdict = a.verdict === "unsure" || (candidates.length && a.verdict !== "personal") ? "unsure" : "personal";
+        const verdict = unsure ? "unsure" : "personal";
         await run(ctx.app.db, "update source_routes set verdict=?, suggested=? where source_id=?", verdict, JSON.stringify(candidates), s.id);
         return verdict === "unsure" ? `留在 ${s.spaceId}，记为“判断不了”，本人会在归档规则页看到${candidates.length ? `（可能的空间：${candidates.join("、")}）` : ""}。${then}` : `留在 ${s.spaceId}；有新旁证时会再判断。${then}`;
       }

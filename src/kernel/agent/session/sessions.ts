@@ -10,7 +10,7 @@ import { pairSettings, checkSettings, watchSettings, doubleSettings, rewriteSett
 import type { BrowserOrigin } from "../../../adapters/remote/browser/browser-tools.ts";
 import { remoteCompletionUnknown, skipFailedBackend } from "../run/profiles.ts";
 import { hasRoom } from "../backends/capacity.ts";
-import { pickOf, policyReason, scopedProfiles, waitForPolicy } from "../prompt/ai-policy.ts";
+import { pickOf, loginPolicyReason, policyReason, scopedProfiles, waitForPolicy } from "../prompt/ai-policy.ts";
 import { instanceOfThread } from "../../../loops/situations/instances.ts";
 import { guestFollowTurn, situationLookMaterial, situationPrompt } from "../../../loops/situations/prompt.ts";
 import { setActing } from "../../../loops/rules/acting.ts";
@@ -179,13 +179,13 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   const unattendedTurn = t.channel === "listen" && !guestTurn && !pinned && messages.length > 0 && messages.every((m) => (typeof m.meta.speaker === "string" || !!m.meta.wake) && !m.meta.attended);
   const sessionOn = !!mine?.session && mine.turns < maxTurns;
   const turnClass = unattendedTurn && !(sessionOn && t.settings.autoClass && t.settings.autoClass !== "watch") ? "watch" as const : undefined;
-  const scope = actorScope(app, actor, ctx.run.kind, turnClass);
-  const classNow = scope?.classId ?? "chat";
+  const scope = actorScope(app, actor, ctx.run.kind, turnClass ? { route: "ask:watch" } : undefined);
+  const classNow = scope?.purpose ?? "chat";
   const eligibility = async (profile: AgentProfile) => backendEligibilityReason(app, profile, { userId, classId: classNow, cloud: "spec" in actor ? actor.spec.cloud : undefined, guest: guestTurn, protectedCommandWrite: ctx.run.input.protectedCommandWrite === true, protectedCommands: await prefersProtectedCommands(app, { classId: classNow, situation: !!situation, parentRunId: ctx.run.parentId }) });
   const accepts = async (profile: AgentProfile) => !await eligibility(profile) && (!needsHost || await hasHostTools(profile));
   const classChanged = t.channel === "listen" && !pinned && !!mine?.session && (t.settings.autoClass ?? (turnClass ? "chat" : classNow)) !== classNow;
   const uses = member ? routineUses(ctx.run.input) : null;
-  const order = member && !login && !mergeAI && app.config.agents.members.order.length && scope?.classId !== "coding" && scope?.classId !== "review"
+  const order = member && !login && !mergeAI && app.config.agents.members.order.length && scope?.purpose !== "coding" && scope?.purpose !== "review"
     ? await memberRunOrder(app, scope, accepts) : undefined;
   const memberOrder = !pinned && !("spec" in actor && (actor.spec.agent || actor.spec.model || actor.spec.effort)) ? order : undefined;
   const memberFallback = pinned && !uses && app.config.agents.routing.pinnedFallback !== "never" ? order : undefined;
@@ -202,7 +202,7 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   // protected commands check things with them (capabilities.ts): unless the AI was named, the backends
   // that can run them go first, and an AI kept from a turn when none of them could be used is chosen
   // again once one can.
-  const needsCommands = !guestTurn && await prefersProtectedCommands(app, { classId: scope?.classId, situation: !!situation, parentRunId: ctx.run.parentId });
+  const needsCommands = !guestTurn && await prefersProtectedCommands(app, { classId: scope?.purpose, situation: !!situation, parentRunId: ctx.run.parentId });
   const steerCommands = needsCommands && !pinned && !memberOrder && !login;
   const commandsReady = async (p: AgentProfile) => await runsProtectedCommands(p, app, userId, !ctx.run.input.protectedCommandWrite) && await accepts(p) && !await policyReason(scope, p) && !await excluded(app, p) && !await downReason(app, p) && await backendAvailable(p, app.home, app, userId);
   const keptWithoutCommands = steerCommands && !!previousAuto && !await runsProtectedCommands(await resolveRunProfile(app, { actor, userId, profileId: previousAuto.profile, model: previousAuto.model, effort: previousAuto.effort }), app, userId, !ctx.run.input.protectedCommandWrite)
@@ -223,7 +223,7 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
     if (pick) own = current;
   } else if (pinned && !promptOverride && (!mine?.session || specified || turnAi)) {
     const p = await resolveRunProfile(app, { actor, userId, profileId: choice.profile, model: choice.model, effort: choice.effort });
-    ctx.event("status", choiceEvent({ ai: pickOf(p), class: scope?.classId, scope: scope?.groups.map(g => g.name), scene: "conversation", outcome: "skipped", current: await aiLabel({ profile: p.id, model: p.model, effort: p.effort }), reason: login ? "继续等待登录前的 AI 选择" : specified ? "成员指定了 AI" : turnAi ? "本人为这一轮指定了 AI" : "这个会话用 /model 或会话设置指定了 AI" }));
+    ctx.event("status", choiceEvent({ ai: pickOf(p), class: scope?.classId, className: scope?.className, route: scope?.route, scope: scope?.groups.map(g => g.name), scene: "conversation", outcome: "skipped", current: await aiLabel({ profile: p.id, model: p.model, effort: p.effort }), reason: login ? "继续等待登录前的 AI 选择" : specified ? "成员指定了 AI" : turnAi ? "本人为这一轮指定了 AI" : "这个会话用 /model 或会话设置指定了 AI" }));
   } else if (auto) own = await resolveRunProfile(app, { actor, userId });
   const watched = messages.some((m) => typeof m.meta.speaker === "string");
   const coordinate = (ctx.run.input as { coordinate?: { workId: string } }).coordinate;
@@ -236,7 +236,7 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   let raw = await resolveRunProfile(app, profileArgs);
   const spend=memberSpend(profileArgs.profileId?{id:profileArgs.profileId,model:profileArgs.model??raw.model}:undefined)??memberSpend(raw);
   requireMemberSpend(spend,raw);
-  const conflict = await policyReason(scope, raw);
+  const conflict = await loginPolicyReason(app, userId, scope, raw);
   const named = pinned && !member && userId === "owner" && !guestTurn && !ctx.run.input.ai && (turnAi || t.settings.ownerNamedAi) && !messages.some(m => m.meta.speaker);
   if (conflict && named) ctx.event("status", { text: "本人点名，越过了「" + conflict + "」" });
   if (!memberOrder && ((conflict && !named) || !await accepts(raw))) {
@@ -443,7 +443,7 @@ ${WAKE_NOTE}`
     if (i === 0) return [p];
     if (!await accepts(p) || await policyReason(scope, p)) return [];
     if (!member) return !await excluded(app, p) && !await accountBlocked(app, userId, p) ? [await accountFor(app, userId, p)] : [];
-    const plan = await memberAccountPlan(app, userId, p, !!login && p.id === login.pick.profile);
+    const plan = await memberAccountPlan(app, userId, p, !!login && p.id === login.pick.profile || (scope?.memberOwn ? "prefer" : false));
     return plan.kind === "ready" && !await excluded(app, plan.profile) ? [plan.profile] : [];
   });
   if (mergeAI || member && (specified || login) && app.config.agents.routing.pinnedFallback === "never") chain.splice(1);

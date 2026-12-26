@@ -9,6 +9,13 @@ export type PageRef = { spaceId: string; slug: string };
 const COMMON = new Set(["index", "readme", "overview", "home", "summary", "intro"]);
 const SHOWN = 6;
 
+/** 同一空间里，路径或标题相同，或像读页时那样，末段只对应一页。 */
+export function matchesShelved(pages: { slug: string; title: string }[], slug: string, title: string) {
+  if (pages.some(p => p.slug === slug || p.title.trim() === title.trim())) return true;
+  const name = slug.split("/").at(-1)!;
+  return !COMMON.has(name) && pages.filter(p => p.slug.endsWith(`/${name}`)).length === 1;
+}
+
 /**
  * The page meant by a path that is not there. A link is written without its space and followed from another one,
  * or the name is remembered and the folder is not: in two weeks half the paths not found named a page that way.
