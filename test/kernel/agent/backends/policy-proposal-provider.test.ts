@@ -1,4 +1,4 @@
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import "../../../../src/kernel/agent/jobs.ts";
@@ -38,7 +38,7 @@ beforeEach(async () => {
   app.config.agents.policy.classes = {};
   await saveConfig(app.config, app.home);
 });
-afterAll(async () => { await server.close(); stopWorker(); syncModules(app.config); app.db.close(); rmSync(app.home, { recursive: true, force: true }); });
+afterAll(async () => { await server.close(); stopWorker(); syncModules(app.config); app.db.close(); });
 async function pending(userId = "editor-a") {
   const job = await startPolicyDraft(app, text, userId);
   await startWorker(app);
