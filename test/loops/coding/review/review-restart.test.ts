@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { afterEach, expect, it, vi } from "vitest";
 import { testApp } from "../../../helpers.ts";
 import { git } from "../../../../src/core/git.ts";
-import { run } from "../../../../src/core/db.ts";
+import { one, run } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { createRun, getRun, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
 import { addTask, recordCheckpoint, setWorkState, taskForFinding, updateTask, workState } from "../../../../src/loops/coding/tasks/code-tasks.ts";
@@ -12,6 +12,7 @@ import { taskReview } from "../../../../src/loops/coding/code-loop.ts";
 import { reviewFor, recordReview, roundFindings } from "../../../../src/loops/coding/review/review.ts";
 import { reviewHeadsOf } from "../../../../src/loops/coding/review/review-resume.ts";
 import { roundCommitFiles, settleRound } from "../../../../src/loops/coding/branch/code-branch.ts";
+import { indexWorktree } from "../../../../src/loops/coding/branch/worktree-index.ts";
 import * as runner from "../../../../src/kernel/agent/run/runner.ts";
 
 afterEach(() => vi.restoreAllMocks());
@@ -145,7 +146,7 @@ it("plans and reviews again when the repository commit changes", async () => {
 }, 60_000);
 
 it("commits the coder's unstaged new test and leaves files introduced by checks in the worktree", async () => {
-  const { app, dir, wt } = await setup();
+  const { app, dir, wt, r } = await setup();
   try {
     writeFileSync(join(dir, "app.ts"), "export const value = 2;\n");
     mkdirSync(join(dir, "test"));
@@ -166,5 +167,11 @@ it("commits the coder's unstaged new test and leaves files introduced by checks 
     expect(out.left).toHaveLength(2);
     writeFileSync(join(dir, "app.ts"), "export const value = 3;\n");
     expect(settleRound(dir, wt, "接回", { commit: false }).committed).toBeNull();
+    const indexed = await indexWorktree(app, r.id, wt);
+    expect(git(dir, ["diff", "--cached", "--quiet"]).ok).toBe(true);
+    expect(indexed.files).toBe(2);
+    const file = await one<{ text: string }>(app.db, "select text from sources where space_id = ? and uri = ?", indexed.space, "app.ts");
+    expect(file?.text).toContain("value = 2");
+    expect(git(dir, ["diff", "--", "app.ts"]).stdout).toContain("+export const value = 3;");
   } finally { app.db.close(); }
 });

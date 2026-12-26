@@ -149,14 +149,51 @@ async function indexFiles(app: App, id: string, files: [string, () => string | n
   return keep.size;
 }
 
+/** Read a branch or coding round from one commit, regardless of edits still in the checkout. */
+async function committedFiles(root: string, commit: string, added: string[]) {
+  // Check sizes in one process, then read bounded batches rather than starting Git per file.
+  // Newlines cannot be represented in cat-file's line protocol; those paths use single reads.
+  const objects = added.filter((rel) => !rel.includes("\n")).map((rel) => `${commit}:./${rel}`);
+  const checked = objects.length ? await gitAsync(root, ["cat-file", "--batch-check"], { input: objects.join("\n") + "\n" }) : null;
+  const sizes = new Map<string, { size: number; type: string }>();
+  if (checked?.ok) checked.stdout.trimEnd().split("\n").forEach((line, i) => {
+    const [, type, bytes] = line.split(" ");
+    if (bytes) sizes.set(objects[i], { size: Number(bytes), type });
+  });
+  const readable = objects.filter((object) => {
+    const info = sizes.get(object);
+    return info?.type === "blob" && info.size > 0 && info.size <= MAX_BYTES;
+  });
+  const batchOf = new Map(readable.map((object, i) => [object, Math.floor(i / 100)]));
+  let batch = -1;
+  let blobs = new Map<string, Buffer>();
+  return added.map((rel): [string, () => Promise<string | null>] => [rel, async () => {
+    const object = `${commit}:./${rel}`;
+    const size = sizes.get(object)?.size ?? Number((await gitAsync(root, ["cat-file", "-s", object])).stdout.trim());
+    if (!size || size > MAX_BYTES) return null;
+    const next = batchOf.get(object);
+    if (next !== undefined && next !== batch) {
+      // Only one batch stays in memory, even when a branch changes thousands of large files.
+      blobs = await gitBlobBatchAsync(root, readable.slice(next * 100, (next + 1) * 100));
+      batch = next;
+    }
+    const buf = blobs.get(object);
+    const text = buf ? buf.toString("utf8") : await gitAsync(root, ["show", object]).then((r) => r.ok ? r.stdout : null);
+    return text === null || text.slice(0, 8000).includes("\0") ? null : text;
+  }]);
+}
+
 /** Index (or re-index) the files changed in one worktree since its base commit. */
 export async function indexWorktree(app: App, runId: string, wt: WorktreeRef): Promise<{ space: string; files: number }> {
   const repo = await getSpace(app, wt.space);
   const id = worktreeSpaceId(runId, repo.id);
-  // Staged against the base: what the run added or changed, committed or not.
-  git(wt.path, ["add", "-A"]);
-  const base = wt.commits ? changeBase(wt.path, wt) : wt.base;
-  const names = (filter: string) => git(wt.path, ["diff", "--cached", "--name-only", "--no-renames", `--diff-filter=${filter}`, "-z", base]).stdout.split("\0").filter(Boolean);
+  // Never stage the files a repository check left outside a completed round's commit.
+  const commit = wt.commits ? git(wt.path, ["rev-parse", "--verify", "HEAD"]).stdout.trim() : "";
+  if (wt.commits && !commit) throw new Error(`找不到 ${wt.space} 本轮的提交`);
+  if (!commit) git(wt.path, ["add", "-A"]);
+  const base = commit ? changeBase(wt.path, wt, commit) : wt.base;
+  const range = commit ? [base, commit] : ["--cached", base];
+  const names = (filter: string) => git(wt.path, ["diff", "--name-only", "--no-renames", `--diff-filter=${filter}`, "-z", ...range]).stdout.split("\0").filter(Boolean);
   await saveIndexSpace(
     app,
     id,
@@ -166,7 +203,8 @@ export async function indexWorktree(app: App, runId: string, wt: WorktreeRef): P
       : `交办运行 ${runId} 在 ${repo.id} 里改过的文件（只含新增和修改的文件，其余以 ${repo.id} 为准）。工作区删除后这个空间连同索引一起删除。`,
     { runId, repo: repo.id, path: wt.path, base, deleted: names("D") },
   );
-  const files = names("ACM").map((rel): [string, () => string | null] => [rel, () => {
+  const added = names("ACM");
+  const files = commit ? await committedFiles(wt.path, commit, added) : added.map((rel): [string, () => string | null] => [rel, () => {
     const full = join(wt.path, rel);
     if (leavesTree(wt.path, full) || statSync(full).size > MAX_BYTES) return null;
     const buf = readFileSync(full);
@@ -223,36 +261,7 @@ export async function indexBranch(app: App, repoId: string, branch: string, opts
   await saveIndexSpace(app, id, `${repo.name} · 分支 ${branch}`,
     `${repo.id} 的分支 ${branch}（${tip.commit.slice(0, 8)}）相对 ${baseRef} 改过的文件；和 ${repo.id} 一起检索时以这里为准，其余文件以 ${repo.id} 为准。`,
     { repo: repo.id, branch, baseRef, base, commit: tip.commit, deleted, committedAt, ...(usedAt ? { usedAt } : {}) });
-  // Check sizes in one process, then read bounded batches rather than starting Git per file.
-  // Newlines cannot be represented in cat-file's line protocol; those paths use single reads.
-  const objects = added.filter((rel) => !rel.includes("\n")).map((rel) => `${tip.commit}:./${rel}`);
-  const checked = objects.length ? await gitAsync(root, ["cat-file", "--batch-check"], { input: objects.join("\n") + "\n" }) : null;
-  const sizes = new Map<string, { size: number; type: string }>();
-  if (checked?.ok) checked.stdout.trimEnd().split("\n").forEach((line, i) => {
-    const [, type, bytes] = line.split(" ");
-    if (bytes) sizes.set(objects[i], { size: Number(bytes), type });
-  });
-  const readable = objects.filter((object) => {
-    const info = sizes.get(object);
-    return info?.type === "blob" && info.size > 0 && info.size <= MAX_BYTES;
-  });
-  const batchOf = new Map(readable.map((object, i) => [object, Math.floor(i / 100)]));
-  let batch = -1;
-  let blobs = new Map<string, Buffer>();
-  const files = added.map((rel): [string, () => Promise<string | null>] => [rel, async () => {
-    const object = `${tip.commit}:./${rel}`;
-    const size = sizes.get(object)?.size ?? Number((await gitAsync(root, ["cat-file", "-s", object])).stdout.trim());
-    if (!size || size > MAX_BYTES) return null;
-    const next = batchOf.get(object);
-    if (next !== undefined && next !== batch) {
-      // Only one batch stays in memory, even when a branch changes thousands of large files.
-      blobs = await gitBlobBatchAsync(root, readable.slice(next * 100, (next + 1) * 100));
-      batch = next;
-    }
-    const buf = blobs.get(object);
-    const text = buf ? buf.toString("utf8") : await gitAsync(root, ["show", object]).then((r) => r.ok ? r.stdout : null);
-    return text === null || text.slice(0, 8000).includes("\0") ? null : text;
-  }]);
+  const files = await committedFiles(root, tip.commit, added);
   // Merged into the base (its tip is where they meet): the copies' files are in the repository now.
   const n = await indexFiles(app, id, files, { branch, repo: repo.id, commit: tip.commit }, base === tip.commit ? repo.id : null);
   return { space: id, repo: repo.id, branch, baseRef, base, commit: tip.commit, files: n, deleted: deleted.length, refreshed: true };
