@@ -314,7 +314,7 @@ export async function promoteTask(app: App, o: { p: UiProto; v: ProtoVersion; ma
  */
 export async function settleProtoPromotion(app: App, id: string): Promise<UiProto> {
   const p = await getProto(app, id);
-  if (!p.promote || at(p.stage) >= at("migrated") || !p.confirmedVersion || p.status === "dropped") return p;
+  if (!p.promote || at(p.stage) >= at("migrated") || !p.confirmedVersion || p.promote.version !== p.confirmedVersion || p.status === "dropped") return p;
   const { codeWork } = await import("../../coding/tasks/code-works.ts");
   const w = await codeWork(app, p.promote.runId);
   if (!w) return p;

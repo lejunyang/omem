@@ -18,6 +18,7 @@
 import { seqMap } from "../../../core/seq.ts";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { App } from "../../../core/app.ts";
 import { one, run, withinTx } from "../../../core/db.ts";
@@ -142,7 +143,8 @@ export async function continueProto(app: App, userId: string, id: string, text: 
   if (p.status === "dropped") throw new HttpError(409, "这个原型已经放弃了");
   const busy = p.runId ? (await one<{ status: string }>(app.db, "select status from runs where id = ?", p.runId))?.status : null;
   if (busy === "queued" || busy === "running") throw new HttpError(409, `处理者还在做上一个要求（运行 ${p.runId}），做完再提`);
-  return { proto: await getProto(app, id), runId: await queueTurn(app, p, text.trim()) };
+  const runId = await queueTurn(app, p, text.trim());
+  return { proto: await getProto(app, id), runId };
 }
 
 async function queueTurn(app: App, p: UiProto, ask: string | null, fromBranch?: string): Promise<string> {
@@ -289,7 +291,7 @@ async function firstTask(app: App, p: UiProto, repo: Space, cfg: RepoProto, wt: 
       cfg.skill ? `- 仓库自己的原型做法：技能 ${cfg.skill}，动手前先用 read_skill 读` : "",
     ].filter(Boolean).join("\n"),
     `## 预览\n\n${previewNote}`,
-    "## 交版本\n\n一版做完调 `uidesign_proto_snapshot`（note 写这一版改了什么、还差什么；scenes 列每个场景的名字和页面路径）。宿主会核对改动范围、跑快速检查、逐个场景打开、做源码检查，结果回给你；有没过的检查自己决定改不改（技能里写了最多改几轮）。最后一版交之前用 `uidesign_proto_handoff` 交一次交付说明。",
+    "## 交版本\n\n一版做完调 `uidesign_proto_snapshot`（note 写这一版改了什么、还差什么；scenes 列每个场景的名字和页面路径）。宿主会核对改动范围、跑快速检查、逐个场景打开、做源码检查，结果回给你；有没过的检查自己决定改不改（技能里写了最多改几轮）。最后一版存下后、确认前，用 `uidesign_proto_handoff` 交一次交付说明。",
   ].filter(Boolean).join("\n\n");
 }
 
@@ -310,7 +312,7 @@ async function pageTask(app: App, p: UiProto, repo: Space, cfg: RepoProto, wt: W
       cfg.quickCheck ? `- 每版宿主都跑快速检查：${cfg.quickCheck}` : "",
     ].filter(Boolean).join("\n"),
     `## 预览\n\n${previewNote}`,
-    "## 交版本\n\n一版做完调 `uidesign_proto_snapshot`（note 写这一版改了什么、还差什么；scenes 列每个状态的名字和页面路径）。宿主会核对改动范围、跑快速检查、逐个状态打开、做源码检查，结果回给你。最后一版交之前用 `uidesign_proto_handoff` 交一次交付说明（页面里写死的数据对应的接口，写进 apis）。做法见技能 uidesign-prototype 的“独立页面”一节。",
+    "## 交版本\n\n一版做完调 `uidesign_proto_snapshot`（note 写这一版改了什么、还差什么；scenes 列每个状态的名字和页面路径）。宿主会核对改动范围、跑快速检查、逐个状态打开、做源码检查，结果回给你。最后一版存下后、确认前，用 `uidesign_proto_handoff` 交一次交付说明（页面里写死的数据对应的接口，写进 apis）。做法见技能 uidesign-prototype 的“独立页面”一节。",
   ].join("\n\n");
 }
 
@@ -496,35 +498,51 @@ export async function confirmProto(app: App, userId: string, id: string, version
   const side = versionOptions(v);
   if (side.length) throw new HttpError(409, `这一版并排放着 ${side.length} 种做法（${side.join("、")}），不能当基准：先选一种（${p.briefId ? "设计同学在简报的卡片上选，或" : ""}让处理者只留一种），收敛后的那一版再确认`);
   const at = now();
-  await run(app.db, "update uidesign_proto_versions set confirmed_by = ?, confirmed_at = ?, updated_at = ? where id = ?", userId, at, at, v.id);
-  await touch(app, id, { status: "confirmed", confirmedVersion: seq });
-  for (const ask of v.askIds) await cancelAsk(app, ask, `${userId === OWNER ? "本人" : await userName(app, userId)}已经确认了这一版`);
+  const confirmed = { ...v, confirmedBy: userId, confirmedAt: at };
+  const md = await deliveryPackage(app, p, confirmed);
+  const holder = v.runId ?? p.runId;
+  // A failed artifact write must leave the version and its cards ready for another confirmation.
+  const pkg = await withinTx(app.db, async () => {
+    let artifact: { id: string; url: string } | null = null;
+    if (holder) {
+      const { attachBytes } = await import("../../../kernel/agent/run/artifacts.ts");
+      const art = await attachBytes(app, holder, Buffer.from(md, "utf8"), packageName(id, seq), { source: "check", by: "host", caption: `原型「${p.title}」第 ${seq} 版的交付包` });
+      artifact = { id: art.id, url: art.url };
+    }
+    await run(app.db, "update uidesign_proto_versions set confirmed_by = ?, confirmed_at = ?, updated_at = ? where id = ?", userId, at, at, v.id);
+    await touch(app, id, { status: "confirmed", confirmedVersion: seq });
+    return artifact;
+  });
   const fresh = await getProto(app, id);
-  const confirmed = (await versionOf(app, id, seq))!;
-  const md = await deliveryPackage(app, fresh, confirmed);
-  let pkg: { id: string; url: string } | null = null;
-  const holder = confirmed.runId ?? fresh.runId;
-  if (holder) {
-    const { attachBytes } = await import("../../../kernel/agent/run/artifacts.ts");
-    const art = await attachBytes(app, holder, Buffer.from(md, "utf8"), `原型交付包-${fresh.id}-v${seq}.md`, { source: "check", by: "host", caption: `原型「${fresh.title}」第 ${seq} 版的交付包` });
-    pkg = { id: art.id, url: art.url };
-  }
+  const { noteConfirmed } = await import("./promote.ts");
+  await noteConfirmed(app, fresh, confirmed, userId);
   const who = userId === OWNER ? "本人" : await userName(app, userId);
+  for (const ask of v.askIds) await cancelAsk(app, ask, `${who}已经确认了这一版`);
   if (fresh.itemId) {
     const { addItemEvent, findItem } = await import("../../../context/items/store.ts");
     if (await findItem(app, fresh.itemId))
       await addItemEvent(app, fresh.itemId, "note", `原型「${fresh.title}」第 ${seq} 版由${who}确认，作为开发和走查的基准（分支 ${fresh.branch}，提交 ${confirmed.commit.slice(0, 10)}）。${pkg ? `交付包：[原型交付包](${pkg.url})` : ""}\n\n${md}`, "agent", [], holder ?? undefined);
   }
   await say(app, fresh, `原型「${fresh.title}」第 ${seq} 版已由${who}确认，之后再改要重新确认。${pkg ? `交付包：[原型交付包](${pkg.url})` : ""}`, { uidesignProto: fresh.id, version: seq, confirmed: true });
-  // The first of the four completion stages (loops/uidesign/protos/promote.ts).
-  const { noteConfirmed } = await import("./promote.ts");
-  await noteConfirmed(app, fresh, confirmed, userId);
   return { proto: await getProto(app, id), version: confirmed, package: pkg };
 }
 
+const packageName = (id: string, seq: number) => `原型交付包-${id}-v${seq}.md`;
+
 /** The delivery package (Markdown): what the host knows, and what the prototyper wrote in its handoff. */
 export async function deliveryPackage(app: App, p: UiProto, v: ProtoVersion): Promise<string> {
-  const h = p.handoff;
+  // Only the latest handoff is on the prototype. A newer draft must not rewrite the confirmed package.
+  const newer = p.handoff && p.handoff.version > v.seq;
+  if (newer && v.confirmedAt && v.runId) {
+    const { listArtifacts, artifactPath } = await import("../../../kernel/agent/run/artifacts.ts");
+    const name = packageName(p.id, v.seq);
+    const saved = (await listArtifacts(app, v.runId)).find((a) => a.runId === v.runId && a.source === "check" && a.createdBy === "host" && a.entry === name);
+    if (saved) {
+      const text = await readFile(artifactPath(app, saved), "utf8").catch(() => null);
+      if (text) return text;
+    }
+  }
+  const h = newer ? null : p.handoff;
   const who = async (u: string | null) => (!u ? "" : u === OWNER ? "本人" : await userName(app, u));
   const lines = [
     `# 原型交付包：${p.title}`,
@@ -538,7 +556,7 @@ export async function deliveryPackage(app: App, p: UiProto, v: ProtoVersion): Pr
     "",
     "## 做了什么",
     "",
-    h?.done ?? `（处理者没有交交付说明；以下是最后一版的说明）\n\n${v.note}`,
+    h?.done ?? `（没有这版的交付说明，以下是交版本时的备注）\n\n${v.note}`,
   ];
   if (h?.notDone) lines.push("", "## 没做的", "", h.notDone);
   lines.push("", "## 场景", "", ...v.scenes.map((s) => `- ${s.title ? `${s.title}（${s.name}）` : s.name}：${s.path}${s.url ? ` · ${s.url}` : ""}`));

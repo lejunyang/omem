@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import Fastify from "fastify";
 import "../../../src/kernel/agent/jobs.ts";
-import { __testHandlers, addRunEvent, getRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
+import { __testHandlers, addRunEvent, createRun, getRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { releaseAll } from "../../../src/kernel/agent/session/sessions.ts";
 import { createThread, threadMessages } from "../../../src/kernel/agent/session/threads.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
@@ -15,8 +15,8 @@ import { addMember, createUser } from "../../../src/core/users.ts";
 import { now } from "../../../src/core/util.ts";
 import { itemEvents, upsertItem } from "../../../src/context/items/store.ts";
 import { loadPlugins } from "../../../src/kernel/modules/plugins/registry.ts";
-import { onProtoStage, promoteProto, recordStage, watchPromotions } from "../../../src/loops/uidesign/protos/promote.ts";
-import { confirmProto, getProto } from "../../../src/loops/uidesign/protos/index.ts";
+import { onProtoStage, promoteProto, recordStage, settleProtoPromotion, watchPromotions } from "../../../src/loops/uidesign/protos/promote.ts";
+import { confirmProto, deliveryPackage, getProto, protoVersions } from "../../../src/loops/uidesign/protos/index.ts";
 import { registerUiDesignProtoRoutes } from "../../../src/loops/uidesign/http/protos.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import type { ProtoStageRecord } from "../../../src/loops/uidesign/protos/index.ts";
@@ -175,4 +175,48 @@ describe("原型转正", () => {
     const status = (await callTool(owner, "uidesign_proto_status", { proto: "udptest1" })).text;
     expect(status).toContain("## 完成度：上线检查通过");
   }, 240_000);
+
+  it("交付包没存下时保留待确认状态，重试能交付同一版", async () => {
+    const id = "udpretry";
+    await seedProto(id, null, null);
+    const holder = await createRun(app, { userId: "owner", kind: "agent", spaceId: "shop-web", title: "退款撤回弹窗" });
+    await run(app.db, "update uidesign_proto_versions set run_id = ? where proto_id = ?", holder.id, id);
+    const artifacts = await import("../../../src/kernel/agent/run/artifacts.ts");
+    const save = vi.spyOn(artifacts, "attachBytes").mockRejectedValueOnce(new Error("产物空间不足"));
+    try {
+      await expect(confirmProto(app, "owner", id, 1)).rejects.toThrow("产物空间不足");
+    } finally {
+      save.mockRestore();
+    }
+    expect(await getProto(app, id)).toMatchObject({ status: "review", confirmedVersion: null, stage: null });
+    expect((await protoVersions(app, id))[0].confirmedAt).toBeNull();
+    const result = await confirmProto(app, "owner", id, 1);
+    expect(result.proto).toMatchObject({ status: "confirmed", confirmedVersion: 1, stage: "confirmed" });
+    expect(result.package?.url).toMatch(/^\/api\/artifacts\//);
+    await confirmProto(app, "owner", id, 1);
+    expect(await artifacts.listArtifacts(app, holder.id)).toHaveLength(1);
+    const draft = { ...result.proto, version: 2, handoff: { done: "改为侧栏", version: 2, at: now() } };
+    const pack = await deliveryPackage(app, draft, result.version);
+    expect(pack).toContain("POST /api/refund/withdraw");
+    expect(pack).not.toContain("改为侧栏");
+  });
+
+  it("新版的交付说明不能混进旧版，旧版转正通过也不能替新版记迁移完成", async () => {
+    const id = "udprevised";
+    await seedProto(id, null, null);
+    const first = await confirmProto(app, "owner", id, 1);
+    const { runId } = await promoteProto(app, { userId: "owner", id });
+    const at = now();
+    await run(app.db, `insert into uidesign_proto_versions(id,proto_id,seq,commit_sha,note,scenes,checks,files,created_at,updated_at)
+      select ?,proto_id,2,'v2',?,scenes,checks,files,?,? from uidesign_proto_versions where proto_id = ? and seq = 1`,
+      "udv-revised-2", "改为侧栏", at, at, id);
+    await run(app.db, "update uidesign_protos set version = 2, status = 'review', handoff = ? where id = ?", JSON.stringify({ done: "改为侧栏", version: 2, at }), id);
+    const pack = await deliveryPackage(app, await getProto(app, id), first.version);
+    expect.soft(pack).not.toContain("改为侧栏");
+    expect.soft(pack).toContain(first.version.note);
+    await confirmProto(app, "owner", id, 2);
+    await setRunOutput(app, runId, { verdict: "approved" });
+    await run(app.db, "update runs set status = 'done', finished_at = ? where id = ?", now(), runId);
+    expect(await settleProtoPromotion(app, id)).toMatchObject({ stage: "confirmed", confirmedVersion: 2, stages: [{ stage: "confirmed", version: 2 }] });
+  });
 });
