@@ -97,10 +97,6 @@ function checkCatalogue(mysql: Client, schema: CheckSchema) {
     if (t.name === "mock_set_revisions") refs.push("set_id\tomem_mock_revision_keys\tset_id","revision\tomem_mock_revision_keys\trevision");
     expect(forTable(fks, t.name).sort(), t.name).toEqual(refs.sort());
     const indexes = new Map(forTable(keys, t.name).map(row => row.split("\t") as [string,string]));
-    if (t.name === "sources") {
-      expect(indexes.get("sources_recent")).toBe("updated_at");
-      indexes.delete("sources_recent");
-    }
     if (rowid) expect(indexes.delete("rowid"), t.name).toBe(true);
     if (t.primaryKey.length && !t.indexes.some(i => i.origin === "pk")) expect(indexes.delete("PRIMARY"), t.name).toBe(true);
     for (const index of t.indexes) {
@@ -131,11 +127,11 @@ function checkRecentPlans(mysql: Client) {
       select id,'a','note',concat('fixture:',id),id,'','',created_at,created_at from runs;
     insert into run_events(run_id,seq,at,type,data) select id,1,created_at,'log','{}' from runs;
     explain format=tree select id from runs order by created_at desc limit 20;
-    explain format=tree select id from sources order by updated_at desc limit 20;
+    explain format=tree select id from sources where space_id='a' order by updated_at desc limit 20;
     explain format=tree select run_id,seq from run_events order by run_id desc,seq desc limit 20;
     rollback;`);
   for (const table of ["runs", "sources", "run_events"]) {
-    expect(stdout).toMatch(new RegExp(`index scan on ${table} using`, "i"));
+    expect(stdout).toMatch(new RegExp(`index (?:scan|lookup) on ${table} using`, "i"));
   }
   expect(stdout).not.toMatch(/\bsort\b|table scan/i);
   for (const [column, length] of [["created_at",40],["kind",64],["id",191]] as const) {

@@ -527,12 +527,12 @@ create table "sources" (
   "rowid" bigint not null auto_increment unique,
   key "sources_cite_state" ("id","hash","kind","deleted_at"),
   key "sources_visibility" ("visibility","space_id"),
-  key "sources_doc_lookup" ("space_id","uri"(191),(cast(json_unquote(nullif(json_extract(nullif("meta",''),'$.token'),cast('null' as json))) collate utf8mb4_0900_bin as char(153) character set utf8mb4) collate utf8mb4_0900_bin),(cast(json_unquote(nullif(json_extract(nullif("meta",''),'$.documentId'),cast('null' as json))) collate utf8mb4_0900_bin as char(153) character set utf8mb4) collate utf8mb4_0900_bin)),
+  key "sources_doc_lookup" ("space_id","uri"(191),(cast(json_unquote(nullif(json_extract(nullif("meta",''),'$.token'),cast('null' as json))) collate utf8mb4_0900_bin as char(191) character set utf8mb4) collate utf8mb4_0900_bin),(cast(json_unquote(nullif(json_extract(nullif("meta",''),'$.documentId'),cast('null' as json))) collate utf8mb4_0900_bin as char(191) character set utf8mb4) collate utf8mb4_0900_bin)),
   key "sources_space_visibility" ("space_id","deleted_at","kind","visibility","id"),
   key "sources_reading_empty" ("reading_empty"),
   key "sources_doc_token" ((cast(json_unquote(nullif(json_extract(nullif("meta",''),'$.documentId'),cast('null' as json))) collate utf8mb4_0900_bin as char(191) character set utf8mb4) collate utf8mb4_0900_bin)),
   key "sources_definitions" ("space_id","captured_at","id","title"(191)),
-  key "sources_page_url" ((cast(json_unquote(nullif(json_extract(nullif("meta",''),'$.pageUrl'),cast('null' as json))) collate utf8mb4_0900_bin as char(109) character set utf8mb4) collate utf8mb4_0900_as_ci),"id","title"(191),"kind","space_id"),
+  key "sources_page_url" ((cast(json_unquote(nullif(json_extract(nullif("meta",''),'$.pageUrl'),cast('null' as json))) collate utf8mb4_0900_bin as char(191) character set utf8mb4) collate utf8mb4_0900_as_ci),"id","title"(191),"kind"),
   key "sources_uri_browser" ("uri"(191),"id","title"(191),"kind"),
   key "sources_recent_in_space" ("space_id","updated_at" desc),
   key "sources_uri" ("uri"(191)),
@@ -546,7 +546,6 @@ create table "sources" (
   unique key "sqlite_autoindex_sources_2" ("space_id",(cast(unhex(sha2("uri",256)) as binary(32)))),
   key "sqlite_autoindex_sources_2_prefix" ("space_id","uri"(191)),
   primary key ("id"),
-  key "sources_recent" ("updated_at" desc),
   foreign key ("space_id") references "spaces" ("id") on update NO ACTION on delete NO ACTION
 ) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
 

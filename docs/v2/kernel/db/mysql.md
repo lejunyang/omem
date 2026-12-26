@@ -78,30 +78,15 @@
 
 基线声明的 483 个普通索引中，62 个在上述 54 个长文本列上取前缀。`runs.ai` 和 `runs.roles` 存长文本，位于 `runs_insights` 裁掉的尾部。
 
-| 前缀索引 | 索引名 |
-| --- | --- |
-| SQLite 显式命名 | `audit_events_action_target`、`browser_watches_url`、`cached_chat_files`、`code_refs_from`、`code_refs_target` |
-| SQLite 显式命名 | `code_refs_to`、`credential_access_resource`、`credential_application`、`item_changes_source_prefix`、`lark_doc_subscriptions_link` |
-| SQLite 显式命名 | `lark_people_name`、`metric_points_series_at`、`mock_sites_host`、`outlet_ask_ref_prefix`、`plugin_hook_key` |
-| SQLite 显式命名 | `plugin_hook_recent`、`plugin_records_key_prefix`、`remote_recordings_target`、`rules_full_access`、`sandbox_grants_path` |
-| SQLite 显式命名 | `script_checks_series`、`sources_definitions`、`sources_doc_lookup`、`sources_origin`、`sources_page_url` |
-| SQLite 显式命名 | `sources_uri`、`sources_uri_browser`、`stored_files_by_name`、`stored_files_by_target`、`symbols_any_name` |
-| SQLite 显式命名 | `symbols_name`、`symbols_qname`、`uidesign_briefs_conversation`、`uidesign_checks_target`、`uidesign_pairs_key_prefix` |
-| SQLite 自动命名 | `sqlite_autoindex_ask_vectors_1_prefix`、`sqlite_autoindex_capture_settings_1_prefix`、`sqlite_autoindex_credential_access_1_prefix` |
-| SQLite 自动命名 | `sqlite_autoindex_external_item_links_2_prefix`、`sqlite_autoindex_flow_objects_2_prefix`、`sqlite_autoindex_git_commit_cursors_1_prefix` |
-| SQLite 自动命名 | `sqlite_autoindex_holiday_days_1_prefix`、`sqlite_autoindex_holiday_fetches_1_prefix`、`sqlite_autoindex_item_provider_targets_2_prefix` |
-| SQLite 自动命名 | `sqlite_autoindex_lark_kb_failures_1_prefix`、`sqlite_autoindex_learned_command_troubles_2_prefix`、`sqlite_autoindex_memory_folders_1_prefix` |
-| SQLite 自动命名 | `sqlite_autoindex_metric_points_1_prefix`、`sqlite_autoindex_mock_set_sites_1_prefix`、`sqlite_autoindex_operation_facts_1_prefix` |
-| SQLite 自动命名 | `sqlite_autoindex_owner_choices_1_prefix`、`sqlite_autoindex_pair_notes_2_prefix`、`sqlite_autoindex_peer_grants_1_prefix` |
-| SQLite 自动命名 | `sqlite_autoindex_platform_watches_2_prefix`、`sqlite_autoindex_plugin_records_1_prefix`、`sqlite_autoindex_pulled_repositories_1_prefix` |
-| SQLite 自动命名 | `sqlite_autoindex_search_uses_1_prefix`、`sqlite_autoindex_source_locations_1_prefix`、`sqlite_autoindex_source_reads_1_prefix` |
-| SQLite 自动命名 | `sqlite_autoindex_sources_2_prefix`、`sqlite_autoindex_stored_file_refs_1_prefix`、`sqlite_autoindex_stored_file_uploads_1_prefix` |
+具体是哪些以 `test/kernel/db/mysql/sql-mysql-check.test.ts` 里的清单为准，多一个测试就红。
 
-联合普通索引按原次序保留能装进 3,072 字节、16 项以内的连续左侧列。结构版本 331 中，`runs_insights` 保留到 `user_id`，`script_checks_series` 到 `version`，`sources_uri_browser` 到 `kind`。保留 JSON 表达式原有的转换宽度后，`sources_doc_lookup` 到文档 ID 表达式，`sources_page_url` 到 `space_id`。
+联合普通索引按原次序保留能装进 3,072 字节、16 项以内的连续左侧列，装不下的从后面去掉。会碰到的是 `runs_insights`、`script_checks_series`、`sources_uri_browser`、`sources_doc_lookup` 和 `sources_page_url`。
 
 联合唯一键保留全部列，超宽时从右往左把文本项换成 32 字节摘要。涉及 `credential_run_grants`、`model_sends` 和 `material_decisions`。InnoDB 主键只能用列，含摘要的逻辑主键改用唯一索引。`search_seen.ref` 沿用可空唯一键。
 
-跨空间查询最近材料用 `sources_recent(updated_at desc)`，限定空间时用 `sources_recent_in_space(space_id,updated_at desc)`。最近运行按 `runs_insights` 的首列 `created_at` 倒序读取，运行事件按 `run_id,seq` 读取。
+按时间取最近几条：空间里的材料走 `sources_recent_in_space`，运行走 `runs_insights` 的首列 `created_at`，运行事件走 `run_id,seq`，都不排序、不整表扫描。
+
+JSON 取值的索引统一转成 191 个字符。查询要写同一个表达式才用得上，值可能更长，所以还要带上原来的条件。
 
 ### M1 做完了什么、怎么跑
 
