@@ -26,7 +26,7 @@ set session time_zone='+00:00', cte_max_recursion_depth=100000, group_concat_max
 set session transaction isolation level read committed;
 `;
 
-export async function startMysql(tools: MysqlTools) {
+export async function startMysql(tools: MysqlTools, logBin = false) {
   const dir = mkdtempSync(join(tmpdir(), "omem-mysql-"));
   const config = join(dir, "client.cnf");
   const client = ["--defaults-file=" + config];
@@ -48,7 +48,7 @@ export async function startMysql(tools: MysqlTools) {
     const init = join(dir, "init.sql"), log = join(dir, "server.log");
     writeFileSync(init, `alter user 'root'@'localhost' identified by '${password}';\ncreate database omem character set utf8mb4 collate utf8mb4_0900_bin;\n`, { mode: 0o600 });
     writeFileSync(config, `[client]\nprotocol=tcp\nhost=127.0.0.1\nport=${port}\nuser=root\npassword=${password}\n`, { mode: 0o600 });
-    const server = spawn(tools.mysqld, [...options, "--datadir=" + data, "--init-file=" + init, "--log-error=" + log,
+    const server = spawn(tools.mysqld, [...options, ...(logBin ? ["--log-bin"] : []), "--datadir=" + data, "--init-file=" + init, "--log-error=" + log,
       "--pid-file=" + join(dir, "server.pid"), "--bind-address=127.0.0.1", "--port=" + port, ...(windows ? ["--no-monitor"] : ["--socket=" + join(dir, "mysql.sock")])],
       { windowsHide: true, stdio: "ignore" });
     children.add(server);
@@ -69,12 +69,12 @@ export async function startMysql(tools: MysqlTools) {
       if (result.status !== 0) throw new Error(result.stderr);
       return { stdout: result.stdout.replaceAll("\r\n", "\n"), stderr: result.stderr };
     }
-    return { dir, pid: server.pid!, mysql, stop };
+    return { dir, pid: server.pid!, mysql, stop, connection: { host: "127.0.0.1", port, database: "omem", user: "root", password } };
   } catch (error) { await stop(); throw error; }
 }
 
-export async function withMysql<T>(tools: MysqlTools, callback: (db: Awaited<ReturnType<typeof startMysql>>) => Promise<T>) {
-  const db = await startMysql(tools);
+export async function withMysql<T>(tools: MysqlTools, callback: (db: Awaited<ReturnType<typeof startMysql>>) => Promise<T>, logBin = false) {
+  const db = await startMysql(tools, logBin);
   try { return await callback(db); } finally { await db.stop(); }
 }
 

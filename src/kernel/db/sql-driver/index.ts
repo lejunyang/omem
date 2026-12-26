@@ -3,14 +3,16 @@ import type { SqlParams, SqlRow, SqlColumn, SqlChanges } from "../sync.ts";
 import { Readers, type DbEngine, type How, type WriteMode } from "../engine.ts";
 import { translate, type TableShape, type Translation } from "../sql-dialect/index.ts";
 import { tokenize, isCode, word } from "../sql-dialect/lexer.ts";
-import { Connection, type ConnectionOptions } from "./connection.ts";
+import { openPostgres } from "./postgres.ts";
+import type { PostgresOptions } from "./config.ts";
+import { Connection } from "./connection.ts";
 import { SqlDriverError } from "./errors.ts";
 import type { Column, WireValue } from "./types.ts";
 import { outputValue, reorderParameters, safeInteger, type OutputContract } from "./values.ts";
 import { appendRowid, baselineTables, defaultMetadata, scalarProjections, eachProjections, scriptWithHistory, type MetadataProvider } from "./metadata.ts";
 
 type Plan = { translation: Translation; sql: string; hidden: number; outputs: Record<number, OutputContract> };
-type Options = ConnectionOptions & { tables?: TableShape[]; metadata?: MetadataProvider; single?: boolean };
+type Options = { dir: string; connection: PostgresOptions; deadlineMillis?: number; tables?: TableShape[]; metadata?: MetadataProvider; single?: boolean };
 /** Every immediate transaction in every omem process takes this lock ("omem" in ASCII). */
 export const WRITER_LOCK_KEY = 0x6f6d656d;
 
@@ -40,11 +42,15 @@ export class PostgresDriver implements DbEngine {
 
   constructor(options: Options) {
     this.options = options;
-    this.writer = new Connection(options);
+    this.writer = this.connect();
     // A serial reader process sets a per-job statement_timeout on its session.
-    if (!options.single) this.readers = new Readers(() => new Connection(options));
+    if (!options.single) this.readers = new Readers(() => this.connect());
     this.tables = [...baselineTables, ...(options.tables ?? [])].filter((table, index, tables) => tables.findLastIndex(t => t.name === table.name) === index);
     this.metadata = options.metadata ?? defaultMetadata;
+  }
+  private connect() {
+    const { dir, connection, deadlineMillis } = this.options;
+    return new Connection(signal => openPostgres(dir, connection, signal), deadlineMillis);
   }
   get transaction() { return this.writer.transaction; }
   get inTx() { return this.transaction !== "idle"; }
@@ -102,7 +108,7 @@ export class PostgresDriver implements DbEngine {
   async *scan(sql: string, params: SqlParams) {
     if (this.closing) throw new SqlDriverError("disconnected");
     const plan = this.plan(sql), values = reorderParameters(plan.translation.parameters, params);
-    const conn = this.idleScan ?? new Connection(this.options);
+    const conn = this.idleScan ?? this.connect();
     this.idleScan = undefined;
     this.scans.add(conn);
     try {

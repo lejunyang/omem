@@ -1,4 +1,5 @@
 import type { App } from "../../core/app.ts";
+import { HttpError } from "../../core/util.ts";
 import { dbBackend } from "../../core/db.ts";
 import { SQLiteTextIndex } from "./sqlite-text-index.ts";
 import { postgresTextSwitch } from "./postgres/postgres-text-switch.ts";
@@ -59,6 +60,11 @@ export interface TextIndex {
 
 const indexes = new WeakMap<App, TextIndex>();
 export async function textIndex(app: App): Promise<TextIndex> {
+  if (dbBackend(app.db) === "mysql") {
+    const unavailable = (): never => { throw new HttpError(409, "MySQL 还没接上全文检索"); };
+    // 普通写入只保存原文。显式查询和重建都要把原因告诉调用方。
+    return { create() {}, put() {}, remove() {}, query: unavailable, reindex: unavailable, rebuild: unavailable };
+  }
   let index = indexes.get(app);
   if (!index) {
     // PostgreSQL: the coordinator writes the active and the building ranking, and queries the active one

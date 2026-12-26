@@ -206,21 +206,27 @@ SQLite 的 `returning` 先于 AFTER 补列，MySQL 读回的是 BEFORE 补列后
 
 ## 4. 引擎
 
-实现和 PostgreSQL 同一个引擎接口（`read` / `write` / `scan` / `queued` / `close`），驱动用 `mysql2`（纯 JS）。
+`MysqlDriver` 用纯 JS 驱动 `mysql2`，和 PostgreSQL 共用 `Connection` 的排队、期限和事务处理。服务用一条连接串行写入，`Readers` 分配读连接。扫描独占连接，每批最多 256 行。调用方提前结束时关闭套接字。
 
-- 一条写连接，几条读连接，扫描单独一条并用流式读取。
-- 全库写锁用表 `omem_writer` 一行，immediate 事务一开始 `select … for update`。等锁上限 5 秒，和 SQLite 的忙等一致。
-- `changes`、`lastInsertRowid` 和 SQLite 一样。`update` 按匹配的行数算，冲突后更新算 1。
-- `returning` 在 `update` / `delete` 前按条件锁行取主键，执行后按主键读回（`delete` 在执行前读）。`insert` 按主键或自增值读回。不在事务里的，引擎自己开一个。
-- `bigint` 超出安全整数范围报错，`decimal` 读成 number。日期都是文本列，不经驱动的日期转换。二进制列读成 `Uint8Array`。
-- 错误分类沿用 `SqlDriverError` 的类别（唯一、非空、检查、外键、死锁、锁等待超时、断线、结果未知）。
+- 参数通过 `execute` 绑定。整数显式传 `BIGINT`，小数传 `DOUBLE`。每条连接最多缓存 64 个预编译语句，淘汰时 mysql2 向服务器发 `COM_STMT_CLOSE`。
+- `immediate` 事务先用 `select … for update` 锁住 `omem_writer` 的一行，最多等 5 秒。`deferred` 跳过这一步。多步写入在已有事务里执行，单独调用时由引擎开事务。
+- 计数用第 3 节的五种办法。冲突更新、跳过和忽略保留上一次插入的行号。锁定和读回多行时都按行号排序。来源查询可能有多行的 `insert … select … returning` 会报错。
+- `bigint` 超出安全整数范围报错，`decimal` 读成 number。日期按文本读取，二进制列读成 `Uint8Array`。
+- 锁等待超时报 `timeout`，死锁报 `deadlock`。超过连接期限就断开。事务中断线后，后面的语句报 `disconnected`，提交时断线报 `unknown-result`。诊断里的数据库耗时分排队和执行两项。
 
 ## 5. 初始化和升级
 
-- `omem setup database --init` 只在空库上做。中途失败时库里会留下一部分表，记下“初始化到哪一步”，再运行一次从头清掉自己建的表重来。只清自己建的，不碰别人的。
-- 升级按版本一份脚本，每份脚本里的语句逐条记进度。中途失败后重跑，从没做的那一条接着来。
-- 服务启动只核对版本，不改表。
-- 用到的权限有建表、建索引、触发器、存储函数。服务器开着二进制日志且没有开 `log_bin_trust_function_creators` 时，建函数和触发器会被拒绝，`--check` 要能说清楚缺什么。
+在 `database.backend` 选 `mysql`，连接参数放在 `database.mysql`。用 `omem setup database --install-driver` 按 `drivers/mysql/package-lock.json` 安装到数据目录。全文和向量检索还没接上，正式环境请继续用 SQLite 或 PostgreSQL。
+
+| 命令 | 做法 |
+| --- | --- |
+| `--check` | 核对 MySQL 版本、结构版本、表、视图和兼容函数。版本至少 8.0.31。安装账号需要 `CREATE ROUTINE` 和 `TRIGGER`。开着二进制日志且账号没有 `SUPER` 时，请管理员开启 `log_bin_trust_function_creators` |
+| `--init` | 空库先建 `omem_schema_progress`，再按顺序执行 `compat.sql`、`baseline.sql`、`triggers.sql` 和初始数据。每条成功后登记步骤和创建的对象。重跑前先查整个库，有外来对象就停下。其余情况逆序清理已登记对象，再从头安装 |
+| `--migrate` | 每个版本一份 `schema/mysql/migrations/<编号>-<名字>.sql`，按语句记录进度。重跑从该版本下一条未登记的语句开始，全部成功才更新版本 |
+
+安装结束时在同一事务里写入 `omem_schema_version` 并清除初始化记录。服务启动只读服务器、主库和模块的版本。升级脚本中函数和触发器的语句分隔符沿用 `delimiter //`。
+
+在 `test/kernel/db/mysql` 运行真库测试时，先找 `OMEM_MYSQL_BIN`，再找 PATH。测试用临时目录安装驱动，也可把 `OMEM_MYSQL_DRIVER_DIR` 指向装好的测试驱动。和 PostgreSQL 一起测时，`OMEM_SQL_DRIVER_DIR` 指向 PostgreSQL 驱动。
 
 ## 6. 分几件做
 
@@ -228,5 +234,5 @@ SQLite 的 `returning` 先于 AFTER 补列，MySQL 读回的是 BEFORE 补列后
 | --- | --- | --- |
 | M1 | 临时 MySQL 的起停、表结构和触发器的生成器、`schema/mysql/` | 无 |
 | M2 | 已完成（2026-12-26）。读写翻译、静态预编译、录制重放和大表计划见第 3 节 | M1 |
-| M3 | 引擎、连接设置、`omem setup database` 的安装、检查、初始化、升级 | PostgreSQL 异步化、M1 |
+| M3 | 已完成（2026-12-26）。引擎、连接设置、`omem setup database` 的安装、检查、初始化、升级 | PostgreSQL 异步化、M1 |
 | M4 | 全文检索、向量读取、从 SQLite 搬入、测试整套在 MySQL 上跑一遍并修 | M2、M3 |

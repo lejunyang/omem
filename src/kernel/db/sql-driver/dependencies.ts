@@ -7,22 +7,24 @@ import { spawnSync } from "node:child_process";
 
 export type DriverManifest = { id: string; manifest: string; lock: string };
 // Read on first use: the service imports this module at start, and with SQLite selected nothing here may stop it.
-let manifestFiles: { manifest: string; lock: string } | undefined;
-function readManifest() {
-  if (manifestFiles) return manifestFiles;
-  const root = [new URL("../../../..", import.meta.url), new URL("../../../../..", import.meta.url)]
-    .map(url => fileURLToPath(url)).find(dir => existsSync(join(dir, "drivers/postgres/package.json")));
-  if (!root) throw new Error("这份 omem 里没有 PostgreSQL 驱动清单（drivers/postgres/package.json）");
-  return manifestFiles = { manifest: readFileSync(join(root, "drivers/postgres/package.json"), "utf8"), lock: readFileSync(join(root, "drivers/postgres/package-lock.json"), "utf8") };
+function driverManifest(id: string): DriverManifest {
+  let files: { manifest: string; lock: string } | undefined;
+  function readManifest() {
+    if (files) return files;
+    const path = "drivers/" + id;
+    const root = [new URL("../../../..", import.meta.url), new URL("../../../../..", import.meta.url)]
+      .map(url => fileURLToPath(url)).find(dir => existsSync(join(dir, path, "package.json")));
+    if (!root) throw new Error(`这份 omem 里没有 ${id === "mysql" ? "MySQL" : "PostgreSQL"} 驱动清单（${path}/package.json）`);
+    return files = { manifest: readFileSync(join(root, path, "package.json"), "utf8"), lock: readFileSync(join(root, path, "package-lock.json"), "utf8") };
+  }
+  return { id, get manifest() { return readManifest().manifest; }, get lock() { return readManifest().lock; } };
 }
-export const postgresManifest: DriverManifest = {
-  id: "postgres",
-  get manifest() { return readManifest().manifest; },
-  get lock() { return readManifest().lock; },
-};
+export const postgresManifest = driverManifest("postgres");
+export const mysqlManifest = driverManifest("mysql");
+const label = (manifest: DriverManifest) => manifest.id === "mysql" ? "MySQL" : "PostgreSQL";
 type Lock = { packages: Record<string, { version?: string; resolved?: string }> };
 export function manifestDigest(manifest: DriverManifest) { return createHash("sha256").update(manifest.manifest).update("\0").update(manifest.lock).digest("hex"); }
-export function driverDirectory(home: string, env: NodeJS.ProcessEnv = process.env) { return env.OMEM_SQL_DRIVER_DIR ? resolve(env.OMEM_SQL_DRIVER_DIR) : join(home, "drivers", "postgres"); }
+export function driverDirectory(home: string, env: NodeJS.ProcessEnv = process.env, manifest = postgresManifest) { return env.OMEM_SQL_DRIVER_DIR ? resolve(env.OMEM_SQL_DRIVER_DIR) : join(home, "drivers", manifest.id); }
 export type DriverSnapshot = { digest?: string; versions: Record<string, string | undefined> };
 export type DriverCheck = { ready: boolean; packages: Array<{ name: string; expected: string; installed?: string }>; problems: string[]; message: string; command: string };
 /** Pure, offline comparison. The lock covers direct and transitive packages. */
@@ -32,7 +34,7 @@ export function checkDriver(manifest: DriverManifest, snapshot: DriverSnapshot):
   const problems = packages.filter(p => p.installed !== p.expected).map(p => p.installed ? `${p.name} 版本 ${p.installed}，需要 ${p.expected}` : `缺少 ${p.name}@${p.expected}`);
   if (snapshot.digest !== manifestDigest(manifest)) problems.push("安装标记与这一版的清单/锁不一致");
   const command = "omem setup database --install-driver --check";
-  return { ready: !problems.length, packages, problems, command, message: problems.length ? `${problems.join("；")}。运行 ${command}` : "PostgreSQL 驱动依赖已就绪" };
+  return { ready: !problems.length, packages, problems, command, message: problems.length ? `${problems.join("；")}。运行 ${command}` : `${label(manifest)} 驱动依赖已就绪` };
 }
 export function inspectDriver(dir: string, manifest = postgresManifest): DriverCheck {
   const versions: DriverSnapshot["versions"] = {};
@@ -61,9 +63,9 @@ export function installSource(dir: string, osdk = hasOsdk(), run: Executor = exe
   try { const url = new URL(result.stdout!.trim().split(/\r?\n/).at(-1)!); url.username = ""; url.password = ""; url.search = ""; return url.toString(); }
   catch { return "包管理器配置的源"; }
 }
-export function runInstall(dir: string, osdk: boolean, run: Executor = execute): "osdk" | "npm" {
+export function runInstall(dir: string, osdk: boolean, run: Executor = execute, manifest = postgresManifest): "osdk" | "npm" {
   if (osdk && run(installCommand(dir, true)).status === 0) return "osdk";
-  if (run(installCommand(dir, false)).status !== 0) throw new Error("PostgreSQL 驱动安装失败；请检查 npm 源和网络后运行 omem setup database --install-driver");
+  if (run(installCommand(dir, false)).status !== 0) throw new Error(`${label(manifest)} 驱动安装失败；请检查 npm 源和网络后运行 omem setup database --install-driver`);
   return "npm";
 }
 export function nativeArtifacts(dir: string): string[] {
@@ -80,12 +82,12 @@ export function installDriver(dir: string, options: { osdk?: boolean; run?: Exec
   const manifest = options.manifest ?? postgresManifest;
   // A Windows drive root (such as D:\) already exists, and mkdir on it fails with EPERM on Windows even when recursive.
   if (!existsSync(dirname(dir))) mkdirSync(dirname(dir), { recursive: true });
-  const stage = mkdtempSync(join(dirname(dir), ".postgres-install-"));
+  const stage = mkdtempSync(join(dirname(dir), `.${manifest.id}-install-`));
   try {
     writeFileSync(join(stage, "package.json"), manifest.manifest);
     writeFileSync(join(stage, "package-lock.json"), manifest.lock);
-    const manager = runInstall(stage, options.osdk ?? hasOsdk(), options.run);
-    if (nativeArtifacts(join(stage, "node_modules")).length) throw new Error("PostgreSQL 驱动出现原生编译产物，安装已停止");
+    const manager = runInstall(stage, options.osdk ?? hasOsdk(), options.run, manifest);
+    if (nativeArtifacts(join(stage, "node_modules")).length) throw new Error(`${label(manifest)} 驱动出现原生编译产物，安装已停止`);
     writeFileSync(join(stage, "installed.json"), JSON.stringify({ digest: manifestDigest(manifest), manager }));
     const check = inspectDriver(stage, manifest);
     if (!check.ready) throw new Error(check.message);
