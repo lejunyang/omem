@@ -165,7 +165,10 @@ describe("metrics", () => {
     const pc = { 端: "电脑" }, mobile = { 端: "手机" };
     metricProviders.set(providerId, {
       plugin: "sample", spaces: [], def: { id: "day", label: "访问量", querySchema: z.string(),
-        collect: async (_ctx, req) => req.metrics.map(m => ({ metricId: m.id, at: midnight, value: 12, dims: pc })) },
+        collect: async (_ctx, req) => req.metrics.flatMap(m => [
+          { metricId: m.id, at: midnight, value: 12, dims: pc },
+          { metricId: m.id, at: `${date}T08:00:00+08:00`, value: 13, dims: pc },
+        ]) },
       context: (_app, userId, spaceId, signal) => ({ userId, spaceId, signal, connection: async () => null }),
     });
     try {
@@ -174,8 +177,10 @@ describe("metrics", () => {
       // The previous provider adapter always stored the UTC instant, including whole days.
       await recordPoints(app, daily.id, [{ at: utc, value: 11, dims: pc }, { at: utc, value: 21, dims: mobile }]);
       await collectDue(app, Date.now() + 86400_000);
-      expect(await metricPoints(app, hourly.id)).toMatchObject([{ at: utc, value: 12 }]);
-      expect(await metricPoints(app, daily.id)).toMatchObject([{ at: utc, value: 21, dims: mobile }, { at: midnight, value: 12, dims: pc }]);
+      expect(await metricPoints(app, hourly.id)).toMatchObject([{ at: utc, value: 12 }, { at: `${date}T00:00:00.000Z`, value: 13 }]);
+      expect(await metricPoints(app, daily.id)).toMatchObject([
+        { at: utc, value: 21, dims: mobile }, { at: midnight, value: 12, dims: pc }, { at: `${date}T08:00:00+08:00`, value: 13, dims: pc },
+      ]);
     } finally { metricProviders.delete(providerId); }
   });
 

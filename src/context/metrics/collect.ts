@@ -42,6 +42,13 @@ const providerPoint = z.object({
   source: z.string().max(2000).optional(),
 });
 
+/** Keep a calendar day distinct from a timed observation that happens to be midnight in UTC. */
+function providerTime(m: Metric, at: string) {
+  if (at.length === 10 || isWholeDay(m, at)) return at;
+  const utc = new Date(at).toISOString();
+  return isWholeDay(m, utc) ? at : utc;
+}
+
 async function sameBinding(app: App, m: Metric) {
   const current = await getMetric(app, m.id);
   return current && current.schedule !== "none" && COLLECTED.includes(current.status) && current.spaceId === m.spaceId && current.providerId === m.providerId &&
@@ -80,7 +87,7 @@ async function collectProvider(app: App, batch: Metric[], at: number) {
       if (!await sameBinding(app, m) || entry !== metricProviders.get(m.providerId!) || !await can(app, userId, "metrics.edit", m.spaceId)) continue;
       const rows = grouped.get(m.id)!;
       if (rows.length) await recordPoints(app, m.id, rows.map(p => ({
-        at: p.at.length === 10 || isWholeDay(m, p.at) ? p.at : new Date(p.at).toISOString(), value: p.value, dims: p.dims, note: p.source,
+        at: providerTime(m, p.at), value: p.value, dims: p.dims, note: p.source,
       })), null, { fromProvider: true });
       if (await sameBinding(app, m)) await collectionResult(app, m, to);
     }
