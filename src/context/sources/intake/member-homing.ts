@@ -2,17 +2,18 @@ import { seqFilter } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
 import { personalSpaceOwner } from "../../../kernel/identity/space-jobs.ts";
-import { all, run } from "../../../core/db.ts";
+import { all, dbTurn, one, run, setKv, tx } from "../../../core/db.ts";
 import { OWNER, findUser } from "../../../core/users.ts";
 import { json, now } from "../../../core/util.ts";
+import type { Source } from "../store.ts";
+import { missingReaders, startReaderChecks, waitForReaders } from "./member-readers.ts";
 
 /**
  * A member's documents becoming team knowledge (docs/v2/loops/archive-routing.md, “成员的文档”).
  *
  * What a member's own Feishu connection reads lands in their personal space. A document there that
- * belongs to a team's business is filed into that team's space the way the owner's material is: the
- * archivist judges, the host moves. On by itself once the member can capture into some team space
- * (`capture.route`, the 编辑 role) and automatic moves are on; the owner turns it off for everyone
+ * belongs to a team's business follows a mapped knowledge base or the archivist's judgement.
+ * On once the member may capture into a team space and automatic moves are on. The owner turns it off for everyone
  * (`archive.members`), a member for themselves (`settings.larkDocs.teamHoming`).
  *
  * What it is kept to:
@@ -75,45 +76,112 @@ export async function markFiled(app: App, id: string, member: string, byAccess: 
   await run(app.db, "insert into source_viewers(source_id,user_id,evidence,at) values(?,?,'captured',?) on conflict(source_id,user_id) do nothing", id, member, now());
 }
 
-/**
- * Documents already in members' personal spaces from before this existed (or from while it was off):
- * up to `limit` a night go to the archivist once. A document judged before, pinned by hand, or
- * waiting already is left alone. A draft held back goes to be judged again once left alone for a
- * few days (intake/doc-homing.ts); one the model already judged only after its content changed.
- */
+/** A mapped document goes through the same sharing filters as an archivist's move.
+ * A copy already in the team space absorbs it and stays the team's. */
+export async function fileForMember(app: App, member: string, s: Pick<Source, "id" | "spaceId" | "hash" | "kind" | "meta">,
+  target: string, reason: string, asked: boolean) {
+  const { fileSource } = await import("../filter/share.ts");
+  const byAccess = await memberHomingByAccess(app, member);
+  const detail = { member, ...(byAccess ? { byAccess: true } : {}) };
+  const there = s.kind === "doc" && !!s.meta.wikiSpaceId && await one<{ id: string }>(app.db,
+    `select t.id from sources t join sources s on s.id = ?
+      where t.space_id = ? and t.kind = 'doc' and t.deleted_at is null and (t.origin_key = s.origin_key or t.uri = s.uri) limit 1`, s.id, target);
+  if (there) {
+    const { mergeSources } = await import("../links/duplicates.ts");
+    await tx(app.db, async () => {
+      await mergeSources(app, s.id, there.id, "kb-home");
+      await run(app.db, "insert into source_moves(source_id,from_space,to_space,reason,at,mode,detail) values(?,?,?,?,?,'binding',?)",
+        there.id, s.spaceId, target, reason, now(), JSON.stringify({ ...detail, mergedFrom: s.id }));
+      await markFiled(app, there.id, member, byAccess);
+    });
+  } else {
+    const filed = await fileSource(app, s.id, target, reason, asked ? "ai" : "binding", undefined, s.hash, detail, asked);
+    await markFiled(app, filed.id, member, byAccess);
+  }
+}
+
+const KB_NIGHTLY = 300;
+type Candidate = { id: string; space: string };
+
+/** File mapped documents first. The archivist's separate budget goes to new leads before the backlog. */
 export async function sweepMemberHoming(app: App, limit = app.config.archive.nightly) {
   const { MEMBER_PENDING, queueArchive } = await import("./archive.ts");
-  const { DRAFT_QUIET_DAYS, lastChanged } = await import("./doc-homing.ts");
-  const quiet = new Date(Date.now() - DRAFT_QUIET_DAYS * 86400_000).toISOString();
-  let queued = 0;
+  const { DRAFT_QUIET_DAYS, lastChanged, leftAlone } = await import("./doc-homing.ts");
+  const { kbHome } = await import("./kb-home.ts");
+  const { yielder } = await import("./homing.ts");
+  const tick = yielder();
+  startReaderChecks(app);
+  const quiet = Date.now() - DRAFT_QUIET_DAYS * 86400_000;
+  const retry: Candidate[] = [], backlog: Candidate[] = [];
+  let mapped = 0;
   const members = await all<{ id: string; owner_id: string }>(app.db, "select id, owner_id from spaces where kind = 'personal' and owner_id is not null and owner_id != ?", OWNER);
-  for (const m of members) {
-    if (queued >= limit || !await memberHomingOn(app, m.owner_id)) continue;
-    const drafts = await all<{ id: string; meta: string; captured_at: string; updated_at: string }>(app.db,
-      `select s.id, s.meta, s.captured_at, s.updated_at from sources s join source_routes r on r.source_id = s.id
-        where s.space_id = ? and s.deleted_at is null and r.verdict = 'draft' and r.mode != 'manual' and r.pending = 0
-          and (r.decision_hash is null or r.decision_hash != s.hash) and s.updated_at <= ? order by s.updated_at`, m.id, quiet);
-    for (const d of drafts) {
-      if (queued >= limit) break;
-      if (lastChanged({ capturedAt: d.captured_at, updatedAt: d.updated_at, meta: json<Record<string, unknown>>(d.meta, {}) }) > Date.parse(quiet)) continue;
-      await run(app.db, "update source_routes set reason = ?, pending = 1, verdict = null where source_id = ?", MEMBER_PENDING, d.id);
-      await queueArchive(app, d.id, { soon: true });
-      queued++;
-    }
-    const rows = await all<{ id: string; hash: string; meta: string }>(app.db,
-      `select s.id, s.hash, s.meta from sources s left join source_routes r on r.source_id = s.id
-        where s.space_id = ? and s.kind = 'doc' and s.deleted_at is null and s.visibility <> 'private' and coalesce(json_extract(s.meta, '$.documentId'), '') != ''
-          and (r.source_id is null or (r.mode = 'binding' and r.reason = '采集入口指定空间' and r.pending = 0 and r.decision_hash is null))
-        order by s.updated_at desc limit ?`, m.id, (limit - queued) * 2);
+  for (const { id: space, owner_id: member } of members) {
+    if (!app.config.archive.autoMove || app.config.archive.members === false || !await memberHomingWanted(app, member)) continue;
+    const allowed = new Set(await teamSpacesFor(app, member));
+    if (!allowed.size) continue;
+    const prefs = await homingPrefs(app, member);
+    const drafts: Candidate[] = [], fresh: Candidate[] = [];
+    const rows = await all<{ id: string; hash: string; meta: string; captured_at: string; updated_at: string; mode: string | null; reason: string;
+      pending: number; decision_hash: string | null; verdict: string | null; suggested: string; detail: string | null }>(app.db,
+      `select s.id, s.hash, s.meta, s.captured_at, s.updated_at, r.mode, r.reason, r.pending, r.decision_hash, r.verdict, r.suggested,
+          case when r.verdict in ('unsure', 'readers') then (select m.detail from source_moves m where m.source_id = s.id order by m.id desc limit 1) end detail
+        from sources s left join source_routes r on r.source_id = s.id
+        where s.space_id = ? and s.kind = 'doc' and s.deleted_at is null and s.visibility <> 'private'
+          and coalesce(r.mode, '') <> 'manual' and coalesce(r.verdict, '') <> 'proposed'
+          and (json_extract(s.meta, '$.wikiSpaceId') in (select id from wiki_spaces where status = 'mapped' union select wiki_space_id from wiki_node_homes)
+            or r.verdict in ('unsure', 'draft', 'readers') or r.source_id is null or (r.mode = 'binding' and r.reason = '采集入口指定空间' and r.decision_hash is null))
+        order by s.updated_at desc`, space);
     for (const r of rows) {
-      if (queued >= limit) break;
-      if (!promotable({ kind: "doc", meta: json<Record<string, unknown>>(r.meta, {}) })) continue;
-      await run(app.db, `insert into source_routes(source_id, origin_space, mode, reason, pending) values(?, ?, 'fallback', ?, 1)
-        on conflict(source_id) do update set mode = 'fallback', reason = excluded.reason, pending = 1`, r.id, m.id, MEMBER_PENDING);
-      await queueArchive(app, r.id, { soon: true });
-      queued++;
+      await tick();
+      const meta = json<Record<string, unknown>>(r.meta, {});
+      if (!promotable({ kind: "doc", meta }) || meta.captureScope === "mine" || meta.captureScope === "private") continue;
+      const home = await kbHome(app, meta);
+      const direct = home && allowed.has(home.space);
+      if (direct || r.verdict === "readers") {
+        const target = direct ? home.space : json<string[]>(r.suggested, [])[0];
+        if (!allowed.has(target) || (direct && mapped >= KB_NIGHTLY) || await leftAlone(app, meta, prefs)) continue;
+        const checkedAt = json<{ readersCheckedAt?: string }>(r.detail, {}).readersCheckedAt;
+        const hold = await missingReaders(app, r.id, meta, checkedAt);
+        if (hold) {
+          if (r.verdict !== "readers" || r.reason !== hold.reason || checkedAt !== hold.readersCheckedAt || r.suggested !== JSON.stringify([target]))
+            await waitForReaders(app, r.id, space, r.hash, target, hold, {});
+          continue;
+        }
+        if (!direct) {
+          if (retry.length < limit) retry.push({ id: r.id, space });
+          continue;
+        }
+        const kb = home.dir && await one<{ name: string }>(app.db, "select name from wiki_spaces where id = ?", home.kb);
+        const reason = kb ? `《${kb.name}》${home.why}` : home.why;
+        if (prefs.teamHomingAsk) {
+          await run(app.db, `insert into source_routes(source_id, origin_space, mode, reason, decision_hash, pending, verdict, suggested)
+            values(?, ?, 'fallback', ?, ?, 0, 'proposed', ?) on conflict(source_id) do update set mode = 'fallback', reason = excluded.reason,
+            decision_hash = excluded.decision_hash, pending = 0, verdict = 'proposed', suggested = excluded.suggested`,
+            r.id, space, reason, r.hash, JSON.stringify([home.space]));
+        } else await fileForMember(app, member, { id: r.id, spaceId: space, hash: r.hash, kind: "doc", meta }, home.space, reason, false);
+        mapped++;
+        continue;
+      }
+      if (r.pending || retry.length >= limit) continue;
+      if (r.verdict === "unsure") {
+        const before = json<{ allowed?: string[] }>(r.detail, {}).allowed ?? [];
+        if (json<string[]>(r.suggested, []).some(id => allowed.has(id) && !before.includes(id))) retry.push({ id: r.id, space });
+      } else if (r.verdict === "draft") {
+        if (r.decision_hash !== r.hash && Date.parse(r.updated_at) <= quiet && lastChanged({ capturedAt: r.captured_at, updatedAt: r.updated_at, meta }) <= quiet)
+          drafts.push({ id: r.id, space });
+      } else if (fresh.length < limit && (!r.mode || (r.mode === "binding" && r.reason === "采集入口指定空间" && !r.decision_hash))) fresh.push({ id: r.id, space });
     }
+    backlog.push(...[...drafts.reverse(), ...fresh].slice(0, limit - backlog.length));
   }
-  if (queued) await run(app.db, "insert into kv(key, value) values('member_homing_last', ?) on conflict(key) do update set value = excluded.value", JSON.stringify({ at: now(), queued }));
+  const batch = [...retry, ...backlog].slice(0, limit);
+  for (const { id, space } of batch) {
+    await dbTurn(async () => {
+      await run(app.db, `insert into source_routes(source_id, origin_space, mode, reason, pending) values(?, ?, 'fallback', ?, 1)
+        on conflict(source_id) do update set mode = 'fallback', reason = excluded.reason, pending = 1, verdict = null`, id, space, MEMBER_PENDING);
+      await queueArchive(app, id, { soon: true });
+    });
+  }
+  const queued = batch.length;
+  if (queued) await setKv(app.db, "member_homing_last", JSON.stringify({ at: now(), queued }));
   return queued;
 }

@@ -114,7 +114,8 @@ export const knowledgeFields = {
     nightly: z.number().int().min(0).max(500).default(60),
     /** Members' Feishu documents are filed into the team spaces they may capture into (sources/member-homing.ts); each member can turn their own off. */
     members: z.boolean().default(true),
-  }).default({ autoMove: true, nightly: 60, members: true }),
+    memberReaders: z.number().int().min(1).max(50).default(1).describe("成员的文档，这里至少几个人在飞书上打得开，才自动归到团队空间"),
+  }).default({ autoMove: true, nightly: 60, members: true, memberReaders: 1 }),
   /** Plugins that look at material on its way in, and passwords and keys (src/kernel/identity/capture/screen.ts). */
   materials: materialsConfig,
   /** Memory quality: write-time checks, cross-model review, side-by-side comparison. */
