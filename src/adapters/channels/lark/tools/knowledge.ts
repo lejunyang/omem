@@ -28,17 +28,17 @@ export function registerLarkKnowledgeTools() {
       const show = (c: ReturnType<typeof w.crawlSummary>) =>
         `${c.id}《${c.rootTitle ?? c.root}》${{ running: "进行中", paused: "已暂停", done: "已完成", stopped: "已停止" }[c.status]}：读了 ${c.read} 篇，待读 ${c.queued}，失败 ${c.failed}，没读 ${c.skipped}（层数 ${c.depth}，上限 ${c.maxDocs}${c.batch ? `，每批 ${c.batch}` : ""}，空间 ${c.spaceId}）${c.errors.length ? `\n  最近的错误：${c.errors.join("；")}` : ""}`;
       if (a.action === "status") {
-        const list = w.listCrawls(ctx.app).filter((c) => !ctx.spaces || ctx.spaces.includes(c.spaceId));
+        const list = (await w.listCrawls(ctx.app)).filter((c) => !ctx.spaces || ctx.spaces.includes(c.spaceId));
         return list.length ? list.map(show).join("\n") : "还没有知识库爬取";
       }
       if (a.action === "start") {
         if (!a.url) throw new HttpError(400, "start 需要 url");
-        return `已开始：${show(await w.startCrawl(ctx.app, { spaceId: writeSpace(ctx, a.space), url: a.url, depth: a.depth, maxDocs: a.max_docs, batch: a.batch ?? null, by: ctx.spec ?? ctx.role }))}`;
+        return `已开始：${show(await w.startCrawl(ctx.app, { spaceId: await writeSpace(ctx, a.space), url: a.url, depth: a.depth, maxDocs: a.max_docs, batch: a.batch ?? null, by: ctx.spec ?? ctx.role }))}`;
       }
       if (!a.id) throw new HttpError(400, `${a.action} 需要 id`);
-      inScope(ctx, w.getCrawl(ctx.app, a.id).spaceId, "知识库爬取");
-      if (a.action === "stop") return `已停止：${show(w.stopCrawl(ctx.app, a.id))}`;
-      return `已继续：${show(w.continueCrawl(ctx.app, a.id, { batch: a.batch, maxDocs: a.max_docs }))}`;
+      await inScope(ctx, (await w.getCrawl(ctx.app, a.id)).spaceId, "知识库爬取");
+      if (a.action === "stop") return `已停止：${show(await w.stopCrawl(ctx.app, a.id))}`;
+      return `已继续：${show(await w.continueCrawl(ctx.app, a.id, { batch: a.batch, maxDocs: a.max_docs }))}`;
     },
   });
 
@@ -65,7 +65,7 @@ export function registerLarkKnowledgeTools() {
     }),
     handler: async (ctx, a) => {
       if (ctx.role !== "kb-scout" || !ctx.runId) throw new HttpError(403, "仅给知识库分类的角色可使用");
-      const job = getRun(ctx.app, ctx.runId);
+      const job = await getRun(ctx.app, ctx.runId);
       if (job.kind !== "kb-scout") throw new HttpError(403, "只有知识库归属任务可以提交建议");
       const ids = (job.input.kbIds as string[] | undefined) ?? [];
       if (!ids.includes(a.kb)) throw new HttpError(403, `知识库 ${a.kb} 不在本次任务里`);
@@ -75,8 +75,8 @@ export function registerLarkKnowledgeTools() {
       let fresh: import("../docs/lark-knowledge.ts").NewSpace | undefined;
       if (action === "map") {
         if (!a.space) throw new HttpError(400, "map 要填 space（已有空间的 id）");
-        target = writeSpace(ctx, a.space);
-        const kind = findSpace(ctx.app, target)!.kind;
+        target = await writeSpace(ctx, a.space);
+        const kind = (await findSpace(ctx.app, target))!.kind;
         if (kind === "repo") throw new HttpError(400, `空间 ${target} 是代码仓库，知识库不放进去；选别的空间或新建`);
       } else if (action === "create") {
         if (!a.new_space) throw new HttpError(400, "create 要填 new_space（id、name、kind、description）");
@@ -85,7 +85,7 @@ export function registerLarkKnowledgeTools() {
         const parsed = k.newSpaceSchema.safeParse(a.new_space);
         if (!parsed.success) throw new HttpError(400, `new_space：${parsed.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("；")}`);
         fresh = parsed.data;
-        const have = findSpace(ctx.app, slugify(fresh.id));
+        const have = await findSpace(ctx.app, slugify(fresh.id));
         if (have && have.name !== fresh.name) throw new HttpError(409, `空间 id ${have.id} 已经是「${have.name}」：要放进它就用 map，否则换一个 id`);
         if (have) {
           action = "map";
@@ -93,7 +93,7 @@ export function registerLarkKnowledgeTools() {
           fresh = undefined;
         }
       }
-      if (k.scoutAccount(ctx.app, ctx.runId).userId !== beneficiaryFor(ctx))
+      if ((await k.scoutAccount(ctx.app, ctx.runId)).userId !== beneficiaryFor(ctx))
         throw new HttpError(403, "知识库归属任务的账号不一致");
       const r = await k.proposeMapping(ctx.app, a.kb, { action, space: target, newSpace: fresh, priority: a.priority, level: a.level, reason: a.reason }, { by: "kb-scout", runId: ctx.runId });
       const name = r.kb.name || a.kb;

@@ -1,3 +1,4 @@
+import { dbTurn } from "../../../core/db.ts";
 import { gate } from "./gate.ts";
 import { runInWorld, type Settings, type WorldJob } from "./host.ts";
 import type { JobName, JobOutput } from "./inside.ts";
@@ -31,6 +32,6 @@ export function openSuite(o: SuiteBase, kind: ResultKind, title: string, names =
     }),
     /** `work` for every setup as many times as asked; what comes back is by setup, then by run. */
     each: <S, T>(setups: readonly S[], work: (setup: S, n: number) => Promise<T>): Promise<T[][]> =>
-      Promise.all(setups.map((s) => Promise.all(Array.from({ length: o.runs }, (_, i) => work(s, i + 1))))).catch((e) => { result.fail(e as Error); throw e; }),
+      Promise.all(setups.map((s) => Promise.all(Array.from({ length: o.runs }, (_, i) => dbTurn(() => work(s, i + 1)))))).catch((e) => { result.fail(e as Error); throw e; }),
   };
 }

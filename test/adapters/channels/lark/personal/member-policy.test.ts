@@ -36,16 +36,16 @@ const say = (chat: string, sender: string, text: string, extra: Record<string, u
 };
 const at = (...ids: string[]) => ({ mentions: ids.map((id) => ({ id, name: id })) });
 const source = (chat: string) => one<{ id: string; text: string; meta: string }>(app.db, "select id, text, meta from sources where uri = ? and space_id = 'personal-ann' and deleted_at is null", `lark:${chat}`);
-const digested = () => new Set(listRuns(app, { kind: "ingest" }).flatMap((r) => (r.input as { sourceIds: string[] }).sourceIds));
+const digested = async () => new Set((await listRuns(app, { kind: "ingest" })).flatMap((r) => (r.input as { sourceIds: string[] }).sourceIds));
 
-beforeEach(() => {
-  app = testApp();
+beforeEach(async () => {
+  app = await testApp();
   Object.assign(testLarkConfig(app), { appId: "cli_omem", ownerOpenId: "ou_owner" });
-  createUser(app, { id: "ann", name: "小安" });
-  linkIdentity(app, "ann", "lark", "ou_ann", { appId: "cli_omem" });
-  run(app.db, "insert into kv(key, value) values('lark_bot_open_id', 'ou_omem')");
-  storeConnection(app, { userId: "ann", provider: "lark", accountId: "on_ann", accountName: "小安", scopes: scopesFor("lark", ["messages", "messages-p2p"]), accessToken: "at_ann", refreshToken: "rt", expiresIn: 7200, refreshExpiresIn: 604800 });
-  setChatCapture(app, "ann", { group: true, p2p: true });
+  await createUser(app, { id: "ann", name: "小安" });
+  await linkIdentity(app, "ann", "lark", "ou_ann", { appId: "cli_omem" });
+  await run(app.db, "insert into kv(key, value) values('lark_bot_open_id', 'ou_omem')");
+  await storeConnection(app, { userId: "ann", provider: "lark", accountId: "on_ann", accountName: "小安", scopes: scopesFor("lark", ["messages", "messages-p2p"]), accessToken: "at_ann", refreshToken: "rt", expiresIn: 7200, refreshExpiresIn: 604800 });
+  await setChatCapture(app, "ann", { group: true, p2p: true });
   [chats, messages, read, commands, n] = [[], {}, [], [], 0];
   setLarkCliForTests(async (args) => {
     commands.push(args.slice(0, 2).join(" "));
@@ -73,16 +73,16 @@ it("默认口径和本人一样：免打扰的群不请求消息，机器人通�
   say("oc_dm", "ou_wang", "方案发你了");
   await pollMembers(app);
   expect(read).toEqual(["oc_group", "oc_notice", "oc_dm"]);
-  expect(source("oc_muted")).toBeUndefined();
-  expect(source("oc_omem")).toBeUndefined();
-  expect(source("oc_group")!.text).toContain("有人知道怎么配吗");
-  expect(source("oc_notice")!.text).toContain("发布完成");
-  expect([...digested()]).toEqual([source("oc_dm")!.id]);
+  expect(await source("oc_muted")).toBeUndefined();
+  expect(await source("oc_omem")).toBeUndefined();
+  expect((await source("oc_group"))!.text).toContain("有人知道怎么配吗");
+  expect((await source("oc_notice"))!.text).toContain("发布完成");
+  expect([...await digested()]).toEqual([(await source("oc_dm"))!.id]);
 });
 
 it("和其他 omem 机器人的对话从它的会话认出来，也不收", async () => {
   chats = [{ ...OMEM, chat_id: "oc_helper", p2p_target_id: "ou_helper" }];
-  createThread(app, { spaceId: "personal-ann", channel: "lark:helper", userId: "ann", key: "oc_helper", settings: { group: false } });
+  await createThread(app, { spaceId: "personal-ann", channel: "lark:helper", userId: "ann", key: "oc_helper", settings: { group: false } });
   await pollMembers(app);
   expect(read).toEqual([]);
 });
@@ -93,44 +93,44 @@ it("和他无关的一批只存不整理；他说话、被 @、参与过的话�
   // The bot's answer @s whoever asked it: nobody is looking for them.
   say("oc_group", "cli_omem", "@小安 查到了", at("ou_ann"));
   await pollMembers(app);
-  expect(source("oc_group")!.text).toContain("周会改到周三");
-  expect(digested()).toEqual(new Set());
+  expect((await source("oc_group"))!.text).toContain("周会改到周三");
+  expect(await digested()).toEqual(new Set());
 
   say("oc_group", "ou_wang", "@小安 你看下", { ...at("ou_ann"), thread_id: "omt_1" });
   await pollMembers(app);
-  expect(digested()).toEqual(new Set([source("oc_group")!.id]));
+  expect(await digested()).toEqual(new Set([(await source("oc_group"))!.id]));
 
-  run(app.db, "delete from runs");
+  await run(app.db, "delete from runs");
   say("oc_group", "ou_li", "另一件事", { thread_id: "omt_2" });
   await pollMembers(app);
-  expect(digested()).toEqual(new Set());
+  expect(await digested()).toEqual(new Set());
   say("oc_group", "ou_li", "话题里接着说", { thread_id: "omt_1" });
   await pollMembers(app);
-  expect(digested()).toEqual(new Set([source("oc_group")!.id]));
+  expect(await digested()).toEqual(new Set([(await source("oc_group"))!.id]));
 
-  run(app.db, "delete from runs");
+  await run(app.db, "delete from runs");
   say("oc_group", "ou_ann", "我来改");
   await pollMembers(app);
-  expect(digested()).toEqual(new Set([source("oc_group")!.id]));
+  expect(await digested()).toEqual(new Set([(await source("oc_group"))!.id]));
 });
 
 it("个人按类型的选择盖过实例的；本人对单个会话的设置和订阅不影响成员", async () => {
   const cfg = testLarkConfig(app);
   cfg.capture = { ...cfg.capture, policies: { ...cfg.capture.policies, group: "store" } };
-  setSubscribed(app, { chatId: "oc_group", name: "项目 A 群" }, true);
-  setCapturePolicy(app, "oc_muted", "ingest");
+  await setSubscribed(app, { chatId: "oc_group", name: "项目 A 群" }, true);
+  await setCapturePolicy(app, "oc_muted", "ingest");
   chats = [GROUP, MUTED];
   say("oc_group", "ou_ann", "我来改");
   say("oc_muted", "ou_wang", "闲聊");
   await pollMembers(app);
   expect(read).toEqual(["oc_group"]);
-  expect(digested()).toEqual(new Set());
+  expect(await digested()).toEqual(new Set());
 
-  setChatCapture(app, "ann", { policies: { group: "skip", muted: "ingest" } });
+  await setChatCapture(app, "ann", { policies: { group: "skip", muted: "ingest" } });
   read = [];
   await pollMembers(app);
   expect(read).toEqual(["oc_muted"]);
-  expect(digested()).toEqual(new Set([source("oc_muted")!.id]));
+  expect(await digested()).toEqual(new Set([(await source("oc_muted"))!.id]));
 });
 
 it("刚出现的会话马上问清是不是免打扰：新群这一轮就读，免打扰的群还是不读", async () => {
@@ -148,63 +148,63 @@ it("刚出现的会话马上问清是不是免打扰：新群这一轮就读，�
 it("他自己的关注在看的免打扰群照样读，只存不整理", async () => {
   chats = [MUTED];
   say("oc_muted", "ou_wang", "闲聊");
-  saveContext(app, { kind: "place", userId: "owner", name: "本人关注的群", chats: ["oc_muted"], knobs: { reply: "none" } });
+  await saveContext(app, { kind: "place", userId: "owner", name: "本人关注的群", chats: ["oc_muted"], knobs: { reply: "none" } });
   await pollMembers(app);
   expect(read).toEqual([]);
-  saveContext(app, { kind: "place", userId: "ann", name: "小安关注的群", chats: ["oc_muted"], knobs: { reply: "none" } });
+  await saveContext(app, { kind: "place", userId: "ann", name: "小安关注的群", chats: ["oc_muted"], knobs: { reply: "none" } });
   await pollMembers(app);
   expect(read).toEqual(["oc_muted"]);
-  expect(digested()).toEqual(new Set());
+  expect(await digested()).toEqual(new Set());
 });
 
 it("停用后下一轮什么都不读，重新启用后接着读", async () => {
-  storeConnection(app, { userId: "ann", provider: "lark", accountId: "on_ann", accountName: "小安", scopes: scopesFor("lark", ["messages", "calendar", "minutes", "docs"]), accessToken: "at_ann", refreshToken: "rt", expiresIn: 7200, refreshExpiresIn: 604800 });
+  await storeConnection(app, { userId: "ann", provider: "lark", accountId: "on_ann", accountName: "小安", scopes: scopesFor("lark", ["messages", "calendar", "minutes", "docs"]), accessToken: "at_ann", refreshToken: "rt", expiresIn: 7200, refreshExpiresIn: 604800 });
   chats = [GROUP];
-  updateUser(app, "ann", { disabled: true });
+  await updateUser(app, "ann", { disabled: true });
   expect(await pollMembers(app)).toBe(0);
   expect(commands).toEqual([]);
-  updateUser(app, "ann", { disabled: false });
+  await updateUser(app, "ann", { disabled: false });
   expect(await pollMembers(app)).toBe(1);
   expect(read).toEqual(["oc_group"]);
 });
 
 it("日程和妙记默认收，各自能关", async () => {
-  storeConnection(app, { userId: "ann", provider: "lark", accountId: "on_ann", accountName: "小安", scopes: scopesFor("lark", ["calendar", "minutes"]), accessToken: "at_ann", refreshToken: "rt", expiresIn: 7200, refreshExpiresIn: 604800 });
-  setChatCapture(app, "ann", { group: false, p2p: false, calendar: false });
+  await storeConnection(app, { userId: "ann", provider: "lark", accountId: "on_ann", accountName: "小安", scopes: scopesFor("lark", ["calendar", "minutes"]), accessToken: "at_ann", refreshToken: "rt", expiresIn: 7200, refreshExpiresIn: 604800 });
+  await setChatCapture(app, "ann", { group: false, p2p: false, calendar: false });
   await pollMembers(app);
   expect(commands).not.toContain("calendar +agenda");
   expect(commands).toContain("minutes +search");
-  setChatCapture(app, "ann", { calendar: true, minutes: false });
-  run(app.db, "delete from kv where key = 'lark_minutes_at:ann'");
+  await setChatCapture(app, "ann", { calendar: true, minutes: false });
+  await run(app.db, "delete from kv where key = 'lark_minutes_at:ann'");
   commands = [];
   await pollMembers(app);
   expect(commands).toEqual(["calendar +agenda"]);
-  setChatCapture(app, "ann", { calendar: false });
+  await setChatCapture(app, "ann", { calendar: false });
   expect(await pollMembers(app)).toBe(0);
 });
 
 it("升级时已经打开聊天采集的成员收到一次说明，按“改回都整理”就改回去；之后才打开的不发", async () => {
-  createUser(app, { id: "bob", name: "小波" });
-  storeConnection(app, { userId: "bob", provider: "lark", accountId: "on_bob", accountName: "小波", scopes: scopesFor("lark", ["messages"]), accessToken: "at_bob", refreshToken: "rt", expiresIn: 7200, refreshExpiresIn: 604800 });
+  await createUser(app, { id: "bob", name: "小波" });
+  await storeConnection(app, { userId: "bob", provider: "lark", accountId: "on_bob", accountName: "小波", scopes: scopesFor("lark", ["messages"]), accessToken: "at_bob", refreshToken: "rt", expiresIn: 7200, refreshExpiresIn: 604800 });
   await pollMembers(app);
   await pollMembers(app);
-  setChatCapture(app, "bob", { group: true });
+  await setChatCapture(app, "bob", { group: true });
   await pollMembers(app);
-  const asks = all<{ id: string; user_id: string }>(app.db, "select id, user_id from asks");
+  const asks = await all<{ id: string; user_id: string }>(app.db, "select id, user_id from asks");
   expect(asks.map((a) => a.user_id)).toEqual(["ann"]);
-  const [ask] = listAsks(app, { userId: "ann" });
+  const [ask] = await listAsks(app, { userId: "ann" });
   expect(ask.question).toContain("你设了免打扰的会话：不采集");
   expect(ask.question).toContain("普通群：保存；你说过话、被 @");
   expect(ask.options.map((o) => o.label)).toEqual(["按新的来", "改回都整理"]);
 
-  setChatCapture(app, "ann", { policies: { p2p: "store" } });
+  await setChatCapture(app, "ann", { policies: { p2p: "store" } });
   await answerAsk(app, ask.id, { choice: 1, by: "ann" });
-  expect(findUser(app, "ann")!.settings.larkCapture).toEqual({ group: true, p2p: true, policies: { p2p: "store", group: "ingest", topic: "ingest", muted: "ingest", bot: "ingest" } });
+  expect((await findUser(app, "ann"))!.settings.larkCapture).toEqual({ group: true, p2p: true, policies: { p2p: "store", group: "ingest", topic: "ingest", muted: "ingest", bot: "ingest" } });
   chats = [MUTED, OMEM];
   say("oc_muted", "ou_wang", "闲聊");
   await pollMembers(app);
   expect(read).toEqual(["oc_muted"]);
-  expect(digested()).toEqual(new Set([source("oc_muted")!.id]));
+  expect(await digested()).toEqual(new Set([(await source("oc_muted"))!.id]));
 });
 
 it("材料写明会话类型，一对一里只有应用说话的记成机器人", async () => {
@@ -213,9 +213,9 @@ it("材料写明会话类型，一对一里只有应用说话的记成机器人"
   say("oc_dm", "ou_wang", "私聊");
   say("oc_notice", "cli_release", "发布完成");
   await pollMembers(app);
-  const form = (chat: string) => { const { chatMode, chatKind } = JSON.parse(source(chat)!.meta); return [chatMode, chatKind]; };
-  expect(form("oc_group")).toEqual(["group", "group"]);
-  expect(form("oc_dm")).toEqual(["p2p", "p2p"]);
-  expect(form("oc_notice")).toEqual(["p2p", "bot"]);
-  expect(digested()).toEqual(new Set([source("oc_dm")!.id]));
+  const form = async (chat: string) => { const { chatMode, chatKind } = JSON.parse((await source(chat))!.meta); return [chatMode, chatKind]; };
+  expect(await form("oc_group")).toEqual(["group", "group"]);
+  expect(await form("oc_dm")).toEqual(["p2p", "p2p"]);
+  expect(await form("oc_notice")).toEqual(["p2p", "bot"]);
+  expect(await digested()).toEqual(new Set([(await source("oc_dm"))!.id]));
 });

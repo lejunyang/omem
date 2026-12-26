@@ -55,11 +55,11 @@ it("only accepts references read through this arm's view, bounds notes and recor
 });
 
 it("records long-annotated source reads for scout notes and worker deduplication", async () => {
-  const app = testApp();
+  const app = await testApp();
   try {
     const uri = "annotated-plan.md";
-    const id = upsertSource(app, { spaceId: "personal", uri, title: "项目 A 约定", kind: "doc", text: "第一条\n第二条\n第三条\n第四条" }).id;
-    for (let line = 1; line <= 4; line++) addSourceNote(app, { sourceId: id, lineStart: line, lineEnd: line, kind: "key", note: "标注内容".repeat(120), by: "owner" });
+    const id = (await upsertSource(app, { spaceId: "personal", uri, title: "项目 A 约定", kind: "doc", text: "第一条\n第二条\n第三条\n第四条" })).id;
+    for (let line = 1; line <= 4; line++) await addSourceNote(app, { sourceId: id, lineStart: line, lineEnd: line, kind: "key", note: "标注内容".repeat(120), by: "owner" });
     const context = (pair: EvalPair, scout: boolean): ToolContext => ({
       app, runId: null, spaceId: "personal", spaces: ["personal"], tools: null, actor: "agent", userId: "owner",
       view: { asOf: new Date().toISOString(), evalTools: { result: (name, args, out) => pair.read(name, args, out, scout) } },
@@ -83,7 +83,7 @@ describe("evaluation scouts over fake ACP", () => {
   let app: App, server: FastifyInstance, caseId: string, source: string;
   let planFile: string;
   beforeAll(async () => {
-    app = testApp(); planFile = join(app.home, "pair-plan.json");
+    app = await testApp(); planFile = join(app.home, "pair-plan.json");
     writeFileSync(planFile, "{}");
     const fake = { transport: "acp" as const, command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], idleTimeoutMs: 60_000, env: { FAKE_MODE: "eval", FAKE_EVAL_PLAN_FILE: planFile, FAKE_EVAL_USAGE: "1" } };
     app.config.agents.profiles = [{ id: "fake", ...fake }, { id: "fake-scout", ...fake }];
@@ -92,22 +92,22 @@ describe("evaluation scouts over fake ACP", () => {
     app.config.agents.roles["pair-scout"] = "fake";
     server = await startServer(app, { port: 0, quiet: true });
     // Billing hooks report complete token totals separately from ACP context occupancy.
-    app.events.on("event", event => {
+    app.events.on("event", async event => {
       if (event.type !== "run-event" || event.event.type !== "usage") return;
       const data = event.event.data as { used?: number; input?: number };
       if ((data.used !== 30 && data.used !== 50) || data.input !== undefined) return;
       const scout = data.used === 30;
-      addRunEvent(app, event.runId, "usage", { input: scout ? 20 : 100, output: scout ? 5 : 10, cached: scout ? 4 : 10 });
+      await addRunEvent(app, event.runId, "usage", { input: scout ? 20 : 100, output: scout ? 5 : 10, cached: scout ? 4 : 10 });
     });
-    startWorker(app);
+    await startWorker(app);
     const old = new Date(Date.now() - 3600_000).toISOString();
-    source = upsertSource(app, { spaceId: "personal", uri: "pair-plan.md", title: "项目 A 约定", kind: "doc", text: "按新做法处理。" }).id;
-    run(app.db, "update sources set captured_at=?,updated_at=? where id=?", old, old, source);
-    const conv = ensureConversation(app, { spaceId: "personal" });
-    const msg = addMessage(app, conv, "user", "项目 A 应该怎么处理", null);
-    run(app.db, "update messages set created_at=? where id=?", old, msg);
-    const asked = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "项目 A", input: { conversationId: conv, messageIds: [msg] } });
-    run(app.db, "update runs set status='done',created_at=?,output=? where id=?", old, JSON.stringify({ answer: "旧做法" }), asked.id);
+    source = (await upsertSource(app, { spaceId: "personal", uri: "pair-plan.md", title: "项目 A 约定", kind: "doc", text: "按新做法处理。" })).id;
+    await run(app.db, "update sources set captured_at=?,updated_at=? where id=?", old, old, source);
+    const conv = await ensureConversation(app, { spaceId: "personal" });
+    const msg = await addMessage(app, conv, "user", "项目 A 应该怎么处理", null);
+    await run(app.db, "update messages set created_at=? where id=?", old, msg);
+    const asked = await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "项目 A", input: { conversationId: conv, messageIds: [msg] } });
+    await run(app.db, "update runs set status='done',created_at=?,output=? where id=?", old, JSON.stringify({ answer: "旧做法" }), asked.id);
     caseId = (await collectCase(app, asked.id, { userId: "owner", by: "owner", rubric: ["按新做法处理"] })).id;
   });
   afterAll(async () => {
@@ -118,7 +118,7 @@ describe("evaluation scouts over fake ACP", () => {
   const evaluate = async (pair: object) => {
     writeFileSync(planFile, JSON.stringify({ pair: { read: source, ...pair } }));
     rmSync(`${planFile}.answers`, { force: true });
-    const started = startEval(app, { userId: "owner", caseIds: [caseId], configs: [{ label: "关闭", pairing: { mode: "off" } }, { label: "帮查", pairing: { mode: "scout" } }] });
+    const started = await startEval(app, { userId: "owner", caseIds: [caseId], configs: [{ label: "关闭", pairing: { mode: "off" } }, { label: "帮查", pairing: { mode: "scout" } }] });
     const done = await waitForRun(app, started.runId);
     expect(done.error).toBeNull();
     return getEval(app, started.id, "owner");
@@ -133,9 +133,9 @@ describe("evaluation scouts over fake ACP", () => {
     expect(b.pairing?.[0].usage).toEqual({ input: 20, output: 5, cached: 4, reported: 1, missing: 0 });
     expect(b.usage).toEqual({ input: 220, output: 25, cached: 24, reported: 3, missing: 0 });
     expect(e.summary?.configs[1]).toMatchObject({ usage: b.usage, pairing: { notes: 1, beforeAnswer: 0, cited: 1, adopted: 1, changed: 1, usage: b.pairing?.[0].usage } });
-    expect(compareConfigs(app, e.id, "A", "B", "owner").tally.b).toBe(1);
-    expect(one<{ n: number }>(app.db, "select count(*) n from pair_notes")!.n).toBe(0);
-    expect(one(app.db, "select id from runs where parent_id=? and kind='pair-scout'", b.runId)).toBeTruthy();
+    expect((await compareConfigs(app, e.id, "A", "B", "owner")).tally.b).toBe(1);
+    expect((await one<{ n: number }>(app.db, "select count(*) n from pair_notes"))!.n).toBe(0);
+    expect(await one(app.db, "select id from runs where parent_id=? and kind='pair-scout'", b.runId)).toBeTruthy();
   }, 60_000);
   it("delivers completed scout notes before the answer through a tool result", async () => {
     const e = await evaluate({ workerDelay: 2000 });
@@ -148,34 +148,34 @@ describe("evaluation scouts over fake ACP", () => {
     expect(b).toMatchObject({ status: "done", score: 1, misses: [], pairing: [{ status: "done" }] });
     expect(e.rows[0].results.A.misses).toEqual([]);
     expect(e.summary?.configs[1].misses).toBe(0);
-    expect(getRun(app, b.runId!).output).toMatchObject({ misses: 0 });
-    const events = all<{ data: string }>(app.db, "select data from run_events where run_id=? and type='tool-call' order by seq desc limit 30", b.pairing![0].runId).map(e => JSON.parse(e.data));
+    expect((await getRun(app, b.runId!)).output).toMatchObject({ misses: 0 });
+    const events = (await all<{ data: string }>(app.db, "select data from run_events where run_id=? and type='tool-call' order by seq desc limit 30", b.pairing![0].runId)).map(e => JSON.parse(e.data));
     expect(events).toContainEqual(expect.objectContaining({ name: "read_profile", phase: "end", ok: false }));
   }, 60_000);
   it("keeps recorded answers and frozen-use accounting independent for the scout and worker", async () => {
     const old = new Date(Date.now() - 3600_000).toISOString();
     const uri = "frozen-pair-plan.md";
-    const frozen = upsertSource(app, { spaceId: "personal", uri, title: "项目 A 冻结约定", kind: "doc", text: "按新做法处理。" }).id;
-    run(app.db, "update sources set captured_at=?,updated_at=? where id=?", old, old, frozen);
-    const conv = ensureConversation(app, { spaceId: "personal" });
-    const msg = addMessage(app, conv, "user", "项目 A 应该怎么处理", null);
-    run(app.db, "update messages set created_at=? where id=?", old, msg);
-    const asked = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "项目 A", input: { conversationId: conv, messageIds: [msg] } });
-    run(app.db, "update runs set status='done',created_at=?,output=? where id=?", old, JSON.stringify({ answer: "旧做法" }), asked.id);
+    const frozen = (await upsertSource(app, { spaceId: "personal", uri, title: "项目 A 冻结约定", kind: "doc", text: "按新做法处理。" })).id;
+    await run(app.db, "update sources set captured_at=?,updated_at=? where id=?", old, old, frozen);
+    const conv = await ensureConversation(app, { spaceId: "personal" });
+    const msg = await addMessage(app, conv, "user", "项目 A 应该怎么处理", null);
+    await run(app.db, "update messages set created_at=? where id=?", old, msg);
+    const asked = await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "项目 A", input: { conversationId: conv, messageIds: [msg] } });
+    await run(app.db, "update runs set status='done',created_at=?,output=? where id=?", old, JSON.stringify({ answer: "旧做法" }), asked.id);
     recordTool(app, asked.id, "read_source", { source: frozen }, { text: "按新做法处理。", isError: false }, 1, false);
     const profile = { tool: "read_profile", args: { subject: "person:people/小王" } };
     for (const text of ["第一次画像", "第二次画像"]) recordTool(app, asked.id, profile.tool, profile.args, { text, isError: false }, 1, false);
     const c = await collectCase(app, asked.id, { userId: "owner", by: "owner", rubric: ["按新做法处理"] });
-    upsertSource(app, { spaceId: "personal", uri, title: "项目 A 冻结约定", kind: "doc", text: "提问之后改过的内容。" });
-    expect(loadFrozen(app, c.id).pack.sourceStanding(app, frozen)).toBe("frozen");
+    await upsertSource(app, { spaceId: "personal", uri, title: "项目 A 冻结约定", kind: "doc", text: "提问之后改过的内容。" });
+    expect(await loadFrozen(app, c.id).pack.sourceStanding(app, frozen)).toBe("frozen");
     writeFileSync(planFile, JSON.stringify({ calls: [profile], pair: { read: frozen, calls: [profile], workerDelay: 2000 } }));
-    const started = startEval(app, { userId: "owner", caseIds: [c.id], configs: [{ label: "帮查", pairing: { mode: "scout" } }] });
+    const started = await startEval(app, { userId: "owner", caseIds: [c.id], configs: [{ label: "帮查", pairing: { mode: "scout" } }] });
     expect((await waitForRun(app, started.runId)).error).toBeNull();
-    const b = getEval(app, started.id, "owner").rows[0].results.A;
+    const b = (await getEval(app, started.id, "owner")).rows[0].results.A;
     expect(b).toMatchObject({ status: "done", score: 1, misses: [], frozenUsed: [], pairing: [{ status: "done", revised: false, notes: [{ beforeAnswer: true, cited: true }] }] });
     expect(b.answer).toContain("read_profile=第一次画像");
     expect(b.answer).not.toContain("第二次画像");
-    expect(getRun(app, b.runId!).output).toMatchObject({ frozenUsed: [] });
+    expect((await getRun(app, b.runId!)).output).toMatchObject({ frozenUsed: [] });
   }, 60_000);
   it("still scores the original answer when the scout fails", async () => {
     const e = await evaluate({ fail: true });
@@ -183,9 +183,9 @@ describe("evaluation scouts over fake ACP", () => {
   }, 60_000);
   it("keeps every default result field identical to an explicit off configuration", async () => {
     writeFileSync(planFile, "{}");
-    const started = startEval(app, { userId: "owner", caseIds: [caseId], configs: [{ label: "默认" }, { label: "关闭", pairing: { mode: "off" } }] });
+    const started = await startEval(app, { userId: "owner", caseIds: [caseId], configs: [{ label: "默认" }, { label: "关闭", pairing: { mode: "off" } }] });
     await waitForRun(app, started.runId);
-    const e = getEval(app, started.id, "owner");
+    const e = await getEval(app, started.id, "owner");
     const { runId: _a, ms: _b, config: _c, ...plain } = e.rows[0].results.A;
     const { runId: _d, ms: _e, config: _f, usage: _g, ...off } = e.rows[0].results.B;
     expect(plain).toEqual(off);
@@ -199,7 +199,7 @@ describe("evaluation scouts over fake ACP", () => {
     expect(parseConfig("pairing=off")).toEqual({ label: "", pairing: { mode: "off" } });
     expect(() => parseConfig("pairing=check")).toThrow(/off 或 scout/);
     expect(() => parseConfig("pairing=off;pair-ai=fake")).toThrow(/只用于/);
-    expect(() => resolveConfigs(app, [{ label: "", pairing: { mode: "scout", ai: { profile: "missing" } } }], "owner")).toThrow(/没有这个帮查后端/);
+    await expect(() => resolveConfigs(app, [{ label: "", pairing: { mode: "scout", ai: { profile: "missing" } } }], "owner")).rejects.toThrow(/没有这个帮查后端/);
     const rejected = await server.inject({ method: "POST", url: "/api/evals/runs", payload: { caseIds: [caseId], configs: [{ pairing: { mode: "check" } }] } });
     expect(rejected.statusCode).toBe(400);
   });
@@ -209,43 +209,43 @@ describe("evaluation scouts over fake ACP", () => {
     expect(response.statusCode).toBe(200);
     const started = response.json();
     await waitForRun(app, started.runId);
-    const e = getEval(app, started.id, "owner");
+    const e = await getEval(app, started.id, "owner");
     const scout = e.rows[0].results.A.pairing![0];
-    expect(one<{ profile_id: string }>(app.db, "select profile_id from runs where id=?", scout.runId)?.profile_id).toBe("fake-scout");
+    expect((await one<{ profile_id: string }>(app.db, "select profile_id from runs where id=?", scout.runId))?.profile_id).toBe("fake-scout");
     expect(e.configDetails[0].pairing).toEqual({ mode: "scout", ai: { profile: "fake-scout" } });
   }, 60_000);
   it("uses the same historical cutoff for the scout and worker", async () => {
-    const later = upsertSource(app, { spaceId: "personal", uri: "later.md", title: "后来的约定", kind: "doc", text: "提问之后才有。" }).id;
+    const later = (await upsertSource(app, { spaceId: "personal", uri: "later.md", title: "后来的约定", kind: "doc", text: "提问之后才有。" })).id;
     const e = await evaluate({ read: later });
     expect(e.rows[0].results.B).toMatchObject({ status: "done", score: 0.5, pairing: [{ status: "failed", notes: [] }] });
   }, 60_000);
   it("starts only one scout for a multi-turn case and keeps the arm's own preceding answer", async () => {
-    const conv = ensureConversation(app, { spaceId: "personal" });
+    const conv = await ensureConversation(app, { spaceId: "personal" });
     const ids: string[] = [];
     for (const [i, question] of ["项目 A 应该怎么处理", "再核对一次项目 A 的处理方式"].entries()) {
       const at = new Date(Date.now() - (60 - i * 2) * 60_000).toISOString();
-      const msg = addMessage(app, conv, "user", question, null);
-      const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: question, input: { conversationId: conv, messageIds: [msg] } });
-      run(app.db, "update messages set created_at=? where id=?", at, msg);
-      run(app.db, "update runs set status='done',created_at=?,output=? where id=?", at, JSON.stringify({ answer: "旧做法" }), r.id);
+      const msg = await addMessage(app, conv, "user", question, null);
+      const r = await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: question, input: { conversationId: conv, messageIds: [msg] } });
+      await run(app.db, "update messages set created_at=? where id=?", at, msg);
+      await run(app.db, "update runs set status='done',created_at=?,output=? where id=?", at, JSON.stringify({ answer: "旧做法" }), r.id);
       ids.push(r.id);
     }
     const c = await collectCase(app, ids[0], { userId: "owner", by: "owner", scope: "session", rubric: ["按新做法处理"] });
     writeFileSync(planFile, JSON.stringify({ pair: { read: source, delay: 1500 } }));
-    const started = startEval(app, { userId: "owner", caseIds: [c.id], configs: [{ label: "", pairing: { mode: "scout" } }] });
+    const started = await startEval(app, { userId: "owner", caseIds: [c.id], configs: [{ label: "", pairing: { mode: "scout" } }] });
     await waitForRun(app, started.runId);
-    const e = getEval(app, started.id, "owner");
+    const e = await getEval(app, started.id, "owner");
     expect(e.rows[0].results.A).toMatchObject({ turns: 2 });
     expect(e.rows[0].results.A.pairing).toHaveLength(1);
     expect(e.summary?.configs[0].pairing?.runs).toBe(1);
   }, 60_000);
-  it("counts missing complete usage separately from zero consumption", () => {
-    const r = createRun(app, { userId: "owner", kind: "eval-arm", title: "缺报" });
-    addRunEvent(app, r.id, "usage", { used: 51, size: 1000 });
-    expect(latestUsage(app, r.id).usage).toEqual({ input: 0, output: 0, cached: null, reported: 0, missing: 1 });
-    addRunEvent(app, r.id, "usage", { input: 0, output: 0, cached: 0 });
-    expect(latestUsage(app, r.id).usage).toEqual({ input: 0, output: 0, cached: 0, reported: 1, missing: 0 });
-    run(app.db, "update runs set status='done' where id=?", r.id);
+  it("counts missing complete usage separately from zero consumption", async () => {
+    const r = await createRun(app, { userId: "owner", kind: "eval-arm", title: "缺报" });
+    await addRunEvent(app, r.id, "usage", { used: 51, size: 1000 });
+    expect((await latestUsage(app, r.id)).usage).toEqual({ input: 0, output: 0, cached: null, reported: 0, missing: 1 });
+    await addRunEvent(app, r.id, "usage", { input: 0, output: 0, cached: 0 });
+    expect((await latestUsage(app, r.id)).usage).toEqual({ input: 0, output: 0, cached: 0, reported: 1, missing: 0 });
+    await run(app.db, "update runs set status='done' where id=?", r.id);
   });
   it("totals missing usage for the worker, scout and late revision", async () => {
     const env = app.config.agents.profiles[0].env!;
@@ -283,14 +283,14 @@ describe("evaluation scouts over fake ACP", () => {
       } finally { active--; }
     });
     try {
-      const started = startEval(app, { userId: "owner", caseIds: [caseId], configs: [
+      const started = await startEval(app, { userId: "owner", caseIds: [caseId], configs: [
         { label: "帮查一", pairing: { mode: "scout", ai: { profile: "fake" } } },
         { label: "帮查二", pairing: { mode: "scout", ai: { profile: "fake" } } },
         { label: "帮查三", pairing: { mode: "scout", ai: { profile: "fake" } } },
         { label: "关闭", pairing: { mode: "off" } },
       ] });
       expect((await waitForRun(app, started.runId)).error).toBeNull();
-      const e = getEval(app, started.id, "owner");
+      const e = await getEval(app, started.id, "owner");
       expect(starts).toHaveLength(3);
       expect(starts[2] - starts[0]).toBeGreaterThanOrEqual(1400);
       for (const key of ["A", "B", "C"]) expect(e.rows[0].results[key]).toMatchObject({ status: "done", score: 0.5, pairing: [{ status: "done", notes: [] }] });

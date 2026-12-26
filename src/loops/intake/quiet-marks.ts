@@ -1,3 +1,4 @@
+import { seqMap } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run, tx } from "../../core/db.ts";
 import { HttpError, json, now, truncate } from "../../core/util.ts";
@@ -16,18 +17,18 @@ const DAYS = 7, LIMIT = 100, MARKED = "本人标了“这条该提醒我”";
 export type QuietMessage = { id: string; at: string; entry: VerdictEntry; chat: string; sender: string; text: string; why: string; runId: string | null; source: { id: string; line: number | null } | null; marked: boolean };
 
 /** 这个人的：成员关注里的不算在本人的里面。 */
-function theirs(app: App, userId: string, q: Parameters<typeof quietRows>[1]) {
-  const others = new Set(listContexts(app).filter((c) => c.userId !== userId).map((c) => c.id));
-  return quietRows(app, q).filter((r) => !others.has(r.rule));
+async function theirs(app: App, userId: string, q: Parameters<typeof quietRows>[1]) {
+  const others = new Set((await listContexts(app)).filter((c) => c.userId !== userId).map((c) => c.id));
+  return (await quietRows(app, q)).filter((r) => !others.has(r.rule));
 }
 
 /** 最近 7 天某个入口判成“不用管”的消息，新的在前。 */
-export function quietMessages(app: App, userId: string, entry: VerdictEntry): { messages: QuietMessage[]; more: number } {
+export async function quietMessages(app: App, userId: string, entry: VerdictEntry): Promise<{ messages: QuietMessage[]; more: number }> {
   requireIntake();
   const seen = new Map<string, QuietRow>();
-  for (const r of theirs(app, userId, { since: new Date(Date.now() - DAYS * 86400_000).toISOString() })) if (r.actor === entry && !seen.has(r.message_id)) seen.set(r.message_id, r);
-  const rows = [...seen.values()].slice(0, LIMIT), marked = new Set(listRemindExamples(app, userId).map((x) => x.id));
-  const said = new Map(rows.length ? all<{ id: string; output: string | null }>(app.db, `select id, output from runs where id in (${rows.map(() => "?").join(",")})`, ...rows.map((r) => r.run_id ?? "")).map((r) => {
+  for (const r of await theirs(app, userId, { since: new Date(Date.now() - DAYS * 86400_000).toISOString() })) if (r.actor === entry && !seen.has(r.message_id)) seen.set(r.message_id, r);
+  const rows = [...seen.values()].slice(0, LIMIT), marked = new Set((await listRemindExamples(app, userId)).map((x) => x.id));
+  const said = new Map(rows.length ? (await all<{ id: string; output: string | null }>(app.db, `select id, output from runs where id in (${rows.map(() => "?").join(",")})`, ...rows.map((r) => r.run_id ?? ""))).map((r) => {
     const o = json<{ prefiltered?: string; stayQuiet?: string; triage?: { reason?: string }; summary?: string }>(r.output, {});
     return [r.id, o.prefiltered ?? o.stayQuiet ?? o.triage?.reason ?? o.summary ?? ""];
   }) : []);
@@ -41,26 +42,26 @@ export function quietMessages(app: App, userId: string, entry: VerdictEntry): { 
 }
 
 /** 本人标上或取消“这条该提醒我”。 */
-export function markRemind(app: App, userId: string, messageId: string, remind: boolean) {
+export async function markRemind(app: App, userId: string, messageId: string, remind: boolean) {
   requireIntake();
-  const rows = theirs(app, userId, { messageId }), m = rows[0];
+  const rows = await theirs(app, userId, { messageId }), m = rows[0];
   if (!m) throw new HttpError(404, "没有这条判成“不用管”的消息");
   const at = now(), runs = [...new Set(rows.flatMap((r) => r.run_id ?? []))];
-  tx(app.db, () => {
-    if (remind) addRemindExample(app, userId, { id: messageId, text: `${m.chat_name ? `群「${m.chat_name}」里` : ""}${m.sender_name}：${truncate(m.content.replace(/\s+/g, " "), 200)}` });
-    else dropRemindExample(app, userId, messageId);
+  await tx(app.db, async () => {
+    if (remind) await addRemindExample(app, userId, { id: messageId, text: `${m.chat_name ? `群「${m.chat_name}」里` : ""}${m.sender_name}：${truncate(m.content.replace(/\s+/g, " "), 200)}` });
+    else await dropRemindExample(app, userId, messageId);
     // 只改“不用提醒”“不用看”的那次判断：同一次运行里别的判断和这句话无关。
-    for (const d of runs.length ? all<{ id: string; scene: string; taken: string; stop_choice: string | null }>(app.db, `select id, scene, taken, stop_choice from decisions where ref in (${runs.map(() => "?").join(",")}) and scene in ('triage','watch') and adopted = 1`, ...runs) : []) {
+    for (const d of runs.length ? await all<{ id: string; scene: string; taken: string; stop_choice: string | null }>(app.db, `select id, scene, taken, stop_choice from decisions where ref in (${runs.map(() => "?").join(",")}) and scene in ('triage','watch') and adopted = 1`, ...runs) : []) {
       if (d.taken !== (d.stop_choice ?? DECISION_SCENES[d.scene as "triage" | "watch"].risky)) continue;
-      if (remind) run(app.db, "update decisions set label = 'needed', label_why = ?, labelled_at = ? where id = ?", MARKED, at, d.id);
-      else run(app.db, "update decisions set label = null, label_why = null, labelled_at = null where id = ? and label_why = ?", d.id, MARKED);
+      if (remind) await run(app.db, "update decisions set label = 'needed', label_why = ?, labelled_at = ? where id = ?", MARKED, at, d.id);
+      else await run(app.db, "update decisions set label = null, label_why = null, labelled_at = null where id = ? and label_why = ?", d.id, MARKED);
     }
-    for (const id of new Set(rows.map((r) => (r.actor === "watch" || r.actor === "situation") && getContext(app, r.rule)?.id || defaultContext(app).id))) {
-      const mine = one<{ id: string }>(app.db, "select id from reply_samples where context_id = ? and instr(message_ids, ?) > 0 order by created_at desc limit 1", id, messageId)?.id;
-      if (!remind) run(app.db, "update reply_samples set verdict = null, note = null where context_id = ? and instr(message_ids, ?) > 0 and note = ?", id, messageId, MARKED);
+    for (const id of new Set(await seqMap(rows, async (r) => (r.actor === "watch" || r.actor === "situation") && (await getContext(app, r.rule))?.id || (await defaultContext(app)).id))) {
+      const mine = (await one<{ id: string }>(app.db, "select id from reply_samples where context_id = ? and instr(message_ids, ?) > 0 order by created_at desc limit 1", id, messageId))?.id;
+      if (!remind) await run(app.db, "update reply_samples set verdict = null, note = null where context_id = ? and instr(message_ids, ?) > 0 and note = ?", id, messageId, MARKED);
       else {
-        const sample = mine ?? recordCase(app, getContext(app, id)!, { chatId: m.chat_id, chatName: m.chat_name ?? "", runId: null, asker: m.sender_name, ask: truncate(m.content, 800), replyTo: messageId });
-        run(app.db, "update reply_samples set verdict = 'should-reply', note = ?, decided_at = coalesce(decided_at, ?) where id = ?", MARKED, at, sample);
+        const sample = mine ?? await recordCase(app, (await getContext(app, id))!, { chatId: m.chat_id, chatName: m.chat_name ?? "", runId: null, asker: m.sender_name, ask: truncate(m.content, 800), replyTo: messageId });
+        await run(app.db, "update reply_samples set verdict = 'should-reply', note = ?, decided_at = coalesce(decided_at, ?) where id = ?", MARKED, at, sample);
       }
     }
   });

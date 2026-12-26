@@ -164,7 +164,7 @@ export async function pairingInsights(app: App, from: string, to: string) {
     wait: { medianMs: r.doubleMedianMs, maxMs: r.doubleMaxMs },
     usage: { second: { input: r.secondInputTokens, output: r.secondOutputTokens, cached: r.secondCachedTokens, reported: r.secondReported, missing: r.secondMissing },
       merge: { input: r.mergeInputTokens, output: r.mergeOutputTokens, cached: r.mergeCachedTokens, reported: r.mergeReported, missing: r.mergeMissing } } };
-  return { from, to, checks, looks, doubles, rewrites: rewriteStats(app, from, to), rounds: { withPair: r.withPair, withoutPair: r.withoutPair },
+  return { from, to, checks, looks, doubles, rewrites: await rewriteStats(app, from, to), rounds: { withPair: r.withPair, withoutPair: r.withoutPair },
     notes: { total: r.total, accepted: r.accepted, adopted: r.adopted, adoptionRate: r.accepted ? r.adopted / r.accepted : null, states },
     hold: { rounds: r.holdRounds, medianMs: r.medianMs, maxMs: r.maxMs },
     usage: { input: r.inputTokens, output: r.outputTokens, cached: r.cachedTokens, reported: r.reported, missing: r.missing },

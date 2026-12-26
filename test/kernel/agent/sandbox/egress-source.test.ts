@@ -17,7 +17,7 @@ import { testApp } from "../../../helpers.ts";
 
 const support = egressSupport();
 it.skipIf(!support.ok)("本人沙箱、执行器和浏览器分别按 HTTP 来源判定，Git SSH 握手可达 " + (support.reason ?? ""), async () => {
-  const app = testApp();
+  const app = await testApp();
   const root = mkdtempSync(join(tmpdir(), "egress-sources-"));
   const cwd = join(root, "work"), home = join(root, "home");
   mkdirSync(cwd); mkdirSync(home);
@@ -38,13 +38,13 @@ it.skipIf(!support.ok)("本人沙箱、执行器和浏览器分别按 HTTP 来�
     { id: "protected", revision: 1, enabled: true, action: "allow", match: { kind: "command", executable: "curl" } },
   ];
   const profile = catalogProfile({ id: "fixture", name: "fixture", command: "/bin/sh" });
-  const prepared = prepareRun(app, { actor: { role: "coder" }, spaceId: "personal", runId: null, profile, cwd });
+  const prepared = await prepareRun(app, { actor: { role: "coder" }, spaceId: "personal", runId: null, profile, cwd });
   try {
     for (const service of [upstream, ssh]) { service.listen(0, host); await once(service, "listening"); }
     const url = "http://127.0.0.1:" + (upstream.address() as { port: number }).port;
     const sshPort = (ssh.address() as { port: number }).port;
     const ctx = { userId: "owner", app, actor: "agent" as const, tools: null, spaces: [], spaceId: "personal", runId: null };
-    expect(httpWatch(app, ctx).watch).toEqual([{ host, methods: ["POST"] }]);
+    expect((await httpWatch(app, ctx)).watch).toEqual([{ host, methods: ["POST"] }]);
     expect((await httpGate(app, ctx, { method: "GET", url })).decision).toBe("allow");
     expect((await httpGate(app, ctx, { method: "POST", url })).decision).toBe("deny");
     const script = [
@@ -62,7 +62,7 @@ it.skipIf(!support.ok)("本人沙箱、执行器和浏览器分别按 HTTP 来�
     expect(out, err).toBe("403\nfixture");
     expect(banner, err).toMatch(/^SSH-2\.0-/);
   } finally {
-    revokeToolToken(prepared.token); upstream.close(); ssh.close(); await server.close();
+    await revokeToolToken(prepared.token); upstream.close(); ssh.close(); await server.close();
     vi.unstubAllEnvs(); app.db.close(); rmSync(root, { recursive: true, force: true }); rmSync(app.home, { recursive: true, force: true });
   }
 }, 30000);

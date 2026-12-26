@@ -23,25 +23,25 @@ const cleanup: (() => void)[] = [];
 afterEach(async () => { cleanup.splice(0).reverse().forEach(f => f()); resetEmbedder(); await new Promise<void>(r => setImmediate(r)); });
 
 const q = new Float32Array([1, 0]);
-function fixture() {
-  const app = testApp();
+async function fixture() {
+  const app = await testApp();
   cleanup.push(() => { closeReadProcess(app); app.db.close(); });
-  createSpace(app, { id: "team-shop", name: "示例商城", kind: "project" });
-  createSpace(app, { id: "private-a", name: "小王的资料", kind: "project" });
-  const put = (spaceId: string, uri: string, text: string, vec: number[]) => {
-    const s = upsertSource(app, { spaceId, kind: "note", uri, title: uri, text });
-    run(app.db, "update chunks set embedding=? where source_id=?", pack(new Float32Array(vec)), s.id);
+  await createSpace(app, { id: "team-shop", name: "示例商城", kind: "project" });
+  await createSpace(app, { id: "private-a", name: "小王的资料", kind: "project" });
+  const put = async (spaceId: string, uri: string, text: string, vec: number[]) => {
+    const s = await upsertSource(app, { spaceId, kind: "note", uri, title: uri, text });
+    await run(app.db, "update chunks set embedding=? where source_id=?", pack(new Float32Array(vec)), s.id);
     return { source: s.id, chunk: (app.db.prepare("select id from chunks where source_id=?").get(s.id) as { id: number }).id };
   };
   // The original is close to the query; its neighbour in the same space is closer still and must stay out.
-  const original = put("private-a", "refund-notes", "退款流程说明", [0.9, 0.1]);
-  const sibling = put("private-a", "salary", "个人记录", [1, 0]);
-  const team = put("team-shop", "orders", "订单说明", [0.2, 1]);
+  const original = await put("private-a", "refund-notes", "退款流程说明", [0.9, 0.1]);
+  const sibling = await put("private-a", "salary", "个人记录", [1, 0]);
+  const team = await put("team-shop", "orders", "订单说明", [0.2, 1]);
   return { app, original, sibling, team, entries: [{ originalId: original.source, entryId: "se-shop-1", originalSpaceId: "private-a" }] };
 }
 
 it("in process: the original joins the searched spaces' top-k, its space's other chunks do not", async () => {
-  const f = fixture();
+  const f = await fixture();
   f.app.config.embeddings.provider = "local";
   setEmbedderForTests({ id: "test", embed: async texts => texts.map(() => q) });
   expect((await vectorSearch(f.app, "退款", ["team-shop"], 5)).map(h => h.chunkId)).toEqual([f.team.chunk]);
@@ -54,7 +54,7 @@ it("in process: the original joins the searched spaces' top-k, its space's other
 });
 
 it("in the vector worker: the same, scores matching the in-process index", async () => {
-  const f = fixture();
+  const f = await fixture();
   const job = { op: "vector" as const, query: "退款", spaces: ["team-shop"], limit: 5, config: { embeddings: f.app.config.embeddings }, vector: q };
   const reader = readProcess(f.app, "vector");
   expect((await reader.request<{ chunkId: number }[]>(job)).map(h => h.chunkId)).toEqual([f.team.chunk]);
@@ -67,7 +67,7 @@ it("in the vector worker: the same, scores matching the in-process index", async
 });
 
 it("through a plugin embedder and the worker: an original outside the plugin's grant is left out", async () => {
-  const f = fixture();
+  const f = await fixture();
   const undo: (() => void)[] = [];
   cleanup.push(() => undo.reverse().forEach(u => u()));
   for (const [id, spaces] of [["wide", ["team-shop", "private-a"]], ["narrow", ["team-shop"]]] as const)
@@ -82,27 +82,27 @@ it("through a plugin embedder and the worker: an original outside the plugin's g
 });
 
 /** Many originals in a space nobody searches, the last one closest to the query; the team space has one chunk. */
-function manyOriginals(n: number) {
-  const app = testApp();
+async function manyOriginals(n: number) {
+  const app = await testApp();
   cleanup.push(() => { closeReadProcess(app); app.db.close(); });
-  createSpace(app, { id: "team-shop", name: "示例商城", kind: "project" });
-  createSpace(app, { id: "private-a", name: "小王的资料", kind: "project" });
+  await createSpace(app, { id: "team-shop", name: "示例商城", kind: "project" });
+  await createSpace(app, { id: "private-a", name: "小王的资料", kind: "project" });
   const at = new Date().toISOString();
   const chunkOf = (source: string) => (app.db.prepare("select id from chunks where source_id=?").get(source) as { id: number }).id;
-  tx(app.db, () => {
+  await tx(app.db, async () => {
     for (let i = 0; i < n; i++) {
-      run(app.db, "insert into sources(id,space_id,kind,uri,title,hash,text,captured_at,updated_at) values(?,?,?,?,?,?,?,?,?)", `src-${i}`, "private-a", "note", `notes/${i}.md`, `笔记 ${i}`, `h${i}`, `第 ${i} 份笔记`, at, at);
-      run(app.db, "insert into chunks(source_id,space_id,ord,kind,line_start,line_end,text,embedding) values(?,?,?,?,?,?,?,?)", `src-${i}`, "private-a", 0, "section", 1, 1, `第 ${i} 份笔记`, pack(new Float32Array(i === n - 1 ? [1, 0] : [0.1, 1])));
+      await run(app.db, "insert into sources(id,space_id,kind,uri,title,hash,text,captured_at,updated_at) values(?,?,?,?,?,?,?,?,?)", `src-${i}`, "private-a", "note", `notes/${i}.md`, `笔记 ${i}`, `h${i}`, `第 ${i} 份笔记`, at, at);
+      await run(app.db, "insert into chunks(source_id,space_id,ord,kind,line_start,line_end,text,embedding) values(?,?,?,?,?,?,?,?)", `src-${i}`, "private-a", 0, "section", 1, 1, `第 ${i} 份笔记`, pack(new Float32Array(i === n - 1 ? [1, 0] : [0.1, 1])));
     }
   });
-  const team = upsertSource(app, { spaceId: "team-shop", kind: "note", uri: "orders", title: "orders", text: "订单说明" });
-  run(app.db, "update chunks set embedding=? where source_id=?", pack(new Float32Array([0.5, 1])), team.id);
+  const team = await upsertSource(app, { spaceId: "team-shop", kind: "note", uri: "orders", title: "orders", text: "订单说明" });
+  await run(app.db, "update chunks set embedding=? where source_id=?", pack(new Float32Array([0.5, 1])), team.id);
   const entries = Array.from({ length: n }, (_, i) => ({ originalId: `src-${i}`, entryId: `se-${i}`, originalSpaceId: "private-a" }));
   return { app, entries, last: chunkOf(`src-${n - 1}`), team: chunkOf(team.id) };
 }
 
 /** From now on, statements this database prepares that read chunks by source, and the originals each run asks for. */
-function chunkReads(app: ReturnType<typeof testApp>) {
+function chunkReads(app: Awaited<ReturnType<typeof testApp>>) {
   const reads = { count: 0, params: [] as string[][] };
   const prepare = app.db.prepare.bind(app.db);
   const spy = vi.spyOn(app.db, "prepare").mockImplementation((sql: string) => {
@@ -118,7 +118,7 @@ function chunkReads(app: ReturnType<typeof testApp>) {
 }
 
 it("in process, past 2000 originals: one query for all of them, and the last one still reaches the top", async () => {
-  const f = manyOriginals(2500);
+  const f = await manyOriginals(2500);
   f.app.config.embeddings.provider = "local";
   setEmbedderForTests({ id: "test", embed: async texts => texts.map(() => q) });
   await vectorSearch(f.app, "退款", ["team-shop"], 1);
@@ -129,7 +129,7 @@ it("in process, past 2000 originals: one query for all of them, and the last one
 });
 
 it("in the vector worker, past 2000 originals: one query for all of them, and the last one reaches the top, as in process", async () => {
-  const f = manyOriginals(2500);
+  const f = await manyOriginals(2500);
   // The worker is forked with this environment and records every statement it executes; this process
   // decided at load time not to record, so only the worker writes the file.
   const dir = mkdtempSync(join(tmpdir(), "omem-vector-sql-"));
@@ -158,10 +158,10 @@ it("in the vector worker, past 2000 originals: one query for all of them, and th
 });
 
 it("a source list narrows the originals before the vector query", async () => {
-  const { app, original, sibling, team, share } = entriesFixture();
+  const { app, original, sibling, team, share } = await entriesFixture();
   cleanup.push(() => done(app));
-  share();
-  share("shop", sibling.id);
+  await share();
+  await share("shop", sibling.id);
   app.config.embeddings.provider = "local";
   setEmbedderForTests({ id: "test", embed: async texts => texts.map(() => q) });
   const { params: asked } = chunkReads(app);

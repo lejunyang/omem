@@ -62,8 +62,8 @@ async function placeOf(app: App, userId: string, q: { at: string; item?: string;
   if (!q.item) throw new HttpError(400, "要给事项 id");
   const { assertObjectItem } = await import("../../../../loops/flows/plugins/objects.ts");
   const { itemFlow } = await import("../../../../loops/flows/store.ts");
-  const item = assertObjectItem(app, q.item, userId);
-  const f = itemFlow(app, item.id);
+  const item = await assertObjectItem(app, q.item, userId);
+  const f = await itemFlow(app, item.id);
   if (at === "item.panel") return { at, item, flow: f?.id ?? null, stage: null };
   if (!q.stage) throw new HttpError(400, "要给阶段 id");
   const d = f?.definition.stages.find((s) => s.id === q.stage);
@@ -76,7 +76,7 @@ const attached = (app: App, itemId: string, kind: string) =>
   all<ObjectRow>(app.db, "select o.id, o.kind, o.key, o.title, o.status, o.link from item_materials m join flow_objects o on o.id = m.ref where m.item_id = ? and m.kind = 'object' and o.kind = ? order by case when m.via is null then 0 else 1 end, m.id desc limit 5", itemId, kind);
 
 /** Where one slot shows on this page: none, one, or (item panel, by object) one per linked object. */
-function entries(app: App, plugin: string, s: SlotEntry, place: Place): { object: ObjectRow | null }[] {
+async function entries(app: App, plugin: string, s: SlotEntry, place: Place): Promise<{ object: ObjectRow | null }[]> {
   if (s.at !== place.at) return [];
   const w = s.when;
   if (w.space && (!place.item || !w.space.includes(place.item.spaceId))) return [];
@@ -85,8 +85,8 @@ function entries(app: App, plugin: string, s: SlotEntry, place: Place): { object
   if (!w.object) return [{ object: null }];
   const kind = `${plugin}:${w.object}`;
   if (!place.item) return [];
-  if (place.at === "flow.stage") return place.stage?.follows.includes(kind) ? [{ object: attached(app, place.item.id, kind)[0] ?? null }] : [];
-  return attached(app, place.item.id, kind).map((object) => ({ object }));
+  if (place.at === "flow.stage") return place.stage?.follows.includes(kind) ? [{ object: (await attached(app, place.item.id, kind))[0] ?? null }] : [];
+  return (await attached(app, place.item.id, kind)).map((object) => ({ object }));
 }
 
 /** The slots on one page, for this person: the blocks to draw (their content is read one by one, `loadSlot`). */
@@ -97,7 +97,7 @@ export async function slotsAt(app: App, userId: string, q: { at: string; item?: 
   const out: SlotView[] = [];
   for (const p of listPlugins())
     for (const s of p.slots)
-      for (const e of entries(app, p.manifest.id, s, place))
+      for (const e of await entries(app, p.manifest.id, s, place))
         out.push({
           key: [p.manifest.id, s.block, place.stage?.id ?? "", e.object?.id ?? ""].join("/"),
           plugin: p.manifest.id,
@@ -133,11 +133,11 @@ export async function loadSlot(app: App, userId: string, q: { at: string; plugin
   const def = slot ? p!.blocks.get(slot.block) : undefined;
   if (!p || !slot || !def?.load || !def.view) throw new HttpError(404, "没有这个插槽：插件停用了、撤销了信任，或已经不放在这里");
   const place = await placeOf(app, userId, q);
-  const entry = place ? entries(app, p.manifest.id, slot, place).find((e) => (e.object?.id ?? "") === (q.object ?? "")) : undefined;
+  const entry = place ? (await entries(app, p.manifest.id, slot, place)).find((e) => (e.object?.id ?? "") === (q.object ?? "")) : undefined;
   if (!place || !entry) throw new HttpError(404, "这个插槽不在这里显示");
   const o = entry.object;
   const at: PluginSlotContext = { at: place.at, item: place.item?.id ?? null, stage: place.stage?.id ?? null, object: o ? { id: o.id, kind: o.kind, key: o.key, title: o.title, status: o.status, link: o.link } : null };
-  const ctx = pluginContext(app, p.env, { userId, spaceId: place.item?.spaceId ?? p.manifest.space?.id ?? "personal", runId: null, actor: "user" });
+  const ctx = await pluginContext(app, p.env, { userId, spaceId: place.item?.spaceId ?? p.manifest.space?.id ?? "personal", runId: null, actor: "user" });
   const who = `插件 ${p.manifest.id} 的 ${slot.block}`;
   let data: unknown;
   try {

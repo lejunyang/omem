@@ -7,7 +7,7 @@ import { upsertSource } from "../../../src/context/sources/store.ts";
 import { testApp } from "../../helpers.ts";
 
 /** One search with its reads held back: what it asked for before any of them answered, and what came of it. */
-async function held(run: () => ReturnType<typeof search>, app: ReturnType<typeof testApp>, fail?: string) {
+async function held(run: () => ReturnType<typeof search>, app: Awaited<ReturnType<typeof testApp>>, fail?: string) {
   const asked: string[] = [], pool = readProcess(app), request = pool.request.bind(pool);
   let open!: () => void;
   const gate = new Promise<void>((done) => { open = done; });
@@ -30,12 +30,12 @@ async function held(run: () => ReturnType<typeof search>, app: ReturnType<typeof
 }
 
 it("asks for the passages by their words while it asks for the rest, one after the other", async () => {
-  const app = testApp();
+  const app = await testApp();
   app.config.embeddings.provider = "none";
   app.config.rerank.enabled = false;
   try {
-    upsertSource(app, { spaceId: "personal", kind: "note", uri: "sample", title: "退款", text: "退款申请先审核 refundPayment" });
-    remember(app, { spaceId: "personal", kind: "fact", subject: "退款", content: "退款申请要先审核" });
+    await upsertSource(app, { spaceId: "personal", kind: "note", uri: "sample", title: "退款", text: "退款申请先审核 refundPayment" });
+    await remember(app, { spaceId: "personal", kind: "fact", subject: "退款", content: "退款申请要先审核" });
     const ask = () => search(app, "退款 refundPayment", { userId: "owner" });
     const plain = await ask();
     expect(plain.map((h) => h.type)).toEqual(["chunk", "memory"]);

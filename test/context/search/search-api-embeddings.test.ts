@@ -19,7 +19,7 @@ const close: (() => Promise<unknown> | void)[] = [];
 afterEach(async () => { for (const fn of close.splice(0).reverse()) await fn(); vi.unstubAllEnvs(); });
 
 async function setup() {
-  const app = testApp();
+  const app = await testApp();
   close.push(() => app.db.close());
   const calls: { input: string[]; dimensions?: number; auth?: string }[] = [];
   let delayMs = 0, status = 200, failOnce = false, invalid = "", hang = false;
@@ -41,7 +41,7 @@ async function setup() {
   app.config.ai.providers = [{ id: "remote", name: "示例", kind: "openai-compatible", backends: [], baseUrl: "http://127.0.0.1:" + (service.address() as AddressInfo).port }];
   setKey(app.home, "remote", "example-secret");
   app.config.embeddings = configSchema.shape.embeddings.parse({ provider: "openai", keyRef: "remote", model: "m", dimensions: 2, batch: 2, timeoutMs: 1200 });
-  for (let i = 0; i < 3; i++) upsertSource(app, { spaceId: "personal", kind: "note", uri: String(i), title: "材料", text: "材料" + i });
+  for (let i = 0; i < 3; i++) await upsertSource(app, { spaceId: "personal", kind: "note", uri: String(i), title: "材料", text: "材料" + i });
   return { app, calls, latency(ms: number) { delayMs = ms; }, failure(code: number, once = false) { status = code; failOnce = once; }, invalid(s: string) { invalid = s; }, hang() { hang = true; } };
 }
 
@@ -80,7 +80,7 @@ it.each([
     expect(await embedPending(app)).toBe(2);
     expect(send).toHaveBeenCalledTimes(2);
     expect(calls).toHaveLength(1);
-    expect(vectorCounts(app).clear).toBe(2);
+    expect((await vectorCounts(app)).clear).toBe(2);
 
     send.mockClear().mockRejectedValue(error);
     expect(await embedQuery(app, "测试提前超时")).toBeNull();
@@ -115,7 +115,7 @@ it("错误维度和条数整批作废，暂停后台并保留积压", async () =
     resumeEmbedding(s.app);
     s.invalid(fault);
     expect(await embedPending(s.app)).toBe(0);
-    expect(vectorCounts(s.app)).toMatchObject({ pending: 3, clear: 0 });
+    expect(await vectorCounts(s.app)).toMatchObject({ pending: 3, clear: 0 });
     expect(embeddingHealth(s.app).writeError).toBeTruthy();
     const calls = s.calls.length;
     expect(await embedPending(s.app)).toBe(0);
@@ -150,9 +150,9 @@ it("预览模型、维度和服务地址变更，只有确认后清空索引", a
     const preview = await save();
     expect(preview.statusCode).toBe(409);
     expect(preview.json()).toMatchObject({ clear: 2, rebuild: 3 });
-    expect(vectorCounts(app).clear).toBe(2);
+    expect((await vectorCounts(app)).clear).toBe(2);
     expect((await save(preview.json().token)).statusCode).toBe(200);
-    expect(vectorCounts(app).clear).toBe(0);
+    expect((await vectorCounts(app)).clear).toBe(0);
     // Restore the fake service before independently testing the next change.
     Object.assign(app.config.embeddings, { dimensions: 2, url: undefined });
     app.db.prepare("delete from kv where key='embedding_model'").run();
@@ -162,9 +162,9 @@ it("预览模型、维度和服务地址变更，只有确认后清空索引", a
 it("保存和再次确认都按磁盘合并后的地址校验权限与重建目标", async () => {
   const { app } = await setup();
   app.config.ai = configSchema.shape.ai.parse(app.config.ai);
-  saveConfig(app.config, app.home);
+  await saveConfig(app.config, app.home);
   expect(await embedPending(app)).toBe(2);
-  const original = storedModel(app);
+  const original = await storedModel(app);
   const path = configPath(app.home);
   const server = await startServer(app, { port: 0, quiet: true });
   close.push(() => server.close());
@@ -178,9 +178,9 @@ it("保存和再次确认都按磁盘合并后的地址校验权限与重建目�
   }
 
   setAddress("/first");
-  createUser(app, { id: "editor", name: "编辑", role: "admin" });
+  await createUser(app, { id: "editor", name: "编辑", role: "admin" });
   app.db.prepare("insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values('editor','settings.knowledge.edit','global','','allow','0','owner')").run();
-  const member = await save("", { authorization: "Bearer " + createApiToken(app, "editor") });
+  const member = await save("", { authorization: "Bearer " + await createApiToken(app, "editor") });
   expect(member.statusCode).toBe(403);
   expect(member.body).toContain("ai.providers");
   const first = await save();
@@ -191,22 +191,22 @@ it("保存和再次确认都按磁盘合并后的地址校验权限与重建目�
   expect(second.statusCode).toBe(409);
   expect(second.json().to).toBe("api:" + JSON.stringify([base + "/second", "m", 2]));
   expect(second.json().token).not.toBe(first.json().token);
-  expect(storedModel(app)).toBe(original);
-  expect(vectorCounts(app).clear).toBe(2);
+  expect(await storedModel(app)).toBe(original);
+  expect((await vectorCounts(app)).clear).toBe(2);
   expect(app.config.ai.providers[0].baseUrl).toBe(base);
   // Not saved: the file keeps no retrievers (a file that only holds changed sections has no search section at all).
   expect(JSON.parse(readFileSync(path, "utf8")).search?.retrievers ?? []).toEqual([]);
 
   expect((await save(second.json().token)).statusCode).toBe(200);
   expect(app.config.ai.providers[0].baseUrl).toBe(base + "/second");
-  expect(storedModel(app)).toBe(second.json().to);
-  expect(vectorCounts(app).clear).toBe(0);
+  expect(await storedModel(app)).toBe(second.json().to);
+  expect((await vectorCounts(app)).clear).toBe(0);
   expect(await embedPending(app)).toBe(2);
 });
 
 it("磁盘停用向量后保存旧网页设置，确认停用时保留索引", async () => {
   const { app } = await setup();
-  saveConfig(app.config, app.home);
+  await saveConfig(app.config, app.home);
   expect(await embedPending(app)).toBe(2);
   const path = configPath(app.home);
   const config = JSON.parse(readFileSync(path, "utf8"));
@@ -222,14 +222,14 @@ it("磁盘停用向量后保存旧网页设置，确认停用时保留索引", a
   expect(app.config.embeddings.provider).toBe("api");
   expect((await save(preview.json().token)).statusCode).toBe(200);
   expect(app.config.embeddings.provider).toBe("none");
-  expect(vectorCounts(app).clear).toBe(2);
+  expect((await vectorCounts(app)).clear).toBe(2);
 });
 
 it("确认重建后写配置失败，保留原模型和可用向量", async () => {
   const { app } = await setup();
-  saveConfig(app.config, app.home);
+  await saveConfig(app.config, app.home);
   expect(await embedPending(app)).toBe(2);
-  const original = storedModel(app);
+  const original = await storedModel(app);
   const server = await startServer(app, { port: 0, quiet: true });
   close.push(() => server.close());
   const save = (token = "") => server.inject({ method: "PUT", url: "/api/settings?confirmEmbedding=" + token,
@@ -241,41 +241,41 @@ it("确认重建后写配置失败，保留原模型和可用向量", async () =
   mkdirSync(path);
   expect((await save(preview.json().token)).statusCode).toBe(500);
   expect(app.config.embeddings.model).toBe("m");
-  expect(storedModel(app)).toBe(original);
-  expect(vectorCounts(app).clear).toBe(2);
+  expect(await storedModel(app)).toBe(original);
+  expect((await vectorCounts(app)).clear).toBe(2);
   expect(await embedQuery(app, "核对材料")).not.toBeNull();
 });
 
 it("同一服务沿用向量，地址变更要求确认", async () => {
   const { app } = await setup();
   app.config.embeddings.dimensions = undefined;
-  recordModel(app, embeddingId(app.config)!);
+  await recordModel(app, embeddingId(app.config)!);
   const old = pack(new Float32Array([0.6, 0.8]));
   const first = app.db.prepare("select min(id) as id from chunks").get()!.id;
   app.db.prepare("update chunks set embedding=? where id=?").run(old, first);
   const { modelChange } = await import("../../../src/context/search/vectors/embedding-index.ts");
-  expect(modelChange(app, app.config)).toBeNull();
+  expect(await modelChange(app, app.config)).toBeNull();
   expect(await embedPending(app)).toBe(2);
   expect(app.db.prepare("select embedding from chunks where id=?").get(first)!.embedding).toEqual(old);
-  expect(modelChange(app, { ...app.config, embeddings: { ...app.config.embeddings, url: "https://example.org/v1" } })).not.toBeNull();
+  expect(await modelChange(app, { ...app.config, embeddings: { ...app.config.embeddings, url: "https://example.org/v1" } })).not.toBeNull();
 });
 
 it.each(["packed", "float", "memory"])("已有 %s 向量时，同名服务改变长度后确认才重建", async format => {
   const { app } = await setup();
   delete app.config.embeddings.dimensions;
-  recordModel(app, embeddingId(app.config)!);
-  run(app.db, "insert into kv(key,value) values('embedding_dimensions','3')");
+  await recordModel(app, embeddingId(app.config)!);
+  await run(app.db, "insert into kv(key,value) values('embedding_dimensions','3')");
   const old = new Float32Array([1, 0, 0]);
   if (format === "memory") {
-    const memory = remember(app, { kind: "fact", spaceId: "personal", content: "这条记忆已经有旧向量。" });
+    const memory = await remember(app, { kind: "fact", spaceId: "personal", content: "这条记忆已经有旧向量。" });
     app.db.prepare("update memories set embedding=? where id=?").run(new Uint8Array(old.buffer), memory.id);
   } else {
     app.db.prepare("update chunks set embedding=? where id=(select min(id) from chunks)").run(format === "packed" ? pack(old) : new Uint8Array(old.buffer));
   }
-  const before = vectorCounts(app);
+  const before = await vectorCounts(app);
   expect(await embedPending(app)).toBe(0);
   expect(await embedQuery(app, "检测索引维度")).toBeNull();
-  expect(vectorCounts(app)).toEqual(before);
+  expect(await vectorCounts(app)).toEqual(before);
   expect(embeddingHealth(app).writeError).toContain("索引为 3 维，服务返回 2 维");
   const server = await startServer(app, { port: 0, quiet: true });
   close.push(() => server.close());
@@ -283,9 +283,9 @@ it.each(["packed", "float", "memory"])("已有 %s 向量时，同名服务改变
   const preview = await save();
   expect(preview.statusCode).toBe(409);
   expect(preview.json()).toMatchObject(before);
-  expect(vectorCounts(app).clear).toBe(1);
+  expect((await vectorCounts(app)).clear).toBe(1);
   expect((await save(preview.json().token)).statusCode).toBe(200);
-  expect(vectorCounts(app).clear).toBe(0);
+  expect((await vectorCounts(app)).clear).toBe(0);
   expect(await embedPending(app)).toBe(2);
 });
 

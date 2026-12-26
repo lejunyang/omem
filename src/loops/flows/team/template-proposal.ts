@@ -1,3 +1,4 @@
+import { seqMap } from "../../../core/seq.ts";
 import YAML from "yaml";
 import type { App } from "../../../core/app.ts";
 import { all } from "../../../core/db.ts";
@@ -72,50 +73,50 @@ function merged(edit: StepEdit, cases: Went[]): { edit: StepEdit; notes: string[
   };
 }
 
-const decisionFor = (app: App, c: Pick<Change, "space" | "after">): Decision => c.space && !hasRunner(parseFlow(c.after, false)) ? { action: "space.manage", spaceId: c.space } : { action: "resource.decide", ownerId: hostAccount(app).userId };
+const decisionFor = async (app: App, c: Pick<Change, "space" | "after">): Promise<Decision> => c.space && !hasRunner(parseFlow(c.after, false)) ? { action: "space.manage", spaceId: c.space } : { action: "resource.decide", ownerId: (await hostAccount(app)).userId };
 type Tried = { id: string; state: string; version: string; origin: { userId: string }; decided: boolean; change: Change };
-const tried = (app: App, flow: string): Tried[] => all<{ id: string; state: string; version: string; origin: string; decided_by: string | null; change: string }>(app.db, "select id,state,version,origin,decided_by,change from proposals where kind=? order by created_at desc", KIND)
+const tried = async (app: App, flow: string): Promise<Tried[]> => (await all<{ id: string; state: string; version: string; origin: string; decided_by: string | null; change: string }>(app.db, "select id,state,version,origin,decided_by,change from proposals where kind=? order by created_at desc", KIND))
   .map((p) => ({ id: p.id, state: p.state, version: p.version, origin: JSON.parse(p.origin), decided: !!p.decided_by, change: JSON.parse(p.change) as Change })).filter((p) => p.change.flow === flow);
 
 async function review(app: App, file: FlowFile & { definition: FlowDefinition }, at: Date) {
-  const before = tried(app, file.id), waiting = before.find((p) => p.state === "pending");
+  const before = await tried(app, file.id), waiting = before.find((p) => p.state === "pending");
   if (waiting?.change.before === file.raw) return;
   // 等着定的时候流程改过了，照旧原文写的那条收回来，按现在的重新看。
   if (waiting) await decideProposal(app, { userId: waiting.origin.userId, runId: null }, { kind: KIND, id: waiting.id }, { action: "withdraw", version: waiting.version });
   // 自己收回来的不算提过；别的不管最后怎么定，凭过的那几件不再拿来提同一处。
   const past = before.filter((p) => p !== waiting && (p.state !== "withdrawn" || p.decided));
-  for (const { edit, inARow } of habits(went(app, file.id, new Date(at.getTime() - LOOK_BACK_MS).toISOString()))) {
+  for (const { edit, inARow } of habits(await went(app, file.id, new Date(at.getTime() - LOOK_BACK_MS).toISOString()))) {
     const used = new Set(past.filter((p) => same(p.change.edit, edit)).flatMap((p) => p.change.items)), cases = inARow.filter((w) => !used.has(w.itemId));
     if (cases.length < ENOUGH || !fits(file.definition, edit)) continue;
     const { edit: as, notes } = merged(edit, cases);
     let after: string;
     try { after = editTemplate(file.raw, as); parseFlow(after, false); } catch { continue; } // 改出来的不合写法，例如去掉以后没有一段是每一级都有的。
     const space = file.definition.space ?? null, change: Change = { flow: file.id, name: file.definition.name, space, edit: as, before: file.raw, after, items: cases.map((w) => w.itemId), notes };
-    const to: Level = space ? { level: "space", spaceId: space } : { level: "library" }, { spaceId } = cases[0], home = spaceHome(app, spaceId);
-    await submitHostProposal(app, proposerOf(app, decisionFor(app, change)), { ref: { kind: KIND, id: effectId(at, file.id, file.raw, change.items) }, from: home?.level === "personal" ? { level: "personal", userId: home.userId, spaceId } : { level: "space", spaceId: space ?? spaceId }, to, title: `流程「${change.name}」：${as.text}`, change, evidence: { refs: [] } });
+    const to: Level = space ? { level: "space", spaceId: space } : { level: "library" }, { spaceId } = cases[0], home = await spaceHome(app, spaceId);
+    await submitHostProposal(app, await proposerOf(app, await decisionFor(app, change)), { ref: { kind: KIND, id: effectId(at, file.id, file.raw, change.items) }, from: home?.level === "personal" ? { level: "personal", userId: home.userId, spaceId } : { level: "space", spaceId: space ?? spaceId }, to, title: `流程「${change.name}」：${as.text}`, change, evidence: { refs: [] } });
     return;
   }
 }
 /** 每个工作日看一遍各份流程；跟着读外部对象的那个定时（../module.ts）。 */
 export async function reviewTemplates(app: App, at = new Date()) {
-  if (!onceToday(app, "flows", at)) return;
+  if (!await onceToday(app, "flows", at)) return;
   for (const f of listFlows(app)) if (f.definition) await review(app, { ...f, definition: f.definition }, at).catch((e) => console.warn(`[omem] 流程 ${f.id} 没有复盘完：${(e as Error).message}`));
 }
 
 const changeOf = (p: Proposal) => p.change as Change;
 /** 一份原文说成话，一段一行，前后对着看得出差在哪。 */
-function inWords(app: App, raw: string) {
+async function inWords(app: App, raw: string) {
   const f = parseFlow(raw, false), label = personLabel(app, false, f.space);
-  return f.stages.map((s) => { const w = describeStage(s, label, "事项主人"); return `**${s.name}**：${w.carrier}；${w.gate}，${w.done}${s.note ? `。要做的：${s.note}` : ""}`; }).join("\n\n");
+  return (await seqMap(f.stages, async (s) => { const w = await describeStage(s, label, "事项主人"); return `**${s.name}**：${w.carrier}；${w.gate}，${w.done}${s.note ? `。要做的：${s.note}` : ""}`; })).join("\n\n");
 }
 /** 流程现在的原文要和写提议时的一样，才照着写。 */
 function requireAsWas(app: App, id: string, raw: string) {
   if (listFlows(app).find((f) => f.id === id)?.raw !== raw) throw new HttpError(409, "这份流程后来又改过，请到流程页直接改");
 }
-function write(app: App, p: Proposal, userId: string, from: string, to: string) {
+async function write(app: App, p: Proposal, userId: string, from: string, to: string) {
   requireAsWas(app, changeOf(p).flow, from);
-  requireFlowEdit(app, userId, changeOf(p).flow, parseFlow(to, false));
-  saveFlow(app, to, userId, true);
+  await requireFlowEdit(app, userId, changeOf(p).flow, parseFlow(to, false));
+  await saveFlow(app, to, userId, true);
 }
 export const flowTemplateProposalKind: ProposalKind = {
   id: KIND, label: "流程模板", store: "proposals",
@@ -128,21 +129,21 @@ export const flowTemplateProposalKind: ProposalKind = {
     const c = changeOf(p);
     requireAsWas(app, c.flow, c.before);
     // 能管空间、不一定能改流程：宿主提的时候不看，定的时候才看。
-    if (p.state !== "draft") requireFlowEdit(app, caller.userId, c.flow, parseFlow(c.after, false));
+    if (p.state !== "draft") await requireFlowEdit(app, caller.userId, c.flow, parseFlow(c.after, false));
   },
   async preview(app, p) {
     const { before, after, items, notes, space } = changeOf(p);
     return [
-      { label: "每段怎么走", before: inWords(app, before), after: inWords(app, after) },
-      { label: "哪几件这样改过", before: null, after: [`最近连着的 ${items.length} 件：${namedItems(app, items, space ? null : hostAccount(app).userId)}`, ...notes].join("\n") },
+      { label: "每段怎么走", before: await inWords(app, before), after: await inWords(app, after) },
+      { label: "哪几件这样改过", before: null, after: [`最近连着的 ${items.length} 件：${await namedItems(app, items, space ? null : (await hostAccount(app)).userId)}`, ...notes].join("\n") },
     ];
   },
   async adopt(app, p, caller) {
-    write(app, p, caller.userId, changeOf(p).before, changeOf(p).after);
+    await write(app, p, caller.userId, changeOf(p).before, changeOf(p).after);
     return { ...p, resultRefs: [`flow:${changeOf(p).flow}`], undoUntil: new Date(Date.now() + UNDO_MS).toISOString() };
   },
   async undo(app, p, caller) {
-    write(app, p, caller.userId, changeOf(p).after, changeOf(p).before);
+    await write(app, p, caller.userId, changeOf(p).after, changeOf(p).before);
     return { ...p, state: "withdrawn", undoUntil: null };
   },
   summary(p) {
@@ -160,7 +161,7 @@ export async function proposeReviewed(app: App, run: { id: string; userId: strin
   const f = parseFlow(after, false), file = listFlows(app).find((x) => x.id === run.flowId);
   if (f.id !== run.flowId || !file) throw new HttpError(400, `这次复盘的是流程 ${run.flowId}：id 保持不变，交完整的 YAML`);
   if (after.trim() === file.raw.trim()) throw new HttpError(400, "和现在的定义一样，没有要改的：没有站得住的修改就用 stay_quiet");
-  const past = all<{ id: string; state: string; version: string; origin: string; change: string }>(app.db, "select id,state,version,origin,change from proposals where kind=? order by created_at desc", REVIEW)
+  const past = (await all<{ id: string; state: string; version: string; origin: string; change: string }>(app.db, "select id,state,version,origin,change from proposals where kind=? order by created_at desc", REVIEW))
     .map((p) => ({ ...p, change: JSON.parse(p.change) as ReviewChange })).filter((p) => p.change.flow === f.id);
   if (past.some((p) => p.state === "rejected" && p.change.after.trim() === after.trim())) return "同样的改法本人没有采纳过，没有再提。";
   const waiting = past.find((p) => p.state === "pending");
@@ -178,9 +179,9 @@ export const flowReviewProposalKind: ProposalKind = {
   async preview(app, p) {
     const { before, after, items, space, why } = p.change as ReviewChange;
     return [
-      { label: "每段怎么走", before: inWords(app, before), after: inWords(app, after) },
+      { label: "每段怎么走", before: await inWords(app, before), after: await inWords(app, after) },
       { label: "为什么", before: null, after: why },
-      { label: "依据哪几件", before: null, after: namedItems(app, items, space ? null : hostAccount(app).userId) },
+      { label: "依据哪几件", before: null, after: await namedItems(app, items, space ? null : (await hostAccount(app)).userId) },
       { label: "定义原文", before, after },
     ];
   },

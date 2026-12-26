@@ -16,20 +16,20 @@ vi.mock("node:fs", async importOriginal => {
   return { ...fs, readdirSync: vi.fn(fs.readdirSync) };
 });
 
-let app: ReturnType<typeof testApp>;
+let app: Awaited<ReturnType<typeof testApp>>;
 let undo: (() => void)[];
-beforeEach(() => { app = testApp(); undo = []; });
+beforeEach(async () => { app = await testApp(); undo = []; });
 afterEach(() => {
   undo.splice(0).forEach(f => f());
   vi.restoreAllMocks();
   vault.closeVault(app.home); app.db.close();
 });
-const connect = (app: ReturnType<typeof testApp>, accessToken: string, provider = "fixture") => vault.storeConnection(app, {
+const connect = (app: Awaited<ReturnType<typeof testApp>>, accessToken: string, provider = "fixture") => vault.storeConnection(app, {
   userId: "owner", provider, accountId: "demo", accountName: "示例", scopes: [], accessToken,
 });
 
 it.each(["metrics", "content"] as const)("reads secrets once for a burst of 500 %s events", async level => {
-  for (let n = 0; n < 100; n++) connect(app, `SECRET_MARKER_connection_${n}`, `fixture-${n}`);
+  for (let n = 0; n < 100; n++) await connect(app, `SECRET_MARKER_connection_${n}`, `fixture-${n}`);
   for (let n = 0; n < 8; n++) writeFileSync(join(app.home, "secrets", `fixture-${n}.txt`), `SECRET_MARKER_file_${n}`);
   const seen: TelemetryEventV1[] = [];
   const manifest = manifestSchema.parse({ id: "sample", name: "示例", permissions: {
@@ -59,20 +59,20 @@ it.each(["metrics", "content"] as const)("reads secrets once for a burst of 500 
   console.info(`telemetry ${level}: 500 events, 100 connections, 8 files, ${elapsed.toFixed(2)} ms, one secret scan`);
 });
 
-it("refreshes file and environment secrets at five seconds without extending the TTL on hits", () => {
+it("refreshes file and environment secrets at five seconds without extending the TTL on hits", async () => {
   const clock = vi.spyOn(Date, "now").mockReturnValue(10000);
   mkdirSync(join(app.home, "secrets"), { recursive: true });
   writeFileSync(join(app.home, "secrets", "fixture.txt"), "OLD_MARKER");
   const secrets = vi.spyOn(vault, "telemetrySecrets");
-  const first = telemetryRedactor(app);
+  const first = await telemetryRedactor(app);
   expect(first("OLD_MARKER")).toBe("[REDACTED]");
   writeFileSync(join(app.home, "secrets", "fixture.txt"), "NEW_MARKER");
   vi.stubEnv("OMEM_TEST_CACHE_TOKEN", "ENV_MARKER");
   try {
     clock.mockReturnValue(14999);
-    expect(telemetryRedactor(app)).toBe(first);
+    expect(await telemetryRedactor(app)).toBe(first);
     clock.mockReturnValue(15000);
-    const next = telemetryRedactor(app);
+    const next = await telemetryRedactor(app);
     expect(next).not.toBe(first);
     expect(next("NEW_MARKER ENV_MARKER")).toBe("[REDACTED] [REDACTED]");
     expect(next("OLD_MARKER")).toBe("OLD_MARKER");
@@ -80,60 +80,60 @@ it("refreshes file and environment secrets at five seconds without extending the
   } finally { vi.unstubAllEnvs(); }
 });
 
-it("invalidates after storing, refreshing and deleting connection secrets", () => {
+it("invalidates after storing, refreshing and deleting connection secrets", async () => {
   vi.spyOn(Date, "now").mockReturnValue(Date.now());
-  const initial = telemetryRedactor(app);
-  const connection = connect(app, "FIRST_MARKER");
-  const stored = telemetryRedactor(app);
+  const initial = await telemetryRedactor(app);
+  const connection = await connect(app, "FIRST_MARKER");
+  const stored = await telemetryRedactor(app);
   expect(stored).not.toBe(initial);
   expect(stored("FIRST_MARKER")).toBe("[REDACTED]");
-  vault.replaceTokens(app, connection.id, { accessToken: "NEXT_MARKER" });
-  const refreshed = telemetryRedactor(app);
+  await vault.replaceTokens(app, connection.id, { accessToken: "NEXT_MARKER" });
+  const refreshed = await telemetryRedactor(app);
   expect(refreshed).not.toBe(stored);
   expect(refreshed("NEXT_MARKER")).toBe("[REDACTED]");
-  expect(vault.deleteConnection(app, connection.id)).toBe(true);
-  const deleted = telemetryRedactor(app);
+  expect(await vault.deleteConnection(app, connection.id)).toBe(true);
+  const deleted = await telemetryRedactor(app);
   expect(deleted).not.toBe(refreshed);
   expect(deleted("NEXT_MARKER")).toBe("NEXT_MARKER");
 });
 
-it.each(["saveConfig", "prepared write"])("invalidates only after a successful %s", method => {
+it.each(["saveConfig", "prepared write"])("invalidates only after a successful %s", async method => {
   vi.spyOn(Date, "now").mockReturnValue(Date.now());
-  const initial = telemetryRedactor(app);
+  const initial = await telemetryRedactor(app);
   if (method === "saveConfig") {
     app.config.token = "CONFIG_MARKER";
-    expect(() => saveConfig(app.config, app.home, () => { throw Error("rejected"); })).toThrow("rejected");
-    expect(telemetryRedactor(app)).toBe(initial);
-    saveConfig(app.config, app.home);
+    await expect(async () => await saveConfig(app.config, app.home, () => { throw Error("rejected"); })).rejects.toThrow("rejected");
+    expect(await telemetryRedactor(app)).toBe(initial);
+    await saveConfig(app.config, app.home);
   } else {
     const config = structuredClone(app.config);
     config.token = "CONFIG_MARKER";
     const prepared = prepareConfigSave(config, app.home);
-    expect(telemetryRedactor(app)).toBe(initial);
-    prepared.write();
+    expect(await telemetryRedactor(app)).toBe(initial);
+    await prepared.write();
     Object.assign(app.config, config);
   }
-  const saved = telemetryRedactor(app);
+  const saved = await telemetryRedactor(app);
   expect(saved).not.toBe(initial);
   expect(saved("CONFIG_MARKER")).toBe("[REDACTED]");
 });
 
-it("keeps App caches separate and matches literal secrets longest first on every clean", () => {
-  const other = testApp();
+it("keeps App caches separate and matches literal secrets longest first on every clean", async () => {
+  const other = await testApp();
   try {
     vi.spyOn(Date, "now").mockReturnValue(Date.now());
     app.config.token = "MARKER.*+[value]($)^?|\\";
     other.config.token = "OTHER_MARKER";
-    connect(app, `${app.config.token}suffix`);
-    const clean = telemetryRedactor(app), cleanOther = telemetryRedactor(other);
+    await connect(app, `${app.config.token}suffix`);
+    const clean = await telemetryRedactor(app), cleanOther = await telemetryRedactor(other);
     const input = { text: `${app.config.token}suffix ${app.config.token}`, nested: { text: app.config.token } };
     expect(clean(input)).toEqual({ text: "[REDACTED] [REDACTED]", nested: { text: "[REDACTED]" } });
     expect(clean(input)).toEqual(clean(input));
     expect(input.nested.text).toBe(app.config.token);
     expect(cleanOther("OTHER_MARKER")).toBe("[REDACTED]");
     expect(clean("OTHER_MARKER")).toBe("OTHER_MARKER");
-    connect(app, "CHANGED_MARKER");
-    expect(telemetryRedactor(other)).toBe(cleanOther);
-    expect(telemetryRedactor(app)("CHANGED_MARKER")).toBe("[REDACTED]");
+    await connect(app, "CHANGED_MARKER");
+    expect(await telemetryRedactor(other)).toBe(cleanOther);
+    expect((await telemetryRedactor(app))("CHANGED_MARKER")).toBe("[REDACTED]");
   } finally { vault.closeVault(other.home); other.db.close(); }
 });

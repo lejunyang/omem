@@ -1,3 +1,5 @@
+import { dbTurn } from "../../../../core/db.ts";
+import { seqFlatMap, seqMap } from "../../../../core/seq.ts";
 import { z } from "zod";
 import { terms } from "../../../../context/search/tokenize.ts";
 import { isIndex } from "../../../../context/wiki/pages/kind.ts";
@@ -17,14 +19,14 @@ const HEADS: Record<Point["want"], string> = { must: "必写", may: "可写", no
 const line = (p: Point) => `- [${p.confirmed ? "x" : " "}] \`${p.id}\` ${p.claim.replace(/\s+/g, " ").trim()}${p.group ? `（分类：${p.group}）` : ""}`;
 
 /** `quote`: the lines a point cites, shown under it so that it can be decided without opening anything. */
-export function pointsMarkdown(points: readonly Point[], quote: (cite: Cite) => string | null) {
-  const under = (p: Point) => p.cites.map(c => {
-    const at = parseCite(c), text = at && quote(at);
+export async function pointsMarkdown(points: readonly Point[], quote: (cite: Cite) => string | null | Promise<string | null>) {
+  const under = (p: Point) => seqMap(p.cites, async c => {
+    const at = parseCite(c), text = at && await quote(at);
     return `  - ${c}${text ? `：${text.replace(/\s+/g, " ").trim().slice(0, 300)}` : ""}`;
   });
   return [
     "# 知识点清单\n\n勾上的算确认过。分错了的，把那一行挪到对的标题下；说得不对就直接改；不要的整条删掉。只需要看“必写”和“不该写”。",
-    ...(Object.keys(HEADS) as Point["want"][]).map(want => [`## ${HEADS[want]}`, points.filter(p => p.want === want).flatMap(p => [line(p), ...under(p)]).join("\n")].filter(Boolean).join("\n\n")),
+    ...await seqMap(Object.keys(HEADS) as Point["want"][], async want => [`## ${HEADS[want]}`, (await seqFlatMap(points.filter(p => p.want === want), async p => [line(p), ...await under(p)])).join("\n")].filter(Boolean).join("\n\n")),
   ].join("\n\n") + "\n";
 }
 
@@ -72,10 +74,10 @@ export async function placePoints(wiki: WikiCopy, points: readonly Point[], inPa
   const likely = likelyPages(wiki, points), placed = new Map(points.map(p => [p.id, { ...p, pages: [], unsure: [] } as Placed]));
   await Promise.all(wiki.pages.flatMap(page => {
     const mine = points.filter(p => likely.get(p.id)!.includes(page));
-    return Array.from({ length: Math.ceil(mine.length / AT_ONCE) }, async (_, i) => {
+    return Array.from({ length: Math.ceil(mine.length / AT_ONCE) }, async (_, i) => dbTurn(async () => {
       const some = mine.slice(i * AT_ONCE, (i + 1) * AT_ONCE), told = await inPage(page, some);
       some.forEach((p, k) => { if (told[k] !== false) placed.get(p.id)![told[k] ? "pages" : "unsure"].push(page.slug); });
-    });
+    }));
   }));
   return [...placed.values()].map(p => ({ ...p, pages: p.pages.sort(), unsure: p.unsure.sort() }));
 }

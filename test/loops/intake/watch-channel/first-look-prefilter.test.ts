@@ -17,8 +17,8 @@ const chat = "oc_project";
 const skipReason = "决策模型（示例模型）：不用看 0.90";
 const limitReason = "今天已经处理了 1 批，到了这个关注每天的上限（1）";
 
-beforeEach(() => {
-  app = testApp();
+beforeEach(async () => {
+  app = await testApp();
   app.config.agents.roles["first-look"] = "fake";
   app.config.agents.profiles = [agentProfileSchema.parse({ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")] })];
   testLarkConfig(app).ownerOpenId = "ou_demo";
@@ -38,16 +38,16 @@ afterEach(() => {
 });
 
 async function queuedLook({ addressed = false, capped = false } = {}) {
-  const context = saveContext(app, { userId: "owner", kind: "place", name: "项目 A", chats: [chat], knobs: { firstLook: true, listen: "relevant", perDay: 1, reply: "none" } });
+  const context = await saveContext(app, { userId: "owner", kind: "place", name: "项目 A", chats: [chat], knobs: { firstLook: true, listen: "relevant", perDay: 1, reply: "none" } });
   const conversationId = context.conversationId!;
   if (capped) {
-    const previous = createRun(app, { userId: "owner", kind: "ask", title: "处理过的一批", lane: conversationId });
-    run(app.db, "update runs set status = 'done' where id = ?", previous.id);
+    const previous = await createRun(app, { userId: "owner", kind: "ask", title: "处理过的一批", lane: conversationId });
+    await run(app.db, "update runs set status = 'done' where id = ?", previous.id);
   }
   expect(await routeWatchedMessages(app, chat, context.name, [
     { id: "om_project", time: new Date().toISOString(), sender: "小王", text: "退款按钮报错", mentions: addressed ? ["ou_demo"] : [] },
   ])).toBe(1);
-  const [look] = listRuns(app, { kind: "first-look" });
+  const [look] = await listRuns(app, { kind: "first-look" });
   const event = vi.fn();
   const execute = () => firstLookRun({ app, run: look, signal: new AbortController().signal, event, output: (value) => setRunOutput(app, look.id, value) });
   return { look, event, execute };
@@ -60,7 +60,7 @@ function decisionModel() {
 
 function fastModel() {
   return vi.spyOn(runner, "runRole").mockImplementation(async (app, input) => {
-    setRunOutput(app, input.runId!, { firstLook: { outcome: "quiet", text: "无需处理" } });
+    await setRunOutput(app, input.runId!, { firstLook: { outcome: "quiet", text: "无需处理" } });
     return { text: "无需处理", stopReason: "end_turn", agent: "fake", profileId: "fake", ai: { profile: "fake" } };
   });
 }
@@ -80,9 +80,9 @@ it.each([
   const { look, event, execute } = await queuedLook();
   const skipped = { prefiltered: skipReason, skipped: `预筛：${skipReason}` };
   expect(await execute()).toEqual({ ...skipped, quiet: true });
-  expect(getRun(app, look.id).output).toMatchObject(skipped);
+  expect((await getRun(app, look.id)).output).toMatchObject(skipped);
   expect(event).toHaveBeenCalledWith("status", { text: `预筛：不用看（${skipReason}）${suffix}` });
-  expect(one(app.db, "select scene, taken from decisions where ref = ?", look.id)).toEqual({ scene: "watch", taken: "no" });
+  expect(await one(app.db, "select scene, taken from decisions where ref = ?", look.id)).toEqual({ scene: "watch", taken: "no" });
   expect(model).toHaveBeenCalledOnce();
   expect(fast).not.toHaveBeenCalled();
 });

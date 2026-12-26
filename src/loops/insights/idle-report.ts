@@ -27,7 +27,7 @@ export function loadIdleReport(app: App): Promise<void> {
 }
 
 /** Null: the read ahead failed. Without one (a caller that builds sections directly), counted here. */
-export function idleReport(app: App): IdleMemory[] | null {
+export async function idleReport(app: App): Promise<IdleMemory[] | null> {
   const hit = kept.get(app);
   // A little longer than a read ahead stays good, so one that was just good enough is not counted again.
   if (hit && !hit.reading && Date.now() - hit.at < LIFE + 60_000) return hit.rows;

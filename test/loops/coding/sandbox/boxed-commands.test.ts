@@ -46,11 +46,11 @@ describe("计划和环境（不启动沙箱）", () => {
     expect(ownMounts({ ...box, readOnly: true }, slot, { ro: [slot], rw: [], ignored: [`${slot}/node_modules`] }).ignored).toEqual([`${slot}/node_modules`]);
   });
 
-  it("命令的环境不带密钥和服务自己的变量，网络和成员沙箱一致", () => {
+  it("命令的环境不带密钥和服务自己的变量，网络和成员沙箱一致", async () => {
     const service = { PATH: "/usr/bin", LANG: "C", OMEM_HOME: "/x", OMEM_DATABASE: "/x/omem.db", ACME_API_TOKEN: "t", OPENAI_API_KEY: "k", DB_PASSWORD: "p", SSH_AUTH_SOCK: "/s", GIT_CONFIG_COUNT: "1", DEPLOY_PRIVATE_KEY: "d" };
     expect(publicEnv(service)).toEqual({ PATH: "/usr/bin", LANG: "C" });
     expect(ownSandboxEnv(publicEnv(service), { OMEM_BASE: "abc", OMEM_ARTIFACTS: "/a" }, [])).toEqual({ PATH: "/usr/bin", LANG: "C", OMEM_BASE: "abc", OMEM_ARTIFACTS: "/a", TMPDIR: "/tmp" });
-    const app = testApp();
+    const app = await testApp();
     const mode = (egress: "strict-only" | "all-sandboxed" | "off", accountIsolation: "prefer" | "require") => {
       app.config.security.egress.mode = egress;
       app.config.agents.accountIsolation = accountIsolation;
@@ -68,7 +68,7 @@ describe("计划和环境（不启动沙箱）", () => {
 describe.skipIf(!support.ok)("真沙箱里跑 " + (support.reason ?? ""), () => {
   const SECRET = "FIXTURE-PRIVATE-TEXT";
   let base: string, home: string, web: string, api: string;
-  let app: ReturnType<typeof testApp>, server: FastifyInstance, run: Run, wt: WorktreeRef;
+  let app: Awaited<ReturnType<typeof testApp>>, server: FastifyInstance, run: Run, wt: WorktreeRef;
   const git = (dir: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: dir, encoding: "utf8" }).trim();
   const check = (command: string, timeoutMs?: number) => repositoryCommand(app, run, wt, command, new AbortController().signal, timeoutMs);
 
@@ -96,18 +96,18 @@ describe.skipIf(!support.ok)("真沙箱里跑 " + (support.reason ?? ""), () => 
       return root;
     });
     mkdirSync(join(home, ".omem"));
-    app = testApp(join(home, ".omem"));
+    app = await testApp(join(home, ".omem"));
     writeFileSync(join(app.home, "note.txt"), SECRET);
-    createSpace(app, { id: "jia", name: "项目甲", kind: "project" });
-    createSpace(app, { id: "web", name: "前端", kind: "repo", rootPath: web, parentId: "jia" });
-    createSpace(app, { id: "api", name: "接口", kind: "repo", rootPath: api });
-    createUser(app, { id: "wang", name: "小王" });
-    addMember(app, "jia", "wang", "editor");
+    await createSpace(app, { id: "jia", name: "项目甲", kind: "project" });
+    await createSpace(app, { id: "web", name: "前端", kind: "repo", rootPath: web, parentId: "jia" });
+    await createSpace(app, { id: "api", name: "接口", kind: "repo", rootPath: api });
+    await createUser(app, { id: "wang", name: "小王" });
+    await addMember(app, "jia", "wang", "editor");
     server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
-    run = createCodeRound(app, { kind: "code", userId: "wang", spaceId: "jia", title: "交办", input: { task: "改", repos: ["web"] } });
-    sql(app.db, "update runs set status = 'running' where id = ?", run.id);
+    run = await createCodeRound(app, { kind: "code", userId: "wang", spaceId: "jia", title: "交办", input: { task: "改", repos: ["web"] } });
+    await sql(app.db, "update runs set status = 'running' where id = ?", run.id);
     const path = join(app.runsDir, run.id, "work", "web");
-    const slot = leaseWorkspace(app, getSpace(app, "web"), run.id, path, () => {})!.path;
+    const slot = (await leaseWorkspace(app, await getSpace(app, "web"), run.id, path, () => {}))!.path;
     git(slot, "checkout", "-q", "-b", "topic");
     const start = git(slot, "rev-parse", "HEAD");
     wt = { space: "web", path, slot, branch: "topic", base: start, start, commits: true };
@@ -130,7 +130,7 @@ describe.skipIf(!support.ok)("真沙箱里跑 " + (support.reason ?? ""), () => 
     expect(seen.output).toContain("registry=https://registry.example.com/");
     expect(seen.output).toMatch(/known\s*v\d+/);
     expect(seen.output).toContain(`base ${wt.base}`);
-    expect(runEvents(app, run.id).find(e => (e.data as { operation?: string }).operation === "check")?.data).toMatchObject({ executor: "sandbox", userId: "wang" });
+    expect((await runEvents(app, run.id)).find(e => (e.data as { operation?: string }).operation === "check")?.data).toMatchObject({ executor: "sandbox", userId: "wang" });
   }, 120_000);
 
   it("写工作区里的文件、提交都行，提交接到工作分支上；写别处不落到宿主机", async () => {
@@ -172,7 +172,7 @@ describe.skipIf(!support.ok)("真沙箱里跑 " + (support.reason ?? ""), () => 
   it("编码 Agent 在本人沙箱关着时也进沙箱，看不到别的仓库；用成员自己的账号时同样藏起来", async () => {
     expect(app.config.agents.ownSandbox.mode).toBe("off");
     const profile = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/sh" });
-    const prep = prepareRun(app, { actor: { role: "coder" }, spaceId: "web", runId: run.id, userId: "wang", profile, cwd: wt.slot, worktrees: [wt], worktreeAccess: "commit" });
+    const prep = await prepareRun(app, { actor: { role: "coder" }, spaceId: "web", runId: run.id, userId: "wang", profile, cwd: wt.slot, worktrees: [wt], worktreeAccess: "commit" });
     try {
       const box = prep.isolation.box!;
       expect(box).toBeDefined();
@@ -185,9 +185,9 @@ describe.skipIf(!support.ok)("真沙箱里跑 " + (support.reason ?? ""), () => 
       expect(output).toContain("committed");
       expect(output).not.toContain(SECRET);
       expect(output).not.toMatch(/^a$/m);
-    } finally { revokeToolToken(prep.token); }
+    } finally { await revokeToolToken(prep.token); }
     const account = { userId: "wang", backend: "fixture", home: join(app.home, "accounts/wang/home"), env: {}, hide: [app.home], ro: [] };
-    expect(accountOf(hideLinkedFolders(app, run.id, { ...profile, ownAccount: account } as typeof profile))!.hide.toSorted()).toEqual([app.home, api, web]);
-    expect(accountOf(hideLinkedFolders(app, null, { ...profile, ownAccount: account } as typeof profile))!.hide).toEqual([app.home]);
+    expect(accountOf(await hideLinkedFolders(app, run.id, { ...profile, ownAccount: account } as typeof profile))!.hide.toSorted()).toEqual([app.home, api, web]);
+    expect(accountOf(await hideLinkedFolders(app, null, { ...profile, ownAccount: account } as typeof profile))!.hide).toEqual([app.home]);
   }, 120_000);
 });

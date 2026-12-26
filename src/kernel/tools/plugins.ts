@@ -22,13 +22,13 @@ export function registerPluginTools() {
       limit: z.number().int().min(1).max(500).optional().describe("默认 50"),
       since: z.string().optional().describe("只要这个时间（ISO）以后创建的"),
     }),
-    handler: (ctx, a) => {
+    handler: async (ctx, a) => {
       const store = pluginStore(ctx.app, pluginOf(ctx), ctx.userId, ctx.spaceId);
       if (a.key) {
-        const data = store.get(a.collection, a.key);
+        const data = await store.get(a.collection, a.key);
         return data ? JSON.stringify(data, null, 1) : `${a.collection} 里没有 ${a.key}`;
       }
-      const rows = store.list(a.collection, { limit: a.limit ?? 50, since: a.since });
+      const rows = await store.list(a.collection, { limit: a.limit ?? 50, since: a.since });
       if (!rows.length) return `${a.collection} 里还没有记录`;
       return truncate(rows.map((r) => `- ${r.key}（${localStamp(r.createdAt, ctx.app.config.timezone)}）：${JSON.stringify(r.data)}`).join("\n"), 30_000);
     },
@@ -39,8 +39,8 @@ export function registerPluginTools() {
     description: "写本插件的一条记录：给 key 就覆盖那一条，不给就新加一条。只写插件自己的工作数据（进度、草稿、设置）；偏好和经验用 remember。",
     schema: z.object({ collection: z.string(), key: z.string().optional(), data: z.record(z.string(), z.unknown()) }),
     write: true,
-    handler: (ctx, a) => {
-      const key = pluginStore(ctx.app, pluginOf(ctx), ctx.userId, ctx.spaceId).put(a.collection, a.key, a.data);
+    handler: async (ctx, a) => {
+      const key = await pluginStore(ctx.app, pluginOf(ctx), ctx.userId, ctx.spaceId).put(a.collection, a.key, a.data);
       return `已写入 ${a.collection}/${key}`;
     },
   });

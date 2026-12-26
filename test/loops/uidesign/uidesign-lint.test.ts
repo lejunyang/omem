@@ -306,18 +306,18 @@ describe("uidesign_lint", () => {
     return { dir, base, wt: { space: "shop-web", path: dir, branch: "main", base, start: base } };
   }
 
-  function setup() {
-    const app = testApp();
+  async function setup() {
+    const app = await testApp();
     const r = repo();
-    createSpace(app, { id: "shop-web", name: "商城前端", kind: "repo", rootPath: r.dir });
-    const run = createRun(app, { kind: "code", spaceId: "shop-web", title: "退款页", input: { task: "退款页", repos: ["shop-web"], taskMode: true }, userId: OWNER });
-    setRunOutput(app, run.id, { worktrees: [r.wt] });
-    const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: run.id, spaceId: "shop-web", spaces: null, tools: null, actor: "agent" }))!;
+    await createSpace(app, { id: "shop-web", name: "商城前端", kind: "repo", rootPath: r.dir });
+    const run = await createRun(app, { kind: "code", spaceId: "shop-web", title: "退款页", input: { task: "退款页", repos: ["shop-web"], taskMode: true }, userId: OWNER });
+    await setRunOutput(app, run.id, { worktrees: [r.wt] });
+    const ctx = (await toolContextForToken(app, issueToolToken({ userId: "owner", runId: run.id, spaceId: "shop-web", spaces: null, tools: null, actor: "agent" })))!;
     return { app, ctx, ...r };
   }
 
   it("checks the run's changed lines against the space's spec", async () => {
-    const { app, ctx, dir } = setup();
+    const { app, ctx, dir } = await setup();
     try {
       setLintSpecForTests((_a, space) => (space === "shop-web" ? spec() : null));
       const out = await callTool(ctx, "uidesign_lint", {});
@@ -336,7 +336,7 @@ describe("uidesign_lint", () => {
   });
 
   it("says so when the space has no spec", async () => {
-    const { app, ctx, dir } = setup();
+    const { app, ctx, dir } = await setup();
     try {
       const out = await callTool(ctx, "uidesign_lint", {});
       expect(out.text).toContain("这个空间还没有设计规范，没有检查");
@@ -347,7 +347,7 @@ describe("uidesign_lint", () => {
   });
 
   it("does not read outside the workspace", async () => {
-    const { app, ctx, dir } = setup();
+    const { app, ctx, dir } = await setup();
     const outside = mkdtempSync(join(tmpdir(), "omem-uilint-out-"));
     try {
       setLintSpecForTests(() => spec());

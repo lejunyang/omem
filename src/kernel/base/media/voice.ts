@@ -35,15 +35,15 @@ export function setVoiceFetchForTests(f: Fetch | null) {
   fetcher = f ?? ((...a) => fetch(...a));
 }
 
-function provider(app: App) {
-  const st = categoryStatus(app.config, "voice", app.home);
+async function provider(app: App) {
+  const st = await categoryStatus(app.config, "voice", app.home);
   if (!st.ready) throw new HttpError(409, `语音模型不可用：${st.detail}（设置 → 后端与模型 → 语音）`);
   const p = app.config.ai.providers.find((x) => x.id === st.provider)!;
   return { provider: p, base: baseOf(p), key: keyOf(p.id, app.home), model: st.model!, api: app.config.ai.voice.api, voice: app.config.ai.voice.voice || "marin" };
 }
 
-export function voiceStatus(app: App) {
-  const st = categoryStatus(app.config, "voice", app.home);
+export async function voiceStatus(app: App) {
+  const st = await categoryStatus(app.config, "voice", app.home);
   return { ready: st.ready, detail: st.detail, api: app.config.ai.voice.api, model: st.model ?? null };
 }
 
@@ -76,7 +76,7 @@ async function post(url: string, key: string, body: unknown, what: string) {
 
 /** Realtime: a client secret carrying the whole session; the browser connects with it. */
 export async function realtimeSecret(app: App, spec: VoiceSpec) {
-  const p = provider(app);
+  const p = await provider(app);
   if (p.api !== "realtime") throw new HttpError(409, "语音设置的接口是 GPT-Live，不是 Realtime");
   const session = {
     type: "realtime",
@@ -96,7 +96,7 @@ export async function realtimeSecret(app: App, spec: VoiceSpec) {
 
 /** GPT-Live: omem opens the session with the browser's SDP offer and returns the answer. */
 export async function liveConnect(app: App, spec: VoiceSpec, sdp: string) {
-  const p = provider(app);
+  const p = await provider(app);
   if (p.api !== "live") throw new HttpError(409, "语音设置的接口是 Realtime，不是 GPT-Live");
   const tools = spec.kind === "chat" ? await functionTools() : [];
   const session = {
@@ -113,7 +113,7 @@ export async function liveConnect(app: App, spec: VoiceSpec, sdp: string) {
 
 /** Speech to text for the voice input box. */
 export async function transcribe(app: App, audio: Buffer, mime: string) {
-  const p = provider(app);
+  const p = await provider(app);
   const ext = /webm/.test(mime) ? "webm" : /ogg/.test(mime) ? "ogg" : /mp4|m4a|aac/.test(mime) ? "m4a" : /wav/.test(mime) ? "wav" : /mpeg|mp3/.test(mime) ? "mp3" : "webm";
   const form = new FormData();
   form.append("file", new Blob([new Uint8Array(audio)], { type: mime || "audio/webm" }), `speech.${ext}`);
@@ -132,7 +132,7 @@ export async function transcribe(app: App, audio: Buffer, mime: string) {
 export async function voiceTool(app: App, userId: string, spaceId: string, name: string, args: unknown) {
   if (!VOICE_TOOLS.includes(name)) return { text: `语音对话里不能用工具 ${name}`, isError: true };
   const { callTool } = await import("../../../agents/tools.ts");
-  const spaces = accessibleSpaces(app, userId);
+  const spaces = await accessibleSpaces(app, userId);
   const space = !spaces || spaces.includes(spaceId) ? spaceId : spaces[0];
   if (!space) return { text: "没有可读的空间", isError: true };
   return callTool({ app, runId: null, spaceId: space, spaces, tools: new Set(VOICE_TOOLS), actor: "agent", userId }, name, args);
@@ -150,18 +150,18 @@ export type VoiceSession = { id: string; userId: string; purpose: string; api: s
 type Row = { id: string; user_id: string; purpose: string; api: string; model: string; transcript: string; started_at: string; ended_at: string };
 const toSession = (r: Row): VoiceSession => ({ id: r.id, userId: r.user_id, purpose: r.purpose, api: r.api, model: r.model, transcript: json(r.transcript, []), startedAt: r.started_at, endedAt: r.ended_at });
 
-export function saveVoiceSession(app: App, userId: string, o: { api: string; model: string; transcript: VoiceTurn[]; startedAt: string }) {
+export async function saveVoiceSession(app: App, userId: string, o: { api: string; model: string; transcript: VoiceTurn[]; startedAt: string }) {
   const id = newId("voice");
   const transcript = o.transcript.filter((t) => t.text.trim()).map((t) => ({ role: t.role, text: t.text.trim().slice(0, 4000) })).slice(0, 400);
-  run(app.db, "insert into voice_sessions(id, user_id, purpose, scenario, api, model, transcript, started_at, ended_at) values(?,?,?,?,?,?,?,?,?)", id, userId, "chat", "", o.api, o.model, JSON.stringify(transcript), o.startedAt, now());
+  await run(app.db, "insert into voice_sessions(id, user_id, purpose, scenario, api, model, transcript, started_at, ended_at) values(?,?,?,?,?,?,?,?,?)", id, userId, "chat", "", o.api, o.model, JSON.stringify(transcript), o.startedAt, now());
   return { id };
 }
 
-export function listVoiceSessions(app: App, userId: string, limit = 30): VoiceSession[] {
-  return all<Row>(app.db, "select * from voice_sessions where user_id = ? and purpose = 'chat' order by started_at desc limit ?", userId, limit).map(toSession);
+export async function listVoiceSessions(app: App, userId: string, limit = 30): Promise<VoiceSession[]> {
+  return (await all<Row>(app.db, "select * from voice_sessions where user_id = ? and purpose = 'chat' order by started_at desc limit ?", userId, limit)).map(toSession);
 }
 
-export function getVoiceSession(app: App, id: string) {
-  const r = one<Row>(app.db, "select * from voice_sessions where id = ?", id);
+export async function getVoiceSession(app: App, id: string) {
+  const r = await one<Row>(app.db, "select * from voice_sessions where id = ?", id);
   return r ? toSession(r) : null;
 }

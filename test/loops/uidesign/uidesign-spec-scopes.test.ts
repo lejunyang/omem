@@ -20,24 +20,24 @@ import { testApp } from "../../helpers.ts";
 const FIXTURES = join(import.meta.dirname, "../../fixtures", "uidesign");
 const MOBILE = { spec: "example-shop-mobile", label: "移动端 H5", paths: ["wap/**", "libs/h5_lib"], pages: ["/m/**", "*.m.example.test/**"], maxWidth: 500 };
 
-describe("一个空间按目录和页面用几份设计规范", () => {
-  const app = testApp();
+describe("一个空间按目录和页面用几份设计规范", async () => {
+  const app = await testApp();
   const web = Fastify();
   registerUiDesignWalkRoutes(web, app, (req) => String(req.headers["x-user"] ?? OWNER));
   const ctx: ToolContext = { app, userId: OWNER, runId: null, spaceId: "shop", spaces: null, actor: "agent", tools: null };
   const dirs: string[] = [];
 
-  beforeAll(() => {
+  beforeAll(async () => {
     cpSync(join(FIXTURES, "example-spec"), join(app.libraryDir, "_uidesign", "example-shop"), { recursive: true });
     cpSync(join(FIXTURES, "example-spec-mobile"), join(app.libraryDir, "_uidesign", "example-shop-mobile"), { recursive: true });
     commitLibrary(app.libraryDir, "test: specs");
-    createSpace(app, { id: "shop", name: "示例商城" });
-    updateSpace(app, "shop", { settings: { uidesign: { spec: "example-shop", specs: [MOBILE] }, sites: [{ host: "shop.example.test" }, { host: "shop.m.example.test" }] } });
+    await createSpace(app, { id: "shop", name: "示例商城" });
+    await updateSpace(app, "shop", { settings: { uidesign: { spec: "example-shop", specs: [MOBILE] }, sites: [{ host: "shop.example.test" }, { host: "shop.m.example.test" }] } });
     const repoDir = mkdtempSync(join(tmpdir(), "omem-specscope-repo-"));
     dirs.push(repoDir);
-    createSpace(app, { id: "shop-web", name: "商城前端", kind: "repo", rootPath: repoDir });
-    setSpaceParent(app, "shop-web", "shop");
-    createSpace(app, { id: "project-a", name: "项目 A" });
+    await createSpace(app, { id: "shop-web", name: "商城前端", kind: "repo", rootPath: repoDir });
+    await setSpaceParent(app, "shop-web", "shop");
+    await createSpace(app, { id: "project-a", name: "项目 A" });
   });
   afterAll(async () => {
     await web.close();
@@ -69,39 +69,39 @@ describe("一个空间按目录和页面用几份设计规范", () => {
       expect(pageWhere("http://127.0.0.1:4327/pv/pv123/m/refund", 1440)).toEqual({ page: "/m/refund", width: 1440 });
     });
 
-    it("靠前的先中，都不中用默认那份；不给位置时和原来一样是默认那份", () => {
+    it("靠前的先中，都不中用默认那份；不给位置时和原来一样是默认那份", async () => {
       const first = { spec: "first-one", paths: ["wap/special/**"] };
-      updateSpace(app, "project-a", { settings: { uidesign: { spec: "example-shop", specs: [first, MOBILE] } } });
-      expect(specNameFor(app, "project-a", { file: "wap/special/a.css" })?.name).toBe("first-one");
-      expect(specNameFor(app, "project-a", { file: "wap/a.css" })).toMatchObject({ name: "example-shop-mobile", label: "移动端 H5", from: "project-a" });
-      expect(specNameFor(app, "project-a", { file: "apps/a.css" })).toEqual({ name: "example-shop", from: "project-a" });
-      expect(specNameFor(app, "project-a")).toEqual({ name: "example-shop", from: "project-a" });
-      expect(loadSpec(app, "project-a")?.name).toBe("example-shop");
-      expect(loadSpec(app, "project-a", { page: "/m/x" })?.name).toBe("example-shop-mobile");
+      await updateSpace(app, "project-a", { settings: { uidesign: { spec: "example-shop", specs: [first, MOBILE] } } });
+      expect((await specNameFor(app, "project-a", { file: "wap/special/a.css" }))?.name).toBe("first-one");
+      expect(await specNameFor(app, "project-a", { file: "wap/a.css" })).toMatchObject({ name: "example-shop-mobile", label: "移动端 H5", from: "project-a" });
+      expect(await specNameFor(app, "project-a", { file: "apps/a.css" })).toEqual({ name: "example-shop", from: "project-a" });
+      expect(await specNameFor(app, "project-a")).toEqual({ name: "example-shop", from: "project-a" });
+      expect((await loadSpec(app, "project-a"))?.name).toBe("example-shop");
+      expect((await loadSpec(app, "project-a", { page: "/m/x" }))?.name).toBe("example-shop-mobile");
       // Only scoped specs, no default: a place none covers has no spec.
-      updateSpace(app, "project-a", { settings: { uidesign: { specs: [MOBILE] } } });
-      expect(specNameFor(app, "project-a")).toBeNull();
-      expect(specNameFor(app, "project-a", { file: "apps/a.css" })).toBeNull();
-      expect(spaceSpecs(app, "project-a")).toEqual([{ name: "example-shop-mobile", label: "移动端 H5", paths: MOBILE.paths, pages: MOBILE.pages, maxWidth: 500, default: false, from: "project-a" }]);
-      updateSpace(app, "project-a", { settings: {} });
+      await updateSpace(app, "project-a", { settings: { uidesign: { specs: [MOBILE] } } });
+      expect(await specNameFor(app, "project-a")).toBeNull();
+      expect(await specNameFor(app, "project-a", { file: "apps/a.css" })).toBeNull();
+      expect(await spaceSpecs(app, "project-a")).toEqual([{ name: "example-shop-mobile", label: "移动端 H5", paths: MOBILE.paths, pages: MOBILE.pages, maxWidth: 500, default: false, from: "project-a" }]);
+      await updateSpace(app, "project-a", { settings: {} });
     });
 
-    it("仓库沿用业务空间的 specs；仓库自己有设置时整个用自己的，不和上一级混合", () => {
-      expect(specNameFor(app, "shop-web", { file: "wap/a.css" })).toMatchObject({ name: "example-shop-mobile", from: "shop" });
-      expect(specNameFor(app, "shop-web")).toEqual({ name: "example-shop", from: "shop" });
-      expect(spaceSpecs(app, "shop-web").map((s) => [s.name, s.default])).toEqual([["example-shop-mobile", false], ["example-shop", true]]);
-      updateSpace(app, "shop-web", { settings: { ...getSpace(app, "shop-web").settings, uidesign: { spec: "example-shop" } } });
-      expect(specNameFor(app, "shop-web", { file: "wap/a.css" })).toEqual({ name: "example-shop", from: "shop-web" });
-      expect(spaceSpecs(app, "shop-web")).toEqual([{ name: "example-shop", default: true, from: "shop-web" }]);
-      updateSpace(app, "shop-web", { settings: { ...getSpace(app, "shop-web").settings, uidesign: { specs: [MOBILE] } } });
+    it("仓库沿用业务空间的 specs；仓库自己有设置时整个用自己的，不和上一级混合", async () => {
+      expect(await specNameFor(app, "shop-web", { file: "wap/a.css" })).toMatchObject({ name: "example-shop-mobile", from: "shop" });
+      expect(await specNameFor(app, "shop-web")).toEqual({ name: "example-shop", from: "shop" });
+      expect((await spaceSpecs(app, "shop-web")).map((s) => [s.name, s.default])).toEqual([["example-shop-mobile", false], ["example-shop", true]]);
+      await updateSpace(app, "shop-web", { settings: { ...(await getSpace(app, "shop-web")).settings, uidesign: { spec: "example-shop" } } });
+      expect(await specNameFor(app, "shop-web", { file: "wap/a.css" })).toEqual({ name: "example-shop", from: "shop-web" });
+      expect(await spaceSpecs(app, "shop-web")).toEqual([{ name: "example-shop", default: true, from: "shop-web" }]);
+      await updateSpace(app, "shop-web", { settings: { ...(await getSpace(app, "shop-web")).settings, uidesign: { specs: [MOBILE] } } });
       // Its own scoped specs and no default: the business space's default does not come in.
-      expect(specNameFor(app, "shop-web", { file: "apps/a.css" })).toBeNull();
-      const { uidesign: _u, ...rest } = getSpace(app, "shop-web").settings;
-      updateSpace(app, "shop-web", { settings: rest });
-      expect(specNameFor(app, "shop-web", { file: "apps/a.css" })?.name).toBe("example-shop");
+      expect(await specNameFor(app, "shop-web", { file: "apps/a.css" })).toBeNull();
+      const { uidesign: _u, ...rest } = (await getSpace(app, "shop-web")).settings;
+      await updateSpace(app, "shop-web", { settings: rest });
+      expect((await specNameFor(app, "shop-web", { file: "apps/a.css" }))?.name).toBe("example-shop");
     });
 
-    it("保存时校验规范名、glob 和视口宽度；指到还没建的规范照样能存", () => {
+    it("保存时校验规范名、glob 和视口宽度；指到还没建的规范照样能存", async () => {
       const save = (specs: unknown) => () => updateSpace(app, "project-a", { settings: { uidesign: { specs } } });
       expect(save([{ spec: "Bad Name", paths: ["wap/**"] }])).toThrow(/按目录或页面用的设计规范有误：uidesign\.specs\[0\]\.spec/);
       expect(save([{ spec: "mobile", paths: [" "] }])).toThrow(/uidesign\.specs\[0\]\.paths\[0\]/);
@@ -109,19 +109,19 @@ describe("一个空间按目录和页面用几份设计规范", () => {
       expect(save([{ spec: "mobile", maxWidth: -1 }])).toThrow(/正数/);
       expect(save([{ spec: "mobile" }])).toThrow(/至少写目录、页面地址、视口宽度上限中的一项/);
       expect(save([{ spec: "mobile", paths: ["wap/**"], extra: 1 }])).toThrow(/uidesign\.specs/);
-      save([{ spec: "not-built-yet", label: " 小程序 ", pages: ["/mini/**"] }])();
-      expect(getSpace(app, "project-a").settings.uidesign).toEqual({ specs: [{ spec: "not-built-yet", label: "小程序", pages: ["/mini/**"] }] });
-      expect(loadSpec(app, "project-a", { page: "/mini/a" })).toBeNull();
-      updateSpace(app, "project-a", { settings: {} });
+      await save([{ spec: "not-built-yet", label: " 小程序 ", pages: ["/mini/**"] }])();
+      expect((await getSpace(app, "project-a")).settings.uidesign).toEqual({ specs: [{ spec: "not-built-yet", label: "小程序", pages: ["/mini/**"] }] });
+      expect(await loadSpec(app, "project-a", { page: "/mini/a" })).toBeNull();
+      await updateSpace(app, "project-a", { settings: {} });
     });
 
-    it("成员能看到按范围用的那份；规范列表写出它在哪个空间按什么范围用", () => {
-      createUser(app, { id: "xiaowang", name: "小王" });
-      addMember(app, "shop-web", "xiaowang", "reader");
-      const seen = visibleSpecs(app, "xiaowang")!;
+    it("成员能看到按范围用的那份；规范列表写出它在哪个空间按什么范围用", async () => {
+      await createUser(app, { id: "xiaowang", name: "小王" });
+      await addMember(app, "shop-web", "xiaowang", "reader");
+      const seen = (await visibleSpecs(app, "xiaowang"))!;
       expect([...seen].sort()).toEqual(["example-shop", "example-shop-mobile"]);
-      expect(specSpaces(app).get("example-shop-mobile")).toEqual([{ id: "shop", name: "示例商城", default: false, label: "移动端 H5", paths: MOBILE.paths, pages: MOBILE.pages, maxWidth: 500 }]);
-      expect(specSpaces(app).get("example-shop")).toEqual([{ id: "shop", name: "示例商城", default: true }]);
+      expect((await specSpaces(app)).get("example-shop-mobile")).toEqual([{ id: "shop", name: "示例商城", default: false, label: "移动端 H5", paths: MOBILE.paths, pages: MOBILE.pages, maxWidth: 500 }]);
+      expect((await specSpaces(app)).get("example-shop")).toEqual([{ id: "shop", name: "示例商城", default: true }]);
     });
   });
 
@@ -151,7 +151,7 @@ describe("一个空间按目录和页面用几份设计规范", () => {
     });
 
     it("没有对应规范的文件不查，末尾写明", async () => {
-      updateSpace(app, "project-a", { settings: { uidesign: { specs: [MOBILE] } } });
+      await updateSpace(app, "project-a", { settings: { uidesign: { specs: [MOBILE] } } });
       const dir = workspace({ "apps/a.css": FIFTEEN, "wap/b.css": ".b {\n  font-size: 16px;\n}\n" });
       const out = await lintWorkspaces(app, [{ dir, space: "project-a" }], { paths: ["apps", "wap"], all: true });
       expect(out.result!.findings.map((f) => [f.file, f.rule])).toEqual([["wap/b.css", "font-scale"]]);
@@ -161,16 +161,16 @@ describe("一个空间按目录和页面用几份设计规范", () => {
       const none = await lintWorkspaces(app, [{ dir, space: "project-a" }], { paths: ["apps"], all: true });
       expect(none.result).toBeNull();
       expect(none.roots[0]).toMatchObject({ note: "no-spec", unmatched: 1 });
-      updateSpace(app, "project-a", { settings: {} });
+      await updateSpace(app, "project-a", { settings: {} });
     });
 
     it("空间只有一份规范时和原来一样", async () => {
-      updateSpace(app, "project-a", { settings: { uidesign: { spec: "example-shop" } } });
+      await updateSpace(app, "project-a", { settings: { uidesign: { spec: "example-shop" } } });
       const dir = workspace({ "wap/a.css": FIFTEEN });
       const out = await lintWorkspaces(app, [{ dir, space: "project-a" }], { paths: ["wap"], all: true });
       expect(out.roots[0]).toEqual({ space: "project-a", result: expect.anything(), spec: "example-shop" });
       expect(out.text).toMatch(/^整个文件：查了 1 个文件，1 处问题/);
-      updateSpace(app, "project-a", { settings: {} });
+      await updateSpace(app, "project-a", { settings: {} });
     });
   });
 
@@ -247,15 +247,15 @@ describe("一个空间按目录和页面用几份设计规范", () => {
       expect((await callTool(ctx, "uidesign_spec", { spec: "nope" })).isError).toBe(true);
     });
 
-    it("例外按它的文件或页面落到对应的那份；spec 可以指这个空间能用的任意一份", () => {
+    it("例外按它的文件或页面落到对应的那份；spec 可以指这个空间能用的任意一份", async () => {
       const by = { userId: OWNER, runId: null, conversationId: null };
       const ex = (value: Record<string, string>) => ({ kind: "exception" as const, reason: "活动页的大促字号", value: { rule: "font-scale" as const, reason: "活动页", ...value } });
-      expect(proposeSpecChange(app, { space: "shop-web", change: ex({ file: "wap/src/promo.css" }) }, by).spec).toBe("example-shop-mobile");
-      expect(proposeSpecChange(app, { space: "shop-web", change: ex({ page: "/m/promo" }) }, by).spec).toBe("example-shop-mobile");
-      expect(proposeSpecChange(app, { space: "shop-web", change: ex({ file: "apps/admin/promo.css" }) }, by).spec).toBe("example-shop");
-      expect(proposeSpecChange(app, { space: "shop-web", spec: "example-shop-mobile", change: { kind: "rule", reason: "移动端先放宽", value: { id: "raw-control", level: "off" } } }, by).spec).toBe("example-shop-mobile");
-      expect(() => proposeSpecChange(app, { space: "project-a", spec: "example-shop-mobile", change: { kind: "rule", reason: "x", value: { id: "raw-control", level: "off" } } }, by)).toThrow(/还没有设计规范/);
-      expect(listSpecProposals(app, { spec: "example-shop-mobile", spaces: null }).length).toBe(3);
+      expect((await proposeSpecChange(app, { space: "shop-web", change: ex({ file: "wap/src/promo.css" }) }, by)).spec).toBe("example-shop-mobile");
+      expect((await proposeSpecChange(app, { space: "shop-web", change: ex({ page: "/m/promo" }) }, by)).spec).toBe("example-shop-mobile");
+      expect((await proposeSpecChange(app, { space: "shop-web", change: ex({ file: "apps/admin/promo.css" }) }, by)).spec).toBe("example-shop");
+      expect((await proposeSpecChange(app, { space: "shop-web", spec: "example-shop-mobile", change: { kind: "rule", reason: "移动端先放宽", value: { id: "raw-control", level: "off" } } }, by)).spec).toBe("example-shop-mobile");
+      await expect(() => proposeSpecChange(app, { space: "project-a", spec: "example-shop-mobile", change: { kind: "rule", reason: "x", value: { id: "raw-control", level: "off" } } }, by)).rejects.toThrow(/还没有设计规范/);
+      expect((await listSpecProposals(app, { spec: "example-shop-mobile", spaces: null })).length).toBe(3);
     });
   });
 });

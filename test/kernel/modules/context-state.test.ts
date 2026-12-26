@@ -293,8 +293,8 @@ describe("消费者", () => {
 describe("injected()", () => {
   type SampleInput = InjectionInput<"turn"> & { localTools: boolean; text: string };
 
-  function setup() {
-    const app = testApp();
+  async function setup() {
+    const app = await testApp();
     restores.push(() => { app.db.close(); rmSync(app.home, { recursive: true, force: true }); });
     const input = (): SampleInput => ({
       slot: "turn", app, runId: null, beneficiary: "owner", spaceId: "space-a", readable: null,
@@ -311,23 +311,23 @@ describe("injected()", () => {
     return { input, render, predicate };
   }
 
-  it("种类开着：输出和以前相同", () => {
-    const { input, render, predicate } = setup();
+  it("种类开着：输出和以前相同", async () => {
+    const { input, render, predicate } = await setup();
     allOn();
-    expect(injected<"turn", SampleInput>("sample.block", input())).toBe("【示例】配送验收");
+    expect(await injected<"turn", SampleInput>("sample.block", input())).toBe("【示例】配送验收");
     expect(render).toHaveBeenCalledTimes(1);
     expect(predicate).toHaveBeenCalledTimes(1);
   });
 
-  it("种类关着：返回空串，predicate 和 renderer 都不调", () => {
-    const { input, render, predicate } = setup();
+  it("种类关着：返回空串，predicate 和 renderer 都不调", async () => {
+    const { input, render, predicate } = await setup();
     syncModules({ context: { disabled: ["sample.notes"] } });
     expect(injectionActive("sample.block")).toBe(false);
-    expect(injected<"turn", SampleInput>("sample.block", input())).toBe("");
+    expect(await injected<"turn", SampleInput>("sample.block", input())).toBe("");
     expect(render).not.toHaveBeenCalled();
     expect(predicate).not.toHaveBeenCalled();
     allOn();
-    expect(injected<"turn", SampleInput>("sample.block", input())).toBe("【示例】配送验收");
+    expect(await injected<"turn", SampleInput>("sample.block", input())).toBe("【示例】配送验收");
   });
 });
 
@@ -337,8 +337,8 @@ describe("打开数据目录", () => {
     return new App(home, config, openDatabase(home, config));
   };
 
-  it("App 构造时按配置定下快照；同一目录开两次（命令行、MCP 的入口）结果一致", () => {
-    const home = testHome();
+  it("App 构造时按配置定下快照；同一目录开两次（命令行、MCP 的入口）结果一致", async () => {
+    const home = await testHome();
     const extra = { context: { disabled: ["pages", "sample.unknown"] }, modules: { disabled: ["insights"] } };
     const first = open(home, extra);
     const state = contextState();

@@ -31,7 +31,7 @@ export async function runDesigner(app: App, o: {
       `下面这次交办编码之前先写方案（方案 ${o.design.id}）。按角色说明里“自己写方案”做：只读地调查，写事实、整体行为表、和要求不一致的地方，再逐个写决定；用 submit_design 交一次。本人确认后编码 Agent 照它实现。`,
       `## 交办的任务\n\n${o.task}`,
       before
-        ? `## 上一版（第 ${before} 版）和本人的意见\n\n按意见改出新的一版：意见没提到的决定保留它的 id 和内容；“换个思路”就重新考虑做法，不要只改措辞。\n\n${designMarkdown(app, o.design, { mode: "full" })}`
+        ? `## 上一版（第 ${before} 版）和本人的意见\n\n按意见改出新的一版：意见没提到的决定保留它的 id 和内容；“换个思路”就重新考虑做法，不要只改措辞。\n\n${await designMarkdown(app, o.design, { mode: "full" })}`
         : "",
     ].filter(Boolean).join("\n\n"),
     runId: o.run.id,
@@ -41,6 +41,6 @@ export async function runDesigner(app: App, o: {
     ...(o.resumeSessionId ? { resumeSessionId: o.resumeSessionId } : {}),
     persistSession: true,
   });
-  const after = getDesign(app, o.design.id);
+  const after = await getDesign(app, o.design.id);
   return { design: after.revision > before && after.runId === o.run.id ? after : null, text: String(res.text ?? ""), ai: res.ai, sessionId: res.sessionId };
 }

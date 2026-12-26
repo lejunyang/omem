@@ -8,8 +8,8 @@ import { doubaoAccessToken, doubaoApps, readDoubaoTokens, type DoubaoCredential 
 import { doubaoAppSource } from "./app-points.ts";
 
 /** Selection is synchronous; refreshing is deferred until the selected backend starts. */
-export function doubaoTokenSource(app: App, userId: string, profile: Pick<AgentProfile, "env">) {
-  const user = findUser(app, userId);
+export async function doubaoTokenSource(app: App, userId: string, profile: Pick<AgentProfile, "env">) {
+  const user = await findUser(app, userId);
   if (userId !== OWNER && (!activeUser(user) || user.kind !== "person")) return null;
   const wanted = profile.env.DOUBAO_APP_ID;
   if (userId === OWNER) {
@@ -20,23 +20,23 @@ export function doubaoTokenSource(app: App, userId: string, profile: Pick<AgentP
   return connectionSource(app, userId, wanted);
 }
 
-function connectionSource(app: App, userId: string, wanted?: string) {
+async function connectionSource(app: App, userId: string, wanted?: string) {
   // Every run's fallbacks ask this of the built-in Doubao profile: without a Feishu app (or with the Feishu
   // module off, app-points.ts) there is no connection to look at, and the vault is left unopened.
   const appId = doubaoAppSource()?.connectionApp(app);
   if (!appId || wanted && wanted !== appId) return null;
-  const c = findConnection(app, userId, "lark");
-  if (!c || c.status !== "active" || !usableFeatures(app, c).includes("doubao")) return null;
+  const c = await findConnection(app, userId, "lark");
+  if (!c || c.status !== "active" || !(await usableFeatures(app, c)).includes("doubao")) return null;
   return { kind: "connection" as const, appId, scope: c.scopes.join(" ") };
 }
 
-export function doubaoAuthorizationReason(app: App, userId: string) {
-  return `${findUser(app, userId)?.name ?? "访客"} 没有授权豆包云端 AI`;
+export async function doubaoAuthorizationReason(app: App, userId: string) {
+  return `${(await findUser(app, userId))?.name ?? "访客"} 没有授权豆包云端 AI`;
 }
 
 /** The cloud always runs as the run's user, including act_as(..., runAsFor: member). */
 export async function doubaoRunCredential(app: App, userId: string, profile: Pick<AgentProfile, "env">, signal?: AbortSignal): Promise<DoubaoCredential | null> {
-  let source = doubaoTokenSource(app, userId, profile);
+  let source = await doubaoTokenSource(app, userId, profile);
   if (!source) return null;
   if (source.kind === "owner") {
     const { appId } = source;
@@ -47,7 +47,7 @@ export async function doubaoRunCredential(app: App, userId: string, profile: Pic
     if (token) return { token, appId, userId, scope: source.scope };
     // A separate grant may be revoked before its advertised refresh deadline.
     signal?.throwIfAborted();
-    source = connectionSource(app, userId, appId);
+    source = await connectionSource(app, userId, appId);
     if (!source) return null;
   }
   try {

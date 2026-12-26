@@ -26,7 +26,7 @@ export function registerChatTurnTools() {
     schema: z.object({}),
     handler: async ctx => {
       const { pairToolRecord, pairProgress } = await import("../pair/pair-notes.ts");
-      return JSON.stringify(pairProgress(ctx.app, pairToolRecord(ctx)));
+      return JSON.stringify(await pairProgress(ctx.app, pairToolRecord(ctx)));
     },
   });
 
@@ -68,7 +68,7 @@ export function registerChatTurnTools() {
     schema: z.object({ run_id: z.string().optional() }),
     handler: async (ctx, a) => {
       const { frontToolRun, passToTurn } = await import("../front-desk.ts");
-      return passToTurn(ctx.app, frontToolRun(ctx), a.run_id);
+      return passToTurn(ctx.app, await frontToolRun(ctx), a.run_id);
     },
   });
 
@@ -78,7 +78,7 @@ export function registerChatTurnTools() {
     schema: z.object({ reason: z.string().trim().min(1).max(300), run_id: z.string().optional() }),
     handler: async (ctx, a) => {
       const { frontToolRun, stopWorkingTurn } = await import("../front-desk.ts");
-      return stopWorkingTurn(ctx.app, frontToolRun(ctx), a.reason, a.run_id);
+      return stopWorkingTurn(ctx.app, await frontToolRun(ctx), a.reason, a.run_id);
     },
   });
 
@@ -88,7 +88,7 @@ export function registerChatTurnTools() {
     schema: z.object({ title: z.string().trim().min(1).max(100) }),
     handler: async (ctx, a) => {
       const { frontToolRun } = await import("../front-desk.ts");
-      return (await import("../front-separate.ts")).startSeparate(ctx.app, frontToolRun(ctx), a.title);
+      return (await import("../front-separate.ts")).startSeparate(ctx.app, await frontToolRun(ctx), a.title);
     },
   });
 
@@ -98,7 +98,7 @@ export function registerChatTurnTools() {
     schema: z.object({ run_id: z.string().optional() }),
     handler: async (ctx, a) => {
       const { frontToolRun, useOwnerLogin } = await import("../front-desk.ts");
-      return useOwnerLogin(ctx.app, frontToolRun(ctx), a.run_id);
+      return useOwnerLogin(ctx.app, await frontToolRun(ctx), a.run_id);
     },
   });
 
@@ -108,7 +108,7 @@ export function registerChatTurnTools() {
     schema: z.object({}),
     handler: async (ctx) => {
       const { frontToolRun, handToAssistant } = await import("../front-desk.ts");
-      return handToAssistant(ctx.app, frontToolRun(ctx));
+      return handToAssistant(ctx.app, await frontToolRun(ctx));
     },
   });
 
@@ -119,12 +119,12 @@ export function registerChatTurnTools() {
     write: true,
     schema: z.object({ run_id: z.string(), label: z.enum(["resolved", "next", "supplement", "corrected", "taken_over", "unrelated"]), why: z.string().trim().min(2).max(400) }),
     handler: async (ctx, a) => {
-      const r = getRun(ctx.app, a.run_id);
-      const allowed = scopeFor(ctx.app, ctx.userId, ctx.spaces);
+      const r = await getRun(ctx.app, a.run_id);
+      const allowed = await scopeFor(ctx.app, ctx.userId, ctx.spaces);
       if (r.spaceId && allowed && !allowed.includes(r.spaceId)) throw new HttpError(403, "不能访问该运行的空间");
       if (ctx.userId !== OWNER) throw new HttpError(403, "只有本人这边的运行能改判回复的结果");
       const { REPLY_LABELS, reviseReply } = await import("../reply-outcomes.ts");
-      const o = reviseReply(ctx.app, a.run_id, a.label, ctx.actor === "user" ? "本人" : ctx.agentProfile ?? "Agent", a.why);
+      const o = await reviseReply(ctx.app, a.run_id, a.label, ctx.actor === "user" ? "本人" : ctx.agentProfile ?? "Agent", a.why);
       return `已改判：${REPLY_LABELS[o.label!]}${o.first ? `（原先标的是 ${REPLY_LABELS[o.first.label]}）` : ""}`;
     },
   });
@@ -138,10 +138,10 @@ export function registerTakeOverRunTool() {
     write: true,
     schema: z.object({ run_id: z.string() }),
     handler: async (ctx, a) => {
-      const r = getRun(ctx.app, a.run_id);
-      const allowed = scopeFor(ctx.app, ctx.userId, ctx.spaces);
+      const r = await getRun(ctx.app, a.run_id);
+      const allowed = await scopeFor(ctx.app, ctx.userId, ctx.spaces);
       if (r.spaceId && allowed && !allowed.includes(r.spaceId)) throw new HttpError(403, "不能访问该运行的空间");
-      if ((r.spaceId && ctx.writable && !ctx.writable.includes(r.spaceId)) || !canAccessRun(ctx.app, ctx.userId, r.id, "runs.operate")) throw new HttpError(403, "不能操作这个运行");
+      if ((r.spaceId && ctx.writable && !ctx.writable.includes(r.spaceId)) || !await canAccessRun(ctx.app, ctx.userId, r.id, "runs.operate")) throw new HttpError(403, "不能操作这个运行");
       const { takeOverRun } = await import("../awareness.ts");
       return takeOverRun(ctx.app, { runId: ctx.runId, userId: ctx.userId }, a.run_id);
     },

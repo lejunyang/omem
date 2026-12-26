@@ -81,11 +81,11 @@ export function requireHistoryAware(app: App, parts: readonly string[] | undefin
 }
 
 /** How this device's library stands, for the one about to rewrite the history of its own (`omem erase-history` asks every device). */
-export function historyState(app: App) {
+export async function historyState(app: App) {
   return {
     head: headCommit(app.libraryDir),
     rewritings: rewritings(app.libraryDir).map((r) => r.id),
-    erasures: Object.fromEntries(all<{ id: string; status: string }>(app.db, "select id, status from erasures").map((e) => [e.id, e.status])),
+    erasures: Object.fromEntries((await all<{ id: string; status: string }>(app.db, "select id, status from erasures")).map((e) => [e.id, e.status])),
   };
 }
-export type HistoryState = ReturnType<typeof historyState>;
+export type HistoryState = Awaited<ReturnType<typeof historyState>>;

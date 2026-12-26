@@ -10,12 +10,12 @@ import { run } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { testApp } from "../../../helpers.ts";
 
-const apps: ReturnType<typeof testApp>[] = [];
+const apps: Awaited<ReturnType<typeof testApp>>[] = [];
 afterEach(() => {
   for (const a of apps.splice(0)) a.db.close();
 });
-const fresh = () => {
-  const app = testApp();
+const fresh = async () => {
+  const app = await testApp();
   apps.push(app);
   return app;
 };
@@ -30,12 +30,12 @@ const look = (names: Record<string, string | null> = {}) => ({
 
 describe("feishu bot message content", () => {
   it("names a shared group and says whether its messages are already captured", async () => {
-    const app = fresh();
+    const app = await fresh();
     const content = JSON.stringify({ chat_id: "oc_project" });
     const before = await describeLarkContent(app, { messageId: "om_1", type: "share_chat", content }, look({ oc_project: "项目 A 发布群" }));
     expect(before).toMatch(/「项目 A 发布群」chat_id=oc_project/);
     expect(before).toMatch(/set_lark_subscription/);
-    const src = upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_project", title: "项目 A 发布群", text: "[2026-10-19 10:00] 小王: 明天发版 (om_a)" });
+    const src = await upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_project", title: "项目 A 发布群", text: "[2026-10-19 10:00] 小王: 明天发版 (om_a)" });
     const after = await describeLarkContent(app, { messageId: "om_1", type: "share_chat", content }, look({ oc_project: "项目 A 发布群" }));
     expect(after).toContain(`(src:${src.id})`);
     // Unreadable group: still the id, never a bare placeholder.
@@ -43,7 +43,7 @@ describe("feishu bot message content", () => {
   });
 
   it("reads merged forwards, contact cards and quoted cards", async () => {
-    const app = fresh();
+    const app = await fresh();
     expect(await describeLarkContent(app, { messageId: "om_3", type: "merge_forward", content: "{}" }, look())).toBe("[合并转发] 2 条\n- 小王: 接口周三给\n- 小张: 收到");
     expect(await describeLarkContent(app, { messageId: "om_4", type: "share_user", content: JSON.stringify({ user_id: "ou_w" }) }, look())).toBe("[分享名片] 小王");
     const card = JSON.stringify({ title: null, elements: [[{ tag: "img", image_key: "img_1" }, { tag: "text", text: "请升级至最新版本客户端，以查看内容" }]] });
@@ -51,28 +51,28 @@ describe("feishu bot message content", () => {
     expect(messageText(JSON.stringify({ header: { title: { content: "周报" } }, elements: [{ tag: "markdown", content: "本周完成 3 项" }] }), "interactive")).toBe("[卡片] 周报 本周完成 3 项");
   });
 
-  it("handles a redelivered event once, also after a restart", () => {
-    const app = fresh();
-    expect(firstDelivery(app, "om_x")).toBe(true);
-    expect(firstDelivery(app, "om_x")).toBe(false);
-    expect(firstDelivery(app, "om_y")).toBe(true);
+  it("handles a redelivered event once, also after a restart", async () => {
+    const app = await fresh();
+    expect(await firstDelivery(app, "om_x")).toBe(true);
+    expect(await firstDelivery(app, "om_x")).toBe(false);
+    expect(await firstDelivery(app, "om_y")).toBe(true);
   });
 });
 
 describe("reference excerpts", () => {
-  it("shows what the cited lines say instead of 原文1/原文2", () => {
-    const app = fresh();
-    const chat = upsertSource(app, {
+  it("shows what the cited lines say instead of 原文1/原文2", async () => {
+    const app = await fresh();
+    const chat = await upsertSource(app, {
       spaceId: "personal",
       kind: "chat",
       uri: "lark:oc_p2p",
       title: "与 小王 的私聊",
       text: ["[2026-10-19 07:00] 小王: 你在吗 (om_1)", "[2026-10-19 07:02] 小王: 整理一份《差旅报销制度》的说明 ⏎ a. 适用范围 (om_2)"].join("\n"),
     });
-    const doc = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "https://example.com/plan", title: "发布计划", text: "第一行\n周五发版" });
-    expect(refExcerpt(app, `src:${chat.id}#L2-L2`, undefined, "owner")).toMatchObject({ title: "与 小王 的私聊", text: "小王: 整理一份《差旅报销制度》的说明 a. 适用范围" });
-    expect(refExcerpt(app, "src:missing#L1", undefined, "owner")).toBeNull();
-    const md = notificationOrigins(app, [`src:${doc.id}#L2-L2`, `src:${chat.id}#L1-L1`, `src:${chat.id}#L2-L2`], "owner");
+    const doc = await upsertSource(app, { spaceId: "personal", kind: "doc", uri: "https://example.com/plan", title: "发布计划", text: "第一行\n周五发版" });
+    expect(await refExcerpt(app, `src:${chat.id}#L2-L2`, undefined, "owner")).toMatchObject({ title: "与 小王 的私聊", text: "小王: 整理一份《差旅报销制度》的说明 a. 适用范围" });
+    expect(await refExcerpt(app, "src:missing#L1", undefined, "owner")).toBeNull();
+    const md = await notificationOrigins(app, [`src:${doc.id}#L2-L2`, `src:${chat.id}#L1-L1`, `src:${chat.id}#L2-L2`], "owner");
     // One link per final URL, labelled with the title, followed by the excerpts.
     expect(md).toContain("- [发布计划](https://example.com/plan)：「周五发版」");
     expect(md.match(/applink\.feishu\.cn/g)).toHaveLength(1);
@@ -83,13 +83,13 @@ describe("reference excerpts", () => {
 
 describe("read_source for msg: and mem: refs", () => {
   it("用飞书消息 id 定位到有权限的聊天副本和行", async () => {
-    const app = fresh();
-    createSpace(app, { id: "project", name: "项目 A" });
-    const primary = upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_demo", title: "原会话", text: "早先的讨论\n私有副本" });
-    const copy = upsertSource(app, { spaceId: "project", kind: "chat", uri: "lark:oc_demo", title: "项目群", text: "项目会话\n另一个讨论\n验收结果已通过\n后续讨论" });
+    const app = await fresh();
+    await createSpace(app, { id: "project", name: "项目 A" });
+    const primary = await upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_demo", title: "原会话", text: "早先的讨论\n私有副本" });
+    const copy = await upsertSource(app, { spaceId: "project", kind: "chat", uri: "lark:oc_demo", title: "项目群", text: "项目会话\n另一个讨论\n验收结果已通过\n后续讨论" });
     const messageId = "om_example";
-    run(app.db, "insert into lark_messages(message_id,chat_id,create_ms,source_id,line) values(?,?,?,?,?)", messageId, "oc_demo", 1, primary.id, 2);
-    run(app.db, "insert into lark_message_lines(source_id,message_id,line) values(?,?,?)", copy.id, messageId, 3);
+    await run(app.db, "insert into lark_messages(message_id,chat_id,create_ms,source_id,line) values(?,?,?,?,?)", messageId, "oc_demo", 1, primary.id, 2);
+    await run(app.db, "insert into lark_message_lines(source_id,message_id,line) values(?,?,?)", copy.id, messageId, 3);
     const ctx: ToolContext = { app, runId: null, spaceId: "project", spaces: ["project"], tools: null, actor: "agent", userId: "owner" };
     const r = await callTool(ctx, "read_source", { source: `msg:${messageId}` });
     expect(r.isError).toBe(false);
@@ -101,11 +101,11 @@ describe("read_source for msg: and mem: refs", () => {
   });
 
   it("reads conversation messages and memories instead of looking them up as sources", async () => {
-    const app = testApp();
+    const app = await testApp();
     apps.push(app);
-    const thread = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
-    const id = addMessage(app, thread.id, "user", "用 osdk 下的 lark-cli，不要 .ai-devbox 的", null, {});
-    const mem = remember(app, { spaceId: "personal", kind: "fact", content: "lark-cli 用 osdk 的", sourceRefs: [`msg:${id}`] });
+    const thread = await createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
+    const id = await addMessage(app, thread.id, "user", "用 osdk 下的 lark-cli，不要 .ai-devbox 的", null, {});
+    const mem = await remember(app, { spaceId: "personal", kind: "fact", content: "lark-cli 用 osdk 的", sourceRefs: [`msg:${id}`] });
     const ctx: ToolContext = { app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", userId: "owner" };
     expect((await callTool(ctx, "read_source", { source: `msg:${id}` })).text).toContain("用 osdk 下的 lark-cli");
     expect((await callTool(ctx, "read_source", { source: id })).text).toContain("用 osdk 下的 lark-cli"); // bare msg id also works

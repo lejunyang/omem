@@ -11,35 +11,35 @@ import { testApp } from "../../helpers.ts";
 afterEach(() => vi.useRealTimers());
 const hello = (session = randomUUID(), fileName = "退款改造") => ({ session, fileKey: "FILEKEY1", fileName, page: { id: "0:1", name: "页面 1" }, version: "0.1.0" });
 
-it("配对码只能用一次，十分钟过期，令牌只存哈希，作废后失效", () => {
-  const app = testApp();
-  const { code } = createPairingCode(app, "owner", "我的电脑");
+it("配对码只能用一次，十分钟过期，令牌只存哈希，作废后失效", async () => {
+  const app = await testApp();
+  const { code } = await createPairingCode(app, "owner", "我的电脑");
   expect(code).toMatch(/^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
-  const r = redeemPairingCode(app, code.toLowerCase().replace("-", " "));
+  const r = await redeemPairingCode(app, code.toLowerCase().replace("-", " "));
   expect(r.token.startsWith("ofp_")).toBe(true);
-  expect(() => redeemPairingCode(app, code)).toThrow("用过");
-  const rows = all<{ token_hash: string; code_hash: string | null }>(app.db, "select token_hash, code_hash from uidesign_figma_plugins");
+  await expect(() => redeemPairingCode(app, code)).rejects.toThrow("用过");
+  const rows = await all<{ token_hash: string; code_hash: string | null }>(app.db, "select token_hash, code_hash from uidesign_figma_plugins");
   expect(rows).toHaveLength(1);
   expect(rows[0].token_hash).not.toContain(r.token);
   expect(rows[0].code_hash).toBeNull();
-  expect(pairingForToken(app, r.token)).toEqual({ pairingId: r.pairingId, userId: "owner" });
-  expect(listPairings(app, "owner").map((p) => p.label)).toEqual(["我的电脑"]);
+  expect(await pairingForToken(app, r.token)).toEqual({ pairingId: r.pairingId, userId: "owner" });
+  expect((await listPairings(app, "owner")).map((p) => p.label)).toEqual(["我的电脑"]);
   // Another person cannot revoke it.
-  createUser(app, { name: "小王", id: "wang" });
-  expect(() => revokePairing(app, "wang", r.pairingId)).toThrow("没有这个配对");
-  revokePairing(app, "owner", r.pairingId);
-  expect(pairingForToken(app, r.token)).toBeNull();
-  expect(listPairings(app, "owner")).toEqual([]);
+  await createUser(app, { name: "小王", id: "wang" });
+  await expect(() => revokePairing(app, "wang", r.pairingId)).rejects.toThrow("没有这个配对");
+  await revokePairing(app, "owner", r.pairingId);
+  expect(await pairingForToken(app, r.token)).toBeNull();
+  expect(await listPairings(app, "owner")).toEqual([]);
 
   vi.useFakeTimers({ now: Date.now() });
-  const late = createPairingCode(app, "owner");
+  const late = await createPairingCode(app, "owner");
   vi.setSystemTime(Date.now() + 11 * 60_000);
-  expect(() => redeemPairingCode(app, late.code)).toThrow("过期");
+  await expect(() => redeemPairingCode(app, late.code)).rejects.toThrow("过期");
 });
 
 it("任务只发给配对的那个人的插件，结果只有收到任务的插件能交", async () => {
-  const app = testApp();
-  createUser(app, { name: "小王", id: "wang" });
+  const app = await testApp();
+  await createUser(app, { name: "小王", id: "wang" });
   const ch = figmaPluginChannel(app);
   const mine = { pairingId: "p-owner", userId: "owner" }, his = { pairingId: "p-wang", userId: "wang" };
   const s1 = randomUUID(), s2 = randomUUID();
@@ -62,7 +62,7 @@ it("任务只发给配对的那个人的插件，结果只有收到任务的插�
 });
 
 it("插件没开着时立刻说明，开着但不回音时超时并通知插件丢弃", async () => {
-  const app = testApp();
+  const app = await testApp();
   const ch = figmaPluginChannel(app);
   const at = Date.now();
   expect(await ch.send({ userId: "owner", runId: null, kind: "selection", args: {}, title: "读选中", timeoutMs: 60_000 })).toMatchObject({ ok: false, error: expect.stringContaining("Figma 插件没开着") });
@@ -82,17 +82,17 @@ it("插件没开着时立刻说明，开着但不回音时超时并通知插件�
 });
 
 it("运行结束时取消它的任务", async () => {
-  const app = testApp();
+  const app = await testApp();
   const ch = figmaPluginChannel(app);
   const who = { pairingId: "p1", userId: "owner" }, s = randomUUID();
   ch.hello(who, hello(s));
   const pending = ch.send({ userId: "owner", runId: "r1", kind: "annotate", args: {}, title: "标注", timeoutMs: 60_000 });
-  app.emit({ type: "run", runId: "r1", status: "cancelled" } as never);
+  await app.emit({ type: "run", runId: "r1", status: "cancelled" } as never);
   expect(await pending).toMatchObject({ ok: false });
 });
 
 it("通道接口只认插件令牌：不认本机来源、登录会话和 API 令牌，跨域头只在这几个接口上", async () => {
-  const app = testApp();
+  const app = await testApp();
   const server = await startServer(app, { port: 0, quiet: true });
   try {
     const session = randomUUID();
@@ -104,13 +104,13 @@ it("通道接口只认插件令牌：不认本机来源、登录会话和 API �
     const bare = await call("/api/uidesign/figma-plugin/hello", { payload: hello(session), cookie: "omem_sid=whatever" });
     expect(bare.statusCode).toBe(401);
     expect(bare.headers["access-control-allow-origin"]).toBe("*");
-    expect((await call("/api/uidesign/figma-plugin/hello", { payload: hello(session), token: createApiToken(app, "owner") })).statusCode).toBe(401);
+    expect((await call("/api/uidesign/figma-plugin/hello", { payload: hello(session), token: await createApiToken(app, "owner") })).statusCode).toBe(401);
     const pre = await call("/api/uidesign/figma-plugin/poll", { method: "OPTIONS" });
     expect(pre.statusCode).toBe(204);
     expect(pre.headers["access-control-allow-headers"]).toContain("authorization");
 
     // The account page makes a code (as a logged-in person); the plugin trades it.
-    const owner = createApiToken(app, "owner");
+    const owner = await createApiToken(app, "owner");
     const made = await server.inject({ method: "POST", url: "/api/uidesign/figma-plugin/codes", payload: {}, headers: { authorization: `Bearer ${owner}` } });
     expect(made.statusCode).toBe(200);
     expect(made.headers["access-control-allow-origin"]).toBeUndefined();
@@ -126,8 +126,8 @@ it("通道接口只认插件令牌：不认本机来源、登录会话和 API �
     expect(await task).toEqual({ ok: true, result: { a: 1 } });
 
     // A member pairs their own; the list is per person.
-    createUser(app, { name: "小王", id: "wang" });
-    const wang = createApiToken(app, "wang");
+    await createUser(app, { name: "小王", id: "wang" });
+    const wang = await createApiToken(app, "wang");
     const list = (t: string) => server.inject({ method: "GET", url: "/api/uidesign/figma-plugin/pairings", headers: { authorization: `Bearer ${t}` } });
     expect((await server.inject({ method: "POST", url: "/api/uidesign/figma-plugin/codes", payload: {}, headers: { authorization: `Bearer ${wang}` } })).statusCode).toBe(200);
     expect((await list(wang)).json().pairings).toEqual([]);
@@ -149,12 +149,12 @@ it("通道接口只认插件令牌：不认本机来源、登录会话和 API �
   } finally { await server.close(); }
 });
 
-it("停用的人的插件令牌失效", () => {
-  const app = testApp();
-  createUser(app, { name: "小林", id: "lin" });
-  const { code } = createPairingCode(app, "lin");
-  const { token } = redeemPairingCode(app, code);
-  expect(pairingForToken(app, token)?.userId).toBe("lin");
-  run(app.db, "update users set disabled_at = ? where id = 'lin'", new Date().toISOString());
-  expect(pairingForToken(app, token)).toBeNull();
+it("停用的人的插件令牌失效", async () => {
+  const app = await testApp();
+  await createUser(app, { name: "小林", id: "lin" });
+  const { code } = await createPairingCode(app, "lin");
+  const { token } = await redeemPairingCode(app, code);
+  expect((await pairingForToken(app, token))?.userId).toBe("lin");
+  await run(app.db, "update users set disabled_at = ? where id = 'lin'", new Date().toISOString());
+  expect(await pairingForToken(app, token)).toBeNull();
 });

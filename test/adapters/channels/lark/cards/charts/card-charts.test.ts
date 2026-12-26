@@ -26,21 +26,21 @@ describe("charts in a Feishu card", () => {
     expect(asPicture(chart({ partial: "截至 12:00", marks: [{ at: days[13], text: "公告" }] }))).toBe(true);
   });
 
-  it("a day that is not over leaves the line and is said underneath", () => {
-    const app = testApp(), c = chart({ partial: "截至 12:00", marks: [{ at: days[5], text: "上线" }] }), spec = chartSpec(c) as Record<string, any>;
+  it("a day that is not over leaves the line and is said underneath", async () => {
+    const app = await testApp(), c = chart({ partial: "截至 12:00", marks: [{ at: days[5], text: "上线" }] }), spec = chartSpec(c) as Record<string, any>;
     expect(spec.data.values).toHaveLength(26);
     expect(spec.markLine[0]).toMatchObject({ x: "3/6", label: { text: "3/6 上线" } });
-    const text = JSON.stringify(elements(viewCard(app, { id: "uv1", title: "周报", components: [c] }))).replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)));
+    const text = JSON.stringify(elements(await viewCard(app, { id: "uv1", title: "周报", components: [c] }))).replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)));
     expect(text).toContain("3/14 截至 12:00：旧页面 250 人，新页面 685 人");
   });
 
   it("uploads the picture in place of the chart, and falls back to the component with the marks in words", async () => {
-    const app = testApp(), c = crowded(), sent: Buffer[] = [];
+    const app = await testApp(), c = crowded(), sent: Buffer[] = [];
     setLarkBotClient("main", { im: { image: { create: async ({ data }: { data: { image: Buffer } }) => (sent.push(data.image), { image_key: "img_chart" }) } } } as never);
     const view = [...Array.from({ length: 5 }, () => chart()), c], images = await cardImages(view, null, app);
     expect(images.get(chartKey(c))).toEqual({ key: "img_chart" });
     expect(sent).toHaveLength(1);
-    const drawn = elements(viewCard(app, { id: "uv2", title: "周报", components: view }, images));
+    const drawn = elements(await viewCard(app, { id: "uv2", title: "周报", components: view }, images));
     expect(drawn.filter((e) => e.tag === "chart")).toHaveLength(5);
     expect(JSON.stringify(drawn)).toContain("img_chart");
     // The picture is not one of the five charts a card takes.
@@ -48,7 +48,7 @@ describe("charts in a Feishu card", () => {
 
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.mocked(render.toPng).mockRejectedValueOnce(new Error("没有中文字体"));
-    const none = await cardImages([c], null, app), plain = elements(viewCard(app, { id: "uv3", title: "周报", components: [c] }, none));
+    const none = await cardImages([c], null, app), plain = elements(await viewCard(app, { id: "uv3", title: "周报", components: [c] }, none));
     expect(none.size).toBe(0);
     expect(plain.filter((e) => e.tag === "chart")).toHaveLength(1);
     expect(plain.find((e) => e.tag === "chart")!.chart_spec.markLine).toBeUndefined();

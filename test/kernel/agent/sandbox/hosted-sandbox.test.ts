@@ -13,7 +13,7 @@ import { agentProfileSchema } from "../../../../src/core/config.ts";
 import { all } from "../../../../src/core/db.ts";
 import { testApp } from "../../../helpers.ts";
 
-const wait = (check: () => void) => vi.waitFor(check, { interval: 30, timeout: 10000 });
+const wait = (check: () => unknown) => vi.waitFor(check, { interval: 30, timeout: 10000 });
 const mounted = (dir: string) => readFileSync("/proc/self/mountinfo", "utf8").split("\n").some(line => line.split(" ")[4] === dir);
 
 // The last case keeps the data directory inside HOME (a common install): the views must then stay out of HOME,
@@ -25,14 +25,14 @@ for (const [ending, inside] of [["接回后退出", false], ["断线期间退出
     mkdirSync(home);
     mkdirSync(cwd);
     vi.stubEnv("HOME", home);
-    const first = testApp(inside ? join(home, ".omem") : join(root, "data"));
+    const first = await testApp(inside ? join(home, ".omem") : join(root, "data"));
     let second: typeof first | undefined;
     const profile = agentProfileSchema.parse({ id: "fixture", command: "/bin/sh", transport: "acp" });
     first.config.agents.restartHold.enabled = true;
     first.config.agents.ownSandbox.mode = "require";
-    const run = createRun(first, { userId: "owner", kind: "code", spaceId: "personal", title: "沙箱交接" });
+    const run = await createRun(first, { userId: "owner", kind: "code", spaceId: "personal", title: "沙箱交接" });
     const slot = { runId: run.id, slot: "fixture" };
-    const { box, note } = ownRun(first, profile, cwd, false, run.id);
+    const { box, note } = await ownRun(first, profile, cwd, false, run.id);
     const host = hostPlan(first, profile, { host: slot, ownSandbox: box })!;
     const dir = join(hostedSandboxRoot(first.home), host.id + ".sandbox");
     expect(dir.startsWith(home + "/")).toBe(false);
@@ -57,7 +57,7 @@ for (const [ending, inside] of [["接回后退出", false], ["断线期间退出
         echo '{"jsonrpc":"2.0","id":1,"result":{"stopReason":"end_turn"}}'
       `, "sh", source], { cwd, ownSandbox: box, host }) as unknown as HostedChild;
       await child.ready;
-      recordHost(first, child, slot, { profileId: profile.id, cwd, sessionId: "fixture", agent: "sh", caps: {}, system: false, resumed: false });
+      await recordHost(first, child, slot, { profileId: profile.id, cwd, sessionId: "fixture", agent: "sh", caps: {}, system: false, resumed: false });
       child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "session/prompt", params: { sessionId: "fixture" } }) + "\n");
       await wait(() => expect(existsSync(join(cwd, "ready"))).toBe(true));
       const layer = JSON.parse(readFileSync(join(dir, "layer.json"), "utf8")).run as string;
@@ -73,7 +73,7 @@ for (const [ending, inside] of [["接回后退出", false], ["断线期间退出
       const other = openHomeLayer(box!.homeStore!, [], []);
       writeFileSync(join(other.overlay.upper, "sibling"), "另一个运行");
       other.close();
-      second = testApp(first.home);
+      second = await testApp(first.home);
       await sweepAgentHosts(second);
       expect(existsSync(layer)).toBe(true);
       expect(mounted(view)).toBe(true);
@@ -107,7 +107,7 @@ for (const [ending, inside] of [["接回后退出", false], ["断线期间退出
       const next = launch("/bin/sh", ["-ec", 'test -f "$HOME/sibling"; ' + expected], { cwd, ownSandbox: box });
       expect((await once(next, "close"))[0]).toBe(0);
       if (ending !== "宿主被强杀") {
-        await wait(() => expect(all(second!.db, "select data from run_events where run_id = ? and type = 'status'", run.id))
+        await wait(async () => expect(await all(second!.db, "select data from run_events where run_id = ? and type = 'status'", run.id))
           .toContainEqual({ data: JSON.stringify({ text: "同一身份有并发 HOME 修改，重叠路径采用后结束运行的改动。" }) }));
       }
     } finally {

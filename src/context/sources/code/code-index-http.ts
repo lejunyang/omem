@@ -1,3 +1,4 @@
+import { dbTurn } from "../../../core/db.ts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { resolveAuth } from "../../../kernel/identity/http.ts";
@@ -28,32 +29,32 @@ export function registerCodeIndexRoutes(server: FastifyInstance, app: App, who: 
     if (who(req) !== OWNER) throw new HttpError(403, "只有 omem 的主人能改代码索引的方式");
     const id = (req.params as { id: string }).id;
     const b = parse(z.object({ mode: z.enum(["baseline", "directory"]).optional(), ref: refName.optional(), branches: z.array(refName.min(1)).max(20).optional() }), req.body);
-    const s = getSpace(app, id);
+    const s = await getSpace(app, id);
     if (!s.rootPath || !git(s.rootPath, ["rev-parse", "--git-dir"]).ok) throw new HttpError(400, `空间 ${id} 没有关联 Git 仓库`);
     if (b.ref && !resolveRef(s.rootPath, b.ref)) throw new HttpError(400, `仓库里没有 ${b.ref}（远端新建的分支先“立即同步”拉取一次）`);
     const before = codeIndexConfig(s);
     const next: CodeIndexConfig = { ...before, ...(b.mode ? { mode: b.mode } : {}), ...(b.ref !== undefined ? { ref: b.ref } : {}), ...(b.branches ? { branches: [...new Set(b.branches)] } : {}) };
-    updateSpace(app, id, { settings: { ...getSpace(app, id).settings, codeIndex: next } });
+    await updateSpace(app, id, { settings: { ...(await getSpace(app, id)).settings, codeIndex: next } });
     // A different baseline (or a switch between baseline and directory) is read now; followed branches on the next refresh.
     const moved = (next.mode ?? null) !== (before.mode ?? null) || (next.ref ?? "") !== (before.ref ?? "");
     const added = (next.branches ?? []).some((x) => !(before.branches ?? []).includes(x));
-    if (moved || added) void refreshRepoSpaces(app, { userId: who(req), spaces: [id], force: moved }).catch((e) => console.warn(`[omem] 同步 ${id} 失败：${(e as Error).message}`));
+    if (moved || added) void dbTurn(() => refreshRepoSpaces(app, { userId: who(req), spaces: [id], force: moved })).catch((e) => console.warn(`[omem] 同步 ${id} 失败：${(e as Error).message}`));
     return codeIndexView(app, id);
   });
 
   // “立即同步”: fetch now (waited for, so the page can say what happened), then read what moved.
   server.post("/api/spaces/:id/code-index/refresh", async (req) => {
     const id = (req.params as { id: string }).id;
-    getSpace(app, id);
+    await getSpace(app, id);
     const r = await refreshRepoSpaces(app, { userId: who(req), spaces: [id], force: true });
-    return { ...codeIndexView(app, id), report: r.spaces[0] ?? null };
+    return { ...await codeIndexView(app, id), report: r.spaces[0] ?? null };
   });
 
   // The token another system uses for change notifications: made, shown once, revoked by the owner.
-  server.get("/api/code-index/hook", async () => ({ token: hookTokenInfo(app) }));
-  server.post("/api/code-index/hook", async () => ({ token: createHookToken(app) }));
+  server.get("/api/code-index/hook", async () => ({ token: await hookTokenInfo(app) }));
+  server.post("/api/code-index/hook", async () => ({ token: await createHookToken(app) }));
   server.delete("/api/code-index/hook", async () => {
-    revokeHookToken(app);
+    await revokeHookToken(app);
     return { ok: true };
   });
 
@@ -65,15 +66,15 @@ export function registerCodeIndexRoutes(server: FastifyInstance, app: App, who: 
   server.post("/api/code-index/notify", async (req, reply) => {
     const header = req.headers.authorization?.startsWith("Bearer ") ? req.headers.authorization.slice(7) : "";
     const token = header || String(req.headers["x-omem-token"] ?? "") || String((req.query as { token?: string })?.token ?? "");
-    const owner = () => {
-      const a = resolveAuth(app, req);
+    const owner = async () => {
+      const a = await resolveAuth(app, req);
       return a?.userId === OWNER && !a.restricted;
     };
-    if (!(token && checkHookToken(app, token)) && !owner()) return reply.status(401).send({ error: token ? "令牌无效（在 设置 → 空间 的代码索引里重新生成）" : "需要令牌：Authorization: Bearer <令牌>" });
+    if (!(token && await checkHookToken(app, token)) && !await owner()) return reply.status(401).send({ error: token ? "令牌无效（在 设置 → 空间 的代码索引里重新生成）" : "需要令牌：Authorization: Bearer <令牌>" });
     const fields = z.object({ repo: z.string().max(500).optional(), space: z.string().max(100).optional(), branch: z.string().max(200).optional(), ref: z.string().max(250).optional() });
     const b = { ...parse(fields, req.query ?? {}), ...parse(fields, typeof req.body === "object" ? req.body : {}) };
     const branch = b.branch ?? (b.ref?.startsWith("refs/heads/") ? b.ref.slice(11) : undefined);
-    const r = notifyCodeChange(app, { repo: b.repo, space: b.space, branch });
+    const r = await notifyCodeChange(app, { repo: b.repo, space: b.space, branch });
     return reply.status(r.queued ? 202 : 200).send(r.queued ? r : { ...r, note: "没有对应的仓库空间（仓库地址按 git remote 比对，或直接给 space）" });
   });
 }

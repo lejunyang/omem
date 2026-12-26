@@ -23,7 +23,7 @@ async function mounts(app: App, name: string): Promise<Mount[]> {
   const result: Mount[] = [];
   let after = "";
   for (;;) {
-    const batch = all<Mount>(app.db, "select id,settings from spaces where id > ? order by id limit 200", after);
+    const batch = await all<Mount>(app.db, "select id,settings from spaces where id > ? order by id limit 200", after);
     for (const row of batch) if (spaceSkillNames(JSON.parse(row.settings)).includes(name)) result.push(row);
     if (batch.length < 200) return result;
     after = batch[batch.length - 1].id;
@@ -38,32 +38,33 @@ function skillSnapshot(app: App, name: string) {
   return { name, description: skill.description, body: skill.body, sourceVersion: sha256(stableJson(hashes)) };
 }
 
-function visible(app: App, proposal: Proposal, caller: ProposalCaller, managers = decisionMakers(app, decision)) {
+async function visible(app: App, proposal: Proposal, caller: ProposalCaller, managersGiven?: Awaited<ReturnType<typeof decisionMakers>>) {
+  const managers = managersGiven === undefined ? await decisionMakers(app, decision) : managersGiven;
   return proposal.origin.userId === caller.userId ||
     (managers.includes(caller.userId) && changeSchema.parse(proposal.change).reviewers.includes(caller.userId));
 }
 
-function read(app: App, id: string, caller: ProposalCaller) {
-  const proposal = readProposal(app.db, { kind: "skill.publish", id });
+async function read(app: App, id: string, caller: ProposalCaller) {
+  const proposal = await readProposal(app.db, { kind: "skill.publish", id });
   if (!proposal) throw new HttpError(404, "没有这份技能发布提议");
-  if (!visible(app, proposal, caller)) throw new HttpError(403, "你不能查看这份技能发布提议");
+  if (!await visible(app, proposal, caller)) throw new HttpError(403, "你不能查看这份技能发布提议");
   return proposal;
 }
 
-function current(app: App, proposal: Proposal, caller: ProposalCaller) {
+async function current(app: App, proposal: Proposal, caller: ProposalCaller) {
   if (proposal.ref.kind !== "skill.publish") throw new HttpError(400, "技能提议种类不匹配");
-  const stored = read(app, proposal.ref.id, caller);
+  const stored = await read(app, proposal.ref.id, caller);
   if (stored.version !== proposal.version) throw new HttpError(409, "技能发布提议已变化，请重新打开");
   if (stored.state !== "pending") throw new HttpError(409, "这份技能发布提议已经处理过");
   if (stored.expiresAt && Date.parse(stored.expiresAt) <= Date.now()) throw new HttpError(409, "技能发布提议已到期");
   const change = changeSchema.parse(stored.change);
-  if (!decisionMakers(app, decision).includes(caller.userId) || !change.reviewers.includes(caller.userId))
+  if (!(await decisionMakers(app, decision)).includes(caller.userId) || !change.reviewers.includes(caller.userId))
     throw new HttpError(403, "你不在这份技能发布提议的决定名单里，或管理权限已失效");
   return { stored, change };
 }
 
 async function checked(app: App, proposal: Proposal, caller: ProposalCaller) {
-  const value = current(app, proposal, caller);
+  const value = await current(app, proposal, caller);
   const snapshot = skillSnapshot(app, value.change.name);
   const attached = await mounts(app, value.change.name);
   if (snapshot.sourceVersion !== value.change.sourceVersion || stableJson(attached.map(s => s.id)) !== stableJson(value.change.spaces))
@@ -75,12 +76,12 @@ async function list(app: App, query: ProposalQuery, caller: ProposalCaller) {
   // The service asks for one more than its page (at most 200) to know whether a next page exists.
   if (!Number.isInteger(query.limit) || query.limit < 1 || query.limit > 201) throw new HttpError(400, "提议每页条数须为 1–200");
   if (query.kind && query.kind !== "skill.publish") return { entries: [], next: null };
-  const managers = decisionMakers(app, decision), entries: Proposal[] = [];
+  const managers = await decisionMakers(app, decision), entries: Proposal[] = [];
   let cursor = query.cursor;
   for (;;) {
-    const page = listProposals(app.db, { ...query, kind: "skill.publish", limit: 200, cursor });
+    const page = await listProposals(app.db, { ...query, kind: "skill.publish", limit: 200, cursor });
     for (const proposal of page.entries) {
-      if (visible(app, proposal, caller, managers)) entries.push(proposal);
+      if (await visible(app, proposal, caller, managers)) entries.push(proposal);
       if (entries.length > query.limit) break;
     }
     if (entries.length > query.limit || page.next === null) break;
@@ -96,12 +97,12 @@ export const skillPublishProposalKind: ProposalKind = {
   promotions: [{ from: "space", to: "library" }], list,
   async create(app, input, caller) {
     const { spaceId, name } = inputSchema.parse(input);
-    const space = findSpace(app, spaceId);
-    if (!space || space.kind === "personal" || space.kind === "worktree" || !can(app, caller.userId, "space.read", spaceId))
+    const space = await findSpace(app, spaceId);
+    if (!space || space.kind === "personal" || space.kind === "worktree" || !await can(app, caller.userId, "space.read", spaceId))
       throw new HttpError(403, "请选择你能读的团队空间");
     if (!spaceSkillNames(space.settings).includes(name)) throw new HttpError(409, "这个技能没有限定在来源空间");
     const snapshot = skillSnapshot(app, name), attached = await mounts(app, name);
-    const reviewers = decisionMakers(app, decision);
+    const reviewers = await decisionMakers(app, decision);
     if (!reviewers.length) throw new HttpError(409, "当前没有人可以确认全库技能发布");
     const at = now();
     return insertProposal(app.db, {
@@ -113,8 +114,8 @@ export const skillPublishProposalKind: ProposalKind = {
     });
   },
   async read(app, id, caller): Promise<ProposalDetail> {
-    const proposal = read(app, id, caller), change = changeSchema.parse(proposal.change);
-    const canDecide = proposal.state === "pending" && decisionMakers(app, decision).includes(caller.userId) && change.reviewers.includes(caller.userId)
+    const proposal = await read(app, id, caller), change = changeSchema.parse(proposal.change);
+    const canDecide = proposal.state === "pending" && (await decisionMakers(app, decision)).includes(caller.userId) && change.reviewers.includes(caller.userId)
       && (proposal.expiresAt === null || Date.parse(proposal.expiresAt) > Date.now());
     return { proposal, diff: await this.preview(app, proposal), actions: canDecide ? ["adopt", "reject"] : [], originView: proposal.origin };
   },
@@ -126,19 +127,19 @@ export const skillPublishProposalKind: ProposalKind = {
   },
   async adopt(app, proposal, caller) {
     const { change, attached } = await checked(app, proposal, caller);
-    withinTx(app.db, () => {
-      current(app, proposal, caller);
+    await withinTx(app.db, async () => {
+      await current(app, proposal, caller);
       for (const mount of attached) {
-        const space = findSpace(app, mount.id)!;
-        updateSpace(app, space.id, { settings: { ...space.settings, skills: spaceSkillNames(space.settings).filter(name => name !== change.name) } });
+        const space = (await findSpace(app, mount.id))!;
+        await updateSpace(app, space.id, { settings: { ...space.settings, skills: spaceSkillNames(space.settings).filter(name => name !== change.name) } });
       }
-      updateProposalState(app.db, proposal.ref, proposal.version, { state: "applied", decided: { by: caller.userId, at: now() }, resultRefs: [`skill:${change.name}`] });
+      await updateProposalState(app.db, proposal.ref, proposal.version, { state: "applied", decided: { by: caller.userId, at: now() }, resultRefs: [`skill:${change.name}`] });
     });
     return read(app, proposal.ref.id, caller);
   },
   async reject(app, proposal, caller, _note) {
-    current(app, proposal, caller);
-    updateProposalState(app.db, proposal.ref, proposal.version, { state: "rejected", decided: { by: caller.userId, at: now() } });
+    await current(app, proposal, caller);
+    await updateProposalState(app.db, proposal.ref, proposal.version, { state: "rejected", decided: { by: caller.userId, at: now() } });
     return read(app, proposal.ref.id, caller);
   },
   summary(proposal) {

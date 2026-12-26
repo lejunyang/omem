@@ -30,17 +30,17 @@ it.skipIf(skip)('关注时间在连续同事务写入中严格增加，未来旧
     await withPostgres(tools!, async pg => {
       for (const f of ['compat', 'baseline', 'triggers']) await pg.psql(readFileSync(`schema/postgres/${f}.sql`, 'utf8'), true);
       const seed = "insert into spaces(id,name,created_at,updated_at) values('time-space','项目 A','2026-01-01','2026-01-01');insert into sources(id,space_id,kind,uri,title,hash,text,captured_at,updated_at,attention_at,attention_reason,attention_run) values('time-source','time-space','note','fixture:time','标题','','','2026-01-01','2026-01-01','2099-01-01T00:00:00.000Z','旧理由','old-run')";
-      exec(db, seed);
+      await exec(db, seed);
       await pg.psql(seed, true);
       const queries: string[] = [];
       for (const attention of ['high', 'low', 'high']) {
         const sql = `update sources set attention='${attention}' where id='time-source'`;
-        exec(db, sql);
+        await exec(db, sql);
         queries.push(sql + ";select attention_at,attention_reason,attention_run from sources where id='time-source';");
       }
       const out = await pg.psql('begin;' + queries.join('\n') + 'commit;', true);
       expect(out.stdout.trim().split('\n')).toEqual([1, 2, 3].map(n => `2099-01-01T00:00:00.00${n}Z||`));
-      expect(all(db, "select attention_at,attention_reason,attention_run from sources where id='time-source'")).toEqual([{ attention_at: '2099-01-01T00:00:00.003Z', attention_reason: '', attention_run: null }]);
+      expect(await all(db, "select attention_at,attention_reason,attention_run from sources where id='time-source'")).toEqual([{ attention_at: '2099-01-01T00:00:00.003Z', attention_reason: '', attention_run: null }]);
     });
   } finally { db.close(); }
 }, 30000);
@@ -96,18 +96,18 @@ it.skipIf(skip)('再入仅跳过当前触发器当前行；其他触发器、其
   });
   const db = openDb(':memory:');
   try {
-    expect(all(db, 'pragma recursive_triggers')[0].recursive_triggers).toBe(0);
+    expect((await all(db, 'pragma recursive_triggers'))[0].recursive_triggers).toBe(0);
     // The current SQLite switch suppresses the same trigger while it is active.
     // Enabling recursion makes equal-millisecond self-updates recurse forever.
-    exec(db, `insert into archive_rules(id,body,sync_key,sync_updated_at) values('a','"before"','explicit','2026-01-01'),('b','"before"','explicit-b','2026-01-01');
+    await exec(db, `insert into archive_rules(id,body,sync_key,sync_updated_at) values('a','"before"','explicit','2026-01-01'),('b','"before"','explicit-b','2026-01-01');
       create trigger cascade_probe after update of sync_updated_at on archive_rules when new.id='a' begin
         update archive_rules set body='"cascade"' where id='b';
       end;
       update archive_rules set body='"after"' where id='a';`);
-    expect(all(db, "select sync_updated_at from archive_rules where id='b'")).toEqual([{ sync_updated_at: '2026-01-01' }]);
+    expect(await all(db, "select sync_updated_at from archive_rules where id='b'")).toEqual([{ sync_updated_at: '2026-01-01' }]);
     sqliteFunction(db, 'strftime', {varargs:true}, () => '2026-01-01T00:00:00.001Z');
-    exec(db, "update archive_rules set sync_updated_at='2026-01-01T00:00:00.001Z';pragma recursive_triggers=on");
-    expect(() => exec(db, `update archive_rules set body='"after"'`)).toThrow(/recursion/i);
+    await exec(db, "update archive_rules set sync_updated_at='2026-01-01T00:00:00.001Z';pragma recursive_triggers=on");
+    await expect(() => exec(db, `update archive_rules set body='"after"'`)).rejects.toThrow(/recursion/i);
   } finally { db.close(); }
 }, 30000);
 
@@ -116,7 +116,7 @@ it.skipIf(skip)('13 组契约同输入双库执行：主表、派生表、返回
   await withPostgres(tools!, async pg => {
     dir = pg.dir; pid = pg.pid;
     for (const file of ['compat', 'baseline', 'triggers']) await pg.psql(readFileSync(`schema/postgres/${file}.sql`, 'utf8'), true);
-    const fresh = openDb(':memory:'); const schema = inspectSchema(fresh); fresh.close();
+    const fresh = openDb(':memory:'); const schema = await inspectSchema(fresh); fresh.close();
     const cases = triggerCases(schema);
     expect(new Set(cases.map(c => c.group)).size).toBe(13);
     for (const [index, c] of cases.entries()) {
@@ -124,7 +124,7 @@ it.skipIf(skip)('13 组契约同输入双库执行：主表、派生表、返回
       const db = openDb(':memory:');
       const folder = join(pg.dir, 'contract-' + index); mkdirSync(folder);
       try {
-        for (const sql of c.seed) exec(db, sql);
+        for (const sql of c.seed) await exec(db, sql);
         await importSnapshot(pg, db, schema, folder, new Set(schema.tables.filter(t => t.virtual).map(t => t.name)));
         const start = Date.now() - 5;
         let leftError: string | undefined, rightError: string | undefined;
@@ -135,7 +135,7 @@ it.skipIf(skip)('13 组契约同输入双库执行：主表、派生表、返回
           t.sql = t.sql.replace(/\bx'([0-9a-f]*)'/gi, (_, hex: string) => `decode('${hex}','hex')`);
           const returning = /\breturning\b/i.test(sql) || /^select/i.test(sql);
           let expected: ValueRow[] = [];
-          try { if (returning) expected = values(all(db, sql)); else exec(db, sql); }
+          try { if (returning) expected = values(await all(db, sql)); else await exec(db, sql); }
           catch (e) { leftError = sqliteErrorKind(e); }
           if (/as retained/.test(sql)) expect(expected, c.name + ' 活动节点保留授权').toEqual([{ retained: 1 }]);
           script += `\\echo CONTRACT_${id}\n` + (returning ? `with t as (${t.sql}) select coalesce(json_agg(t),'[]'::json) from t;` : t.sql + ';') + '\n';
@@ -158,10 +158,10 @@ it.skipIf(skip)('13 组契约同输入双库执行：主表、派生表、返回
         for (const table of [...affectedTables(schema, c.tables)].filter(n => schema.tables.some(t => t.name === n && !t.virtual))) await compareState(db, pg, schema, table, start, end, `${c.group} / ${c.name}`);
         if (c.group === '凭据撤销') {
           const sql = 'select id,status,root from credential_task_runs';
-          expect(compareRows(values(all(db, sql)), await pgRows(pg, sql), false), c.name + ' 递归视图').toBe('same');
+          expect(compareRows(values(await all(db, sql)), await pgRows(pg, sql), false), c.name + ' 递归视图').toBe('same');
         }
         for (const check of c.checks ?? []) {
-          expect(compareRows(values(all(db, check.sql)), check.rows, false), c.name + ' SQLite 不变量').toBe('same');
+          expect(compareRows(values(await all(db, check.sql)), check.rows, false), c.name + ' SQLite 不变量').toBe('same');
           expect(compareRows(await pgRows(pg, translate(check.sql, 'postgres', { tables: schema.tables }).sql), check.rows, false), c.name + ' PG 不变量').not.toBe('different');
         }
         await pg.psql('rollback');
@@ -178,7 +178,7 @@ async function compareState(db: Db, pg: PgInstance, schema: CheckSchema, name: s
   const table = schema.tables.find(t => t.name === name)!;
   const columns = table.rowid === 'rowid' && !table.columns.includes('rowid') ? ['rowid', ...table.columns] : table.columns;
   const sql = `select ${columns.map(quoteName).join(',')} from ${quoteName(name)}`;
-  let left = values(all(db, sql)), right = await pgRows(pg, sql);
+  let left = values(await all(db, sql)), right = await pgRows(pg, sql);
   right = right.map(row => Object.fromEntries(Object.entries(row).map(([k, v]) => [k, table.columnInfo.some(c => c.name === k && /blob/i.test(c.type)) && typeof v === 'string' ? { blob: v.slice(2) } : v])));
   const identity = table.rowid!;
   if (identityKeys[name] && identity) {

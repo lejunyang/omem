@@ -18,7 +18,7 @@ const cleanups: (() => Promise<unknown>)[] = [];
 afterEach(async () => { await releaseBackgroundSessions(); for (const f of cleanups.splice(0)) await f(); });
 
 async function setup(usage = "200,600,601", delay = "0") {
-  const app = testApp();
+  const app = await testApp();
   const log = join(app.home, "deleted.txt");
   const profile = agentProfileSchema.parse({ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "background", FAKE_USAGE: usage, FAKE_DELAY: delay, FAKE_DELETE_LOG: log } });
   app.config.agents.default = "fake";
@@ -26,7 +26,7 @@ async function setup(usage = "200,600,601", delay = "0") {
   const server = await startServer(app, { port: 0, quiet: true });
   cleanups.push(() => server.close());
   const invoke = async (extra: Partial<RoleRunInput> = {}) => {
-    const runId = extra.runId ?? createRun(app, { userId: "owner", kind: "ingest", spaceId: extra.spaceId ?? "personal", title: "测试材料整理" }).id;
+    const runId = extra.runId ?? (await createRun(app, { userId: "owner", kind: "ingest", spaceId: extra.spaceId ?? "personal", title: "测试材料整理" })).id;
     const result = await runRole(app, { role: "ingest", spaceId: "personal", task: "读取本轮材料", runId, reuseSession: true, ...extra });
     return { ...JSON.parse(result.text), runId, contextUsage: result.contextUsage } as { session: string; turn: number; prompt: string; commandResult?: string; runId: string; contextUsage?: { used: number; size: number } };
   };
@@ -38,7 +38,7 @@ describe("background sessions", () => {
   it("reuses instructions and MCP scope, attributes tools to each run, rotates above 60%", async () => {
     const { app, invoke, deleted } = await setup();
     const first = await invoke();
-    expect(all(app.db, "select session_id,ready from session_cleanup")).toEqual([{ session_id: first.session, ready: 0 }]);
+    expect(await all(app.db, "select session_id,ready from session_cleanup")).toEqual([{ session_id: first.session, ready: 0 }]);
     const second = await invoke({ task: "第二份材料" });
     const third = await invoke();
     const fourth = await invoke();
@@ -50,7 +50,7 @@ describe("background sessions", () => {
     expect(deleted()).toContain(first.session);
     expect(fourth.session).not.toBe(first.session);
     expect(fourth.prompt).toContain("# 角色：");
-    const calls = all<{ run_id: string }>(app.db, "select run_id from memory_rejections where tool = 'remember' order by rowid");
+    const calls = await all<{ run_id: string }>(app.db, "select run_id from memory_rejections where tool = 'remember' order by rowid");
     expect(calls.map((c) => c.run_id)).toEqual([first.runId, second.runId, third.runId, fourth.runId]);
   }, 60000);
 
@@ -63,10 +63,10 @@ describe("background sessions", () => {
     else writeFileSync(join(bin, "acme"), '#!/bin/sh\necho executed "$1"\n', { mode: 0o755 });
     app.config.security.operationRules = [{ id: "write", enabled: true, revision: 1, action: "approve",
       match: { kind: "command", executable: "acme" }, approval: { waitSeconds: 1 } }];
-    const pending = () => listAsks(app, { status: "pending" }).filter(a => a.handler === "command-gate");
+    const pending = async () => (await listAsks(app, { status: "pending" })).filter(a => a.handler === "command-gate");
     const approve = async () => {
-      await expect.poll(() => pending().length, { timeout: 5000 }).toBe(1);
-      const [ask] = pending();
+      await expect.poll(async () => (await pending()).length, { timeout: 5000 }).toBe(1);
+      const [ask] = await pending();
       await answerAsk(app, ask.id, { approved: true, choice: 0, by: "owner" });
       return ask.runId;
     };
@@ -84,11 +84,11 @@ describe("background sessions", () => {
     expect(late).toMatchObject({ session, turn: 3, commandResult: "refused" });
     expect(await approve()).toBe(late.runId);
     expect(await invoke({ runId: late.runId })).toMatchObject({ session, turn: 4, commandResult: "executed write" });
-    expect(listAsks(app).filter(a => a.handler === "command-gate")).toHaveLength(3);
-    expect(all(app.db, "select json_extract(detail,'$.runId') runId from audit_events where action='command.allow' and json_extract(detail,'$.result')='使用已有授权' order by rowid"))
+    expect((await listAsks(app)).filter(a => a.handler === "command-gate")).toHaveLength(3);
+    expect(await all(app.db, "select json_extract(detail,'$.runId') runId from audit_events where action='command.allow' and json_extract(detail,'$.result')='使用已有授权' order by rowid"))
       .toEqual([firstRun, secondRun, late.runId, late.runId].map(runId => ({ runId })));
     expect(await invoke()).toMatchObject({ session, turn: 5, commandResult: "refused" });
-    expect(pending()).toHaveLength(1);
+    expect(await pending()).toHaveLength(1);
   }, 60000);
 
   it("does not reuse missing usage or an explicitly disabled pool", async () => {
@@ -114,7 +114,7 @@ describe("background sessions", () => {
     profile.model = "another-model";
     const model = await invoke();
     expect(model.session).not.toBe(first.session);
-    const space = createSpace(app, { id: "project-a", name: "项目 A", kind: "project" });
+    const space = await createSpace(app, { id: "project-a", name: "项目 A", kind: "project" });
     const other = await invoke({ spaceId: space.id });
     expect(other.session).not.toBe(model.session);
   }, 60000);

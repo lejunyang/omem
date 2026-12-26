@@ -11,7 +11,7 @@ import { renderers as supervise } from "./supervise.ts";
 import { renderers as context } from "./context.ts";
 
 export type AskRenderOptions = { mention?: string | null; note?: string; title?: string; images?: Map<string, CardImage> };
-export type AskRenderer = (app: App, ask: Ask, opts: AskRenderOptions) => Record<string, unknown>;
+export type AskRenderer = (app: App, ask: Ask, opts: AskRenderOptions) => Record<string, unknown> | Promise<Record<string, unknown>>;
 
 /** Handler names and context purposes share the keys; a handler takes precedence. */
 export const askRenderers = new Map<string, AskRenderer>();

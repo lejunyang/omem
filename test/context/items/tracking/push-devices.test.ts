@@ -25,8 +25,8 @@ vi.mock("../../../../src/kernel/agent/backends/oneshot.ts", async original => ({
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
 
 const apps: App[] = [], undo: (() => void)[] = [];
-function device(id: string, sent: string[]) {
-  const app = testApp(); apps.push(app);
+async function device(id: string, sent: string[]) {
+  const app = await testApp(); apps.push(app);
   app.config.timezone = "Asia/Shanghai"; app.config.node.id = id;
   undo.push(registerChannel(app, {
     id: "lark", provider: "lark", label: "飞书", maxLength: 18000, caps: {}, notice: false,
@@ -42,8 +42,8 @@ async function snapshot(app: App): Promise<Fetched> {
   return { dbDir: dir, libraryDir: join(dir, "library"), filesDir: join(dir, "files"), fetchedFiles: readdirSync(join(dir, "files")) };
 }
 const at = (day: number, hour: number, minute = 4) => vi.setSystemTime(Date.UTC(2026, 11, day, hour - 8, minute));
-const card = (app: App) => listAsks(app, { status: "pending" }).find(a => a.handler === "tracking-posts");
-const answer = (app: App) => { const a = card(app)!; return answerAsk(app, a.id, { by: "owner", value: Object.fromEntries(a.ui!.fields!.map(f => [f.id, (f as { default?: unknown }).default])) }); };
+const card = async (app: App) => (await listAsks(app, { status: "pending" })).find(a => a.handler === "tracking-posts");
+const answer = async (app: App) => { const a = (await card(app))!; return answerAsk(app, a.id, { by: "owner", value: Object.fromEntries(a.ui!.fields!.map(f => [f.id, (f as { default?: unknown }).default])) }); };
 
 afterEach(async () => {
   for (const u of undo.splice(0)) u();
@@ -54,28 +54,28 @@ afterEach(async () => {
 
 it("设置和发过的都同步到另一台：只有打开它的那台接着拟、接着发；改由另一台发要点一下", async () => {
   vi.useFakeTimers({ toFake: ["Date"] }); at(18, 9);
-  const here: string[] = [], there: string[] = [], a = device("desk", here), b = device("laptop", there);
-  await installDemo(a); createSpace(a, { id: "team", name: "项目 A", kind: "project" }); signIn(a, "owner");
+  const here: string[] = [], there: string[] = [], a = await device("desk", here), b = await device("laptop", there);
+  await installDemo(a); await createSpace(a, { id: "team", name: "项目 A", kind: "project" }); await signIn(a, "owner");
   setStory(a, "S-1", { title: "导出", stages: [{ id: "fe" }] });
-  await syncTeamTarget(a, saveSource(a, "team", "owner", { provider: STORIES, target: "shop", readBy: "owner", enabled: true }).id);
-  saveTracking(a, "team", "owner", { report: { chatId: "oc_team" }, push: { status: { on: true, days: ["mon", "tue"] } } });
+  await syncTeamTarget(a, (await saveSource(a, "team", "owner", { provider: STORIES, target: "shop", readBy: "owner", enabled: true })).id);
+  await saveTracking(a, "team", "owner", { report: { chatId: "oc_team" }, push: { status: { on: true, days: ["mon", "tue"] } } });
   at(21, 10); await pollObjects(a, new Date()); await pushRound(a);
-  expect(card(a)).toBeDefined();
+  expect(await card(a)).toBeDefined();
 
   const copy = await snapshot(a);
-  try { mergeLibrary(b, copy); } finally { cleanupFetched(copy); }
-  expect(trackingOf(b, "team").push.status.on).toBe(true);
-  expect(all(b.db, "select state,node from team_posts")).toEqual([{ state: "waiting", node: "desk" }]);
+  try { await mergeLibrary(b, copy); } finally { cleanupFetched(copy); }
+  expect((await trackingOf(b, "team")).push.status.on).toBe(true);
+  expect(await all(b.db, "select state,node from team_posts")).toEqual([{ state: "waiting", node: "desk" }]);
   await pushRound(b); at(21, 19, 30); await pushRound(b);
   // 另一台不拟、不发，也不替它作废。
-  expect(card(b)).toBeUndefined(); expect(there).toEqual([]);
-  expect(all(b.db, "select state,node from team_posts")).toEqual([{ state: "waiting", node: "desk" }]);
-  expect(pushSettings(b, "team", "owner").elsewhere).toEqual(["status"]); expect(pushView(b, "team", "owner").asks).toEqual([]);
+  expect(await card(b)).toBeUndefined(); expect(there).toEqual([]);
+  expect(await all(b.db, "select state,node from team_posts")).toEqual([{ state: "waiting", node: "desk" }]);
+  expect((await pushSettings(b, "team", "owner")).elsewhere).toEqual(["status"]); expect((await pushView(b, "team", "owner")).asks).toEqual([]);
   at(21, 11); await answer(a);
   expect(here).toHaveLength(1);
 
   // 另一台接过去：今天已经有一条的不再拟，明天由它发。
-  sendFromHere(b, "team", trackingOf(b, "team").push); at(21, 12); await pushRound(b);
-  expect(card(b)).toBeUndefined();
+  await sendFromHere(b, "team", (await trackingOf(b, "team")).push); at(21, 12); await pushRound(b);
+  expect(await card(b)).toBeUndefined();
   expect(there).toEqual([]);
 });

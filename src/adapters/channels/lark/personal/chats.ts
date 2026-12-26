@@ -1,9 +1,10 @@
+import { seqFilter, seqMap } from "../../../../core/seq.ts";
 import { materialBlock } from "../../../../kernel/identity/capture/blocks.ts";
 import { captureSpace, chatBinding, hostCaptureSpace as chatSpace, ownerCaptureSpaces } from "../../../../kernel/identity/capture-space.ts";
 import { historyDue, historyScan, resetHistoryScan, historyPage, RATE_LIMITED, retryHistoryNow } from "../messages/lark-history.ts";
 import { scheduleIngest } from "../../../../kernel/agent/jobs.ts";
 import type { App } from "../../../../core/app.ts";
-import { all, one, run, withinTx } from "../../../../core/db.ts";
+import { all, one, run, withinTx, dbTurn } from "../../../../core/db.ts";
 import { json, now } from "../../../../core/util.ts";
 import type { CapturePolicy } from "../../../../core/config.ts";
 import { chatContextOf, setChatSettings, type ChatSettings } from "../../../../kernel/agent/session/threads.ts";
@@ -23,28 +24,28 @@ export type Subscription = { chatId: string; name: string; spaceId: string };
 
 const KEY = "lark_subscriptions";
 
-export function getSubscriptions(app: App): Subscription[] {
-  return json<Subscription[]>(one<{ value: string }>(app.db, "select value from kv where key = ?", KEY)?.value, []);
+export async function getSubscriptions(app: App): Promise<Subscription[]> {
+  return json<Subscription[]>((await one<{ value: string }>(app.db, "select value from kv where key = ?", KEY))?.value, []);
 }
-export function setSubscriptions(app: App, subs: Subscription[]) {
+export async function setSubscriptions(app: App, subs: Subscription[]) {
   const next = subs.map(({ chatId, name, spaceId }) => ({ chatId, name, spaceId }));
-  run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", KEY, JSON.stringify(next));
+  await run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", KEY, JSON.stringify(next));
   return next;
 }
 /** Subscribe to one chat (into `spaceId`, or where it already goes) or stop. */
-export function setSubscribed(app: App, chat: { chatId: string; name: string }, on: boolean, spaceId?: string) {
-  const rest = getSubscriptions(app).filter((s) => s.chatId !== chat.chatId);
-  return setSubscriptions(app, on ? [...rest, { chatId: chat.chatId, name: chat.name, spaceId: spaceId ?? chatSpace(app, "lark", chat.chatId) }] : rest);
+export async function setSubscribed(app: App, chat: { chatId: string; name: string }, on: boolean, spaceId?: string) {
+  const rest = (await getSubscriptions(app)).filter((s) => s.chatId !== chat.chatId);
+  return setSubscriptions(app, on ? [...rest, { chatId: chat.chatId, name: chat.name, spaceId: spaceId ?? await chatSpace(app, "lark", chat.chatId) }] : rest);
 }
 /**
  * Where one chat's capture goes from now on: the chat's own binding (the same one `/space` sets,
  * so it wins over watch rules and subscriptions), kept in the subscription too. Sources already
  * captured stay where they are.
  */
-export function setChatSpace(app: App, chatId: string, spaceId: string) {
-  setChatSettings(app, "lark", chatId, { spaceId });
-  const subs = getSubscriptions(app);
-  if (subs.some((s) => s.chatId === chatId)) setSubscriptions(app, subs.map((s) => (s.chatId === chatId ? { ...s, spaceId } : s)));
+export async function setChatSpace(app: App, chatId: string, spaceId: string) {
+  await setChatSettings(app, "lark", chatId, { spaceId });
+  const subs = await getSubscriptions(app);
+  if (subs.some((s) => s.chatId === chatId)) await setSubscriptions(app, subs.map((s) => (s.chatId === chatId ? { ...s, spaceId } : s)));
 }
 
 export type ChatKind = "p2p" | "bot" | "own-bot" | "group" | "topic";
@@ -62,17 +63,17 @@ async function rawChats(pages: number, excludeMuted: boolean, types: string) {
 }
 
 /** omem's own bot chat with the owner: its messages are conversations with omem, never material. */
-export function ownBotChat(app: App) {
-  return one<{ value: string }>(app.db, "select value from kv where key = 'lark_owner_chat'")?.value ?? null;
+export async function ownBotChat(app: App) {
+  return (await one<{ value: string }>(app.db, "select value from kv where key = 'lark_owner_chat'"))?.value ?? null;
 }
 
-export function chatKind(app: App, c: Omit<RawChat, "name">): ChatKind {
-  if (c.chat_id === ownBotChat(app)) return "own-bot";
+export async function chatKind(app: App, c: Omit<RawChat, "name">): Promise<ChatKind> {
+  if (c.chat_id === await ownBotChat(app)) return "own-bot";
   if (c.chat_mode === "p2p") {
     // A member's listing is in the main bot's id space, so theirs with the bot is known by its open_id.
-    if (c.p2p_target_id && c.p2p_target_id === one<{ value: string }>(app.db, "select value from kv where key = 'lark_bot_open_id'")?.value) return "own-bot";
+    if (c.p2p_target_id && c.p2p_target_id === (await one<{ value: string }>(app.db, "select value from kv where key = 'lark_bot_open_id'"))?.value) return "own-bot";
     // Learned from messages: a p2p whose other side only ever speaks as an app.
-    const seen = one<{ kind: string }>(app.db, "select kind from lark_cursors where chat_id = ?", c.chat_id)?.kind;
+    const seen = (await one<{ kind: string }>(app.db, "select kind from lark_cursors where chat_id = ?", c.chat_id))?.kind;
     if (seen === "bot" || seen === "own-bot") return seen;
     return !c.p2p_target_type || c.p2p_target_type === "user" ? "p2p" : "bot";
   }
@@ -94,34 +95,34 @@ export async function listLarkChats(app: App, pages = 3, types = "p2p,group"): P
   const all = await rawChats(pages, false, types);
   const actor = larkActing();
   const key = actor ? `lark_unmuted:${actor.userId}` : "lark_unmuted";
-  let cache = json<{ at?: number; pages?: number; types?: string; ids?: string[]; muted?: string[]; external?: string[] }>(one<{ value: string }>(app.db, "select value from kv where key = ?", key)?.value, {});
+  let cache = json<{ at?: number; pages?: number; types?: string; ids?: string[]; muted?: string[]; external?: string[] }>((await one<{ value: string }>(app.db, "select value from kv where key = ?", key))?.value, {});
   const looked = new Set([...(cache.ids ?? []), ...(cache.muted ?? [])]);
   if (!cache.at || Date.now() - cache.at > 30 * 60_000 || (cache.pages ?? 0) < pages || cache.types !== types || all.some((c) => !looked.has(c.chat_id))) {
     try {
       const ids = (await rawChats(pages, true, types)).map((c) => c.chat_id), open = new Set(ids);
       cache = { at: Date.now(), pages, types, ids, muted: all.map((c) => c.chat_id).filter((id) => !open.has(id)), external: all.filter((c) => c.external).map((c) => c.chat_id) };
-      run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", key, JSON.stringify(cache));
+      await run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", key, JSON.stringify(cache));
     } catch (e) {
       console.warn("[omem] 读取飞书免打扰状态失败，暂按未免打扰处理：", (e as Error).message);
       cache = { ids: all.map((c) => c.chat_id) };
     }
   }
   const unmuted = new Set(cache.ids ?? []);
-  return all.map((c) => ({ chatId: c.chat_id, name: c.name || c.chat_id, mode: c.chat_mode, kind: chatKind(app, c), muted: !unmuted.has(c.chat_id),
+  return seqMap(all, async (c) => ({ chatId: c.chat_id, name: c.name || c.chat_id, mode: c.chat_mode, kind: await chatKind(app, c), muted: !unmuted.has(c.chat_id),
     ...(typeof c.external === "boolean" ? { external: c.external } : {}), ...(c.p2p_target_id ? { peer: c.p2p_target_id } : {}) }));
 }
 
 /** Of a chat not in a listing at hand, what the last one said of outsiders in it (undefined: it was not in it). */
-function externalSeen(app: App) {
-  const cache = json<{ ids?: string[]; muted?: string[]; external?: string[] }>(one<{ value: string }>(app.db, "select value from kv where key = 'lark_unmuted'")?.value, {});
+async function externalSeen(app: App) {
+  const cache = json<{ ids?: string[]; muted?: string[]; external?: string[] }>((await one<{ value: string }>(app.db, "select value from kv where key = 'lark_unmuted'"))?.value, {});
   const listed = new Set([...(cache.ids ?? []), ...(cache.muted ?? [])]), external = new Set(cache.external);
   return (chatId: string) => (cache.external && listed.has(chatId) ? external.has(chatId) : undefined);
 }
 
 export type KindPolicies = LarkConfig["capture"]["policies"];
 /** What each kind of chat does for this person: the installation's, with the member's own choices over it (`larkCapture.policies`). */
-export function kindPoliciesOf(app: App, userId: string): KindPolicies {
-  return { ...larkConfig(app).capture.policies, ...findUser(app, userId)?.settings.larkCapture?.policies };
+export async function kindPoliciesOf(app: App, userId: string): Promise<KindPolicies> {
+  return { ...larkConfig(app).capture.policies, ...(await findUser(app, userId))?.settings.larkCapture?.policies };
 }
 
 /** Who a chat's copy is for, by someone's or something's word over the person's own: “unjudged”, that a sentence of theirs has not been judged for some of it yet. */
@@ -137,29 +138,29 @@ export type ChatFacts = Pick<LarkChat, "chatId" | "kind" | "muted"> & Partial<La
  * everyone. The three ways messages come in all go by it: the owner's capture, the members', and the groups the bot is
  * in. Built once for a pass over many chats.
  */
-export function chatCapture(app: App, userId: string) {
-  const book = captureBook(app, userId, "lark");
-  const policies = kindPoliciesOf(app, userId), chosen = findUser(app, userId)?.settings.larkCapture?.policies ?? {};
-  const host = userId === hostAccount(app).userId;
-  const subscribed = new Set(host ? getSubscriptions(app).map((s) => s.chatId) : []);
-  const off = book.sentences.size ? unjudged(app, userId) : {};
-  const offHours = (at: number) => (book.uses("offHours") ? !workSpans(app, at, at + 1).length : undefined);
-  return (chat: ChatFacts) => {
+export async function chatCapture(app: App, userId: string) {
+  const book = await captureBook(app, userId, "lark");
+  const policies = await kindPoliciesOf(app, userId), chosen = (await findUser(app, userId))?.settings.larkCapture?.policies ?? {};
+  const host = userId === (await hostAccount(app)).userId;
+  const subscribed = new Set(host ? (await getSubscriptions(app)).map((s) => s.chatId) : []);
+  const off = book.sentences.size ? await unjudged(app, userId) : {};
+  const offHours = async (at: number) => (book.uses("offHours") ? !(await workSpans(app, at, at + 1)).length : undefined);
+  return async (chat: ChatFacts) => {
     const facts: CaptureFacts = { kind: chat.kind === "own-bot" ? "bot" : chat.kind, target: [chat.chatId], name: chat.name, muted: chat.muted, external: chat.external,
       ...(chat.kind === "p2p" ? { peer: [chat.name, chat.peer].filter((x) => x !== undefined) } : {}) };
     const like = chat.muted ? "muted" : chat.kind;
     const fallback: Fallback<CapturePolicy> = chat.kind === "own-bot" || like === "own-bot" ? "skip" : chosen[like] ? { own: chosen[like] } : policies[like];
     // Deleted on purpose with “别再收”: Feishu is not even asked (kernel/identity/capture/blocks.ts).
-    const deleted = !!materialBlock(app, { spaceId: personalSpaceId(userId), userId }, { uri: `lark:${chat.chatId}` });
+    const deleted = !!await materialBlock(app, { spaceId: personalSpaceId(userId), userId }, { uri: `lark:${chat.chatId}` });
     const fixed: Decided<CapturePolicy> | null = chat.kind === "own-bot" ? { value: "skip", by: "default" } : deleted ? { value: "skip", by: "setting" }
       : subscribed.has(chat.chatId) && !book.settings.get(chat.chatId)?.collect ? { value: "ingest", by: "setting" } : null;
     const collect = (more: Partial<CaptureFacts>) => fixed ?? book.collect({ ...facts, ...more }, fallback);
     const theirs: Decided<CaptureScope> = book.scope(facts, kindScope(host, facts.kind));
-    const known = (m: LarkMessage): CaptureFacts => ({ ...facts, text: messageText(m), sender: [m.sender?.name, m.sender?.id].filter((x) => x !== undefined), offHours: offHours(timeMs(m.create_time)),
+    const known = async (m: LarkMessage): Promise<CaptureFacts> => ({ ...facts, text: messageText(m), sender: [m.sender?.name, m.sender?.id].filter((x) => x !== undefined), offHours: await offHours(timeMs(m.create_time)),
       ...(book.sentences.size ? { said: saidOf(app, userId, m.message_id) } : {}) });
-    const of = (m: LarkMessage) => fixed ?? book.collect(known(m), fallback);
+    const of = async (m: LarkMessage) => fixed ?? book.collect(await known(m), fallback);
     /** The sentences of theirs that still decide about this one; none in a chat they let no model read. */
-    const asks = (m: LarkMessage) => (!book.sentences.size || fixed || Object.hasOwn(off, chat.chatId) || m.msg_type === "system" ? [] : book.open("collect", known(m), fallback));
+    const asks = async (m: LarkMessage) => (!book.sentences.size || fixed || Object.hasOwn(off, chat.chatId) || m.msg_type === "system" ? [] : book.open("collect", await known(m), fallback));
     /** Who a copy of this chat is for, and what goes with that. `plugin`: a word over the default or over theirs, and whose (personal/screen.ts). */
     const goes = (scope: Decided<CaptureScope>, plugin?: CaptureScope, by: "plugin" | "unjudged" = "plugin") => ({
       scope,
@@ -175,54 +176,54 @@ export function chatCapture(app: App, userId: string) {
        * does not feed a copy filed in a team space, one filed while they said it may be shared included; a space the
        * owner bound the chat to is his own word.
        */
-      place(): { spaceId: string; userId?: string } {
-        const spaceId = captureSpace(app, "lark", chat.chatId, userId);
-        const filed = () => json<Record<string, unknown>>(one<{ meta: string }>(app.db, "select meta from sources where space_id = ? and uri = ?", spaceId, `lark:${chat.chatId}`)?.meta, {}).captureScope === "shared";
-        const stays = scope.value !== "shared" && (scope.by === "default" && !plugin ? filed() : !(host && chatBinding(app, "lark", chat.chatId)));
+      async place(): Promise<{ spaceId: string; userId?: string }> {
+        const spaceId = await captureSpace(app, "lark", chat.chatId, userId);
+        const filed = async () => json<Record<string, unknown>>((await one<{ meta: string }>(app.db, "select meta from sources where space_id = ? and uri = ?", spaceId, `lark:${chat.chatId}`))?.meta, {}).captureScope === "shared";
+        const stays = scope.value !== "shared" && (scope.by === "default" && !plugin ? await filed() : !(host && await chatBinding(app, "lark", chat.chatId)));
         return stays ? { spaceId: personalSpaceId(userId), userId } : { spaceId, ...(host ? {} : { userId }) };
       },
     });
     return {
       facts,
       /** By what is known of the chat itself, now. */
-      policy: collect({ offHours: offHours(Date.now()) }),
+      policy: collect({ offHours: await offHours(Date.now()) }),
       ...goes(theirs),
       lean: (to: Lean) => { const scope = to === "unjudged" ? "mine" : to; return goes({ ...theirs, value: scope }, scope, to === "unjudged" ? to : "plugin"); },
       of, asks,
       /** Rules of theirs a model judges, if any (kernel/identity/capture/judge.ts). */
       book,
       /** Not something they said to leave out: also asked of what a message quotes. */
-      keeps: (m: LarkMessage) => !refused(of(m)),
+      keeps: async (m: LarkMessage) => !refused(await of(m)),
       /** Worth going on with: kept as far as anyone knows, or for a model to say. */
-      may: (m: LarkMessage, skipped: "refused" | "any" = "refused") => { const d = of(m); return !(skipped === "any" ? d.value === "skip" : refused(d)) || asks(m).length > 0; },
+      may: async (m: LarkMessage, skipped: "refused" | "any" = "refused") => { const d = await of(m); return !(skipped === "any" ? d.value === "skip" : refused(d)) || (await asks(m)).length > 0; },
       /** The part of this time worth asking Feishu for, null when nothing said then would be kept. */
-      window(from: number, to: number): { from: number; to: number } | null {
+      async window(from: number, to: number): Promise<{ from: number; to: number } | null> {
         const may = (off?: boolean) => (fixed ? fixed.value !== "skip" : book.mayKeep({ ...facts, offHours: off }, fallback));
         const [working, off] = book.uses("offHours") ? [may(false), may(true)] : [may(), may()];
         if (working === off) return working ? { from, to } : null;
-        const work = workSpans(app, from, to);
+        const work = await workSpans(app, from, to);
         const open = working ? work : [...work.map((w, i) => ({ from: i ? work[i - 1].to : from, to: w.from })), { from: work.at(-1)?.to ?? from, to }].filter((r) => r.from < r.to);
         return open.length ? { from: open[0].from, to: open.at(-1)!.to } : null;
       },
       /** For the record of what was not kept: this message when it is for what they said about it, else the whole chat. */
-      note(m?: LarkMessage) {
-        const said = m && of(m), about = { channel: "lark", kind: "chat", target: chat.chatId, name: chat.name } as const;
-        if (said && refused(said)) noteNotKept(app, userId, { ...about, messageId: m.message_id }, said);
-        else noteNotKept(app, userId, about, collect({ offHours: offHours(Date.now()) }));
+      async note(m?: LarkMessage) {
+        const said = m && await of(m), about = { channel: "lark", kind: "chat", target: chat.chatId, name: chat.name } as const;
+        if (said && refused(said)) await noteNotKept(app, userId, { ...about, messageId: m.message_id }, said);
+        else await noteNotKept(app, userId, about, collect({ offHours: await offHours(Date.now()) }));
       },
     };
   };
 }
-export type ChatCapture = ReturnType<ReturnType<typeof chatCapture>>;
+export type ChatCapture = Awaited<ReturnType<Awaited<ReturnType<typeof chatCapture>>>>;
 
 /** What is done with one chat in this person's capture, by what is known of the chat itself. */
-export const capturePolicyFor = (app: App, chat: ChatFacts, userId: string): CapturePolicy => chatCapture(app, userId)(chat).policy.value;
+export const capturePolicyFor = async (app: App, chat: ChatFacts, userId: string): Promise<CapturePolicy> => (await (await chatCapture(app, userId))(chat)).policy.value;
 
 const recordedKind = (kind = "", mode = "") => (kind || (mode === "p2p" || mode === "topic" ? mode : "group")) as ChatKind;
 /** The chat as the owner's capture last saw it, for messages that come without a listing (the bot's events, history). */
-export function knownChat(app: App, chatId: string, name?: string): ChatFacts {
-  const seen = one<{ name: string; kind: string; chat_mode: string; muted: number }>(app.db, "select name, kind, chat_mode, muted from lark_cursors where chat_id = ?", chatId);
-  return { chatId, name: name ?? seen?.name, kind: recordedKind(seen?.kind, seen?.chat_mode), muted: !!seen?.muted, external: externalSeen(app)(chatId) };
+export async function knownChat(app: App, chatId: string, name?: string): Promise<ChatFacts> {
+  const seen = await one<{ name: string; kind: string; chat_mode: string; muted: number }>(app.db, "select name, kind, chat_mode, muted from lark_cursors where chat_id = ?", chatId);
+  return { chatId, name: name ?? seen?.name, kind: recordedKind(seen?.kind, seen?.chat_mode), muted: !!seen?.muted, external: (await externalSeen(app))(chatId) };
 }
 /** Whether a batch has to do with this person: they speak in it, are @-ed, or it goes on in a topic they took part in. */
 export function involves(messages: LarkMessage[], me: string | undefined, topics: ReadonlySet<string> = new Set()) {
@@ -232,31 +233,31 @@ export function involves(messages: LarkMessage[], me: string | undefined, topics
 export const wantsIngest = (policy: CapturePolicy, involved: boolean) => policy === "ingest" || (policy === "involved" && involved);
 
 /** The owner's setting for one chat; `by`: who changes it, when that is someone who manages the settings for him. */
-export function setCapturePolicy(app: App, chatId: string, policy: CapturePolicy | null, by?: string) {
-  const { userId } = hostAccount(app);
-  saveCaptureSetting(app, userId, "lark", { kind: "chat", target: chatId, collect: policy }, by);
+export async function setCapturePolicy(app: App, chatId: string, policy: CapturePolicy | null, by?: string) {
+  const { userId } = await hostAccount(app);
+  await saveCaptureSetting(app, userId, "lark", { kind: "chat", target: chatId, collect: policy }, by);
 }
 
 /**
  * Chats seen by capture, plus subscribed ones not read yet, with what is done with them and where
  * they go (for the settings page). All of them: lookups are batched, so thousands stay cheap.
  */
-export function capturedChats(app: App) {
+export async function capturedChats(app: App) {
   type Row = { chat_id: string; name: string; chat_mode: string; kind: string; muted: number; involved: number; last_time: number; oldest_ms: number | null; backfill_to_ms: number | null };
-  const rows = all<Row>(
+  const rows = await all<Row>(
     app.db,
     "select chat_id, name, chat_mode, kind, muted, involved, last_time, oldest_ms, backfill_to_ms from lark_cursors where chat_id not like 'thread:%' order by last_time desc",
   );
-  const subs = new Map(getSubscriptions(app).map((s) => [s.chatId, s]));
+  const subs = new Map((await getSubscriptions(app)).map((s) => [s.chatId, s]));
   const seen = new Set(rows.map((r) => r.chat_id));
   for (const s of subs.values())
     if (!seen.has(s.chatId)) rows.push({ chat_id: s.chatId, name: s.name, chat_mode: "", kind: "", muted: 0, involved: 0, last_time: 0, oldest_ms: null, backfill_to_ms: null });
-  const { userId } = hostAccount(app);
-  const owns = new Map(captureSettings(app, userId, "lark").map((s) => [s.target, s.collect]));
-  const spaces = ownerCaptureSpaces(app, "lark", rows.map((r) => r.chat_id));
-  const answering = botChatSettings(app);
-  const capture = chatCapture(app, userId), external = externalSeen(app);
-  return rows.map((r) => {
+  const { userId } = await hostAccount(app);
+  const owns = new Map((await captureSettings(app, userId, "lark")).map((s) => [s.target, s.collect]));
+  const spaces = await ownerCaptureSpaces(app, "lark", rows.map((r) => r.chat_id));
+  const answering = await botChatSettings(app);
+  const capture = await chatCapture(app, userId), external = await externalSeen(app);
+  return seqMap(rows, async (r) => {
     const kind = recordedKind(r.kind, r.chat_mode);
     const own = owns.get(r.chat_id) ?? null;
     const subscribed = subs.has(r.chat_id);
@@ -269,14 +270,14 @@ export function capturedChats(app: App) {
       /** Subscribed but never read yet: no cursor. */
       captured: seen.has(r.chat_id),
       lastMessageAt: r.last_time ? new Date(r.last_time).toISOString() : null,
-      policy: capture({ chatId: r.chat_id, name: r.name, kind, muted: !!r.muted, external: external(r.chat_id) }).policy.value,
+      policy: (await capture({ chatId: r.chat_id, name: r.name, kind, muted: !!r.muted, external: external(r.chat_id) })).policy.value,
       own,
       subscribed,
       spaceId: spaces.get(r.chat_id)!,
       /** Capture covers messages from here on (live first read or backfilled history). */
       from: r.oldest_ms ? new Date(r.oldest_ms).toISOString() : null,
       // Only chats with history requested can be backfilling; the full status costs a count per chat.
-      backfilling: r.backfill_to_ms != null && backfillStatus(app, r.chat_id).pending,
+      backfilling: r.backfill_to_ms != null && (await backfillStatus(app, r.chat_id)).pending,
       /** What the chat's commands set for the bot's answers there (/context, /mode, /idle, /as, /guest); null when nothing. The space is `spaceId`. */
       answering: answering.get(r.chat_id) ?? null,
     };
@@ -284,9 +285,9 @@ export function capturedChats(app: App) {
 }
 
 /** Per chat, the settings its slash commands left for the bot's answers (the main bot's first, then another bot's). */
-function botChatSettings(app: App) {
+async function botChatSettings(app: App) {
   const out = new Map<string, { context?: "chat" | "isolated"; reply?: "topic"; idleHours?: number; spec?: string; guestSpec?: string }>();
-  const rows = all<{ channel: string; chat_id: string; settings: string }>(app.db, "select channel, chat_id, settings from chat_settings where channel = 'lark' or channel like 'lark:%' order by case when channel = 'lark' then 0 else 1 end, channel");
+  const rows = await all<{ channel: string; chat_id: string; settings: string }>(app.db, "select channel, chat_id, settings from chat_settings where channel = 'lark' or channel like 'lark:%' order by case when channel = 'lark' then 0 else 1 end, channel");
   for (const r of rows) {
     if (out.has(r.chat_id)) continue;
     const cs = json<ChatSettings>(r.settings, {});
@@ -306,20 +307,20 @@ function botChatSettings(app: App) {
 // ---- history backfill ---------------------------------------------------------------
 
 /** Queue history for a chat captured for the first time, per lark.capture.backfill. */
-export function planBackfill(app: App, chatId: string, policy: CapturePolicy, oldestMs: number) {
+export async function planBackfill(app: App, chatId: string, policy: CapturePolicy, oldestMs: number) {
   const b = larkConfig(app).capture.backfill;
   if (!b.days || !b.policies.includes(policy)) return;
-  run(app.db, "update lark_cursors set backfill_to_ms = ?, oldest_ms = coalesce(oldest_ms, ?) where chat_id = ? and backfill_to_ms is null", oldestMs - b.days * 86400_000, oldestMs, chatId);
+  await run(app.db, "update lark_cursors set backfill_to_ms = ?, oldest_ms = coalesce(oldest_ms, ?) where chat_id = ? and backfill_to_ms is null", oldestMs - b.days * 86400_000, oldestMs, chatId);
 }
 
 /** Ask for a chat's history back to `days` ago (or everything, days = 0). The backfill loop pulls it. */
-export function requestBackfill(app: App, chatId: string, days: number, ingest = false) {
-  return withinTx(app.db, () => {
-    const c = one<{ chat_id: string; oldest_ms: number | null; last_time: number }>(app.db, "select chat_id, oldest_ms, last_time from lark_cursors where chat_id = ?", chatId);
+export async function requestBackfill(app: App, chatId: string, days: number, ingest = false) {
+  return withinTx(app.db, async () => {
+    const c = await one<{ chat_id: string; oldest_ms: number | null; last_time: number }>(app.db, "select chat_id, oldest_ms, last_time from lark_cursors where chat_id = ?", chatId);
     const target = days > 0 ? Date.now() - days * 86400_000 : Date.parse("2010-01-01");
     if (!c) {
       const lookback = larkConfig(app).capture.lookbackHours * 3600_000;
-      run(
+      await run(
         app.db,
         "insert into lark_cursors(chat_id,name,chat_mode,last_time,last_ids,updated_at,oldest_ms,backfill_to_ms,backfill_ingest) values(?,?,?,?,?,?,?,?,?)",
         chatId,
@@ -333,23 +334,23 @@ export function requestBackfill(app: App, chatId: string, days: number, ingest =
         ingest ? 1 : 0,
       );
     } else {
-      retryHistoryNow(app, chatId);
-      const active = historyScan(app, chatId);
+      await retryHistoryNow(app, chatId);
+      const active = await historyScan(app, chatId);
       if (active && active.phase !== "done" && active.target <= target) {
-        if (ingest) run(app.db, "update lark_cursors set backfill_ingest=1 where chat_id=?", chatId);
+        if (ingest) await run(app.db, "update lark_cursors set backfill_ingest=1 where chat_id=?", chatId);
         return backfillStatus(app, chatId);
       }
-      run(app.db, "update lark_cursors set backfill_to_ms = ?, backfill_ingest = ? where chat_id = ?", target, ingest ? 1 : 0, chatId);
+      await run(app.db, "update lark_cursors set backfill_to_ms = ?, backfill_ingest = ? where chat_id = ?", target, ingest ? 1 : 0, chatId);
     }
-    resetHistoryScan(app, chatId);
+    await resetHistoryScan(app, chatId);
     return backfillStatus(app, chatId);
   });
 }
 
-export function backfillStatus(app: App, chatId: string) {
-  const c = one<{ oldest_ms: number | null; backfill_to_ms: number | null }>(app.db, "select oldest_ms, backfill_to_ms from lark_cursors where chat_id = ?", chatId);
-  const archived = one<{ n: number; first: number | null }>(app.db, "select count(*) n, min(create_ms) first from lark_messages where chat_id = ? and archive is not null", chatId);
-  const scan = historyScan(app, chatId);
+export async function backfillStatus(app: App, chatId: string) {
+  const c = await one<{ oldest_ms: number | null; backfill_to_ms: number | null }>(app.db, "select oldest_ms, backfill_to_ms from lark_cursors where chat_id = ?", chatId);
+  const archived = await one<{ n: number; first: number | null }>(app.db, "select count(*) n, min(create_ms) first from lark_messages where chat_id = ? and archive is not null", chatId);
+  const scan = await historyScan(app, chatId);
   return {
     pending: c?.backfill_to_ms != null && !(scan?.phase === "done" && scan.evidence === "remote-exhausted" && scan.target === c.backfill_to_ms),
     evidence: scan?.evidence ?? null,
@@ -366,11 +367,10 @@ export function backfillStatus(app: App, chatId: string) {
  * included, so one bad chat cannot starve the rest), then in the order they were added. `due` leaves out chats waiting out a backoff
  * and those given up on (no longer a member, no permission).
  */
-function pendingBackfill(app: App, due = false) {
-  const rows = all<{ chat_id: string; name: string; chat_mode: string; backfill_to_ms: number; backfill_ingest: number }>(app.db,
+async function pendingBackfill(app: App, due = false) {
+  const rows = await all<{ chat_id: string; name: string; chat_mode: string; backfill_to_ms: number; backfill_ingest: number }>(app.db,
     "select chat_id,name,chat_mode,backfill_to_ms,backfill_ingest from lark_cursors where chat_id not like 'thread:%' and backfill_to_ms is not null order by rowid");
-  return rows
-    .map((c) => ({ ...c, scan: historyScan(app, c.chat_id) }))
+  return (await seqMap(rows, async (c) => ({ ...c, scan: await historyScan(app, c.chat_id) })))
     .filter((c) => !(c.scan?.phase === "done" && c.scan.evidence === "remote-exhausted" && c.scan.target === c.backfill_to_ms))
     .filter((c) => !due || historyDue(c.scan?.target === c.backfill_to_ms ? c.scan : undefined))
     .sort((a, b) => (a.scan?.attemptedAt ?? 0) - (b.scan?.attemptedAt ?? 0));
@@ -380,7 +380,7 @@ function pendingBackfill(app: App, due = false) {
 async function learnMode(app: App, chatId: string) {
   const v = await larkCli(["im", "chats", "get", "--chat-id", chatId, "--as", "user", "--format", "json"], 60_000).catch(() => null);
   const mode = (v?.data ?? v)?.chat_mode;
-  if (typeof mode === "string") run(app.db, "update lark_cursors set chat_mode = ? where chat_id = ? and chat_mode = ''", mode, chatId);
+  if (typeof mode === "string") await run(app.db, "update lark_cursors set chat_mode = ? where chat_id = ? and chat_mode = ''", mode, chatId);
 }
 
 /**
@@ -389,45 +389,45 @@ async function learnMode(app: App, chatId: string) {
  */
 export async function backfillTick(app: App, owner?: string) {
   const b = larkConfig(app).capture.backfill;
-  const capture = chatCapture(app, hostAccount(app).userId);
+  const capture = await chatCapture(app, (await hostAccount(app)).userId);
   // One he has said since not to keep is not asked for; its history goes on when he takes that back.
-  const wanted = () => pendingBackfill(app, true).filter((c) => !refused(capture(knownChat(app, c.chat_id, c.name)).policy));
-  const batch = wanted().slice(0, b.concurrency);
+  const wanted = async () => seqFilter(await pendingBackfill(app, true), async (c) => !refused((await capture(await knownChat(app, c.chat_id, c.name))).policy));
+  const batch = (await wanted()).slice(0, b.concurrency);
   let rateLimited = false;
   const touched = new Map<string, Set<string>>();
-  await Promise.all(batch.map(async (c) => {
+  await Promise.all(batch.map(async (c) => dbTurn(async () => {
     try {
       if (!c.chat_mode) await learnMode(app, c.chat_id);
-      const space = capture(knownChat(app, c.chat_id, c.name)).place().spaceId;
+      const space = (await (await capture(await knownChat(app, c.chat_id, c.name))).place()).spaceId;
       const scan = await historyPage(app, { chatId: c.chat_id, name: c.name, target: c.backfill_to_ms, spaceId: space, owner, ingest: !!c.backfill_ingest });
       if (scan.phase === "done" && c.backfill_ingest) {
         touched.set(space, new Set([...(touched.get(space) ?? []), ...scan.touched]));
-        run(app.db, "update lark_cursors set backfill_ingest=0 where chat_id=?", c.chat_id);
+        await run(app.db, "update lark_cursors set backfill_ingest=0 where chat_id=?", c.chat_id);
       }
     } catch (e) {
       if (RATE_LIMITED.test((e as Error).message)) rateLimited = true;
       console.warn(`[omem] 回溯飞书历史失败 ${c.name}：${(e as Error).message}`);
     }
-  }));
-  for (const [spaceId, ids] of touched) scheduleIngest(app, spaceId, [...ids], "飞书历史回溯完成");
+  })));
+  for (const [spaceId, ids] of touched) await scheduleIngest(app, spaceId, [...ids], "飞书历史回溯完成");
   // Only chats that may be tried now keep the loop going; the 10-minute poll restarts it for the rest.
-  return { pages: batch.length, rateLimited, left: wanted().length };
+  return { pages: batch.length, rateLimited, left: (await wanted()).length };
 }
 
 let backfilling: Promise<void> | null = null;
 let backfillBackoff = 0;
-const captureOn = (app: App) => !!one<{ enabled: number }>(app.db, "select enabled from schedules where id = 'lark-poll'")?.enabled;
+const captureOn = async (app: App) => !!(await one<{ enabled: number }>(app.db, "select enabled from schedules where id = 'lark-poll'"))?.enabled;
 
 /**
  * History runs apart from the 10-minute poll, at `pagesPerMinute` with `concurrency` chats at a
  * time, until nothing is pending; settings are read every round, so a change applies at once.
  * Rate limiting backs off (30 s doubling to 10 min). The poll and set_lark_backfill start it.
  */
-export function startBackfill(app: App) {
-  if (backfilling || !captureOn(app)) return;
-  backfilling = (async () => {
+export async function startBackfill(app: App) {
+  if (backfilling || !await captureOn(app)) return;
+  backfilling = dbTurn(async () => {
     const owner = await ownerOpenId();
-    while (captureOn(app)) {
+    while (await captureOn(app)) {
       const started = Date.now();
       const r = await backfillTick(app, owner);
       if (!r.left) return;
@@ -435,16 +435,16 @@ export function startBackfill(app: App) {
       const pace = (r.pages * 60_000) / larkConfig(app).capture.backfill.pagesPerMinute - (Date.now() - started);
       await new Promise((ok) => setTimeout(ok, Math.max(backfillBackoff, pace, 200)));
     }
-  })()
+  })
     .catch((e) => console.warn("[omem] 飞书历史回溯停止：", (e as Error).message))
     .finally(() => (backfilling = null));
 }
 
 /** All requested history at a glance, for the owner and the assistant. */
-export function backfillOverview(app: App) {
+export async function backfillOverview(app: App) {
   const b = larkConfig(app).capture.backfill;
-  const requested = one<{ n: number }>(app.db, "select count(*) n from lark_cursors where chat_id not like 'thread:%' and backfill_to_ms is not null")!.n;
-  const pending = pendingBackfill(app);
+  const requested = (await one<{ n: number }>(app.db, "select count(*) n from lark_cursors where chat_id not like 'thread:%' and backfill_to_ms is not null"))!.n;
+  const pending = await pendingBackfill(app);
   const gaveUp = pending.filter((c) => c.scan?.gaveUp);
   const failing = pending.filter((c) => c.scan?.error && !c.scan.gaveUp).length;
   const started = pending.filter((c) => c.scan?.attemptedAt).length;

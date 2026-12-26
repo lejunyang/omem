@@ -12,16 +12,16 @@ export type MissContext = { userId: string; at: string; queries: MissQuery[]; ta
 export type MissCandidate = { runId: string; spaceId: string; object: string; context: MissContext };
 
 /** 核查沿用原范围及当前权限；线索空间必须原本可读，相关空间不能补出这个资格。 */
-export function missReadAccess(app: App, userId: string, spaceId: string, scope: string | null) {
+export async function missReadAccess(app: App, userId: string, spaceId: string, scope: string | null) {
   const original = scope === null ? null : json<string[]>(scope, []);
   const readScope = original && !original.includes(spaceId) ? []
-    : scopeFor(app, userId, original === null ? null : [...original, ...relatedIds(app, spaceId)]);
+    : await scopeFor(app, userId, original === null ? null : [...original, ...await relatedIds(app, spaceId)]);
   return { readScope, readable: readScope === null || readScope.includes(spaceId) };
 }
 
 /** 已排线索失去读权限时直接结案，不消耗核查运行和失败重排次数。 */
-export function skipUnreadableMissLeads(app: App, ids: string[]) {
-  run(app.db, `update distill_leads set outcome='skipped',note='原提问人已读不到这个空间',settled_at=?
+export async function skipUnreadableMissLeads(app: App, ids: string[]) {
+  await run(app.db, `update distill_leads set outcome='skipped',note='原提问人已读不到这个空间',settled_at=?
     where kind='miss' and outcome is null and id in (select value from json_each(?))`, now(), JSON.stringify(ids));
 }
 
@@ -45,9 +45,9 @@ export function missDayStart(app: App, at: string) {
 }
 
 /** Outcomes are swept after the answer: readers join the current tasks, never the queued snapshot. */
-export function missTasks(app: App, runIds: string[]): Map<string, MissTask[]> {
+export async function missTasks(app: App, runIds: string[]): Promise<Map<string, MissTask[]>> {
   const tasks = new Map<string, MissTask[]>(runIds.map(id => [id, []]));
-  const rows = all<MissTask & { runId: string }>(app.db, `select distinct o.run_id runId,t.id,t.title,t.outcome,t.corrections,t.supplements
+  const rows = await all<MissTask & { runId: string }>(app.db, `select distinct o.run_id runId,t.id,t.title,t.outcome,t.corrections,t.supplements
     from reply_outcomes o join reply_tasks t on t.id=o.task_id where o.run_id in (select value from json_each(?))
     order by o.run_id,t.id`, JSON.stringify(runIds));
   for (const { runId, ...task } of rows) tasks.get(runId)!.push(task);
@@ -55,16 +55,16 @@ export function missTasks(app: App, runIds: string[]): Map<string, MissTask[]> {
 }
 
 /** Indexed three/seven/thirty-day windows; no run bodies/events. The SQL limits candidates before hydration. */
-export function missCandidates(app: App, opts: { at?: string; limit?: number; spaceId?: string } = {}): MissCandidate[] {
+export async function missCandidates(app: App, opts: { at?: string; limit?: number; spaceId?: string } = {}): Promise<MissCandidate[]> {
   const at = opts.at ?? now();
-  const used = one<{ n: number }>(app.db, "select count(*) n from distill_leads where kind='miss' and created_at>=?", missDayStart(app, at))!.n;
+  const used = (await one<{ n: number }>(app.db, "select count(*) n from distill_leads where kind='miss' and created_at>=?", missDayStart(app, at)))!.n;
   const limit = Math.max(0, Math.min(opts.limit ?? 60, 60 - used));
   if (!limit) return [];
   const recent = new Date(Date.parse(at) - 3 * DAY).toISOString();
-  const asking = all<{ id: string; query: string }>(app.db, `select id, query from search_log indexed by search_log_at
-    where at>=? and at<? and purpose='answer' and opened='[]' and opened_other=0`, recent, at).filter(s => knowledgeQuery(s.query)).map(s => s.id);
+  const asking = (await all<{ id: string; query: string }>(app.db, `select id, query from search_log indexed by search_log_at
+    where at>=? and at<? and purpose='answer' and opened='[]' and opened_other=0`, recent, at)).filter(s => knowledgeQuery(s.query)).map(s => s.id);
   if (!asking.length) return [];
-  const rows = stmt(app.db, `with
+  const rows = await stmt(app.db, `with
     recent as materialized (select s.*, r.space_id from search_log s indexed by search_log_at join runs r on r.id=s.run_id
       join spaces p on p.id=r.space_id where s.at>=:recent and s.at<:at and s.purpose='answer'
       and r.status not in ('queued','running') and p.kind<>'worktree' and (:space is null or r.space_id=:space)
@@ -93,17 +93,17 @@ export function missCandidates(app: App, opts: { at?: string; limit?: number; sp
   if (!rows.length) return [];
   const ids = JSON.stringify(rows.map(r => r.runId));
   // At most eight queries per run, with the qualifying queries first so a long run retains its signal.
-  const logs = all<{ id: string; run_id: string; query: string; query_hash: string; at: string; results: string }>(app.db,
+  const logs = await all<{ id: string; run_id: string; query: string; query_hash: string; at: string; results: string }>(app.db,
     `with ranked as (select s.*, row_number() over(partition by run_id order by
       (id in (select value from json_each(?))) desc, at, id) n
       from search_log s where run_id in (select value from json_each(?)))
      select id,run_id,query,query_hash,at,results from ranked where n<=8 order by run_id,n`, JSON.stringify(rows.flatMap(r => json<string[]>(r.eligibleIds, []))), ids);
-  const tasks = missTasks(app, rows.map(r => r.runId));
+  const tasks = await missTasks(app, rows.map(r => r.runId));
   const refs = JSON.stringify([...new Set(logs.flatMap(l => json<SearchResult[]>(l.results, []).slice(0, 3).map(r => r.ref)))]);
-  const titles = new Map(all<{ ref: string; title: string }>(app.db, `with wanted as materialized (select value ref from json_each(?))
+  const titles = new Map((await all<{ ref: string; title: string }>(app.db, `with wanted as materialized (select value ref from json_each(?))
     select w.ref,p.title from wanted w join pages p on p.id=substr(w.ref,6) where w.ref like 'page:%'
     union all select w.ref, m.subject from wanted w join memories m on m.id=substr(w.ref,5) where w.ref like 'mem:%'
-    union all select w.ref, s.title from wanted w join sources s on s.id=substr(w.ref,5) where w.ref like 'src:%'`, refs).map(r => [r.ref, r.title]));
+    union all select w.ref, s.title from wanted w join sources s on s.id=substr(w.ref,5) where w.ref like 'src:%'`, refs)).map(r => [r.ref, r.title]));
   return rows.map(r => {
     const eligible = new Set(json<string[]>(r.eligibleIds, []));
     const queries = logs.filter(l => l.run_id === r.runId).map(l => ({ id: l.id, query: l.query, hash: l.query_hash, at: l.at, eligible: eligible.has(l.id),
@@ -114,24 +114,24 @@ export function missCandidates(app: App, opts: { at?: string; limit?: number; sp
   });
 }
 
-export function insertMissLead(app: App, c: MissCandidate, at: string) {
+export async function insertMissLead(app: App, c: MissCandidate, at: string) {
   const id = newId("dl");
-  run(app.db, `insert into distill_leads(id,kind,ref_id,space_id,object,created_at,miss)
+  await run(app.db, `insert into distill_leads(id,kind,ref_id,space_id,object,created_at,miss)
     values(?,'miss',?,?,?,?,?)`, id, c.runId, c.spaceId, c.object, at, JSON.stringify(c.context));
   return id;
 }
 
-export function queueMissLeads(app: App, opts: { at?: string; limit?: number; spaceId?: string } = {}) {
-  return withinTx(app.db, () => {
-    const candidates = missCandidates(app, opts);
-    for (const c of candidates) insertMissLead(app, c, opts.at ?? now());
+export async function queueMissLeads(app: App, opts: { at?: string; limit?: number; spaceId?: string } = {}) {
+  return withinTx(app.db, async () => {
+    const candidates = await missCandidates(app, opts);
+    for (const c of candidates) await insertMissLead(app, c, opts.at ?? now());
     return candidates;
   });
 }
 
 /** One row per query hash and space; keep the latest note, count distinct leads, return at most 200 gaps. */
-export function knowledgeGaps(app: App, opts: { from: string; to: string; spaceId?: string }) {
-  const gaps = stmt(app.db, `with hits as materialized (
+export async function knowledgeGaps(app: App, opts: { from: string; to: string; spaceId?: string }) {
+  const gaps = await stmt(app.db, `with hits as materialized (
     select l.id leadId,l.ref_id runId,l.space_id spaceId,l.note,l.settled_at at,l.miss,
       json_extract(q.value,'$.query') query,json_extract(q.value,'$.hash') queryHash
     from distill_leads l, json_each(l.miss,'$.queries') q where l.kind='miss' and l.outcome='nothing'
@@ -142,6 +142,6 @@ export function knowledgeGaps(app: App, opts: { from: string; to: string; spaceI
     select h.leadId,h.runId,h.spaceId,h.query,h.queryHash,h.note,h.at latestAt,c.occurrences
       from latest h join counts c using(spaceId,queryHash) where h.n=1 order by occurrences desc,latestAt desc,queryHash limit 200`)
     .all({ from: opts.from, to: opts.to, space: opts.spaceId ?? null }) as { leadId: string; runId: string; spaceId: string; query: string; queryHash: string; note: string; latestAt: string; occurrences: number }[];
-  const tasks = missTasks(app, gaps.map(g => g.runId));
+  const tasks = await missTasks(app, gaps.map(g => g.runId));
   return { from: opts.from, to: opts.to, gaps: gaps.map(g => ({ ...g, tasks: tasks.get(g.runId)! })) };
 }

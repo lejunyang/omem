@@ -34,7 +34,7 @@ export async function standardOptions(app: App, spaceId: string, { stages, rows 
   const nameOf = (plugin: string) => findPlugin(plugin)?.manifest.name ?? plugin;
   const choices = choicesOf(stages), used = new Set(rows.flatMap(r => r.objects.map(o => o.kind.split(":")[0])));
   const failed = new Map<string, { source: string; object: string; error: string; count: number }>();
-  for (const o of all<{ kind: string; signals: string }>(app.db, `select distinct o.id,o.kind,o.signals from flow_objects o join item_materials m on m.ref=o.id and m.kind='object' join items i on i.id=m.item_id where i.space_id=? and o.signals<>'{}'`, spaceId)) {
+  for (const o of await all<{ kind: string; signals: string }>(app.db, `select distinct o.id,o.kind,o.signals from flow_objects o join item_materials m on m.ref=o.id and m.kind='object' join items i on i.id=m.item_id where i.space_id=? and o.signals<>'{}'`, spaceId)) {
     const error = assessedIn(o.signals).find(a => a.error)?.error, def = pluginObjectKind(o.kind);
     if (error && def) failed.set(`${o.kind} ${error}`, { source: nameOf(def.plugin), object: def.label, error, count: (failed.get(`${o.kind} ${error}`)?.count ?? 0) + 1 });
   }
@@ -43,11 +43,11 @@ export async function standardOptions(app: App, spaceId: string, { stages, rows 
     given: [...new Map(pluginObjectKinds().filter(k => used.has(k.plugin)).flatMap(k => Object.entries(k.signals ?? {}).map(([id, label]) => [`${k.plugin}:${id}`, { key: `${k.plugin}:${id}`, label, source: nameOf(k.plugin), object: k.label }] as const)).reverse()).values()].reverse(),
     problems: [...failed.values()],
     /** 一句话的标准现在判不判得了。 */
-    canAsk: decisionReady(app, TASK),
+    canAsk: await decisionReady(app, TASK),
     fields: (Object.keys(FIELDS) as Field[]).map(id => ({ id, label: LABELS[id], kind: FIELDS[id] })),
     choices,
     /** 团队自己的每一条是什么意思，按编号。 */
-    texts: Object.fromEntries(trackingOf(app, spaceId).standards.own.map(s => [s.id, standardText(s, choices)])),
+    texts: Object.fromEntries((await trackingOf(app, spaceId)).standards.own.map(s => [s.id, standardText(s, choices)])),
     roles: [...new Set(rows.flatMap(r => r.objects.flatMap(o => o.people.map(p => p.role))))],
   };
 }

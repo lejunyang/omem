@@ -3,10 +3,10 @@ import type { App } from "../../../../core/app.ts";
 import { one } from "../../../../core/db.ts";
 
 /** Default origin for links generated during knowledge-base capture. */
-export function knowledgeOrigin(app: App) {
+export async function knowledgeOrigin(app: App) {
   const set = larkConfig(app).knowledge?.origin;
   if (set) return set.replace(/\/+$/, "");
-  const row = one<{ origin: string }>(
+  const row = await one<{ origin: string }>(
     app.db,
     `select substr(uri, 1, instr(substr(uri, 9), '/') + 7) origin, count(*) n
      from (select uri from sources where kind = 'doc' and deleted_at is null

@@ -18,10 +18,10 @@ export function larkMainIds(app: Pick<App, "config">): { appId: string | null; o
  * A user's open_id in the specified app, by default the main bot's. Aliases recorded without an app are
  * the bot's: `omem user add --lark` and the bot's own events. Other apps' open_ids do not work there.
  */
-export function larkOpenIdOf(app: App, userId: string, forApp?: string): string | undefined {
+export async function larkOpenIdOf(app: App, userId: string, forApp?: string): Promise<string | undefined> {
   const { appId } = larkMainIds(app);
   const target = forApp ?? appId;
-  return identitiesOf(app, userId).find((i) => i.channel === "lark" && i.kind === "alias" && (i.app_id || appId) === target)?.external_id;
+  return (await identitiesOf(app, userId)).find((i) => i.channel === "lark" && i.kind === "alias" && (i.app_id || appId) === target)?.external_id;
 }
 
 /** Names may have spaces and brackets. Leave the display name, not the app-scoped id. */

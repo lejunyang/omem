@@ -10,13 +10,13 @@ import { getSpace, spaceForDir } from "../../core/spaces.ts";
 import { clientName, remoteToolBackend, resolveRemote } from "./remote-client.ts";
 import { addRemoteCommands, clientInfo, today } from "./remote-commands.ts";
 
-export function toolCommands(program: Command, open: () => App) {
+export function toolCommands(program: Command, open: () => App | Promise<App>) {
   /** What an outside agent (omem mcp, or omem tool without a run token) may use: everything but delegating code. */
-  function externalToolContext(o: { readOnly?: boolean; space?: string }) {
-    const app = open();
-    const account = hostAccount(app);
+  async function externalToolContext(o: { readOnly?: boolean; space?: string }) {
+    const app = await open();
+    const account = await hostAccount(app);
     // An agent working inside a repository gets that repository's space (and its related ones) by default.
-    const spaceId = o.space ? getSpace(app, o.space).id : (spaceForDir(app, process.cwd()) ?? account.spaceId);
+    const spaceId = o.space ? (await getSpace(app, o.space)).id : (await spaceForDir(app, process.cwd()) ?? account.spaceId);
     const tools = new Set(toolSchemas(o.readOnly ? READ_ONLY_TOOLS : null).map((t) => t.name).filter((n) => !ROLE_TOOLS.includes(n) && !DECISION_PLAN_TOOLS.includes(n) && n !== "delegate_code" && n !== "review_branch"));
     return { app, runId: null, userId: account.userId, spaceId, spaces: null, tools, actor: "agent" as const };
   }
@@ -31,7 +31,7 @@ export function toolCommands(program: Command, open: () => App) {
    * through that node's forwarding, which needs no update. One session = one run on the peer.
    */
   async function peerToolBackend(o: PeerToolOptions, defaultSession: string) {
-    const app = open();
+    const app = await open();
     const { nodeId, peerJson, findPeer } = await import("../../kernel/peers/peers.ts");
     if (!findPeer(app, o.peer)) throw new Error(`没有名为 ${o.peer} 的设备（omem peer list 查看）`);
     const scope = {
@@ -81,12 +81,12 @@ export function toolCommands(program: Command, open: () => App) {
       }
       if (o.peer) {
         const { nodeId } = await import("../../kernel/peers/peers.ts");
-        const backend = await peerToolBackend(o, `mcp-${nodeId(open())}-${Date.now().toString(36)}`);
+        const backend = await peerToolBackend(o, `mcp-${nodeId(await open())}-${Date.now().toString(36)}`);
         await createMcpServer(backend).connect(new StdioServerTransport());
         return;
       }
-      const ctx = externalToolContext(o);
-      const server = createMcpServer({ list: async () => mcpTools(contextToolNames(ctx)), call: (name, args) => callTool(ctx, name, args) });
+      const ctx = await externalToolContext(o);
+      const server = createMcpServer({ list: async () => mcpTools(await contextToolNames(ctx)), call: (name, args) => callTool(ctx, name, args) });
       await server.connect(new StdioServerTransport());
     });
 
@@ -114,9 +114,9 @@ export function toolCommands(program: Command, open: () => App) {
       let r: { text: string; isError: boolean };
       if (o.peer) {
         const { nodeId } = await import("../../kernel/peers/peers.ts");
-        r = await (await peerToolBackend({ ...o, peer: o.peer }, `cli-${nodeId(open())}-${today()}`)).call(call.tool, call.args);
+        r = await (await peerToolBackend({ ...o, peer: o.peer }, `cli-${nodeId(await open())}-${today()}`)).call(call.tool, call.args);
       } else if (remote) r = await remoteToolBackend(remote, clientInfo(o, `cli-${clientName()}-${today()}`)).call(call.tool, call.args);
-      else r = await callTool(externalToolContext(o), call.tool, call.args);
+      else r = await callTool(await externalToolContext(o), call.tool, call.args);
       (r.isError ? process.stderr : process.stdout).write(r.text.endsWith("\n") ? r.text : r.text + "\n");
       if (r.isError) process.exitCode = 1;
     });

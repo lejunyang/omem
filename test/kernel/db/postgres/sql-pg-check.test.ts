@@ -13,8 +13,8 @@ function entry(sql: string, staticSql = true): SqlEntry {
   return { file: "src/example.ts", line: 1, origin: "helper", sql, static: staticSql, kind: /^insert/.test(sql) ? "insert" : /^select/.test(sql) ? "select" : "other", sqlite: sqliteFeatures(sql), fragments: [], unresolved: !staticSql };
 }
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-it("正式基线与完整迁移后的元数据逐字节一致（无需 PostgreSQL）", () => {
-  for (const [file, expected] of Object.entries(generateBaseline(resolve(".")))) {
+it("正式基线与完整迁移后的元数据逐字节一致（无需 PostgreSQL）", async () => {
+  for (const [file, expected] of Object.entries(await generateBaseline(resolve(".")))) {
     expect(readFileSync(resolve("schema/postgres", file)).equals(Buffer.from(expected, "utf8")), `${file} 过期：运行 node scripts/sql-pg-schema.ts 重新生成`).toBe(true);
   }
 }, 120_000); // generateBaseline reads every migration and source statement: about 30 s on a 4-core runner
@@ -46,14 +46,14 @@ describe.skipIf(!!skip)(`PostgreSQL 临时实例${skip ? `：跳过，${skip}` :
       const db = openSqliteFile(join(pg.dir, "fixture.sqlite"));
       let schema;
       try {
-        exec(db, `create table things(id integer primary key, label text default '{}', n integer check(n>=0), unique(label));
+        await exec(db, `create table things(id integer primary key, label text default '{}', n integer check(n>=0), unique(label));
           create index things_n on things(n) where n>0;
           create index things_json on things(json_extract(label,'$.a'));
           create table children(id text primary key, thing integer references things(id));
           create table keyed(code text); create unique index keyed_code on keyed(code);
           create table dependent(code text references keyed(code));
           create view thing_names as select id,label from things;`);
-        schema = inspectSchema(db);
+        schema = await inspectSchema(db);
       } finally { db.close(); }
       expect(schema.tables.find(t => t.name === "things")!.primaryKey).toEqual(["id"]);
       expect(schema.tables.find(t => t.name === "children")!.foreignKeys).toHaveLength(1);

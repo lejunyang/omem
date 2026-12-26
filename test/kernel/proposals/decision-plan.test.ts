@@ -1,3 +1,4 @@
+import { seqMap } from "../../../src/core/seq.ts";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { appendToSource } from "../../../src/context/sources/store.ts";
@@ -9,16 +10,16 @@ import { testApp } from "../../helpers.ts";
 const task = "ingest-precheck", caller = { userId: "owner", runId: null };
 const add = [{ id: "release", instructions: "项目 A 的交付时间变了吗？" }];
 const change = { task, scope: "chat", chat: "oc_a", add, reason: "留意改期" };
-let app: ReturnType<typeof testApp>;
+let app: Awaited<ReturnType<typeof testApp>>;
 let ctx: ToolContext;
 
-beforeEach(() => {
-  app = testApp();
-  const sourceIds = ["oc_a", "oc_b"].map(chat => appendToSource(app, {
+beforeEach(async () => {
+  app = await testApp();
+  const sourceIds = await seqMap(["oc_a", "oc_b"], async chat => (await appendToSource(app, {
     kind: "chat", spaceId: "personal", uri: `lark:${chat}`, title: "项目 A", lines: ["周五交付"],
-  }).id);
-  const runId = createRun(app, { kind: "ingest", userId: caller.userId, title: "精读", spaceId: "personal",
-    input: { sourceIds, readingTiers: { [sourceIds[0]]: { tier: "normal" } } } }).id;
+  })).id);
+  const runId = (await createRun(app, { kind: "ingest", userId: caller.userId, title: "精读", spaceId: "personal",
+    input: { sourceIds, readingTiers: { [sourceIds[0]]: { tier: "normal" } } } })).id;
   ctx = { app, userId: caller.userId, spaceId: "personal", runId, role: "ingest", actor: "agent", spaces: null, tools: null };
 });
 afterEach(() => app.db.close());
@@ -39,7 +40,7 @@ it("精读提议先给本人看回放，采纳才写一层，撤销恢复原版"
     from: { level: "personal", userId: caller.userId, spaceId: "personal" },
     change: { task, scope: "chat", scope_id: "oc_a", patch: { add }, reason: change.reason, replay: { recomputed: 0 } },
     origin: { type: "agent", runId: ctx.runId } });
-  expect(openProposalAsk(app, ref)?.policy.users).toEqual(["owner"]);
+  expect((await openProposalAsk(app, ref))?.policy.users).toEqual(["owner"]);
   expect(detail.diff[1].after).toContain("多读");
   expect(await read()).toEqual(before);
   const applied = await decideProposal(app, caller, ref, { action: "adopt", version: detail.proposal.version, askId: detail.review!.askId });

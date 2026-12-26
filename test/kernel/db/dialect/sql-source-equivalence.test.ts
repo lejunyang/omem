@@ -1,3 +1,4 @@
+import { seqMap } from "../../../../src/core/seq.ts";
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
@@ -54,20 +55,20 @@ const cases: Case[] = [
    seed: `insert into kv values('lark_grant:a','{"at":100}'),('lark_grant:b','{"at":900}'),('lark_grant:c','{"at":"50"}'),('other','2026-12-11'),('plain','{"at":1}')`, params: [500], write: "select key from kv order by key" },
 ];
 describe("源 SQL SQLite 回归", () => {
- it.each([0,1])('引用合并的 stale 数字参数显式非零，flag=%s 时改前改后同结果', flag => {
+ it.each([0,1])('引用合并的 stale 数字参数显式非零，flag=%s 时改前改后同结果', async flag => {
    const after=sourceSql('src/context/sources/links/duplicates.ts','update source_notes set source_id = ?');
    const before=after.replace('case when ? <> 0 then','case when ? then');
-   const rows=[before,after].map(sql=>{
+   const rows=await seqMap([before,after], async sql=>{
      const db=openSqliteFile(':memory:');
      try {
-       exec(db,"create table source_notes(id integer primary key,source_id text,line_start integer,line_end integer,quote text,quote_hash text,stale_at text);insert into source_notes values(1,'old',1,2,'old','old','2026-01-01')");
-       run(db,sql,'kept',3,4,'new','new',flag,'2026-01-02',1);
-       return all(db,'select * from source_notes');
+       await exec(db,"create table source_notes(id integer primary key,source_id text,line_start integer,line_end integer,quote text,quote_hash text,stale_at text);insert into source_notes values(1,'old',1,2,'old','old','2026-01-01')");
+       await run(db,sql,'kept',3,4,'new','new',flag,'2026-01-02',1);
+       return await all(db,'select * from source_notes');
      } finally { db.close(); }
    });
    expect(rows[1]).toEqual(rows[0]);
  });
- it('进度候选在分层投影筛选别名，输出和顺序与原 SQLite 相同', () => {
+ it('进度候选在分层投影筛选别名，输出和顺序与原 SQLite 相同', async () => {
    const source = readFileSync('src/loops/chat/progress.ts','utf8');
    const start = source.indexOf('`with candidates as (select r.id,r.created_at,');
    const after = source.slice(start + 1, source.indexOf('`, ...work.params, ids)', start)).replace('${work.sql}', '1');
@@ -75,33 +76,33 @@ describe("源 SQL SQLite 回归", () => {
      .replace(')))\n    select id,board,code,review from candidates where board or code or review', ')) and (board or code or review)');
    const db = openSqliteFile(':memory:');
    try {
-     exec(db, "create table runs(id text,kind text,input text,output text,created_at text);create table agent_work_tasks(work_id text);create table code_tasks(work_id text);create table reviews(code_run_id text);insert into runs values('a','code','{}','{}','2026-02'),('b','agent','{}','{}','2026-01'),('c','ask','{}','{}','2026-03');insert into agent_work_tasks values('b')");
-     expect(all(db, after, '["a","b","c"]')).toEqual(all(db, before, '["a","b","c"]'));
-     expect(all(db, after, '["a","b","c"]')).toHaveLength(2);
+     await exec(db, "create table runs(id text,kind text,input text,output text,created_at text);create table agent_work_tasks(work_id text);create table code_tasks(work_id text);create table reviews(code_run_id text);insert into runs values('a','code','{}','{}','2026-02'),('b','agent','{}','{}','2026-01'),('c','ask','{}','{}','2026-03');insert into agent_work_tasks values('b')");
+     expect(await all(db, after, '["a","b","c"]')).toEqual(await all(db, before, '["a","b","c"]'));
+     expect(await all(db, after, '["a","b","c"]')).toHaveLength(2);
    } finally { db.close(); }
  });
- for (const c of cases) it(c.file + " · " + c.needle, () => {
-   const results = [c.before, sourceSql(c.file, c.needle)].map((sql, index) => {
+ for (const c of cases) it(c.file + " · " + c.needle, async () => {
+   const results = await seqMap([c.before, sourceSql(c.file, c.needle)], async (sql, index) => {
      const db = openSqliteFile(":memory:");
      try {
-       exec(db, tables); if (c.seed) exec(db, c.seed);
+       await exec(db, tables); if (c.seed) await exec(db, c.seed);
        const params = index === 1 ? c.afterParams ?? c.params : c.params;
-       if (c.write) { run(db, sql, ...params); return all(db, c.write); }
-       const rows = all(db, sql, ...params);
+       if (c.write) { await run(db, sql, ...params); return await all(db, c.write); }
+       const rows = await all(db, sql, ...params);
        return c.unordered ? rows.map(r => JSON.stringify(r)).sort() : rows;
      } finally { db.close(); }
    });
    expect(results[1]).toEqual(results[0]);
  });
- it("delivery 超过 8 个 run 时按首次推送代表 id 倒序截断", () => {
+ it("delivery 超过 8 个 run 时按首次推送代表 id 倒序截断", async () => {
    const db = openSqliteFile(":memory:");
    try {
-     exec(db, tables);
+     await exec(db, tables);
      for (let n = 1; n <= 10; n++) {
-       run(db, "insert into item_events(id,item_id,kind,at,run_id) values(?,?,?,?,?)", n, "i", "git-push", "2026-01-02", `r${n}`);
-       run(db, "insert into item_events(id,item_id,kind,at,run_id) values(?,?,?,?,?)", 21 - n, "i", "git-push", "2026-01-03", `r${n}`);
+       await run(db, "insert into item_events(id,item_id,kind,at,run_id) values(?,?,?,?,?)", n, "i", "git-push", "2026-01-02", `r${n}`);
+       await run(db, "insert into item_events(id,item_id,kind,at,run_id) values(?,?,?,?,?)", 21 - n, "i", "git-push", "2026-01-03", `r${n}`);
      }
-     const rows = all<{ run_id: string }>(db, sourceSql("src/loops/flows/delivery.ts", "partition by run_id"), "i", "2026-01-01", "2026-01-04");
+     const rows = await all<{ run_id: string }>(db, sourceSql("src/loops/flows/delivery.ts", "partition by run_id"), "i", "2026-01-01", "2026-01-04");
      expect(rows.map(row => row.run_id)).toEqual(["r10", "r9", "r8", "r7", "r6", "r5", "r4", "r3"]);
    } finally { db.close(); }
  });
@@ -111,26 +112,26 @@ describe("源 SQL SQLite 回归", () => {
    const db = openDb(":memory:");
    try {
      sqliteFunction(db, "miss_knowledge_query", { deterministic: true }, v => knowledgeQuery(String(v)) ? 1 : 0);
-     run(db, "insert into spaces(id,name,kind,created_at,updated_at) values('a','项目 A','project','2026','2026')");
-     run(db, "insert into runs(id,kind,status,space_id,input,output,created_at) values('r','ask','done','a','{}','{}','2026')");
-     for (const [id,query] of [["q1","退款流程"],["q2","1234"]]) run(db, "insert into search_log(id,run_id,user_id,query,query_hash,at,purpose) values(?,?,?,?,?,?,?)", id,"r","owner",query,id,"2026-01-02","answer");
+     await run(db, "insert into spaces(id,name,kind,created_at,updated_at) values('a','项目 A','project','2026','2026')");
+     await run(db, "insert into runs(id,kind,status,space_id,input,output,created_at) values('r','ask','done','a','{}','{}','2026')");
+     for (const [id,query] of [["q1","退款流程"],["q2","1234"]]) await run(db, "insert into search_log(id,run_id,user_id,query,query_hash,at,purpose) values(?,?,?,?,?,?,?)", id,"r","owner",query,id,"2026-01-02","answer");
      const params = { recent:"2026-01-01",week:"2025-12-25",month:"2025-12-01",at:"2026-01-03",space:null,limit:60 };
-     expect(all(db, after, params)).toEqual(all(db, after.replace("group by run_id, space_id, user_id", "group by run_id"), params));
-     expect(all(db, after, params)).toHaveLength(1);
+     expect(await all(db, after, params)).toEqual(await all(db, after.replace("group by run_id, space_id, user_id", "group by run_id"), params));
+     expect(await all(db, after, params)).toHaveLength(1);
    } finally { db.close(); }
  });
- it("itemRuns 聚合重复 scope，同一运行优先 item，SQLite 改前改后同结果", () => {
+ it("itemRuns 聚合重复 scope，同一运行优先 item，SQLite 改前改后同结果", async () => {
    const source = readFileSync("src/context/items/members/places.ts","utf8");
    const text = source.slice(source.indexOf("`select r.id, r.kind, r.title"));
    const template = text.slice(1,text.indexOf("`,"));
    const after = template.replace(/\$\{shared[^}]+\}/g,"coalesce(r.user_id, 'owner')=?").replace(/\$\{visible[^}]+\}/g,"").replace(/\$\{convs[^}]+\}/g,"''").replace(/\$\{chatIds[^}]+\}/g,"''");
    const db = openDb(":memory:");
    try {
-     run(db,"insert into runs(id,kind,status,title,input,output,user_id,created_at) values('r','ask','running','任务 A','{}','{}','owner','2026')");
-     run(db,"insert into run_scope(run_id,kind,key,at) values('r','item','i','2026')");
+     await run(db,"insert into runs(id,kind,status,title,input,output,user_id,created_at) values('r','ask','running','任务 A','{}','{}','owner','2026')");
+     await run(db,"insert into run_scope(run_id,kind,key,at) values('r','item','i','2026')");
      const before = after.replace("min(case when s.kind = 'item' then 'item' else 'place' end)","case when s.kind = 'item' then 'item' else 'place' end");
-     expect(all(db,after,"owner","i")).toEqual(all(db,before,"owner","i"));
-     expect(all(db,after,"owner","i")).toHaveLength(1);
+     expect(await all(db,after,"owner","i")).toEqual(await all(db,before,"owner","i"));
+     expect(await all(db,after,"owner","i")).toHaveLength(1);
    } finally { db.close(); }
  });
 

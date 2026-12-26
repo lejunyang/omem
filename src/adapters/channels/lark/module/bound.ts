@@ -5,5 +5,5 @@ import type { Schedule } from "../../../../kernel/runs/scheduler.ts";
 
 export const bound: {
   /** The runners of the six Feishu schedules, by schedule id. A firing may create its run right away (run-trigger.ts reads that synchronously). */
-  schedules?: Record<string, (app: App, s: Schedule) => unknown>;
+  schedules?: Record<string, (app: App, s: Schedule) => unknown | Promise<unknown>>;
 } = {};

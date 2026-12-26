@@ -80,13 +80,13 @@ describe("批量 Git ref", () => {
     git(root, "add", "-A");
     git(root, "commit", "-q", "-m", "files");
     git(root, "branch", "second");
-    const app = testApp();
+    const app = await testApp();
     try {
-      createSpace(app, { id: "repo", name: "项目 A", kind: "repo", rootPath: root });
-      createSpace(app, { id: "sub", name: "子目录", kind: "repo", rootPath: join(root, "sub") });
+      await createSpace(app, { id: "repo", name: "项目 A", kind: "repo", rootPath: root });
+      await createSpace(app, { id: "sub", name: "子目录", kind: "repo", rootPath: join(root, "sub") });
       const index = await indexBranch(app, "repo", "feature", { base: "main" });
       expect(index.files).toBe(2);
-      expect(all<{ uri: string; text: string }>(app.db, "select uri, text from sources where space_id = ?", index.space)).toEqual(expect.arrayContaining([
+      expect(await all<{ uri: string; text: string }>(app.db, "select uri, text from sources where space_id = ?", index.space)).toEqual(expect.arrayContaining([
         { uri: "sub/text.ts", text: "export const message = '中文内容';\n" }, { uri: odd, text: "export const odd = true;\n" },
       ]));
       expect(calls.filter((args) => args.includes("--batch-check"))).toHaveLength(1);
@@ -107,20 +107,20 @@ describe("批量 Git ref", () => {
 
   it("后台丢弃等待工作树删除，命令运行时计时器可以执行", async () => {
     const { root, base } = repo();
-    const app = testApp();
+    const app = await testApp();
     try {
-      createSpace(app, { id: "repo", name: "项目 A", kind: "repo", rootPath: root });
-      const r = createRun(app, { userId: "owner", kind: "code", spaceId: "repo", title: "修改代码", input: { repos: ["repo"] } });
+      await createSpace(app, { id: "repo", name: "项目 A", kind: "repo", rootPath: root });
+      const r = await createRun(app, { userId: "owner", kind: "code", spaceId: "repo", title: "修改代码", input: { repos: ["repo"] } });
       const path = join(root, "worktree");
       git(root, "worktree", "add", "-q", "-b", "work", path);
-      setRunOutput(app, r.id, { worktrees: [{ space: "repo", path, branch: "work", base }] });
+      await setRunOutput(app, r.id, { worktrees: [{ space: "repo", path, branch: "work", base }] });
       let ticked = false;
       const timer = setTimeout(() => { ticked = true; }, 0);
       const result = await cleanItems(app, [{ kind: "discard", run: r.id, title: r.title, space: "repo", path, changed: 0 }]);
       clearTimeout(timer);
       expect(ticked).toBe(true);
       expect(result).toEqual({ done: [`丢弃交办 ${r.id}`], failed: [] });
-      expect(getRun(app, r.id).output.discardedAt).toBeTruthy();
+      expect((await getRun(app, r.id)).output.discardedAt).toBeTruthy();
       expect(git(root, "branch", "--list", "work")).toBe("");
       expect(calls.some((args) => args[0] === "worktree" && args[1] === "remove")).toBe(true);
     } finally { app.db.close(); }
@@ -131,19 +131,19 @@ describe("批量 Git ref", () => {
     writeFileSync(join(root, "note.ts"), "export const note = true;\n");
     git(root, "add", "note.ts");
     git(root, "commit", "-q", "-m", "note");
-    const app = testApp();
+    const app = await testApp();
     try {
-      createSpace(app, { id: "repo", name: "项目 A", kind: "repo", rootPath: root });
+      await createSpace(app, { id: "repo", name: "项目 A", kind: "repo", rootPath: root });
       const index = await indexBranch(app, "repo", "feature", { base: "main" });
       git(root, "checkout", "-q", "main");
       git(root, "merge", "-q", "feature");
       const { upsertSource, getSource } = await import("../../../../src/context/sources/store.ts");
-      const source = upsertSource(app, { spaceId: "repo", uri: "note.ts", title: "note.ts", kind: "code", text: "export const note = true;\n" });
-      const copy = all<{ id: string }>(app.db, "select id from sources where space_id = ?", index.space)[0].id;
+      const source = await upsertSource(app, { spaceId: "repo", uri: "note.ts", title: "note.ts", kind: "code", text: "export const note = true;\n" });
+      const copy = (await all<{ id: string }>(app.db, "select id from sources where space_id = ?", index.space))[0].id;
       const { run } = await import("../../../../src/core/db.ts");
-      run(app.db, "update spaces set settings = ? where id = ?", JSON.stringify({ repo: "repo", base: index.base, dropping: new Date().toISOString(), mergeCheck: { branch: "feature", commit: index.commit, baseRef: "main" } }), index.space);
+      await run(app.db, "update spaces set settings = ? where id = ?", JSON.stringify({ repo: "repo", base: index.base, dropping: new Date().toISOString(), mergeCheck: { branch: "feature", commit: index.commit, baseRef: "main" } }), index.space);
       await dropWorktreeSpace(app, index.space);
-      expect(getSource(app, copy).id).toBe(source.id);
+      expect((await getSource(app, copy)).id).toBe(source.id);
     } finally { app.db.close(); }
   });
 });

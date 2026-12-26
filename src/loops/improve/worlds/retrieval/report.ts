@@ -54,7 +54,7 @@ export async function measure(app: App, o: { world: string; queries: Query[]; co
     layers: any ? await layers(app, real, onReal, judgments) : null,
     compared: onReal.slice(1).map((r) => compare(judgments, real, onReal[0], r)),
     access: o.reader === undefined ? null : await checkAccess(app, queries, o.reader),
-    warnings: warnings(app, figures, o.configs),
+    warnings: await warnings(app, figures, o.configs),
     queries: queries.map((q, i) => ({ ...q, results: Object.fromEntries(runs.map((r) => [r.config.key, {
       score: scoreList(judgments, q.text, r.answers[i].found),
       found: r.answers[i].found.map((f) => ({ id: f.id, lines: f.from ? `${f.from}-${f.to}` : "", via: f.via, grade: judgments.find(q.text, f) })),
@@ -62,8 +62,8 @@ export async function measure(app: App, o: { world: string; queries: Query[]; co
   };
 }
 
-function warnings(app: App, figures: ConfigFigures[], configs: RetrievalConfig[]) {
-  const vectors = embeddingStatus(app), out: string[] = [];
+async function warnings(app: App, figures: ConfigFigures[], configs: RetrievalConfig[]) {
+  const vectors = await embeddingStatus(app), out: string[] = [];
   if (vectors.provider === "none") out.push("这个库没开向量，用到向量的配置实际只有全文。");
   else {
     if (vectors.pending) out.push(`还有 ${vectors.pending} 段没有向量，用到向量的配置分数偏低。`);

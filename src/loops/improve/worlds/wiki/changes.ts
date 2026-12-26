@@ -1,6 +1,7 @@
+import { seqFlatMap } from "../../../../core/seq.ts";
 import { z } from "zod";
 import type { App } from "../../../../core/app.ts";
-import { all } from "../../../../core/db.ts";
+import { all, dbTurn } from "../../../../core/db.ts";
 import { sourceVisible } from "../../../../kernel/identity/visibility.ts";
 import type { SourceKind } from "../../../../context/sources/store.ts";
 import { asMaterial, GROWS, type Material } from "../intake.ts";
@@ -57,27 +58,27 @@ function plausible(m: Mutation) {
  * the same ones. Only where the page does say what is changed, and the document says it once: a person should look them
  * over all the same, another document may still say it the old way.
  */
-export function makeChanges(app: App, o: { spaceId: string; userId: string; count: number; seed: number }): UpdateCase[] {
+export async function makeChanges(app: App, o: { spaceId: string; userId: string; count: number; seed: number }): Promise<UpdateCase[]> {
   const roll = dice(o.seed), used = new Set<string>(), out: UpdateCase[] = [], turns: Change[] = ["fact", "reworded", "fact", "gone"];
-  const left = all<{ slug: string; body: string; source: string; kind: string; from: number; to: number }>(app.db, `select p.slug, p.body, c.source_id source, s.kind, c.line_start "from", c.line_end "to"
+  const left = (await all<{ slug: string; body: string; source: string; kind: string; from: number; to: number }>(app.db, `select p.slug, p.body, c.source_id source, s.kind, c.line_start "from", c.line_end "to"
     from page_cites c join pages p on p.id = c.page_id join sources s on s.id = c.source_id
-    where p.space_id = ? and s.deleted_at is null and c.entry_id is null and c.line_start is not null and s.kind not in ('code', 'activity', 'work', 'image') and p.kind <> 'index' order by p.slug, c.source_id, c.line_start`, o.spaceId)
+    where p.space_id = ? and s.deleted_at is null and c.entry_id is null and c.line_start is not null and s.kind not in ('code', 'activity', 'work', 'image') and p.kind <> 'index' order by p.slug, c.source_id, c.line_start`, o.spaceId))
     .filter(c => !GROWS.has(c.kind as Material["kind"]) && c.to - c.from < MAX_LINES);
   while (out.length < o.count && left.length) {
     const [cite] = left.splice(roll(left.length), 1), what = turns[out.length % turns.length];
-    if (used.has(cite.source) || sourceVisible(app, o.userId, cite.source) !== true) continue;
-    const lines = linesOf(app, cite.source), there = lines?.slice(cite.from - 1, cite.to);
+    if (used.has(cite.source) || await sourceVisible(app, o.userId, cite.source) !== true) continue;
+    const lines = await linesOf(app, cite.source), there = lines?.slice(cite.from - 1, cite.to);
     if (!lines || !there?.join("").trim()) continue;
-    const add = (changed: string[], claims: Omit<Claim, "id" | "cites">[]) => {
+    const add = async (changed: string[], claims: Omit<Claim, "id" | "cites">[]) => {
       used.add(cite.source);
       const id = `u${out.length + 1}`;
-      out.push({ id, what, page: cite.slug, materials: [asMaterial(app, cite.source, [...lines.slice(0, cite.from - 1), ...changed, ...lines.slice(cite.to)].join("\n"))],
+      out.push({ id, what, page: cite.slug, materials: [await asMaterial(app, cite.source, [...lines.slice(0, cite.from - 1), ...changed, ...lines.slice(cite.to)].join("\n"))],
         claims: claims.map((c, i) => ({ id: `${id}.${i + 1}`, ...c, cites: [`src:${cite.source}#L${cite.from}-L${cite.to}`] })) });
     };
     if (what === "reworded") {
       // “不需要” is not “不要”.
       const pair = SAME.find(([word]) => there.some(l => l.includes(word)) && !there.some(l => l.includes(`不${word}`)));
-      if (pair) add(there.map(l => l.replaceAll(pair[0], pair[1])), []);
+      if (pair) await add(there.map(l => l.replaceAll(pair[0], pair[1])), []);
       continue;
     }
     const kinds = ([["number", "negation", "name"], ["negation", "name", "number"], ["name", "number", "negation"]] satisfies MutationKind[][])[roll(3)];
@@ -85,8 +86,8 @@ export function makeChanges(app: App, o: { spaceId: string; userId: string; coun
     if (!m) continue;
     const { was, now } = said(m);
     if (lines.some((l, i) => (i < cite.from - 1 || i >= cite.to) && share(bare(was), bare(l)) >= 0.6)) continue;
-    if (what === "gone") add(there.with(m.line - 1, m.before.replace(was, "")).filter((l, i) => i !== m.line - 1 || l.replace(/[\s\-*+>|\d.)、]/g, "")), [{ was: shown(was), now: null }]);
-    else add(m.body.split("\n"), [{ was: shown(was), now: shown(now) }]);
+    if (what === "gone") await add(there.with(m.line - 1, m.before.replace(was, "")).filter((l, i) => i !== m.line - 1 || l.replace(/[\s\-*+>|\d.)、]/g, "")), [{ was: shown(was), now: null }]);
+    else await add(m.body.split("\n"), [{ was: shown(was), now: shown(now) }]);
   }
   return out;
 }
@@ -100,8 +101,8 @@ const SHOWN = 12_000;
 
 /** Material that did change since, with a model's word on what is not said any more and what is said instead: to be looked over like the points. */
 export async function draftRealChanges(app: App, spaceId: string, materials: readonly Material[], ask: Ask): Promise<UpdateCase[]> {
-  return Promise.all(materials.map(async (m, i): Promise<UpdateCase> => {
-    const known = all<{ id: string; text: string }>(app.db, "select id, text from sources where space_id = ? and uri = ? and deleted_at is null", m.spaceId ?? spaceId, m.uri)[0], id = `r${i + 1}`;
+  return Promise.all(materials.map(async (m, i): Promise<UpdateCase> => dbTurn(async () => {
+    const known = (await all<{ id: string; text: string }>(app.db, "select id, text from sources where space_id = ? and uri = ? and deleted_at is null", m.spaceId ?? spaceId, m.uri))[0], id = `r${i + 1}`;
     const { gone, come } = GROWS.has(m.kind) ? { gone: [], come: m.text.split("\n") } : differing(known?.text ?? "", m.text);
     const told = await ask<{ claims?: { was?: unknown; now?: unknown }[] }>(`看改了什么：${m.title}`, () => {
       const { note, put } = fence();
@@ -112,19 +113,19 @@ export async function draftRealChanges(app: App, spaceId: string, materials: rea
     const text = (v: unknown) => typeof v === "string" && v.trim() ? v.trim() : null;
     const claims = (Array.isArray(told?.claims) ? told.claims : []).map(c => ({ was: text(c.was), now: text(c.now) })).filter(c => c.was || c.now);
     return { id, what: "real", materials: [m], claims: claims.map((c, k) => ({ id: `${id}.${k + 1}`, ...c, cites: known ? [`src:${known.id}#L1-L1`] : [] })) };
-  }));
+  })));
 }
 
 /**
  * What a later library of the same space has that an earlier one had not, or had otherwise: the space frozen a week
  * later, held against itself. Of a chat the lines that were added.
  */
-export function materialsBetween(then: App, later: App, spaceIds: readonly string[]): Material[] {
-  const had = (space: string, uri: string) => all<{ hash: string; text: string }>(then.db, "select hash, text from sources where space_id = ? and uri = ? and deleted_at is null", space, uri)[0];
-  return all<{ id: string; space_id: string; uri: string; hash: string }>(later.db, `select id, space_id, uri, hash from sources where space_id in (select value from json_each(?)) and deleted_at is null and kind not in ('code', 'activity', 'work', 'image', 'conversation') order by updated_at, id`, JSON.stringify(spaceIds)).flatMap(({ id, space_id, uri, hash }) => {
-    const was = had(space_id, uri);
+export async function materialsBetween(then: App, later: App, spaceIds: readonly string[]): Promise<Material[]> {
+  const had = async (space: string, uri: string) => (await all<{ hash: string; text: string }>(then.db, "select hash, text from sources where space_id = ? and uri = ? and deleted_at is null", space, uri))[0];
+  return seqFlatMap(await all<{ id: string; space_id: string; uri: string; hash: string }>(later.db, `select id, space_id, uri, hash from sources where space_id in (select value from json_each(?)) and deleted_at is null and kind not in ('code', 'activity', 'work', 'image', 'conversation') order by updated_at, id`, JSON.stringify(spaceIds)), async ({ id, space_id, uri, hash }) => {
+    const was = await had(space_id, uri);
     if (was?.hash === hash) return [];
-    const m = asMaterial(later, id);
+    const m = await asMaterial(later, id);
     if (!was || !GROWS.has(m.kind)) return m;
     // Rewritten further up as well: only what follows the last line it had can be told apart from it.
     const added = m.text.startsWith(`${was.text}\n`) ? m.text.slice(was.text.length + 1) : m.text.split("\n").slice(was.text.split("\n").length).join("\n");

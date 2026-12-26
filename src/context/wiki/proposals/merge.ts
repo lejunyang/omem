@@ -30,10 +30,10 @@ export function mergeDescription({ merge, keep, reason, headings }: Merge) {
     "采纳只改别名。需要保留的内容，请先手工补到留下的页面。"].join("\n\n");
 }
 
-export function validateMerge(app: App, { spaceId, keep, merge }: Merge, to: Level | null) {
+export async function validateMerge(app: App, { spaceId, keep, merge }: Merge, to: Level | null) {
   if (to?.level === "library" || to?.spaceId !== spaceId) throw new HttpError(400, "只能合并同一空间的页面");
   // 同一页可能在另一条提议中先被合并。保留页的正文可以在采纳前手工补充。
-  const pages = all<{ slug: string; kind: string }>(app.db,
+  const pages = await all<{ slug: string; kind: string }>(app.db,
     "select slug, kind from pages where space_id = ? and slug in (?, ?)", spaceId, keep, merge);
   if (pages.length !== 2 || !pages.every(page => isWikiKnowledgePage(spaceId, page.slug, page.kind)))
     throw new HttpError(409, "原来的两页已不再是独立的 Wiki 知识页");
@@ -47,7 +47,7 @@ export async function proposePageMerges(app: App) {
   const since = zoneMidnight(zonedParts(at, app.config.timezone).date, app.config.timezone).toISOString();
   const counts = new Map<string, number>();
   const seen = new Set<string>();
-  for (const row of all<{ change: string; created_at: string }>(app.db,
+  for (const row of await all<{ change: string; created_at: string }>(app.db,
     `select change, created_at from proposals where kind = ?
      and (state in ('draft','pending','rejected','expired') or created_at >= ?)`, KIND, since)) {
     const change = JSON.parse(row.change);
@@ -56,15 +56,15 @@ export async function proposePageMerges(app: App) {
     if (row.created_at >= since) counts.set(spaceId, (counts.get(spaceId) ?? 0) + 1);
     seen.add(pairKey(spaceId, keep, merge));
   }
-  const duplicatePairs = pageDuplicates(app, at);
-  const spaces = all<{ id: string; kind: string; owner_id: string }>(app.db,
+  const duplicatePairs = await pageDuplicates(app, at);
+  const spaces = await all<{ id: string; kind: string; owner_id: string }>(app.db,
     `select id, kind, owner_id from spaces where kind <> 'worktree'
      and id in (select space_id from pages group by space_id having count(*) >= 2) order by id`);
   for (const { id: spaceId, kind, owner_id: ownerId } of spaces) {
     let remaining = NIGHTLY_PAIRS_PER_SPACE - (counts.get(spaceId) ?? 0);
-    if (remaining <= 0 || !can(app, ownerId, "wiki.view", spaceId)) continue;
+    if (remaining <= 0 || !await can(app, ownerId, "wiki.view", spaceId)) continue;
     const scope: Level = kind === "personal" ? { level: "personal", spaceId, userId: ownerId } : { level: "space", spaceId };
-    for (const { keepTitle, mergeTitle, ...pair } of duplicatePairs(spaceId)) {
+    for await (const { keepTitle, mergeTitle, ...pair } of duplicatePairs(spaceId)) {
       const key = pairKey(spaceId, pair.keep, pair.merge);
       if (seen.has(key)) continue;
       seen.add(key);

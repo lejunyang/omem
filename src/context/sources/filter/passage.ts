@@ -36,8 +36,8 @@ export const aboutOf = (s: Of) => {
 };
 
 /** What sharing into a space does with what goes there. `splits`: it may be changed on the way, so the original stays where it is. */
-export function sharing(app: App, at: Passage): { asks: boolean; splits: boolean } | null {
-  const active = filtersFor(app, at), { do: how } = secretHandling(app.config, at);
+export async function sharing(app: App, at: Passage): Promise<{ asks: boolean; splits: boolean } | null> {
+  const active = await filtersFor(app, at), { do: how } = secretHandling(app.config, at);
   if (!active.length && how === "none") return null;
   const changes = at.kind === "chat" ? ["redact", "text", "skip", "scope"] : ["redact", "text"];
   return { asks: how === "ask", splits: how === "mask" || active.some((f) => f.can.some((c) => changes.includes(c))) };

@@ -1,3 +1,4 @@
+import { seqFilter, seqMap } from "../../../core/seq.ts";
 import { runPredicate, type RunAudience } from "../../../kernel/identity/run-scope.ts";
 import { preCheckOf, type PreCheck } from "../checks/pre-check.ts";
 import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
@@ -127,12 +128,12 @@ type Query = { sql: string; params: (string | number)[] };
  * The first runs of the works asked for. What it reads of each is in the run's whole output (54 MB for 530 works,
  * seconds from a cold disk): on the main thread only with `roots` or `changedSince`, which leave a few.
  */
-function rootsQuery(app: App, f: WorkFilter): Query | null {
+async function rootsQuery(app: App, f: WorkFilter): Promise<Query | null> {
   const where = ["kind = 'code'", "json_extract(input, '$.continueFrom') is null"];
   const params: (string | number)[] = [];
   if (f.forUserId) {
     where.push("coalesce(beneficiary_id,user_id,?)=?");
-    params.push(hostAccount(app).userId, f.forUserId);
+    params.push((await hostAccount(app)).userId, f.forUserId);
   }
   if (f.spaces?.length) {
     const marks = f.spaces.map(() => "?").join(",");
@@ -163,21 +164,21 @@ function rootsQuery(app: App, f: WorkFilter): Query | null {
 }
 
 /** On the main thread: for a few works (`roots`, `changedSince`). For the whole list see `readCodeWorks`. */
-export function listCodeWorks(app: App, f: WorkFilter & ({ roots: string[] } | { changedSince: string })): CodeWork[] {
-  const query = rootsQuery(app, f);
+export async function listCodeWorks(app: App, f: WorkFilter & ({ roots: string[] } | { changedSince: string })): Promise<CodeWork[]> {
+  const query = await rootsQuery(app, f);
   if (!query) return [];
-  const roots = all<RootRow>(app.db, query.sql, ...query.params);
-  return shown(buildWorks(app, roots, roundsOf(app, roots.map((r) => r.id))), f);
+  const roots = await all<RootRow>(app.db, query.sql, ...query.params);
+  return shown(await buildWorks(app, roots, await roundsOf(app, roots.map((r) => r.id))), f);
 }
 
 /** The whole list, for a page someone waits for: what is in the runs' outputs is read in the read process. */
 export async function readCodeWorks(app: App, f: WorkFilter = {}): Promise<CodeWork[]> {
   const read = <T>(query: Query | null) => query ? readProcess(app).request<T[]>({ op: "sql", stage: "code-works", ...query }, 30_000) : [];
-  const roots = await read<RootRow>(rootsQuery(app, f));
+  const roots = await read<RootRow>(await rootsQuery(app, f));
   const rounds = await read<RoundRow>(roundsQuery(roots.map((r) => r.id)));
   // Two reads a moment apart: a work deleted in between has no rounds left.
   const there = new Set(rounds.map((r) => r.root));
-  return shown(buildWorks(app, roots.filter((r) => there.has(r.id)), rounds), f);
+  return shown(await buildWorks(app, roots.filter((r) => there.has(r.id)), rounds), f);
 }
 
 function shown(all: CodeWork[], f: WorkFilter) {
@@ -188,23 +189,23 @@ function shown(all: CodeWork[], f: WorkFilter) {
 }
 
 /** The work a run belongs to (any of its rounds), with its rounds, task and requirement points. */
-export function codeWork(app: App, runId: string, visibleTo?: WorkFilter["visibleTo"]): CodeWorkDetail | null {
-  const r = all<{ root: string }>(app.db, "select coalesce(json_extract(input, '$.continueFrom'), id) root from runs where id = ? and kind = 'code'", runId)[0];
+export async function codeWork(app: App, runId: string, visibleTo?: WorkFilter["visibleTo"]): Promise<CodeWorkDetail | null> {
+  const r = (await all<{ root: string }>(app.db, "select coalesce(json_extract(input, '$.continueFrom'), id) root from runs where id = ? and kind = 'code'", runId))[0];
   if (!r) return null;
   const filter = visibleTo && workPredicate(visibleTo);
-  const root = all<RootRow>(app.db, `select ${ROOT_COLS} from runs where id = ? ${filter ? "and " + filter.sql : ""}`, r.root, ...filter?.params ?? [])[0];
+  const root = (await all<RootRow>(app.db, `select ${ROOT_COLS} from runs where id = ? ${filter ? "and " + filter.sql : ""}`, r.root, ...filter?.params ?? []))[0];
   if (!root) return null;
-  const rounds = roundsOf(app, [root.id]);
-  const [work] = buildWorks(app, [root], rounds);
+  const rounds = await roundsOf(app, [root.id]);
+  const [work] = await buildWorks(app, [root], rounds);
   const roundList = rounds.map((x, i) => ({ id: x.id, round: x.round ?? i + 1, status: x.status, title: x.title, verdict: x.verdict, createdAt: x.created_at, finishedAt: x.finished_at }));
-  const artifacts = all<{ n: number }>(app.db, "select count(*) n from run_artifacts where work_id = ?", root.id)[0]?.n ?? 0;
-  const design = codeDesigns().detail(app, root.id);
-  return { ...work, task: root.task ?? "", roundList, points: featurePoints(app, work.reqs.map((n) => n.id)), artifacts, preCheck: preCheckOf(app, root.id), design };
+  const artifacts = (await all<{ n: number }>(app.db, "select count(*) n from run_artifacts where work_id = ?", root.id))[0]?.n ?? 0;
+  const design = await codeDesigns().detail(app, root.id);
+  return { ...work, task: root.task ?? "", roundList, points: await featurePoints(app, work.reqs.map((n) => n.id)), artifacts, preCheck: await preCheckOf(app, root.id), design };
 }
 
-function roundsOf(app: App, roots: string[]): RoundRow[] {
+async function roundsOf(app: App, roots: string[]): Promise<RoundRow[]> {
   const query = roundsQuery(roots);
-  return query ? all<RoundRow>(app.db, query.sql, ...query.params) : [];
+  return query ? await all<RoundRow>(app.db, query.sql, ...query.params) : [];
 }
 
 function roundsQuery(roots: string[]): Query | null {
@@ -218,7 +219,7 @@ function roundsQuery(roots: string[]): Query | null {
     from runs where kind = 'code' and (id in (${marks}) or json_extract(input, '$.continueFrom') in (${marks})) order by created_at`, params: [now(), ...roots, ...roots] };
 }
 
-function buildWorks(app: App, roots: RootRow[], roundRows: RoundRow[]): CodeWork[] {
+async function buildWorks(app: App, roots: RootRow[], roundRows: RoundRow[]): Promise<CodeWork[]> {
   if (!roots.length) return [];
   const ids = roots.map((r) => r.id);
   const marks = ids.map(() => "?").join(",");
@@ -226,29 +227,29 @@ function buildWorks(app: App, roots: RootRow[], roundRows: RoundRow[]): CodeWork
   for (const x of roundRows) rounds.get(x.root)?.push(x);
   const latest = [...rounds.values()].map((l) => l.at(-1)!.id);
   const lastMarks = latest.map(() => "?").join(",");
-  const reviewing = new Set(all<{ parent_id: string }>(app.db, `select distinct parent_id from runs where kind = 'review' and status in ('queued', 'running') and parent_id in (${lastMarks})`, ...latest).map((x) => x.parent_id));
+  const reviewing = new Set((await all<{ parent_id: string }>(app.db, `select distinct parent_id from runs where kind = 'review' and status in ('queued', 'running') and parent_id in (${lastMarks})`, ...latest)).map((x) => x.parent_id));
   // Rounds running now (a handful at most): whether the host is running the check commands, and how
   // many checks of a stage review have handed in.
   const runningRounds = [...rounds.values()].map((l) => l.at(-1)!).filter((x) => x.status === "running");
-  const checking = new Set(runningRounds.filter((x) => !x.stage).filter((x) => {
-    const last = all<{ type: string }>(app.db, `select type from run_events where run_id = ? and (type = 'check' or (type = 'status' and json_extract(data, '$.text') like '运行检查%')) order by seq desc limit 1`, x.id)[0];
+  const checking = new Set((await seqFilter(runningRounds.filter((x) => !x.stage), async (x) => {
+    const last = (await all<{ type: string }>(app.db, `select type from run_events where run_id = ? and (type = 'check' or (type = 'status' and json_extract(data, '$.text') like '运行检查%')) order by seq desc limit 1`, x.id))[0];
     return last?.type === "status";
-  }).map((x) => x.id));
-  const handedIn = new Map(runningRounds.filter((x) => x.plan_checks).map((x) => [x.id, all<{ n: number }>(app.db, "select count(*) n from reviews where code_run_id = ? and round = ?", x.id, x.round ?? 1)[0]?.n ?? 0]));
-  const open = new Map(all<{ id: string; n: number }>(app.db, `select r.code_run_id id, count(*) n from review_findings f join reviews r on r.id = f.review_id
-    where r.code_run_id in (${lastMarks}) and f.state in ('open', 'accepted') and f.severity != 'nit' and f.decision is null group by r.code_run_id`, ...latest).map((x) => [x.id, x.n]));
+  })).map((x) => x.id));
+  const handedIn = new Map(await seqMap(runningRounds.filter((x) => x.plan_checks), async (x) => [x.id, (await all<{ n: number }>(app.db, "select count(*) n from reviews where code_run_id = ? and round = ?", x.id, x.round ?? 1))[0]?.n ?? 0]));
+  const open = new Map((await all<{ id: string; n: number }>(app.db, `select r.code_run_id id, count(*) n from review_findings f join reviews r on r.id = f.review_id
+    where r.code_run_id in (${lastMarks}) and f.state in ('open', 'accepted') and f.severity != 'nit' and f.decision is null group by r.code_run_id`, ...latest)).map((x) => [x.id, x.n]));
   const tasks = new Map<string, { kind: string; state: string; later: number; n: number }[]>();
-  for (const t of all<{ work_id: string; kind: string; state: string; later: number | null; n: number }>(app.db, `select work_id, kind, state, coalesce(json_extract(origin, '$.later'), 0) later, count(*) n
+  for (const t of await all<{ work_id: string; kind: string; state: string; later: number | null; n: number }>(app.db, `select work_id, kind, state, coalesce(json_extract(origin, '$.later'), 0) later, count(*) n
     from code_tasks where work_id in (${marks}) group by work_id, kind, state, later`, ...ids)) {
     if (!tasks.has(t.work_id)) tasks.set(t.work_id, []);
     tasks.get(t.work_id)!.push({ kind: t.kind, state: t.state, later: Number(t.later) ? 1 : 0, n: t.n });
   }
   const itemIds = [...new Set(roots.map((r) => r.item_id).filter((x): x is string => !!x))];
   const titled = [...new Set([...itemIds, ...roots.map((r) => r.context_item_id).filter((x): x is string => !!x)])];
-  const items = new Map(titled.length ? all<{ id: string; title: string }>(app.db, `select id, title from items where id in (${titled.map(() => "?").join(",")})`, ...titled).map((x) => [x.id, x]) : []);
+  const items = new Map(titled.length ? (await all<{ id: string; title: string }>(app.db, `select id, title from items where id in (${titled.map(() => "?").join(",")})`, ...titled)).map((x) => [x.id, x]) : []);
   const reqs = new Map<string, { id: string; title: string; kind: string }[]>();
   if (itemIds.length)
-    for (const m of all<{ item_id: string; id: string; title: string; kind: string }>(app.db, `select m.item_id, n.id, n.title, n.kind from item_materials m join req_nodes n on n.id = m.ref
+    for (const m of await all<{ item_id: string; id: string; title: string; kind: string }>(app.db, `select m.item_id, n.id, n.title, n.kind from item_materials m join req_nodes n on n.id = m.ref
       where m.kind = 'req' and n.status = 'active' and m.item_id in (${itemIds.map(() => "?").join(",")}) order by m.id`, ...itemIds)) {
       if (!reqs.has(m.item_id)) reqs.set(m.item_id, []);
       reqs.get(m.item_id)!.push({ id: m.id, title: m.title, kind: m.kind });
@@ -406,11 +407,11 @@ function describe(w: CodeWork, root: RootRow, list: RoundRow[], reviewing: boole
 }
 
 /** The feature points under the requirement nodes an item is about, with their latest state. */
-function featurePoints(app: App, roots: string[]) {
+async function featurePoints(app: App, roots: string[]) {
   if (!roots.length) return [];
   const marks = roots.map(() => "?").join(",");
-  const nodes = all<{ id: string; title: string; kind: string }>(app.db, `with recursive sub(id) as (select id from req_nodes where id in (${marks}) union select n.id from req_nodes n join sub on n.parent_id = sub.id where n.status = 'active')
+  const nodes = await all<{ id: string; title: string; kind: string }>(app.db, `with recursive sub(id) as (select id from req_nodes where id in (${marks}) union select n.id from req_nodes n join sub on n.parent_id = sub.id where n.status = 'active')
     select n.id, n.title, n.kind from req_nodes n join sub on sub.id = n.id where n.kind = 'feature' and n.status = 'active' order by n.seq, n.created_at limit 80`, ...roots);
-  const states = reqStatuses(app, nodes.map((n) => n.id));
+  const states = await reqStatuses(app, nodes.map((n) => n.id));
   return nodes.map((n) => ({ id: n.id, title: n.title, status: states.get(n.id)?.status ?? null, at: states.get(n.id)?.at ?? null }));
 }

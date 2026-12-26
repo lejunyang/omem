@@ -1,3 +1,4 @@
+import { seqMap, seqSome } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { git } from "../../core/git.ts";
 import { OWNER } from "../../core/users.ts";
@@ -18,33 +19,33 @@ const PARTIAL_MIN_MS = 20 * 60_000;
 type Proof = { task: number; validation: string };
 type Offer = { askId: string; spaces: string[]; bases: Record<string, string>; proofs: Proof[]; runId: string };
 
-const offersOf = (app: App, rootId: string) => (getRun(app, rootId).output.checkpointOffers ?? {}) as Record<number, Offer>;
+const offersOf = async (app: App, rootId: string) => ((await getRun(app, rootId)).output.checkpointOffers ?? {}) as Record<number, Offer>;
 const hasCommits = (task: CodeTask) => Object.values(task.commits).some(commits => commits.length);
 const eligible = (task: CodeTask, runId: string) => task.coderRun === runId && task.state === "done" && hasCommits(task);
 
-export function partialDeliveryHint(app: App, run: Run, rootId: string) {
-  if (runUser(app, run.id) !== OWNER || !run.output.coderStartedAt || Date.now() - Date.parse(String(run.output.coderStartedAt)) < PARTIAL_MIN_MS) return "";
-  const tasks = listTasks(app, rootId);
+export async function partialDeliveryHint(app: App, run: Run, rootId: string) {
+  if (await runUser(app, run.id) !== OWNER || !run.output.coderStartedAt || Date.now() - Date.parse(String(run.output.coderStartedAt)) < PARTIAL_MIN_MS) return "";
+  const tasks = await listTasks(app, rootId);
   if (!tasks.some(task => ["todo", "coding", "verify"].includes(task.state))) return "";
   const unpublished = tasks.filter(task => eligible(task, run.id) && task.checkpoint === null);
   return unpublished.length >= PARTIAL_MIN_TASKS ? ` 已编码至少 20 分钟，还有项没做完；现在可用 finish_task(checkpoint: …) 先交已单独验证的一批（候选：${unpublished.map(task => taskLabel(task.seq)).join("、")}），提交卡片后继续。` : "";
 }
 
-export function offerCheckpoint(app: App, runId: string, rootId: string, proofs: Proof[], allow: (space: string) => void): { seq: number; ask: Ask } {
-  const round = getRun(app, runId);
-  if (runUser(app, runId) !== OWNER || round.status !== "running" || typeof round.output.coderSummary === "string") throw new HttpError(403, "只有本人的交办在编码时才能提请中途推送");
-  assertBranchSyncIdle(app, runId);
-  const trees = worktreesOf(app, rootId);
-  for (const tree of trees) allow(tree.space);
+export async function offerCheckpoint(app: App, runId: string, rootId: string, proofs: Proof[], allow: (space: string) => unknown): Promise<{ seq: number; ask: Ask }> {
+  const round = await getRun(app, runId);
+  if (await runUser(app, runId) !== OWNER || round.status !== "running" || typeof round.output.coderSummary === "string") throw new HttpError(403, "只有本人的交办在编码时才能提请中途推送");
+  await assertBranchSyncIdle(app, runId);
+  const trees = await worktreesOf(app, rootId);
+  for (const tree of trees) await allow(tree.space);
   const tasks = [...new Set(proofs.map(proof => proof.task))].sort((left, right) => left - right);
   if (!tasks.length || tasks.length !== proofs.length || proofs.some(proof => !proof.validation.trim())) throw new HttpError(400, "每个修改项只列一次，写明实际通过的单项验证");
-  const rows = tasks.map(seq => getTask(app, rootId, seq));
+  const rows = await seqMap(tasks, seq => getTask(app, rootId, seq));
   if (rows.some(task => !eligible(task, runId))) throw new HttpError(409, "中途交付只包含本轮主编码已完成、有独立提交的项；待验证或尚未合回的项先不交");
-  const offers = offersOf(app, rootId);
+  const offers = await offersOf(app, rootId);
   const existing = Object.entries(offers).find(([, offer]) => offer.runId === runId && offer.proofs.length === tasks.length && offer.proofs.every(proof => tasks.includes(proof.task)));
-  if (existing) return { seq: Number(existing[0]), ask: getAsk(app, existing[1].askId) };
+  if (existing) return { seq: Number(existing[0]), ask: await getAsk(app, existing[1].askId) };
   if (rows.some(task => task.checkpoint !== null)) throw new HttpError(409, "已经交过检查点的项不用再列；一批只列新增的项");
-  const previous = listCheckpoints(app, rootId).at(-1)?.heads ?? {};
+  const previous = (await listCheckpoints(app, rootId)).at(-1)?.heads ?? {};
   const start = round.output.deliveryBases as Record<string, string> | undefined;
   const heads: Record<string, string> = {};
   const bases: Record<string, string> = {};
@@ -70,13 +71,13 @@ export function offerCheckpoint(app: App, runId: string, rootId: string, proofs:
   }
   if (!spaces.length) throw new HttpError(409, "没有可推送的提交");
   const label = `中途交付：${tasks.map(taskLabel).join("、")}`;
-  const checkpoint = recordCheckpoint(app, rootId, trees, runId, tasks, label, heads)!;
-  const chain = codeChainFor(app, round);
-  const ask = createAsk(app, {
-    ...reviewAddress(app, round),
-    ...(chain ? { conversationId: reportConversation(app, chain) } : {}),
+  const checkpoint = (await recordCheckpoint(app, rootId, trees, runId, tasks, label, heads))!;
+  const chain = await codeChainFor(app, round);
+  const ask = await createAsk(app, {
+    ...await reviewAddress(app, round),
+    ...(chain ? { conversationId: await reportConversation(app, chain) } : {}),
     question: [
-      `**${getRun(app, rootId).title} · 检查点 ${checkpoint.seq}**`,
+      `**${(await getRun(app, rootId)).title} · 检查点 ${checkpoint.seq}**`,
       ...rows.map(task => `- ${taskLabel(task.seq)} ${task.title}：${truncate(proofs.find(proof => proof.task === task.seq)!.validation, 600)}`),
       ...spaces.map(space => `- ${space}：${trees.find(tree => tree.space === space)!.branch}（${heads[space].slice(0, 8)}）`),
       "这里只列编码 Agent 跑过的单项验证，没有跑宿主检查。待做项清空后由评审负责人决定仓库检查范围，再评审整份改动。确认只推这批提交，编码不会停下来等你。",
@@ -84,17 +85,17 @@ export function offerCheckpoint(app: App, runId: string, rootId: string, proofs:
     options: [{ label: PARTIAL_PUSH }, { label: PARTIAL_SKIP }], allowText: false,
     context: { handler: "work-deliver", rootId, checkpoint: checkpoint.seq },
   });
-  setRunOutput(app, rootId, { checkpointOffers: { ...offers, [checkpoint.seq]: { askId: ask.id, runId, spaces, bases, proofs } } });
-  for (const task of rows) updateTask(app, rootId, task.seq, { checkpoint: checkpoint.seq });
-  addRunEvent(app, runId, "status", { text: `检查点 ${checkpoint.seq}：${label}，等本人确认推送` });
+  await setRunOutput(app, rootId, { checkpointOffers: { ...offers, [checkpoint.seq]: { askId: ask.id, runId, spaces, bases, proofs } } });
+  for (const task of rows) await updateTask(app, rootId, task.seq, { checkpoint: checkpoint.seq });
+  await addRunEvent(app, runId, "status", { text: `检查点 ${checkpoint.seq}：${label}，等本人确认推送` });
   return { seq: checkpoint.seq, ask };
 }
 
-export function offeredHeads(app: App, rootId: string, seq: number) {
-  const offer = offersOf(app, rootId)[seq];
-  const checkpoint = listCheckpoints(app, rootId).find(cp => cp.seq === seq);
+export async function offeredHeads(app: App, rootId: string, seq: number) {
+  const offer = (await offersOf(app, rootId))[seq];
+  const checkpoint = (await listCheckpoints(app, rootId)).find(cp => cp.seq === seq);
   if (!offer || !checkpoint) throw new HttpError(404, "没有这个中途交付检查点");
-  if (offer.proofs.some(proof => !eligible(getTask(app, rootId, proof.task), offer.runId))) throw new HttpError(409, "这批里有修改项已回退或重新打开，请确认新的检查点");
+  if (await seqSome(offer.proofs, async proof => !eligible(await getTask(app, rootId, proof.task), offer.runId))) throw new HttpError(409, "这批里有修改项已回退或重新打开，请确认新的检查点");
   return { heads: Object.fromEntries(offer.spaces.map(space => [space, checkpoint.heads[space]])), bases: offer.bases };
 }
 

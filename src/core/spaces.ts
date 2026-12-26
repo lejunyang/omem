@@ -1,3 +1,4 @@
+import { seqFilter, seqFlatMap, seqSome } from "./seq.ts";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { z } from "zod";
@@ -48,18 +49,18 @@ export function spaceDir(app: App, id: string) {
 }
 
 /** Spaces in order; temporary worktree spaces only when asked for. */
-export function listSpaces(app: App, opts: { worktrees?: boolean } = {}): Space[] {
-  return all<Row>(app.db, `select * from spaces ${opts.worktrees ? "" : "where kind != 'worktree'"} order by kind = 'personal' desc, updated_at desc`).map(toSpace);
+export async function listSpaces(app: App, opts: { worktrees?: boolean } = {}): Promise<Space[]> {
+  return (await all<Row>(app.db, `select * from spaces ${opts.worktrees ? "" : "where kind != 'worktree'"} order by kind = 'personal' desc, updated_at desc`)).map(toSpace);
 }
 
-export function getSpace(app: App, id: string): Space {
-  const r = one<Row>(app.db, "select * from spaces where id = ?", id);
+export async function getSpace(app: App, id: string): Promise<Space> {
+  const r = await one<Row>(app.db, "select * from spaces where id = ?", id);
   if (!r) throw new HttpError(404, `空间不存在：${id}`);
   return toSpace(r);
 }
 
-export function findSpace(app: App, id: string): Space | null {
-  const r = one<Row>(app.db, "select * from spaces where id = ?", id);
+export async function findSpace(app: App, id: string): Promise<Space | null> {
+  const r = await one<Row>(app.db, "select * from spaces where id = ?", id);
   return r ? toSpace(r) : null;
 }
 
@@ -73,19 +74,19 @@ ${description || "（在这里写这个空间的范围、用户和整理要求�
 - 写作要求：
 `;
 
-export function createSpace(
+export async function createSpace(
   app: App,
   input: { id?: string; name: string; kind?: SpaceKind; description?: string; rootPath?: string | null; parentId?: string | null },
-): Space {
+): Promise<Space> {
   const id = slugify(input.id || input.name);
   if (id.startsWith("_")) throw new HttpError(400, "空间 id 不能以下划线开头（知识库保留给 Agent 档案和技能）");
-  if (findSpace(app, id)) throw new HttpError(409, `空间已存在：${id}`);
+  if (await findSpace(app, id)) throw new HttpError(409, `空间已存在：${id}`);
   const kind = input.kind ?? (input.rootPath ? "repo" : "topic");
   const rootPath = input.rootPath ? resolve(input.rootPath) : null;
   if (rootPath && !existsSync(rootPath)) throw new HttpError(400, `目录不存在：${rootPath}`);
-  if (input.parentId) checkSpaceParent(app, { id, name: input.name, kind, rootPath }, input.parentId);
+  if (input.parentId) await checkSpaceParent(app, { id, name: input.name, kind, rootPath }, input.parentId);
   const at = now();
-  run(
+  await run(
     app.db,
     "insert into spaces(id,name,kind,description,root_path,settings,created_at,updated_at) values(?,?,?,?,?,?,?,?)",
     id,
@@ -101,15 +102,15 @@ export function createSpace(
   mkdirSync(join(dir, "wiki"), { recursive: true });
   if (!existsSync(join(dir, "SPACE.md"))) writeFileSync(join(dir, "SPACE.md"), SPACE_GUIDE(input.name, kind, input.description ?? ""));
   commitLibrary(app.libraryDir, `space: create ${id}`);
-  app.emit({ type: "changed", entity: "space", id });
+  await app.emit({ type: "changed", entity: "space", id });
   if (input.parentId) return setSpaceParent(app, id, input.parentId);
   return getSpace(app, id);
 }
 
 /** A site can point to this repository or a repository under this business space. */
-export function siteRepository(app: App, space: Space, repoId?: string | null) {
+export async function siteRepository(app: App, space: Space, repoId?: string | null) {
   if (!repoId) return space.kind === "repo" ? space.id : null;
-  const repo = findSpace(app, repoId);
+  const repo = await findSpace(app, repoId);
   if (repo?.kind !== "repo" || (repo.id !== space.id && repo.parentId !== space.id))
     throw new HttpError(400, "请选择这个空间的仓库");
   return repo.id;
@@ -121,12 +122,12 @@ export const previewMockSettingsSchema = z.strictObject({
     .refine(param => param !== "t" && param !== "k", "t 和 k 是预览链接保留参数").optional(),
 });
 
-export function updateSpace(app: App, id: string, patch: Partial<Pick<Space, "name" | "description" | "settings" | "rootPath">>) {
-  const s = getSpace(app, id);
+export async function updateSpace(app: App, id: string, patch: Partial<Pick<Space, "name" | "description" | "settings" | "rootPath">>) {
+  const s = await getSpace(app, id);
   if (patch.settings && "sites" in patch.settings && !sameJson(patch.settings.sites, s.settings.sites)) {
     const parsed = browserSitesSchema.safeParse(patch.settings.sites);
     if (!parsed.success) throw new HttpError(400, `站点设置有误：${parsed.error.issues[0].message}`);
-    for (const site of parsed.data) siteRepository(app, s, site.repo);
+    for (const site of parsed.data) await siteRepository(app, s, site.repo);
     patch = { ...patch, settings: { ...patch.settings, sites: parsed.data } };
   }
   // A module's key of the settings (the design module's `uidesign`): checked and cleaned by the module
@@ -136,7 +137,7 @@ export function updateSpace(app: App, id: string, patch: Partial<Pick<Space, "na
     if (!moduleEnabled(m.id)) throw new HttpError(400, `模块已关闭：${m.label}（${m.id}）的空间设置不能修改`);
     patch = { ...patch, settings: { ...patch.settings, [m.id]: m.spaceSettings.normalize(patch.settings[m.id], s.settings[m.id]) } };
   }
-  run(
+  await run(
     app.db,
     "update spaces set name=?, description=?, settings=?, root_path=?, updated_at=? where id=?",
     patch.name ?? s.name,
@@ -146,19 +147,19 @@ export function updateSpace(app: App, id: string, patch: Partial<Pick<Space, "na
     now(),
     id,
   );
-  app.emit({ type: "changed", entity: "space", id });
+  await app.emit({ type: "changed", entity: "space", id });
   return getSpace(app, id);
 }
 
 /** The space whose linked directory contains `dir` (the innermost one), if any. */
-export function spaceForDir(app: App, dir: string): string | null {
+export async function spaceForDir(app: App, dir: string): Promise<string | null> {
   const norm = (p: string) => {
     const r = resolve(p).replace(/\\/g, "/").replace(/\/$/, "");
     return process.platform === "win32" ? r.toLowerCase() : r;
   };
   const here = norm(dir);
   let best: { id: string; len: number } | null = null;
-  for (const s of listSpaces(app)) {
+  for (const s of await listSpaces(app)) {
     if (!s.rootPath) continue;
     const root = norm(s.rootPath);
     if ((here === root || here.startsWith(root + "/")) && (!best || root.length > best.len)) best = { id: s.id, len: root.length };
@@ -166,9 +167,9 @@ export function spaceForDir(app: App, dir: string): string | null {
   return best?.id ?? null;
 }
 
-export function ensurePersonalSpace(app: App) {
-  if (!findSpace(app, "personal"))
-    createSpace(app, { id: "personal", name: "个人", kind: "personal", description: "个人笔记、约定、聊天与日常事项。" });
+export async function ensurePersonalSpace(app: App) {
+  if (!await findSpace(app, "personal"))
+    await createSpace(app, { id: "personal", name: "个人", kind: "personal", description: "个人笔记、约定、聊天与日常事项。" });
 }
 
 // ---- relations between spaces --------------------------------------------------
@@ -183,15 +184,15 @@ const pair = (a: string, b: string) => (a < b ? [a, b] : [b, a]);
  * repository's business space and a business space's repositories come first: everything that reads
  * related spaces (a run's reach, the default search, the space guide) treats them as related.
  */
-export function relatedSpaces(app: App, id: string, opts: { includeRejected?: boolean } = {}): SpaceRelation[] {
-  const self = findSpace(app, id);
+export async function relatedSpaces(app: App, id: string, opts: { includeRejected?: boolean } = {}): Promise<SpaceRelation[]> {
+  const self = await findSpace(app, id);
   const family: SpaceRelation[] = [];
-  const parent = self?.parentId ? findSpace(app, self.parentId) : null;
+  const parent = self?.parentId ? await findSpace(app, self.parentId) : null;
   if (parent) family.push({ space: parent.id, name: parent.name, kind: parent.kind, note: "它所属的业务空间", origin: "owner", status: "active", evidence: "", updatedAt: self!.updatedAt, via: "parent" });
-  for (const c of childSpaces(app, id)) family.push({ space: c.id, name: c.name, kind: c.kind, note: "它的代码仓库", origin: "owner", status: "active", evidence: "", updatedAt: c.updatedAt, via: "child" });
-  const rows = all<RelRow>(app.db, `select * from space_relations where (space_a = ? or space_b = ?) ${opts.includeRejected ? "" : "and status = 'active'"} order by updated_at desc`, id, id);
-  return [...family, ...rows.flatMap((r) => {
-    const other = findSpace(app, r.space_a === id ? r.space_b : r.space_a);
+  for (const c of await childSpaces(app, id)) family.push({ space: c.id, name: c.name, kind: c.kind, note: "它的代码仓库", origin: "owner", status: "active", evidence: "", updatedAt: c.updatedAt, via: "child" });
+  const rows = await all<RelRow>(app.db, `select * from space_relations where (space_a = ? or space_b = ?) ${opts.includeRejected ? "" : "and status = 'active'"} order by updated_at desc`, id, id);
+  return [...family, ...await seqFlatMap(rows, async (r) => {
+    const other = await findSpace(app, r.space_a === id ? r.space_b : r.space_a);
     if (!other || family.some((f) => f.space === other.id)) return [];
     return [{ space: other.id, name: other.name, kind: other.kind, note: r.note, origin: r.origin as SpaceRelation["origin"], status: r.status as SpaceRelation["status"], evidence: r.evidence, updatedAt: r.updated_at }];
   })];
@@ -200,25 +201,25 @@ export function relatedSpaces(app: App, id: string, opts: { includeRejected?: bo
 // ---- repositories under a business space ---------------------------------------
 
 /** The repositories that belong to a business space. */
-export function childSpaces(app: App, id: string): Space[] {
-  return all<Row>(app.db, "select * from spaces where parent_id = ? order by name", id).map(toSpace);
+export async function childSpaces(app: App, id: string): Promise<Space[]> {
+  return (await all<Row>(app.db, "select * from spaces where parent_id = ? order by name", id)).map(toSpace);
 }
 
 /** A space with its repositories: what “this business” covers when searching, listing work or granting access. */
-export function spaceFamily(app: App, id: string): string[] {
-  return [id, ...all<{ id: string }>(app.db, "select id from spaces where parent_id = ? order by name", id).map((r) => r.id)];
+export async function spaceFamily(app: App, id: string): Promise<string[]> {
+  return [id, ...(await all<{ id: string }>(app.db, "select id from spaces where parent_id = ? order by name", id)).map((r) => r.id)];
 }
 
 /** Where a space's work is filed: a repository's business space, else the space itself. */
-export const businessOf = (app: App, id: string) => findSpace(app, id)?.parentId ?? id;
+export const businessOf = async (app: App, id: string) => (await findSpace(app, id))?.parentId ?? id;
 
 /**
  * The business space a repository may go under. Entry points that clone or init a repository call
  * it before touching the disk; createSpace and setSpaceParent call it (via checkSpaceParent) before
  * writing anything.
  */
-export function repositoryParent(app: App, parent: string): Space {
-  const p = getSpace(app, parent);
+export async function repositoryParent(app: App, parent: string): Promise<Space> {
+  const p = await getSpace(app, parent);
   if (p.kind === "repo" || p.kind === "worktree" || p.parentId) throw new HttpError(400, `${p.name} 不是业务空间，仓库只能挂到业务空间下`);
   // Every active member reads the library space, and with it any repository under it.
   if (p.id === app.config.members.librarySpace) throw new HttpError(400, `${p.name} 是全库对应的共享空间，全体成员都能读，仓库不能挂到它下面；要挂先在设置里把全库换成别的空间`);
@@ -226,7 +227,7 @@ export function repositoryParent(app: App, parent: string): Space {
 }
 
 /** Whether `child` (an existing space, or one about to be created) may go under `parent`. */
-function checkSpaceParent(app: App, child: Pick<Space, "id" | "name" | "kind" | "rootPath">, parent: string): Space {
+async function checkSpaceParent(app: App, child: Pick<Space, "id" | "name" | "kind" | "rootPath">, parent: string): Promise<Space> {
   if (!child.rootPath || child.kind !== "repo") throw new HttpError(400, `${child.name} 不是代码仓库，不能挂到业务空间下`);
   if (parent === child.id) throw new HttpError(400, "不能挂到自己下面");
   return repositoryParent(app, parent);
@@ -237,39 +238,39 @@ function checkSpaceParent(app: App, child: Pick<Space, "id" | "name" | "kind" | 
  * repository directory goes under one, never under another repository; the relation the two had is
  * dropped, the parent stands in for it.
  */
-export function setSpaceParent(app: App, id: string, parent: string | null) {
-  const s = getSpace(app, id);
+export async function setSpaceParent(app: App, id: string, parent: string | null) {
+  const s = await getSpace(app, id);
   if (parent) {
-    const p = checkSpaceParent(app, s, parent);
+    const p = await checkSpaceParent(app, s, parent);
     const [x, y] = pair(s.id, p.id);
-    run(app.db, "delete from space_relations where space_a = ? and space_b = ?", x, y);
+    await run(app.db, "delete from space_relations where space_a = ? and space_b = ?", x, y);
   }
-  run(app.db, "update spaces set parent_id = ?, updated_at = ? where id = ?", parent, now(), id);
-  app.emit({ type: "changed", entity: "space", id });
-  if (parent) app.emit({ type: "changed", entity: "space", id: parent });
-  if (s.parentId && s.parentId !== parent) app.emit({ type: "changed", entity: "space", id: s.parentId });
+  await run(app.db, "update spaces set parent_id = ?, updated_at = ? where id = ?", parent, now(), id);
+  await app.emit({ type: "changed", entity: "space", id });
+  if (parent) await app.emit({ type: "changed", entity: "space", id: parent });
+  if (s.parentId && s.parentId !== parent) await app.emit({ type: "changed", entity: "space", id: s.parentId });
   return getSpace(app, id);
 }
 
-export const relatedIds = (app: App, id: string) => relatedSpaces(app, id).map((r) => r.space);
+export const relatedIds = async (app: App, id: string) => (await relatedSpaces(app, id)).map((r) => r.space);
 
 /**
  * Relate two spaces. The owner can always (re)relate; an agent cannot bring back a relation
  * the owner removed, and does not overwrite the owner's note.
  */
-export function relateSpaces(app: App, a: string, b: string, input: { note?: string; origin: "owner" | "agent"; evidence?: string }) {
+export async function relateSpaces(app: App, a: string, b: string, input: { note?: string; origin: "owner" | "agent"; evidence?: string }) {
   if (a === b) throw new HttpError(400, "不能把空间和自己关联");
-  getSpace(app, a);
-  getSpace(app, b);
+  await getSpace(app, a);
+  await getSpace(app, b);
   const [x, y] = pair(a, b);
-  const old = one<RelRow>(app.db, "select * from space_relations where space_a = ? and space_b = ?", x, y);
+  const old = await one<RelRow>(app.db, "select * from space_relations where space_a = ? and space_b = ?", x, y);
   if (old?.status === "rejected" && input.origin === "agent") throw new HttpError(409, `本人移除过 ${a} 与 ${b} 的关联，不再自动加回`);
   // An agent confirming the owner's relation keeps the owner's note and origin.
   const keepOwner = old?.status === "active" && old.origin === "owner" && input.origin === "agent";
   const note = keepOwner ? old.note : input.note?.trim() || old?.note || "";
   const origin = keepOwner ? "owner" : input.origin;
   const at = now();
-  run(
+  await run(
     app.db,
     `insert into space_relations(space_a,space_b,note,origin,status,evidence,created_at,updated_at) values(?,?,?,?,'active',?,?,?)
      on conflict(space_a,space_b) do update set note = excluded.note, origin = excluded.origin, status = 'active', evidence = case when excluded.evidence != '' then excluded.evidence else space_relations.evidence end, updated_at = excluded.updated_at`,
@@ -281,15 +282,15 @@ export function relateSpaces(app: App, a: string, b: string, input: { note?: str
     at,
     at,
   );
-  app.emit({ type: "changed", entity: "space", id: a });
-  app.emit({ type: "changed", entity: "space", id: b });
+  await app.emit({ type: "changed", entity: "space", id: a });
+  await app.emit({ type: "changed", entity: "space", id: b });
 }
 
 /** Remove a relation. The owner's removal is remembered so agents do not suggest it again. */
-export function unrelateSpaces(app: App, a: string, b: string, by: "owner" | "agent") {
+export async function unrelateSpaces(app: App, a: string, b: string, by: "owner" | "agent") {
   const [x, y] = pair(a, b);
   if (by === "owner")
-    run(
+    await run(
       app.db,
       `insert into space_relations(space_a,space_b,origin,status,created_at,updated_at) values(?,?,'owner','rejected',?,?)
        on conflict(space_a,space_b) do update set status = 'rejected', updated_at = excluded.updated_at`,
@@ -298,24 +299,23 @@ export function unrelateSpaces(app: App, a: string, b: string, by: "owner" | "ag
       now(),
       now(),
     );
-  else run(app.db, "delete from space_relations where space_a = ? and space_b = ? and origin = 'agent'", x, y);
-  app.emit({ type: "changed", entity: "space", id: a });
-  app.emit({ type: "changed", entity: "space", id: b });
+  else await run(app.db, "delete from space_relations where space_a = ? and space_b = ? and origin = 'agent'", x, y);
+  await app.emit({ type: "changed", entity: "space", id: a });
+  await app.emit({ type: "changed", entity: "space", id: b });
 }
 
 /** Rows that say who may see a space or how it relates to others, and bookkeeping: they go with it. */
 const SPACE_BOOKKEEPING = new Set(["space_members", "change_log", "metrics", "vector_log", "page_reads", "page_helps", "git_commit_cursors", "pulled_repositories", "batch_results"]);
 const CONTENT_LABEL: Record<string, string> = { sources: "材料", chunks: "材料切块", pages: "Wiki 页面", memories: "记忆", items: "事项", runs: "运行", conversations: "对话", rules: "规则", schedules: "定时任务", designs: "方案", req_nodes: "需求", repo_lessons: "仓库约定", plugin_records: "插件记录", symbols: "代码符号", code_refs: "代码引用" };
 
-function spaceContentTables(app: App) {
-  return all<{ name: string }>(app.db, "select name from sqlite_master where type = 'table'").map(t => t.name)
-    .filter(t => !SPACE_BOOKKEEPING.has(t) && all<{ name: string }>(app.db, `pragma table_info("${t.replace(/"/g, "")}")`).some(c => c.name === "space_id"));
+async function spaceContentTables(app: App) {
+  return seqFilter((await all<{ name: string }>(app.db, "select name from sqlite_master where type = 'table'")).map(t => t.name), async t => !SPACE_BOOKKEEPING.has(t) && (await all<{ name: string }>(app.db, `pragma table_info("${t.replace(/"/g, "")}")`)).some(c => c.name === "space_id"));
 }
 const quotedTable = (t: string) => `"${t.replaceAll('"', '""')}"`;
 
 /** What a space still holds (table → rows), apart from its members and bookkeeping. */
 export async function spaceContent(app: App, id: string): Promise<{ table: string; label: string; count: number }[]> {
-  const tables = spaceContentTables(app);
+  const tables = await spaceContentTables(app);
   if (!tables.length) return [];
   // Both chunk populations have a space index; a plain count cannot use either partial index.
   const sql = tables.map(t => t === "chunks"
@@ -329,10 +329,10 @@ export async function spaceContent(app: App, id: string): Promise<{ table: strin
   return rows.filter(r => r.n > 0).map(r => ({ table: r.table, label: CONTENT_LABEL[r.table] ?? r.table, count: Number(r.n) }));
 }
 
-function hasSpaceContent(app: App, id: string) {
-  return spaceContentTables(app).some(t => t === "chunks"
-    ? !!one(app.db, "select 1 from chunks where space_id = ? and embedding is not null limit 1", id) || !!one(app.db, "select 1 from chunks where space_id = ? and embedding is null limit 1", id)
-    : !!one(app.db, `select 1 from ${quotedTable(t)} where space_id = ? limit 1`, id));
+async function hasSpaceContent(app: App, id: string) {
+  return seqSome(await spaceContentTables(app), async t => t === "chunks"
+    ? !!await one(app.db, "select 1 from chunks where space_id = ? and embedding is not null limit 1", id) || !!await one(app.db, "select 1 from chunks where space_id = ? and embedding is null limit 1", id)
+    : !!await one(app.db, `select 1 from ${quotedTable(t)} where space_id = ? limit 1`, id));
 }
 
 /**
@@ -342,26 +342,26 @@ function hasSpaceContent(app: App, id: string) {
  * repo space is left alone (it is the owner's, or omem's clone under repos/ that may be connected again).
  */
 export async function deleteSpace(app: App, id: string) {
-  const s = getSpace(app, id);
+  const s = await getSpace(app, id);
   if (s.kind === "personal") throw new HttpError(400, "个人空间不能删除");
   if (s.kind === "worktree") throw new HttpError(400, `${s.name} 是分支或交办的索引，由 omem 自己收回`);
-  const children = childSpaces(app, id);
+  const children = await childSpaces(app, id);
   if (children.length) throw new HttpError(409, `${s.name} 下面还有仓库（${children.map((c) => c.name).join("、")}）：先把它们移出`);
   // Check the writer's current data; deleting an empty space never yields between this check and the writes.
-  if (hasSpaceContent(app, id)) {
+  if (await hasSpaceContent(app, id)) {
     const content = await spaceContent(app, id);
     throw new HttpError(409, `${s.name} 里还有内容，不能删除：${content.map((c) => `${c.label} ${c.count}`).join("、")}`);
   }
-  run(app.db, "delete from space_members where space_id = ?", id);
-  run(app.db, "delete from git_commit_cursors where space_id = ?", id);
-  run(app.db, "delete from batch_results where space_id = ?", id);
-  run(app.db, "delete from space_relations where space_a = ? or space_b = ?", id, id);
-  run(app.db, "delete from spaces where id = ?", id);
+  await run(app.db, "delete from space_members where space_id = ?", id);
+  await run(app.db, "delete from git_commit_cursors where space_id = ?", id);
+  await run(app.db, "delete from batch_results where space_id = ?", id);
+  await run(app.db, "delete from space_relations where space_a = ? or space_b = ?", id, id);
+  await run(app.db, "delete from spaces where id = ?", id);
   const dir = spaceDir(app, id);
   if (existsSync(dir)) {
     rmSync(dir, { recursive: true, force: true });
     commitLibrary(app.libraryDir, `space: delete ${id}`);
   }
-  app.emit({ type: "changed", entity: "space", id });
+  await app.emit({ type: "changed", entity: "space", id });
   return { deleted: id };
 }

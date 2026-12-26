@@ -66,7 +66,7 @@ function attach(app: App, inst: ChannelInstance): (() => void)[] {
     if (notice) return notice(n, originalUrgency);
     // In-app only: it reaches a sink only as the newer state of a card, and a text chat has no card to edit.
     if (n.urgency === "silent") return;
-    const to = inst.direct(n.userId);
+    const to = await inst.direct(n.userId);
     if (to) await post(app, inst, to, `${n.title}\n${n.body}`, {});
   }));
   const asks = inst.asks;
@@ -78,7 +78,7 @@ function attach(app: App, inst: ChannelInstance): (() => void)[] {
   const view = inst.view?.bind(inst);
   if (view) undo.push(addViewSink(async (a, v) => a === app && (await view(v))));
   const owner = inst.owner?.bind(inst);
-  if (owner) undo.push(registerChannelOwner(app, inst.id, () => owner() ?? ""));
+  if (owner) undo.push(registerChannelOwner(app, inst.id, async () => await owner() ?? ""));
   return undo;
 }
 
@@ -147,11 +147,11 @@ export async function deliverTo(app: App, to: ChatAddress, text: string, meta: S
 }
 
 /** Where a user can be reached: the `prefer` instance first, then the first in registration order that knows them. */
-export function reach(app: App, userId: string, prefer?: string): ChatAddress | null {
-  const first = prefer ? channelOf(app, prefer)?.direct(userId) : null;
+export async function reach(app: App, userId: string, prefer?: string): Promise<ChatAddress | null> {
+  const first = prefer ? await channelOf(app, prefer)?.direct(userId) : null;
   if (first) return first;
   for (const inst of channelList(app)) {
-    const to = inst.direct(userId);
+    const to = await inst.direct(userId);
     if (to) return to;
   }
   return null;
@@ -167,9 +167,9 @@ export async function receiveMessage(app: App, inst: ChannelInstance, m: Inbound
   const to = m.address;
   const group = to.kind === "group";
   if (!live(app, inst) || (!m.text && !m.allowEmptyText) || (group && !m.addressed)) return;
-  const userId = resolveIdentity(app, inst.id, m.senderId);
+  const userId = await resolveIdentity(app, inst.id, m.senderId);
   if (!userId) {
-    if (!group && !inst.owner?.()) await post(app, inst, to, inst.unboundHint?.(m.senderId) ?? `这个机器人还没有绑定主人。请在设置里填主人在这个平台上的 id：${m.senderId}`, {});
+    if (!group && !await inst.owner?.()) await post(app, inst, to, inst.unboundHint?.(m.senderId) ?? `这个机器人还没有绑定主人。请在设置里填主人在这个平台上的 id：${m.senderId}`, {});
     return;
   }
   const parentId = m.quote?.messageId;

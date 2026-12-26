@@ -1,3 +1,4 @@
+import { seqFlatMap, seqMap } from "../../../core/seq.ts";
 import { codeChainFor } from "../tasks/code-chain.ts";
 import { groupItems, policyScope, policyReason } from "../../../kernel/agent/prompt/ai-policy.ts";
 import { repoLessonsForTask } from "../injection.ts";
@@ -37,19 +38,19 @@ export type Out = {
 export type RoundContext = { runId: string; signal: AbortSignal; event(type: string, data: unknown): void };
 
 /** The coding run a tool call belongs to: the run itself, or the review run working on it. */
-export function codeRunOf(app: App, runId: string | null): Run | null {
+export async function codeRunOf(app: App, runId: string | null): Promise<Run | null> {
   if (!runId) return null;
-  const r = getRun(app, runId);
+  const r = await getRun(app, runId);
   if (r.kind === "code") return r;
   // A second look at a stage works on the round whose stage it looks at (code-overlap.ts).
   const id = r.kind === "review" ? (r.input as { codeRunId?: string }).codeRunId : r.kind === "agent" ? (r.input as { secondLookOf?: string }).secondLookOf : undefined;
-  return id ? getRun(app, id) : null;
+  return id ? await getRun(app, id) : null;
 }
 
 export const fence = (lang: string, body: string) => "```" + lang + "\n" + body + "\n```";
-export const chainOf = (app: App, r: Run) => {
-  const c = r.output.codeChain ? codeChainFor(app, r) : null;
-  return c ? ((getRun(app, c.askRunId).output.codeChain as CodeChain | undefined) ?? c) : null;
+export const chainOf = async (app: App, r: Run) => {
+  const c = r.output.codeChain ? await codeChainFor(app, r) : null;
+  return c ? (((await getRun(app, c.askRunId)).output.codeChain as CodeChain | undefined) ?? c) : null;
 };
 export const roundOf = (r: Run) => (r.input as { round?: number }).round ?? 1;
 
@@ -65,23 +66,23 @@ export const roundOf = (r: Run) => (r.input as { round?: number }).round ?? 1;
  * worktrees the coder is editing.
  */
 export async function reviewContext(app: App, codeRunId: string, note?: string, opts: { since?: Record<string, string>; to?: Record<string, string>; dirs?: Record<string, string>; cwd?: string } = {}) {
-  const run = getRun(app, codeRunId);
+  const run = await getRun(app, codeRunId);
   const input = run.input as { task: string; reviewExecution?: import("../../../kernel/agent/execution.ts").Execution; repos?: string[]; readSpaces?: string[]; itemId?: string; contextItemId?: string; fromReview?: string; peerReviewer?: PeerReviewer };
   const { decisionsBrief, workRuns } = await import("./review-fix.ts");
-  const view = codeDiffView(app, codeRunId);
+  const view = await codeDiffView(app, codeRunId);
   const out = view.output as Out;
   const plan = out.reviewPlan;
   const round = roundOf(run);
   const branchReview = isBranchReview(run);
   const root = (run.input as { continueFrom?: string }).continueFrom ?? run.id;
-  const original = root === run.id ? run : getRun(app, root);
+  const original = root === run.id ? run : await getRun(app, root);
   const originalTask = String(original.input.task || input.task);
-  const worktrees = worktreesOf(app, root);
+  const worktrees = await worktreesOf(app, root);
   const results = out.repos ?? [];
   const multi = results.length > 1;
   const workspace = reviewWorkspace(app, root, worktrees, opts.cwd);
   const { materialSpaces, materialsBrief } = await import("../../../context/items/work/materials.ts");
-  const owner = runUser(app, run.id);
+  const owner = await runUser(app, run.id);
   const spaces = [...new Set([run.spaceId!, ...results.map((r) => r.space), ...(input.readSpaces ?? []), ...(input.itemId ?? input.contextItemId ? await materialSpaces(app, (input.itemId ?? input.contextItemId)!, owner) : [])])];
   const indexed = out.indexedSpaces ?? [];
   const since = opts.since;
@@ -100,11 +101,11 @@ export async function reviewContext(app: App, codeRunId: string, note?: string, 
   const label = (n: string) => checkLabel(infos, n);
 
   const head = (r: { space: string }) => (multi ? `### ${r.space}\n\n` : "");
-  const checkText = results.map((r) => {
+  const checkText = (await seqMap(results, async (r) => {
     const wt = worktrees.find((w) => w.space === r.space);
     const where = wt ? `编码工作区（依赖和构建产物在这里）：${workDirOf(wt)}` : "";
     const c = r.check;
-    if (!c) return `${head(r)}${checkCommandOf(app, run, r.space) ? "宿主没有替这段改动运行仓库检查；看编码 Agent 的单项验证和阶段决定。" : "仓库没有设检查命令：宿主没有替这次改动跑检查，编码 Agent 说明里写的验证没有经过复核。"}${where ? `\n${where}` : ""}`;
+    if (!c) return `${head(r)}${await checkCommandOf(app, run, r.space) ? "宿主没有替这段改动运行仓库检查；看编码 Agent 的单项验证和阶段决定。" : "仓库没有设检查命令：宿主没有替这次改动跑检查，编码 Agent 说明里写的验证没有经过复核。"}${where ? `\n${where}` : ""}`;
     const seen = opts.to?.[r.space] ?? (wt ? git(workDirOf(wt), ["rev-parse", "HEAD"]).stdout.trim() : "");
     const commit = !c.commit ? "" : !seen || seen === c.commit ? `跑在提交 ${c.commit.slice(0, 8)}，就是这次看的代码` : `跑在提交 ${c.commit.slice(0, 8)}；这次看的是 ${seen.slice(0, 8)}，两者之间的改动没有经过检查`;
     return [
@@ -115,26 +116,26 @@ export async function reviewContext(app: App, codeRunId: string, note?: string, 
       where,
       `输出末尾：\n\n${fence("", c.output.slice(-6000))}`,
     ].filter(Boolean).join("\n");
-  }).join("\n\n");
+  })).join("\n\n");
   const ignored = ignoredText(results);
   // The check before coding (pre-check.ts) and what the coding handed in (artifacts.ts), to check against.
   const { preCheckOf, preCheckText } = await import("../checks/pre-check.ts");
-  const checked = preCheckOf(app, root);
+  const checked = await preCheckOf(app, root);
   const art = await import("../../../kernel/agent/run/artifacts.ts");
   const shots = branchReview ? [] : await art.listArtifacts(app, run.id);
   const rt = await import("../../../context/items/work/req-tests.ts");
-  const tests = branchReview ? [] : rt.testsOfWork(app, { workId: (await art.workOf(app, run.id)) ?? run.id });
+  const tests = branchReview ? [] : await rt.testsOfWork(app, { workId: (await art.workOf(app, run.id)) ?? run.id });
   const shotPath = new Map(shots.map((a) => [a.id, art.artifactPath(app, a)]));
   // The design the work goes by (designs/work.ts): findings name the decision they are about.
-  const designText = codeDesigns().designReviewText(app, root);
+  const designText = await codeDesigns().designReviewText(app, root);
   // A re-review of a branch (rereview.ts): what changed since, what the earlier reviews left open.
-  const rereview = branchReview ? (await import("./rereview.ts")).rereviewText(app, run.id, worktrees.map((w) => ({ space: w.space, path: workDirOf(w), tip: w.tip }))) : "";
+  const rereview = branchReview ? await (await import("./rereview.ts")).rereviewText(app, run.id, worktrees.map((w) => ({ space: w.space, path: workDirOf(w), tip: w.tip }))) : "";
   const brief = [
     `## ${branchReview ? "需求与评审要求" : "原始需求"}\n\n${originalTask}`,
     input.task && input.task !== originalTask ? `## 本轮任务\n\n${input.task}` : "",
     input.itemId ? await materialsBrief(app, input.itemId, owner, { since: root !== run.id ? original.createdAt : undefined })
       : input.contextItemId ? await materialsBrief(app, input.contextItemId, owner, { background: true }) : "",
-    decisionsBrief(app, [...workRuns(app, run.id), ...(input.fromReview ? workRuns(app, input.fromReview) : [])]),
+    await decisionsBrief(app, [...await workRuns(app, run.id), ...(input.fromReview ? await workRuns(app, input.fromReview) : [])]),
     note ? `## 本人确认评审计划时补充\n\n${note}` : "",
     worktrees.length ? "评审时不改编码工作树里被 Git 跟踪的文件。被 Git 忽略的可以写（依赖、构建产物、测试缓存，比如 vitest 写的 `node_modules/.vite-temp`），所以跑测试、类型检查、构建可以直接在编码工作区里跑；报只读文件系统写不进去时，换到本轮快照或临时目录里跑。要改源码做实验时，在本轮快照里改，或者把所需源码复制到临时目录再测。" : "",
     multi ? `## 涉及的仓库\n\n${worktrees.map((w) => `- ${w.space}：${opts.dirs?.[w.space] ?? w.path}`).join("\n")}\n\n工作目录下每个子目录是一个仓库的 worktree；改过的文件也能用 omem 工具查（space: "*"）。` : "",
@@ -143,8 +144,8 @@ export async function reviewContext(app: App, codeRunId: string, note?: string, 
     `## 检查结果\n\n${checkText}`,
     checked ? preCheckText(checked, "review") : "",
     designText,
-    repoLessonsForTask(app, run, { repos: worktrees.map(w => w.space) }),
-    tests.length ? `## 测试结果\n\n编码 Agent 用 report_tests 交的（每个测试取最近一次；是它自己报的，和检查结果、diff 对照着看）：\n\n${rt.testsText(app, tests, { artifactPath: (id) => shotPath.get(id) ?? null })}` : "",
+    await repoLessonsForTask(app, run, { repos: worktrees.map(w => w.space) }),
+    tests.length ? `## 测试结果\n\n编码 Agent 用 report_tests 交的（每个测试取最近一次；是它自己报的，和检查结果、diff 对照着看）：\n\n${await rt.testsText(app, tests, { artifactPath: (id) => shotPath.get(id) ?? null })}` : "",
     shots.length ? `## 截图、录屏和报告\n\n编码 Agent 和检查命令交的（T 编号是对应的修改项），文件在这台机器上，需要时打开看：\n\n${art.artifactsText(app, shots)}` : "",
     ignored ? `## 提交了被忽略的文件\n\n仓库的 .gitignore 忽略这些文件（生成代码、依赖、构建产物），改动却把它们加进了提交：\n\n${ignored}\n\n重新安装或生成时它们会被覆盖；除非任务要求入库，这是要改的问题。` : "",
     `## ${since ? "上次评审以后的改动统计" : "改动统计"}\n\n${statText}`,
@@ -177,10 +178,10 @@ export async function splitChangePoints(app: App, codeRunId: string, rc: RoundCo
   // A branch review held against a design (designs/): its split puts the files under the decisions.
   // With no design it stays the requirement's change points, as does a delegation's (its tasks name
   // their decisions themselves).
-  const design = branchReview ? (await import("../extension-points.ts")).codeDesigns().splitText(app, root) : null;
+  const design = branchReview ? await (await import("../extension-points.ts")).codeDesigns().splitText(app, root) : null;
   if (design) return splitOntoDesign(app, run, rc, { workspace, spaces, indexed, reviewTask, execution: opts.execution ?? namedReviewAI(run.input as CodeInput, "split") }, design, opts.note);
   // Reworking an earlier split: the points as they stand and what the owner wants changed.
-  const before = opts.revise ? currentPoints(app, run) : [];
+  const before = opts.revise ? await currentPoints(app, run) : [];
   const revise = [
     before.length ? `## 之前的拆分\n\n在它的基础上按本人的要求调整：本人没提到的地方保持原样，编号尽量不变（挪进新的分组也保留原编号）；要求本身就是重拆的，才整个重拆。提交时交完整的一份（整份替换）。\n\n${fence("json", JSON.stringify(before, null, 1))}` : "",
     opts.note?.trim() ? `## 本人这次的要求\n\n${opts.note.trim()}` : "",
@@ -199,10 +200,10 @@ export async function splitChangePoints(app: App, codeRunId: string, rc: RoundCo
     signal: rc.signal,
     onEvent: (e) => rc.event(e.type, { ...e, phase: "reviewer", check: "split" }),
     profileId: app.config.agents.roles["review-business"],
-    userId: runUser(app, run.id),
+    userId: await runUser(app, run.id),
     execution: opts.execution ?? namedReviewAI(run.input as CodeInput, "split"),
   });
-  const saved = (getRun(app, run.id).output as { changePoints?: { round: number } }).changePoints;
+  const saved = ((await getRun(app, run.id)).output as { changePoints?: { round: number } }).changePoints;
   if (saved?.round !== roundOf(run)) throw new Error("没有提交变更点");
 }
 
@@ -224,10 +225,10 @@ async function splitOntoDesign(app: App, run: Run, rc: RoundContext, c: SplitCon
     signal: rc.signal,
     onEvent: (e) => rc.event(e.type, { ...e, phase: "reviewer", check: "split" }),
     profileId: app.config.agents.roles["review-business"],
-    userId: runUser(app, run.id),
+    userId: await runUser(app, run.id),
     execution: c.execution,
   });
-  const saved = (getRun(app, run.id).output as { designSplit?: { round: number } }).designSplit;
+  const saved = ((await getRun(app, run.id)).output as { designSplit?: { round: number } }).designSplit;
   if (saved?.round !== roundOf(run)) throw new Error("没有把改动归到方案的决定上");
 }
 
@@ -237,23 +238,23 @@ async function splitOntoDesign(app: App, run: Run, rc: RoundContext, c: SplitCon
  */
 export async function requestSplit(app: App, runId: string, opts: { note?: string; revise?: boolean; userId: string; execution?: Execution }) {
   const { workRuns } = await import("./review-fix.ts");
-  const last = getRun(app, workRuns(app, runId).at(-1)!);
+  const last = await getRun(app, (await workRuns(app, runId)).at(-1)!);
   if (last.kind !== "code" || !last.output.reviewPlan) throw new HttpError(400, "只有评审过的交办或分支评审能拆分需求");
-  const revise = !!opts.revise && currentPoints(app, last).length > 0;
-  if (one(app.db, "select 1 from runs where parent_id = ? and kind = 'review' and status in ('queued', 'running')", last.id)) {
+  const revise = !!opts.revise && (await currentPoints(app, last)).length > 0;
+  if (await one(app.db, "select 1 from runs where parent_id = ? and kind = 'review' and status in ('queued', 'running')", last.id)) {
     throw new HttpError(409, "这次评审还在进行，等它结束再拆分");
   }
   return createRun(app, {
     kind: "review", spaceId: last.spaceId, title: `${revise ? "重新整理需求拆分" : "需求拆分"}：${last.title.slice(0, 60)}`,
-    input: { codeRunId: last.id, splitOnly: true, revise, note: opts.note?.trim() || undefined, ...(opts.execution ? { execution: opts.execution } : {}) }, parentId: last.id, userId: workOwner(app, workRootOf(app, last.id), opts.userId),
+    input: { codeRunId: last.id, splitOnly: true, revise, note: opts.note?.trim() || undefined, ...(opts.execution ? { execution: opts.execution } : {}) }, parentId: last.id, userId: await workOwner(app, await workRootOf(app, last.id), opts.userId),
   });
 }
 
 /** The change points a round shows now: the split of its own if one ran, else the business check's. */
-export function currentPoints(app: App, run: Run): ChangePoint[] {
+export async function currentPoints(app: App, run: Run): Promise<ChangePoint[]> {
   const own = (run.output as { changePoints?: { round: number; points: ChangePoint[] } | null }).changePoints;
   if (own?.round === roundOf(run) && own.points.length) return own.points;
-  const row = reviewFor(app, run.id, roundOf(run), "review-business");
+  const row = await reviewFor(app, run.id, roundOf(run), "review-business");
   return row?.change_points ? (JSON.parse(row.change_points) as ChangePoint[]) : [];
 }
 
@@ -266,36 +267,36 @@ export type TaskReviewOptions = {
   since?: Record<string, string>;
   split: boolean;
   /** The work's tasks so far (code-tasks.ts taskList): checks do not raise them again, review-lead merges into them. */
-  tasks(): string;
+  tasks(): string | Promise<string>;
   /** The session these checks share (code-overlap.ts sessionFor), and what it became after a turn. */
-  session(checks: string[]): string | undefined;
-  onSession(checks: string[], id: string | undefined, used: number | undefined, ai: { profile: string; model?: string; effort?: string }): void;
+  session(checks: string[]): string | undefined | Promise<string | undefined>;
+  onSession(checks: string[], id: string | undefined, used: number | undefined, ai: { profile: string; model?: string; effort?: string }): unknown;
 };
 
 /** Only replaces a check's own AI. Rotation and owner choices are resolved by the caller first. */
-export function crossFamilyExecution(app: App, codeRunId: string, actor: Actor): Execution | undefined {
+export async function crossFamilyExecution(app: App, codeRunId: string, actor: Actor): Promise<Execution | undefined> {
   if ((app.config.review.crossFamily ?? "prefer") === "off") return undefined;
-  const userId = runUser(app, codeRunId);
-  const own = resolveRunProfile(app, { userId, actor });
+  const userId = await runUser(app, codeRunId);
+  const own = await resolveRunProfile(app, { userId, actor });
   const profiles = allProfiles(app.config);
   const scope = policyScope(app, "review", undefined, "spec" in actor ? actor.spec : undefined);
-  const repositoryCount = workRepos(app, codeRunId).length;
-  const others = !app.config.agents.routing.automatic ? [] : [...(app.config.review.rotation ?? []), ...groupItems(app, "candidates")].flatMap((c) => {
+  const repositoryCount = (await workRepos(app, codeRunId)).length;
+  const others = !app.config.agents.routing.automatic ? [] : await seqFlatMap([...(app.config.review.rotation ?? []), ...groupItems(app, "candidates")], async (c) => {
     const p = profiles.find((p) => p.id === c.profile);
-    if (!p || !backendAvailable(p, app.home, app, userId)) return [];
+    if (!p || !await backendAvailable(p, app.home, app, userId)) return [];
     const model = c.model || p.model;
     const wanted = c.effort || (model === p.model ? p.effort : undefined);
     // A level the model's detected list leaves out (or a model detected with none) would refuse the run: its default instead.
-    const probe = userProbe(app, userId, p.id), levels = model ? effortsFor(probe, model) : [];
+    const probe = await userProbe(app, userId, p.id), levels = model ? effortsFor(probe, model) : [];
     const listed = !!model && !!probe?.effortsByModel && Object.hasOwn(probe.effortsByModel, model);
     const effort = wanted && (levels.length ? levels.includes(wanted) : !listed) ? wanted : undefined;
     const resolved = { ...p, model, effort };
-    if (backendEligibilityReason(app, resolved, { classId: "review", userId, repositoryCount }) || policyReason(scope, resolved) || !reviewProfileAllowed(resolved, app.config.review.excludedModels) || excluded(app, resolved) || downReason(app, resolved) || quotaAvoid(app, resolved)) return [];
+    if (await backendEligibilityReason(app, resolved, { classId: "review", userId, repositoryCount }) || await policyReason(scope, resolved) || !reviewProfileAllowed(resolved, app.config.review.excludedModels) || await excluded(app, resolved) || await downReason(app, resolved) || await quotaAvoid(app, resolved)) return [];
     return [{ profile: p.id, model, effort }];
   });
-  const { pick } = reviewerFor(coderAI(app, codeRunId), { profile: own.id, model: own.model }, others);
+  const { pick } = reviewerFor(await coderAI(app, codeRunId), { profile: own.id, model: own.model }, others);
   return pick ? { ...pick, source: "auto", reason: "和编码不是同一家模型" } : undefined;
 }
 
 /** The design's decisions for a closing card (designs/work.ts), or nothing. */
-export const designDigestOf = (app: App, run: Run) => codeDesigns().designDigest(app, String((run.input as { continueFrom?: string }).continueFrom ?? run.id));
+export const designDigestOf = async (app: App, run: Run) => await codeDesigns().designDigest(app, String((run.input as { continueFrom?: string }).continueFrom ?? run.id));

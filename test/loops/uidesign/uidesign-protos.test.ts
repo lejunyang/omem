@@ -1,3 +1,4 @@
+import { seqMap } from "../../../src/core/seq.ts";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -44,7 +45,7 @@ const saidBy = async (runId: string) => {
   return JSON.parse(String(done.output.answer)) as { session: string; resumed: boolean; results: { tool: string; isError: boolean; text: string }[] };
 };
 
-const app = testApp();
+const app = await testApp();
 let server: Awaited<ReturnType<typeof startServer>>;
 let repoDir = "";
 const captured: string[] = [];
@@ -75,10 +76,10 @@ beforeAll(async () => {
   gitIn(repoDir, "init", "-q", "-b", "main");
   gitIn(repoDir, "-c", "user.name=t", "-c", "user.email=t@example.com", "add", "-A");
   gitIn(repoDir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "init");
-  createSpace(app, { id: "shop", name: "示例商城" });
-  createSpace(app, { id: "shop-web", name: "示例商城前端", kind: "repo", rootPath: repoDir, parentId: "shop" });
+  await createSpace(app, { id: "shop", name: "示例商城" });
+  await createSpace(app, { id: "shop-web", name: "示例商城前端", kind: "repo", rootPath: repoDir, parentId: "shop" });
   const command = process.platform === "win32" ? `"${node}" server.mjs %OMEM_PREVIEW_BASE%` : `"${node}" server.mjs "$OMEM_PREVIEW_BASE"`;
-  updateSpace(app, "shop-web", { settings: { previewCommands: `原型: ${command}`, setupCommand: "none", uidesign: { repoProto: {
+  await updateSpace(app, "shop-web", { settings: { previewCommands: `原型: ${command}`, setupCommand: "none", uidesign: { repoProto: {
     command: "原型", sceneParam: "__mock=preset:{scene}", scenes: "mock/**", paths: ["src/**", "mock/**"], quickCheck: `"${node}" check.mjs`, skill: "shop-proto",
   } } } });
   setLintSpecForTests(() => lintSpec);
@@ -89,11 +90,11 @@ beforeAll(async () => {
   });
   await loadPlugins(app, undefined, (m) => m.id === "uidesign");
   server = await startServer(app, { port: 0, quiet: true });
-  startWorker(app);
+  await startWorker(app);
 }, 60_000);
 afterAll(async () => {
   stopWorker();
-  releaseAll();
+  await releaseAll();
   setLintSpecForTests(null);
   setSceneCapture(null);
   setProtoWaitForTests(null);
@@ -113,21 +114,21 @@ describe("原型约定", () => {
   });
 
   it("保存时校验；没配约定的仓库发起时说清缺什么", async () => {
-    expect(() => updateSpace(app, "shop-web", { settings: { ...readSettings(), uidesign: { repoProto: { command: "原型", sceneParam: "__mock=x", paths: ["src/**"] } } } })).toThrow(/\{scene\}/);
-    expect(() => updateSpace(app, "shop-web", { settings: { ...readSettings(), uidesign: { repoProto: { command: "原型", paths: ["../x"] } } } })).toThrow(/相对路径/);
-    createSpace(app, { id: "bare-web", name: "没有约定的仓库", kind: "repo", rootPath: repoDir });
+    await expect(async () => updateSpace(app, "shop-web", { settings: { ...await readSettings(), uidesign: { repoProto: { command: "原型", sceneParam: "__mock=x", paths: ["src/**"] } } } })).rejects.toThrow(/\{scene\}/);
+    await expect(async () => updateSpace(app, "shop-web", { settings: { ...await readSettings(), uidesign: { repoProto: { command: "原型", paths: ["../x"] } } } })).rejects.toThrow(/相对路径/);
+    await createSpace(app, { id: "bare-web", name: "没有约定的仓库", kind: "repo", rootPath: repoDir });
     await expect(startProto(app, { userId: "owner", repoSpace: "bare-web", title: "试一下" })).rejects.toThrow(/uidesign\.repoProto/);
-    updateSpace(app, "bare-web", { settings: { uidesign: { repoProto: { command: "带 Mock" } } } });
+    await updateSpace(app, "bare-web", { settings: { uidesign: { repoProto: { command: "带 Mock" } } } });
     await expect(startProto(app, { userId: "owner", repoSpace: "bare-web", title: "试一下" })).rejects.toThrow(/预览命令里没有这一条[\s\S]*缺 paths/);
   });
 });
 
-const readSettings = () => getSpace(app, "shop-web").settings;
+const readSettings = async () => (await getSpace(app, "shop-web")).settings;
 
 describe("仓库里的原型", () => {
   it("发起 → 越界被拒 → 第一版（检查没过）→ 接着改 → 第二版 → 确认 → 交付包 → 放弃", async () => {
-    const conv = createThread(app, { spaceId: "shop", channel: "web", userId: "owner" });
-    const item = upsertItem(app, undefined, { spaceId: "shop", title: "退款详情页加撤回入口" }, "user");
+    const conv = await createThread(app, { spaceId: "shop", channel: "web", userId: "owner" });
+    const item = await upsertItem(app, undefined, { spaceId: "shop", title: "退款详情页加撤回入口" }, "user");
     const v1 = [{ name: "pending", title: "审核中可撤回", path: "/refund/1" }, { name: "failed", title: "撤回失败", path: "/refund/1" }, { name: "gone", path: "/missing/1" }];
     const first = script([
       { write: "config/app.json", text: "{}" },
@@ -148,9 +149,9 @@ describe("仓库里的原型", () => {
     expect(said.results[1]).toMatchObject({ isError: false });
     expect(said.results[1].text).toContain("已存为第 1 版");
     expect(said.results[1].text).toContain("token-color");
-    let p = getProto(app, proto.id);
+    let p = await getProto(app, proto.id);
     expect(p).toMatchObject({ status: "review", version: 1, holderRunId: runId });
-    const [first1] = protoVersions(app, proto.id);
+    const [first1] = await protoVersions(app, proto.id);
     expect(first1.failing).toBe(true);
     expect(first1.checks.quick).toMatchObject({ ok: true });
     expect(first1.checks.lint).toMatchObject({ errors: 1 });
@@ -163,8 +164,8 @@ describe("仓库里的原型", () => {
     expect(gitIn(repoDir, "rev-parse", `refs/heads/proto/${proto.id}`)).toBe(first1.commit);
     expect(gitIn(repoDir, "show", "--name-only", "--format=", first1.commit).split("\n").sort()).toEqual(["mock/scenes.json", "src/refund/withdraw.css"]);
     // Said in the conversation, with a card for whoever started it.
-    expect(threadMessages(app, conv.id, { limit: 20 }).map((m) => m.text).join("\n")).toContain("原型「退款撤回弹窗」第 1 版**（有没过的检查）");
-    const [card1] = first1.askIds.map((id) => getAsk(app, id));
+    expect((await threadMessages(app, conv.id, { limit: 20 })).map((m) => m.text).join("\n")).toContain("原型「退款撤回弹窗」第 1 版**（有没过的检查）");
+    const [card1] = await seqMap(first1.askIds, (id) => getAsk(app, id));
     expect(card1).toMatchObject({ userId: "owner", status: "pending", options: [{ label: "确认这一版" }] });
 
     // Someone may not continue while it works, then the same session goes on, workspace and preview kept.
@@ -174,48 +175,48 @@ describe("仓库里的原型", () => {
       { call: "uidesign_proto_snapshot", args: { note: "撤回按钮改用主色；去掉了没用的场景", scenes: v1.slice(0, 2) } },
       { call: "uidesign_proto_handoff", args: { done: "撤回按钮、确认弹窗、撤回失败提示", not_done: "无权限时的样子", apis: [{ method: "post", path: "/api/refund/withdraw", request: "{ refundId }", response: "{ ok: true }" }], deviations: ["失败提示用 Alert 不用 Toast：停留时间要更长"] } },
     ]);
-    const next = continueProto(app, "owner", proto.id, `撤回按钮改用主色 ${second}`);
-    expect(() => continueProto(app, "owner", proto.id, "再改一下")).toThrow(/还在做上一个要求/);
+    const next = await continueProto(app, "owner", proto.id, `撤回按钮改用主色 ${second}`);
+    await expect(() => continueProto(app, "owner", proto.id, "再改一下")).rejects.toThrow(/还在做上一个要求/);
     const said2 = await saidBy(next.runId);
     expect(said2.resumed).toBe(true);
     expect(said2.session).toBe(session);
     expect(said2.results.map((r) => r.isError)).toEqual([false, false]);
-    p = getProto(app, proto.id);
+    p = await getProto(app, proto.id);
     expect(p).toMatchObject({ status: "review", version: 2, holderRunId: runId, handoff: { version: 2, deviations: ["失败提示用 Alert 不用 Toast：停留时间要更长"] } });
-    const v2 = protoVersions(app, proto.id)[1];
+    const v2 = (await protoVersions(app, proto.id))[1];
     expect(v2.failing).toBe(false);
     expect(v2.checks.lint).toMatchObject({ errors: 0 });
-    expect(getAsk(app, card1.id).status).toBe("cancelled");
-    expect(previewRoute(app, p.previewId!).state).toBe("running");
+    expect((await getAsk(app, card1.id)).status).toBe("cancelled");
+    expect((await previewRoute(app, p.previewId!)).state).toBe("running");
 
     // Only the card's person confirms it; then the package goes onto the item.
-    const card2 = getAsk(app, v2.askIds[0]);
+    const card2 = await getAsk(app, v2.askIds[0]);
     await expect(answerAsk(app, card2.id, { choice: 0, by: "lin-nobody" })).rejects.toThrow(/收到这张卡片的人/);
     await answerAsk(app, card2.id, { choice: 0, by: "owner" });
-    await vi.waitFor(() => expect(getProto(app, proto.id)).toMatchObject({ status: "confirmed", confirmedVersion: 2 }));
-    expect(protoVersions(app, proto.id)[1]).toMatchObject({ confirmedBy: "owner" });
-    const note = itemEvents(app, item.id).map((e) => e.text).join("\n");
+    await vi.waitFor(async () => expect(await getProto(app, proto.id)).toMatchObject({ status: "confirmed", confirmedVersion: 2 }));
+    expect((await protoVersions(app, proto.id))[1]).toMatchObject({ confirmedBy: "owner" });
+    const note = (await itemEvents(app, item.id)).map((e) => e.text).join("\n");
     expect(note).toContain("原型「退款撤回弹窗」第 2 版由本人确认");
     expect(note).toContain("## 原型假设的接口");
     expect(note).toContain("POST /api/refund/withdraw");
     expect(note).toContain("## 和原始需求不一致的决定");
     expect(note).toContain("- src/refund/withdraw.css");
-    expect(threadMessages(app, conv.id, { limit: 20 }).map((m) => m.text).join("\n")).toContain("第 2 版已由本人确认");
+    expect((await threadMessages(app, conv.id, { limit: 20 })).map((m) => m.text).join("\n")).toContain("第 2 版已由本人确认");
 
     // Anyone who reads the space sees its progress; the list too.
     const ctx: ToolContext = { app, userId: "owner", actor: "user", runId: null, spaceId: "shop", spaces: null, tools: null };
     const status = (await callTool(ctx, "uidesign_proto_status", { proto: proto.id })).text;
     expect(status).toContain("第 2 版已确认");
     expect(status).toContain("审核中可撤回");
-    expect(listProtos(app, "owner", { spaceId: "shop" }).map((x) => x.id)).toContain(proto.id);
+    expect((await listProtos(app, "owner", { spaceId: "shop" })).map((x) => x.id)).toContain(proto.id);
     expect((await callTool(ctx, "uidesign_proto_comments", { proto: proto.id })).text).toContain("的批注：0 条");
 
     // Given up: the workspace goes back to the pool, the preview stops.
     const slot = (await waitForRun(app, runId)).output.worktrees as { path: string; slot?: string }[];
     await dropProto(app, "owner", proto.id, "改走 Figma");
-    expect(getProto(app, proto.id).status).toBe("dropped");
+    expect((await getProto(app, proto.id)).status).toBe("dropped");
     expect(existsSync(slot[0].path)).toBe(false);
-    expect(previewRoute(app, p.previewId!).state).not.toBe("running");
+    expect((await previewRoute(app, p.previewId!)).state).not.toBe("running");
     await expect(Promise.resolve().then(() => continueProto(app, "owner", proto.id, "再改"))).rejects.toThrow(/放弃/);
   }, 240_000);
 });
@@ -223,7 +224,7 @@ describe("仓库里的原型", () => {
 describe("几种做法并排做", () => {
   it("简报带 prototype_in → 一版里按做法分场景、不发确认卡 → 简报的卡片换成带链接和截图的 → 选定后收敛成一种 → 那一版才确认", async () => {
     // The round the design assistant hands its brief in from (no conversation: what comes back is a notice).
-    const round = createRun(app, { kind: "agent", spaceId: "shop", userId: "owner", title: "设计助理的一轮", input: { task: "看一下这个界面问题" } });
+    const round = await createRun(app, { kind: "agent", spaceId: "shop", userId: "owner", title: "设计助理的一轮", input: { task: "看一下这个界面问题" } });
     await waitForRun(app, round.id);
     const drawer = { name: "drawer-pending", value: "pending", title: "审核中", path: "/refund/1?variant=drawer", option: "抽屉" };
     const modal = { name: "modal-pending", value: "pending", title: "审核中", path: "/refund/1?variant=modal", option: "弹窗" };
@@ -238,9 +239,9 @@ describe("几种做法并排做", () => {
       covered: "choice", decide: "确认这一步用抽屉还是弹窗", options: [{ label: "抽屉", note: "不挡住详情，能对照着看" }, { label: "弹窗", note: "和别处的二次确认一致" }], prototype_in: "shop-web",
     }));
     expect(said0).toContain("几种做法的原型已经发起");
-    const brief = listBriefs(app, "owner", { spaceId: "shop" }).find((b) => b.title === "撤回前的确认用抽屉还是弹窗")!;
+    const brief = (await listBriefs(app, "owner", { spaceId: "shop" })).find((b) => b.title === "撤回前的确认用抽屉还是弹窗")!;
     const card0 = brief.askId!;
-    const proto = listProtos(app, "owner", { spaceId: "shop" }).find((x) => x.briefId === brief.id)!;
+    const proto = (await listProtos(app, "owner", { spaceId: "shop" })).find((x) => x.briefId === brief.id)!;
     expect(proto).toMatchObject({ designer: "owner", conversationId: null, status: "drafting" });
     expect(proto.request).toContain("## 并排做出这几种做法");
     expect(proto.request).toContain("1. **抽屉**：不挡住详情，能对照着看");
@@ -253,21 +254,21 @@ describe("几种做法并排做", () => {
     expect(said.results[2]).toMatchObject({ isError: false });
     expect(said.results[2].text).toContain("并排放着 2 种做法（抽屉、弹窗）");
     // The version: both ways share the mock scene (value), each with its own address; nobody is asked to confirm it.
-    const p = getProto(app, proto.id);
-    const [v1] = protoVersions(app, proto.id);
+    const p = await getProto(app, proto.id);
+    const [v1] = await protoVersions(app, proto.id);
     expect(versionOptions(v1)).toEqual(["抽屉", "弹窗"]);
     expect(v1.askIds).toEqual([]);
     expect(v1.scenes[0]).toMatchObject({ name: "drawer-pending", value: "pending", option: "抽屉", opened: true });
     expect(v1.scenes[0].url).toBe(`http://localhost:${app.config.preview!.port}/pv/${p.previewId}/refund/1?variant=drawer&__mock=preset:pending`);
     await expect(confirmProto(app, "owner", proto.id)).rejects.toThrow(/并排放着 2 种做法/);
     // The designer's card is replaced by one that carries each way's link and screenshot.
-    const b1 = getBrief(app, brief.id);
+    const b1 = await getBrief(app, brief.id);
     expect(b1.options[0]).toMatchObject({ label: "抽屉", proto: v1.scenes[0].url });
     expect(b1.options[1].proto).toContain("variant=modal");
     expect(b1.options[0].image).toMatch(/^\/api\/artifacts\//);
     expect(b1.askId).not.toBe(card0);
-    expect(getAsk(app, card0).status).toBe("cancelled");
-    const card1 = getAsk(app, b1.askId!);
+    expect((await getAsk(app, card0)).status).toBe("cancelled");
+    const card1 = await getAsk(app, b1.askId!);
     expect(card1).toMatchObject({ userId: "owner", status: "pending", options: [{ label: "抽屉" }, { label: "弹窗" }] });
     expect(card1.question).toContain("已经做成原型");
 
@@ -277,15 +278,15 @@ describe("几种做法并排做", () => {
       { call: "uidesign_proto_snapshot", args: { note: "只留抽屉，补了撤回失败", scenes: [{ name: "pending", path: "/refund/1" }, { name: "failed", path: "/refund/1" }] } },
     ]);
     await answerAsk(app, card1.id, { text: `抽屉 ${second}`, by: "owner" });
-    expect(getBrief(app, brief.id)).toMatchObject({ status: "decided" });
-    await vi.waitFor(() => expect(getProto(app, proto.id).runId).not.toBe(proto.runId));
-    const said2 = await saidBy(getProto(app, proto.id).runId!);
+    expect(await getBrief(app, brief.id)).toMatchObject({ status: "decided" });
+    await vi.waitFor(async () => expect((await getProto(app, proto.id)).runId).not.toBe(proto.runId));
+    const said2 = await saidBy((await getProto(app, proto.id)).runId!);
     expect(said2.resumed).toBe(true);
     expect(said2.results[0]).toMatchObject({ isError: false });
-    const v2 = protoVersions(app, proto.id)[1];
+    const v2 = (await protoVersions(app, proto.id))[1];
     expect(versionOptions(v2)).toEqual([]);
     expect(v2.askIds.length).toBe(1);
-    expect(getAsk(app, v2.askIds[0])).toMatchObject({ userId: "owner", status: "pending", options: [{ label: "确认这一版" }] });
+    expect(await getAsk(app, v2.askIds[0])).toMatchObject({ userId: "owner", status: "pending", options: [{ label: "确认这一版" }] });
     await dropProto(app, "owner", proto.id, "测试结束");
   }, 240_000);
 
@@ -297,11 +298,11 @@ describe("几种做法并排做", () => {
 
 describe("成员发起", () => {
   it("没有“发起原型”被拒；有了但这台机器不能放进沙箱被拒；运行时没进沙箱也被拒", async () => {
-    createUser(app, { id: "lin", name: "小林" });
-    addMember(app, "shop", "lin", "editor");
+    await createUser(app, { id: "lin", name: "小林" });
+    await addMember(app, "shop", "lin", "editor");
     await expect(startProto(app, { userId: "lin", repoSpace: "shop-web", title: "小林的原型" })).rejects.toThrow(/uidesign\.proto/);
     const at = new Date().toISOString();
-    run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by,updated_at) values(?,?,?,?,?,?,?,?)", "lin", "uidesign.proto", "space", "shop-web", "allow", at, "owner", at);
+    await run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by,updated_at) values(?,?,?,?,?,?,?,?)", "lin", "uidesign.proto", "space", "shop-web", "allow", at, "owner", at);
     setSandboxSupportForTests({ ok: false, reason: "测试机没有沙箱" });
     await expect(startProto(app, { userId: "lin", repoSpace: "shop-web", title: "小林的原型" })).rejects.toThrow(/沙箱/);
     // The machine could, but this run would not be in one: it stops before the agent touches anything.
@@ -310,13 +311,13 @@ describe("成员发起", () => {
     const done = await waitForRun(app, runId);
     expect(done.status).toBe("failed");
     expect(String(done.error)).toContain("没进沙箱");
-    expect(getProto(app, proto.id).version).toBe(0);
+    expect((await getProto(app, proto.id)).version).toBe(0);
     const [wt] = done.output.worktrees as { path: string }[];
     expect(existsSync(join(wt.path, "src", "lin.css"))).toBe(false);
     setSandboxSupportForTests(undefined);
 
     // Over HTTP: only the spaces one may read; confirming and dropping by who started it.
-    createUser(app, { id: "wang", name: "小王" });
+    await createUser(app, { id: "wang", name: "小王" });
     const web = Fastify();
     registerUiDesignProtoRoutes(web, app, (req) => String(req.headers["x-user"]));
     const as = (user: string, method: "GET" | "POST", url: string, payload?: object) => web.inject({ method, url, headers: { "x-user": user }, ...(payload ? { payload } : {}) });

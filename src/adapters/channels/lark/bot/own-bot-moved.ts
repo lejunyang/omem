@@ -13,8 +13,8 @@ export async function ownBotMoved(app: App, bot: BotRef, data: { chat_id?: strin
   const chatId = data.chat_id;
   if (bot !== "main" || !chatId) return {};
   forgetChatBots(chatId);
-  if (!inside) setChatSettings(app, "lark", chatId, { botRemovedAt: now() });
-  else if (chatSettings(app, "lark", chatId).botRemovedAt) setChatSettings(app, "lark", chatId, { botRemovedAt: undefined });
-  if (inside) await botJoined(app, "lark", chatId, larkUser(app, data.operator_id ?? {}, bot)).catch(e => console.warn(`[omem] 机器人进群之后没处理完：${(e as Error).message}`));
+  if (!inside) await setChatSettings(app, "lark", chatId, { botRemovedAt: now() });
+  else if ((await chatSettings(app, "lark", chatId)).botRemovedAt) await setChatSettings(app, "lark", chatId, { botRemovedAt: undefined });
+  if (inside) await botJoined(app, "lark", chatId, await larkUser(app, data.operator_id ?? {}, bot)).catch(e => console.warn(`[omem] 机器人进群之后没处理完：${(e as Error).message}`));
   return {};
 }

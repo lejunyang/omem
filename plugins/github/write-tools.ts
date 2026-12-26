@@ -69,7 +69,7 @@ export async function mergePullRequest(c: PluginConnection, pr: string, method: 
   let body: { merged?: boolean; sha?: string; message?: string } = {};
   try { body = JSON.parse(t); } catch { /* Not JSON: the status says enough. */ }
   if (!r.ok || body.merged === false) {
-    if ((r.status === 403 || r.status === 404) && opts.hub) throw refused(opts.hub, r, t, `合并 ${owner}/${repo}#${n}`);
+    if ((r.status === 403 || r.status === 404) && opts.hub) throw await refused(opts.hub, r, t, `合并 ${owner}/${repo}#${n}`);
     const why = r.status === 405 ? "现在不能合并（检查没过、缺评审，或分支要求没满足）" : r.status === 409 ? "和目标分支有冲突，或头提交已经变了" : r.status === 403 || r.status === 404 ? "没有权限，或连接没有 repo 权限" : `HTTP ${r.status}`;
     throw new Error(`GitHub 没有合并 ${owner}/${repo}#${n}：${why}${body.message ? `（${body.message.slice(0, 200)}）` : ""}`);
   }
@@ -103,7 +103,7 @@ export function registerWriteTools(api: PluginApi) {
     rung: "ask",
     async handler(ctx, a) {
       const h = await hub(ctx, true);
-      needWrite(h, "合并 PR");
+      await needWrite(h, "合并 PR");
       return mergePullRequest(h.c, a.pr, a.method, { title: a.title, message: a.message, sha: a.sha, deleteBranch: a.delete_branch, hub: h });
     },
   });
@@ -117,7 +117,7 @@ export function registerWriteTools(api: PluginApi) {
     async handler(ctx, a) {
       const h = await hub(ctx, true);
       const { owner, repo } = repoRef(a.repo);
-      needWrite(h, "开 PR");
+      await needWrite(h, "开 PR");
       const base = a.base ?? (await gh<{ default_branch: string }>(h, `/repos/${owner}/${repo}`, { what: `读仓库 ${owner}/${repo}` })).body.default_branch;
       const { body: pr } = await gh<{ number: number; html_url: string; draft: boolean }>(h, `/repos/${owner}/${repo}/pulls`, { method: "POST", body: { head: a.head, base, title: a.title, ...(a.body !== undefined ? { body: a.body } : {}), ...(a.draft ? { draft: true } : {}), ...(a.maintainer_can_modify !== undefined ? { maintainer_can_modify: a.maintainer_can_modify } : {}) }, what: `开 PR（${a.head} → ${base}）` });
       return `已开 ${pr.draft ? "草稿 " : ""}PR ${owner}/${repo}#${pr.number}（${a.head} → ${base}）：${pr.html_url}`;
@@ -134,7 +134,7 @@ export function registerWriteTools(api: PluginApi) {
       const h = await hub(ctx, true);
       const { owner, repo, n } = issueRef(a.pr);
       const label = `${owner}/${repo}#${n}`;
-      needWrite(h, "改 PR");
+      await needWrite(h, "改 PR");
       const done: string[] = [];
       if (a.reopen) {
         await gh(h, `/repos/${owner}/${repo}/pulls/${n}`, { method: "PATCH", body: { state: "open" }, what: `重新打开 ${label}` });
@@ -170,7 +170,7 @@ export function registerWriteTools(api: PluginApi) {
     async handler(ctx, a) {
       const h = await hub(ctx, true);
       const { owner, repo, n } = issueRef(a.pr);
-      needWrite(h, "请求评审");
+      await needWrite(h, "请求评审");
       const path = `/repos/${owner}/${repo}/pulls/${n}/requested_reviewers`;
       const done: string[] = [];
       if (a.add?.length || a.teams_add?.length) {
@@ -199,7 +199,7 @@ export function registerWriteTools(api: PluginApi) {
     async handler(ctx, a) {
       const h = await hub(ctx, true);
       const { owner, repo, n } = issueRef(a.pr);
-      needWrite(h, "提交评审");
+      await needWrite(h, "提交评审");
       if (a.event !== "approve" && !a.body?.trim() && !a.comments?.length) throw new Error("要求修改或评论要写 body，或给行内评论");
       const comments = a.comments?.map((c) => ({ path: c.path, line: c.line, side: c.side ?? "RIGHT", body: c.body, ...(c.start_line && c.start_line !== c.line ? { start_line: c.start_line, start_side: c.side ?? "RIGHT" } : {}) }));
       const { body: r } = await gh<{ id: number; html_url: string; state: string }>(h, `/repos/${owner}/${repo}/pulls/${n}/reviews`, { method: "POST", body: { event: a.event.toUpperCase(), ...(a.body ? { body: a.body } : {}), ...(a.commit_id ? { commit_id: a.commit_id } : {}), ...(comments?.length ? { comments } : {}) }, what: `评审 ${owner}/${repo}#${n}` });
@@ -217,7 +217,7 @@ export function registerWriteTools(api: PluginApi) {
     async handler(ctx, a) {
       const h = await hub(ctx, true);
       const { owner, repo, n } = issueRef(a.pr);
-      needWrite(h, "关闭 PR");
+      await needWrite(h, "关闭 PR");
       await gh(h, `/repos/${owner}/${repo}/pulls/${n}`, { method: "PATCH", body: { state: "closed" }, what: `关闭 ${owner}/${repo}#${n}` });
       return `已关闭 ${owner}/${repo}#${n}。`;
     },
@@ -232,7 +232,7 @@ export function registerWriteTools(api: PluginApi) {
     async handler(ctx, a) {
       const h = await hub(ctx, true);
       const { owner, repo, n } = issueRef(a.target);
-      needWrite(h, "评论");
+      await needWrite(h, "评论");
       const base = `/repos/${owner}/${repo}`;
       if (a.edit) {
         const { body: c } = await gh<{ html_url: string }>(h, `${base}/${a.review ? "pulls" : "issues"}/comments/${a.edit}`, { method: "PATCH", body: { body: a.body }, what: `改评论 ${a.edit}` });
@@ -256,7 +256,7 @@ export function registerWriteTools(api: PluginApi) {
     async handler(ctx, a) {
       const h = await hub(ctx, true);
       const { owner, repo } = repoRef(a.repo);
-      needWrite(h, "开 issue");
+      await needWrite(h, "开 issue");
       const { body: i } = await gh<{ number: number; html_url: string }>(h, `/repos/${owner}/${repo}/issues`, { method: "POST", body: { title: a.title, ...(a.body !== undefined ? { body: a.body } : {}), ...(a.labels ? { labels: a.labels } : {}), ...(a.assignees ? { assignees: a.assignees } : {}), ...(a.milestone !== undefined ? { milestone: a.milestone } : {}) }, what: `在 ${owner}/${repo} 开 issue` });
       return `已开 issue ${owner}/${repo}#${i.number}：${i.html_url}`;
     },
@@ -271,7 +271,7 @@ export function registerWriteTools(api: PluginApi) {
     async handler(ctx, a) {
       const h = await hub(ctx, true);
       const { owner, repo, n } = issueRef(a.issue);
-      needWrite(h, "改 issue");
+      await needWrite(h, "改 issue");
       const done = await patchIssue(h, owner, repo, n, a, `${owner}/${repo}#${n}`);
       if (!done.length) throw new Error("没有要改的：至少传一项");
       return `已改 ${owner}/${repo}#${n}：${done.join("、")}。`;
@@ -288,7 +288,7 @@ export function registerWriteTools(api: PluginApi) {
     async handler(ctx, a) {
       const h = await hub(ctx, true);
       const { owner, repo, n } = issueRef(a.issue);
-      needWrite(h, "关闭 issue");
+      await needWrite(h, "关闭 issue");
       await gh(h, `/repos/${owner}/${repo}/issues/${n}`, { method: "PATCH", body: { state: "closed", state_reason: a.reason ?? "completed" }, what: `关闭 ${owner}/${repo}#${n}` });
       return `已关闭 ${owner}/${repo}#${n}（${a.reason === "not_planned" ? "不做" : "做完了"}）。`;
     },
@@ -303,7 +303,7 @@ export function registerWriteTools(api: PluginApi) {
     async handler(ctx, a) {
       const h = await hub(ctx, true);
       const { owner, repo } = repoRef(a.repo);
-      needWrite(h, "建分支");
+      await needWrite(h, "建分支");
       const from = a.from ?? (await gh<{ default_branch: string }>(h, `/repos/${owner}/${repo}`, { what: `读仓库 ${owner}/${repo}` })).body.default_branch;
       const { body: c } = await gh<{ sha: string }>(h, `/repos/${owner}/${repo}/commits/${encodeURIComponent(from)}`, { what: `找 ${from}` });
       await gh(h, `/repos/${owner}/${repo}/git/refs`, { method: "POST", body: { ref: `refs/heads/${a.branch}`, sha: c.sha }, what: `建分支 ${a.branch}` });
@@ -321,7 +321,7 @@ export function registerWriteTools(api: PluginApi) {
     async handler(ctx, a) {
       const h = await hub(ctx, true);
       const { owner, repo } = repoRef(a.repo);
-      needWrite(h, "删分支");
+      await needWrite(h, "删分支");
       const { body: r } = await gh<{ default_branch: string }>(h, `/repos/${owner}/${repo}`, { what: `读仓库 ${owner}/${repo}` });
       const branch = a.branch.replace(/^refs\/heads\//, "");
       if (branch === r.default_branch) throw new Error(`${branch} 是 ${owner}/${repo} 的默认分支，不删。`);
@@ -354,7 +354,7 @@ export function registerWriteTools(api: PluginApi) {
     async handler(ctx, a) {
       const h = await hub(ctx, true);
       const { owner, repo } = repoRef(a.repo);
-      needWrite(h, "保存发布草稿");
+      await needWrite(h, "保存发布草稿");
       if (a.id) {
         const { body: cur } = await gh<{ draft: boolean }>(h, `/repos/${owner}/${repo}/releases/${a.id}`, { what: `读发布 ${a.id}` });
         if (!cur.draft) throw new Error(`发布 ${a.id} 已经发布出去了：改已发布的发布不在这个工具里，告诉本人。`);
@@ -377,7 +377,7 @@ export function registerWriteTools(api: PluginApi) {
     async handler(ctx, a) {
       const h = await hub(ctx, true);
       const { owner, repo } = repoRef(a.repo);
-      needWrite(h, "发布");
+      await needWrite(h, "发布");
       const r = a.id
         ? (await gh<{ id: number; html_url: string; tag_name: string }>(h, `/repos/${owner}/${repo}/releases/${a.id}`, { method: "PATCH", body: { ...releaseBody(a), draft: false }, what: `发布 ${a.id}` })).body
         : a.tag ? (await gh<{ id: number; html_url: string; tag_name: string }>(h, `/repos/${owner}/${repo}/releases`, { method: "POST", body: { ...releaseBody(a), draft: false }, what: `发布 ${a.tag}` })).body
@@ -397,7 +397,7 @@ export function registerWriteTools(api: PluginApi) {
     async handler(ctx, a) {
       const h = await hub(ctx, true);
       const { owner, repo } = repoRef(a.repo);
-      needWrite(h, "删发布");
+      await needWrite(h, "删发布");
       await gh(h, `/repos/${owner}/${repo}/releases/${a.id}`, { method: "DELETE", what: `删发布 ${a.id}` });
       return `已删 ${owner}/${repo} 的发布 ${a.id}（tag 还在）。`;
     },

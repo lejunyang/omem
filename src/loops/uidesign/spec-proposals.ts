@@ -1,3 +1,4 @@
+import { seqFlatMap } from "../../core/seq.ts";
 import YAML from "yaml";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
@@ -165,8 +166,8 @@ export { type Row as SpecProposalRow, toProposal as specProposalFromRow };
  * `uidesign.specs`) or one up their `extends` chains. Not given: the one for `where` (an exception's
  * file or page), else the default one; a space with only scoped specs and no place says to choose.
  */
-export function proposalSpec(app: App, spaceId: string, requested?: string, where?: SpecWhere) {
-  const usable = spaceSpecs(app, spaceId);
+export async function proposalSpec(app: App, spaceId: string, requested?: string, where?: SpecWhere) {
+  const usable = await spaceSpecs(app, spaceId);
   if (!usable.length) throw new HttpError(400, "这个空间还没有设计规范：请本人先在空间设置里指定 uidesign.spec");
   if (requested) {
     if (usable.some((s) => s.name === requested)) return checkSpecName(requested);
@@ -174,7 +175,7 @@ export function proposalSpec(app: App, spaceId: string, requested?: string, wher
       throw new HttpError(400, `规范 ${requested} 不是这个空间能用的规范，也不在它们的继承链上；能用的：${usable.map((s) => `${s.name}（${scopeText(s)}）`).join("、")}`);
     return requested;
   }
-  const which = (where ? specNameFor(app, spaceId, where) : null) ?? specNameFor(app, spaceId);
+  const which = (where ? await specNameFor(app, spaceId, where) : null) ?? await specNameFor(app, spaceId);
   if (which) return checkSpecName(which.name);
   const names = [...new Set(usable.map((s) => s.name))];
   if (names.length === 1) return checkSpecName(names[0]);
@@ -182,63 +183,63 @@ export function proposalSpec(app: App, spaceId: string, requested?: string, wher
 }
 
 /** Record a proposal. The change must leave the spec readable now; it is not written. */
-export function proposeSpecChange(app: App, input: { space: string; spec?: string; change: SpecChange }, by: { userId: string; runId: string | null; conversationId: string | null }) {
+export async function proposeSpecChange(app: App, input: { space: string; spec?: string; change: SpecChange }, by: { userId: string; runId: string | null; conversationId: string | null }) {
   const change = specChangeSchema.parse(input.change);
   // An exception names its file or page: the spec that covers that place.
   const where: SpecWhere | undefined = change.kind === "exception" ? (change.value.file ? { file: change.value.file } : change.value.page ? { page: change.value.page } : undefined) : undefined;
-  const spec = proposalSpec(app, input.space, input.spec, where);
+  const spec = await proposalSpec(app, input.space, input.spec, where);
   const next = nextFile(app, spec, change);
   readSpec(app, spec, new Map([[`${spec}/${next.file}`, next.content]]) as Overlay);
   const id = newId("usp");
-  run(app.db, `insert into uidesign_spec_proposals(id,spec,space_id,file,kind,target,change,reason,evidence,guard,status,created_by,run_id,conversation_id,created_at)
+  await run(app.db, `insert into uidesign_spec_proposals(id,spec,space_id,file,kind,target,change,reason,evidence,guard,status,created_by,run_id,conversation_id,created_at)
     values(?,?,?,?,?,?,?,?,?,?,'pending',?,?,?,?)`, id, spec, input.space, next.file, change.kind, next.target, JSON.stringify(change),
   change.reason, JSON.stringify(change.evidence ?? []), next.guard, by.userId, by.runId, by.conversationId, now());
-  app.emit({ type: "changed", entity: "uidesign-spec-proposal", id, spaceId: input.space });
+  await app.emit({ type: "changed", entity: "uidesign-spec-proposal", id, spaceId: input.space });
   return { id, spec, file: next.file, target: next.target, status: "pending" as const };
 }
 
 /** Proposals by spec and status, newest first, in the spaces given (null: all). */
-export function listSpecProposals(app: App, opts: { spec?: string; status?: string; spaces: string[] | null; limit?: number }): SpecProposal[] {
+export async function listSpecProposals(app: App, opts: { spec?: string; status?: string; spaces: string[] | null; limit?: number }): Promise<SpecProposal[]> {
   const status = opts.status ?? "pending";
   const spec = opts.spec ?? "";
   const limit = Math.min(opts.limit ?? 100, 200);
   const rows = opts.spaces
-    ? opts.spaces.flatMap((space) => all<Row>(app.db, `select * from uidesign_spec_proposals where space_id = ? and status = ? and (spec = ? or ? = '')
+    ? await seqFlatMap(opts.spaces, (space) => all<Row>(app.db, `select * from uidesign_spec_proposals where space_id = ? and status = ? and (spec = ? or ? = '')
         order by created_at desc, id desc limit ?`, space, status, spec, spec, limit))
-    : all<Row>(app.db, `select * from uidesign_spec_proposals where status = ? and (spec = ? or ? = '')
+    : await all<Row>(app.db, `select * from uidesign_spec_proposals where status = ? and (spec = ? or ? = '')
         order by created_at desc, id desc limit ?`, status, spec, spec, limit);
   const newest = (a: Row, b: Row) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id);
   return rows.sort(newest).slice(0, limit).map(toProposal);
 }
 
-export function getSpecProposal(app: App, id: string): SpecProposal {
-  const r = one<Row>(app.db, "select * from uidesign_spec_proposals where id = ?", id);
+export async function getSpecProposal(app: App, id: string): Promise<SpecProposal> {
+  const r = await one<Row>(app.db, "select * from uidesign_spec_proposals where id = ?", id);
   if (!r) throw new HttpError(404, "提议不存在");
   return toProposal(r);
 }
 
 /** Visibility of both the spec and the source space, as in the dedicated HTTP routes. */
-export function authorizeSpecProposal(app: App, p: Pick<SpecProposal, "spec" | "space">, user: string, edit = false) {
-  const readable = accessibleSpaces(app, user), specs = visibleSpecs(app, user);
+export async function authorizeSpecProposal(app: App, p: Pick<SpecProposal, "spec" | "space">, user: string, edit = false) {
+  const readable = await accessibleSpaces(app, user), specs = await visibleSpecs(app, user);
   if (readable && !readable.includes(p.space) || specs && !specs.has(p.spec)) throw new HttpError(404, "提议不存在");
-  if (edit && !can(app, user, "uidesign.spec.edit")) throw new HttpError(403, "你不能决定设计规范提议");
+  if (edit && !await can(app, user, "uidesign.spec.edit")) throw new HttpError(403, "你不能决定设计规范提议");
 }
 
 /** Accept (write the file, commit) or reject. Accepting after the item changed since the proposal: 409. */
-export function decideSpecProposal(app: App, id: string, user: string, accept: boolean, note?: string) {
-  const p = getSpecProposal(app, id);
-  authorizeSpecProposal(app, p, user, true);
+export async function decideSpecProposal(app: App, id: string, user: string, accept: boolean, note?: string) {
+  const p = await getSpecProposal(app, id);
+  await authorizeSpecProposal(app, p, user, true);
   if (p.status !== "pending") throw new HttpError(409, "提议已处理");
   let commit: string | null = null;
   if (accept) {
     const next = nextFile(app, p.spec, p.change);
-    const row = one<{ guard: string }>(app.db, "select guard from uidesign_spec_proposals where id = ?", id)!;
+    const row = (await one<{ guard: string }>(app.db, "select guard from uidesign_spec_proposals where id = ?", id))!;
     if (next.guard !== row.guard) throw new HttpError(409, `规范 ${p.spec} 里的 ${p.target} 在提议之后被改过：拒绝这条，按现在的内容重新提议`);
-    commit = writeSpecFile(app, p.spec, next.file, next.content, user, `${user}: accept ui design spec proposal ${id} (${p.kind} ${p.target})`).commit;
+    commit = (await writeSpecFile(app, p.spec, next.file, next.content, user, `${user}: accept ui design spec proposal ${id} (${p.kind} ${p.target})`)).commit;
   }
   const status = accept ? "accepted" : "rejected";
-  run(app.db, "update uidesign_spec_proposals set status = ?, decided_by = ?, decided_at = ?, decision_note = ?, commit_hash = ? where id = ? and status = 'pending'",
+  await run(app.db, "update uidesign_spec_proposals set status = ?, decided_by = ?, decided_at = ?, decision_note = ?, commit_hash = ? where id = ? and status = 'pending'",
     status, user, now(), note?.trim() || null, commit, id);
-  app.emit({ type: "changed", entity: "uidesign-spec-proposal", id, spaceId: p.space });
-  return { ...getSpecProposal(app, id) };
+  await app.emit({ type: "changed", entity: "uidesign-spec-proposal", id, spaceId: p.space });
+  return { ...await getSpecProposal(app, id) };
 }

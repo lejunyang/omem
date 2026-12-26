@@ -21,7 +21,7 @@ export async function queryTab(dir: string, port: number) {
   });
   type Paused = { requestId: string; request: { url: string; method: string }; responseStatusCode?: number;
     responseErrorReason?: string; responseHeaders?: { name: string; value: string }[] };
-  let pending: { url: string; check: () => void; resolve: (v: unknown) => void; reject: () => void } | undefined;
+  let pending: { url: string; check: () => unknown; resolve: (v: unknown) => void; reject: () => void } | undefined;
   const abort = (requestId: string) => send("Fetch.failRequest", { requestId, errorReason: "Aborted" });
   async function paused(p: Paused) {
     const job = pending;
@@ -31,7 +31,7 @@ export async function queryTab(dir: string, port: number) {
       return;
     }
     try {
-      job.check();
+      await job.check();
       if (p.responseErrorReason) throw new Error();
       if (!p.responseStatusCode) {
         await send("Fetch.continueRequest", { requestId, interceptResponse: true });
@@ -89,8 +89,8 @@ export async function queryTab(dir: string, port: number) {
     await send("Network.setBypassServiceWorker", { bypass: true });
     await send("Network.setCacheDisabled", { cacheDisabled: true });
     await send("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
-    return { close, read(url: string, check: () => void) {
-      check();
+    return { close, async read(url: string, check: () => unknown) {
+      await check();
       return new Promise<unknown>((resolve, reject) => {
         if (pending) return reject(new Error());
         pending = { url, check, resolve, reject: () => reject(new Error()) };

@@ -31,7 +31,7 @@ export type Tool = {
   /** Other names models call an argument by, with the tool's own: `slug` for `page`, as page links are written. Taken as given, never listed. */
   also?: Record<string, string>;
   /** Offered to a run only when this says so for its person (a platform tool, once they connected one). */
-  available?: (app: App, userId: string, turn?: Pick<ToolContext, "role" | "runId">) => boolean;
+  available?: (app: App, userId: string, turn?: Pick<ToolContext, "role" | "runId">) => boolean | Promise<boolean>;
   /**
    * Whether it changes anything; `false` says for sure that it does not. Those are listed with MCP's `readOnlyHint`, by
    * which Codex and Claude Code run several of them called in one answer at the same time, and any other tool on its own.

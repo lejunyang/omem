@@ -1,3 +1,4 @@
+import { seqMap } from "../../../core/seq.ts";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import YAML from "yaml";
@@ -71,28 +72,28 @@ function secretValues(app: App) {
 }
 
 /** 个人和代码仓库空间的东西不随场景包走。 */
-function packableSpace(app: App, id: string) {
-  const s = getSpace(app, id);
+async function packableSpace(app: App, id: string) {
+  const s = await getSpace(app, id);
   if (s.kind === "personal" || s.id === "personal") throw new HttpError(400, `个人空间不能打包：${s.name}`);
   if (s.kind === "repo" || s.rootPath) throw new HttpError(400, `代码仓库空间不能打包：${s.name}`);
   if (s.kind !== "project" && s.kind !== "topic" && s.kind !== "learning") throw new HttpError(400, `这种空间不能打包：${s.name}`);
   return s;
 }
 
-export function packChoices(app: App) {
-  const spaces = listSpaces(app).filter((s) => ["project", "topic", "learning"].includes(s.kind) && !s.rootPath).map((s) => ({ id: s.id, name: s.name }));
+export async function packChoices(app: App) {
+  const spaces = (await listSpaces(app)).filter((s) => ["project", "topic", "learning"].includes(s.kind) && !s.rootPath).map((s) => ({ id: s.id, name: s.name }));
   const answerLabel = (kind: AnswerKind, file: object) => kind === "audiences" ? "给谁看" : "for" in file && file.for === "document" ? "文档模板" : "消息模板";
   return { answers: answerKinds.flatMap((kind) => listAnswers(app, kind).filter((a) => a.origin !== "builtin").map((a) => ({ id: `${kind}/${a.id}`, name: `${answerLabel(kind, a)}：${a.name}` }))),
     outlines: spaces.filter((s) => exportPackOutline(app, s.id).length), agents: listAgentSpecs(app).map((a) => ({ id: a.name, name: a.name })),
     spaces,
     skills: listSkills(app).map((s) => ({ id: s.name, name: s.name })),
-    rules: listRules(app).filter((r) => !r.temporary).map((r) => ({ id: r.id, name: r.name })),
+    rules: (await listRules(app)).filter((r) => !r.temporary).map((r) => ({ id: r.id, name: r.name })),
     flows: listFlows(app).filter((f) => f.definition).map((f) => ({ id: f.id, name: f.definition!.name })),
     mcp: listMcpServers(app).map((s) => ({ id: s.name, name: s.name })) };
 }
 
 /** A code-free plugin; no MCP secret value is ever read into its manifest. */
-export function packPlugin(app: App, input: PackInput, presetExists?: PresetLookup) {
+export async function packPlugin(app: App, input: PackInput, presetExists?: PresetLookup) {
   const o = packSchema.parse(input);
   // Validate the id before it is used in any filesystem path.
   manifestSchema.parse({ id: o.id, name: o.name });
@@ -107,11 +108,11 @@ export function packPlugin(app: App, input: PackInput, presetExists?: PresetLook
   const files = new Map<string, Buffer>(), warnings: string[] = [], tools = new Set<string>();
   const agents = [...new Set(o.agents)], skills = [...new Set(o.skills)], rules = [...new Set(o.rules)], mcp = [...new Set(o.mcp)];
   const spaceIds = new Set(o.spaces);
-  const spaceName = (id: string) => { const s = findSpace(app, id); return s ? `${s.name}（${s.id}）` : id; };
-  const spaces = [...spaceIds].map((id) => {
-    const s = packableSpace(app, id);
+  const spaceName = async (id: string) => { const s = await findSpace(app, id); return s ? `${s.name}（${s.id}）` : id; };
+  const spaces = await seqMap([...spaceIds], async (id) => {
+    const s = await packableSpace(app, id);
     const mounted = Array.isArray(s.settings.skills) ? s.settings.skills.filter((n): n is string => typeof n === "string") : [];
-    for (const skill of mounted) if (!skills.includes(skill)) warnings.push(`空间 ${spaceName(id)} 的技能 ${skill} 未打包`);
+    for (const skill of mounted) if (!skills.includes(skill)) warnings.push(`空间 ${await spaceName(id)} 的技能 ${skill} 未打包`);
     // Only shape: never copy settings, directories, membership or any space content.
     return { id: s.id, name: s.name, kind: s.kind, description: s.description, skills: mounted.filter((n) => skills.includes(n)) };
   });
@@ -119,7 +120,7 @@ export function packPlugin(app: App, input: PackInput, presetExists?: PresetLook
   for (const name of agents) {
     const raw = readRaw(app, "agent", name), { meta, body } = splitFrontmatter(raw);
     delete meta.plugin;
-    if (typeof meta.space === "string" && !spaceIds.has(meta.space)) warnings.push(`档案 ${name} 引用了未打包的空间 ${spaceName(meta.space)}`);
+    if (typeof meta.space === "string" && !spaceIds.has(meta.space)) warnings.push(`档案 ${name} 引用了未打包的空间 ${await spaceName(meta.space)}`);
     for (const kind of ["mcpServers", "skills"] as const) {
       const selected = kind === "skills" ? skills : mcp;
       for (const n of Array.isArray(meta[kind]) ? meta[kind] : []) if (!selected.includes(String(n))) warnings.push(`档案 ${name} 的 ${kind} 引用了未打包的 ${n}`);
@@ -141,26 +142,26 @@ export function packPlugin(app: App, input: PackInput, presetExists?: PresetLook
     files.set(`agents/${name}.md`, Buffer.from(`---\n${YAML.stringify(meta)}---\n${body}\n`));
   }
   for (const name of skills) collectTree(readSkill(app, name).dir, `skills/${name}`, files);
-  const ruleNames = rules.map((id, i) => {
-    const rule = getRule(app, id);
+  const ruleNames = await seqMap(rules, async (id, i) => {
+    const rule = await getRule(app, id);
     if (rule.temporary) throw new HttpError(400, "临时规则不能打包");
     const name = `rule-${i + 1}`;
     // Stored ids, origin, counters and timestamps belong to this installation only.
     // What the owner chose for this installation (a script, a forward target, 完全访问, the conversation,
     // the AI, an unpacked space) stays here: contributions.ts portableRule.
     let data;
-    try { data = portableRule(ruleInputSchema.parse({ ...rule, enabled: false }), (id) => spaceIds.has(id)); }
+    try { data = await portableRule(ruleInputSchema.parse({ ...rule, enabled: false }), (id) => spaceIds.has(id)); }
     catch (e) { throw new HttpError(400, `规则「${rule.name}」：${(e as Error).message}`); }
     const omitted = [...new Set([rule.spaceId, ...rule.actions.flatMap((a) => a.type === "agent" ? [a.space] : [])].filter((id): id is string => !!id && !spaceIds.has(id)))];
     if (omitted.length || rule.conversationId || rule.actions.some((a) => a.type === "agent" && (a.ai || a.fullAccess)))
-      warnings.push(`规则「${rule.name}」的${omitted.length ? `所属空间 ${omitted.map(spaceName).join("、")} 未打包；` : ""}发到的会话、指定的 AI 和完全访问没有带走：装上后在规则页重新选`);
+      warnings.push(`规则「${rule.name}」的${omitted.length ? `所属空间 ${(await seqMap(omitted, spaceName)).join("、")} 未打包；` : ""}发到的会话、指定的 AI 和完全访问没有带走：装上后在规则页重新选`);
     files.set(`rules/${name}.yaml`, Buffer.from(YAML.stringify(data)));
     return name;
   });
   // A flow travels as its file; the skills, agents and object kinds it names are the receiver's to have.
   const flows = [...new Set(o.flows)];
   for (const id of flows) {
-    const f = readFlow(app, id), raw = listFlows(app).find((x) => x.id === id)!.raw, doc = YAML.parseDocument(raw);
+    const f = await readFlow(app, id), raw = listFlows(app).find((x) => x.id === id)!.raw, doc = YAML.parseDocument(raw);
     // Which space keeps it, and the flow it was copied from, are this instance's: the receiver gets a shared one.
     const local = [doc.delete("space"), doc.delete("from")].includes(true);
     files.set(`flows/${id}.yaml`, Buffer.from(local ? String(doc) : raw));
@@ -181,7 +182,7 @@ export function packPlugin(app: App, input: PackInput, presetExists?: PresetLook
   }
   const sets = new Set<string>();
   for (const spaceId of new Set(o.outlines)) {
-    const s = packableSpace(app, spaceId), sections = exportPackOutline(app, spaceId);
+    const s = await packableSpace(app, spaceId), sections = exportPackOutline(app, spaceId);
     if (!sections.length) throw new HttpError(400, `空间 ${s.name} 还没有收录提纲`);
     // 套名就是空间名，去掉不能做目录名的字符；重名时带上空间 id。
     let set = s.name.replace(/[\\/:*?"<>|]/g, "-").replace(/^\.+/, "") || s.id;

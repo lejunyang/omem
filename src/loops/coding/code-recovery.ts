@@ -1,3 +1,4 @@
+import { seqMap } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import type { AgentProfile } from "../../core/config.ts";
 import { all } from "../../core/db.ts";
@@ -13,8 +14,8 @@ export type CodingAI = { profile: string; model?: string; effort?: string };
 export type CodingAttempt = { ai: CodingAI; sessionId: string };
 export type CodingRecovery = {
   resumeAI?: CodingAI;
-  freshTask: () => string;
-  onSession: (attempt: CodingAttempt) => void;
+  freshTask: () => string | Promise<string>;
+  onSession: (attempt: CodingAttempt) => unknown;
   /**
    * The owner's setting for a spent quota is `switch` (agents.autoAdvance.codeOnQuota): once no backend of
    * the coder's tier is left because quotas ran out or the queues are full, the round moves on to the other
@@ -69,11 +70,11 @@ export function sameCodingSelection(left?: CodingAI, right?: CodingAI) {
   return left?.profile === right?.profile && modelKey(left?.model) === modelKey(right?.model) && left?.effort === right?.effort;
 }
 
-export function recoveryBrief(app: App, rootId: string, run: Run, trees: WorktreeRef[], previous?: Run | null) {
-  const tasks = listTasks(app, rootId);
+export async function recoveryBrief(app: App, rootId: string, run: Run, trees: WorktreeRef[], previous?: Run | null) {
+  const tasks = await listTasks(app, rootId);
   const assigned = tasks.filter(task => task.coderRun === run.id);
-  const recent = all<{ data: string }>(app.db, `select data from run_events where run_id = ? and type = 'text' and json_extract(data, '$.phase') = 'coder'
-    order by seq desc limit 20`, run.id).reverse().map(row => (JSON.parse(row.data) as { text?: string }).text ?? "").join("").trim();
+  const recent = (await all<{ data: string }>(app.db, `select data from run_events where run_id = ? and type = 'text' and json_extract(data, '$.phase') = 'coder'
+    order by seq desc limit 20`, run.id)).reverse().map(row => (JSON.parse(row.data) as { text?: string }).text ?? "").join("").trim();
   const commits = trees.map(tree => {
     const path = workDirOf(tree);
     const log = git(path, ["log", "--oneline", "-20", `${tree.diffBase ?? tree.start ?? tree.base}..HEAD`]);
@@ -87,7 +88,7 @@ export function recoveryBrief(app: App, rootId: string, run: Run, trees: Worktre
     markdown: [
       "# 已有编码进展\n保留工作区和已有提交。只继续未完成的项；已完成、待验证的项不要重做。",
       tasks.length ? `## 修改项状态\n${tasks.map(task => `- ${taskLabel(task.seq)} [${stateLabel(task)}${task.coderRun === run.id ? "，本轮" : ""}] ${task.title}`).join("\n")}` : "",
-      assigned.some(task => task.state === "coding") ? `## 本轮还在做的项\n${assigned.filter(task => task.state === "coding").map(task => taskText(app, task)).join("\n\n")}` : "",
+      assigned.some(task => task.state === "coding") ? `## 本轮还在做的项\n${(await seqMap(assigned.filter(task => task.state === "coding"), task => taskText(app, task))).join("\n\n")}` : "",
       `## 已有提交和未提交文件\n${commits.map(commit => `\`\`\`\n${commit}\n\`\`\``).join("\n")}`,
       summary ? `## 上一次编码的进展小结\n${truncate(summary, 3500)}` : "",
       currentNotes.length ? notesText(currentNotes, app.config.timezone) : "",
@@ -99,8 +100,8 @@ export function codingAttemptOf(run: Run): CodingAttempt | undefined {
   return run.output.coderAttempt as CodingAttempt | undefined;
 }
 
-export function priorCodingRun(app: App, run: Run, rootId: string, sessionId?: string) {
-  const rows = all<{ id: string }>(app.db, `select id from runs where kind = 'code' and (id = ? or json_extract(input, '$.continueFrom') = ?) and rowid < (select rowid from runs where id = ?) order by rowid desc`, rootId, rootId, run.id);
-  const prior = rows.map(row => getRun(app, row.id));
+export async function priorCodingRun(app: App, run: Run, rootId: string, sessionId?: string) {
+  const rows = await all<{ id: string }>(app.db, `select id from runs where kind = 'code' and (id = ? or json_extract(input, '$.continueFrom') = ?) and rowid < (select rowid from runs where id = ?) order by rowid desc`, rootId, rootId, run.id);
+  const prior = await seqMap(rows, row => getRun(app, row.id));
   return (sessionId ? prior.find(other => other.output.coderSessionId === sessionId || codingAttemptOf(other)?.sessionId === sessionId) : undefined) ?? prior[0];
 }

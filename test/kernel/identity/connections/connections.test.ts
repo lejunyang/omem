@@ -1,3 +1,4 @@
+import { seqMap } from "../../../../src/core/seq.ts";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -52,23 +53,23 @@ describe("connections", async () => {
     auth: { enabled: true },
     agents: { default: "fake", profiles: [{ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread" } }] },
   }));
-  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
-  afterAll(() => {
+  const { app, server } = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
+  afterAll(async () => {
     setLarkCliForTests(null);
-    releaseAll();
+    await releaseAll();
     server.close();
   });
   const base = app.baseUrl!;
-  createUser(app, { name: "小安", id: "ann" });
-  linkIdentity(app, "ann", "lark", "ou_ann");
+  await createUser(app, { name: "小安", id: "ann" });
+  await linkIdentity(app, "ann", "lark", "ou_ann");
   const remote = (path: string, init: RequestInit & { cookie?: string } = {}) =>
     fetch(base + path, { redirect: "manual", ...init, headers: { "x-forwarded-for": "203.0.113.9", ...(init.cookie ? { cookie: init.cookie } : {}), ...(init.headers as Record<string, string>) } });
 
-  it("keeps tokens encrypted, outside the main database", () => {
-    storeConnection(app, { userId: "owner", provider: "test", accountId: "x", accountName: "x", scopes: [], accessToken: "secret-access-token", refreshToken: "secret-refresh-token", expiresIn: 3600 });
+  it("keeps tokens encrypted, outside the main database", async () => {
+    await storeConnection(app, { userId: "owner", provider: "test", accountId: "x", accountName: "x", scopes: [], accessToken: "secret-access-token", refreshToken: "secret-refresh-token", expiresIn: 3600 });
     const raw = readFileSync(join(home, "secrets", "vault.db"));
     expect(raw.includes(Buffer.from("secret-access-token"))).toBe(false);
-    expect(one(app.db, "select name from sqlite_master where name = 'connections'")).toBeUndefined();
+    expect(await one(app.db, "select name from sqlite_master where name = 'connections'")).toBeUndefined();
   });
 
   it("connects a feature: just its scopes on the authorization page, the tokens kept", async () => {
@@ -77,7 +78,7 @@ describe("connections", async () => {
     const state = new URL(start.headers.get("location")!).searchParams.get("state")!;
     const cb = await remote(`/api/auth/lark/callback?code=c&state=${state}`);
     const cookie = /omem_sid=([^;]+)/.exec(cb.headers.get("set-cookie") ?? "")![1];
-    expect(findConnection(app, "ann", "lark")).not.toBeNull(); // the fake token brings scopes, so it is kept
+    expect(await findConnection(app, "ann", "lark")).not.toBeNull(); // the fake token brings scopes, so it is kept
 
     const connect = await remote("/api/auth/lark/start?purpose=connect&features=messages", { cookie: `omem_sid=${cookie}` });
     const to = new URL(connect.headers.get("location")!);
@@ -104,14 +105,14 @@ describe("connections", async () => {
     expect(lark.scopes).toEqual(expect.arrayContaining(["offline_access", "im:chat:read"]));
     // A viewer may not connect platforms.
     const { setUserRole } = await import("../../../../src/core/users.ts");
-    setUserRole(app, "ann", "viewer");
+    await setUserRole(app, "ann", "viewer");
     const refused = await remote("/api/auth/lark/start?purpose=connect&features=docs", { cookie: `omem_sid=${cookie}` });
     expect(decodeURIComponent(new URL(refused.headers.get("location")!).hash)).toMatch(/^#\/account\?error=/);
-    setUserRole(app, "ann", "member");
+    await setUserRole(app, "ann", "member");
   });
 
   it("refreshes a token about to run out, once for calls at the same time", async () => {
-    storeConnection(app, { userId: "ann", provider: "lark", accountId: "on_ann", accountName: "小安", scopes: ["offline_access"], accessToken: "at_old", refreshToken: "rt_ok", expiresIn: 60, refreshExpiresIn: 604800 });
+    await storeConnection(app, { userId: "ann", provider: "lark", accountId: "on_ann", accountName: "小安", scopes: ["offline_access"], accessToken: "at_old", refreshToken: "rt_ok", expiresIn: 60, refreshExpiresIn: 604800 });
     refreshCalls = 0;
     const [a, b] = await Promise.all([accessToken(app, "ann", "lark"), accessToken(app, "ann", "lark")]);
     expect(a).toBe("at_new1");
@@ -122,7 +123,7 @@ describe("connections", async () => {
 
   it("the peer command `connections` lists without tokens and checks a refresh against Feishu", async () => {
     const { runPeerCommand } = await import("../../../../src/kernel/peers/peer-exec.ts");
-    storeConnection(app, { userId: "ann", provider: "lark", accountId: "on_ann", accountName: "小安", scopes: scopesFor("lark", ["calendar"]), accessToken: "at_old", refreshToken: "rt_ok", expiresIn: 60, refreshExpiresIn: 604800 });
+    await storeConnection(app, { userId: "ann", provider: "lark", accountId: "on_ann", accountName: "小安", scopes: scopesFor("lark", ["calendar"]), accessToken: "at_old", refreshToken: "rt_ok", expiresIn: 60, refreshExpiresIn: 604800 });
     const list = (await runPeerCommand(app, "connections", {})) as any;
     const ann = list.connections.find((c: { user: string }) => c.user === "ann");
     expect(ann).toMatchObject({ provider: "lark", status: "active", background: true });
@@ -182,20 +183,20 @@ describe("connections", async () => {
   it("登录页勾的“存进 omem”在授权回来时生效，只改勾了功能的那几项；读过的文档关掉后不再搜", async () => {
     const { pollMembers } = await import("../../../../src/adapters/channels/lark/lark-member-capture.ts");
     const { findUser, updateUser } = await import("../../../../src/core/users.ts");
-    const original = findUser(app, "ann")?.settings.larkCapture;
+    const original = (await findUser(app, "ann"))?.settings.larkCapture;
     const login = await remote("/api/auth/lark/start?features=messages,docs&capture=group");
     const state = new URL(login.headers.get("location")!).searchParams.get("state")!;
     await remote(`/api/auth/lark/callback?code=c&state=${state}`);
-    const before = findUser(app, "ann")!.settings.larkCapture;
-    onTestFinished(() => {
-      updateUser(app, "ann", { settings: { larkCapture: original ?? {} } });
-      run(app.db, "delete from kv where key like 'lark_recent_doc%' or key in ('lark_calendar_at:ann', 'lark_minutes_at:ann')");
-      disconnect(app, "ann", "lark");
+    const before = (await findUser(app, "ann"))!.settings.larkCapture;
+    onTestFinished(async () => {
+      await updateUser(app, "ann", { settings: { larkCapture: original ?? {} } });
+      await run(app.db, "delete from kv where key like 'lark_recent_doc%' or key in ('lark_calendar_at:ann', 'lark_minutes_at:ann')");
+      await disconnect(app, "ann", "lark");
     });
     expect(before).toMatchObject({ group: true, docs: false });
     expect(before?.p2p).toBeUndefined();
-    expect(one(app.db, "select 1 from kv where key = ?", `auth_capture:${state}`)).toBeUndefined();
-    storeConnection(app, { userId: "ann", provider: "lark", accountId: "on_ann", accountName: "小安", scopes: scopesFor("lark", ["docs"]), accessToken: "at_ann6", refreshToken: "rt_ok", expiresIn: 7200, refreshExpiresIn: 604800 });
+    expect(await one(app.db, "select 1 from kv where key = ?", `auth_capture:${state}`)).toBeUndefined();
+    await storeConnection(app, { userId: "ann", provider: "lark", accountId: "on_ann", accountName: "小安", scopes: scopesFor("lark", ["docs"]), accessToken: "at_ann6", refreshToken: "rt_ok", expiresIn: 7200, refreshExpiresIn: 604800 });
     const calls: string[][] = [];
     setLarkCliForTests(async (args) => {
       if (args.includes("--help")) return "Risk: read";
@@ -204,7 +205,7 @@ describe("connections", async () => {
     });
     await pollMembers(app);
     expect(calls.some((a) => a.includes("+search"))).toBe(false);
-    updateUser(app, "ann", { settings: { larkCapture: { ...before, docs: true } } });
+    await updateUser(app, "ann", { settings: { larkCapture: { ...before, docs: true } } });
     await pollMembers(app);
     expect(calls.some((a) => a.includes("+search"))).toBe(true);
   });
@@ -212,9 +213,9 @@ describe("connections", async () => {
   it("does not use a feature turned off in omem, though Feishu still grants it; nor an account waiting for approval", async () => {
     const { pollMembers } = await import("../../../../src/adapters/channels/lark/lark-member-capture.ts");
     const { callTool } = await import("../../../../src/agents/tools.ts");
-    storeConnection(app, { userId: "ann", provider: "lark", accountId: "on_ann", accountName: "小安", scopes: scopesFor("lark", ["messages", "calendar"]), accessToken: "at_ann5", refreshToken: "rt_ok", expiresIn: 7200, refreshExpiresIn: 604800 });
-    createUser(app, { name: "小波", id: "bob", status: "pending" });
-    storeConnection(app, { userId: "bob", provider: "lark", accountId: "on_bob", accountName: "小波", scopes: scopesFor("lark", ["messages"]), accessToken: "at_bob", refreshToken: "rt_ok", expiresIn: 7200, refreshExpiresIn: 604800 });
+    await storeConnection(app, { userId: "ann", provider: "lark", accountId: "on_ann", accountName: "小安", scopes: scopesFor("lark", ["messages", "calendar"]), accessToken: "at_ann5", refreshToken: "rt_ok", expiresIn: 7200, refreshExpiresIn: 604800 });
+    await createUser(app, { name: "小波", id: "bob", status: "pending" });
+    await storeConnection(app, { userId: "bob", provider: "lark", accountId: "on_bob", accountName: "小波", scopes: scopesFor("lark", ["messages"]), accessToken: "at_bob", refreshToken: "rt_ok", expiresIn: 7200, refreshExpiresIn: 604800 });
     const calls: { args: string[]; as?: string }[] = [];
     setLarkCliForTests(async (args, _cwd, as) => {
       if (args.includes("--help")) return "Risk: read";
@@ -225,14 +226,14 @@ describe("connections", async () => {
     const login = await remote("/api/auth/lark/start");
     const state = new URL(login.headers.get("location")!).searchParams.get("state")!;
     const cookie = `omem_sid=${/omem_sid=([^;]+)/.exec((await remote(`/api/auth/lark/callback?code=c&state=${state}`)).headers.get("set-cookie") ?? "")![1]}`;
-    storeConnection(app, { userId: "ann", provider: "lark", accountId: "on_ann", accountName: "小安", scopes: scopesFor("lark", ["messages", "calendar"]), accessToken: "at_ann5", refreshToken: "rt_ok", expiresIn: 7200, refreshExpiresIn: 604800 });
+    await storeConnection(app, { userId: "ann", provider: "lark", accountId: "on_ann", accountName: "小安", scopes: scopesFor("lark", ["messages", "calendar"]), accessToken: "at_ann5", refreshToken: "rt_ok", expiresIn: 7200, refreshExpiresIn: 604800 });
     const off = await remote("/api/auth/connections/lark/features/messages", { method: "PUT", cookie, headers: { "content-type": "application/json", origin: base }, body: JSON.stringify({ on: false }) });
     expect(off.status).toBe(200);
     const messages = (await off.json()).connections[0].features.find((f: { id: string }) => f.id === "messages");
     expect(messages).toMatchObject({ on: true, paused: true });
-    onTestFinished(() => {
-      disconnect(app, "ann", "lark");
-      run(app.db, "delete from kv where key in ('lark_calendar_at:ann', 'lark_minutes_at:ann')");
+    onTestFinished(async () => {
+      await disconnect(app, "ann", "lark");
+      await run(app.db, "delete from kv where key in ('lark_calendar_at:ann', 'lark_minutes_at:ann')");
     });
     await pollMembers(app);
     expect(calls.some((c) => c.as === "ann" && c.args.includes("+chat-list"))).toBe(false);
@@ -250,26 +251,26 @@ describe("connections", async () => {
   });
 
   it("asks the person to authorize again when refreshing fails, and tells them once", async () => {
-    storeConnection(app, { userId: "ann", provider: "lark", accountId: "on_ann", accountName: "小安", scopes: [], accessToken: "at_old", refreshToken: "rt_dead", expiresIn: 60, refreshExpiresIn: 3600 });
+    await storeConnection(app, { userId: "ann", provider: "lark", accountId: "on_ann", accountName: "小安", scopes: [], accessToken: "at_old", refreshToken: "rt_dead", expiresIn: 60, refreshExpiresIn: 3600 });
     await expect(accessToken(app, "ann", "lark")).rejects.toThrow(/重新授权/);
     await expect(accessToken(app, "ann", "lark")).rejects.toThrow(/重新授权/);
-    expect(findConnection(app, "ann", "lark")!.status).toBe("expired");
-    expect(one<{ n: number }>(app.db, "select count(*) n from notifications where user_id = 'ann' and title like '%重新授权%'")!.n).toBe(1);
+    expect((await findConnection(app, "ann", "lark"))!.status).toBe("expired");
+    expect((await one<{ n: number }>(app.db, "select count(*) n from notifications where user_id = 'ann' and title like '%重新授权%'"))!.n).toBe(1);
     expect((await renewConnections(app)).lost).toBe(0); // expired ones are not retried
   });
 
   it("keeps the connection when refreshing fails for another reason, and tries again later", async () => {
-    storeConnection(app, { userId: "ann", provider: "lark", accountId: "on_ann", accountName: "小安", scopes: [], accessToken: "at_old", refreshToken: "rt_flaky", expiresIn: 60, refreshExpiresIn: 3600 });
-    const before = one<{ n: number }>(app.db, "select count(*) n from notifications where user_id = 'ann'")!.n;
+    await storeConnection(app, { userId: "ann", provider: "lark", accountId: "on_ann", accountName: "小安", scopes: [], accessToken: "at_old", refreshToken: "rt_flaky", expiresIn: 60, refreshExpiresIn: 3600 });
+    const before = (await one<{ n: number }>(app.db, "select count(*) n from notifications where user_id = 'ann'"))!.n;
     await expect(accessToken(app, "ann", "lark")).rejects.toThrow(/稍后再试/);
-    expect(findConnection(app, "ann", "lark")!.status).toBe("active");
+    expect((await findConnection(app, "ann", "lark"))!.status).toBe("active");
     expect((await renewConnections(app)).lost).toBe(0);
-    expect(findConnection(app, "ann", "lark")!.status).toBe("active");
-    expect(one<{ n: number }>(app.db, "select count(*) n from notifications where user_id = 'ann'")!.n).toBe(before);
+    expect((await findConnection(app, "ann", "lark"))!.status).toBe("active");
+    expect((await one<{ n: number }>(app.db, "select count(*) n from notifications where user_id = 'ann'"))!.n).toBe(before);
   });
 
   it("runs lark-cli with the person's own token, never the owner's login in their place", async () => {
-    storeConnection(app, { userId: "ann", provider: "lark", accountId: "on_ann", accountName: "小安", scopes: ["im:chat:read"], accessToken: "at_ann2", refreshToken: "rt_ok", expiresIn: 7200, refreshExpiresIn: 604800 });
+    await storeConnection(app, { userId: "ann", provider: "lark", accountId: "on_ann", accountName: "小安", scopes: ["im:chat:read"], accessToken: "at_ann2", refreshToken: "rt_ok", expiresIn: 7200, refreshExpiresIn: 604800 });
     const seen: (string | undefined)[] = [];
     setLarkCliForTests(async (args, _cwd, as) => {
       seen.push(as);
@@ -279,10 +280,10 @@ describe("connections", async () => {
     await larkCliAs(app, "ann", ["im", "+messages-search", "--as", "user"]);
     await larkCliAs(app, "owner", ["im", "+messages-search", "--as", "user"]);
     expect(seen).toEqual(["ann", undefined]);
-    createUser(app, { name: "小陈", id: "chen" });
+    await createUser(app, { name: "小陈", id: "chen" });
     await expect(larkCliAs(app, "chen", ["im", "+messages-search"])).rejects.toThrow(/还没有连接飞书/);
     await expect(asLarkUser(app, "ann", () => asOwner(app, "读消息", () => larkCli(["im", "+chat-list", "--as", "user"])))).rejects.toThrow(/授权链接：http:\/\/omem\.test\/#\/login\?provider=lark&scopes=im%3Achat%3Aread%3Aextra/);
-    const n = one<{ link: string }>(app.db, "select link from notifications where user_id = 'ann' order by rowid desc limit 1")!;
+    const n = (await one<{ link: string }>(app.db, "select link from notifications where user_id = 'ann' order by rowid desc limit 1"))!;
     expect(n.link).toBe("http://omem.test/#/login?provider=lark&scopes=im%3Achat%3Aread%3Aextra");
     // Everything inside a person's context runs as them, and caches stay per person.
     setLarkCliForTests(async (args, _cwd, as) => (args.includes("spaces") ? { ok: true, data: { space: { space_id: as ? `lib_${as}` : "lib_owner" } } } : { ok: true }));
@@ -298,18 +299,18 @@ describe("connections", async () => {
       seen.push(as);
       return { ok: true, data: { chats: [] } };
     });
-    const ctx = (user: string) => toolContextForToken(app, issueToolToken({ runId: null, spaceId: `personal-${user}`, spaces: null, tools: null, actor: "agent", userId: user, larkChats: [] }))!;
-    createUser(app, { name: "小周", id: "zhou" });
-    const refused = await callTool(ctx("zhou"), "lark_read", { command: ["im", "+chat-list"] });
+    const ctx = async (user: string) => (await toolContextForToken(app, issueToolToken({ runId: null, spaceId: `personal-${user}`, spaces: null, tools: null, actor: "agent", userId: user, larkChats: [] })))!;
+    await createUser(app, { name: "小周", id: "zhou" });
+    const refused = await callTool(await ctx("zhou"), "lark_read", { command: ["im", "+chat-list"] });
     expect(refused.text).toMatch(/还没有连接飞书/);
     expect(refused.text).toContain("http://omem.test/#/login?provider=lark&features=messages");
     expect(seen).toEqual([]);
-    storeConnection(app, { userId: "zhou", provider: "lark", accountId: "on_zhou", accountName: "小周", scopes: scopesFor("lark", ["messages", "docs", "doc-write"]), accessToken: "at_zhou", refreshToken: "rt_ok", expiresIn: 7200, refreshExpiresIn: 604800 });
-    const member = ctx("zhou");
-    const directory = contextToolNames(member);
-    createUser(app, { name: "观察者", id: "observer", role: "observer" });
-    const limited = ctx("observer");
-    const limitedDirectory = contextToolNames(limited);
+    await storeConnection(app, { userId: "zhou", provider: "lark", accountId: "on_zhou", accountName: "小周", scopes: scopesFor("lark", ["messages", "docs", "doc-write"]), accessToken: "at_zhou", refreshToken: "rt_ok", expiresIn: 7200, refreshExpiresIn: 604800 });
+    const member = await ctx("zhou");
+    const directory = await contextToolNames(member);
+    await createUser(app, { name: "观察者", id: "observer", role: "observer" });
+    const limited = await ctx("observer");
+    const limitedDirectory = await contextToolNames(limited);
     // lark_write too: on the member's own connection, his own files directly and the rest after he approves.
     for (const name of ["lark_read", "lark_write", "lark_doc_fetch", "lark_doc_create", "lark_doc_update", "lark_doc_move", "lark_doc_copy"]) {
       expect(directory.has(name)).toBe(true);
@@ -329,7 +330,7 @@ describe("connections", async () => {
       expect(result.text).toContain("自己的飞书连接");
     }
     for (const user of ["zhou", "owner"]) {
-      expect((await callTool(ctx(user), "lark_read", { command: ["im", "+chat-list"] })).isError).toBe(false);
+      expect((await callTool(await ctx(user), "lark_read", { command: ["im", "+chat-list"] })).isError).toBe(false);
     }
     expect(seen).toEqual(["zhou", undefined]);
   });
@@ -337,7 +338,7 @@ describe("connections", async () => {
   it("checks Drive document ownership and asks the member to approve shared edits", async () => {
     const { callTool } = await import("../../../../src/agents/tools.ts");
     const ctx = { app, runId: null, spaceId: "personal-ann", spaces: null, tools: null, actor: "agent" as const, userId: "ann", larkChats: [] };
-    storeConnection(app, { userId: "ann", provider: "lark", accountId: "on_ann", accountName: "小安", scopes: scopesFor("lark", ["docs", "doc-write"]), accessToken: "at_ann", refreshToken: "rt_ok", expiresIn: 7200, refreshExpiresIn: 604800 });
+    await storeConnection(app, { userId: "ann", provider: "lark", accountId: "on_ann", accountName: "小安", scopes: scopesFor("lark", ["docs", "doc-write"]), accessToken: "at_ann", refreshToken: "rt_ok", expiresIn: 7200, refreshExpiresIn: 604800 });
     const writes: string[] = [];
     setLarkCliForTests(async (args, _cwd, as) => {
       expect(as).toBe("ann");
@@ -358,7 +359,7 @@ describe("connections", async () => {
     expect((await edit(mine)).text).toContain("已编辑");
     expect((await edit(shared)).text).toContain("批准");
     expect(writes).toEqual([mine]);
-    expect(one(app.db, "select user_id from asks where tool = 'lark_doc_update' and status = 'pending'")).toEqual({ user_id: "ann" });
+    expect(await one(app.db, "select user_id from asks where tool = 'lark_doc_update' and status = 'pending'")).toEqual({ user_id: "ann" });
   });
 
   it("a member without Feishu gets a link with what is missing ticked; once granted, the conversation goes on by itself", async () => {
@@ -366,24 +367,24 @@ describe("connections", async () => {
     const { createRun } = await import("../../../../src/kernel/agent/run/runs.ts");
     const { connectionGranted } = await import("../../../../src/kernel/identity/connections/connect-wait.ts");
     const { createThread } = await import("../../../../src/kernel/agent/session/threads.ts");
-    createUser(app, { name: "小吴", id: "wu" });
-    const thread = createThread(app, { spaceId: "personal-wu", channel: "lark", userId: "wu" });
-    const r = createRun(app, { kind: "agent", spaceId: "personal-wu", title: "改文档", input: { conversationId: thread.id }, userId: "wu" });
+    await createUser(app, { name: "小吴", id: "wu" });
+    const thread = await createThread(app, { spaceId: "personal-wu", channel: "lark", userId: "wu" });
+    const r = await createRun(app, { kind: "agent", spaceId: "personal-wu", title: "改文档", input: { conversationId: thread.id }, userId: "wu" });
     const refused = await callTool({ app, runId: r.id, spaceId: "personal-wu", spaces: null, tools: null, actor: "agent", userId: "wu", larkChats: [] }, "lark_doc_update", { doc: "https://tenant.larkoffice.com/docx/abc", command: "append", content: "进度" });
     expect(refused.isError).toBe(true);
     expect(refused.text).toContain("http://omem.test/#/login?provider=lark&features=doc-write");
     expect(refused.text).toContain("自动接着做");
     // Granted something else: still waiting. Granted what was asked: an [授权] turn in that conversation.
-    storeConnection(app, { userId: "wu", provider: "lark", accountId: "on_wu", accountName: "小吴", scopes: scopesFor("lark", ["calendar"]), accessToken: "at_wu", refreshToken: "rt_ok", expiresIn: 7200, refreshExpiresIn: 604800 });
-    connectionGranted(app, "wu", "lark");
-    const said = () => one<{ text: string }>(app.db, "select text from messages where conversation_id = ? and text like '[授权]%'", thread.id)?.text;
+    await storeConnection(app, { userId: "wu", provider: "lark", accountId: "on_wu", accountName: "小吴", scopes: scopesFor("lark", ["calendar"]), accessToken: "at_wu", refreshToken: "rt_ok", expiresIn: 7200, refreshExpiresIn: 604800 });
+    await connectionGranted(app, "wu", "lark");
+    const said = async () => (await one<{ text: string }>(app.db, "select text from messages where conversation_id = ? and text like '[授权]%'", thread.id))?.text;
     await new Promise((res) => setTimeout(res, 50));
-    expect(said()).toBeUndefined();
-    storeConnection(app, { userId: "wu", provider: "lark", accountId: "on_wu", accountName: "小吴", scopes: scopesFor("lark", ["doc-write"]), accessToken: "at_wu2", refreshToken: "rt_ok", expiresIn: 7200, refreshExpiresIn: 604800 });
-    connectionGranted(app, "wu", "lark");
+    expect(await said()).toBeUndefined();
+    await storeConnection(app, { userId: "wu", provider: "lark", accountId: "on_wu", accountName: "小吴", scopes: scopesFor("lark", ["doc-write"]), accessToken: "at_wu2", refreshToken: "rt_ok", expiresIn: 7200, refreshExpiresIn: 604800 });
+    await connectionGranted(app, "wu", "lark");
     await new Promise((res) => setTimeout(res, 50));
-    expect(said()).toContain("小吴已在飞书完成授权");
-    expect(one(app.db, "select 1 from kv where key = 'connect_wait:wu'")).toBeUndefined();
+    expect(await said()).toContain("小吴已在飞书完成授权");
+    expect(await one(app.db, "select 1 from kv where key = 'connect_wait:wu'")).toBeUndefined();
   });
 
   it("offers the full sheets feature to a connected member and resumes on the required scope", async () => {
@@ -392,12 +393,12 @@ describe("connections", async () => {
     const { connectionGranted } = await import("../../../../src/kernel/identity/connections/connect-wait.ts");
     const { createThread } = await import("../../../../src/kernel/agent/session/threads.ts");
     const userId = "sheet-reader", spaceId = "personal-sheet-reader";
-    createUser(app, { name: "小许", id: userId });
-    const thread = createThread(app, { spaceId, channel: "lark", userId });
-    const r = createRun(app, { kind: "agent", spaceId, title: "读表格", input: { conversationId: thread.id }, userId });
+    await createUser(app, { name: "小许", id: userId });
+    const thread = await createThread(app, { spaceId, channel: "lark", userId });
+    const r = await createRun(app, { kind: "agent", spaceId, title: "读表格", input: { conversationId: thread.id }, userId });
     const grant = (scopes: string[]) => storeConnection(app, { userId, provider: "lark", accountId: "on_xu", accountName: "小许", scopes, accessToken: "at_xu", refreshToken: "rt_ok", expiresIn: 7200 });
     const missing = "sheets:spreadsheet:read";
-    grant(["offline_access"]);
+    await grant(["offline_access"]);
     setLarkCliForTests(async (args) => {
       if (args.includes("--help")) return "Risk: read";
       throw new LarkScopeError(["sheets:spreadsheet", missing], "缺少权限");
@@ -415,13 +416,13 @@ describe("connections", async () => {
     expect(notices()).toEqual([{ link }]);
     const login = new URL((await remote(`/api/auth/lark/start?${new URL(link).hash.split("?")[1]}`)).headers.get("location")!);
     expect(login.searchParams.get("scope")!.split(" ").sort()).toEqual([...scopesFor("lark", ["sheets"]), "contact:user.email:readonly"].sort());
-    grant(["base:record:read"]);
-    connectionGranted(app, userId, "lark");
+    await grant(["base:record:read"]);
+    await connectionGranted(app, userId, "lark");
     const pending = () => one(app.db, "select 1 from kv where key = ?", `connect_wait:${userId}`);
-    expect(pending()).toBeDefined();
-    grant([missing]);
-    connectionGranted(app, userId, "lark");
-    expect(pending()).toBeUndefined();
+    expect(await pending()).toBeDefined();
+    await grant([missing]);
+    await connectionGranted(app, userId, "lark");
+    expect(await pending()).toBeUndefined();
     await expect.poll(() => one(app.db, "select 1 from messages where conversation_id = ? and text like '[授权]%'", thread.id)).toBeDefined();
     expect((await read()).text).toContain(`当前连接已授权 ${missing}`);
     expect(notices()).toEqual([{ link }]);
@@ -431,8 +432,8 @@ describe("connections", async () => {
     const { callTool } = await import("../../../../src/agents/tools.ts");
     const { setFeatureOff } = await import("../../../../src/kernel/identity/connections/connections.ts");
     const userId = "cli-reader", spaceId = "personal-cli-reader";
-    createUser(app, { name: "小何", id: userId });
-    storeConnection(app, { userId, provider: "lark", accountId: "on_he", accountName: "小何", scopes: ["offline_access"], accessToken: "at_he", refreshToken: "rt_ok", expiresIn: 7200 });
+    await createUser(app, { name: "小何", id: userId });
+    await storeConnection(app, { userId, provider: "lark", accountId: "on_he", accountName: "小何", scopes: ["offline_access"], accessToken: "at_he", refreshToken: "rt_ok", expiresIn: 7200 });
     let missing: string[];
     setLarkCliForTests(async (args) => {
       if (args.includes("--help")) return "Risk: read";
@@ -456,7 +457,7 @@ describe("connections", async () => {
       missing = scopes;
       expect((await read(command)).text).toContain(`授权链接：http://omem.test/#/login?provider=lark&${query}。`);
     }
-    setFeatureOff(app, userId, "lark", "messages-p2p", true);
+    await setFeatureOff(app, userId, "lark", "messages-p2p", true);
     missing = ["im:message.p2p_msg:get_as_user"];
     const paused = await read(["im", "+messages-mget"]);
     expect(paused.text).toContain("关掉了「单聊消息」");
@@ -469,12 +470,12 @@ describe("connections", async () => {
     const { connectionGranted } = await import("../../../../src/kernel/identity/connections/connect-wait.ts");
     const { createThread } = await import("../../../../src/kernel/agent/session/threads.ts");
     const userId = "doc-reader", spaceId = "personal-doc-reader";
-    createUser(app, { name: "小林", id: userId });
-    const thread = createThread(app, { spaceId, channel: "lark", userId });
-    const another = createThread(app, { spaceId, channel: "lark", userId });
-    const r = createRun(app, { kind: "agent", spaceId, title: "读文档", input: { conversationId: thread.id }, userId });
+    await createUser(app, { name: "小林", id: userId });
+    const thread = await createThread(app, { spaceId, channel: "lark", userId });
+    const another = await createThread(app, { spaceId, channel: "lark", userId });
+    const r = await createRun(app, { kind: "agent", spaceId, title: "读文档", input: { conversationId: thread.id }, userId });
     const grant = (scopes: string[]) => storeConnection(app, { userId, provider: "lark", accountId: "on_lin", accountName: "小林", scopes, accessToken: "at_lin", refreshToken: "rt_ok", expiresIn: 7200, refreshExpiresIn: 604800 });
-    grant(["offline_access"]);
+    await grant(["offline_access"]);
     let missing = "docx:document";
     setLarkCliForTests(async () => { throw new LarkScopeError([missing], "缺少权限"); });
     onTestFinished(() => setLarkCliForTests(null));
@@ -486,20 +487,20 @@ describe("connections", async () => {
       expect(refused.isError).toBe(true);
       expect(refused.text).toContain(`授权链接：${link}。`);
       expect(refused.text).toContain("文档与知识库");
-      expect(one(app.db, "select link from notifications where user_id = ? order by rowid desc limit 1", userId)).toEqual({ link });
+      expect(await one(app.db, "select link from notifications where user_id = ? order by rowid desc limit 1", userId)).toEqual({ link });
     }
     const key = `connect_wait:${userId}`;
-    const pending = () => JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = ?", key)?.value ?? "[]");
-    run(app.db, "update kv set value = ? where key = ?", JSON.stringify([...pending(), {
+    const pending = async () => JSON.parse((await one<{ value: string }>(app.db, "select value from kv where key = ?", key))?.value ?? "[]");
+    await run(app.db, "update kv set value = ? where key = ?", JSON.stringify([...await pending(), {
       conversationId: another.id, features: [], scopes: ["docx:document:readonly"], reason: "读取飞书文档", at: new Date().toISOString(),
     }]), key);
-    grant(["docx:document:write_only"]);
-    connectionGranted(app, userId, "lark");
-    expect(pending()).toHaveLength(2);
-    grant(["docx:document:readonly"]);
-    connectionGranted(app, userId, "lark");
-    expect(pending()).toEqual([]);
-    await expect.poll(() => [thread.id, another.id].map((id) => !!one(app.db, "select 1 from messages where conversation_id = ? and text like '[授权]%'", id))).toEqual([true, true]);
+    await grant(["docx:document:write_only"]);
+    await connectionGranted(app, userId, "lark");
+    expect(await pending()).toHaveLength(2);
+    await grant(["docx:document:readonly"]);
+    await connectionGranted(app, userId, "lark");
+    expect(await pending()).toEqual([]);
+    await expect.poll(() => seqMap([thread.id, another.id], async (id) => !!await one(app.db, "select 1 from messages where conversation_id = ? and text like '[授权]%'", id))).toEqual([true, true]);
   });
 
   it("requests only comment read access, even when the CLI names only the old Drive scope", async () => {
@@ -510,14 +511,14 @@ describe("connections", async () => {
     const userId = "comment-reader", spaceId = "personal-comment-reader", scope = "docs:document.comment:read";
     const enabled = vi.spyOn(larkProvider, "grantedScopes").mockResolvedValue(new Set([scope]));
     onTestFinished(() => { enabled.mockRestore(); setLarkCliForTests(null); });
-    createUser(app, { name: "小宁", id: userId });
-    const thread = createThread(app, { spaceId, channel: "lark", userId });
-    const another = createThread(app, { spaceId, channel: "lark", userId });
-    const other = createThread(app, { spaceId, channel: "lark", userId });
-    const r = createRun(app, { kind: "agent", spaceId, title: "读评论", input: { conversationId: thread.id }, userId });
+    await createUser(app, { name: "小宁", id: userId });
+    const thread = await createThread(app, { spaceId, channel: "lark", userId });
+    const another = await createThread(app, { spaceId, channel: "lark", userId });
+    const other = await createThread(app, { spaceId, channel: "lark", userId });
+    const r = await createRun(app, { kind: "agent", spaceId, title: "读评论", input: { conversationId: thread.id }, userId });
     const grant = (scopes: string[]) => storeConnection(app, { userId, provider: "lark", accountId: "on_ning", accountName: "小宁", scopes, accessToken: "at_ning", refreshToken: "rt_ok", expiresIn: 7200 });
     // Granted before comment reading joined the docs feature.
-    grant(scopesFor("lark", ["docs"]).filter((s) => s !== scope));
+    await grant(scopesFor("lark", ["docs"]).filter((s) => s !== scope));
     setLarkCliForTests(async (args) => {
       if (args.includes("--help")) return "Risk: read";
       throw new LarkScopeError(["drive:drive"], "缺少权限");
@@ -531,16 +532,16 @@ describe("connections", async () => {
     const refused = new URL((await remote("/api/auth/lark/start?scopes=drive%3Adrive")).headers.get("location")!);
     expect(decodeURIComponent(refused.hash)).toContain("当前飞书应用未开通 drive:drive");
     const key = `connect_wait:${userId}`;
-    const pending = () => JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = ?", key)?.value ?? "[]");
-    run(app.db, "update kv set value = ? where key = ?", JSON.stringify([...pending(), {
+    const pending = async () => JSON.parse((await one<{ value: string }>(app.db, "select value from kv where key = ?", key))?.value ?? "[]");
+    await run(app.db, "update kv set value = ? where key = ?", JSON.stringify([...await pending(), {
       conversationId: another.id, features: [], scopes: [scope], reason: "读取评论", at: new Date().toISOString(),
     }, {
       conversationId: other.id, features: [], scopes: ["drive:drive"], reason: "查看文件", at: new Date().toISOString(),
     }]), key);
-    grant([scope]);
-    connectionGranted(app, userId, "lark");
-    expect(pending()).toMatchObject([{ conversationId: other.id }]);
-    await expect.poll(() => [thread.id, another.id].map((id) => !!one(app.db, "select 1 from messages where conversation_id = ? and text like '[授权]%'", id))).toEqual([true, true]);
+    await grant([scope]);
+    await connectionGranted(app, userId, "lark");
+    expect(await pending()).toMatchObject([{ conversationId: other.id }]);
+    await expect.poll(() => seqMap([thread.id, another.id], async (id) => !!await one(app.db, "select 1 from messages where conversation_id = ? and text like '[授权]%'", id))).toEqual([true, true]);
     expect((await read()).text).toContain(`当前连接已授权 ${scope}，请检查飞书里的资源访问权限`);
     expect(app.db.prepare("select link from notifications where user_id = ?").all(userId)).toEqual([{ link }]);
   });
@@ -577,14 +578,14 @@ describe("connections", async () => {
     const enabled = vi.spyOn(larkProvider, "grantedScopes").mockResolvedValue(new Set(["sheets:spreadsheet:read"]));
     onTestFinished(() => enabled.mockRestore());
     const userId = "scope-check";
-    createUser(app, { name: "小齐", id: userId });
+    await createUser(app, { name: "小齐", id: userId });
     const denied = (scopes: string[]) => asLarkUser(app, userId, () => asOwner(app, "读取表格", async () => {
       throw new LarkScopeError(scopes, "缺少权限");
     }, { feature: "sheets" }));
     await expect(denied(["sheets:spreadsheet"])).rejects.toThrow(/应用没有开通/);
-    expect(one(app.db, "select link from notifications where user_id = ?", userId)).toBeUndefined();
+    expect(await one(app.db, "select link from notifications where user_id = ?", userId)).toBeUndefined();
     await expect(denied(["sheets:spreadsheet", "sheets:spreadsheet:read"])).rejects.toThrow(/scopes=sheets%3Aspreadsheet%3Aread/);
-    expect(one(app.db, "select link from notifications where user_id = ?", userId)).toEqual({ link: "http://omem.test/#/login?provider=lark&scopes=sheets%3Aspreadsheet%3Aread" });
+    expect(await one(app.db, "select link from notifications where user_id = ?", userId)).toEqual({ link: "http://omem.test/#/login?provider=lark&scopes=sheets%3Aspreadsheet%3Aread" });
   });
 
   it("does not fall back to broad scopes for other read commands even when the app has enabled them", async () => {
@@ -592,8 +593,8 @@ describe("connections", async () => {
     const userId = "safe-scope-reader", spaceId = "personal-safe-scope-reader";
     const enabled = vi.spyOn(larkProvider, "grantedScopes").mockResolvedValue(new Set(["drive:drive", "drive:drive:readonly", "drive:drive.metadata:readonly"]));
     onTestFinished(() => { enabled.mockRestore(); setLarkCliForTests(null); });
-    createUser(app, { name: "小唐", id: userId });
-    storeConnection(app, { userId, provider: "lark", accountId: "on_tang", accountName: "小唐", scopes: ["offline_access"], accessToken: "at_tang", expiresIn: 7200 });
+    await createUser(app, { name: "小唐", id: userId });
+    await storeConnection(app, { userId, provider: "lark", accountId: "on_tang", accountName: "小唐", scopes: ["offline_access"], accessToken: "at_tang", expiresIn: 7200 });
     let missing = ["drive:drive", "drive:drive:readonly", "drive:drive.metadata:readonly"];
     setLarkCliForTests(async (args) => {
       if (args.includes("--help")) return "Risk: read";
@@ -619,12 +620,12 @@ describe("connections", async () => {
     const { connectionGranted } = await import("../../../../src/kernel/identity/connections/connect-wait.ts");
     const { createThread } = await import("../../../../src/kernel/agent/session/threads.ts");
     const userId = "wiki-copier", spaceId = "personal-wiki-copier";
-    createUser(app, { name: "小李", id: userId });
-    const thread = createThread(app, { spaceId, channel: "lark", userId });
-    const another = createThread(app, { spaceId, channel: "lark", userId });
-    const r = createRun(app, { kind: "agent", spaceId, title: "复制周报", input: { conversationId: thread.id }, userId });
+    await createUser(app, { name: "小李", id: userId });
+    const thread = await createThread(app, { spaceId, channel: "lark", userId });
+    const another = await createThread(app, { spaceId, channel: "lark", userId });
+    const r = await createRun(app, { kind: "agent", spaceId, title: "复制周报", input: { conversationId: thread.id }, userId });
     const grant = (scopes: string[]) => storeConnection(app, { userId, provider: "lark", accountId: "on_li", accountName: "小李", scopes, accessToken: "at_li", refreshToken: "rt_ok", expiresIn: 7200, refreshExpiresIn: 604800 });
-    grant(["offline_access", "docx:document:write_only"]);
+    await grant(["offline_access", "docx:document:write_only"]);
     const doc = "https://tenant.larkoffice.com/wiki/Test";
     const ctx = { app, runId: r.id, spaceId, spaces: null, tools: null, actor: "agent" as const, userId, larkChats: [] };
     const commands: string[][] = [];
@@ -636,44 +637,44 @@ describe("connections", async () => {
     expect(commands).toEqual([]);
     expect((await callTool(ctx, "lark_doc_fetch", { doc })).text).toContain(link);
     expect((await copy()).text).toContain(link);
-    expect(one(app.db, "select count(*) n, min(link) link from notifications where user_id = ?", userId)).toEqual({ n: 1, link });
+    expect(await one(app.db, "select count(*) n, min(link) link from notifications where user_id = ?", userId)).toEqual({ n: 1, link });
     const key = `connect_wait:${userId}`;
-    const pending = () => JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = ?", key)?.value ?? "[]");
-    run(app.db, "update kv set value = ? where key = ?", JSON.stringify([...pending(), {
+    const pending = async () => JSON.parse((await one<{ value: string }>(app.db, "select value from kv where key = ?", key))?.value ?? "[]");
+    await run(app.db, "update kv set value = ? where key = ?", JSON.stringify([...await pending(), {
       conversationId: another.id, features: [], scopes: ["wiki:node:copy"], reason: "复制飞书文档", at: new Date().toISOString(),
     }]), key);
-    grant(scopesFor("lark", ["docs"]));
-    connectionGranted(app, userId, "lark");
-    expect(pending()).toHaveLength(2);
-    grant(scopesFor("lark", ["doc-write"]));
-    connectionGranted(app, userId, "lark");
-    expect(pending()).toEqual([]);
-    await expect.poll(() => [thread.id, another.id].map((id) => !!one(app.db, "select 1 from messages where conversation_id = ? and text like '[授权]%'", id))).toEqual([true, true]);
+    await grant(scopesFor("lark", ["docs"]));
+    await connectionGranted(app, userId, "lark");
+    expect(await pending()).toHaveLength(2);
+    await grant(scopesFor("lark", ["doc-write"]));
+    await connectionGranted(app, userId, "lark");
+    expect(await pending()).toEqual([]);
+    await expect.poll(() => seqMap([thread.id, another.id], async (id) => !!await one(app.db, "select 1 from messages where conversation_id = ? and text like '[授权]%'", id))).toEqual([true, true]);
     await expect(asLarkUser(app, userId, () => asOwner(app, "复制文档", async () => {
       throw new LarkScopeError(["wiki:wiki", "wiki:node:copy"], "缺少权限");
     }, { feature: "doc-write", alternatives: ["wiki:node:copy", "wiki:wiki"] }))).rejects.toThrow(/当前连接已授权 wiki:node:copy/);
-    expect(one(app.db, "select count(*) n from notifications where user_id = ?", userId)).toEqual({ n: 1 });
+    expect(await one(app.db, "select count(*) n from notifications where user_id = ?", userId)).toEqual({ n: 1 });
   });
 
   it("captures a member's own chats with their token, and does not read again what they can already see", async () => {
     const { captureForMember } = await import("../../../../src/adapters/channels/lark/lark-member-capture.ts");
     const { persistChatMessages, sourceMessages } = await import("../../../../src/adapters/channels/lark/messages/lark-messages.ts");
-    createSpace(app, { id: "team-chat", name: "团队群" });
-    addMember(app, "team-chat", "ann", "reader");
+    await createSpace(app, { id: "team-chat", name: "团队群" });
+    await addMember(app, "team-chat", "ann", "reader");
     const t = Date.now() - 3600_000;
     const msg = (id: string, chat: string, text: string, i: number) => ({ message_id: id, chat_id: chat, msg_type: "text", content: text, create_time: String(t + i * 1000), sender: { id: i % 2 ? "ou_ann" : "ou_owner", name: i % 2 ? "小安" : "本人" } });
     // The owner captured both chats before: the group into a shared space, the private chat into their own.
-    persistChatMessages(app, { chatId: "oc_team", spaceId: "team-chat", name: "团队", messages: [msg("om_t1", "oc_team", "周会改到周三", 0)] });
-    const ownerCopy = persistChatMessages(app, { chatId: "oc_dm", spaceId: "personal", name: "和小安", messages: [msg("om_d1", "oc_dm", "你好", 0)] });
-    const ownerText = one<{ text: string }>(app.db, "select text from sources where id = ?", ownerCopy.id!)!.text;
-    storeConnection(app, { userId: "ann", provider: "lark", accountId: "on_ann", accountName: "小安", scopes: scopesFor("lark", ["messages", "messages-p2p"]), accessToken: "at_ann3", refreshToken: "rt_ok", expiresIn: 7200, refreshExpiresIn: 604800 });
+    await persistChatMessages(app, { chatId: "oc_team", spaceId: "team-chat", name: "团队", messages: [msg("om_t1", "oc_team", "周会改到周三", 0)] });
+    const ownerCopy = await persistChatMessages(app, { chatId: "oc_dm", spaceId: "personal", name: "和小安", messages: [msg("om_d1", "oc_dm", "你好", 0)] });
+    const ownerText = (await one<{ text: string }>(app.db, "select text from sources where id = ?", ownerCopy.id!))!.text;
+    await storeConnection(app, { userId: "ann", provider: "lark", accountId: "on_ann", accountName: "小安", scopes: scopesFor("lark", ["messages", "messages-p2p"]), accessToken: "at_ann3", refreshToken: "rt_ok", expiresIn: 7200, refreshExpiresIn: 604800 });
     const calls: { args: string[]; as?: string }[] = [];
     // Granted, but capture not turned on: nothing is read.
     setLarkCliForTests(async (args, _cwd, as) => (calls.push({ args, as }), { ok: true, data: { chats: [] } }));
     expect(await captureForMember(app, "ann")).toBe(0);
     expect(calls.some((c) => c.args.includes("+chat-list"))).toBe(false);
     const { setChatCapture } = await import("../../../../src/kernel/identity/connections/connections.ts");
-    setChatCapture(app, "ann", { group: true, p2p: true });
+    await setChatCapture(app, "ann", { group: true, p2p: true });
     setLarkCliForTests(async (args, _cwd, as) => {
       calls.push({ args, as });
       if (args.includes("+chat-list")) return { ok: true, data: { chats: [{ chat_id: "oc_team", name: "团队", chat_mode: "group" }, { chat_id: "oc_dm", name: "和本人", chat_mode: "p2p" }] } };
@@ -684,23 +685,23 @@ describe("connections", async () => {
     expect(calls.every((c) => c.as === "ann")).toBe(true);
     // The group: not read (a copy is in a space ann reads); ann is recorded as seeing it.
     expect(calls.some((c) => c.args.includes("oc_team") && c.args.includes("+chat-messages-list"))).toBe(false);
-    expect(one(app.db, "select 1 from source_viewers v join sources s on s.id = v.source_id where s.space_id = 'team-chat' and v.user_id = 'ann'")).toBeTruthy();
+    expect(await one(app.db, "select 1 from source_viewers v join sources s on s.id = v.source_id where s.space_id = 'team-chat' and v.user_id = 'ann'")).toBeTruthy();
     // The private chat: ann's own copy in her space; the owner's copy is untouched.
-    const annCopy = one<{ id: string }>(app.db, "select id from sources where uri = 'lark:oc_dm' and space_id = 'personal-ann'")!;
-    expect(sourceMessages(app, annCopy.id).messages.map((m: { id: string }) => m.id)).toEqual(["om_d1", "om_d2"]);
-    expect(one<{ text: string }>(app.db, "select text from sources where id = ?", ownerCopy.id!)!.text).toBe(ownerText);
-    expect(sourceMessages(app, ownerCopy.id!).messages.map((m: { id: string }) => m.id)).toEqual(["om_d1"]);
-    expect(one<{ origin_key: string }>(app.db, "select origin_key from sources where id = ?", annCopy.id)!.origin_key).toBe("lark:chat:oc_dm");
+    const annCopy = (await one<{ id: string }>(app.db, "select id from sources where uri = 'lark:oc_dm' and space_id = 'personal-ann'"))!;
+    expect((await sourceMessages(app, annCopy.id)).messages.map((m: { id: string }) => m.id)).toEqual(["om_d1", "om_d2"]);
+    expect((await one<{ text: string }>(app.db, "select text from sources where id = ?", ownerCopy.id!))!.text).toBe(ownerText);
+    expect((await sourceMessages(app, ownerCopy.id!)).messages.map((m: { id: string }) => m.id)).toEqual(["om_d1"]);
+    expect((await one<{ origin_key: string }>(app.db, "select origin_key from sources where id = ?", annCopy.id))!.origin_key).toBe("lark:chat:oc_dm");
   });
 
   it("reads someone's calendar and minutes into their space, not what a shared space they read holds", async () => {
     const { captureForMember } = await import("../../../../src/adapters/channels/lark/lark-member-capture.ts");
-    createSpace(app, { id: "weekly", name: "周会" });
-    addMember(app, "weekly", "ann", "reader");
+    await createSpace(app, { id: "weekly", name: "周会" });
+    await addMember(app, "weekly", "ann", "reader");
     const at = new Date().toISOString();
     // The owner's capture already put this meeting's minutes in a space ann reads.
     app.db.prepare("insert into sources(id,space_id,kind,uri,title,hash,text,captured_at,updated_at,origin_key) values('s_min','weekly','meeting','lark:minutes:obc_weekly','妙记：周会','h','',?,?,'lark:minutes:obc_weekly')").run(at, at);
-    storeConnection(app, { userId: "ann", provider: "lark", accountId: "on_ann", accountName: "小安", scopes: scopesFor("lark", ["messages", "calendar", "minutes"]), accessToken: "at_ann4", refreshToken: "rt_ok", expiresIn: 7200, refreshExpiresIn: 604800 });
+    await storeConnection(app, { userId: "ann", provider: "lark", accountId: "on_ann", accountName: "小安", scopes: scopesFor("lark", ["messages", "calendar", "minutes"]), accessToken: "at_ann4", refreshToken: "rt_ok", expiresIn: 7200, refreshExpiresIn: 604800 });
     const calls: { args: string[]; as?: string }[] = [];
     setLarkCliForTests(async (args, _cwd, as) => {
       calls.push({ args, as });
@@ -712,27 +713,27 @@ describe("connections", async () => {
     });
     await captureForMember(app, "ann");
     expect(calls.every((c) => c.as === "ann")).toBe(true);
-    expect(one(app.db, "select 1 from sources where uri = 'lark:calendar:evt_a' and space_id = 'personal-ann'")).toBeTruthy();
-    expect(one<{ text: string }>(app.db, "select text from sources where uri = 'lark:minutes:obc_talk' and space_id = 'personal-ann'")!.text).toContain("谈了退款流程");
+    expect(await one(app.db, "select 1 from sources where uri = 'lark:calendar:evt_a' and space_id = 'personal-ann'")).toBeTruthy();
+    expect((await one<{ text: string }>(app.db, "select text from sources where uri = 'lark:minutes:obc_talk' and space_id = 'personal-ann'"))!.text).toContain("谈了退款流程");
     // The weekly minutes: not read again, ann recorded as seeing the shared copy.
     expect(calls.filter((c) => c.args.includes("+detail")).map((c) => c.args[c.args.indexOf("--minute-tokens") + 1])).toEqual(["obc_talk"]);
-    expect(one(app.db, "select 1 from source_viewers where source_id = 's_min' and user_id = 'ann'")).toBeTruthy();
+    expect(await one(app.db, "select 1 from source_viewers where source_id = 's_min' and user_id = 'ann'")).toBeTruthy();
     // Their own state: the owner's hourly checks are not used up.
-    expect(one(app.db, "select 1 from kv where key = 'lark_calendar_at:ann'")).toBeTruthy();
-    expect(one(app.db, "select 1 from kv where key = 'lark_calendar_at'")).toBeFalsy();
-    expect(one(app.db, "select 1 from kv where key = 'lark_minutes_seen'")).toBeFalsy();
+    expect(await one(app.db, "select 1 from kv where key = 'lark_calendar_at:ann'")).toBeTruthy();
+    expect(await one(app.db, "select 1 from kv where key = 'lark_calendar_at'")).toBeFalsy();
+    expect(await one(app.db, "select 1 from kv where key = 'lark_minutes_seen'")).toBeFalsy();
   });
 
   it("marks whom a space is read for as “本人”: the member in their own space, the owner in a team space", async () => {
     const { captureForMember } = await import("../../../../src/adapters/channels/lark/lark-member-capture.ts");
     const { setChatCapture } = await import("../../../../src/kernel/identity/connections/connections.ts");
     testLarkConfig(app).ownerOpenId = "ou_owner";
-    createSpace(app, { id: "proj-b", name: "项目 B" });
-    addMember(app, "proj-b", "ann", "editor");
-    run(app.db, "insert into kv(key, value) values('lark_subscriptions', ?) on conflict(key) do update set value = excluded.value", JSON.stringify([{ chatId: "oc_proj", spaceId: "proj-b" }]));
-    run(app.db, "insert or ignore into identities(channel, external_id, user_id, kind, created_at) values('lark', 'ou_ann', 'ann', 'alias', ?)", new Date().toISOString());
-    storeConnection(app, { userId: "ann", provider: "lark", accountId: "on_ann", accountName: "小安", scopes: scopesFor("lark", ["messages", "messages-p2p"]), accessToken: "at_ann5", refreshToken: "rt_ok", expiresIn: 7200, refreshExpiresIn: 604800 });
-    setChatCapture(app, "ann", { group: true, p2p: true });
+    await createSpace(app, { id: "proj-b", name: "项目 B" });
+    await addMember(app, "proj-b", "ann", "editor");
+    await run(app.db, "insert into kv(key, value) values('lark_subscriptions', ?) on conflict(key) do update set value = excluded.value", JSON.stringify([{ chatId: "oc_proj", spaceId: "proj-b" }]));
+    await run(app.db, "insert or ignore into identities(channel, external_id, user_id, kind, created_at) values('lark', 'ou_ann', 'ann', 'alias', ?)", new Date().toISOString());
+    await storeConnection(app, { userId: "ann", provider: "lark", accountId: "on_ann", accountName: "小安", scopes: scopesFor("lark", ["messages", "messages-p2p"]), accessToken: "at_ann5", refreshToken: "rt_ok", expiresIn: 7200, refreshExpiresIn: 604800 });
+    await setChatCapture(app, "ann", { group: true, p2p: true });
     const t = Date.now() - 3600_000;
     const msg = (id: string, chat: string, who: "ann" | "owner", i: number) => ({ message_id: id, chat_id: chat, msg_type: "text", content: `第 ${i} 条`, create_time: String(t + i * 1000), sender: { id: `ou_${who}`, name: who === "ann" ? "小安" : "老板" } });
     setLarkCliForTests(async (args) => {
@@ -741,47 +742,47 @@ describe("connections", async () => {
       return { ok: true, data: { has_more: false, messages: [msg(`${chat}_1`, chat, "ann", 0), msg(`${chat}_2`, chat, "owner", 1)] } };
     });
     await captureForMember(app, "ann");
-    const text = (space: string, uri: string) => one<{ text: string }>(app.db, "select text from sources where space_id = ? and uri = ?", space, uri)!.text;
+    const text = async (space: string, uri: string) => (await one<{ text: string }>(app.db, "select text from sources where space_id = ? and uri = ?", space, uri))!.text;
     // The team space is read for the owner: ann's own line is not “本人” there.
-    expect(text("proj-b", "lark:oc_proj")).toContain("小安:");
-    expect(text("proj-b", "lark:oc_proj")).toContain("老板（本人）:");
-    expect(text("personal-ann", "lark:oc_own")).toContain("小安（本人）:");
-    expect(text("personal-ann", "lark:oc_own")).not.toContain("老板（本人）");
+    expect(await text("proj-b", "lark:oc_proj")).toContain("小安:");
+    expect(await text("proj-b", "lark:oc_proj")).toContain("老板（本人）:");
+    expect(await text("personal-ann", "lark:oc_own")).toContain("小安（本人）:");
+    expect(await text("personal-ann", "lark:oc_own")).not.toContain("老板（本人）");
     // One row serves every copy: there only the owner's own words are the owner's, in either space.
-    expect(all(app.db, "select message_id id, sender_kind kind from lark_messages where chat_id in ('oc_proj','oc_own') order by message_id")).toEqual([
+    expect(await all(app.db, "select message_id id, sender_kind kind from lark_messages where chat_id in ('oc_proj','oc_own') order by message_id")).toEqual([
       { id: "oc_own_1", kind: "user" }, { id: "oc_own_2", kind: "owner" }, { id: "oc_proj_1", kind: "user" }, { id: "oc_proj_2", kind: "owner" },
     ]);
   });
 
-  it("captures someone's chat into a space they may capture into, else their own", () => {
-    createSpace(app, { id: "proj", name: "项目" });
+  it("captures someone's chat into a space they may capture into, else their own", async () => {
+    await createSpace(app, { id: "proj", name: "项目" });
     // The owner captured this private chat first, into the owner's personal space.
     app.db.prepare("insert into sources(id,space_id,kind,uri,title,hash,text,captured_at,updated_at) values('s_p2p','personal','chat','lark:oc_shared','私聊','h','',?,?)").run(new Date().toISOString(), new Date().toISOString());
-    expect(captureSpace(app, "lark", "oc_shared", "owner")).toBe("personal");
-    expect(captureSpace(app, "lark", "oc_shared", "ann")).toBe("personal-ann");
+    expect(await captureSpace(app, "lark", "oc_shared", "owner")).toBe("personal");
+    expect(await captureSpace(app, "lark", "oc_shared", "ann")).toBe("personal-ann");
     app.db.prepare("insert into sources(id,space_id,kind,uri,title,hash,text,captured_at,updated_at) values('s_grp','proj','chat','lark:oc_group','群','h','',?,?)").run(new Date().toISOString(), new Date().toISOString());
-    expect(captureSpace(app, "lark", "oc_group", "ann")).toBe("personal-ann");
-    addMember(app, "proj", "ann", "editor");
-    expect(captureSpace(app, "lark", "oc_group", "ann")).toBe("proj");
+    expect(await captureSpace(app, "lark", "oc_group", "ann")).toBe("personal-ann");
+    await addMember(app, "proj", "ann", "editor");
+    expect(await captureSpace(app, "lark", "oc_group", "ann")).toBe("proj");
   });
 
   it("lets a colleague who is not a user grant their own Feishu from a link only they can complete", async () => {
     const { grantLink, guestUserId } = await import("../../../../src/adapters/channels/lark/identity/grants.ts");
     // The fake Feishu says the authorizing person is ou_ann: a link made for someone else is refused.
-    const other = new URL(grantLink(app, { openId: "ou_someone", name: "小周" }));
+    const other = new URL(await grantLink(app, { openId: "ou_someone", name: "小周" }));
     expect(other.origin).toBe("http://omem.test");
     const go = await remote(other.pathname);
     const to = new URL(go.headers.get("location")!);
     expect(to.searchParams.get("scope")).toContain("offline_access");
     const refused = await remote(`/api/auth/lark/callback?code=c&state=${to.searchParams.get("state")}`);
     expect(decodeURIComponent(refused.headers.get("location") ?? "")).toContain("发给别人");
-    expect(findConnection(app, guestUserId("ou_someone"), "lark")).toBeNull();
+    expect(await findConnection(app, guestUserId("ou_someone"), "lark")).toBeNull();
     // Theirs: kept like a member's connection, under their Feishu id.
-    const mine = await remote(new URL(grantLink(app, { openId: "ou_ann", name: "小安" })).pathname);
+    const mine = await remote(new URL(await grantLink(app, { openId: "ou_ann", name: "小安" })).pathname);
     const state = new URL(mine.headers.get("location")!).searchParams.get("state")!;
     const done = await remote(`/api/auth/lark/callback?code=c&state=${state}`);
     expect(await done.text()).toContain("已授权");
-    expect(findConnection(app, guestUserId("ou_ann"), "lark")).toMatchObject({ status: "active" });
+    expect(await findConnection(app, guestUserId("ou_ann"), "lark")).toMatchObject({ status: "active" });
     // An unknown or expired link says so.
     expect(await (await remote("/api/auth/lark/grant/nope")).text()).toContain("链接已失效");
   });

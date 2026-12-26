@@ -12,7 +12,7 @@ import { codeChainFor, type CodeChain } from "../../../../src/loops/coding/tasks
 import { reviewContext, setReviewRetryDelayForTests } from "../../../../src/loops/coding/review/review-chain.ts";
 import { answerAsk, listAsks } from "../../../../src/kernel/asks/asks.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
-import { all, run } from "../../../../src/core/db.ts";
+import { all, run, dbLater } from "../../../../src/core/db.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
 import { isSourceFile } from "../../../../src/context/sources/chunk.ts";
 import { testApp } from "../../../helpers.ts";
@@ -21,16 +21,16 @@ const metrics = (m: Partial<ReviewMetrics> = {}): ReviewMetrics => ({ "change.li
 
 describe("review plans and checks", () => {
   it("续轮评审分别拿到原始验收要求和本轮任务，首轮不重复", async () => {
-    const app = testApp();
+    const app = await testApp();
     try {
-      const root = createRun(app, { userId: "owner", kind: "code", title: "改报错", input: { task: "缺参数应返回非零退出码" } });
-      const next = createRun(app, { userId: "owner", kind: "code", title: "补回归", input: { continueFrom: root.id, round: 2, task: "修改项 T2" } });
+      const root = await createRun(app, { userId: "owner", kind: "code", title: "改报错", input: { task: "缺参数应返回非零退出码" } });
+      const next = await createRun(app, { userId: "owner", kind: "code", title: "补回归", input: { continueFrom: root.id, round: 2, task: "修改项 T2" } });
       expect((await reviewContext(app, root.id)).brief).not.toContain("## 本轮任务");
       expect((await reviewContext(app, next.id)).brief).toContain("## 原始需求\n\n缺参数应返回非零退出码\n\n## 本轮任务\n\n修改项 T2");
     } finally { app.db.close(); }
   });
-  it("falls back to the functional check and the checks the owner named, skipping missing ones", () => {
-    const app = testApp();
+  it("falls back to the functional check and the checks the owner named, skipping missing ones", async () => {
+    const app = await testApp();
     try {
       saveAgentSpec(app, { name: "security-review", description: "只看鉴权和越权", prompt: "评审", tools: ["search"] }, "user");
       app.config.review.checks = { "security-review": { label: "安全", blocks: "major", guide: "", when: { field: "change.paths", op: "contains", value: "auth" } } };
@@ -44,8 +44,8 @@ describe("review plans and checks", () => {
     } finally { app.db.close(); }
   });
 
-  it("compares numbers only on numeric fields and validates settings before saving", () => {
-    const app = testApp();
+  it("compares numbers only on numeric fields and validates settings before saving", async () => {
+    const app = await testApp();
     expect(matchesReview({ all: [{ field: "change.lines", op: "gte", value: 10 }, { not: { field: "change.checksPassed", op: "is", value: false } }] }, metrics())).toBe(true);
     expect(matchesReview({ field: "change.lines", op: "lte", value: 5 }, metrics())).toBe(false);
     // A change that is mostly lock file and fixtures is large by lines, small by code.
@@ -64,7 +64,7 @@ describe("review plans and checks", () => {
   });
 
   it("runs each check in its own read-only session, records structured findings and asks the coder only for blocking ones", async () => {
-    const app = testApp();
+    const app = await testApp();
     // review-lead picks three checks; the security one is also what its condition hints at.
     const planLog = join(mkdtempSync(join(tmpdir(), "omem-review-plan-")), "plan.jsonl");
     app.config.agents.profiles.push({ id: "fake", name: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "review", FAKE_PLAN: "reviewer,review-business,security-review", FAKE_PLAN_LOG: planLog }, idleTimeoutMs: 60000 });
@@ -76,7 +76,7 @@ describe("review plans and checks", () => {
     writeFileSync(join(dir, "refund.ts"), "export const refund = 0;\n");
     git("add", "-A");
     git("commit", "-q", "-m", "init");
-    createSpace(app, { id: "shop-api", name: "订单服务", kind: "repo", rootPath: dir });
+    await createSpace(app, { id: "shop-api", name: "订单服务", kind: "repo", rootPath: dir });
     // A spec that may write and use other tools elsewhere still only reads when it reviews.
     saveAgentSpec(app, { name: "security-review", description: "只看鉴权和越权", prompt: "评审", tools: ["search", "remember"], writes: true, agent: "fake" }, "user");
     app.config.review = {
@@ -85,26 +85,26 @@ describe("review plans and checks", () => {
     };
     const server = await startServer(app, { port: 0, quiet: true });
     try {
-      const t = createThread(app, { channel: "web", spaceId: "shop-api", userId: "owner" });
-      const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "shop-api", title: "交办", input: { conversationId: t.id } });
-      const r = createRun(app, { userId: runUser(app, ask.id), kind: "code", spaceId: "shop-api", title: "退款金额", input: { task: "按已发货行计算退款金额", repos: ["shop-api"] }, parentId: ask.id });
-      codeChainFor(app, r);
-      run(app.db, "update runs set status = 'running' where id = ?", r.id);
+      const t = await createThread(app, { channel: "web", spaceId: "shop-api", userId: "owner" });
+      const ask = await createRun(app, { userId: "owner", kind: "ask", spaceId: "shop-api", title: "交办", input: { conversationId: t.id } });
+      const r = await createRun(app, { userId: await runUser(app, ask.id), kind: "code", spaceId: "shop-api", title: "退款金额", input: { task: "按已发货行计算退款金额", repos: ["shop-api"] }, parentId: ask.id });
+      await codeChainFor(app, r);
+      await run(app.db, "update runs set status = 'running' where id = ?", r.id);
       const texts: Record<string, string> = {};
       const out = await __testHandlers.get("code")!({
-        app, run: getRun(app, r.id), signal: new AbortController().signal,
-        event: (type, data) => { addRunEvent(app, r.id, type, data); const d = data as { check?: string; text?: string }; if (type === "text" && d.check) texts[d.check] = (texts[d.check] ?? "") + d.text; },
+        app, run: await getRun(app, r.id), signal: new AbortController().signal,
+        event: (type, data) => dbLater(async () => { await addRunEvent(app, r.id, type, data); const d = data as { check?: string; text?: string }; if (type === "text" && d.check) texts[d.check] = (texts[d.check] ?? "") + d.text; }),
         output: (data) => setRunOutput(app, r.id, data),
       }) as { verdict: string; continuedRunId?: string };
 
-      const done = getRun(app, r.id).output as { reviewPlan: { checks: string[]; maxRounds: number }; verdict: string; review: string; codeChain: CodeChain };
+      const done = (await getRun(app, r.id)).output as { reviewPlan: { checks: string[]; maxRounds: number }; verdict: string; review: string; codeChain: CodeChain };
       expect(done.reviewPlan).toMatchObject({ checks: ["reviewer", "review-business", "security-review"], maxRounds: 2 });
       // The delegation goes by rounds, and review-lead still decides; the check's condition reaches it as a hint.
       const planned = readFileSync(planLog, "utf8").trim().split("\n").map((l) => JSON.parse(l).prompt as string);
       expect(planned).toHaveLength(1);
       expect(planned[0]).toContain("这一轮编码做完了");
       expect(planned[0]).toContain("满足本人设的加入条件的评审项：security-review（安全）");
-      const reviews = reviewsOf(app, [r.id]);
+      const reviews = await reviewsOf(app, [r.id]);
       expect(reviews.map((x) => [x.check_name, x.verdict]).sort()).toEqual([["review-business", "changes_requested"], ["reviewer", "approved"], ["security-review", "approved"]]);
       expect(reviews.find((x) => x.check_name === "review-business")!.findings.map((f) => f.severity)).toEqual(["major", "nit"]);
       const securityTools = JSON.parse(texts["security-review"].split("\n")[1]).tools as string[];
@@ -113,35 +113,35 @@ describe("review plans and checks", () => {
       expect(securityTools).not.toContain("write_file");
       expect(out.verdict).toBe("changes-requested");
       expect(done.review).toContain("### 业务（需要修改）");
-      const next = getRun(app, out.continuedRunId!);
+      const next = await getRun(app, out.continuedRunId!);
       expect(next.input.task).toContain("已发货行不能退");
       expect(next.input.task).not.toContain("命名可以更具体");
-      expect((getRun(app, ask.id).output.codeChain as CodeChain).maxRounds).toBe(2);
+      expect(((await getRun(app, ask.id)).output.codeChain as CodeChain).maxRounds).toBe(2);
     } finally {
       await server.close();
       app.db.close();
     }
   }, 120000);
 
-  it("makes a round failed only by its review done again once a review came through, and nothing else", () => {
-    const app = testApp();
-    const mk = (error: string) => {
-      const r = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "退款金额", input: { task: "改退款" } });
-      run(app.db, "update runs set status = 'failed', error = ? where id = ?", error, r.id);
+  it("makes a round failed only by its review done again once a review came through, and nothing else", async () => {
+    const app = await testApp();
+    const mk = async (error: string) => {
+      const r = await createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "退款金额", input: { task: "改退款" } });
+      await run(app.db, "update runs set status = 'failed', error = ? where id = ?", error, r.id);
       return r.id;
     };
-    const reviewFailed = mk("评审没有完成（已自动重试一次，是否再试已发给本人）：功能：连不上");
-    const codingFailed = mk("编码 Agent 中途退出");
-    expect(reviveReviewedRun(app, reviewFailed)).toBe(true);
-    expect(getRun(app, reviewFailed)).toMatchObject({ status: "done", error: null });
-    expect(reviveReviewedRun(app, codingFailed)).toBe(false);
-    expect(getRun(app, codingFailed).status).toBe("failed");
+    const reviewFailed = await mk("评审没有完成（已自动重试一次，是否再试已发给本人）：功能：连不上");
+    const codingFailed = await mk("编码 Agent 中途退出");
+    expect(await reviveReviewedRun(app, reviewFailed)).toBe(true);
+    expect(await getRun(app, reviewFailed)).toMatchObject({ status: "done", error: null });
+    expect(await reviveReviewedRun(app, codingFailed)).toBe(false);
+    expect((await getRun(app, codingFailed)).status).toBe("failed");
     app.db.close();
   });
 
   it("retries a failed check once, then asks the owner whether to review again", async () => {
     setReviewRetryDelayForTests(0);
-    const app = testApp();
+    const app = await testApp();
     app.config.agents.profiles.push({ id: "fake", name: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "review", FAKE_PLAN: "reviewer,flaky-review" }, idleTimeoutMs: 60000 });
     app.config.agents.autoAdvance.codeRounds = 1;
     app.config.agents.profiles.push({ id: "broken", name: "broken", transport: "acp", command: "omem-no-such-agent", args: [], env: {}, idleTimeoutMs: 60000 });
@@ -152,7 +152,7 @@ describe("review plans and checks", () => {
     writeFileSync(join(dir, "refund.ts"), "export const refund = 0;\n");
     git("add", "-A");
     git("commit", "-q", "-m", "init");
-    createSpace(app, { id: "shop-api", name: "订单服务", kind: "repo", rootPath: dir });
+    await createSpace(app, { id: "shop-api", name: "订单服务", kind: "repo", rootPath: dir });
     saveAgentSpec(app, { name: "flaky-review", description: "总是连不上", prompt: "评审", tools: ["search"], writes: false, agent: "broken" }, "user");
     app.config.review = {
       rereviewAllEvery: 2,
@@ -160,40 +160,40 @@ describe("review plans and checks", () => {
     };
     const server = await startServer(app, { port: 0, quiet: true });
     try {
-      const r = createRun(app, { userId: "owner", kind: "code", spaceId: "shop-api", title: "退款金额", input: { task: "按已发货行计算退款金额", repos: ["shop-api"] } });
-      run(app.db, "update runs set status = 'running' where id = ?", r.id);
+      const r = await createRun(app, { userId: "owner", kind: "code", spaceId: "shop-api", title: "退款金额", input: { task: "按已发货行计算退款金额", repos: ["shop-api"] } });
+      await run(app.db, "update runs set status = 'running' where id = ?", r.id);
       const statuses: string[] = [];
       await __testHandlers.get("code")!({
-        app, run: getRun(app, r.id), signal: new AbortController().signal,
-        event: (type, data) => { addRunEvent(app, r.id, type, data); if (type === "status") statuses.push((data as { text: string }).text); },
+        app, run: await getRun(app, r.id), signal: new AbortController().signal,
+        event: (type, data) => dbLater(async () => { await addRunEvent(app, r.id, type, data); if (type === "status") statuses.push((data as { text: string }).text); }),
         output: (data) => setRunOutput(app, r.id, data),
       });
       expect(statuses.some((t) => t.includes("不稳定没有完成") && t.includes("自动重试一次"))).toBe(true);
-      const starts = all<{ data: string }>(app.db, `select data from run_events where run_id=? and type='status'
+      const starts = await all<{ data: string }>(app.db, `select data from run_events where run_id=? and type='status'
         and json_extract(data,'$.check')='flaky-review' and json_extract(data,'$.text')='开始评审：不稳定'`, r.id);
       expect(starts).toHaveLength(2);
       expect(starts.map(s => JSON.parse(s.data).phase)).toEqual(["reviewer", "reviewer"]);
       // The other check still reported; the failed one is recorded and the owner is asked.
-      expect(reviewsOf(app, [r.id]).map((x) => [x.check_name, x.verdict]).sort()).toEqual([["flaky-review", "failed"], ["reviewer", "approved"]]);
-      const asked = listAsks(app, { status: "pending", userId: "owner", limit: 10 }).find((a) => a.runId === r.id)!;
+      expect((await reviewsOf(app, [r.id])).map((x) => [x.check_name, x.verdict]).sort()).toEqual([["flaky-review", "failed"], ["reviewer", "approved"]]);
+      const asked = (await listAsks(app, { status: "pending", userId: "owner", limit: 10 })).find((a) => a.runId === r.id)!;
       expect(asked.question).toContain("自动重试一次后仍然失败");
-      expect(getRun(app, r.id).output.reviewAskId).toBe(asked.id);
+      expect((await getRun(app, r.id)).output.reviewAskId).toBe(asked.id);
       // The others came through: the first choice retries only the failed check.
       expect(asked.options.map((o) => o.label)).toEqual(["只重试不稳定", "全部重新评审", "不用了"]);
-      const kept = reviewsOf(app, [r.id]).find((x) => x.check_name === "reviewer")!;
+      const kept = (await reviewsOf(app, [r.id])).find((x) => x.check_name === "reviewer")!;
       await answerAsk(app, asked.id, { choice: 0, by: "owner" });
-      const again = all<{ id: string; kind: string; input: string }>(app.db, "select id, kind, input from runs where parent_id = ? and kind = 'review'", r.id);
+      const again = await all<{ id: string; kind: string; input: string }>(app.db, "select id, kind, input from runs where parent_id = ? and kind = 'review'", r.id);
       expect(again).toHaveLength(1);
       expect(JSON.parse(again[0].input).only).toEqual(["flaky-review"]);
       const retryStatuses: string[] = [];
       await __testHandlers.get("review")!({
-        app, run: getRun(app, again[0].id), signal: new AbortController().signal,
+        app, run: await getRun(app, again[0].id), signal: new AbortController().signal,
         event: (type, data) => { if (type === "status") retryStatuses.push((data as { text: string }).text); },
         output: (data) => setRunOutput(app, again[0].id, data),
       });
       expect(retryStatuses[0]).toContain("重新评审没有完成的项：不稳定");
       // The check that passed was not run again: its result is the same row.
-      const after = reviewsOf(app, [r.id]);
+      const after = await reviewsOf(app, [r.id]);
       expect(after.find((x) => x.check_name === "reviewer")!.id).toBe(kept.id);
       expect(after.find((x) => x.check_name === "flaky-review")!.verdict).toBe("failed");
     } finally {

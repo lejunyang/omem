@@ -1,3 +1,4 @@
+import { seqMap } from "../../../core/seq.ts";
 import { z } from "zod";
 import { def as coreDef, moduleDef } from "../../../kernel/tools/registry.ts";
 import { HttpError } from "../../../core/util.ts";
@@ -50,19 +51,18 @@ export function registerWikiPlanTools() {
       if (!ctx.runId) throw new HttpError(400, "只能在规划运行中提交");
       // The same topic already written in a related space: the plan says whether to link there or why to write here (wiki/checks.ts).
       const { sameTopicElsewhere } = await import("../checks.ts");
-      const target = getRun(ctx.app, ctx.runId).spaceId ?? ctx.spaceId;
+      const target = (await getRun(ctx.app, ctx.runId)).spaceId ?? ctx.spaceId;
       for (const page of a.pages) if (!knownKind(target, page.kind)) throw new HttpError(400, "未注册的页面类型：" + page.kind);
       checkPlan(ctx.app, target, a.pages);
-      const unexplained = a.pages
-        .filter((p) => !p.overlap && p.kind !== "index")
-        .map((p) => ({ p, same: sameTopicElsewhere(ctx.app, target, p.title, ctx.spaces) }))
+      const unexplained = (await seqMap(a.pages
+        .filter((p) => !p.overlap && p.kind !== "index"), async (p) => ({ p, same: await sameTopicElsewhere(ctx.app, target, p.title, ctx.spaces) })))
         .filter((x) => x.same.length);
       if (unexplained.length)
         throw new HttpError(
           400,
           `计划没有收下：这些页面在相关空间已有同主题的页面，先读那边的页面再决定——同一件事就从 pages 里去掉、写进 reuse 链接过去；本空间确实要另写（讲本空间特有的部分）就在这一页的 overlap 里写明理由：\n${unexplained.map((x) => `- ${x.p.slug}「${x.p.title}」：${x.same.map((s) => `${s.space}:${s.slug}「${s.title}」`).join("、")}`).join("\n")}`,
         );
-      setRunOutput(ctx.app, ctx.runId, { plan: a.pages, ...(a.reuse?.length ? { reuse: a.reuse } : {}), ...(a.skipped?.length ? { skipped: a.skipped } : {}) });
+      await setRunOutput(ctx.app, ctx.runId, { plan: a.pages, ...(a.reuse?.length ? { reuse: a.reuse } : {}), ...(a.skipped?.length ? { skipped: a.skipped } : {}) });
       return `${a.pages.length ? `已收到 ${a.pages.length} 页的计划` : "已收到：这次没有要写的页面"}${a.reuse?.length ? `；${a.reuse.length} 个主题链接到相关空间` : ""}${a.skipped?.length ? `；${a.skipped.length} 个主题不单独写` : ""}`;
     },
   });
@@ -89,11 +89,11 @@ export function registerWikiPlanTools() {
         .describe("没有问题传 []"),
       summary: z.string().optional().describe("一两句总评"),
     }),
-    handler: (ctx, a) => {
-      const me = ctx.runId ? getRun(ctx.app, ctx.runId) : null;
+    handler: async (ctx, a) => {
+      const me = ctx.runId ? await getRun(ctx.app, ctx.runId) : null;
       // A page being written (wiki/verify.ts), or a published one the nightly audit picked (quality/audit.ts).
       if (!me || !["wiki-write", "quality-audit", "wiki-sweep"].includes(me.kind) || me.status !== "running") throw new HttpError(400, "submit_page_check 只在核对 Wiki 页面时用");
-      setRunOutput(ctx.app, me.id, { pageCheck: { findings: a.findings, summary: a.summary } });
+      await setRunOutput(ctx.app, me.id, { pageCheck: { findings: a.findings, summary: a.summary } });
       return a.findings.length ? `已交 ${a.findings.length} 个问题，会交回写作者修改。` : "已记下：这一版没有问题。";
     },
   });
@@ -110,14 +110,14 @@ export function registerLevelCheckTool() {
       suggestedLevel: z.enum(LEVELS).optional(),
       reason: z.string().trim().min(1).max(2000),
     }),
-    handler: (ctx, a) => {
-      const me = ctx.runId ? getRun(ctx.app, ctx.runId) : null;
+    handler: async (ctx, a) => {
+      const me = ctx.runId ? await getRun(ctx.app, ctx.runId) : null;
       const target = me?.output.levelTarget as { spaceId: string; target: string } | null;
       if (!me || me.kind !== "quality-audit" || me.status !== "running" || ctx.role !== "wiki-checker" || !target)
         throw new HttpError(400, "只能在夜间定级核对步骤中提交");
-      inScope(ctx, target.spaceId, "定级抽检");
+      await inScope(ctx, target.spaceId, "定级抽检");
       if (a.verdict === "wrong" && !a.suggestedLevel) throw new HttpError(400, "不对时要给出建议级别");
-      setRunOutput(ctx.app, me.id, { levelCheck: a });
+      await setRunOutput(ctx.app, me.id, { levelCheck: a });
       return "已记录定级核对结论；建议由本人复核。";
     },
   });

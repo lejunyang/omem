@@ -51,13 +51,13 @@ export async function hub(ctx: PluginContext, write = false): Promise<Hub> {
   const c = await ctx.connection(PROVIDER);
   if (!c) {
     const reason = "没有连接 GitHub";
-    throw new GitHubError(ctx.needAccess ? ctx.needAccess({ provider: PROVIDER, features: [write ? "merge" : "public"], reason }) : "请先在账号页连接 GitHub。", 401);
+    throw new GitHubError(ctx.needAccess ? await ctx.needAccess({ provider: PROVIDER, features: [write ? "merge" : "public"], reason }) : "请先在账号页连接 GitHub。", 401);
   }
   return { c, ctx, write };
 }
 
 /** Ask for what is missing (a scope the connection lacks), or say where to fix it. */
-function accessText(h: Hub, p: AccessProblem, what: string, said: string): string | null {
+async function accessText(h: Hub, p: AccessProblem, what: string, said: string): Promise<string | null> {
   const need = h.ctx?.needAccess?.bind(h.ctx);
   const held = (fs: string[]) => [...new Set([...FEATURES.filter((f) => f.scopes.every((s) => hasScope(h.c.scopes, s))).map((f) => f.id), ...fs])];
   switch (p.kind) {
@@ -65,23 +65,23 @@ function accessText(h: Hub, p: AccessProblem, what: string, said: string): strin
       const features = [...new Set(p.missing.map((s) => featureFor(s, h.write)).filter((f): f is string => !!f))].slice(0, 1);
       const reason = `${what}要 GitHub 的 ${p.missing.join(" 或 ")} 权限，现在的连接没有`;
       // Asking again with what is held as well: the new token carries all of it.
-      if (need && features.length) return need({ provider: PROVIDER, features: held(features), reason });
+      if (need && features.length) return await need({ provider: PROVIDER, features: held(features), reason });
       return `${reason}：在账号页给 GitHub 打开对应的功能再试。`;
     }
     case "private": {
       const reason = `${what}：GitHub 找不到它；现在的连接只能读公开仓库，私有仓库要 repo 权限`;
-      if (need) return need({ provider: PROVIDER, features: held([h.write ? "merge" : "private"]), reason });
+      if (need) return await need({ provider: PROVIDER, features: held([h.write ? "merge" : "private"]), reason });
       return `${reason}。在账号页给 GitHub 打开“读私有仓库”再试；如果它是公开的，检查名字有没有写错。`;
     }
     case "org": {
       const reason = p.sso ? `${what}：这个组织要求 SAML 单点登录，omem 的 GitHub 授权还没在组织里通过 SSO 授权` : `${what}：这个组织限制了 OAuth 应用，omem 的 GitHub 应用还没被组织批准`;
       const link = p.link ?? "https://github.com/settings/applications";
-      if (need) return need({ provider: PROVIDER, reason, link });
+      if (need) return await need({ provider: PROVIDER, reason, link });
       return `${reason}。打开 ${link} 申请或授权（组织管理员批准后才能用）。GitHub 原话：${said}`;
     }
     case "integration": {
       const reason = `${what}：GitHub 说这个应用没有被装到这个仓库，或没有给这项权限`;
-      if (need) return need({ provider: PROVIDER, reason, link: "https://github.com/settings/applications" });
+      if (need) return await need({ provider: PROVIDER, reason, link: "https://github.com/settings/applications" });
       return `${reason}。请仓库的管理员处理。`;
     }
     case "ratelimit":
@@ -92,9 +92,9 @@ function accessText(h: Hub, p: AccessProblem, what: string, said: string): strin
 }
 
 /** Precheck for a write: the connection reports its scopes and none of them allows writing to repositories. */
-export function needWrite(h: Hub, what: string) {
+export async function needWrite(h: Hub, what: string) {
   if (!h.c.scopes.length || hasScope(h.c.scopes, "repo") || hasScope(h.c.scopes, "public_repo")) return;
-  throw new GitHubError(accessText({ ...h, write: true }, { kind: "scope", missing: ["repo"] }, what, "")!, 403);
+  throw new GitHubError((await accessText({ ...h, write: true }, { kind: "scope", missing: ["repo"] }, what, ""))!, 403);
 }
 
 type Init = { method?: string; body?: unknown; accept?: string; what?: string };
@@ -116,18 +116,18 @@ export async function gh<T = any>(h: Hub, path: string, init: Init = {}): Promis
     try { body = (text ? JSON.parse(text) : null) as T; } catch { body = text as unknown as T; }
     return { body, status: r.status, headers: r.headers, next: /rel="next"/.test(r.headers.get("link") ?? "") };
   }
-  throw refused(h, r, text, init.what ?? `${method} ${path.split("?")[0]}`);
+  throw await refused(h, r, text, init.what ?? `${method} ${path.split("?")[0]}`);
 }
 
 /** The error for a refused call. */
-export function refused(h: Hub, r: Pick<Response, "status" | "headers">, text: string, what: string) {
+export async function refused(h: Hub, r: Pick<Response, "status" | "headers">, text: string, what: string) {
   let parsed: { message?: string; errors?: ({ field?: string; code?: string; message?: string; resource?: string } | string)[]; documentation_url?: string } = {};
   try { parsed = JSON.parse(text); } catch { /* Not JSON. */ }
   const message = (parsed.message ?? text).replace(/\s+/g, " ").trim().slice(0, 300);
   const fields = (parsed.errors ?? []).map((e) => typeof e === "string" ? e : [e.resource, e.field, e.code, e.message].filter(Boolean).join(" ")).filter(Boolean).slice(0, 8);
   const said = `HTTP ${r.status}${message ? ` ${message}` : ""}${fields.length ? `（${fields.join("；")}）` : ""}`;
   const p = accessProblem(r, text, h.c.scopes);
-  if (p) return new GitHubError(accessText(h, p, what, said)!, r.status);
+  if (p) return new GitHubError((await accessText(h, p, what, said))!, r.status);
   const hint = r.status === 404 ? "对象不存在，或名字写错了；不用重试同样的调用。"
     : r.status === 422 ? "参数不对，按上面的字段错误改了再试。"
     : r.status === 409 ? "和现在的状态冲突（分支变了、已经合并、仓库为空），先读一次最新状态。"

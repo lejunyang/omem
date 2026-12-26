@@ -14,12 +14,12 @@ extend("lark", "runFeedback", {
   textOfRun: (app, runId) => runReactionsText(app, runId),
   stats: (app, days, viewer) => feedbackStats(app, days, viewer),
   unrestrictedStats: (app, days) => feedbackStats(app, days),
-  negative(app, userId, since, limit) {
-    requireHostAccount(app, userId);
+  async negative(app, userId, since, limit) {
+    await requireHostAccount(app, userId);
     return negativeReactions(app, since, limit);
   },
-  positiveCount(app, userId, since) {
-    requireHostAccount(app, userId);
+  async positiveCount(app, userId, since) {
+    await requireHostAccount(app, userId);
     return positiveReactionCount(app, since);
   },
 });

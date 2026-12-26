@@ -39,17 +39,17 @@ const client = () => ({
     },
   },
 });
-let app: ReturnType<typeof testApp>;
+let app: Awaited<ReturnType<typeof testApp>>;
 let bot: ReturnType<typeof client>;
 const at = { chatId: "oc_chat", messageId: "om_ask", inThread: true };
-function target(group = false) {
-  const thread = createThread(app, { spaceId: "personal", userId: "owner", channel: "lark", key: at.chatId, settings: { group } });
-  const id = addMessage(app, thread.id, "user", "整理一下", null, { larkSenderId: "ou_asker" });
-  const runId = createRun(app, { userId: "owner", kind: "ask", title: "整理", input: { conversationId: thread.id, messageIds: [id] } }).id;
+async function target(group = false) {
+  const thread = await createThread(app, { spaceId: "personal", userId: "owner", channel: "lark", key: at.chatId, settings: { group } });
+  const id = await addMessage(app, thread.id, "user", "整理一下", null, { larkSenderId: "ou_asker" });
+  const runId = (await createRun(app, { userId: "owner", kind: "ask", title: "整理", input: { conversationId: thread.id, messageIds: [id] } })).id;
   return { runId, chatId: at.chatId, replyTo: at.messageId, inThread: true, uuid: `reply-${runId}` };
 }
-beforeEach(() => {
-  app = testApp();
+beforeEach(async () => {
+  app = await testApp();
   larkConfig(app).appId = "cli_sample";
   bot = client();
   setLarkClient(bot);
@@ -57,7 +57,7 @@ beforeEach(() => {
 afterEach(() => { setLarkClient(null); app.db.close(); });
 
 it.each([false, true])("writes the complete answer to a private bot doc, scoped to its original chat (group=%s)", async group => {
-  const to = target(group);
+  const to = await target(group);
   const { docx, drive, im } = bot;
   expect(await deliverAnswer(app, to, "om_card", long, "id test")).toBe("om_card");
   expect(docx.document.convert).toHaveBeenCalledWith({ data: { content_type: "markdown", content: long } });
@@ -75,7 +75,7 @@ it.each([false, true])("writes the complete answer to a private bot doc, scoped 
 });
 
 it("leaves four tables and fenced examples on the card, but counts bytes even for short Chinese answers", async () => {
-  const to = target();
+  const to = await target();
   await deliverAnswer(app, to, null, table.repeat(4) + "\n```md\n" + table + "```");
   expect(bot.docx.document.convert).not.toHaveBeenCalled();
   await deliverAnswer(app, to, null, "中".repeat(10000));
@@ -83,7 +83,7 @@ it("leaves four tables and fenced examples on the card, but counts bytes even fo
 });
 
 it("does not post the same rejected card again, and sends the original file if granting access fails", async () => {
-  const to = target();
+  const to = await target();
   bot.im.message.patch.mockRejectedValueOnce({ response: { data: { code: 230099, msg: "ErrCode: 11310; card table number over limit" } } });
   bot.drive.permissionMember.create.mockResolvedValueOnce({ code: 1 });
   expect(await deliverAnswer(app, to, "om_card", "完整正文")).toBe("om_reply");
@@ -95,21 +95,21 @@ it("does not post the same rejected card again, and sends the original file if g
 });
 
 it("preserves the progress id on a failed file reply and records the actual holder on retry", async () => {
-  const to = target();
+  const to = await target();
   bot.request.mockResolvedValue({ data: { app: { scopes: [] } } });
-  setTurnCard(app, to.runId, "om_progress");
+  await setTurnCard(app, to.runId, "om_progress");
   const p = await startProgress(app, at, to.runId, false);
   bot.im.message.reply.mockRejectedValueOnce(new Error("offline"));
   await expect(p.finish(long)).rejects.toThrow("offline");
-  expect(turnCard(app, to.runId)).toBe("om_progress");
+  expect(await turnCard(app, to.runId)).toBe("om_progress");
   expect(await p.finish(long)).toBe("om_reply");
-  expect(turnCard(app, to.runId)).toBeNull();
+  expect(await turnCard(app, to.runId)).toBeNull();
   expect(bot.docx.document.create).not.toHaveBeenCalled();
   expect(bot.im.message.reply.mock.calls[1][0].data.uuid).toBe(bot.im.message.reply.mock.calls[0][0].data.uuid);
 });
 
 it("falls back to byte-bounded Unicode text without granting another chat access or losing the end", async () => {
-  const to = { ...target(true), chatId: "oc_other" };
+  const to = { ...await target(true), chatId: "oc_other" };
   const text = "中😀".repeat(40001) + "最后一行";
   bot.im.file.create.mockRejectedValueOnce(new Error("no upload"));
   await deliverAnswer(app, to, null, text);
@@ -121,23 +121,23 @@ it("falls back to byte-bounded Unicode text without granting another chat access
 });
 
 it("recovers an older queued answer on its own interim card after the run lost that card id", async () => {
-  const { runId } = target();
-  const thread = getRun(app, runId).input.conversationId as string;
+  const { runId } = await target();
+  const thread = (await getRun(app, runId)).input.conversationId as string;
   registerBotReplies(app, "main", bot, "lark", {});
-  addMessage(app, thread, "assistant", "正在整理", null, { runId, interim: true, larkMessageId: "om_original" });
-  addMessage(app, thread, "assistant", "另一轮", null, { runId: "other", interim: true, larkMessageId: "om_other" });
-  const id = addMessage(app, thread, "assistant", long, runId);
-  expect(retryChannelReply(app, runId, { replyTo: at.messageId, inThread: true })).toBe(true);
+  await addMessage(app, thread, "assistant", "正在整理", null, { runId, interim: true, larkMessageId: "om_original" });
+  await addMessage(app, thread, "assistant", "另一轮", null, { runId: "other", interim: true, larkMessageId: "om_other" });
+  const id = await addMessage(app, thread, "assistant", long, runId);
+  expect(await retryChannelReply(app, runId, { replyTo: at.messageId, inThread: true })).toBe(true);
   await flushRecoveredReplies(app);
   await flushRecoveredReplies(app);
   expect(bot.im.message.patch).toHaveBeenCalledTimes(1);
   expect(bot.im.message.patch.mock.calls[0][0].path.message_id).toBe("om_original");
   expect(bot.im.message.reply).not.toHaveBeenCalled();
-  expect(conversationMessages(app, thread).find(m => m.id === id)?.meta).toMatchObject({ larkMessageId: "om_original", deliveredAt: expect.any(String) });
+  expect((await conversationMessages(app, thread)).find(m => m.id === id)?.meta).toMatchObject({ larkMessageId: "om_original", deliveredAt: expect.any(String) });
 });
 
 it("keeps the delivered file when only the status card needs retrying", async () => {
-  const to = target();
+  const to = await target();
   bot.request.mockResolvedValue({ data: { app: { scopes: [] } } });
   bot.im.message.patch.mockRejectedValueOnce(new Error("card update failed"));
   expect(await deliverAnswer(app, to, "om_card", long, "id test")).toBe("om_reply");
@@ -147,7 +147,7 @@ it("keeps the delivered file when only the status card needs retrying", async ()
 });
 
 it("handles a direct message rejected for size without repeating its content in the card", async () => {
-  const to = target();
+  const to = await target();
   bot.im.message.reply.mockRejectedValueOnce({ response: { data: { code: 230025 } } });
   await deliverAnswer(app, to, null, "这段正文在展开引用后超限");
   const second = bot.im.message.reply.mock.calls[1][0].data.content;
@@ -164,7 +164,7 @@ function audit(bad: RegExp) {
   bot.im.message.patch.mockImplementation(async args => { check(args); return ok; });
   bot.im.message.reply.mockImplementation(async args => { check(args); return { ...ok, data: { message_id: "om_reply" } }; });
 }
-const events = (runId: string) => runEvents(app, runId).map(e => (e.data as { text?: string }).text);
+const events = async (runId: string) => (await runEvents(app, runId)).map(e => (e.data as { text?: string }).text);
 
 it("hides phone numbers, not the digits of ids and longer numbers", () => {
   expect(maskPhones(`电话${phone}、+86 138-0013-8000、86${phone}、{"phone":"${phone}"}`)).toBe('电话138****8000、+86 138****8000、86138****8000、{"phone":"138****8000"}');
@@ -175,14 +175,14 @@ it("hides phone numbers, not the digits of ids and longer numbers", () => {
 it("sends a refused answer once more with the phone number hidden, on the same card, linking to the original", async () => {
   app.config.webUrl = "https://omem.example.com";
   audit(new RegExp(phone));
-  const to = target();
+  const to = await target();
   expect(await deliverAnswer(app, to, "om_card", `商家电话 ${phone}，已核对`, "id test")).toBe("om_card");
   expect(bot.im.message.reply).not.toHaveBeenCalled();
   expect(bot.im.message.patch).toHaveBeenCalledTimes(2);
   const shown = bot.im.message.patch.mock.calls[1][0].data.content;
   expect(shown).toContain("138****8000，已核对");
-  expect(shown).toContain(`https://omem.example.com/#/ask/${getRun(app, to.runId).input.conversationId}`);
-  expect(events(to.runId)).toContain("飞书审核没放行这条回复，把像手机号的数字打码后发出");
+  expect(shown).toContain(`https://omem.example.com/#/ask/${(await getRun(app, to.runId)).input.conversationId}`);
+  expect(await events(to.runId)).toContain("飞书审核没放行这条回复，把像手机号的数字打码后发出");
 
   // Without a card each attempt has a key of its own: Feishu must not answer the second with the first.
   await deliverAnswer(app, to, null, `商家电话 ${phone}`);
@@ -191,7 +191,7 @@ it("sends a refused answer once more with the phone number hidden, on the same c
 
 it("says so with a link when the masked answer is refused too, and other failures still reach the retry queue", async () => {
   audit(/客户名单/);
-  const to = target();
+  const to = await target();
   await deliverAnswer(app, to, null, `客户名单：${phone}`);
   await deliverAnswer(app, to, null, "客户名单：略");
   const sent = bot.im.message.reply.mock.calls.map(([a]) => a.data.content as string);
@@ -206,14 +206,14 @@ it("says so with a link when the masked answer is refused too, and other failure
 it("a saved reply Feishu refuses leaves the queue after one round, and a digest's folded record is masked with it", async () => {
   registerBotReplies(app, "main", bot, "lark", {});
   audit(new RegExp(phone));
-  const to = target();
-  const conversationId = getRun(app, to.runId).input.conversationId as string;
-  addMessage(app, conversationId, "assistant", `电话 ${phone}`, to.runId);
-  expect(retryChannelReply(app, to.runId, { replyTo: at.messageId, inThread: true })).toBe(true);
+  const to = await target();
+  const conversationId = (await getRun(app, to.runId)).input.conversationId as string;
+  await addMessage(app, conversationId, "assistant", `电话 ${phone}`, to.runId);
+  expect(await retryChannelReply(app, to.runId, { replyTo: at.messageId, inThread: true })).toBe(true);
   await flushRecoveredReplies(app);
   await flushRecoveredReplies(app);
   expect(bot.im.message.reply.mock.calls.map(([a]) => a.data.uuid)).toEqual([to.uuid, `${to.uuid}-masked`]);
-  const saved = conversationMessages(app, conversationId).at(-1)!;
+  const saved = (await conversationMessages(app, conversationId)).at(-1)!;
   expect(saved).toMatchObject({ text: `电话 ${phone}`, meta: { deliveredAt: expect.any(String) } });
 
   bot.im.message.reply.mockClear();

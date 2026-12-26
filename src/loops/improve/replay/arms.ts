@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { App } from "../../../core/app.ts";
 import type { ReplayAxis } from "../../../core/config.ts";
-import { one, run } from "../../../core/db.ts";
+import { one, run, dbLater } from "../../../core/db.ts";
 import { now, truncate, localStamp } from "../../../core/util.ts";
 import { NOT_FOUND } from "../../../context/memory/gaps.ts";
 import { passiveBlock, passiveRecall, vectorsKeptToSpaces } from "../../../context/memory/passive.ts";
@@ -41,7 +41,7 @@ export type ArmCheck = { ok: boolean; problems: string[]; leaks: string[]; cites
  * answer fails. `other`: when this arm says it found nothing while the other cites lines that exist,
  * this one fails.
  */
-export function checkArm(app: App, asOf: string, answer: string, failed: string | null, hideMessages?: ReadonlySet<string>): ArmCheck {
+export async function checkArm(app: App, asOf: string, answer: string, failed: string | null, hideMessages?: ReadonlySet<string>): Promise<ArmCheck> {
   const problems: string[] = [];
   const leaks: string[] = [];
   const cites: Cite[] = [];
@@ -51,8 +51,8 @@ export function checkArm(app: App, asOf: string, answer: string, failed: string 
   for (const m of answer.matchAll(/src:([\w-]+)(?:#L(\d+)(?:-L?(\d+))?)?/g)) {
     const ref = m[0];
     if (cites.some((c) => c.ref === ref)) continue;
-    const id = canonicalSourceId(app, m[1]);
-    const s = one<{ id: string; kind: string; text: string; captured_at: string; deleted_at: string | null }>(app.db, "select id, kind, text, captured_at, deleted_at from sources where id = ?", id);
+    const id = await canonicalSourceId(app, m[1]);
+    const s = await one<{ id: string; kind: string; text: string; captured_at: string; deleted_at: string | null }>(app.db, "select id, kind, text, captured_at, deleted_at from sources where id = ?", id);
     if (!s || s.deleted_at) {
       cites.push({ ref, ok: false, problem: "找不到" });
       problems.push(`引用的材料不存在：${ref}`);
@@ -72,7 +72,7 @@ export function checkArm(app: App, asOf: string, answer: string, failed: string 
       continue;
     }
     if (TIME_CUT_KINDS.has(s.kind)) {
-      const vis = visibleLines(app, view, s.id, s.text);
+      const vis = await visibleLines(app, view, s.id, s.text);
       const visible = lines.slice(from - 1, to).map((_, k) => vis[from - 1 + k]);
       if (hideMessages ? !visible.every(Boolean) : !visible.some(Boolean)) {
         const problem = hideMessages ? "包含提问之后的聊天或原问答的回答" : "引用的是提问之后的聊天";
@@ -86,7 +86,7 @@ export function checkArm(app: App, asOf: string, answer: string, failed: string 
   for (const m of answer.matchAll(/mem:(m[0-9a-z]{8,})/g)) {
     const ref = m[0];
     if (cites.some((c) => c.ref === ref)) continue;
-    const mem = one<{ content: string; created_at: string }>(app.db, "select content, created_at from memories where id = ?", m[1]);
+    const mem = await one<{ content: string; created_at: string }>(app.db, "select content, created_at from memories where id = ?", m[1]);
     if (!mem) {
       cites.push({ ref, ok: false, problem: "找不到" });
       problems.push(`引用的记忆不存在：${ref}`);
@@ -100,7 +100,7 @@ export function checkArm(app: App, asOf: string, answer: string, failed: string 
       leaks.push(`${m[0]} 是原问答的回答`);
       continue;
     }
-    const msg = one<{ created_at: string }>(app.db, "select created_at from messages where id = ?", m[1]);
+    const msg = await one<{ created_at: string }>(app.db, "select created_at from messages where id = ?", m[1]);
     if (msg && msg.created_at >= asOf) leaks.push(`${m[0]} 是提问之后的消息`);
   }
   return { ok: !problems.length && !leaks.length, problems, leaks, cites, notFound: NOT_FOUND.test(answer.slice(0, 600)) };
@@ -118,20 +118,20 @@ export function crossCheck(a: ArmCheck, b: ArmCheck) {
 // ------------------------------------------------------------------ arms
 
 /** A child run of the replay, run right here (not through the queue, which the replay itself holds a slot of). */
-export function childRun(app: App, parent: string | { userId: string }, kind: "replay-arm" | "replay-judge" | "eval-arm" | "eval-judge" | "pair-scout", title: string, spaceId: string, input: Record<string, unknown>) {
+export async function childRun(app: App, parent: string | { userId: string }, kind: "replay-arm" | "replay-judge" | "eval-arm" | "eval-judge" | "pair-scout", title: string, spaceId: string, input: Record<string, unknown>) {
   const parentId = typeof parent === "string" ? parent : undefined;
-  const userId = typeof parent === "string" ? studyRunUser(app, parent) : privateStudyUser(parent.userId);
-  const r = createRun(app, { kind, spaceId, title: truncate(title, 80), input, parentId, userId });
-  run(app.db, "update runs set status = 'running', started_at = ? where id = ? and status = 'queued'", now(), r.id);
-  app.emit({ type: "run", runId: r.id, status: "running" });
+  const userId = typeof parent === "string" ? await studyRunUser(app, parent) : privateStudyUser(parent.userId);
+  const r = await createRun(app, { kind, spaceId, title: truncate(title, 80), input, parentId, userId });
+  await run(app.db, "update runs set status = 'running', started_at = ? where id = ? and status = 'queued'", now(), r.id);
+  await app.emit({ type: "run", runId: r.id, status: "running" });
   return r.id;
 }
-export function finishChild(app: App, id: string, error: string | null, output: Record<string, unknown>) {
-  flushRunText(app, id);
-  setRunOutput(app, id, output);
-  run(app.db, "update runs set status = ?, error = ?, finished_at = ?, quiet = 0 where id = ?", error ? "failed" : "done", error, now(), id);
-  if (error) addRunEvent(app, id, "error", { message: error });
-  app.emit({ type: "run", runId: id, status: error ? "failed" : "done" });
+export async function finishChild(app: App, id: string, error: string | null, output: Record<string, unknown>) {
+  await flushRunText(app, id);
+  await setRunOutput(app, id, output);
+  await run(app.db, "update runs set status = ?, error = ?, finished_at = ?, quiet = 0 where id = ?", error ? "failed" : "done", error, now(), id);
+  if (error) await addRunEvent(app, id, "error", { message: error });
+  await app.emit({ type: "run", runId: id, status: error ? "failed" : "done" });
 }
 
 /** An arm's or judge's temporary working directory; on Windows the agent process may still hold it for a moment. */
@@ -158,7 +158,7 @@ const VARIANT_NOTE: Partial<Record<ReplayAxis, string>> = {
 
 /** The task an arm gets: the question as it was asked, with the conversation before it. `extra`: what an evaluation's configuration adds (skills given with the task, a note). */
 export async function armTask(app: App, q: Question, view: RunView, axis: ReplayAxis | null, spec: AgentSpec | null, skill?: SkillCandidate, extra?: string, injection?: ReplayArm["injection"]) {
-  const userId = hostAccount(app).userId, when = localTime(app, q.asOf);
+  const userId = (await hostAccount(app)).userId, when = localTime(app, q.asOf);
   const note = extra ?? (axis === "K1" && skill ? `这次多给你一份做法（候选技能「${skill.name}」）。适用就照着做，不适用就忽略：\n\n${skill.text.slice(0, 6000)}` : axis ? VARIANT_NOTE[axis] : undefined);
   const head = `这是一次重答：下面的问题是在 ${when} 提的，把现在当作那个时间照常回答。这次只能读：写入、发消息、交办都用不了，也不需要；直接回答问题，引用照常写 src:/mem:。`;
   // What a run is given unasked (kernel/agent/session/recall.ts), looked up with the question and the talk before it
@@ -168,8 +168,8 @@ export async function armTask(app: App, q: Question, view: RunView, axis: Replay
   try {
     const told = await lessonIdsForTask(app, { role: "assistant", spec: spec ?? undefined, spaceId: q.spaceId, userId, task: q.question, replay: { view, tools: REPLAY_TOOLS } });
     const hits = await passiveRecall(app, { text: q.kind === "agent" ? q.question : about, sourceSpaces: [q.spaceId], spaces: null, userId, spec: spec?.name ?? "assistant", home: q.spaceId, exclude: new Set(told), asOf: q.asOf });
-    const ok = visibleMemories(app, view, hits.map((h) => h.memory.id));
-    passive = passiveBlock(hits.filter((h) => ok.has(h.memory.id)), q.kind === "agent" ? "这次任务" : "这条消息");
+    const ok = await visibleMemories(app, view, hits.map((h) => h.memory.id));
+    passive = await passiveBlock(hits.filter((h) => ok.has(h.memory.id)), q.kind === "agent" ? "这次任务" : "这条消息");
   } catch {}
   // …and the materials and pages to start from.
   const { enabled, first } = app.config.search.opening;
@@ -195,7 +195,7 @@ export async function armTask(app: App, q: Question, view: RunView, axis: Replay
 type ArmResult = { runId: string; answer: string; error: string | null; ms: number; peak: number; ai: AI | null };
 
 export async function runArm(app: App, parent: RunContext, q: Question, label: string, opts: { injection?: ReplayArm["injection"]; view: RunView; axis: ReplayAxis | null; ai: AI; spec: AgentSpec | null; spaces?: string[] | null; skill?: SkillCandidate }): Promise<ArmResult> {
-  const id = childRun(app, parent.run.id, "replay-arm", `${label}：${q.question.replace(/\s+/g, " ")}`, q.spaceId, { baseRunId: q.run.id, axis: opts.axis, asOf: q.asOf, model: opts.ai });
+  const id = await childRun(app, parent.run.id, "replay-arm", `${label}：${q.question.replace(/\s+/g, " ")}`, q.spaceId, { baseRunId: q.run.id, axis: opts.axis, asOf: q.asOf, model: opts.ai });
   const cwd = mkdtempSync(join(tmpdir(), "omem-replay-"));
   const started = Date.now();
   let peak = 0;
@@ -218,22 +218,22 @@ export async function runArm(app: App, parent: RunContext, q: Question, label: s
       profileId: opts.ai.profile,
       model: opts.ai.model,
       effort: opts.ai.effort,
-      userId: studyRunUser(app, id),
+      userId: await studyRunUser(app, id),
       lark: { chats: [] },
       shadow: { parentRunId: id },
       replay: { view: opts.view, tools, injection: opts.injection },
-      onEvent: (e: AgentEvent) => {
+      onEvent: (e: AgentEvent) => dbLater(async () => {
         if (e.type === "usage") peak = Math.max(peak, e.used);
-        addRunEvent(app, id, e.type, e);
-      },
+        await addRunEvent(app, id, e.type, e);
+      }),
     });
     const answer = replyOf(res).trim();
     if (res.contextUsage) peak = Math.max(peak, res.contextUsage.used);
-    finishChild(app, id, null, { answer, ai: res.ai });
+    await finishChild(app, id, null, { answer, ai: res.ai });
     return { runId: id, answer, error: null, ms: Date.now() - started, peak, ai: res.ai };
   } catch (e) {
     const msg = ctrl.signal.aborted && !parent.signal.aborted ? `超过 ${ARM_MINUTES} 分钟，已停止` : (e as Error).message;
-    finishChild(app, id, msg, {});
+    await finishChild(app, id, msg, {});
     if (parent.signal.aborted) throw e;
     return { runId: id, answer: "", error: msg, ms: Date.now() - started, peak, ai: null };
   } finally {

@@ -17,8 +17,8 @@ import { registerProcessHooks } from "../../../../src/kernel/modules/plugins/hoo
 import { manifestSchema } from "../../../../src/kernel/modules/plugins/registry.ts";
 import { testApp } from "../../../helpers.ts";
 
-describe("设备来源按成员授权和登录", () => {
-  const app = testApp(), undo: (() => void)[] = [];
+describe("设备来源按成员授权和登录", async () => {
+  const app = await testApp(), undo: (() => void)[] = [];
   const source = "lab:pool", kind = "lab:account", log = join(app.home, "member-aactl.jsonl");
   const owner = "test-owner", member = "sam", other = "lee";
   let server: Awaited<ReturnType<typeof startServer>>;
@@ -52,22 +52,22 @@ describe("设备来源按成员授权和登录", () => {
   };
   const list = (id: string) => request(id, "remote/devices");
   const open = (id: string, args: object = { provider: source }) => request(id, "remote/sessions", "POST", { kind: "device", ...args });
-  function login(id: string) {
+  async function login(id: string) {
     mkdirSync(accountHome(app, id), { recursive: true });
-    run(app.db, "insert into credential_holds(user_id,kind,state,sharing) values(?,?,'logged-in',?) on conflict(user_id,kind) do update set state='logged-in'",
+    await run(app.db, "insert into credential_holds(user_id,kind,state,sharing) values(?,?,'logged-in',?) on conflict(user_id,kind) do update set state='logged-in'",
       id, kind, JSON.stringify({ scope: "all", members: [] }));
   }
   beforeAll(async () => {
     app.config.token = owner;
     for (const id of [member, other]) {
-      createUser(app, { id, name: "成员 " + id });
-      createSession(app, id, { via: "link" });
-      tokens[id] = createApiToken(app, id);
+      await createUser(app, { id, name: "成员 " + id });
+      await createSession(app, id, { via: "link" });
+      tokens[id] = await createApiToken(app, id);
     }
     process.env.FAKE_AACTL_LOG = log;
     setToolResolverForTests(name => name === "aactl" ? [process.execPath, join(import.meta.dirname, "fake-aactl.ts")] : null);
     const api = registerProcessHooks(manifestSchema.parse({ id: "lab", name: "实验室", permissions: { deviceProvider: true, credential: true } }), undo);
-    undo.push(registerCredential("lab", { id: "account", name: "实验室账号", provides: {}, async login(ctx) { return { user: ctx.userId }; } }, undefined, app));
+    undo.push(await registerCredential("lab", { id: "account", name: "实验室账号", provides: {}, async login(ctx) { return { user: ctx.userId }; } }, undefined, app));
     api.deviceProvider(provider);
     api.deviceProvider({ ...provider, id: "private", access: undefined, memberCredential: undefined });
     expect(() => api.deviceProvider({ ...provider, id: "wrong", memberCredential: "other:account" })).toThrow(/凭据/);
@@ -80,7 +80,7 @@ describe("设备来源按成员授权和登录", () => {
     await permit(member, []);
     await permit(other, []);
     await logoutCredential(app, member, kind);
-    login(other);
+    await login(other);
   });
   afterAll(async () => {
     await server?.close();
@@ -116,7 +116,7 @@ describe("设备来源按成员授权和登录", () => {
   });
 
   it("成员自行选机，不能跨人查看、复用、关闭或转交，撤权断开并以原成员归还", async () => {
-    login(member);
+    await login(member);
     await permit(member, ["remote.devices"]);
     await permit(other, ["remote.devices"]);
     expect((await list(member)).json().providers[0].offers).toEqual([{ key: "phone", label: "示例手机" }]);
@@ -143,7 +143,7 @@ describe("设备来源按成员授权和登录", () => {
     await expect.poll(() => actions).toContain("release/sam");
     expect(actions).toEqual(["list/sam", "acquire/sam", "renew/sam", "release/sam"]);
     expect((await request(member, path + "/view", "POST")).statusCode).toBe(404);
-    expect(auditLog(app).filter(e => e.actor === member && e.action.startsWith("remote.device.")).slice(0, 3)).toMatchObject([
+    expect((await auditLog(app)).filter(e => e.actor === member && e.action.startsWith("remote.device.")).slice(0, 3)).toMatchObject([
       { action: "remote.device.release", detail: { ok: true } },
       { action: "remote.device.renew", detail: { ok: true } },
       { action: "remote.device.acquire", detail: { key: "phone" } },
@@ -159,9 +159,9 @@ describe("设备来源按成员授权和登录", () => {
     const again = await open(other);
     await logoutCredential(app, other, kind);
     expect((await list(other)).json().providers[0].login.kind).toBe(kind);
-    login(other);
+    await login(other);
     expect((await request(other, "remote/sessions/" + again.json().id + "/view", "POST")).statusCode).toBe(404);
-    await expect.poll(() => auditLog(app).find(e => e.action === "remote.device.release")?.detail).toMatchObject({ ok: false });
+    await expect.poll(async () => (await auditLog(app)).find(e => e.action === "remote.device.release")?.detail).toMatchObject({ ok: false });
     expect(actions.at(-1)).toEqual("acquire/lee");
   });
 
@@ -179,7 +179,7 @@ describe("设备来源按成员授权和登录", () => {
   });
 
   it("设备池跟随插件空间，移出空间或收回自定义角色里的权限都立即结束会话", async () => {
-    const space = createSpace(app, { id: "lab-project", name: "项目 A" });
+    const space = await createSpace(app, { id: "lab-project", name: "项目 A" });
     const cleanup: (() => void)[] = [], released: string[] = [];
     const scoped = "project:pool";
     const hook = registerProcessHooks(manifestSchema.parse({

@@ -16,9 +16,9 @@ import { deliverPluginEvents } from "../../../../src/kernel/modules/plugins/hook
 import { checkTelemetryTrust, setTrust, trustState } from "../../../../src/kernel/modules/plugins/trust.ts";
 import { pluginStore } from "../../../../src/kernel/modules/plugins/store.ts";
 import type { TelemetryEventV1, TelemetryLevel, TelemetrySubscription } from "../../../../packages/plugin-sdk/server.ts";
-let app: ReturnType<typeof testApp>;
+let app: Awaited<ReturnType<typeof testApp>>;
 let undo: (() => void)[];
-beforeEach(() => { app = testApp(); undo = []; });
+beforeEach(async () => { app = await testApp(); undo = []; });
 afterEach(() => { undo.splice(0).forEach(f => f()); vi.useRealTimers(); vi.restoreAllMocks(); closeVault(app.home); app.db.close(); });
 function subscribe(level: TelemetryLevel = "content", handle?: TelemetrySubscription["handle"], batch?: TelemetrySubscription["batch"], id = "sample") {
   const seen: TelemetryEventV1[] = [];
@@ -43,7 +43,7 @@ it("validates domains, content categories, declaration levels and registration",
 it.each(["metrics", "meta", "content"] as const)("clips and redacts %s with independent marked payloads", async level => {
   const { seen } = subscribe(level);
   setKey(app.home, "fixture", "SECRET_MARKER_known_value");
-  storeConnection(app, { userId: "owner", provider: "fixture", accountId: "demo", accountName: "示例", scopes: [], accessToken: "SECRET_MARKER_vault_value" });
+  await storeConnection(app, { userId: "owner", provider: "fixture", accountId: "demo", accountName: "示例", scopes: [], accessToken: "SECRET_MARKER_vault_value" });
   emitTelemetry(app, "run.finished", { spaceId: "personal", fields: {
     metrics: { status: "done", tools: 2, token: "SECRET_MARKER_metrics", code: "ERR_MARKER", otp: 123456 },
     meta: { title: "TITLE_MARKER", message: "ERROR_MARKER /home/example/secret sk-SECRET_MARKER_shape 123456789" },
@@ -90,8 +90,8 @@ it("durable service events retry with stable ids and subscription ordering", asy
   emitTelemetry(app, "error.host", { fields: { metrics: { code: "other" } } });
   await deliverPluginEvents(app);
   expect(seen).toHaveLength(1);
-  expect(all(app.db, "select state,attempts from plugin_deliveries order by seq")).toEqual([{ state: "pending", attempts: 1 }, { state: "pending", attempts: 0 }]);
-  fail = false; run(app.db, "update plugin_deliveries set due=0");
+  expect(await all(app.db, "select state,attempts from plugin_deliveries order by seq")).toEqual([{ state: "pending", attempts: 1 }, { state: "pending", attempts: 0 }]);
+  fail = false; await run(app.db, "update plugin_deliveries set due=0");
   await deliverPluginEvents(app); await deliverPluginEvents(app);
   expect(seen[0].id).toBe(seen[1].id);
   expect(seen[0].spaceId).toBe(null);
@@ -110,7 +110,7 @@ it("preserves persistent progress while a plugin is disabled", async () => {
   app.config.plugins.disabled = ["sample"];
   await deliverPluginEvents(app);
   expect(seen).toHaveLength(0);
-  expect(one(app.db, "select state,attempts from plugin_deliveries")).toEqual({ state: "pending", attempts: 0 });
+  expect(await one(app.db, "select state,attempts from plugin_deliveries")).toEqual({ state: "pending", attempts: 0 });
   app.config.plugins.disabled = [];
   await deliverPluginEvents(app);
   expect(seen).toHaveLength(1);
@@ -121,7 +121,7 @@ it("batches by item count and wait time without writing best effort events", asy
   emit(); await vi.advanceTimersByTimeAsync(499); expect(seen).toHaveLength(0);
   await vi.advanceTimersByTimeAsync(1); expect(seen).toHaveLength(1);
   emit(); emit(); await vi.advanceTimersByTimeAsync(0); expect(seen).toHaveLength(3);
-  expect(all(app.db, "select * from plugin_events")).toHaveLength(0);
+  expect(await all(app.db, "select * from plugin_events")).toHaveLength(0);
 });
 it("does not overlap batches, drops oldest at capacity and reports dropped count", async () => {
   const batches: (readonly TelemetryEventV1[])[] = [];
@@ -154,7 +154,7 @@ it("unsubscribed events never construct a fact; disabling clears the buffer", as
   undo.splice(0).forEach(f => f()); await flushTelemetry(app);
   expect(seen).toHaveLength(0); expect(telemetrySubscriptions.size).toBe(0);
 });
-it("widened declarations require trust or disable permanent-trust grants once", () => {
+it("widened declarations require trust or disable permanent-trust grants once", async () => {
   const dir = join(app.home, "fixture"); mkdirSync(dir); writeFileSync(join(dir, "server.mjs"), "export default () => {};");
   const before = telemetryDeclaration.parse({ events: ["run"] });
   const after = telemetryDeclaration.parse({ events: ["run", "content"], level: "content", content: ["session"], sendsTo: ["https://example.com"], members: true });
@@ -164,12 +164,12 @@ it("widened declarations require trust or disable permanent-trust grants once", 
     expect(telemetryWidened(before, telemetryDeclaration.parse({ ...before, ...patch }))).toBe(true);
   setTrust(app, "sample", dir, "inprocess", true, undefined, false, [], undefined, false, true, before);
   app.config.plugins.telemetry.sample = telemetryGrant.parse({ enabled: true });
-  checkTelemetryTrust(app, "sample", "示例", after);
+  await checkTelemetryTrust(app, "sample", "示例", after);
   expect(app.config.plugins.telemetry.sample.enabled).toBe(false);
   expect(trustState(app, "sample", dir, true, undefined, false, [], undefined, false, after)).toBe("trusted");
-  const n = one<{ n: number }>(app.db, "select count(*) n from notifications")!.n;
-  checkTelemetryTrust(app, "sample", "示例", after);
-  expect(one<{ n: number }>(app.db, "select count(*) n from notifications")!.n).toBe(n);
+  const n = (await one<{ n: number }>(app.db, "select count(*) n from notifications"))!.n;
+  await checkTelemetryTrust(app, "sample", "示例", after);
+  expect((await one<{ n: number }>(app.db, "select count(*) n from notifications"))!.n).toBe(n);
 });
 it("isolated plugins receive the same batches and only a telemetry context", async () => {
   const dir = join(app.home, "plugins", "teleprobe"); mkdirSync(dir, { recursive: true });
@@ -186,7 +186,7 @@ it("isolated plugins receive the same batches and only a telemetry context", asy
   emitTelemetry(app, "run.started", { fields: { metrics: { kind: "ask" } } });
   emitTelemetry(app, "tool.called", { fields: { metrics: { name: "search" } } });
   await deliverPluginEvents(app); await flushTelemetry(app);
-  const batches = pluginStore(app, "teleprobe", "owner", "personal").get<TelemetryEventV1[][]>("batches", "seen")!;
+  const batches = (await pluginStore(app, "teleprobe", "owner", "personal").get<TelemetryEventV1[][]>("batches", "seen"))!;
   expect(batches.map(b => b[0].type)).toEqual(["run.started", "tool.called"]);
 });
 
@@ -205,8 +205,8 @@ it("HTTP grants require owner and content confirmation; members see only applica
   writeFileSync(join(dir, "server.mjs"), "export default () => {};");
   await loadPlugins(app, [{ dir: join(app.home, "plugins"), source: "data" }]);
   await trustPlugin(app, "teleprobe", "inprocess"); undo.push(() => forgetPlugin("teleprobe"));
-  createUser(app, { id: "member", name: "示例成员" });
-  const headers = { authorization: `Bearer ${createApiToken(app, "member", "test")}` };
+  await createUser(app, { id: "member", name: "示例成员" });
+  const headers = { authorization: `Bearer ${await createApiToken(app, "member", "test")}` };
   const server = await startServer(app, { port: 0 });
   try {
     const url = "/api/plugins/teleprobe/telemetry", payload = { enabled: true, service: true, level: "content", content: ["session"], members: true };
@@ -214,7 +214,7 @@ it("HTTP grants require owner and content confirmation; members see only applica
     const refused = await server.inject({ method: "PUT", url, payload });
     expect(refused.statusCode).toBe(400); expect(refused.body).toContain("https://example.com");
     expect((await server.inject({ method: "PUT", url, payload: { ...payload, confirmContent: true } })).statusCode).toBe(200);
-    expect(one(app.db, "select id from audit_events where action='plugins.telemetry'")).toBeTruthy();
+    expect(await one(app.db, "select id from audit_events where action='plugins.telemetry'")).toBeTruthy();
     expect((await server.inject({ url: "/api/me", headers })).json().telemetry).toEqual([{ name: "上报探针", level: "content", content: ["session"] }]);
     // 成员在插件列表里也看得到这个插件会收到什么，授权的空间只剩他读得到的。
     app.config.plugins.telemetry.teleprobe = { ...app.config.plugins.telemetry.teleprobe!, spaces: ["personal"] };
@@ -222,7 +222,7 @@ it("HTTP grants require owner and content confirmation; members see only applica
     expect(forMember.declared.level).toBe("content"); expect(forMember.grant.spaces).toEqual([]);
     const forOwner = (await server.inject("/api/plugins")).json().find((x: { id: string }) => x.id === "teleprobe").telemetry;
     expect(forOwner.grant.spaces).toEqual(["personal"]); expect(forOwner.subscriptions).toEqual([]);
-    recordIncident(app, { area: "host", code: "test", severity: "error", message: "示例故障" });
+    await recordIncident(app, { area: "host", code: "test", severity: "error", message: "示例故障" });
     expect((await server.inject("/api/incidents?area=host&limit=1")).json()).toHaveLength(1);
     expect((await server.inject({ url: "/api/incidents", headers })).statusCode).toBe(403);
     expect((await server.inject("/api/incidents?limit=9999")).statusCode).toBe(400);

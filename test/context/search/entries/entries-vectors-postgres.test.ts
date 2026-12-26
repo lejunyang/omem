@@ -21,29 +21,29 @@ const reason = textPostgresSkipReason();
 if (reason) console.log(`跳过 PostgreSQL 向量条目测试：${reason}`);
 
 describe.skipIf(!!reason)("PostgreSQL vector search with entry originals", () => {
-  let app: ReturnType<typeof sqliteTestApp>, pgDb: Db, release: () => void, fixture: Promise<void>;
+  let app: Awaited<ReturnType<typeof sqliteTestApp>>, pgDb: Db, release: () => void, fixture: Promise<void>;
   let original: string, sibling: string, team: string;
-  const chunkOf = (db: Db, source: string) => one<{ id: number }>(db, "select id from chunks where source_id=?", source)!.id;
+  const chunkOf = async (db: Db, source: string) => (await one<{ id: number }>(db, "select id from chunks where source_id=?", source))!.id;
 
   beforeAll(async () => {
-    app = sqliteTestApp();
+    app = await sqliteTestApp();
     app.config.embeddings.provider = "local";
-    createSpace(app, { id: "team-shop", name: "示例商城", kind: "project" });
-    createSpace(app, { id: "private-a", name: "小王的资料", kind: "project" });
-    const put = (spaceId: string, uri: string, text: string, vec: number[]) => {
-      const s = upsertSource(app, { spaceId, kind: "note", uri, title: uri, text });
-      run(app.db, "update chunks set embedding=? where source_id=?", pack(new Float32Array(vec)), s.id);
+    await createSpace(app, { id: "team-shop", name: "示例商城", kind: "project" });
+    await createSpace(app, { id: "private-a", name: "小王的资料", kind: "project" });
+    const put = async (spaceId: string, uri: string, text: string, vec: number[]) => {
+      const s = await upsertSource(app, { spaceId, kind: "note", uri, title: uri, text });
+      await run(app.db, "update chunks set embedding=? where source_id=?", pack(new Float32Array(vec)), s.id);
       return s.id;
     };
     // The original is close to the query; its neighbour in the same space is closer still and must stay out.
-    original = put("private-a", "refund-notes", "退款流程说明", [0.9, 0.1]);
-    sibling = put("private-a", "salary", "个人记录", [1, 0]);
-    team = put("team-shop", "orders", "订单说明", [0.2, 1]);
+    original = await put("private-a", "refund-notes", "退款流程说明", [0.9, 0.1]);
+    sibling = await put("private-a", "salary", "个人记录", [1, 0]);
+    team = await put("team-shop", "orders", "订单说明", [0.2, 1]);
     let ready!: () => void, fail!: (error: unknown) => void;
     const started = new Promise<void>((resolve, reject) => { ready = resolve; fail = reject; });
     const gate = new Promise<void>(resolve => { release = resolve; });
     fixture = withTextPostgres(async (_index, db, pg) => {
-      copyTextMainTables(app.db, db);
+      await copyTextMainTables(app.db, db);
       pgDb = db;
       // Enough other chunks, over many sources, that reading every chunk would be the planner's worst choice.
       await pg.psql(`insert into spaces(id,name,created_at,updated_at) values('filler','其他资料','now','now');
@@ -67,10 +67,10 @@ describe.skipIf(!!reason)("PostgreSQL vector search with entry originals", () =>
 
   it("ranks the original as SQLite does, and nothing else of its space", async () => {
     const sqlite = await top(app.db);
-    expect(sqlite.map(h => h.chunkId)).toEqual([chunkOf(app.db, original), chunkOf(app.db, team)]);
+    expect(sqlite.map(h => h.chunkId)).toEqual([await chunkOf(app.db, original), await chunkOf(app.db, team)]);
     const pg = await top(pgDb);
     expect(pg).toEqual(sqlite);
-    expect(pg.map(h => h.chunkId)).not.toContain(chunkOf(pgDb, sibling));
+    expect(pg.map(h => h.chunkId)).not.toContain(await chunkOf(pgDb, sibling));
   });
 
   it("reads the originals' chunks through chunks_source, without scanning all chunks", async () => {
@@ -84,7 +84,7 @@ describe.skipIf(!!reason)("PostgreSQL vector search with entry originals", () =>
     expect(statements).toHaveLength(1);
     // Twenty originals, as a team sharing a handful of documents would have.
     const ids = JSON.stringify([original, ...Array.from({ length: 19 }, (_, i) => `filler-${i * 7 + 1}`)]);
-    const plan = all<{ "QUERY PLAN": string }>(pgDb, `explain ${statements[0]}`, ids).map(r => Object.values(r)[0]).join("\n");
+    const plan = (await all<{ "QUERY PLAN": string }>(pgDb, `explain ${statements[0]}`, ids)).map(r => Object.values(r)[0]).join("\n");
     expect(plan).toMatch(/chunks_source/);
     expect(plan).not.toMatch(/Seq Scan on chunks/);
   });

@@ -44,15 +44,15 @@ it("keeps all watch cards in intake-meetings and intake-chats empty", () => {
   }
 });
 
-const apps: ReturnType<typeof testApp>[] = [];
+const apps: Awaited<ReturnType<typeof testApp>>[] = [];
 afterEach(() => {
   for (const app of apps.splice(0)) app.db.close();
 });
 
 it.each(["unknown-purpose", "constructor", "__proto__"])("unknown purpose %s uses the existing callback fallback", async (purpose) => {
-  const app = testApp();
+  const app = await testApp();
   apps.push(app);
-  const id = recordInteraction(app, {
+  const id = await recordInteraction(app, {
     messageId: "om_unknown", chatId: null, conversationId: null, runId: null,
     purpose: purpose as Interaction["purpose"], allowed: [], payload: {},
   });
@@ -62,14 +62,14 @@ it.each(["unknown-purpose", "constructor", "__proto__"])("unknown purpose %s use
     action: { tag: "button", value: { action: "unknown" } },
   });
   expect(result).toEqual({ toast: { type: "warning", content: "找不到对应的会话" } });
-  expect(getInteraction(app, id)?.status).toBe("open");
+  expect((await getInteraction(app, id))?.status).toBe("open");
 });
 
 it.each([null, "missing-thread"])("model cards without a session (%s) use the callback fallback", async (conversationId) => {
-  const app = testApp();
+  const app = await testApp();
   apps.push(app);
-  linkIdentity(app, "owner", "lark", "ou_owner", { kind: "alias" });
-  const id = recordInteraction(app, {
+  await linkIdentity(app, "owner", "lark", "ou_owner", { kind: "alias" });
+  const id = await recordInteraction(app, {
     messageId: "om_model_missing", chatId: null, conversationId, runId: null,
     purpose: "model", allowed: [], payload: {},
   });
@@ -78,7 +78,7 @@ it.each([null, "missing-thread"])("model cards without a session (%s) use the ca
     action: { tag: "button", value: { action: "model:off" } },
   });
   expect(result).toEqual({ toast: { type: "warning", content: "找不到对应的会话" } });
-  expect(getInteraction(app, id)?.status).toBe("open");
+  expect((await getInteraction(app, id))?.status).toBe("open");
 });
 
 it.each([
@@ -87,14 +87,14 @@ it.each([
   ["agent", { tag: "form", form_value: JSON.stringify({ modelText: "gpt-fast" }) }],
   ["unknown-purpose", { tag: "form", form_value: JSON.stringify({ modelText: "gpt-fast" }) }],
 ])("recognizes legacy model actions on %s cards", async (purpose, action) => {
-  const app = testApp();
+  const app = await testApp();
   apps.push(app);
-  linkIdentity(app, "owner", "lark", "ou_owner", { kind: "alias" });
-  const thread = createThread(app, {
+  await linkIdentity(app, "owner", "lark", "ou_owner", { kind: "alias" });
+  const thread = await createThread(app, {
     userId: "owner", spaceId: "personal", channel: "lark", key: "oc_model",
     settings: { model: "gpt-old" },
   });
-  const id = recordInteraction(app, {
+  const id = await recordInteraction(app, {
     messageId: "om_model_legacy", chatId: "oc_model", conversationId: thread.id, runId: null,
     purpose: purpose as Interaction["purpose"], allowed: [], payload: {},
   });
@@ -103,6 +103,6 @@ it.each([
   });
   expect(result.toast.type).toBe("success");
   expect(result.card).toBeDefined();
-  expect(findThread(app, thread.id)?.settings.model).toBe("form_value" in action ? "gpt-fast" : null);
-  expect(getInteraction(app, id)?.status).toBe("done");
+  expect((await findThread(app, thread.id))?.settings.model).toBe("form_value" in action ? "gpt-fast" : null);
+  expect((await getInteraction(app, id))?.status).toBe("done");
 });

@@ -1,3 +1,4 @@
+import { seqEach } from "../../../../src/core/seq.ts";
 import { afterEach, expect, it, vi } from "vitest";
 import { testApp, testHome, testLarkConfig } from "../../../helpers.ts";
 import { callTool } from "../../../../src/agents/tools.ts";
@@ -20,7 +21,7 @@ import { messageText } from "../../../../src/adapters/channels/lark/messages/lar
 const origin = "https://tenant.larkoffice.com";
 const doc = (name: string) => `${origin}/docx/${name}`;
 const since = "2030-01-01T00:00:00.000Z";
-const apps: ReturnType<typeof testApp>[] = [];
+const apps: Awaited<ReturnType<typeof testApp>>[] = [];
 afterEach(() => {
   vi.restoreAllMocks();
   setLarkCliForTests(null);
@@ -30,19 +31,19 @@ afterEach(() => {
   syncModules({});
 });
 
-function setup(disabled: string[] = []) {
-  const app = testApp(testHome({ modules: { disabled }, timezone: "UTC" }));
+async function setup(disabled: string[] = []) {
+  const app = await testApp(await testHome({ modules: { disabled }, timezone: "UTC" }));
   apps.push(app);
   return app;
 }
 
 it("材料导入走调用者的飞书登录，原样带入深度、归档与跳过参数", async () => {
-  const app = setup();
+  const app = await setup();
   testLarkConfig(app).appId = "cli_example";
-  const user = createUser(app, { id: "member", name: "小王" });
-  const space = createSpace(app, { id: "project-a", name: "项目 A" });
-  addMember(app, space.id, user.id, "editor");
-  storeConnection(app, { userId: user.id, provider: "lark", accountId: "member_example", accountName: user.name, scopes: scopesFor("lark", ["docs"]), accessToken: "example-token" });
+  const user = await createUser(app, { id: "member", name: "小王" });
+  const space = await createSpace(app, { id: "project-a", name: "项目 A" });
+  await addMember(app, space.id, user.id, "editor");
+  await storeConnection(app, { userId: user.id, provider: "lark", accountId: "member_example", accountName: user.name, scopes: scopesFor("lark", ["docs"]), accessToken: "example-token" });
 
   const reads: { url: string; reader?: string }[] = [];
   const content: Record<string, string> = {
@@ -67,30 +68,30 @@ it("材料导入走调用者的飞书登录，原样带入深度、归档与跳�
   expect(skip).toHaveBeenCalledWith(doc("Skipped"));
   expect(imported.related).toHaveLength(1);
   expect(imported.missing).toEqual([]);
-  expect(getSource(app, imported.id).meta).toMatchObject({ capturedBy: user.id, depth: 1 });
-  expect(getSource(app, imported.related![0]).meta).toMatchObject({ capturedBy: user.id, depth: 0 });
-  expect(sourceRoute(app, imported.id)).toMatchObject({ mode: "binding" });
+  expect((await getSource(app, imported.id)).meta).toMatchObject({ capturedBy: user.id, depth: 1 });
+  expect((await getSource(app, imported.related![0])).meta).toMatchObject({ capturedBy: user.id, depth: 0 });
+  expect(await sourceRoute(app, imported.id)).toMatchObject({ mode: "binding" });
 
   const beforeCall = vi.fn();
   const delegated = await larkActor.run({ app, userId: user.id, ruleId: "rule_example", runId: "r_example", beforeCall },
     () => importUrl(app, space.id, doc("Delegated"), { user: "owner", depth: 0 }));
   expect(beforeCall).toHaveBeenCalled();
   expect(reads.at(-1)).toEqual({ url: doc("Delegated"), reader: user.id });
-  expect(getSource(app, delegated.id).meta).toMatchObject({ capturedBy: user.id, ruleCapture: true });
+  expect((await getSource(app, delegated.id)).meta).toMatchObject({ capturedBy: user.id, ruleCapture: true });
 
   const owner = await importUrl(app, "personal", doc("Owner"), { user: "owner", depth: 0 });
   expect(reads.at(-1)).toEqual({ url: doc("Owner"), reader: undefined });
-  expect(getSource(app, owner.id).meta.capturedBy).toBe("owner");
+  expect((await getSource(app, owner.id)).meta.capturedBy).toBe("owner");
 });
 
 it("后台导入遇到本人飞书登录失效，仍按六小时节奏提醒", async () => {
-  const app = setup();
+  const app = await setup();
   app.config.notify.quietStart = 0;
   app.config.notify.quietEnd = 0;
   const minute = 60_000;
   const lastAsked = Date.now();
   const clock = vi.spyOn(Date, "now").mockReturnValue(lastAsked + 40 * minute);
-  run(app.db, "insert into kv(key,value) values('lark_relogin_asked_at', ?)", String(lastAsked));
+  await run(app.db, "insert into kv(key,value) values('lark_relogin_asked_at', ?)", String(lastAsked));
   const cli = vi.fn(async (args: string[]) => {
     if (args[0] === "auth") throw new Error("测试结束授权请求");
     return { ok: false, error: { type: "authentication", message: "token_missing" } };
@@ -108,18 +109,18 @@ it("后台导入遇到本人飞书登录失效，仍按六小时节奏提醒", a
 });
 
 it("关闭飞书后，文档地址回 400，普通网页仍走网页导入", async () => {
-  const app = setup(["lark"]);
+  const app = await setup(["lark"]);
   const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("<title>项目 A</title><p>网页正文</p>", { headers: { "content-type": "text/html" } }));
   expect(isLarkImportUrl(doc("Root"))).toBe(false);
   await expect(importUrl(app, "personal", doc("Root"), { user: "owner" })).rejects.toMatchObject({ status: 400, message: "这个地址需要启用 lark 模块" });
   expect(fetch).not.toHaveBeenCalled();
   const imported = await importUrl(app, "personal", "https://example.com/project", { user: "owner" });
-  expect(getSource(app, imported.id)).toMatchObject({ kind: "web", title: "项目 A" });
+  expect(await getSource(app, imported.id)).toMatchObject({ kind: "web", title: "项目 A" });
   expect(fetch).toHaveBeenCalledTimes(1);
 });
 
 it("关闭飞书后，匹配该地址的插件解析器仍能导入文档", async () => {
-  const app = setup(["lark"]);
+  const app = await setup(["lark"]);
   const url = doc("Export");
   const undo: (() => void)[] = [];
   const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("<p>导出正文</p>", {
@@ -138,27 +139,27 @@ it("关闭飞书后，匹配该地址的插件解析器仍能导入文档", asyn
     const result = await callTool({ app, userId: "owner", spaceId: "personal", spaces: null, actor: "agent", runId: null, tools: null }, "import_url", { url });
     expect(result).toMatchObject({ isError: false, text: expect.stringContaining("已保存材料") });
     expect(fetch).toHaveBeenCalledWith(url, expect.anything());
-    const source = findSourceByUri(app, "personal", url)!;
+    const source = (await findSourceByUri(app, "personal", url))!;
     expect(source).toMatchObject({ kind: "web", title: "项目 A 文档", meta: { parser: { id: "sample:document" } } });
-    expect(sourceText(app, source.id)).toBe("解析结果：<p>导出正文</p>");
+    expect(await sourceText(app, source.id)).toBe("解析结果：<p>导出正文</p>");
   } finally {
     for (const stop of undo) stop();
   }
 });
 
 it("近况的文档链接和人物卡正文等同原解析，关模块后正文为空", async () => {
-  const app = setup();
+  const app = await setup();
   const docUrl = doc("Plan");
-  const source = upsertSource(app, { spaceId: "personal", kind: "doc", uri: docUrl, title: "项目 A 计划", text: "示例计划" });
-  const chat = upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_example", title: "项目 A 私聊", text: "示例聊天" });
+  const source = await upsertSource(app, { spaceId: "personal", kind: "doc", uri: docUrl, title: "项目 A 计划", text: "示例计划" });
+  const chat = await upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_example", title: "项目 A 私聊", text: "示例聊天" });
   const rows = [
     { id: "om_owner", sender: "ou_owner", name: "本人", kind: "owner", msg_type: "post", content: JSON.stringify({ title: "计划", content: [[{ href: docUrl }]] }), at: "2030-01-02T03:04:00.000Z" },
     { id: "om_first", sender: "ou_member", name: "小王", kind: "user", msg_type: "text", content: JSON.stringify({ text: "收到\n我核对一下" }), at: "2030-01-02T03:05:00.000Z" },
     { id: "om_second", sender: "ou_member", name: "小王", kind: "user", msg_type: "file", content: JSON.stringify({ file_name: "结果.csv" }), at: "2030-01-02T03:06:00.000Z" },
   ];
-  run(app.db, "insert into lark_cursors(chat_id,name,kind) values('oc_example','项目 A 私聊','p2p')");
-  rows.forEach((r, i) => {
-    run(app.db, "insert into lark_messages(message_id,chat_id,sender_id,sender_name,sender_kind,msg_type,content,create_ms,source_id,line) values(?,'oc_example',?,?,?,?,?,?,?,?)",
+  await run(app.db, "insert into lark_cursors(chat_id,name,kind) values('oc_example','项目 A 私聊','p2p')");
+  await seqEach(rows, async (r, i) => {
+    await run(app.db, "insert into lark_messages(message_id,chat_id,sender_id,sender_name,sender_kind,msg_type,content,create_ms,source_id,line) values(?,'oc_example',?,?,?,?,?,?,?,?)",
       r.id, r.sender, r.name, r.kind, r.msg_type, r.content, Date.parse(r.at), chat.id, i + 1);
   });
   const lines = (text: typeof messageText) => rows.map((r, i) => {
@@ -166,11 +167,11 @@ it("近况的文档链接和人物卡正文等同原解析，关模块后正文�
     return `  - ${stamp}「项目 A 私聊」${r.name}：${text(r).replace(/\s+/g, " ")} src:${chat.id}#L${i + 1}`;
   });
 
-  expect(workFacts(app, { since }).docs).toEqual([{ id: source.id, title: "项目 A 计划", space: "personal", how: "发过链接", at: rows[0].at }]);
+  expect((await workFacts(app, { since })).docs).toEqual([{ id: source.id, title: "项目 A 计划", space: "personal", how: "发过链接", at: rows[0].at }]);
   expect((await peopleDue(app, { since, limit: 2 }))[0].lines).toEqual(lines(messageText));
 
   app.config.modules.disabled = ["lark"];
   syncModules(app.config);
-  expect(workFacts(app, { since }).docs).toEqual([]);
+  expect((await workFacts(app, { since })).docs).toEqual([]);
   expect((await peopleDue(app, { since, limit: 2 }))[0].lines).toEqual(lines(() => ""));
 });

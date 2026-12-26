@@ -19,20 +19,20 @@ export async function withTextPostgres<T>(fn: (index: PostgresTextIndex, db: Db,
     const driver = new PostgresDriver({ dir: process.env.OMEM_SQL_DRIVER_DIR!, connection: { ...pg.connection, statement_timeout: 20000 }, deadlineMillis: 30000 });
     try {
       const db = sqlDriverDb(driver), index = new PostgresTextIndex(db);
-      for (const kind of ["chunk", "page", "memory", "requirement"] as const) index.create(kind);
+      for (const kind of ["chunk", "page", "memory", "requirement"] as const) await index.create(kind);
       return await fn(index, db, pg);
     } finally { driver.close(); }
   });
 }
 /** Public/fictional experiment data only; bounded keyset copy, never a service database. */
-export function copyTextMainTables(from: Db, to: Db): void {
+export async function copyTextMainTables(from: Db, to: Db): Promise<void> {
   for (const table of ["spaces", "sources", "chunks", "pages", "memories", "req_nodes"]) {
     let after: string | number = table === "chunks" ? 0 : "";
     for (;;) {
-      const rows = all<Record<string, string | number | null>>(from, `select * from ${table} where id > ? order by id limit 200`, after);
+      const rows = await all<Record<string, string | number | null>>(from, `select * from ${table} where id > ? order by id limit 200`, after);
       if (!rows.length) break;
       const columns = Object.keys(rows[0]);
-      tx(to, () => { for (const row of rows) run(to, `insert into ${table}(${columns.join(",")}) values(${columns.map(() => "?").join(",")}) on conflict(id) do update set ${columns.filter(c => c !== "id").map(c => `${c}=excluded.${c}`).join(",")}`, ...columns.map(c => row[c])); });
+      await tx(to, async () => { for (const row of rows) await run(to, `insert into ${table}(${columns.join(",")}) values(${columns.map(() => "?").join(",")}) on conflict(id) do update set ${columns.filter(c => c !== "id").map(c => `${c}=excluded.${c}`).join(",")}`, ...columns.map(c => row[c])); });
       after = rows.at(-1)!.id!;
     }
   }
