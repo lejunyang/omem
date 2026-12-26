@@ -6,7 +6,7 @@ import { testApp } from "../../helpers.ts";
 describe("提名、核查与写作的批次上限", () => {
   it("默认值就是原来写死的数", () => {
     const d = distillLimitsSchema.parse({});
-    expect(d.writing).toEqual({ runsPerDay: distill.RUNS_PER_DAY, batch: distill.BATCH, dataBatch: distill.DATA_BATCH, pagesPerBatch: distill.BATCH });
+    expect(d.writing).toEqual({ runsPerDay: distill.RUNS_PER_DAY, batch: distill.BATCH, dataBatch: distill.DATA_BATCH, pagesPerBatch: distill.BATCH, parallel: distill.WRITING_PARALLEL });
     expect(d.backfill).toEqual({ runsPerDay: distill.BACKFILL_RUNS_PER_DAY, batch: distill.BACKFILL_BATCH });
     for (const s of distill.SCOUTS) {
       const kind = s.kind as keyof typeof d.scouts;

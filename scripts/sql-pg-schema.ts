@@ -238,6 +238,14 @@ export function writeBaseline(root: string): void {
   mkdirSync(driver, { recursive: true });
   writeFileSync(join(driver, "baseline-check.json"), JSON.stringify({ tables, functions }, null, 2) + "\n");
 }
+/** The committed files under schema/postgres/ that differ from what the generator would write now. */
+function staleFiles(root: string): string[] {
+  return Object.entries(generateBaseline(root)).filter(([name, content]) => !readFileSync(join(root, "schema/postgres", name)).equals(Buffer.from(content, "utf8"))).map(([name]) => name);
+}
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  writeBaseline(resolve(dirname(fileURLToPath(import.meta.url)), "..")); console.log("已生成 schema/postgres/ 和 drivers/postgres/baseline-check.json");
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+  if (process.argv.includes("--check")) {
+    const stale = staleFiles(root);
+    if (stale.length) { console.error(`${stale.join("、")} 过期：运行 node scripts/sql-pg-schema.ts 重新生成`); process.exitCode = 1; }
+  } else { writeBaseline(root); console.log("已生成 schema/postgres/ 和 drivers/postgres/baseline-check.json"); }
 }
