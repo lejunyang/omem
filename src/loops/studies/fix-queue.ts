@@ -4,13 +4,10 @@ import type { AppEvent } from "../../core/app.ts";
 import { all, run, withinTx, dbTurnAtFirstQuery, dbStart, dbEvent } from "../../core/db.ts";
 import { HttpError, now } from "../../core/util.ts";
 import { getItem } from "../../context/items/store.ts";
-import { requirePerm } from "../../kernel/identity/permissions.ts";
-import { canWrite } from "../../core/users.ts";
 import { codeWork } from "../coding/tasks/code-works.ts";
 import { getRun } from "../../kernel/agent/run/runs.ts";
 import { assertOwner, findings, markFixedByChange, type Finding } from "./store.ts";
-import { studyScope } from "./scope.ts";
-import { queueFindingFix } from "./fix.ts";
+import { queueFindingFix, requireFixScope } from "./fix.ts";
 
 /**
  * The study's own fix queue (docs/v2/loops/studies.md “交给改”): the owner (on the page, or through the
@@ -25,11 +22,7 @@ const settled = (f: Finding) => ["rejected", "duplicate"].includes(f.state) || !
 
 export async function queueFixes(app: App, itemId: string, ids: string[], note: string | undefined, user: string) {
   await assertOwner(app, itemId, user);
-  if (!await canWrite(app, user, (await getItem(app, itemId)).spaceId)) throw new HttpError(403, "事项空间不可写");
-  const scope = await studyScope(app, itemId);
-  if (!scope.allowCode) throw new HttpError(409, "先在研究范围里打开可以改代码");
-  if (!scope.repos.length) throw new HttpError(409, "先在研究范围里登记仓库");
-  for (const repo of scope.repos) await requirePerm(app, user, "code.delegate", repo.id);
+  await requireFixScope(app, itemId);
   const rows = await findings(app, itemId), at = now();
   const byId = new Map(rows.map(f => [f.id, f]));
   const picked = [...new Set(ids)].map(id => {
