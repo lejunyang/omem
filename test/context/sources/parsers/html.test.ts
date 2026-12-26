@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { htmlToMarkdown } from "../../../src/context/sources/html.ts";
+import { htmlToMarkdown } from "../../../../src/context/sources/html.ts";
 
 describe("平台导入的 HTML", () => {
   it("保留损坏的字符引用，其他文字照常解码", () => {
