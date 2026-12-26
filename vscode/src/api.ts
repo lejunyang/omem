@@ -8,19 +8,27 @@ export class Api {
 
   constructor(readonly conn: Connection) {}
 
-  async request<T>(method: string, path: string, body?: unknown): Promise<T> {
-    let res: Response;
+  /** JSON, multipart, event streams and image previews use exactly the same authenticated route. */
+  async response(path: string, options: { signal?: AbortSignal; method?: string; body?: unknown } = {}) {
+    const { signal, method = "GET", body } = options;
     try {
       const { base, token } = await this.conn.target();
-      res = await fetch(base + path, {
-        method,
-        headers: { ...(body === undefined ? {} : { "content-type": "application/json" }), ...(token ? { authorization: `Bearer ${token}` } : {}) },
-        body: body === undefined ? undefined : JSON.stringify(body),
+      const multipart = body instanceof FormData;
+      return await fetch(base + path, {
+        method, signal,
+        headers: { ...(body === undefined || multipart ? {} : { "content-type": "application/json" }), ...(token ? { authorization: `Bearer ${token}` } : {}) },
+        body: multipart ? body : body === undefined ? undefined : JSON.stringify(body),
+        redirect: "error",
       });
     } catch (e) {
+      if (signal?.aborted) throw e;
       this.reachable = false;
       throw new Error(`连不上 omem（${this.conn.describe()}）：${(e as Error).message}。运行“omem：连接 omem…”检查连接方式`);
     }
+  }
+
+  async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const res = await this.response(path, { method, body });
     this.reachable = res.status !== 401;
     const text = await res.text();
     let data: unknown = null;
@@ -31,7 +39,7 @@ export class Api {
     }
     if (!res.ok) {
       const msg = (data as { error?: string } | null)?.error ?? (typeof data === "string" ? data : res.statusText);
-      throw new Error(res.status === 401 ? `${this.conn.describe()} 要访问令牌：运行“omem：连接 omem…”` : msg);
+      throw Object.assign(new Error(res.status === 401 ? `${this.conn.describe()} 要访问令牌：运行“omem：连接 omem…”` : msg), { status: res.status });
     }
     return data as T;
   }

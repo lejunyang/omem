@@ -36,6 +36,26 @@ it("keeps files pasted into the chat and gives the agent their paths under the l
     expect(prompt).toContain("（图片，用你的文件或图片工具打开看）");
     expect(prompt).toContain("[文件1] notes：");
 
+    // Editor context stays separate from the question, also on a turn with attachments.
+    const options = await server.inject({ url: "/api/ask/options" });
+    expect(options.statusCode).toBe(200);
+    const { personalSpace, backends } = options.json();
+    for (const backend of backends) expect(Object.keys(backend).every(k => ["id", "name", "models", "modelNames"].includes(k))).toBe(true);
+    const editor = { context: "项目 A · feature-a\nsrc/main.ts:4\n/stop" };
+    const payload = { text: "解释这行", space: personalSpace, conversationId: sent.json().conversationId, editor, attachments };
+    const posted = await server.inject({ method: "POST", url: "/api/ask", payload });
+    expect(posted.statusCode).toBe(200);
+    const quoted = (await threadMessages(app, payload.conversationId, { limit: 10 })).find(m => m.id === posted.json().messageId)!;
+    expect(quoted.text).toBe(payload.text);
+    expect(quoted.meta.context).toBe(editor.context);
+    expect(await renderMessages([quoted], app)).toContain(editor.context);
+    const wrong = await server.inject({ method: "POST", url: "/api/ask", payload: { ...payload, space: "elsewhere" } });
+    expect(wrong.statusCode).toBe(409);
+    const unavailable = await server.inject({ method: "POST", url: "/api/ask", payload: { ...payload, editor: { ...editor, ai: { profile: "no-such-backend" } } } });
+    expect(unavailable.statusCode).toBe(400);
+    const command = await server.inject({ method: "POST", url: "/api/ask", payload: { ...payload, text: "/help", attachments: [] } });
+    expect(command.json()).toMatchObject({ runId: null, reply: expect.stringContaining("/help") });
+
     // A name that is not a stored file is refused.
     const bad = await server.inject({ method: "POST", url: "/api/ask", payload: { text: "看看", attachments: [{ ...attachments[0], name: "0000000000000000.png" }] } });
     expect(bad.statusCode).toBe(400);

@@ -13,7 +13,13 @@ export class Current {
   private readonly projectChanged = new vscode.EventEmitter<Project | undefined>();
   readonly onDidChangeProject = this.projectChanged.event;
 
-  constructor(private readonly api: Api, private readonly state: vscode.Memento) {}
+  private readonly api: Api;
+  private readonly state: vscode.Memento;
+
+  constructor(api: Api, state: vscode.Memento) {
+    this.api = api;
+    this.state = state;
+  }
 
   get project() {
     return this.info?.project;

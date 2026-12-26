@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { createHash } from "node:crypto";
 import type { Api, Folder, RunAt, Space } from "./api";
 
 export type Project = {
@@ -8,6 +9,7 @@ export type Project = {
   user: string;
   /** Only the work checked out here belongs in the editor context, never an unrelated review opened from the list. */
   checkout?: RunAt;
+  branch?: string;
   manual: boolean;
 };
 
@@ -45,16 +47,20 @@ export async function identify(api: Api, state: vscode.Memento, folder?: vscode.
     api.get<Space[]>("/api/spaces"),
     path ? api.get<{ runs: RunAt[] }>(`/api/code-runs/at?folder=${encodeURIComponent(path)}`).catch(() => null) : null,
   ]);
-  const binding = JSON.stringify([api.conn.mode, api.conn.server, api.conn.peer, user, folder?.uri.toString()]);
+  // Keep connection details and local paths out of the workspace storage keys.
+  const scope = JSON.stringify([api.conn.mode, api.conn.server, api.conn.peer, user, folder?.uri.toString()]);
+  const binding = "omem.project:" + createHash("sha256").update(scope).digest("hex");
   const repos = spaces.filter((s) => s.kind === "repo");
   const checkout = at?.runs[0];
   const folders = checkout ? await api.get<{ folders: Folder[] }>(`/api/runs/${checkout.id}/folders`).then((r) => r.folders).catch(() => []) : [];
-  const exact = path && folders.find((f) => norm(f.path) === norm(path));
-  const auto = repos.find((s) => s.id === (exact ? exact.space : checkout?.space)) ?? (path ? enclosingSpace(repos, path) : undefined);
+  const exact = path ? folders.find((f) => norm(f.path) === norm(path)) : undefined;
+  const byPath = path ? enclosingSpace(repos, path) : undefined;
+  const auto = repos.find(s => s.id === exact?.space) ?? byPath ?? repos.find(s => s.id === checkout?.space);
   const space = auto ?? repos.find((s) => s.id === state.get(binding));
   const key = JSON.stringify([binding, space?.id]);
-  const project: Project = { key, user, folder, space, manual: !auto, checkout: auto && checkout };
-  return { project, folders, binding, repos };
+  const matched = checkout && space && (checkout.space === space.id || folders.some(f => f.space === space.id));
+  const project: Project = { key, user, folder, space, manual: !auto, checkout: matched ? checkout : undefined, branch: exact?.branch ?? undefined };
+  return { project, folders: matched ? folders : [], binding, repos };
 }
 
 /** Relative to this workspace root only, including for a remote editor. */

@@ -27,7 +27,7 @@ const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd,
 
 mkdirSync(home, { recursive: true });
 writeFileSync(join(home, "config.json"), JSON.stringify({
-  agents: { default: "fake", restartHold: { enabled: false }, autoAdvance: { preCheck: false }, profiles: [{ id: "fake", name: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread" }, idleTimeoutMs: 60000 }] },
+  agents: { default: "fake", restartHold: { enabled: false }, autoAdvance: { preCheck: false }, profiles: [{ id: "fake", name: "示例后端", model: "m1", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_LEGACY: "1", FAKE_DELAY: "600" }, idleTimeoutMs: 60000 }] },
 }));
 
 const app = await testApp(home);

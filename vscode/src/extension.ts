@@ -2,6 +2,7 @@ import * as vscode from "vscode";
 import { Api, type Folder, type Run } from "./api";
 import { askSshHost, connect, Status } from "./connect";
 import { Connection } from "./connection";
+import { ChatView } from "./chat-view";
 import { activeFolder } from "./project";
 import { Current } from "./current";
 import { ChangedFiles } from "./changes";
@@ -23,6 +24,7 @@ export async function activate(context: vscode.ExtensionContext) {
   const status = new Status(api);
   const fail = (e: unknown) => void vscode.window.showErrorMessage(`omem：${(e as Error).message}`);
   const current = new Current(api, context.workspaceState);
+  const chat = new ChatView(api, current, context);
   const bench = new Workbench(api, current);
   const runs = new Runs(api, current);
   const changed = new ChangedFiles();
@@ -66,6 +68,8 @@ export async function activate(context: vscode.ExtensionContext) {
 
   context.subscriptions.push(
     status,
+    chat,
+    vscode.window.registerWebviewViewProvider("omem.chat", chat),
     bench,
     progress,
     vscode.window.registerTreeDataProvider("omem.runs", runs),
@@ -100,7 +104,23 @@ export async function activate(context: vscode.ExtensionContext) {
   };
   cmd("omem.connect", async () => {
     await connect(api, status);
-    await reconnect();
+    await reconnect(true);
+  });
+  const showWork = async (view = "omem.runs") => {
+    await vscode.commands.executeCommand("setContext", "omem.inWork", true);
+    runs.refresh();
+    await vscode.commands.executeCommand(view + ".focus");
+  };
+  cmd("omem.showWork", () => showWork());
+  cmd("omem.showChat", () => chat.show());
+  cmd("omem.newChat", async () => { await chat.show(); await chat.session?.open(); });
+  cmd("omem.history", async () => { await chat.show(); await chat.history(); });
+  cmd("omem.addSelection", () => chat.addSelection());
+  cmd("omem.addFile", async (uri?: vscode.Uri, selected?: vscode.Uri[]) => {
+    const file = uri ?? vscode.window.activeTextEditor?.document.uri;
+    if (!file) return;
+    await chat.show();
+    await chat.addFiles(selected?.length ? selected : [file]);
   });
   cmd("omem.project", () => current.choose());
   cmd("omem.refresh", () => reconnect(true));
@@ -114,7 +134,7 @@ export async function activate(context: vscode.ExtensionContext) {
     const id = runOf(arg);
     if (!id) return;
     await current.select(id);
-    await vscode.commands.executeCommand("omem.review.focus");
+    await showWork("omem.review");
   });
   cmd("omem.openRunFolder", async (arg) => {
     const id = runOf(arg);
@@ -235,11 +255,12 @@ export async function activate(context: vscode.ExtensionContext) {
     if (!run) return;
     runs.refresh();
     await current.select(run.id);
+    await showWork();
     await started(run, "已交办");
   });
 
   await reconnect();
-  return { api, status, current, bench, runs, delegate, tasks, changed, design };
+  return { api, status, current, chat, bench, runs, delegate, tasks, changed, design };
 }
 
 export function deactivate() {}

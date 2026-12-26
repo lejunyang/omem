@@ -75,11 +75,16 @@ export { addMessage, conversationMessages, ensureConversation } from "./session/
  * Ask the assistant (web, CLI, tests). Goes through the same inbox as chat
  * channels: commands, thread resolution, burst merging, per-thread lanes.
  */
-export async function ask(app: App, input: { text: string; ownerText?: boolean; spaceId?: string; conversationId?: string; itemId?: string; channel?: string; externalId?: string; userId: string; meta?: Record<string, unknown> }) {
+export async function ask(app: App, input: {
+  text: string; ownerText?: boolean; spaceId?: string; conversationId?: string; itemId?: string;
+  channel?: string; externalId?: string; userId: string; meta?: Record<string, unknown>;
+  editor?: { context: string; ai?: import("./prompt/ai-spec.ts").AiPick };
+}) {
   const r = await receive(app, {
     userId: input.userId,
     text: input.text,
     ownerText: input.ownerText,
+    ...(input.editor ? { context: input.editor.context, contextLabel: "编辑器里", requestedAi: input.editor.ai } : {}),
     itemId: input.itemId,
     ...(input.meta ? { meta: input.meta } : {}),
     spaceId: input.spaceId,

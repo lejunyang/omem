@@ -39,6 +39,8 @@ export type Inbound = Partial<ThreadAddress> & {
   /** What was being discussed around the message (group lines before an @mention). */
   context?: string;
   contextLabel?: string;
+  /** An explicit choice from an authenticated chat client. Validated like a typed AI command. */
+  requestedAi?: CommandTask["turnAi"];
   /** Channel message id, so later replies can land in the right place (topic). */
   externalMessageId?: string;
   /** Sender in the originating bot's app, resolved by the Feishu adapter. */
@@ -244,6 +246,15 @@ export async function receive(app: App, inb: Inbound, selected?: CommandTask): P
     }
   }
 
+  if (inb.requestedAi && !turnAi && !inb.asker && !inb.speaker && thread.userId === userId && thread.channel === "web") {
+    const { checkCommandPick } = await import("../backends/ai-command.ts");
+    try {
+      await checkCommandPick(app, thread, userId, inb.requestedAi, false);
+    } catch (e) {
+      throw new HttpError(400, (e as Error).message);
+    }
+    turnAi = inb.requestedAi;
+  }
   const meta: Record<string, unknown> = { ...ownerOrigin, ...inb.meta, ...(inb.itemId ? { itemId: inb.itemId } : {}), ...(userId === OWNER ? {} : { userId }) };
   if (inb.fromAsk) meta.fromAsk = true;
   if (inb.context) {

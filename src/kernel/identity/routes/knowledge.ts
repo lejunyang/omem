@@ -77,6 +77,7 @@ export const knowledgeRoutes: Record<string, RouteRule> = {
   "POST /api/browser/context": cap("search.use", "list"),
 
   // asking and conversations (one's own)
+  "GET /api/ask/options": cap("ask.send", "global"),
   "POST /api/ask": cap("ask.send", "global"),
   "POST /api/ask/attachments": cap("ask.send", "global"),
   // voice (core/voice.ts): one's own conversations; tools run in the spaces the user can read
