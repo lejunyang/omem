@@ -8,11 +8,11 @@ import { createRun, getRun, setRunOutput } from "../../../../src/kernel/agent/ru
 import { callTool, type ToolContext } from "../../../../src/agents/tools.ts";
 import { dropWorktreeSpace, indexWorktree, setIndexSliceForTests, sweepWorktreeSpaces, worktreeSpaceId, worktreeSpacesOf, type WorktreeRef } from "../../../../src/loops/coding/branch/worktree-index.ts";
 import { expireOverlays } from "../../../../src/context/sources/code/code-index.ts";
-import { one, run as sql } from "../../../../src/core/db.ts";
+import { dbBegun, dbTurn, one, run as sql } from "../../../../src/core/db.ts";
 import { createSpace, findSpace, listSpaces } from "../../../../src/core/spaces.ts";
 import { search } from "../../../../src/context/search/search.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
-import { testApp, until } from "../../../helpers.ts";
+import { testApp } from "../../../helpers.ts";
 
 const app = await testApp();
 afterAll(() => app.db.close());
@@ -216,9 +216,9 @@ describe("delegated coding across repositories", () => {
     expect(await count()).toBe(6);
     setIndexSliceForTests(0);
     try {
-      const done = dropWorktreeSpace(app, space);
+      const done = dbTurn(() => dropWorktreeSpace(app, space));
+      await dbBegun();
       // The space is no longer the run's index, its rows go later.
-      await until(async () => !(await worktreeSpacesOf(app, a.id)).length);
       expect(await findSpace(app, space)).not.toBeNull();
       expect(await worktreeSpacesOf(app, a.id)).toEqual([]);
       await Promise.all([done, dropWorktreeSpace(app, space)]);
