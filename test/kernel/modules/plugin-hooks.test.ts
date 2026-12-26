@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FastifyInstance } from "fastify";
 import type { App } from "../../../src/core/app.ts";
-import { all, one, run } from "../../../src/core/db.ts";
+import { all, inTx, one, run } from "../../../src/core/db.ts";
 import { createApiToken, createUser } from "../../../src/core/users.ts";
 import { closeVault } from "../../../src/kernel/identity/vault.ts";
 import { auditLog } from "../../../src/kernel/identity/permissions.ts";
@@ -252,7 +252,7 @@ describe("插件回调收件箱", () => {
 
   it("自定应答在提交后拿到判定状态；默认冲突返回 409，哈希比较原始正文", async () => {
     const accept = vi.fn<NonNullable<PluginHook["accept"]>>(async (_req, state) => {
-      expect(app.db.isTransaction).toBe(false);
+      expect(inTx(app.db)).toBe(false);
       expect(await delivery(state.deliveryId)).toBeDefined();
       return state.conflict ? { status: 422, body: "不同的正文" } : { status: 202, body: state };
     });

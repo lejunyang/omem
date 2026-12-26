@@ -152,8 +152,8 @@ export function mysqlTranslation(sql: string, known: Map<string,TableShape>): Tr
     }
     if (name==="as") {
       if (w(i+1)==="text") p[i+1].text="char";
-      if (w(i+1)==="integer") p[i+1].text="signed";
-      if (w(i+1)==="real") p[i+1].text="double";
+      if (["integer","bigint"].includes(w(i+1))) p[i+1].text="signed";
+      if (["real","numeric"].includes(w(i+1))) p[i+1].text="double";
     }
     if (token.text==="==") token.text="=";
     if (token.text==="+" && ["=","(",",","!=","<>"].includes(p[i-1]?.text)) token.text="";
@@ -193,6 +193,11 @@ export function mysqlTranslation(sql: string, known: Map<string,TableShape>): Tr
     }
     const [x,y]=a;
     const alias=namesAt.get(p[i]);
+    // MySQL 的 / 先按小数位舍入，转整数又会四舍五入。整段除法取整直接用 DIV，保留跨日边界。
+    if (fn==="cast" && args[0].at(-1)?.text==="signed" && args[0].at(-4)?.text==="/" &&
+        args[0][0].text==="(" && closing(args[0],0)===args[0].length-5 && /^\d+$/.test(args[0].at(-3)!.text)) {
+      args[0].at(-4)!.text=" div ";
+    }
     if (fn==="pragma_table_info") {
       replace(i,end,`lateral (${catalogue(x)})`+(p[end+1] ? "" : " as pragma_table_info")); continue;
     }
@@ -311,7 +316,7 @@ export function mysqlTranslation(sql: string, known: Map<string,TableShape>): Tr
     const l=render(p.slice(left,last+1)), r=render(p.slice(right,end+1));
     let value: string | undefined;
     const compare=(l:string,r:string)=>sign==="not-equal" ? `not (${l}<=>${r})` : `${l} ${sign} ${r}`;
-    if (jl || jr) {
+    if ((jl || jr) && p[end+1]?.text!=="||" && p[left-1]?.text!=="||") {
       const j=(jl??jr)!, arg=jl?r:l, col=jl?rightCol:leftCol;
       const other=jl?p[right]:p[last], val=jl?l:r;
       const test=(x:string,y:string)=>jl ? compare(x,y):compare(y,x);
