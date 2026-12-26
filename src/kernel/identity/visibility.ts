@@ -2,6 +2,7 @@ import { capabilityAccess, spacesWithCapability, type Capability } from "./capab
 import type { App } from "../../core/app.ts";
 import { all, one, run, dbTurn } from "../../core/db.ts";
 import { HttpError, json, now } from "../../core/util.ts";
+import { seqEvery } from "../../core/seq.ts";
 import { findSpace } from "../../core/spaces.ts";
 import { can, hasAllSpaces, isOwner, spacePredicate, spacesWith } from "./permissions.ts";
 import { docAccessOf } from "./visibility/doc-access.ts";
@@ -90,36 +91,55 @@ async function feishuAllowsSql(app: App, userId: string) {
   params: [Number(await hasFeishuIdentity(app, userId)), userId, new Date(Date.now() - DAY_MS).toISOString()] };
 }
 
-/** Only sources with known access. The caller must also check the space capability.
- * Selecting from this query before LIMIT keeps inaccessible sources out of counts and entire batches. */
-export async function readableSourceQuery(app: App, userId: string, spaceId?: string, ids?: string[], details = false) {
-  const restricted = await restrictedSourceFilter(app, userId);
-  const feishu = await feishuAllowsSql(app, userId);
+/** Only sources with known access. A joint read also checks both readers' space capabilities.
+ * A single reader's space scope is checked by the caller. Select before LIMIT to get accurate counts. */
+export async function readableSourceQuery(app: App, userId: string | readonly string[], spaceId?: string, ids?: string[], details = false) {
+  const readers = typeof userId === "string" ? [userId] : userId;
+  const checks: { sql: string; params: (string | number)[] }[] = [];
+  for (const reader of readers) {
+    checks.push(await restrictedSourceFilter(app, reader));
+    if (readers.length > 1) {
+      checks.push(spacePredicate(await spacesWithCapability(app, reader, "sources.view"), "sources.space_id"));
+      // As in originalLimits, the owner need not have a separate cached Feishu answer.
+      if (await isOwner(app, reader)) continue;
+    }
+    checks.push(await feishuAllowsSql(app, reader));
+  }
   const columns = details ? "sources.id, sources.space_id, sources.title, sources.kind, sources.uri" : "sources.id";
   const sql = `select ${columns} from sources join spaces on spaces.id=sources.space_id
-    where ${ids ? "sources.id in (select value from json_each(?)) and " : ""}${restricted.sql}
-    ${spaceId ? "and sources.space_id=?" : ""} ${spaceId || details ? "and sources.deleted_at is null" : ""}
-    and ${feishu.sql}`;
-  return { sql, params: [...(ids ? [JSON.stringify(ids)] : []), ...restricted.params, ...(spaceId ? [spaceId] : []), ...feishu.params] };
+    where ${ids ? "sources.id in (select value from json_each(?)) and " : ""}${checks.map(c => c.sql).join(" and ") || "1=0"}
+    ${spaceId ? "and sources.space_id=?" : ""} ${spaceId || details ? "and sources.deleted_at is null" : ""}`;
+  return { sql, params: [...(ids ? [JSON.stringify(ids)] : []), ...checks.flatMap(c => c.params), ...(spaceId ? [spaceId] : [])] };
 }
 
 export type SourceSummary = Pick<Row, "id" | "space_id" | "kind" | "uri"> & { title: string };
 
 /** A report can take the matching titles in the same indexed lookup as the permission check. */
-export async function readableSourceIds(app: App, userId: string, ids: string[], spaceId?: string, details?: Map<string, SourceSummary>) {
+export async function readableSourceIds(app: App, userId: string | readonly string[], ids: string[], spaceId?: string, details?: Map<string, SourceSummary>) {
   const q = await readableSourceQuery(app, userId, spaceId, ids, !!details);
   const rows = await all<SourceSummary>(app.db, q.sql, ...q.params);
   if (details) for (const row of rows) details.set(row.id, row);
   return new Set(rows.map(r => r.id));
 }
 
-/** Hidden IDs for a space's catalog and annotation queue, without checking individual rows. */
-export async function hiddenSourceIds(app: App, userId: string, spaceId: string) {
+async function hiddenSourceFilter(app: App, readers: readonly string[], spaceId: string) {
+  if (readers.length !== 1) {
+    const q = await readableSourceQuery(app, readers, spaceId);
+    return { sql: `deleted_at is null and id not in (${q.sql})`, params: q.params, manages: false };
+  }
+  const [userId] = readers;
   const own = await privateFilter(app, userId, "sources");
   const manages = await can(app, userId, "space.manage", spaceId);
-  const hidden = await all<{ id: string }>(app.db, `select id from sources where space_id=? and (not ${own.sql}${manages ? "" : ` or visibility='restricted'
-    and not exists(select 1 from source_viewers v where v.user_id=? and v.source_id=sources.id)`})`, spaceId, ...own.params, ...(manages ? [] : [userId]));
-  return manages && !hidden.length ? undefined : new Set(hidden.map(s => s.id));
+  const sql = `(not ${own.sql}${manages ? "" : ` or visibility='restricted'
+    and not exists(select 1 from source_viewers v where v.user_id=? and v.source_id=sources.id)`})`;
+  return { sql, params: [...own.params, ...(manages ? [] : [userId])], manages };
+}
+
+/** Hidden IDs for a space's catalog and annotation queue, without checking individual rows. */
+export async function hiddenSourceIds(app: App, userId: string | readonly string[], spaceId: string) {
+  const filter = await hiddenSourceFilter(app, typeof userId === "string" ? [userId] : userId, spaceId);
+  const hidden = await all<{ id: string }>(app.db, `select id from sources where space_id=? and ${filter.sql}`, spaceId, ...filter.params);
+  return filter.manages && !hidden.length ? undefined : new Set(hidden.map(s => s.id));
 }
 
 /** Not to be sent elsewhere (another server, a share link): restricted, 仅私下, or under the Feishu access check. */
@@ -235,13 +255,18 @@ export async function askFeishuAbout(app: App, userId: string, sourceId: string)
  * `entrySpaceId` (a live share entry's target, given by sources/shared/access.ts only), the space
  * checked is that one; Feishu is still asked about the original with the reader's own connection.
  */
-export async function sourceReadable(app: App, userId: string, sourceId: string, entrySpaceId?: string): Promise<boolean> {
-  const v = entrySpaceId === undefined ? await sourceVisible(app, userId, sourceId) : await sourceVisibleViaEntry(app, userId, sourceId, entrySpaceId);
-  if (v !== "check") return v;
-  return askFeishu(app, userId, (await rowOf(app, sourceId))!);
+export async function sourceReadable(app: App, userId: string | readonly string[], sourceId: string, entrySpaceId?: string): Promise<boolean> {
+  const readers = typeof userId === "string" ? [userId] : userId;
+  if (!readers.length) return false;
+  return seqEvery(readers, async reader => {
+    const v = entrySpaceId === undefined ? await sourceVisible(app, reader, sourceId) : await sourceVisibleViaEntry(app, reader, sourceId, entrySpaceId);
+    if (v !== "check") return v;
+    // A joint read must not ask the platform on another person's behalf.
+    return readers.length === 1 && askFeishu(app, reader, (await rowOf(app, sourceId))!);
+  });
 }
 
-export async function requireReadable(app: App, userId: string, sourceId: string) {
+export async function requireReadable(app: App, userId: string | readonly string[], sourceId: string) {
   if (!(await sourceReadable(app, userId, sourceId))) throw new HttpError(403, "这份材料只对部分人开放（受限，或要你在飞书里有阅读权限）");
 }
 
@@ -260,9 +285,9 @@ async function hitVisible(app: App, userId: string, sourceId: string, entryOf?: 
 
 /**
  * Search hits as this person may see them: restricted and 仅私下 ones they may not see dropped; Feishu documents
- * whose access is not known yet keep their title, without the text (and are checked in the background).
+ * whose access is not known yet keep their title and are checked in the background unless knownOnly is set.
  */
-export async function visibleHits<H extends { id?: string; sourceId?: string; snippet: string; type?: string; spaceId?: string }>(app: App, userId: string, found: H[], entryOf?: EntryOf): Promise<H[]> {
+export async function visibleHits<H extends { id?: string; sourceId?: string; snippet: string; type?: string; spaceId?: string }>(app: App, userId: string, found: H[], entryOf?: EntryOf, knownOnly = false): Promise<H[]> {
   const hits = await withoutPrivate(app, userId, found, async id => !!await entryOf?.(id));
   if (await hasAllSpaces(app, userId)) return hits;
   const access = await capabilityAccess(app, userId);
@@ -277,7 +302,7 @@ export async function visibleHits<H extends { id?: string; sourceId?: string; sn
     }
     const { v, entry } = await hitVisible(app, userId, sourceId, entryOf);
     if (v === true) out.push(h);
-    else if (v === "check") {
+    else if (v === "check" && !knownOnly) {
       // The title only until Feishu answers: no heading either (it is body text), and `access` keeps a later view
       // (search/present.ts) from reading the text again by the chunk id.
       out.push({ ...h, snippet: "（要先核对你在飞书里对这篇文档的阅读权限，读它时会核对）", access: "check", ...("path" in h ? { path: "" } : {}) });
@@ -288,12 +313,15 @@ export async function visibleHits<H extends { id?: string; sourceId?: string; sn
 }
 
 /** For search (SearchOptions.visible): whether a source may be shown at all; one to check is shown by title. None for unrestricted access. */
-export async function hitFilter(app: App, userId: string, entryOf?: EntryOf) {
+export async function hitFilter(app: App, userId: string, entryOf?: EntryOf, knownOnly = false) {
   if (await hasAllSpaces(app, userId)) {
     const hidden = await hiddenPrivate(app, userId, "source");
     return hidden.size ? async (sourceId: string) => !hidden.has(sourceId) || !!await entryOf?.(sourceId) : undefined;
   }
-  return async (sourceId: string) => (await hitVisible(app, userId, sourceId, entryOf)).v !== false;
+  return async (sourceId: string) => {
+    const { v } = await hitVisible(app, userId, sourceId, entryOf);
+    return v === true || (!knownOnly && v === "check");
+  };
 }
 
 /** Restricted by hand, or kept 仅私下 (not the Feishu access check, which only decides who reads the text). */
