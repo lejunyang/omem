@@ -210,6 +210,20 @@ describe("by: person", () => {
     expect(await s("b")).toMatchObject({ state: "done", by: "person:xw" });
     expect((await lastLog(app, item.id, "b")).note).toBe("小王补录：上周就联调过了");
   });
+  it("新一轮等事项主人同意时，指定的人不能用补录放行", async () => {
+    const { app, item, s } = await setup();
+    await saveFlow(app, YAML.stringify({ id: "team", name: "团队交付", repeat: { from: "a", every: "done", auto: 0 },
+      stages: [{ id: "a", name: "联调", by: { person: "小王" } }, { id: "b", name: "核对", by: "wait", needs: [] }] }), "user");
+    await startFlow(app, item.id, "team", owner);
+    await ownerAction(app, item.id, "a", "done", "联调通过", "xw");
+    await ownerAction(app, item.id, "b", "done", "已核对", "owner");
+    const card = (await s("a")).askId!;
+    await expect(recordStage(app, item.id, "a", "上周已联调", [], "xw")).rejects.toThrow("事项本人");
+    expect((await getAsk(app, card)).status).toBe("pending");
+    expect((await s("b")).state).toBe("pending");
+    await answerAsk(app, card, { choice: 0, by: "owner" });
+    expect(await s("a")).toMatchObject({ state: "doing", assignee: "xw" });
+  });
 });
 
 describe("gate: person", () => {
