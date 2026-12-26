@@ -5,7 +5,7 @@ import { answerAsk, getAsk } from "../../../../src/kernel/asks/asks.ts";
 import { behindLanding, confirmBranchRun, landingBranch } from "../../../../src/loops/coding/branch/code-branch.ts";
 import { askConfirm } from "../../../../src/loops/coding/review/review-chain.ts";
 import { createRun, getRun, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
-import { run as sql } from "../../../../src/core/db.ts";
+import { run as sql, all } from "../../../../src/core/db.ts";
 import { git } from "../../../../src/core/git.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import type { WorktreeRef } from "../../../../src/loops/coding/branch/worktree-index.ts";
@@ -78,9 +78,9 @@ describe("没有 origin 的仓库：接着已有分支做的交办确认", () =>
     expect((await getRun(app, carry.id)).output.appliedAt).toBeUndefined();
     expect(sh("rev-parse", "main")).toBe(before);
     // A Git round that only merges main in; when it is clean and checks pass the card comes again.
-    const queued = app.db.prepare("select input from runs where kind='code' and json_extract(input,'$.continueFrom') = ?").all(carry.id) as { input: string }[];
+    const queued = await all<{ input: string }>(app.db, "select input from runs where kind='code' and json_extract(input,'$.continueFrom') = ?", carry.id);
     expect(queued.map((r) => JSON.parse(r.input))).toEqual([expect.objectContaining({ syncOnly: true })]);
-    expect(app.db.prepare("select title from notifications").all()).toContainEqual({ title: "先同步再确认：退款改造：合入 main" });
+    expect(await all(app.db, "select title from notifications")).toContainEqual({ title: "先同步再确认：退款改造：合入 main" });
     // The card that was clicked says it did not push, and why.
     expect((await getAsk(app, ask.id)).result).toMatch(/还没推送：main 上有这次交办之外的新提交/);
   });
@@ -94,6 +94,6 @@ describe("没有 origin 的仓库：接着已有分支做的交办确认", () =>
     expect(ask.question).toContain("确认后不推送：project-a 没有 origin，留在本地分支 feat/refund");
     await answerAsk(app, ask.id, { by: "owner", choice: 0 });
     expect((await getAsk(app, ask.id)).result).toContain("没有 origin，只在本地");
-    expect(app.db.prepare("select json_extract(context, '$.urgency') urgency from notifications where title like '已确认并推送：%'").all()).toEqual([{ urgency: "silent" }]);
+    expect(await all(app.db, "select json_extract(context, '$.urgency') urgency from notifications where title like '已确认并推送：%'")).toEqual([{ urgency: "silent" }]);
   });
 });

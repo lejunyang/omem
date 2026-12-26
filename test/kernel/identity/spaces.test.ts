@@ -12,6 +12,7 @@ import { importText, syncDirectorySpace } from "../../../src/context/sources/imp
 import { testApp } from "../../helpers.ts";
 import { pageContext, writePage } from "../../../src/context/wiki/store.ts";
 import { closeReadProcess } from "../../../src/context/search/read-process.ts";
+import { run, one } from "../../../src/core/db.ts";
 
 // The file is synchronous database work start to finish: without a turn of the event loop between cases the
 // worker cannot send or receive its reports, and after a minute vitest counts that as an error.
@@ -122,13 +123,13 @@ it("still prunes files deleted from a repo that were imported before ownership w
   execFileSync("git", ["-C", legacyRepo, "-c", "user.name=T", "-c", "user.email=t@e.c", "commit", "-qm", "i"]);
   expect((await callTool(ctx, "connect_repository", { repository: legacyRepo, id: "legacy" })).isError).toBe(false);
   // Simulate rows written by older versions: no directoryRoot in meta.
-  app.db.prepare("update sources set meta='{}' where space_id='legacy'").run();
+  await run(app.db, "update sources set meta='{}' where space_id='legacy'");
   rmSync(join(legacyRepo, "gone.ts"));
   const report = await syncDirectorySpace(app, "legacy", undefined, "owner");
   expect(report.removed).toBe(1);
   const left = (await listSources(app, { spaceId: "legacy" })).sources;
   expect(left.map((s) => s.uri)).toEqual(["keep.ts"]);
-  expect(JSON.parse(app.db.prepare("select meta from sources where space_id='legacy' and uri='keep.ts'").get()!.meta as string).directoryRoot).toBe(realpathSync(legacyRepo));
+  expect(JSON.parse((await one(app.db, "select meta from sources where space_id='legacy' and uri='keep.ts'"))!.meta as string).directoryRoot).toBe(realpathSync(legacyRepo));
 });
 
 it("checks out submodules of cloned repositories one by one, indexes their files and reports the ones it cannot fetch", async () => {

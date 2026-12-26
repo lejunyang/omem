@@ -7,6 +7,7 @@ import { runClass } from "../../../../src/kernel/agent/run/run-classes.ts";
 import { isSearchAnswer } from "../../../../src/context/search/search-log.ts";
 import { recallPurpose } from "../../../../src/context/memory/recall-stats.ts";
 import { testApp } from "../../../helpers.ts";
+import { one } from "../../../../src/core/db.ts";
 
 const apps: Awaited<ReturnType<typeof testApp>>[] = [];
 afterEach(() => { for (const app of apps.splice(0)) app.db.close(); });
@@ -44,5 +45,5 @@ it.each(["web", "lark"])("handles conversation overrides through %s commands wit
   expect(await command("/pair 关")).toContain("关（会话设置）");
   expect(await command("/pair")).toContain("关（会话设置）");
   expect(await command("/pair 其他")).toContain("用法：/pair [");
-  expect(app.db.prepare("select count(*) n from runs").get()).toEqual({ n: 0 });
+  expect(await one(app.db, "select count(*) n from runs")).toEqual({ n: 0 });
 });

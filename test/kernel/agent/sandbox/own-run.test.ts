@@ -15,7 +15,7 @@ import { sandboxSupport, setSandboxSupportForTests } from "../../../../src/kerne
 import { prepareRun, sandboxKind } from "../../../../src/kernel/agent/run/runner.ts";
 import { sandboxPlan, withSandboxPlan } from "../../../../src/kernel/agent/run/prepare.ts";
 import { revokeToolToken } from "../../../../src/agents/tools.ts";
-import { run } from "../../../../src/core/db.ts";
+import { run, stmt } from "../../../../src/core/db.ts";
 import { createUser, createApiToken } from "../../../../src/core/users.ts";
 import { setRoleFullAccess } from "../../../../src/kernel/agent/prompt/builtin-roles.ts";
 import { agentSpecSchema, saveAgentSpec } from "../../../../src/kernel/agent/prompt/specs.ts";
@@ -130,7 +130,7 @@ it.skipIf(process.platform === "win32")("validates and returns the externally ed
   const url = app.baseUrl + "/api/security/sandbox";
   const patch = { mode: "require", writable: [], hidden: [], includeKinds: ["archive"], excludeKinds: ["ask"], fullAccess: "per-role" };
   const put = () => fetch(url, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(patch) });
-  const audits = app.db.prepare("select detail from audit_events where action = 'sandbox.settings'");
+  const audits = stmt(app.db, "select detail from audit_events where action = 'sandbox.settings'");
   const before = structuredClone(app.config.agents);
   const editBackend = (state: string) => {
     const profile = { id: "codex", transport: "acp", command: "fixture", env: { CODEX_HOME: state } };
@@ -149,7 +149,7 @@ it.skipIf(process.platform === "win32")("validates and returns the externally ed
       expect(await rejected.text()).toContain(invalid);
       expect(readFileSync(path, "utf8")).toBe(edited);
       expect(app.config.agents).toEqual(before);
-      expect(audits.all()).toHaveLength(0);
+      expect(await audits.all()).toHaveLength(0);
     }
     expect(readFileSync(file, "utf8")).toBe("keep");
 
@@ -163,7 +163,7 @@ it.skipIf(process.platform === "win32")("validates and returns the externally ed
     const agents = { profiles: [{ id: "codex", env: { CODEX_HOME: valid } }], ownSandbox: { mode: "require" }, fullAccess: "sandboxed" };
     expect(app.config.agents).toMatchObject(agents);
     expect(JSON.parse(readFileSync(path, "utf8")).agents).toMatchObject(agents);
-    expect(audits.all().map(row => JSON.parse(String(row.detail)))).toEqual([effective]);
+    expect((await audits.all()).map(row => JSON.parse(String(row.detail)))).toEqual([effective]);
   } finally {
     await server.close(); app.db.close();
     rmSync(app.home, { recursive: true, force: true }); rmSync(valid, { recursive: true, force: true });

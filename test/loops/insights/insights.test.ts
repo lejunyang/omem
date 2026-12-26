@@ -2,7 +2,7 @@ import { afterEach, expect, it } from "vitest";
 import { rmSync } from "node:fs";
 import { runKinds } from "../../../src/kernel/agent/run/run-kinds.ts";
 import { moduleList } from "../../../src/app/module-list.ts";
-import { all, run } from "../../../src/core/db.ts";
+import { all, run, exec } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser, removeMember } from "../../../src/core/users.ts";
 import { sceneOf, scenes, sceneTable } from "../../../src/loops/insights/scenes.ts";
@@ -335,6 +335,6 @@ it("短时缓存复用同筛选结果，权限变更立即失效，单一板块�
   expect((await metric(a, "usage:total", {}, "member-b")).value).toBe(1);
   await removeMember(a, "shared", "member-b");
   expect((await report(a, {}, "member-b")).sections[0].empty).toBeTruthy();
-  a.db.exec("drop table review_findings"); clearInsightsCache(a);
+  await exec(a.db, "drop table review_findings"); clearInsightsCache(a);
   const r = await report(a); expect(r.sections.find(s => s.id === "quality")!.error).toBeTruthy(); expect(r.sections[0].metrics[0].value).toBe(2);
 });

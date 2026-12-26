@@ -25,6 +25,7 @@ import { saveRole } from "../../../src/kernel/identity/permissions.ts";
 import { createUser, addMember } from "../../../src/core/users.ts";
 import { createSpace, getSpace } from "../../../src/core/spaces.ts";
 import { testApp } from "../../helpers.ts";
+import { run as dbRun } from "../../../src/core/db.ts";
 
 const app = await testApp();
 afterAll(() => {
@@ -97,7 +98,7 @@ describe("delegation sandbox mounts", () => {
     const profile = agentProfileSchema.parse({ id: "review-fixture", source: "claude", transport: "acp", command: process.execPath });
     const home = join(app.home, "accounts", userId, "home");
     mkdirSync(home, { recursive: true });
-    app.db.prepare("insert into kv(key,value) values(?,?)").run("agent_account:" + userId + ":claude", JSON.stringify({ state: "logged-in" }));
+    await dbRun(app.db, "insert into kv(key,value) values(?,?)", "agent_account:" + userId + ":claude", JSON.stringify({ state: "logged-in" }));
     const baseUrl = app.baseUrl;
     const settings = app.config.agents.ownSandbox;
     app.baseUrl = "http://127.0.0.1:1";
@@ -149,7 +150,7 @@ describe("delegation sandbox mounts", () => {
     const profile = agentProfileSchema.parse({ id: "mixed-fixture", source: "claude", transport: "acp", command: process.execPath });
     app.config.agents.profiles.push(profile);
     mkdirSync(join(app.home, "accounts", member.id, "home"), { recursive: true });
-    app.db.prepare("insert into kv(key,value) values(?,?)").run("agent_account:" + member.id + ":claude", JSON.stringify({ state: "logged-in" }));
+    await dbRun(app.db, "insert into kv(key,value) values(?,?)", "agent_account:" + member.id + ":claude", JSON.stringify({ state: "logged-in" }));
     const code = await createRun(app, { kind: "code", spaceId: a.id, userId: member.id, title: "评审", input: {
       task: "核对两个仓库", reviewExecution: { profile: profile.id, source: "user", reason: "指定替身" }, roundReview: { split: false },
     } });
@@ -429,7 +430,7 @@ describe("delegation sandbox mounts", () => {
   it.skipIf(!sandboxSupport().ok).each(["lead", "helper"])("finish_task receives a partial commit and the %s's remaining files", async (role) => {
     const repo = await repository("partial-" + role);
     const round = await createRun(app, { userId: "owner", kind: "code", spaceId: repo.id, title: "交付", input: { taskMode: true } });
-    app.db.prepare("update runs set status = 'running' where id = ?").run(round.id);
+    await dbRun(app.db, "update runs set status = 'running' where id = ?", round.id);
     const actor = role === "lead" ? round : await createRun(app, { userId: await runUser(app, round.id), kind: "agent", spaceId: repo.id, title: "助手", parentId: round.id, input: { helperOf: round.id } });
     const wt = await leased(actor.id, repo);
     const base = repo.git("rev-parse", "HEAD").toString().trim();
@@ -458,7 +459,7 @@ describe("delegation sandbox mounts", () => {
     await createUser(app, { id: "branch-member", name: "成员", role: role.id });
     await addMember(app, repo.id, "branch-member", "manager");
     const round = await createRun(app, { kind: "code", userId: "branch-member", spaceId: repo.id, title: "分支命名", input: { taskMode: true } });
-    app.db.prepare("update runs set status = 'running' where id = ?").run(round.id);
+    await dbRun(app.db, "update runs set status = 'running' where id = ?", round.id);
     const old = "omem/" + round.id;
     const wt = { ...await leased(round.id, repo), branch: old, newBranch: true, base: repo.git("rev-parse", "HEAD").toString().trim() };
     repo.git("-C", wt.path, "switch", "-qc", old);
@@ -503,7 +504,7 @@ describe("delegation sandbox mounts", () => {
     const acceptedInB = failure === "refused" || failure === "crashed";
     const repos = [await repository(failure + "-a"), await repository(failure + "-b")];
     const round = await createRun(app, { userId: "owner", kind: "code", spaceId: repos[0].id, title: "多仓交付", input: { taskMode: true } });
-    app.db.prepare("update runs set status = 'running' where id = ?").run(round.id);
+    await dbRun(app.db, "update runs set status = 'running' where id = ?", round.id);
     const trees = await seqMap(repos, async repo => ({ ...await leased(round.id, repo), branch: "", base: repo.git("rev-parse", "HEAD").toString().trim() }));
     const tasks = await seqMap(repos, async repo => (await addTask(app, round.id, { title: repo.id, kind: "build" }, "host")).seq);
     for (const seq of tasks) await updateTask(app, round.id, seq, { state: "coding", coderRun: round.id });

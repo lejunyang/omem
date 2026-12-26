@@ -7,6 +7,7 @@ import { isApp, storeMessages } from "../../../../src/adapters/channels/lark/mes
 import { saveRule, listFirings } from "../../../../src/loops/rules/store.ts";
 import { dispatchRuleEvent } from "../../../../src/loops/rules/engine.ts";
 import type { RuleEvent } from "../../../../src/loops/rules/types.ts";
+import { one } from "../../../../src/core/db.ts";
 
 const apps: Awaited<ReturnType<typeof testApp>>[] = [];
 const fresh = async () => { const app = await testApp(); apps.push(app); return app; };
@@ -31,7 +32,7 @@ it("resolves a bot by the exact message, fires its name condition once and keeps
   expect(await nameOf("ou_bot", { ...eventMessage, id: "om_next" })).toBe("监控机器人");
   expect(lookup).toHaveBeenCalledTimes(1);
   expect(contact).not.toHaveBeenCalled();
-  expect(app.db.prepare("select name,bot_open_id,cli_open_id,user_id from lark_people").get()).toEqual({ name: "监控机器人", bot_open_id: "ou_bot", cli_open_id: null, user_id: null });
+  expect(await one(app.db, "select name,bot_open_id,cli_open_id,user_id from lark_people")).toEqual({ name: "监控机器人", bot_open_id: "ou_bot", cli_open_id: null, user_id: null });
 });
 
 it("retries failed lookups, rejects unrelated messages and refreshes successful names", async () => {
@@ -70,9 +71,9 @@ it("repairs bot classification on capture without replacing the original sender 
   const app = await fresh();
   await storeMessages(app, "oc_alerts", [{ ...captured, sender: { id: "ou_bot", name: "ou_bot" } }], {});
   await storeMessages(app, "oc_alerts", [captured], {});
-  expect(app.db.prepare("select sender_id,sender_name,sender_kind from lark_messages").get()).toEqual({ sender_id: "ou_bot", sender_name: "监控机器人", sender_kind: "app" });
+  expect(await one(app.db, "select sender_id,sender_name,sender_kind from lark_messages")).toEqual({ sender_id: "ou_bot", sender_name: "监控机器人", sender_kind: "app" });
   await storeMessages(app, "oc_alerts", [{ ...captured, sender: { id: "ou_bot", name: "监控机器人" } }], {});
-  expect(app.db.prepare("select sender_kind from lark_messages").get()).toEqual({ sender_kind: "app" });
+  expect(await one(app.db, "select sender_kind from lark_messages")).toEqual({ sender_kind: "app" });
   await storeMessages(app, "oc_alerts", [{ ...captured, message_id: "om_event", sender: { id: "ou_bot", name: "监控机器人", sender_type: "bot" } }], {});
-  expect(app.db.prepare("select sender_kind from lark_messages where message_id='om_event'").get()).toEqual({ sender_kind: "app" });
+  expect(await one(app.db, "select sender_kind from lark_messages where message_id='om_event'")).toEqual({ sender_kind: "app" });
 });

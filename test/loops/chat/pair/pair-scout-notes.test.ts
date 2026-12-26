@@ -11,6 +11,7 @@ import { addMember, createUser } from "../../../../src/core/users.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
 import { setVisibility } from "../../../../src/kernel/identity/visibility.ts";
 import { testApp } from "../../../helpers.ts";
+import { run } from "../../../../src/core/db.ts";
 
 async function invoke(ctx: ToolContext, name: string, args: unknown) {
   const r = await callTool(ctx, name, args);
@@ -26,7 +27,7 @@ async function fixture(userId = "owner", maxNotes = 3) {
   const thread = await createThread(app, { spaceId: "shared", channel: "web", userId });
   const work = await createRun(app, { kind: "ask", spaceId: "shared", lane: thread.id, title: "测试提问", input: { conversationId: thread.id }, userId });
   const scout = await createRun(app, { kind: "pair-scout", spaceId: "shared", lane: `pair:${thread.id}`, parentId: work.id, title: "帮查", userId });
-  app.db.prepare("update runs set status='running' where id in (?,?)").run(work.id, scout.id);
+  await run(app.db, "update runs set status='running' where id in (?,?)", work.id, scout.id);
   const rec = openPairRecord(app, { runId: work.id, scoutRunId: scout.id, conversationId: thread.id, userId, spaceId: "shared", spaces: ["shared"], maxNotes });
   cleanups.push(() => { closePairRecord(app, rec); app.db.close(); });
   const ctx = { app, runId: scout.id, spaceId: "shared", spaces: ["shared"], userId, role: "pair-scout", actor: "agent" as const, tools: new Set(["pair_note", "pair_progress"]) };
@@ -85,7 +86,7 @@ it("backfills late-note opening and citation from the internal revision", async 
   await note(ref);
   await deliverLateNotes(app, rec);
   const revision = await createRun(app, { userId: await runUser(app, work.id), kind: "pair-followup", title: "核对晚到材料", parentId: work.id });
-  app.db.prepare("update runs set status='running' where id=?").run(revision.id);
+  await run(app.db, "update runs set status='running' where id=?", revision.id);
   const unobserve = observePairRevision(app, rec, revision.id);
   await recordSearchOpen(app, revision.id, ref);
   await recordSearchCites(app, revision.id, `[规则](${ref}#L1-L1)`);
@@ -107,7 +108,7 @@ it("prunes only notes older than ninety days", async () => {
   const { app, work, rec, source, note } = await fixture();
   finishPairWork(rec);
   await note(`src:${(await source("old")).id}`);
-  app.db.prepare("update pair_notes set at=?").run(new Date(Date.now() - 91 * 86400_000).toISOString());
+  await run(app.db, "update pair_notes set at=?", new Date(Date.now() - 91 * 86400_000).toISOString());
   await note(`src:${(await source("new")).id}`);
   expect(await prunePairNotes(app)).toBe(1);
   expect(await pairNotes(app, work.id)).toHaveLength(1);

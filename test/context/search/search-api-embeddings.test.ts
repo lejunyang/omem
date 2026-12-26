@@ -8,7 +8,7 @@ import { setKey } from "../../../src/kernel/agent/ai/ai-keys.ts";
 import { createApiToken, createUser } from "../../../src/core/users.ts";
 import { configPath, configSchema, saveConfig } from "../../../src/core/config.ts";
 import { embedPending, embedQuery, embeddingHealth, resumeEmbedding, testEmbedding } from "../../../src/context/search/vectors/embeddings.ts";
-import { run } from "../../../src/core/db.ts";
+import { run, one } from "../../../src/core/db.ts";
 import { embeddingId, recordModel, storedModel, vectorCounts } from "../../../src/context/search/vectors/embedding-index.ts";
 import { pack } from "../../../src/context/search/vectors/vector-codec.ts";
 import { remember } from "../../../src/context/memory/store.ts";
@@ -155,7 +155,7 @@ it("预览模型、维度和服务地址变更，只有确认后清空索引", a
     expect((await vectorCounts(app)).clear).toBe(0);
     // Restore the fake service before independently testing the next change.
     Object.assign(app.config.embeddings, { dimensions: 2, url: undefined });
-    app.db.prepare("delete from kv where key='embedding_model'").run();
+    await run(app.db, "delete from kv where key='embedding_model'");
   }
 });
 
@@ -179,7 +179,7 @@ it("保存和再次确认都按磁盘合并后的地址校验权限与重建目�
 
   setAddress("/first");
   await createUser(app, { id: "editor", name: "编辑", role: "admin" });
-  app.db.prepare("insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values('editor','settings.knowledge.edit','global','','allow','0','owner')").run();
+  await run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values('editor','settings.knowledge.edit','global','','allow','0','owner')");
   const member = await save("", { authorization: "Bearer " + await createApiToken(app, "editor") });
   expect(member.statusCode).toBe(403);
   expect(member.body).toContain("ai.providers");
@@ -251,12 +251,12 @@ it("同一服务沿用向量，地址变更要求确认", async () => {
   app.config.embeddings.dimensions = undefined;
   await recordModel(app, embeddingId(app.config)!);
   const old = pack(new Float32Array([0.6, 0.8]));
-  const first = app.db.prepare("select min(id) as id from chunks").get()!.id;
-  app.db.prepare("update chunks set embedding=? where id=?").run(old, first);
+  const first = (await one(app.db, "select min(id) as id from chunks"))!.id;
+  await run(app.db, "update chunks set embedding=? where id=?", old, first);
   const { modelChange } = await import("../../../src/context/search/vectors/embedding-index.ts");
   expect(await modelChange(app, app.config)).toBeNull();
   expect(await embedPending(app)).toBe(2);
-  expect(app.db.prepare("select embedding from chunks where id=?").get(first)!.embedding).toEqual(old);
+  expect((await one(app.db, "select embedding from chunks where id=?", first))!.embedding).toEqual(old);
   expect(await modelChange(app, { ...app.config, embeddings: { ...app.config.embeddings, url: "https://example.org/v1" } })).not.toBeNull();
 });
 
@@ -268,9 +268,9 @@ it.each(["packed", "float", "memory"])("已有 %s 向量时，同名服务改变
   const old = new Float32Array([1, 0, 0]);
   if (format === "memory") {
     const memory = await remember(app, { kind: "fact", spaceId: "personal", content: "这条记忆已经有旧向量。" });
-    app.db.prepare("update memories set embedding=? where id=?").run(new Uint8Array(old.buffer), memory.id);
+    await run(app.db, "update memories set embedding=? where id=?", new Uint8Array(old.buffer), memory.id);
   } else {
-    app.db.prepare("update chunks set embedding=? where id=(select min(id) from chunks)").run(format === "packed" ? pack(old) : new Uint8Array(old.buffer));
+    await run(app.db, "update chunks set embedding=? where id=(select min(id) from chunks)", format === "packed" ? pack(old) : new Uint8Array(old.buffer));
   }
   const before = await vectorCounts(app);
   expect(await embedPending(app)).toBe(0);

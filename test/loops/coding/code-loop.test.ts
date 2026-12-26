@@ -16,7 +16,7 @@ import type { CodeChain } from "../../../src/loops/coding/tasks/code-chain.ts";
 import { addRunEvent, createRun, runUser, getRun, ResumeRunAt, runEvents, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import * as runner from "../../../src/kernel/agent/run/runner.ts";
 import { createThread } from "../../../src/kernel/agent/session/threads.ts";
-import { all, run, dbLater } from "../../../src/core/db.ts";
+import { all, run, dbLater, one as dbOne } from "../../../src/core/db.ts";
 import { git as repoGit } from "../../../src/core/git.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { OWNER } from "../../../src/core/users.ts";
@@ -81,7 +81,7 @@ describe("a delegation driven by tasks", () => {
       const asked = (await task(fix.seq)).notes.filter((n) => n.kind === "consult");
       expect(asked.map((n) => n.by)).toEqual(["coder", "review-business"]);
       expect(asked[1].text).toContain("shipped 为 true 的行");
-      const consult = app.db.prepare("select title, input from runs where parent_id = ? and kind = 'agent'").get(one.continuedRunId!) as { title: string; input: string };
+      const consult = (await dbOne<{ title: string; input: string }>(app.db, "select title, input from runs where parent_id = ? and kind = 'agent'", one.continuedRunId!))!;
       expect(consult.title).toContain("业务评审（被 编码 Agent 请教）");
       expect(JSON.parse(consult.input)).toMatchObject({ role: "review-business", askedBy: "编码 Agent" });
       expect((await workState(app, r1.id)).sessions?.["review-business"]?.id).toBeTruthy();

@@ -10,6 +10,7 @@ import { remember } from "../../../src/context/memory/store.ts";
 import { importText } from "../../../src/context/sources/import.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { testApp } from "../../helpers.ts";
+import { run as dbRun, one } from "../../../src/core/db.ts";
 
 const app = await testApp();
 afterAll(() => app.db.close());
@@ -83,7 +84,7 @@ describe("space relations", () => {
     await createSpace(app, { id: "checkout", name: "收银台", kind: "repo" });
     // Manifests only count in spaces linked to a directory.
     const dir = mkdtempSync(join(tmpdir(), "omem-rel-"));
-    app.db.prepare("update spaces set root_path = ? where id in ('pay-sdk','checkout')").run(dir);
+    await dbRun(app.db, "update spaces set root_path = ? where id in ('pay-sdk','checkout')", dir);
     await upsertSource(app, { spaceId: "pay-sdk", uri: "package.json", kind: "code", title: "package.json", text: '{ "name": "@acme/pay-sdk", "version": "1.0.0" }' });
     await upsertSource(app, { spaceId: "checkout", uri: "package.json", kind: "code", title: "package.json", text: '{ "name": "checkout", "dependencies": { "@acme/pay-sdk": "^1.0.0" } }' });
     const doc = await importText(app, "travel", { title: "差旅标准", text: "住宿每晚 500 元。\n" });
@@ -137,7 +138,7 @@ describe("space relations", () => {
     const ctx: ToolContext = { app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", userId: "owner" };
     expect((await callTool(ctx, "relate_spaces", { a: "travel", b: "shop-web", decline: true })).text).toMatch(/为什么无关/);
     expect((await callTool(ctx, "relate_spaces", { a: "travel", b: "shop-web", decline: true, note: "只是偶然提到" })).text).toMatch(/已记下 travel 与 shop-web 无关/);
-    expect(app.db.prepare("select reason from space_relation_declines where space_a = 'shop-web' and space_b = 'travel'").get()).toMatchObject({ reason: "只是偶然提到" });
+    expect(await one(app.db, "select reason from space_relation_declines where space_a = 'shop-web' and space_b = 'travel'")).toMatchObject({ reason: "只是偶然提到" });
   });
 
   it("picks the innermost linked space for a working directory", async () => {

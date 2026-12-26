@@ -412,8 +412,8 @@ describe("connections", async () => {
       expect(refused.isError).toBe(true);
       expect(refused.text).toContain(`授权链接：${link}。`);
     }
-    const notices = () => app.db.prepare("select link from notifications where user_id = ?").all(userId);
-    expect(notices()).toEqual([{ link }]);
+    const notices = async () => await all(app.db, "select link from notifications where user_id = ?", userId);
+    expect(await notices()).toEqual([{ link }]);
     const login = new URL((await remote(`/api/auth/lark/start?${new URL(link).hash.split("?")[1]}`)).headers.get("location")!);
     expect(login.searchParams.get("scope")!.split(" ").sort()).toEqual([...scopesFor("lark", ["sheets"]), "contact:user.email:readonly"].sort());
     await grant(["base:record:read"]);
@@ -425,7 +425,7 @@ describe("connections", async () => {
     expect(await pending()).toBeUndefined();
     await expect.poll(() => one(app.db, "select 1 from messages where conversation_id = ? and text like '[授权]%'", thread.id)).toBeDefined();
     expect((await read()).text).toContain(`当前连接已授权 ${missing}`);
-    expect(notices()).toEqual([{ link }]);
+    expect(await notices()).toEqual([{ link }]);
   });
 
   it("uses the relevant member feature for other CLI domains and leaves uncatalogued scopes specific", async () => {
@@ -543,7 +543,7 @@ describe("connections", async () => {
     expect(await pending()).toMatchObject([{ conversationId: other.id }]);
     await expect.poll(() => seqMap([thread.id, another.id], async (id) => !!await one(app.db, "select 1 from messages where conversation_id = ? and text like '[授权]%'", id))).toEqual([true, true]);
     expect((await read()).text).toContain(`当前连接已授权 ${scope}，请检查飞书里的资源访问权限`);
-    expect(app.db.prepare("select link from notifications where user_id = ?").all(userId)).toEqual([{ link }]);
+    expect(await all(app.db, "select link from notifications where user_id = ?", userId)).toEqual([{ link }]);
   });
 
   it("leaves out a feature's extra scopes the Feishu app lacks, and refuses only when what it needs is missing", async () => {
@@ -611,7 +611,7 @@ describe("connections", async () => {
     const broad = await read();
     expect(broad.text).toContain("不会为这次读取申请读写权限");
     expect(broad.text).not.toContain("授权链接");
-    expect(app.db.prepare("select link from notifications where user_id = ?").all(userId)).toHaveLength(1);
+    expect(await all(app.db, "select link from notifications where user_id = ?", userId)).toHaveLength(1);
   });
 
   it("requests one combined card before copying a Wiki doc and resumes conversations waiting for copy access", async () => {
@@ -700,7 +700,7 @@ describe("connections", async () => {
     await addMember(app, "weekly", "ann", "reader");
     const at = new Date().toISOString();
     // The owner's capture already put this meeting's minutes in a space ann reads.
-    app.db.prepare("insert into sources(id,space_id,kind,uri,title,hash,text,captured_at,updated_at,origin_key) values('s_min','weekly','meeting','lark:minutes:obc_weekly','妙记：周会','h','',?,?,'lark:minutes:obc_weekly')").run(at, at);
+    await run(app.db, "insert into sources(id,space_id,kind,uri,title,hash,text,captured_at,updated_at,origin_key) values('s_min','weekly','meeting','lark:minutes:obc_weekly','妙记：周会','h','',?,?,'lark:minutes:obc_weekly')", at, at);
     await storeConnection(app, { userId: "ann", provider: "lark", accountId: "on_ann", accountName: "小安", scopes: scopesFor("lark", ["messages", "calendar", "minutes"]), accessToken: "at_ann4", refreshToken: "rt_ok", expiresIn: 7200, refreshExpiresIn: 604800 });
     const calls: { args: string[]; as?: string }[] = [];
     setLarkCliForTests(async (args, _cwd, as) => {
@@ -757,10 +757,10 @@ describe("connections", async () => {
   it("captures someone's chat into a space they may capture into, else their own", async () => {
     await createSpace(app, { id: "proj", name: "项目" });
     // The owner captured this private chat first, into the owner's personal space.
-    app.db.prepare("insert into sources(id,space_id,kind,uri,title,hash,text,captured_at,updated_at) values('s_p2p','personal','chat','lark:oc_shared','私聊','h','',?,?)").run(new Date().toISOString(), new Date().toISOString());
+    await run(app.db, "insert into sources(id,space_id,kind,uri,title,hash,text,captured_at,updated_at) values('s_p2p','personal','chat','lark:oc_shared','私聊','h','',?,?)", new Date().toISOString(), new Date().toISOString());
     expect(await captureSpace(app, "lark", "oc_shared", "owner")).toBe("personal");
     expect(await captureSpace(app, "lark", "oc_shared", "ann")).toBe("personal-ann");
-    app.db.prepare("insert into sources(id,space_id,kind,uri,title,hash,text,captured_at,updated_at) values('s_grp','proj','chat','lark:oc_group','群','h','',?,?)").run(new Date().toISOString(), new Date().toISOString());
+    await run(app.db, "insert into sources(id,space_id,kind,uri,title,hash,text,captured_at,updated_at) values('s_grp','proj','chat','lark:oc_group','群','h','',?,?)", new Date().toISOString(), new Date().toISOString());
     expect(await captureSpace(app, "lark", "oc_group", "ann")).toBe("personal-ann");
     await addMember(app, "proj", "ann", "editor");
     expect(await captureSpace(app, "lark", "oc_group", "ann")).toBe("proj");

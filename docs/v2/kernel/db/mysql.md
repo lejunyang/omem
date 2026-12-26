@@ -268,7 +268,9 @@ OMEM_TEST_DATABASE=mysql pnpm exec vitest run test/kernel/db/db-entry-transactio
 - 进程用管理连接的 `get_lock` 占库，退出时自动释放。下次取库先比对表、列、索引、约束、触发器、函数和视图。结构变了就重建。结构相同就关闭外键检查，只清有行的表，恢复自增起点和 `--init` 写入的行。
 - 需要 SQLite 对照时用 `sqliteTestApp()`。只测 SQLite 文件的用例用 `sqliteOnly("原因")` 标明依赖。依赖真实 PostgreSQL 集群的用例留给 PostgreSQL 运行。
 
-在 Actions 手动运行 `mysql-suite`，八片各用运行机自带的 MySQL 8.0，每片 4 个进程，限时 60 分钟。各片独立报告失败用例。
+在 Actions 手动运行 `database-suite`，选 `mysql` 或 `postgres`，八片各用运行机自带的 MySQL 8.0 或 PostgreSQL 16，每片 4 个进程，限时 60 分钟。各片独立报告失败用例。
+
+测试里查库也走 `src/core/db.ts` 的入口。直接调 `app.db.prepare` 只在 SQLite 上有效。
 
 ## 6. 分几件做
 

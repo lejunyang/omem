@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { findPostgres, startPostgres } from "../scripts/sql-pg-check.ts";
 import { loadConfig } from "../src/core/config.ts";
-import { inspectDriver } from "../src/kernel/db/sql-driver/dependencies.ts";
+import { installDriver } from "../src/kernel/db/sql-driver/dependencies.ts";
 import { postgresDriver } from "../src/kernel/db/sql-driver/open.ts";
 import { initPostgres } from "../src/kernel/db/sql-driver/setup.ts";
 import type { PostgresDriver } from "../src/kernel/db/sql-driver/index.ts";
@@ -80,11 +80,10 @@ export default async function setup() {
   if (!pgMode) return;
   const tools = findPostgres();
   if (!tools) throw new Error("OMEM_TEST_DATABASE=postgres：PATH 或 OMEM_PG_BIN 里没有 initdb / pg_ctl / psql");
-  const driverDir = process.env.OMEM_SQL_DRIVER_DIR;
-  if (!driverDir || !inspectDriver(driverDir).ready) throw new Error("OMEM_TEST_DATABASE=postgres：设置 OMEM_SQL_DRIVER_DIR 指向已安装的驱动目录（omem setup database --install-driver）");
   const started = Date.now();
   const pg = await startPostgres(tools, { settings: SETTINGS });
   try {
+    if (!process.env.OMEM_SQL_DRIVER_DIR) installDriver(process.env.OMEM_SQL_DRIVER_DIR = join(pg.dir, "driver"));
     const { host, port, user, password } = pg.connection;
     if (password) process.env.OMEM_POSTGRES_PASSWORD = password;
     const shared: SharedPostgres = { host, ...(port ? { port } : {}), user, template: TEMPLATE_DATABASE, psql: tools.psql };

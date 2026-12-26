@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
-import { all } from "../../../src/core/db.ts";
+import { all, run, one } from "../../../src/core/db.ts";
 import { setPushChannel } from "../../../src/kernel/asks/notify.ts";
 import { App } from "../../../src/core/app.ts";
 import { backupTick, listBackups, removeBackup, runBackup, setBackup, setBackupPullerForTests } from "../../../src/kernel/peers/peer-backup.ts";
@@ -101,7 +101,7 @@ describe("backing up another device by itself", async () => {
 
   it("a device that is away is only noted, and tried again at the next look", async () => {
     await setBackup(B, { peer: "server", to: dir, everyHours: 1 });
-    B.db.prepare("delete from kv where key = 'peer_backup:server'").run();
+    await run(B.db, "delete from kv where key = 'peer_backup:server'");
     let pulls = 0;
     setBackupPullerForTests(async () => (pulls++, { ok: true, output: "材料 新增 1\n合并完成（…）" }));
     // The server's address stops answering.
@@ -126,7 +126,7 @@ describe("backing up another device by itself", async () => {
   it("tells the owner after three pulls in a row that failed, once, and leaves the device alone for longer each time", async () => {
     const { backupHoldOff } = await import("../../../src/kernel/peers/peer-backup.ts");
     await setBackup(B, { peer: "server", to: dir, everyHours: 1 });
-    B.db.prepare("delete from kv where key = 'peer_backup:server'").run();
+    await run(B.db, "delete from kv where key = 'peer_backup:server'");
     const notices = () => all<{ title: string; body: string }>(B.db, "select title, body from notifications where title like 'server 的备份%' order by rowid");
     const before = (await notices()).length;
     // The laptop has no Feishu bot; the server has: the notice goes out from there too.
@@ -135,9 +135,9 @@ describe("backing up another device by itself", async () => {
     let pulls = 0;
     setBackupPullerForTests(async () => (pulls++, { ok: false, output: "从设备 server 拉取…\n快照传到 300 MB / 2000 MB 后 15 分钟没再收到数据：terminated" }));
     // As if each look came after the wait the one before it asked for.
-    const later = () => {
-      const s = JSON.parse((B.db.prepare("select value from kv where key = 'peer_backup:server'").get() as { value: string }).value);
-      B.db.prepare("update kv set value = ? where key = 'peer_backup:server'").run(JSON.stringify({ ...s, triedAt: new Date(Date.now() - 7 * 3600_000).toISOString() }));
+    const later = async () => {
+      const s = JSON.parse((await one<{ value: string }>(B.db, "select value from kv where key = 'peer_backup:server'"))!.value);
+      await run(B.db, "update kv set value = ? where key = 'peer_backup:server'", JSON.stringify({ ...s, triedAt: new Date(Date.now() - 7 * 3600_000).toISOString() }));
     };
     await backupTick(B);
     expect((await listBackups(B))[0]).toMatchObject({ fails: 1, away: false, problem: expect.stringContaining("没再收到数据") });
@@ -145,10 +145,10 @@ describe("backing up another device by itself", async () => {
     await backupTick(B);
     expect(pulls).toBe(1);
     expect(await all(B.db, "select id from incidents where code='backup-failed'")).toHaveLength(1);
-    later();
+    await later();
     await backupTick(B);
     expect((await notices()).length).toBe(before);
-    later();
+    await later();
     await backupTick(B);
     expect((await listBackups(B))[0]).toMatchObject({ fails: 3 });
     expect((await notices()).slice(before)).toEqual([expect.objectContaining({ title: "server 的备份连续 3 次没拉下来", body: expect.stringContaining("没再收到数据") })]);
@@ -159,7 +159,7 @@ describe("backing up another device by itself", async () => {
     expect(await runPeerCommand(A, "backup-alert", { from: "laptop", title: "server 的备份一直没成功" })).toEqual({ pushed: false });
     expect((await sent()).length).toBe(1);
     // Told once: the fourth failure says nothing new.
-    later();
+    await later();
     await backupTick(B);
     expect(pulls).toBe(4);
     expect((await notices()).length).toBe(before + 1);
@@ -175,7 +175,7 @@ describe("backing up another device by itself", async () => {
     expect(backupHoldOff({ ...tried, fails: 3, away: true }, at + 60_000)).toBe(false);
     // A pull that gets through starts the count again.
     setBackupPullerForTests(async () => ({ ok: true, output: "合并完成（…）" }));
-    later();
+    await later();
     await backupTick(B);
     expect((await listBackups(B))[0].fails).toBeUndefined();
     expect((await listBackups(B))[0].problem).toBeUndefined();

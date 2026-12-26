@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { queryPlan } from "../../../db-backends.ts";
+import { failWrites, queryPlan } from "../../../db-backends.ts";
 import { all, one, run } from "../../../../src/core/db.ts";
 import { createApiToken, createUser } from "../../../../src/core/users.ts";
 import { connectionSecrets, listConnections } from "../../../../src/kernel/identity/vault.ts";
@@ -237,7 +237,7 @@ posixIt("CLI 续接成功后即使最近使用时间写入失败也只执行一�
   try {
     expect((await turn()).mode).toBe("fresh");
     backend.mockClear();
-    app.db.exec("create temp trigger fail_recency before update of last_used_at on credential_holds begin select raise(abort,'recency unavailable'); end");
+    await failWrites(app.db, "credential_holds", "update of last_used_at", "recency unavailable");
     expect(await turn()).toMatchObject({ text: "完成", mode: "resumed" });
     expect(backend).toHaveBeenCalledTimes(1);
     expect(backend.mock.calls[0][1].resumeSessionId).toBe("session-test");
