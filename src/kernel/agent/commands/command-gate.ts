@@ -117,7 +117,7 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
   if (guest && operation?.dynamic && operation.resource && (await knownAccess(app, guest.method.kind, operation.resource, who.member, true))?.allowed === 0)
     return { decision: "deny", message: "该账号没有这个查询目标的读取权限" };
   const knownRead = guest && call && guestReadsAllowed(app) ? await credentialReadOnly(app, guest, call, operation) : null;
-  const guestRead = !!knownRead?.read;
+  const guestRead = !!knownRead?.read && operation?.lendable !== false;
   const dynamicGuestRead = !!guest && operation?.dynamic === true && operation.effect === "read";
   let guestProof: "granted" | "denied" | "unknown" | undefined;
   // The owner said in this conversation that the turn may use their login (front-desk.ts useOwnerLogin).

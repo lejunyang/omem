@@ -99,7 +99,8 @@ export async function credentialReadOnly(app: App, { method, command }: Entry, c
   const declared = command.readOnly?.find(credentialArgs(call.argv).matches);
   if (description?.source === "owner")
     return { read: description.effect === "read" && description.lendable !== false, declared };
-  if (declared) return { read: true, declared };
+  // A broad declaration can cover an unclassified call, but not an explicit write.
+  if (declared) return { read: description?.effect !== "write", declared };
   if (description) return { read: description.effect === "read" && description.lendable !== false, declared };
   const read = legacy && !!command.readOnlyCall && await readOnlyCredentialCall(app, method, command.readOnlyCall, { ...call, argv: [...call.argv], cwd: "" });
   return { read, declared };

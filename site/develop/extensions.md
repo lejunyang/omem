@@ -751,7 +751,7 @@ Agent 运行登记过的命令时，omem 认出它属于哪份凭据，用对应
 | 字段 | 时限 | 说明 |
 | --- | --- | --- |
 | `readOnly` | — | 固定的只读命令，按 `subcommand`、`args` 或 `options` 匹配 |
-| `readOnlyCall(call, ctx)` | — | 列不完时用代码判断，拿不准返回 `false` |
+| `readOnlyCall(call, ctx)` | 3 秒 | 旧版只读检查。未命中 `readOnly` 且没有有效描述时可用。拿不准返回 `false` |
 | `describe(call, ctx)` | 3 秒 | 说明这条命令是什么操作：`{ op, effect, dynamic?, resource?, group?, lendable?, label?, why? }`，`effect` 是 `read`、`write` 或 `unknown` |
 | `strictDescribe` | — | `describe` 出错时拦下，而不是当普通命令 |
 | `judge(call, ctx)` | — | 决定 `allow`、`approve`、`deny` 或 `log`，可带标题、理由和由谁审批 |
@@ -763,6 +763,8 @@ Agent 运行登记过的命令时，omem 认出它属于哪份凭据，用对应
 
 `call` 里有 `command`、`argv`、`cwd`、`member`、`runId`、`inputs`；`outcome` 还有 `code`、`output`（输出末尾）、`holder`（用谁的登录跑的）和 `reported`（Agent 自己报告的原因）。
 
+普通命令先看本人对操作的认定。没有认定时，`describe` 明确判写就不能靠只读前缀自动借用。比如 `show` 通常只读，`show --apply` 会写入，就对后者返回 `write`。未定性的调用仍能沿用静态只读声明。动态命令每次单独判断。
+
 业务群里另一位成员批准了卡片上的命令，omem 用他的登录执行前，最后一次 `describe` 会收到 `call.approvedBy`（批准人的用户 ID）。`member` 仍是发起人。自动借用登录时没有这个字段。插件可以据此逐条核对参数，仍不允许的调用返回 `lendable: false`。
 
 认准 `outcome` 很重要：omem 靠它决定发登录链接、发权限申请链接，还是找有权限的人代查。
@@ -771,7 +773,7 @@ Agent 运行登记过的命令时，omem 认出它属于哪份凭据，用对应
 
 - **`provides.backends`**：这份登录同时供给哪些 AI 后端，写全名。
 - **`provides.downloads`**：私有依赖源。写 `origin`、`env`（`{url}` 换成本机地址）、`accepts(path)` 和 `authorization(ctx)`，成员在沙箱里用包管理器时由 omem 代为鉴权，令牌不进沙箱。索引里有绝对链接时加 `index`。
-- **`precheck(ctx, req)`**：查某个人对某份资源有没有权限，返回 `{ allowed: true | false | null, verifiedRead?, missing?, applyUrl? }`。写了它，借用登录前能先核对对方确实有权限。查不出写 `null`。
+- **`precheck(ctx, req)`**：查某个人对某份资源有没有权限，返回 `{ allowed: true | false | null, verifiedRead?, missing?, applyUrl? }`。只在确认 `req.user` 能读取完整结果、`req.command` 的全部参数只读取指定资源时，同时返回 `allowed: true` 和 `verifiedRead: true`。单独的 `allowed: true` 只能作提示。查不出写 `allowed: null`。
 - **`modelSource`**：每个人用自己的账号调模型。写 `id`、`name`、`runtimes`、`catalog(ctx)` 和 `forward(ctx, request)`，后端用 `memberModelSource` 指过来。登录失效时抛出带 `code: "MODEL_LOGIN_REQUIRED"` 的错误。
 
 ::: warning 改了代码要重新信任
