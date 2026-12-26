@@ -635,12 +635,23 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
         }
       },
       async prompt(promptText, turnEmit, signal) {
-        if (signal?.aborted) { if (signal.reason instanceof NetworkUnavailableError) close(); throw new Error("CANCELLED"); }
+        // 这两次检查会让出执行权，稍后挂上的监听器收不到此前的取消。
+        const checkCancelled = () => {
+          if (!signal?.aborted) return;
+          if (!dead && signal.reason instanceof NetworkUnavailableError) close();
+          throw new Error("CANCELLED");
+        };
+        checkCancelled();
         if (dead) throw new Error("Agent 进程已结束");
         if (busy) throw new Error("这个 Agent 会话正在处理上一条消息");
-        if (!heldTurn && opts.app) { const restricted = await modelRestriction(opts.app, profile); if (restricted) throw restricted; }
-        const unavailable = !heldTurn && opts.app && await queueUnavailableReason(opts.app, profile);
-        if (unavailable) throw agentRunError(unavailable, "unavailable", false, profile.model);
+        if (!heldTurn && opts.app) {
+          const restricted = await modelRestriction(opts.app, profile);
+          checkCancelled();
+          if (restricted) throw restricted;
+          const unavailable = await queueUnavailableReason(opts.app, profile);
+          checkCancelled();
+          if (unavailable) throw agentRunError(unavailable, "unavailable", false, profile.model);
+        }
         busy = true;
         opts.cleanup?.active?.(sessionId, true);
         emit = turnEmit;
@@ -682,6 +693,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
           const held = heldTurn;
           heldTurn = null;
           if (held) await replayHeld(held);
+          checkCancelled();
           usage.begin();
           const asked = held ? connection.extMethod("_omem/await_turn", {}) as Promise<{ stopReason: string; usage?: unknown }> : connection.prompt({ sessionId, prompt: [{ type: "text", text: promptText }] });
           refused = null;

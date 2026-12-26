@@ -89,6 +89,12 @@ describe("threads: continuity, merging, lanes, commands", async () => {
     const a = await receive(app, { userId: "owner", channel: "lark", chatId: "oc_dm", text: "第一句" });
     const first = await answer(a.runId);
     expect(first).toMatchObject({ turn: 1, cold: true, msgs: ["第一句"], resumed: false });
+    // 已进入 prompt，但后端可用性检查还没结束。这时取消，后端不该收到问题。
+    const controller = new AbortController();
+    const cancelled = live.get(a.thread.id)!.handle.prompt("临时取消的问题", () => {}, controller.signal);
+    controller.abort();
+    await expect(cancelled).rejects.toThrow("CANCELLED");
+    expect(readFileSync(prompts, "utf8").includes("临时取消的问题")).toBe(false);
     const b = await receive(app, { userId: "owner", channel: "lark", chatId: "oc_dm", text: "第二句" });
     expect(b.thread.id).toBe(a.thread.id);
     const second = await answer(b.runId);
