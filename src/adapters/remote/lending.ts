@@ -1,4 +1,5 @@
 import { seqSome } from "../../core/seq.ts";
+import { once } from "node:events";
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readSync, rmSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
@@ -9,7 +10,7 @@ import { activeUser, findUser, nameForOthers, OWNER, userName } from "../../core
 import { HttpError, newId, now, truncate } from "../../core/util.ts";
 import { accountHome } from "../../kernel/agent/accounts/accounts.ts";
 import { cancelAsk, conversationOfRun, createAsk, getAsk, registerAskHandler, setAskResult, type Ask } from "../../kernel/asks/asks.ts";
-import { findMember, gateOperation, signalDecision, waitDecision, type Decision } from "../../kernel/agent/commands/command-gate.ts";
+import { findMember, gateOperation, type Decision } from "../../kernel/agent/commands/command-gate.ts";
 import { threadLine } from "../../kernel/agent/credentials/credential-confirm.ts";
 import { closeDesktopExecutor, desktopViewer } from "../../kernel/agent/commands/desktop-executor.ts";
 import { browserRuleWatch, parsedBody, type HttpGateRequest, type HttpWatch } from "../../kernel/agent/commands/http-gate.ts";
@@ -69,7 +70,7 @@ export type Lend = {
 };
 type BorrowRequest = { app: App; key: string; token: string; runId: string; borrower: string; lender: string; profile: string; dir: string };
 
-type Pending = BorrowRequest & { cleanup: () => void; invalid?: string };
+type Pending = BorrowRequest & { finished: AbortSignal; cleanup: () => void; invalid?: string };
 const opening = new Map<string, { token: string; card: Promise<Ask | string> }>();
 const lends = new Map<string, Lend>();
 const pending = new Map<string, Pending>();
@@ -191,18 +192,15 @@ async function cancelPending(id: string, why: string) {
 
 function registerPending(id: string, req: BorrowRequest, expiresAt: string) {
   watchRuns(req.app);
+  const finished = new AbortController();
   const off = onToolTokenRevoked(req.token, () => cancelPending(id, "那次运行已经结束"));
   const timer = setTimeout(() => dbEvent(() => cancelPending(id, "主人没有回答，已过期")), Math.max(0, Date.parse(expiresAt) - Date.now())).unref();
-  pending.set(id, { ...req, cleanup: () => { clearTimeout(timer); off(); } });
+  pending.set(id, { ...req, finished: finished.signal, cleanup: () => { clearTimeout(timer); off(); finished.abort(); } });
 }
 
 registerAskHandler(HANDLER, async (app, ask, context) => {
   try { await applyAnswer(app, ask, context); }
-  finally {
-    // A saved answer may still be waiting for this handler. Only now can a caller use its result.
-    finishPending(ask.id);
-    signalDecision(ask);
-  }
+  finally { finishPending(ask.id); }
 }, async (app, ask, context, by, answer) => {
   if (by !== ask.userId) throw new HttpError(403, "只有资料的主人能回答");
   if (String(context.expiresAt) <= now()) throw new HttpError(409, "借用请求已过期");
@@ -269,9 +267,7 @@ function watchRuns(app: App) {
   if (listening.has(app)) return;
   listening.add(app);
   app.events.on("outlet-close", (ask: Ask) => {
-    if (ask.handler !== HANDLER || ask.status !== "cancelled") return;
-    finishPending(ask.id);
-    signalDecision(ask);
+    if (ask.handler === HANDLER && ask.status === "cancelled") finishPending(ask.id);
   });
   app.events.on("event", (e: { type?: string; runId?: string; status?: string }) => {
     if (e.type !== "run" || !e.runId || !["done", "failed", "cancelled"].includes(e.status ?? "")) return;
@@ -322,8 +318,10 @@ export async function borrowProfile(ctx: ToolContext, a: BorrowArgs) {
   if (start.token !== ctx.token) return "这次运行已有另一个执行器正在请求借用这份资料。";
   const card = await start.card;
   if (typeof card === "string") return card;
-  // Register synchronously with the check. A finished handler already removed the entry, even on an immediate reply.
-  if (pending.has(card.id)) await waitDecision(card.id, WAIT_MS);
+  // An answer can be saved before activation. Wait for activation or cancellation, including a token
+  // revoked after the answer was saved. A caller timing out leaves the card open for the next call.
+  const waiting = pending.get(card.id);
+  if (waiting) await once(AbortSignal.any([waiting.finished, AbortSignal.timeout(WAIT_MS)]), "abort");
   return answerText(app, ctx, await getAsk(app, card.id), lenderName, found.name);
 }
 
