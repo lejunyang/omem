@@ -83,6 +83,7 @@
     "dist/src/**/plugin/plugin.yaml",
     "dist/src/**/plugin/agents/*.md",
     "dist/src/**/plugin/skills/**/*.md",
+    "dist/schema/mysql/columns.json",
     "dist/schema/postgres/columns.json",
     "schema/postgres/*.sql",
     "schema/postgres/migrations/*.sql",

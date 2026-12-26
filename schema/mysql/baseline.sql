@@ -57,28 +57,29 @@ create table "runs" (
   "identity_id" longtext,
   "payer_id" longtext,
   "rowid" bigint not null auto_increment unique,
-  key "runs_agent_work" ((cast(json_unquote(nullif(json_extract(nullif("input",''),'$.agentWorkId'),cast('null' as json))) collate utf8mb4_0900_bin as char(191) character set utf8mb4) collate utf8mb4_0900_bin)),
-  key "runs_restarted_pending" ((cast(json_unquote(nullif(json_extract(nullif("input",''),'$.restarted.sessionId'),cast('null' as json))) collate utf8mb4_0900_bin as char(191) character set utf8mb4) collate utf8mb4_0900_bin)),
+  key "runs_agent_work" ((left(json_unquote(json_extract(nullif("input",_utf8mb4''),'$.agentWorkId')) collate utf8mb4_0900_bin,191))),
+  key "runs_restarted_pending" ((left(json_unquote(json_extract(nullif("input",_utf8mb4''),'$.restarted.sessionId')) collate utf8mb4_0900_bin,191))),
   key "runs_user_finish" ("user_id","kind","finished_at"),
   key "runs_routine" ("user_id","created_at"),
-  key "runs_eval_conversation" ((cast(json_unquote(nullif(json_extract(nullif("input",''),'$.conversationId'),cast('null' as json))) collate utf8mb4_0900_bin as char(191) character set utf8mb4) collate utf8mb4_0900_bin),"created_at"),
-  key "guest_run_sender_at" ((cast(json_unquote(nullif(json_extract(nullif("input",''),'$.senderId'),cast('null' as json))) collate utf8mb4_0900_bin as char(191) character set utf8mb4) collate utf8mb4_0900_bin),"created_at"),
-  key "runs_done_code_verdict" ((cast(json_unquote(nullif(json_extract(nullif("output",''),'$.verdict'),cast('null' as json))) collate utf8mb4_0900_bin as char(191) character set utf8mb4) collate utf8mb4_0900_bin)),
-  key "supervised_code_rounds" ((cast(json_unquote(nullif(json_extract(nullif("input",''),'$.longTaskId'),cast('null' as json))) collate utf8mb4_0900_bin as char(191) character set utf8mb4) collate utf8mb4_0900_bin)),
-  unique key "peer_work_attempt" ((case when "kind"='peer-work' then unhex(sha2(json_unquote(nullif(json_extract(nullif("input",''),'$.pair'),cast('null' as json))) collate utf8mb4_0900_bin,256)) end),(case when "kind"='peer-work' then unhex(sha2(json_unquote(nullif(json_extract(nullif("input",''),'$.request.key'),cast('null' as json))) collate utf8mb4_0900_bin,256)) end)),
-  key "peer_work_attempt_prefix" ((cast(json_unquote(nullif(json_extract(nullif("input",''),'$.pair'),cast('null' as json))) collate utf8mb4_0900_bin as char(191) character set utf8mb4) collate utf8mb4_0900_bin),(cast(json_unquote(nullif(json_extract(nullif("input",''),'$.request.key'),cast('null' as json))) collate utf8mb4_0900_bin as char(191) character set utf8mb4) collate utf8mb4_0900_bin)),
-  key "progress_board_item" ((cast(json_unquote(nullif(json_extract(nullif("output",''),'$.turnContext.item.id'),cast('null' as json))) collate utf8mb4_0900_bin as char(191) character set utf8mb4) collate utf8mb4_0900_bin),"created_at" desc),
-  key "progress_runs_item" ((cast(json_unquote(nullif(json_extract(nullif("input",''),'$.itemId'),cast('null' as json))) collate utf8mb4_0900_bin as char(191) character set utf8mb4) collate utf8mb4_0900_bin),"created_at" desc),
-  key "runs_work_conversation" ((cast(json_unquote(nullif(json_extract(nullif("output",''),'$.agentWork.workConversationId'),cast('null' as json))) collate utf8mb4_0900_bin as char(191) character set utf8mb4) collate utf8mb4_0900_bin),"created_at" desc),
+  key "runs_eval_conversation" ((left(json_unquote(json_extract(nullif("input",_utf8mb4''),'$.conversationId')) collate utf8mb4_0900_bin,191)),"created_at"),
+  key "guest_run_sender_at" ((left(json_unquote(json_extract(nullif("input",_utf8mb4''),'$.senderId')) collate utf8mb4_0900_bin,191)),"created_at"),
+  key "runs_done_code_verdict" ((left(json_unquote(json_extract(nullif("output",_utf8mb4''),'$.verdict')) collate utf8mb4_0900_bin,191))),
+  key "supervised_code_rounds" ((left(json_unquote(json_extract(nullif("input",_utf8mb4''),'$.longTaskId')) collate utf8mb4_0900_bin,191))),
+  unique key "peer_work_attempt" ((case when "kind"='peer-work' then unhex(sha2(json_unquote(nullif(json_extract(nullif("input",_utf8mb4''),'$.pair'),cast('null' as json))) collate utf8mb4_0900_bin,256)) end),(case when "kind"='peer-work' then unhex(sha2(json_unquote(nullif(json_extract(nullif("input",_utf8mb4''),'$.request.key'),cast('null' as json))) collate utf8mb4_0900_bin,256)) end)),
+  key "peer_work_attempt_prefix" ((left(json_unquote(json_extract(nullif("input",_utf8mb4''),'$.pair')) collate utf8mb4_0900_bin,191)),(left(json_unquote(json_extract(nullif("input",_utf8mb4''),'$.request.key')) collate utf8mb4_0900_bin,191))),
+  key "progress_board_item" ((left(json_unquote(json_extract(nullif("output",_utf8mb4''),'$.turnContext.item.id')) collate utf8mb4_0900_bin,191)),"created_at" desc),
+  key "progress_runs_item" ((left(json_unquote(json_extract(nullif("input",_utf8mb4''),'$.itemId')) collate utf8mb4_0900_bin,191)),"created_at" desc),
+  key "runs_work_conversation" ((left(json_unquote(json_extract(nullif("output",_utf8mb4''),'$.agentWork.workConversationId')) collate utf8mb4_0900_bin,191)),"created_at" desc),
   key "runs_insights" ("created_at","id","kind","status","space_id","user_id"),
   key "runs_code_history" ("space_id","created_at"),
   key "runs_trigger_by" ("trigger_by","created_at"),
   key "runs_parent" ("parent_id"),
-  key "runs_continue_from" ((cast(json_unquote(nullif(json_extract(nullif("input",''),'$.continueFrom'),cast('null' as json))) collate utf8mb4_0900_bin as char(191) character set utf8mb4) collate utf8mb4_0900_bin)),
+  key "runs_continue_from" ((left(json_unquote(json_extract(nullif("input",_utf8mb4''),'$.continueFrom')) collate utf8mb4_0900_bin,191))),
   key "runs_quiet" ("quiet","created_at"),
   key "runs_lane" ("lane","status"),
   key "runs_status" ("status","created_at"),
-  primary key ("id")
+  primary key ("id"),
+  key "runs_kind_time" ("kind","created_at")
 ) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
 
 create table "agent_work_tasks" (
@@ -178,15 +179,15 @@ create table "asks" (
   "value" longtext,
   "draft" longtext,
   "rowid" bigint not null auto_increment unique,
-  key "asks_browser_pending" ((cast(json_unquote(nullif(json_extract(nullif("context",''),'$.browser.browserId'),cast('null' as json))) collate utf8mb4_0900_bin as char(191) character set utf8mb4) collate utf8mb4_0900_bin),"created_at"),
-  key "supervised_pending_asks" ((cast(json_unquote(nullif(json_extract(nullif("context",''),'$.supervisorTaskId'),cast('null' as json))) collate utf8mb4_0900_bin as char(191) character set utf8mb4) collate utf8mb4_0900_bin)),
-  key "credential_ask_expiry" ((cast(json_unquote(nullif(json_extract(nullif("context",''),'$.expiresAt'),cast('null' as json))) collate utf8mb4_0900_bin as char(191) character set utf8mb4) collate utf8mb4_0900_bin)),
+  key "asks_browser_pending" ((left(json_unquote(json_extract(nullif("context",_utf8mb4''),'$.browser.browserId')) collate utf8mb4_0900_bin,191)),"created_at"),
+  key "supervised_pending_asks" ((left(json_unquote(json_extract(nullif("context",_utf8mb4''),'$.supervisorTaskId')) collate utf8mb4_0900_bin,191))),
+  key "credential_ask_expiry" ((left(json_unquote(json_extract(nullif("context",_utf8mb4''),'$.expiresAt')) collate utf8mb4_0900_bin,191))),
   key "asks_egress_pending" ("created_at" desc),
-  key "asks_operation_expiry" ((cast(json_unquote(nullif(json_extract(nullif("context",''),'$.expiresAt'),cast('null' as json))) collate utf8mb4_0900_bin as char(191) character set utf8mb4) collate utf8mb4_0900_bin)),
-  key "asks_operation_run" ((cast(json_unquote(nullif(json_extract(nullif("context",''),'$.runKey'),cast('null' as json))) collate utf8mb4_0900_bin as char(191) character set utf8mb4) collate utf8mb4_0900_bin),"status"),
-  key "asks_operation_target" ((cast(json_unquote(nullif(json_extract(nullif("context",''),'$.key'),cast('null' as json))) collate utf8mb4_0900_bin as char(191) character set utf8mb4) collate utf8mb4_0900_bin),(cast(json_unquote(nullif(json_extract(nullif("context",''),'$.chain'),cast('null' as json))) collate utf8mb4_0900_bin as char(191) character set utf8mb4) collate utf8mb4_0900_bin),"status","answered_at" desc),
+  key "asks_operation_expiry" ((left(json_unquote(json_extract(nullif("context",_utf8mb4''),'$.expiresAt')) collate utf8mb4_0900_bin,191))),
+  key "asks_operation_run" ((left(json_unquote(json_extract(nullif("context",_utf8mb4''),'$.runKey')) collate utf8mb4_0900_bin,191)),"status"),
+  key "asks_operation_target" ((left(json_unquote(json_extract(nullif("context",_utf8mb4''),'$.key')) collate utf8mb4_0900_bin,191)),(left(json_unquote(json_extract(nullif("context",_utf8mb4''),'$.chain')) collate utf8mb4_0900_bin,191)),"status","answered_at" desc),
   key "pending_user_asks" ("user_id","created_at" desc,"id"),
-  key "asks_deferred" ((cast(json_unquote(nullif(json_extract(nullif("context",''),'$.deferredUntil'),cast('null' as json))) collate utf8mb4_0900_bin as char(191) character set utf8mb4) collate utf8mb4_0900_bin)),
+  key "asks_deferred" ((left(json_unquote(json_extract(nullif("context",_utf8mb4''),'$.deferredUntil')) collate utf8mb4_0900_bin,191))),
   unique key "asks_sync" ((case when "sync_key" != '' then "sync_key" end)),
   key "asks_pending" ("status","created_at"),
   key "asks_run" ("run_id"),
@@ -431,7 +432,7 @@ create table "card_interactions" (
   "bot" longtext,
   "rowid" bigint not null auto_increment unique,
   key "pending_drafts" ("status","created_at" desc,"purpose"),
-  key "card_ask_id" ((cast(json_unquote(nullif(json_extract(nullif("payload",''),'$.askId'),cast('null' as json))) collate utf8mb4_0900_bin as char(191) character set utf8mb4) collate utf8mb4_0900_bin)),
+  key "card_ask_id" ((left(json_unquote(json_extract(nullif("payload",_utf8mb4''),'$.askId')) collate utf8mb4_0900_bin,191))),
   key "card_interactions_msg" ("message_id"),
   primary key ("id")
 ) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
@@ -527,25 +528,26 @@ create table "sources" (
   "rowid" bigint not null auto_increment unique,
   key "sources_cite_state" ("id","hash","kind","deleted_at"),
   key "sources_visibility" ("visibility","space_id"),
-  key "sources_doc_lookup" ("space_id","uri"(191),(cast(json_unquote(nullif(json_extract(nullif("meta",''),'$.token'),cast('null' as json))) collate utf8mb4_0900_bin as char(191) character set utf8mb4) collate utf8mb4_0900_bin),(cast(json_unquote(nullif(json_extract(nullif("meta",''),'$.documentId'),cast('null' as json))) collate utf8mb4_0900_bin as char(191) character set utf8mb4) collate utf8mb4_0900_bin)),
+  key "sources_doc_lookup" ("space_id","uri"(191),(left(json_unquote(json_extract(nullif("meta",_utf8mb4''),'$.token')) collate utf8mb4_0900_bin,191)),(left(json_unquote(json_extract(nullif("meta",_utf8mb4''),'$.documentId')) collate utf8mb4_0900_bin,191))),
   key "sources_space_visibility" ("space_id","deleted_at","kind","visibility","id"),
   key "sources_reading_empty" ("reading_empty"),
-  key "sources_doc_token" ((cast(json_unquote(nullif(json_extract(nullif("meta",''),'$.documentId'),cast('null' as json))) collate utf8mb4_0900_bin as char(191) character set utf8mb4) collate utf8mb4_0900_bin)),
+  key "sources_doc_token" ((left(json_unquote(json_extract(nullif("meta",_utf8mb4''),'$.documentId')) collate utf8mb4_0900_bin,191))),
   key "sources_definitions" ("space_id","captured_at","id","title"(191)),
-  key "sources_page_url" ((cast(json_unquote(nullif(json_extract(nullif("meta",''),'$.pageUrl'),cast('null' as json))) collate utf8mb4_0900_bin as char(191) character set utf8mb4) collate utf8mb4_0900_as_ci),"id","title"(191),"kind"),
+  key "sources_page_url" ((left(json_unquote(json_extract(nullif("meta",_utf8mb4''),'$.pageUrl')) collate utf8mb4_0900_as_ci,191)),"id","title"(191),"kind"),
   key "sources_uri_browser" ("uri"(191),"id","title"(191),"kind"),
   key "sources_recent_in_space" ("space_id","updated_at" desc),
   key "sources_uri" ("uri"(191)),
   key "sources_agent_attention" ("space_id","attention_at"),
-  key "sources_wiki_space" ((cast(json_unquote(nullif(json_extract(nullif("meta",''),'$.wikiSpaceId'),cast('null' as json))) collate utf8mb4_0900_bin as char(191) character set utf8mb4) collate utf8mb4_0900_bin),"space_id"),
-  key "sources_wiki_parent" ((cast(json_unquote(nullif(json_extract(nullif("meta",''),'$.wikiParentNodeToken'),cast('null' as json))) collate utf8mb4_0900_bin as char(191) character set utf8mb4) collate utf8mb4_0900_bin)),
+  key "sources_wiki_space" ((left(json_unquote(json_extract(nullif("meta",_utf8mb4''),'$.wikiSpaceId')) collate utf8mb4_0900_bin,191)),"space_id"),
+  key "sources_wiki_parent" ((left(json_unquote(json_extract(nullif("meta",_utf8mb4''),'$.wikiParentNodeToken')) collate utf8mb4_0900_bin,191))),
   key "sources_origin" ("origin_key"(191)),
   key "sources_attention" ("space_id","attention"),
-  key "sources_chat" ((cast(json_unquote(nullif(json_extract(nullif("meta",''),'$.chatId'),cast('null' as json))) collate utf8mb4_0900_bin as char(191) character set utf8mb4) collate utf8mb4_0900_bin)),
+  key "sources_chat" ((left(json_unquote(json_extract(nullif("meta",_utf8mb4''),'$.chatId')) collate utf8mb4_0900_bin,191))),
   key "sources_space" ("space_id","kind","updated_at"),
   unique key "sqlite_autoindex_sources_2" ("space_id",(cast(unhex(sha2("uri",256)) as binary(32)))),
   key "sqlite_autoindex_sources_2_prefix" ("space_id","uri"(191)),
   primary key ("id"),
+  key "recent_sources" ("updated_at"),
   foreign key ("space_id") references "spaces" ("id") on update NO ACTION on delete NO ACTION
 ) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
 
@@ -564,7 +566,7 @@ create table "chunks" (
   primary key ("id"),
   key "chunks_unembedded" ("space_id"),
   key "chunks_vector_space" ("space_id","id"),
-  key "chunks_text_head" ((char_length("text")),(cast(substr("text", 1, 80) as char(191) character set utf8mb4) collate utf8mb4_0900_bin)),
+  key "chunks_text_head" ((char_length("text")),(substr("text", 1, 80))),
   key "chunks_source" ("source_id","ord"),
   foreign key ("source_id") references "sources" ("id") on update NO ACTION on delete CASCADE
 ) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
@@ -788,7 +790,7 @@ create table "conversations" (
   "user_id" varchar(191) not null default ('owner'),
   "rowid" bigint not null auto_increment unique,
   key "conversation_children" ("parent_id"),
-  key "progress_thread_item" ((cast(json_unquote(nullif(json_extract(nullif("settings",''),'$.itemId'),cast('null' as json))) collate utf8mb4_0900_bin as char(191) character set utf8mb4) collate utf8mb4_0900_bin)),
+  key "progress_thread_item" ((left(json_unquote(json_extract(nullif("settings",_utf8mb4''),'$.itemId')) collate utf8mb4_0900_bin,191))),
   key "conversations_user" ("user_id","updated_at"),
   key "conversations_key" ("channel","external_id","status"),
   primary key ("id")
@@ -1091,7 +1093,7 @@ create table "run_events" (
   key "run_yield_events" ("run_id","type","at"),
   key "ai_choice_at" ("at"),
   key "progress_code_takeovers" ("run_id"),
-  key "progress_review_checks" ("run_id",(cast(json_unquote(nullif(json_extract(nullif("data",''),'$.check'),cast('null' as json))) collate utf8mb4_0900_bin as char(191) character set utf8mb4) collate utf8mb4_0900_bin)),
+  key "progress_review_checks" ("run_id",(left(json_unquote(json_extract(nullif("data",_utf8mb4''),'$.check')) collate utf8mb4_0900_bin,191))),
   key "progress_tokens" ("run_id","seq" desc),
   primary key ("run_id","seq"),
   foreign key ("run_id") references "runs" ("id") on update NO ACTION on delete CASCADE
@@ -1384,10 +1386,11 @@ create table "file_variants" (
   "original_bytes" bigint not null,
   "bytes" bigint,
   "error" longtext,
-  "created_at" longtext not null,
+  "created_at" varchar(40) not null,
   "rowid" bigint not null auto_increment unique,
   key "file_variants_file" ("file"),
-  primary key ("original")
+  primary key ("original"),
+  key "recent_file_variants" ("created_at")
 ) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
 
 create table "flow_gate_grants" (
@@ -1969,7 +1972,7 @@ create table "item_stages" (
   "rowid" bigint not null auto_increment unique,
   check ("state" in ('pending','gated','doing','blocked','done','skipped','stale')),
   key "person_stages" ("assignee"),
-  key "flow_runner_deadlines" ((cast(json_unquote(nullif(json_extract(nullif("control",''),'$.runnerDeadline'),cast('null' as json))) collate utf8mb4_0900_bin as char(191) character set utf8mb4) collate utf8mb4_0900_bin)),
+  key "flow_runner_deadlines" ((left(json_unquote(json_extract(nullif("control",_utf8mb4''),'$.runnerDeadline')) collate utf8mb4_0900_bin,191))),
   key "doing_flow_stages" ("item_id","stage_id"),
   key "pending_stages" ("since"),
   primary key ("item_id","stage_id"),
@@ -2716,10 +2719,10 @@ create table "notifications" (
   "outcome" longtext,
   "outcome_at" longtext,
   "rowid" bigint not null auto_increment unique,
-  key "notifications_pushed_at" ("user_id",(cast(json_unquote(nullif(json_extract(nullif("context",''),'$.pushed.channel'),cast('null' as json))) collate utf8mb4_0900_bin as char(191) character set utf8mb4) collate utf8mb4_0900_bin),(cast(json_unquote(nullif(json_extract(nullif("context",''),'$.pushed.at'),cast('null' as json))) collate utf8mb4_0900_bin as char(191) character set utf8mb4) collate utf8mb4_0900_bin) desc),
-  key "notifications_lark_message" ((cast(json_unquote(nullif(json_extract(nullif("context",''),'$.larkMessageId'),cast('null' as json))) collate utf8mb4_0900_bin as char(191) character set utf8mb4) collate utf8mb4_0900_bin)),
-  key "notifications_pushed_message" ((cast(json_unquote(nullif(json_extract(nullif("context",''),'$.pushed.messageId'),cast('null' as json))) collate utf8mb4_0900_bin as char(191) character set utf8mb4) collate utf8mb4_0900_bin)),
-  key "notifications_run" ((cast(json_unquote(nullif(json_extract(nullif("context",''),'$.runId'),cast('null' as json))) collate utf8mb4_0900_bin as char(191) character set utf8mb4) collate utf8mb4_0900_bin),"at"),
+  key "notifications_pushed_at" ("user_id",(left(json_unquote(json_extract(nullif("context",_utf8mb4''),'$.pushed.channel')) collate utf8mb4_0900_bin,191)),(left(json_unquote(json_extract(nullif("context",_utf8mb4''),'$.pushed.at')) collate utf8mb4_0900_bin,191)) desc),
+  key "notifications_lark_message" ((left(json_unquote(json_extract(nullif("context",_utf8mb4''),'$.larkMessageId')) collate utf8mb4_0900_bin,191))),
+  key "notifications_pushed_message" ((left(json_unquote(json_extract(nullif("context",_utf8mb4''),'$.pushed.messageId')) collate utf8mb4_0900_bin,191))),
+  key "notifications_run" ((left(json_unquote(json_extract(nullif("context",_utf8mb4''),'$.runId')) collate utf8mb4_0900_bin,191)),"at"),
   key "notifications_user_at" ("user_id","at"),
   key "notifications_outcome_pending" ("at"),
   primary key ("id")
@@ -3734,8 +3737,8 @@ create table "review_findings" (
   "start_line" bigint,
   "diff_side" longtext,
   primary key ("id"),
-  key "review_thread_object" ((cast(json_unquote(nullif(json_extract(nullif("external",''),'$.object'),cast('null' as json))) collate utf8mb4_0900_bin as char(191) character set utf8mb4) collate utf8mb4_0900_bin),(cast(coalesce(json_unquote(nullif(json_extract(nullif("external",''),'$.checkedAt'),cast('null' as json))) collate utf8mb4_0900_bin,'') as char(191) character set utf8mb4) collate utf8mb4_0900_bin),"id"),
-  key "review_thread_due" ((cast(coalesce(json_unquote(nullif(json_extract(nullif("external",''),'$.checkedAt'),cast('null' as json))) collate utf8mb4_0900_bin,'') as char(191) character set utf8mb4) collate utf8mb4_0900_bin),"id"),
+  key "review_thread_object" ((left(json_unquote(json_extract(nullif("external",_utf8mb4''),'$.object')) collate utf8mb4_0900_bin,191)),(coalesce(left(json_unquote(json_extract(nullif("external",_utf8mb4''),'$.checkedAt')) collate utf8mb4_0900_bin,191),'')),"id"),
+  key "review_thread_due" ((coalesce(left(json_unquote(json_extract(nullif("external",_utf8mb4''),'$.checkedAt')) collate utf8mb4_0900_bin,191),'')),"id"),
   key "review_findings_checked_run" ("checked_run"),
   unique key "review_findings_sync" ((case when "sync_key" != '' then "sync_key" end)),
   key "review_findings_review" ("review_id"),
@@ -3843,7 +3846,8 @@ create table "run_artifacts" (
   key "run_artifacts_sha" ("sha"),
   key "run_artifacts_run" ("run_id"),
   key "run_artifacts_work" ("work_id","created_at"),
-  primary key ("id")
+  primary key ("id"),
+  key "recent_run_artifacts" ("created_at")
 ) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
 
 create table "run_scope" (
@@ -4155,9 +4159,10 @@ create table "source_access" (
   "source_id" varchar(191) not null,
   "user_id" varchar(191) not null,
   "allowed" bigint not null,
-  "checked_at" longtext not null,
+  "checked_at" varchar(40) not null,
   "rowid" bigint not null auto_increment unique,
   primary key ("source_id","user_id"),
+  key "recent_source_access" ("checked_at"),
   foreign key ("source_id") references "sources" ("id") on update NO ACTION on delete CASCADE
 ) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
 
@@ -4236,12 +4241,13 @@ create table "source_locations" (
   "uri" longtext not null,
   "source_id" varchar(191) not null,
   "sync_key" varchar(191) not null default (''),
-  "sync_updated_at" longtext not null default (''),
+  "sync_updated_at" varchar(40) not null default (''),
   "rowid" bigint not null auto_increment unique,
   key "source_locations_source" ("source_id"),
   unique key "source_locations_sync" ((case when "sync_key" != '' then "sync_key" end)),
   unique key "sqlite_autoindex_source_locations_1" ("origin_space",(cast(unhex(sha2("uri",256)) as binary(32)))),
   key "sqlite_autoindex_source_locations_1_prefix" ("origin_space","uri"(191)),
+  key "recent_source_locations" ("sync_updated_at"),
   foreign key ("source_id") references "sources" ("id") on update NO ACTION on delete CASCADE
 ) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
 
@@ -4327,11 +4333,12 @@ create table "source_reads" (
   "version" varchar(191) not null,
   "source_id" longtext not null,
   "run_id" varchar(191),
-  "at" longtext not null,
+  "at" varchar(40) not null,
   "rowid" bigint not null auto_increment unique,
   key "source_reads_run" ("run_id"),
   unique key "sqlite_autoindex_source_reads_1" ((cast(unhex(sha2("origin_key",256)) as binary(32))),"version"),
-  key "sqlite_autoindex_source_reads_1_prefix" ("origin_key"(191),"version")
+  key "sqlite_autoindex_source_reads_1_prefix" ("origin_key"(191),"version"),
+  key "recent_source_reads" ("at")
 ) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
 
 create table "source_routes" (
@@ -4380,9 +4387,10 @@ create table "source_viewers" (
   "source_id" varchar(191) not null,
   "user_id" varchar(191) not null,
   "evidence" longtext not null default (''),
-  "at" longtext not null,
+  "at" varchar(40) not null,
   "rowid" bigint not null auto_increment unique,
   primary key ("source_id","user_id"),
+  key "recent_source_viewers" ("at"),
   foreign key ("source_id") references "sources" ("id") on update NO ACTION on delete CASCADE
 ) engine=InnoDB default charset=utf8mb4 collate=utf8mb4_0900_bin;
 

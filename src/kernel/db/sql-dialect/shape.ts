@@ -19,7 +19,7 @@ const joinWords = new Set("join left right full inner outer cross natural on usi
  * changed PRAGMA modes and VALUES-only derived output are rejected, not guessed.
  * This pass uses source offsets before any dialect rewrite changes expressions.
  */
-export function outputShape(sql: string, tables: TableShape[]) {
+export function outputShape(sql: string, tables: TableShape[], distinctFrom = false) {
   const ts = tokenize(sql).tokens.filter(isCode), edits: Edit[] = [], rules = new Set<string>();
   const unsupported: Array<{ code: string; message: string; offset?: number }> = [];
   const pairs = new Map<number, number>(), stack: number[] = [];
@@ -74,7 +74,7 @@ export function outputShape(sql: string, tables: TableShape[]) {
       if (pairs.has(i)) { i = pairs.get(i)!; continue; }
       const w = word(ts[i]);
       if (w === "select" && select < 0) select = i;
-      if (w === "from" && from < 0) from = i;
+      if (w === "from" && from < 0 && !(distinctFrom && word(ts[i-1]) === "distinct")) from = i;
       if (w === "returning") returning = i;
       if (["union", "intersect", "except"].includes(w)) { compound = i; break; }
     }
@@ -205,15 +205,16 @@ export function outputShape(sql: string, tables: TableShape[]) {
     }
     return outputs;
   }
+  let columns: string[] | undefined;
   let start = 0;
   for (let i = 0; i <= ts.length; i++) if (i === ts.length || ts[i].text === ";") {
     let qstart = afterExplain(ts, start);
     if (word(ts[start]) === "create" && word(ts[start + 1]) === "view") {
       const as = ts.findIndex((t, n) => n > start && n < i && word(t) === "as"); if (as >= 0) qstart = as + 1;
     }
-    query(qstart, i, new Map()); start = i + 1;
+    if (qstart < i) columns = query(qstart, i, new Map()); start = i + 1;
   }
   const unique = [...new Map(edits.map(e => [`${e.start}:${e.end}`, e])).values()].sort((a, b) => b.start - a.start || b.end - a.end);
   let translated = sql; for (const e of unique) translated = translated.slice(0, e.start) + e.text + translated.slice(e.end);
-  return { sql: translated, rules: [...rules], unsupported };
+  return { sql: translated, columns, rules: [...rules], unsupported };
 }

@@ -20,7 +20,7 @@ export function findMysql(env: NodeJS.ProcessEnv = process.env): MysqlTools | un
 const options = ["--no-defaults", "--skip-log-bin", "--mysqlx=OFF", "--innodb-buffer-pool-size=32M",
   "--innodb-redo-log-capacity=16M", "--innodb-flush-log-at-trx-commit=0", "--innodb-doublewrite=OFF",
   "--innodb-data-file-path=ibdata1:12M:autoextend", "--performance-schema=OFF", "--innodb-file-per-table=OFF"];
-const session = `set session sql_mode='ANSI_QUOTES,PIPES_AS_CONCAT,STRICT_ALL_TABLES,NO_ENGINE_SUBSTITUTION';
+const session = `set session sql_mode='ANSI_QUOTES,PIPES_AS_CONCAT,NO_BACKSLASH_ESCAPES,STRICT_ALL_TABLES,NO_ENGINE_SUBSTITUTION';
 set names utf8mb4 collate utf8mb4_0900_bin;
 set session time_zone='+00:00', cte_max_recursion_depth=100000, group_concat_max_len=67108864;
 set session transaction isolation level read committed;
@@ -62,9 +62,9 @@ export async function startMysql(tools: MysqlTools) {
     }
     children.delete(server);
     unlinkSync(join(dir, "starting.pid"));
-    function mysql(sql: string, force = false) {
+    function mysql(sql: string, force = false, info = false) {
       const result = spawnSync(tools.mysql, [...client, "--batch", "--raw", "--skip-column-names", "--default-character-set=utf8mb4",
-        ...(force ? ["--force"] : []), "omem"], { input: session + sql, encoding: "utf8", windowsHide: true, env, maxBuffer: 64 << 20 });
+        ...(info ? ["-vv"] : []), ...(force ? ["--force"] : []), "omem"], { input: session + sql, encoding: "utf8", windowsHide: true, env, maxBuffer: 64 << 20 });
       if (result.error) throw result.error;
       if (result.status !== 0) throw new Error(result.stderr);
       return { stdout: result.stdout.replaceAll("\r\n", "\n"), stderr: result.stderr };
