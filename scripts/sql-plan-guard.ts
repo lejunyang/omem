@@ -7,7 +7,7 @@ import { collectInventory, type SqlEntry } from "./sql-inventory.ts";
 import { readRecording, recordedEntry } from "./sql-record-check.ts";
 
 // Tables that grow with the library, chat history, or each run. A full index walk also counts.
-const tables = new Set([
+export const tables = new Set([
   "sources", "chunks", "source_locations", "source_viewers", "source_access", "source_reads",
   "lark_doc_links", "stored_file_refs", "file_variants", "lark_messages", "lark_message_lines",
   "messages", "run_artifacts", "runs", "run_events", "search_log",
@@ -18,7 +18,7 @@ type Issue = { key: string; message: string };
 type Entry = Pick<SqlEntry, "file" | "line" | "function" | "sql" | "origin" | "kind" | "unresolved">;
 
 // EXPLAIN names a table by its alias. Use the dialect lexer to distinguish names from comments and data.
-function tableNames(sql: string) {
+export function tableNames(sql: string) {
   const code = tokenize(sql).tokens.filter(isCode);
   const names = new Map<string, string>();
   for (let i = 0; i < code.length; i++) {
@@ -39,6 +39,7 @@ export async function inspectSqlPlans(statements: Entry[]) {
   const db = openDb(":memory:");
   const issues: Issue[] = [];
   let explained = 0;
+  const searches = new Map<Entry, Set<string>>();
   try {
     for (const entry of statements) {
       const { sql, file, line } = entry;
@@ -69,9 +70,13 @@ export async function inspectSqlPlans(statements: Entry[]) {
         const originOnly = table === "stored_file_refs" && /\(origin=\?\)$/.test(detail)
           && !/^select 1 from stored_file_refs where origin in \([^)]+\) limit 1$/i.test(compact);
         if (step[1] === "SCAN" || originOnly) record(table, detail);
+        else {
+          if (!searches.has(entry)) searches.set(entry, new Set());
+          searches.get(entry)!.add(step[2].toLowerCase());
+        }
       }
     }
-    return { issues, explained };
+    return { issues, explained, searches };
   } finally { db.close(); }
 }
 

@@ -89,6 +89,8 @@ const LABELS: Record<string, string> = {
   "command.protected.settings": "保存受保护的命令", "operation.reject": "没有批准一次操作", "operation.remember": "批准时记住了一项设置", "operation.fact": "认定一种操作是读还是写",
   "connection.doc-capture": "文档的采集设置", "connections.sharing": "应用连接的共享设置",
   "credentials.borrow": "借用登录账号", "credentials.cancel-wait": "不再等人登录", "credentials.command": "借用登录跑命令", "credentials.confirm": "确认借出登录", "credentials.confirm.invite": "拉人进群确认借用登录", "credentials.confirm.join": "进群确认借用登录",
+  "credentials.browser.open": "打开了专用浏览器", "credentials.browser.allowed": "允许专用浏览器使用登录", "credentials.browser.denied": "拒绝浏览器登录申请", "credentials.browser.failed": "浏览器登录未完成",
+  "credentials.browser.expired": "浏览器登录申请已过期", "credentials.browser.cancelled": "取消浏览器登录申请", "credentials.browser.revoke": "关闭专用浏览器登录",
   "credentials.logout": "退出一个登录", "credentials.owner-login": "放行一轮用你的登录", "credentials.owner-write": "批准后用你的登录写了一次", "credentials.precheck": "用登录预检权限", "credentials.refresh.retry": "续期登录没成，稍后再试", "credentials.sharing": "登录的借用设置",
   "decision-plan.save": "保存判断方案", "decision-plan.revert": "判断方案退回以前的版本", "doubao.artifact": "豆包交了一份产物", "doubao.ask-members": "豆包可以问哪些成员",
   "egress.settings": "保存出网代理设置", "sandbox.settings": "保存沙箱设置", "sandbox.conformance.run": "跑沙箱检查", "sandbox.grant": "沙箱里多放行一处", "sandbox.grant.revoke": "收回沙箱的放行", "sandbox.layer.clear": "清掉沙箱里装的东西",
@@ -120,6 +122,7 @@ const OP_KIND: Record<string, string> = { command: "命令", http: "HTTP 请求"
 export const OP_VERB: Record<string, { text: string; tone: AuditTone | null }> = {
   allow: { text: "放行", tone: "ok" }, deny: { text: "拒绝", tone: "danger" }, approve: { text: "批准", tone: "ok" },
   ask: { text: "等批准", tone: "warn" }, pending: { text: "还没批准，先返回", tone: "warn" },
+  failed: { text: "执行失败", tone: "danger" },
   expire: { text: "审批过期，没有放行", tone: "danger" }, reject: { text: "没有批准", tone: "danger" }, log: { text: "只记录", tone: null },
   execute: { text: "运行", tone: null }, judge: { text: "插件判断", tone: null }, remember: { text: "没能记住这次的批准", tone: "warn" },
 };

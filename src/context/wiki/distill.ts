@@ -301,8 +301,8 @@ export async function scout(ctx: RunContext) {
 
 // ---------------------------------------------------------------- batches
 
-/** Whose quota a role's run for this account would start on now, or why no AI can take it. */
-async function roleAccount(app: App, role: RoleName, userId: string): Promise<{ payer: string } | { problem: string }> {
+/** Whose quota a role's run for this account would start on now and how many pages at a time, or why no AI can take it. */
+async function roleAccount(app: App, role: RoleName, userId: string): Promise<{ payer: string; pages: number } | { problem: string }> {
   try {
     return await (await import("../../kernel/agent/run/profiles.ts")).startingAccount(app, role, userId);
   } catch (e) {
@@ -345,6 +345,7 @@ async function waitingGroups(app: App) {
   }
   return groups;
 }
+const isPages = (rs: NominationRow[]) => groupOf(rs[0].kind) === "page";
 const due = (rs: NominationRow[], at: number) => rs.length >= READY || (rs.length > 0 && at - Date.parse(rs[0].created_at) >= WAIT_MS);
 
 /** 待写的页面提名在等提纲或样张的，写明在等什么（数据页）。 */
@@ -355,7 +356,7 @@ async function waitReasons(app: App, rows: NominationRow[]) {
 }
 
 type Batch = { space: string; group: string; userId: string; ids: string[] };
-type Line = { turns: { key: string; rs: NominationRow[]; userId: string }[]; demand: Map<string, number>; slow: Awaited<ReturnType<typeof slowNominations>> };
+type Line = { turns: { key: string; rs: NominationRow[]; userId: string; last: string }[]; demand: Map<string, number>; slow: Awaited<ReturnType<typeof slowNominations>> };
 
 export const nextBatch = async (app: App, at = Date.now()): Promise<Batch | null> => pickBatch(app, await waitingLine(app, at));
 
@@ -364,39 +365,45 @@ async function waitingLine(app: App, at: number): Promise<Line> {
   const groups = await waitingGroups(app);
   // Take turns: the group written longest ago goes first, then the larger. By size alone the data
   // definitions, which come by the hundred, took every batch of the day and cases, experience and methods waited.
-  const lastRun = async (key: string) => {
-    const [space, group] = key.split("\u0000");
-    return (await one<{ at: string | null }>(app.db, "select max(created_at) at from runs where kind = 'distill' and space_id = ? and json_extract(input, '$.group') = ?", space, group))?.at ?? "";
-  };
+  // 只看近 30 天的批次：更早写的和没写过一样，都在最前。
+  const batches = await all<{ space_id: string; user_id: string; grp: string; at: string }>(app.db,
+    "select space_id, user_id, json_extract(input, '$.group') grp, created_at at from runs where kind = 'distill' and created_at >= ? order by created_at desc", new Date(at - DEMAND_DAYS * DAY).toISOString());
   const demand = new Map<string, number>();
   // 名额收紧了的来源（distill/page-sources.ts）：提名排在后面，当天占满一半批数的先等着。
-  const slow = await slowNominations(app, [...groups.values()].filter(rs => groupOf(rs[0].kind) === "page").flat(), at);
+  const slow = await slowNominations(app, [...groups.values()].filter(isPages).flat(), at);
   for (const [key, rs] of groups) {
-    if (groupOf(rs[0].kind) !== "page" || !due(rs, at)) continue;
+    if (!isPages(rs) || !due(rs, at)) continue;
     // 提纲或样张还没定的空间，页面提名先等着（outline/state.ts）。
     const wait = !!await pagesWait(app, rs[0].space_id);
     if (!wait) await pageDemand(app, rs, at, demand);
     groups.set(key, wait ? [] : rs.filter(n => !slow.wait.has(n.id)));
   }
-  const ready = (await seqMap([...groups].filter(([, rs]) => due(rs, at)), async ([key, rs]) => ({ key, rs, last: await lastRun(key) })))
+  const ready = [...groups].filter(([, rs]) => due(rs, at)).map(([key, rs]) => ({ key, rs, last: batches.find(b => `${b.space_id}\u0000${b.grp}` === key)?.at ?? "" }))
     .sort((a, b) => a.last.localeCompare(b.last) || b.rs.length - a.rs.length || a.rs[0].created_at.localeCompare(b.rs[0].created_at));
   const turns: Line["turns"] = [];
-  for (const { key, rs } of ready) {
-    const { space_id: space, kind } = rs[0], userId = await spaceJobUser(app, space);
-    if (userId && await can(app, userId, groupOf(kind) === "page" ? "wiki.write" : "space.read", space)) turns.push({ key, rs, userId });
+  for (const { key, rs, last } of ready) {
+    const space = rs[0].space_id, userId = await spaceJobUser(app, space);
+    if (userId && await can(app, userId, isPages(rs) ? "wiki.write" : "space.read", space)) turns.push({ key, rs, userId, last });
   }
-  return { turns, demand, slow };
+  // 轮到页面时写的是这个账号最常被问的空间（pickBatch），不一定是排在最前的那个。所以它的 n 个空间按最近 n 批页面排：
+  // 每写一批，最前的那次就用掉了；各按各的上一批排，没被选中的会一直占着最前，别的类别轮不到。
+  for (const userId of new Set(turns.map(t => t.userId))) {
+    const pages = turns.filter(t => t.userId === userId && isPages(t.rs));
+    const written = batches.filter(b => b.user_id === userId && b.grp === "page");
+    pages.forEach((t, i) => { t.last = written[pages.length - 1 - i]?.at ?? ""; });
+  }
+  return { turns: turns.sort((a, b) => a.last.localeCompare(b.last)), demand, slow };
 }
 
-/** The batch whose turn it is, leaving out the accounts in `skip`. */
-function pickBatch(app: App, { turns, demand, slow }: Line, skip?: ReadonlySet<string>): Batch | null {
-  const eligible = turns.filter(t => !skip?.has(t.userId));
-  // 轮到页面才比较各空间最高分，同分沿用轮转顺序。
+/** The batch whose turn it is, leaving out the spaces and the people in `skip`. */
+function pickBatch(app: App, { turns, demand, slow }: Line, skip?: { spaces: ReadonlySet<string>; users: ReadonlySet<string> }): Batch | null {
+  const eligible = turns.filter(t => !skip?.spaces.has(t.rs[0].space_id) && !skip?.users.has(t.userId));
+  // 轮到页面才比较这个账号各空间的最高分，同分沿用轮转顺序。
   let next = eligible[0];
   if (!next) return null;
-  if (groupOf(next.rs[0].kind) === "page") {
+  if (isPages(next.rs)) {
     let highest = -1;
-    for (const turn of eligible) {
+    for (const turn of eligible.filter(t => t.userId === next.userId)) {
       for (const n of turn.rs) {
         const score = demand.get(n.id);
         if (score !== undefined && !slow.last.has(n.id) && score > highest) {
@@ -418,7 +425,7 @@ function pickBatch(app: App, { turns, demand, slow }: Line, skip?: ReadonlySet<s
 async function startOutlines(app: App, at: number): Promise<Run[]> {
   return seqFlatMap([...(await waitingGroups(app)).values()], async (rs) => {
     const spaceId = rs[0].space_id, userId = await spaceJobUser(app, spaceId);
-    if (groupOf(rs[0].kind) !== "page" || !due(rs, at) || await pagesWait(app, spaceId) !== "draft" || !userId || !await can(app, userId, "wiki.write", spaceId)) return [];
+    if (!isPages(rs) || !due(rs, at) || await pagesWait(app, spaceId) !== "draft" || !userId || !await can(app, userId, "wiki.write", spaceId)) return [];
     if (await one(app.db, "select 1 from runs where kind = 'wiki-plan' and space_id = ? and (created_at >= ? or status in ('queued','running'))", spaceId, new Date(at - DAY).toISOString())) return [];
     return [await generateWiki(app, { spaceId, userId, auto: true })];
   });
@@ -427,8 +434,9 @@ async function startOutlines(app: App, at: number): Promise<Run[]> {
 /**
  * Called on the patrol's tick: settle what writing runs finished, queue new leads and the next lead check,
  * and queue the next writing batches. A space is written for the account it belongs to, on the AI that account
- * may use. An account has one batch at a time, its pages included, and a day's share counted on whose quota it
- * spends; several accounts write side by side, and one that cannot start now leaves its turn to the next in line.
+ * may use, one batch at a time with its pages, so that a plan sees the pages of the one before. Whose quota it spends
+ * bounds the rest: a day's share, and no further batch while the pages still to come keep that AI busy
+ * (`pagesAtOnce`). Several batches are written side by side, and one that cannot start leaves its turn to the next in line.
  */
 export async function scheduleDistill(app: App, at = Date.now()): Promise<Run[]> {
   // The patrol calls this from the core; with the wiki module off nothing is checked or written.
@@ -439,22 +447,29 @@ export async function scheduleDistill(app: App, at = Date.now()): Promise<Run[]>
   if (!wikiWritesItself(app)) return started;
   started.push(...await startOutlines(app, at));
   const { runsPerDay, parallel } = limits(app).writing;
-  const writing = await all<{ user_id: string; payer: string | null }>(app.db, `select distinct r.user_id, coalesce(r.payer_id, b.payer_id) payer from runs r left join runs b on b.id = r.parent_id
-    where r.status in ('queued','running') and (r.kind = 'distill' or b.kind = 'distill')`);
-  let room = parallel - new Set(writing.map(r => r.user_id)).size;
+  const writing = await all<{ batch: string | null; space_id: string; payer: string; plans: string | null }>(app.db, `select case when r.kind = 'distill' then r.id when b.kind = 'distill' then b.id end batch,
+    r.space_id, coalesce(r.payer_id, b.payer_id, r.user_id) payer, case when r.kind = 'distill' then r.input end plans
+    from runs r left join runs b on b.id = r.parent_id where r.status in ('queued','running') and r.kind in ('distill','wiki-write','wiki-resolve')`);
+  const batches = writing.filter(r => r.batch);
+  let room = parallel - new Set(batches.map(r => r.batch)).size;
   if (!runsPerDay || room <= 0) return started;
+  // 每个账号还要写几页：排队和在写的，加上还在规划的（一条提名最多一页；别的类别一批只占一个位子）。
+  const ahead = new Map<string, number>(), add = (payer: string, n: number) => ahead.set(payer, (ahead.get(payer) ?? 0) + n);
+  const toCome = (b: { group?: string; ids?: string[] }) => b.group === "page" ? b.ids?.length ?? 1 : 1;
+  for (const r of writing) add(r.payer, toCome(json(r.plans, {})));
   const today = new Map((await all<{ payer: string; n: number }>(app.db, "select coalesce(payer_id, user_id) payer, count(*) n from runs where kind = 'distill' and created_at >= ? group by 1",
     new Date(at - DAY).toISOString())).map(r => [r.payer, r.n]));
-  const taken = new Set(writing.flatMap(r => [r.user_id, r.payer ?? r.user_id]));
+  const skip = { spaces: new Set(batches.map(r => r.space_id)), users: new Set<string>() };
   const line = await waitingLine(app, at);
-  for (let next = pickBatch(app, line, taken); next && room > 0; next = pickBatch(app, line, taken)) {
+  for (let next = pickBatch(app, line, skip); next && room > 0; next = pickBatch(app, line, skip)) {
     const { space, userId } = next;
-    taken.add(userId);
+    skip.spaces.add(space);
     const ai = await roleAccount(app, "wiki-writer", userId);
-    if ("problem" in ai || (ai.payer !== userId && taken.has(ai.payer)) || (today.get(ai.payer) ?? 0) >= runsPerDay) continue;
+    if ("problem" in ai || (ahead.get(ai.payer) ?? 0) >= ai.pages || (today.get(ai.payer) ?? 0) >= runsPerDay) { skip.users.add(userId); continue; }
     if (userId !== await spaceJobUser(app, space) || !await can(app, userId, "space.read", space)) continue;
-    taken.add(ai.payer);
     started.push(await startBatch(app, next, userId));
+    add(ai.payer, toCome(next));
+    today.set(ai.payer, (today.get(ai.payer) ?? 0) + 1);
     room--;
   }
   return started;

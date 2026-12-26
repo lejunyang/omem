@@ -19,7 +19,7 @@ import { importText } from "../../../src/context/sources/import.ts";
 import { levelOf, reviewQueue, setAttention, setNodeLevel } from "../../../src/context/sources/intake/attention.ts";
 import { levelCandidates } from "../../../src/context/sources/quality/levels.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
-import { writePage } from "../../../src/context/wiki/store.ts";
+import { readPage, writePage } from "../../../src/context/wiki/store.ts";
 import { testApp } from "../../helpers.ts";
 
 const app = await testApp();
@@ -251,3 +251,20 @@ it("restricts the level hand-in tool to its scoped checker sub-step", async () =
   await run(app.db, "update runs set status = 'done', output = '{}' where id = ?", task.id);
   expect((await callTool(ctx, "submit_level_check", verdict)).isError).toBe(true);
 });
+
+it("the page sent back is changed only where the audit pointed, and only that is checked again", async () => {
+  const { row, slug } = await audit("cite");
+  const fix = await getRun(app, row.fixRun!);
+  expect(fix.input).toMatchObject({ edit: true, brief: { slug } });
+  writeFileSync(control, "pass");
+  await run(app.db, "update runs set not_before = null where id = ?", fix.id);
+  const done = await waitForRun(app, fix.id);
+  expect(done.status, done.error ?? "").toBe("done");
+  expect(String(done.output.checkOnly)).toContain("（已按抽检改）");
+  const page = await readPage(app, "project", slug);
+  expect(page.meta.title).toBe("抽检示例");
+  expect(page.body.trim()).toMatch(/^示例正文（已按抽检改）\[材料\]\(src:[^)]+#L1-L1\)$/);
+  // Re-checked with the changed passage only.
+  const asked = (await all<{ input: string; output: string }>(app.db, "select input, output from runs where parent_id = ?", fix.id)).map((r) => r.input + r.output).join("\n");
+  expect(asked + JSON.stringify(done.output)).toContain("只按抽检的意见改了几处");
+}, 120000);

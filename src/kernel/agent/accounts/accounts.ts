@@ -206,7 +206,7 @@ async function beginLogin(app: App, userId: string, backend: string, method: str
         void dbTurn(() => checkNative(app, userId, entry)).catch(() => {}); await dbBegun();
       }));
       const { url, code } = found;
-      if (notifyPrivate && url) dbLater(() => tell(app, userId, entry, entry.name + " 自己的登录", { url, code }, Math.round((spec.timeoutMs ?? 600_000) / 60_000)));
+      if (notifyPrivate && url) dbEvent(() => tell(app, userId, entry, entry.name + " 自己的登录", { url, code }, Math.round((spec.timeoutMs ?? 600_000) / 60_000)));
       resolve(found);
     };
     const firstTimer = setTimeout(() => dbEvent(() => finish(new HttpError(504, "登录命令 60 秒内没有给出链接或二维码"))), 60_000);

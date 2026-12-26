@@ -286,6 +286,7 @@ const checks: PluginSlotBlock<Checks> = {
 `api.credential(def)` 登记一种凭据（`@omem-ai/plugin-sdk/server` 导出 `CredentialDef / CredentialContext / CredentialCommand / CommandDescription / CommandOutcomeCall / CommandOutcomeVerdict` 等类型），清单声明 `permissions.credential: true`，只在 omem 进程里运行。`provides.commands` 列出它供给的命令行；每条命令可以带：
 
 - **描述性质**。`describe(call, ctx)` 返回 `{ op, effect, lendable?, label?, why? }`，其中 `op` 是稳定的单行键（1–300 字、无控制字符），`effect` 为 `read`、`write` 或 `unknown`。`label` 最多 120 字，`why` 最多 200 字。读取本地输入、换端点或换身份时可返回 `lendable: false`。本地输出文件不计入远端影响。上下文属于本人，回调超时为 3 秒。返回 `null`、无效结果或执行出错时保留旧规则。
+- **批准人自己的登录**。业务群里的审批卡由另一位成员批准时，宿主核对命令、参数和卡片指定的目录，用掉一次授权，再在执行前的 `describe` 里传 `call.approvedBy`（批准人的用户 ID）。`call.member` 仍是发起人。自动借用、访客调用和旧版宿主都没有这个字段。插件只对核验过的调用允许使用批准人的登录，其他调用仍可返回 `lendable: false`。
 - **按实际参数判定的命令**。先检测 `api.supportsDynamicCommandDescription`；在命令上声明 `strictDescribe: true`，对这类调用返回 `dynamic: true`。宿主不采纳过去按操作名保存的性质、命令前缀的放行、整轮批准或插件记忆；保留明确的拒绝和审批。写只可批准当前完整参数及目录一次，未知默认也是。动态读取可提供不含命令原文或秘密的单行 `resource`（1–1024 字），用来预检真正执行这条调用的账号；不能借用时设 `lendable: false`。严格模式下，显式返回 `null` 仍是普通命令，但异常、超时或无效描述会拒绝，不退回命令规则。
 - **一次批准一类**。宿主有 `api.supportsDynamicGroup` 时，动态描述的 `effect` 为 `unknown` 可以带单行的 `group`（1–200 字）。卡片多一个“这一轮的同类查询都通过”，选了以后本轮 `group` 相同的调用不再问，已经弹出的同类卡也一起放行。只给内容已经看全、没发现写入、只是有别的选项没核对过的调用；会改变含义的选项和它的值要算进 `group`。写和只读带 `group` 会被拒绝。
 - **参数写在文件里**。宿主有 `api.supportsCommandInputs` 时，命令可以声明同步回调 `inputs(argv)`，返回这次调用要读的文件（最多 4 个，照参数里的原样写）。宿主按这一轮看到的目录去读，把正文放进 `describe` 和 `judge` 的 `call.inputs`（`[{ path, text }]`）。读不到的不在里面：路径不存在或这一轮看不见、不是 UTF-8 文本、超过 256 KB。审批绑定读到的内容，批准之后文件变了就不执行。正文不写进卡片和数据库。
@@ -298,6 +299,10 @@ const checks: PluginSlotBlock<Checks> = {
 - 宿主声明 `api.supportsOwnerCommandEnv` 时，可以给需要本机登录的查询另写 `ownerCommandEnv(ctx, argv)`。本人自己查询或宿主按出借规则选中本人时才取值。和成员回调一样，先核对完整参数，只返回 `loginEnv` 声明的键。不要在成员回调里自行切换到本机账号。
 - `outcomes`：旧的快捷写法，几条 JSON 字段匹配；没有 `outcome` 或它返回 `null` 时才看。`outcomes.applyHosts` 可以写申请链接允许的域名（`example.com`、`*.example.com`）：从命令输出、助手报告里读到的其他域名的链接不会给人看；`outcome` 自己返回的链接不受限。
 - `replay`：可选，告诉评测怎么比对命令录像、什么时候可以重查。
+
+**给成员的专用浏览器提供登录**。宿主支持 `api.supportsBrowserLogin` 时，受信任的进程内插件可声明 `provides.browser: CredentialBrowser`。指定固定 HTTPS 源 `origin`，在 `session(ctx)` 里核实成员自己的登录，只返回稳定的 `subject` 和登录所需的 Cookie。登录缺失或已过期返回 `null`，无法核验则抛错。时间戳用毫秒。
+
+需要在飞书卡片里直接打开官方登录页时，提供 `prepareLogin(ctx)`，只签发短时链接。成员同意后，宿主用新上下文调用返回的 `complete(ctx)`。不要在准备链接时完成登录、轮询或交出会话。授权和出借分开，详见 `site/develop/extensions.md`。
 
 **给成员提供下载源**。在 `api.supportsDownloads` 为真时，凭据可在 `provides.downloads` 里登记多个 `CredentialDownload`。下面的例子只允许读取一个包的索引和安装包，登录过程已经把这名成员的令牌存入 `ctx.secret`。
 

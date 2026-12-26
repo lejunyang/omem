@@ -1,4 +1,6 @@
 import { downloadRequest } from "../../kernel/agent/credentials/downloads.ts";
+import { loginProfile } from "../../kernel/agent/credentials/browser/grants.ts";
+import { ownBrowserRun } from "../../kernel/agent/credentials/browser/requests.ts";
 import { noteLiveToolInput } from "../../loops/chat/live-progress.ts";
 import { digest, executableName } from "../../kernel/agent/commands/operation-policy.ts";
 import { shellToolRuns } from "../../adapters/backends/doubao/doubao-cli.ts";
@@ -223,26 +225,42 @@ export function registerToolRoutes(server: FastifyInstance, app: App) {
         ...(commandReplay && { restore: { root: commandReplay.root, privateTmp: !!ctx.commandSandbox?.workspace.privateTmp } }),
         ...(queried && { notice: "实时查询：结果可能包含提问之后的数据。" }) };
     }
-    const { holder, guestLoan, ...decision } = await commandGate(app, ctx, b, ctx.runId ? undefined : digest(bearer(req)));
+    const { holder, guestLoan, preApproval, ...decision } = await commandGate(app, ctx, b, ctx.runId ? undefined : digest(bearer(req)));
     if (decision.decision !== "allow") return decision;
+    const notRun = async (message: string) => {
+      await preApproval?.finish(message);
+      return { decision: "deny", message };
+    };
     // The backend's own check between turns (a CLI looking at its plugin sources when it starts): no login is
     // supplied for it and no one is asked to sign in because it failed.
     if (b.credentialExecution && outsideCommandTurn(ctx) && credentialCommand(b.command, b.args)) {
       if (ctx.runId) await addRunEvent(app, ctx.runId, "status", { text: `Agent 后端在两轮之间自己运行了 ${[b.command, ...b.args.slice(0, 2)].join(" ")}，不是这一轮的工作，omem 没有为它提供登录` });
-      return { decision: "deny", message: "这是 Agent 后端自己在两轮之间运行的命令，不是这一轮的工作，omem 不为它提供登录" };
+      return notRun("这是 Agent 后端自己在两轮之间运行的命令，不是这一轮的工作，omem 不为它提供登录");
     }
     // The holder approved this call on a card or shared a login for a guest query.
     if (holder) {
       const held = credentialCommand(b.command, b.args);
-      if (!held || !b.credentialExecution || !ctx.runId) return { decision: "deny", message: "这条命令要用批准人的登录执行，这里没法这样执行" };
+      if (!held || !b.credentialExecution || !ctx.runId) return notRun("这条命令要用批准人的登录执行，这里没法这样执行");
       reply.raw.writeProcessing?.();
       const token = bearer(req), runId = ctx.runId, controller = new AbortController(), cancel = () => controller.abort();
       const unsubscribe = onToolTokenRevoked(token, cancel);
       s.once("close", cancel);
       const live = async () => !controller.signal.aborted && !s.destroyed && (await toolContextForToken(app, token))?.runId === runId;
+      let failure: string | undefined = "未能确认执行结果";
       try {
-        return await approvedExecution(ctx, held, b.args, holder, live, controller.signal, b.cwd, guestLoan);
-      } finally { s.off("close", cancel); unsubscribe(); }
+        const result = await approvedExecution(ctx, held, b.args, holder, live, controller.signal, b.cwd,
+          { guestLoan, approvedBy: preApproval?.approvedBy });
+        if (result.decision === "deny") {
+          failure = result.message;
+          return result;
+        }
+        failure = result.failure;
+        return { decision: result.decision, execution: result.execution, notice: result.notice };
+      } finally {
+        s.off("close", cancel);
+        unsubscribe();
+        await preApproval?.finish(failure);
+      }
     }
     // A turn answering a colleague: the gate allows a declared command only after the owner approved it.
     const allowed = async () => b.stream ? await executionPermit(ctx, bearer(req), b, !!await guestCredential(ctx, b.command, b.args)) : undefined;
@@ -347,16 +365,18 @@ export function registerToolRoutes(server: FastifyInstance, app: App) {
   server.post("/api/remote/agent-browser", async req => {
     const ctx = await gateCaller(req);
     if (!ctx.browserProfilesRoot || !ctx.runId) throw new HttpError(403, "只有本机受管运行可以登记浏览器");
-    const b = q(z.object({ profile: z.string().regex(/^[\p{L}\p{N}_-]{1,40}$/u), pageId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/) }).strict(), req.body);
+    const b = q(z.object({ profile: z.string().regex(/^[\p{L}\p{N}_-]{1,40}$/u).or(z.string().regex(loginProfile)), pageId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/) }).strict(), req.body);
+    const login = loginProfile.test(b.profile);
+    if (login && !await ownBrowserRun(ctx)) throw new HttpError(403, "只有成员自己的任务可以打开专用浏览器");
     const { registerAgentBrowser } = await import("../../adapters/remote/browser/agent-browser.ts");
-    const viewer = ctx.commandSandbox && (await import("../../kernel/agent/commands/desktop-executor.ts")).desktopViewer(bearer(req));
+    const viewer = ctx.commandSandbox && (await import("../../kernel/agent/commands/desktop-executor.ts")).desktopViewer(bearer(req), login ? b.profile : undefined);
     if (ctx.commandSandbox && !viewer) throw new HttpError(409, "请先在本轮桌面执行器打开浏览器");
     const token = bearer(req);
     // A profile someone lent to this run (remote/lending.ts) registers under its alias, from its owner's real directory.
     const { lendForAlias, LENT_ROOT } = await import("../../adapters/remote/lending.ts");
     const lend = await lendForAlias(ctx, b.profile);
     const lent = lend && { id: lend.id, lender: lend.lender, mode: lend.mode, dir: lend.dir, launchDir: join(LENT_ROOT, lend.alias) };
-    return registerAgentBrowser(app, { ...b, viewer, root: ctx.browserProfilesRoot, userId: ctx.userId, runId: ctx.runId, spaceId: ctx.spaceId,
+    return registerAgentBrowser(app, { ...b, viewer, root: viewer?.login?.root ?? ctx.browserProfilesRoot, userId: ctx.userId, runId: ctx.runId, spaceId: ctx.spaceId,
       onRunEnd: release => onToolTokenRevoked(token, release), ...(lent ? { lent } : {}) });
   });
   server.get("/api/operation-gate/http", async (req) => dbTurn(async () => (await import("../../kernel/agent/commands/http-gate.ts")).httpScope(app, await gateCaller(req))));

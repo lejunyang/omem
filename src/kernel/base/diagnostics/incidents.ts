@@ -3,7 +3,7 @@ import { telemetryRunScope } from "../../modules/plugins/telemetry/telemetry-con
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
-import { all, dbTurn, inTx, one, run, withinTx } from "../../../core/db.ts";
+import { all, dbAfter, inTx, one, run, withinTx } from "../../../core/db.ts";
 import { isDbBusy } from "../../db/busy.ts";
 import { runAudience, spacePredicate, spacesWith } from "../../identity/permissions.ts";
 import { runPredicate } from "../../identity/run-scope.ts";
@@ -114,7 +114,7 @@ export function installIncidentHandlers(app: App) {
       // It ends whether or not this can still be written down.
       setTimeout(() => process.exit(1), 3000);
     }
-    dbTurn(() => note(error, origin)).catch((e) => { console.error("[omem] 没能记下这次异常：", e); if (!goesOn) process.exit(1); });
+    dbAfter(() => note(error, origin)).catch((e) => { console.error("[omem] 没能记下这次异常：", e); if (!goesOn) process.exit(1); });
   };
   process.on("uncaughtException", handler);
   app.events.once("close", () => process.off("uncaughtException", handler));

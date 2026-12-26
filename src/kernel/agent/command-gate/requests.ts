@@ -99,6 +99,7 @@ export type GateContext = Partial<OperationGrant> & {
   pre?: PreRequest;
   /** On the pre-request's card once the command went through: whose login ran it, or where it went next. */
   outcome?: string;
+  executionFailed?: number;
 };
 
 /** Who may answer a pre-request's card, where it was posted, and the calls one click approves (each runs once). */
@@ -113,7 +114,7 @@ export type PreRequest = {
   commands?: PreCommand[];
 };
 /** One call on a pre-request's card. `cwd` null: any directory (a script the agent starts may run it from wherever it is). */
-export type PreCommand = { command: string; shown: string[]; argsHash: string; cwd: string | null; judgeReason?: string; used?: number; wrapperTurn?: string; outcome?: string };
+export type PreCommand = { command: string; shown: string[]; argsHash: string; cwd: string | null; judgeReason?: string; used?: number; wrapperTurn?: string; outcome?: string; executionFailed?: number };
 
 type BrowserGrant = {
   browserId: string; method: string; host: string; path: string; rule: string;
@@ -122,7 +123,9 @@ type BrowserGrant = {
 export type BrowserCheck = { body?: string; browserId: string; present: boolean; requestKey: string; askId?: string; expiresAt: number; /** Only the host's claimed replay task supplies this. */ skill?: string };
 export type Decision = { reason?: "rule" | "presence" | "approval" | "default"; rule?: string; skill?: string; decision: "allow" | "deny" | "pending"; message?: string; /** The approval being waited for, when pending. */ askId?: string;
   /** The host runs this call on the holder's login. A guest loan uses sharing instead of card approval. */
-  holder?: string; guestLoan?: string };
+  holder?: string; guestLoan?: string;
+  /** Host-only receipt for a consumed business card grant. Never supplied by or returned to the wrapper. */
+  preApproval?: { approvedBy: string; finish(failure?: string): Promise<void> } };
 
 /** Gate requests waiting for an ask's answer (in this process). */
 const waiting = new Map<string, Set<(a: Ask) => void>>();
@@ -153,9 +156,9 @@ export function waitDecision(id: string, ms: number, signal?: AbortSignal): Prom
   });
 }
 
-export async function record(app: App, runId: string | null, actor: string, action: string, c: { command: string; args: string[]; cwd: string; approver?: string; result: string; rule?: number; askId?: string }) {
+export async function record(app: App, runId: string | null, actor: string, action: string, c: { command: string; args: string[]; cwd: string; approver?: string; result: string; rule?: number; askId?: string; argsHash?: string }) {
   const grant = c.askId ? safeJson((await one<{context:string}>(app.db,"select context from asks where id=?",c.askId))?.context) as GateContext : undefined;
-  await audit(app, actor, action.replace(/^command\./,(grant?.kind ?? "command")+"."), c.command, { kind: grant?.kind ?? "command", member: grant?.member ?? actor, ruleId: grant?.ruleId, revision: grant?.revision, command: c.command, argsHash: grant?.argsHash ?? digest(c.args), cwd: c.cwd, runId, approver: c.approver ?? null, result: c.result, rule: c.rule ?? null, askId: c.askId ?? null });
+  await audit(app, actor, action.replace(/^command\./,(grant?.kind ?? "command")+"."), c.command, { kind: grant?.kind ?? "command", member: grant?.member ?? actor, ruleId: grant?.ruleId, revision: grant?.revision, command: c.command, argsHash: c.argsHash ?? grant?.argsHash ?? digest(c.args), cwd: c.cwd, runId, approver: c.approver ?? null, result: c.result, rule: c.rule ?? null, askId: c.askId ?? null });
   if (runId && await one(app.db, "select 1 from runs where id = ?", runId))
     await addRunEvent(app, runId, "status", { text: `命令拦截：${grant?.pre?.guestSpec ? c.command : truncate(commandLine(c.command, c.args), 200)} → ${c.result}`, commandGate: { command: c.command, action, approver: c.approver ?? null, askId: c.askId ?? null } });
 }
@@ -204,7 +207,7 @@ export function approvalRule(policy: OperationRule, command: string): CommandRul
 /** The calls a pre-request's card approves; a card from before sets is its own one call (index -1). */
 export function preCommands(c: GateContext): (PreCommand & { index: number })[] {
   if (c.pre?.commands) return c.pre.commands.map((p, index) => ({ ...p, index }));
-  return [{ command: c.command, shown: c.shown ?? c.args, argsHash: c.argsHash ?? "", cwd: c.cwd, judgeReason: c.judgeReason, used: c.used, wrapperTurn: (c as { wrapperTurn?: string }).wrapperTurn, outcome: c.outcome, index: -1 }];
+  return [{ command: c.command, shown: c.shown ?? c.args, argsHash: c.argsHash ?? "", cwd: c.cwd, judgeReason: c.judgeReason, used: c.used, wrapperTurn: (c as { wrapperTurn?: string }).wrapperTurn, outcome: c.outcome, executionFailed: c.executionFailed, index: -1 }];
 }
 const preMatches = (p: PreCommand, op: CommandOp) =>
   p.command === executableName(op.executable) && p.argsHash === digest(op.argv) && (p.cwd === null || p.cwd === cwdKey(op.cwd));
@@ -235,9 +238,9 @@ export async function usePreCommand(app: App, id: string, index: number, wrapper
 }
 
 /** Note on the card what became of one call; `use` also uses it up (it went on to another card). Whether anything changed. */
-export async function markPre(app: App, id: string, index: number, outcome: string, use = false) {
+export async function markPre(app: App, id: string, index: number, outcome: string, use = false, failed = false) {
   const at = index < 0 ? "$" : `$.pre.commands[${index}]`;
-  return (await run(app.db, `update asks set context=json_set(context,'${at}.outcome',?${use ? `,'${at}.used',1` : ""}) where id=?${use ? ` and coalesce(json_extract(context,'${at}.used'),0)=0` : ""}`, outcome, id)).changes > 0;
+  return (await run(app.db, `update asks set context=json_set(context,'${at}.outcome',?${use ? `,'${at}.used',1` : ""}${failed ? `,'${at}.executionFailed',1` : ""}) where id=?${use ? ` and coalesce(json_extract(context,'${at}.used'),0)=0` : ""}`, outcome, id)).changes > 0;
 }
 
 /** Whether `holder`'s own login for this command can be used here (the owner's is this machine's). */

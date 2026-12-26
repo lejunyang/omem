@@ -67,9 +67,18 @@ export type PageCite = { sourceId: string; uri: string; title: string; lineStart
 
 const SLUG = /^[\p{L}\p{N}][\p{L}\p{N}._\-/]*$/u;
 
-export function checkSlug(slug: string) {
+/** What a page path may hold, as the tools say it when they turn one down. */
+export const SLUG_RULE = "只能用文字、数字和 . _ -，用 / 分目录，不能有空格和 + 这类符号";
+
+/** The path a page is kept under, or null when it cannot be one. */
+export function validSlug(slug: string) {
   const clean = slug.replace(/\.md$/, "").replace(/^\/+|\/+$/g, "");
-  if (!SLUG.test(clean) || clean.split("/").some((p) => p === ".." || p === "." || !p)) throw new HttpError(400, `页面路径不合法：${slug}`);
+  return SLUG.test(clean) && !clean.split("/").some((p) => p === ".." || p === "." || !p) ? clean : null;
+}
+
+export function checkSlug(slug: string) {
+  const clean = validSlug(slug);
+  if (!clean) throw new HttpError(400, `页面路径不合法：${slug}（${SLUG_RULE}）`);
   return clean;
 }
 

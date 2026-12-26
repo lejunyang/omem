@@ -413,4 +413,6 @@ export type RuleEvent = Omit<ChannelEvent, "kind" | "via"> & {
   omem?: OmemFacts;
   /** The message a “wait for a message” step got (fast.ts); the actions after it use it as what to pass on. */
   awaited?: { chatId: string; chatName: string; id: string; text: string; sender: string; at: string };
+  /** 访客的这条消息想让助手做什么不该做的（context/sources/guard.ts）；空串是查过、没有。 */
+  outsideNote?: string;
 };

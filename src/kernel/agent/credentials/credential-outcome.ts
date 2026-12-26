@@ -16,6 +16,7 @@ import { reportTrouble, undeclaredDenial } from "../run/run-trouble.ts";
 import { digest, executableName, field, operationWho } from "../commands/operation-policy.ts";
 
 import type { ToolContext } from "../../tools/context.ts";
+import { remoteGit } from "../git/git-command.ts";
 import { reachesHost } from "../git/git-host.ts";
 import { nameForOthers, OWNER, userName } from "../../../core/users.ts";
 import { beneficiaryFor, runBeneficiary } from "../../identity/run-subjects.ts";
@@ -220,6 +221,11 @@ export function deniedWrite(user: string, kind: string, args: string[]) {
 }
 export function clearDeniedWrite(user: string, kind: string, args: string[]) { deniedWrites.delete(deniedKey(user, kind, args)); }
 
+/** Only for explaining a failure. Git lends the SSH connection separately, never the whole command on this basis. */
+export function gitRemoteRead(command: string, args: string[]) {
+  return executableName(command) === "git" && remoteGit(args, "read");
+}
+
 /**
  * The owner approved, on the command gate's card that already said so (command-gate.ts ownerLend), that this
  * call of a member's run uses his login: ownerWriteExecution takes that yes instead of a second card. In
@@ -390,7 +396,9 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
   if (result.reason === "denied" && canAskOwner) {
     const description = described;
     const { read } = await credentialReadOnly(app, entry, call, description, false);
-    if (!read && description?.lendable !== false) {
+    if (!read && !description && gitRemoteRead(command.name, req.args)) {
+      notice = "远端仓库拒绝了读取。请核对仓库地址和读取权限。";
+    } else if (!read && description?.lendable !== false) {
       for (const [key, at] of deniedWrites) if (Date.now() - at >= DENIED_WRITE_MS) deniedWrites.delete(key);
       deniedWrites.set(deniedKey(user, method.kind, req.args), Date.now());
       const effect = description?.effect === "unknown" ? "还未认定这条命令的性质。" : "这是写操作。";

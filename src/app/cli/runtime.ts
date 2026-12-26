@@ -4,6 +4,7 @@ import type { Command } from "commander";
 import { cancelRun, getRun, waitForAnswerRun, waitForRun, type Run } from "../../kernel/agent/run/runs.ts";
 import type { App, AppEvent } from "../../core/app.ts";
 import { omemHome } from "../../core/config.ts";
+import { dbAfter } from "../../core/db.ts";
 import { boot } from "../../main.ts";
 import { openCliApp } from "./open.ts";
 
@@ -107,7 +108,7 @@ export function cliRuntime(program: Command) {
         if (e.type === "run-event" && e.runId === runId) printEvent(e.event as never, stream, state);
       });
     let awaiting = runId;
-    const cancelRequested = async () => {
+    const cancelRequested = () => dbAfter(async () => {
       for (const id of new Set([runId, awaiting, ...remaining.map(r => r.id)])) {
         if (!["queued", "running"].includes((await getRun(app, id)).status)) continue;
         // Running jobs must be stopped by the service that owns their abort controllers.
@@ -119,7 +120,7 @@ export function cliRuntime(program: Command) {
         }).catch(e => console.error(`取消运行 ${id} 失败：${(e as Error).message}`));
         else await cancelRun(app, id);
       }
-    };
+    });
     process.on("SIGINT", cancelRequested);
     const r = opts.answer ? await waitForAnswerRun(app, runId, id => { awaiting = id; }) : await waitForRun(app, runId);
     if (opts.answer && (front || r.id !== runId) && typeof r.output.answer === "string") process.stdout.write(r.output.answer);

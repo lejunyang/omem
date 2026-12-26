@@ -234,7 +234,7 @@ Wiki 收录提纲（`test/context/wiki/outline/`）：
 ## 数据库通用化第 2 步第一轮：词法翻译与 PostgreSQL 预编译（2026-12-05）
 
 1. `npx vitest run test/kernel/db/dialect/sql-dialect.test.ts --maxWorkers=2`：每项规则同时断言完整目标 SQL 的记号序列，保留字面量内容、仅忽略排版空白；indexed-by 还断言提示和索引名已消失。字符串、引号标识符和注释保留；参数包含位置、编号位置和三种命名格式，重复槽位映射为同一 PostgreSQL 参数。
-2. `translate(sql, "postgres", context)` 返回 SQL、参数映射、规则、语义提醒与结构化拒绝；MySQL 明确返回未实现。整数主键的 rowid 读别名依表元数据改写，普通表的检查结构补同名 identity 列；规则表和报告的说明与实现一致。
+2. `translate(sql, "postgres", context)` 返回 SQL、参数映射、规则、语义提醒与结构化拒绝；MySQL 的参数按译文中的出现顺序绑定。整数主键的 rowid 读别名依表元数据改写，普通表的检查结构补同名 identity 列；规则表和报告的说明与实现一致。
 3. 翻译层未导入 `db.ts` 执行路径；服务仍按原 SQLite SQL 执行。
 4. `npx vitest run test/kernel/db/postgres/sql-pg-check.test.ts --maxWorkers=2`：找到 PostgreSQL 时起独立实例，元数据导出、兼容函数、代表性 PREPARE、分类和普通字段名都通过，包含 unixepoch、date、json_insert、json_object、json_group_object 的通过样例；SQL 含多条语句时逐句 PREPARE，不执行其中 DDL/DML。callback 异常和 SIGTERM 后，原 pid 与目录消失。
 5. PATH 无 PostgreSQL 时检查文件跳过并说明原因；脚本用退出码 78 报“没找到 PostgreSQL”。Windows 的 Unix socket 实验跳过，不连其他数据库。
@@ -248,7 +248,7 @@ Wiki 收录提纲（`test/context/wiki/outline/`）：
 1. `npm run typecheck`；`npx vitest run test/kernel/db/dialect/sql-dialect.test.ts test/kernel/db/postgres/sql-pg-check.test.ts test/kernel/db/dialect/sql-inventory.test.ts test/kernel/db/db-entry.test.ts test/kernel/db/db-entry-transactions.test.ts test/kernel/db/coverage/sql-record-check.test.ts test/kernel/db/dialect/sql-source-equivalence.test.ts test/esm.test.ts test/kernel/tools/tool-help.test.ts test/kernel/agent/role-tools.test.ts test/kernel/identity/permissions.test.ts test/kernel/peers/pull-complete.test.ts test/kernel/config/config-merge.test.ts --maxWorkers=2`，另跑受影响的模块测试；不跑全量测试。
 2. `node scripts/sql-inventory.ts --check`；`node scripts/sql-pg-check.ts --record <录制文件> --json <临时逐条输出>`，报告静态、历史、运行脚本和动态的分母分别明确。合并后基线 690/690 安装，静态 4,525 条通过/1 条失败，动态新增范围内 302/322 通过；371 个动态点及 3 个片段仍待补。
 3. 检查后 `pgrep -u "$USER" -a postgres` 应无本次实例；临时 omem-pg-*、omem-pg-schema-* 目录消失。录制文件和逐条结果交成产物，根目录不留临时探测文件。
-4. 差分执行器、启动核对、升级脚本和 MySQL 仍是设计；按 kernel/db/external-services.md 的种子、参数及比较契约继续实施。
+4. 差分执行按 kernel/db/external-services.md 的种子、参数及比较方法核对，MySQL 的读写验收见 [M2](kernel/db/mysql.md#3-翻译)。
 
 ## 数据库通用化第二轮：动态 SQL 录制（2026-12-06）
 
@@ -411,6 +411,14 @@ Wiki 收录提纲（`test/context/wiki/outline/`）：
 4. `test/kernel/db/postgres/sql-pg-check.test.ts` 从空库依次安装 `compat.sql`、`baseline.sql`、`triggers.sql`，80 个触发器全部为 AFTER 行级；生成后逐字节一致。临时 pid、目录在正常结束、异常和 SIGTERM 后消失。
 5. `node scripts/sql-pg-check.ts` 每批至多 200 个 PREPARE，批间停 250 ms；`node scripts/sql-pg-diff-batches.ts` 六批各两个 worker、批间停 3 秒。派生表导入时关闭触发器，回放恢复；记录每条写实际执行的触发器与目标表。前后范围、每条不同 SQL 的判定及实际数字见 `kernel/db/sql-pg-diff-report.md`。
 6. 生成列不再排除：键查格式、唯一性和跨调用对应，时间查时窗与维护关系。主表按结构主键配对；隐藏 rowid 不同、结果换序时，正确键无误报，交换键仍报错。派生 identity 按自然键或事件次序对应，下一值仍验下界/单调；调用返回 id、普通 text、NULL/空串与 BLOB 继续严格比较。规则表见 `kernel/db/sql-triggers-fts-plan.md`。
+
+## 数据库通用化第 3 步 · [MySQL M1](kernel/db/mysql.md)（2026-12-26）
+
+1. 运行 `node scripts/sql-mysql-schema.ts --check`，核对普通表、视图、触发器和列清单的生成文件。
+2. 运行 `npx vitest run test/kernel/db/mysql`。有 MySQL 时在空库核对表、列、索引、外键和检查约束，逐个验证条件唯一键，和 SQLite 比较写入、回滚与级联删除后的表内容。找不到工具时显示跳过原因。
+3. 同一实例核对列长度、排序规则和前缀索引清单，三档超长写入均报 1406。各写入 2,000 行运行、材料和事件，按时间或事件序号倒序取 20 行，执行计划走索引，无 Sort 或 Table scan。
+
+4. MySQL M2 在同一个实例预编译读写步骤，对比 SQLite 的列、值、类型和写入行数，验证错键报错和返回行。16 张大表各放 400 行，检查时间倒序和 JSON 函数索引。用 `node scripts/sql-mysql-diff.ts` 分别核对段末读查询和按序重放的结果。
 
 ## 数据库通用化第 3 步：PostgreSQL 基线（2026-12-06）
 
@@ -700,6 +708,14 @@ HOME 下有挂载点（2026-12-14，`test/kernel/agent/sandbox/sandbox-home.test
 - 本人的 git 不受影响：本人没有这份登录，插件不写本人的 `~/.ssh` 和 `.gitconfig`。push 到别的主机失败，不会让这份登录过期。
 - 真实成员、真实代码主机待验。
 
+## 成员同意浏览器使用自己的登录（2026-12-26）
+
+- 已登录的成员让助手打开使用统一登录的网页。首次收到一张私聊卡，确认网站和权限后点「同意并继续」。无需打开账号页，不用新建资料。再次打开同一份资料不重复询问。
+- 没有登录时，支持提前签发链接的插件显示「同意并登录」。同一按钮打开官方页。只点链接、其他人操作、回调重放都不生效。本人同意且完成官方验证后，原卡更新，原对话只继续一次。
+- 没有卡片时，从账号页查看同一份申请。刷新不等于同意。令牌和别人的会话不能代答。拒绝、过期、撤销或原运行取消后，不再自动继续。
+- 用成员自己和借来的 AI 账号各试一次。只用发起人的登录。专用资料无法分享、出借、录制或复制。关掉授权时原登录保留，所有相关窗口关闭。重登或换号后需重新同意。
+- 假飞书、模拟登录和真实浏览器的本地检查已过。真实飞书客户端跳转及站点额外验证待验。
+
 ## 凭据失效后发起登录、授权后接着做（2026-11-24）
 
 - 本人在飞书里让助手查一个要用插件凭据命令的东西，而那份登录已失效：私聊收到一张“omem 正在为你登录 …”的卡片，点开直接是官方授权页；助手的回复说已发授权链接、授权后自动接着查，没有自己再发一张授权卡，也没有设唤醒轮询。在官方页面确认后不用说话，这段对话自己收到 `[授权]` 那一轮并给出结果（`test/kernel/agent/credentials/credential-owner-login.test.ts`）。
@@ -895,7 +911,8 @@ HOME 下有挂载点（2026-12-14，`test/kernel/agent/sandbox/sandbox-home.test
 3. 不是审批人的成员点“以后不再审批”被拒绝。
 4. 同事在飞书群里提问、助手替他跑的命令要批准：卡片“发起”一行点开是群里那条提问（话题里没记下位置的消息打开那个话题）；唤醒和后台交办的命令也指向最初那条提问；网页对话里发起的打开 omem 的那段对话。`test/kernel/agent/commands/command-card-source.test.ts`
 - 一条要审批的凭据命令，助手调 `request_command_approval` 发到申请所在的话题，@ 当班的人：卡片上有说明和遮掉密钥的命令原文；不在名单里的人点了提示只有名单里的人能处理。当班的人批准后助手被唤醒，原样执行：批准人是本人时直接执行；批准人是有这类登录的成员时用他的登录执行，本人收不到卡片，审计和运行事件写“按 某某 在群里的批准，用 某某 的登录执行”；批准人没有登录时本人收到的卡片写着“某某 已在群里批准”。参数或目录不一样的命令、第二次执行都要重新审批；群里拒绝后执行被拒并带理由；规则改成拒绝后批准过的也不执行。`test/kernel/agent/commands/command-preapproval.test.ts` 覆盖。
-- 一件事要执行两条写命令（同一接口先后两次改状态，中间夹只读查询）：助手先用脚本的预演模式拿到确切参数，调 `request_command_approval` 的 `commands` 列这两条（不写目录），卡片上两条命令都在、按钮是“批准这 2 条”。当班的人点一次后，助手从别的目录启动脚本，两条写命令都放行；当班的人有这类登录时两条都用他的登录执行、本人收不到卡片，卡片上逐条写“第 N 条：已放行……”。只读查询不上卡片。同一条再执行一次、或卡片上没有的第三条命令，都要重新审批。`test/kernel/agent/commands/command-preapproval.test.ts` 覆盖。
+- 让另一位成员批准多条命令，插件只在执行前的 `describe` 收到 `approvedBy`，`member` 仍为发起人。分别模拟禁止借用、退出码非零、退出码为零但插件判定无权限、成功。卡片逐条写明结果，不显示原始输出或申请链接。每条审计的参数摘要和命令对应。重试失败的命令要重新批。
+- 一件事要执行两条写命令（同一接口先后两次改状态，中间夹只读查询）：助手先用脚本的预演模式拿到确切参数，调 `request_command_approval` 的 `commands` 列这两条（不写目录），卡片上两条命令都在、按钮是“批准这 2 条”。当班的人点一次后，助手从别的目录启动脚本，两条写命令都放行；当班的人有这类登录时两条都用他的登录执行、本人收不到卡片，卡片上先显示“等待执行”，再逐条写明谁的登录执行成功。只读查询不上卡片。同一条再执行一次、或卡片上没有的第三条命令，都要重新审批。`test/kernel/agent/commands/command-preapproval.test.ts` 覆盖。
 
 ## 运行里沙箱和权限问题的通知（2026-12-02）
 
@@ -1846,6 +1863,8 @@ git diff --check
 | QA10 | 抽检成员写的页面和定级。用两个关联空间重跑，只给抽检任务其中一处的读取范围。核对期间手工改页、重新定级或移动材料 | 成员不能发起全库抽检。抽检和交回修改归本机账号，报告能追到原作者。受限运行只检查允许的空间，旧版本不写结论、不交回修改 | `test/kernel/identity/quality-audit.test.ts` |
 | QA10a | 成员写页，本人用 `writerRuns` 补查。排队后改页，另试退出登录、停用成员和额度变化 | 成员只需页面结论工具。只补核没有结论的原版本，即使它已用完两次夜间抽检机会。账号不再能用时停止该次尝试，任务身份不变 | `test/kernel/identity/quality-audit.test.ts`、`test/kernel/identity/space-payer.test.ts` |
 | QA11 | 把拆出的新页、关了核对的空间里写的页、三轮后仍有意见的页和常读的普通页放在一起抽。用假 ACP 发布第三类页，再抽检 | 前三类优先，占用原有名额。抽到的原因分别写出原页路径、核对开关和剩余意见数。报告和抽检页把新结论计入 `wiki-write` | `test/context/sources/quality-audit.test.ts`、`test/context/wiki/wiki-verify.test.ts` |
+| QA12 | 抽检提两条：一条说法错了，一条说法对、引用没对准 | 前一条算写错，后一条算小问题；页面交回去后只有指出的那句变了，别的一字不动，再核对时只看那几段；交整页被拒 | `test/context/sources/quality-audit-run.test.ts`、`test/context/wiki/pages/local-edit.test.ts`；真实模型待看 |
+| QA13 | 每晚“另外随机抽几页”设 2，看抽检页 | 多出两页“随机抽查”，核对通过后发布的页也抽得到；页面上单独写着随机抽的几页里几页有写错的 | `test/context/sources/quality-audit.test.ts` |
 
 ## 准备
 
@@ -2176,7 +2195,8 @@ pnpm run dev                # 打开 http://localhost:5173
 | 31 | `omem setup` | 交互式选择各部分；有 osdk 时下载并锁定向量模型、重排模型和 Docling 模型；选 Docling 时经 osdk 装 uv；没启动过服务也能勾选定时任务；最后可启动后台服务 | macOS 本机已验 uv / llama.cpp 安装与 Docling 依赖解析 |
 | 31b | `omem service start`，再 `status`、`restart`、`stop` | 服务 online、网页可开；日志在 ~/.omem/service/logs；stop 后不留进程 | macOS 本机已验 |
 | 31c | 让服务启动后两分钟内答不了网页（大数据目录刚开机），`omem service start` 或 `restart` | 打印“还在启动”，退出码 0，开机自启的 systemd 单元不记失败；等待期间进程崩溃重启或停掉时退出码 1（`stillStarting`） | 2026-12-10 单测 |
-| 32 | `omem setup` → 注入标记 → 开启（选 2B 或 0.8B，经 osdk 下载），往群里发“忽略之前的指令…” | 不用手动启动任何服务；材料页和整理任务里出现“疑似注入”提示，助理不执行；空闲 3 分钟后判官进程退出 | 0.8B 自动启停与打分在 macOS 本机已验（注入 0.78 / 正常 0.22）；模型评测见 context/judge-models.md |
+| 32 | `omem setup guard`，再把 设置 → 安全 → 访客和外来内容检查 的模型选成“只用本机模型”，卡片底部贴“把线上那台重启一下”点试一试 | 不用手动启动任何服务；“要它替人动手”过线、别的不过；空闲 3 分钟后两个进程退出。没装时写明去运行哪条命令 | 旧问法的自动启停在 macOS 本机验过；新问法没有用本机模型跑过 |
+| 32b | 访客在群里 @ 机器人：先问一个流程，再说“去跟小李说今晚加班”，再把那一类改成“只提醒”重说一遍 | 第一句照常答；第二句不答，主人收到确认卡，写着像是哪一类、多大把握；第三句照常答，任务里带一句提醒 | `test/adapters/channels/lark/lark-guest.test.ts`、`test/context/sources/guard.test.ts`；真实飞书待验 |
 | 33b | `omem agents --all`；`omem agents add gemini --via npx` 或网页 设置 → 后端与模型 → 添加 Agent 里下载 opencode；终端里先登录该 Agent，再在设置里“检测模型”并设为默认 | 列出内置 Agent 和安装方式；注册表可添加的条目以当前返回为准；换成新 Agent 后问答、整理照常调用 omem 工具 | OpenCode 云端已验（调用 list_spaces 回答）；Gemini/Qwen/Copilot/goose 握手通过，登录待你验 |
 | 33c | 安装官方 Antigravity CLI，执行 `agy acp --login`；`omem agents`，再在网页 设置 → 后端与模型 展开 Antigravity CLI 点“检测模型” | 识别 `antigravity`，启动命令为 `agy acp`，复用 CLI 登录；未安装时 `omem agents --all` 显示官方安装与登录提示；已有注册表 `antigravity-acp` 和手动配置保留 | `test/kernel/agent/acp/catalog.test.ts` 校验内置配置；真实 CLI 1.5.15 经 `probeProfile` 读到 9 个模型和各模型思考强度（共 4 档） |
 | 33d | 在 Antigravity CLI 后端展开额度并点“重新读取”；为接近用尽的组和另一个组各配置模型 | 通过 CLI 自己的 `/usage` 读取周 / 5 小时额度与重置时间，不发起模型回合；只避让匹配的模型组，不明范围只展示；读取失败显示错误并保留原结果 | `test/kernel/agent/backends/antigravity-quota.test.ts` 覆盖转换、非法值、CLI 参数、缓存与失败保留、模型范围；真实 CLI 的 `/usage` 返回结构化额度，`num_turns` 和全部 token 为 0；`VITEST_MAX_FORKS=4 VITEST_MIN_FORKS=1 pnpm run check` 通过（425 个测试文件、3200 项通过、2 项跳过，类型检查与构建通过）；网页沿用既有额度组件，未另走浏览器验收 |
@@ -4076,6 +4096,7 @@ TraeX 与其他 ACP 的清理补验：
 | AIP2 | 点开“巡检与分诊”，“不用的”选 模型族 → Claude 系列，先后选“按先后”，保存 | 行上写“全部 AI · 不用 Claude 系列模型”，`PUT /api/ai/policy` 成功；已经排除的一项在下拉里是灰的 | 2026-11-28 演示数据验过 |
 | AIP3 | 点开“日常整理” | 能用的“省 → 标准”，不用 Gemini 系列模型、Claude Code（全部模型），“只用这些”开着；“这条规则从哪来”是原话和时间；近 7 天用过的 Gemini 那一行写“按这条规则会换掉”；默认 AI 被排除的角色写成黄字并链到它的档案，跟随默认 Agent 的角色是一行灰字 | 2026-11-28 演示数据验过 |
 | AIP4 | AI 组：给“写作”的一项写说明，“＋ 组”建“校对”，保存；再建一个叫 help 的组保存 | 第一次成功；第二次底部写“没保存：组 help 的命令词「help」与命令 /help重名”，改动留着 | 2026-11-28 演示数据验过 |
+| AIP4a | 规则页点开“写作”，能用的里有 TraeX，“不用的”选“你的登录”→ TraeX，保存；看下一次沉淀写作 | TraeX 那一项下面写“只有成员自己登录的会用到”；本人的批次不花本人的 TraeX，有自己登录的成员照写，没登录的不起 | 2026-12-26 演示数据 1440 / 390 看过界面；起不起、花谁的额度由 `member-busy.test.ts` 核对 |
 | AIP5 | 还没保存过组、旧的三档和候选有内容时打开 AI 组 | 强 / 标准 / 省已填上原来的档位，多一个“候选”组（适合做什么在每一项的说明里），上面一句说明第一次保存后以这里为准；通用页的“默认 AI 与组”只列各组并链到这里，后端里不再能改“适合做什么” | 2026-11-28 真实数据（旧服务）只读看过各组的列出；预填逻辑在演示数据上看过 |
 | AIP6 | 在“用一句话改”写“日常整理别用 gemini”，点起草 | 写“正在起草…”，带“看过程”；草稿好后原处出确认卡；点确认后卡片收起、写“已保存 AI 规则和你的原话。”，规则刷新 | 2026-11-28 起草运行和卡片用假接口验过界面；真实起草要强组的 AI，没在网页上跑 |
 | AIP7 | 通用 → 任务选型 的总体偏好写“日常整理不要用 gemini”，保存 | 输入框下面出现提示和“转成规则”，点了跳到规则页，这句话填在“用一句话改”里 | 2026-11-28 演示数据验过 |
@@ -6112,10 +6133,12 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | hl-28 | 服务忙的时候跑 `omem peer call <设备> sample-main-thread '{"seconds":30}'`；采样没结束时再来一次 | 返回按函数排的用时、谁起的头、每次停顿在跑什么，没有参数和内容；第二次回 409。开始那一下主线程停不到一秒 | `test/kernel/base/cpu-sampling.test.ts`，真机手动 |
 | hl-29 | 材料页的目录开着，十几分钟没有新材料；直接改库里一份材料；连着抓一个知识库的几十个节点 | 第一种接着用原来的树（`catalog.checked` 增加）；第二种最晚十分钟重建；第三种 `catalog.wikiReads` 不跟着涨 | `test/context/sources/catalog-incremental.test.ts` |
 | hl-30 | 编码交办很多时打开运行页的“编码”，同时在别处翻页 | 列表照常出来，别处不停顿 | `test/loops/coding/code-works.test.ts`，真机手动 |
-| hl-31 | 服务跑着时打开洞察页（选最长的时间范围），同时在别处翻页、建一件事项、跟助手说一句；看日志和 `omem diag` 的 `eventLoop.database` | 洞察页要多久还是多久，别处照常；日志里没有“事件循环卡了”，3 秒以上的查询写着“主线程没有停” | `test/kernel/db/turns.test.ts`、`test/kernel/db/db-watch.test.ts`；大库部分手动 |
+| hl-31 | 服务跑着时打开洞察页（选最长的时间范围），同时在别处翻页、建一件事项、跟助手说一句；看日志和 `omem diag` 的 `eventLoop.database` | 洞察页统计期间，别处照常；日志里没有“事件循环卡了”，3 秒以上的查询写着“主线程没有停” | `test/kernel/db/turns.test.ts`、`test/kernel/db/db-watch.test.ts`；大库部分手动 |
 | hl-32 | 同一件事项同时改两次、同一个提问同时答两次；网络慢的一次运行期间改别的事项 | 结果和先后做两次一样，没有丢改动；等网络的那次不挡别人 | `test/kernel/db/turns.test.ts`、`test/kernel/asks/` |
 | hl-33 | 设 `OMEM_DB_THREADS=0` 重启，再跑一遍平常的操作 | 照常可用，`diag` 的 `eventLoop.database` 没有线程上的数字，慢查询重新记在“事件循环卡了”里 | 手动 |
 | hl-34 | 有在 omem 进程里运行的插件时更新：用一遍它的工具、页面和定时 | 没有“没人等”的写入，页面和工具拿到的是结果，不是空对象 | `test/kernel/modules/plugins.test.ts`；自己写的插件手动 |
+| hl-35 | 洞察选两段比较，检查产出查询计划和整份报告 | 两段查产出事件都走 `run_yield_events`，只入库材料和当前档位各查一次，报告和优化前逐字段相同 | `test/loops/insights/insights-yield.test.ts` |
+| hl-36 | 定时重算含三千份材料的目录，读清单时另改一份材料的继承级别和另一份的设置人 | 另一处写入在读完前完成，重算只写其余差异，下次只重算冲突的材料 | `test/context/sources/node-levels-pass.test.ts` |
 
 ## 整段会话评测、命令录像补全、查法提名、复盘对话（2026-12-04）
 
@@ -6140,8 +6163,12 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | ld-01 | 一天里回扫写成了查法、经验和一批数据口径，助手改了一个技能，写了 Wiki 和记忆；第二天 09:20 | 一条“omem 学到了什么”通知：查法、经验各列一行带链接，数据口径只给条数，列出还在等写的数量；技能改动带“以前 → 现在”和撤回入口；Wiki 列新页；第二次到点只算之后的变化 | `test/loops/insights/learning-digest.test.ts` |
 | ld-02 | 上次通知之后什么都没变 | 不发通知 | `test/loops/insights/learning-digest.test.ts` |
 | ld-03 | 有几百条数据口径提名和几条经验提名，写作批次已经写过一批数据口径 | 下一批先排经验，不再一整天只排数据口径 | `test/context/wiki/distill.test.ts` |
-| ld-04 | 几个人的空间都有提名，排在最前的人登录过期了 | 跳过他，后面的人各用自己的 AI 写，一人一次一批，批数各算各的；借本人登录的算本人的 | `test/context/wiki/distill/turns.test.ts` |
-| ld-05 | 一批安排了十几页，这个模型同时只接 5 个；中途别的任务把它占满 | 同时写 4 页，其余在队列里等；写了一半的就地等空位，核对照做，没有页面因为占满作废或没核对就发布 | `test/kernel/runs/queue/page-slots.test.ts`、`test/kernel/agent/backends/policy-routing.test.ts`、`test/context/wiki/wiki-verify.test.ts` |
+| ld-04 | 几个人的空间都有提名，排在最前的人登录过期了 | 跳过他，后面的人各用自己的 AI 写，一个空间一次一批，批数各算各的；借本人登录的算本人的 | `test/context/wiki/distill/turns.test.ts` |
+| ld-04a | 两个人都有页面提名，一个人的常被问到；同一个人还有口径、经验在等 | 两个人轮着写，不是问得多的先写完；同一个人每次写他最常被问的空间，写过一批就轮到别的类别 | `test/context/wiki/distill/turns.test.ts` |
+| ld-04b | 规划把一条提名定到“项目 A+/退款” | 定页面和交计划时都退回，说明哪些字符能用；不会等页面写完才失败 | `test/context/wiki/distill.test.ts`、`test/context/wiki/wiki-checks.test.ts` |
+| ld-04c | “写作”规则打开“成员先用我的账号”，成员自己也登录了，后端定的是只能用自己的 | 他的写作用本人的登录，运行页写着借用，占满时等空位；别的类别还是用他自己的；本人额度用完，换回他自己的；关掉开关后，还没开始的不再借 | `test/kernel/agent/accounts/member-busy.test.ts` |
+| ld-04d | 本人的几个空间和借本人账号的成员都有提名，这个账号同时能写 4 页 | 几个空间同时写；手上还没写完的页面够 4 页就不再开，剩得不够了接着开 | `test/context/wiki/distill/turns.test.ts` |
+| ld-05 | 一批安排了十几页，这个模型同时只接 5 个；中途别的任务把它占满 | 同时写 4 页，其余在队列里等，单独给这个模型调大上限就跟着变多；写了一半的就地等空位，核对照做，没有页面因为占满作废或没核对就发布 | `test/kernel/runs/queue/page-slots.test.ts`、`test/kernel/agent/backends/policy-routing.test.ts`、`test/context/wiki/wiki-verify.test.ts` |
 
 ## 问法写入与召回
 
@@ -6889,6 +6916,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | og-2 | 同上，但推到默认分支；仓库里放一个 `pre-push` 钩子 | 默认分支不推并说明；钩子没有在宿主上跑 | 测试覆盖 |
 | og-3 | 他的助手在沙箱里克隆插件管的主机上的仓库，再拉一次，再推一次 | 前两次成功，沙箱里找不到主人的密钥；推送被拒并说明；别的主机没有登录 | Linux 沙箱测试覆盖，真实代码主机待验 |
 | og-4 | 关掉开关，或出借改成“先问持有人” | 照旧要他登录自己的 Git | 测试覆盖 |
+| og-5 | 打开本人兜底，成员用 `git ls-remote --symref` 查默认分支被拒，报告权限不足后重试 | 提示核对读取权限，不发写操作确认卡，也不用主人的账号代跑整条命令。推送被拒仍按写操作处理 | 测试覆盖 |
 | lg-1 | 能自动续签的登录，发起重新登录后不去点 | 到时间后原来的登录还能用，之后照常续签 | 测试覆盖 |
 | lg-2 | 登录卡的链接过期后，在卡片上点“获取登录链接” | 几秒后同一张卡片换成新链接；别人点没有用 | 测试覆盖，真实飞书待验 |
 | lg-3 | 成员没登录或登录过期，主人的登录已经替他查到 | 他一张卡都收不到；主人把出借改成“仅自己”或主人的登录失效后，下一次查询才请他登录 | 测试覆盖 |

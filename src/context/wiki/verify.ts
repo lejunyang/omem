@@ -39,10 +39,11 @@ import { json, newId, now, truncate } from "../../core/util.ts";
 import { createRun, getRun, ResumeRunAt, setRunOutput, type Run, type RunContext } from "../../kernel/agent/run/runs.ts";
 import { recordSourceBatch, type SourcePassage } from "../../kernel/agent/runs/events.ts";
 import type { RoleName } from "../../core/config.ts";
-import { extractCites, folderOverview, listPages, pageExists, writePage, appendLog } from "./store.ts";
+import { extractCites, folderOverview, listPages, pageExists, readPage, writePage, appendLog } from "./store.ts";
 import { addQuestions, getQuestion, lapseQuestions, listQuestions, nightlyQuestionCandidates, questionsText, RESOLVE_LIMIT, refsIn, updateQuestion, type QuestionInput } from "./questions.ts";
 import { codeSpaces, mermaidCheckable, sameTopicElsewhere, SOFT_LENGTH, textLength } from "./checks.ts";
 import { correctionLessons } from "./corrections.ts";
+import { editTask, reviseTask } from "./local-edit.ts";
 import { writeSection, type gateAI } from "./outline/planning.ts";
 import { gateDraft, heldPage } from "./outline/gate.ts";
 import { askToContinue, type SampleSource } from "./outline/samples.ts";
@@ -56,9 +57,11 @@ export const WRITE_ATTEMPTS = 2;
 export const CHECK_ATTEMPTS = 2;
 /** Findings about what the page says (it disagrees with its sources or the code); the others are about how it is written. */
 export const FACT_KINDS = new Set(["cite", "code", "negative", "conflict"]);
+/** 说法本身错了。引用没对准（ref）、少写了条件（gap）的也要改，但不算这一页写错。 */
+export const isWrong = (f: Finding) => FACT_KINDS.has(f.kind) && (f.impact ?? "wrong") === "wrong";
 
 export type PageBrief = { slug: string; title: string; kind: string; question: string; asks?: string[]; outline: string; entry_points: string[]; section?: string; who?: string; overlap?: { pages: string[]; decision: string; reason: string } };
-export type Finding = { quote: string; kind: string; problem: string; basis: string; fix?: string; question?: string };
+export type Finding = { quote: string; kind: string; impact?: "wrong" | "ref" | "gap"; problem: string; basis: string; fix?: string; question?: string };
 export type Draft = { slug: string; title: string; summary: string; kind: string; section?: string; body: string; reason?: string; questions?: QuestionInput[]; asks?: string[]; replaceAsks?: boolean };
 export type CheckRecord = {
   runId: string;
@@ -82,7 +85,7 @@ export type CheckRecord = {
 
 // ---------------------------------------------------------------- drafts
 
-type WriteRunInput = { brief: PageBrief; /** 收录提纲的样张（outline/samples.ts）。 */ sample?: boolean; /** 核对之前先判该不该单独成页（outline/gate.ts）。 */ gate?: boolean; /** 不另写初稿，接着核对这次运行留下的草稿。 */ draftFrom?: string; distillEvidence?: boolean; instructions?: string; readSpaces?: string[]; verify?: boolean; generation?: string; attempt?: number; ai?: unknown; questionIds?: string[] };
+type WriteRunInput = { brief: PageBrief; /** 收录提纲的样张（outline/samples.ts）。 */ sample?: boolean; /** 核对之前先判该不该单独成页（outline/gate.ts）。 */ gate?: boolean; /** 不另写初稿，接着核对这次运行留下的草稿。 */ draftFrom?: string; distillEvidence?: boolean; instructions?: string; readSpaces?: string[]; verify?: boolean; generation?: string; attempt?: number; ai?: unknown; questionIds?: string[]; /** 只改指出的几处（local-edit.ts）。 */ edit?: boolean };
 
 const verifyOn = async (app: App, spaceId: string, input: { verify?: boolean; draftFrom?: string }) => !!input.draftFrom || input.verify !== false && ((await findSpace(app, spaceId))?.settings as { wikiVerify?: boolean } | undefined)?.wikiVerify !== false;
 
@@ -286,21 +289,6 @@ async function checkerTask(ctx: RunContext, userId: string, spaceId: string, bri
     .join("\n\n");
 }
 
-function reviseTask(draft: Draft, findings: Finding[], round: number) {
-  return [
-    `核对角色看了你提交的页面 ${draft.slug}「${draft.title}」（第 ${round} 轮），提出下面这些问题。逐条处理：`,
-    findings.map((f, i) => `${i + 1}. [${f.kind}] “${f.quote}”\n   问题：${f.problem}\n   依据：${f.basis}${f.fix ? `\n   建议：${f.fix}` : ""}`).join("\n"),
-    "- 问题成立：改正文，事实以材料和代码为准；相关空间已有同主题页面的，链接过去，只留本空间特有的内容。",
-    "- unsure（拿不准的内容）：先自己再查一遍（代码、材料），查清了就照实写；查不清的从页面里拿掉，不留“待确认”之类的小节。核对提的这条已经记成这页的未决问题，不用重复交；你自己另外拿不准的写进 write_page 的 questions（问题、为什么拿不准、相关引用）。",
-    "- log（流水记录）：提炼成一句站得住的结论（流程、口径、做法），提炼不出的删掉；那是事项、案例页或工作文件的内容。",
-    "- length：按用户的问题拆成几页（同目录下的新页面，用 write_page 直接写），这页留开头的结论和到各页的链接。",
-    "- offtopic（对回答这页的问题没有用）：删掉；别的页用得上就挪过去，那一页已经有的不重复写。",
-    "- 认为核对错了：不改，在回复里逐条写明你的依据（材料行或代码位置）。",
-    "改完用 write_page 重新提交整页（路径不变）；回复里按编号说明每条怎么处理的。",
-    `你上次提交的全文：\n\n${draft.body}`,
-  ].join("\n\n");
-}
-
 /**
  * The wiki-write handler: the writer writes (a draft, when the page is checked), the checker looks,
  * the writer revises, the page is saved with its check record.
@@ -345,6 +333,7 @@ export async function writeAndVerify(ctx: RunContext) {
   ]
     .filter(Boolean)
     .join("\n\n");
+  const kept = input.edit && exists ? await readPage(app, spaceId, brief.slug) : null;
   const activeWriter = { stage: (await getRun(app, ctx.run.id)).output.wikiWriterStage, draft: await draftOf(app, ctx.run.id) };
   const writer = async (t: string, stage: string) => {
     const saved = await stageResult(ctx, stage, "Wiki 写作阶段", async () => {
@@ -362,7 +351,7 @@ export async function writeAndVerify(ctx: RunContext) {
     return { text: saved.result.text, skipped: missing ? { quiet: true, published: false, summary: missing } : null };
   };
   if (input.draftFrom && !await draftOf(app, ctx.run.id)) await setRunOutput(app, ctx.run.id, { draft: await draftOf(app, input.draftFrom) });
-  let reply = input.draftFrom ? { text: "", skipped: null } : await writer(task, "wiki/initial");
+  let reply = input.draftFrom ? { text: "", skipped: null } : await writer(kept ? editTask({ slug: kept.slug, kind: brief.kind, title: kept.meta.title, summary: kept.meta.summary ?? "", body: kept.body }, instructions ?? "") : task, "wiki/initial");
   if (verify && !reply.skipped && !await draftOf(app, ctx.run.id)) reply = await writer(`你还没有用 write_page 提交页面 ${brief.slug}。按上面的计划写完并提交；被拒绝的话按返回的原因改了再提交。`, "wiki/submit");
   if (reply.skipped) return reply.skipped;
   if (!verify) {
@@ -413,7 +402,7 @@ export async function writeAndVerify(ctx: RunContext) {
       break;
     }
     raised += got.findings.length;
-    reply = await writer(reviseTask(draft, got.findings, round), `wiki/revise/${round}`);
+    reply = await writer(reviseTask(draft, got.findings, round, !!kept), `wiki/revise/${round}`);
     if (reply.skipped) return reply.skipped;
   }
   // Raised before a revision and no longer there afterwards (roughly: an open one may be an old one still standing).
@@ -611,8 +600,8 @@ export async function generationReport(app: App, g: Generation): Promise<Generat
  */
 export function standoffs(rec: CheckRecord): Finding[] {
   if (rec.status !== "open" || rec.history.length < 2) return [];
-  const before = new Set(rec.history.at(-2)!.findings.filter((f) => FACT_KINDS.has(f.kind)).map((f) => f.quote.trim()));
-  return rec.open.filter((f) => FACT_KINDS.has(f.kind) && before.has(f.quote.trim()));
+  const before = new Set(rec.history.at(-2)!.findings.filter(isWrong).map((f) => f.quote.trim()));
+  return rec.open.filter((f) => isWrong(f) && before.has(f.quote.trim()));
 }
 
 const pageLink = (spaceId: string, slug: string) => `#/wiki/${encodeURIComponent(spaceId)}/${slug.split("/").map(encodeURIComponent).join("/")}`;

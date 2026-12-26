@@ -14,7 +14,9 @@ import { automaticNames, backendProgram, commonBackendAliases, defaultModelFamil
 import { pairedIn } from "../../peers/peers.ts";
 import { userProbe } from "../../../loops/improve/probe.ts";
 import { modelFamily } from "../backends/families.ts";
+import { selectedMemberAccount, type MemberAccountUse } from "../accounts/member.ts";
 import { quotaPressure, quotaView } from "../accounts/quota.ts";
+import { accountEntryFor } from "../accounts/state.ts";
 import { runClass, runClasses, type RunClass } from "../run/run-classes.ts";
 import type { AgentSpec } from "./specs.ts";
 
@@ -40,6 +42,8 @@ export function matchesSelector(selector: string, p: PolicyAI): boolean {
       const wanted = normalizeProgram(value);
       return program === wanted || program === commonBackendAliases[wanted];
     }
+    // The login on this machine only: an API key's backends and another device's are other accounts.
+    case "login": return !p.keyRef && !p.peer && matchesSelector("backend:" + value, p);
     case "model": {
       const family = p.model ? modelFamily({ model: p.model }) : defaultModelFamilies[backendProgram(p)];
       return family === (modelFamily({ model: value }) ?? value);
@@ -122,6 +126,8 @@ export async function groupPick(app: App, id: string, userId: string, scope?: Po
 export type PolicyScope = {
   classId: RunClass; use: string[]; strict: boolean; order: "fixed" | "choose"; deny: { selector: string; rule: string }[];
   groups: AiGroup[]; said: string[]; members: PickAI[];
+  /** The rule lends the owner's logins to members' runs of this class (member-run-ai.ts memberRunOrder); a list of the profile's own is not what was lent. */
+  lend?: boolean;
   /** The AI the owner named for this one run: allowed whatever the rest says. */
   named?: PickAI;
 };
@@ -147,6 +153,7 @@ export function policyScope(app: Pick<App, "config">, kind?: string, role?: stri
     // A profile that lists single AIs has already put them in order; only groups are weighed against the task.
     order: spec?.ai?.use?.length && use.every(ref => ref.startsWith("ai:")) ? "fixed" : rule?.order ?? (classId === "coding" || classId === "review" ? "fixed" : "choose"),
     strict: spec?.ai?.strict ?? rule?.strict ?? false,
+    ...(rule?.lend && !spec?.ai?.use ? { lend: true } : {}),
     said: rule?.said.map(s => s.text) ?? [],
     deny: [
       ...config.policy.deny.map(selector => ({ selector, rule: "全局规则" })),
@@ -155,10 +162,14 @@ export function policyScope(app: Pick<App, "config">, kind?: string, role?: stri
     ],
   };
 }
-export async function policyReason(scope: PolicyScope | undefined, p: PolicyAI): Promise<string | undefined> {
+/**
+ * `use`: whose account the run would take here, once that is known. `login:` leaves out the owner's own login,
+ * so a member's login of the same backend passes; while it is not known whose it is, the backend counts as left out.
+ */
+export async function policyReason(scope: PolicyScope | undefined, p: PolicyAI, use: MemberAccountUse | undefined = selectedMemberAccount(p as AgentProfile)?.use): Promise<string | undefined> {
   if (!scope || scope.named && sameAI(scope.named, p)) return;
   const served = p.keyRef && p.model ? await modelDisplayName(p.model) : p.model;
-  const blocked = scope.deny.find(d => matchesSelector(d.selector, p) || (served !== p.model && d.selector.startsWith("model:") && matchesSelector(d.selector, { ...p, model: served })));
+  const blocked = scope.deny.find(d => !(use === "own" && d.selector.startsWith("login:")) && (matchesSelector(d.selector, p) || (served !== p.model && d.selector.startsWith("model:") && matchesSelector(d.selector, { ...p, model: served }))));
   if (blocked) return blocked.rule + " 不用 " + blocked.selector;
   if (scope.use.length && !scope.members.some(m => sameAI(m, p))) return runClasses[scope.classId].name + " 只用 " + scope.use.join("、");
 }
@@ -194,13 +205,13 @@ export function validatePolicy(app: Pick<App, "config">, policy: Policy, groups 
     const val = parts.join(":").trim();
     if (type === "ai" && val) { checkAI(parseAI(val)); continue; }
     if (type === "model" && (modelFamily({ model: val }) || ["anthropic", "openai", "google", "zhipu", "moonshot", "xai", "meta"].includes(val))) continue;
-    if (["key", "backend"].includes(type) && profiles.some(p => matchesSelector(sel, p))) continue;
+    if (["key", "backend", "login"].includes(type) && profiles.some(p => matchesSelector(sel, p))) continue;
     throw new HttpError(400, "不认识的排除规则：" + sel);
   }
 }
 /**
  * The backends as the settings page and the profile form name them in rules: the program a `backend:`
- * rule matches, the key a `key:` rule matches, the models known without asking the backend (its default,
+ * rule matches (`login`: and a `login:` rule too), the key a `key:` rule matches, the models known without asking the backend (its default,
  * a key's models, the last detection), and the command words it answers to besides its own aliases.
  */
 export async function policyBackends(app: App, userId: string) {
@@ -213,6 +224,7 @@ export async function policyBackends(app: App, userId: string) {
       allowClasses: await backendAllowedClasses(p, app, userId), allowClassesDefault: p.transport === "doubao" && p.allowClasses === undefined,
       quota: await quotaView(app, p),
       ...(p.keyRef ? { key: { id: p.keyRef, name: keys.get(p.keyRef) ?? p.keyRef } } : {}),
+      ...(accountEntryFor(app, p) ? { login: true } : {}),
       models: [...new Set([p.model, ...(p.keyModels ?? []), ...(probe?.models ?? [])].filter((m): m is string => !!m))],
       ...(probe?.modelNames ? { modelNames: probe.modelNames } : {}),
       names: automaticNames(p, p.peer && devices.get(p.peer.id)),

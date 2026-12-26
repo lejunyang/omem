@@ -15,7 +15,7 @@ assert(pkg, `打包清单里没有 ${name}`);
 const packed = new Set(pkg.files.map(f => f.path));
 const tracked = execFileSync("git", ["ls-files", "-z", "src", "plugins"], { encoding: "utf8", maxBuffer: 8 << 20 }).split("\0");
 const required = new Set([
-  "dist/schema/postgres/columns.json", "schema/postgres/baseline.sql",
+  "dist/schema/mysql/columns.json", "dist/schema/postgres/columns.json", "schema/postgres/baseline.sql",
   "drivers/postgres/package.json", "drivers/postgres/package-lock.json", "scripts/startlux/pyproject.toml",
 ]);
 for (const file of tracked) {

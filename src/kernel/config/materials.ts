@@ -46,10 +46,10 @@ export type SecretRule = z.infer<typeof secretRule>;
  * Which model judges what people wrote as one sentence in their capture rules (kernel/identity/capture/judge-model.ts):
  * the decision models as everywhere, one named here, or only the one on this machine. Everyone chooses within it.
  */
-const judgeSetting = z.object({ use: z.enum(["follow", "one", "local"]).default("follow"), provider: z.string().default(""), model: z.string().default("") })
+export const judgeSetting = z.object({ use: z.enum(["follow", "one", "local"]).default("follow"), provider: z.string().default(""), model: z.string().default("") })
   .refine((j) => j.use !== "one" || j.provider, "选一个模型");
 export type JudgeSetting = z.infer<typeof judgeSetting>;
-const FOLLOW: JudgeSetting = { use: "follow", provider: "", model: "" };
+export const FOLLOW: JudgeSetting = { use: "follow", provider: "", model: "" };
 
 export const materialsConfig = z.object({
   filters: z.record(z.string(), materialFilterSetting).default({}),

@@ -215,6 +215,12 @@ async function samples(): Promise<Record<string, Card>> {
       const { createRun } = await import("../src/kernel/agent/run/runs.ts");
       const { notify } = await import("../src/kernel/asks/notify.ts");
       const { notificationCard } = await import("../src/adapters/channels/lark/cards/notification-cards.ts");
+      const browser = await notify(app, { userId: "owner", title: "允许远程浏览器使用商城登录？",
+        body: "助手要打开 shop.example.com。同意后，助手今后可用你的身份操作接入 login.example.com 的网站。专用资料只供你和你的助手使用。退出或重新登录后失效，也可随时在账号页关闭。",
+        browserLogin: { kind: "sample:sso", origin: "https://login.example.com", requestId: "sample" } }, { push: false });
+      const until = Date.now() + 300_000;
+      cards["browser-login"] = await notificationCard(app, browser, [], { until, url: "https://login.example.com/authorize" });
+      cards["browser-allow"] = await notificationCard(app, browser, [], { until });
       const { decideMentionReply } = await import("../src/loops/mentions/mention-reply.ts");
       const { answeredSpec, draftCard } = await import("../src/adapters/channels/lark/messages/mention-reply.ts");
       const { askDecision } = await import("../src/loops/mentions/decide.ts");

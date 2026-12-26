@@ -419,12 +419,13 @@
       }
     },
     "json": {
-      "count": 33,
+      "count": 34,
       "files": {
         "src/adapters/channels/lark/cards/lark-code-progress.ts": 1,
         "src/adapters/channels/lark/cards/lark-work-progress.ts": 1,
         "src/adapters/remote/watch/watch-results.ts": 1,
         "src/context/items/notice-actions.ts": 1,
+        "src/context/sources/guard.ts": 1,
         "src/context/sources/intake/ingest-homing.ts": 1,
         "src/context/sources/work.ts": 2,
         "src/context/work/agent-work.ts": 1,
@@ -994,7 +995,7 @@
       }
     },
     "json_set": {
-      "count": 89,
+      "count": 90,
       "files": {
         "src/adapters/channels/lark/bot/actions/context.ts": 1,
         "src/adapters/channels/lark/bot/messages.ts": 1,
@@ -1010,6 +1011,7 @@
         "src/context/items/today.ts": 2,
         "src/context/search/asks/asks-backfill.ts": 2,
         "src/context/sources/code/code-baseline.ts": 1,
+        "src/context/sources/guard.ts": 1,
         "src/context/sources/import.ts": 1,
         "src/context/sources/intake/ingest-homing.ts": 1,
         "src/context/sources/work.ts": 3,
@@ -1388,7 +1390,7 @@
       }
     },
     "on conflict": {
-      "count": 249,
+      "count": 250,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 5,
         "src/adapters/channels/lark/bot/lark-bots.ts": 1,
@@ -1458,7 +1460,7 @@
         "src/context/sources/intake/member-homing.ts": 3,
         "src/context/sources/links/doc-links.ts": 1,
         "src/context/sources/people-work.ts": 1,
-        "src/context/sources/quality/audit.ts": 1,
+        "src/context/sources/quality/audit.ts": 2,
         "src/context/sources/store.ts": 2,
         "src/context/wiki/distill/nominations.ts": 1,
         "src/context/wiki/pages/storage.ts": 1,
@@ -1773,14 +1775,15 @@
       }
     },
     "partial-index": {
-      "count": 6,
+      "count": 7,
       "files": {
         "src/kernel/db/migrations/0300.ts": 1,
         "src/kernel/db/migrations/0322-0346/0322.ts": 1,
         "src/kernel/db/migrations/0322-0346/0323.ts": 1,
         "src/kernel/db/migrations/0322-0346/0327.ts": 1,
         "src/kernel/db/migrations/0322-0346/0329.ts": 1,
-        "src/kernel/db/migrations/0322-0346/0330.ts": 1
+        "src/kernel/db/migrations/0322-0346/0330.ts": 1,
+        "src/kernel/db/migrations/0322-0346/0332.ts": 1
       }
     },
     "other-sqlite": {

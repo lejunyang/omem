@@ -1,5 +1,7 @@
 import { tokenize, isCode, word, identifier, type Token } from "./lexer.ts";
-import baselineColumns from "../../../../schema/postgres/columns.json" with { type: "json" };
+import postgresColumns from "../../../../schema/postgres/columns.json" with { type: "json" };
+import mysqlColumns from "../../../../schema/mysql/columns.json" with { type: "json" };
+import { mysqlTranslation } from "./mysql/index.ts";
 import { outputShape } from "./shape.ts";
 import { recursiveTerms } from "./recursive.ts";
 import { querySources } from "./sources.ts";
@@ -13,8 +15,10 @@ export { tokenize } from "./lexer.ts";
 
 /** Pure translation; unsupported syntax is data, never an exception. */
 export function translate(sql: string, dialect: Dialect, context: TranslationContext = {}): Translation {
-  const known = new Map((baselineColumns as unknown as TableShape[]).map(t => [t.name.toLowerCase(), t]));
+  const baselineColumns = (dialect === "mysql" ? mysqlColumns : postgresColumns) as unknown as TableShape[];
+  const known = new Map(baselineColumns.map(t => [t.name.toLowerCase(), t]));
   for (const t of context.tables ?? []) known.set(t.name.toLowerCase(), t);
+  if (dialect === "mysql") return mysqlTranslation(sql, known);
   context = { tables: [...known.values()] };
   const shaped = dialect === "postgres" ? outputShape(sql, context.tables!) : { sql, rules: [], unsupported: [] };
   const lex = tokenize(shaped.sql);
@@ -25,7 +29,6 @@ export function translate(sql: string, dialect: Dialect, context: TranslationCon
     if (rule?.semantic && !result.warnings.some(w => w.rule === name)) result.warnings.push({ rule: name, message: rule.semantic });
   };
   const fail = (code: string, message: string, offset?: number) => { if (!result.unsupported.some(e => e.code === code)) result.unsupported.push({ code, message, offset }); };
-  if (dialect !== "postgres") { fail("dialect-not-implemented", "MySQL 方言预留，尚未实现"); return result; }
   if (lex.issues.length) return result;
   shaped.rules.forEach(use);
   const { parts, tail } = partsOf(lex.tokens);

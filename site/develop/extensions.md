@@ -717,6 +717,18 @@ export default function register(api) {
 - **`{ text }`**：要复制的内容，例如公钥，最多 4000 字符。不要放密钥。
 - **`{ input }`**：请他填写或选择，`show` 返回他填的值。`input` 可写 `label`、`hint`、`placeholder`、`secret`、`choices`（1–8 项）。只能在他自己的网页上填，不会进聊天、日志和数据库。
 
+### 给成员的专用浏览器提供登录
+
+受信任的进程内插件先检查 `api.supportsBrowserLogin`，再在 `provides.browser` 中声明固定的 HTTPS 登录源 `origin` 和下面的回调。浏览器权限由成员单独决定，凭据的出借范围对专用资料无效。
+
+| 回调 | 约定 |
+| --- | --- |
+| `session(ctx)` | 在成员同意后核实当前登录。返回稳定的账号标识 `subject`、登录所需的最少一组 `cookies` 和可选的 `expiresAt`（毫秒时间戳）。登录缺失或已失效返回 `null`，核验出错则抛错 |
+| `prepareLogin?(ctx)` | 没有可用登录时，可为私聊卡片预先生成官方 HTTPS 链接。返回 `{ url, expiresInSec, complete }`，已有登录返回 `null`。此时只生成链接，不完成登录 |
+| `complete(ctx)` | 成员明确同意后，宿主用新的上下文调用。等官方登录完成，返回和 `login` 一样的结果。把完成登录所需的秘密留在闭包里 |
+
+每个 Cookie 只可包含 `name`、`value` 和可选的 `path`、`sameSite`、`expiresAt`。宿主强制使用 Secure 和 HttpOnly，限定到登录主机。登录材料不能出现在日志、错误或工具返回里。
+
 ### 供给命令行：provides.commands
 
 Agent 运行登记过的命令时，omem 认出它属于哪份凭据，用对应的人的登录在沙箱里执行。
@@ -750,6 +762,8 @@ Agent 运行登记过的命令时，omem 认出它属于哪份凭据，用对应
 | `replay` | — | [评测](../features/learning)重放录像时忽略哪些选项、哪些查询可以重查 |
 
 `call` 里有 `command`、`argv`、`cwd`、`member`、`runId`、`inputs`；`outcome` 还有 `code`、`output`（输出末尾）、`holder`（用谁的登录跑的）和 `reported`（Agent 自己报告的原因）。
+
+业务群里另一位成员批准了卡片上的命令，omem 用他的登录执行前，最后一次 `describe` 会收到 `call.approvedBy`（批准人的用户 ID）。`member` 仍是发起人。自动借用登录时没有这个字段。插件可以据此逐条核对参数，仍不允许的调用返回 `lendable: false`。
 
 认准 `outcome` 很重要：omem 靠它决定发登录链接、发权限申请链接，还是找有权限的人代查。
 

@@ -21,15 +21,15 @@ omem 现在几乎所有东西都在本机的数据目录里：一个 SQLite 文�
 
 **MySQL 和 PostgreSQL 差多少**：最大的两块（同步改异步、方言）两边一样要做。方言上 MySQL 更费事一些：
 
-| 项 | PostgreSQL | MySQL |
+| 项 | PostgreSQL | [MySQL](mysql.md) |
 | --- | --- | --- |
-| JSON | `jsonb` 加操作符，`jsonb_array_elements` 对应 `json_each` | `JSON` 类型，`JSON_TABLE` 对应 `json_each`（8.0 起），写法更啰嗦 |
+| JSON | `jsonb` 加操作符，`jsonb_array_elements` 对应 `json_each` | 原文存 `longtext`，用 `JSON_TABLE` 展开数组 |
 | 写入冲突 | `on conflict` 语法和 SQLite 几乎一样，有 `returning` | `on duplicate key update`，没有 `returning` |
-| 条件索引 | 有 | 没有，要改成普通索引或生成列 |
-| 全文检索 | `tsvector` 配 GIN 索引，能直接吃切好的词 | `FULLTEXT`，默认忽略太短的词，两字一组的中文词要改实例参数才收 |
+| 条件索引 | 有 | 普通索引去掉条件，唯一键用 `case when` 函数索引 |
+| 全文检索 | `tsvector` 配 GIN 索引，能直接吃切好的词 | `FULLTEXT`，写入和查询时给两字词加 `zz` 前缀 |
 | 向量 | 有 pgvector 扩展 | 没有内置的，得另接向量库 |
-| 大小写和排序 | 默认区分大小写 | 默认不区分，现有按文本比较的逻辑要逐处核对 |
-| 版本下限 | 正式基线与检查按 16+，实测 16.16 | 5.7 没有 CTE 和窗口函数，要求 8.0 起 |
+| 大小写和排序 | 默认区分大小写 | 用 `utf8mb4_0900_bin` 区分大小写和尾部空格 |
+| 版本下限 | 正式基线与检查按 16+，实测 16.16 | [8.0.31 起，实测 9.7.4](mysql.md) |
 
 所以先做 PostgreSQL，MySQL 作为第二个；两个都只是“一个驱动加一份方言表”，上层不再各写一遍。
 
@@ -41,11 +41,11 @@ omem 现在几乎所有东西都在本机的数据目录里：一个 SQLite 文�
 | --- | --- | --- |
 | 0 清点（已完成） | `scripts/sql-inventory.ts` 用 TypeScript AST 生成 [汇总清单](sql-inventory.md)，`--json <路径>` 导出逐条清单。`test/kernel/db/dialect/sql-inventory.test.ts` 用 `scripts/sql-baseline.json` 限制直接连接、直接 prepare/exec、动态 SQL 和来源字面量中的每种 SQLite 写法只减不增 | 基线含每项在各文件中的数量，增长时说明新增文件和处理办法；下降只提示。`--check` 只检查，`--update-baseline` 更新基线，必要的增长要在提交说明写原因 |
 | 1 一个入口（已完成） | `db.ts` 外收拢 146 处 prepare、28 处 exec、6 处非嵌入连接、6 处事务状态读取和 2 处 SQL 函数注册；普通模块直接调用为 0 | 预编译、迭代、脚本、事务、文件管理均经入口；快照嵌入脚本保留 prepare 10 / exec 15 / 连接 3。专用模块和例外受独立基线约束，详见下节 |
-| 2 方言层（第五轮读写复验已交付） | 第一轮已做：`src/core/sql-dialect/` 提供纯函数和规则表，`scripts/sql-pg-check.ts` 用临时 PostgreSQL 预编译清单。尚未接 `db.ts` 执行路径。第二轮已定类型、参数编码与 rowid/唯一键，收敛静态失败；第三轮动态38条编译缺口已在第五轮收敛；连接历史、序列下界和失败事务有参考执行与双库回归，仍留生成id及触发器依赖差异；`json_each` 首版用兼容函数，全文检索仍走独立能力。MySQL 另做一份方言及检查 | 预编译检查名字和类型，语义兼容要靠同数据回归；不能只看通过率 |
-| 3 表结构（PostgreSQL 基线已交付） | 从现有库生成 PostgreSQL 和 MySQL 的基线建表脚本；以后的迁移各家各出一份脚本。服务启动时只核对版本，不自己改表；变更用单独的命令导出脚本或执行，方便走评审 | SQLite 版照旧启动时自己迁移 |
-| 4 检索（SQLite 接口与独立 PG 后端已完成） | 全文检索已收成 `TextIndex`：14处写语句、七查询点、三张映射及启动/pull/重定向入口统一，SQLite 用 FTS5，PostgreSQL 用 `tsvector`（吃切好的词），MySQL 用 `FULLTEXT`，也可以接外部的搜索服务。向量走已有的 `VectorIndex`：pgvector、外部向量库或插件 | C期保持原事务和过滤时机，308组基准一致，T2子集 nDCG@10 69.01 → 69.01；[接口与实测](text-index-sqlite-report.md)。D 期独立 PG 后端已实现 tsvector/GIN/ts_rank 与 full 重建，仍未接服务；公开集及候选预算实测见 [D 期报告](text-index-postgres-report.md)，BM25 待取舍 |
-| 5 触发器 | PostgreSQL 的 80 个 AFTER 行级触发器已实现；13 组 247 条夹具，另验关注时间和再入。派生表导入/比较、生成列契约及实际触发器记录已接入离线差分；NULL 检索引用的主键差异单列 | 按本人选择保留各数据库触发器，页面创建时间暂留；见 `sql-triggers-fts-plan.md` |
-| 6 驱动（PostgreSQL 已实现） | `await App.open(home)` 连接并核对版本。pg 直接异步查询，写连接串行执行，读连接从 3 条扩到 8 条，pg-cursor 在独立连接上每批读 256 行。安装时只装 pg 和 pg-cursor | `omem setup database --init` / `--migrate` 安装基线、执行升级脚本。排队和执行时间见 `diag`，连接期限和事务错误见[驱动说明](postgres-driver.md) |
+| 2 方言层（第五轮读写复验已交付） | 第一轮已做：`src/core/sql-dialect/` 提供纯函数和规则表，`scripts/sql-pg-check.ts` 用临时 PostgreSQL 预编译清单。尚未接 `db.ts` 执行路径。第二轮已定类型、参数编码与 rowid/唯一键，收敛静态失败；第三轮动态38条编译缺口已在第五轮收敛；连接历史、序列下界和失败事务有参考执行与双库回归，仍留生成id及触发器依赖差异；`json_each` 首版用兼容函数，全文检索仍走独立能力。[MySQL M2](mysql.md) 做方言和预编译检查 | 预编译检查名字和类型，语义兼容要靠同数据回归；不能只看通过率 |
+| 3 表结构（PostgreSQL 和 MySQL 基线已交付） | 从迁移后的空库生成 PostgreSQL 和 [MySQL M1](mysql.md) 的基线建表脚本；以后的迁移各家各出一份脚本。服务启动时只核对版本，不自己改表；变更用单独的命令导出脚本或执行，方便走评审 | SQLite 版照旧启动时自己迁移 |
+| 4 检索（SQLite 接口与独立 PG 后端已完成） | 全文检索已收成 `TextIndex`：14处写语句、七查询点、三张映射及启动/pull/重定向入口统一，SQLite 用 FTS5，PostgreSQL 用 `tsvector`（吃切好的词），[MySQL M4](mysql.md) 用 `FULLTEXT`，也可以接外部的搜索服务。向量走已有的 `VectorIndex`：pgvector、外部向量库或插件 | C期保持原事务和过滤时机，308组基准一致，T2子集 nDCG@10 69.01 → 69.01；[接口与实测](text-index-sqlite-report.md)。D 期独立 PG 后端已实现 tsvector/GIN/ts_rank 与 full 重建，仍未接服务；公开集及候选预算实测见 [D 期报告](text-index-postgres-report.md)，BM25 待取舍 |
+| 5 触发器 | [MySQL M1](mysql.md) 已生成触发器和级联删除语句。PostgreSQL 的 80 个 AFTER 行级触发器已实现；13 组 247 条夹具，另验关注时间和再入。派生表导入/比较、生成列契约及实际触发器记录已接入离线差分；NULL 检索引用的主键差异单列 | 按本人选择保留各数据库触发器，页面创建时间暂留；见 `sql-triggers-fts-plan.md` |
+| 6 驱动（PostgreSQL 已实现） | [MySQL M3](mysql.md) 接入驱动和初始化命令。`await App.open(home)` 连接并核对版本。pg 直接异步查询，写连接串行执行，读连接从 3 条扩到 8 条，pg-cursor 在独立连接上每批读 256 行。安装时只装 pg 和 pg-cursor | `omem setup database --init` / `--migrate` 安装基线、执行升级脚本。排队和执行时间见 `diag`，连接期限和事务错误见[驱动说明](postgres-driver.md) |
 | 7 异步化 | 按热点把模块改成真正的异步加连接池：先是检索和运行事件这类读多写多的，再是其余。每改一个模块，同时把它依赖“不会被插队”的地方换成显式的事务或锁 | 不急，量出瓶颈再做；这一步才是“以月计”的那部分，但可以无限期地一块一块来 |
 
 **由插件提供驱动**：驱动是一个很小的接口（方言名、执行一条语句、开事务、关连接）。内置 SQLite、PostgreSQL、MySQL 三个；另留一个插件位，企业内部要走自己的鉴权、代理或密钥服务取连接的，写在私有插件里，不进这个仓库。因为它拿到的是全部数据，只允许本人信任过、在宿主进程里运行的插件提供。

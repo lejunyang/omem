@@ -30,7 +30,7 @@ const ruleOf = (id: string): ClassRule => draft.value.classes[id] ?? blank(id);
 /** A rule back to how a category is without one is taken out: an empty entry still changes how runs pick. */
 function update(id: string, patch: Partial<ClassRule>) {
   const next = { ...ruleOf(id), ...patch };
-  if (!next.use.length) next.strict = false;
+  if (!next.use.length) Object.assign(next, { strict: false, lend: undefined });
   const plain = !next.use.length && !next.deny.length && !next.strict && next.order === defaultOrder(id);
   const classes = { ...draft.value.classes };
   if (plain) delete classes[id];
@@ -68,8 +68,11 @@ const outOf = (id: string, p: { profile: string; model?: string; effort?: string
 function useMarks(id: string) {
   const scope = { ...scopeOf(id), use: [] };
   return Object.fromEntries(ruleOf(id).use.filter((r) => r.startsWith("ai:")).flatMap((r) => {
-    const why = scopeReason(parseAi(r.slice(3)), scope, props.groups, backendsUsed.value, props.backends);
-    return why ? [[r, `${why}，这一项不会用到`]] : [];
+    const why = (deny: typeof scope.deny) => scopeReason(parseAi(r.slice(3)), { ...scope, deny }, props.groups, backendsUsed.value, props.backends);
+    const nobody = why(scope.deny.filter((d) => !d.selector.startsWith("login:")));
+    if (nobody) return [[r, `${nobody}，这一项不会用到`]];
+    const owner = why(scope.deny);
+    return owner ? [[r, `${owner}，只有成员自己登录的会用到`]] : [];
   }));
 }
 
@@ -152,6 +155,7 @@ defineExpose({ focusRow });
           <span class="cls-title">
             <span class="cls-name">{{ name(id) }}</span>
             <span v-if="ruleOf(id).strict" class="badge">只用这些</span>
+            <span v-if="ruleOf(id).lend" class="badge" title="成员的这类任务先用你的账号，花你的额度">成员先用我的</span>
             <span v-if="warnsOf(id).length" class="badge warn" :title="warnsOf(id).map((c) => c.text).join('\n')">角色默认 AI 被排除</span>
           </span>
           <span class="cls-meta" :title="summaryOf(id).full">{{ summaryOf(id).scope }}<template v-if="summaryOf(id).deny"> · {{ summaryOf(id).deny }}</template></span>
@@ -188,6 +192,11 @@ defineExpose({ focusRow });
             <span>用不了时</span>
             <UiCheckbox :model-value="ruleOf(id).strict" switch :disabled="!ruleOf(id).use.length" @update:model-value="(v) => update(id, { strict: v === true })">只用这些</UiCheckbox>
             <span class="hint">{{ ruleOf(id).use.length ? (ruleOf(id).strict ? "只在上面这些里换，都用不了就排队等，不换到别处" : "都用不了时照常换到兜底的后端") : "先选能用的组或 AI" }}</span>
+          </div>
+          <div v-if="id !== 'coding' && id !== 'review'" class="field">
+            <span>成员的这类任务</span>
+            <UiCheckbox :model-value="!!ruleOf(id).lend" switch :disabled="!ruleOf(id).use.length" @update:model-value="(v) => update(id, { lend: v === true || undefined })">先用我的账号</UiCheckbox>
+            <span class="hint">{{ ruleOf(id).lend ? "按上面的先后用你登录的，花你的额度；额度用完或出故障，才用他们自己的" : "用他们自己的账号；能不能借你的，按“成员”里的设置" }}</span>
           </div>
         </div>
         <div v-if="conflictsOf(id).length" class="field">

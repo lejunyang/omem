@@ -13,6 +13,9 @@ import { all, run as sql } from "../../../../src/core/db.ts";
 import { createUser, nameForOthers, OWNER, personalSpaceId } from "../../../../src/core/users.ts";
 import { ensureAccountHome, localAccount } from "../../../../src/kernel/agent/accounts/accounts.ts";
 import { commandGateDir } from "../../../../src/kernel/agent/commands/command-gate.ts";
+import { reportCommandTrouble } from "../../../../src/kernel/agent/commands/command-trouble.ts";
+import { credentialExecution } from "../../../../src/kernel/agent/credentials/credential-execution.ts";
+import { credentialCommand, credentialOutcome, deniedWrite } from "../../../../src/kernel/agent/credentials/credential-outcome.ts";
 import { registerCredential } from "../../../../src/kernel/agent/credentials/credentials.ts";
 import { lentGitHosts, memberGitEnv, readsOnOwnerGit } from "../../../../src/kernel/agent/git/owner-git.ts";
 import { launch } from "../../../../src/kernel/agent/host/spawn.ts";
@@ -57,6 +60,32 @@ it("只借插件声明的主机，只借读；他自己登录好了就不借", a
 it("插件没写主机的不借", async () => {
   await plugin({ hosts: undefined });
   expect(await lentGitHosts(app, "wang")).toEqual([]);
+});
+
+it("远端拒绝读取，插件识别或助手报告后都不再请主人批准写入，推送仍须批准", async () => {
+  await plugin({ outcome: call => call.output === "refused" ? { reason: "denied" } : null });
+  app.config.credentials.ownerFallback = true;
+  const userId = "wang", spaceId = personalSpaceId(userId);
+  const runId = (await createRun(app, { userId, kind: "ask", spaceId, title: "核对默认分支", input: {} })).id;
+  const ctx = { app, userId, runId, spaceId, actor: "agent" as const, commandHomeUser: userId, spaces: [spaceId], tools: null };
+  const repo = "git@git.example.test:team/shop.git", command = "git";
+  const args = ["ls-remote", "--symref", repo, "HEAD"];
+  await credentialOutcome(app, userId, runId, { command, args, code: 128, output: "unrecognized error" });
+  const report = await reportCommandTrouble(ctx, { command, args, kind: "denied", why: "仓库拒绝读取" });
+  expect(report).toContain("读取权限");
+  expect(report).not.toMatch(/写操作|原样再运行|自己的登录/);
+  expect(deniedWrite(userId, "corp:git", args)).toBe(false);
+  // Retrying still goes through the Git executor, never a generic owner-login fallback.
+  expect(await credentialExecution(ctx, credentialCommand(command, args)!, args, () => true, new AbortController().signal, true)).toBeUndefined();
+
+  const refused = (args: string[]) => credentialOutcome(app, userId, runId, { command, args, code: 128, output: "refused" });
+  for (const read of [["-C", "repo", "ls-remote", "origin", "refs/heads/main"], ["fetch", "origin", "push"], ["clone", repo]]) {
+    expect((await refused(read)).notice).toContain("读取权限");
+    expect(deniedWrite(userId, "corp:git", read)).toBe(false);
+  }
+  const push = ["-C", "repo", "push", "origin", "main"];
+  expect((await refused(push)).notice).toContain("写操作");
+  expect(deniedWrite(userId, "corp:git", push)).toBe(true);
 });
 
 it("成员的运行里提交署他的名，主人的运行不改", async () => {

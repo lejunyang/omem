@@ -4,6 +4,7 @@ import { memberSpend } from "../backends/member-spend.ts";
 import type { App } from "../../../core/app.ts";
 import { MEMBER_ACCOUNT_USES, allProfiles, type AgentProfile } from "../../../core/config.ts";
 import { ACCOUNT_USE_LABEL } from "../../identity/member-assist.ts";
+import { isLent, lentFor } from "./member.ts";
 import { findThread, type ThreadMessage } from "../session/threads.ts";
 import { backendAvailable } from "../backends/availability.ts";
 import { MY_AI_ACCOUNTS, accountEntryFor, accountPolicy, claimAiLoginReminder, loginReminderOn, isAiMember, loggedIn, memberAccountChoice, memberAccountPlan, memberAccountUseOf, selectedMemberAccount, startLogin, type AccountEntry, type AccountLoginReply, type AccountPlan, type MemberAccountUse } from "./accounts.ts";
@@ -16,23 +17,27 @@ import { aiLoginChannel, type AiLoginWhere } from "./channel-points.ts";
 import { disabledReason, downReason, excluded, excludedReason, hasRoom, limitOf, sourceOf } from "../backends/capacity.ts";
 import { notify } from "../../asks/notify.ts";
 import { homeOf } from "../host/home.ts";
-import { groupItems, policyReason, profilesFor, type PolicyScope } from "../prompt/ai-policy.ts";
+import { groupItems, policyReason, profilesFor, usedProfiles, type PolicyScope } from "../prompt/ai-policy.ts";
 import { resolveRoleProfile } from "../backends/models.ts";
 import { keyOf } from "../ai/ai-keys.ts";
 import { quotaAvoid } from "./quota.ts";
 
 type MemberRunOrder = { profile: AgentProfile; use: MemberAccountUse }[];
 
-/** Keep the configured order; availability is checked after resolving whose account it uses. */
+/**
+ * Keep the configured order; availability is checked after resolving whose account it uses. Where the rule for this
+ * class lends the owner's logins (`lend`), its AIs on those come first, in the rule's order. Doubao is never lent.
+ */
 export async function memberRunOrder(app: App, scope?: PolicyScope, accepts: (p: AgentProfile) => boolean | Promise<boolean> = () => true): Promise<MemberRunOrder> {
   const profiles = allProfiles(app.config);
-  return seqFlatMap(app.config.agents.members.order, async item => {
+  const lent: MemberRunOrder = !scope?.lend ? [] : usedProfiles(app, scope.use).filter(p => p.transport !== "doubao")
+    .map(p => ({ profile: { ...p, [lentFor]: scope.classId }, use: accountEntryFor(app, p) ? "owner" : "shared" }));
+  const listed: MemberRunOrder = app.config.agents.members.order.flatMap(item => {
     const base = profiles.find(p => p.id === item.profile);
-    if (!base) return [];
-    const profile = { ...base, model: item.model ?? base.model,
-      effort: item.effort ?? (!item.model || item.model === base.model ? base.effort : undefined) };
-    return !await policyReason(scope, profile) && await accepts(profile) ? [{ profile, use: item.use }] : [];
+    return base ? [{ use: item.use, profile: { ...base, model: item.model ?? base.model,
+      effort: item.effort ?? (!item.model || item.model === base.model ? base.effort : undefined) } }] : [];
   });
+  return seqFilter([...lent, ...listed], async ({ profile, use }) => !await policyReason(scope, profile, use) && await accepts(profile));
 }
 
 export async function unavailableReason(app: App, p: AgentProfile) {
@@ -117,9 +122,11 @@ export function orderRoutineAccounts(app: App, userId: string, uses: MemberAccou
 export async function memberOrderCandidates(app: App, userId: string, order: MemberRunOrder) {
   return seqFlatMap(order, async item => {
     const plan = await memberAccountPlan(app, userId, item.profile, false, false, item.use);
-    return plan.kind === "ready" && await available(app, plan.profile, userId) ? [plan.profile] : [];
+    return plan.kind === "ready" && (await available(app, plan.profile, userId) || await waitsFor(app, plan.profile, userId)) ? [plan.profile] : [];
   });
 }
+/** A login of the owner's that was lent for this and only has every slot taken: the run waits for one, not spending the member's own. */
+const waitsFor = async (app: App, p: AgentProfile, userId: string) => isLent(app, p) && await backendAvailable(p, app.home, app, userId) && await onlyBusy(app, p);
 
 /**
  * A note where the login card would go; false without a channel that reaches the member. With the channel's
@@ -290,7 +297,7 @@ export async function selectMemberRunAccount(app: App, raw: AgentProfile, o: Opt
         continue;
       }
       if (plan.kind === "blocked") { skipped.push(p.id + "：" + plan.reason); continue; }
-      const unavailable = await unavailableReason(app, plan.profile);
+      const unavailable = await waitsFor(app, plan.profile, userId) ? null : await unavailableReason(app, plan.profile);
       if (unavailable && await onlyBusy(app, plan.profile)) busy ??= plan.profile;
       if (unavailable) { skipped.push([p.id, p.model].filter(Boolean).join(" · ") + "：" + unavailable); continue; }
       await event([...skipped, plan.reason].filter(Boolean).join("；"), { account: { ...selectedMemberAccount(plan.profile), profile: p.id } });

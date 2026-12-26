@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { del, get, post, put } from "../../../../api";
 import { fmtTime, toast } from "../../../../store";
@@ -48,12 +48,19 @@ async function load() {
   if (done.length) emit("changed");
   clearTimeout(timer);
   // A login going on ends on the provider's page: look again until it does (as 我的 AI 账号 does).
-  if (list.value.some((c) => c.state === "logging-in") && Date.now() < pollUntil) timer = setTimeout(load, 3000);
+  if (list.value.some((c) => c.state === "logging-in" || c.browser?.request) && Date.now() < pollUntil) timer = setTimeout(load, 3000);
 }
 const route = useRoute();
 const router = useRouter();
 /** A reminder's link: start the login now and show its link in the row (a window opened without a click would be blocked). */
 async function loginFromLink() {
+  if (typeof route.query.browser === "string") {
+    const c = list.value?.find(x => x.browser?.request?.id === route.query.browser);
+    if (!c) return toast("这条浏览器申请已结束，或不属于当前账号", "error");
+    await nextTick();
+    document.getElementById(credAnchor(c.kind))?.scrollIntoView({ block: "center" });
+    return;
+  }
   const kind = typeof route.query.login === "string" ? route.query.login : "";
   if (!kind) return;
   void router.replace({ query: { ...route.query, login: undefined } });
@@ -63,6 +70,9 @@ async function loginFromLink() {
   document.getElementById(credAnchor(c.kind))?.scrollIntoView({ block: "center" });
   if (c.login && c.state !== "logging-in") await login(c, false);
 }
+watch(() => route.query.browser, async id => {
+  if (typeof id === "string") { pollUntil = Date.now() + POLL_FOR; await load(); await loginFromLink(); }
+});
 onMounted(async () => {
   pollUntil = Date.now() + POLL_FOR;
   await load();
@@ -74,6 +84,30 @@ defineExpose({ reload: load });
 const nameOf = (id: string) => people.value?.find((p) => p.value === id)?.label ?? id;
 const backendName = (id: string) => props.backendNames?.[id] ?? id;
 const missing = computed(() => (list.value ?? []).filter(needsAction).length);
+
+const approvalLabel = (c: Credential) => c.state === "ok" || c.state === "expiring" ? "同意并继续" : "同意并登录";
+const disclosure = (c: Credential) => `你和你的助手可以用这份登录访问接入 ${c.browser!.origin} 的网站，并以你的身份操作。专用资料不能借出、分享或录制。退出、重新登录或在这里关闭后，授权就会失效。`;
+async function browserDecision(c: Credential, action: "allow" | "deny" | "revoke") {
+  const b = c.browser!;
+  if (action === "allow" && !b.request && !await confirmDialog(`允许远程浏览器使用${c.name}？`, {
+    message: disclosure(c), okText: approvalLabel(c),
+  })) return;
+  busy.value = c.kind + ":browser";
+  try {
+    const result = await put<{ enabled: boolean; url?: string; page?: boolean; code?: string }>(
+      `/api/credentials/${encodeURIComponent(c.kind)}/browser`, { action, origin: b.origin, requestId: b.request?.id });
+    if (route.query.browser) await router.replace({ query: { ...route.query, browser: undefined } });
+    if (action !== "allow") toast(action === "deny" ? "已拒绝申请" : "已关闭专用浏览器，原登录保留", "ok");
+    else if (result.enabled) toast(b.request ? "已开启专用浏览器，助手会接着做" : "已开启专用浏览器", "ok");
+    else if (result.url && !result.page && !result.code && result.url.startsWith("https://")) window.location.assign(result.url);
+  } catch (error) {
+    toast((error as Error).message, "error");
+  } finally {
+    busy.value = null;
+    pollUntil = Date.now() + POLL_FOR;
+    await load();
+  }
+}
 
 async function login(c: Credential, openPage = true) {
   busy.value = `${c.kind}:login`;
@@ -182,7 +216,7 @@ const fullTime = (ms?: number) => (ms === undefined ? "" : fmtTime(new Date(ms).
           <span v-if="expiryText(c)" class="muted small" :title="fullTime(c.expiresAt)">{{ expiryText(c) }}</span>
           <span v-if="c.user && c.state !== 'none'" class="muted small ellipsis cred-user" :title="c.user">{{ c.user }}</span>
           <span class="spacer" />
-          <span v-if="c.login" class="cred-ops">
+          <span v-if="c.login && !c.browser?.request" class="cred-ops">
             <template v-if="c.state === 'logging-in'">
               <button v-if="canCancel(c)" class="btn ghost sm danger" :disabled="!!busy" @click="cancel(c)">取消</button>
             </template>
@@ -200,7 +234,25 @@ const fullTime = (ms?: number) => (ms === undefined ? "" : fmtTime(new Date(ms).
           <template v-if="c.backends.length"><dt>AI 后端</dt><dd>{{ coverage(c, backendName).backends.join("、") }}</dd></template>
           <template v-if="c.commands.length"><dt>命令行</dt><dd class="mono">{{ c.commands.join("  ") }}</dd></template>
         </dl>
-        <div v-if="c.state === 'logging-in'" class="cred-login small">
+        <div v-if="c.browser?.request" class="cred-login browser-request small" role="region" aria-label="远程浏览器申请">
+          <strong v-if="c.browser.request.target">助手要用你的登录打开 {{ c.browser.request.target }}</strong>
+          <span v-if="c.browser.request.approving" role="status">正在等待登录验证。完成后会自动建好专用资料{{ c.browser.request.target ? "，助手会接着做" : "" }}。</span>
+          <template v-else>
+            <span>{{ disclosure(c) }}</span>
+            <span class="muted">如需登录，会直接打开官方授权页。验证完成后，助手会自动继续。</span>
+          </template>
+          <div class="row">
+            <button v-if="!c.browser.request.approving" class="btn primary sm" :disabled="!!busy" @click="browserDecision(c, 'allow')">{{ busy === c.kind + ':browser' ? "正在处理…" : approvalLabel(c) }}</button>
+            <button class="btn sm" :disabled="!!busy" @click="browserDecision(c, 'deny')">{{ c.browser.request.approving ? "取消浏览器授权" : "拒绝" }}</button>
+            <span class="muted">{{ fullTime(c.browser.request.until) }} 前有效</span>
+          </div>
+        </div>
+        <div v-else-if="c.browser" class="cred-head small">
+          <span>远程浏览器</span>
+          <span class="muted">{{ c.browser.enabled ? "专用资料仅供你和你的助手使用" : "未授权" }}</span>
+          <button class="btn ghost sm" :disabled="!!busy" @click="browserDecision(c, c.browser.enabled ? 'revoke' : 'allow')">{{ c.browser.enabled ? "关闭并清理资料" : "允许使用…" }}</button>
+        </div>
+        <div v-if="c.state === 'logging-in' && (!c.browser?.request || c.browser.request.approving)" class="cred-login small">
           <template v-if="c.url || c.text || c.input">
             <span v-if="c.url && !c.text && !c.input">在打开的页面里完成授权{{ c.code ? "，验证码是" : "" }}<strong v-if="c.code" class="mono code">{{ c.code }}</strong>。完成后这里会自动变成“有效”。</span>
             <span v-if="c.url" class="cred-link">
@@ -232,7 +284,7 @@ const fullTime = (ms?: number) => (ms === undefined ? "" : fmtTime(new Date(ms).
           <span v-if="!canCancel(c)" class="muted">11 分钟内没完成会自动取消，原来的登录保留。</span>
         </div>
         <div class="cred-lend" :class="{ off: c.lending === 'off' }">
-          <span class="small muted cred-k">谁能借</span>
+          <span class="small muted cred-k">{{ c.browser ? "原凭据借给" : "谁能借" }}</span>
           <div class="cred-lend-ctl" :inert="c.lending === 'off' || undefined">
             <UiSegmented :model-value="scopeOf(c)" size="sm" :aria-label="`${c.name}借给谁`" :options="scopes(c)" @change="(v) => choose(c, v)" />
             <ChipPicker v-if="scopeOf(c) === 'members' && people" :model-value="c.sharing.members" :options="people" labels add-label="＋ 成员" @update:model-value="(m) => share(c, 'members', m)" />
@@ -276,6 +328,12 @@ const fullTime = (ms?: number) => (ms === undefined ? "" : fmtTime(new Date(ms).
 }
 .cred:first-child {
   border-top: 0;
+}
+.browser-request {
+  overflow-wrap: anywhere;
+}
+.browser-request .row {
+  flex-wrap: wrap;
 }
 .cred > p {
   margin: 0;
