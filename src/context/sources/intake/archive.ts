@@ -211,8 +211,8 @@ export async function prepareArchive(app: App, input: UpsertInput): Promise<{ in
     if (sibling?.mode === "fallback") return { sourceId: found?.id, input: { ...input, spaceId: sibling.space_id }, mode: "fallback", reason: sibling.reason, origin, decided: true };
     if (sibling) return { sourceId: found?.id, input: { ...input, spaceId: sibling.space_id }, mode: "ai", reason: `同一会话的归属：${sibling.reason}`, origin };
   }
-  // A draft waits for the nightly pass to judge it again, not for its next edit (doc-homing.ts).
-  if (member && prev?.verdict === "draft") return { sourceId: found!.id, input: { ...input, spaceId: found!.space_id }, mode: "fallback", reason: prev.reason, origin, decided: true, keepDecision: true };
+  // The nightly pass revisits drafts and documents waiting for more readers.
+  if (member && (prev?.verdict === "draft" || prev?.verdict === "readers")) return { sourceId: found!.id, input: { ...input, spaceId: found!.space_id }, mode: "fallback", reason: prev.reason, origin, decided: true, keepDecision: true };
   if (member) return { sourceId: found?.id, input: { ...input, spaceId: found?.space_id ?? input.spaceId }, mode: "fallback", reason: MEMBER_PENDING, origin, decided: !theirs };
   return { sourceId: found?.id, input: { ...input, spaceId: found?.space_id ?? "personal" }, mode: "fallback", reason: "未命中归档规则，暂存个人空间", origin };
 }

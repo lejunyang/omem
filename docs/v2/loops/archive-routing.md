@@ -122,6 +122,21 @@
 - 全文检索跟着 `chunks.space_id` 走，向量经 `vector_log` 触发器更新到新空间的矩阵；
 - `source_locations` 记住原来的采集入口：同一份文档再采集（会议、知识库、群里再贴一次链接）会更新原来那份，不在个人空间里重复建一份；群里再贴一次链接时，一天内读过的不再读（`importLinkedDocs` 现在也认已移走的文档）。
 
+### 把整个业务空间并入另一个
+
+主人调用 `POST /api/spaces/:id/merge`，传目标空间 `into` 和可选的 Wiki 目录 `dir`。默认预演。两边都要是业务空间，个人空间、仓库、临时工作区和镜像都排除。原空间有排队或执行中的运行，或目标路径已有页面时，先解决再合并。
+
+| 结果字段 | 含义 |
+| --- | --- |
+| `counts`、`kept` | 原空间各表涉及的行数，唯一键冲突时保留目标行的数量 |
+| `duplicates`、`collisions`、`blockers` | 同地址或同来源材料的合并去向、占用的页面路径、阻止执行的原因 |
+| `members`、`change`、`review` | 只在原空间的成员、会改的配置位置、留给主人判断的位置 |
+| `guide`、`outline` | 原来的 `SPACE.md` 和收录提纲原文，供主人挑选 |
+
+传 `dryRun: false` 后在后台合并。用 `GET /api/spaces/:id/merge?into=目标空间` 查 `running`、`phase`、`done`、`total`、`startedAt` 和出错时的 `error`。材料每 100 份提交一次，进度写入同一笔事务。中断后用同一对空间再提交，沿用第一次执行的目录。
+
+材料保留归属方式，重复材料由 `mergeSources` 合并。页面换路径后，旧链接按目标空间授权。知识库的抓取任务沿用原队列。成员名单以目标空间为准。原空间清空后走 `deleteSpace`，资料库只提交一次，审计记作 `space.merge`。
+
 ## 7. 大库上不占住服务
 
 第一版在一个真实大小的库上（个人空间约 3000 份、全库材料一万多条加几万条代码、记忆和事项各几千、页面一千多、引用几万、消息几十万行）点“现在检查”后把服务卡死：`collectRecheck` 对几千个候选逐个算指纹，每个都对事项和记忆的 `source_refs` 做 `json_each` 全表展开、按 `json_extract(meta)` 扫整张 `sources` 表找同目录文档，全部在主线程上同步执行；判断时每份材料还对 `lark_messages.content` 做一次 `like '%token%'` 全表扫描。现在：
@@ -168,20 +183,25 @@
 
 ## 成员的文档归入团队空间（2026-11-29）
 
-成员自己的飞书连接读到的文档落在他的个人空间（`personal-<id>`），以前一进来就记成“采集入口指定空间”，不进归属判断，团队用不上。现在成员的飞书文档和本人的材料走同一条路：archivist 判断，宿主移动。实现在 `src/context/sources/intake/member-homing.ts`。
+成员自己的飞书连接读到的文档先落在他的个人空间（`personal-<id>`）。`src/context/sources/intake/member-homing.ts` 按以下条件确定哪些空间收他的文档。
 
-**什么时候生效**（`memberHomingOn`）：
+| 条件 | 做法 |
+| --- | --- |
+| 总开关和个人开关 | `archive.autoMove`、`archive.members` 和成员的 `settings.larkDocs.teamHoming` 都开着，至少有一个空间可选 |
+| 目标空间 | 成员有 `capture.route`，内置角色是编辑或管理 |
+| 自动归位人数 | `archive.memberReaders` 取 1–50 的整数，默认 1，跳过人数检查。调高后按下表核对，成员自己点“归过去”直接通过 |
+| 文档范围 | `promotable` 要求飞书文档有 `meta.documentId`。按人保存的副本、仅私下的文档、手动固定的文档和成员排除的目录都留在原处 |
 
-- 自动移动开着（`archive.autoMove`），本人没关 `archive.members`（默认开）；
-- 成员没在账号页关自己的（`settings.larkDocs.teamHoming`，默认开）；
-- 成员至少在一个团队空间有“采集进来”的权限（`capture.route`，内置角色里是“编辑”和“管理”）。给了权限就生效，不用另外打开。
+新文档由整理或归档角色判断。任务列出 `member`（成员名字）、`stay`（现在的空间）和 `allowed`（`teamSpacesFor` 里本次可选的空间）。`classify_source` 把个人空间当作留在原处，归到团队时先核对目标，再按下节判断是否写好。
 
-**流程**：
+**每晚归位**（`sweepMemberHoming`）
 
-1. `prepareArchive` 认出材料在成员的个人空间：是飞书文档（`promotable`）且生效时，不再记成 binding，记 `fallback` + 待判，留在原处，排进那个空间的 `archive` 运行。成员空间里的其他材料照旧；本人的归档规则不对成员的空间生效。
-2. `archive` 运行给这类候选带上 `member`（名字）、`stay`（现在的空间）、`allowed`（`teamSpacesFor`：这位成员能采集进去的团队空间）。
-3. `classify_source`：目标是个人空间一律当成留在原处；目标不在成员的 `capture.route` 范围内拒绝；其余先过下面“现在该不该归”，该归的 `moveSource`（`source_moves.detail.member` 记是谁的，成员记进 `source_viewers`）。
-4. 每晚的归位任务之后 `sweepMemberHoming` 把以前读进来、没判断过的成员文档按 `archive.nightly` 的份数交一批，每份只交一次。
+1. 先按 `kbHome` 查目录，再查整个知识库。对应的空间可选时，宿主直接归过去，理由写明知识库。开了“先问我”的记为 `proposed`，等成员确认。这批每晚最多 300 份，单独计数，省去归档运行和成稿判断。
+2. 归档角色和整理判为 `unsure` 时，`source_routes.suggested` 记猜测的空间，留在原处的那条 `source_moves.detail.allowed` 记当时可选的空间。猜测里有上次选不了、现在能选的，就再判一次。旧记录缺少 `allowed` 时按空列表算。
+3. 人数不足的记为 `readers`，`suggested` 保存目标。每晚先用本地记录重数，达到设置的人数就按知识库直接归或重新排队。上次问完仍不足的，按 `source_moves.detail.readersCheckedAt` 满 14 天再问。
+4. 每晚最多向飞书查 600 次。同一篇对同一个人只问一次。没问到和没问完的下一晚接着问。重判、下节的草稿和以前没判过的文档共用 `archive.nightly` 份，重判排在没判过的前面。
+
+移动走 `fileSource`，`source_moves.detail.member` 记下成员，`markFiled` 把他记进 `source_viewers`。目标已有同一篇时合并到团队原件，旧 ID 仍可引用，`detail.mergedFrom` 记下旧 ID。成员能移回自己归过去的文档，团队原件在清单里只供查看。
 
 **移过去以后谁能看**：能读那个空间的人都能看，移进去就是为了这个，不核对各人在飞书里的权限（2026-11-29 第一版会逐个核对，有人核对不了就不移；团队空间里只读成员多，文档几乎移不过去，当天改掉）。
 
@@ -208,6 +228,8 @@
 | 条件 | 结果 |
 | --- | --- |
 | 在成员设了“别归”的知识库或目录下 | 留下 |
+| 成员设成“可以共享”或链接全公司可读 | 跳过人数检查，继续看归属和成稿情况 |
+| 其余文档人数不足 | `docPeople` 合并各人的副本、看过的人和飞书答复，按人去重。还不够时逐个问已连飞书、在用且尚无答复的成员，够数或剩下的全能读也凑不够就停。人数不足先留在个人空间 |
 | 所在知识库或目录归到了团队空间 | 归过去 |
 | 标题写着草稿、临时、WIP、draft | 草稿 |
 | 最近 2 天改过 | 草稿 |
@@ -238,11 +260,12 @@
 
 实现在 `src/context/sources/intake/member-moves.ts`，接口只返回和处理请求人自己的（`GET /api/me/team-documents`、`POST …/return`、`GET` / `PUT …/settings`、`POST …/decide`）。
 
-**清单**列现在在团队空间、没删除的两种文档：
+**清单**列出现在还在团队空间里的文档。
 
 | 哪种 | 怎么认 | 能不能移回 |
 | --- | --- | --- |
 | 从个人空间归过去的 | `source_moves.detail.member` 是他 | 能，单篇或一次勾一批 |
+| 合并到团队原件的 | 归位记录的 `detail.mergedFrom` 指向成员原来那份 | 只能看 |
 | 读的时候就放进知识库所在空间的 | `meta.capturedBy` 是他，且所在知识库归到了现在这个空间 | 只能看 |
 
 实例主人用同一组接口看和移回自己的：最后一次移动是从他的个人空间出去、由规则或归档角色做的，现在还在那里（`hostDocs`，按页查）。他的总开关、等他定的和别的归位操作仍在归档规则页。每份带 `access`（谁能看，取材料的 `visibility`）。

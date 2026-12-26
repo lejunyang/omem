@@ -5,7 +5,7 @@ import { personalSpaceId } from "../../../../core/users.ts";
 import { HttpError, json, newId, sameJson, truncate } from "../../../../core/util.ts";
 import { materialIntake } from "../../../../kernel/identity/capture/arriving.ts";
 import type { Check } from "../../../../kernel/identity/capture/checks.ts";
-import { captureRules, saveCaptureRule, SENTENCE, sentenceOf, withSentence, type CaptureCondition, type CaptureRule } from "../../../../kernel/identity/capture/rules.ts";
+import { captureRuleById, saveCaptureRule, SENTENCE, sentenceOf, withSentence, type CaptureCondition, type CaptureRule } from "../../../../kernel/identity/capture/rules.ts";
 import { listVisibleProposals, readProposalDetail, submitHostProposal } from "../../../../kernel/proposals/service.ts";
 import type { Level, ProposalKind } from "../../../../kernel/proposals/types.ts";
 import { saidIn } from "../messages/covered.ts";
@@ -19,7 +19,8 @@ import { describeCondition } from "./my-capture.ts";
 /** `applies`: whether the rule is for this one (context/sources/filter/judged.ts). `gone`: it was not kept, and cannot be read any more. */
 export async function sayApplies(app: App, userId: string, what: { kind: string; target: string; messageId: string; rule: string }, applies: boolean): Promise<{ gone: boolean; proposed: boolean }> {
   const { gone, wrong } = await materialIntake().sayApplies(app, userId, { channel: "lark", ...what }, applies);
-  return { gone, proposed: wrong && await proposeSentence(app, userId, (await captureRules(app, userId)).find((r) => r.id === what.rule)!) };
+  const rule = wrong && await captureRuleById(app, userId, what.rule);
+  return { gone, proposed: !!rule && !rule.everyone && await proposeSentence(app, userId, rule) };
 }
 
 // ---- writing the sentence another way ----------------------------------------------------
@@ -66,8 +67,8 @@ export const captureSentenceProposalKind: ProposalKind = {
   async commit(app, p, caller, action) {
     if (action !== "adopt" && action !== "undo") return;
     const { rule: id, before, after } = p.change as Change, undo = action === "undo", [from, to] = undo ? [after, before] : [before, after];
-    const now = (await captureRules(app, caller.userId)).find((r) => r.id === id);
-    if (!now || !sameJson(now.conditions, from)) throw new HttpError(409, "这条规则后来又改过，到“采集设置 → 采集哪些内容”里直接改");
+    const now = await captureRuleById(app, caller.userId, id);
+    if (!now || now.everyone || !sameJson(now.conditions, from)) throw new HttpError(409, "这条规则后来又改过，到“采集设置 → 采集哪些内容”里直接改");
     await saveCaptureRule(app, caller.userId, { conditions: to }, id);
     return { resultRefs: [id], undoUntil: undo ? null : new Date(Date.now() + UNDO_MS).toISOString() };
   },

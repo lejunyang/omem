@@ -4,14 +4,17 @@ import { all, one, run, withinTx } from "../../../core/db.ts";
 import { findSpace } from "../../../core/spaces.ts";
 import { accessibleSpaces, OWNER, personalSpaceId, scopeFor } from "../../../core/users.ts";
 import { runUser } from "../../../kernel/identity/run-subjects.ts";
-import { canReadRun } from "../../../kernel/identity/permissions.ts";
+import { can, canReadRun } from "../../../kernel/identity/permissions.ts";
 import { spaceJobUser } from "../../../kernel/identity/space-jobs.ts";
 import { addRunEvent } from "../../../kernel/agent/runs/events.ts";
 import { HttpError, json, newId, now, truncate } from "../../../core/util.ts";
 import { findSkill } from "../../../kernel/agent/prompt/specs.ts";
 import { findDefinition } from "../../metrics/definitions.ts";
-import { SLUG_RULE, validSlug } from "../pages/storage.ts";
+import { readShelved, SLUG_RULE, validSlug } from "../pages/storage.ts";
 import { pageExists } from "../store.ts";
+import { listShelved } from "../pages/shelved.ts";
+import { matchesShelved } from "../pages/near.ts";
+import { requestedPage } from "../pages/kind.ts";
 import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 
 /**
@@ -142,7 +145,7 @@ const PER_RUN: Partial<Record<Origin, number>> = { run: 5, scout: 30 };
  * cases and knowledge), a memory (`mem:`, for experience) or a skill (`skill:`, for a method). Returns the
  * reference as stored and the space it lives in (a skill has none).
  */
-async function checkTarget(app: App, kind: NominationKind, raw: string, space: string, scope: string[] | null): Promise<{ ref: string; space: string | null }> {
+async function checkTarget(app: App, kind: NominationKind, raw: string, space: string, scope: string[] | null, user: string): Promise<{ ref: string; space: string | null; shelved?: boolean }> {
   const ref = raw.trim().replace(/^\[\[|\]\]$/g, "").replace(/#.*$/, "");
   const want: Record<NominationKind, string> = { data: "src", file: "src", case: "page", knowledge: "page", experience: "mem", method: "skill" };
   const [scheme] = ref.split(":", 1);
@@ -163,9 +166,13 @@ async function checkTarget(app: App, kind: NominationKind, raw: string, space: s
   }
   if (scheme === "page") {
     const slash = id.indexOf("/");
-    const named = slash > 0 && await findSpace(app, id.slice(0, slash)) && pageExists(app, id.slice(0, slash), id.slice(slash + 1)) ? id.slice(0, slash) : null;
+    const stored = async (sp: string, path: string) => kind === "knowledge" && readable(sp) && validSlug(path) === path &&
+      await can(app, user, "wiki.view", sp) && await readShelved(app, user, sp, path);
+    const prefix = id.slice(0, slash), tail = id.slice(slash + 1);
+    const named = slash > 0 && await findSpace(app, prefix) && (pageExists(app, prefix, tail) || await stored(prefix, tail)) ? prefix : null;
     const sp = named ?? space;
     const slug = named ? id.slice(slash + 1) : id;
+    if (!pageExists(app, sp, slug) && await stored(sp, slug)) return { ref: `page:${sp}/${slug}`, space: sp, shelved: true };
     if (!readable(sp) || !pageExists(app, sp, slug)) throw new HttpError(404, `空间 ${sp} 没有页面 ${slug}：先 list_pages 或 search 找到它；是新页就不填 target`);
     return { ref: `page:${sp}/${slug}`, space: sp };
   }
@@ -273,7 +280,7 @@ export async function nominate(app: App, input: NominateInput): Promise<{ id: st
   const readable = await accessibleSpaces(app, person);
   if (readable && !readable.includes(space)) { note = `${space} 不是这份材料的人能读的空间，留在原空间`; space = origin; }
   // What it changes is where it is written.
-  let target = input.target?.trim() ? await checkTarget(app, input.kind, input.target, space, scope) : null;
+  let target = input.target?.trim() ? await checkTarget(app, input.kind, input.target, space, scope, user) : null;
   if (target?.space && target.space !== space) {
     if (readable && !readable.includes(target.space)) throw new HttpError(403, `${target.ref} 在这份材料的人读不到的空间 ${target.space}`);
     space = target.space;
@@ -289,6 +296,13 @@ export async function nominate(app: App, input: NominateInput): Promise<{ id: st
     space = await keptWithin(app, from, person);
     note = [note, `写进 ${wide} 会让更多人读到材料中的内容，改写在 ${space}`].filter(Boolean).join("；");
     if (target) { draft = apartFrom(draft, target.ref); target = null; }
+  }
+  if (input.kind === "knowledge" && (!scope || scope.includes(space)) && await can(app, user, "wiki.view", space)) {
+    const same = target ? target.shelved : matchesShelved(await listShelved(app, user, space), conclusion, input.topic || conclusion);
+    if (same) {
+      if (!await requestedPage(app, input.runId)) throw new HttpError(409, "这页已经收起");
+      note = [note, "有一页收起了，恢复它可能更快"].filter(Boolean).join("；");
+    }
   }
   // A data object that has an entry is changed there, not started again.
   const object = input.object?.trim() || null;

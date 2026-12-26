@@ -4,7 +4,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import "../../../../src/kernel/agent/jobs.ts";
 import { answerAsk, getAsk } from "../../../../src/kernel/asks/asks.ts";
 import { viewText } from "../../../../src/kernel/asks/ui-blocks.ts";
-import { addRunEvent, createRun, startWorker, waitForRun } from "../../../../src/kernel/agent/run/runs.ts";
+import { addRunEvent, cancelRun, createRun, startWorker, waitForRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { callTool, type ToolContext } from "../../../../src/agents/tools.ts";
 import { agentProfileSchema, configPath, loadConfig, saveConfig } from "../../../../src/core/config.ts";
 import { one, run as sql } from "../../../../src/core/db.ts";
@@ -205,4 +205,44 @@ it("保存总体偏好时提示把硬性要求转成规则", async () => {
   }
   expect((await submit("优先考虑标准组")).json().guidanceWarning).toBeUndefined();
   expect(app.config.agents.policy).toEqual(before);
+});
+
+it("类别改名不改引用，档案、规则还在使用时不能删除，解除后可删除并重载", async () => {
+  const { saveRule } = await import("../../../../src/loops/rules/store.ts");
+  const { saveAgentSpec, saveRaw } = await import("../../../../src/kernel/agent/prompt/specs.ts");
+  const original = structuredClone(app.config.agents.policy);
+  const put = (payload: object) => server.inject({ method: "PUT", url: "/api/ai/policy", payload });
+  const view = async () => (await server.inject({ method: "GET", url: "/api/ai/policy" })).json();
+  const id = "custom-digest" as const;
+  const draft = { ...original, categories: { [id]: { name: "每周汇总" } }, assign: { "agent:schedule": id } };
+  expect((await put(draft)).statusCode).toBe(200);
+  expect((await view()).classes[id]).toMatchObject({ name: "每周汇总", kinds: ["agent:schedule"], builtin: false });
+  expect(loadConfig(app.home).agents.policy.assign?.["agent:schedule"]).toBe(id);
+  const spec = { name: "digest-example", description: "整理进展", prompt: "整理进展", class: id };
+  saveAgentSpec(app, spec, "user");
+  draft.categories[id].name = "每月汇总";
+  expect((await put(draft)).statusCode).toBe(200);
+  expect((await view()).classes[id].name).toBe("每月汇总");
+  const blocked = await put(original);
+  expect(blocked.statusCode).toBe(409);
+  expect(blocked.body).toContain("档案");
+  expect(saveAgentSpec(app, { name: spec.name, class: null }, "user").class).toBeUndefined();
+  const def = { name: "项目进展", description: "整理进展", trigger: { event: "schedule" as const, cron: "5 8 * * 1" },
+    actions: [{ type: "agent" as const, spec: "assistant", reply: "none" as const, category: id }] };
+  await expect(saveRule(app, def, "agent", "owner")).rejects.toThrow("指定任务类别");
+  const saved = await saveRule(app, def, "user", "owner");
+  const edited = await saveRule(app, { ...def, id: saved.id, actions: [{ type: "notify" }, { ...def.actions[0], category: undefined }] }, "agent", "owner");
+  expect(edited.actions[1]).toMatchObject({ category: id });
+  expect((await put(original)).body).toContain("规则");
+  const pending = await createRun(app, { kind: "rule-fire", title: "延时交办", userId: "owner", input: { actions: def.actions },
+    notBefore: new Date(Date.now() + 3_600_000).toISOString() });
+  await saveRule(app, { ...def, id: saved.id, actions: [{ ...def.actions[0], category: undefined }] }, "user", "owner");
+  expect((await put(original)).body).toContain("未结束的任务");
+  await cancelRun(app, pending.id);
+  expect((await put(original)).statusCode).toBe(200);
+  expect((await view()).classes[id]).toBeUndefined();
+  expect(loadConfig(app.home).agents.policy.categories?.[id]).toBeUndefined();
+  expect(() => saveAgentSpec(app, spec, "user")).toThrow("找不到任务类别");
+  expect(() => saveRaw(app, "agent", spec.name, "---\ndescription: 整理进展\nclass: custom-digest\n---\n正文")).toThrow("找不到任务类别");
+  await expect(saveRule(app, def, "user", "owner")).rejects.toThrow("找不到任务类别");
 });

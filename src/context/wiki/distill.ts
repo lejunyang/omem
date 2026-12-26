@@ -16,6 +16,9 @@ import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { wikiWritesItself } from "./auto-writing.ts";
 import { generateWiki } from "./generate.ts";
 import { pageExists, resolveSourceRef } from "./store.ts";
+import { listShelved } from "./pages/shelved.ts";
+import { matchesShelved } from "./pages/near.ts";
+import { isWikiKnowledgePage, requestedPage } from "./pages/kind.ts";
 import { refsIn } from "./questions.ts";
 import { heldPage } from "./outline/gate.ts";
 import { plannerAI } from "./outline/planning.ts";
@@ -545,9 +548,19 @@ export async function runDistill(ctx: RunContext) {
     }
     const briefs = [...plan, ...[...into].filter(([slug]) => !plan.some((p) => p.slug === slug)).map(([slug, ns]) => briefFor(ns[0], slug))].slice(0, limits(app).writing.pagesPerBatch);
     const written = new Set((await all<{ input: string }>(app.db, "select input from runs where parent_id = ? and space_id=? and user_id=? and kind = 'wiki-write' limit 1000", ctx.run.id, space, userId)).map(r => json<{ brief?: { slug?: string } }>(r.input, {}).brief?.slug));
+    // 新页提名到规划这一步才有确定的标题和路径。没有交计划时也会按结算里的路径补一份简报。
+    const shelved = await listShelved(app, userId, space);
     for (const b of briefs) {
       if (written.has(b.slug)) continue;
       const ns = into.get(b.slug) ?? [];
+      if (isWikiKnowledgePage(space, b.slug, b.kind) && matchesShelved(shelved, b.slug, b.title)) {
+        const requested = await seqSome(ns, n => requestedPage(app, n.run_id));
+        summary = `${b.slug}：${requested ? "有一页收起了，恢复它可能更快" : "这页已经收起"}\n${summary}`;
+        if (!requested) {
+          for (const n of ns) await run(app.db, "update distill_nominations set status = 'rejected', note = ?, updated_at = ? where id = ?", "这页已经收起", now(), n.id);
+          continue;
+        }
+      }
       const material = ns.length ? ns : list;
       const evidence = await readable(material), allowed = await along(evidence, b.slug);
       const w = await createRun(app, { kind: "wiki-write", spaceId: space, title: `沉淀：${b.title}`, parentId: ctx.run.id, userId,

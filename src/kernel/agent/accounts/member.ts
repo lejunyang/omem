@@ -186,7 +186,7 @@ export function memberAccountUseOf(app: App, userId: string, p: AgentProfile): M
 }
 
 /** Resolve before checking capacity. The owner's spent marks must not hide a member's own account. */
-export async function memberAccountPlan<P extends AgentProfile>(app: App, userId: string, p: P, ownOnly = false, waitForLogin = false, use: MemberAccountUse | undefined = selectedMemberAccount(p)?.use): Promise<AccountPlan<P>> {
+export async function memberAccountPlan<P extends AgentProfile>(app: App, userId: string, p: P, ownLogin: boolean | "prefer" = false, waitForLogin = false, use: MemberAccountUse | undefined = selectedMemberAccount(p)?.use): Promise<AccountPlan<P>> {
   if (memberBackend(p.source??p.id)) return await sourceBackendEnabled(app,p.source??p.id) && (!use || use==="own")
     ? {kind:"ready",profile:p,reason:"仅使用本人的账号授权"} : {kind:"blocked",reason:"此来源未启用或不允许借用账号"};
   if (p.transport === "doubao") return await doubaoTokenSource(app, userId, p)
@@ -198,6 +198,9 @@ export async function memberAccountPlan<P extends AgentProfile>(app: App, userId
   const policy = isLent(app, p) ? "owner" : accountPolicy(app, backend);
   const supported = SAFE_ID.test(userId) && isolationCapability(p).supported;
   const own = !!entry && supported && await loggedIn(app, userId, entry.id);
+  // An explicitly selected source (notably the ones allowed for unattended work) always wins.
+  const ownOnly = ownLogin === true;
+  if (ownLogin === "prefer" && own && !use && !isLent(app, p)) use = "own";
   const pressure = await quotaPressure(app, p);
   const tight = await outOfQuotaUntil(app, p) ? "额度已用完" : pressure.plan;
   const ample = quotaless(p) ? "不报额度" : "额度充足";

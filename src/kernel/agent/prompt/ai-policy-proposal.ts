@@ -14,6 +14,7 @@ import type { ViewComponent } from "../../asks/ui-blocks.ts";
 import { createAsk, registerAskAction, type Ask } from "../../asks/asks.ts";
 import { createRun, getRun, runUser, setRunOutput, type RunContext } from "../run/runs.ts";
 import { groupPick, matchesSelector, policyReason, policyScope, policyUsage, validatePolicy, type PolicyAI } from "./ai-policy.ts";
+import { categoryCatalog, categoryName } from "../ai/categories.ts";
 import { runClass, runClasses, type RunClass } from "../run/run-classes.ts";
 import { modelFamily } from "../backends/families.ts";
 import { userProbe, effortsFor } from "../../../loops/improve/probe.ts";
@@ -29,7 +30,7 @@ const changeSchema = z.object({
 }).strict();
 const quotes = z.array(z.string().trim().min(1).max(8000)).max(20).default([]);
 const draftSchema = z.object({
-  changes: z.array(changeSchema).max(Object.keys(runClasses).length),
+  changes: z.array(changeSchema).max(Object.keys(runClasses).length + 64),
   unmatched: quotes,
   prefer: quotes,
 }).strict();
@@ -99,7 +100,7 @@ export async function runPolicyDraft(ctx: RunContext) {
     role: "ai-policy-writer", spaceId, userId, spaces: [spaceId], readScope: [spaceId], runId: run.id,
     requiredTools: ["propose_ai_policy"], execution: { ...strong, source: "flow", reason: "强组起草 AI 规则" },
     signal: ctx.signal, onEvent: e => ctx.event(e.type, e),
-    task: [`本人原话：\n${run.input.text}`, `类别：${JSON.stringify(runClasses)}`,
+    task: [`本人原话：\n${run.input.text}`, `类别：${JSON.stringify(categoryCatalog(app.config.agents.policy))}`,
       `组：${JSON.stringify(app.config.agents.groups)}`, `可用的 AI：${JSON.stringify(backends)}`,
       `设置里另外指定的 AI：${JSON.stringify(pinnedAIs(app).map(({ label, classId, pick }) => ({ label, class: classId, ...pick })))}`,
       `当前规则：${JSON.stringify(app.config.agents.policy)}`].join("\n\n"),
@@ -112,7 +113,7 @@ const editRefs = (old: string[], add: string[] = [], remove: string[] = []) =>
 
 function applyDraft(config: Config, draft: Draft) {
   const policy = structuredClone(config.agents.policy);
-  const changed = new Set<keyof typeof runClasses>();
+  const changed = new Set<RunClass>();
   if (new Set(draft.changes.map(c => c.class)).size !== draft.changes.length) throw new HttpError(400, "同一类别的改动请合成一条");
   for (const c of draft.changes) {
     const old = policy.classes[c.class] ?? classPolicySchema.parse({ order: policyScope({ config }, undefined, undefined, { class: c.class })!.order });
@@ -122,9 +123,9 @@ function applyDraft(config: Config, draft: Draft) {
     changed.add(c.class);
     policy.classes[c.class] = next;
   }
-  policySchema.parse(policy);
-  validatePolicy({ config }, policy);
-  return { policy, changed };
+  const parsed = policySchema.parse(policy);
+  validatePolicy({ config }, parsed);
+  return { policy: parsed, changed };
 }
 
 async function preview(app: App, draft: Draft, userId: string) {
@@ -169,7 +170,7 @@ async function preview(app: App, draft: Draft, userId: string) {
     if (before.strict !== after.strict) lines.push(`范围内都用不了时：${rule.strict ? "排队等待" : "沿用普通兜底设置"}`);
     lines.push(`近 7 天有 ${affected} 次选择的 AI 将被移出范围。`);
     // A list: the web reads the text as Markdown without soft line breaks; Feishu draws it line by line either way.
-    view.push({ type: "callout", tone: "info", title: runClasses[id].name, text: lines.map(line => "- " + line).join("\n") });
+    view.push({ type: "callout", tone: "info", title: categoryName(app.config.agents.policy, id), text: lines.map(line => "- " + line).join("\n") });
     for (const selector of rule.deny) {
       const single = { ...after, use: [], deny: [{ selector, rule: "" }] };
       const matches = await seqMap(await seqFilter(catalog, ai => policyReason(single, ai)), ai => aiLine({ profile: ai.id, model: ai.model, effort: selector.startsWith("ai:") ? ai.effort : undefined }));
@@ -184,7 +185,7 @@ async function preview(app: App, draft: Draft, userId: string) {
     && !await policyReason(policyScope(app, undefined, undefined, { class: classId })!, ai)
     && await policyReason(policyScope(proposed, undefined, undefined, { class: classId })!, ai));
   if (blocked.length) view.push({ type: "callout", tone: "warning", title: "设置里指定的这些 AI 会被新规则挡住",
-    text: (await seqMap(blocked, async b => `- ${b.label}：${await aiWords(app, userId, b.pick)}（${runClasses[b.classId].name}）`)).join("\n") });
+    text: (await seqMap(blocked, async b => `- ${b.label}：${await aiWords(app, userId, b.pick)}（${categoryName(app.config.agents.policy, b.classId)}）`)).join("\n") });
   if (!changed.size) view.push({ type: "markdown", text: "没有可保存的规则变更。" });
   if (draft.prefer.length) view.push({ type: "callout", tone: "info", title: "这些是倾向，没有写成规则",
     text: draft.prefer.map(s => "- " + s).join("\n") + "\n\n决策模型在范围内排先后时参考总体偏好。要一定做到，请说“只用”或“别用”。" });

@@ -3234,7 +3234,7 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.getByText("触发记录").waitFor();
   } },
   { name: "meeting-rule-confirmation", path: `/rules?id=${meetingRule.id}`, prepare: async (p) => { await p.getByText("入会确认", { exact: true }).scrollIntoViewIfNeeded(); } },
-  { name: "agents", path: "/agents" },
+  { name: "agents", path: "/agents?tab=agents&name=weekly-writer" },
   { name: "agent-guest", path: "/agents?name=help-desk", prepare: async (p) => { const c = p.locator(".guest-mode .cmd").first(); await c.waitFor(); await p.getByText("从查询清单里选").first().waitFor(); await c.evaluate((e) => e.scrollIntoView({ block: "center" })); } },
   // 技能 → 我的 as 小林 sees it: his own skills, one open with its template under references/.
   { name: "skills-mine", path: "/agents?tab=skills&mine=daily-standup", init: { "omem-token": xiaolinToken }, prepare: async (p) => { await p.locator(".ref-row").first().click(); await p.locator(".ref-body textarea").waitFor(); } },

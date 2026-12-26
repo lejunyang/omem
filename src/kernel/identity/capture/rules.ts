@@ -140,7 +140,14 @@ export const everyoneRules = async (app: App): Promise<CaptureRule[]> =>
   (await all<RuleRow>(app.db, "select id, name, conditions, collect, scope, enabled from capture_rules where everyone = 1 and deleted_at is null order by ord, id")).map(ruleOf);
 const listOf = async (app: App, userId: string, everyone: boolean) => (everyone ? await everyoneRules(app) : await captureRules(app, userId));
 
-/** Whether a model judges anything of this person's: without a rule with a sentence in it, none is ever asked. */
+/** A judgement can refer to one of their own rules or to one written for everyone. */
+export async function captureRuleById(app: App, userId: string, id: string) {
+  const row = await one<RuleRow & { everyone: number }>(app.db, `select id, name, conditions, collect, scope, enabled, everyone from capture_rules
+    where id = ? and (user_id = ? or everyone = 1) and deleted_at is null`, id, userId);
+  return row && { ...ruleOf(row), everyone: !!row.everyone };
+}
+
+/** The bot only needs to know about their own sentences. Global sentences never apply to chats. */
 export const hasSentences = async (app: App, userId: string) => (await captureRules(app, userId)).some((r) => r.enabled && !!sentenceOf(r.conditions));
 
 async function ruleIn(app: App, userId: string, id: string, everyone: boolean): Promise<CaptureRule> {
@@ -160,7 +167,8 @@ export async function saveCaptureRule(app: App, userId: string, patch: z.infer<t
   const r = captureRuleSchema.parse({ ...old, ...given(patch) });
   if (everyone && r.scope) throw new HttpError(400, "全局规则只定怎么处理；谁能看到由每个人自己定");
   if (everyone && !r.collect) throw new HttpError(400, "“怎么处理”要选一个，不然这条规则什么也不改");
-  if (everyone && sentenceOf(r.conditions)) throw new HttpError(400, "全局规则不能写一句话说明：那要把每个人的消息发给模型判断，只有本人能给自己写");
+  if (everyone && sentenceOf(r.conditions) && CHAT_KINDS.some((kind) => holds(r.conditions, { kind }) !== false))
+    throw new HttpError(400, "全局的一句话说明只能管文档、日程和妙记：在条件里限定类型");
   if (!r.collect && !r.scope) throw new HttpError(400, "“怎么处理”和“谁能看到”至少填一个，不然这条规则什么也不改");
   if (captureFields(r.conditions).filter((f) => f === "about").length > 1) throw new HttpError(400, "一条规则最多写一句话说明：两种情况就写成两条规则，或者写进同一句里");
   const depth = (c: CaptureCondition): number => 1 + Math.max(0, ..."all" in c ? c.all.map(depth) : "any" in c ? c.any.map(depth) : "not" in c ? [depth(c.not)] : [0]);
@@ -232,12 +240,12 @@ export async function captureBook(app: App, userId: string, channel: string) {
     if (rule) return { value: rule[knob] as V, by: "rule", rule: rule.id, name: rule.name, ...(forEveryone.includes(rule) ? { everyone: true as const } : {}) };
     return { value: typeof fallback === "object" ? fallback.own : fallback, by: "default" };
   }
-  const sentences = new Map(rules.flatMap((r) => { const s = sentenceOf(r.conditions); return s ? [[r.id, s] as const] : []; }));
+  const sentences = new Map(every.flatMap((r) => { const s = sentenceOf(r.conditions); return s ? [[r.id, s] as const] : []; }));
   /** The sentences that `decide` still turns on: of the rules before the first that surely holds, those only waiting for theirs. */
   function open<K extends "collect" | "scope">(knob: K, facts: CaptureFacts, fallback: Fallback<NonNullable<CaptureRule[K]>>): Sentence[] {
     if (!sentences.size || (facts.target ?? []).some((t) => settings.get(t)?.[knob])) return [];
     const now: string = decide(knob, facts, fallback).value, out: (Sentence & { value: string })[] = [];
-    for (const r of rules) {
+    for (const r of within(fallback)) {
       const held = r[knob] ? holds(r.conditions, facts) : false, s = sentences.get(r.id);
       if (held) break;
       if (held === false || !s || facts.said?.has(s.says)) continue;
@@ -252,6 +260,8 @@ export async function captureBook(app: App, userId: string, channel: string) {
     rules: every.length,
     /** The rules a model judges, by id; with none of them, no model is ever asked. */
     sentences,
+    /** Keep the chat path tied to personal rules, just like hasSentences. */
+    chatSentences: rules.some((r) => sentences.has(r.id)),
     open,
     /** Changes with the rules and with what is said of a document: what was left out for its content is looked at again then. */
     version: (await one<{ at: string | null }>(app.db, `select max(at) at from (select max(updated_at) at from capture_rules where user_id = ? or everyone = 1

@@ -447,13 +447,16 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
       if (scope) await recordAccess(app, method.kind, scope, user, false, runId, result.applyUrl ?? undefined);
     }
   }
-  if (result.reason === "denied" && canAskOwner) {
+  if (result.reason === "denied" && remind) {
     const description = described;
-    const { read } = await credentialReadOnly(app, entry, call, description, false);
+    const { read, uncertain } = await credentialReadOnly(app, entry, call, description, false);
     if (!current()) return superseded;
-    if (!read && !description && gitRemoteRead(command.name, req.args)) {
+    // Preserve explicit write approvals. Ambiguous arguments alone only warrant a hint.
+    if (uncertain && description?.effect !== "write" && description?.lendable !== false) {
+      notice = "当前账号没有这个资源的权限。" + uncertainArgs + "。";
+    } else if (canAskOwner && !read && !description && gitRemoteRead(command.name, req.args)) {
       notice = "远端仓库拒绝了读取。请核对仓库地址和读取权限。";
-    } else if (!read && description?.lendable !== false) {
+    } else if (canAskOwner && !read && description?.lendable !== false) {
       for (const [key, at] of deniedWrites) if (Date.now() - at >= DENIED_WRITE_MS) deniedWrites.delete(key);
       deniedWrites.set(deniedKey(user, method.kind, command.name, req.args), Date.now());
       const effect = description?.effect === "unknown" ? "还未认定这条命令的性质。" : "这是写操作。";

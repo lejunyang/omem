@@ -62,10 +62,29 @@ it("本人在会话里点了名，交办越过名单照用，运行里写明越�
   const child = (await listRuns(app, { parentId: named.id })).at(-1)!;
   const r = await runRole(app, { role: "assistant", runId: child.id, spaceId: "personal", userId: "owner", task: "写周报", execution: child.input.execution as Execution, requiredTools: [] });
   expect(r.ai.profile).toBe("mybot");
-  expect((await runEvents(app, child.id)).map(e => String((e.data as { text?: string }).text ?? "")).join("\n")).toContain("越过了「调查与交办 只用 ai:team」");
+  expect((await runEvents(app, child.id)).map(e => String((e.data as { text?: string }).text ?? "")).join("\n")).toContain("越过了「主动调查与交办 只用 ai:team」");
   // 点的是这一个，别的名单外的 AI 仍然不行。
   expect((await call(named.id, "run_agent", { name: "assistant", task: "写周报", execution: { ...pick, profile: "other" } })).isError).toBe(true);
 }, 60_000);
+
+it.each([true, false])("自动协调只沿用自己这项工作上一轮经核实的选择，按话题继续 %s", async (topic) => {
+  const start = await turn(["用 mybot 继续调查"]);
+  const execution = { ...pick, model: "gpt-6.1-sol", effort: "high" };
+  const first = await call(start.id, "run_agent", { own_topic: true, name: "assistant", task: "先检查", execution });
+  expect(first.isError, first.text).toBe(false);
+  const [worker] = await listRuns(app, { parentId: start.id });
+  const coordinate = async (workId: string) => createRun(app, { kind: "ask", title: "交回报告", userId: "owner", parentId: start.id, spaceId: "personal",
+    input: { userId: "owner", conversationId: worker.input.threadId, coordinate: { workId, sourceRunIds: [worker.id] } } });
+  const args = topic ? { own_topic: true, name: "assistant", task: "再检查" } : { work_id: start.id, task: "再检查" };
+  const bad = await coordinate("unrelated");
+  expect((await call(bad.id, "run_agent", { ...args, execution: { ...execution, named: true } })).isError).toBe(true);
+  const next = await coordinate(start.id);
+  expect((await call(next.id, "run_agent", { ...args, execution: { ...execution, profile: "other", named: true } })).isError).toBe(true);
+  const accepted = await call(next.id, "run_agent", { ...args, execution: topic ? { ...pick } : { ...pick, profile: "team", source: "auto" } });
+  expect(accepted.isError, accepted.text).toBe(false);
+  const continued = (await listRuns(app, { parentId: start.id })).find(r => r.kind === "agent" && r.id !== worker.id)!;
+  expect(continued.input.execution).toEqual({ ...execution, named: true });
+});
 
 it("群里别人说的、唤醒带来的话不算本人点名", async () => {
   for (const meta of [{ speaker: { id: "ou_x", name: "小王" } }, { wake: true }]) {
@@ -95,6 +114,7 @@ it("写 Wiki、评审这些交办的 AI 一样认点名", async () => {
 });
 
 it("规则指定的 AI：本人在规则页选的、在对话里点了名让助手改的都照用；助手自己写进去的仍按名单", async () => {
+  app.config.agents.policy.classes.scheduled = app.config.agents.policy.classes.agents;
   const rule = { name: "周报", description: "每周五写周报", trigger: { event: "schedule", cron: "0 15 * * 5" }, judge: "code",
     actions: [{ type: "agent", spec: "assistant", task: "写周报", ai: { profile: "mybot" } }] };
   const ai = async (id: string) => { const r = await getRule(app, id), a = r.actions[0]; return a.type === "agent" ? ruleAI(r, a).execution : undefined; };

@@ -2,7 +2,7 @@ import { seqFilter, seqMap } from "../../../core/seq.ts";
 import { z } from "zod";
 import { def as coreDef, moduleDef } from "../../../kernel/tools/registry.ts";
 import {
-  listPages, folderOverview, folderOf, checkSlug, readPage, openPage, pageAsOf, pagesWrittenAfter, pageContext, pageExists, writePage,
+  listPages, folderOverview, folderOf, checkSlug, openPage, pageAsOf, pagesWrittenAfter, pageContext, pageExists, writePage,
   appendLog, movePages, confirmPage,
 } from "../store.ts";
 import { space, writeSpace } from "../../../kernel/tools/scope.ts";
@@ -18,7 +18,7 @@ import { canonicalSourceId } from "../../sources/links/duplicates.ts";
 import { isRestricted } from "../../../kernel/identity/visibility.ts";
 import { knownKind, checkKind } from "../../../kernel/modules/plugins/catalog/formats.ts";
 import { keepOwnerSection } from "../../work/work-state.ts";
-import { setRunOutput, getRun, isAnswer } from "../../../kernel/agent/run/runs.ts";
+import { setRunOutput, getRun } from "../../../kernel/agent/run/runs.ts";
 import { getMemory } from "../../memory/store.ts";
 import { logRejection } from "../../memory/quality.ts";
 import { provenance } from "../../memory/tools/validation.ts";
@@ -28,7 +28,9 @@ import { executionSchema } from "../../../kernel/agent/execution.ts";
 import { toolExecution } from "../../../kernel/tools/named-ai.ts";
 import { generateWiki } from "../generate.ts";
 import { checkOnUse } from "../upkeep.ts";
-import { nearPages } from "../pages/near.ts";
+import { nearPages, matchesShelved } from "../pages/near.ts";
+import { listShelved, openWikiPage, requireEditable } from "../pages/shelved.ts";
+import { requestedPage } from "../pages/kind.ts";
 import { pageSent } from "../local-edit.ts";
 import { sectionLengthIssue, sectionOf } from "../outline/planning.ts";
 import { isNewWiki, needsSamples } from "../outline/state.ts";
@@ -97,8 +99,8 @@ export function registerPageReadTools() {
       const wv = await import("../verify.ts");
       const draft = await wv.draftTarget(ctx.app, ctx.runId, id, checkSlug(slug)) ? await wv.draftOf(ctx.app, ctx.runId!) : null;
       if (draft) return `页面 ${id}/${draft.slug} 的草稿（还没发布，你这次提交的版本）·${draft.kind}\n---\n# ${draft.title}\n> ${draft.summary}\n\n${draft.body}`;
-      let p: Awaited<ReturnType<typeof readPage>>, instead = "";
-      try { p = await openPage(ctx.app, ctx.userId, id, slug); }
+      let p: Awaited<ReturnType<typeof openWikiPage>>, instead = "";
+      try { p = await (ctx.view ? openPage : openWikiPage)(ctx.app, ctx.userId, id, slug); }
       catch (e) {
         if (!(e instanceof HttpError) || e.status !== 404) throw e;
         const tail = slug.split("/").at(-1) ?? "";
@@ -118,6 +120,7 @@ export function registerPageReadTools() {
       // A replay reads the page as it was at the question when the library's history has that version.
       const then = asOf && p.updatedAt > asOf ? await pageAsOf(ctx.app, id, p.slug, asOf) : null;
       if (then) return `页面 ${id}/${p.slug} ·${then.meta.kind ?? "page"} · 提问时的版本（${then.at.slice(0, 10)}）\n---\n# ${then.meta.title}\n${then.meta.summary ? "> " + then.meta.summary + "\n" : ""}\n${then.body}`;
+      if (p.shelved) return `这页在 ${p.shelved.at.slice(0, 10)} 收起了，不再更新。\n页面 ${p.id}\n---\n# ${p.meta.title}\n${p.meta.summary ? "> " + p.meta.summary + "\n" : ""}\n${p.body}`;
       const c = await pageContext(ctx.app, id, p.slug, { viewer: ctx.userId, scope: ctx.spaces });
       // 先看这次打开之前的使用记录，巡检自己读页面时不再排巡检。
       const reading = !ctx.view && !upkeepRoles.has(ownProfile(ctx) ?? "");
@@ -279,17 +282,15 @@ export function registerPageWriteTools() {
       if (!knownKind(id, kind) && previous?.meta.kind !== kind) throw new HttpError(400, "未注册的页面类型：" + kind);
       // A page somebody asked for in the conversation is theirs to have at once, also when the answering run
       // handed the writing to another agent; what a run finds missing by itself is nominated.
-      let forSomeone = false;
-      for (let at = ctx.runId, hops = 0; at && !forSomeone && hops < 6; hops++) {
-        const r = await getRun(ctx.app, at);
-        forSomeone = isAnswer(r);
-        at = r.parentId ?? null;
-      }
+      const forSomeone = await requestedPage(ctx.app, ctx.runId);
+      if (!existed && !draft && !forSomeone) await requireEditable(ctx.app, ctx.userId, id, slug);
       if (!existed && !forSomeone && wc.isWikiKnowledgePage(id, slug, kind) && !wikiRoles.some(role => role.name === ctx.role && role.createsPages))
         await refuse(["nomination-required"], "后台运行里只有 Wiki 写作角色可以新建知识页。请用 nominate_distill 提名，kind 填 knowledge，detail 写草稿，refs 写依据，新页省略 target。", 403);
       const section = sectionOf(ctx.app, { spaceId: id, slug, kind, asked: a.section, before: previous?.meta.section, existed, run: ctx.runId ? await getRun(ctx.app, ctx.runId) : null });
       const check = async (body: string) => wc.checkPageWrite(ctx.app, { spaceId: id, slug, kind, title: a.title, body, before, readable: ctx.spaces, restoreLost: await wv.refusals(ctx.app, ctx.runId, "lost-entries") > 0 || !ctx.runId, writer: { userId: ctx.userId, spaces: ctx.spaces } });
       const checked = await check(only ? a.body : a.body.replace(/^#\s+.+\n+/, ""));
+      if (!existed && forSomeone && wc.isWikiKnowledgePage(id, slug, kind) && matchesShelved(await listShelved(ctx.app, ctx.userId, id), slug, a.title))
+        checked.notes.push("有一页收起了，恢复它可能更快");
       if (only) {
         // What the rest of the page already had is not this run's to mend, nor its length.
         const had = new Set((await check(before!)).errors.map((e) => e.text));

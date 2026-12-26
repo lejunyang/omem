@@ -23,7 +23,7 @@ export const executionSchema = z.object({
 /** `named`: the owner said this AI's name themself, checked by the host (tools/named-ai.ts); never read from a tool's arguments. */
 export type Execution = z.infer<typeof executionSchema> & { named?: true };
 
-async function executionContext(app: App, backend: AgentProfile, e: Execution, userId: string, ownAccountOnly = false) {
+async function executionContext(app: App, backend: AgentProfile, e: Execution, userId: string, ownAccountOnly: boolean | "prefer" = false) {
   const candidate = { ...backend, model: e.model ?? backend.model };
   const plan = await isAiMember(app, userId) ? await memberAccountPlan(app, userId, candidate, ownAccountOnly) : null;
   // Never canonicalize a plan-qualified billing ID against a native/stale probe. The session validates the exact ID.
@@ -59,16 +59,16 @@ export async function validateExecution(app: App, choice: Execution | undefined,
   const e: Execution = executionSchema.parse(choice);
   if (e.source === "auto" && !app.config.agents.routing.automatic) throw new HttpError(403, "已关闭助手自主选型；使用档案默认值，只有本人明确指定才能临时更换");
   if (app.config.agents.groups.some(g => g.id === e.profile)) {
-    const pick = scope?.classId === "supervise" && await isAiMember(app, userId)
+    const pick = scope?.purpose === "supervise" && await isAiMember(app, userId)
       ? await memberLoginGroupPick(app, e.profile, userId, scope) : await groupPick(app, e.profile, userId, scope ?? undefined);
     if (!pick) throw new HttpError(400, "AI 组 " + e.profile + " 没有符合规则的可用后端");
     Object.assign(e, pick);
   }
   const backend = allProfiles(app.config).find((p) => p.id === e.profile);
   if (!backend) throw new HttpError(400, `后端 ${e.profile} 不可用，请先 list_ai_backends 核对`);
-  const ineligible = await backendEligibilityReason(app, backend, { userId, classId: scope?.classId });
+  const ineligible = await backendEligibilityReason(app, backend, { userId, classId: scope?.purpose });
   if (!recorded && !ineligible && !await backendAvailable(backend, app.home, app, userId)) throw new HttpError(400, `后端 ${e.profile} 不可用，请先 list_ai_backends 核对`);
-  const { candidate, plan, probe, model } = await executionContext(app, backend, e, userId, ownAccountOnly);
+  const { candidate, plan, probe, model } = await executionContext(app, backend, e, userId, ownAccountOnly || (scope?.memberOwn ? "prefer" : false));
   if (!model.matched) throw new HttpError(400, `模型 ${e.model} 不在 ${e.profile} 的检测结果中`);
   if (e.model) e.model = model.value;
   const effective = plan?.kind === "ready" ? { ...plan.profile, model: e.model ?? backend.model } : candidate;
