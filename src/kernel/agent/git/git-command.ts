@@ -1,8 +1,9 @@
 /**
- * Whether a git command talks to a remote repository (needs a login or the network). The sandbox's command
+ * Whether a git command talks to a remote repository (needs a login or the network). "read" refers only
+ * to the remote side. A fetch or clone may write locally. The sandbox's command
  * wrapper embeds this function's source (command-gate/wrapper.ts), so everything it uses is defined inside it.
  */
-export function remoteGit(args: string[]) {
+export function remoteGit(args: string[], access: "any" | "read" = "any") {
   // fetch, pull, push, clone and ls-remote from a path on this machine (or file://), with no network address
   // anywhere in the command, need no login or network: they run where the caller is, like any local command.
   // A remote name (`origin`) or no repository at all still counts as remote.
@@ -49,7 +50,8 @@ export function remoteGit(args: string[]) {
       for (let j = next; j < args.length && args[j] !== "--"; j++) if (args[j] === "--remote" || args[j]!.startsWith("--remote=")) return true;
       return false;
     }
-    return ["push", "fetch", "pull", "clone", "ls-remote"].includes(arg) && !localRepository(args.slice(next));
+    if (arg === "push") return access === "any" && !localRepository(args.slice(next));
+    return ["fetch", "pull", "clone", "ls-remote"].includes(arg) && !localRepository(args.slice(next));
   }
   return false;
 }
