@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, sep } from "node:path";
 import type { App } from "../../../core/app.ts";
-import { dbRead, dbTurn } from "../../../core/db.ts";
+import { dbRead, dbTurn, one, run } from "../../../core/db.ts";
 import { commitLibrary } from "../../../core/git.ts";
 import { spaceDir } from "../../../core/spaces.ts";
 import { HttpError, now } from "../../../core/util.ts";
@@ -62,6 +62,18 @@ async function linkers(app: App, user: string, ids: string[]) {
   return titles;
 }
 
+/**
+ * 恢复不算重新核对。建索引时引用都按材料现在的内容记，写完这页以后变过的材料要改回“已变化”，巡检才会再看。
+ * 没有写作记录的页从收起那天算。
+ */
+async function staleSinceWritten(app: App, space: string, slug: string, shelvedAt: string) {
+  const id = `${space}/${slug}`;
+  const at = (await one<{ at: string | null }>(app.db, "select max(at) at from page_writes where space_id = ? and slug = ?", space, slug))?.at ?? shelvedAt;
+  const changed = "source_id in (select s.id from page_cites c join sources s on s.id = c.source_id where c.page_id = ? and s.updated_at > ?)";
+  await run(app.db, `update cite_anchors set state = 'changed' where holder = ? and state in ('same', 'moved') and ${changed}`, `page:${id}`, id, at);
+  await run(app.db, `update page_cites set hash = '' where page_id = ? and ${changed}`, id, id, at);
+}
+
 type Change = { slugs: string[]; why: string; dryRun?: boolean } | { slugs: string[] };
 export async function changeShelf(app: App, user: string, space: string, input: Change) {
   const stamp = "why" in input ? { at: now(), by: user, why: input.why } : null;
@@ -73,7 +85,7 @@ export async function changeShelf(app: App, user: string, space: string, input: 
     for (const slug of slugs) {
       const id = `${space}/${slug}`, active = pageFile(app, space, slug), stored = shelvedFile(app, space, slug);
       const [from, to] = stamp ? [active, stored] : [stored, active];
-      let raw: string;
+      let raw: string, since = "";
       if (stamp) {
         if (!existsSync(active)) { results.push({ slug, ok: false, error: "页面不存在" }); continue; }
         raw = readFileSync(active, "utf8");
@@ -84,6 +96,7 @@ export async function changeShelf(app: App, user: string, space: string, input: 
         const page = await readShelved(app, user, space, slug);
         if (!page) { results.push({ slug, ok: false, error: "找不到收起的页面" }); continue; }
         raw = page.raw;
+        since = page.shelved.at;
       }
       if (existsSync(to)) { results.push({ slug, ok: false, error: stamp ? "已有同路径的收起页" : "原路径已被新页占用" }); continue; }
       const titles = links?.get(id);
@@ -99,6 +112,7 @@ export async function changeShelf(app: App, user: string, space: string, input: 
       } else {
         const { meta, body } = parsePage(text);
         await indexPage(app, space, slug, meta, body, statSync(to).mtime.toISOString());
+        await staleSinceWritten(app, space, slug, since);
       }
       changed.push(slug);
     }

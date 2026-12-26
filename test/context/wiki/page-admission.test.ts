@@ -246,3 +246,19 @@ it("按标题和路径拦下自动提名，用户在对话里点名写的页照�
   expect(submitted.text).toContain("这页已经收起");
   expect(JSON.parse((await one<{ output: string }>(app.db, "select output from runs where id = ?", plan.id))!.output).plan).toEqual([]);
 });
+
+it("恢复不算重新核对：写完之后变过的材料，引用仍算已变化，没变的照旧", async () => {
+  const slug = "rules/hotel", id = `${spaceId}/${slug}`;
+  const text = (limit: string) => `住宿标准\n每晚不超过 ${limit} 元。`;
+  const doc = await importText(app, spaceId, { title: "住宿标准", text: text("三百"), uri: "note:hotel" });
+  await writePage(app, spaceId, slug, { meta: { title: "住宿报销" }, body: `[标准](src:${doc.id}#L2) [全文](src:${doc.id}) [审核](src:${source.id}#L1)` });
+  await run(app.db, "update page_writes set at = '2026-12-01T00:00:00.000Z' where slug = ?", slug);
+  await run(app.db, "update sources set updated_at = '2026-11-01T00:00:00.000Z' where id = ?", source.id);
+  const post = (path: string, payload: object) => server.inject({ method: "POST", url: `/api/wiki/personal/${path}`, payload });
+  await post("shelve", { slugs: [slug], why: "暂时不用" });
+  await importText(app, spaceId, { title: "住宿标准", text: text("四百"), uri: "note:hotel" });
+  expect((await post("unshelve", { slugs: [slug] })).json().results).toEqual([{ slug, ok: true }]);
+  const stale = Object.fromEntries((await pageContext(app, spaceId, slug)).sources.map(s => [s.title, s.stale]));
+  expect(stale).toEqual({ "住宿标准": true, "差旅制度": false });
+  expect(await one(app.db, "select 1 from cite_anchors where holder = ? and state = 'changed'", `page:${id}`)).toBeTruthy();
+});
