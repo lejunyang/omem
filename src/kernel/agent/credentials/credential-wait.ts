@@ -86,24 +86,31 @@ export async function cancelCredentialWaits(app: App, runId: string) {
 // A command still waiting on its lender should finish in place, not enqueue a new conversation turn.
 const readyListeners = new WeakMap<App, Map<string, Set<() => unknown>>>();
 export async function waitUntilCredentialReady(app: App, holder: string, kind: string, ready: () => boolean | Promise<boolean>, signal: AbortSignal) {
-  if (signal.aborted || await ready()) return Promise.resolve(!signal.aborted);
+  if (signal.aborted) return false;
   const listeners = readyListeners.get(app) ?? new Map<string, Set<() => void>>();
   readyListeners.set(app, listeners);
   const id = key(holder, kind), waiting = listeners.get(id) ?? new Set<() => void>();
   listeners.set(id, waiting);
-  return new Promise<boolean>(resolve => {
-    const finish = (ok: boolean) => {
+  return new Promise<boolean>((resolve, reject) => {
+    const cleanup = () => {
       signal.removeEventListener("abort", abort);
-      waiting.delete(wake);
-      if (!waiting.size) listeners.delete(id);
-      resolve(ok);
+      // A late result after cancellation must not remove a newer wait for the same login.
+      if (waiting.delete(wake) && !waiting.size) listeners.delete(id);
     };
-    const abort = () => finish(false);
-    const wake = async () => { if (await ready()) finish(true); };
+    const abort = () => { cleanup(); resolve(false); };
+    const wake = async () => {
+      try {
+        if (await ready()) { cleanup(); resolve(!signal.aborted); }
+      } catch (error) {
+        // Fail this check only. Other borrowers can still use the same login.
+        cleanup();
+        reject(error);
+      }
+    };
+    // Both login and cancellation can arrive while the first check is still in flight.
     waiting.add(wake);
     signal.addEventListener("abort", abort, { once: true });
-    // Ready between the look above and this: nobody was there to be told.
-    void wake().catch(() => {});
+    void wake();
   });
 }
 
