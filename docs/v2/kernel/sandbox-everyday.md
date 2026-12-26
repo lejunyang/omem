@@ -84,6 +84,8 @@
 
 自带沙箱的后端（基于 Codex 的那些）给它启动的命令再套一层，默认只让写工作目录和 `/tmp`，omem 告诉 Agent 可写的草稿目录（`$OMEM_RUN_DIR`）、产物目录和别的工作区在里面仍是只读（`Read-only file system`）。目录条目用 `extraWritable` 声明怎么告诉它：`codex-permissions` 是启动时加一个继承 `:workspace` 的权限档案并设为默认（`-c default_permissions="omem"`、`permissions.omem.filesystem={…="write"}`，`catalog.ts` 的 `extraWritableArgs`），目录取本人沙箱计划的 `work.rw`（不含后端自己的状态目录），或成员沙箱的工作区，加上 `$OMEM_ARTIFACTS`、`$OMEM_RUN_DIR`；不在沙箱的本人运行也加后两个。之后再切会话模式会换掉这个档案，omem 只在当前模式不是想要的时才切。TraeX 0.219 实测：新建和 `session/load` 恢复的会话都按新进程的默认档案。
 
+支持 `cliSandbox` 的原生 CLI 在本人或成员沙箱里用 `exec --sandbox workspace-write` 时，通过 `--add-dir` 接收本轮工作区、草稿、产物和分层缓存目录。只读运行不加，后端登录和状态目录也不在名单里。检查时用 `sandbox` 子命令的配置参数传同一组目录。
+
 #### 沙箱兼容矩阵
 
 沙箱里和沙箱外行为不一样的地方（HOME 挂不上写时复制层、只读工作目录里建不了挂载点、后端自带沙箱写不了 omem 宣布可写的目录……），以前都是成员的运行先报错，再有人来改。现在由一组固定的检查在真实的挂载计划里先跑一遍，不调用模型。实现在 `src/kernel/agent/sandbox/sandbox-conformance.ts`，在沙箱里执行的脚本是同目录的 `sandbox-conformance-probe.ts`。
@@ -97,7 +99,9 @@
 | `executor` | `ownCommandWorkspace` 取本轮工作区，`executorMounts → launchExecutor` 规划和启动 | 一个测试用的假命令声明，不依赖凭据插件 |
 | `lent`、`lent-member` | 用本人、成员的登录代跑一条命令：`credentials/process.ts` 的 `launchLent`，真实的代跑也从这里启动 | 同 `executor`；成员的用假账号，只开放声明的登录目录 |
 | `guest` | `ownRun` 的受限身份，访客、影子和只读调查用的那一种 | 只读的临时工作目录 |
-| `backend:<来源>` | 机器上装了的每个本机后端（`catalog.ts`）各自的状态声明和命令沙箱参数，经同一条本人启动链运行 | 同上；查工作目录、运行目录、产物目录、只读工作目录层、声明的状态目录和后端自己的命令沙箱 |
+| `backend:<来源>`、`backend:<来源>#<CLI 传输方式>` | 机器上装了的每个本机后端（`catalog.ts`）各自的状态声明和命令沙箱参数，经同一条本人启动链运行 | 同上；查工作目录、运行目录、产物目录、只读工作目录层、声明的状态目录和后端自己的命令沙箱 |
+
+共用同一登录的 ACP 适配器和原生 CLI 分开检查。后端自己的命令沙箱要在工作目录、草稿、产物和每个缓存目录里各建一个临时文件，删掉后逐个返回本次检查的随机标记。缺一项就判失败。没有独立自检入口的适配器标为跳过，留待真实会话验证。
 
 HOME 是符号链接、数据目录放在 HOME 下时，矩阵自己生成的路径也取规范路径。数据目录已有浏览器资料和凭据插件状态时，仍按普通带工具运行的环境传命令垫片目录，保留真实运行的资料视图与出网准备。
 
