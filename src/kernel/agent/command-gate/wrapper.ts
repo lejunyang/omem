@@ -282,8 +282,9 @@ async function reportOutcome(code, output, streams) {
     if (res.value.retryUnknown) {
       try {
         const retry = await ask(false, true);
-        return retry.original ? { notice: retry.notice } : retry.execution ? { execution: retry.execution, notice: retry.notice } : {};
-      } catch { return {}; }
+        if (!retry.original && retry.execution) return { execution: retry.execution, notice: retry.notice };
+        return { notice: [retry.notice, res.value.notice].filter(Boolean).join(" ") };
+      } catch { return { notice: res.value.notice }; }
     }
     // Failed for a reason omem did not recognize: a line on how the agent may say why (report_command_trouble).
     if (!reason) return typeof res.value?.notice === "string" ? { notice: res.value.notice } : {};
@@ -384,7 +385,7 @@ const tape = v.tape ? taper() : null;
 const watch = !!v.watch && !v.report;
 // Told to omem before the wrapper gives up after omem allowed the command (not found, would not start, executor error).
 async function failSeen(code, message) {
-  if (watch) {
+  if (watch || v.report && code === 127) {
     const seen = await reportFailed(code, "[omem] " + message + "\n");
     if (seen.notice) process.stderr.write("[omem] " + seen.notice + "\n");
   }
@@ -419,7 +420,8 @@ function emit(fd, bytes) {
 }
 async function finishOutcome(code, output) {
   // A success too when omem asked (a report about this command waits for proof that it was right).
-  const streams = held ? {
+  // Only an unclassified nonzero exit can need the original streams for a fallback.
+  const streams = held && code !== 0 ? {
     stdout: Buffer.concat(held.filter(([fd]) => fd === 1).map(([, bytes]) => bytes)).toString("base64"),
     stderr: Buffer.concat(held.filter(([fd]) => fd === 2).map(([, bytes]) => bytes)).toString("base64"),
   } : undefined;
