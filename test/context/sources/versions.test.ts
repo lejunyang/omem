@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import * as db from "../../../src/core/db.ts";
 import { all, one, run } from "../../../src/core/db.ts";
+import { sha256 } from "../../../src/core/util.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { appendToSource, deleteSource, upsertSource } from "../../../src/context/sources/store.ts";
 import { pruneVersions, versionAt, versionFile, versionUsage } from "../../../src/context/sources/versions.ts";
@@ -87,6 +88,45 @@ describe("材料改动前的文字", async () => {
     expect(await pruneVersions(app)).toBe(1);
     expect(await rows(id)).toEqual([]);
     expect(existsSync(file)).toBe(false);
+  });
+
+  it("同一时刻到期的旧版分批清理，每批只发一次删除，仍被引用的文件不动", async () => {
+    const id = await doc("旧底稿", "expired");
+    await doc("新底稿", "expired");
+    const file = join(app.home, versionFile((await rows(id))[0].hash));
+    await run(app.db, "update source_versions set valid_from = ?, valid_to = ? where source_id = ?", ago(410), ago(400), id);
+    await run(app.db, `insert into source_versions(id, source_id, space_id, kind, uri, title, meta, hash, chars, stored, valid_from, valid_to)
+      select j.value, v.source_id, v.space_id, v.kind, v.uri, v.title, v.meta, v.hash, v.chars, v.stored, v.valid_from, v.valid_to
+      from source_versions v cross join json_each(?) j where v.source_id = ?`,
+      JSON.stringify(Array.from({ length: 5000 }, (_, i) => `copy-${i}`)), id);
+    const write = vi.spyOn(db, "run");
+    try {
+      expect(await pruneVersions(app)).toBe(5000);
+      expect(write.mock.calls.filter(([, sql]) => sql.includes("delete from source_versions")).length).toBe(1);
+    } finally { write.mockRestore(); }
+    expect(await kept(id)).toEqual([true]);
+    expect(await pruneVersions(app)).toBe(1);
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it("清理旧版目录按哈希前缀查引用，不为每份保留的文件单独查库", async () => {
+    app.config.materials.versions.days = null;
+    const hashes = new Set<string>();
+    for (let i = 0; hashes.size < 40; i++) {
+      const text = `第 ${i} 份底稿`, hash = sha256(text);
+      if (!hash.startsWith("0")) continue;
+      const uri = `audit/${i}`;
+      await doc(text, uri);
+      await doc("新内容", uri);
+      hashes.add(hash);
+    }
+    const read = vi.spyOn(db, "one"), batch = vi.spyOn(db, "all");
+    try {
+      await pruneVersions(app, 0); // This hour visits 00…0f.
+      expect(read.mock.calls.filter(([, , hash]) => hashes.has(String(hash))).length).toBe(0);
+      expect(batch.mock.calls.length).toBeLessThanOrEqual(16);
+    } finally { read.mockRestore(); batch.mockRestore(); }
+    expect([...hashes].every(hash => existsSync(join(app.home, versionFile(hash))))).toBe(true);
   });
 
   it("两份材料有过同样的文字时只存一份，删掉一份不影响另一份", async () => {

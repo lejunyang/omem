@@ -58,13 +58,23 @@ export async function versionUsage(app: App) {
 export async function pruneVersions(app: App, at = Date.now()) {
   const { days } = app.config.materials.versions;
   const gone = days === null ? [] : await withinTx(app.db, async () => {
-    const rows = await all<{ id: string; hash: string }>(app.db, "select id, hash from source_versions where valid_to < ? order by valid_to limit 5000", new Date(at - days * 86400_000).toISOString());
-    for (const r of rows) await run(app.db, "delete from source_versions where id = ?", r.id);
+    const rows = await all<{ id: string; hash: string; valid_to: string }>(app.db, "select id, hash, valid_to from source_versions where valid_to < ? order by valid_to, id limit 5000", new Date(at - days * 86400_000).toISOString());
+    // A batch can end in the middle of a set of versions with the same timestamp.
+    const last = rows.at(-1);
+    if (last) await run(app.db, "delete from source_versions where valid_to <= ? and (valid_to < ? or id <= ?)", last.valid_to, last.valid_to, last.id);
     return rows;
   });
   const drop = async (hash: string) => { if (!await one(app.db, "select 1 from source_versions where hash = ? limit 1", hash)) dropText(root(app), hash); };
   for (const h of new Set(gone.map((r) => r.hash))) await drop(h);
   const hour = Math.floor(at / 3600_000);
-  for (let i = 0; i < 16; i++) for (const h of storedIn(root(app), ((hour * 16 + i) % 256).toString(16).padStart(2, "0"))) await drop(h);
+  for (let i = 0; i < 16; i++) {
+    const part = ((hour * 16 + i) % 256).toString(16).padStart(2, "0");
+    const files = storedIn(root(app), part);
+    if (!files.length) continue;
+    // Two hex digits per directory. Check the hash index once and recheck only likely orphans.
+    const rows = await all<{ hash: string }>(app.db, "select distinct hash from source_versions where hash >= ? and hash < ?", part, part + "g");
+    const live = new Set(rows.map(r => r.hash));
+    for (const h of files) if (!live.has(h)) await drop(h);
+  }
   return gone.length;
 }
