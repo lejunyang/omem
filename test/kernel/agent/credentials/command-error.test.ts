@@ -42,6 +42,12 @@ it("a successful command's own rows saying a job failed are data, not the call f
   expect(commandError(JSON.stringify({id:"job-1",status:"failed",name:"nightly"}),0)).toBeUndefined();
   expect(commandError('{"ts":1,"status":"ok"}\n{"ts":2,"status":"error","message":"permission denied for table x"}',0)).toBeUndefined();
   expect(commandError('{"status":"error","error":{"message":"permission denied"}}',0)).toMatchObject({reason:"denied"});
+  const entry = '{"status":"failed","error":"Access denied"}';
+  expect(commandError("Job history:\n  " + entry, 0)).toBeUndefined();
+  expect(commandError('{"status":"done"}\n' + entry, 0)).toBeUndefined();
+  expect(commandError('{"ok":true,"status":"failed","error":"Access denied"}', 0)).toBeUndefined();
+  expect(commandError("Loading…\n  " + entry + "\n[omem] note", 0)?.reason).toBe("denied");
+  expect(commandError("Job history:\n  " + entry, 1)?.reason).toBe("denied");
 });
 
 it("进度之后允许缩进的顶层结果，不能从数组、局部片段或示例里捞出一行", () => {
@@ -252,6 +258,15 @@ it("成功退出只对已确认的错误信封复核冲突，不凭单独一条�
     executionError({ output, code: 0, stdout: Buffer.from(out).toString("base64"), stderr: Buffer.from(err).toString("base64") });
   const denial = '{"ok":false,"error":{"code":"PERMISSION_DENIED"}}\n';
   const row = '{"code":"PERMISSION_DENIED","message":"access denied"}\n';
+  for (const success of ['{"ok":true}', '{"success":true}', '{"isError":false}']) {
+    for (const ending of ["", "\n"]) {
+      const out = success + ending, err = denial.trim() + ending;
+      for (const output of [out + err, err + out]) {
+        expect(error(out, err, output)).toMatchObject({ reason: "failed", definitive: true });
+        expect(error(err, out, output)).toMatchObject({ reason: "failed", definitive: true });
+      }
+    }
+  }
   for (const fault of ["HTTP 401 Unauthorized\n", "HTTP 429\n", "HTTP 503\n", "EACCES: permission denied\n"]) {
     for (const [a, b] of [[fault, denial], [denial, fault]] as const) {
       expect(error(a, b, fault + denial), fault).toMatchObject({ reason: "failed", definitive: true });

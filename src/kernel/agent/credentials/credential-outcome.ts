@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { run, dbBegun, dbTurn } from "../../../core/db.ts";
 import { COMMAND_FULL_OUTPUT_LIMIT, COMMAND_OUTPUT_LIMIT, now } from "../../../core/util.ts";
-import { commandDocumentation, commandError, executionError, outputFrame, priorMessageDenial, resultFrame, settled } from "./command-error.ts";
+import { ambiguousStatus, commandDocumentation, commandError, executionError, outputFrame, priorMessageDenial, resultFrame, settled } from "./command-error.ts";
 import { applicationUrl, recordAccess } from "./credential-access.ts";
 import { credentialMethods, type CredentialCommand, type CredentialOutcome } from "./credential-registry.ts";
 import { credentialOutcomeCall } from "./credential-hooks.ts";
@@ -374,7 +374,7 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
   }
   if (succeeded) {
     record();
-    if (resource && !described?.dynamic && !declared && (hook || frame || !discardedFailure(command, req.output)))
+    if (resource && !described?.dynamic && !declared && (hook || (frame ? !ambiguousStatus(req.output, frame) : !discardedFailure(command, req.output))))
       await recordAccess(app, method.kind, resource, user, true, runId); // Submission alone is not a verified read.
     await run(app.db, "update credential_holds set last_used_at=? where user_id=? and kind=?", now(), user, method.kind);
     await commandSucceeded(app, seen, async (holder) => !["expired", "missing"].includes((await credentialHold(app, holder, method.kind)).state));
