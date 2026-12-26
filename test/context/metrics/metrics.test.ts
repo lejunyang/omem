@@ -10,6 +10,7 @@ import { callTool, issueToolToken, toolContextForToken } from "../../../src/agen
 import { all, one, run } from "../../../src/core/db.ts";
 import { saveContext } from "../../../src/loops/intake/listen.ts";
 import { collectDue } from "../../../src/context/metrics/collect.ts";
+import { trialThreshold } from "../../../src/context/metrics/trial.ts";
 import { defineMetric, getMetric, listMetrics, metricLessons, metricPoints, metricText, readMetric, recordPoints, HOST_DROPPED, sweepMetricProposals } from "../../../src/context/metrics/metrics.ts";
 import { snapshotOmemUsage } from "../../../src/context/metrics/omem-usage.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
@@ -168,6 +169,7 @@ describe("metrics", () => {
         collect: async (_ctx, req) => req.metrics.flatMap(m => [
           { metricId: m.id, at: midnight, value: 12, dims: pc },
           { metricId: m.id, at: `${date}T08:00:00+08:00`, value: 13, dims: pc },
+          { metricId: m.id, at: `${date}T09:00:00+08:00`, value: 14, dims: pc },
         ]) },
       context: (_app, userId, spaceId, signal) => ({ userId, spaceId, signal, connection: async () => null }),
     });
@@ -175,12 +177,19 @@ describe("metrics", () => {
       const daily = await defineMetric(app, { name: "访问日值", providerId, providerQuery: "visits", schedule: "daily" });
       const hourly = await defineMetric(app, { name: "每小时访问量", providerId, providerQuery: "visits", schedule: "hourly" });
       // The previous provider adapter always stored the UTC instant, including whole days.
+      const morning = `${date}T00:00:00.000Z`, later = `${date}T01:00:00.000Z`;
       await recordPoints(app, daily.id, [{ at: utc, value: 11, dims: pc }, { at: utc, value: 21, dims: mobile }]);
+      await run(app.db, "insert into metric_points(metric_id,at,value,dims,created_at) values(?,?,?,?,?)", daily.id, morning, 10, JSON.stringify(pc), morning);
       await collectDue(app, Date.now() + 86400_000);
-      expect(await metricPoints(app, hourly.id)).toMatchObject([{ at: utc, value: 12 }, { at: `${date}T00:00:00.000Z`, value: 13 }]);
-      expect(await metricPoints(app, daily.id)).toMatchObject([
-        { at: utc, value: 21, dims: mobile }, { at: midnight, value: 12, dims: pc }, { at: `${date}T08:00:00+08:00`, value: 13, dims: pc },
-      ]);
+      expect(await metricPoints(app, hourly.id)).toMatchObject([{ at: utc, value: 12 }, { at: morning, value: 13 }, { at: later, value: 14 }]);
+      const expected = [
+        { at: utc, value: 21, dims: mobile }, { at: date, value: 12, dims: pc }, { at: morning, value: 13, dims: pc }, { at: later, value: 14, dims: pc },
+      ];
+      expect(await metricPoints(app, daily.id)).toMatchObject(expected);
+      expect(await metricPoints(app, daily.id, { dims: pc, limit: 1 })).toMatchObject([{ at: later, value: 14 }]);
+      expect((await trialThreshold(app, daily, { baseline: 12, threshold: 0.08 })).next).toContain(morning);
+      await collectDue(app, Date.now() + 2 * 86400_000);
+      expect(await metricPoints(app, daily.id)).toMatchObject(expected);
     } finally { metricProviders.delete(providerId); }
   });
 

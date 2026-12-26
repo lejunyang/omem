@@ -10,7 +10,7 @@ import { personalSpaceId } from "../../core/users.ts";
 import { hostAccount, spaceJobUser } from "../../kernel/identity/space-jobs.ts";
 import { runBeneficiary } from "../../kernel/identity/run-subjects.ts";
 import { metricAccount } from "./account.ts";
-import { basisMarks, changeBasis, isWholeDay, ofBasis, type BasisChange } from "./basis.ts";
+import { basisMarks, changeBasis, isDayInput, isWholeDay, ofBasis, type BasisChange } from "./basis.ts";
 import { handMove } from "./moves.ts";
 import type { MetricScript, TakeState } from "./script-take.ts";
 import { HttpError, json, newId, now, truncate, sameJson } from "../../core/util.ts";
@@ -401,17 +401,20 @@ export async function recordPoints(app: App, idOrName: string, given: { value: n
   const days = new Map<string, { index: number; stored: boolean; previous?: string }>();
   for (const p of given) {
     if (!Number.isFinite(p.value)) throw new HttpError(400, `不是数字：${p.value}`);
-    if (!p.at || !isWholeDay(m, p.at)) { points.push(p); continue; }
+    if (!p.at || !isDayInput(m, p.at)) {
+      points.push(opts.fromProvider && p.at && p.at.length > 10 ? { ...p, at: new Date(p.at).toISOString() } : p);
+      continue;
+    }
     // A date and its midnight are one point per series, even on their first write in the same batch.
     const day = p.at.slice(0, 10), dims = dimsKey(p.dims), key = day + dims;
     let slot = days.get(key);
     if (slot) points[slot.index] = { ...p, at: points[slot.index].at };
     else {
       const there = (await all<{ at: string }>(app.db, "select at from metric_points where metric_id = ? and at >= ? and at < ? and dims = ?", m.id, day, `${day}T00:01`, dims)).map(r => r.at);
-      const saved = there.includes(p.at) ? p.at : there.find(t => isWholeDay(m, t));
+      const saved = there.includes(p.at) && isWholeDay(m, p.at) ? p.at : there.find(t => isWholeDay(m, t));
       slot = { index: points.length, stored: !!saved };
       days.set(key, slot);
-      points.push({ ...p, at: saved ?? p.at });
+      points.push({ ...p, at: saved ?? (m.providerId ? day : p.at) });
     }
     // Older providers converted local midnight to a UTC timestamp. Rekey only that exact observation on refresh.
     if (opts.fromProvider && !slot.stored && p.at.length > 10) {

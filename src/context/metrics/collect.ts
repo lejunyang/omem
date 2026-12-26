@@ -8,7 +8,6 @@ import { can } from "../../kernel/identity/permissions.ts";
 import { metricProviders } from "../../kernel/modules/plugins/hooks/process-hooks.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { wakeScripts } from "../../kernel/runs/script-watch.ts";
-import { isWholeDay } from "./basis.ts";
 import { metricAccount } from "./account.ts";
 import { collectionScope, queueAgentMetrics, type MetricWork } from "./agent-collection.ts";
 import { COLLECTED, getMetric, listMetrics, recordPoints, SCHEDULE_MS, tellOwner, type Metric, type MetricSchedule } from "./metrics.ts";
@@ -41,13 +40,6 @@ const providerPoint = z.object({
   value: z.number().finite(), dims: z.record(z.string().min(1).max(120), z.string().max(500)).optional(),
   source: z.string().max(2000).optional(),
 });
-
-/** Keep a calendar day distinct from a timed observation that happens to be midnight in UTC. */
-function providerTime(m: Metric, at: string) {
-  if (at.length === 10 || isWholeDay(m, at)) return at;
-  const utc = new Date(at).toISOString();
-  return isWholeDay(m, utc) ? at : utc;
-}
 
 async function sameBinding(app: App, m: Metric) {
   const current = await getMetric(app, m.id);
@@ -87,7 +79,7 @@ async function collectProvider(app: App, batch: Metric[], at: number) {
       if (!await sameBinding(app, m) || entry !== metricProviders.get(m.providerId!) || !await can(app, userId, "metrics.edit", m.spaceId)) continue;
       const rows = grouped.get(m.id)!;
       if (rows.length) await recordPoints(app, m.id, rows.map(p => ({
-        at: providerTime(m, p.at), value: p.value, dims: p.dims, note: p.source,
+        at: p.at, value: p.value, dims: p.dims, note: p.source,
       })), null, { fromProvider: true });
       if (await sameBinding(app, m)) await collectionResult(app, m, to);
     }
