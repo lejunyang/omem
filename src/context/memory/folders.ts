@@ -1,6 +1,7 @@
 import type { App } from "../../core/app.ts";
 import { all, one, run, tx, withinTx } from "../../core/db.ts";
 import { HttpError, now } from "../../core/util.ts";
+import { can } from "../../kernel/identity/permissions.ts";
 import { privateFilter, seesPrivateIn } from "../../kernel/identity/visibility/private.ts";
 import { memoryHistory } from "./store.ts";
 
@@ -112,9 +113,9 @@ export async function ensureFolder(app: App, spaceId: string, path: string, desc
 type FolderWriter = { actor: "agent" | "user"; userId: string };
 
 /** Keep a subtree or a version chain intact if the caller cannot move all of it. */
-async function requireVisible(app: App, spaceId: string, writer: FolderWriter, rows: { visibility?: string }[]) {
+async function requireVisible(app: App, spaceId: string, writer: FolderWriter, rows: { visibility?: string }[], missing: string) {
   if (rows.some(m => m.visibility === "private") && !await seesPrivateIn(app, writer.userId, spaceId))
-    throw new HttpError(404, "记忆或目录不存在");
+    throw new HttpError(404, missing);
 }
 
 /** Put memories (with their earlier versions, so history views agree) into a folder; "" = not filed. */
@@ -131,8 +132,13 @@ export async function moveMemoriesInTransaction(app: App, spaceId: string, ids: 
   await ensureFolder(app, spaceId, folder, "", writer.actor);
   for (const id of ids) {
     const versions = await memoryHistory(app, id);
-    if (versions[0].spaceId !== spaceId) throw new HttpError(400, `记忆 ${id} 不在空间 ${spaceId}`);
-    await requireVisible(app, spaceId, writer, versions);
+    const source = versions[0].spaceId;
+    const missing = `记忆不存在：${id}`;
+    await requireVisible(app, source, writer, versions, missing);
+    if (source !== spaceId) {
+      if (!await can(app, writer.userId, "memories.view", source)) throw new HttpError(404, missing);
+      throw new HttpError(400, `记忆 ${id} 不在空间 ${spaceId}`);
+    }
     for (const v of versions) {
       const changed = (await run(app.db, "update memories set folder = ?, updated_at = ? where id = ? and folder != ?", folder, at, v.id, folder)).changes;
       if (changed && v.id === id) moved++;
@@ -160,7 +166,7 @@ export async function relocateFolder(app: App, spaceId: string, from: string, to
     const memories = await all<{ id: string; folder: string; visibility: string }>(app.db,
       "select id, folder, visibility from memories where space_id = ? and (folder = ? or substr(folder, 1, ?) = ?)",
       spaceId, from, [...from].length + 1, from + "/");
-    await requireVisible(app, spaceId, writer, memories);
+    await requireVisible(app, spaceId, writer, memories, `目录不存在：${from}`);
     if (description !== undefined) await ensureFolder(app, spaceId, from, description, by, true);
     for (const m of memories) {
       await run(app.db, "update memories set folder = ?, updated_at = ? where id = ?", map(m.folder), at, m.id);

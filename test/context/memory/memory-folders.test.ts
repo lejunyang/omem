@@ -217,6 +217,8 @@ it("不能从父目录批量改动别人的仅私下记忆，目录主人仍能�
     const space = personalSpaceId("editor");
     const secret = await remember(app, { spaceId: space, kind: "fact", content: "周二到访。", folder: "工作/排期" });
     await setRange(app, "editor", "memory", secret.id, "private");
+    const elsewhere = await remember(app, { spaceId: "personal", kind: "fact", content: "周四开会。" });
+    await expect(moveMemories(app, space, [elsewhere.id], "工作", { userId: "editor", actor: "user" })).rejects.toMatchObject({ status: 404 });
     const actions = [{ op: "rename", folder: "工作", to: "项目", description: "项目进展" }, { op: "remove", folder: "工作" }];
     const ctx = { ...await agentCtx(app), spaceId: space, runId: null };
     const denied = await callTool(ctx, "organize_memories", { space, actions });

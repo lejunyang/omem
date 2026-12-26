@@ -133,6 +133,10 @@ it("全开保持记忆的接口规则、角色、工具、定时、拉取表与�
     await setRange(app, "editor", "memory", secret.id, "private");
     const move = await http.inject({ method: "POST", url: "/api/memory-folders/move", payload: { space, ids: [secret.id], folder: "项目" } });
     expect(move.statusCode).toBe(404);
+    const wrongSpace = (id: string) => http.inject({ method: "POST", url: "/api/memory-folders/move", payload: { space: "personal", ids: [id], folder: "项目" } });
+    expect((await wrongSpace(secret.id)).statusCode).toBe(404);
+    expect((await wrongSpace("missing")).statusCode).toBe(404);
+    expect((await wrongSpace(visible.id)).statusCode).toBe(400);
     const rename = () => http.inject({ method: "PATCH", url: "/api/memory-folders", payload: { space, path: "工作", to: "项目", description: "改过的说明" } });
     const remove = () => http.inject({ method: "DELETE", url: `/api/memory-folders?space=${space}&path=${encodeURIComponent("工作")}` });
     expect((await rename()).statusCode).toBe(404);
