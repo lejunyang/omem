@@ -1,9 +1,10 @@
 import { seqMap } from "../../../../src/core/seq.ts";
 import { rmSync } from "node:fs";
 import type { FastifyInstance } from "fastify";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import YAML from "yaml";
 import type { App } from "../../../../src/core/app.ts";
+import * as queries from "../../../../src/core/db.ts";
 import { all, one, run } from "../../../../src/core/db.ts";
 import { answerAsk, getAsk, listAsks } from "../../../../src/kernel/asks/asks.ts";
 import { sendItemDigests } from "../../../../src/kernel/agent/jobs.ts";
@@ -17,7 +18,7 @@ import { saveFlow } from "../../../../src/loops/flows/definitions.ts";
 import { ownerAction, startFlow } from "../../../../src/loops/flows/engine.ts";
 import { addChange } from "../../../../src/context/items/changes/changes.ts";
 import { itemExpiry, keepItem } from "../../../../src/context/items/changes/expiry.ts";
-import { ASKS_PER_DAY, askLineEnd, endLine, lineEndCases, lineLifecycleDue, wrapUpTask } from "../../../../src/context/items/changes/lifecycle.ts";
+import { ASKS_PER_DAY, askLineEnd, endLine, guardsOf, lineEndCases, lineLifecycleDue, wrapUpTask } from "../../../../src/context/items/changes/lifecycle.ts";
 import { nextOf, submitLineState } from "../../../../src/context/items/work/lines.ts";
 import { setParent } from "../../../../src/context/items/parent.ts";
 import { getItem, upsertItem } from "../../../../src/context/items/store.ts";
@@ -65,6 +66,24 @@ async function shipped(app: App) {
   const m2 = await defineMetric(app, { name: "运费错算数", query: "示例：运费错算的单数", itemId: req.id });
   return { line, req, ctx, m1, m2 };
 }
+
+it("检查工作线是否可结束，按层读取状态，子项增加不逐件查", async () => {
+  const app = await fresh();
+  const line = await upsertItem(app, undefined, { title: "核对发布清单", kind: "line" });
+  const statuses = ["open", "waiting", "snoozed", "candidate", "done", "cancelled", "expired"] as const;
+  let first = "";
+  for (let i = 0; i < 21; i++) {
+    const item = await upsertItem(app, undefined, { title: `检查项 ${i}`, status: statuses[i % statuses.length] });
+    await run(app.db, "update items set parent_id = ? where id = ?", i < 7 ? line.id : first, item.id);
+    first ||= item.id;
+  }
+  const many = vi.spyOn(queries, "all"), single = vi.spyOn(queries, "one");
+  try {
+    expect((await guardsOf(app, line)).openItems).toBe(9);
+    const treeReads = [...many.mock.calls, ...single.mock.calls].filter(([, sql]) => sql.includes("from items where"));
+    expect(treeReads).toHaveLength(3);
+  } finally { many.mockRestore(); single.mockRestore(); }
+});
 
 describe("工作线：进入观察，不问本人", () => {
   it("顶层事项的流程走完、下面没有没结的事：进入观察", async () => {
