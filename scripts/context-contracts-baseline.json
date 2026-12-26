@@ -188,8 +188,6 @@
     "implementation | supervise | read | asks | src/loops/supervise/supervisor-report.ts | - | 封装 read src/kernel/asks/asks.ts:getAsk": 2,
     "implementation | supervise | read | asks | src/loops/supervise/supervisor.ts | - | SQL read asks": 1,
     "implementation | supervise | read | repo-lessons | src/loops/supervise/supervisor-code.ts | - | 封装 read src/loops/coding/code-loop.ts:settleTask": 1,
-    "implementation | supervise.long-tasks | read | asks | src/loops/supervise/long-tasks.ts | - | 封装 read src/kernel/asks/asks.ts:restoreWorkerQuestions": 1,
-    "implementation | supervise.long-tasks | write | asks | src/loops/supervise/long-tasks.ts | - | 封装 write src/kernel/asks/asks.ts:restoreWorkerQuestions": 1,
     "implementation | uidesign.brief | read | items | src/loops/uidesign/http/briefs.ts | - | 封装 read src/context/items/store.ts:findItem": 1,
     "implementation | wiki-sweep | read | search | src/context/wiki/corrections.ts | - | 封装 read src/context/search/search.ts:search": 1,
     "implementation | wiki-sweep | write | search | src/context/wiki/corrections.ts | - | 封装 write src/context/search/search.ts:search": 1,

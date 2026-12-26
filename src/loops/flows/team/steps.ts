@@ -13,7 +13,7 @@ import { describeStage, hasRunner, parseFlow, retainItemRunnerGrant, runnerAppro
 import { advanceNow } from "../engine/advance.ts";
 import { stopStageRun } from "../engine/execution.ts";
 import { definition, dropUpstream, finishUsage, resetStreak, roundGate, running, serial, withdraw } from "../engine/state.ts";
-import { gate as askGate } from "../engine/questions.ts";
+import { gate } from "../engine/questions.ts";
 import { flowView } from "../engine/view.ts";
 import { checkPeopleForItem, displayName, personLabel } from "../people.ts";
 import { ledgerOf } from "../ports/ledger-ports.ts";
@@ -122,7 +122,7 @@ export function changeStep(app: App, itemId: string, step: Step, userId: string,
 }
 
 /** 换了人或关卡以后，这一段按新的重新来：没开始的收回开始卡再问，正在做的收回来交给新的人，不再问一次要不要开始。 */
-async function settle(app: App, row: StageRow, actor: FlowActor, gate: boolean, note: string) {
+async function settle(app: App, row: StageRow, actor: FlowActor, gateChanged: boolean, note: string) {
   const s = await dropUpstream(app, row, "这一段换了做法"), id = s.itemId;
   if (s.control.gateLimit) {
     const f = await running(app, id);
@@ -131,13 +131,13 @@ async function settle(app: App, row: StageRow, actor: FlowActor, gate: boolean, 
       await changeStage(app, id, s.id, s.state, {}, actor, note);
       if (s.askId && s.control.question === "gate") {
         await withdraw(app, s);
-        await askGate(app, f, definition(f, s.id), { ...s, askId: null }, "gate", true);
+        await gate(app, f, definition(f, s.id), { ...s, askId: null }, "gate", true);
       }
       return;
     }
   }
   if (s.state === "pending" || s.state === "stale") {
-    await changeStage(app, id, s.id, s.state, { waitingOn: null, control: { ...s.control, waitUntil: undefined, ...(gate ? { confirmed: undefined, admitted: undefined } : {}) } }, actor, note);
+    await changeStage(app, id, s.id, s.state, { waitingOn: null, control: { ...s.control, waitUntil: undefined, ...(gateChanged ? { confirmed: undefined, admitted: undefined } : {}) } }, actor, note);
     return;
   }
   await withdraw(app, s);
