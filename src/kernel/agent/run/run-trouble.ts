@@ -11,14 +11,13 @@ import { truncate } from "../../../core/util.ts";
 
 /**
  * Problems that keep a run's commands from working although the agent did nothing wrong, told to the
- * owner as they happen: the sandbox omem put the run in, the backend's own sandbox, and a refusal the
- * credential plugin did not declare (so no apply link and no fallback to the owner's login). Checked
+ * owner as they happen: the sandbox omem put the run in, or the backend's own sandbox. Checked
  * on each failed tool call and status as it is written; nothing scans the event table. The agent's reports
  * about a failed command (report_command_trouble, command-trouble.ts) land here when omem cannot act on
  * them itself: a login omem cannot start, a refusal no plugin handles, a missing program, a sandbox setting
  * that does not exist.
  */
-export type TroubleArea = "sandbox" | "sandbox-minimal" | "sandbox-check" | "backend-sandbox" | "access" | "login" | "denied" | "missing-tool";
+export type TroubleArea = "sandbox" | "sandbox-minimal" | "sandbox-check" | "backend-sandbox" | "login" | "denied" | "missing-tool";
 /** `step`: the failed command as the agent ran it, whole, to see whether it worked later in the run. */
 export type Trouble = { area: TroubleArea; signature: string; line: string; command?: string; step?: string; /** Said to the owner instead of the area's usual advice. */ hint?: string };
 
@@ -32,13 +31,6 @@ const SANDBOX_LINE = /\bbwrap: (?!['"`{(])\S.*|(?:: |\] )read-only file system(?
 /** A program saying it goes on without something ("WARNING: proceeding, even though …: Read-only file system") is not why the command failed. */
 const WARNING_LINE = /^(?:\x1b\[[\d;]*m)*\[?(?:warn(?:ing)?|警告)\b/i;
 const sandboxLine = (text: string) => text.split("\n").map(l => l.trim()).find(l => SANDBOX_LINE.test(l) && !WARNING_LINE.test(l));
-const DENIAL = /\b(?:HTTP|status(?:_code)?|errno|code)\W{0,3}(?:401|403)\b|unauthori[sz]ed|forbidden|permission denied|no permission|access denied|not authori[sz]ed|没有权限|无权限|权限不足|无访问权限/i;
-
-/** A login that ran out reads as "unauthorized" too: that is the login's trouble, not a permission nobody declared. */
-const EXPIRY = /\b(?:jwt|token|session|credential|login)s?\b.{0,60}\bexpir|\bexpir\w*.{0,30}\b(?:jwt|token|session|credential|login)s?\b|(?:登录|令牌|凭证|会话).{0,8}(?:过期|失效)/i;
-
-const OMEM_NOTICE = /\[omem\](?:(?!\\n).)*/g;
-
 /** Output a sandbox printed while starting or running the command: about the box, never about a login. */
 export const sandboxFailure = (text: string) => !!sandboxLine(text);
 
@@ -74,24 +66,11 @@ export function sandboxTrouble(runId: string, type: string, data: unknown): Trou
   return { area, signature: `${area}:${troubleSignature(line)}`, line: truncate(line, 300), command: got.command && truncate(got.command, 160), step: got.command };
 }
 
-/** A credential command failed with what reads as a refusal, but the plugin's outcomes did not call it one. */
-export function undeclaredDenial(commandName: string, words: string[], output: string): Trouble | null {
-  // omem's own notices (a nested command's, which names "没有权限" among the reasons to report, sometimes quoted
-  // inside the outer command's JSON) say nothing about the command: drop each up to the next newline, escaped or not.
-  const line = output.split("\n").map(l => l.replace(OMEM_NOTICE, "").trim()).find(l => DENIAL.test(l) && !EXPIRY.test(l));
-  if (!line) return null;
-  const command = [commandName, ...words].join(" ");
-  // The subcommand names the problem; the file, service or address it was called with does not make it another one.
-  const kind = [commandName, ...words.filter(w => /^[a-z][a-z0-9_-]*$/i.test(w))].join(" ");
-  return { area: "access", signature: `access:${kind}`, line: truncate(line, 300), command };
-}
-
 const TITLES: Record<TroubleArea, string> = {
   sandbox: "omem 沙箱里的命令出错",
   "sandbox-minimal": "已跳过附加挂载，基础沙箱预检通过",
   "sandbox-check": "挂载授权变更后，沙箱预检未通过",
   "backend-sandbox": "后端自己的沙箱挡住了命令",
-  access: "凭据插件没认出这是“没权限”",
   login: "命令的登录失效了",
   denied: "命令没有权限",
   "missing-tool": "命令要的程序没装",
@@ -101,7 +80,6 @@ const HINTS: Record<TroubleArea, string> = {
   "sandbox-minimal": "无需重发任务。原授权保留，系统会再检查附加路径。",
   "sandbox-check": "这次检查没有启动任务。下轮启动时会复查，必要时尝试去掉附加挂载。",
   "backend-sandbox": "这一轮不在 omem 的沙箱里，报错来自后端自己的沙箱（通常只让写工作目录）。需要时给这个角色开完全访问，或让它把缓存和临时文件放进工作目录。",
-  access: "插件没把这个报错认成没权限：要等助手读了输出报告（report_command_trouble），omem 才会发申请链接、用你的登录兜底，助手没报告就不会。经常出现的报错可以在插件的 outcome 里认出来。",
   login: "助手报告这条命令没登录或登录过期。omem 不能替这个命令发起登录：按下面的办法重新登录（成员的命令在他的账号环境里登录）。",
   denied: "助手报告这条命令没有权限。它不归凭据插件管，omem 没法换登录重查或代为申请；需要的话按报错去申请权限。",
   "missing-tool": "助手报告这一轮要用的程序找不到，omem 查过这一轮的 PATH 里确实没有。需要的话装上，或把它所在的目录加进 omem 服务的 PATH。",

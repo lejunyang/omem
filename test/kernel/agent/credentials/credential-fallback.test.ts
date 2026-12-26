@@ -26,6 +26,7 @@ async function unknownOutcome(text = unknownText, argv = args, code = 9, auth = 
       stderr: Buffer.from(text + "\n").toString("base64") } })).json();
 }
 async function readyUnknown() {
+  verify.mockResolvedValue({ allowed: true, verifiedRead: true });
   app.config.credentials.ownerFallback = true;
   await hold("reader", "self");
 }
@@ -38,6 +39,7 @@ it.skipIf(!linuxSandbox)("直接执行的认不出失败：本人成功后交回
   const first = await gate();
   expect(first.execution.code).toBe(0);
   expect(first.notice).toContain("原因没认出来");
+  expect(verify).toHaveBeenCalledWith(expect.objectContaining({ userId: "owner" }), { command: { name, args }, resource, user: "owner" });
   expect(await examples()).toMatchObject([{ kind: "denied", evidence: "本人的登录原样重跑成功" }]);
   expect((await knownAccess(app, kind, resource, "reader"))?.allowed).toBe(0);
   expect((await knownAccess(app, kind, resource, "owner"))?.allowed).toBe(1);
@@ -162,6 +164,7 @@ it("本人登录中途不可用时保留成员结果", async () => {
 
 it("真实垫片将认不出的失败换成本人的成功输出，不先泄出成员的预览", async () => {
   await hold("reader", "self"); drop();
+  verify.mockResolvedValue({ allowed: true, verifiedRead: true });
   // Switch on fallback only after the wrapper's own command finished, exercising its outcome/reentry path.
   setDrop(await registerCredential("fixture", { id: "account", name: "示例账号", login: async () => ({ user: "demo" }), check, precheck: verify,
     provides: { commands: [{ name, readOnly: [{ subcommand: ["show"] }], state: [".sample"], resource: [{ key: "project:{option.project}", match: {} }],
@@ -207,11 +210,14 @@ it("本人退出码零但插件认成拒绝时保留成员失败，不学", asyn
   const out = await gate(args, { retryUnknown: true });
   expect(out.execution.code).toBe(9);
   expect(out.notice).toContain("也没查到");
+  const receipts = await all<{data: string}>(app.db, "select data from run_events where run_id=? and data like '%credential-loan-result%'", runId);
+  expect(receipts.map(e => JSON.parse(e.data).loan)).toMatchObject([{ route: "unknown", result: "denied", code: 0 }]);
   expect(await examples()).toHaveLength(0);
 });
 
 it.skipIf(!linuxSandbox).each([undefined, unknownText, "backend service unavailable"])("执行器垫片上报未知失败，宿主成功替换或保留原始失败（%s）", async ownerProblem => {
   await hold("reader", "self"); drop();
+  verify.mockResolvedValue({ allowed: true, verifiedRead: true });
   const state = join(accountHome(app, "reader"), ".sample");
   mkdirSync(state, { recursive: true });
   writeFileSync(join(state, "fixture-unknown"), unknownText);
@@ -254,4 +260,16 @@ it("检查确认短令牌过期时也学到 expired，先自动续签，不先�
   expect(await examples()).toMatchObject([{ kind: "expired" }]);
   expect((await credentialHold(app, "reader", kind)).error).toContain("正在重试续签");
   expect(await all(app.db, "select * from notifications where user_id='reader'")).toHaveLength(0);
+});
+
+it.each([{ allowed: true }, { allowed: false }, { allowed: null }])("有资源的未知失败重查也要预检并确认本次读取 %j", async proof => {
+  await readyUnknown();
+  verify.mockResolvedValue(proof);
+  expect(await unknownOutcome()).toMatchObject({ retryUnknown: true });
+  const out = await gate(args, { retryUnknown: true });
+  expect(out.execution.code).toBe(9);
+  expect(out.notice).toContain("未核实");
+  expect(await examples()).toHaveLength(0);
+  expect(await fallbackAudits()).toHaveLength(0);
+  expect(await knownAccess(app, kind, resource, "reader")).toBeUndefined();
 });

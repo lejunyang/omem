@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { run, dbBegun, dbTurn } from "../../../core/db.ts";
 import { COMMAND_FULL_OUTPUT_LIMIT, COMMAND_OUTPUT_LIMIT, now } from "../../../core/util.ts";
-import { commandError, outputFrame, priorMessageDenial, resultFrame, settled } from "./command-error.ts";
+import { commandDocumentation, commandError, priorMessageDenial, resultFrame, settled } from "./command-error.ts";
 import { applicationUrl, recordAccess } from "./credential-access.ts";
 import { credentialMethods, type CredentialCommand, type CredentialOutcome } from "./credential-registry.ts";
 import { credentialOutcomeCall } from "./credential-hooks.ts";
@@ -12,7 +12,7 @@ import { baseName, failureHint, rememberExecuted, type OutcomeReason } from "../
 import { commandRateLimited, commandFailedElsewhere, commandSucceeded, learnedTrouble, pluginRecognized } from "../../../loops/improve/command-learning.ts";
 import type { CommandOutcomeCall } from "../../../../packages/plugin-sdk/credential.ts";
 import { alreadyResumed, waitForCredential } from "./credential-wait.ts";
-import { reportTrouble, undeclaredDenial } from "../run/run-trouble.ts";
+import { recordIncident } from "../../base/diagnostics/incidents.ts";
 import { digest, executableName, field, operationWho } from "../commands/operation-policy.ts";
 
 import type { ToolContext } from "../../tools/context.ts";
@@ -143,6 +143,13 @@ export function callResource(command: CredentialCommand, args: string[], operati
   return operation?.dynamic ? operation.resource : commandResource(command, args);
 }
 
+/** Only a concrete resource and a live precheck can qualify a read for resource lending. */
+export function readResource(entry: NonNullable<ReturnType<typeof credentialCommand>>, args: string[],
+  checked: Awaited<ReturnType<typeof credentialReadOnly>> & { operation: DescribedOperation | null }) {
+  if (!entry.method.signal.aborted && entry.method.precheck && checked.read && checked.operation?.lendable !== false && (checked.declared || checked.operation))
+    return callResource(entry.command, args, checked.operation);
+}
+
 function parseObject(s: string): object | undefined {
   try {
     const data: unknown = JSON.parse(s);
@@ -160,17 +167,13 @@ const matches = (json: object, p: CredentialOutcome) => {
   return "present" in p ? value !== undefined && value !== null && value !== "" : value === p.equals;
 };
 // Existing plugin declarations also support a JSON object embedded in one line (e.g. errno diagnostics).
-function declaredFailure(command: CredentialCommand, output: string, frame = outputFrame(output)) {
+function declaredFailure(command: CredentialCommand, output: string, frame: object | undefined) {
   if (!command.outcomes) return;
   let json: object | undefined = frame;
   if (!json) {
-    // A complete JSON array contains query rows, not a diagnostic wrapped in prose.
-    if (output.trimStart().startsWith("[")) {
-      try { if (Array.isArray(JSON.parse(output))) return; } catch { /* CLI progress may start with [info]. */ }
-    }
-    const lines = output.split("\n").reverse();
-    for (const line of lines) if ((json = parseObject(line))) break;
-    if (!json) for (const line of lines) if ((json = embeddedObject(line))) break;
+    // Never salvage a row from an array, a partial frame, or a guide's example.
+    if (commandDocumentation(output) || /^\s*(?:\{|\[\s*(?:[{"\[\]\d-]|$))/m.test(output)) return;
+    for (const line of output.split("\n").reverse()) if (!line.startsWith("[omem]") && (json = embeddedObject(line))) break;
   }
   if (json && command.outcomes) {
     // In the order the plugin declared them; `applyUrl` and `applyHosts` are settings, not reasons.
@@ -198,7 +201,7 @@ export function applyHostAllowed(command: Pick<CredentialCommand, "outcomes">, u
   });
 }
 export function classifyFailure(command: CredentialCommand, output: string, failed = false) {
-  const frame = outputFrame(output);
+  const frame = resultFrame(output, 1);
   const declared = declaredFailure(command, output, frame);
   const common = (!declared || (declared.reason === "denied" && !declared.applyUrl)) && failed ? commandError(output, 1, frame) : undefined;
   if (declared) return declared.reason === "denied" && !declared.applyUrl && common?.reason === "denied"
@@ -304,12 +307,16 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
   // not success; conversely, a value in a successful row may not invalidate a login.
   const declaredResult = declared && (req.code !== 0 || declared.reason === "denied" || common) ? declared : undefined;
   if (!verdict && !hook && !declaredResult && (common?.limited || (req.code !== 0 && !common?.definitive && commandRateLimited(req.output)))) {
-    record("failed");
+    record("failed").loginBlocked = true;
     return { reason: "failed", notice: "服务限流，稍后再试。保留当前登录和权限记录。" };
   }
-  // Some callers use the control outcome to select another account. Preserve its existing
-  // nonzero/message contract; the diagnostic can still describe every confirmed service error.
-  const diagnosticDenial = common?.reason === "denied" && !priorMessageDenial(frame, req.code) && !verdict && !hook && !declaredResult;
+  // A new protocol signal may start a resource precheck, never the legacy no-precheck
+  // fallback, a write approval or a dynamic query. The gate still rechecks the exact call.
+  let diagnosticDenial = common?.reason === "denied" && !priorMessageDenial(frame, req.code) && !verdict && !hook && !declaredResult;
+  if (diagnosticDenial && !described?.dynamic && (!described || described.effect === "read")) {
+    const checked = await credentialReadOnly(app, entry, call, described, false);
+    if (readResource(entry, req.args, { ...checked, operation: described })) diagnosticDenial = false;
+  }
   // An authentication error is evidence about this request, not the account. Only
   // a matching, previously confirmed login example can ask the credential to check itself.
   const learned = described?.dynamic || verdict || hook || declaredResult || (common?.definitive && !common.authentication) ? null :
@@ -333,14 +340,19 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
   const hookLink = !verdict && hook && hook.reason !== "ok" ? hook.applyUrl : null;
   if (result.applyUrl && result.applyUrl !== hookLink && !applyHostAllowed(command, result.applyUrl)) result.applyUrl = null;
   const recorded = verdict ? undefined : record(diagnosticDenial ? "denied" : result.reason);
+  if (recorded && result.reason === "failed") {
+    recorded.loginBlocked = !!hook || !!common?.definitive;
+    recorded.failedEnvelope = req.code === 0 && !!common && !recorded.loginBlocked;
+  }
   if (!verdict) await commandFailedElsewhere(app, seen, req.output);
   if (result.reason === "failed") {
     if (diagnosticDenial) {
       const url = user === await runBeneficiary(app, runId) ? result.applyUrl : null;
-      return { reason: "failed", applyUrl: url, notice: "当前账号没有这个资源的权限。" + (url ? `可以前往 ${new URL(url).host} 申请：${url}` : "") };
+      const message = "当前账号没有这个资源的权限。这次调用不满足自动换登录重查的条件。";
+      await recordIncident(app, { area: "command", code: "access", severity: "warn", runId, message,
+        fingerprint: `access:${method.kind}:${command.name}`, detail: { command: command.name } });
+      return { reason: "failed", applyUrl: url, notice: message + (url ? `可以前往 ${new URL(url).host} 申请：${url}` : "") };
     }
-    const trouble = req.code !== 0 && !hook && !common?.definitive && undeclaredDenial(command.name, commandWords(req.args, 4), req.output);
-    if (trouble) await reportTrouble(app, runId, trouble);
     // A plugin can explain a local failure without expiring the shared credential. Keep a lender's
     // diagnostics out of the requester's command output, even on the fallback path.
     if (hook?.reason === "failed" && hook.why)
@@ -349,7 +361,7 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
       return { reason: "failed", notice: "这条命令未通过认证，不能据此判断账号已过期。" };
     if (!hook && !declaredResult && common?.definitive)
       return { reason: "failed", notice: "命令返回了错误，未确认是账号或权限问题。" };
-    const hint = failureHint(runId, req.command);
+    const hint = recorded && !recorded.loginBlocked ? failureHint(runId, recorded) : undefined;
     // An explicit plugin verdict is authoritative, even when its exit code says otherwise.
     return { ...result, ...(!hook && !common?.definitive && { unrecognized: true }), ...(hint && { notice: hint }) };
   }

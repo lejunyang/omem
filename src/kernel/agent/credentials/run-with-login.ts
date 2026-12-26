@@ -8,7 +8,7 @@ import { catalogProfile } from "../backends/catalog.ts";
 import { localAccount } from "../accounts/accounts.ts";
 import { collectedExecution, ISOLATED_CWD_NOTICE } from "../commands/command-executor.ts";
 import { actingAs } from "../../identity/run-subjects.ts";
-import { callResource } from "./credential-outcome.ts";
+import { callResource, credentialOutcome } from "./credential-outcome.ts";
 import { MemberInstallViewError, memberInstallView } from "./member-install-view.ts";
 import { collectLentOutput } from "./lent-output.ts";
 import { commandStateRels } from "./credential-registry.ts";
@@ -117,4 +117,20 @@ export async function runWith(ctx: Caller, entry: Entry, args: string[], holder:
     if (error instanceof MemberInstallViewError) throw error;
     return;
   } finally { rmSync(cwd, { recursive: true, force: true }); }
+}
+
+/** Separate the attempt recorded at launch from the actual command result. No raw arguments,
+ * output, links or claims about whether the response contained the requested business data. */
+export async function readLoanOutcome(ctx: Caller, entry: Entry, args: string[], holder: string, ran: Ran,
+  route: "resource" | "fallback" | "unknown") {
+  const { app, runId } = ctx, { command, method } = entry;
+  const code = ran.execution.code;
+  const outcome: Awaited<ReturnType<typeof credentialOutcome>> = ran.aborted ? {} :
+    await credentialOutcome(app, holder, runId, { command: command.name, args, code, output: ran.output }, route === "fallback");
+  const result = ran.aborted ? "aborted" : outcome.reason ?? (code === 0 ? "ok" : "failed");
+  const state = { ok: "命令执行成功", denied: "资源仍无权访问", expired: "登录已过期", unauthenticated: "未通过认证",
+    aborted: "命令中断", failed: "命令执行失败" }[result];
+  await addRunEvent(app, runId, "status", { stage: "credential-loan-result", text: `借用登录运行 ${command.name}，${state}（退出码 ${code}）。`,
+    loan: { route, result, code, kind: method.kind, holder, command: command.name, argsHash: digest(args) } });
+  return outcome;
 }

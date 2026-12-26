@@ -5,7 +5,7 @@ import { all, dbTurn, run } from "../../../src/core/db.ts";
 import { registerCredential } from "../../../src/kernel/agent/credentials/credentials.ts";
 import { credentialOutcome } from "../../../src/kernel/agent/credentials/credential-outcome.ts";
 import { addRunEvent, createRun } from "../../../src/kernel/agent/run/runs.ts";
-import { flushTroubles, markSandboxedRun, sandboxTrouble, troubleSignature, undeclaredDenial, unmarkSandboxedRun } from "../../../src/kernel/agent/run/run-trouble.ts";
+import { flushTroubles, markSandboxedRun, sandboxTrouble, troubleSignature, unmarkSandboxedRun } from "../../../src/kernel/agent/run/run-trouble.ts";
 import { testApp } from "../../helpers.ts";
 
 const failed = (output: string, title = "sh -c true") => ({ type: "tool", id: "t1", title, status: "failed", output });
@@ -38,21 +38,6 @@ it("tells omem's own sandbox from the backend's, and reads an error quoted insid
   } finally { unmarkSandboxedRun("r1"); }
 });
 
-it("reads a refusal the plugin did not declare, and leaves other failures alone", () => {
-  expect(undeclaredDenial("sample-cli", ["log", "query"], '获取失败\n错误: {"role":"x"} (errno=401, logid=20261201205938)')).toMatchObject({ area: "access", signature: "access:sample-cli log query" });
-  expect(undeclaredDenial("sample-cli", ["get"], '{"error":{"message":"HTTP 403\\nJSON preview"}}')?.area).toBe("access");
-  expect(undeclaredDenial("sample-cli", ["get"], "Error: permission denied, please apply")?.area).toBe("access");
-  // The same subcommand on another service or file is the same problem: one notice.
-  expect(undeclaredDenial("sample-cli", ["config", "list", "demo.service.one"], "API error: Unauthorized")).toMatchObject({ signature: "access:sample-cli config list", command: "sample-cli config list demo.service.one" });
-  expect(undeclaredDenial("sample-cli", ["get"], "timeout after 403 ms; logid 2026120140112")).toBeNull();
-  expect(undeclaredDenial("sample-cli", ["get"], "connection reset")).toBeNull();
-  // omem's own notice from a nested command lists "没有权限" among the reasons to report: not the command's refusal.
-  const notice = "[omem] 这条命令失败了。输出如果说的是没登录、登录过期、没有权限……这一轮里 inner-cli 再失败不再提示。";
-  expect(undeclaredDenial("sample-cli", ["get"], `[omem] 命令 inner-cli 嵌套 3 层，不执行。\n${notice}`)).toBeNull();
-  expect(undeclaredDenial("sample-cli", ["get"], JSON.stringify({ error: { message: "inner-cli failed", stderr: `${notice}\n` } }))).toBeNull();
-  expect(undeclaredDenial("sample-cli", ["get"], `${notice}\nError: permission denied`)?.line).toBe("Error: permission denied");
-});
-
 it("only an error line counts: source and prose that mention one, and the agent's own account of it, do not", () => {
   const read = (output: string) => sandboxTrouble("r1", "tool", failed(output))?.line ?? null;
   expect(read("mkdir: cannot create directory '/home/me/.cache': Read-only file system")).toContain("Read-only file system");
@@ -66,12 +51,6 @@ it("only an error line counts: source and prose that mention one, and the agent'
   expect(read("Warning: failed to open login log file /home/me/x.log: Read-only file system (os error 30)")).toBeNull();
   expect(read("WARNING: proceeding: Read-only file system\nError: open /home/me/x: Read-only file system")).toBe("Error: open /home/me/x: Read-only file system");
   expect(sandboxTrouble("r1", "status", { text: "Agent 报告 npm 被沙箱挡住：npm error code EROFS", commandTrouble: { program: "npm" } })).toBeNull();
-});
-
-it("a login that ran out is not reported as a permission no plugin declared", () => {
-  expect(undeclaredDenial("sample-cli", ["get"], "401 Unauthorized: JWT expired at 12:00")).toBeNull();
-  expect(undeclaredDenial("sample-cli", ["get"], "code=401 登录已过期，请重新登录")).toBeNull();
-  expect(undeclaredDenial("sample-cli", ["get"], "401 Unauthorized: token expired\nError: permission denied for project-a")?.line).toBe("Error: permission denied for project-a");
 });
 
 it("a step the run got past by itself is kept as an incident and not sent; one it did not is", async () => {
@@ -144,7 +123,7 @@ it("folds the same problem across runs into one notification, once per run", asy
   } finally { app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
 });
 
-it("a credential command refused in words its plugin did not declare is told to the owner", async () => {
+it("认证、帮助文档和查询数据不报无权，不能自动重查的拒绝只留去掉参数和输出的诊断", async () => {
   const app = await testApp();
   const drop = await registerCredential("fixture", { id: "login", name: "示例凭据",
     provides: { commands: [{ name: "sample-cli", outcomes: { denied: [{ json: "$.status", equals: 403 }] } }] },
@@ -153,9 +132,17 @@ it("a credential command refused in words its plugin did not declare is told to 
     const runId = (await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "示例", input: {} })).id;
     await credentialOutcome(app, "owner", runId, { command: "sample-cli", args: ["log", "query", "--id", "7"], code: 1, output: "错误: {\"role\":\"r\"} (errno=401)" }, false);
     await credentialOutcome(app, "owner", runId, { command: "sample-cli", args: ["show"], code: 1, output: JSON.stringify({ status: 403 }) }, false);
+    const call = (output: string) => credentialOutcome(app, "owner", runId, { command: "sample-cli", args: ["show", "private-arg"], code: 1, output }, false);
+    for (const output of ["### 没有权限时怎么办\nHTTP 403", "API error: Unauthorized", "EACCES: permission denied, open '/x'",
+      '{"status":"error","data":[{"message":"forbidden"}],"error":{"message":"invalid argument"}}'])
+      expect((await call(output)).reason).toBe("failed");
+    expect(await all(app.db, "select id from incidents where code='access'")).toEqual([]);
+    const refused = await call("ERROR: HTTP 403: private-body");
+    expect(refused.notice).toContain("不满足自动换登录");
     await flushTroubles(app);
-    const sent = await all<{ title: string; body: string }>(app.db, "select title, body from notifications where title like '%没权限%'");
-    expect(sent).toHaveLength(1);
-    expect(sent[0]!.body).toContain("sample-cli log query");
+    expect(await all(app.db, "select title from notifications")).toEqual([]);
+    const records = await all(app.db, "select severity, message, detail, fingerprint from incidents where code='access'");
+    expect(records).toMatchObject([{ severity: "warn" }]);
+    expect(JSON.stringify(records)).not.toMatch(/private-arg|private-body/);
   } finally { drop(); app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
 });

@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { digest, executableName } from "./operation-policy.ts";
 
 /**
@@ -10,6 +11,8 @@ import { digest, executableName } from "./operation-policy.ts";
  */
 export type OutcomeReason = "denied" | "expired" | "unauthenticated" | "failed";
 export type ExecutedCommand = {
+  /** An opaque reference to this one result in this one run. Never a capability. */
+  executionId: string;
   /** Whose login (HOME) ran it. */
   holder: string; command: string; args: string[]; key: string; cwd: string; code: number;
   /** The tail of stdout and stderr together. */
@@ -20,6 +23,10 @@ export type ExecutedCommand = {
   sandbox: boolean;
   /** What the plugin (its outcome hook or declared outcomes) said; unset for a success or a command no plugin owns. */
   reason?: OutcomeReason;
+  /** The command exited zero, but the service explicitly reported an unclassified failure. */
+  failedEnvelope?: boolean;
+  /** The result already rules out taking a login decision from the agent. */
+  loginBlocked?: boolean;
   at: number; remind: boolean; onBehalf: boolean; reported?: boolean;
 };
 const executed = new Map<string, ExecutedCommand[]>();
@@ -28,9 +35,11 @@ const EXECUTED_KEEP = 8, EXECUTED_MS = 30 * 60_000, EXECUTED_RUNS = 1000;
 const OUTPUT_KEEP = 20_000;
 export const baseName = (command: string) => executableName(command.split(/[\\/]/).pop() ?? command);
 
-export function rememberExecuted(runId: string, e: Omit<ExecutedCommand, "key" | "at"> & Partial<Pick<ExecutedCommand, "key" | "at">>) {
-  const entry: ExecutedCommand = { ...e, args: [...e.args], key: e.key ?? digest(e.args), at: e.at ?? Date.now(), output: e.output.slice(-OUTPUT_KEEP) };
-  const list = (executed.get(runId) ?? []).filter(x => Date.now() - x.at < EXECUTED_MS);
+type Generated = "key" | "at" | "executionId";
+export function rememberExecuted(runId: string, e: Omit<ExecutedCommand, Generated> & Partial<Pick<ExecutedCommand, Generated>>) {
+  const entry: ExecutedCommand = { ...e, executionId: e.executionId ?? randomBytes(8).toString("hex"),
+    args: [...e.args], key: e.key ?? digest(e.args), at: e.at ?? Date.now(), output: e.output.slice(-OUTPUT_KEEP) };
+  const list = (executed.get(runId) ?? []).filter(x => Date.now() - x.at < EXECUTED_MS && x.executionId !== entry.executionId);
   executed.delete(runId);
   executed.set(runId, [...list, entry].slice(-EXECUTED_KEEP));
   // Oldest runs first (Map keeps insertion order, and a run moves to the end on each command).
@@ -44,20 +53,29 @@ export function executedCommands(runId: string, command?: string, args?: string[
     (command === undefined || baseName(e.command) === baseName(command)) && (key === undefined || e.key === key)).reverse();
 }
 
+/** An unregistered command only reports a success if its last failure still needs clearing. */
+export function clearFailure(runId: string, command: string, args: string[]) {
+  const entries = executed.get(runId);
+  if (!entries) return;
+  const key = digest(args), program = baseName(command);
+  executed.set(runId, entries.filter(e => e.plugin || e.key !== key || baseName(e.command) !== program));
+}
+
 /**
- * The line under a failed command telling the agent it may say why, at most once per run and program: a
- * `grep` that finds nothing fails too, and the same line after each of those is noise. Only for runs that
- * have the tool.
+ * Explain once per program. For further credential failures give just the reference, so a previous
+ * failure (e.g. bad arguments) cannot use up the hint on the call that actually needed it.
  */
 const hinted = new Map<string, Set<string>>();
-export function failureHint(runId: string, command: string) {
-  const program = baseName(command);
+export function failureHint(runId: string, entry: ExecutedCommand) {
+  const program = baseName(entry.command);
+  const ref = `report_command_trouble（command=${program}，execution_id=${entry.executionId}，不用抄参数）`;
   let seen = hinted.get(runId);
-  if (seen?.has(program)) return undefined;
+  if (seen?.has(program)) return entry.plugin ? `确有登录或权限问题时用 ${ref} 报告。` : undefined;
   if (!seen) {
     hinted.set(runId, seen = new Set());
     for (const id of hinted.keys()) { if (hinted.size <= EXECUTED_RUNS) break; hinted.delete(id); }
   }
   seen.add(program);
-  return `这条命令失败了。输出如果说的是没登录、登录过期、没有权限、被 omem 的沙箱挡住（路径、网络或程序）或找不到程序，调用 omem 工具 report_command_trouble 报告（命令和参数照抄刚才运行的），omem 核对后接着处理；别的失败照常处理，不用报告。这一轮里 ${program} 再失败不再提示。`;
+  return `这条命令失败了。仅当本次报错明确说明没登录、过期、无权、沙箱阻拦或缺程序时，用 ${ref} 报告。其他失败照常处理。` +
+    (entry.plugin ? "" : `这一轮里 ${program} 再失败不再提示。`);
 }

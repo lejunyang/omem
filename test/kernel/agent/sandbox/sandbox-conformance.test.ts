@@ -390,7 +390,8 @@ it.skipIf(!support.ok).each([["HOME 是真实目录", false, false], ["HOME 是�
             "runtime": /^没有装 python3/,
             "multi-name": /^PATH 上没有经 omem 分派入口运行的多名字程序$|^这个计划的 PATH 上不带 omem 的命令垫片$/,
             "ro-cwd-mountpoint": /^这个计划没有给只读的工作目录加一层/,
-            "declared-commands": /^没有凭据插件登记的命令/,
+            "declared-commands": /^没有凭据插件登记的命令|^宿主已装 0 个.*宿主未找到 fixture-cli/,
+            "data-view": /^未挂上资料只读视图/,
             "backend-sandbox": /^这个后端没有声明不经过模型进入它自己命令沙箱的命令/,
           };
           expect(reasons[check.id], `${plan.id} · ${check.id}：${check.reason}`).toBeDefined();

@@ -15,20 +15,20 @@
  * Commands an agent backend's own shell runs outside any wrapper never reach omem: a login or permission
  * report about one is refused with "omem 没看到这条命令的执行".
  */
-import { accessSync, constants, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, dirname, isAbsolute, join } from "node:path";
+import { dirname, join } from "node:path";
 import type { App } from "../../../core/app.ts";
 import { saveConfig } from "../../../core/config.ts";
 import { one, run } from "../../../core/db.ts";
-import { withAgentPath } from "../../../core/tools.ts";
+import { entryHint, programLookup, relatedEntry } from "./command-entry.ts";
 import { OWNER } from "../../../core/users.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
 import { createAsk, registerAskHandler } from "../../asks/asks.ts";
 import { commandLine } from "./command-gate.ts";
 import { loginTroubleHandlers } from "./channel-points.ts";
 import { shownArgv } from "./command-args.ts";
-import { baseName, executedCommands, failureHint, rememberExecuted, type ExecutedCommand } from "./command-record.ts";
+import { baseName, clearFailure, executedCommands, failureHint, rememberExecuted, type ExecutedCommand } from "./command-record.ts";
 import { borrowedAiLogin, commandWords, credentialCommand, reportable } from "../credentials/credential-outcome.ts";
 import { commandRateLimited, commandSucceeded, learnedTrouble, rememberReport } from "../../../loops/improve/command-learning.ts";
 import { checkedApplyUrl, KIND_TEXT, LOGIN_KINDS, reportCredentialTrouble } from "../credentials/credential-report.ts";
@@ -68,9 +68,14 @@ const eligible = (ctx: ToolContext) => ctx.actor === "agent" && !!ctx.runId && c
  */
 export async function commandFailed(ctx: ToolContext, b: { command: string; args: string[]; cwd: string; code: number; output: string }) {
   if (!eligible(ctx)) return {};
-  if (credentialCommand(b.command, b.args) && (reportable(ctx) || borrowedAiLogin(ctx))) return {};
+  if (credentialCommand(b.command, b.args) && (reportable(ctx) || borrowedAiLogin(ctx))) {
+    // A wrapper with no underlying executable has no credential outcome to report.
+    const entry = b.code === 127 && relatedEntry(b.command, programLookup(ctx.commandSandbox?.profile.env));
+    return entry ? { notice: entryHint(b.command, entry) } : {};
+  }
   const holder = ctx.commandHomeUser ?? OWNER, seen = { plugin: "", program: baseName(b.command), argsHash: digest(b.args), holder, runId: ctx.runId! };
   if (b.code === 0) {
+    clearFailure(ctx.runId!, b.command, b.args);
     await commandSucceeded(ctx.app, seen, () => true);
     return {};
   }
@@ -83,38 +88,49 @@ export async function commandFailed(ctx: ToolContext, b: { command: string; args
     return { notice: `${learned.notice}\n${text}` };
   }
   if (ctx.tools && !ctx.tools.has("report_command_trouble")) return {};
-  const notice = failureHint(ctx.runId!, b.command);
+  const notice = failureHint(ctx.runId!, entry);
   return notice ? { notice } : {};
 }
 
 /** A command the gate lets run whose success would prove a report waiting for it (commandFailed with exit code 0). */
 export async function watchSuccess(ctx: ToolContext, command: string, args: string[]) {
   if (!eligible(ctx)) return false;
+  if (executedCommands(ctx.runId!, command, args).some(e => !e.plugin && !e.reported)) return true;
   return !!await one(ctx.app.db, "select 1 from command_trouble_reports where plugin='' and program=? and args_hash=? and holder=? limit 1",
     baseName(command), digest(args), ctx.commandHomeUser ?? OWNER);
 }
 
 function notSeen(runId: string) {
-  const recent = executedCommands(runId).slice(0, 5).map(e => `- ${shown(e.command, e.args)}（退出码 ${e.code}）`);
-  return `omem 没看到这条命令的执行：这一轮半小时内没有经 omem 以这组参数运行过它又失败（成功了的不记），命令和参数要和运行时一字不差。${COVERED}，没法核对，不会按报告处理` +
+  const recent = executedCommands(runId).slice(0, 5).map(e => `- ${baseName(e.command)}（退出码 ${e.code}，execution_id=${e.executionId}）`);
+  return `omem 没看到这条命令的执行：这一轮半小时内没有经 omem 以这组参数运行过它又失败，请核对命令名和执行编号。${COVERED}，没法核对，不会按报告处理` +
     (recent.length ? `。最近运行过的：\n${recent.join("\n")}` : "。");
 }
 
-export async function reportCommandTrouble(ctx: ToolContext, a: TroubleReport) {
+export async function reportCommandTrouble(ctx: ToolContext, input: Omit<TroubleReport, "args"> & { args?: string[]; execution_id?: string }) {
   if (!eligible(ctx)) throw new HttpError(403, "只有 omem 自己的运行能报告它刚运行的命令为什么失败");
   const runId = ctx.runId!;
+  if (!input.execution_id && !input.args) throw new HttpError(400, "请填输出里的 execution_id 或运行时的 args");
+  const byId = input.execution_id ? executedCommands(runId, input.command).find(e => e.executionId === input.execution_id) : undefined;
+  if (input.execution_id && !byId) throw new HttpError(404, "本轮没有这个程序的执行编号，或编号已过期");
+  const a: TroubleReport = { ...input, args: input.args ?? byId!.args };
   const [last] = executedCommands(runId, a.command, a.args);
+  if (byId && byId !== last) throw new HttpError(409, "执行编号与参数不符，或同一条命令已经重新运行，请以最新结果为准");
   if (last?.reported) throw new HttpError(409, "这次执行已经报告过了；原样再运行一次，omem 会按现在的情况处理");
-  if (last && last.code === 0 && last.reason !== "denied") throw new HttpError(409, "这次执行成功了（退出码 0），不能报告成失败");
+  if (last && !last.reason && (last.plugin || !last.code))
+    throw new HttpError(409, "这次执行成功了，不能报告成失败");
   // Run in a terminal that cannot run the protected commands (no run token there): not a sandbox, not a login.
   if (!last && ctx.tools?.has("run_protected_command")) {
     const { protectedCall, useToolInstead } = await import("../sandbox/protected-run.ts");
-    if (protectedCall(ctx, a.command, a.args)) return useToolInstead([a.command, ...a.args].join(" "));
+    const otherEntry = a.kind === "missing_tool" && (!a.target || a.target === a.command) &&
+      relatedEntry(a.command, programLookup(ctx.commandSandbox?.profile.env));
+    if (!otherEntry && protectedCall(ctx, a.command, a.args)) return useToolInstead([a.command, ...a.args].join(" "));
   }
   if (a.kind === "sandbox") return sandboxReport(ctx, runId, a, last);
   if (a.kind === "missing_tool") return missingTool(ctx, runId, a, last);
   if (!last) throw new HttpError(404, notSeen(runId));
   if (commandRateLimited(last.output)) return "这次命令遇到服务限流，请稍后重试。没有更改登录或权限记录。";
+  if (last.loginBlocked || last.code === 0 && last.reason === "failed" && !last.failedEnvelope)
+    return "这次执行已有明确诊断，不能根据报告切换账号或改动登录状态。请按原始报错处理。";
   const report = { ...a, kind: a.kind };
   if (last.plugin) {
     const entry = credentialCommand(last.command, last.args);
@@ -168,19 +184,6 @@ async function hostLogin(ctx: ToolContext, runId: string, a: TroubleReport & { k
   return out.join("\n");
 }
 
-/** The run's PATH as the host starts its processes with (spawn.ts launch), without omem's command wrappers. */
-function runPath(ctx: ToolContext) {
-  const env = withAgentPath({ ...process.env, ...ctx.commandSandbox?.profile.env });
-  const key = Object.keys(env).find(k => k.toUpperCase() === "PATH") ?? "PATH";
-  return (env[key] ?? "").split(delimiter).filter(d => d && isAbsolute(d) && !/[\\/]bin[\\/]guarded$/.test(d));
-}
-function findProgram(dirs: string[], program: string) {
-  for (const dir of dirs) {
-    const file = join(dir, program);
-    try { if (statSync(file).isFile()) { accessSync(file, constants.X_OK); return file; } } catch { /* next directory */ }
-  }
-  return null;
-}
 /** How omem installs the programs it knows (core/tools.ts OSDK_TOOLS, `omem setup`). */
 const INSTALL: Record<string, string> = {
   aad: "omem setup desktop", ffmpeg: "omem setup ffmpeg", ffprobe: "omem setup ffmpeg", uv: "omem setup documents", uvx: "omem setup documents",
@@ -204,7 +207,7 @@ async function missingTool(ctx: ToolContext, runId: string, a: TroubleReport, la
   if (!/^[A-Za-z0-9][\w.+-]{0,99}$/.test(program)) throw new HttpError(400, "missing_tool 的 target 写找不到的那个程序名（不带路径）");
   if (last) last.reported = true;
   const seen = last ? "" : "omem 没看到这条命令的执行；下面是 omem 按这一轮的 PATH 查的，不是按你的报告。\n";
-  const dirs = runPath(ctx), found = findProgram(dirs, program);
+  const find = programLookup(ctx.commandSandbox?.profile.env), found = find(program);
   const view = sandboxView(ctx.commandSandbox);
   if (found && view) {
     const got = pathAccess(view, found);
@@ -213,6 +216,9 @@ async function missingTool(ctx: ToolContext, runId: string, a: TroubleReport, la
   }
   await addRunEvent(app, runId, "status", { text: `Agent 报告找不到 ${program}：${a.why}`.slice(0, 600), commandTrouble: { program, reason: "missing_tool", found: found ?? null } });
   if (found) return seen + `omem 检查的 PATH 上有 ${program}（${shortPath(found)}）。实际执行的 shell 可能用了不同的 PATH。若换目录后才报错，保留原来的启动目录，在同一条命令里先 cd 到可写目录，再按原命令名重试。不要直接执行上面的路径。`;
+  // A missing dependency of another program still needs fixing, even when the dependency has a sibling.
+  const entry = program === baseName(a.command) && relatedEntry(program, find);
+  if (entry) return seen + entryHint(program, entry);
   const install = INSTALL[program];
   const printed = !install && last ? printedInstall(last.output, program) : null;
   if (printed) {
@@ -221,7 +227,7 @@ async function missingTool(ctx: ToolContext, runId: string, a: TroubleReport, la
     return `${program} 是这条命令要用的包，不是 PATH 上的程序。命令自己给的装法是 \`${printed}\`；装不装由本人定，已告诉本人，不要自己装。这一轮先换不需要它的办法，或告诉对方缺这个包。`;
   }
   await troubleFor(app, runId, "missing-tool", program, `找不到 ${program}${install ? `；安装：${install}` : ""}（${a.why}）`, last ? shown(last.command, last.args) : program);
-  return seen + `这台机器上这一轮的 PATH 里没有 ${program}（查了 ${dirs.length} 个目录）。` +
+  return seen + `这台机器上这一轮的 PATH 里没有 ${program}。` +
     (install ? `omem 知道怎么装：在运行 omem 的机器上执行 \`${install}\`；已告诉本人。` : "omem 不知道怎么装它；已记给本人。") +
     "这一轮先换别的办法，或告诉对方缺这个程序。";
 }

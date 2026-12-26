@@ -4,6 +4,7 @@ import { ownModelProfile } from "../credentials/member-model-launch.ts";
 import { loadRole, roleFromText } from "../load-role.ts";
 import { workRepos } from "../backends/backend-eligibility.ts";
 import { sandboxPackageEnv } from "../credentials/downloads.ts";
+import { commandEntryNotes, entryNotes } from "../commands/command-entry.ts";
 import { commandLoginNote } from "../credentials/credential-execution.ts";
 import { commandDeclarations, credentialMethods, protectedCommandLabels } from "../credentials/credential-registry.ts";
 import { sceneWords, toolSections, type InstructionScene } from "../prompt/instruction-sections.ts";
@@ -450,7 +451,9 @@ export async function prepareRun(
   // A key's model that reads text only (its listing says so): the agent says it cannot see an image instead of sending one.
   const inputs = profile.keyModels ? keyedModelInfo(profile)?.inputs : undefined;
   const textOnly = !!inputs && !inputs.includes("image") ? "\n- 这次用的模型只读文字、看不了图片：遇到图片（飞书消息里的、附件里的）不要用图片工具打开，直接说明这个模型看不了图，需要的话请对方用文字描述，或换一个能看图的模型再问" : "";
-  const unrunnable = capabilities.localTools && !capabilities.protectedCommands ? protectedCommandLabels(app.config.security.protectedCommands) : [];
+  const entries = !guestSpec && (capabilities.localTools || tools.has("run_protected_command")) ? commandEntryNotes(profile.env) : new Map<string, string>();
+  const labels = () => protectedCommandLabels(app.config.security.protectedCommands).filter(name => !entries.has(name));
+  const unrunnable = capabilities.localTools && !capabilities.protectedCommands ? labels() : [];
   // A sandboxed run reaches browsers only through its desktop executor (desktop-executor.ts), which
   // runs the packaged script and puts the request gate in front of the page; the library copy of
   // the script may be an older one, and is not even visible inside the sandbox.
@@ -459,8 +462,8 @@ export async function prepareRun(
       (tools.has("borrow_browser_profile") ? "- 要用别人登录过的浏览器资料，先调 omem 工具 borrow_browser_profile 请资料的主人批准，再按它给的名字打开；不要按别人的资料名直接打开，那只会新建一份空资料\n" : "")
     : browserRun && unisolatedMember ? `- 这一轮没进沙箱，omem 不给浏览器和桌面：不要自己起 Chrome 或用别的资料目录。要开网页或操作桌面时，告诉对方这一步请${await nameForOthers(app, OWNER)}来做\n` : "";
   const commandNote = guestSpec ? guestCommandsNote(guestSpec.guest?.allow, tools.has("run_protected_command"))
-    : (!capabilities.localTools ? (tools.has("run_protected_command") ? cloudCommandsNote(protectedCommandLabels(app.config.security.protectedCommands)) : "")
-    : unrunnable.length ? protectedCommandsNote(unrunnable, tools) : await commandLoginNote(app, userId)) + browserNote;
+    : (!capabilities.localTools ? (tools.has("run_protected_command") ? cloudCommandsNote(labels()) + entryNotes(entries) : "")
+    : unrunnable.length ? protectedCommandsNote(unrunnable, tools) + entryNotes(entries) : await commandLoginNote(app, userId, entries)) + browserNote;
   // Role texts call the owner "本人"; other people reading an answer do not know who that is.
   // A member who only reads this space: say so, and where what is about him can still be written.
   const readOnlyHere = !await isOwner(app, userId) && tools.has("remember") && !await can(app, userId, "memory.write", space.id);
