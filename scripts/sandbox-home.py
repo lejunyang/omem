@@ -232,13 +232,24 @@ def main():
             for name in ("lower", "upper", "work"):
                 (path / name).mkdir()
             (path / "lower" / "sample").write_text("host")
-            result = subprocess.run([req["bwrap"], "--unshare-user", "--unshare-pid", "--ro-bind", "/", "/",
-                                     "--overlay-src", path / "lower", "--overlay", path / "upper", path / "work",
-                                     "/mnt", "--", "/bin/sh", "-ec", "echo layer > /mnt/sample"],
+            (path / "lower" / "prior").mkdir()
+            (path / "lower" / "prior" / "original").touch()
+            args = [req["bwrap"], "--unshare-user", "--unshare-pid", "--ro-bind", "/", "/", "--overlay-src", path / "lower"]
+            shell = ["/mnt", "--", "/bin/sh", "-ec"]
+            # Some tmpfs mounts support file writes but not the xattrs needed for opaque directories.
+            rebuild = "/bin/rm /mnt/prior/original && /bin/rmdir /mnt/prior && /bin/mkdir /mnt/prior"
+            result = subprocess.run([*args, "--overlay", path / "upper", path / "work", *shell,
+                                     f"echo layer > /mnt/sample; if {rebuild}; then echo rebuilt; fi"],
                                     capture_output=True, timeout=5)
             if result.returncode or not (path / "upper" / "sample").exists():
                 raise ValueError(result.stderr.decode(errors="replace").strip() or "挂载后未写入独立上层")
-        return True
+            if result.stdout.strip() != b"rebuilt":
+                return {"privateWork": False}
+            try:
+                tmpfs = subprocess.run([*args, "--tmp-overlay", *shell, rebuild], capture_output=True, timeout=2)
+                return {"privateWork": tmpfs.returncode != 0}
+            except subprocess.TimeoutExpired:
+                return {"privateWork": True}
     if action == "list":
         result = []
         for folder in root.iterdir():
@@ -269,6 +280,10 @@ def main():
             run = Path(tempfile.mkdtemp(prefix="run-", dir=folder))
             for name in ("upper", "work", "mask"):
                 (run / name).mkdir()
+            # These siblings of upper are never merged into a HOME generation, even on hosted recovery.
+            if req.get("privateWork"):
+                (run / "workspace-upper").mkdir(mode=0o700)
+                (run / "workspace-work").mkdir(mode=0o700)
             (run / "epoch").write_text(epoch.read_text())
             (run / "base").write_text(current)
             # Said when it begins: whoever finishes it (a hosted run's own process) need not know.

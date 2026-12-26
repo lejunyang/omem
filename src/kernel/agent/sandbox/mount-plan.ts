@@ -388,7 +388,11 @@ export function bwrapArgs(plan: SandboxPlan, ...configFiles: string[]) {
       const layer = part ?? plan.overlay!;
       return [...layer.sources.flatMap(src => ["--overlay-src", src]), "--overlay", layer.upper, layer.work, path];
     }
-    if (kind === "layer") return ["--overlay-src", path, "--tmp-overlay", path];
+    if (kind === "layer") {
+      const workspace = plan.overlay?.workspace;
+      return workspace ? ["--overlay-src", path, "--overlay", workspace.upper, workspace.work, path]
+        : ["--overlay-src", path, "--tmp-overlay", path];
+    }
     if (kind === "dir") return ["--perms", "0700", "--dir", path];
     if (kind === "runtime") return ["--perms", "0700", "--tmpfs", path];
     if (kind === "tmpfs" && plan.dataView?.path === path) return ["--ro-bind", plan.dataView.source, path];
