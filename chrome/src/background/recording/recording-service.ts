@@ -194,12 +194,8 @@ export function createRecordingService() {
       .finally(() => setPageOverlayHidden(tabId, false));
     if (signal.aborted) return;
     const blob = await shrink(dataUrl);
-    // 截图期间这一步可能被删了
-    const step = await store.getStep(stepId);
-    if (!step || signal.aborted) return;
-    await store.putImage(stepId, blob);
-    const updated = { ...step, screenshot: stepId };
-    await store.putStep(updated);
+    const updated = await store.putStepImage(stepId, blob, signal);
+    if (!updated || signal.aborted) return;
     if (lastStepByTab.get(tabId)?.id === stepId) lastStepByTab.set(tabId, updated);
     shots += 1;
     changed();

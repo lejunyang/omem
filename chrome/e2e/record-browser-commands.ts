@@ -15,6 +15,7 @@ export interface RecordScenarioResult {
   leaked: boolean;
   sideSteps: number;
   sideStepsAfterDelete: number;
+  removedStepAndImage: boolean;
   badge: string;
   badgeAfterStop: string;
 }
@@ -91,11 +92,11 @@ const runRecordScenario: BrowserCommand<[string], RecordScenarioResult> = async 
     await ext.evaluate(() => chrome.runtime.sendMessage({ type: "omem-record:stop" }));
     const badgeAfterStop = await ext.evaluate(() => chrome.action.getBadgeText({}));
 
-    type Step = { at: number; kind: string; screenshot?: string; action: { kind: string; label?: string; value?: string | null; protected?: boolean; url?: string } };
+    type Step = { id: string; at: number; kind: string; screenshot?: string; action: { kind: string; label?: string; value?: string | null; protected?: boolean; url?: string } };
     type Req = { method: string; url: string; type: string; status?: number | null; requestBody?: string; requestHeaders?: Record<string, string> };
     const steps = ((await readStore(ext, "steps")) as Step[]).sort((a, b) => a.at - b.at);
     const requests = (await readStore(ext, "requests")) as Req[];
-    const images = (await readStore(ext, "images")).length;
+    const images = (await readStore(ext, "images")) as Array<{ key: string }>;
     if (process.env.OMEM_ARTIFACTS) {
       const directory = join(process.env.OMEM_ARTIFACTS, "T3");
       await mkdir(directory, { recursive: true });
@@ -103,24 +104,30 @@ const runRecordScenario: BrowserCommand<[string], RecordScenarioResult> = async 
     }
     const grant = requests.find((r) => r.method === "POST" && r.url.includes("pick-data.json")) ?? null;
 
-    // 侧栏：录制页列出步骤，点 ✕、在确认框里点「删掉」删掉第一步
+    // 从侧栏删掉带截图的点击，核对步骤和图片是否一起清掉。
     await side.goto(ext.url().replace("popup.html", "sidepanel.html"));
     await side.getByTestId("side-tab-record").click();
     await side.locator(".rec-step").first().waitFor();
     const sideSteps = await side.locator(".rec-step").count();
-    await side.locator(".rec-step-delete").first().click();
+    const clicked = steps.find(step => step.action.label === "开通退款");
+    if (!clicked?.screenshot || !images.some(image => image.key === clicked.screenshot)) throw new Error("点击步骤缺少截图");
+    const row = side.locator(".rec-step.is-click").filter({ hasText: "开通退款" });
+    await row.locator(".rec-step-delete").click();
     await side.getByTestId("ui-dialog-ok").click();
-    await side.waitForTimeout(800);
+    await row.waitFor({ state: "detached" });
     const sideStepsAfterDelete = await side.locator(".rec-step").count();
+    const remainingSteps = await readStore(ext, "steps") as Step[];
+    const remainingImages = await readStore(ext, "images") as Array<{ key: string }>;
 
     return {
       started: Boolean(started?.ok),
       steps: steps.map((s) => ({ kind: s.kind, action: s.action.kind, label: s.action.label ?? "", value: s.action.value ?? null, protected: !!s.action.protected, screenshot: !!s.screenshot, url: s.action.url ?? "" })),
       grant: grant && { method: grant.method, url: grant.url, type: grant.type, status: grant.status ?? null, requestBody: grant.requestBody ?? "", authorization: grant.requestHeaders?.authorization ?? grant.requestHeaders?.Authorization ?? "" },
-      images,
+      images: images.length,
       leaked: /hunter2|Q7X9Z2|abc-secret/.test(JSON.stringify([steps, requests])),
       sideSteps,
       sideStepsAfterDelete,
+      removedStepAndImage: !remainingSteps.some(step => step.id === clicked.id) && !remainingImages.some(image => image.key === clicked.screenshot),
       badge,
       badgeAfterStop
     };

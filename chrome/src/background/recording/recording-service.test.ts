@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createRecordingService } from "./recording-service.ts";
-import type { RecordingSession } from "../../shared/recording/recording.ts";
+import type { RecordedStep, RecordingSession } from "../../shared/recording/recording.ts";
 
-const store = vi.hoisted(() => ({ getSession: vi.fn(), recentRequests: vi.fn(), putSession: vi.fn(), putStep: vi.fn(), clearRecording: vi.fn(), putRequest: vi.fn(), listSteps: vi.fn() }));
+const store = vi.hoisted(() => ({
+  getSession: vi.fn(), recentRequests: vi.fn(), putSession: vi.fn(), putStep: vi.fn(), putStepImage: vi.fn(),
+  deleteStep: vi.fn(), clearRecording: vi.fn(), putRequest: vi.fn(), listSteps: vi.fn()
+}));
 vi.mock("../../shared/recording/recording-store.ts", () => store);
 let mode: string;
 let overlay: unknown;
@@ -11,8 +14,11 @@ let scripting: ReturnType<typeof vi.fn>;
 let messages: ReturnType<typeof vi.fn>;
 const stored: RecordingSession = { id: "r", goal: "示例", tabIds: [1], startedAt: 500, status: "recording", startUrl: "https://example.test", startTitle: "示例" };
 
+// captureVisible 在模块里记着上次截图时间。每例给出新的时间段，打乱顺序时也不会借用上一例的截图配额。
+let clock = 0;
 beforeEach(() => {
-  vi.useFakeTimers(); mode = "off"; overlay = undefined; events = {};
+  clock += 5000;
+  vi.useFakeTimers({ now: clock }); mode = "off"; overlay = undefined; events = {};
   store.getSession.mockResolvedValue(null); store.recentRequests.mockResolvedValue([]); store.listSteps.mockResolvedValue([]);
   store.putSession.mockResolvedValue(undefined); store.clearRecording.mockResolvedValue(undefined); store.putRequest.mockResolvedValue(undefined);
   scripting = vi.fn().mockResolvedValue([]); messages = vi.fn().mockResolvedValue({ ok: true });
@@ -26,7 +32,7 @@ beforeEach(() => {
     webRequest: Object.fromEntries(["onBeforeRequest", "onSendHeaders", "onBeforeRedirect", "onCompleted", "onErrorOccurred"].map(name => [name, event(name)]))
   });
 });
-afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
+afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.resetAllMocks(); });
 const sender = (id = 1) => ({ tab: { id } } as chrome.runtime.MessageSender);
 
 it("已打开页面开始时补注入，停止关闭，接着录开启，新标签页按 opener 跟随", async () => {
@@ -125,4 +131,39 @@ it("截图失败后恢复页面浮层，等待截图配额时停止就不再截�
   await service.handleMessage({ type: "omem-record:stop" }, {});
   await vi.advanceTimersByTimeAsync(1200);
   expect(capture).toHaveBeenCalledTimes(1);
+});
+
+it.each(["omem-record:delete-step", "omem-record:discard"] as const)("截图还在写入时收到 %s，写完也不会恢复被删的步骤", async (type) => {
+  store.getSession.mockResolvedValue(structuredClone(stored));
+  const service = createRecordingService();
+  Object.assign(chrome.tabs, {
+    captureVisibleTab: vi.fn().mockResolvedValue("data:image/jpeg;base64,AA=="),
+    get: vi.fn().mockResolvedValue({ active: true, windowId: 1, url: stored.startUrl })
+  });
+  vi.stubGlobal("fetch", async () => ({ blob: async () => new Blob() }));
+  vi.stubGlobal("createImageBitmap", async () => ({ width: 800, close() {} }));
+
+  const steps = new Map<string, RecordedStep>();
+  store.putStep.mockImplementation(async (step: RecordedStep) => steps.set(step.id, step));
+  store.deleteStep.mockImplementationOnce(async (id: string) => steps.delete(id));
+  store.clearRecording.mockImplementationOnce(async () => steps.clear());
+  // 先让写图排在删除前面，等清理完成后再把写图结果交给后台。
+  let finish!: () => void;
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  store.putStepImage.mockImplementationOnce(async (id: string) => {
+    const updated = { ...steps.get(id)!, screenshot: id };
+    steps.set(id, updated);
+    await pending;
+    return updated;
+  });
+  await service.handleMessage({ type: "omem-record:event", event: { kind: "click", at: Date.now() } }, sender());
+  await vi.advanceTimersByTimeAsync(500);
+  expect(store.putStepImage).toHaveBeenCalledTimes(1);
+  const id = store.putStep.mock.calls[0][0].id;
+  expect(steps.get(id)?.screenshot).toBe(id);
+  await service.handleMessage(type === "omem-record:delete-step" ? { type, id } : { type }, {});
+  expect(steps.size).toBe(0);
+  finish();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(steps.size).toBe(0);
 });

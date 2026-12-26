@@ -199,7 +199,7 @@
 - 标记：录的时候点「加标记」写一句“这里看的是……”，可以先在页面上指一个元素（高亮框，点一下记下，这一下不传给页面）。标记是录制里 `kind: "mark"` 的一步，助手读到的是“备注（指着「…」）：…”，不用事后再问本人那里看的是什么。
 - 不记值的输入框：aad 的规则（`password`、`file`、`hidden`）之外，`autocomplete` 是密码、一次性验证码、银行卡的，名字（name、id、label、placeholder）像密码、令牌、验证码、卡号的，只记“填了”（`protected`）。omem 收到后按标签再挡一次。
 - 请求：不用调试器（扩展默认不连 `chrome.debugger`），用 `chrome.webRequest` 只观察：方法、地址、类型、状态、耗时、请求头和请求体（JSON 和表单）。CDP 关闭时由页面钩子采集 fetch / XHR 的文字响应体，CDP 开启时仍靠 DevTools。扩展的 DevTools 页面（不用切到 omem 面板）把 `onRequestFinished` 的 HAR 连同接口和文档的文字响应体（每个最多 32K）送给后台，和 webRequest 记的同一个请求合并。cookie、令牌、密码按 aad 的 `redact_network` 规则在扩展里就换成占位（`chrome/src/shared/recording/recording.ts`），omem 收到后再遮一次（`src/adapters/remote/recording/redact.ts`，两边规则相同，遮两次不变）；另外 `pwd` 也算密钥名，片段只留前端路由。
-- 存在哪：录制中的数据在扩展的 IndexedDB `omem-record`（service worker 随时会被回收，每个事件直接写库，醒来读回）；上传成功或放弃后清空。
+- 扩展把每个事件直接写到 IndexedDB `omem-record`，service worker 醒来时再读回。保存截图和更新步骤在同一个事务里完成，删除步骤时连图一起删。上传成功或放弃后清空整段录制。
 
 上传走 `POST /api/remote/recordings/import`（只有本人，`src/adapters/remote/import.ts`）：目标、起始页、步骤、请求和截图（base64，最多 80 张、每张 3 MB；请求最多 5000 个，体合计 16M 字，超出时扩展先丢静态资源）。omem 照 aad 浏览器录制的样子写文件：`steps.jsonl`（第 0 步是起始页，之后每步带 `action`、`control`、`locator.css`、`screenshots`、关联的 `network`）、`evidence/network.jsonl`（`request`、`response`、`body`、`step_id` 按时间归到同一个标签页里之前最近的一步）、`images/`，`remote_recordings` 记一行（`kind` 为 browser，`summary.source` 为 `chrome-extension`，另有标记数、带响应体的请求数）。没有 aad 写的操作说明和 workflow，`read_recording` 的概要直接列步骤，`part="replay"` 返回固定浏览器步骤草稿（带截图的文件路径）。之后和远程页的录制一样：选「整理成技能」时以本人名义发整理的消息；`contextId` 给了一个关注时发到它的对话，`itemId` 给了一个事项时消息里写明是这个事项里的事；「只保存」不发消息，之后可以 `POST /api/remote/recordings/:id/organize`。没有响应体时 `requests.ts` 不再把同一个 GET 调了五次当成轮询（没有响应可比，翻页和轮询看起来一样）。
 

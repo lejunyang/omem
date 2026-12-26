@@ -30,6 +30,7 @@ test("录制：记下填写、点击、标记和换页，密码和验证码不�
   expect(result.leaked).toBe(false);
   expect(result.sideSteps).toBe(7);
   expect(result.sideStepsAfterDelete).toBe(6);
+  expect(result.removedStepAndImage).toBe(true);
 });
 
 declare module "vitest/browser" {
