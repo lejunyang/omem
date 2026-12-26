@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { testApp } from "../../../helpers.ts";
 import { run } from "../../../../src/core/db.ts";
 import { syncModules } from "../../../../src/kernel/modules/host.ts";
-import { createThread } from "../../../../src/kernel/agent/session/threads.ts";
+import { chatSettings, createThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { runCommand } from "../../../../src/loops/chat/commands.ts";
 import { chatWatch, chatModelCard } from "../../../../src/loops/chat/channel-points.ts";
 import { contextsOfChat } from "../../../../src/loops/intake/listen.ts";
@@ -62,4 +62,13 @@ it("模块关闭时 model 与非飞书渠道同样退回文本，watch 保留命
   expect(watch).not.toHaveBeenCalled(); expect(unwatch).not.toHaveBeenCalled();
   syncModules({ modules: { disabled: [] } });
   expect(chatWatch("lark")).toBeTruthy(); expect(chatModelCard("lark")).toBeTruthy();
+});
+
+it("/idle 不带参数时保留当前设置，只有明确指定 0 才关闭", async () => {
+  const t = await thread();
+  await runCommand(app, t, "/idle 6", inbound);
+  expect(await runCommand(app, t, "/idle", inbound)).toContain("当前：6 小时");
+  expect((await chatSettings(app, t.channel, t.key!)).idleHours).toBe(6);
+  await runCommand(app, t, "/idle 0", inbound);
+  expect((await chatSettings(app, t.channel, t.key!)).idleHours).toBe(0);
 });

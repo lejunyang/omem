@@ -288,7 +288,7 @@ const commands: Record<string, Command> = {
     run: async ({ app, thread, args }) => {
       if (!thread.key) return "网页会话不会自动更换。";
       const h = Number(args.trim());
-      if (!Number.isFinite(h) || h < 0) return `当前：${(await chatSettings(app, thread.channel, chatKey(thread))).idleHours ?? app.config.sessions.idleHours} 小时。用法：/idle 12`;
+      if (!args.trim() || !Number.isFinite(h) || h < 0) return `当前：${(await chatSettings(app, thread.channel, chatKey(thread))).idleHours ?? app.config.sessions.idleHours} 小时。用法：/idle 12`;
       await setChatSettings(app, thread.channel, chatKey(thread), { idleHours: h });
       return h ? `空闲超过 ${h} 小时后的消息会开始新会话（会带上上一段的摘要）。` : "此聊天不再自动开始新会话。";
     },
