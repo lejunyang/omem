@@ -91,6 +91,13 @@ it("does not hand wrong pages back when fix is off", async () => {
   const { row, done } = await audit("cite", "off");
   expect(row).toMatchObject({ verdict: "wrong", fixRun: null });
   expect(done.output).toMatchObject({ fixing: 0 });
+  // Nor while the Wiki is not written by itself (wiki.autoWrite): the finding is kept.
+  app.config.wiki.autoWrite = false;
+  try {
+    const paused = await audit("cite");
+    expect(paused.row).toMatchObject({ verdict: "wrong", fixRun: null });
+    expect(paused.done.output).toMatchObject({ fixing: 0 });
+  } finally { app.config.wiki.autoWrite = true; }
 }, 120000);
 
 it("does not schedule when disabled, empty, queued or running", async () => {
@@ -160,7 +167,7 @@ it("exposes owner routes, settings round trips, page titles and a validated read
   expect(result).toHaveProperty("waiting");
   expect(JSON.stringify(result)).not.toContain('"findings"');
   expect(peerCommands.quality.schema.safeParse({ shell: "anything" }).success).toBe(false);
-  expect(all(app.db, "select * from quality_audits")).toHaveLength(4);
+  expect(all(app.db, "select * from quality_audits")).toHaveLength(5);
 });
 
 it("audits levels in the page audit's run via ACP, offers owner suggestions, and reports separate accuracy", async () => {
