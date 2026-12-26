@@ -47,13 +47,16 @@ export async function runWith(ctx: Caller, entry: Entry, args: string[], holder:
   const { app, runId } = ctx, { method, command } = entry, owner = holder === OWNER;
   if (!owner && !sandboxSupport().ok) return "unavailable";
   const signal = AbortSignal.any([runSignal, method.signal, AbortSignal.timeout(COMMAND_TIMEOUT_SEC * 1000)]);
-  const start = async (cwd: string) => {
+  const checkLaunch = async (cwd: string) => {
     if (!await eligible()) throw new Error("出借设置或运行已变化");
     const rule = decide(app, { kind: "command", executable: command.name, argv: args, cwd }, { ...await operationWho(ctx), member: holder });
     // The requester's own login: the command gate already decided this command for him, an approval included.
     // Or the owner approved this very call on his own login (ownerWriteExecution), or the holder did on a card (approvedExecution).
     const approved = rule.action === "approve" && (holder === ctx.userId || owner && !!event?.ownerApproved || !!event?.holderApproved || holder === ctx.exactHolderApproval);
     if (rule.action !== "allow" && rule.action !== "log" && !approved) throw new Error("持有人的命令规则需要另行放行");
+  };
+  const start = async (cwd: string) => {
+    await checkLaunch(cwd);
     if (holder !== ctx.userId && !event?.ownerApproved && !event?.holderApproved) await noteOperationFactHit(app, runId, ctx.operation ?? null);
     // Guest profile calls already have a per-holder audit and run event at the gate.
     if (event && !(event.holderApproved && ctx.role === "guest")) {
@@ -61,6 +64,8 @@ export async function runWith(ctx: Caller, entry: Entry, args: string[], holder:
       if (event.audited) await audit(app, ctx.userId, event.audited, method.kind, detail);
       await addRunEvent(app, runId, "status", { ...detail, text: event.text, ...(event.failed ? { failed: event.failed } : {}) });
     }
+    // Audit and status listeners can outlive a grant. Reuse this call's approval without consuming another one.
+    if (holder !== ctx.userId) await checkLaunch(cwd);
   };
   if (inRunExecutor(ctx, holder)) {
     try {
