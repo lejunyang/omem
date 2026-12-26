@@ -43,6 +43,15 @@ describe("which checks share a session", () => {
     // A check whose AI the owner named runs on that AI, so apart from the others.
     const ai = { profile: "p1", source: "user" as const, reason: "本人指定" };
     expect(names(reviewSessions(app, { checks: ALL.slice(0, 3) }, { reviewExecutions: { "review-business": ai } }))).toEqual([["reviewer", "review-arch"], ["review-business"]]);
+    // The single functional pick must not choose the model for its unnamed neighbours.
+    const plan = { checks: ALL.slice(0, 3) };
+    expect(reviewSessions(app, plan, { reviewExecution: ai })).toEqual([
+      { names: ["reviewer"], at: null }, { names: ["review-business", "review-arch"], at: 0 },
+    ]);
+    // A named check keeps its own session even when two picks happen to use the same AI.
+    expect(names(reviewSessions(app, plan, { reviewExecutions: { reviewer: ai }, roundReview: { ais: { "review-business": ai } } }))).toEqual(plan.checks.map(n => [n]));
+    // A study names one AI for the whole review, so it can still share a session.
+    expect(names(reviewSessions(app, plan, { studyFindingId: "study-1", reviewExecution: ai }))).toEqual([plan.checks]);
     app.config.review.sessions = "two";
     expect(names(reviewSessions(app, { checks: ALL }))).toEqual([["reviewer", "review-arch", "review-history"], ["review-business", "review-style", "review-simplify"]]);
     expect(names(reviewSessions(app, { checks: ["reviewer"] }))).toEqual([["reviewer"]]);
