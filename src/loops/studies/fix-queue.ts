@@ -30,11 +30,24 @@ export async function queueFixes(app: App, itemId: string, ids: string[], note: 
   if (!scope.allowCode) throw new HttpError(409, "先在研究范围里打开可以改代码");
   if (!scope.repos.length) throw new HttpError(409, "先在研究范围里登记仓库");
   for (const repo of scope.repos) await requirePerm(app, user, "code.delegate", repo.id);
-  const all_ = await findings(app, itemId), at = now();
-  const picked = [...new Set(ids)].map((id) => all_.find((f) => f.id === id) ?? (() => { throw new HttpError(404, `没有这条发现：${id}`); })());
+  const rows = await findings(app, itemId), at = now();
+  const byId = new Map(rows.map(f => [f.id, f]));
+  const picked = [...new Set(ids)].map(id => {
+    const f = byId.get(id);
+    if (!f) throw new HttpError(404, `没有这条发现：${id}`);
+    return f;
+  });
   const blocked = await seqFilter(picked, async (f) => settled(f) || !!f.work_id && (await codeWork(app, f.work_id))?.stage.group === "active");
   if (blocked.length) throw new HttpError(409, `这些不能交给改（不算、重复、已改好或正在改）：${blocked.map((f) => f.title).join("；")}`);
-  for (const f of picked) await run(app.db, "update study_findings set fix_queued_at=coalesce(fix_queued_at,?),fix_note=?,updated_at=? where id=?", at, note?.trim() ?? "", at, f.id);
+  // Give new entries distinct queue times, including batches handed in during the same millisecond.
+  const tail = waitingFixes(rows).at(-1)?.fix_queued_at;
+  let next = Math.max(Date.parse(at), tail ? Date.parse(tail) + 1 : 0);
+  await withinTx(app.db, async () => {
+    for (const f of picked) {
+      const queuedAt = f.fix_queued_at ?? new Date(next++).toISOString();
+      await run(app.db, "update study_findings set fix_queued_at=coalesce(fix_queued_at,?),fix_note=?,updated_at=? where id=?", queuedAt, note?.trim() ?? "", at, f.id);
+    }
+  });
   return picked.length;
 }
 export async function unqueueFix(app: App, itemId: string, id: string, user: string) {
@@ -45,11 +58,13 @@ export async function unqueueFix(app: App, itemId: string, id: string, user: str
     await run(app.db, "update study_findings set fix_queued_at=null,updated_at=? where id=?", now(), id);
   });
 }
-/** Where a finding stands in the queue, for the page and read_ledger. */
-export async function queuePosition(app: App, itemId: string, id: string) {
-  const waiting = (await findings(app, itemId)).filter((f) => f.fix_queued_at).sort((a, b) => a.fix_queued_at!.localeCompare(b.fix_queued_at!) || a.created_at.localeCompare(b.created_at));
-  const i = waiting.findIndex((f) => f.id === id);
-  return i < 0 ? null : i + 1;
+function waitingFixes(rows: Finding[]) {
+  return rows.filter(f => f.fix_queued_at).sort((a, b) => a.fix_queued_at!.localeCompare(b.fix_queued_at!) || a.created_at.localeCompare(b.created_at));
+}
+
+/** The page and read_ledger already have the findings. Use the same order as the dispatcher. */
+export function queuePositions(rows: Finding[]) {
+  return new Map(waitingFixes(rows).map((f, i) => [f.id, i + 1]));
 }
 
 /**
@@ -65,9 +80,9 @@ export async function tickFixQueue(app: App, itemId: string) {
     if (w?.stage.key === "done" && f.updated_at <= await workEndedAt(app, f.work_id)) await markFixedByChange(app, f, `交办 ${f.work_id} 评审通过`);
   }
   // One change in flight per study, whoever started it.
-  if (await seqSome(await findings(app, itemId), async (f) => f.work_id && (await codeWork(app, f.work_id))?.stage.group === "active")) return null;
-  const queue = (await findings(app, itemId)).filter((f) => f.fix_queued_at).sort((a, b) => a.fix_queued_at!.localeCompare(b.fix_queued_at!) || a.created_at.localeCompare(b.created_at));
-  for (const f of queue) {
+  const rows = await findings(app, itemId);
+  if (await seqSome(rows, async (f) => f.work_id && (await codeWork(app, f.work_id))?.stage.group === "active")) return null;
+  for (const f of waitingFixes(rows)) {
     await run(app.db, "update study_findings set fix_queued_at=null,updated_at=? where id=?", now(), f.id);
     if (settled(f)) continue;
     try {
