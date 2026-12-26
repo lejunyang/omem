@@ -1,3 +1,4 @@
+import { until } from "../../../helpers.ts";
 import { seqEach } from "../../../../src/core/seq.ts";
 import { name, kind, args, resource, url, app, token, runId, ownerHome, drop, linuxSandbox, check, verify, readOnlyCall, waitingLogin, hold, registerFixture, gate, wrapper, pendingConfirmation, setLogin } from "./execution-fixture.ts";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
@@ -59,7 +60,9 @@ it("本人登录检查超时后仍按发起人的实时读取权选人，明确�
   check.mockImplementationOnce(() => new Promise(() => {}));
   vi.useFakeTimers();
   try {
+    const before = check.mock.calls.length;
     const pending = checkCredential(app, "owner", kind);
+    await until(() => check.mock.calls.length > before);
     await vi.advanceTimersByTimeAsync(120_001);
     await pending;
   } finally { vi.useRealTimers(); }

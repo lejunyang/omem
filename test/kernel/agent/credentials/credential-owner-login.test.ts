@@ -10,7 +10,7 @@ import { addMessage, createThread } from "../../../../src/kernel/agent/session/t
 import { closeVault } from "../../../../src/kernel/identity/vault.ts";
 import type { App } from "../../../../src/core/app.ts";
 import { all, one, run } from "../../../../src/core/db.ts";
-import { testApp } from "../../../helpers.ts";
+import { testApp, until as waitReal } from "../../../helpers.ts";
 
 
 const kind = "sample:sso";
@@ -50,6 +50,7 @@ it("本人的凭据可以在 omem 里登录：卡片直接打开官方页面，�
   expect((await cards()).at(-1)!.tone).toBe("warning");
   finish!();
   await until(async () => (await credentialHold(app, "owner", kind)).state === "logged-in");
+  await until(async () => (await cards()).length === 2);
   expect((await credentialHold(app, "owner", kind)).user).toBe("owner@example.test");
   // The same card turns green, and the used link is no longer offered anywhere.
   expect(await cards()).toEqual([
@@ -68,6 +69,7 @@ it("登录进行中有命令报过期：登录完成后不再把新登录标成�
   expect(check).not.toHaveBeenCalled();
   finish!();
   await until(async () => (await credentialHold(app, "owner", kind)).state === "logged-in");
+  await until(async () => (await cards()).length === 2);
   expect((await cards()).map((c) => c.title)).toEqual(["omem 正在为你登录 示例授权", "示例授权 已登录"]);
 });
 
@@ -83,6 +85,7 @@ it("插件结果钩子报过期，但登录探测超时：命令仍失败，不�
   vi.useFakeTimers();
   try {
     const rejected = credentialOutcome(app, "owner", r.id, { command: "acme", args: ["query"], code: 1, output: "endpoint refused" });
+    await waitReal(() => check.mock.calls.length === 1);
     await vi.advanceTimersByTimeAsync(5_000);
     expect(await rejected).toMatchObject({ reason: "failed", notice: expect.stringContaining("没有确认账号失效") });
     expect(hook).toHaveBeenCalledTimes(1);
@@ -129,7 +132,7 @@ it("对话里的命令经检查确认没登录：宿主发起登录、告诉助�
   expect((out as { notice?: string }).notice).toContain("授权完成后这段对话会自动接着做");
   expect((await credentialHold(app, "owner", kind)).state).toBe("expired");
   expect(await credentialWaits(app, "owner", kind)).toHaveLength(1);
-  await until(() => !!finish);
+  await until(async () => !!finish && (await cards()).length === 1);
   // One card, with the official link; no separate “登录过期了” reminder pointing at the settings page.
   expect((await cards()).map((c) => c.title)).toEqual(["omem 正在为你登录 示例授权"]);
   expect((await cards())[0]!.link).toBe("https://auth.example.test/device?state=fixture");
