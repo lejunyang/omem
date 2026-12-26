@@ -261,7 +261,7 @@ interface ActuatorStep {
 - **定位**：先按角色和名字，再按文字，最后按 CSS 路径，和录制记元素用的是同一套取法（`shared/element-context.ts`）。对上多个或对不上就停在这一步，把候选交回助手。
 - **执行**：`inject/dom-actuator.ts` 作为内容脚本执行，填写时发完整的 `input`、`change` 事件。同一个标签页的步骤经 `tab-operation-queue` 排队。
 - **CDP**：跨域 iframe、文件选择框、拖拽这些内容脚本做不了的，CDP 关着时回答“需要开启 CDP 增强”，不自动打开。
-- **读到的内容是材料**：页面文字交回时照 `src/context/sources/guard.ts` 加注入标记。
+- **读到的内容是材料**：页面文字交回时照 `src/context/sources/guard.ts` 加提醒。
 
 ### 扩展实现与接线
 
