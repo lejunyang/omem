@@ -81,19 +81,25 @@ it("counts every match but sends only the first requested lines across unfiltere
   expect((await callTool(ctx, "scan", { terms: ["无此词", "UnKnOwN"] })).text).toBe("0 个材料共 0 行命中；有效记忆 0 条。");
 });
 
-it("keeps the whole text of chats a replay cuts by time, so hidden lines stay hidden", async () => {
+it("counts only sources and lines with visible matches when replaying chats and conversations", async () => {
   const { app, ctx } = await setup();
+  const replay = { ...ctx, view: { asOf: "2026-06-01T00:00:00.000Z", cache: new Map() } };
   const text = "[2026-06-01 00:00] 退款不可见\n续行不可见\n[2026-05-01 09:00] REFUND\n补充\n退款第二条";
   const chat = await upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_replay", title: "回放群", text });
   await run(app.db, "update sources set captured_at = ? where id = ?", "2026-01-01T00:00:00.000Z", chat.id);
   const reader = readProcess(app), request = vi.spyOn(reader, "request");
-  const result = await callTool({ ...ctx, view: { asOf: "2026-06-01T00:00:00.000Z", cache: new Map() } }, "scan", { terms: ["退款", "refund"], context: 1, limit: 1 });
+  const result = await callTool(replay, "scan", { terms: ["退款", "refund"], context: 1, limit: 1 });
   expect(result.text).toContain("1 个材料共 2 行命中，显示前 1 行");
   expect(result.text).toContain("L3: [2026-05-01 09:00] REFUND ⏎ 补充");
   expect(result.text).not.toContain("不可见");
   expect(request).toHaveBeenCalledWith(expect.objectContaining({ op: "scan-lines", textKinds: ["chat", "conversation"] }), 60_000);
   const { rows } = await request.mock.results[0].value as ScanLinesResult;
   expect(rows[0].text).toBe(text);
+  const later = await upsertSource(app, { spaceId: "personal", kind: "conversation", uri: "conversation:demo", title: "对话", text: "[2026-06-02 09:00] 退款不可见" });
+  await run(app.db, "update sources set captured_at = ? where id = ?", "2026-02-01T00:00:00.000Z", later.id);
+  expect((await callTool(replay, "scan", { terms: ["不可见"] })).text).toBe("0 个材料共 0 行命中；有效记忆 0 条。");
+  expect((await callTool(replay, "scan", { terms: ["退款", "refund"], context: 1, limit: 1 })).text).toBe(result.text);
+  expect((await callTool(ctx, "scan", { terms: ["退款", "refund"] })).text).toContain("2 个材料共 4 行命中");
 });
 
 it("reports scan timeouts as an incomplete scan with advice instead of empty results", async () => {

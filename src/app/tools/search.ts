@@ -367,6 +367,7 @@ export function registerSourceScanTools() {
       const readable = checkReadability ? await readableSourceIds(ctx.app, member, rows.map(r => r.id)) : null;
       const matches = readable ? rows.filter(row => readable.has(row.id)) : rows;
       const out: string[] = [];
+      let sourceCount = scanned.omittedSources;
       let hits = scanned.omittedHits;
       let shown = 0;
       for (const r of matches) {
@@ -374,6 +375,7 @@ export function registerSourceScanTools() {
         const vis = lines && view?.asOf && TIME_CUT_KINDS.has(r.kind) ? await visibleLines(ctx.app, view, r.id, r.text!) : null;
         const { matched = [], matchCount = 0 } = lines ? matchLines(lines, terms, limit - shown, vis) : r;
         if (!matchCount) continue;
+        sourceCount++;
         hits += matchCount;
         if (shown >= limit) continue;
         const count = lines?.length ?? r.lineCount ?? 0;
@@ -400,7 +402,7 @@ export function registerSourceScanTools() {
         ...terms,
         ...ownMemories.params,
       )).map((m) => ({ ...m, content: asOfContent(view, m.content) }));
-      const head = `${matches.length + scanned.omittedSources} 个材料共 ${hits} 行命中${shown < hits ? `，显示前 ${shown} 行（可缩小时间范围或关键词后再扫）` : ""}；有效记忆 ${mems.length} 条。`;
+      const head = `${sourceCount} 个材料共 ${hits} 行命中${shown < hits ? `，显示前 ${shown} 行（可缩小时间范围或关键词后再扫）` : ""}；有效记忆 ${mems.length} 条。`;
       const memText = mems.length ? `\n\n## 记忆\n${mems.map((m) => `- ${m.id} [${m.kind}] ${m.subject ? m.subject + "：" : ""}${truncate(m.content, 200)}`).join("\n")}` : "";
       return head + out.join("\n") + memText;
     },
