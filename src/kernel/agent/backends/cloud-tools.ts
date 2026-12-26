@@ -258,6 +258,7 @@ export async function cloudTurn(app: App, profile: AgentProfile, ctx: ToolContex
       capabilities: { ...req.capabilities!, cloudHttp: false, omemAccess: "none" }, mcp: undefined, extraMcp: undefined }, emit);
   };
   const stop = () => dbTurn(() => revoke(g, "取消运行"));
+  // db-async: 取消的那一方当场调用它，是那一轮的一部分
   req.signal?.addEventListener("abort", stop, { once: true });
   try {
     const controller = new AbortController();

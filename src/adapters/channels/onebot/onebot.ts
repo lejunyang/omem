@@ -1,4 +1,4 @@
-import { dbTurn } from "../../../core/db.ts";
+import { dbAfter } from "../../../core/db.ts";
 import { scheduleIngest } from "../../../kernel/agent/jobs.ts";
 import type { App } from "../../../core/app.ts";
 import { materialIntake } from "../../../kernel/identity/capture/arriving.ts";
@@ -118,7 +118,7 @@ export async function startOneBot(app: App) {
     ws.onmessage = (m) => {
       try {
         const e = JSON.parse(String(m.data)) as MessageEvent;
-        dbTurn(() => handle(e)).catch((err) => console.warn("[omem] OneBot 消息处理失败", err));
+        dbAfter(() => handle(e)).catch((err) => console.warn("[omem] OneBot 消息处理失败", err));
       } catch {}
     };
     ws.onclose = () => { if (!stopped) reconnect = setTimeout(connect, 10_000); };
