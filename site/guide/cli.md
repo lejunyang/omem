@@ -9,6 +9,8 @@
 | `@omem-ai/app` | 服务、网页和全部命令 | 运行 omem 的机器 |
 | `@omem-ai/cli` | 只有连接远程 omem 的命令：`login`、`tool`、`mcp`、`open`、`remote`、`whoami`、`git-credential` | 不跑服务的电脑 |
 
+同一台机器只装一个包。装了轻量客户端，直接看[连接远程服务](#在电脑上连接远程服务)。在本机运行服务才需要 `omem setup`。
+
 聊天里以 `/` 开头的命令是另一套，见[命令总览](../settings/system#命令总览)。
 
 ## 常用命令
@@ -22,6 +24,7 @@ omem serve --no-background                  # 只开网页和接口，不跑定�
 omem service start|stop|restart|status      # 后台常驻服务管理，崩溃后自动重启
 omem service logs [-n 200]                  # 分别查看运行日志和错误日志的末尾，默认各 80 行
 omem service enable|disable                 # 设置或取消开机自启
+omem run <运行ID>                            # 查看一次运行的 JSON 记录
 omem run <运行ID> --cancel-login-wait       # 撤销已结束运行的登录续跑，不影响其他会话
 omem db                                     # 查看数据库大小和空闲页（只用于 SQLite；停掉服务后 omem db vacuum 收回磁盘）
 omem diag [<设备>]                           # 健康状态：版本、定时任务、最近的失败，可以看另一台
@@ -34,12 +37,14 @@ omem diag [<设备>]                           # 健康状态：版本、定时�
 ```bash
 # 空间管理
 omem space list                                         # 列出空间
-omem space add shop --path ~/code/shop                  # 把本地代码仓库加为空间
-omem space add 商城前端 --path ~/code/shop-web --parent shop  # 挂到业务空间 shop 下
+omem space add shop --kind project                      # 先建业务空间
+omem space add shop-web --path ~/code/shop-web --parent shop  # 新建仓库空间并挂到 shop 下
+omem space add shop-api --path ~/code/shop-api          # 也能先把本地仓库加为空间，稍后再挂
 omem space add demo --init                              # 新建空 Git 仓库并建空间
 omem space parent shop-api shop                         # 把已有仓库归到业务空间下
 omem space relate shop-web shop-api -n "调用订单接口"     # 关联两个相关空间（--remove 取消）
-omem space sync shop --exclude docs/archive             # 同步仓库文件并排除指定路径
+omem space sync shop-api --exclude docs/archive         # 同步仓库。--exclude 替换原排除清单
+omem space merge old-shop shop                         # 预览两个业务空间的合并。确认后加 --go，完成时删除原空间
 
 # 保存材料、检索与提问
 omem add notes.md -s personal                           # 保存文件、目录、网址或飞书文档（- 读标准输入）
@@ -58,7 +63,7 @@ omem sync                                               # 同步所有关联了�
 # Wiki 生成与维护
 omem wiki plan shop -f "用户是新加入的后端开发"            # 先规划目录、再逐页生成 Wiki
 omem wiki show shop [页面]                               # 列出页面，或打印一页
-omem wiki write shop cases/refund -q "退款怎么算"         # 写或重写一页
+omem wiki write shop cases/refund --title "退款金额" -q "退款怎么算"  # 写或重写一页
 omem wiki lint shop                                     # 材料变化后检查并修正受影响的页面
 omem wiki organize shop                                 # 把顶层散落或过满目录里的页面整理进子目录
 omem wiki move shop cases/ kb/cases/                    # 移动页面或目录（旧路径自动保留为别名）
@@ -66,12 +71,14 @@ omem wiki export shop .repo-review/wiki                 # 导出为仓库内可�
 
 # 事项与记忆
 omem items [-a]                                         # 列出当前事项（-a 含已完成的）
-omem todo "交报销单" --remind 2026-10-19T09:00+08:00     # 新建带提醒的待办（--due 截止时间，--kind 类型）
+omem todo "交报销单" --remind 2027-01-05T09:00+08:00     # 新建带提醒的待办（--due 截止时间，--kind 类型）
 omem todo "项目 A 发布" --kind line                      # 新建工作线，需启用工作线
 omem memory [-s <空间>]                                  # 列出当前有效的记忆
-omem memories stats|check|prune|rejections              # 按模型统计记忆质量、检查旧记忆、清理或查看被拒写入
-omem digest proj --mode triage --goal "…"               # 批量整理存量材料（triage 分级 / digest 精读）
-omem digest [--pause | --resume | --stop <任务>]         # 不带参数看进度；暂停、继续或停掉
+omem memories stats|check|rejections                    # 按模型统计记忆质量、检查旧记忆、查看被拒写入
+omem memories prune --dry-run                           # 预览会撤回的记忆。去掉 --dry-run 才撤回，--all 包括全部不合格项
+omem digest shop --mode triage --goal "整理退款规则"     # 批量整理存量材料（triage 分级 / digest 精读）
+omem digest                                             # 查看进度和任务 ID
+omem digest --pause <任务ID>                            # 换成 --resume 继续，或 --stop 停止
 omem wiki miss-scout --dry-run                         # 看哪些没搜到的问题值得回头核查
 omem wiki asks-backfill --limit 5 --dry-run  # 查看最多 5 个候选，不调用模型
 omem wiki asks-backfill --space personal --limit 25 # 最多补 25 个，分为 20＋5，计入每日上限
@@ -82,7 +89,7 @@ omem wiki asks-backfill --space personal --limit 25 # 最多补 25 个，分为 
 ### 4. 编码交办与分支评审
 
 ```bash
-omem delegate shop "订单页显示退款状态" --check "pnpm test"                 # 交办单仓库编码
+omem delegate shop-web "订单页显示退款状态" --check "pnpm test"             # 交办单仓库编码
 omem delegate shop "订单页显示退款状态" --repos shop-web,shop-api           # 一次交办跨多个仓库一起改
 omem review-branch shop-api feature/refund --task "只退未发货的行"           # 独立评审已有分支（只出意见不改代码）
 omem branches shop-api [--fetch] [--index <分支>] [--drop <分支>]           # 查看分支列表与管理分支叠加索引
@@ -94,17 +101,21 @@ omem branches shop-api [--fetch] [--index <分支>] [--drop <分支>]           
 # Agent 与角色管理
 omem agents [--all]                                     # 查看已识别的 Agent（--all 含安装方法）
 omem agents registry                                    # 浏览官方 ACP 注册表中的全部 Agent
-omem agents add gemini --via npx                        # 一键添加 Agent（npx / uvx / binary）
-omem roles [list|customize|reset|merge] <角色名>         # 自定义内置角色说明、恢复源码版或三方合并更新
+omem agents add gemini --via npx                        # 添加 Agent，可加 --default 设为默认
+omem roles list                                         # 查看内置角色和自定义状态
+omem roles customize|reset|merge <角色名>                # 自定义内置角色、恢复源码版或合并更新
 omem skills status                                      # 各 Agent 的技能目录和分组
-omem skills [take-over [--dry-run] [--on]|restore|group <技能> <分组>] # 接管并按分组整理 Agent 自带技能目录
+omem skills take-over --dry-run                         # 预览要收取的技能。去掉 --dry-run 才执行，可加 --on 持续接管
+omem skills restore [备份]                              # 撤销一次收取
+omem skills group <技能> <分组>                          # 分组填 - 时移出分组
 
 # 作为 MCP 或工具给外部 Agent 调用
 omem mcp [--read-only] [--space <id>]                   # 启动 stdio MCP 服务供 Claude Code / Codex 接入
 omem tool [工具名] [JSON | 键=值 … | -f 文件]             # 在终端直接调用 omem 工具
 omem tool help [工具名|分组|节名]                        # 看工具参数、分组用法或某一节说明
 omem tool help group:wake                              # 查唤醒和规则这一组，用 help wake 查唤醒工具的参数
-omem hook claude|codex                                  # 在 Claude Code / Codex 钩子中记录会话到知识库
+omem hook claude                                        # Claude Code 的 Stop 钩子从标准输入读 JSON
+omem hook codex '<JSON>'                                # Codex 的 notify 把 JSON 作为参数传入
 ```
 
 ## 渠道、插件与高级运维命令
@@ -115,8 +126,12 @@ omem hook claude|codex                                  # 在 Claude Code / Code
 omem lark backfill [--name 报警 | --kind group | --all] [--days 0] # 回溯历史聊天消息
 omem lark fill-files [--name … | --all]                 # 补拉已保存消息中缺失的图片与附件
 omem lark wiki-crawl <知识库页面链接> --depth 3 --max 500 --batch 100 # 按目录树分批爬取飞书知识库
-omem lark kb list | discover | read [--limit 30]        # 查看飞书知识库列表、触发 kb-scout 发现建议、立即读一批
-omem lark kb map <id> accept|map|create|ignore|pause …  # 处理某个飞书知识库的空间归属建议
+omem lark kb list | discover                            # 列出已发现的知识库，或重新发现
+omem lark kb read --limit 30                            # 从已归入空间的知识库读一批
+omem lark kb digest [--kb <id>]                         # 把已读文档交给后台服务整理
+omem lark kb failures <id> [--retry]                    # 查看没读到的页面和原因，加 --retry 排到下一批重试
+omem lark kb map <id> accept                            # 采纳空间归属建议
+omem lark kb map <id> map --space shop                  # 也可以指定已有空间，或用 create --new-id <新空间ID>
 omem lark docs-refresh | docs-dedupe [--apply] | docs-missing | docs-check # 刷新文档素材、合并重复材料、列出或重试读不到的（--retry）、检查更新
 omem lark user-permissions [--grant] | bot-permissions [--scan] # 检查并补齐个人 lark-cli 或机器人的飞书权限
 omem doubao status | auth [--app <appId>] | send-test  # 查看豆包权限、设备码授权、给自己试发一条私聊并核对
@@ -148,10 +163,13 @@ omem setup shell-gate [--check | --remove]              # 让 Agent 起的 bash�
 
 ```bash
 # 插件与场景包
-omem plugin list|install|remove|enable|disable          # 管理插件（支持本地目录、npm:包@版本、github:owner/repo#tag）
+omem plugin list                                        # 列出插件及启用、信任状态
+omem plugin install <来源>                              # 支持本地目录、npm:包@版本、github:owner/repo#tag
+omem plugin enable|disable|remove <id>                  # 启用、停用或移除插件
 omem plugin link <目录> / unlink <id>                    # 开发插件：直接链接本地目录并热重载
 omem plugin pack --id projecta --name "项目 A" --agents helper --skills project-guide # 导出场景包
-omem plugin failed-events | replay                      # 查看或重放失败的插件事件订阅
+omem plugin failed-events <订阅ID>                      # 列出该订阅最近 100 条失败事件
+omem plugin replay <订阅ID> <事件ID>                     # 重试保留期内的一条失败事件
 
 # 夜间复盘、决策评测与云端只读探测
 omem replay [list] | omem replay run [--run <id>] [--axis K1] # 查看夜间复盘结论或立即对某题回放盲评
@@ -159,22 +177,28 @@ omem eval [list] | omem eval add --run <id>              # 看题和最近的评
 omem eval add --run <id> --scope turn                   # 只收这一轮；收整段时可用 --from <id> --to <id> 改起止
 omem eval run --set default --config "" --config "ai=<后端>,<模型>" # 同一批题在几个配置下并排重答（配置还可写 role=、skill=、note=）
 omem eval run --config "pairing=off" --config "pairing=scout;pair-ai=<后端>,<模型>,low" # 对比独立帮查，查完后用最终回答打分
-omem eval show <评测id> --compare A,B                    # 逐题对照两个配置；omem eval case <题id> 看冻结的材料
+omem eval show <评测id> --compare A,B                    # 逐题对照两个配置
+omem eval case <题id>                                   # 查看参考答案、评分要点和冻结的材料
 omem eval edit <题id> | rm <题id>                        # 改参考答案和评分要点，或删掉一道题
 omem eval collect                                       # 现在就按每晚的规则收一次题
 omem eval retrieval [--no-rerank] [--rerank-model <id>]  # 不起 Agent，只看当时引用的证据在现在的检索里排第几
 omem eval world freeze --space <空间id> [--from <备份目录>] # 把空间和相关空间这一刻的整份知识冻结下来，只读来源；--node、--chat、--source 只切一块
 omem eval world list | show <id> | rm <id>              # 看有哪些、一份里有什么、删掉
-omem eval world restore <id> <新目录> [--without pages]  # 重建成独立的数据目录，渠道和定时都关着；--without 不带页面、对话记录或记忆；--vectors 用本机的模型把向量也算上
+omem eval world restore <id> <新目录> [--without pages]  # 独立恢复，渠道和定时都关着。--without 可选 pages、conversations、memories
+omem eval world restore <id> <新目录> --vectors <模型>   # 恢复时用本机模型生成向量
 omem decision report [--days N]                         # 查看各决策场景的门槛表现与 AI 组选型完成率
 omem decision replay --scene <scene> --model <提供方>:<模型> # 用其他模型离线回放对比决策记录
-omem presets list | preview <id> | apply <id> --revision <编号> # 一次改好一批模块和定时任务，先预览再应用
+omem presets list                                       # 可选个人笔记、团队研发或值班
+omem presets preview personal-notes                     # 查看会改哪些设置和定时任务，记下 revision
+omem presets apply personal-notes --revision <版本>      # 按该次预览应用。定时立即生效，模块等服务重启
 omem modules                                             # 列出内置模块和开关状态
 omem modules disable <id> / enable <id>                  # 关掉或打开一个内置模块（如 uidesign、mocks），重启服务后生效
 omem context [disable <id> | enable <id>]                # 列出或开关知识种类，重启服务后生效
 omem uidesign lint --space <id> [路径…]                            # 用本机的设计规范检查源码
 omem cloud-tools probe <后端档案>                        # 探测云端后端通过 HTTPS 调用本机只读工具的连通性
 ```
+
+应用预设需要实例管理员权限。预览后改过相关设置，先重新预览，再用新的 `revision` 应用。预设会列出建议配置的渠道，不会替你开启。
 
 `omem modules` 和 `omem context` 只读写设置文件，不用先启动服务或连接数据库。列表显示下次启动时的状态。命令行每次运行都读取新设置，已经启动的服务要重启才生效。
 
@@ -204,17 +228,20 @@ omem peer list | remove <设备>                           # 已配对的设备�
 omem peer name [<名字>]                                  # 看或改本机在别的设备上显示的名字
 omem peer url <设备> <新地址>                             # 对方换了地址，不用重新配对
 omem peer commands [<设备>]                              # 那台能执行哪些远程命令
+omem peer acp <设备> <后端>                              # 通过标准输入输出连接配对设备上的 ACP 后端
 omem peer open <设备>                                    # 在本机浏览器免令牌打开对方网页（并按原端口号转发交办预览）
 omem link                                               # 打印带令牌的局域网访问链接
 omem peer call <设备> <命令> ['{"参数":…}']               # 在配对设备上执行白名单远程命令（如 update、logs、sql、sample-main-thread 等；sql 只读，最多 500 行、60 秒；sample-main-thread 看服务的主线程在忙什么）
 omem tool --peer <设备> <工具名> [参数…]                  # 用本机的 Agent 模型读写和整理配对设备上的知识库（mcp 同样支持 --peer）
 
 # 跨服务空间共享与单向数据拉取
-omem peer share <名字> --space 空间:query|sync[:内容]     # 向别人的 omem 服务开放指定空间（只检索或可同步）
+omem peer share <名字> --space shop:query               # 开放指定空间供另一台服务检索
+omem peer share <名字> --space shop:sync:wiki,doc        # 允许同步该空间的 Wiki 和文档
 omem peer subscribe <设备> <空间> [--sync]               # 订阅别人共享的空间（--sync 每半小时同步到本机只读镜像）
 omem peer subscriptions | sync [<id>]                   # 列出订阅；马上同步一次
 omem peer backup <设备> --to <目录> [--at 00:00]         # 定时把那台的数据备份到本机目录（--every 小时数、--now 马上、--remove 取消）
-omem peer pull <设备> [--only library,files] [--to <目录>] [--dry-run] [--prefer-remote] [--overwrite]
+omem peer pull <设备> [--only library,files] [--to <目录>] [--dry-run] [--prefer-remote]
+omem peer pull <设备> --to <目录> --overwrite             # 完整替换并备份，不能搭配 --only 或 --dry-run
 ```
 
 ### 在电脑上连接远程服务
