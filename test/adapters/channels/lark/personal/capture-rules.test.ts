@@ -14,6 +14,7 @@ import { captureForMember, pollMembers } from "../../../../../src/adapters/chann
 import { backfillTick, pollLark, requestBackfill } from "../../../../../src/adapters/channels/lark/lark-personal.ts";
 import * as mentions from "../../../../../src/adapters/channels/lark/messages/lark-mentions.ts";
 import * as watch from "../../../../../src/adapters/channels/lark/messages/lark-watch.ts";
+import { cursor } from "../../../../../src/adapters/channels/lark/personal/messages.ts";
 import { capturePolicyFor } from "../../../../../src/adapters/channels/lark/personal/chats.ts";
 import * as channelEvents from "../../../../../src/kernel/channels/events.ts";
 import { testApp, testLarkConfig } from "../../../../helpers.ts";
@@ -32,6 +33,7 @@ let asked: { who: string; chat: string; from: number; to: number }[];
 let events: Record<string, unknown>[];
 let commands: string[];
 let n: number;
+let pageSize: number;
 
 const say = (chat: string, sender: string, text: string, extra: Record<string, unknown> = {}) => {
   const id = `om_${++n}`;
@@ -60,6 +62,7 @@ beforeEach(async () => {
   cfg.capture = { ...cfg.capture, mode: "all", attachments: false, docs: false, calendar: false, minutes: false, backfill: { days: 0, policies: [], pagesPerMinute: 60, concurrency: 4 } };
   await run(app.db, "insert into kv(key, value) values('lark_bot_open_id', 'ou_omem')");
   await connect("ann", "小安");
+  pageSize = Infinity;
   [chats, messages, asked, events, commands, n] = [[], {}, [], [], [], 0];
   setLarkCliForTests(async (args, _cwd, who) => {
     commands.push(args.slice(0, 2).join(" "));
@@ -72,7 +75,10 @@ beforeEach(async () => {
       const chat = args[args.indexOf("--chat-id") + 1], time = (flag: string) => Date.parse(args[args.indexOf(flag) + 1]);
       asked.push({ who: who ?? "owner", chat, from: time("--start"), to: time("--end") });
       const said = (messages[chat] ?? []).filter((m) => Number(m.create_time) >= time("--start") - 1000 && Number(m.create_time) <= time("--end") + 1000);
-      return { data: { messages: args.includes("desc") ? [...said].reverse() : said, has_more: false } };
+      const from = args.includes("--page-token") ? Number(args[args.indexOf("--page-token") + 1]) : 0;
+      const end = from + pageSize;
+      const rows = args.includes("desc") ? [...said].reverse() : said;
+      return { data: { messages: rows.slice(from, end), has_more: end < rows.length, page_token: String(end) } };
     }
     if (args.includes("+messages-search")) return { data: { messages: Object.values(messages).flat().filter((m) => JSON.stringify(m.mentions ?? "").includes("ou_owner")), has_more: false } };
     if (args.includes("+messages-mget")) {
@@ -84,6 +90,31 @@ beforeEach(async () => {
   });
 });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); setLarkCliForTests(null); app.db.close(); });
+
+it.each(["owner", "ann"])("%s 的飞书采集在空轮后保留游标，同一毫秒跨页到达的消息只处理一次", async (user) => {
+  chats = [GROUP];
+  pageSize = 1;
+  const dispatched: string[] = [];
+  vi.spyOn(channelEvents, "emitChannelEvents").mockImplementation(async (_app, batch) => {
+    dispatched.push(...batch.flatMap((e) => e.message?.id ?? []));
+  });
+  const poll = async () => user === "owner" ? (await pollLark(app)).messages : captureForMember(app, user);
+  const position = async () => user === "owner" ? cursor(app, GROUP.chat_id)
+    : JSON.parse((await one<{ value: string }>(app.db, "select value from kv where key = ?", `lark_member_cursor:${user}:${GROUP.chat_id}`))!.value);
+  const time = Date.now() - 600_000;
+  const first = say(GROUP.chat_id, "小王", "接口已改", { create_time: String(time) });
+  expect(await poll()).toBe(1);
+  expect(await poll()).toBe(0);
+  expect(await poll()).toBe(0);
+  const second = say(GROUP.chat_id, "小林", "等联调", { create_time: String(time) });
+  expect(await poll()).toBe(1);
+  expect(await position()).toMatchObject({ lastTime: time, lastIds: [first, second] });
+  expect(await poll()).toBe(0);
+  const next = say(GROUP.chat_id, "小林", "已联调", { create_time: String(time + 1) });
+  expect(await poll()).toBe(1);
+  expect(await position()).toMatchObject({ lastTime: time + 1, lastIds: [next] });
+  if (user === "owner") expect(dispatched).toEqual([first, second, next]);
+});
 
 it("设“不收”的群不向飞书要它的消息；记下是哪个会话、哪条规则，不记内容", async () => {
   chats = [GROUP, DM];

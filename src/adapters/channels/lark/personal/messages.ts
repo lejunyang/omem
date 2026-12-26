@@ -38,14 +38,30 @@ export async function fetchMessages(args: string[], startMs: number, endMs: numb
 }
 
 // ---- cursors -------------------------------------------------------------------
-type Cursor = { key: string; lastTime: number; lastIds: string[] };
+export type MessageCursor = { lastTime: number; lastIds: string[] };
+type Cursor = MessageCursor & { key: string };
+
+/** A later page or poll can bring more messages in the same millisecond. Retain all their IDs until time advances. */
+export function advanceCursor(messages: LarkMessage[], prev: MessageCursor | null): MessageCursor {
+  let lastTime = prev?.lastTime;
+  const ids = new Set(prev?.lastIds);
+  for (const m of messages) {
+    const time = timeMs(m.create_time);
+    if (lastTime === undefined || time > lastTime) {
+      lastTime = time;
+      ids.clear();
+    }
+    if (time === lastTime) ids.add(m.message_id);
+  }
+  return { lastTime: lastTime ?? Date.now(), lastIds: [...ids] };
+}
+
 export async function cursor(app: App, key: string): Promise<Cursor | null> {
   const r = await one<{ last_time: number; last_ids: string }>(app.db, "select last_time, last_ids from lark_cursors where chat_id = ?", key);
   return r ? { key, lastTime: r.last_time, lastIds: json(r.last_ids, []) } : null;
 }
 export async function saveCursor(app: App, key: string, name: string, mode: string, messages: LarkMessage[], prev: Cursor | null, extra: { kind?: string; muted?: boolean; involved?: boolean; oldestMs?: number } = {}) {
-  const last = messages.length ? Math.max(...messages.map((m) => timeMs(m.create_time))) : (prev?.lastTime ?? Date.now());
-  const ids = messages.filter((m) => timeMs(m.create_time) === last).map((m) => m.message_id);
+  const { lastTime, lastIds } = advanceCursor(messages, prev);
   await run(
     app.db,
     `insert into lark_cursors(chat_id,name,chat_mode,last_time,last_ids,updated_at,kind,muted,involved,oldest_ms) values(?,?,?,?,?,?,?,?,?,?)
@@ -56,8 +72,8 @@ export async function saveCursor(app: App, key: string, name: string, mode: stri
     key,
     name,
     mode,
-    last,
-    JSON.stringify(ids.length ? ids : (prev?.lastIds ?? [])),
+    lastTime,
+    JSON.stringify(lastIds),
     now(),
     extra.kind ?? "",
     extra.muted ? 1 : 0,
@@ -75,9 +91,13 @@ async function liveOldest(app: App, chatId: string): Promise<number> {
   return src ? Date.parse(src.captured_at) - lookback : (c?.last_time ?? Date.now() - lookback);
 }
 /** Messages after the cursor (the boundary millisecond is shared, so ids seen there are skipped). */
-export function newer(messages: LarkMessage[], c: Cursor | null) {
+export function newer(messages: LarkMessage[], c: MessageCursor | null) {
   if (!c) return messages;
-  return messages.filter((m) => timeMs(m.create_time) > c.lastTime || (timeMs(m.create_time) === c.lastTime && !c.lastIds.includes(m.message_id)));
+  const seen = new Set(c.lastIds);
+  return messages.filter((m) => {
+    const time = timeMs(m.create_time);
+    return time > c.lastTime || (time === c.lastTime && !seen.has(m.message_id));
+  });
 }
 
 // ---- per-message extras ----------------------------------------------------------
