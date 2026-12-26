@@ -256,19 +256,30 @@ export function commandError(output: string, exit: number, frame = resultFrame(o
 
 /** Read at most the diagnostic tail, not an entire base64-encoded capture. A UTF-16
  * code unit needs at most three UTF-8 bytes (four base64 characters). */
-export function stderrTail(encoded: string) {
+export function commandStreamTail(encoded: string) {
   return Buffer.from(encoded.slice(-4 * (COMMAND_OUTPUT_LIMIT + 1)), "base64").toString().slice(-COMMAND_OUTPUT_LIMIT);
 }
 
-/** The streams may interleave or join without a newline. Independent stderr can
- * veto a loan or a report, never establish a new resource denial by itself. */
-export function executionError(call: { output: string; code: number; stderr?: string }, frame?: Obj) {
+/** Either stream can veto a retry. The two streams can also independently confirm
+ * the same refusal when a missing newline made the combined result unreadable. */
+export function executionError(call: { output: string; code: number; stdout?: string; stderr?: string }, frame?: Obj) {
   const combined = commandError(call.output, call.code, frame);
   if (!call.code || !call.stderr || combined?.definitive && combined.reason === "failed") return combined;
-  const stderr = stderrTail(call.stderr);
+  const stderr = commandStreamTail(call.stderr);
   if (stderr === call.output) return combined;
   const diagnostic = commandError(stderr, call.code);
-  if (!diagnostic?.definitive) return combined;
-  if (diagnostic.reason === "failed") return diagnostic;
+  if (diagnostic?.definitive && diagnostic.reason === "failed") return diagnostic;
+  const stdout = call.stdout && commandStreamTail(call.stdout);
+  const primary = stdout ? commandError(stdout, call.code) : undefined;
+  if (primary?.definitive && primary.reason === "failed") return primary;
+  if (diagnostic?.reason !== "denied") return combined;
+  if (stdout && call.output.length < COMMAND_OUTPUT_LIMIT) {
+    const errorFirst = call.output === stderr + stdout;
+    // Never synthesize a refusal from a truncated, interleaved or unrelated pair.
+    if (primary?.reason === "denied" && (errorFirst || call.output === stdout + stderr))
+      return combined?.applyUrl ? combined : primary;
+    // A leading diagnostic joined directly to a result is not a terminal error.
+    if (errorFirst && !stderr.endsWith("\n")) return failed(true);
+  }
   return combined?.reason === "denied" ? combined : failed(true);
 }

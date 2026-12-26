@@ -506,6 +506,43 @@ it("前台转来补充后复查旧拒绝，出借仍核对完整命令", async (
   expect(await listAsks(app, {})).toHaveLength(0);
 });
 
+it.skipIf(!linuxSandbox).each(["刚被拒绝", "收到补充", "旧拒绝", "普通拒绝", "未知错误", "成员成功", "仅有提示",
+  "收回共享", "登录失效", "本人禁止", "本人需批准", "复查中撤回", "复查仍拒绝"])(
+  "只读回调只复查已共享本人的旧拒绝，仍要验证本次查询（%s）", async mode => {
+    const { setRunOutput } = await import("../../../../src/kernel/agent/run/runs.ts");
+    const argv = ["inspect", "--project", "sample"];
+    app.config.credentials.ownerFallback = true;
+    readOnlyCall.mockReturnValue(true);
+    await hold("reader", "self");
+    const dir = join(accountHome(app, "reader"), ".sample");
+    mkdirSync(dir, { recursive: true });
+    if (mode === "普通拒绝" || mode === "未知错误") writeFileSync(join(dir, "fixture-unknown"), mode === "普通拒绝" ? "Error: Access denied" : "unrecognized failure");
+    else if (mode !== "成员成功") writeFileSync(join(dir, "fixture-denied"), "");
+    await recordAccess(app, kind, resource, "owner", false, runId);
+    if (mode === "收到补充") await setRunOutput(app, runId, { accessRecheckAt: Date.now() + 1 });
+    else if (mode !== "刚被拒绝") await run(app.db, "update credential_access set observed_at=?", new Date(Date.now() - 3600_000).toISOString());
+    if (mode === "收回共享") await setCredentialSharing(app, "owner", kind, { scope: "self" });
+    if (mode === "登录失效") {
+      check.mockResolvedValue({ state: "missing" });
+      await checkCredential(app, "owner", kind);
+    }
+    if (mode === "本人禁止" || mode === "本人需批准") app.config.security.operationRules.push({ id: "holder-rule", revision: 1, enabled: true,
+      action: mode === "本人禁止" ? "deny" : "approve", scope: { members: ["owner"] }, match: { kind: "command", executable: name } });
+    verify.mockImplementation(async (_ctx, req) => {
+      if (mode === "复查中撤回") await setCredentialSharing(app, "owner", kind, { scope: "self" });
+      if (mode === "复查仍拒绝") return { allowed: false };
+      return { allowed: true, verifiedRead: req.command && mode !== "仅有提示" ? true : undefined };
+    });
+    const result = await gate(argv);
+    const borrowed = mode === "收到补充" || mode === "旧拒绝" || mode === "普通拒绝" || mode === "未知错误";
+    const checks = borrowed || mode === "仅有提示" ? [undefined, { name, args: argv }]
+      : mode === "复查中撤回" || mode === "复查仍拒绝" ? [undefined] : [];
+    expect(verify.mock.calls.map(([ctx, req]) => [ctx.userId, req.user, req.resource, req.command]))
+      .toEqual(checks.map(command => ["owner", "owner", resource, command]));
+    expect(result.execution.code).toBe(borrowed || mode === "成员成功" ? 0 : 7);
+    expect(await listAsks(app, {})).toHaveLength(0);
+  });
+
 it("旧拒绝并发复查只查一次，查询期间的新拒绝优先", async () => {
   const { recheckDenied } = await import("../../../../src/kernel/agent/credentials/credential-access.ts");
   const { credentialMethod } = await import("../../../../src/kernel/agent/credentials/credential-registry.ts");
