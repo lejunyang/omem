@@ -73,7 +73,7 @@ it("规则不用本人登录的那个后端：本人的不起，没登录的成�
   expect(await policyReason(scope, login)).toContain("不用 login:" + login.id);
 });
 
-it("规则让这类任务先用本人的账号：后端定了只能用自己的也借，占满时等空位，额度用完再用成员自己的；别的类别不借，收回就不再借", async () => {
+it("规则让这类任务先用本人的账号：后端定了只能用自己的也借，占满时等空位，额度用完再用成员自己的，自己也没登录就当场说没有 AI 能用；别的类别不借，收回就不再借", async () => {
   const codex = agentProfileSchema.parse({ id: "codex", command: process.execPath, transport: "acp", model: "local" });
   app.config.agents.profiles = [login, codex];
   await ensureAccountHome(app, member, accountEntry(app, codex.id)!);
@@ -124,4 +124,11 @@ it("规则让这类任务先用本人的账号：后端定了只能用自己的�
 
   await used(100);
   expect(await payer()).toBe(member);
+  await createUser(app, { id: "zhao", name: "小赵" });
+  // 默认的那个后端还能用，可是规则写了“只用这些”，或者点名不用它：都不换过去。
+  for (const policy of [rule(true), policySchema.parse({ classes: { writing: { use: ["ai:" + codex.id], deny: ["ai:" + login.id], order: "fixed", lend: true } } })]) {
+    app.config.agents.policy = policy;
+    const none = await createRun(app, { kind: "wiki-write", userId: "zhao", spaceId: personalSpaceId("zhao"), title: "写一页" });
+    await expect(runRole(app, { role: "wiki-writer", runId: none.id, spaceId: none.spaceId!, task: "写一页" })).rejects.toThrow(/^成员没有能用的 AI：/);
+  }
 }, 20_000);
