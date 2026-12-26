@@ -27,7 +27,7 @@ const keyOf = (c: DecisionChoice) => (c.provider === LOCAL.provider ? "local" : 
 const LOOPBACK = /^(localhost|127\.0\.0\.1|\[::1\]|.*\.localhost)$/;
 const place = (url: string) => { const u = new URL(url); return LOOPBACK.test(u.hostname) ? "这台机器上，不发出去" : u.host; };
 async function goesTo(app: App, c: DecisionChoice): Promise<string> {
-  if (c.provider === LOCAL.provider) return `本机模型（${app.config.guard.url ? place(app.config.guard.url) : "这台机器上，不发出去"}）`;
+  if (c.provider === LOCAL.provider) return "本机模型（这台机器上，不发出去）";
   const p = app.config.ai.providers.find((x) => x.id === c.provider), url = p && (p.kind === "ark" ? arkDecisionUrl(p) : baseOf(p));
   return `${(await decisionStatus(app.config, c, app.home, true)).detail}${url ? `（${place(url)}）` : ""}`;
 }
@@ -39,8 +39,8 @@ async function named(app: App): Promise<DecisionChoice[]> {
   return [...new Map(await seqMap(all, async (c) => { const { provider, model } = await decisionStatus(app.config, c, app.home, true); return [keyOf({ provider, model }), { provider, model }]; })).values()];
 }
 /** What may be asked when nothing is picked: the tiers its task goes by, else each of the list. */
-function followed(app: App): DecisionChoice[] {
-  const { tiers = {}, routes } = app.config.ai.decision, route = routes?.[TASK];
+function followed(app: App, task: string): DecisionChoice[] {
+  const { tiers = {}, routes } = app.config.ai.decision, route = routes?.[task];
   return route ? route.flatMap((name) => [...tiers[name].models, ...tiers[name].shadow ?? []]) : decisionChoices(app.config);
 }
 
@@ -48,10 +48,10 @@ const one = async (app: App, pick: DecisionChoice): Promise<Judge> => {
   const s = await decisionStatus(app.config, pick, app.home, true);
   return { key: keyOf(pick), label: pick.provider === LOCAL.provider ? "只用本机模型" : s.detail, goes: [await goesTo(app, pick)], ready: s.ready, pick };
 };
-/** Everything the owner can choose from. */
-export async function judges(app: App): Promise<Judge[]> {
-  const goes = [...new Set(await seqMap(followed(app), (c) => goesTo(app, c)))];
-  return [{ key: FOLLOW, label: "跟随 omem 的决策模型", goes, ready: await decisionReady(app, TASK) }, ...await seqMap((await named(app)).filter((c) => c.provider !== LOCAL.provider), (c) => one(app, c)), await one(app, LOCAL)];
+/** Everything the owner can choose from, for the one-sentence rules or another task that is judged. */
+export async function judges(app: App, task = TASK): Promise<Judge[]> {
+  const goes = [...new Set(await seqMap(followed(app, task), (c) => goesTo(app, c)))];
+  return [{ key: FOLLOW, label: "跟随 omem 的决策模型", goes, ready: await decisionReady(app, task) }, ...await seqMap((await named(app)).filter((c) => c.provider !== LOCAL.provider), (c) => one(app, c)), await one(app, LOCAL)];
 }
 /** What the owner leaves to everyone, his own choice first. The one on this machine is always within it. */
 export async function allowed(app: App): Promise<Judge[]> {

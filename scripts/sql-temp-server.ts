@@ -69,7 +69,7 @@ export function ownServer(dir: string, command: Shutdown, env: NodeJS.ProcessEnv
     signals.forEach((signal, n) => process.off(signal, handlers[n]));
     for (const child of children) child.kill("SIGTERM");
     const pid = join(dir, command.pid);
-    if (existsSync(pid)) execFileSync(command.exe, command.args, { stdio: "pipe", timeout: 20000, windowsHide: true });
+    if (existsSync(pid)) execFileSync(command.exe, command.args, { stdio: "pipe", timeout: 20000, windowsHide: true, env });
     return remove(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
   if (process.platform === "win32") {
