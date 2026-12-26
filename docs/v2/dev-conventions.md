@@ -72,4 +72,5 @@
 - 改检索后用 `scripts/eval-retrieval.ts` 在公开数据（如 T2Retrieval 子集）上对比 nDCG@10，报告实际数字和对照组，不要用少量自选问题代替；规模相关改动用 `scripts/bench-scale.ts`。
 - 改角色说明或工具后，用真实 Agent（Codex gpt-6.1-sol/luna 低 effort，或 Claude Code）跑一两个真实问题检查行为；不要为了验证批量生成知识。
 - 每个完整功能切片通过检查后提交；不 push，除非用户要求。
-- npm 上的包是 `@omem-ai/app`（根目录）、`@omem-ai/plugin-sdk` 和 `@omem-ai/cli`（`packages/cli`，只连远程的轻量命令行）；提交信息带 `[publish]` 推到 main 时由 `.github/workflows/publish.yml` 发布版本号没发过的包。不要自己加 `[publish]` 或改版本号，除非用户要求；改了 `package.json` 的 `files` 后用 `npm pack --dry-run` 看一遍包里的文件。
+- npm 上的包是 `@omem-ai/app`（根目录）、`@omem-ai/plugin-sdk` 和 `@omem-ai/cli`（`packages/cli`，只连远程的轻量命令行）。提交信息带 `[publish]` 推到 main 时由 `.github/workflows/publish.yml` 发布版本号没发过的包。不要自己加 `[publish]` 或改版本号，除非用户要求。
+  - 改了 `package.json` 的 `files` 后，在对应包里构建，再用 `npm pack --dry-run` 核对文件。主应用可用 `npm pack --dry-run --json | node scripts/restructure/check-package.ts` 查缺项，包括网页入口、插件资源、角色说明和数据库基线。
