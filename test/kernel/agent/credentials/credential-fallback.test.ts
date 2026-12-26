@@ -1,4 +1,4 @@
-import { name, kind, args, resource, app, server, token, runId, ownerHome, drop, linuxSandbox, check, verify, hold, gate, wrapper, setDrop } from "./execution-fixture.ts";
+import { name, kind, args, resource, app, server, token, runId, ownerHome, drop, linuxSandbox, check, verify, hold, gate, wrapper, setDrop, registerFixture } from "./execution-fixture.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -22,7 +22,7 @@ function ownerFailure(text: string) {
 }
 async function unknownOutcome(text = unknownText, argv = args, code = 9, auth = token) {
   return (await server.inject({ method: "POST", url: "/api/credentials/outcome", headers: { authorization: "Bearer " + auth },
-    payload: { command: name, args: argv, code, output: "member preview\n" + text + "\n", stdout: Buffer.from("member preview\n").toString("base64"),
+    payload: { command: name, args: argv, cwd: app.home, code, output: "member preview\n" + text + "\n", stdout: Buffer.from("member preview\n").toString("base64"),
       stderr: Buffer.from(text + "\n").toString("base64") } })).json();
 }
 async function readyUnknown() {
@@ -33,11 +33,18 @@ async function readyUnknown() {
 
 it.skipIf(!linuxSandbox)("直接执行的认不出失败：本人成功后交回本人结果并学到；下次已认出，只执行本人那一次", async () => {
   await readyUnknown();
+  drop();
+  const directories: string[] = [];
+  await registerFixture(undefined, call => { directories.push(call.cwd); return null; });
   const dir = join(accountHome(app, "reader"), ".sample");
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "fixture-unknown"), unknownText);
   const first = await gate();
   expect(first.execution.code).toBe(0);
+  expect(directories.length).toBeGreaterThanOrEqual(3);
+  expect([...new Set(directories)]).toEqual([app.home]);
+  expect(executedCommands(runId, name, args).map(e => [e.holder, e.cwd])).toEqual([["owner", app.home], ["reader", app.home]]);
+  expect(JSON.parse(Buffer.from(first.execution.stdout, "base64").toString()).cwd).not.toBe(app.home);
   expect(first.notice).toContain("原因没认出来");
   expect(verify).toHaveBeenCalledWith(expect.objectContaining({ userId: "owner" }), { command: { name, args }, resource, user: "owner" });
   expect(await examples()).toMatchObject([{ kind: "denied", evidence: "本人的登录原样重跑成功" }]);
@@ -76,13 +83,43 @@ it("垫片结果上报：认不出的失败回闸门用本人成功的结果取�
 it.each([unknownText.replace("123", "987"), "the backend is temporarily unavailable"])("本人也失败：保留成员的原始输出，只有不同失败才补说明（%s）", async text => {
   await readyUnknown(); ownerFailure(text);
   expect(await unknownOutcome()).toMatchObject({ retryUnknown: true });
+  const original = executedCommands(runId, name, args)[0];
   const out = await gate(args, { retryUnknown: true });
   expect(out.execution).toEqual({ code: 9, stdout: Buffer.from("member preview\n").toString("base64"), stderr: Buffer.from(unknownText + "\n").toString("base64") });
   expect(!!out.notice).toBe(text !== unknownText.replace("123", "987"));
   if (out.notice) expect(out.notice).toContain("也没查到");
-  expect(executedCommands(runId, name, args)[0].holder).toBe("reader");
+  expect(executedCommands(runId, name, args)).toEqual([original]);
+  expect(executedCommands(runId, name, args)[0]).toBe(original);
   expect(await examples()).toHaveLength(0);
   expect((await credentialHold(app, "reader", kind)).state).toBe("logged-in");
+});
+
+it("原命令已经成功，等待中的旧失败不得再占用兜底登录", async () => {
+  await readyUnknown();
+  expect(await unknownOutcome()).toMatchObject({ retryUnknown: true });
+  const prior = executedCommands(runId, name, args)[0];
+  verify.mockImplementationOnce(async () => {
+    await unknownOutcome("ok", args, 0);
+    return { allowed: true, verifiedRead: true };
+  });
+  const out = await gate(args, { retryUnknown: true });
+  expect(out.execution.code).toBe(9);
+  expect(verify).toHaveBeenCalledOnce();
+  expect(await fallbackAudits()).toEqual([]);
+  expect(executedCommands(runId, name, args)).toMatchObject([{ holder: "reader", code: 0 }, prior]);
+  expect((await gate(args, { retryUnknown: true })).decision).toBe("deny");
+});
+
+it("垫片重查不能换工作目录，已报告的失败不能再兜底", async () => {
+  await readyUnknown();
+  for (const change of ["cwd", "reported"] as const) {
+    expect(await unknownOutcome()).toMatchObject({ retryUnknown: true });
+    if (change === "reported") executedCommands(runId, name, args)[0]!.reported = true;
+    const out = await gate(args, { retryUnknown: true, cwd: change === "cwd" ? ownerHome : app.home });
+    expect(out.execution.code).toBe(9);
+  }
+  expect(verify).not.toHaveBeenCalled();
+  expect(await fallbackAudits()).toEqual([]);
 });
 
 it.each(["unknown option --bad", "unknown command inspect", "unknown flag --bad", "usage: acme show", "missing required parameter", "required option --id", "invalid argument project", "未知命令", "未知选项", "缺少参数"])("用法错误直接交回，不重跑：%s", async text => {
@@ -213,6 +250,23 @@ it("本人退出码零但插件认成拒绝时保留成员失败，不学", asyn
   const receipts = await all<{data: string}>(app.db, "select data from run_events where run_id=? and data like '%credential-loan-result%'", runId);
   expect(receipts.map(e => JSON.parse(e.data).loan)).toMatchObject([{ route: "unknown", result: "denied", code: 0 }]);
   expect(await examples()).toHaveLength(0);
+});
+
+it("兜底结果判定期间发起人已成功，迟到的失败不覆盖新结果", async () => {
+  await readyUnknown(); drop();
+  setDrop(await registerCredential("fixture", { id: "account", name: "示例账号", login: async () => ({ user: "demo" }), check,
+    provides: { commands: [{ name, readOnly: [{ subcommand: ["show"] }], outcome: async call => {
+      if (call.holder !== "owner") return null;
+      await unknownOutcome("ok", args, 0);
+      return { reason: "denied" };
+    } }] } }, () => ({}), app));
+  expect(await unknownOutcome()).toMatchObject({ retryUnknown: true });
+  const original = executedCommands(runId, name, args)[0];
+  const out = await gate(args, { retryUnknown: true });
+  expect(out.execution.code).toBe(9);
+  expect(executedCommands(runId, name, args)).toMatchObject([{ holder: "reader", code: 0 }, original]);
+  expect(await fallbackAudits()).toHaveLength(1);
+  expect(await examples()).toEqual([]);
 });
 
 it.skipIf(!linuxSandbox).each([undefined, unknownText, "backend service unavailable"])("执行器垫片上报未知失败，宿主成功替换或保留原始失败（%s）", async ownerProblem => {

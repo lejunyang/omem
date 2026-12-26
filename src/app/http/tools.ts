@@ -278,9 +278,11 @@ export function registerToolRoutes(server: FastifyInstance, app: App) {
       const token = bearer(req), controller = new AbortController(), cancel = () => controller.abort();
       const unsubscribe = onToolTokenRevoked(token, cancel);
       s.once("close", cancel);
-      const live = async () => !controller.signal.aborted && !s.destroyed && (await toolContextForToken(app, token))?.runId === runId && runAs.actingAs(runId) === member;
+      const { operationRules, commandRules } = app.config.security;
+      const live = async () => !controller.signal.aborted && !s.destroyed && (await toolContextForToken(app, token))?.runId === runId && runAs.actingAs(runId) === member &&
+        operationRules === app.config.security.operationRules && commandRules === app.config.security.commandRules;
       try {
-        return await memberExecution({ ...ctx, runId }, entry, b.args, member, ruleId, live, controller.signal, () => runAs.consented(app, ruleId, member));
+        return await memberExecution({ ...ctx, runId, commandCwd: b.cwd }, entry, b.args, member, ruleId, live, controller.signal, () => runAs.consented(app, ruleId, member));
       } finally { s.off("close", cancel); unsubscribe(); }
     }
     if (registered && (member || (!entry && !sameCommandIdentity(ctx))))
@@ -351,11 +353,11 @@ export function registerToolRoutes(server: FastifyInstance, app: App) {
     const call = q(outcomeSchema, req.body), requester = beneficiaryFor(ctx);
     // Run by the backend itself between turns: its failure says nothing about anyone's login.
     if (outsideCommandTurn(ctx)) return {};
-    const result = await credentialOutcome(app, requester, ctx.runId, call);
+    const { executionId, ...result } = await credentialOutcome(app, requester, ctx.runId, call);
     const unknownEntry = credentialCommand(call.command, call.args);
     if (unknownEntry && await prepareUnknownRetry({ ...ctx, runId: ctx.runId }, unknownEntry, call.args,
       { execution: { code: call.code, stdout: call.stdout ?? "", stderr: call.stderr ?? Buffer.from(call.output).toString("base64") },
-        output: call.output, unrecognized: result.unrecognized })) return { ...result, retryUnknown: true };
+        output: call.output, executionId })) return { ...result, retryUnknown: true };
     if (result.reason !== "denied" || app.config.credentials.lending === "off" || (await import("../../loops/rules/run-as.ts")).actingAs(ctx.runId)) return result;
     const entry = credentialCommand(call.command, call.args);
     if (!entry || !await lendResource(ctx, entry, call.args, call.cwd)) return result;

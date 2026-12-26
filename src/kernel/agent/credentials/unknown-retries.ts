@@ -1,4 +1,5 @@
 import type { App } from "../../../core/app.ts";
+import { executedCommands } from "../commands/command-record.ts";
 import { digest } from "../commands/operation-policy.ts";
 import { getRun } from "../run/runs.ts";
 import type { Entry, Execution } from "./process.ts";
@@ -6,7 +7,13 @@ import type { Entry, Execution } from "./process.ts";
 // The owner-login retries of unrecognized member command failures, kept per run (credential-execution.ts).
 /** Bad arguments in a loop must not flood the owner's login with retries. */
 export const UNKNOWN_FALLBACK_LIMIT = 5;
-export type UnknownFailure = { execution: Execution; output: string; unrecognized?: boolean };
+export type UnknownFailure = { execution: Execution; output: string; executionId?: string };
+export function currentFailure(runId: string, requester: string, entry: Entry, args: string[], own: UnknownFailure) {
+  if (!own.executionId) return;
+  const last = executedCommands(runId, entry.command.name, args)[0];
+  if (last?.executionId === own.executionId && last.holder === requester && last.plugin === entry.method.kind &&
+      last.reason === "failed" && !last.reported && !last.loginBlocked && !last.onBehalf) return last;
+}
 type UnknownRetries = { tried: Set<string>; pending: Map<string, UnknownFailure> };
 const unknownRetries = new WeakMap<App, Map<string, UnknownRetries>>();
 export const retryKey = (entry: Entry, args: string[]) => `${entry.method.kind}\n${entry.command.name}\n${digest(args)}`;

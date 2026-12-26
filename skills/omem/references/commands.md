@@ -33,7 +33,7 @@
 | `sandbox` | 被 omem 的沙箱挡住：路径读写不了、连不上某个地址、程序运行不了 | `target`：被挡住的路径（绝对路径或 `~/` 开头）、网络地址或程序名；路径要写 `access`（`read` / `write`，默认读） |
 | `missing_tool` | 找不到程序（command not found） | `target`：找不到的程序名，默认就是 `command` |
 
-填 `command` 和本次失败提示里的 `execution_id`，省略 `args`。没有编号时才用原来的 `args` 数组，不带 shell 引号。用 `why` 简短说明依据，不要抄令牌或整段输出。
+填 `command` 和本次失败提示里的 `execution_id`，省略 `args`。没有编号时才用原来的 `args` 数组，不带 shell 引号。用 `why` 简短说明依据，不要抄令牌或整段输出。相同命令和参数已有更新结果时，以最新结果为准，不要报告旧编号。
 
 ## omem 怎么处理
 
