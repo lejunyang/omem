@@ -35,7 +35,8 @@ it("交回去改几处的写作不收整页，改完只让核对看改过的那�
   setRunOutput(app, id, { draft: { slug: "refund", ...got } });
   pageSent(app, id, "refund", now, { edits: [{ old: "2. 审批", new: "2. 主管审批" }] });
   expect(String(getRun(app, id).output.checkOnly)).toMatch(/5000 元[\s\S]*主管审批/);
-  // 顺手写别的页，不受这个限制。
+  // 顺手写别的页，或这一页已经被删了，不受这个限制。
+  expect(pageSent(app, writer(true), "refund", () => null, { title: "退款", summary: "s", body: "重新写" }).body).toBe("重新写");
   expect(pageSent(app, id, "refund-faq", () => null, { title: "问答", summary: "s", body: "新页" }).body).toBe("新页");
 });
 
