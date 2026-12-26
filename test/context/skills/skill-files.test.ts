@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { deleteSkillFile, listSkillFiles, readSkill, readSkillFile, saveSkill, saveSkillFile } from "../../../src/kernel/agent/prompt/specs.ts";
+import { deleteSkillFile, listSkillFiles, readAgentSpec, readSkill, readSkillFile, saveAgentSpec, saveSkill, saveSkillFile } from "../../../src/kernel/agent/prompt/specs.ts";
 import { callTool } from "../../../src/agents/tools.ts";
 import { syncModules } from "../../../src/kernel/modules/host.ts";
 import { startServer } from "../../../src/app/http/server.ts";
@@ -53,6 +53,18 @@ describe("skill directory editor", () => {
       expect((await save({ agent: "no-such-profile", attach: false, files: { "references/one.md": "改动" } })).isError).toBe(false);
       expect(readSkillFile(app, name, "references/one.md")).toBe("改动");
     } finally { syncModules({}); app.db.close(); }
+  });
+
+  it("给本人写的长档案挂技能时保留正文，助手仍不能改成长篇说明", async () => {
+    const app = await testApp();
+    const ctx = { app, userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: new Set(["save_skill"]), actor: "agent" as const };
+    const name = "sample-reader";
+    const original = saveAgentSpec(app, { name, description: "核对材料", prompt: "核对原文。".repeat(801), fullAccess: true, status: "draft" }, "user");
+    const result = await callTool(ctx, "save_skill", { name: "sample-skill", description: "列出出处", body: "写清材料名和行号", agent: name });
+    expect(result.isError, result.text).toBe(false);
+    expect(readSkill(app, "sample-skill").body).toBe("写清材料名和行号");
+    expect(() => saveAgentSpec(app, { name, prompt: original.prompt + "再核对一次。" }, "agent")).toThrow("档案正文");
+    expect(readAgentSpec(app, name)).toEqual({ ...original, skills: ["sample-skill"] });
   });
 
   it("rejects traversal, links, non-text and large files without changing external files", async () => {

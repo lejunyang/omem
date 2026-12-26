@@ -194,7 +194,7 @@ export function saveAgentSpec(app: App, input: Omit<Partial<z.input<typeof agent
   // The spec is identity only. Agents used to dump a whole investigation into the prompt.
   // Skills (reusable procedure) and scope=agent memories (preferences/experience) are the
   // right place; catch the obvious case and redirect rather than silently bloating the spec.
-  if (actor === "agent" && body.length > 4000) {
+  if (actor === "agent" && body.length > 4000 && body !== prev?.prompt) {
     throw new HttpError(
       422,
       "档案正文只写稳定的职责和工作原则（建议几百字以内）。可复用的步骤请用 save_skill，偏好、风格和这次的结论用 remember（scope=agent）；确需保留长篇身份说明时，请本人在网页里直接编辑。",
