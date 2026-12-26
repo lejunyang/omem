@@ -281,15 +281,15 @@ async function scan<T extends { rowid: number }>(app: App, clock: Clock, sql: st
  * was last judged with. A change of spaces or rules queues everything kept, last in line (the first
  * check only records the state).
  */
-export async function collectRecheck(app: App, clock: Clock = freeClock()) {
+export async function collectRecheck(app: App, clock: Clock = freeClock(), defer?: Set<string>) {
   const homes = await homeSpaces(app);
   const counts = { citedByPage: 0, cited: 0, knowledgeBase: 0, siblings: 0, context: 0 };
   if (!homes.length || !(await businessSpaces(app)).length) return counts;
   const homeSet = new Set(homes);
   clock.progress("收集旁证", 0, 0);
   // Kept sources: the only ones that can be queued.
-  const kept = await all<{ id: string; space_id: string; p: string | null; kb: string | null }>(app.db,
-    `select s.id, s.space_id, json_extract(s.meta, '$.wikiParentNodeToken') p, json_extract(s.meta, '$.wikiSpaceId') kb from sources s where ${eligibleSql(homes)}`, ...homes);
+  const kept = await all<{ id: string; space_id: string; kind: string; chat: string | null; p: string | null; kb: string | null }>(app.db,
+    `select s.id, s.space_id, s.kind, json_extract(s.meta, '$.chatId') chat, json_extract(s.meta, '$.wikiParentNodeToken') p, json_extract(s.meta, '$.wikiSpaceId') kb from sources s where ${eligibleSql(homes)}`, ...homes);
   await clock.tick();
   const keptIds = new Set(kept.map((k) => k.id));
   const alias = new Map((await all<{ alias_id: string; source_id: string }>(app.db, "select alias_id, source_id from source_aliases")).map((a) => [a.alias_id, a.source_id]));
@@ -322,6 +322,13 @@ export async function collectRecheck(app: App, clock: Clock = freeClock()) {
     if (!homeSet.has(r.space_id)) (folders.get(r.p) ?? folders.set(r.p, new Set()).get(r.p)!).add(r.space_id);
   }
   const kbs = new Map((await all<{ id: string; target_space: string }>(app.db, "select id, target_space from wiki_spaces where status = 'mapped' and target_space is not null")).map((k) => [k.id, k.target_space]));
+  // 超过当晚额度后，只有规则和会话、知识库、目录的绑定还会改变归属。
+  if (defer && !(await listArchiveRules(app)).some(r => r.enabled)) {
+    const dirs = new Set((await all<{ wiki_space_id: string }>(app.db, "select distinct wiki_space_id from wiki_node_homes")).map(r => r.wiki_space_id));
+    for (const k of kept) {
+      if (!k.chat && (k.kind !== "doc" || !k.kb || (!kbs.has(k.kb) && !dirs.has(k.kb)))) defer.add(k.id);
+    }
+  }
   const judged = new Map((await all<{ source_id: string; fingerprint: string }>(app.db, "select source_id, fingerprint from archive_evidence")).map((r) => [r.source_id, r.fingerprint]));
   const queued = new Set((await all<{ source_id: string }>(app.db, "select source_id from archive_recheck")).map((r) => r.source_id));
   await clock.tick();
@@ -476,25 +483,22 @@ async function runSweep(app: App, opts: { budget?: number; maxMs?: number }): Pr
     await clock.tick();
     if (!n) break;
   }
-  const found = clock.over() ? { citedByPage: 0, cited: 0, knowledgeBase: 0, siblings: 0, context: 0 } : await collectRecheck(app, clock);
+  const defer = new Set<string>();
+  const found = clock.over() ? { citedByPage: 0, cited: 0, knowledgeBase: 0, siblings: 0, context: 0 } : await collectRecheck(app, clock, defer);
   let byRule = 0;
   const chosen: { id: string; space: string; reason: string }[] = [];
-  // 过了判断额度还要按规则和绑定归档。没有规则时，只查能把文档带往别处的知识库和会话。
-  const rules = (await listArchiveRules(app)).some(r => r.enabled);
-  const mapped = new Set((await all<{ id: string }>(app.db,
-    "select id from wiki_spaces where status='mapped' union select wiki_space_id id from wiki_node_homes")).map(r => r.id));
   const rows = await all<{ source_id: string; reason: string }>(app.db, "select source_id, reason from archive_recheck order by priority, queued_at limit 1000");
   let i = 0;
   for (const q of rows) {
     if (clock.over()) break;
     await save("交给归档判断", ++i, rows.length);
     await clock.tick();
+    if (chosen.length >= budget && defer.has(q.source_id)) continue;
     if (!await isEligible(app, q.source_id)) {
       await run(app.db, "delete from archive_recheck where source_id = ?", q.source_id);
       continue;
     }
     const s = await getSource(app, q.source_id);
-    if (chosen.length >= budget && !rules && !s.meta.chatId && (s.kind !== "doc" || !mapped.has(String(s.meta.wikiSpaceId)))) continue;
     const p = await prepareArchive(app, { ...s, text: await sourceText(app, s.id), archive: true });
     if (p && (p.mode === "rule" || p.mode === "binding") && p.input.spaceId !== s.spaceId) {
       try {
