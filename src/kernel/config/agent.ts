@@ -160,7 +160,7 @@ export const agentProfileSchema = z.object({
 export type AgentProfile = z.infer<typeof agentProfileSchema>;
 
 export const sandboxPaths = z.array(z.string().trim().min(1).max(1024)).max(32);
-const sandboxRunKinds = z.array(z.string().trim().min(1).max(100)).max(64);
+const sandboxRunKinds = z.array(z.string().trim().min(1).max(100)).max(256);
 export const ownSandboxSchema = z.object({
   mode: z.enum(["off", "prefer", "require"]).default("off"),
   writable: sandboxPaths.default([]),

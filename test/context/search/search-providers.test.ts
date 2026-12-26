@@ -46,9 +46,9 @@ it("按调用人和空间回读 id，融合重复命中，忽略受限、越界�
   const hidden = await doc("team", "受限材料");
   const other = await doc("personal", "私有资料");
   await setVisibility(app, hidden, "restricted");
-  const chunk = String(app.db.prepare("select id from chunks where source_id=?").get(good)!.id);
+  const chunk = String((await one(app.db, "select id from chunks where source_id=?", good))!.id);
   await writePage(app, "team", "intro", { meta: { title: "概览" }, body: "从这里开始" });
-  const page = String(app.db.prepare("select id from pages where slug='intro'").get()!.id);
+  const page = String((await one(app.db, "select id from pages where slug='intro'"))!.id);
   const refs: RetrievalRef[] = [good, hidden, other, "missing"].map(id => ({ type: "source", id }));
   refs.push({ type: "chunk", id: chunk }, { type: "page", id: page });
   const opts = { userId: "reader", spaces: ["team"] };

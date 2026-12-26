@@ -7,7 +7,7 @@ import { applicationUrl } from "./credential-access.ts";
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
 const parse = (s: string): unknown => { try { return JSON.parse(s); } catch { return undefined; } };
-export type CommandError = { reason: "failed" | "denied"; applyUrl: string | null; definitive: boolean; limited?: boolean; authentication?: boolean; network?: boolean };
+export type CommandError = { reason: "failed" | "denied"; applyUrl: string | null; definitive: boolean; limited?: boolean; authentication?: boolean; network?: boolean; local?: boolean };
 const failed = (definitive = false): CommandError => ({ reason: "failed", applyUrl: null, definitive });
 
 // Read complete, top-level JSON frames between the CLI's progress lines; never promote a
@@ -58,7 +58,7 @@ export function outputFrame(raw: string, observe?: (frame: Obj) => void): Obj | 
  * The frame that is this call's result. A command that exited 0 and printed more after the JSON printed a document
  * (help, a guide with examples): what the example says is not what happened.
  */
-export const commandDocumentation = (s: string) => /^[ \t]*(?:#{1,6}[ \t]|~~~|```|usage:\s|用法[：:])/im.test(s);
+export const commandDocumentation = (s: string) => /^[ \t]*(?:#{1,6}[ \t]|~~~|```|usage:\s|用法[：:]|(?:examples?|(?:sample|example) (?:response|output)|(?:response|output) example|例如|(?:返回|用法|输出|响应|使用)?示例)[：:][ \t]*$)/im.test(s);
 export const resultFrame = (output: string, exit: number) =>
   exit === 0 && !settled(output) || commandDocumentation(output) ? undefined : outputFrame(output);
 export const settled = (output: string) => /[}\]]\s*(?:\n\[omem\] [^\n]*\s*)*$/.test(output);
@@ -84,9 +84,9 @@ const localFailure = /\b(?:EACCES|EPERM|EROFS|read-only file system|operation no
 // A service can name a resource as a path. A path alone is weaker evidence than a
 // transport status or an explicit denial code, unlike an errno or a failed syscall.
 const pathHint = /(?:(?:^|\s)read\s+|permission denied\s*[:(]\s*)['"]?(\.?\.?\/|[a-z]:\\)/i;
-function systemFailure(message: string, service: boolean) {
+function localPath(message: string, service: boolean) {
   const path = pathHint.exec(message)?.[1];
-  return localFailure.test(message) || !!path && !(service && path === "/");
+  return !!path && !(service && path === "/");
 }
 const authText = /\b(?:HTTP(?:\/\d(?:\.\d)?)?\s+401|auth(?:entication)?[ _-]required|unauthori[sz]ed|unauthenticated|not (?:authenticated|logged in)|(?:jwt|token|session|credentials?|login) (?:has |is )?expired|invalid (?:access )?token)\b|(?:登录|令牌|凭证|会话).{0,8}(?:过期|失效)|未登录|尚未登录/i;
 const limitedText = /\b(?:rate[ _-]?limit(?:ed|[ _-]exceeded)|too many requests)\b|请求过于频繁|触发限流|已被限流/i;
@@ -116,11 +116,12 @@ const authentication = (): CommandError => ({ ...failed(true), authentication: t
 const failureStatus = (v: unknown) => typeof v === "string" && /^(?:error|fail(?:ed|ure)?)$/i.test(v);
 function statusOf(n: number): CommandError {
   if (n === 401) return authentication();
+  if (n >= 500 || n === 408) return { ...failed(true), network: true };
   return n === 403 ? {reason:"denied", applyUrl:null, definitive:true} : {...failed(true), ...(n === 429 && {limited:true})};
 }
 // A known transport wrapper may quote the *server error object* inside its message. Never
 // parse arbitrary JSON described by message prose, and never recurse into an RPC's Result / data.
-const wrapped = /\b(?:HTTP(?:\/\d(?:\.\d)?)?(?:\s+(?:error|status))?|(?:API\s+)?returned\s+(?:error\s+)?status)\s+([45]\d\d)\s*:\s*(\{[\s\S]*\})\s*$/i;
+const wrapped = /\b(?:HTTP(?:\/\d(?:\.\d)?)?(?:\s+(?:error|status))?|(?:API\s+)?returned\s+(?:error\s+)?status)\s+([45]\d\d)(?:[ \t]+(?:Bad Request|Forbidden))?\s*:\s*(\{[\s\S]*\})\s*$/i;
 function wrappedError(status: number, payload: string, depth: number): CommandError {
   if (depth < 2 && (status === 400 || status === 403)) {
     const nested = parse(payload);
@@ -137,22 +138,23 @@ function errorFields(e: Obj, depth: number, refused = false): CommandError {
   if (codes.some(c => authCode.test(c))) return authentication();
   // A local OS failure is not the service refusing access to a resource.
   const denied = codes.some(c => denialCode.test(c)) || status === 403;
-  if (codes.some(c => /^(?:EACCES|EPERM|EROFS)$/i.test(c)) ||
-    texts.some(t => systemFailure(t, refused || denied || typed.test(t) || httpStatus.test(t) || wrapped.test(t)))) return failed(true);
+  if (codes.some(c => /^(?:EACCES|EPERM|EROFS)$/i.test(c)) || texts.some(t => localFailure.test(t))) return { ...failed(true), local: true };
+  if (texts.some(t => localPath(t, refused || denied || typed.test(t) || httpStatus.test(t) || wrapped.test(t)))) return failed(true);
   if (status !== undefined && status !== 400 && status !== 403) return statusOf(status);
   if (codes.some(c => limitedText.test(c)) || texts.some(t => limitedText.test(t))) return statusOf(429);
   if (texts.some(t => authText.test(t))) return authentication();
   if (codes.some(c => networkCode.test(c)) || texts.some(connectionFailure)) return { ...failed(true), network: true };
-  // Explicit access errors can be carried by an HTTP 400 wrapper.
-  if (denied) return {reason:"denied", applyUrl:link(e,texts), definitive:true};
+  // An HTTP 400/403 wrapper may contain a more specific failure or an application link.
   for (const m of texts) {
     const w = wrapped.exec(m);
-    if (w) return wrappedError(Number(w[1]), w[2]!, depth);
+    if (!w) continue;
+    const detail = wrappedError(Number(w[1]), w[2]!, depth);
+    if (!denied || detail.reason === "failed" || detail.applyUrl) return detail;
   }
-  for (const m of texts) {
-    const n = httpStatus.exec(m);
-    if (n) return Number(n[1]) === 403 ? {reason:"denied", applyUrl:link(e,texts), definitive:true} : statusOf(Number(n[1]));
-  }
+  const http = texts.map(m => httpStatus.exec(m)?.[1]).find(Boolean);
+  if (http && http !== "400" && http !== "403") return statusOf(Number(http));
+  if (denied || http === "403") return {reason:"denied", applyUrl:link(e,texts), definitive:true};
+  if (http) return statusOf(Number(http));
   if (texts.some(m => typed.test(m) || deniedText.test(m) || remoteDenial.test(m))) return {reason:"denied",applyUrl:link(e,texts),definitive:true};
   return status === undefined ? failed() : statusOf(status);
 }
@@ -177,7 +179,7 @@ function envelope(o: Obj, depth: number, inner = false): CommandError | undefine
   if (!flagged && !inner && transport === undefined) return;
   const root = errorFields(o,depth);
   if (transport !== undefined && transport !== 400 && transport !== 403) return statusOf(transport);
-  if (root.authentication || root.limited) return root;
+  if (root.authentication || root.limited || root.network || root.local) return root;
   if (obj(e) || typeof e === "string") {
     const explicit = errorFields(obj(e) ? e : {message:e}, depth, transport === 403);
     if (explicit.definitive) return explicit;
@@ -187,6 +189,8 @@ function envelope(o: Obj, depth: number, inner = false): CommandError | undefine
 
 // A plain CLI refusal must be the final diagnostic, never a match somewhere in query rows,
 // an example or another wrapper's explanation. An unqualified OS "Permission denied" is ambiguous.
+const header = /^(?:[✗✘×❌]\s*)?(?:[\w.-]+\s+){0,4}(?:api|rpc|http|server)\s+error\s*[:：]/i;
+const progressLine = /^(?:\[info\][ \t]|[^:{}]{1,120}(?:\.\.\.|…)$)/i;
 function terminalError(output: string, afterFrame = false) {
   if (output.length > COMMAND_OUTPUT_LIMIT || commandDocumentation(output)) return;
   const lines = stripVTControlCharacters(output).split(/\r?\n/).map(l => l.trim()).filter(l => l && !l.startsWith("[omem]"));
@@ -195,15 +199,25 @@ function terminalError(output: string, afterFrame = false) {
   const reason = /^reason[ _-]?code\s*[:=]\s*(?:[\w.-]{1,64}\/){0,4}([\w.-]{1,64})$/i.exec(lines.at(-1)!)?.[1];
   if (reason && authCode.test(reason)) return authentication();
   if (reason && limitedText.test(reason)) return statusOf(429);
-  // Some CLIs follow a single API error with instructions. Read only the header, not the instructions.
-  const header = /^(?:[✗✘×❌]\s*)?(?:[\w.-]+\s+){0,4}(?:api|rpc|http|server)\s+error\s*[:：]/i;
-  const line = !afterFrame && lines.length <= 6 && header.test(lines[0]!) ? lines[0]! : lines.at(-1)!;
+  // Instructions after an API error are not evidence of denial. Only an explicit final fault can veto it.
+  // A short service diagnostic can have progress indicators before it. Do not
+  // search arbitrary output or rows for a matching header.
+  const start = !afterFrame && lines.length <= 6
+    ? lines.findIndex(line => header.test(line) || !progressLine.test(line)) : -1;
+  const first = start >= 0 && header.test(lines[start]!);
+  if (first && lines.length > start + 1) {
+    const tail = terminalLine(lines.at(-1)!, true);
+    if (tail?.definitive && tail.reason === "failed") return tail;
+  }
+  return terminalLine(first ? lines[start]! : lines.at(-1)!, afterFrame);
+}
+function terminalLine(line: string, explicitOnly: boolean) {
   if (line.length > 2000) return;
   const msg = line.replace(/^(?:\[[^\]\r\n]{1,64}\]\s*(?=(?:error|fatal)\s*[:：]))?(?:[✗✘×❌]\s*)?/i, "");
   const marked = /^(?:(?:[\w.-]+\s+){0,4}(?:api|rpc|http|request|server)\s+)?(?:error|failed|fatal|错误|失败)\s*[:：]\s*/i;
   const body = msg.replace(marked, "");
-  const http = /^(?:HTTP(?:\/\d(?:\.\d)?)?(?:\s+(?:error|status)(?:\s+code)?)?[\s:=]+|(?:status(?:_code)?|code)\s*[:=]\s*|(?=40[13]\s+(?:unauthorized|forbidden)))([45]\d\d)\b/i.exec(body);
-  if (afterFrame && !http && !marked.test(msg) && !/^(?:EACCES|EPERM|EROFS)\b/i.test(msg)) return;
+  const http = /^(?:HTTP(?:\/\d(?:\.\d)?)?(?:\s+(?:error|status)(?:\s+code)?)?[\s:=]+|(?:API\s+)?returned\s+(?:error\s+)?status\s+|(?:status(?:_code)?|code)\s*[:=]\s*|(?=40[13]\s+(?:unauthorized|forbidden)))([45]\d\d)\b/i.exec(body);
+  if (explicitOnly && !http && !marked.test(msg) && !/^(?:EACCES|EPERM|EROFS)\b/i.test(msg)) return;
   // A service may use 403 for throttling or a stale token. Honor the specific
   // diagnostic before triggering a resource check on a different login.
   if (http) {
@@ -213,7 +227,7 @@ function terminalError(output: string, afterFrame = false) {
     if (payload) return wrappedError(status, payload[1]!, 0);
     if (status === 400) return statusOf(status);
   }
-  if (systemFailure(msg, !!http)) return failed(true);
+  if (localFailure.test(msg) || localPath(msg, !!http)) return failed(true);
   if (connectionFailure(msg)) return { ...failed(true), network: true };
   if (limitedText.test(body)) return statusOf(429);
   if (http) return authText.test(body) ? authentication() : statusOf(403);
@@ -230,14 +244,29 @@ function terminalError(output: string, afterFrame = false) {
   }
 }
 
+const explicitFailure = (frame: Obj) => frame.isError === true || frame.ok === false || frame.success === false ||
+  obj(frame.ResponseMetadata) && obj(frame.ResponseMetadata.Error) ||
+  frame.jsonrpc === "2.0" && obj(frame.error) && Number.isInteger(frame.error.code);
+const failedStatus = (frame: Obj) => failureStatus(frame.status) && (frame.error != null || frame.err != null);
+const explicitSuccess = (frame?: Obj) => frame?.ok === true || frame?.success === true || frame?.isError === false;
+
+/** A status and an error can describe a returned job. Trust this weaker envelope
+ * only as a single response, optionally surrounded by progress and host notes. */
+export function ambiguousStatus(output: string, frame: Obj) {
+  if (!failedStatus(frame) || explicitFailure(frame)) return false;
+  if (explicitSuccess(frame)) return true;
+  const body = output.trim().replace(/(?:\n\[omem\] [^\n]*)+$/, "").trim();
+  const start = body.indexOf("{");
+  if (start < 0 || body.slice(0, start).split("\n").some(line => line.trim() && !progressLine.test(line.trim()))) return true;
+  return !obj(parse(body.slice(start)));
+}
+
 export function commandError(output: string, exit: number, frame = resultFrame(output, exit)): CommandError | undefined {
   if (exit === 126 && /^\[omem\] /m.test(output)) return failed(true);
   if (frame) {
     // Without a failing process, require an explicit protocol failure; a row can have an error, code or status column.
     // A bare `status: "failed"` is how a job or task row says it failed, not how the call did: only with an error beside it.
-    if (exit === 0 && !(frame.isError === true || frame.ok === false || frame.success === false ||
-      failureStatus(frame.status) && (frame.error != null || frame.err != null) || obj(frame.ResponseMetadata) && obj(frame.ResponseMetadata.Error) ||
-      frame.jsonrpc === "2.0" && obj(frame.error) && Number.isInteger(frame.error.code))) return;
+    if (exit === 0 && !explicitFailure(frame) && (!failedStatus(frame) || ambiguousStatus(output, frame))) return;
     const signal = envelope(frame,0);
     // A terminal diagnostic can veto a retry, never establish a denial by itself.
     // A CLI may print the same refusal as JSON on stdout and a summary on stderr.
@@ -256,19 +285,42 @@ export function commandError(output: string, exit: number, frame = resultFrame(o
 
 /** Read at most the diagnostic tail, not an entire base64-encoded capture. A UTF-16
  * code unit needs at most three UTF-8 bytes (four base64 characters). */
-export function stderrTail(encoded: string) {
+export function commandStreamTail(encoded: string) {
   return Buffer.from(encoded.slice(-4 * (COMMAND_OUTPUT_LIMIT + 1)), "base64").toString().slice(-COMMAND_OUTPUT_LIMIT);
 }
 
-/** The streams may interleave or join without a newline. Independent stderr can
- * veto a loan or a report, never establish a new resource denial by itself. */
-export function executionError(call: { output: string; code: number; stderr?: string }, frame?: Obj) {
+/** Either stream can veto a retry. The two streams can also independently confirm
+ * the same refusal when a missing newline made the combined result unreadable. */
+export function executionError(call: { output: string; code: number; stdout?: string; stderr?: string }, frame?: Obj) {
   const combined = commandError(call.output, call.code, frame);
-  if (!call.code || !call.stderr || combined?.definitive && combined.reason === "failed") return combined;
-  const stderr = stderrTail(call.stderr);
+  if (!call.stderr || combined?.definitive && combined.reason === "failed") return combined;
+  if (!call.code && !combined && (!call.output.includes("{") || commandDocumentation(call.output))) return combined;
+  const stderr = commandStreamTail(call.stderr);
   if (stderr === call.output) return combined;
-  const diagnostic = commandError(stderr, call.code);
-  if (!diagnostic?.definitive) return combined;
-  if (diagnostic.reason === "failed") return diagnostic;
+  const stdout = call.stdout && commandStreamTail(call.stdout);
+  // A zero exit needs a complete pair and an explicit failure envelope on
+  // one stream. The other can veto a refusal, never create one.
+  if (!call.code) {
+    if (!stdout || call.output.length >= COMMAND_OUTPUT_LIMIT ||
+      call.output !== stdout + stderr && call.output !== stderr + stdout) return combined;
+    const out = resultFrame(stdout, 0), err = resultFrame(stderr, 0);
+    // The order in which the two pipes drain must never choose the login.
+    if (explicitSuccess(out) && err && commandError(stderr, 0, err) ||
+        explicitSuccess(err) && out && commandError(stdout, 0, out)) return failed(true);
+    if (!combined && (settled(call.output) || ![stdout, stderr].some(s => commandError(s, 0)?.reason === "denied"))) return combined;
+  }
+  const diagnostic = commandError(stderr, call.code || 1);
+  if (diagnostic?.definitive && diagnostic.reason === "failed") return diagnostic;
+  const primary = stdout ? commandError(stdout, call.code || 1) : undefined;
+  if (primary?.definitive && primary.reason === "failed") return primary;
+  if (!call.code || diagnostic?.reason !== "denied") return combined;
+  if (stdout && call.output.length < COMMAND_OUTPUT_LIMIT) {
+    const errorFirst = call.output === stderr + stdout;
+    // Never synthesize a refusal from a truncated, interleaved or unrelated pair.
+    if (primary?.reason === "denied" && (errorFirst || call.output === stdout + stderr))
+      return combined?.applyUrl ? combined : primary;
+    // A leading diagnostic joined directly to a result is not a terminal error.
+    if (errorFirst && !stderr.endsWith("\n")) return failed(true);
+  }
   return combined?.reason === "denied" ? combined : failed(true);
 }

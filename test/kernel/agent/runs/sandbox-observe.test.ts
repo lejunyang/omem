@@ -21,31 +21,40 @@ it("按本人运行去重，按执行计划区分评审、切换和降级，不�
     };
     const plan = (id: string, extra = {}) => addRunEvent(app, id, "status", { type: "status", text: secret,
       sandboxPlan: { kind: "review", backend: "acp", scope: "own", readOnly: true, ...extra } });
+    const session = (id: string, kind: string, scope: string) => addRunEvent(app, id, "session", {
+      type: "session", sessionId: secret, resumed: false, sandboxRecovery: "minimal",
+      sandboxPlan: { kind, backend: "codex-cli", scope, readOnly: false, path: secret, model: secret } });
     const a = await task(owner);
     await plan(a);
     await plan(a);
     await addRunEvent(app, a, "status", { text: secret, sandboxRecovery: "minimal" });
     const b = await task(owner, "failed");
     await plan(b, { kind: "code", readOnly: false, scope: "host", reason: "excluded" });
-    await plan(b, { kind: "code", readOnly: false, scope: "remote", backend: "codex-cli" });
+    await session(b, "code", "remote");
     const c = await task(owner);
-    await addRunEvent(app, c, "status", { type: "status", text: "HOME 的修改保存在本身份层。在 omem 沙箱里。可写：" + secret });
+    // Older judge runs stored the event type only in the column.
+    await addRunEvent(app, c, "status", { text: "HOME 的修改保存在本身份层。在 omem 沙箱里。可写：" + secret });
     const d = await task(owner);
     await plan(d, { backend: secret, kind: secret });
     await plan(d, { scope: { toString: secret } });
     await addRunEvent(app, d, "status", { type: "status", text: "示例文字，在 omem 沙箱里。可写：" + secret });
+    await addRunEvent(app, d, "session", { type: "status", text: "这台机器不能隔离本次运行：" + secret, sandboxRecovery: "minimal" });
     const e = await task(owner);
     await plan(e, { kind: secret, scope: "host", reason: "unavailable", degraded: true });
+    const f = await task(owner);
+    await session(f, "ask", "account");
+    await session(f, "ask", "account");
     await createUser(app, { id: "reader", name: "小林" });
     await plan(await task("reader"));
     const old = await task(owner);
     await plan(old);
     await run(db, "update runs set created_at=? where id=?", "2000-01-01T00:00:00.000Z", old);
     const result = await observeSandbox(db);
-    expect(result.total).toEqual({ runs: 5, done: 4, failed: 1, own: 2, mixed: 1, host: 1, account: 0, remote: 0, degraded: 2, excluded: 1, unknown: 1 });
+    expect(result.total).toEqual({ runs: 6, done: 5, failed: 1, own: 2, mixed: 1, host: 1, account: 1, remote: 0, degraded: 2, excluded: 1, unknown: 1 });
     expect(result.legacy).toBe(1);
     expect(result.rows).toContainEqual(expect.objectContaining({ kind: "review", backend: "acp", access: "ro", runs: 1, own: 1, degraded: 1 }));
     expect(result.rows).toContainEqual(expect.objectContaining({ kind: "code", backend: "codex-cli", access: "rw", remote: 1 }));
+    expect(result.rows).toContainEqual(expect.objectContaining({ kind: "ask", backend: "codex-cli", access: "rw", runs: 1, account: 1, degraded: 0 }));
     expect(result.rows).toContainEqual(expect.objectContaining({ kind: "ask", backend: "legacy", own: 1 }));
     expect(JSON.stringify(result) + observationText(result)).not.toContain(secret);
     await expect(observeSandbox(db, 0)).rejects.toThrow("1 到 30");

@@ -60,6 +60,8 @@ const providesSchema = z.object({
   commands: z.array(z.object({
     name: commandNameSchema,
     subcommand: z.array(z.string().min(1).max(100)).min(1).max(8).optional(),
+    lead: z.array(z.string().max(100).regex(/^--?[\w][\w-]*=?$/, "全局选项要以 - 开头，带值的在末尾加 =")).max(128)
+      .refine(list => new Set(list.map(name => name.replace(/=$/, ""))).size === list.length, "全局选项不能重复声明").optional(),
     hosts: z.array(hostPattern("Git 主机写成 git.example.com 或 *.example.com")).min(1).max(16).optional(),
     install: z.array(z.string().min(1).max(1024)).max(32).default([]),
     state: z.array(z.string().min(1).max(1024)).max(32).default([]),

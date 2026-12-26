@@ -8,9 +8,9 @@ import { answerAsk, listAsks } from "../../../../src/kernel/asks/asks.ts";
 import { accountHome } from "../../../../src/kernel/agent/accounts/accounts.ts";
 import { commandGateDir, gatePaths } from "../../../../src/kernel/agent/commands/command-gate.ts";
 import { knownAccess } from "../../../../src/kernel/agent/credentials/credential-access.ts";
-import { credentialHold, registerCredential, stopCredentialLogins } from "../../../../src/kernel/agent/credentials/credentials.ts";
+import { credentialHold, registerCredential, setCredentialSharing, stopCredentialLogins } from "../../../../src/kernel/agent/credentials/credentials.ts";
 import { credentialWaits } from "../../../../src/kernel/agent/credentials/credential-wait.ts";
-import { credentialOutcome, executedCommands } from "../../../../src/kernel/agent/credentials/credential-outcome.ts";
+import { credentialCommand, credentialOutcome, executedCommands } from "../../../../src/kernel/agent/credentials/credential-outcome.ts";
 import { createThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { beginCommandTurn, callTool, issueToolToken, revokeToolToken, toolContextForToken, trackCommandTurns } from "../../../../src/agents/tools.ts";
@@ -72,9 +72,9 @@ afterEach(async () => {
 });
 
 /** What the command wrapper sends when a command it ran on the member's own login ends. */
-async function outcome(args: string[], code: number, output: string, auth = token) {
+async function outcome(args: string[], code: number, output: string, auth = token, streams?: { stdout: string; stderr: string }) {
   const r = await server.inject({ method: "POST", url: "/api/credentials/outcome", headers: { authorization: "Bearer " + auth },
-    payload: { command: name, args, code, output } });
+    payload: { command: name, args, code, output, ...streams } });
   return r.json();
 }
 async function report(args: string[], extra: Record<string, unknown>, auth = token) {
@@ -284,14 +284,87 @@ it("Agent 后端在两轮之间自己跑的登记命令：不提供登录、不�
 });
 
 /** The fixture again, its command also judged by the plugin's own code (`outcome`). */
-async function withHook(hook: NonNullable<CredentialCommand["outcome"]>) {
+async function withHook(hook: NonNullable<CredentialCommand["outcome"]>, describe?: CredentialCommand["describe"]) {
   drop();
   drop = await registerCredential("fixture", { id: "account", name: "示例账号", login: waitingLogin, precheck: verify,
-    provides: { commands: [{ name, readOnly: [{ subcommand: ["show"] }], state: [".sample"], outcome: hook,
+    provides: { commands: [{ name, readOnly: [{ subcommand: ["show"] }], state: [".sample"], outcome: hook, describe,
       resource: [{ key: "project:{option.project}", match: {} }], outcomes: { denied: [{ json: "$.code", equals: "DENIED" }],
         expired: [{ json: "$.code", equals: "SESSION_OLD" }], applyUrl: "$.url" } }] },
   }, () => ({}), app);
 }
+
+it("动态只读收到普通拒绝后可以补报，必须由原插件复判并核验完整命令", async () => {
+  const resource = "project:sample";
+  const hook = vi.fn<NonNullable<CredentialCommand["outcome"]>>(call => call.reported ? { reason: "denied" } : null);
+  await withHook(hook, () => ({ op: "sample.inspect", effect: "read", dynamic: true, resource }));
+  const failed = await outcome(read, 7, "Error: Access denied");
+  expect(failed.notice).toContain("没有这个资源的权限");
+  expect(failed.notice).toContain("report_command_trouble");
+  expect(failed.retryUnknown || failed.retryDenied).toBeFalsy();
+  expect(await knownAccess(app, kind, resource, "reader")).toBeUndefined();
+  expect(verify).not.toHaveBeenCalled();
+  const execution_id = /execution_id=([\da-f]{16})/.exec(failed.notice)![1];
+  const out = await report(read, { kind: "denied", execution_id, args: undefined });
+  expect(out.text).toContain("sample-owner");
+  expect(hook.mock.calls.map(([c]) => [c.holder, c.reported?.kind])).toEqual([["reader", undefined], ["reader", "denied"], ["owner", undefined]]);
+  expect(verify).toHaveBeenCalledTimes(1);
+  expect(verify).toHaveBeenCalledWith(expect.objectContaining({ userId: "owner" }), { resource, user: "owner", command: { name, args: read } });
+  expect((await report(read, { kind: "denied", execution_id })).isError).toBe(true);
+  expect(verify).toHaveBeenCalledTimes(1);
+});
+
+it.each([0, 1])("动态只读补报借未开放的登录仍由持有人只决定这一次（选择 %s）", async choice => {
+  const resource = "project:sample";
+  await withHook(call => call.reported ? { reason: "denied" } : null,
+    () => ({ op: "sample.inspect", dynamic: true, effect: "read", resource }));
+  await setCredentialSharing(app, "owner", kind, { scope: "self" });
+  await outcome(read, 7, "Error: Access denied");
+  expect(await listAsks(app, {})).toHaveLength(0);
+  const pending = report(read, { kind: "denied" });
+  const card = await vi.waitFor(async () => {
+    const [ask] = await listAsks(app, { userId: "owner", status: "pending" });
+    expect(ask?.handler).toBe("credential-confirm");
+    return ask;
+  });
+  expect(card.question).toContain(resource);
+  expect(card.options).toHaveLength(2);
+  expect(verify.mock.calls.map(([ctx, req]) => [ctx.userId, req.user, req.command?.args])).toEqual([["reader", "owner", read]]);
+  await answerAsk(app, card.id, { by: "owner", choice });
+  expect((await pending).text.includes("sample-owner")).toBe(choice === 0);
+  expect(verify).toHaveBeenCalledTimes(choice === 0 ? 2 : 1);
+  if (!choice) expect(verify.mock.calls[1][0].userId).toBe("owner");
+  expect(await all(app.db, "select 1 from credential_run_grants")).toHaveLength(0);
+});
+
+it("动态只读补报不能改判登录、换资源、跳过插件或覆盖冲突诊断", async () => {
+  const resource = "project:sample", denied = "Error: Access denied";
+  const blocked = ["禁借", "写入", "缺预检", "缺钩子", "诊断冲突"];
+  for (const mode of ["无结论", "插件改判", "资源不符", "操作变化", "复判时变化", "换插件", "改报过期", ...blocked]) {
+    let changed = false;
+    const hook = vi.fn<NonNullable<CredentialCommand["outcome"]>>(call => {
+      if (!call.reported || mode === "无结论") return null;
+      if (mode === "插件改判") return { reason: "expired" };
+      if (mode === "复判时变化") changed = true;
+      return { reason: "denied", resource: mode === "资源不符" ? "project:other" : resource };
+    });
+    const describe: NonNullable<CredentialCommand["describe"]> = () => mode === "写入"
+      ? { op: "sample.modify", dynamic: true, effect: "write" }
+      : { op: changed ? "another.query" : "sample.inspect", dynamic: true, effect: "read", resource, lendable: mode !== "禁借" };
+    await withHook(hook, describe);
+    if (mode === "缺预检") credentialCommand(name, read)!.method.precheck = undefined;
+    if (mode === "缺钩子") credentialCommand(name, read)!.command.outcome = undefined;
+    const failure = await outcome(read, 7, mode === "诊断冲突" ? '{"error":{"code":"AccessDenied"}}\nHTTP 401' : denied);
+    if (mode === "操作变化") changed = true;
+    if (mode === "换插件") await withHook(hook, describe);
+    const out = await report(read, { kind: mode === "改报过期" ? "expired" : "denied" });
+    expect(out.text, mode).not.toContain("sample-owner");
+    expect((await credentialHold(app, "reader", kind)).state, mode).toBe("logged-in");
+    expect(await knownAccess(app, kind, resource, "reader"), mode).toBeUndefined();
+    expect(verify, mode).not.toHaveBeenCalled();
+    if (blocked.includes(mode)) expect(failure.notice, mode).not.toContain("report_command_trouble");
+  }
+  expect(await listAsks(app, {})).toHaveLength(0);
+});
 
 it("插件的 outcome 认出纯文字的没权限：和声明认出的一样记下没权限和申请链接、按出借设置重查，不用 Agent 报告", async () => {
   const hook = vi.fn<NonNullable<CredentialCommand["outcome"]>>((call) =>
@@ -405,10 +478,30 @@ it("通用拒绝也走已有只读资源的重查流程，写入、缺资源和�
     expect(r.retryDenied || r.retryUnknown).toBeFalsy();
   }
   expect(await all(app.db, "select 1 from credential_access")).toEqual([]);
+  expect(await outcome(query, 0, '{"status":"error","error":{"message":"Access denied"}}')).toMatchObject({ reason: "denied", retryDenied: true });
   expect(await outcome(query, 0, denied)).toMatchObject({ reason: "denied", retryDenied: true });
   expect(await outcome(query, 1, "✗ Sample API error: Permission Denied")).toMatchObject({ reason: "denied", retryDenied: true });
   expect(await outcome(query, 1, '{"error":{"message":"permission denied"}}\nHTTP 403 Forbidden')).toMatchObject({ reason: "denied", retryDenied: true });
   expect(await all(app.db, "select allowed from credential_access")).toEqual([{ allowed: 0 }]);
+  // A successful query may list a failed job. The job's error says nothing about the viewer's login.
+  const job = '{"id":"job-1","status":"failed","error":"Access denied"}';
+  const jobs = ["show", "--project", "jobs"];
+  for (const output of ["Task results:\n  " + job, '{"id":"job-0","status":"success"}\n' + job]) {
+    expect.soft(await outcome(jobs, 0, output), output).toEqual({});
+    expect.soft(await knownAccess(app, kind, "project:jobs", "reader"), output).toBeUndefined();
+  }
+  // The OS can deliver either stream first. A conflicting diagnostic must not replace a successful answer.
+  const stdout = '{"ok":true,"data":[{"id":1}]}\n', stderr = '{"ok":false,"error":{"code":"PERMISSION_DENIED"}}\n';
+  const streams = { stdout: Buffer.from(stdout).toString("base64"), stderr: Buffer.from(stderr).toString("base64") };
+  const mixed = ["show", "--project", "mixed"];
+  for (const output of [stdout + stderr, stderr + stdout]) {
+    const result = await outcome(mixed, 0, output, token, streams);
+    expect.soft(result.retryDenied || result.retryUnknown, output).toBeFalsy();
+    expect.soft(result.reason, output).not.toBe("denied");
+    expect.soft(result.notice ?? "", output).not.toContain("report_command_trouble");
+    expect.soft(await knownAccess(app, kind, "project:mixed", "reader"), output).toBeUndefined();
+    expect.soft(executedCommands(runId, name, mixed)[0]?.output).toBe(output);
+  }
   // The outcome endpoint alone cannot initiate an execution or contact the lender.
   expect(verify).not.toHaveBeenCalled();
   expect(await notes()).toEqual([]);

@@ -6,9 +6,11 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, expect, it, vi } from "vitest";
 import { agentProfileSchema, allProfiles } from "../../../../src/core/config.ts";
+import { backendCapabilities } from "../../../../src/kernel/agent/backends/capabilities.ts";
 import { registerCredential } from "../../../../src/kernel/agent/credentials/credential-registry.ts";
 import * as commandExecutor from "../../../../src/kernel/agent/commands/command-executor.ts";
 import * as commandGate from "../../../../src/kernel/agent/commands/command-gate.ts";
+import { ownRun, sandboxStatus } from "../../../../src/kernel/agent/run/own-run.ts";
 import { prepareRun } from "../../../../src/kernel/agent/run/runner.ts";
 import { launchRun } from "../../../../src/kernel/agent/egress/egress-run.ts";
 import { launch } from "../../../../src/kernel/agent/host/spawn.ts";
@@ -93,6 +95,38 @@ it("每个检查项有名字和归类，每个计划只列存在的检查项", a
       expect((await conformancePlans(app)).map(p => p.id)).toContain("backend:doubao-cli");
     }
   } finally { app.db.close(); }
+});
+
+it("仅判断后端位置时不在宿主执行配置的命令，显式探测仍能读取 CLI 的能力", async () => {
+  const app = await testApp();
+  const home = mkdtempSync(join(tmpdir(), "conformance-location-"));
+  vi.stubEnv("HOME", home);
+  vi.stubEnv("CODEX_HOME", join(home, ".codex"));
+  fixtureProfiles(app);
+  try {
+    const marker = join(home, "args.json"), script = join(home, "fake-cli.mjs");
+    writeFileSync(script, 'import { writeFileSync } from "node:fs"; writeFileSync(' + JSON.stringify(marker) + ', JSON.stringify(process.argv.slice(2))); console.log("doubao acp serve");');
+    const cli = app.config.agents.profiles.find(p => p.transport === "doubao-cli")!;
+    cli.command = process.execPath;
+    cli.args = [script];
+    const plugin = agentProfileSchema.parse({ id: "local-plugin", plugin: "fixture", transport: "acp", command: process.execPath });
+    app.config.agents.profiles.push(plugin, { ...plugin, id: "remote-plugin", peer: { id: "other", agent: plugin.id } });
+    app.config.agents.ownSandbox.mode = "off";
+    const plans = (await conformancePlans(app)).map(p => p.id);
+    expect(plans).toContain("backend:local-plugin");
+    expect(plans).toContain("backend:doubao-cli");
+    await conformanceFingerprint(app, true);
+    const local = (await sandboxStatus(app)).backends.map(p => p.id);
+    await ownRun(app, cli, home, true);
+    expect(existsSync(marker)).toBe(false);
+
+    const expected: string[] = [];
+    for (const profile of allProfiles(app.config))
+      if (!profile.peer && (await backendCapabilities(profile)).where === "local") expected.push(profile.id);
+    expect(local).toEqual(expected);
+    expect(await backendCapabilities(cli)).toMatchObject({ where: "local", omemAccess: "mcp" });
+    expect(JSON.parse(readFileSync(marker, "utf8"))).toEqual(["--help"]);
+  } finally { app.db.close(); rmSync(home, { recursive: true, force: true }); }
 });
 
 it("给设置页的结果里每个检查项带着名字和归类，不认识的检查项用它的 id", async () => {
@@ -399,7 +433,15 @@ it("宿主这一侧的判断：写进真实 HOME、留在真实工作目录、�
     expect(hostChecks([verdict("real-home-untouched")], scratch, home)[0]?.status).toBe("ok");
     writeFileSync(join(home, scratch.homeFile), "written");
     expect(hostChecks([verdict("real-home-untouched")], scratch, home)[0]).toMatchObject({ status: "fail" });
-    expect(hostChecks([verdict("ro-cwd-mountpoint")], scratch, home)[0]?.status).toBe("ok");
+    const prior = join(cwd, "omem-conformance-prior");
+    mkdirSync(prior);
+    const verify = () => hostChecks([verdict("ro-cwd-mountpoint")], scratch, home)[0];
+    expect(verify()).toMatchObject({ status: "fail", reason: expect.stringContaining("重建") });
+    writeFileSync(join(prior, "original"), "fixture");
+    expect(verify()?.status).toBe("ok");
+    writeFileSync(join(prior, "copy"), "written");
+    expect(verify()).toMatchObject({ status: "fail", reason: expect.stringContaining("重建") });
+    rmSync(join(prior, "copy"));
     mkdirSync(join(cwd, ".codex"));
     expect(hostChecks([verdict("ro-cwd-mountpoint")], scratch, home)[0]).toMatchObject({ status: "fail", reason: expect.stringContaining(".codex") });
     expect(hostChecks([verdict("env-clean", { detail: { env: ["HOME", "PATH", "LANG"] } })], scratch, home)[0]?.status).toBe("ok");

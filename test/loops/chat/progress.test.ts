@@ -8,7 +8,7 @@ import { rmSync } from "node:fs";
 import { pgMode, testApp } from "../../helpers.ts";
 import { mysqlMode } from "../../test-database.ts";
 import { mysqlPlan, postgresPlan, sqlitePlan } from "../../db-backends.ts";
-import { run } from "../../../src/core/db.ts";
+import { run, exec, one } from "../../../src/core/db.ts";
 import { canReadRun } from "../../../src/kernel/identity/permissions.ts";
 import { addMaterials } from "../../../src/context/items/work/materials.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
@@ -193,9 +193,9 @@ describe("进度投影", () => {
     await add("visible", "code", null, { continueFrom: "root" });
     await addTask(app, "root", { title: "核对改动", kind: "build" }, "coder");
     await takeTasks(app, "root", "hidden");
-    app.db.exec("begin");
+    await exec(app.db, "begin");
     await takeTasks(app, "root", "root");
-    app.db.exec("rollback");
+    await exec(app.db, "rollback");
     for (const id of ["visible", "hidden", "visible"]) await takeTasks(app, "root", id);
     await run(app.db, "insert into run_events values('hidden',1,?,'usage',?)", at, '{"input":11,"output":3}');
     const view = async (spaces?: string[]) => (await runProgress(app, "root", { ...owner, spaces })).find(v => v.kind === "code")!;
@@ -318,7 +318,7 @@ describe("进度投影", () => {
     await saveProposals(app, proposal, 1);
     const d = (await saveProposals(app, proposal, 2))[0];
     await confirmDirection(app, d.id, "开始");
-    const trial = app.db.prepare("select id from study_trials where direction_id=?").get(d.id)!.id as string;
+    const trial = (await one(app.db, "select id from study_trials where direction_id=?", d.id))!.id as string;
     for (const id of ["a", "b"]) await add(id, "study-trial", null, { itemId: item.id, stageId: "try", flowStartedAt: at, round: 2, trialId: trial });
     await run(app.db, "update item_stages set evidence=? where item_id=? and stage_id='plan'", JSON.stringify(["run:a", "run:missing"]), item.id);
     const [flow, study] = await itemProgress(app, item.id, owner);
@@ -387,7 +387,7 @@ describe("进度投影", () => {
     const params = (q: string) => Array((q.match(/\?/g) ?? []).length).fill("[]");
     const expected = ["runs_parent", "runs_continue_from", ...indexes];
     if (mysqlMode) {
-      const plans = await seqFlatMap(used, async q => (await mysqlPlan(app.db, q, params(q)))!);
+      const plans = await seqFlatMap(used, async q => (await mysqlPlan(app.db, q, params(q)))!.rows);
       const keys = plans.flatMap(r => r.possible_keys?.split(",") ?? []);
       for (const index of expected) expect(keys).toContain(index);
       return;

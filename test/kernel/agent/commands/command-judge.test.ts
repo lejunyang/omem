@@ -8,11 +8,12 @@ import { registerCredential } from "../../../../src/kernel/agent/credentials/cre
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { acpPermission } from "../../../../src/kernel/agent/acp/acp-permission.ts";
 import { testApp } from "../../../helpers.ts";
+import { run, all } from "../../../../src/core/db.ts";
 
 it("插件判定在用户规则之后，覆盖 ACP、离线垫片、按对象审批及判定失败", async () => {
   const app = await testApp();
   const runId = (await createRun(app, { userId: "owner", kind: "code", title: "判定验证" })).id;
-  app.db.prepare("update runs set status='running' where id=?").run(runId);
+  await run(app.db, "update runs set status='running' where id=?", runId);
   const ctx = { app, runId, userId: "owner", commandTurn: "turn", actor: "agent" as const, spaces: [], tools: null, spaceId: "" };
   const name = "sample";
   const call = (op: string, arg: string) => commandGate(app, ctx, { command: name, args: [op, arg], cwd: app.home });
@@ -58,7 +59,7 @@ it("插件判定在用户规则之后，覆盖 ACP、离线垫片、按对象审
     await answerAsk(app, card.id, { by: "owner", approved: true, choice: 2 });
     expect((await remembered).decision).toBe("allow");
     // The fixture is not a loaded plugin: the entry cannot be saved, and the run says so.
-    await vi.waitFor(() => expect(JSON.stringify(app.db.prepare("select data from run_events where run_id=?").all(runId))).toContain("没记住"));
+    await vi.waitFor(async () => expect(JSON.stringify(await all(app.db, "select data from run_events where run_id=?", runId))).toContain("没记住"));
     judge.mockRejectedValue(new Error("test"));
     const failed = call("other", "one");
     const fallback = await pending();
@@ -71,7 +72,7 @@ it("插件判定在用户规则之后，覆盖 ACP、离线垫片、按对象审
 it("回答不是 omem 用户的同事时，插件命令等本人批准（开了本人登录兜底的只读调用直接跑），插件拒绝的照样拒绝", async () => {
   const app = await testApp();
   const runId = (await createRun(app, { userId: "owner", kind: "ask", title: "同事提问" })).id;
-  app.db.prepare("update runs set status='running', trigger=? where id=?").run(JSON.stringify({ via: "chat", by: { key: "lark:ou_x", name: "小王" } }), runId);
+  await run(app.db, "update runs set status='running', trigger=? where id=?", JSON.stringify({ via: "chat", by: { key: "lark:ou_x", name: "小王" } }), runId);
   const ctx = { app, runId, userId: "owner", commandHomeUser: null, commandTurn: "turn", actor: "agent" as const, role: "assistant", spaces: [], tools: null, spaceId: "" };
   const name = "sample";
   const judge = vi.fn<NonNullable<CredentialCommand["judge"]>>(() => ({ action: "log" }));
@@ -123,7 +124,7 @@ it("开了本人登录兜底时，替同事跑的只读调用不发卡片、留�
   const app = await testApp();
   app.config.credentials = { ...app.config.credentials, lending: "auto", ownerFallback: true };
   const runId = (await createRun(app, { userId: "owner", kind: "ask", title: "同事提问" })).id;
-  app.db.prepare("update runs set status='running', trigger=? where id=?").run(JSON.stringify({ via: "chat", by: { key: "lark:ou_x", name: "小王" } }), runId);
+  await run(app.db, "update runs set status='running', trigger=? where id=?", JSON.stringify({ via: "chat", by: { key: "lark:ou_x", name: "小王" } }), runId);
   const ctx = { app, runId, userId: "owner", commandHomeUser: null, commandTurn: "turn", actor: "agent" as const, role: "assistant", spaces: [], tools: null, spaceId: "" };
   const name = "sample";
   const judge = vi.fn<NonNullable<CredentialCommand["judge"]>>(() => null);
@@ -134,15 +135,15 @@ it("开了本人登录兜底时，替同事跑的只读调用不发卡片、留�
     await vi.waitFor(async () => expect((await listAsks(app, { status: "pending" }))[0]).toBeDefined(), { timeout: 5000 });
     return (await listAsks(app, { status: "pending" }))[0]!;
   };
-  const audits = () => app.db.prepare("select detail from audit_events where action='credentials.command'").all() as { detail: string }[];
+  const audits = async () => await all<{ detail: string }>(app.db, "select detail from audit_events where action='credentials.command'");
   try {
     // A declared read and a read the plugin recognizes at call time, whatever options follow.
     expect((await commandGate(app, ctx, { command: name, args: ["get", "a", "--with-desc"], cwd: app.home })).decision).toBe("allow");
     expect((await commandGate(app, ctx, { command: name, args: ["lookup", "--keyword", "a"], cwd: app.home })).decision).toBe("allow");
     expect(await listAsks(app, { status: "pending" })).toHaveLength(0);
-    expect(audits()).toHaveLength(2);
-    expect(JSON.parse(audits()[0]!.detail)).toMatchObject({ runId, holder: "owner", asker: "小王" });
-    expect(JSON.stringify(app.db.prepare("select data from run_events where run_id=?").all(runId))).toContain("替群里的同事 小王 运行只读命令");
+    expect(await audits()).toHaveLength(2);
+    expect(JSON.parse((await audits())[0]!.detail)).toMatchObject({ runId, holder: "owner", asker: "小王" });
+    expect(JSON.stringify(await all(app.db, "select data from run_events where run_id=?", runId))).toContain("替群里的同事 小王 运行只读命令");
     // Not a read: the owner is asked as before.
     const other = commandGate(app, ctx, { command: name, args: ["change", "a"], cwd: app.home });
     await answerAsk(app, (await pending()).id, { by: "owner", approved: false });
@@ -158,6 +159,6 @@ it("开了本人登录兜底时，替同事跑的只读调用不发卡片、留�
     const asked = commandGate(app, ctx, { command: name, args: ["get", "a"], cwd: app.home });
     await answerAsk(app, (await pending()).id, { by: "owner", approved: true });
     expect((await asked).decision).toBe("allow");
-    expect(audits()).toHaveLength(2);
+    expect(await audits()).toHaveLength(2);
   } finally { drop(); app.db.close(); }
 }, 20000);

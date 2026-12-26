@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import type { Config } from "../../../core/config.ts";
 import type { OwnMountConfig } from "./own-sandbox.ts";
 import type { SandboxPlan, SandboxAccount, WorkspaceMounts } from "./sandbox.ts";
+import type { AppliedGrants } from "./sandbox-grants.ts";
 import type { HomeOverlay } from "./sandbox-home.ts";
 import { commandMounts } from "../commands/command-mounts.ts";
 
@@ -16,6 +17,31 @@ type Program = { file: string; prefix: string[] };
 /** Merge only already re-validated grants. Their scope/approval belongs to sandbox-grants.ts. */
 export function workspaceMountPlan(workspace?: Pick<WorkspaceMounts, "ro" | "rw">, grants?: { ro?: string[]; rw?: string[] }) {
   return { ro: [...(workspace?.ro ?? []), ...(grants?.ro ?? [])], rw: [...(workspace?.rw ?? []), ...(grants?.rw ?? [])] };
+}
+
+/** An ignored link's target can be a build cache, never a read-only tree itself or its parent. */
+function ignoredBuildDirs(work?: WorkspaceMounts) {
+  return work?.ignored?.filter(dir => !work.ro.some(root => under(root, dir))) ?? [];
+}
+
+/** The member's Agent and its executor can have different read-only roots. Apply grants
+ * to each workspace separately, keeping their records for revalidation before launch. */
+export function memberWorkspaceWithGrants(work: WorkspaceMounts, granted?: Pick<AppliedGrants, "ro" | "rw" | "grants">): WorkspaceMounts {
+  if (!granted?.grants.length) return work;
+  const ro = [...work.ro, ...granted.ro];
+  const ignored = ignoredBuildDirs(work);
+  const rw = new Set(work.rw);
+  for (const path of granted.rw) {
+    if (!work.ro.some(root => under(path, root)) || ignored.some(dir => under(path, dir))) {
+      rw.add(path);
+      continue;
+    }
+    // Keep only Git-ignored directories this grant already let the review write.
+    // A deeper read-only mount still wins over the original grant.
+    for (const dir of ignored)
+      if (under(dir, path) && !ro.some(root => root !== path && under(root, path) && under(dir, root))) rw.add(dir);
+  }
+  return { ...work, ro, rw: [...rw], grants: granted.grants };
 }
 
 export type RunDirectories = { runDir?: string; artifactDir?: string };
@@ -65,6 +91,10 @@ export function environmentLoginPaths(env: NodeJS.ProcessEnv) {
 type Settings = Config["agents"]["ownSandbox"];
 export const under = (path: string, root: string) => path === root || path.startsWith(root.endsWith("/") ? root : root + "/");
 
+// homeStore() keeps all identities here when the data directory itself is in HOME.
+const externalStore = process.platform === "linux" ? "/var/tmp/omem-home-" + process.getuid!() : undefined;
+export const inExternalHomeStore = (path: string) => !!externalStore && under(path, externalStore);
+
 // Resolve existing parents too: a directory added later must not turn an alias into a broad grant.
 export function canonical(path: string): string {
   if (existsSync(path)) return realpathSync(path);
@@ -83,7 +113,7 @@ export function normalizeSandbox(settings: Settings, home: string, data: string,
       if (path.length > 1024) throw new Error("规范化后的目录过长");
       if ([real(home), real(data), "/tmp"].some(dir => under(dir, path)) ||
           ["/proc", "/sys", "/dev"].some(dir => under(path, dir)) ||
-          (writable && (under(path, real(data)) || ["/usr", "/etc", "/var", "/run", "/opt", "/bin", "/lib", "/sbin", "/boot"].includes(path))))
+          (writable && (inExternalHomeStore(path) || under(path, real(data)) || ["/usr", "/etc", "/var", "/run", "/opt", "/bin", "/lib", "/sbin", "/boot"].includes(path))))
         throw new Error("不能配置这个沙箱目录：" + path);
       return path;
     }))];
@@ -173,7 +203,9 @@ export function ownerMountPlan(box: OwnMountConfig, cwd: string, workspace?: Wor
   // What Git ignores in a read-only worktree (workspaces.ts ignoredDirs) is the one thing writable inside
   // a read-only folder; never a folder holding HOME, the data folder or the whole root.
   const ignored: string[] = [];
-  for (const p of workspace?.ignored ?? []) {
+  for (const p of ignoredBuildDirs(workspace)) {
+    // An explicit read-only grant also covers any build caches below it.
+    if (box.grantRo?.some(root => under(p, root))) continue;
     if (bindable(p) && p !== "/" && ![box.home, box.data].some(dir => under(dir, p)) && !writable.some(w => under(p, w))) { writable.push(p); ignored.push(p); }
   }
   const links = (workspace?.links ?? []).filter(link => visible(link.path) && visible(link.target));
@@ -278,6 +310,53 @@ function unlessDenied<T>(read: () => T): T | undefined {
   }
 }
 
+/** A direct mount of /var/tmp can have the private store masked inside it. A second
+ * name for that parent (including a bind to /tmp) would bypass the mask. */
+function homeStoreMask(plan: SandboxPlan) {
+  const store = externalStore;
+  if (!store) return;
+  const reject = (): never => { throw new Error("不能挂载沙箱身份层的存储目录"); };
+  const roots = [...plan.ro, ...plan.rw];
+  if (plan.workLayer) roots.push(plan.workLayer);
+  if (plan.overlay) roots.push(plan.overlay.home);
+  const parent = roots.some(path => under(store, posix.normalize(path)));
+  let mask: string | undefined;
+  // Create the mount point before checking aliases: a dangling link may now resolve to it.
+  if (parent || (!plan.network && !plan.minimalRoot)) {
+    try {
+      mkdirSync(store, { recursive: true, mode: 0o700 });
+      const st = lstatSync(store);
+      if (st.isDirectory() && st.uid === process.getuid!() && !(st.mode & 0o077)) mask = store;
+    } catch { /* A broad mount cannot safely override the fallback. */ }
+    if (!mask && parent) reject();
+    mask ??= "/var/tmp";
+  }
+  const source = (raw: string, direct = false) => {
+    const path = posix.normalize(raw);
+    if (inExternalHomeStore(path)) reject();
+    const target = real(path);
+    if (inExternalHomeStore(target)) reject();
+    if ((under(store, target) || under(store, path)) && !(direct && under(store, path))) reject();
+  };
+  const mapped = (from: string, path: string) => {
+    source(from);
+    const dest = posix.normalize(path);
+    if (inExternalHomeStore(dest) || under(store, dest)) reject();
+  };
+  for (const path of roots) source(path, true);
+  for (const path of [plan.privateTmp, plan.network?.socket, plan.network?.bundle]) if (path) source(path);
+  for (const { source: from, path } of [...(plan.pointers ?? []), ...(plan.binds ?? []), ...(plan.installView ?? []),
+    ...(plan.dataView ? [plan.dataView] : [])]) mapped(from, path);
+  // A wrapper's installation directory may itself be a link.
+  const commands = plan.commandMounts ?? [];
+  for (let i = 0; i < commands.length; i++) {
+    if (commands[i] !== "--ro-bind") continue;
+    mapped(commands[i + 1], commands[i + 2]);
+    i += 2;
+  }
+  return mask;
+}
+
 export function bwrapArgs(plan: SandboxPlan, ...configFiles: string[]) {
   const pinned = new Set<string>();
   const rank = { dir: 0, tmpfs: 1, runtime: 1, overlay: 2, ro: 3, layer: 4, rw: 5 } as const;
@@ -292,16 +371,9 @@ export function bwrapArgs(plan: SandboxPlan, ...configFiles: string[]) {
   for (const p of plan.privateDirs ?? []) add(p, "dir");
   for (const p of [...plan.hide, "/tmp"]) add(p, "tmpfs");
   if (plan.overlay) add(plan.overlay.home, "overlay");
-  // External identity stores must also stay private to runs started before the first store exists.
+  const storeMask = homeStoreMask(plan);
+  if (storeMask) add(storeMask, "tmpfs");
   if (!plan.network && !plan.minimalRoot && process.platform === "linux") {
-    const store = "/var/tmp/omem-home-" + process.getuid!();
-    if ([...plan.ro, ...plan.rw, ...(plan.pointers ?? []).map(p => p.source)].some(path => inside(path, store)))
-      throw new Error("不能挂载沙箱身份层的存储目录");
-    try {
-      mkdirSync(store, { recursive: true, mode: 0o700 });
-      const st = lstatSync(store);
-      add(st.isDirectory() && st.uid === process.getuid!() && !(st.mode & 0o077) ? store : "/var/tmp", "tmpfs");
-    } catch { add("/var/tmp", "tmpfs"); }
     const runtime = runtimeDir();
     if (runtime) add(runtime, "runtime");
   }
@@ -360,7 +432,11 @@ export function bwrapArgs(plan: SandboxPlan, ...configFiles: string[]) {
       const layer = part ?? plan.overlay!;
       return [...layer.sources.flatMap(src => ["--overlay-src", src]), "--overlay", layer.upper, layer.work, path];
     }
-    if (kind === "layer") return ["--overlay-src", path, "--tmp-overlay", path];
+    if (kind === "layer") {
+      const workspace = plan.overlay?.workspace;
+      return workspace ? ["--overlay-src", path, "--overlay", workspace.upper, workspace.work, path]
+        : ["--overlay-src", path, "--tmp-overlay", path];
+    }
     if (kind === "dir") return ["--perms", "0700", "--dir", path];
     if (kind === "runtime") return ["--perms", "0700", "--tmpfs", path];
     if (kind === "tmpfs" && plan.dataView?.path === path) return ["--ro-bind", plan.dataView.source, path];

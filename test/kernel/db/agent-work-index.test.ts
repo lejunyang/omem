@@ -13,7 +13,7 @@ it("the runs of a work handed to an agent, and the sources of a space, are count
     if (count.sqlite !== null) expect(count.sqlite).toContain("COVERING INDEX");
     if (count.mysql) {
       // 空表上优化器会选更短的唯一索引。先核对候选，再单独检查覆盖索引能否免回表。
-      const plan = await mysqlPlan(app.db, sql.replace("from sources", "from sources indexed by sources_space_visibility"), ["s"]);
+      const plan = (await mysqlPlan(app.db, sql.replace("from sources", "from sources indexed by sources_space_visibility"), ["s"]))?.rows;
       expect(plan![0].Extra).toContain("Using index");
     }
     if (count.postgres) expect(count.postgres).toContain("Index Only Scan");

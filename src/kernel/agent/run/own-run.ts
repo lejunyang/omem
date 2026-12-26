@@ -1,4 +1,3 @@
-import { seqFilter } from "../../../core/seq.ts";
 import { existsSync, lstatSync, mkdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
@@ -18,12 +17,13 @@ import { credentialStatePaths } from "../credentials/credentials.ts";
 import { expandPath } from "../accounts/accounts.ts";
 import { acpCatalog, accountCatalog, accountOnlyCatalog, catalogProfile } from "../backends/catalog.ts";
 import { sourceOf } from "../backends/capacity.ts";
-import { backendCapabilities } from "../backends/capabilities.ts";
+import { isLocalBackend } from "../backends/capabilities.ts";
 import { accountOf, egressRequested, omemInstallDir, sandboxSupport, type WorkspaceMounts } from "../sandbox/sandbox.ts";
 import { resolveCommand } from "../host/spawn.ts";
 import { doubaoExecutable } from "../../../adapters/backends/doubao/doubao-cli.ts";
 import { sandboxData } from "../sandbox/sandbox-data.ts";
-import { homeStore, homeLayers, homeSubmounts, layersWork, overlaySupport, splitHomeNote, throwawayStore } from "../sandbox/sandbox-home.ts";
+import { homeStore, homeLayers, homeSubmounts, overlaySupport, splitHomeNote, throwawayStore } from "../sandbox/sandbox-home.ts";
+import { registeredRunKinds } from "./run-kinds.ts";
 import { addRunEvent, runUser } from "./runs.ts";
 import { defaultLoginPaths, canonical, normalizeSandbox, ownMounts, sandboxExclusion, shortPath, under, type OwnSandbox } from "../sandbox/own-sandbox.ts";
 import { applyGrants, grantCount } from "../sandbox/sandbox-grants.ts";
@@ -73,6 +73,8 @@ export function sandboxSecretEnv(app: Pick<App, "config">): string[] {
 }
 
 type MountContext = { userId?: string; spaceId?: string | null; restricted?: boolean; workspace?: (readOnly: boolean) => WorkspaceMounts | undefined | Promise<WorkspaceMounts | undefined>; inbox?: string; env?: NodeJS.ProcessEnv; kind?: string | null; credentialState?: Pick<CredentialCommand, "state" | "stateFiles">;
+  /** A cleanup process still follows the run's isolation policy, without reopening scratch or artifacts. */
+  sessionCleanup?: boolean;
   /** A repository script has a worktree but no Agent login, skill folders or data view. */
   repositoryCommand?: boolean };
 
@@ -96,12 +98,14 @@ export async function hideLinkedFolders(app: App, runId: string | null, profile:
 /** The command executor shares the run's final workspace, including its approved folders. */
 export function ownCommandWorkspace(box: OwnSandbox): WorkspaceMounts {
   const work = box.plan.work;
-  return { ...work, ro: [...work.ro, ...(box.grantRo ?? [])], rw: [...work.rw, ...(box.grantRw ?? [])], grants: box.grants };
+  // The plan has already applied grants under the workspace's read-only and hidden paths.
+  // Keep their records for revalidation without reintroducing any filtered write mounts.
+  return { ...work, ro: [...work.ro], rw: [...work.rw], grants: box.grants };
 }
 
 export async function ownRun(app: App, profile: AgentProfile, cwd: string, readOnly: boolean, runId?: string | null, context: MountContext = {}): Promise<{ box?: OwnSandbox; note?: string; reason?: "excluded" | "unavailable" }> {
   const settings = app.config.agents.ownSandbox;
-  const local = !profile.peer && (await backendCapabilities(profile)).where === "local";
+  const local = isLocalBackend(profile);
   // A delegation that stays in the sandbox gets a box whatever the owner chose for his own runs.
   const stays = await delegationInSandbox(app, runId);
   if (settings.mode === "off" && !stays || accountOf(profile)) return {};
@@ -133,11 +137,15 @@ export async function ownRun(app: App, profile: AgentProfile, cwd: string, readO
   // its mount points there (.git, .codex): a throwaway layer on the workspace alone, with or without HOME's.
   const dir = canonical(cwd), covers = (p: string) => dir === p || under(dir, p);
   const layered = box.plan.ro.some(covers) && !box.plan.rw.some(covers) && !box.plan.hide.includes(dir)
-    && !!statSync(dir, { throwIfNoEntry: false })?.isDirectory() && !homeSubmounts(dir).length && layersWork(store);
-  if (layered) box.workLayer = dir;
+    && !!statSync(dir, { throwIfNoEntry: false })?.isDirectory() && !homeSubmounts(dir).length && overlay.ok;
+  if (layered) {
+    box.workLayer = dir;
+    // An overlay's upper and work dirs must be outside its lower. Otherwise keep the in-memory layer.
+    if (overlay.privateWork && box.homeStore && !under(canonical(box.homeStore.root), dir)) box.homeStore.privateWork = true;
+  }
   const split = overlay.ok && splitHomeNote(box.home, [...box.plan.hide, ...(box.masked ?? [])]);
   return { box, note: (overlay.ok ? (passing ? "HOME 里写的东西本轮结束即丢。" : "HOME 的修改保存在本身份层。") + (split || "") : "HOME 只读：" + overlay.reason + "。") + "在 omem 沙箱里。可写：" + [...box.plan.rw.map(p => shortPath(p, box.home)), "/tmp（本轮临时目录）"].join("、") + "。"
-    + (layered ? "工作目录只读：本轮在里面写的东西不落盘、结束即丢。" : "")
+    + (layered ? "工作目录只读：临时改动不写回原目录，结束后丢弃。" : "")
     + (box.grantMissing?.length ? `本轮跳过这台机器上不存在的授权路径。${box.grantMissing.map(p => shortPath(p, box.home)).join("、")}。` : "") };
 }
 
@@ -154,8 +162,10 @@ async function planRun(app: App, profile: AgentProfile | undefined, cwd: string,
   const lent = context.credentialState !== undefined;
   const commandOnly = lent || context.repositoryCommand;
   const stays = commandOnly || await delegationInSandbox(app, runId);
-  // The folders the owner opened for his own runs (`writable`) are his.
-  const config = normalizeSandbox(stays ? { ...settings, writable: [] } : settings, home, data);
+  // Sharing the local backend does not share the owner's writable folders or personal skills.
+  const grantee = context.restricted || lent ? undefined : context.userId ?? await runUser(app, runId ?? null);
+  const personal = grantee === OWNER;
+  const config = normalizeSandbox(stays || !personal ? { ...settings, writable: [] } : settings, home, data);
   const declared = await credentialStatePaths(app);
   // The existing lending executor works in a host-created empty directory and receives only this declaration.
   const grantDirs = (context.credentialState?.state ?? []).map(rel => canonical(join(home, rel))).filter(path => declared.includes(path));
@@ -191,7 +201,7 @@ async function planRun(app: App, profile: AgentProfile | undefined, cwd: string,
     if (!statSync(file).isFile()) throw new Error("沙箱状态文件需要普通文件：" + file);
   }
   // The skill folders for the backend's own skill loading: not while the skills module is off (its catalog is closed).
-  const machineSkills = !commandOnly && !context.restricted && moduleEnabled("skills") && (context.userId ?? await runUser(app, runId ?? null)) === OWNER
+  const machineSkills = !commandOnly && personal && moduleEnabled("skills")
     ? [join(data, "library", "_skills"), join(data, "agent-skills", "hubs")] : [];
   if (machineSkills.length) {
     const ownSkills = personalSkillsDir(app, OWNER);
@@ -206,7 +216,7 @@ async function planRun(app: App, profile: AgentProfile | undefined, cwd: string,
   if (isolatedNetwork && existsSync(dependencies)) runtime.push(canonical(dependencies));
   // Do not resolve a granted file's pathname a second time: launch pins this exact source.
   const stateFiles = [...new Set([...normalizeSandbox({ ...settings, writable: existing }, home, data).writable, ...grantFiles])];
-  const workspaceRun = lent ? undefined : runId;
+  const workspaceRun = lent || context.sessionCleanup ? undefined : runId;
   const box = { home, data, masked, isolatedNetwork, state: checked.writable, stateFiles, ...(stays && { linkedFolders: [...await linkedFolders(app), ...parents] }),
     ...(grantFiles.length ? { credentialFiles: grantFiles } : {}), writable: config.writable, hidden: config.hidden, runtime: runtime.filter(p => !inPrivateParent(p)),
     artifactDir: workspaceRun ? join(data, "artifacts", "inbox", workspaceRun) : undefined,
@@ -228,7 +238,7 @@ async function planRun(app: App, profile: AgentProfile | undefined, cwd: string,
   // Card-approved mounts for this user/space (sandbox-grants.ts): re-checked against the login layout now.
   // The synthetic "example" run of the status page must not count hits.
   // A restricted run (a guest's turn, a shadow, a read-only investigation) gets none: the owner approved them for ordinary runs.
-  const grants = context.restricted || lent ? { ro: [], rw: [], missing: [], grants: [], skipped: [] } : await applyGrants(app, { userId: context.userId ?? await runUser(app, runId ?? null), spaceId: context.spaceId ?? null,
+  const grants = grantee === undefined ? { ro: [], rw: [], missing: [], grants: [], skipped: [] } : await applyGrants(app, { userId: grantee, spaceId: context.spaceId ?? null,
     home, masked });
   const workspace = lent ? undefined : await context.workspace?.(readOnly);
   const planned = ownMounts({ ...box, grantRo: grants.ro, grantRw: grants.rw }, dir, workspace, context.inbox, program);
@@ -240,7 +250,7 @@ async function planRun(app: App, profile: AgentProfile | undefined, cwd: string,
 export async function sandboxStatus(app: App, config = app.config) {
   const home = canonical(homedir()), data = canonical(app.home);
   const sample = join(data, "workspaces", "example", "1");
-  const profiles = await seqFilter(allProfiles(config), async p => !p.peer && (await backendCapabilities(p)).where === "local");
+  const profiles = allProfiles(config).filter(isLocalBackend);
   const backends = profiles.map(p => {
     const state = backendState(p, config.agents.profiles);
     return { id: p.id, state: [...state.dirs, ...state.existing] };
@@ -256,7 +266,7 @@ export async function sandboxStatus(app: App, config = app.config) {
       where instr(json(actions), '"fullAccess":true') > 0 order by id`),
   };
   const store = homeStore(data, home, "owner");
-  return { ...config.agents.ownSandbox, home, overlay: overlaySupport(store), layers: homeLayers(store), fullAccessGrants, fullAccess: config.agents.fullAccess, support: sandboxSupport(), backends,
+  return { ...config.agents.ownSandbox, runKinds: [...registeredRunKinds()], home, overlay: overlaySupport(store), layers: homeLayers(store), fullAccessGrants, fullAccess: config.agents.fullAccess, support: sandboxSupport(), backends,
     grants: await grantCount(app),
     defaults: { exampleBackend: example?.id, writable, hidden: [data, ...await credentialStatePaths(app)], loginPaths: defaultLoginPaths },
     visibility: "默认遮住常用登录文件和凭据插件的状态目录，其他 HOME 文件的写入由本机写时复制能力决定，额外隐藏目录可加到 hidden。成员自有账号另行隔离，云端和其他设备不在这台的沙箱里。",

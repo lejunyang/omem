@@ -70,7 +70,7 @@ describe("question backfill settings status", async () => {
         expect(plan.some(p => p.includes(index))).toBe(true);
         expect((await sqlitePlan(app.db, unscopedSql))!.some(p => p.includes(index))).toBe(true);
       } else if (mysqlMode) {
-        for (const plan of [await mysqlPlan(app.db, scopedSql, ['["team"]']), await mysqlPlan(app.db, unscopedSql)]) {
+        for (const plan of [(await mysqlPlan(app.db, scopedSql, ['["team"]']))?.rows, (await mysqlPlan(app.db, unscopedSql))?.rows]) {
           expect(plan!.some(r => r.table === table && r.possible_keys?.split(",").includes(index))).toBe(true);
         }
       } else {

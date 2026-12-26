@@ -43,7 +43,7 @@ it("a delegation's rounds and a chain's runs are found by index", { timeout: 120
         expect(plan.some((d) => d.includes("SCAN runs") || d.includes("SCAN x")), `${sql}\n${plan.join("\n")}`).toBe(false);
         expect(plan.some((d) => d.includes("runs_continue_from") || d.includes("runs_parent")), sql).toBe(true);
       } else if (mysqlMode) {
-        const steps = await mysqlPlan(app.db, sql, args);
+        const steps = (await mysqlPlan(app.db, sql, args))?.rows;
         expect(steps!.some(r => r.possible_keys?.match(/runs_(continue_from|parent)\b/)), sql).toBe(true);
       } else {
         const pg = (await postgresPlan(app.db, sql, args, ["runs_continue_from", "runs_parent"]))!;

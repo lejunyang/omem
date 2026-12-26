@@ -107,8 +107,9 @@ async function prepared() {
   const database = { backend: "mysql", mysql: { ...shared.address, database: name } };
   if (!fresh) {
     // 上一进程退出时，它启动的检索进程可能还连着。
-    for (const { pid } of await driver.native("select id as pid from information_schema.processlist where db=?", [name]))
-      await driver.native(`kill connection ${pid}`).catch(error => { if (error.errno !== 1094) throw error; }); // 自己先断开了
+    // 不查 information_schema.processlist：别的连接正在变化时，它会读到写了一半的文字，报 3854。
+    for (const { Id } of (await driver.native("show processlist", [])).filter(row => row.db === name))
+      await driver.native(`kill connection ${Id}`).catch(error => { if (error.errno !== 1094) throw error; }); // 自己先断开了
     const old = driverFor(shared.address, name);
     try {
       if (await reset(old, shared)) return { name, database };

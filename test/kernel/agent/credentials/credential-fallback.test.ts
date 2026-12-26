@@ -13,7 +13,7 @@ import { all, run } from "../../../../src/core/db.ts";
 import { executedCommands } from "../../../../src/kernel/agent/commands/command-record.ts";
 import { reportCommandTrouble } from "../../../../src/kernel/agent/commands/command-trouble.ts";
 import { endActing, setActing } from "../../../../src/loops/rules/acting.ts";
-import { createRun, runEvents } from "../../../../src/kernel/agent/run/runs.ts";
+import { createRun, runEvents, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
 
 const unknownText = "viewer account cannot inspect project 123";
 const examples = () => all<{ kind: string; evidence: string }>(app.db, "select * from learned_command_troubles");
@@ -31,6 +31,22 @@ async function readyUnknown() {
   verify.mockResolvedValue({ allowed: true, verifiedRead: true });
   app.config.credentials.ownerFallback = true;
   await hold("reader", "self");
+}
+
+function pausePrecheck(allowed: boolean | null) {
+  let resume!: () => void;
+  const finish = new Promise<void>(resolve => { resume = resolve; });
+  const checking = new Promise<void>(resolve => {
+    verify.mockImplementationOnce(async () => { resolve(); await finish; return { allowed }; });
+  });
+  return { checking, resume };
+}
+
+// A prompt must follow the stopped precheck, and cannot be later than the next failure.
+async function freshPrompt() {
+  const previous = Date.now();
+  await vi.waitFor(() => expect(Date.now()).toBeGreaterThan(previous), { interval: 1 });
+  await setRunOutput(app, runId, { accessRecheckAt: Date.now() });
 }
 
 it.skipIf(!linuxSandbox).each(["缺资源", "缺预检", "只读回调", "插件未定性但明确声明只读"])("识别出普通拒绝后仍保留成员原有的只读兜底（%s）", async mode => {
@@ -72,6 +88,112 @@ it("静态只读遇到明确写入时不借本人登录，普通查询仍走原�
   expect(executedCommands(runId, name, args)[0]?.holder).toBe("owner");
 });
 
+it.skipIf(!linuxSandbox).each(["预检拒绝", "预检未知", "原始原因未知", "已执行成功", "已执行失败", "共享已收回", "刷新早于预检", "复查仍未通过"])(
+  "只读回调遇到普通拒绝只有未启动且前台要求复查时可以重验（%s）", async mode => {
+    await readyUnknown();
+    readOnlyCall.mockReturnValue(true);
+    const argv = ["inspect", "--project", "sample"];
+    const dir = join(accountHome(app, "reader"), ".sample");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "fixture-unknown"), mode === "原始原因未知" ? unknownText : "Error: Access denied");
+    if (mode === "已执行失败") ownerFailure(unknownText);
+    if (mode === "刷新早于预检") await setRunOutput(app, runId, { accessRecheckAt: Date.now() });
+    if (!mode.startsWith("已执行")) verify.mockResolvedValueOnce({ allowed: mode === "预检拒绝" ? false : null });
+    expect((await gate(argv)).execution.code).toBe(mode === "已执行成功" ? 0 : 9);
+    expect((await gate(argv)).execution.code).toBe(9);
+    expect(verify).toHaveBeenCalledTimes(1);
+    if (mode === "共享已收回") await setCredentialSharing(app, "owner", kind, { scope: "self" });
+    if (mode !== "刷新早于预检") await freshPrompt();
+    if (mode === "复查仍未通过") verify.mockResolvedValueOnce({ allowed: null });
+    const allowed = mode === "预检拒绝" || mode === "预检未知";
+    expect((await gate(argv)).execution.code).toBe(allowed ? 0 : 9);
+    if (mode === "复查仍未通过") await freshPrompt();
+    expect((await gate(argv)).execution.code).toBe(9);
+    expect(verify.mock.calls.map(([, req]) => req.command?.args)).toEqual(mode === "预检拒绝" ? [argv, undefined, argv]
+      : allowed || mode === "复查仍未通过" ? [argv, argv] : [argv]);
+    const attempts = (await runEvents(app, runId)).filter(e => e.type === "status" && (e.data as { stage?: string }).stage === "credential-loan-result");
+    expect(attempts).toHaveLength(allowed || mode.startsWith("已执行") ? 1 : 0);
+  });
+
+it("旧回调补报不能重复预检，取消、在途和已用的重查名额都不会因补充指示释放", async () => {
+  await readyUnknown();
+  readOnlyCall.mockReturnValue(true);
+  const ctx = (await toolContextForToken(app, token))!;
+  const argv = ["inspect", "--project", "sample"];
+  const entry = credentialCommand(name, argv)!;
+  const submit = (args = argv) => unknownOutcome("Error: Access denied", args);
+  const ctrl = new AbortController();
+  expect((await submit()).retryUnknown).toBe(true);
+  const { checking, resume } = pausePrecheck(null);
+  const attempt = credentialExecution(ctx, entry, argv, () => true, ctrl.signal, false, app.home, false, true);
+  await checking;
+  try {
+    await freshPrompt();
+    expect((await submit()).retryUnknown).toBeUndefined();
+  } finally { ctrl.abort(); resume(); }
+  await attempt;
+  await freshPrompt();
+  expect((await submit()).retryUnknown).toBeUndefined();
+  for (let i = 1; i < UNKNOWN_FALLBACK_LIMIT; i++) {
+    const other = ["inspect", "--project", "item-" + i];
+    expect((await submit(other)).retryUnknown).toBe(true);
+    verify.mockResolvedValueOnce({ allowed: null });
+    expect((await gate(other, { retryUnknown: true })).execution.code).toBe(9);
+  }
+  await freshPrompt();
+  expect((await submit(["inspect", "--project", "sixth"])).retryUnknown).toBeUndefined();
+  expect(verify).toHaveBeenCalledTimes(UNKNOWN_FALLBACK_LIMIT);
+  expect(executedCommands(runId, name).every(e => e.holder === "reader")).toBe(true);
+});
+
+it.each(["已拒绝", "未知", "复查仍拒绝", "复查抛错"])("垫片上报拒绝只在门禁内重查一次（%s）", async mode => {
+  await readyUnknown();
+  readOnlyCall.mockReturnValue(true);
+  const argv = ["inspect", "--project", "sample"];
+  const submit = () => unknownOutcome("Error: Access denied", argv);
+  verify.mockResolvedValueOnce({ allowed: mode === "未知" ? null : false });
+  expect((await submit()).retryUnknown).toBe(true);
+  expect((await gate(argv, { retryUnknown: true })).execution.code).toBe(9);
+  expect((await submit()).retryUnknown).toBeUndefined();
+  await freshPrompt();
+  expect((await submit()).retryUnknown).toBe(true);
+  expect(verify).toHaveBeenCalledOnce();
+  if (mode === "复查仍拒绝") verify.mockResolvedValueOnce({ allowed: false });
+  if (mode === "复查抛错") verify.mockRejectedValueOnce(new Error("cannot check"));
+  const allowed = !mode.startsWith("复查");
+  expect((await gate(argv, { retryUnknown: true })).execution.code).toBe(allowed ? 0 : 9);
+  await freshPrompt();
+  expect((await submit()).retryUnknown).toBeUndefined();
+  expect(verify.mock.calls.map(([, req]) => req.command?.args)).toEqual(mode === "未知" ? [argv, argv]
+    : allowed ? [argv, undefined, argv] : [argv, undefined]);
+});
+
+it("同一资源同时复查只刷新一次拒绝，两个不同查询仍各核验完整命令", async () => {
+  await readyUnknown();
+  readOnlyCall.mockReturnValue(true);
+  const first = ["inspect", "--project", "sample"], second = [...first, "--details"];
+  const submit = (argv: string[]) => unknownOutcome("Error: Access denied", argv);
+  verify.mockResolvedValueOnce({ allowed: null }).mockResolvedValueOnce({ allowed: false });
+  for (const argv of [first, second]) {
+    expect((await submit(argv)).retryUnknown).toBe(true);
+    expect((await gate(argv, { retryUnknown: true })).execution.code).toBe(9);
+  }
+  await freshPrompt();
+  for (const argv of [first, second]) expect((await submit(argv)).retryUnknown).toBe(true);
+  const ctx = (await toolContextForToken(app, token))!;
+  const run = (argv: string[]) => credentialExecution(ctx, credentialCommand(name, argv)!, argv, () => true,
+    new AbortController().signal, false, app.home, false, true);
+  const { checking, resume } = pausePrecheck(true);
+  const pending = Promise.all([run(first), run(second)]);
+  await checking;
+  resume();
+  const results = await pending;
+  expect(results.map(r => r && "execution" in r && r.execution?.code)).toEqual([0, 0]);
+  expect(verify).toHaveBeenCalledTimes(5);
+  expect(verify.mock.calls[2][1].command).toBeUndefined();
+  expect(verify.mock.calls.slice(3).map(([, req]) => req.command?.args)).toEqual(expect.arrayContaining([first, second]));
+});
+
 it("垫片只让原来的成员只读兜底重查非零拒绝，仍核验实际调用、授权和次数", async () => {
   await readyUnknown();
   const legacy = ["inspect", "--project", "sample"], denied = "Error: HTTP 403 Forbidden";
@@ -93,6 +215,21 @@ it("垫片只让原来的成员只读兜底重查非零拒绝，仍核验实际�
   expect((await gate(noTarget, { retryUnknown: true })).execution.code).toBe(9);
   expect((await unknownOutcome(denied, noTarget)).retryUnknown).toBeUndefined();
   expect(executedCommands(runId, name).every(c => c.holder === "reader")).toBe(true);
+});
+
+it("两路都报拒绝但没换行时，旧只读回调仍可在核验后重查", async () => {
+  await readyUnknown();
+  readOnlyCall.mockReturnValue(true);
+  const argv = ["inspect", "--project", "sample"];
+  const stdout = '{"error":{"message":"permission denied"}}', stderr = "Error: Access denied\n";
+  const result = await server.inject({ method: "POST", url: "/api/credentials/outcome", headers: { authorization: "Bearer " + token },
+    payload: { command: name, args: argv, cwd: app.home, code: 1, output: stdout + stderr,
+      stdout: Buffer.from(stdout).toString("base64"), stderr: Buffer.from(stderr).toString("base64") } });
+  expect(result.json().retryUnknown).toBe(true);
+  expect(verify).not.toHaveBeenCalled();
+  expect((await gate(argv, { retryUnknown: true })).execution.code).toBe(0);
+  expect(verify).toHaveBeenCalledOnce();
+  expect(executedCommands(runId, name, argv).map(c => [c.holder, c.reason])).toEqual([["owner", undefined], ["reader", "denied"]]);
 });
 
 it.each(["仅有提示", "已知无权", "核验通过", "预检中撤销共享"])("只有只读回调时，报告同一次失败也要核实共享本人的本次读取权（%s）", async mode => {

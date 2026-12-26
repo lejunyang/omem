@@ -53,7 +53,7 @@ import { addRunEvent, runUser } from "./runs.ts";
 import { environmentBlocks, injectionBase, runContextBase, type ContextBase } from "./context-inputs.ts";
 import { canonical, runAccess, under } from "../sandbox/own-sandbox.ts";
 import { hideLinkedFolders, ownCommandWorkspace, ownRun } from "./own-run.ts";
-import { workspaceMountPlan } from "../sandbox/mount-plan.ts";
+import { memberWorkspaceWithGrants } from "../sandbox/mount-plan.ts";
 import { applyGrants } from "../sandbox/sandbox-grants.ts";
 import { registerSandboxPlan } from "../sandbox/sandbox-recovery.ts";
 import { workspaceMounts } from "../../../loops/coding/branch/workspaces.ts";
@@ -209,12 +209,11 @@ export function protectedCommandsNote(names: string[], tools: ReadonlySet<string
 }
 
 /**
- * The run kind the owner's sandbox filter (`agents.ownSandbox.includeKinds` / `excludeKinds`) judges a run
- * by: a delegation's review checks and its lead are reviews (`review`), whatever run they take place in,
- * so reviews can go into the sandbox (and so run on full access there) while coding stays out.
+ * Filter on the recorded kind. A task can borrow a different kind's instructions.
+ * A delegation's review checks and lead still count as reviews even within a coding run.
  */
-export function sandboxKind(input: { scene?: { kind?: string }; reviewCheck?: boolean; reviewLead?: boolean }) {
-  return input.reviewCheck || input.reviewLead ? "review" : input.scene?.kind;
+export function sandboxKind(input: { runKind?: string; scene?: { kind?: string }; reviewCheck?: boolean; reviewLead?: boolean }) {
+  return input.reviewCheck || input.reviewLead ? "review" : input.runKind ?? input.scene?.kind;
 }
 
 /** Only registry keys and transport categories belong in the observation. A plan precedes launch. */
@@ -227,14 +226,14 @@ export function sandboxPlan(kind: string | undefined, profile: AgentProfile, whe
     ...(reason && { reason }), ...(reason === "unavailable" && { degraded: true }) };
 }
 
-/** Annotate just the first existing status of this attempt, even when there is no isolation note. */
+/** Some CLIs announce a session without a status. Annotate only the first of either per attempt. */
 export function withSandboxPlan<T>(prep: Pick<PreparedRun, "sandboxPlan">, emit: (event: AgentEvent) => T) {
   let noted = false;
   return (event: AgentEvent) => {
-    if (noted || event.type !== "status") return emit(event);
+    if (noted || (event.type !== "status" && event.type !== "session")) return emit(event);
     noted = true;
-    const status = { ...event, sandboxPlan: prep.sandboxPlan };
-    return emit(status);
+    const annotated = { ...event, sandboxPlan: prep.sandboxPlan };
+    return emit(annotated);
   };
 }
 
@@ -243,7 +242,7 @@ const AWAY_REVIEW_NOTE = `\n- 要评审的代码不在你这台设备上，工�
 
 export async function prepareRun(
   app: App,
-  input: { actor: Actor; role?: RoleName; noExtraMcp?: boolean; browser?: import("../../../adapters/remote/browser/browser-tools.ts").BrowserOrigin; investigationTools?: readonly string[]; itemTakeoverRead?: boolean; boardAccess?: "read" | "write"; scene?: InstructionScene; awarenessNote?: (withTools: boolean) => string | Promise<string>; profile?: AgentProfile; spaceId: string; spaces?: string[] | null; alsoRead?: string[]; readScope?: string[]; runId: string | null; cwd?: string; profileId?: string; userId?: string; model?: string; effort?: string; lark?: LarkAccess; shadow?: { parentRunId: string | null }; aside?: true; denyTools?: string[]; reviewCheck?: boolean; checkName?: string; checks?: string[]; awayReview?: boolean; guestTurn?: boolean; guestSenderId?: string; reviewLead?: boolean; addTools?: string[]; lessons?: string; recallNote?: string; lessonIds?: string[]; replay?: ReplayArm; fullAccess?: boolean; worktrees?: RoleRunInput["worktrees"]; reviewTrees?: RoleRunInput["worktrees"]; worktreeAccess?: "read" | "commit"; inbox?: string; answer?: AnswerStyle },
+  input: { actor: Actor; role?: RoleName; noExtraMcp?: boolean; browser?: import("../../../adapters/remote/browser/browser-tools.ts").BrowserOrigin; investigationTools?: readonly string[]; itemTakeoverRead?: boolean; boardAccess?: "read" | "write"; runKind?: InstructionScene["kind"]; scene?: InstructionScene; awarenessNote?: (withTools: boolean) => string | Promise<string>; profile?: AgentProfile; spaceId: string; spaces?: string[] | null; alsoRead?: string[]; readScope?: string[]; runId: string | null; cwd?: string; profileId?: string; userId?: string; model?: string; effort?: string; lark?: LarkAccess; shadow?: { parentRunId: string | null }; aside?: true; denyTools?: string[]; reviewCheck?: boolean; checkName?: string; checks?: string[]; awayReview?: boolean; guestTurn?: boolean; guestSenderId?: string; reviewLead?: boolean; addTools?: string[]; lessons?: string; recallNote?: string; lessonIds?: string[]; replay?: ReplayArm; fullAccess?: boolean; worktrees?: RoleRunInput["worktrees"]; reviewTrees?: RoleRunInput["worktrees"]; worktreeAccess?: "read" | "commit"; inbox?: string; answer?: AnswerStyle },
 ): Promise<PreparedRun> {
   const userId = input.userId ?? await runUser(app, input.runId);
   const spec = "spec" in input.actor ? input.actor.spec : null;
@@ -416,8 +415,6 @@ export async function prepareRun(
   }) : undefined;
   if (granted?.missing.length && input.runId)
     await addRunEvent(app, input.runId, "status", { text: "本轮跳过这台机器上不存在的授权路径。" + granted.missing.join("、") });
-  const withGrants = (work: WorkspaceMounts): WorkspaceMounts => granted?.grants.length
-    ? { ...work, ...workspaceMountPlan(work, granted), grants: granted.grants } : work;
   if (isolation.box && spec?.cwd && !input.cwd) {
     const target = canonical(cwd);
     if (under(target, isolation.box.data) && !under(target, canonical(space.rootPath ?? spaceDir(app, space.id))))
@@ -497,7 +494,7 @@ export async function prepareRun(
         artifactDir: input.inbox } };
   };
   const commandBase = isolation.box || account ? commandWork() : undefined;
-  const commandSandbox = commandBase && { profile, own: isolation.box, workspace: withGrants(commandBase) };
+  const commandSandbox = commandBase && { profile, own: isolation.box, workspace: memberWorkspaceWithGrants(commandBase, granted) };
   const showCommands = !guestTurn && !input.shadow && !input.boardAccess && !input.replay &&
     (capabilities.localTools && capabilities.protectedCommands || tools.has("run_protected_command"));
   const visible = showCommands ? await visibleCommands({ app, userId, actor: "agent", runId: input.runId, spaceId: space.id,
@@ -537,7 +534,7 @@ export async function prepareRun(
       const dir = canonical(cwd);
       const base = workspace ?? { ro: [], rw: dir === "/tmp" ? [] : [dir] };
       if (granted?.grants.length) minimal = { agent: base, command: commandBase! };
-      workspace = { ...withGrants(base), privateTmp: tmp.path };
+      workspace = { ...memberWorkspaceWithGrants(base, granted), privateTmp: tmp.path };
     }
     // The protected commands omem runs for the agent see this turn's /tmp too (a command started in
     // /tmp/<dir> runs there, and what it writes is there afterwards); the executor keeps its own

@@ -26,6 +26,8 @@ export type SandboxStatus = {
   defaults: { exampleBackend?: string; writable: string[]; hidden: string[]; loginPaths?: string[] };
   /** The owner's own list of login paths, replacing the built-in one (`[]`: none). */
   loginPaths?: string[];
+  /** Registered kinds on this server. Older servers omit the list. */
+  runKinds?: string[];
   /** Only these run kinds go in (empty or absent: all); `excludeKinds` wins. */
   includeKinds?: string[];
   excludeKinds?: string[];
@@ -44,8 +46,8 @@ export type SandboxSettings = { mode: SandboxMode; writable: string[]; hidden: s
 
 export const MODES: { value: SandboxMode; label: string; hint: string }[] = [
   { value: "off", label: "关", hint: "运行照原样在这台机器上跑，不进沙箱" },
-  { value: "prefer", label: "能用就用", hint: "这台能隔离就进沙箱；不能时在运行开头写明原因，照原样跑" },
-  { value: "require", label: "不能用就不启动", hint: "这台隔离不了时，本机的运行直接不启动" },
+  { value: "prefer", label: "能用就用", hint: "这台能隔离就进沙箱，否则在运行开头写明原因，照常运行" },
+  { value: "require", label: "不能用就不启动", hint: "选中的本机任务无法隔离就不启动" },
 ];
 export const FULL_ACCESS: { value: FullAccessMode; label: string; hint: string }[] = [
   { value: "per-role", label: "按角色", hint: "规则、Agent 档案、内置角色和访客各开各的，和以前一样" },
@@ -134,10 +136,21 @@ export function fullAccessNote(s: Pick<SandboxStatus, "mode" | "fullAccess" | "s
 /** A line of the default hidden list in the owner's words: the data directory, or a plugin command's login. */
 export const hiddenLabel = (path: string, data: string | null) => (path === data ? "omem 的数据目录" : "插件命令的登录");
 
-/** The run kinds to pick from: those the page has a name for, then any saved kind it has none for. */
-export function kindOptions(labels: Record<string, string>, saved: string[]): { value: string; label: string; hint?: string }[] {
-  const named = Object.entries(labels).map(([value, label]) => ({ value, label, hint: value }));
-  return [...named, ...saved.filter((k) => !Object.hasOwn(labels, k)).map((k) => ({ value: k, label: k }))];
+/** Display names missing from runKindLabel. Only the server decides which kinds to offer. */
+const sandboxKindLabels: Record<string, string> = {
+  "commit-claim": "认领提交", "item-follow": "跟进事项", "study-trial": "研究试验", "ai-policy-draft": "起草 AI 规则",
+  wake: "唤醒", triage: "材料分级", digest: "整理存量材料", "speaking-review": "口语练习评价（旧）",
+  "asks-backfill": "补写问法", "tab-plan": "整理标签页", "skill-organize": "整理技能分组", "wiki-resolve": "查清 Wiki 未决问题",
+  "miss-scout": "核查没搜到的问题", "work-state": "整理工作近况与人物卡", design: "技术方案", "kb-scout": "建议知识库归属",
+  "item-settle": "核对事项进展", "flow-stage": "流程阶段", "flows-request": "受理请求与建单", "flow-runner": "流程插件阶段",
+  "req-split": "拆需求点", "listen-coach": "整理关注经验", "listen-triage": "关注消息分诊", supervise: "长任务跟进",
+};
+
+/** Keep saved kinds selectable even after their module has been removed. */
+export function kindOptions(labels: Record<string, string>, saved: string[], registered?: string[]): { value: string; label: string; hint?: string }[] {
+  const names = registered ? { ...sandboxKindLabels, ...labels } : labels;
+  return [...new Set([...(registered ?? Object.keys(labels)), ...saved])].map(value =>
+    Object.hasOwn(names, value) ? { value, label: names[value]!, hint: value } : { value, label: value });
 }
 
 /** A size in the units people read (1.5 MB). */

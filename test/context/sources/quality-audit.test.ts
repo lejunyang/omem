@@ -15,6 +15,7 @@ import { writePage } from "../../../src/context/wiki/store.ts";
 import { recordCheck } from "../../../src/context/wiki/verify.ts";
 import { testApp } from "../../helpers.ts";
 import { queryPlan } from "../../db-backends.ts";
+import { testBackend } from "../../test-database.ts";
 
 type TestApp = Awaited<ReturnType<typeof testApp>>;
 const apps: TestApp[] = [];
@@ -442,4 +443,5 @@ it("bounds a nightly pass over 100k sources, sharing one catalog across four fol
   queries.mockClear();
   expect((await levelCandidates(app, 2)).map((c) => c.type)).toEqual(['node', 'node']);
   expect(queries.mock.calls.some(([, sql]) => sql.includes('from sources s left join runs'))).toBe(false);
-});
+  // 外部数据库装十万条要三十秒上下，读取本身仍要在十秒内。
+}, testBackend === "sqlite" ? undefined : 120_000);

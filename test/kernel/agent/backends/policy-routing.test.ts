@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { agentRunError, type AgentEvent } from "../../../../src/kernel/agent/types.ts";
 import { runRole } from "../../../../src/kernel/agent/run/runner.ts";
 import * as dispatch from "../../../../src/kernel/agent/run/dispatch.ts";
-import { addRunEvent, createRun, ResumeRunAt, runEvents } from "../../../../src/kernel/agent/run/runs.ts";
+import { addRunEvent, createRun, getRun, ResumeRunAt, runEvents, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
 import { acquire } from "../../../../src/kernel/agent/backends/capacity.ts";
 import { policySchema } from "../../../../src/kernel/agent/ai/ai-policy-schema.ts";
 import { setKey } from "../../../../src/kernel/agent/ai/ai-keys.ts";
@@ -66,7 +66,10 @@ it("规则里的 AI 占满时：还没开始的回到队列；做了一半的就
   try {
     const p = { id: "native", model: "demo", transport: "acp" as const, command: process.execPath, args: [], env: {}, idleTimeoutMs: 1000 };
     app.config.agents.profiles.push(p);
-    app.config.agents.policy = policySchema.parse({ classes: { writing: { use: ["ai:native"], strict: true } } });
+    app.config.agents.policy = policySchema.parse({ classes: {
+      writing: { use: ["ai:native"], strict: true },
+      routine: { deny: ["model:gemini"], strict: true },
+    } });
     app.config.agents.capacity.perModel = 1;
     vi.spyOn(dispatch, "runBackend").mockImplementation(async (_app, profile) => ({ agent: profile.id, text: "完成", stopReason: "end_turn" }));
     const run = await createRun(app, { userId: "owner", kind: "wiki-write", title: "写一页" });
@@ -75,7 +78,15 @@ it("规则里的 AI 占满时：还没开始的回到队列；做了一半的就
       onEvent: e => { if (e.type === "status" && e.text?.startsWith("等模型空位")) waits.push(e.text); } });
     let other = await acquire(app, [p], { runId: null });
     await expect(stage()).rejects.toBeInstanceOf(ResumeRunAt);
+    expect((await getRun(app, run.id)).output.aiPolicyWaitUntil).toEqual(expect.any(Number));
+    // 整理只列排除项。过了旧期限，同一批材料还会等空位。
+    const batch = await createRun(app, { userId: "owner", kind: "ingest", title: "整理一批材料" });
+    const ingest = () => runRole(app, { role: "ingest", profileId: p.id, spaceId: "personal", runId: batch.id, task: "整理" });
+    await setRunOutput(app, batch.id, { aiPolicyWaitUntil: Date.now() - 1 });
+    await expect(ingest()).rejects.toBeInstanceOf(ResumeRunAt);
+    expect((await getRun(app, batch.id)).output.aiPolicyWaitUntil).toBeNull();
     other.release();
+    await expect(ingest()).resolves.toMatchObject({ profileId: p.id });
     await stage();
     other = await acquire(app, [p], { runId: null });
     const next = stage();

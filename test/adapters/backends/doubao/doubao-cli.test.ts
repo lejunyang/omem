@@ -107,21 +107,31 @@ describe("doubao cli", () => {
       expect((await backendCapabilities(fake)).omemAccess).toBe("shell-bridge");
     } finally { vi.unstubAllEnvs(); }
   });
-  it.skipIf(!sandboxSupport().ok)("恢复旧会话时，预查分页和重试都用本轮沙箱里的同一条连接", async () => {
+  it.skipIf(!sandboxSupport().ok)("恢复旧会话时预查分页和重试共用连接，清理时查找、列表和删除也用本轮沙箱", async () => {
     const app = await testApp();
     const cwd = mkdtempSync(join(tmpdir(), "resume-cli-"));
     const log = join(cwd, "calls");
-    const script = `import { appendFileSync, existsSync } from "node:fs";
+    const script = `import { appendFileSync, existsSync, fstatSync } from "node:fs";
       import { createInterface } from "node:readline";
       if (process.argv.includes("--help")) { console.log("  doubao acp serve"); process.exit(0); }
+      const record = method => appendFileSync(process.env.LOG, method + (existsSync(process.env.PRIVATE) ? " host" : "") + (process.env.OMEM_TOKEN ? " token" : "") + "\\n");
+      const title = "测试会话", updatedAt = "2026-01-01T00:00:00.000Z";
+      if (process.argv.includes("--list") || process.argv.includes("delete")) {
+        if (!fstatSync(0).isFile()) process.exit(2);
+        record(process.argv.includes("--list") ? "--list" : process.argv.slice(-3).join(" "));
+        console.log(JSON.stringify({ result: { sessions: [{ session_id: "42", title, updated_at: updatedAt, cwd: process.cwd() }] } }));
+        process.exit(0);
+      }
       let busy = true;
       for await (const line of createInterface({ input: process.stdin })) {
         const { method, id, params } = JSON.parse(line);
         if (id === undefined) continue;
-        appendFileSync(process.env.LOG, method + (existsSync(process.env.PRIVATE) ? " host" : "") + "\\n");
+        record(method);
         let result = {};
         if (method === "initialize") result = { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { list: {}, resume: {} } } };
-        if (method === "session/list") {
+        if (method === "session/list" && process.env.CLEANUP) {
+          result = { sessions: [{ sessionId: "opaque-42", title, updatedAt, cwd: process.cwd() }] };
+        } else if (method === "session/list") {
           if (busy) { busy = false; console.log(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32603, message: "service_unavailable: retry" } })); continue; }
           result = params.cwd ? { sessions: [] } : params.cursor ? { sessions: [{ sessionId: "conversation-42", cwd: process.cwd() }] } : { sessions: [], nextCursor: "next" };
         }
@@ -136,8 +146,14 @@ describe("doubao cli", () => {
       expect(box).toBeDefined();
       const r = await runBackend(app, profile, { cwd, ownSandbox: box, prompt: "继续", resumeSessionId: "42", persistSession: true }, () => {});
       expect(r.sessionId).toBe("conversation-42");
+      vi.stubEnv("XDG_DATA_HOME", join(cwd, "data"));
+      const cleanup = { ...profile, env: { ...profile.env, CLEANUP: "1", OMEM_TOKEN: "fixture" } };
+      await deleteDoubaoCliSession(cleanup, "opaque-42", cwd, undefined, { app, ownSandbox: box });
+      const dataView = { data: app.home, spaces: [], repos: {}, async load() { throw new Error("沙箱准备失败"); } };
+      await expect(deleteDoubaoCliSession(cleanup, "42", cwd, undefined, { app, ownSandbox: { ...box!, dataView } })).rejects.toThrow("沙箱准备失败");
       expect(readFileSync(log, "utf8").trim().split("\n")).toEqual([
         "initialize", "session/list", "session/list", "session/list", "session/list", "session/resume", "session/prompt",
+        "initialize", "session/list", "--list", "delete 42 --yes",
       ]);
     } finally { app.db.close(); rmSync(cwd, { recursive: true, force: true }); }
   }, 20_000);

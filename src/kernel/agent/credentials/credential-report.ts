@@ -11,7 +11,7 @@ import { nameForOthers, userName } from "../../../core/users.ts";
 import { beneficiaryFor } from "../../identity/run-subjects.ts";
 import { applicationUrl } from "./credential-access.ts";
 import { describeCall } from "../commands/operation-facts.ts";
-import { applyHostAllowed, commandWords, credentialCommand, gitRemoteRead, pluginOutcome, type CommandTrouble } from "./credential-outcome.ts";
+import { applyHostAllowed, commandWords, credentialCommand, gitRemoteRead, pluginOutcome, sameDynamicRead, type CommandTrouble } from "./credential-outcome.ts";
 import { reportedFailure } from "./credential-execution.ts";
 import { baseName, executedCommands, type ExecutedCommand } from "../commands/command-record.ts";
 import { rememberReport } from "../../../loops/improve/command-learning.ts";
@@ -46,6 +46,10 @@ export async function reportCredentialTrouble(ctx: ToolContext & { runId: string
   if (last.reason && last.reason !== "failed")
     throw new HttpError(409, `omem 已经按插件的判断处理了这次失败（${KIND_TEXT[last.reason]}），不用再报告`);
   const said = LOGIN_KINDS[a.kind];
+  const review = last.dynamicDenial;
+  if (review && review.registration !== entry.method.signal) throw new HttpError(409, "插件已变化，未按报告处理");
+  if (review && (said !== "denied" || a.resource && a.resource !== review.resource))
+    throw new HttpError(409, "这次动态查询只能报告原资源的权限拒绝");
   const requester = beneficiaryFor(ctx);
   // Someone else's login answered (a fallback or a loan): a borrower's run may say it was refused, not that the login is gone.
   const othersLogin = last.holder !== requester && !last.onBehalf;
@@ -60,11 +64,13 @@ export async function reportCredentialTrouble(ctx: ToolContext & { runId: string
   const words = [entry.command.name, ...commandWords(last.args, 4)].join(" ");
   // The plugin's own code reads the report first: its answer goes, the agent's only when it has none.
   const description = await describeCall(app, entry, { command: last.command, argv: last.args, cwd: last.cwd, member: requester, runId });
+  if (review && !sameDynamicRead(review, entry.method, description))
+    throw new HttpError(409, "插件或查询范围已变化，未按报告处理");
   const plugin = await pluginOutcome(app, entry, { holder: last.holder, runId, command: last.command, args: last.args, cwd: last.cwd, code: last.code, output: last.output },
     { kind: said, ...(applyUrl ? { applyUrl } : {}), ...(a.resource ? { resource: a.resource } : {}), why: a.why }, description);
   if (entry.method.signal.aborted || executedCommands(runId, last.command, last.args)[0] !== last)
     throw new HttpError(409, "插件或执行结果已变化，请以最新结果为准");
-  if (!plugin && description?.dynamic) {
+  if (!plugin && description?.dynamic || review && (plugin?.reason !== "denied" || plugin.resource && plugin.resource !== review.resource)) {
     await addRunEvent(app, runId, "status", { text: "本次查询的失败原因未经插件确认，保留原错误和登录状态，未借用其他账号。", commandTrouble: { executionId: last.executionId, kind: entry.method.kind, holder: last.holder, check: "unconfirmed" } });
     return "没有证据确认这次查询是登录或权限问题，保留原错误，不切换账号、不发登录提醒。";
   }
@@ -78,7 +84,8 @@ export async function reportCredentialTrouble(ctx: ToolContext & { runId: string
   const reason: CommandTrouble["reason"] = judged ?? said;
   if (othersLogin && reason !== "denied")
     return `${entry.method.name}的插件判断是${KIND_TEXT[reason]}，但这次的输出来自${await nameForOthers(app, last.holder)}的登录，他的登录由 omem 自己检查；omem 没有处理。把没查到的告诉对方。`;
-  const trouble: CommandTrouble = { reason, applyUrl: reason === "denied" ? plugin?.applyUrl ?? applyUrl : null, ...(plugin?.resource ? { resource: plugin.resource } : {}),
+  const trouble: CommandTrouble = { reason, reportOf: last.executionId, applyUrl: reason === "denied" ? plugin?.applyUrl ?? applyUrl : null, ...(plugin?.resource ? { resource: plugin.resource } : {}),
+    ...(review && { dynamicDenial: review }),
     ...(plugin?.credential ? { credential: plugin.credential } : {}), ...(plugin ? {} : { unconfirmed: true as const }) };
   // Going on is the run's own work: it stops when the run ends, and in any case within a command's time limit.
   const { operationRules, commandRules } = app.config.security;

@@ -1,10 +1,10 @@
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { testApp } from "../../helpers.ts";
+import { sqliteOnly, testApp } from "../../helpers.ts";
 import { createUser, personalSpaceId } from "../../../src/core/users.ts";
 import { createRun } from "../../../src/kernel/agent/run/runs.ts";
-import { all, dbRead, one, run, tx } from "../../../src/core/db.ts";
+import { all, dbRead, one, run, tx, stmt } from "../../../src/core/db.ts";
 import { cleanupIncidents, INCIDENT_LIMIT, incidentQuery, installIncidentHandlers, listIncidents, recordIncident } from "../../../src/kernel/base/diagnostics/incidents.ts";
 import { troubleSignature } from "../../../src/kernel/base/diagnostics/incident-text.ts";
 let app: Awaited<ReturnType<typeof testApp>>;
@@ -48,9 +48,9 @@ it("同类故障按原运行分别统计，筛选权限后再取最近一条", a
 
 it("keeps at most twenty thousand rows and expires rows after ninety days", async () => {
   const past = new Date(Date.now() - 91 * 86400_000).toISOString();
-  await tx(app.db, () => {
-    const insert = app.db.prepare("insert into incidents(id,area,code,severity,message,fingerprint,first_at,last_at) values(?,'host','test','warn','test',?,?,?)");
-    for (let i = 0; i < INCIDENT_LIMIT; i++) insert.run(String(i), String(i), past, past);
+  await tx(app.db, async () => {
+    const insert = stmt(app.db, "insert into incidents(id,area,code,severity,message,fingerprint,first_at,last_at) values(?,'host','test','warn','test',?,?,?)");
+    for (let i = 0; i < INCIDENT_LIMIT; i++) await insert.run(String(i), String(i), past, past);
   });
   await recordIncident(app, failure);
   expect((await one<{ n: number }>(app.db, "select count(*) n from incidents"))?.n).toBe(INCIDENT_LIMIT);
@@ -88,7 +88,7 @@ it.each(["setImmediate(() => { throw new Error('fixture uncaught'); })", "Promis
     area: "host", code: failure.startsWith("setImmediate") ? "uncaught" : "unhandled-rejection", severity: failure.startsWith("setImmediate") ? "fatal" : "error",
   }]);
 });
-it("a write the database is too busy to take loses that step, not the service", () => {
+it.skipIf(sqliteOnly("两个连接抢同一把写锁，只有 SQLite 文件会这样"))("a write the database is too busy to take loses that step, not the service", () => {
   const root = fileURLToPath(new URL("../../../", import.meta.url));
   const env: NodeJS.ProcessEnv = { ...process.env, NODE_ENV: "production" }; delete env.VITEST;
   // A second connection holds the write lock while a timer writes; the process has to outlive the error it throws.

@@ -53,8 +53,9 @@ export function mysqlTarget(home: string, database: Config["database"]): ImportT
     name: "MySQL", db, preflight,
     async open() {
       const { version: current } = await mysqlVersion(driver, true);
-      const [other] = await sql("select id from information_schema.processlist where db=database() and id<>connection_id() limit 1");
-      if (other) throw new ImportError("还有别的连接在用这个 MySQL 库，请先停掉连着它的服务或程序");
+      const [here] = await sql<{ name: string; id: number }>("select database() name,connection_id() id");
+      // information_schema.processlist 会读到别的连接写了一半的文字，偶尔报 3854。
+      if ((await sql<{ Id: number; db: string | null }>("show processlist")).some(p => p.db === here.name && p.Id !== here.id)) throw new ImportError("还有别的连接在用这个 MySQL 库，请先停掉连着它的服务或程序");
       if (current !== undefined && current !== version) throw new ImportError(`MySQL 结构版本 ${current}，需要 ${version}`);
       const [progress] = await sql("select 1 from information_schema.tables where table_schema=database() and table_name='omem_import_progress'");
       if (progress) {

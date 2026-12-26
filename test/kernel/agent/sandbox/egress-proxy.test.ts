@@ -18,6 +18,7 @@ import { navigationUrl } from "../../../../src/kernel/agent/commands/desktop-exe
 import { auditLog } from "../../../../src/kernel/identity/permissions.ts";
 import { createUser, updateUser } from "../../../../src/core/users.ts";
 import { testApp } from "../../../helpers.ts";
+import { run } from "../../../../src/core/db.ts";
 
 const cleanup: (() => void)[] = [];
 afterEach(() => { for (const close of cleanup.splice(0).reverse()) close(); });
@@ -175,9 +176,8 @@ it("出网状态按运行列出标题", async () => {
   const app = await testApp();
   cleanup.push(() => app.db.close());
   const r = await createRun(app, { userId: "owner", kind: "ask", title: "核对材料" });
-  app.db.prepare("insert into run_events(run_id,seq,at,type,data) values(?,17,?,'status',?)")
-    .run(r.id, r.createdAt, JSON.stringify({ hosts: [{ host: "example.com", denied: 1, count: 1, bytes: 0 }] }));
-  app.db.prepare("insert into egress_runs values(?,17,?)").run(r.id, r.createdAt);
+  await run(app.db, "insert into run_events(run_id,seq,at,type,data) values(?,17,?,'status',?)", r.id, r.createdAt, JSON.stringify({ hosts: [{ host: "example.com", denied: 1, count: 1, bytes: 0 }] }));
+  await run(app.db, "insert into egress_runs values(?,17,?)", r.id, r.createdAt);
   const status = await egressStatus(app);
   for (const rows of [status.runs, status.denied]) expect(rows[0]).toMatchObject({ runId: r.id, title: r.title });
 });

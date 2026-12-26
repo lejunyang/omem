@@ -35,6 +35,18 @@ it.skipIf(process.platform === "win32")("makes what Git ignores writable inside 
   expect(ownMounts({ ...box, writable: ["/data/workspaces/shop/1/src"] }, "/data/runs/r/snap", { ro: ["/data/workspaces/shop/1"], rw: [] }).rw).not.toContain("/data/workspaces/shop/1/src");
 });
 
+it.skipIf(process.platform === "win32")("Git 忽略的目录和链接目标不能覆盖只读授权，也不能挂回整个只读工作树", () => {
+  const repo = "/projects/repo", cache = repo + "/dist", build = repo + "/pkg/build", output = repo + "/output";
+  const grantRo = [cache, repo + "/pkg", "/shared/deps", output + "/reference"];
+  const box = { data: "/data", home: "/home/me", state: [], writable: [], hidden: [], runtime: [], secretEnv: [], readOnly: true, grantRo };
+  const ignored = [repo, "/projects", cache, build, "/shared/deps/cache", "/shared/other", output];
+  const plan = ownMounts(box, repo, { ro: [repo], rw: [], ignored });
+  expect(plan.rw).toEqual(["/shared/other", output]);
+  expect(plan.work.rw).toEqual([output]);
+  expect(plan.ro).toEqual(expect.arrayContaining([repo, ...grantRo]));
+  expect(plan.work.ro).toContain(output + "/reference");
+});
+
 it("reserves the temporary root and keeps its explicit child mounts", () => {
   const box = { data: "/data", home: "/home/me", state: [], writable: ["/tmp/cache"], hidden: [], runtime: [], secretEnv: [], readOnly: true };
   const plan = ownMounts(box, "/tmp", { ro: ["/tmp", "/tmp/input"], rw: ["/tmp"] });

@@ -35,7 +35,7 @@ it("preserves the backlinks index without reading links in scoped or unscoped ba
       expect(plan.some(detail => detail.includes("SEARCH page_links USING COVERING INDEX page_links_to (to_id=?)"))).toBe(true);
       expect(plan.some(detail => detail.includes("SCAN page_links"))).toBe(false);
     } else if (mysqlMode) {
-      const rows = await mysqlPlan(app.db, "select count(*) from page_links where to_id=?", ["personal/target"]);
+      const rows = (await mysqlPlan(app.db, "select count(*) from page_links where to_id=?", ["personal/target"]))?.rows;
       expect(rows).toMatchObject([{ key: "page_links_to", Extra: expect.stringContaining("Using index") }]);
     } else {
       const pg = (await postgresPlan(app.db, "select count(*) from page_links where to_id=?", ["personal/target"], ["page_links_to"]))!;

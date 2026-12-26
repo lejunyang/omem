@@ -13,6 +13,7 @@ import { createSpace } from "../../../../src/core/spaces.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
 import { testApp } from "../../../helpers.ts";
 import { setLarkCliForTests } from "../../../../src/adapters/channels/lark/lark-cli.ts";
+import { run, one } from "../../../../src/core/db.ts";
 
 const app = await testApp();
 const log = join(app.home, "calls.jsonl");
@@ -46,7 +47,7 @@ it("offers skill and agent discovery to a contributor without management rights"
     expect(index(claude).inputSchema.properties.tool.description.split("\n\n").slice(1)).toEqual(whole.description.split("\n\n").slice(1));
     const ctx = (await toolContextForToken(app, prepared.token))!;
     expect(await callTool(ctx, "read_skill", { name: skill })).toMatchObject({ isError: false, text: expect.stringContaining("逐条核对材料") });
-    app.db.prepare("insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values(?,'agents.view','global','','deny','0','owner')").run(userId);
+    await run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values(?,'agents.view','global','','deny','0','owner')", userId);
     expect(await callTool(ctx, "read_skill", { name: skill })).toMatchObject({ isError: true, deniedCapability: "agents.view" });
   } finally { await revokeToolToken(prepared.token); }
 });
@@ -85,7 +86,7 @@ it("records the missing capability when an existing run loses write access", asy
   const runId = (await createRun(app, { kind: "ask", title: "记笔记", spaceId, userId })).id;
   const token = issueToolToken({ actor: "agent", runId, spaceId, userId, spaces: [spaceId], tools: new Set(["save_note"]) });
   try {
-    app.db.prepare("insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values(?,'sources.edit','space',?,'deny','0','owner')").run(userId, spaceId);
+    await run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values(?,'sources.edit','space',?,'deny','0','owner')", userId, spaceId);
     const r = await server.inject({ method: "POST", url: "/api/tools/save_note", headers: { authorization: "Bearer " + token }, payload: { text: "材料" } });
     expect(r.json()).toMatchObject({ isError: true, deniedCapability: "sources.edit", text: expect.stringContaining("请勿重试") });
     expect(await runEvents(app, runId)).toContainEqual(expect.objectContaining({
@@ -142,7 +143,7 @@ it("成员在飞书里的一轮和它交办出去的助手任务交付手段一�
     setLarkCliForTests(null);
     const handed = await callTool(ctx, "run_agent", { name: "assistant", task: "导出表格并发回这个会话" });
     expect(handed.isError, handed.text).toBe(false);
-    const child = await getRun(app, (app.db.prepare("select id from runs where parent_id = ?").get(parent) as { id: string }).id);
+    const child = await getRun(app, (await one<{ id: string }>(app.db, "select id from runs where parent_id = ?", parent))!.id);
     const scope = child.input.assistantScope as { spaces: string[] | null; readScope?: string[]; denyTools: string[]; userId: string; lark: { chats: string[] } };
     expect(scope.userId).toBe(userId);
     expect(scope.lark.chats).toEqual(["oc_example"]);

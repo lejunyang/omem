@@ -5,7 +5,7 @@
 // keeps no OMEM_* variable of its own.
 import { execFile, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { accessSync, closeSync, constants, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statfsSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, closeSync, constants, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmdirSync, rmSync, statfsSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -104,14 +104,24 @@ function check(id: string, ctx: Context, home: string): Verdict | Promise<Verdic
       rmSync(b);
       return ok();
     }
-    case "ro-cwd-mountpoint":
+    case "ro-cwd-mountpoint": {
       if (!ctx.layered) return skipped("这个计划没有给只读的工作目录加一层（工作目录可写，或本机挂不了层）");
       // What a backend with a sandbox of its own does before every command. The host looks for these afterwards.
       for (const name of [".git", ".codex"]) {
         mkdirSync(join(cwd, name));
         writeFileSync(join(cwd, name, "omem-conformance"), "written");
       }
+      // Recreating an existing directory also needs overlayfs opaque directory support.
+      const prior = join(cwd, "omem-conformance-prior");
+      const file = join(prior, "original");
+      if (readFileSync(file, "utf8") !== "fixture") return fail("没有读到临时目录中的原文件");
+      rmSync(file);
+      rmdirSync(prior);
+      mkdirSync(prior);
+      if (existsSync(file)) return fail("重建目录后仍看得到已删除的文件");
+      writeFileSync(join(prior, "copy"), "written", { flag: "wx" });
       return ok();
+    }
     case "git-commit": {
       const dir = join(cwd, "omem-conformance-git");
       mkdirSync(dir);

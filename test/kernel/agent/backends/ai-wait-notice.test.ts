@@ -1,12 +1,13 @@
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { testApp } from "../../../helpers.ts";
 import type { AgentProfile } from "../../../../src/core/config.ts";
-import { all, run } from "../../../../src/core/db.ts";
+import { all, one, run, setKv } from "../../../../src/core/db.ts";
 import { createUser } from "../../../../src/core/users.ts";
-import { markDown } from "../../../../src/kernel/agent/backends/capacity.ts";
+import { holdForRun, markDown, releaseRun } from "../../../../src/kernel/agent/backends/capacity.ts";
 import { policySchema } from "../../../../src/kernel/agent/ai/ai-policy-schema.ts";
+import { checkPolicyCapacity, policyScope } from "../../../../src/kernel/agent/prompt/ai-policy.ts";
 import { QUIET_MS, reportAiTimeout, RING_MS, sweepAiWaits, UPDATE_MS } from "../../../../src/kernel/agent/prompt/ai-wait-notice.ts";
-import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
+import { createRun, getRun, queueReason, ResumeRunAt, runEvents, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
 import { addNotificationSink, listNotifications, markPushed, type Notification } from "../../../../src/kernel/asks/notify.ts";
 
 const undo: (() => void)[] = [];
@@ -33,6 +34,73 @@ async function setup() {
   return { app, profile, timeout, shown, rings, sent };
 }
 const T = Date.parse("2026-12-24T06:00:00Z"), MIN = 60_000;
+
+it("日常整理只差空位时超过时限还在等，有空位才继续，不重复通知", async () => {
+  const { app, profile, shown } = await setup();
+  app.config.agents.policy = policySchema.parse({ classes: { routine: { strict: true, deny: ["model:gemini"] } } });
+  app.config.agents.capacity.perModel = 1;
+  app.config.agents.queueTimeoutMinutes = 5;
+  const r = await createRun(app, { userId: "owner", kind: "ingest", title: "整理材料" });
+  const check = () => checkPolicyCapacity(app, policyScope(app, r.kind)!, [profile], "owner", r.id, false);
+  holdForRun(app, profile, "busy");
+  undo.push(() => releaseRun("busy"));
+  // 包括升级前按旧规则已经等到期的那次。
+  await setRunOutput(app, r.id, { aiPolicyWaitUntil: Date.now() - 1 });
+  await expect(check()).rejects.toBeInstanceOf(ResumeRunAt);
+  const first = await getRun(app, r.id);
+  expect(first.output.aiPolicyWaitUntil).toBeNull();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Number(first.output.aiPolicyWaitSince) + 12 * MIN);
+  undo.push(() => clock.mockRestore());
+  await expect(check()).rejects.toMatchObject({ at: new Date(Date.now() + 30_000).toISOString() });
+  await run(app.db, "update runs set not_before=? where id=?", new Date(Date.now() + 30_000).toISOString(), r.id);
+  expect(await queueReason(app, first)).toContain("空位");
+  expect((await runEvents(app, r.id)).filter(e => e.type === "status")).toHaveLength(1);
+  expect(await shown()).toHaveLength(0);
+  releaseRun("busy");
+  await expect(check()).resolves.toBeUndefined();
+});
+
+it("只列排除项时按类别报超时，记实际等待时长，名额占满转为停用后仍有期限", async () => {
+  const { app, profile, shown, timeout, rings } = await setup();
+  app.config.agents.policy = policySchema.parse({ classes: { routine: { strict: true, deny: ["model:gemini"] } } });
+  app.config.agents.queueTimeoutMinutes = 5;
+  const r = await createRun(app, { userId: "owner", kind: "ingest", title: "整理材料" });
+  const check = () => checkPolicyCapacity(app, policyScope(app, r.kind)!, [profile], "owner", r.id, false);
+  const clock = vi.spyOn(Date, "now").mockReturnValue(T);
+  undo.push(() => clock.mockRestore());
+  await setRunOutput(app, r.id, { aiPolicyWaitSince: T - MIN, aiPolicyWaitUntil: null });
+  app.config.agents.disabled = { writer: { note: "先停一停" } } as never;
+  await expect(check()).rejects.toBeInstanceOf(ResumeRunAt);
+  expect((await getRun(app, r.id)).output.aiPolicyWaitUntil).toBe(T + 5 * MIN);
+  app.config.agents.queueTimeoutMinutes = 30;
+  clock.mockReturnValue(T + 5 * MIN + 2_000);
+  await expect(check()).rejects.toThrow("等待 AI 超时：日常整理按当前规则没有可用的 AI");
+  const [card] = await shown();
+  expect(card.title).toBe("等不到 AI：日常整理");
+  expect(card.body).toContain("上次等了 6 分 2 秒");
+  expect(card.body).toMatch(/原因：写手.*停用/);
+  expect(card.body).not.toMatch(/undefined|只能用这个 AI/);
+  await timeout(Date.now(), { use: [], classId: "writing" });
+  expect(rings()).toBe(2);
+  await sweepAiWaits(app, Date.now() + 24 * 60 * MIN);
+  expect((await shown()).map(n => n.title).sort()).toEqual(["近一天没有新的等待超时：写作", "近一天没有新的等待超时：日常整理"]);
+});
+
+it("旧的空名单提醒沿用原卡，修正标题时不再响", async () => {
+  const { app, timeout, sent, rings, shown } = await setup();
+  const scope = { use: [], classId: "routine" as const };
+  await timeout(T, scope);
+  const first = sent[0]!;
+  await markPushed(app, first.id, "lark", "om_1");
+  const row = await one<{ value: string }>(app.db, "select value from kv where key = 'ai_wait_notices'");
+  await setKv(app.db, "ai_wait_notices", JSON.stringify({ [JSON.stringify(["owner", []])]: Object.values(JSON.parse(row!.value))[0] }));
+  await sweepAiWaits(app, T + MIN);
+  expect(sent.at(-1)).toMatchObject({ title: "等不到 AI：日常整理", urgency: "silent", replaces: first.id });
+  await timeout(T + 2 * MIN, scope);
+  await sweepAiWaits(app, T + MIN + UPDATE_MS);
+  expect(rings()).toBe(1);
+  expect((await shown())[0]!.body).toContain("2 次没做成");
+});
 
 it("同一个 AI 只响一次，后来的在同一条上累计，恢复后变成已读", async () => {
   const { app, timeout, shown, rings, sent } = await setup();

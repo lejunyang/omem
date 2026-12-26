@@ -10,7 +10,7 @@ import * as runner from "../../../src/kernel/agent/run/runner.ts";
 import { learningTick } from "../../../src/loops/learn/jobs/cards.ts";
 import { receive } from "../../../src/kernel/agent/session/inbox.ts";
 import { __testHandlers, createRun, listRuns } from "../../../src/kernel/agent/run/runs.ts";
-import { run } from "../../../src/core/db.ts";
+import { run, one } from "../../../src/core/db.ts";
 import { listNotifications } from "../../../src/kernel/asks/notify.ts";
 import { createCard, getCard, learningProgress, reviewCard, studyStats, updateCard } from "../../../src/loops/learn/cards.ts";
 import { getGoal, listGoals, upsertGoal } from "../../../src/loops/learn/goals.ts";
@@ -35,7 +35,7 @@ describe("learning goals", () => {
         expect((await callTool({ ...owner, spaces: ["personal-learner"] }, tool, args)).isError).toBe(true);
       }
       expect((await getGoal(app, goal.id)).status).toBe("active");
-      expect(app.db.prepare("select count(*) n from cards").get()?.n).toBe(0);
+      expect((await one(app.db, "select count(*) n from cards"))?.n).toBe(0);
     } finally { app.db.close(); }
   });
 
