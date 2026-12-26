@@ -11,7 +11,7 @@ import { nameForOthers, userName } from "../../../core/users.ts";
 import { beneficiaryFor } from "../../identity/run-subjects.ts";
 import { applicationUrl } from "./credential-access.ts";
 import { describeCall } from "../commands/operation-facts.ts";
-import { commandWords, credentialCommand, pluginOutcome, type CommandTrouble } from "./credential-outcome.ts";
+import { commandWords, credentialCommand, gitRemoteRead, pluginOutcome, type CommandTrouble } from "./credential-outcome.ts";
 import { reportedFailure } from "./credential-execution.ts";
 import { baseName, type ExecutedCommand } from "../commands/command-record.ts";
 import { rememberReport } from "../../../loops/improve/command-learning.ts";
@@ -84,7 +84,10 @@ export async function reportCredentialTrouble(ctx: ToolContext & { runId: string
     await addRunEvent(app, runId, "status", { text: `Agent 报告 ${words} ${KIND_TEXT[said]}，未按账号失效处理。`, commandTrouble: { kind: entry.method.kind, holder, reason, check: "unconfirmed" } });
     return outcome.notice!;
   }
-  const lines = [`已按${KIND_TEXT[reason]}处理（${holder === requester ? "这次用的是" + await userName(app, holder) + "自己的登录" : "这次用的是" + await nameForOthers(app, holder) + "的登录"}）。`];
+  // The member's executor can reach the remote over a borrowed SSH connection.
+  const account = holder === requester && gitRemoteRead(last.command, last.args) ? ""
+    : `（这次用的是${holder === requester ? await userName(app, holder) + "自己" : await nameForOthers(app, holder)}的登录）`;
+  const lines = [`已按${KIND_TEXT[reason]}处理${account}。`];
   if (judged && reason !== said) lines.unshift(`${entry.method.name}的插件看了这次输出，判断是${KIND_TEXT[reason]}（你报告的是${KIND_TEXT[said]}），按插件的判断处理。`);
   if (dropped) lines.push(dropped);
   if (outcome.applyUrl) lines.push(`申请链接：${outcome.applyUrl}`);

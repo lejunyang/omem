@@ -56,11 +56,12 @@ const server = createServer({ maxHeaderSize: 4 << 20 }, (req, res) => {
       forward.listen(join(dirname(socket!), String(port)));
       await once(forward, "listening"); res.writeHead(200).end(); return;
     }
-    const { args, cwd, port } = JSON.parse(Buffer.from(String(req.headers["x-omem-call"]), "base64").toString());
+    const { args, cwd, port, logins } = JSON.parse(Buffer.from(String(req.headers["x-omem-call"]), "base64").toString());
     const managed = args[0] === "omem-browser";
     if (managed && args.includes("--chrome")) throw new Error("浏览器由宿主选择");
     const env = { ...process.env, ...(port && { AAD_CDP_PORT: String(port) }) };
     if (managed) Object.assign(env, { OMEM_BROWSER_EXECUTOR: "1", OMEM_BROWSER_PROXY: process.env.HTTPS_PROXY });
+    if (managed && logins) env.OMEM_BROWSER_LOGINS = JSON.stringify(logins);
     const child = spawn(managed ? process.execPath : program!, managed ? ["/tmp/.omem-browser.mjs", ...args.slice(1)] : args,
       { cwd, env, detached: true });
     const stop = () => {

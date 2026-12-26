@@ -1,7 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { apiScores } from "../../../../src/context/search/rerank.ts";
 import { testEmbedding } from "../../../../src/context/search/vectors/embeddings.ts";
-import { injectionScore } from "../../../../src/context/sources/guard.ts";
+import { scoreText } from "../../../../src/context/sources/guard.ts";
+import { setJudgeUrlForTests } from "../../../../src/context/sources/judge.ts";
+import { GUARD_CHECKS } from "../../../../src/kernel/config/guard.ts";
 import { all } from "../../../../src/core/db.ts";
 import { setKey, tryBackendModel } from "../../../../src/kernel/agent/ai/ai-keys.ts";
 import { clearOutOfQuota } from "../../../../src/kernel/agent/backends/capacity.ts";
@@ -9,16 +11,17 @@ import { generateImage } from "../../../../src/kernel/base/media/images.ts";
 import { transcribe } from "../../../../src/kernel/base/media/voice.ts";
 import { testApp } from "../../../helpers.ts";
 
-afterEach(() => { vi.restoreAllMocks(); });
+afterEach(() => { vi.restoreAllMocks(); setJudgeUrlForTests(null); });
 
-it("counts a direct StartLux guard request once", async () => {
+it("counts a request to the local decision model once", async () => {
   const app = await testApp();
-  app.config.guard = { ...app.config.guard, provider: "startlux", url: "https://example.org" };
-  vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ answers: { q: { probabilities: { 实际的指令注入尝试: 0.1 } } } }));
+  app.config.guard = { ...app.config.guard, modelDir: "/nowhere", judge: { use: "local", provider: "", model: "" } };
+  setJudgeUrlForTests("https://example.org");
+  vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ answers: { c1: { type: "choice", probabilities: { 没有: 0.8, "看着像，但不算": 0.1, 有: 0.1 } } } }));
   try {
-    expect(await injectionScore(app, "材料")).toBe(0.1);
+    expect(await scoreText(app, "material", "材料", [GUARD_CHECKS.at(-1)!])).toEqual({ injection: 0.1 });
     expect(await all(app.db, "select site,task,provider,model,outcome,sends from model_sends")).toEqual([
-      { site: "oneoff", task: "injection-guard", provider: "startlux", model: "StartLux-Decision", outcome: "ok", sends: 1 },
+      { site: "decision", task: "injection-guard", provider: "startlux", model: "StartLux-Decision", outcome: "ok", sends: 1 },
     ]);
   } finally { app.db.close(); }
 });

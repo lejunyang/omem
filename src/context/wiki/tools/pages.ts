@@ -29,6 +29,7 @@ import { toolExecution } from "../../../kernel/tools/named-ai.ts";
 import { generateWiki } from "../generate.ts";
 import { checkOnUse } from "../upkeep.ts";
 import { nearPages } from "../pages/near.ts";
+import { pageSent } from "../local-edit.ts";
 import { sectionLengthIssue, sectionOf } from "../outline/planning.ts";
 import { isNewWiki, needsSamples } from "../outline/state.ts";
 import { policyScope } from "../../../kernel/agent/prompt/ai-policy.ts";
@@ -210,18 +211,19 @@ export function registerPageWriteTools() {
   def({
     name: "write_page",
     description:
-      "创建或整体替换一篇 Wiki 页面（Markdown，会进入 Git 历史）。只有 Wiki 写作角色能新建知识页，其他角色用 nominate_distill 提名缺少的知识页。正文中用 [[slug]] 链接其他页面，用 [文字](src:<材料id>#L起-L止) 引用材料。修改已有页面前先 read_page。",
+      "创建一篇 Wiki 页面，或改已有的（Markdown，会进入 Git 历史）。只改几处用 edits，别的字不动；新页和改动大的用 body 交整页。只有 Wiki 写作角色能新建知识页，其他角色用 nominate_distill 提名缺少的知识页。正文中用 [[slug]] 链接其他页面，用 [文字](src:<材料id>#L起-L止) 引用材料。修改已有页面前先 read_page。",
     write: true,
-    writes: { output: "wiki-page", kind: "document", label: "Wiki 页面", text: a => a.body, target: a => a.page },
+    writes: { output: "wiki-page", kind: "document", label: "Wiki 页面", text: a => a.body ?? a.edits?.map(e => e.new).join("\n") ?? "", target: a => a.page },
     schema: z.object({
       page: z.string().describe("页面路径，如 overview、retrieval/how-search-works；index 是空间目录页"),
-      title: z.string(),
+      title: z.string().optional().describe("写整页必填；用 edits 时不改就不填"),
       section: z.string().optional().describe("归哪个栏目（栏目 id）；空间有收录提纲时新页必填，改已有的页不填就保持原来的"),
       asks: z.array(z.string()).optional().describe("用户会怎样问这页；每条 4–80 字，最多 8 条，自动去重修剪"),
       replace_asks: z.boolean().optional().describe("true 替换已有问法（asks=[] 清空）；默认合并保留"),
-      summary: z.string().describe("一两句话：用户读完能得到什么"),
+      summary: z.string().optional().describe("一两句话：用户读完能得到什么；写整页必填，用 edits 时不改就不填"),
       kind: z.string().min(1).optional().describe("可用 index、guide、concept、howto、reference、topic、person、project、log、case 或本空间已注册的插件类型。case：一个解决过的问题（现象、判断、原因、解法、适用条件），放在 cases/ 下"),
-      body: z.string().describe("正文 Markdown，不要再写一级标题"),
+      body: z.string().optional().describe("整页正文 Markdown，不要再写一级标题；和 edits 只用一个"),
+      edits: z.array(z.object({ old: z.string().min(1).describe("页面现在的原文，照样抄，要只对得上一处"), new: z.string().describe("改后的文字；删掉就传空") })).min(1).max(40).optional().describe("只改几处时用，不用再交 title、summary、body"),
       space: z.string().optional(),
       reason: z.string().optional().describe("这次修改的原因，写入版本历史"),
       questions: z
@@ -239,8 +241,13 @@ export function registerPageWriteTools() {
         .optional()
         .describe("拿不准、因此没写进页面的点（页面里不写“待确认”）：记成这页的未决问题，不在正文里；之后由 Agent 再查，查不到的留在这页上，以后有人用到这页时再确认，有了答案再写回页面"),
     }),
-    handler: async (ctx, a) => {
-      const id = await wikiSpace(ctx, a.space);
+    handler: async (ctx, sent) => {
+      const id = await wikiSpace(ctx, sent.space);
+      const a = await pageSent(ctx.app, ctx.runId, checkSlug(sent.page), async () => {
+        if (!pageExists(ctx.app, id, sent.page)) return null;
+        const p = await openPage(ctx.app, ctx.userId, id, checkSlug(sent.page));
+        return { title: p.meta.title, summary: p.meta.summary ?? "", body: p.body };
+      }, sent);
       const refuse = async (codes: string[], message: string, status = 400) => {
         // A write_page row records the submitting role and slug, without copying the draft.
         await logRejection(ctx.app, id, { tool: "write_page", kind: ctx.role ?? ctx.spec ?? "agent", content: a.page }, codes.map(code => ({ code })), provenance(ctx));

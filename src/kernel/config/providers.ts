@@ -2,6 +2,7 @@ import { z } from "zod";
 import { DECISION_SCENES } from "../asks/decision-scenes.ts";
 import { noJudgeActions } from "../modules/manifest.ts";
 import { modelTask } from "../modules/host.ts";
+import { guardConfig } from "./guard.ts";
 import { keyLimitsSchema } from "./key-limits.ts";
 import { thresholdField } from "./setting-levels.ts";
 
@@ -163,21 +164,6 @@ export const providersFields = {
         ctx.addIssue({ code: "custom", path: ["decision", "tasks", "ingest-precheck", "onNoJudge"], message: "精读轻判不能选 skip，没判过的消息会漏读，请选 hold 或 run" });
     })
     .default(() => ({ providers: [], voice: { provider: "", api: "live" as const, model: "", voice: "", transcribeModel: "", delegateModel: "" }, decision: { provider: "", model: "", fallback: "general" as const, gatekeeper: true }, image: { provider: "", model: "", size: "", quality: "" } })),
-  /** Optional prompt-injection flagging with a local judge (StartLux-Decision). Flags only, never blocks. */
-  guard: z
-    .object({
-      provider: z.enum(["none", "startlux"]).default("none"),
-      /** Directory with the StartLux-Decision GGUF repo (weights + startlux_decision/); omem starts and stops the judge itself. */
-      modelDir: z.string().optional(),
-      /** Use a judge server you run yourself (…/v1/systemone) instead of the one omem starts. */
-      url: z.string().optional(),
-      /** Stop the judge after this long without requests. */
-      idleMs: z.number().int().min(10_000).default(180_000),
-      threshold: z.number().min(0).max(1).default(0.6),
-      /** Source kinds written by other people that get checked. */
-      kinds: z.array(z.string()).default(["chat", "web", "doc"]),
-      maxChars: z.number().int().min(200).default(1200),
-      timeoutMs: z.number().int().default(60_000),
-    })
-    .default({ provider: "none", idleMs: 180_000, threshold: 0.6, kinds: ["chat", "web", "doc"], maxChars: 1200, timeoutMs: 60_000 }),
+  /** 访客对助手说的话、别人写的材料里，有没有想指挥助手做不该做的事（context/sources/guard.ts）。 */
+  guard: guardConfig,
 };

@@ -308,7 +308,7 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
       <WikiChecks v-if="page.checks?.length" :checks="page.checks" class="block" />
       <div v-if="page.audit" class="block small">
         <strong>每晚抽检</strong>
-        <p>{{ fmtTime(page.audit.at) }} · {{ ({ ok: '没问题', style: '只有写法问题', wrong: '有事实问题', unchecked: '没核完' } as Record<string, string>)[page.audit.verdict] }}</p>
+        <p>{{ fmtTime(page.audit.at) }} · {{ ({ ok: '没问题', style: '有小问题', wrong: '有写错的', unchecked: '没核完' } as Record<string, string>)[page.audit.verdict] }}</p>
         <a href="#/quality">查看抽检记录</a>
       </div>
       <div v-if="canReview && page.questions?.length" class="block">

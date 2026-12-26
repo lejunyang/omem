@@ -12,6 +12,7 @@ import { FEEDBACK } from "../../../../context/items/notice.ts";
 import { mentionNotificationCard } from "../../../../loops/mentions/mention-card.ts";
 import { currentBot } from "../bot-context.ts";
 import { buildCard, cardText, uploadLark, type CardBlock, type CardButton } from "../messages/lark-send.ts";
+import type { BrowserPrompt } from "../../../../kernel/agent/credentials/browser/challenge.ts";
 
 export { prepareMentionOrigin } from "../../../../loops/mentions/mention-card.ts";
 
@@ -102,7 +103,19 @@ const imageBlocks = (images: CardImage[]) => images.flatMap((i) => [{ image: i.k
  */
 const cite = (n: Pick<Notification, "runId">) => (n.runId ? { runId: n.runId } : {});
 
-export async function notificationCard(app: App, n: Notification, images: CardImage[] = []) {
+export async function notificationCard(app: App, n: Notification, images: CardImage[] = [], prompt?: BrowserPrompt) {
+  if (prompt && n.browserLogin) {
+    const minutes = Math.max(1, Math.ceil((prompt.until - Date.now()) / 60_000));
+    const card = buildCard({ title: n.title, blocks: [
+      { markdown: cardText(n.body) },
+      { note: prompt.url ? `请在 ${minutes} 分钟内完成官方登录。登录会保存到你的凭据，助手会自动继续。` : "同意后，助手会接着做刚才的事。" },
+      { buttons: [
+        { text: prompt.url ? "同意并登录" : "同意并继续", value: "browser-allow", style: "primary", openOnCallback: prompt.url },
+        { text: "拒绝", value: "browser-deny" },
+      ] },
+    ] });
+    return { ...card, config: { ...card.config as object, enable_forward: false } };
+  }
   if (n.digest) return itemDigestCard(app, n);
   if (n.entity === "item" && n.entityId) return itemNotificationCard(app, n, images);
   // 有人找你: its button opens the message itself in Feishu, then what the assistant looked up (mention-card.ts).

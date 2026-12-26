@@ -525,7 +525,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
           topicId,
           isGroup: m.chatType === "group",
           text,
-          asker,
+          asker, vouched: !!approved,
           askerId,
           spaceId,
           context,

@@ -44,17 +44,26 @@ export async function alreadyResumed(app: App, holder: string, kind: string, run
 }
 
 /** Remember the run's conversation; false when there is no eligible continuation. */
-export async function waitForCredential(app: App, holder: string, kind: string, runId: string, requester: string) {
+export async function waitForCredential(app: App, holder: string, kind: string, runId: string, requester: string, replaces?: string) {
   const row = await one<{ input: string }>(app.db, "select input from runs where id=?", runId);
   const conversationId = row && json<{ conversationId?: string }>(row.input, {}).conversationId;
   if (!conversationId || !await canResumeLogin(app, requester, conversationId, runId) || await alreadyResumed(app, holder, kind, runId, requester)) return false;
   const list = (await waiting(app, holder, kind)).filter((w) => w.conversationId !== conversationId);
   await save(app, holder, kind, [...list, { conversationId, runId, requester, at: now() }]);
+  // A combined authorization only resumes after all its steps. Preserve unrelated conversations.
+  if (replaces && replaces !== kind) {
+    const previous = await waiting(app, holder, replaces);
+    const remaining = previous.filter(w => w.conversationId !== conversationId || w.requester !== requester);
+    if (remaining.length !== previous.length) await save(app, holder, replaces, remaining);
+  }
   return true;
 }
 
 export async function credentialWaits(app: App, holder: string, kind: string) {
   return waiting(app, holder, kind);
+}
+export function clearCredentialWaits(app: App, holder: string, kind: string) {
+  return save(app, holder, kind, []);
 }
 
 /** Operator stop: a cancelled turn must not wake up when a shared login next becomes ready. */
@@ -99,7 +108,7 @@ export async function waitUntilCredentialReady(app: App, holder: string, kind: s
 }
 
 /** The login works again: every conversation waiting on it goes on. */
-export async function credentialReady(app: App, holder: string, kind: string, name: string) {
+export async function credentialReady(app: App, holder: string, kind: string, name: string, continuation?: string) {
   for (const wake of readyListeners.get(app)?.get(key(holder, kind)) ?? []) await wake();
   const list = await waiting(app, holder, kind);
   if (!list.length) return 0;
@@ -110,7 +119,7 @@ export async function credentialReady(app: App, holder: string, kind: string, na
     void import("../session/inbox.ts")
       .then(({ receive }) => dbAfter(async () => {
         if (!await canResume(w) || await alreadyResumed(app, holder, kind, w.runId, w.requester)) return;
-        return receive(app, { conversationId: w.conversationId, text: `[授权] ${await userName(app, holder)}已完成${name}登录。接着做刚才因为没登录没做成的事，做完照常回复。`, userId: w.requester, fromAsk: true, meta: { credentialResume: key(holder, kind) } });
+        return receive(app, { conversationId: w.conversationId, text: continuation ?? `[授权] ${await userName(app, holder)}已完成${name}登录。接着做刚才因为没登录没做成的事，做完照常回复。`, userId: w.requester, fromAsk: true, meta: { credentialResume: key(holder, kind) } });
       }))
       .catch((e) => console.warn(`[omem] ${name}登录后接着做没有开始：${(e as Error).message}`));
   }

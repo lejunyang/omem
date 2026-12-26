@@ -151,6 +151,8 @@ export type Notification = {
   linkText?: string;
   /** A button that gets this person a fresh official login link for the credential, onto this very card (agent/credentials). */
   loginKind?: string;
+  /** Public identifiers only. A login challenge is obtained privately by the delivery channel. */
+  browserLogin?: { kind: string; origin: string; requestId: string };
   /** Screenshots a run handed in (agents/artifacts.ts ids): shown on the card under the text. */
   images?: string[];
   /** What it asks of the owner (NotifyNeed); none on notifications from before, and from callers that tell the owner the old way. */
@@ -217,6 +219,7 @@ export async function notify(
     replyDraft?: string;
     linkText?: string;
     loginKind?: string;
+    browserLogin?: Notification["browserLogin"];
     images?: string[];
     view?: "flow" | "long-task";
     /** The `later` notifications this one stands for (releaseLater). */
@@ -309,6 +312,7 @@ export async function notify(
     ...(input.replyDraft ? { replyDraft: input.replyDraft } : {}),
     ...(input.linkText ? { linkText: input.linkText } : {}),
     ...(input.loginKind ? { loginKind: input.loginKind } : {}),
+    ...(input.browserLogin ? { browserLogin: input.browserLogin } : {}),
     ...(input.images?.length ? { images: input.images } : {}),
     ...(input.view ? { view: input.view } : {}),
     ...(input.bundle?.length ? { bundle: input.bundle } : {}),
@@ -328,7 +332,7 @@ export async function notify(
   if (!muted && !later && push && n.urgency !== "silent" && (!replaced || noCard)) n.daily = !countsDaily(n, input.waited) ? "free" : await dailyFull(app, userId) ? "over" : "direct";
   const held = !muted && (later || n.daily === "over");
   if (held) n.held = true;
-  await run(app.db, "insert into notifications(id,at,title,body,link,user_id,context) values(?,?,?,?,?,?,?)", n.id, n.at, n.title, n.body, n.link, n.userId, JSON.stringify({ dedupKey: n.dedupKey, askId: n.askId, entity: n.entity, entityId: n.entityId, sourceRefs: n.sourceRefs, eventId: n.eventId, runId: n.runId, agentInitiated: n.agentInitiated, personal: n.personal, reportTool: n.reportTool, urgency: n.urgency, scheduled: n.scheduled, plain: n.plain, digest: n.digest, replaces: n.replaces, tone: n.tone, replyDraft: n.replyDraft, linkText: n.linkText, loginKind: n.loginKind, images: n.images, view: n.view, ...(held ? { held: 1 } : {}), daily: n.daily, bundle: n.bundle, cause: n.cause, times: n.times, since: n.since, need: n.need, ask: n.ask, did: n.did, options: n.options }));
+  await run(app.db, "insert into notifications(id,at,title,body,link,user_id,context) values(?,?,?,?,?,?,?)", n.id, n.at, n.title, n.body, n.link, n.userId, JSON.stringify({ dedupKey: n.dedupKey, askId: n.askId, entity: n.entity, entityId: n.entityId, sourceRefs: n.sourceRefs, eventId: n.eventId, runId: n.runId, agentInitiated: n.agentInitiated, personal: n.personal, reportTool: n.reportTool, urgency: n.urgency, scheduled: n.scheduled, plain: n.plain, digest: n.digest, replaces: n.replaces, tone: n.tone, replyDraft: n.replyDraft, linkText: n.linkText, loginKind: n.loginKind, browserLogin: n.browserLogin, images: n.images, view: n.view, ...(held ? { held: 1 } : {}), daily: n.daily, bundle: n.bundle, cause: n.cause, times: n.times, since: n.since, need: n.need, ask: n.ask, did: n.did, options: n.options }));
   // The earlier one is now history: read, and no longer waiting for the morning.
   if (replaced) await run(app.db, "update notifications set read_at = coalesce(read_at, ?), context = json_remove(json_set(coalesce(context, '{}'), '$.replacedBy', ?), '$.deferred') where id = ?", n.at, n.id, replaced.id);
   // Only for the owner to know: it is on the item's timeline too, where they look when they want it —

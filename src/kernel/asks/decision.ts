@@ -402,7 +402,7 @@ async function startlux(rate: RateContext, material: Material, questions: Questi
   const { app } = rate;
   const { judgeDone, judgeUrl } = await import("../../context/sources/judge.ts");
   try {
-    const url = await judgeUrl(app);
+    const url = await judgeUrl(app, signal);
     // The local server reads `state` as an object of named parts.
     const state = typeof material === "string" ? { material } : material;
     const answers = await systemOne(`${url.replace(/\/$/, "")}/v1/systemone`, {}, "", state, questions, signal, { single, yesNoAsChoice: true, rate });

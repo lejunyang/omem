@@ -2,6 +2,7 @@ import { seqFilter } from "../../core/seq.ts";
 import { dbRead } from "../../core/db.ts";
 import { pluginBackendStatus } from "./backends/catalog.ts";
 import { commandQueries } from "./credentials/command-queries.ts";
+import { decideBrowserLogin } from "./credentials/browser/requests.ts";
 import { allCredentials, answerCredentialInput, logoutCredential, myCredentials, setCredentialSharing, startCredentialLogin } from "./credentials/credentials.ts";
 import type { RequestAuth } from "../identity/http.ts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -36,6 +37,11 @@ export function registerAgentAccountRoutes(server: FastifyInstance, app: App, wh
     return answerCredentialInput(app, who(req), kindOf(req), body.data.id, body.data.value);
   });
   server.put("/api/credentials/:kind/sharing", async req => setCredentialSharing(app, who(req), kindOf(req), req.body));
+  server.put("/api/credentials/:kind/browser", async req => {
+    const auth = (req as FastifyRequest & { auth?: RequestAuth }).auth;
+    if (auth?.via !== "session" || auth.restricted || auth.userId !== who(req)) throw new HttpError(403, "只能在自己的账号页决定浏览器授权");
+    return decideBrowserLogin(app, auth.userId, kindOf(req), req.body);
+  });
   server.delete("/api/credentials/:kind", async req => {
     await logoutCredential(app, who(req), kindOf(req));
     return { ok: true };

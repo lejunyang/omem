@@ -227,9 +227,25 @@ describe.each([["on threads", true], ["where it is asked", false]])("queries %s"
     expect(await value()).toBe(11);
   });
 
-  it("a timer or an event that was set up in a turn has its own", async () => {
-    let end!: Promise<unknown>;
-    await dbTurn(async () => { await add(); end = new Promise((r) => setTimeout(() => r(dbTurn(add)), 3)); await add(); });
+  it("a timer or an event that was set up in a turn comes after it, also between its read and its write", async () => {
+    let end!: Promise<unknown>, fired = false;
+    await dbTurn(async () => {
+      const v = await value();
+      end = new Promise((r) => setTimeout(() => { fired = true; r(dbAfter(add)); }));
+      // Until it has come round: at once where every query is a thread's, never where they are asked here.
+      for (let i = 0; i < 5000 && !fired; i++) await value();
+      expect(fired).toBe(threads);
+      await run(db, "update n set v = ? where id = 1", v + 1);
+    });
+    await end;
+    expect(await value()).toBe(2);
+  });
+
+  it("what a turn set up is on its own once that is over, dbTurn or not", async () => {
+    let over!: () => void, end!: Promise<unknown>;
+    const done = new Promise<void>((r) => { over = r; });
+    await dbTurn(async () => { await add(); end = done.then(() => dbTurn(add)); await add(); });
+    over();
     void apart(() => dbTurn(add));
     await end;
     await dbTurn(() => {});

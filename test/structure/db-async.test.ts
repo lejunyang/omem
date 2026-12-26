@@ -8,9 +8,9 @@ import { checkDbAsync } from "../../scripts/db-async.ts";
 function check(text: string, file = "src/a.ts") {
   const files: Record<string, string> = {
     "/repo/src/core/db.ts": `export declare function all<T>(sql: string): Promise<T[]>; export declare function one<T>(sql: string): Promise<T | undefined>; export declare function run(sql: string): Promise<void>;
-      export declare function dbTurn<T>(fn: () => T | Promise<T>): Promise<T>; export declare function dbEvent(fn: () => unknown): void;`,
-    "/repo/lib/timers.d.ts": "declare function setTimeout(fn: () => unknown, ms: number): void;",
-    [`/repo/${file}`]: `import { all, one, run, dbTurn, dbEvent } from "./core/db.ts";\n${text}`,
+      export declare function dbTurn<T>(fn: () => T | Promise<T>): Promise<T>; export declare function dbEvent(fn: () => unknown): void; export declare function dbAfter<T>(fn: () => T | Promise<T>): Promise<T>;`,
+    "/repo/lib/timers.d.ts": "declare function setTimeout(fn: () => unknown, ms: number): void; declare class Socket { onmessage: () => unknown; }",
+    [`/repo/${file}`]: `import { all, one, run, dbTurn, dbEvent, dbAfter } from "./core/db.ts";\n${text}`,
   };
   const options: ts.CompilerOptions = { target: ts.ScriptTarget.ES2024, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler, allowImportingTsExtensions: true, noEmit: true, strict: true, types: [] };
   const host = ts.createCompilerHost(options), { getSourceFile } = host;
@@ -41,6 +41,9 @@ it("work that starts without a turn of its own and writes", () => {
   expect(check(`${later} export function a() { void later(); }`)).toEqual(["没占一轮 later()"]);
   expect(check(`${later} export function a() { void dbTurn(later); }`)).toEqual([]);
   expect(check(`${later} export function a() { setTimeout(() => later(), 1); setTimeout(() => dbEvent(later), 1); }`)).toEqual(["没占一轮 setTimeout(() => later(), 1)"]);
+  // The turn that set it up may have read and not written yet: dbTurn would be a part of that, in between.
+  expect(check(`${later} export function a(s: Socket) { setTimeout(() => dbTurn(later), 1); s.onmessage = () => dbTurn(later); setTimeout(() => void dbAfter(() => dbTurn(later)), 1); s.onmessage = () => dbEvent(later); }`))
+    .toEqual(["没和设它的那一轮分开 setTimeout(() => dbTurn(later), 1)", "没和设它的那一轮分开 s.onmessage = () => dbTurn(later)"]);
   // Only looks: nothing hangs together with it.
   expect(check(`async function look() { return one("x"); } export function a() { void look(); }`)).toEqual([]);
 });

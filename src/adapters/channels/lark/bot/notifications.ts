@@ -2,6 +2,7 @@ import { larkConfig } from "../module/config.ts";
 import { replyAnchor } from "../../../../kernel/agent/host/home.ts";
 import { isMentionRun, mentionOf } from "../../../../loops/mentions/mentions.ts";
 import { cardImages, notificationCard } from "../cards/notification-cards.ts";
+import { prepareBrowserPrompt } from "../../../../kernel/agent/credentials/browser/challenge.ts";
 import { setRunOutput } from "../../../../kernel/agent/run/runs.ts";
 import type { App } from "../../../../core/app.ts";
 import { all, one, dbTurn } from "../../../../core/db.ts";
@@ -93,6 +94,7 @@ export function larkNotificationOutlet(app: App) {
   const push = async (n: Notification, deferred = false) => withBot((await notifyConversation(n))?.bot, async () => {
     const to = await targetOf(n);
     if (!to || await stoppedNotice(app, n)) return;
+    if (n.browserLogin && (!("userId" in to) || n.larkConversationId || n.runId || n.replaces)) return;
     // A handling of someone looking for the owner (mentions/mentions.ts): its card carries the run, so replying to it carries on with that work.
     const target = { ...to, purpose: "notification" as const, ...(await isMentionRun(app, n.runId) ? { runId: n.runId } : {}) };
     // The newer state of a card already sent (an authorization now done): edit that card, no new ping.
@@ -162,7 +164,9 @@ export function larkNotificationOutlet(app: App) {
       return;
     }
     // Cards keep external notification links; internal routes stay in the web app.
-    const card = await notificationCard(app, n, images);
+    const prompt = n.browserLogin ? await prepareBrowserPrompt(app, n.userId, n.browserLogin) : undefined;
+    if (prompt === null) return;
+    const card = await notificationCard(app, n, images, prompt);
     if (n.digest) {
       // Item digest: each button keeps or reopens one item; the card stays usable for the others.
       const { recordInteraction } = await import("../messages/lark-send.ts");
@@ -182,6 +186,8 @@ export function larkNotificationOutlet(app: App) {
     }
     const sent = await sendReminder(n, card, () => sendLark(target, { card }));
     await setNotificationCard(app, n.id, sent.messageId, (await notifyConversation(n))?.bot);
+    if (prompt) await recordInteraction(app, { messageId: sent.messageId, chatId: null, conversationId: null, runId: null,
+      purpose: "credential-login", allowed: [], payload: { browserLogin: n.browserLogin, opensLogin: !!prompt.url, notificationId: n.id, userId: n.userId } });
     await loginButton(n, sent.messageId, (await notifyConversation(n))?.bot);
   });
   return {

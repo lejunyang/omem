@@ -6,7 +6,7 @@ import type { TelemetrySubscription } from "./telemetry.ts";
 export type * from "./material.ts";
 import type { MaterialFilter } from "./material.ts";
 import type { ZodType } from "zod";
-export type { CommandDescription, CommandJudgeCall, CommandOutcomeCall, CommandOutcomeVerdict, CommandVerdict, CredentialApi, CredentialCommand, CredentialContext, CredentialDef, CredentialDownload, CredentialOutcome, CredentialPrompt, CredentialShow, CredentialStep } from "./credential.ts";
+export type { CommandDescription, CommandJudgeCall, CommandOutcomeCall, CommandOutcomeVerdict, CommandVerdict, CredentialApi, CredentialBrowser, CredentialCommand, CredentialContext, CredentialDef, CredentialDownload, CredentialOutcome, CredentialPrompt, CredentialShow, CredentialStep } from "./credential.ts";
 import type { PluginConnection, PluginPerson } from "./objects.ts";
 
 export type CallContext = {

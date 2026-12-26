@@ -25,6 +25,9 @@ it("跨午夜的时段和各选择器按后端、模型族、具体配置或密�
   const p = { ...profile("remote", "gemini-neon"), peer: { id: "device", agent: "claude" }, keyRef: "demo" };
   for (const s of ["backend:claude", "model:gemini", "ai:remote · gemini-neon", "key:demo"]) expect(matchesSelector(s, p)).toBe(true);
   expect(matchesSelector("model:claude", p)).toBe(false);
+  // 只排除本人在这台机器上的登录：key 生成的和别的设备上的不算。
+  const loginOut = (extra: Partial<AgentProfile>) => matchesSelector("login:claude", { ...profile("claude", "other"), ...extra });
+  expect([loginOut({}), loginOut({ id: "claude-cli" }), loginOut({ keyRef: "demo" }), loginOut({ peer: { id: "device", agent: "claude" } })]).toEqual([true, true, false, false]);
 });
 it("起步、故障接手和交办保存共用同一条排除规则，strict 限定组", async () => {
   const app = await testApp();
@@ -53,14 +56,14 @@ it("角色自己绑的后端没额度，这类任务的规则用别的：不算�
   app.config.agents.fallback = [{ profile: spare.id }];
   const spend = (p: AgentProfile) => markOutOfQuota(app, p, "usage limit reached", new Date(), new Date(Date.now() + 3600_000));
   const writer = () => startingAccount(app, "wiki-writer", "owner");
-  expect(await writer()).toEqual({ payer: "owner" });
+  expect(await writer()).toEqual({ payer: "owner", pages: 2 });
   await spend(own);
   // 没有规则时只看角色自己的，不算备用的。
   expect(await writer()).toEqual({ problem: expect.stringContaining("额度用完") });
   app.config.agents.policy = policySchema.parse({ classes: { writing: { use: ["ai:first", "ai:second"], order: "fixed", strict: true } } });
-  expect(await writer()).toEqual({ payer: "owner" });
+  expect(await writer()).toEqual({ payer: "owner", pages: 2 });
   await spend(first);
-  expect(await writer()).toEqual({ payer: "owner" });
+  expect(await writer()).toEqual({ payer: "owner", pages: 2 });
   await spend(second);
   expect(await writer()).toHaveProperty("problem");
   app.db.close();

@@ -31,6 +31,8 @@ export type Credential = {
   commands: string[];
   /** Whether it can be logged in to here (a member on a machine with the sandbox). */
   login: boolean;
+  browser?: { profile: string; origin: string; enabled: boolean;
+    request?: { id: string; target?: string; until: number; approving: boolean } };
   /** The owner's: the login already on this machine. */
   machine: boolean;
   url?: string;

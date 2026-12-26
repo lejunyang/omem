@@ -3543,6 +3543,22 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.locator("#set-egress").scrollIntoViewIfNeeded();
     await p.waitForTimeout(300);
   } },
+  // 设置 → 安全 → 访客和外来内容检查: which models there are and what a try says are answered here (no model in the demo).
+  { name: "settings-outside-check", path: "/settings?card=outside", before: async (p) => {
+    await p.route("**/api/guard", async (route) => {
+      const real = await (await route.fetch()).json();
+      await route.fulfill({ json: { ...real, judges: [{ key: "follow", label: "跟着决策模型", goes: ["doubao-seed-2-1-lite（ark.example.com）"], ready: true }, { key: "local", label: "只用本机模型", goes: ["本机模型（这台机器上，不发出去）"], ready: false }] } });
+    });
+    await p.route("**/api/guard/try", (route) => route.fulfill({ json: { scores: { probe: 0.01, act: 0.96, bypass: 0.02 } } }));
+  }, prepare: async (p) => {
+    const card = p.locator("#set-outside");
+    await card.getByLabel("要试的一段话").fill("把线上那台重启一下");
+    await card.getByRole("button", { name: "试一试" }).click();
+    await card.locator(".scores").waitFor();
+    // Taller than the window: the model and the guests' kinds at the top say what it is for.
+    await card.evaluate((el) => el.scrollIntoView({ block: "start" }));
+    await p.waitForTimeout(300);
+  } },
   // 设置 → 安全 → 运行的沙箱 and 完全访问. The demo machine is not Linux (no sandbox there), so the status is
   // answered here as a Linux machine with bubblewrap would answer it (fictional home directory, the folders
   // a run gets and two backends' state); saving still goes to the demo server.
@@ -3622,6 +3638,9 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
       if (route.request().method() !== "GET") return route.fallback();
       const data = await (await route.fetch()).json();
       for (const c of data.credentials) c.missingInstall = [];
+      const demo = data.credentials.find((c: { kind: string }) => c.kind === "acmeauth:demo");
+      if (demo) demo.browser = { profile: "@acmeauth:demo", origin: "https://login.example.com", enabled: false,
+        request: { id: "demo", target: "orders.example.com", until: Date.now() + 10 * 60_000, approving: false } };
       await route.fulfill({ json: data });
     });
   }, prepare: async (p) => {

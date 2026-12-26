@@ -7,7 +7,7 @@ import { levelOf, levelSql, reviewLevelAudit, reviewQueue, setAttention, setNode
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { catalog, catalogSourceChanged, ROW_SQL } from "../../../src/context/sources/catalog.ts";
 import { rmSync } from "node:fs";
-import { auditCandidates, flaggedPipelines, pickSamples, pipelineStats, qualityOverview, updateFlags, verdictOf, type Candidate } from "../../../src/context/sources/quality/audit.ts";
+import { auditCandidates, flaggedPipelines, pickSamples, pipelineStats, qualityOverview, randomPages, randomStats, updateFlags, verdictOf, type Candidate } from "../../../src/context/sources/quality/audit.ts";
 import { aiText, aiTextLabel } from "../../../src/kernel/agent/ai/model-names.ts";
 import { saveProbe } from "../../../src/loops/improve/probe.ts";
 import { writePage } from "../../../src/context/wiki/store.ts";
@@ -41,6 +41,42 @@ it("calls a page wrong only for findings about facts", () => {
   expect(verdictOf([])).toEqual({ verdict: "ok", wrong: 0, style: 0 });
   expect(verdictOf([f("hedge"), f("length")])).toEqual({ verdict: "style", wrong: 0, style: 2 });
   expect(verdictOf([f("wording"), f("cite"), f("code")])).toEqual({ verdict: "wrong", wrong: 2, style: 1 });
+});
+
+it("a statement that is right with a reference beside it, or a condition missing, is a small problem", () => {
+  const f = (impact: "wrong" | "ref" | "gap") => ({ quote: "x", kind: "cite", impact, problem: "p", basis: "b" });
+  expect(verdictOf([f("ref"), f("gap")])).toEqual({ verdict: "style", wrong: 0, style: 2 });
+  expect(verdictOf([f("ref"), f("wrong")])).toEqual({ verdict: "wrong", wrong: 1, style: 1 });
+});
+
+it("draws pages at random from everything agents wrote, checked ones included, and gives them a figure of their own", async () => {
+  const app = await setup();
+  for (const n of [1, 2, 3]) await write(app, `cases/checked-${n}`, { runId: await runOf(app, "wiki-write") });
+  await write(app, "cases/mine", { actor: "user" });
+  await write(app, "cases/index", { runId: await runOf(app, "ingest") });
+  const audit = { at: Date.now() };
+  const drawn = await randomPages(app, 2, null, [], () => 0.5);
+  expect(drawn).toHaveLength(2);
+  expect(drawn.every((c) => c.slug.startsWith("cases/checked-") && c.why === "随机抽查")).toBe(true);
+  expect(await randomPages(app, 9, null, drawn)).toHaveLength(1);
+  expect(await randomPages(app, 0)).toEqual([]);
+  expect(await randomPages(app, 9, ["another"])).toEqual([]);
+  // A page once looked at in this version is not drawn again.
+  await audited(app, "wiki-write", "wrong", { target: "cases/checked-1", writtenAt: new Date(audit.at + 1000).toISOString() });
+  expect((await randomPages(app, 9)).map((c) => c.slug).sort()).toEqual(["cases/checked-2", "cases/checked-3"]);
+  expect(await randomStats(app)).toEqual({ judged: 0, wrong: 0 });
+  await run(app.db, "update quality_audits set why = '随机抽查'");
+  expect(await randomStats(app)).toEqual({ judged: 1, wrong: 1 });
+});
+
+it("counts nothing from before the verdicts meant what they do now", async () => {
+  const app = await setup();
+  await audited(app, "ingest", "wrong", { at: new Date(Date.now() - 3600_000).toISOString() });
+  expect(await pipelineStats(app)).toMatchObject([{ pipeline: "ingest", wrong: 1 }]);
+  await run(app.db, "insert into kv(key,value) values('quality_since', ?)", new Date(Date.now() - 60_000).toISOString());
+  expect(await pipelineStats(app)).toEqual([]);
+  await audited(app, "ingest", "ok");
+  expect(await pipelineStats(app)).toMatchObject([{ pipeline: "ingest", audited: 1, ok: 1, wrong: 0 }]);
 });
 
 it("takes pages whose latest version an agent wrote outside a checked writing run, once per version", async () => {

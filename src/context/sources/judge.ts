@@ -104,14 +104,14 @@ for (const sig of ["SIGINT", "SIGTERM"] as const)
 
 async function start(app: App): Promise<string> {
   const dir = app.config.guard.modelDir;
-  if (!dir) throw new Error("没有设置判官模型目录（运行 omem setup → 注入标记）");
+  if (!dir) throw new Error("本机模型还没装，在这台机器上运行 omem setup guard");
   const gguf = judgeModelFile(dir);
   if (!gguf) throw new Error(`${dir} 里没有 .gguf 文件`);
   const llama = toolCommand("llama-server");
-  if (!llama) throw new Error("找不到 llama-server（运行 omem setup → 注入标记，会经 osdk 安装）");
+  if (!llama) throw new Error("找不到 llama-server（运行 omem setup guard，会经 osdk 安装）");
   const uv = toolCommand("uv");
   const project = judgeProject();
-  if (!uv || !project) throw new Error("找不到 uv 或判官的 Python 项目（运行 omem setup → 注入标记）");
+  if (!uv || !project) throw new Error("找不到 uv 或判官的 Python 项目（运行 omem setup guard）");
   const [lp, sp] = [await freePort(), await freePort()];
   const tail = { text: "" };
   const procs: ChildProcess[] = [];
@@ -132,23 +132,43 @@ async function start(app: App): Promise<string> {
   return current.url;
 }
 
-/** URL of a running judge, starting it if needed. A configured `guard.url` (your own server) wins. */
-export async function judgeUrl(app: App): Promise<string> {
-  const g = app.config.guard;
-  if (g.url) return g.url;
+/** 起不来时隔这么久再试，不让每条材料都等一遍启动。 */
+const RETRY_MS = 5 * 60_000;
+let retryAt = 0;
+let fixed: string | null = null;
+/** 测试里用假服务代替。 */
+export function setJudgeUrlForTests(url: string | null) {
+  fixed = url;
+}
+
+/** 本机模型的地址，没起来就先起。`signal` 只管等多久，启动不会因此中断，下次直接用。 */
+export async function judgeUrl(app: App, signal?: AbortSignal): Promise<string> {
+  if (fixed) return fixed;
   if (current) {
     clearTimeout(current.idle);
     return current.url;
   }
-  starting ??= start(app).finally(() => (starting = null));
-  try {
-    const url = await starting;
-    lastError = "";
-    return url;
-  } catch (e) {
-    lastError = (e as Error).message;
-    throw e;
+  if (!starting) {
+    if (Date.now() < retryAt) throw new Error(lastError);
+    starting = start(app).then((url) => {
+      lastError = "";
+      // 等它的人可能已经走了，没人用也要到点关掉。
+      judgeDone(app);
+      return url;
+    }, (e) => {
+      lastError = (e as Error).message;
+      retryAt = Date.now() + RETRY_MS;
+      throw e;
+    }).finally(() => (starting = null));
   }
+  if (!signal) return starting;
+  // 没人等了也不能变成没接住的错误。
+  starting.catch(() => {});
+  return Promise.race([starting, new Promise<never>((_, reject) => {
+    const stop = () => reject(new Error("本机模型还在启动，这次先不等"));
+    if (signal.aborted) stop();
+    else signal.addEventListener("abort", stop, { once: true });
+  })]);
 }
 
 /** Call after a request so the processes go away when nobody needs them. */

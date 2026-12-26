@@ -155,6 +155,8 @@ async function actOnCard(app: App, data: any, nameOf: (openId: string) => Promis
   }
   if (inter.purpose === "draft" && inter.status === "expired") return { toast: { type: "warning", content: "这张草稿已经失效，请查看最新草稿" } };
   if (inter.status !== "open") return { toast: { type: "info", content: "已经处理过了" } };
+  if (inter.purpose === "credential-login" && inter.payload.browserLogin && (inter.bot !== currentBot() || await operatorUser() !== inter.payload.userId))
+    return { toast: { type: "error", content: "只有收到申请的成员可以决定" } };
   // A button on a notification's card (an item's 已处理 / 忽略, the digest): the notification has been read.
   const notificationId = (inter.payload as { notificationId?: unknown } | null)?.notificationId;
   if (typeof notificationId === "string") await markReadIds(app, [notificationId]);

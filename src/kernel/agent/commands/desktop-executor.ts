@@ -16,7 +16,10 @@ import { launchRun, runDenials } from "../egress/egress-run.ts";
 import { browserRefusalText, refusedBrowserUrl } from "../egress/egress-policy.ts";
 import { addRunEvent } from "../run/runs.ts";
 import { stop } from "../host/spawn.ts";
-import { onToolTokenRevoked } from "../../../agents/tools.ts";
+import { onToolTokenRevoked, toolContextForToken } from "../../../agents/tools.ts";
+import { browserProfilesFor, leaseBrowserLogin, loginProfile, type BrowserLease } from "../credentials/browser/grants.ts";
+import { HttpError } from "../../../core/util.ts";
+import { awaitingBrowserLogin, ownBrowserRun, requestBrowserLogin } from "../credentials/browser/requests.ts";
 import type { ToolContext } from "../../tools/context.ts";
 import { accountOf, egressRelayPath, type SandboxNetwork } from "../sandbox/sandbox.ts";
 
@@ -28,14 +31,22 @@ type Mounts = { home: string; ro: string[]; rw: string[]; file: string; env: Nod
   binds?: { source: string; path: string }[] };
 type Start = (mounts: Mounts, network: SandboxNetwork, args: string[], pointers: { source: string; path: string }[]) => ChildProcessWithoutNullStreams;
 type Call = { cwd: string; args: string[]; desktopPort?: number };
-export type DesktopViewer = { signal: AbortSignal; endpoint(port: number): Promise<string>; assist(args: string[]): ReturnType<typeof spawn> };
+type PreparedLogin = Awaited<ReturnType<typeof leaseBrowserLogin>>;
+type PrivateBrowser = { profile: string; root: string; port?: number; terminate(): void; lease: BrowserLease;
+  prepared?: PreparedLogin; assist: Set<string> };
+export type DesktopViewer = { signal: AbortSignal; endpoint(port: number): Promise<string>; assist(args: string[]): ReturnType<typeof spawn>; login?: PrivateBrowser };
 /** `told`: when each host a call's `[omem]` line named was named, so a page that keeps asking is not named on every call. */
 type Session = { ready: Promise<string>; viewer: DesktopViewer; close(): void; told: Map<string, number> };
-export function desktopViewer(token: string) { return sessions.get(token)?.viewer; }
+const sessionKey = (token: string, profile?: string) => profile ? token + "\0" + profile : token;
+export function desktopViewer(token: string, profile?: string) { return sessions.get(sessionKey(token, profile))?.viewer; }
 const sessions = new Map<string, Session>();
-export function closeDesktopExecutor(token: string) { sessions.get(token)?.close(); }
+export function closeDesktopExecutor(token: string) {
+  sessions.get(token)?.close();
+  for (const [key, session] of sessions) if (key.startsWith(token + "\0")) session.viewer.login?.terminate();
+}
 
-function openDesktop(ctx: ToolContext, token: string, mounts: Mounts, start: Start, lent: { source: string; path: string }[]): Session {
+function openDesktop(ctx: ToolContext, token: string, mounts: Mounts, start: Start, lent: { source: string; path: string }[], profile?: string, prepared?: PreparedLogin): Session {
+  const key = sessionKey(token, profile);
   const { app, commandSandbox: scope, browserProfilesRoot } = ctx;
   const userId = ctx.userId;
   const owner = userId === OWNER;
@@ -45,8 +56,10 @@ function openDesktop(ctx: ToolContext, token: string, mounts: Mounts, start: Sta
   // Resolve only the host HOME alias, never a profile or state directory through a symlink.
   if (browserProfilesRoot !== profiles || canonical(profiles) !== profiles || canonical(state) !== state)
     throw new Error("桌面状态路径已改变");
-  for (const path of [profiles, state]) mkdirSync(path, { recursive: true, mode: 0o700 });
-  mounts.rw.push(profiles, state);
+  if (!profile) {
+    for (const path of [profiles, state]) mkdirSync(path, { recursive: true, mode: 0o700 });
+    mounts.rw.push(profiles, state);
+  }
   // Another person's profile, approved for this run: only that directory, and only inside this sandbox's mounts.
   for (const bind of lent) {
     if (canonical(bind.source) !== bind.source || !statSync(bind.source).isDirectory()) throw new Error("借来的浏览器资料路径已改变");
@@ -93,6 +106,10 @@ function openDesktop(ctx: ToolContext, token: string, mounts: Mounts, start: Sta
     if (socketMount(bus, "/tmp/.omem-at-spi")) mounts.env.AT_SPI_BUS_ADDRESS = "unix:path=/tmp/.omem-at-spi";
   }
   const dir = mkdtempSync("/tmp/omem-aad-");
+  // Separate network namespace, ephemeral HOME state and no mounts of saved or lent profiles.
+  const login: PrivateBrowser | undefined = profile && prepared ? { profile, root: join(dir, "private"),
+    terminate: finish, assist: new Set(), lease: prepared.lease, prepared } : undefined;
+  if (login) Object.assign(mounts.env, { OMEM_BROWSER_PROFILES: login.root, OMEM_BROWSER_PRIVATE: profile });
   const socket = join(dir, "control");
   const descriptors = new Set<number>();
   function pinSocket(path: string) {
@@ -106,20 +123,30 @@ function openDesktop(ctx: ToolContext, token: string, mounts: Mounts, start: Sta
   let control: string | undefined;
   let closing = false;
   const unsubscribe = onToolTokenRevoked(token, close);
+  login?.lease.signal.addEventListener("abort", finish, { once: true });
   function finish() {
+    if (controller.signal.aborted) return;
+    if (login) {
+      if (login.prepared) login.prepared.cookies.length = 0;
+      login.prepared = undefined;
+      login.lease.signal.removeEventListener("abort", finish);
+    }
+    unsubscribe();
     controller.abort();
     const sandbox = child;
     if (sandbox) stop(sandbox);
     for (const fd of descriptors) closeSync(fd);
-    sessions.delete(token);
+    if (sessions.get(key)?.viewer.signal === controller.signal) sessions.delete(key);
     rmSync(dir, { recursive: true, force: true });
+    if (login) return;
     // A browser that did not close in time died with the sandbox and left a lock naming one of its PIDs.
     const sweep = () => setTimeout(() => { void clearStaleLocks(profiles); for (const b of lent) void clearStaleLock(b.source).catch(() => {}); }, 1000).unref();
     if (!sandbox || sandbox.exitCode !== null || sandbox.signalCode !== null) sweep();
     else sandbox.once("close", sweep);
   }
   function close() {
-    if (closing) return;
+    if (closing || controller.signal.aborted) return;
+    if (login) return finish();
     closing = true;
     unsubscribe();
     if (!control || !child || child.exitCode !== null || child.signalCode !== null) return finish();
@@ -155,6 +182,7 @@ function openDesktop(ctx: ToolContext, token: string, mounts: Mounts, start: Sta
   }).catch(e => { close(); throw e; });
   const endpoints = new Map<number, Promise<string>>();
   const viewer: DesktopViewer = {
+    login,
     signal: controller.signal,
     endpoint(port) {
       controller.signal.throwIfAborted();
@@ -173,8 +201,12 @@ function openDesktop(ctx: ToolContext, token: string, mounts: Mounts, start: Sta
     assist(args) {
       controller.signal.throwIfAborted();
       const script = join(app.home, "bin/sandbox/bin/command-gate.mjs");
-      return spawn(process.execPath, [script, "aad", "assist", ...args], { cwd: "/", stdio: "pipe",
+      const call = ["assist", ...args];
+      if (login) login.assist.add(JSON.stringify(call));
+      const proc = spawn(process.execPath, [script, "aad", ...call], { cwd: "/", stdio: "pipe",
         env: { OMEM_TOKEN: token, OMEM_URL: app.baseUrl, PATH: process.env.PATH } });
+      if (login) proc.once("close", () => login.assist.delete(JSON.stringify(call)));
+      return proc;
     }
   };
   return { ready, viewer, close, told: new Map() };
@@ -201,26 +233,86 @@ export async function refusedNavigation(ctx: ToolContext, args: string[], resolv
 
 const line = (fd: number, text: string) => JSON.stringify([fd, Buffer.from(text).toString("base64")]) + "\n";
 
+// Private browsers have their own executor. Route only the fixed browser controls and a viewer
+// started by the host into it. In particular no raw MCP, recording, launch, or profile copy.
+function privateCall(token: string, call: Call) {
+  const [cmd, action, name] = call.args;
+  if (cmd === "omem-browser") return name && loginProfile.test(name) ? name : undefined;
+  const port = cmd === "assist" && action === "--browser-port" ? Number(name) : call.desktopPort;
+  if (!port) return;
+  for (const [key, session] of sessions) {
+    const login = session.viewer.login;
+    if (key.startsWith(token + "\0") && login?.port === port) return login.profile;
+  }
+}
+
 export async function runDesktop(ctx: ToolContext, token: string, mounts: Mounts, call: Call, start: Start,
   input: IncomingMessage, output: ServerResponse, signal: AbortSignal) {
   const lending = await import("../../../adapters/remote/lending.ts");
-  const refused = await lending.refusedOpen(ctx, call.args) ?? await refusedNavigation(ctx, call.args);
+  const profile = privateCall(token, call);
+  const { runId, commandTurn, commandSandbox, userId } = ctx;
+  const current = async () => {
+    const live = await toolContextForToken(ctx.app, token);
+    return live && live.runId === runId && live.userId === userId && live.commandSandbox === commandSandbox &&
+      live.commandTurn === commandTurn && await ownBrowserRun(live);
+  };
+  let refused = await lending.refusedOpen(ctx, call.args) ?? await refusedNavigation(ctx, call.args);
+  let prepared: PreparedLogin | undefined;
+  const key = sessionKey(token, profile);
+  if (!refused && profile) {
+    const [cmd, action] = call.args;
+    const allowed = cmd === "omem-browser" ? ["open", "shot", "close"].includes(action!) :
+      cmd === "assist" ? desktopViewer(token, profile)?.login?.assist.delete(JSON.stringify(call.args)) :
+      ["apps", "describe", "overview", "snapshot", "find", "capture", "do"].includes(cmd!);
+    if (!allowed || !await ownBrowserRun(ctx)) refused = "这次调用不能使用专用浏览器";
+    else refused = await requestBrowserLogin(ctx, call.args, signal);
+    if (!refused && !sessions.has(key)) {
+      if (cmd !== "omem-browser" || action !== "open") refused = "请先打开专用浏览器";
+      else for (let tries = 0; tries < 2; tries++) {
+        if (!await current()) { refused = "原来的任务已经结束"; break; }
+        try {
+          // The command stream ends after open. The executor itself closes on token revocation.
+          prepared = await leaseBrowserLogin(ctx.app, userId, profile, undefined, signal);
+          break;
+        } catch (error) {
+          if (!(error instanceof HttpError)) throw error;
+          if (tries || error.status !== 409 || !await current() || signal.aborted) { refused = error.message; break; }
+          refused = await requestBrowserLogin(ctx, call.args, signal);
+          if (refused) break;
+        }
+      }
+    }
+    if (!await current()) refused = "原来的任务已经结束";
+  }
   signal.throwIfAborted();
+  if (refused === awaitingBrowserLogin) {
+    if (runId) await addRunEvent(ctx.app, runId, "status", { text: "等待成员授权浏览器登录", profile });
+    output.writeHead(200, { "content-type": "application/x-ndjson", "cache-control": "no-store" });
+    output.end(line(1, JSON.stringify({ pending: true, profile, notice: refused }) + "\n") + "[0,0]\n");
+    return;
+  }
   if (refused) {
-    if (ctx.runId) await addRunEvent(ctx.app, ctx.runId, "status", { text: "没有打开浏览器：" + refused, desktopRefused: navigationUrl(call.args) });
+    if (runId) await addRunEvent(ctx.app, runId, "status", { text: "没有打开浏览器：" + refused, desktopRefused: profile ?? navigationUrl(call.args) });
     output.writeHead(200, { "content-type": "application/x-ndjson", "cache-control": "no-store" });
     output.end(line(2, "[omem] " + refused + "\n") + JSON.stringify([0, 126]) + "\n");
     return;
   }
-  const lent = sessions.has(token) ? [] : await lending.lentMounts(ctx.app, token);
-  let session = sessions.get(token);
+  const lent = profile || sessions.has(key) ? [] : await lending.lentMounts(ctx.app, token);
+  let session = sessions.get(key);
   if (!session) {
-    session = openDesktop(ctx, token, mounts, start, lent.map(({ source, path }) => ({ source, path })));
-    sessions.set(token, session);
+    if (profile && !await prepared?.lease.valid()) throw new HttpError(409, "专用浏览器已关闭");
+    session = openDesktop(ctx, token, mounts, start, lent.map(({ source, path }) => ({ source, path })), profile, prepared);
+    sessions.set(key, session);
   }
   const socketPath = await session.ready;
   signal.throwIfAborted();
-  const header = Buffer.from(JSON.stringify({ args: call.args, cwd: call.cwd, port: call.desktopPort })).toString("base64");
+  if (profile && (!await current() || !await session.viewer.login?.lease.valid())) {
+    session.viewer.login?.terminate();
+    throw new HttpError(409, "专用浏览器已关闭");
+  }
+  const logins = call.args[0] === "omem-browser" && call.args[1] === "list" && await ownBrowserRun(ctx)
+    ? (await browserProfilesFor(ctx.app, ctx.userId)).map(p => ({ ...p, port: desktopViewer(token, p.profile)?.login?.port ?? null })) : undefined;
+  const header = Buffer.from(JSON.stringify({ args: call.args, cwd: call.cwd, port: call.desktopPort, logins })).toString("base64");
   const started = Date.now();
   const req = request({ socketPath, method: "POST", path: "/", signal, headers: { "x-omem-call": header } });
   const response = once(req, "response");
@@ -245,7 +337,11 @@ export async function runDesktop(ctx: ToolContext, token: string, mounts: Mounts
     }
     exit += tail;
     output.end((exit.startsWith("[0,") ? await refusedMeanwhile(ctx, session, started) : "") + exit);
-  } finally { input.unpipe(req); req.destroy(); }
+  } finally {
+    input.unpipe(req); req.destroy();
+    const login = session.viewer.login;
+    if (login && (login.prepared || call.args[0] === "omem-browser" && call.args[1] === "close")) login.terminate();
+  }
 }
 
 /** `[omem]` lines for the hosts the executor's proxy refused during one call (a redirect, a sign-in page, a later navigation). */
