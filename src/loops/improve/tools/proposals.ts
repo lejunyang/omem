@@ -28,11 +28,11 @@ export function registerProfileChangeTools() {
       if (!content) throw new HttpError(400, `kind=${a.kind} 需要对应的 ${a.kind} 参数`);
       // An agent's skill change is in use at once, whoever proposes it (a profile's review, the assistant in a conversation): the owner's standing word. Told, and taken back from its notice.
       if (a.kind === "skill" && ctx.actor === "agent" && !ctx.shadow && ctx.runId) {
-        const r = applyReviewSkill(ctx, { target: a.target, title: a.title, reason: a.reason, content, effect: a.change_effect, why: a.change_reason });
+        const r = await applyReviewSkill(ctx, { target: a.target, title: a.title, reason: a.reason, content, effect: a.change_effect, why: a.change_reason });
         if (r.waits) return `技能 ${r.name} 是本人自己写或改过的，没有直接换成这一版：已作为建议 ${r.id} 等本人在「进化」页确认。`;
         return `技能 ${r.name} 已${r.created ? "新建" : "更新"}并启用${r.mounted.length ? `，挂到 ${r.mounted.join("、")}` : ""}（记录 ${r.id}）。已经告诉本人改了什么，本人 7 天内可以撤回。`;
       }
-      const id = createProposal(ctx.app, { target: a.target, kind: a.kind, title: a.title, reason: a.reason, content, runId: ctx.runId });
+      const id = await createProposal(ctx.app, { target: a.target, kind: a.kind, title: a.title, reason: a.reason, content, runId: ctx.runId });
       return `已提交建议 ${id}，等本人在「进化」页确认。`;
     },
   });
@@ -63,7 +63,7 @@ export function registerProfileChangeTools() {
     }),
     handler: async (ctx, a) => {
       const { id, ...input } = a;
-      const r = (await import("../evolution.ts")).reviseProposal(ctx, id.replace(/^proposal:/, ""), input);
+      const r = await (await import("../evolution.ts")).reviseProposal(ctx, id.replace(/^proposal:/, ""), input);
       return `已按本人说的改好并用上（${r.target}）。这次改动已经记进进化页、告诉了本人，7 天内可以撤回；原提议标成已有新版本。`;
     },
   });

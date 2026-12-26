@@ -1,3 +1,4 @@
+import { seqFilter, seqMap } from "../../../../core/seq.ts";
 import { extensions } from "../../../../kernel/modules/extension-points.ts";
 import { z } from "zod";
 import type { ToolContext } from "../../../../kernel/tools/context.ts";
@@ -23,21 +24,21 @@ import { getItem } from "../../../../context/items/store.ts";
 const def = moduleDef("lark");
 
 /** 规则的运行在回它自己的触发消息。 */
-function answersTrigger(ctx: ToolContext, replyTo?: string) {
+async function answersTrigger(ctx: ToolContext, replyTo?: string) {
   if (!ctx.runId || !replyTo) return false;
-  const { rule, triggers } = getRun(ctx.app, ctx.runId).input as { rule?: unknown; triggers?: { messageId: string | null }[] };
+  const { rule, triggers } = (await getRun(ctx.app, ctx.runId)).input as { rule?: unknown; triggers?: { messageId: string | null }[] };
   return !!rule && !!triggers?.some(t => t.messageId === replyTo);
 }
 
 export async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: import("../messages/lark-send.ts").Content, opts: { allowed?: string[]; waitForAction?: boolean } = {}) {
   // 纯文本不认加粗、也放不下末尾那行小字：规则回自己的触发消息时一律按 Markdown 发。
-  if ("text" in content && answersTrigger(ctx, t.reply_to)) content = { markdown: content.text };
+  if ("text" in content && await answersTrigger(ctx, t.reply_to)) content = { markdown: content.text };
   const originalContent = content;
   const send = await import("../messages/lark-send.ts");
-  const lastQuestion = situationQuestionOfRun(ctx.app, ctx.runId);
-  const situationQuestion = t.reply_to && lastQuestion ? situationQuestionOfRun(ctx.app, ctx.runId, t.reply_to) : lastQuestion;
+  const lastQuestion = await situationQuestionOfRun(ctx.app, ctx.runId);
+  const situationQuestion = t.reply_to && lastQuestion ? await situationQuestionOfRun(ctx.app, ctx.runId, t.reply_to) : lastQuestion;
   if (lastQuestion && !situationQuestion) throw new HttpError(403, "只能回复本轮接管的提问消息");
-  const questionInstance = situationQuestion && situationOfRun(ctx.app, ctx.runId, ctx.userId);
+  const questionInstance = situationQuestion && await situationOfRun(ctx.app, ctx.runId, ctx.userId);
   if (situationQuestion && questionInstance?.chatId) {
     if ((t.chat_id && t.chat_id !== questionInstance.chatId) || t.user_id) throw new HttpError(403, "这次提问只能回复在绑定群里");
     t = { ...t, chat_id: questionInstance.chatId, reply_to: situationQuestion.messageId, in_thread: !!situationQuestion.topicId };
@@ -81,15 +82,15 @@ export async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: imp
   }
   // A card only some people may act on, posted in a group: it @s them, unless the agent named whom to @.
   // Only ids this bot is known to use (the owner's, people it has seen): an unknown one fails the whole card.
-  if (opts.waitForAction && opts.allowed?.length && "card" in content && !t.mentions?.length && !t.user_id && chat && !send.larkPrivateChat(ctx.app, chat)) {
+  if (opts.waitForAction && opts.allowed?.length && "card" in content && !t.mentions?.length && !t.user_id && chat && !await send.larkPrivateChat(ctx.app, chat)) {
     const main = !ctx.larkBot || ctx.larkBot === "main";
     const ownerOpenId = main ? larkConfig(ctx.app).ownerOpenId : undefined;
-    const known = opts.allowed.filter((id) => (main && id === ownerOpenId) || !!one(ctx.app.db, `select 1 from lark_people where ${main ? "bot_open_id = ? or " : ""}user_id = ?`, ...(main ? [id, id] : [id])));
+    const known = await seqFilter(opts.allowed, async (id) => (main && id === ownerOpenId) || !!await one(ctx.app.db, `select 1 from lark_people where ${main ? "bot_open_id = ? or " : ""}user_id = ?`, ...(main ? [id, id] : [id])));
     // An `@名字` the card already writes for one of them becomes that mention, not a second one on top.
-    const nameOf = (id: string) => one<{ name: string }>(ctx.app.db, `select name from lark_people where ${main ? "bot_open_id = ? or " : ""}user_id = ? limit 1`, ...(main ? [id, id] : [id]))?.name ?? "";
+    const nameOf = async (id: string) => (await one<{ name: string }>(ctx.app.db, `select name from lark_people where ${main ? "bot_open_id = ? or " : ""}user_id = ? limit 1`, ...(main ? [id, id] : [id])))?.name ?? "";
     const json = JSON.stringify(content.card);
     const { applyCardMentions } = await import("../identity/lark-people.ts");
-    content = { card: applyCardMentions(content.card, known.filter((id) => !json.includes(`<at id=${id}>`)).map((id) => ({ userId: id, name: nameOf(id), email: null }))) };
+    content = { card: applyCardMentions(content.card, await seqMap(known.filter((id) => !json.includes(`<at id=${id}>`)), async (id) => ({ userId: id, name: await nameOf(id), email: null }))) };
   }
   // Someone the task needs in the chat (an approver, the person to confirm) can be brought in: say how.
   const invitable = skipped.length && (!ctx.tools || ctx.tools.has("lark_invite"));
@@ -100,103 +101,103 @@ export async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: imp
   // follow-ups) instead of landing at the top of the chat.
   let target: import("../messages/lark-send.ts").Target = delivery.onlyTo ? { chatId: chat! } : { chatId: t.chat_id ?? (t.reply_to ? undefined : chat ?? undefined), userId: t.user_id, replyTo: t.reply_to, inThread: t.in_thread, bot: ctx.larkBot };
   if (!t.reply_to && !t.user_id && chat && !delivery.onlyTo) {
-    const convId = runThread(ctx);
-    const conv = convId ? one<{ external_id: string | null; last: string | null }>(ctx.app.db, "select external_id, json_extract(settings,'$.lastMessageId') last from conversations where id = ?", convId) : undefined;
+    const convId = await runThread(ctx);
+    const conv = convId ? await one<{ external_id: string | null; last: string | null }>(ctx.app.db, "select external_id, json_extract(settings,'$.lastMessageId') last from conversations where id = ?", convId) : undefined;
     const [convChat, topic] = (conv?.external_id ?? "").split("#");
     if (topic && convChat === chat && conv?.last) target = { replyTo: conv.last, inThread: true, bot: ctx.larkBot };
   }
   const trial = await import("../../../../loops/intake/watch-trial.ts");
   // A 关注's handler posting in one of its groups (channels/listen.ts): one 关注 answers a message, and
   // what it posts is a case.
-  const listening = chat && !t.user_id ? trial.contextOfRun(ctx.app, ctx.runId) : null;
+  const listening = chat && !t.user_id ? await trial.contextOfRun(ctx.app, ctx.runId) : null;
   if (listening && listening.kind !== "situation" && !extensions("watchContexts").length) throw new HttpError(409, "关注模块已关闭");
   const watched = listening && listening.chats.includes(chat!) ? listening : null;
   const textual = !("card" in content) && !("image" in content) && !("file" in content);
   // A member's run in a 关注 (his own, channels/listen-member.ts): only a text reply in its groups, as a draft card to him.
-  const memberWatch = ctx.userId !== OWNER ? trial.contextOfRun(ctx.app, ctx.runId) : null;
+  const memberWatch = ctx.userId !== OWNER ? await trial.contextOfRun(ctx.app, ctx.runId) : null;
   if (memberWatch && (!watched || !textual || memberWatch.userId !== ctx.userId))
     throw new HttpError(403, "成员的关注只能在它的群里回复文字，先作为草稿给他确认");
-  const replies = requireReply(ctx.app, ctx.runId, { chatId: chat ?? undefined, replyTo: target.replyTo });
+  const replies = await requireReply(ctx.app, ctx.runId, { chatId: chat ?? undefined, replyTo: target.replyTo });
   if (watched) {
-    const why = trial.claimReply(ctx.app, watched, target.replyTo);
+    const why = await trial.claimReply(ctx.app, watched, target.replyTo);
     if (why) throw new HttpError(409, why);
   }
-  const situation = situationOfRun(ctx.app, ctx.runId, ctx.userId);
+  const situation = await situationOfRun(ctx.app, ctx.runId, ctx.userId);
   // 发起网络请求后，另一条到达路不能再换人。
-  const startDelivery = () => { for (const claim of replies) claim.finish(); };
-  const noteReply = (verdict: "answered" | null) => {
-    if (watched || situation) trial.noteBatchAction(ctx.app, getRun(ctx.app, ctx.runId!), verdict, replies, { chatId: chat!, replyTo: target.replyTo });
+  const startDelivery = async () => { for (const claim of replies) await claim.finish(); };
+  const noteReply = async (verdict: "answered" | null) => {
+    if (watched || situation) await trial.noteBatchAction(ctx.app, await getRun(ctx.app, ctx.runId!), verdict, replies, { chatId: chat!, replyTo: target.replyTo });
   };
   if (situation) {
-    const { chats, draft } = situationChatScope(ctx.app, situation);
+    const { chats, draft } = await situationChatScope(ctx.app, situation);
     if (!chat || !chats.includes(chat)) throw new HttpError(403, "本次任务不能往这个飞书会话发消息：这一次的群或回复档已改");
-    if (!situationQuestion && target.replyTo && extensions("situationReply")[0]?.otherTarget(ctx.app, situation.contextId, chat, target.replyTo))
+    if (!situationQuestion && target.replyTo && await extensions("situationReply")[0]?.otherTarget(ctx.app, situation.contextId, chat, target.replyTo))
       throw new HttpError(409, "这条消息在找别人，不替本人起草或发送回复");
     ctx = { ...ctx, larkDraft: draft };
   }
-  const follow = situation ? getContext(ctx.app, situation.contextId) : null;
+  const follow = situation ? await getContext(ctx.app, situation.contextId) : null;
   if (situation && follow?.knobs.reply === "shadow") {
-    recordSituationMark(ctx.app, situation, "shadow", { content, target, evidence: ("text" in originalContent ? originalContent.text : "markdown" in originalContent ? originalContent.markdown : "post" in originalContent ? originalContent.post.markdown : JSON.stringify(originalContent)) }, ctx.runId);
-    noteReply(null);
+    await recordSituationMark(ctx.app, situation, "shadow", { content, target, evidence: ("text" in originalContent ? originalContent.text : "markdown" in originalContent ? originalContent.markdown : "post" in originalContent ? originalContent.post.markdown : JSON.stringify(originalContent)) }, ctx.runId);
+    await noteReply(null);
     return "已记录为影子回复，没有发到群里。";
   }
-  if (watched && textual && (ctx.larkDraft || trial.mustDraft(ctx.app, watched, target.replyTo))) {
+  if (watched && textual && (ctx.larkDraft || await trial.mustDraft(ctx.app, watched, target.replyTo))) {
     // A card only the owner sees, editable, and what they decide is learned from.
-    startDelivery();
+    await startDelivery();
     await trial.draftWatchReply(ctx.app, { contextId: watched.id, chatId: chat!, runId: ctx.runId ?? null, target, content, delivery });
-    noteReply(null);
-    const to = watched.userId === OWNER ? "本人" : userName(ctx.app, watched.userId);
+    await noteReply(null);
+    const to = watched.userId === OWNER ? "本人" : await userName(ctx.app, watched.userId);
     return `已作为草稿发给${to}确认（只有${to}看得到，还没有发出）。${skippedNote}`;
   }
   if (ctx.larkDraft) {
     // Draft: the owner sees exactly what would be sent and decides. In a rule working for the member it
     // switched to (runAsFor member), that member is who confirms: the card goes to their private chat.
     // Someone's own rule (rules/members/actions.ts) drafts to them.
-    const member = actingFor(ctx) ?? (isOwner(ctx.app, ctx.userId) ? null : ctx.userId);
-    const ownerTarget = member ? larkOpenIdOf(ctx.app, member) : larkConfig(ctx.app).ownerOpenId;
-    if (!ownerTarget) throw new HttpError(400, member ? `草稿要发给${userName(ctx.app, member)}确认，但他没有关联飞书账号` : "草稿需要知道本人的飞书 open_id（lark.ownerOpenId）");
+    const member = actingFor(ctx) ?? (await isOwner(ctx.app, ctx.userId) ? null : ctx.userId);
+    const ownerTarget = member ? await larkOpenIdOf(ctx.app, member) : larkConfig(ctx.app).ownerOpenId;
+    if (!ownerTarget) throw new HttpError(400, member ? `草稿要发给${await userName(ctx.app, member)}确认，但他没有关联飞书账号` : "草稿需要知道本人的飞书 open_id（lark.ownerOpenId）");
     const preview = "markdown" in content ? content.markdown : "text" in content ? content.text : "post" in content ? content.post.markdown : "card" in content ? "（一张交互卡片，发送后可见）" : "（图片或文件）";
     const { draftReplyCard } = await import("../cards/draft-reply.ts");
     const card = (revision?: string) => draftReplyCard(ctx.app, { chat, target, preview, member, revision, situationName: follow?.name, deliveryNote: send.cardText(deliveryNote(delivery)) });
-    startDelivery();
+    await startDelivery();
     const reviewerId = member ?? ctx.userId;
-    const to = member ? userName(ctx.app, member) : "本人";
+    const to = member ? await userName(ctx.app, member) : "本人";
     if (situation && chat) {
       const { openSituationDraft } = await import("../cards/situation-drafts.ts");
       const state = await openSituationDraft(ctx.app, { conversationId: situation.conversationId, runId: ctx.runId, to: ownerTarget,
         payload: { target, content, delivery, situationChat: chat, reviewerId }, card });
-      noteReply(null);
+      await noteReply(null);
       const result = { same: "已有相同草稿，未重复发送，等", updated: "已更新原来的草稿，等", replaced: "旧草稿已失效，新草稿已发给", created: "已作为草稿发给" }[state];
       return `${result}${to}确认（还没有发到群里）。如需改稿，仍回复同一条原消息，只写给群里看的正文。${skippedNote}`;
     }
-    const sent = await send.sendLark({ userId: ownerTarget }, { card: card() });
-    send.recordInteraction(ctx.app, { messageId: sent.messageId, chatId: null, conversationId: runThread(ctx), runId: ctx.runId, purpose: "draft", allowed: [ownerTarget], payload: { target, content, delivery, reviewerId } });
-    noteReply(null);
+    const sent = await send.sendLark({ userId: ownerTarget }, { card: await card() });
+    await send.recordInteraction(ctx.app, { messageId: sent.messageId, chatId: null, conversationId: await runThread(ctx), runId: ctx.runId, purpose: "draft", allowed: [ownerTarget], payload: { target, content, delivery, reviewerId } });
+    await noteReply(null);
     return `已作为草稿发给${to}确认（还没有发出）。${skippedNote}`;
   }
-  startDelivery();
+  await startDelivery();
   // 一轮里处理几条触发时，除了最后的回答，其余的由它逐条发出去：同样是规则的结论，写上是哪次运行、哪个 AI。
-  if ("markdown" in content && answersTrigger(ctx, target.replyTo)) {
+  if ("markdown" in content && await answersTrigger(ctx, target.replyTo)) {
     const { answerNote } = await import("../bot/messages.ts");
-    content = { ...content, note: answerNote(ctx.app, ctx.runId ?? null) };
+    content = { ...content, note: await answerNote(ctx.app, ctx.runId ?? null) };
   }
-  const sent = await send.deliverLark({ ...target, runId: ctx.runId ?? null, conversationId: runThread(ctx) }, content, delivery);
-  noteReply("answered");
-  if (situation) recordSituationMark(ctx.app, situation, "first-response", { messageId: sent.messageId, elapsedMs: Date.now() - Date.parse(situation.startedAt), by: "bot" }, ctx.runId);
-  if (watched) try { trial.noteAutoReply(ctx.app, watched, chat!, sent.messageId, content, target.replyTo); } catch {}
+  const sent = await send.deliverLark({ ...target, runId: ctx.runId ?? null, conversationId: await runThread(ctx) }, content, delivery);
+  await noteReply("answered");
+  if (situation) await recordSituationMark(ctx.app, situation, "first-response", { messageId: sent.messageId, elapsedMs: Date.now() - Date.parse(situation.startedAt), by: "bot" }, ctx.runId);
+  if (watched) try { await trial.noteAutoReply(ctx.app, watched, chat!, sent.messageId, content, target.replyTo); } catch {}
   // A rule's silent agent that spoke in a topic follows it: replies there come back to it.
   if (ctx.runId && chat && sent.threadId) {
-    const input = (getRun(ctx.app, ctx.runId).input ?? {}) as { silent?: unknown; rule?: { id: string }; spec?: string; handoff?: { from: string; runId: string } };
+    const input = ((await getRun(ctx.app, ctx.runId)).input ?? {}) as { silent?: unknown; rule?: { id: string }; spec?: string; handoff?: { from: string; runId: string } };
     if (input.silent && input.rule && input.spec) {
       const { followTopic } = await import("../../../../loops/rules/context.ts");
       // Handed over within a rule: replies go back to the agent the rule chose, which may hand on again.
       const owner = input.handoff ?? { from: input.spec, runId: ctx.runId };
-      followTopic(ctx.app, { ruleId: input.rule.id, runId: owner.runId, spec: owner.from, chatId: chat, topicId: sent.threadId });
+      await followTopic(ctx.app, { ruleId: input.rule.id, runId: owner.runId, spec: owner.from, chatId: chat, topicId: sent.threadId });
     }
   }
   if (opts.waitForAction)
     for (const id of sent.ephemeral ?? [sent.messageId])
-      send.recordInteraction(ctx.app, { messageId: id, chatId: chat, conversationId: runThread(ctx), runId: ctx.runId, purpose: "agent", allowed: opts.allowed ?? [], payload: {} });
+      await send.recordInteraction(ctx.app, { messageId: id, chatId: chat, conversationId: await runThread(ctx), runId: ctx.runId, purpose: "agent", allowed: opts.allowed ?? [], payload: {} });
   return `已发送 ${sent.messageId}${sent.threadId ? `（话题 ${sent.threadId}）` : ""}${deliveryNote(delivery)}${skippedNote}`;
 }
 
@@ -215,8 +216,8 @@ export function registerLarkSendTool() {
     schema: larkTarget.extend({ text: z.string().optional(), markdown: z.string().optional(), title: z.string().optional() }),
     handler: async (ctx, a) => {
       if (!a.text && !a.markdown) throw new HttpError(400, "需要 text 或 markdown");
-      return larkPost(ctx, a, a.markdown ? { markdown: a.markdown, title: a.title } : { text: a.text! }).catch(error => {
-        if (!situationOfRun(ctx.app, ctx.runId, ctx.userId)) throw error;
+      return larkPost(ctx, a, a.markdown ? { markdown: a.markdown, title: a.title } : { text: a.text! }).catch(async error => {
+        if (!await situationOfRun(ctx.app, ctx.runId, ctx.userId)) throw error;
         throw situationSendError(error, !ctx.tools || ctx.tools.has("lark_invite"));
       });
     },
@@ -270,8 +271,8 @@ export function registerLarkCardTool() {
       // An open_id read through lark-cli belongs to another app: store the one this bot sees, so the
       // card's @ reaches the person and the click matches (lark-actions.ts `mayAct` also maps old cards).
       const main = !ctx.larkBot || ctx.larkBot === "main";
-      const botId = (x: string) => (main ? one<{ id: string }>(ctx.app.db, "select bot_open_id id from lark_people where cli_open_id = ? and bot_open_id is not null", x)?.id : undefined) ?? x;
-      const allowed = [...new Set((a.allowed ?? []).map((x) => (x === "owner" ? (owner ?? x) : botId(x))))];
+      const botId = async (x: string) => (main ? (await one<{ id: string }>(ctx.app.db, "select bot_open_id id from lark_people where cli_open_id = ? and bot_open_id is not null", x))?.id : undefined) ?? x;
+      const allowed = [...new Set(await seqMap(a.allowed ?? [], async (x) => (x === "owner" ? (owner ?? x) : await botId(x))))];
       const interactive = JSON.stringify(card).includes('"callback"') || JSON.stringify(card).includes('"form"');
       return larkPost(ctx, a, { card }, { allowed, waitForAction: interactive });
     },
@@ -348,36 +349,36 @@ export function registerLarkFileAndWatchTools() {
       if (ctx.userId !== "owner") throw new HttpError(403, "只有本人可以设置关注");
       const I = await import("../../../../loops/intake/listen-items.ts");
       // A work item under a line is followed in the line's 关注 (items/tree.ts).
-      if (a.item) a = { ...a, item: (await import("../../../../context/items/tree.ts")).rootOf(ctx.app, a.item) };
+      if (a.item) a = { ...a, item: await (await import("../../../../context/items/tree.ts")).rootOf(ctx.app, a.item) };
       // The owner names a 关注 the way they call it (“退款值班的关注”): its id or its name.
-      let prev = a.context ? L.contextByIdOrName(ctx.app, a.context) : a.item ? L.itemContext(ctx.app, a.item) : null;
+      let prev = a.context ? await L.contextByIdOrName(ctx.app, a.context) : a.item ? await L.itemContext(ctx.app, a.item) : null;
       if (a.item && prev && prev.itemId !== a.item) throw new HttpError(400, `关注 ${prev.id} 不是事项 ${a.item} 的`);
       // A member's own 关注 (channels/listen-member.ts) is his to change: the owner reads it, nothing more.
       if (prev && prev.kind !== "item" && prev.userId !== "owner") throw new HttpError(403, `「${prev.name}」是成员自己的关注，本人只能看，不能改`);
       // A matter's 关注: its groups are the item's linked chats.
-      const item = a.item ? getItem(ctx.app, a.item) : prev?.kind === "item" && prev.itemId ? getItem(ctx.app, prev.itemId) : null;
+      const item = a.item ? await getItem(ctx.app, a.item) : prev?.kind === "item" && prev.itemId ? await getItem(ctx.app, prev.itemId) : null;
       if (item && item.userId !== "owner") throw new HttpError(403, "只能关注本人自己的事项");
       // The owner adds a group to it (chat_id) or says which groups it reads (chats): kept beyond the items' own (listen-items.ts).
       const itemGroups = item && (a.chat_id || a.chats)
-        ? I.itemChatsPatch(ctx.app, item.id, [...(a.chats ?? I.contextChats(ctx.app, item.id, prev)), ...(a.chat_id ? [a.chat_id] : [])])
+        ? await I.itemChatsPatch(ctx.app, item.id, [...(a.chats ?? await I.contextChats(ctx.app, item.id, prev)), ...(a.chat_id ? [a.chat_id] : [])])
         : null;
       if (!prev && !item && a.chat_id) {
-        const mine = L.contextsOfChat(ctx.app, a.chat_id, "owner").filter((c) => c.kind === "place");
+        const mine = (await L.contextsOfChat(ctx.app, a.chat_id, "owner")).filter((c) => c.kind === "place");
         if (mine.length > 1 && (a.remove || !a.chats)) throw new HttpError(400, `这个群在几个关注里，传 context 指明改哪个：${mine.map((c) => `${c.id}「${c.name}」`).join("、")}`);
         prev = mine.length === 1 ? mine[0] : null;
         // A different set of groups is a new 关注 of its own, unless it extends the one this group is in.
         if (prev && a.chats && !a.context && !a.chats.every((x) => prev!.chats.includes(x)) && !prev.chats.every((x) => [a.chat_id, ...a.chats!].includes(x))) prev = null;
       }
-      const oldWatch = beforeBehavior(ctx, { kind: "watch", id: prev?.id ?? "" });
+      const oldWatch = await beforeBehavior(ctx, { kind: "watch", id: prev?.id ?? "" });
       if (a.remove) {
         if (!prev) return item ? "没有在关注这件事。" : "没有在关注这个群。";
-        if (prev.kind === "item" && prev.itemId) I.setItemListening(ctx.app, prev.itemId, false);
-        else L.saveContext(ctx.app, { id: prev.id, kind: prev.kind, status: "paused" });
-        noteBehavior(ctx, { kind: "watch", id: prev.id }, prev.name, oldWatch, a);
+        if (prev.kind === "item" && prev.itemId) await I.setItemListening(ctx.app, prev.itemId, false);
+        else await L.saveContext(ctx.app, { id: prev.id, kind: prev.kind, status: "paused" });
+        await noteBehavior(ctx, { kind: "watch", id: prev.id }, prev.name, oldWatch, a);
         return `不再关注「${prev.name}」（案例和经验留着，在 连接 → 飞书会话 里可以重新打开）。`;
       }
       const kind = prev?.kind ?? (item ? "item" : "place");
-      const chats = item ? (itemGroups?.chats ?? I.contextChats(ctx.app, item.id, prev)) : [...new Set([...(a.chat_id ? [a.chat_id] : []), ...(a.chats ?? [])])];
+      const chats = item ? (itemGroups?.chats ?? await I.contextChats(ctx.app, item.id, prev)) : [...new Set([...(a.chat_id ? [a.chat_id] : []), ...(a.chats ?? [])])];
       if (!prev && !item && !chats.length) throw new HttpError(400, "要关注哪个群：传 chat_id（几个群再加 chats）");
       const { groupName, seedContext } = await import("../messages/lark-watch.ts");
       // A matter's 关注 lasts as long as the matter unless the owner said otherwise.
@@ -404,7 +405,7 @@ export function registerLarkFileAndWatchTools() {
         ...(a.prefilter !== undefined ? { prefilter: a.prefilter } : {}),
         ...(a.batch_minutes !== undefined ? { batchMinutes: a.batch_minutes } : {}),
       };
-      const saved = L.saveContext(
+      const saved = await L.saveContext(
         ctx.app,
         {
           id: prev?.id,
@@ -413,7 +414,7 @@ export function registerLarkFileAndWatchTools() {
           name: a.name ?? (!prev && item ? item.title : undefined),
           chats: item ? chats : chats.length ? (prev && !a.chats ? [...new Set([...prev.chats, ...chats])] : chats) : undefined,
           spec: a.spec,
-          spaceId: a.space ? writeSpace(ctx, a.space) : !prev && item ? item.spaceId : undefined,
+          spaceId: a.space ? await writeSpace(ctx, a.space) : !prev && item ? item.spaceId : undefined,
           note: a.note,
           brief,
           knobs,
@@ -425,7 +426,7 @@ export function registerLarkFileAndWatchTools() {
         },
         (id) => groupName(ctx.app, id),
       );
-      noteBehavior(ctx, { kind: "watch", id: saved.id }, saved.name, oldWatch, a);
+      await noteBehavior(ctx, { kind: "watch", id: saved.id }, saved.name, oldWatch, a);
       // A matter's 关注 that only reads has no handler reading its groups (follow.ts notes the changes).
       const reads = !(saved.kind === "item" && saved.knobs.reply === "none");
       let seeded = 0;

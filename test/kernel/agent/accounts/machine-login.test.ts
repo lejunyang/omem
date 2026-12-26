@@ -8,7 +8,7 @@ import { runAccount } from "../../../../src/kernel/agent/accounts/run-account.ts
 import { run } from "../../../../src/core/db.ts";
 import { testApp } from "../../../helpers.ts";
 
-const app = testApp();
+const app = await testApp();
 afterAll(() => app.db.close());
 
 // A CLI whose login prints a link, asks for the code from the authorization page, and keeps it; its status
@@ -105,14 +105,14 @@ describe("this machine's own login from settings", () => {
     expect(machineLogin(app, "fakeagent")).toMatchObject({ state: "logged-in", user: "someone@example.test", pending: null });
     // A run on this login records whose account it was; the name outlives a restart (kept in kv).
     const p = app.config.agents.profiles.find((x) => x.id === "fakeagent")!;
-    expect(runAccount(app, p, "owner")).toEqual({ holder: "owner", login: "someone@example.test" });
-    expect(runAccount(app, p, "ann")).toMatchObject({ holder: "owner", borrowed: true });
-    expect(runAccount(app, { ...p, keyRef: "k" }, "owner")).toEqual({ holder: "owner", key: true });
-    expect(runAccount(app, { ...p, peer: { id: "laptop", agent: "codex" } }, "owner")).toBeUndefined();
-    expect(machineLoginUser(app, "fakeagent")).toBe("someone@example.test");
-    run(app.db, "delete from kv where key = 'machine_login_user:fakeagent'");
+    expect(await runAccount(app, p, "owner")).toEqual({ holder: "owner", login: "someone@example.test" });
+    expect(await runAccount(app, p, "ann")).toMatchObject({ holder: "owner", borrowed: true });
+    expect(await runAccount(app, { ...p, keyRef: "k" }, "owner")).toEqual({ holder: "owner", key: true });
+    expect(await runAccount(app, { ...p, peer: { id: "laptop", agent: "codex" } }, "owner")).toBeUndefined();
+    expect(await machineLoginUser(app, "fakeagent")).toBe("someone@example.test");
+    await run(app.db, "delete from kv where key = 'machine_login_user:fakeagent'");
     expect(await checkMachineLogin(app, "fakeagent")).toMatchObject({ user: "someone@example.test" });
-    expect(machineLoginUser(app, "fakeagent")).toBe("someone@example.test");
+    expect(await machineLoginUser(app, "fakeagent")).toBe("someone@example.test");
   }, 30_000);
 
   it("cancels a login that is waiting, and refuses a backend the catalog has no login for", async () => {

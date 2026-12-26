@@ -21,22 +21,22 @@ export type NegativeReaction = {
 
 export type RunFeedback = {
   channel: string;
-  ofRun(app: App, runId: string): RunReaction[];
-  textOfRun(app: App, runId: string): string;
-  stats(app: App, days: number, viewer: RunAudience): FeedbackStats;
+  ofRun(app: App, runId: string): RunReaction[] | Promise<RunReaction[]>;
+  textOfRun(app: App, runId: string): string | Promise<string>;
+  stats(app: App, days: number, viewer: RunAudience): FeedbackStats | Promise<FeedbackStats>;
   /** For an authorized reader whose audience has no space restriction. */
-  unrestrictedStats?(app: App, days: number): FeedbackStats;
-  negative(app: App, userId: string, since: string, limit: number): NegativeReaction[];
-  positiveCount(app: App, userId: string, since: string): number;
+  unrestrictedStats?(app: App, days: number): FeedbackStats | Promise<FeedbackStats>;
+  negative(app: App, userId: string, since: string, limit: number): NegativeReaction[] | Promise<NegativeReaction[]>;
+  positiveCount(app: App, userId: string, since: string): number | Promise<number>;
 };
 
 export type CitationPosition = { messageId: string; position: number };
 
 export type GuestPolicy = {
   channel: string;
-  spaces(app: App, groupSpace?: string): string[];
-  emptySpace(app: App): string;
-  takeAsk(app: App, senderId: string, messageId: string): boolean;
+  spaces(app: App, groupSpace?: string): string[] | Promise<string[]>;
+  emptySpace(app: App): string | Promise<string>;
+  takeAsk(app: App, senderId: string, messageId: string): boolean | Promise<boolean>;
   answersGroupAsk(app: App, userId: string | null): boolean;
   ownerInChat?(app: App, chatId: string): Promise<boolean | null>;
   fullAccess?(app: App): boolean;
@@ -48,8 +48,8 @@ export type CaptureRouting = {
   /** Conversation channels that share this capture route, including auxiliary bot identities. */
   matches?(channel: string): boolean;
   /** Ordered destination candidates; the kernel checks that each space still exists. */
-  binding?(app: App, chatId: string): (string | undefined)[];
-  bindings?(app: App, chatIds: string[]): Map<string, (string | undefined)[]>;
+  binding?(app: App, chatId: string): (string | undefined)[] | Promise<(string | undefined)[]>;
+  bindings?(app: App, chatIds: string[]): Map<string, (string | undefined)[]> | Promise<Map<string, (string | undefined)[]>>;
   sourceUri?(chatId: string): string;
 };
 
@@ -71,12 +71,12 @@ export type ThreadContext = {
 
 export type KnowledgeReads = {
   channel: string;
-  readsSince(app: App, since: string): string;
+  readsSince(app: App, since: string): string | Promise<string>;
 };
 
 export type GuestIdentity = {
   channel: string;
-  userOf(app: App, senderId: string | undefined, bot: string | undefined): string | null;
+  userOf(app: App, senderId: string | undefined, bot: string | undefined): string | null | Promise<string | null>;
 };
 
 /**

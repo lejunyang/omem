@@ -1,5 +1,6 @@
+import { seqFilter, seqMap } from "../../../../core/seq.ts";
 import type { App } from "../../../../core/app.ts";
-import { all, one, run, stmt, withinTx } from "../../../../core/db.ts";
+import { all, one, run, stmt, withinTx, dbTurn } from "../../../../core/db.ts";
 import { findSpace } from "../../../../core/spaces.ts";
 import { HttpError, json, now } from "../../../../core/util.ts";
 import { cliUser } from "../identity/lark-auth.ts";
@@ -14,15 +15,15 @@ export async function ensureCrawl(app: App, kb: KnowledgeBase) {
   let c: WikiCrawl | null = null;
   if (kb.crawlId) {
     try {
-      c = getCrawl(app, kb.crawlId);
+      c = await getCrawl(app, kb.crawlId);
     } catch {}
   }
   if (c && c.spaceId === kb.targetSpace && (c.status === "running" || c.status === "paused")) return c;
   if (c && c.spaceId === kb.targetSpace && c.status === "done" && Date.now() - Date.parse(c.updatedAt) < REWALK_MS) return c;
   // A finished or stopped crawl of this knowledge base gives way to the new one (its queue is not kept).
-  if (c && (c.status === "done" || c.status === "stopped")) forgetCrawl(app, c.id);
-  const s = await startSpaceCrawl(app, { spaceId: kb.targetSpace, wikiSpaceId: kb.id, title: kb.name, origin: knowledgeOrigin(app), batch: Math.max(1, kb.dailyShare ?? 1), by: "lark-knowledge" });
-  run(app.db, "update wiki_spaces set crawl_id = ?, updated_at = ? where id = ?", s.id, now(), kb.id);
+  if (c && (c.status === "done" || c.status === "stopped")) await forgetCrawl(app, c.id);
+  const s = await startSpaceCrawl(app, { spaceId: kb.targetSpace, wikiSpaceId: kb.id, title: kb.name, origin: await knowledgeOrigin(app), batch: Math.max(1, kb.dailyShare ?? 1), by: "lark-knowledge" });
+  await run(app.db, "update wiki_spaces set crawl_id = ?, updated_at = ? where id = ?", s.id, now(), kb.id);
   return getCrawl(app, s.id);
 }
 
@@ -75,12 +76,12 @@ export function pickForPace(kbs: Pick<KnowledgeBase, "id" | "priority" | "dailyS
   return out;
 }
 
-export const readable = (app: App) =>
-  all<Row>(app.db, `${ROW} where discovered_at is not null and gone_at is null and status = 'mapped' and target_space is not null`).map(toKb).filter((k) => !!findSpace(app, k.targetSpace!));
+export const readable = async (app: App) =>
+  seqFilter((await all<Row>(app.db, `${ROW} where discovered_at is not null and gone_at is null and status = 'mapped' and target_space is not null`)).map(toKb), async (k) => !!await findSpace(app, k.targetSpace!));
 
 /** One knowledge base's share of today's budget (a manual “read now”). */
-export function shareOf(app: App, kb: KnowledgeBase) {
-  const active = readable(app).filter((k) => !k.paused || k.id === kb.id);
+export async function shareOf(app: App, kb: KnowledgeBase) {
+  const active = (await readable(app)).filter((k) => !k.paused || k.id === kb.id);
   return Math.max(1, splitBudget(active, larkConfig(app).knowledge?.dailyDocs ?? 30).get(kb.id) ?? 1);
 }
 
@@ -97,14 +98,14 @@ async function readOne(app: App, kb: KnowledgeBase, share: number): Promise<KbRe
   if (c.status === "done") return { ...out, done: true };
   if (crawlBusy(c.id)) return { ...out, skippedBecause: "正在读" };
   const before = { read: c.read, known: c.known ?? 0, skipped: c.skipped, failed: c.failed };
-  continueCrawl(app, c.id, { batch: share, background: false });
+  await continueCrawl(app, c.id, { batch: share, background: false });
   readingOn.set(app, { kb: kb.id, name: kb.name, crawl: c.id, since: Date.now() });
   const after = await crawlLoop(app, c.id).finally(() => readingOn.delete(app));
   Object.assign(out, { read: after.read - before.read, known: (after.known ?? 0) - before.known, skipped: after.skipped - before.skipped, failed: after.failed - before.failed, done: after.status === "done" });
   // Paused on a lost login, a missing permission or a broken network: said, and the reading stops there.
   if (after.status === "paused" && after.halted) out.error = after.halted;
   if (out.read || out.known || out.skipped || out.failed)
-    run(app.db, "insert into lark_kb_reads(at, kb_id, space_id, read, known, skipped, failed) values(?,?,?,?,?,?,?)", now(), kb.id, kb.targetSpace!, out.read, out.known, out.skipped, out.failed);
+    await run(app.db, "insert into lark_kb_reads(at, kb_id, space_id, read, known, skipped, failed) values(?,?,?,?,?,?,?)", now(), kb.id, kb.targetSpace!, out.read, out.known, out.skipped, out.failed);
   return out;
 }
 
@@ -147,7 +148,7 @@ export async function readKnowledgeDaily(app: App, opts: { limit?: number; kb?: 
 async function readDaily(app: App, opts: { limit?: number; kb?: string; scheduled?: boolean }): Promise<DailyReport> {
   const budget = Math.max(0, opts.limit ?? larkConfig(app).knowledge?.dailyDocs ?? 30);
   const report: DailyReport = { at: now(), budget, read: 0, results: [] };
-  let kbs = readable(app).filter((k) => (opts.kb ? k.id === opts.kb : !k.paused));
+  let kbs = (await readable(app)).filter((k) => (opts.kb ? k.id === opts.kb : !k.paused));
   if (opts.kb && !kbs.length) throw new HttpError(409, "这个知识库还没有归入空间，或归入的空间已删除");
   if (!budget || !kbs.length) return { ...report, skipped: !budget ? "每天读的篇数是 0" : "没有归入空间的知识库" };
   if (opts.scheduled && !(await cliUser())) return finishDaily(app, { ...report, skipped: "lark-cli 没有本人登录" });
@@ -176,17 +177,17 @@ async function readDaily(app: App, opts: { limit?: number; kb?: string; schedule
   return finishDaily(app, report);
 }
 
-function finishDaily(app: App, report: DailyReport) {
-  run(app.db, "insert into kv(key,value) values('lark_kb_last_read', ?) on conflict(key) do update set value = excluded.value", JSON.stringify(report));
+async function finishDaily(app: App, report: DailyReport) {
+  await run(app.db, "insert into kv(key,value) values('lark_kb_last_read', ?) on conflict(key) do update set value = excluded.value", JSON.stringify(report));
   return report;
 }
-export const lastReading = (app: App) => json<DailyReport | null>(one<{ value: string }>(app.db, "select value from kv where key = 'lark_kb_last_read'")?.value, null);
+export const lastReading = async (app: App) => json<DailyReport | null>((await one<{ value: string }>(app.db, "select value from kv where key = 'lark_kb_last_read'"))?.value, null);
 export const readingRunning = (app: App) => reading.has(app);
 
 /** Reading in the background (a manual “read now”, a peer). */
 export function startReading(app: App, opts: { limit?: number; kb?: string } = {}) {
   if (reading.has(app)) return { started: false, running: true };
-  void readKnowledgeDaily(app, opts).catch((e) => console.warn(`[omem] 读飞书知识库失败：${(e as Error).message}`));
+  void dbTurn(() => readKnowledgeDaily(app, opts)).catch((e) => console.warn(`[omem] 读飞书知识库失败：${(e as Error).message}`));
   return { started: true, running: true };
 }
 
@@ -225,7 +226,7 @@ export async function tickKnowledgePace(app: App, at = Date.now()): Promise<Dail
 
 async function readSteady(app: App, docs: number, p: Pace, at: number): Promise<DailyReport> {
   const report: DailyReport = { at: now(), budget: docs, read: 0, results: [] };
-  const kbs = readable(app).filter((k) => !k.paused && (p.skip.get(k.id) ?? 0) <= at);
+  const kbs = (await readable(app)).filter((k) => !k.paused && (p.skip.get(k.id) ?? 0) <= at);
   if (!kbs.length) return report;
   const hold = (reason: string) => {
     p.holdUntil = at + HOLD_MS;
@@ -233,7 +234,7 @@ async function readSteady(app: App, docs: number, p: Pace, at: number): Promise<
     return { ...report, skipped: p.hold };
   };
   if (!(await cliUser())) return hold("lark-cli 没有本人登录");
-  const recent = new Map(all<{ id: string; n: number }>(app.db, "select kb_id id, sum(read) n from lark_kb_reads where at > ? group by 1", new Date(at - 86400_000).toISOString()).map((r) => [r.id, r.n]));
+  const recent = new Map((await all<{ id: string; n: number }>(app.db, "select kb_id id, sum(read) n from lark_kb_reads where at > ? group by 1", new Date(at - 86400_000).toISOString())).map((r) => [r.id, r.n]));
   const out = new Set<string>();
   for (let left = docs; left > 0; ) {
     const shares = pickForPace(kbs.filter((k) => !out.has(k.id)), recent, left);
@@ -262,17 +263,17 @@ export function digestBudget(app: App) {
 }
 
 /** Docs a crawl read wait here (searchable at once) until the digest hands them to understanding. */
-export function deferDigest(app: App, kbId: string, spaceId: string, sourceIds: string[]) {
+export async function deferDigest(app: App, kbId: string, spaceId: string, sourceIds: string[]) {
   const at = now();
-  withinTx(app.db, () => {
+  await withinTx(app.db, async () => {
     const ins = stmt(app.db, "insert or ignore into lark_kb_pending(source_id, kb_id, space_id, read_at) values(?,?,?,?)");
-    for (const id of sourceIds) ins.run(id, kbId, spaceId, at);
+    for (const id of sourceIds) await ins.run(id, kbId, spaceId, at);
   });
 }
 
 /** Material handed over earlier is still waiting to be understood: the nightly digest gives this space no more. */
-function backlog(app: App, spaceId: string) {
-  return !!one(app.db, "select 1 from runs where kind = 'ingest' and space_id = ? and status = 'queued' and coalesce(json_extract(input, '$.note'), '') like '飞书知识库%' limit 1", spaceId);
+async function backlog(app: App, spaceId: string) {
+  return !!await one(app.db, "select 1 from runs where kind = 'ingest' and space_id = ? and status = 'queued' and coalesce(json_extract(input, '$.note'), '') like '飞书知识库%' limit 1", spaceId);
 }
 
 export type DigestReport = { at: string; by: "nightly" | "owner"; handed: number; left: number; spaces: { space: string; handed: number }[]; waiting: string[] };
@@ -286,16 +287,16 @@ export type DigestReport = { at: string; by: "nightly" | "owner"; handed: number
 export async function digestPending(app: App, opts: { limit?: number; kb?: string; scheduled?: boolean } = {}): Promise<DigestReport> {
   const report: DigestReport = { at: now(), by: opts.scheduled ? "nightly" : "owner", handed: 0, left: 0, spaces: [], waiting: [] };
   // Docs deleted since they were read are owed nothing.
-  run(app.db, "delete from lark_kb_pending where not exists (select 1 from sources s where s.id = lark_kb_pending.source_id and s.deleted_at is null)");
-  const rows = all<{ source_id: string; kb_id: string; space_id: string }>(app.db,
+  await run(app.db, "delete from lark_kb_pending where not exists (select 1 from sources s where s.id = lark_kb_pending.source_id and s.deleted_at is null)");
+  const rows = await all<{ source_id: string; kb_id: string; space_id: string }>(app.db,
     `select p.source_id, p.kb_id, s.space_id from lark_kb_pending p join sources s on s.id = p.source_id ${opts.kb ? "where p.kb_id = ?" : ""} order by p.read_at, p.rowid`, ...(opts.kb ? [opts.kb] : []));
-  const total = one<{ n: number }>(app.db, "select count(*) n from lark_kb_pending")!.n;
+  const total = (await one<{ n: number }>(app.db, "select count(*) n from lark_kb_pending"))!.n;
   const byKb = new Map<string, typeof rows>();
   for (const r of rows) byKb.set(r.kb_id, [...(byKb.get(r.kb_id) ?? []), r]);
   const busy = new Set<string>();
-  if (opts.scheduled) for (const space of new Set(rows.map((r) => r.space_id))) if (backlog(app, space)) busy.add(space);
+  if (opts.scheduled) for (const space of new Set(rows.map((r) => r.space_id))) if (await backlog(app, space)) busy.add(space);
   report.waiting = [...busy];
-  const kbs = [...byKb.keys()].map((id) => ({ id, priority: getKb(app, id)?.priority ?? ("normal" as Priority), dailyShare: null }));
+  const kbs = await seqMap([...byKb.keys()], async (id) => ({ id, priority: (await getKb(app, id))?.priority ?? ("normal" as Priority), dailyShare: null }));
   const limit = opts.limit ?? (opts.scheduled ? digestBudget(app) : rows.length);
   // A row of a space that waits is not offered; the share it would have had goes to the others.
   const open = (id: string) => byKb.get(id)!.filter((r) => !busy.has(r.space_id));
@@ -318,23 +319,23 @@ export async function digestPending(app: App, opts: { limit?: number; kb?: strin
   for (const [id, n] of take) {
     if (!n) continue;
     const batch = open(id).slice(0, n);
-    const name = getKb(app, id)?.name ?? id;
+    const name = (await getKb(app, id))?.name ?? id;
     const bySpace = new Map<string, string[]>();
     for (const r of batch) bySpace.set(r.space_id, [...(bySpace.get(r.space_id) ?? []), r.source_id]);
     for (const [space, ids] of bySpace) {
-      scheduleIngest(app, space, ids, `飞书知识库《${name}》`);
+      await scheduleIngest(app, space, ids, `飞书知识库《${name}》`);
       handed.set(space, (handed.get(space) ?? 0) + ids.length);
     }
     const del = stmt(app.db, "delete from lark_kb_pending where source_id = ?");
-    for (const r of batch) del.run(r.source_id);
+    for (const r of batch) await del.run(r.source_id);
     report.handed += batch.length;
   }
   report.spaces = [...handed].map(([space, n]) => ({ space, handed: n }));
   report.left = total - report.handed;
-  run(app.db, "insert into kv(key,value) values('lark_kb_last_digest', ?) on conflict(key) do update set value = excluded.value", JSON.stringify(report));
+  await run(app.db, "insert into kv(key,value) values('lark_kb_last_digest', ?) on conflict(key) do update set value = excluded.value", JSON.stringify(report));
   return report;
 }
-export const lastDigest = (app: App) => json<DigestReport | null>(one<{ value: string }>(app.db, "select value from kv where key = 'lark_kb_last_digest'")?.value, null);
+export const lastDigest = async (app: App) => json<DigestReport | null>((await one<{ value: string }>(app.db, "select value from kv where key = 'lark_kb_last_digest'"))?.value, null);
 
 /** The nightly task: a batch is read (unless reading goes on all day), then the night's share of what waits goes to understanding. */
 export async function knowledgeNightly(app: App) {

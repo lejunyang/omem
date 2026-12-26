@@ -29,26 +29,26 @@ describe("downstream runs read the chat's findings and profile", async () => {
       args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "echo", FAKE_PROMPT_LOG: prompts } }] },
     sessions: { background: { enabled: false } },
   }));
-  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
   afterAll(() => server.close());
   const promptLog = () => existsSync(prompts) ? readFileSync(prompts, "utf8").trim().split("\n").filter(Boolean).map((s) => JSON.parse(s) as string) : [];
 
-  createSpace(app, { id: "proj", name: "项目 A", kind: "project" });
-  createUser(app, { id: "wang", name: "小王" });
+  await createSpace(app, { id: "proj", name: "项目 A", kind: "project" });
+  await createUser(app, { id: "wang", name: "小王" });
 
   // 30 lines of chatter, then what was decided (31-32), an ask of the owner (33), background (34-35), one more line.
   const chatter = Array.from({ length: 30 }, (_, i) => `[2026-11-30 10:${String(i).padStart(2, "0")}] 小林: 闲聊第 ${i + 1} 句`);
   const text = [...chatter, "[2026-11-30 11:00] 小王: 定了，退款超过 30 天走人工审核", "[2026-11-30 11:01] 小林: 好，我改审核流程",
     "[2026-11-30 11:02] 小王: 请你周五前给接口文档", "[2026-11-30 11:03] 小林: 人工审核由客服组处理", "[2026-11-30 11:04] 小王: 客服组周一开始接", "[2026-11-30 11:05] 小林: 收到"].join("\n");
-  const team = upsertSource(app, { spaceId: "proj", kind: "chat", uri: "lark:oc_refund", title: "退款改造群", text, meta: { chatId: "oc_refund" } });
-  const quiet = upsertSource(app, { spaceId: "proj", kind: "chat", uri: "lark:oc_quiet", title: "茶水间", text: "[2026-11-30 10:00] 小林: 有人要咖啡吗", meta: { chatId: "oc_quiet" } });
-  const fresh = upsertSource(app, { spaceId: "proj", kind: "chat", uri: "lark:oc_new", title: "新拉的群", text: "[2026-12-01 10:00] 小王: 拉个群", meta: { chatId: "oc_new" } });
-  const doc = upsertSource(app, { spaceId: "proj", kind: "doc", uri: "lark:doc-refund", title: "退款方案", text: "# 退款\n按已发货行计算" });
-  setAttention(app, [quiet.id], "ignore", "owner");
+  const team = await upsertSource(app, { spaceId: "proj", kind: "chat", uri: "lark:oc_refund", title: "退款改造群", text, meta: { chatId: "oc_refund" } });
+  const quiet = await upsertSource(app, { spaceId: "proj", kind: "chat", uri: "lark:oc_quiet", title: "茶水间", text: "[2026-11-30 10:00] 小林: 有人要咖啡吗", meta: { chatId: "oc_quiet" } });
+  const fresh = await upsertSource(app, { spaceId: "proj", kind: "chat", uri: "lark:oc_new", title: "新拉的群", text: "[2026-12-01 10:00] 小王: 拉个群", meta: { chatId: "oc_new" } });
+  const doc = await upsertSource(app, { spaceId: "proj", kind: "doc", uri: "lark:doc-refund", title: "退款方案", text: "# 退款\n按已发货行计算" });
+  await setAttention(app, [quiet.id], "ignore", "owner");
 
   // 整理's own run: what it wrote is what the others read.
   const later = new Date(Date.now() + 86400_000).toISOString();
-  const ingestRun = createRun(app, { userId: "owner", kind: "ingest", spaceId: "proj", title: "整理", notBefore: later });
+  const ingestRun = await createRun(app, { userId: "owner", kind: "ingest", spaceId: "proj", title: "整理", notBefore: later });
   const ingest: ToolContext = { app, runId: ingestRun.id, spaceId: "proj", spaces: null, tools: null, actor: "agent", userId: "owner", role: "ingest" };
   for (const [tool, args] of [
     ["update_profile", { subject: "chat:oc_refund", aspect: "kind", text: "退款改造的项目群", refs: [`src:${team.id}#L31-L33`] }],
@@ -62,10 +62,10 @@ describe("downstream runs read the chat's findings and profile", async () => {
     const r = await callTool(ingest, tool, args);
     expect(r.isError, r.text).toBe(false);
   }
-  setAttention(app, [team.id], "focus", "agent", { runId: ingestRun.id, reason: "本人参与的项目群" });
+  await setAttention(app, [team.id], "focus", "agent", { runId: ingestRun.id, reason: "本人参与的项目群" });
 
-  it("gives the profile and the findings that make a page, with the lines they cite, and says which lines are left to the original", () => {
-    const brief = chatBrief(app, [team.id, quiet.id, fresh.id, doc.id], { userId: "owner", scope: ["proj"] });
+  it("gives the profile and the findings that make a page, with the lines they cite, and says which lines are left to the original", async () => {
+    const brief = await chatBrief(app, [team.id, quiet.id, fresh.id, doc.id], { userId: "owner", scope: ["proj"] });
     expect(brief).toContain(`### 材料 ${team.id}「退款改造群」（群 oc_refund）`);
     expect(brief).toMatch(/群画像：\n- 用途：.*\n- 类型：退款改造的项目群 src:\w+#L31-L33/);
     expect(brief).toMatch(new RegExp(`- sf\\w+ \\[decision\\] 退款超过 30 天走人工审核（话题「退款审核」） src:${team.id}#L31-L32`));
@@ -76,32 +76,32 @@ describe("downstream runs read the chat's findings and profile", async () => {
     // No record yet of what 整理 read: the cited lines are named, the rest is left to the original.
     expect(brief).toContain("整理结果引用了第 31–35 行（共 36 行），但没有整理读过哪些行的记录");
     // Once a finished run's reading is recorded, what it read counts as covered and the rest is named.
-    markIngestRead(app, team.id, 30, 35, "owner");
-    expect(chatBrief(app, [team.id], { userId: "owner", scope: ["proj"] })).toContain("整理读过第 30–35 行（共 36 行）；第 1–29、36 行整理没读过");
+    await markIngestRead(app, team.id, 30, 35, "owner");
+    expect(await chatBrief(app, [team.id], { userId: "owner", scope: ["proj"] })).toContain("整理读过第 30–35 行（共 36 行）；第 1–29、36 行整理没读过");
     // What 整理 does not cover says so: a chat it skips by its level, a chat it has not organized.
     expect(brief).toContain(`### 材料 ${quiet.id}「茶水间」（群 oc_quiet）\n关注程度是“忽略”，整理不读它`);
     expect(brief).toMatch(new RegExp(`### 材料 ${fresh.id}「新拉的群」（群 oc_new）\\n还没有整理结果（共 1 行`));
     expect(brief).not.toContain(doc.id);
     expect(brief.length).toBeLessThan(text.length + 1200);
     // Another space's run, or a person who may not read the project, gets nothing of it.
-    expect(chatBrief(app, [team.id], { userId: "owner", scope: ["elsewhere"] })).toBe("");
-    expect(chatBrief(app, [team.id], { userId: "wang", scope: null })).toBe("");
-    const member = createUser(app, { id: "brief-reader", name: "小林" });
-    addMember(app, "proj", member.id, "reader");
-    markIngestRead(app, team.id, 7, 12, member.id);
-    const theirs = chatBrief(app, [team.id], { userId: member.id, scope: ["proj"] });
+    expect(await chatBrief(app, [team.id], { userId: "owner", scope: ["elsewhere"] })).toBe("");
+    expect(await chatBrief(app, [team.id], { userId: "wang", scope: null })).toBe("");
+    const member = await createUser(app, { id: "brief-reader", name: "小林" });
+    await addMember(app, "proj", member.id, "reader");
+    await markIngestRead(app, team.id, 7, 12, member.id);
+    const theirs = await chatBrief(app, [team.id], { userId: member.id, scope: ["proj"] });
     expect(theirs).toContain("整理读过第 7–12 行");
     expect(theirs).not.toContain("整理读过第 30–35 行");
-    expect(organizedChats(app, ["proj"])).toEqual({ ids: [team.id], without: 2 });
+    expect(await organizedChats(app, ["proj"])).toEqual({ ids: [team.id], without: 2 });
     expect(sourceIdsIn(`src:${team.id}#L31-L32`, "materials:README.md", `看 src:${doc.id}`)).toEqual([team.id, doc.id]);
   });
 
   it("puts it in the Wiki plan, for chosen sources and for a whole space, instead of sending the planner to read the chat", async () => {
     // A space without pages hands in an outline first; this is about the plan of one that has some.
-    writePage(app, "proj", "guide/existing", { meta: { title: "已有的页", summary: "" }, body: "已有的页。" }, { actor: "user" });
-    const chosen = generateWiki(app, { userId: "owner", spaceId: "proj", sourceIds: [team.id, doc.id] });
+    await writePage(app, "proj", "guide/existing", { meta: { title: "已有的页", summary: "" }, body: "已有的页。" }, { actor: "user" });
+    const chosen = await generateWiki(app, { userId: "owner", spaceId: "proj", sourceIds: [team.id, doc.id] });
     await waitForRun(app, chosen.id);
-    const whole = generateWiki(app, { userId: "owner", spaceId: "proj" });
+    const whole = await generateWiki(app, { userId: "owner", spaceId: "proj" });
     await waitForRun(app, whole.id);
     for (const mark of ["只围绕以下材料规划", "为这个空间规划完整的 Wiki"]) {
       const prompt = promptLog().find((p) => p.includes(mark))!;
@@ -115,7 +115,7 @@ describe("downstream runs read the chat's findings and profile", async () => {
   }, 60_000);
 
   it("puts it in a page's writing task for the chats the plan points at", async () => {
-    const write = createRun(app, { userId: "owner", kind: "wiki-write", spaceId: "proj", title: "写作：退款审核", input: {
+    const write = await createRun(app, { userId: "owner", kind: "wiki-write", spaceId: "proj", title: "写作：退款审核", input: {
       brief: { slug: "流程/refund-review", title: "退款审核", kind: "guide", question: "超期退款怎么审？", outline: "按群里定下的规则讲", entry_points: [`src:${team.id}#L31-L35`] },
     } });
     await waitForRun(app, write.id);
@@ -131,11 +131,11 @@ describe("downstream runs read the chat's findings and profile", async () => {
       expect(loadRole(role, app).tools).toEqual(expect.arrayContaining(["read_findings", "read_profile", "revise_source_finding", "read_source"]));
   });
 
-  it("hands the archivist the chat's profile as evidence, and nothing for a chat without one", () => {
+  it("hands the archivist the chat's profile as evidence, and nothing for a chat without one", async () => {
     const ids = [team.id, fresh.id, doc.id];
-    expect(archiveEvidenceFor(app, ids, { userId: "owner", scope: ["elsewhere"] }).get(team.id)!.chatProfile).toBeUndefined();
-    expect(archiveEvidenceFor(app, ids, { userId: "wang", scope: null }).get(team.id)!.chatProfile).toBeUndefined();
-    const e = archiveEvidenceFor(app, ids, { userId: "owner", scope: ["proj"] });
+    expect((await archiveEvidenceFor(app, ids, { userId: "owner", scope: ["elsewhere"] })).get(team.id)!.chatProfile).toBeUndefined();
+    expect((await archiveEvidenceFor(app, ids, { userId: "wang", scope: null })).get(team.id)!.chatProfile).toBeUndefined();
+    const e = await archiveEvidenceFor(app, ids, { userId: "owner", scope: ["proj"] });
     expect(e.get(team.id)!.chatProfile).toEqual(expect.arrayContaining([
       { aspect: "kind", text: "退款改造的项目群", refs: [`src:${team.id}#L31-L33`] },
       { aspect: "purpose", text: "定退款审核的规则和排期", refs: [`src:${team.id}#L31-L32`] },
@@ -146,18 +146,18 @@ describe("downstream runs read the chat's findings and profile", async () => {
 
   it("grading leaves a chat 整理 already graded alone, unless the owner wrote what the job is for", async () => {
     // Set by a run that is not 整理 (only read the head): graded again.
-    const other = createRun(app, { userId: "owner", kind: "ask", spaceId: "proj", title: "别的运行", notBefore: later });
-    setAttention(app, [fresh.id], "reference", "agent", { runId: other.id, reason: "看标题像临时群" });
-    const plain = createDigestJob(app, "owner", { mode: "triage", space: "proj", filter: { kind: "chat" }, batch: 10 });
-    expect(getRun(app, plain.runId!).input.sourceIds).toEqual([fresh.id]);
-    expect(countDigest(app, getDigestJob(app, plain.id)).total).toBe(1);
-    setDigestStatus(app, "owner", plain.id, "stopped");
+    const other = await createRun(app, { userId: "owner", kind: "ask", spaceId: "proj", title: "别的运行", notBefore: later });
+    await setAttention(app, [fresh.id], "reference", "agent", { runId: other.id, reason: "看标题像临时群" });
+    const plain = await createDigestJob(app, "owner", { mode: "triage", space: "proj", filter: { kind: "chat" }, batch: 10 });
+    expect((await getRun(app, plain.runId!)).input.sourceIds).toEqual([fresh.id]);
+    expect((await countDigest(app, await getDigestJob(app, plain.id))).total).toBe(1);
+    await setDigestStatus(app, "owner", plain.id, "stopped");
     await waitForRun(app, plain.runId!);
 
-    const goal = createDigestJob(app, "owner", { mode: "triage", space: "proj", filter: { kind: "chat" }, goal: "只留退款相关的群", batch: 10 });
-    const batch = getRun(app, goal.runId!).input.sourceIds as string[];
+    const goal = await createDigestJob(app, "owner", { mode: "triage", space: "proj", filter: { kind: "chat" }, goal: "只留退款相关的群", batch: 10 });
+    const batch = (await getRun(app, goal.runId!)).input.sourceIds as string[];
     expect(batch.sort()).toEqual([team.id, fresh.id].sort());
-    setDigestStatus(app, "owner", goal.id, "stopped");
+    await setDigestStatus(app, "owner", goal.id, "stopped");
     await waitForRun(app, goal.runId!);
     const prompt = promptLog().find((p) => p.includes("只留退款相关的群"))!;
     expect(prompt).toContain("整理读过后定的档：重点关注（本人参与的项目群）");

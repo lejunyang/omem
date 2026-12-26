@@ -12,7 +12,7 @@ export type AiLoginWhere = { thread?: Thread; replyTo?: string; inThread?: boole
  */
 export type AiLoginChannel = {
   /** Whether a card can reach the member from here. */
-  reachable(app: App, where: AiLoginWhere): boolean;
+  reachable(app: App, where: AiLoginWhere): boolean | Promise<boolean>;
   /** A short note where the card would go; false when there is nowhere to send it. */
   status(app: App, where: AiLoginWhere, text: string): Promise<boolean>;
   /** The login card (link, device code or QR); throws when it cannot be sent. */

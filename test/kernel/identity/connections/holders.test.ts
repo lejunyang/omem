@@ -24,36 +24,36 @@ describe("external holders of a connection (holders.ts)", () => {
     for (const id of ["lark:ou_abc", "lark:on_x", "owner", "ann", "ann-2", "svc-peer", "u1abc", "personal"]) expect(isExternalHolder(id), id).toBe(oldIsGuest(id));
   });
 
-  describe("with a platform", () => {
-    const app = testApp();
-    createUser(app, { name: "小安", id: "ann" });
+  describe("with a platform", async () => {
+    const app = await testApp();
+    await createUser(app, { name: "小安", id: "ann" });
     const undo = [
       registerLoginProvider({ id: "plat", label: "示例平台", channel: "plat", unavailable: () => null, refresh: async () => { throw new GrantRejected("invalid_grant"); } }),
       markShareable("plat"),
     ];
     afterAll(() => { for (const u of undo) u(); app.db.close(); });
     const holder = externalHolderId("plat", "x_1");
-    const notices = (userId: string) => one<{ n: number }>(app.db, "select count(*) n from notifications where user_id = ?", userId)!.n;
+    const notices = async (userId: string) => (await one<{ n: number }>(app.db, "select count(*) n from notifications where user_id = ?", userId))!.n;
 
     it("does not tell an external holder that their connection needs authorizing again; a user hears it", async () => {
       for (const userId of [holder, "ann"]) {
-        storeConnection(app, { userId, provider: "plat", accountId: "x_1", accountName: "小周", scopes: [], accessToken: "at", refreshToken: "rt", expiresIn: 60, refreshExpiresIn: 3600 });
+        await storeConnection(app, { userId, provider: "plat", accountId: "x_1", accountName: "小周", scopes: [], accessToken: "at", refreshToken: "rt", expiresIn: 60, refreshExpiresIn: 3600 });
         await expect(accessToken(app, userId, "plat")).rejects.toThrow(/重新授权/);
-        expect(findConnection(app, userId, "plat")!.status).toBe("expired");
+        expect((await findConnection(app, userId, "plat"))!.status).toBe("expired");
       }
-      expect(notices(holder)).toBe(0);
-      expect(notices("ann")).toBe(1);
+      expect(await notices(holder)).toBe(0);
+      expect(await notices("ann")).toBe(1);
     });
 
-    it("never shares with an external holder, nor lists one among the members", () => {
-      storeConnection(app, { userId: "owner", provider: "plat", accountId: "o", accountName: "本人", scopes: [], accessToken: "at_o" });
+    it("never shares with an external holder, nor lists one among the members", async () => {
+      await storeConnection(app, { userId: "owner", provider: "plat", accountId: "o", accountName: "本人", scopes: [], accessToken: "at_o" });
       // A row under a holder id in users would still not count as a member.
-      run(app.db, "insert into users(id,name,role,status,created_at) values(?,?,'member','active',?)", holder, "小周", new Date().toISOString());
-      expect(shareCandidates(app, "owner").map((u) => u.id)).toEqual(["ann"]);
-      expect(() => setConnectionSharing(app, "owner", "plat", { scope: "members", members: [holder] })).toThrow(/共享对象/);
-      setConnectionSharing(app, "owner", "plat", { scope: "all" });
-      expect(sharedConnectionOwner(app, "ann", "plat")).toBe("owner");
-      expect(sharedConnectionOwner(app, holder, "plat")).toBeNull();
+      await run(app.db, "insert into users(id,name,role,status,created_at) values(?,?,'member','active',?)", holder, "小周", new Date().toISOString());
+      expect((await shareCandidates(app, "owner")).map((u) => u.id)).toEqual(["ann"]);
+      await expect(() => setConnectionSharing(app, "owner", "plat", { scope: "members", members: [holder] })).rejects.toThrow(/共享对象/);
+      await setConnectionSharing(app, "owner", "plat", { scope: "all" });
+      expect(await sharedConnectionOwner(app, "ann", "plat")).toBe("owner");
+      expect(await sharedConnectionOwner(app, holder, "plat")).toBeNull();
     });
   });
 

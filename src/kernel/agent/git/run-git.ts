@@ -3,7 +3,7 @@ import { mkdir, opendir, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { one, run } from "../../../core/db.ts";
+import { one, run, dbTurn } from "../../../core/db.ts";
 import type { App } from "../../../core/app.ts";
 import { gitAsync } from "../../../core/git.ts";
 import { HttpError } from "../../../core/util.ts";
@@ -25,8 +25,8 @@ export async function exchangeGit(path: string, args: string[]) {
   return result.stdout.trim();
 }
 
-function live(app: App, id: string) {
-  if (getRun(app, id).status !== "running") throw new HttpError(401, "这是之前一次运行的凭据，运行已结束");
+async function live(app: App, id: string) {
+  if ((await getRun(app, id)).status !== "running") throw new HttpError(401, "这是之前一次运行的凭据，运行已结束");
 }
 
 function activeExchanges(app: App) {
@@ -35,7 +35,7 @@ function activeExchanges(app: App) {
     exchanges.set(app, active = new Map());
     app.events.on("event", event => {
       if (event.type === "run" && ["done", "failed", "cancelled"].includes(event.status))
-        void closeRunGit(app, event.runId).catch(error => console.error("Git 交换仓库清理失败", error));
+        void dbTurn(() => closeRunGit(app, event.runId)).catch(error => console.error("Git 交换仓库清理失败", error));
     });
   }
   return active;
@@ -44,21 +44,21 @@ function activeExchanges(app: App) {
 /** Resolve the same bound workspace for backend selection, exchange opening and restart cleanup. */
 export async function runGitWorktrees(app: App, runId: string) {
   const { worktreesOf } = await import("../../../loops/coding/code.ts");
-  const run = getRun(app, runId);
-  const worktrees = worktreesOf(app, runId);
-  return worktrees.length ? worktrees : worktreesOf(app, String(run.input.codeRunId ?? run.input.helperOf ?? run.input.continueFrom ?? runId));
+  const run = await getRun(app, runId);
+  const worktrees = await worktreesOf(app, runId);
+  return worktrees.length ? worktrees : await worktreesOf(app, String(run.input.codeRunId ?? run.input.helperOf ?? run.input.continueFrom ?? runId));
 }
 
 /** Opened explicitly by a backend integration; does not change backend selection or prompts. */
-export function openRunGit(app: App, runId: string, options: { probe?: boolean; deferred?: boolean; readOnly?: boolean } = {}): Promise<GitExchange> {
+export async function openRunGit(app: App, runId: string, options: { probe?: boolean; deferred?: boolean; readOnly?: boolean } = {}): Promise<GitExchange> {
   const { probe = false, deferred = false, readOnly = false } = options;
   if (!app.config.agents.cloudTools.git) throw new HttpError(404, "Git 端点未开启");
-  live(app, runId);
+  await live(app, runId);
   const active = activeExchanges(app);
   const existing = active.get(runId);
   if (existing) return existing;
-  const opening = (async () => {
-    const run = getRun(app, runId);
+  const opening = dbTurn(async () => {
+    const run = await getRun(app, runId);
     const trees = await runGitWorktrees(app, runId);
     if (!probe && trees.length !== 1) throw new HttpError(409, "Git 交换端点需要本次运行绑定一个仓库工作区");
     const wt = trees[0];
@@ -93,15 +93,15 @@ export function openRunGit(app: App, runId: string, options: { probe?: boolean; 
       const quote = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'";
       await writeFile(join(path, "hooks", "pre-receive"), "#!/bin/sh\nexec " + quote(process.execPath.replace(/\\/g, "/")) +
         " " + quote(join(path, "hooks", "pre-receive.mjs").replace(/\\/g, "/")) + " " + quote(`refs/heads/${branch}`) + "\n", { mode: 0o755 });
-      live(app, runId);
-      exchangeOutput(app, exchange, { status: "open" });
+      await live(app, runId);
+      await exchangeOutput(app, exchange, { status: "open" });
       return exchange;
     } catch (error) {
       if (!exists) await rm(path, REMOVE);
       if (probe) await rm(workspace, REMOVE);
       throw error;
     }
-  })();
+  });
   active.set(runId, opening);
   void opening.catch(() => { if (active.get(runId) === opening) active.delete(runId); });
   return opening;
@@ -113,20 +113,20 @@ export async function runGitExchange(app: App, runId: string) {
   return opening;
 }
 
-export function gitRunEvent(app: App, id: string, title: string, status: string, output?: string) {
-  addRunEvent(app, id, "tool", { id: randomUUID(), kind: "git", via: "git-http", title, status, ...(output ? { output } : {}) });
+export async function gitRunEvent(app: App, id: string, title: string, status: string, output?: string) {
+  await addRunEvent(app, id, "tool", { id: randomUUID(), kind: "git", via: "git-http", title, status, ...(output ? { output } : {}) });
 }
 
-function exchangeOutput(app: App, exchange: GitExchange, patch: { status: string; import?: { status: string; head?: string; commits?: number; reason?: string; ref?: string } }) {
+async function exchangeOutput(app: App, exchange: GitExchange, patch: { status: string; import?: { status: string; head?: string; commits?: number; reason?: string; ref?: string } }) {
   if (exchange.probe) return;
-  setRunOutput(app, exchange.runId, { gitExchange: { ...(getRun(app, exchange.runId).output.gitExchange as object),
+  await setRunOutput(app, exchange.runId, { gitExchange: { ...((await getRun(app, exchange.runId)).output.gitExchange as object),
     branch: exchange.branch, endpoint: `/api/runs/${exchange.runId}/git`, deferred: exchange.deferred, ...patch } });
 }
 
 /** Import only a fast-forward into the checkout (pooled workspaces may have a detached HEAD). */
 export async function importRunGit(app: App, exchange: GitExchange) {
   if (exchange.importing) { await exchange.importing; return importRunGit(app, exchange); }
-  const importing = (async () => {
+  const importing = dbTurn(async () => {
     try {
       if (exchange.stopped) return;
       const { workspace, branch, path } = exchange;
@@ -141,8 +141,8 @@ export async function importRunGit(app: App, exchange: GitExchange) {
       if (before === after) {
         await exchangeGit(workspace, ["update-ref", "-d", ref]);
         exchange.retainedRef = undefined;
-        const previous = getRun(app, exchange.runId).output.gitExchange as { import?: { status: string } } | undefined;
-        if (previous?.import?.status !== "imported") exchangeOutput(app, exchange, { status: "open", import: { status: "unchanged", head: after, commits: 0 } });
+        const previous = (await getRun(app, exchange.runId)).output.gitExchange as { import?: { status: string } } | undefined;
+        if (previous?.import?.status !== "imported") await exchangeOutput(app, exchange, { status: "open", import: { status: "unchanged", head: after, commits: 0 } });
         return;
       }
       const ff = await gitAsync(workspace, ["merge-base", "--is-ancestor", before, after]);
@@ -152,18 +152,18 @@ export async function importRunGit(app: App, exchange: GitExchange) {
       await exchangeGit(workspace, ["merge", "--ff-only", after]);
       await exchangeGit(workspace, ["update-ref", "-d", ref]);
       exchange.retainedRef = undefined;
-      const previous = getRun(app, exchange.runId).output.gitExchange as { import?: { status: string; commits?: number } } | undefined;
+      const previous = (await getRun(app, exchange.runId)).output.gitExchange as { import?: { status: string; commits?: number } } | undefined;
       const earlier = previous?.import?.status === "imported" ? previous.import.commits ?? 0 : 0;
-      exchangeOutput(app, exchange, { status: "open", import: { status: "imported", head: after, commits: earlier + Number(count) } });
-      gitRunEvent(app, exchange.runId, `云端推回 ${count} 个提交`, "completed");
+      await exchangeOutput(app, exchange, { status: "open", import: { status: "imported", head: after, commits: earlier + Number(count) } });
+      await gitRunEvent(app, exchange.runId, `云端推回 ${count} 个提交`, "completed");
     } catch (error) {
       if (!exchange.stopped) {
         const reason = (error as Error).message.replace(/oct_[\w-]+/g, "[云端凭据]").slice(0, 500);
-        exchangeOutput(app, exchange, { status: "open", import: { status: "retained", reason, ref: exchange.retainedRef } });
-        gitRunEvent(app, exchange.runId, "云端提交未导回工作区", "failed", reason + (exchange.retainedRef ? `；提交保留在 ${exchange.retainedRef}` : "；保留交换仓库"));
+        await exchangeOutput(app, exchange, { status: "open", import: { status: "retained", reason, ref: exchange.retainedRef } });
+        await gitRunEvent(app, exchange.runId, "云端提交未导回工作区", "failed", reason + (exchange.retainedRef ? `；提交保留在 ${exchange.retainedRef}` : "；保留交换仓库"));
       }
     }
-  })();
+  });
   exchange.importing = importing;
   try { await importing; } finally { exchange.importing = undefined; }
 }
@@ -174,7 +174,7 @@ export async function closeRunGit(app: App, runId: string, preserve = false) {
   if (!opening) return;
   const exchange = await opening.catch(() => undefined);
   if (exchange) {
-    exchange.closing ??= (async () => {
+    exchange.closing ??= dbTurn(async () => {
       await Promise.all([...exchange.children].map(async child => {
         if (child.exitCode !== null || child.signalCode !== null) return;
         const stopped = once(child, "close").catch(() => {});
@@ -184,20 +184,20 @@ export async function closeRunGit(app: App, runId: string, preserve = false) {
       await exchange.importing;
       if (!preserve && exchange.deferred && !exchange.probe) await importRunGit(app, exchange);
       exchange.stopped = true;
-      const state = getRun(app, runId).output.gitExchange as Record<string, unknown> | undefined;
+      const state = (await getRun(app, runId)).output.gitExchange as Record<string, unknown> | undefined;
       // A failed fetch leaves the bare repository as the only copy of the cloud commits.
       const keep = preserve || (state?.import as { status?: string } | undefined)?.status === "retained" && !exchange.retainedRef;
       if (!keep) await rm(exchange.path, REMOVE);
-      exchangeOutput(app, exchange, { status: preserve ? "held" : keep ? "retained" : "closed" });
+      await exchangeOutput(app, exchange, { status: preserve ? "held" : keep ? "retained" : "closed" });
       if (exchange.probe) await rm(exchange.workspace, REMOVE);
-    })();
+    });
     await exchange.closing;
   }
   if (active?.get(runId) === opening) active.delete(runId);
 }
 
 export async function closeAllRunGit(app: App, preserveRunning = false) {
-  for (const id of exchanges.get(app)?.keys() ?? []) await closeRunGit(app, id, preserveRunning && ["running", "queued"].includes(getRun(app, id).status));
+  for (const id of exchanges.get(app)?.keys() ?? []) await closeRunGit(app, id, preserveRunning && ["running", "queued"].includes((await getRun(app, id)).status));
 }
 
 /** Read just the exchange directory asynchronously; no scan of runs or run_events. */
@@ -209,13 +209,13 @@ export async function cleanStaleRunGit(app: App) {
     const path = join(root(app), entry.name);
     const id = entry.name.slice(0, -4);
     if (exchanges.get(app)?.has(id)) continue;
-    const state = one<{ kind: string; status: string; output: string }>(app.db, "select kind,status,output from runs where id=?", id);
+    const state = await one<{ kind: string; status: string; output: string }>(app.db, "select kind,status,output from runs where id=?", id);
     if (state?.kind === "probe") {
       await rm(path, REMOVE);
       await rm(join(root(app), `${id}-probe`), REMOVE);
       if (["running", "queued"].includes(state.status)) {
-        run(app.db, "update runs set status='failed',error=?,finished_at=? where id=?", "重启中断 Git 探测，请重新探测", new Date().toISOString(), id);
-        app.emit({ type: "run", runId: id, status: "failed" });
+        await run(app.db, "update runs set status='failed',error=?,finished_at=? where id=?", "重启中断 Git 探测，请重新探测", new Date().toISOString(), id);
+        await app.emit({ type: "run", runId: id, status: "failed" });
       }
       continue;
     }

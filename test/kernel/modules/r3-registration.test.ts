@@ -35,8 +35,8 @@ it("原生 Node 启动能切换同一库的编码、规则和督办登记；历�
     try {
       config(["lark","telegram","onebot"]);
       const app = App.open(home);
-      ensureDefaultSchedules(app);
-      run(app.db, "update schedules set cron=?,enabled=0,last_run_at=? where id=?", "*/5 * * * *", "2026-01-01T00:00:00Z", "review-thread-sync");
+      await ensureDefaultSchedules(app);
+      await run(app.db, "update schedules set cron=?,enabled=0,last_run_at=? where id=?", "*/5 * * * *", "2026-01-01T00:00:00Z", "review-thread-sync");
       app.db.close();
       const blocked = ["coding","rules","supervise"];
       const state = one => one && { cron:one.cron, enabled:one.enabled, last_run_at:one.last_run_at };
@@ -50,17 +50,17 @@ it("原生 Node 启动能切换同一库的编码、规则和督办登记；历�
           assert.equal(extensions("beforeWorkRecovery").length,off ? 0 : 1);
           const phases=extensions("workHeartbeat").map(step=>step.phase);
           assert.deepEqual(workHeartbeatPhases.filter(p=>phases.includes(p)),off?ordinary:workHeartbeatPhases);
-          const schedules=listSchedules(app);
+          const schedules=await listSchedules(app);
           for (const k of ["review-thread-sync","weekly-report","brief"]) assert.equal(schedules.filter(s=>s.id===k).length,off?0:1,k);
           if (off) {
-            assert.equal(triggerSchedule(app,"review-thread-sync"),false);
-            assert.equal(triggerSchedule(app,"weekly-report"),false);
+            assert.equal(await triggerSchedule(app,"review-thread-sync"),false);
+            assert.equal(await triggerSchedule(app,"weekly-report"),false);
             // 不允许任何查询，避免无平台夹具时误把“查了但无结果”算成跳过。
             const fail = new Proxy({}, {get(){throw Error("关闭的编码功能读取了应用或数据库");}});
             assert.deepEqual(await refreshThreads(fail),{refreshed:0,failed:0});
             assert.deepEqual(await settleCodeWorks(fail),{pushed:[],superseded:[]});
           }
-          assert.deepEqual(state(one(app.db,"select cron,enabled,last_run_at from schedules where id='review-thread-sync'")),
+          assert.deepEqual(state(await one(app.db,"select cron,enabled,last_run_at from schedules where id='review-thread-sync'")),
             {cron:"*/5 * * * *",enabled:0,last_run_at:"2026-01-01T00:00:00Z"});
         } finally { await server.close(); await stopWorker(app); app.db.close(); }
       }

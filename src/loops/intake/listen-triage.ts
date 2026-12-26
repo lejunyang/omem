@@ -1,3 +1,4 @@
+import { seqFind, seqFlatMap, seqMap } from "../../core/seq.ts";
 import { intakeEnabled } from "./enabled.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
@@ -51,43 +52,43 @@ export function setListenTriageForTests(fn: typeof triageForTests) {
 export const needsTriage = (contexts: Pick<ListenContext, "userId">[]) => new Set(contexts.map((c) => c.userId)).size > 1;
 
 /** Who runs a group's triage now (see above); null when none of them may. */
-export function triagePerson(app: App, contexts: ListenContext[]): string | null {
-  const order = listUsers(app).map((u) => u.id);
-  const team = (c: ListenContext) => {
-    const space = c.conversationId ? findThread(app, c.conversationId)?.spaceId : c.spaceId;
-    return space && findSpace(app, space)?.kind !== "personal" ? 0 : 1;
+export async function triagePerson(app: App, contexts: ListenContext[]): Promise<string | null> {
+  const order = (await listUsers(app)).map((u) => u.id);
+  const team = async (c: ListenContext) => {
+    const space = c.conversationId ? (await findThread(app, c.conversationId))?.spaceId : c.spaceId;
+    return space && (await findSpace(app, space))?.kind !== "personal" ? 0 : 1;
   };
   const who = (c: ListenContext) => (c.userId === OWNER ? 0 : 1 + Math.max(0, order.indexOf(c.userId)));
-  const sorted = [...contexts].sort((a, b) => team(a) - team(b) || who(a) - who(b));
-  return sorted.find((c) => !memberRunBlock(app, c, { joining: false }))?.userId ?? null;
+  const sorted = (await seqMap(contexts, async (c) => ({ c, team: await team(c) }))).sort((a, b) => a.team - b.team || who(a.c) - who(b.c)).map((x) => x.c);
+  return (await seqFind(sorted, async (c) => !await memberRunBlock(app, c, { joining: false })))?.userId ?? null;
 }
 
 /**
  * The group's messages just stored in the 关注's conversations go to the group's triage: the one queued in
  * its lane takes them (its window does not move later, only earlier), else a new one.
  */
-export function queueTriage(app: App, chat: { id: string; name: string }, rows: { contextId: string; messageId: string }[], mergeMs: number, contexts: ListenContext[]): string | null {
+export async function queueTriage(app: App, chat: { id: string; name: string }, rows: { contextId: string; messageId: string }[], mergeMs: number, contexts: ListenContext[]): Promise<string | null> {
   if (!intakeEnabled()) return null;
   if (!rows.length) return null;
   const lane = laneOf(chat.id);
   const ids = rows.map((r) => r.messageId);
   const ctxIds = [...new Set(rows.map((r) => r.contextId))];
   const notBefore = new Date(Date.now() + mergeMs).toISOString();
-  const bind = (runId: string) => { for (const id of ids) run(app.db, "update messages set run_id = ? where id = ?", runId, id); };
-  const waiting = queuedInLane(app, lane, TRIAGE_KIND);
+  const bind = async (runId: string) => { for (const id of ids) await run(app.db, "update messages set run_id = ? where id = ?", runId, id); };
+  const waiting = await queuedInLane(app, lane, TRIAGE_KIND);
   if (waiting) {
     const wi = waiting.input as TriageInput;
-    const due = one<{ not_before: string | null }>(app.db, "select not_before from runs where id = ?", waiting.id)?.not_before ?? null;
+    const due = (await one<{ not_before: string | null }>(app.db, "select not_before from runs where id = ?", waiting.id))?.not_before ?? null;
     const sooner = due !== null && due > notBefore;
-    if (updateQueuedRun(app, waiting.id, { input: { ...wi, messageIds: [...new Set([...(wi.messageIds ?? []), ...ids])], contexts: [...new Set([...(wi.contexts ?? []), ...ctxIds])] }, notBefore: sooner ? notBefore : undefined })) {
-      bind(waiting.id);
+    if (await updateQueuedRun(app, waiting.id, { input: { ...wi, messageIds: [...new Set([...(wi.messageIds ?? []), ...ids])], contexts: [...new Set([...(wi.contexts ?? []), ...ctxIds])] }, notBefore: sooner ? notBefore : undefined })) {
+      await bind(waiting.id);
       return waiting.id;
     }
   }
-  const person = triagePerson(app, contexts);
+  const person = await triagePerson(app, contexts);
   if (!person) return null;
   const input: TriageInput = { chatId: chat.id, chatName: chat.name, messageIds: ids, contexts: ctxIds, ...listenRunInput(app, person) };
-  const r = createRun(app, {
+  const r = await createRun(app, {
     kind: TRIAGE_KIND,
     lane,
     userId: person,
@@ -96,15 +97,15 @@ export function queueTriage(app: App, chat: { id: string; name: string }, rows: 
     input,
     notBefore: mergeMs ? notBefore : null,
   });
-  bind(r.id);
+  await bind(r.id);
   return r.id;
 }
 
 /** The rows still waiting on this triage (a first look may have taken some: listen-first-look.ts). */
-function rowsOf(app: App, runId: string, ids: string[]): Row[] {
+async function rowsOf(app: App, runId: string, ids: string[]): Promise<Row[]> {
   if (!ids.length) return [];
-  return ids.flatMap((id) => all<{ id: string; conversation_id: string; text: string; meta: string; created_at: string }>(app.db,
-    "select id, conversation_id, text, meta, created_at from messages where run_id = ? and id = ?", runId, id))
+  return (await seqFlatMap(ids, (id) => all<{ id: string; conversation_id: string; text: string; meta: string; created_at: string }>(app.db,
+    "select id, conversation_id, text, meta, created_at from messages where run_id = ? and id = ?", runId, id)))
     .sort((a, b) => a.created_at.localeCompare(b.created_at))
     .map(({ created_at: _at, ...r }) => ({ ...r, meta: json<Record<string, unknown>>(r.meta, {}) }));
 }
@@ -116,11 +117,11 @@ export function watchBatchUsesPrefilter(app: App, c: ListenContext): boolean {
 
 const plain = (text: string) => text.replace(/\n（飞书消息[\s\S]*$/, "").trim();
 
-function task(app: App, input: TriageInput, groups: Group[]) {
+async function task(app: App, input: TriageInput, groups: Group[]) {
   const seen = new Map<string, Row>();
   for (const g of groups) for (const r of g.rows) if (typeof r.meta.externalId === "string" && !seen.has(r.meta.externalId)) seen.set(r.meta.externalId, r);
-  const contexts = groups.map((g) => [
-    `### ${g.c.id}「${g.c.name}」（${userName(app, g.c.userId)}的关注）`,
+  const contexts = await seqMap(groups, async (g) => [
+    `### ${g.c.id}「${g.c.name}」（${await userName(app, g.c.userId)}的关注）`,
     `关注的目的：${g.c.note || "（没写）"}`,
     briefText(g.c) || "关注说明：（没写）",
     `它收到的消息：${g.rows.map((r) => String(r.meta.externalId ?? r.id)).join("、")}`,
@@ -145,32 +146,32 @@ async function decide(ctx: RunContext, input: TriageInput, groups: Group[]): Pro
   }
   try {
     const { runRole } = await import("../../kernel/agent/run/runner.ts");
-    const userId = runUser(app, r.id);
-    await runRole(app, { role: "listen-triage", task: task(app, input, groups), runId: r.id, spaceId: r.spaceId ?? personalSpaceId(userId), signal: ctx.signal, userId, onEvent: (e) => ctx.event(e.type, e) });
+    const userId = await runUser(app, r.id);
+    await runRole(app, { role: "listen-triage", task: await task(app, input, groups), runId: r.id, spaceId: r.spaceId ?? personalSpaceId(userId), signal: ctx.signal, userId, onEvent: (e) => ctx.event(e.type, e) });
   } catch (e) {
     if (ctx.signal.aborted) throw e;
     ctx.event("status", { text: `分诊出错，照常交给各个关注：${truncate((e as Error).message, 200)}` });
   }
-  const handed = getRun(app, r.id).output.triage as TriageVerdict[] | undefined;
+  const handed = (await getRun(app, r.id)).output.triage as TriageVerdict[] | undefined;
   return handed?.length ? handed : null;
 }
 
 /** Mark the rows a triage handed on, so the turn does not screen them again (lark-watch.ts prefilterBatch). */
-export function markTriaged(app: App, rows: Pick<Row, "id" | "meta">[], runId: string) {
-  for (const r of rows) run(app.db, "update messages set meta = ? where id = ?", JSON.stringify({ ...r.meta, triaged: runId }), r.id);
+export async function markTriaged(app: App, rows: Pick<Row, "id" | "meta">[], runId: string) {
+  for (const r of rows) await run(app.db, "update messages set meta = ? where id = ?", JSON.stringify({ ...r.meta, triaged: runId }), r.id);
 }
 
 /** Batches a 关注's handler already looked at today (screened-out ones not counted). */
-function handledToday(app: App, conversationId: string) {
+async function handledToday(app: App, conversationId: string) {
   const start = new Date();
   start.setHours(0, 0, 0, 0);
-  return one<{ n: number }>(app.db, "select count(*) n from runs where kind = 'ask' and lane = ? and created_at >= ? and status in ('done','running') and json_extract(output, '$.prefiltered') is null", conversationId, start.toISOString())?.n ?? 0;
+  return (await one<{ n: number }>(app.db, "select count(*) n from runs where kind = 'ask' and lane = ? and created_at >= ? and status in ('done','running') and json_extract(output, '$.prefiltered') is null", conversationId, start.toISOString()))?.n ?? 0;
 }
 
-export function watchBatchLimit(app: App, context: ListenContext, conversationId: string, kind: "batch" | "quick" = "batch") {
-  const done = handledToday(app, conversationId);
+export async function watchBatchLimit(app: App, context: ListenContext, conversationId: string, kind: "batch" | "quick" = "batch") {
+  const done = await handledToday(app, conversationId);
   if (done < context.knobs.perDay) return null;
-  noteLadderHeld(app, replyUser(app, context), kind);
+  await noteLadderHeld(app, await replyUser(app, context), kind);
   return `今天已经处理了 ${done} 批，到了这个关注每天的上限（${context.knobs.perDay}）`;
 }
 
@@ -178,8 +179,8 @@ export async function runListenTriage(ctx: RunContext) {
   const { app, run: r } = ctx;
   const input = r.input as TriageInput;
   const groups = new Map<string, Group>();
-  for (const row of rowsOf(app, r.id, input.messageIds ?? [])) {
-    const c = contextOfConversation(app, row.conversation_id);
+  for (const row of await rowsOf(app, r.id, input.messageIds ?? [])) {
+    const c = await contextOfConversation(app, row.conversation_id);
     if (!c || !live(c) || !c.conversationId) continue;
     const g = groups.get(c.id) ?? { c, rows: [] };
     g.rows.push(row);
@@ -190,12 +191,12 @@ export async function runListenTriage(ctx: RunContext) {
   const ask: Group[] = [];
   for (const g of groups.values()) {
     const addressed = g.rows.some((x) => x.meta.addressed);
-    const limit = addressed ? null : watchBatchLimit(app, g.c, g.c.conversationId!);
-    const block = memberRunBlock(app, g.c, { joining: true });
-    if (block) noteSkip(app, g.c.userId, `关注「${g.c.name}」：${block}`);
-    if (limit || block) decided.push({ context: g.c.id, handle: false, reason: limit ?? `${userName(app, g.c.userId)}的关注这次不处理：${block}`, g, by: "host" });
+    const limit = addressed ? null : await watchBatchLimit(app, g.c, g.c.conversationId!);
+    const block = await memberRunBlock(app, g.c, { joining: true });
+    if (block) await noteSkip(app, g.c.userId, `关注「${g.c.name}」：${block}`);
+    if (limit || block) decided.push({ context: g.c.id, handle: false, reason: limit ?? `${await userName(app, g.c.userId)}的关注这次不处理：${block}`, g, by: "host" });
     else if (addressed || !watchBatchUsesPrefilter(app, g.c)) decided.push({ context: g.c.id, handle: true, reason: addressed ? "有消息点了它的人" : "这个关注要看每一批", g, by: "host" });
-    else if (sharedLadder(app, g.c.userId) && g.rows.some(x => x.meta.triaged)) decided.push({ context: g.c.id, handle: true, reason: "帮你回复已预筛过，要看", g, by: "host" });
+    else if (await sharedLadder(app, g.c.userId) && g.rows.some(x => x.meta.triaged)) decided.push({ context: g.c.id, handle: true, reason: "帮你回复已预筛过，要看", g, by: "host" });
     else ask.push(g);
   }
   if (ask.length) {
@@ -213,15 +214,15 @@ export async function runListenTriage(ctx: RunContext) {
     const mine = d.handle && d.messages?.length ? rows.filter((x) => d.messages!.includes(String(x.meta.externalId ?? x.id))) : d.handle ? rows : [];
     const keep = d.handle && !mine.length ? rows : mine;
     const left = rows.filter((x) => !keep.includes(x));
-    noteBatchVerdict(app, c, keep, "triage", "escalate", r.id);
-    noteBatchVerdict(app, c, left, "triage", "quiet", r.id);
-    if (left.length) addMessage(app, c.conversationId!, "assistant", `（分诊跳过这 ${left.length} 条：${truncate(d.reason, 300)}）`, r.id, { replyTo: left.map((x) => x.id), prefiltered: true, triaged: r.id });
+    await noteBatchVerdict(app, c, keep, "triage", "escalate", r.id);
+    await noteBatchVerdict(app, c, left, "triage", "quiet", r.id);
+    if (left.length) await addMessage(app, c.conversationId!, "assistant", `（分诊跳过这 ${left.length} 条：${truncate(d.reason, 300)}）`, r.id, { replyTo: left.map((x) => x.id), prefiltered: true, triaged: r.id });
     if (!keep.length) continue;
-    markTriaged(app, keep, r.id);
-    const thread = findThread(app, c.conversationId!);
+    await markTriaged(app, keep, r.id);
+    const thread = await findThread(app, c.conversationId!);
     if (!thread) continue;
     const first = keep[0].meta.speaker;
-    const q = queueTurn(app, thread, keep.map((x) => ({ id: x.id, text: x.text, meta: { ...x.meta, triaged: r.id } })), {
+    const q = await queueTurn(app, thread, keep.map((x) => ({ id: x.id, text: x.text, meta: { ...x.meta, triaged: r.id } })), {
       userId: c.userId,
       trigger: { via: "chat", by: larkBy(null, typeof first === "string" ? first : ""), where: thread.title || thread.channel },
       mergeMs: 0,
@@ -231,7 +232,7 @@ export async function runListenTriage(ctx: RunContext) {
     if (q?.runId) handed.push(q.runId);
   }
   return {
-    triage: decided.map((d) => ({ context: d.context, name: d.g.c.name, person: userName(app, d.g.c.userId), handle: d.handle, messages: d.g.rows.length, reason: d.reason, by: d.by })),
+    triage: await seqMap(decided, async (d) => ({ context: d.context, name: d.g.c.name, person: await userName(app, d.g.c.userId), handle: d.handle, messages: d.g.rows.length, reason: d.reason, by: d.by })),
     handed,
   };
 }
@@ -240,23 +241,23 @@ export async function runListenTriage(ctx: RunContext) {
  * A first look of a 关注 escalated (listen-first-look.ts): its messages leave the group's triage and go to
  * the batch it started. Returns the rows moved.
  */
-export function pullFromTriage(app: App, conversationId: string, externalIds: string[], intoRunId: string) {
+export async function pullFromTriage(app: App, conversationId: string, externalIds: string[], intoRunId: string) {
   if (!externalIds.length) return [];
-  const rows = all<{ id: string; run_id: string; meta: string }>(app.db,
-    "select m.id, m.run_id, m.meta from messages m join runs r on r.id = m.run_id where m.conversation_id = ? and r.kind = ? and r.status = 'queued'", conversationId, TRIAGE_KIND)
+  const rows = (await all<{ id: string; run_id: string; meta: string }>(app.db,
+    "select m.id, m.run_id, m.meta from messages m join runs r on r.id = m.run_id where m.conversation_id = ? and r.kind = ? and r.status = 'queued'", conversationId, TRIAGE_KIND))
     .filter((x) => externalIds.includes(String(json<{ externalId?: string }>(x.meta, {}).externalId ?? "")));
   for (const triage of new Set(rows.map((x) => x.run_id))) {
-    const t = getRun(app, triage);
+    const t = await getRun(app, triage);
     const gone = new Set(rows.filter((x) => x.run_id === triage).map((x) => x.id));
     const rest = ((t.input as TriageInput).messageIds ?? []).filter((id) => !gone.has(id));
-    updateQueuedRun(app, triage, { input: { ...t.input, messageIds: rest } });
+    await updateQueuedRun(app, triage, { input: { ...t.input, messageIds: rest } });
   }
-  const into = getRun(app, intoRunId);
+  const into = await getRun(app, intoRunId);
   if (into.status === "queued" && rows.length) {
     const ids = rows.map((x) => x.id);
-    for (const id of ids) run(app.db, "update messages set run_id = ? where id = ?", intoRunId, id);
+    for (const id of ids) await run(app.db, "update messages set run_id = ? where id = ?", intoRunId, id);
     const before = (into.input.messageIds as string[] | undefined) ?? [];
-    updateQueuedRun(app, intoRunId, { input: { ...into.input, messageIds: [...new Set([...before, ...ids])] } });
+    await updateQueuedRun(app, intoRunId, { input: { ...into.input, messageIds: [...new Set([...before, ...ids])] } });
   }
   return rows.map((x) => x.id);
 }

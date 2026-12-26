@@ -76,29 +76,29 @@ export const toRun = (r: Row): Run => ({
  * A run as a response shows it: its `ai` with the model's and the backend's names beside the IDs
  * (kernel/agent/ai/model-names.ts). Only responses carry them; a run as code reads and copies it keeps the IDs.
  */
-export const shownRun = <T extends Pick<Run, "ai">>(r: T): T => (r.ai ? { ...r, ai: withModelLabel(r.ai) } : r);
+export const shownRun = async <T extends Pick<Run, "ai">>(r: T): Promise<T> => (r.ai ? { ...r, ai: await withModelLabel(r.ai) } : r);
 
 /** The run still waiting in a lane (for merging new messages into it), if any. */
-export function queuedInLane(app: App, lane: string, kind: RunKind): Run | null {
-  const r = one<Row>(app.db, "select * from runs where lane = ? and kind = ? and status = 'queued' order by created_at desc limit 1", lane, kind);
+export async function queuedInLane(app: App, lane: string, kind: RunKind): Promise<Run | null> {
+  const r = await one<Row>(app.db, "select * from runs where lane = ? and kind = ? and status = 'queued' order by created_at desc limit 1", lane, kind);
   return r ? toRun(r) : null;
 }
 
-export function runsInLane(app: App, lane: string) {
-  return all<Row>(app.db, "select * from runs where lane = ? and status in ('queued','running') order by created_at", lane).map(toRun);
+export async function runsInLane(app: App, lane: string) {
+  return (await all<Row>(app.db, "select * from runs where lane = ? and status in ('queued','running') order by created_at", lane)).map(toRun);
 }
 
-export function getRun(app: App, id: string): Run {
-  const r = one<Row>(app.db, "select * from runs where id = ?", id);
+export async function getRun(app: App, id: string): Promise<Run> {
+  const r = await one<Row>(app.db, "select * from runs where id = ?", id);
   if (!r) throw new HttpError(404, `运行记录不存在：${id}`);
   return toRun(r);
 }
 
-export function reviewRounds(app: App, ids: string[], audience?: RunAudience) {
+export async function reviewRounds(app: App, ids: string[], audience?: RunAudience) {
   const filter = audience && runPredicate(audience);
   const where = filter ? " and " + filter.sql : "";
   const params = filter?.params ?? [];
-  const rows = all<Row>(app.db, "select * from runs where id in (select value from json_each(?))" + where, JSON.stringify(ids), ...params);
+  const rows = await all<Row>(app.db, "select * from runs where id in (select value from json_each(?))" + where, JSON.stringify(ids), ...params);
   const byId = new Map(rows.map(r => [r.id, toRun(r)]));
   const rounds = ids.flatMap(id => {
     const round = byId.get(id);
@@ -107,7 +107,7 @@ export function reviewRounds(app: App, ids: string[], audience?: RunAudience) {
   });
   type Child = { id: string; status: string; title: string };
   const children = new Map<string, Child[]>();
-  for (const { parent_id, ...child } of all<Child & { parent_id: string }>(app.db,
+  for (const { parent_id, ...child } of await all<Child & { parent_id: string }>(app.db,
     "select parent_id,id,status,title from runs where kind='review' and parent_id in (select value from json_each(?))" + where + " order by created_at",
     JSON.stringify([...byId.keys()]), ...params)) {
     if (!children.has(parent_id)) children.set(parent_id, []);
@@ -171,7 +171,7 @@ function runWhere(opts: RunFilter) {
 }
 
 /** `brief` leaves input and output empty: a list shows titles, and outputs can hold whole diffs. */
-export function listRuns(app: App, opts: RunFilter & { limit?: number; offset?: number; brief?: boolean } = {}) {
+export async function listRuns(app: App, opts: RunFilter & { limit?: number; offset?: number; brief?: boolean } = {}) {
   const w = runWhere(opts);
   const limit = Math.min(opts.limit ?? 100, 500);
   // Titles are short labels; a brief list keeps the head of the task for the hover hint.
@@ -180,15 +180,15 @@ export function listRuns(app: App, opts: RunFilter & { limit?: number; offset?: 
     : "*";
   const review = opts.reviewAudience && runPredicate(opts.reviewAudience);
   const hidden = review ? `, (kind in ('code','review') and not ${review.sql}) hide_review` : "";
-  return all<Row & { hide_review?:number }>(app.db, `select ${cols}${hidden} from runs ${w.sql} order by created_at desc limit ? offset ?`, ...(review?.params ?? []), ...w.params, limit, opts.offset ?? 0).map(row => row.hide_review ? { ...toRun(row), input:{}, output:{}, error:null } : toRun(row));
+  return (await all<Row & { hide_review?:number }>(app.db, `select ${cols}${hidden} from runs ${w.sql} order by created_at desc limit ? offset ?`, ...(review?.params ?? []), ...w.params, limit, opts.offset ?? 0)).map(row => row.hide_review ? { ...toRun(row), input:{}, output:{}, error:null } : toRun(row));
 }
 
 /** Backends and models of recent runs (the run page's “后端 / 模型” filter), the most used first. */
-export function runAis(app: App, opts: { days?: number; visibleTo?: RunAudience } = {}) {
+export async function runAis(app: App, opts: { days?: number; visibleTo?: RunAudience } = {}) {
   const since = new Date(Date.now() - (opts.days ?? 30) * 86400_000).toISOString();
   const filter = opts.visibleTo && runPredicate(opts.visibleTo);
   // `name`: the name runs of the model recorded (`ai.modelName`), for a model pulled from a device that named it.
-  const rows = all<{ profile: string; model: string | null; name: string | null; n: number }>(app.db,
+  const rows = await all<{ profile: string; model: string | null; name: string | null; n: number }>(app.db,
     `select ${RUN_PROFILE} profile, json_extract(ai, '$.model') model, max(json_extract(ai, '$.modelName')) name, count(*) n from runs
       where created_at > ? and ${RUN_PROFILE} is not null ${filter ? `and ${filter.sql}` : ""} group by profile, model`,
     since, ...(filter?.params ?? []));
@@ -197,13 +197,13 @@ export function runAis(app: App, opts: { days?: number; visibleTo?: RunAudience 
   for (const r of rows) {
     const b = backends.get(r.profile) ?? { profile: r.profile, label: backendLabel(r.profile), runs: 0, models: [] };
     b.runs += r.n;
-    if (r.model) { const o = modelOption(r.model, r.profile, r.name); b.models.push({ model: r.model, label: o.label, value: o.value, runs: r.n }); }
+    if (r.model) { const o = await modelOption(r.model, r.profile, r.name); b.models.push({ model: r.model, label: o.label, value: o.value, runs: r.n }); }
     backends.set(r.profile, b);
   }
   return [...backends.values()].sort((a, b) => b.runs - a.runs).map((b) => ({ ...b, models: b.models.sort((x, y) => y.runs - x.runs) }));
 }
 
-export function countRuns(app: App, opts: RunFilter = {}) {
+export async function countRuns(app: App, opts: RunFilter = {}) {
   const w = runWhere(opts);
-  return one<{ n: number }>(app.db, `select count(*) n from runs ${w.sql}`, ...w.params)?.n ?? 0;
+  return (await one<{ n: number }>(app.db, `select count(*) n from runs ${w.sql}`, ...w.params))?.n ?? 0;
 }

@@ -161,15 +161,15 @@ describe("Figma pages", async () => {
   });
 
   // ---- watching ------------------------------------------------------------------
-  const app = testApp();
+  const app = await testApp();
   setAuthFetchForTests((async (url: string | URL | Request) => answer(String(url))) as typeof fetch);
   afterAll(() => setAuthFetchForTests(null));
   await loadPlugins(app);
-  createUser(app, { name: "小安", id: "ann" });
-  storeConnection(app, { userId: "ann", provider: "connect-figma", accountId: "a", accountName: "小安", scopes: [], accessToken: "tok", expiresIn: 3600 });
-  const ctx = () => toolContextForToken(app, issueToolToken({ runId: null, spaceId: "personal-ann", spaces: null, tools: null, actor: "agent", userId: "ann" }))!;
+  await createUser(app, { name: "小安", id: "ann" });
+  await storeConnection(app, { userId: "ann", provider: "connect-figma", accountId: "a", accountName: "小安", scopes: [], accessToken: "tok", expiresIn: 3600 });
+  const ctx = async () => (await toolContextForToken(app, issueToolToken({ runId: null, spaceId: "personal-ann", spaces: null, tools: null, actor: "agent", userId: "ann" })))!;
   const tool = async (name: string, args: Record<string, unknown>) => {
-    const r = await callTool(ctx(), name, args);
+    const r = await callTool(await ctx(), name, args);
     if (r.isError) throw new Error(r.text);
     return r.text;
   };
@@ -177,21 +177,21 @@ describe("Figma pages", async () => {
 
   it("keeps a watched file page by page, and the whole-file source kept before goes", async () => {
     // Kept whole before pages were.
-    savePlatformDoc(app, { userId: "ann", spaceId: "personal-ann", provider: "connect-figma", kind: "file", id: "K1", doc: { title: "示例商城规范", text: "旧的整份大纲" } });
+    await savePlatformDoc(app, { userId: "ann", spaceId: "personal-ann", provider: "connect-figma", kind: "file", id: "K1", doc: { title: "示例商城规范", text: "旧的整份大纲" } });
     expect(await tool("connect_watch", { provider: "figma", kind: "file", target: "https://www.figma.com/design/K1/x", title: "规范" })).toMatch(/已盯着/);
     await syncWatches(app, { force: true });
-    const w = listWatches(app, "ann")[0];
+    const w = (await listWatches(app, "ann"))[0];
     expect(w.lastError).toBeNull();
     // The file's time, then its comments: how many and the latest.
-    expect(one<{ cursor: string }>(app.db, "select cursor from platform_watches where id = ?", w.id)?.cursor).toBe("2026-12-01T00:00:00Z 3 2026-12-01T11:00:00Z");
-    const live = sources().filter((s) => !s.deleted_at);
+    expect((await one<{ cursor: string }>(app.db, "select cursor from platform_watches where id = ?", w.id))?.cursor).toBe("2026-12-01T00:00:00Z 3 2026-12-01T11:00:00Z");
+    const live = (await sources()).filter((s) => !s.deleted_at);
     // The divider page and the page without text make none.
     expect(live.map((s) => [s.uri, s.title])).toEqual([
       ["figma:page/K1:1:0", "示例商城规范 · 颜色"],
       ["figma:page/K1:1:2", "示例商城规范 · 入口"],
     ]);
     expect(live[0].text).toContain("- #F5F5F5 | 背景 | 常规");
-    const old = sources().find((s) => s.uri === "figma:file/K1")!;
+    const old = (await sources()).find((s) => s.uri === "figma:file/K1")!;
     expect(old.deleted_at).not.toBeNull();
     expect(old.text).toBe("");
     expect(live[1].text).toContain("## 评论\n\n- 小王");
@@ -206,15 +206,15 @@ describe("Figma pages", async () => {
     const f = files.get("K1")!;
     f.comments!.push({ id: "c4", message: "已改", created_at: "2026-12-01T12:00:00Z", user: { handle: "小王" }, client_meta: { node_id: "2:2" } });
     await syncWatches(app, { force: true });
-    expect(sources().find((s) => s.uri === "figma:page/K1:1:0")!.text).toContain("已改（在“色板”）");
-    const before = sources();
+    expect((await sources()).find((s) => s.uri === "figma:page/K1:1:0")!.text).toContain("已改（在“色板”）");
+    const before = await sources();
     f.lastModified = "2026-12-02T00:00:00Z";
     f.pages[2] = page("1:2", "入口", [frame("3:0", "入口", [t("3:9", "新入口", 0, 0)])]);
     calls.length = 0;
     const r = await syncWatches(app, { force: true });
     expect(r.saved).toBe(1);
     expect(calls.filter((c) => c.includes("/comments")).length).toBe(1);
-    const after = sources();
+    const after = await sources();
     expect(after.find((s) => s.uri === "figma:page/K1:1:0")!.updated_at).toBe(before.find((s) => s.uri === "figma:page/K1:1:0")!.updated_at);
     expect(after.find((s) => s.uri === "figma:page/K1:1:2")!.text).toContain("新入口");
   });
@@ -228,7 +228,7 @@ describe("Figma pages", async () => {
     }) as typeof fetch);
     await tool("connect_watch", { provider: "figma", kind: "project", target: "P1", title: "退款项目" });
     await syncWatches(app, { force: true });
-    expect(sources().find((s) => s.uri === "figma:page/K2:1:0")?.title).toBe("退款流程 · 退款列表");
-    expect(sources().some((s) => s.uri === "figma:file/K2")).toBe(false);
+    expect((await sources()).find((s) => s.uri === "figma:page/K2:1:0")?.title).toBe("退款流程 · 退款列表");
+    expect((await sources()).some((s) => s.uri === "figma:file/K2")).toBe(false);
   });
 });

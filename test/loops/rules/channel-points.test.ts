@@ -29,8 +29,8 @@ const request = (confirm: boolean): RuleMeetingRequest => ({
   ruleId: "rule_project", ruleName: "项目 A 会议", ruleDescription: "评审时邀请机器人", ruleSpace: "personal",
 });
 
-beforeEach(() => {
-  app = testApp();
+beforeEach(async () => {
+  app = await testApp();
   testLarkConfig(app).enabled = true;
   testLarkConfig(app).appId = "cli_project";
   testLarkConfig(app).ownerOpenId = "ou_owner";
@@ -105,12 +105,12 @@ it("capture 调用 captureChatNow，保留群名并使用原采集策略和只�
   setLarkCliForTests(cli);
   expect(await ruleAction("lark", "capture")!.execute(app, identity, "oc_capture", "项目 A")).toBe(0);
   expect(wrapped).toHaveBeenCalledExactlyOnceWith(app, "oc_capture", "项目 A");
-  expect(personal.capturePolicyFor(app, { chatId: "oc_capture", kind: "group", muted: true }, "owner")).toBe("ingest");
+  expect(await personal.capturePolicyFor(app, { chatId: "oc_capture", kind: "group", muted: true }, "owner")).toBe("ingest");
   expect(cli.mock.calls.some(([args]) => args.includes("+chat-messages-list") && args.includes("oc_capture") && args.includes("user"))).toBe(true);
 });
 
-function seedMeeting() {
-  run(app.db, "insert into lark_meetings(meeting_id,meeting_no,topic,status,started_at,updated_at) values(?,?,?,?,?,?)",
+async function seedMeeting() {
+  await run(app.db, "insert into lark_meetings(meeting_id,meeting_no,topic,status,started_at,updated_at) values(?,?,?,?,?,?)",
     "m_project", "123456789", "项目 A 评审", "seen", event.at, event.at);
 }
 
@@ -119,14 +119,14 @@ it("meeting-bot 调用 meetingAction，原样传递规则信息和事件，用�
   const botCall = vi.fn(async () => ({ code: 0, data: {} }));
   setLarkClient({ request: botCall }, "ou_bot", "项目 A 助手");
   setLarkCliForTests(async () => ({ data: {} }));
-  seedMeeting();
+  await seedMeeting();
   const plan = request(false);
   expect(await ruleAction("lark", "meeting-bot")!.execute(app, identity, plan, event)).toContain("拉进会议");
   expect(wrapped).toHaveBeenCalledExactlyOnceWith(app, plan, event);
   expect(botCall).toHaveBeenCalledExactlyOnceWith({
     method: "POST", url: "/open-apis/vc/v1/bots/join", data: { join_type: 1, join_identify: { meeting_no: "123456789" } },
   });
-  const row = one<{ plan: string; status: string }>(app.db, "select plan,status from lark_meetings where meeting_id=?", "m_project")!;
+  const row = (await one<{ plan: string; status: string }>(app.db, "select plan,status from lark_meetings where meeting_id=?", "m_project"))!;
   expect(JSON.parse(row.plan)).toMatchObject(plan);
   expect(row.status).toBe("joined");
 });
@@ -136,26 +136,26 @@ it("meeting-bot 保留原确认分支：发给原决定人，批准前不调用�
   const create = vi.fn(async (_payload: unknown) => ({ code: 0, data: { message_id: "om_confirm" } }));
   setLarkClient({ request: botCall, im: { message: { create } } }, "ou_bot", "项目 A 助手");
   setLarkCliForTests(async () => ({ data: {} }));
-  seedMeeting();
+  await seedMeeting();
   expect(await ruleAction("lark", "meeting-bot")!.execute(app, identity, request(true), event)).toContain("已发卡片问你");
   expect(botCall).not.toHaveBeenCalled();
   expect(create).toHaveBeenCalledOnce();
   expect(create.mock.calls[0][0]).toMatchObject({ data: { receive_id: "ou_owner", msg_type: "interactive" } });
-  const row = one<{ status: string }>(app.db, "select status from lark_meetings where meeting_id=?", "m_project")!;
+  const row = (await one<{ status: string }>(app.db, "select status from lark_meetings where meeting_id=?", "m_project"))!;
   expect(row.status).toBe("asked");
 });
 
-it.each(["userId", "loginUserId", "decisionUserId"] as const)("三个现有入口拒绝非本机账号的 %s，包装目标和客户端都不执行", (field) => {
-  const member = createUser(app, { name: "小林" });
+it.each(["userId", "loginUserId", "decisionUserId"] as const)("三个现有入口拒绝非本机账号的 %s，包装目标和客户端都不执行", async (field) => {
+  const member = await createUser(app, { name: "小林" });
   const supplied = { ...identity, [field]: member.id };
   const invite = vi.spyOn(invites, "inviteOwnBot");
   const capture = vi.spyOn(personal, "captureChatNow");
   const meeting = vi.spyOn(meetings, "meetingAction");
   const cli = vi.fn();
   setLarkCliForTests(cli);
-  expect(() => ruleAction("lark", "invite-bot")!.execute(app, supplied, "oc_project")).toThrow("只有这台机器的主人");
-  expect(() => ruleAction("lark", "capture")!.execute(app, supplied, "oc_project", "项目 A")).toThrow("只有这台机器的主人");
-  expect(() => ruleAction("lark", "meeting-bot")!.execute(app, supplied, request(false), event)).toThrow("只有这台机器的主人");
+  await expect(() => ruleAction("lark", "invite-bot")!.execute(app, supplied, "oc_project")).rejects.toThrow("只有这台机器的主人");
+  await expect(() => ruleAction("lark", "capture")!.execute(app, supplied, "oc_project", "项目 A")).rejects.toThrow("只有这台机器的主人");
+  await expect(() => ruleAction("lark", "meeting-bot")!.execute(app, supplied, request(false), event)).rejects.toThrow("只有这台机器的主人");
   expect(invite).not.toHaveBeenCalled();
   expect(capture).not.toHaveBeenCalled();
   expect(meeting).not.toHaveBeenCalled();
@@ -163,7 +163,7 @@ it.each(["userId", "loginUserId", "decisionUserId"] as const)("三个现有入�
 });
 
 it("显式登录身份覆盖环境里的成员身份，结束后恢复原环境", async () => {
-  const member = createUser(app, { name: "小林" });
+  const member = await createUser(app, { name: "小林" });
   const cli = vi.fn(async (_args: string[], _cwd?: string, _as?: string) => ({ code: 0, data: {} }));
   setLarkCliForTests(cli);
   await larkActor.run({ app, userId: member.id }, async () => {

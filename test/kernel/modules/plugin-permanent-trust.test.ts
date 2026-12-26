@@ -7,8 +7,8 @@ import { acceptCredentialDeclarations, setTrust, setTrustPermanent, trustPermane
 import { testApp } from "../../helpers.ts";
 
 let app: App, dir: string;
-beforeEach(() => {
-  app = testApp();
+beforeEach(async () => {
+  app = await testApp();
   dir = mkdtempSync(join(tmpdir(), "omem-trust-"));
   writeFileSync(join(dir, "server.mjs"), "export default () => {};\n");
 });

@@ -37,21 +37,21 @@ it("cuts off only the slow subscriber before the next frame exceeds its UTF-8 by
   expect(vi.getTimerCount()).toBe(0);
 });
 
-it("allows a short burst to drain in order and starts a fresh deadline on the next stall", () => {
+it("allows a short burst to drain in order and starts a fresh deadline on the next stall", async () => {
   vi.useFakeTimers();
   vi.spyOn(console, "warn").mockImplementation(() => {});
   const { res, write, unsubscribe } = stream(true);
   write("a"); write("b");
   expect(res.listenerCount("drain")).toBe(1);
-  vi.advanceTimersByTime(EVENT_DRAIN_MS - 1);
+  await vi.advanceTimersByTimeAsync(EVENT_DRAIN_MS - 1);
   res.writableLength = 0;
   res.emit("drain");
-  vi.advanceTimersByTime(EVENT_DRAIN_MS);
+  await vi.advanceTimersByTimeAsync(EVENT_DRAIN_MS);
   expect(unsubscribe).not.toHaveBeenCalled();
   write("c");
-  vi.advanceTimersByTime(EVENT_DRAIN_MS - 1);
+  await vi.advanceTimersByTimeAsync(EVENT_DRAIN_MS - 1);
   write("d"); // more writes do not postpone the deadline
-  vi.advanceTimersByTime(1);
+  await vi.advanceTimersByTimeAsync(1);
   write("e");
   expect(res.frames).toEqual(["a", "b", "c", "d"]);
   expect(unsubscribe).toHaveBeenCalledOnce();
@@ -59,12 +59,12 @@ it("allows a short burst to drain in order and starts a fresh deadline on the ne
   expect(res.listenerCount("drain")).toBe(0);
 });
 
-it("peer close while blocked cancels the deadline and unsubscribes exactly once", () => {
+it("peer close while blocked cancels the deadline and unsubscribes exactly once", async () => {
   vi.useFakeTimers();
   const { res, write, unsubscribe } = stream(true);
   write(": connected\n\n");
   res.emit("close"); res.emit("close"); write("after close");
-  vi.advanceTimersByTime(EVENT_DRAIN_MS);
+  await vi.advanceTimersByTimeAsync(EVENT_DRAIN_MS);
   expect(res.frames).toHaveLength(1);
   expect(unsubscribe).toHaveBeenCalledOnce();
   expect(res.destroy).not.toHaveBeenCalled();

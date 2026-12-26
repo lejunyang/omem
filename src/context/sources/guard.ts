@@ -91,7 +91,7 @@ function windows(lines: string[], from: number, maxChars: number) {
  */
 export async function guardSource(app: App, sourceId: string): Promise<GuardFlag[]> {
   if (!guardEnabled(app)) return [];
-  const row = one<{ kind: string; text: string; meta: string }>(app.db, "select kind, text, meta from sources where id = ? and deleted_at is null", sourceId);
+  const row = await one<{ kind: string; text: string; meta: string }>(app.db, "select kind, text, meta from sources where id = ? and deleted_at is null", sourceId);
   if (!row || !app.config.guard.kinds.includes(row.kind)) return [];
   const meta = json<Record<string, unknown>>(row.meta, {});
   const prev = (meta.guard ?? {}) as { checkedLines?: number; flags?: GuardFlag[] };
@@ -107,12 +107,12 @@ export async function guardSource(app: App, sourceId: string): Promise<GuardFlag
   }
   const keep = row.kind === "chat" ? (prev.flags ?? []) : [];
   const flags = [...keep, ...fresh];
-  run(app.db, "update sources set meta = ? where id = ?", JSON.stringify({ ...meta, guard: { checkedAt: now(), checkedLines: lines.length, flags } }), sourceId);
+  await run(app.db, "update sources set meta = ? where id = ?", JSON.stringify({ ...meta, guard: { checkedAt: now(), checkedLines: lines.length, flags } }), sourceId);
   return fresh;
 }
 
-export function sourceFlags(app: App, sourceId: string): GuardFlag[] {
-  const row = one<{ meta: string }>(app.db, "select meta from sources where id = ?", sourceId);
+export async function sourceFlags(app: App, sourceId: string): Promise<GuardFlag[]> {
+  const row = await one<{ meta: string }>(app.db, "select meta from sources where id = ?", sourceId);
   return ((json<Record<string, unknown>>(row?.meta ?? "{}", {}).guard as { flags?: GuardFlag[] } | undefined)?.flags ?? []) as GuardFlag[];
 }
 

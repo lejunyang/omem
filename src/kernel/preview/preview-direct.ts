@@ -1,3 +1,4 @@
+import { dbLater, dbEvent, dbAfter } from "../../core/db.ts";
 import type { Server } from "node:http";
 import type { App } from "../../core/app.ts";
 import { parsePortRange } from "../../core/config.ts";
@@ -34,7 +35,7 @@ export async function startPreviewDirect(app: App, host: string, ownPorts: numbe
 
   const reconcile = async () => {
     if (stopped) return;
-    const want = new Map(directListeners(app).map((x) => [x.port, x.id]));
+    const want = new Map((await directListeners(app)).map((x) => [x.port, x.id]));
     for (const [port, l] of [...open]) {
       if (want.get(port) === l.id) continue;
       open.delete(port);
@@ -59,14 +60,14 @@ export async function startPreviewDirect(app: App, host: string, ownPorts: numbe
     }
   };
   const sync = () => {
-    chain = chain.then(reconcile).catch((e) => console.error(`[omem] 直通端口出错：${(e as Error).message}`));
+    chain = chain.then(() => dbAfter(() => reconcile())).catch((e) => console.error(`[omem] 直通端口出错：${(e as Error).message}`));
     return chain;
   };
   const off = onPreviewsChanged((a) => {
-    if (a === app) void sync();
+    if (a === app) dbLater(() => sync());
   });
   // Ended ones stop answering after a while: looked at once a minute.
-  const timer = setInterval(() => void sync(), 60_000);
+  const timer = setInterval(() => dbEvent(() => sync()), 60_000);
   timer.unref();
   await sync();
   if (!quiet) console.log(`omem 预览直通端口：${host}:${range.from}-${range.to}（每个预览一个）`);

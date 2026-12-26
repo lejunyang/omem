@@ -1,3 +1,4 @@
+import { seqFlatMap, seqMap } from "../../core/seq.ts";
 import { activeSituationsNote, OWNER_WORDS } from "../situations/awareness.ts";
 import type { ResolvedTurn, TurnContext } from "../../kernel/agent/session/turn-context.ts";
 import type { App } from "../../core/app.ts";
@@ -40,23 +41,23 @@ const BACKGROUND_KINDS = new Set(["ask", "agent", "heartbeat", "ingest", "brief"
 type Aware = { seen?: string[]; recheckedAt?: string; recheck?: { by: string; lines: number }; pendingRecheck?: { prompt: string; draft: string } | null };
 const awareOf = (r: Run) => (r.output.awareness ?? {}) as Aware;
 
-function setAware(app: App, runId: string, patch: Aware) {
-  const cur = awareOf(getRun(app, runId));
-  setRunOutput(app, runId, { awareness: { ...cur, ...patch, seen: [...new Set([...(cur.seen ?? []), ...(patch.seen ?? [])])] } });
+async function setAware(app: App, runId: string, patch: Aware) {
+  const cur = awareOf(await getRun(app, runId));
+  await setRunOutput(app, runId, { awareness: { ...cur, ...patch, seen: [...new Set([...(cur.seen ?? []), ...(patch.seen ?? [])])] } });
 }
 
 /** A run nobody waits on (a wake-up, a watched group's batch, a rule's agent, a handling of someone looking for the owner, the heartbeat…). */
-export function isBackground(app: App, r: Run) {
+export async function isBackground(app: App, r: Run) {
   try {
-    return BACKGROUND_KINDS.has(r.kind) && mayStayQuiet(app, r);
+    return BACKGROUND_KINDS.has(r.kind) && await mayStayQuiet(app, r);
   } catch {
     return false;
   }
 }
 
 /** Some library-maintenance jobs can choose to report a conclusion as well. */
-export function isBackgroundNotification(app: App, r: Run) {
-  return isBackground(app, r) || r.kind === "dream" || r.kind === "curate";
+export async function isBackgroundNotification(app: App, r: Run) {
+  return await isBackground(app, r) || r.kind === "dream" || r.kind === "curate";
 }
 
 // ---- what a run is told when it starts --------------------------------------------------------------
@@ -65,20 +66,20 @@ export function isBackgroundNotification(app: App, r: Run) {
  * The run's awareness sections (related runs, the item's other places, candidates), separated from
  * the task by a rule; "" when there is nothing. Never fails a run.
  */
-export function awarenessNote(app: App, runId: string | null | undefined, withTools = true, turn?: ResolvedTurn, hideSituations = false): string {
+export async function awarenessNote(app: App, runId: string | null | undefined, withTools = true, turn?: ResolvedTurn, hideSituations = false): Promise<string> {
   if (!runId) return "";
   try {
-    const r = getRun(app, runId);
-    const userId = runUser(app, runId);
+    const r = await getRun(app, runId);
+    const userId = await runUser(app, runId);
     const context = turn?.context ?? r.input.turnContext as TurnContext | undefined;
     const hints = context?.candidates.map(c => `- ${c.itemId}「${truncate(c.title, 60)}」：${c.reason}`) ?? [];
-    const related = relatedNote(app, runId);
-    const places = turn || !context ? itemPlacesNote(app, runId, userId, withTools, turn?.here, turn?.linked) : "";
-    const candidates = !context && (r.kind === "ask" || r.kind === "agent") ? candidatesNote(app, runId, userId, withTools) : "";
+    const related = await relatedNote(app, runId);
+    const places = turn || !context ? await itemPlacesNote(app, runId, userId, withTools, turn?.here, turn?.linked) : "";
+    const candidates = !context && (r.kind === "ask" || r.kind === "agent") ? await candidatesNote(app, runId, userId, withTools) : "";
     const parts = [
       // What other paths already made of the message this turn answers (turn-context.ts, core/handling.ts).
       context?.handled ? `# 这条消息别处已经处理过\n${context.handled}\n已经记成的变化不用再记一遍；要补充（比如定下了日期）就引用同一条消息再记，宿主会补进原来那一条。别处负责回复的，不要再回一遍。` : "",
-      !hideSituations && !r.input.guest && !r.input.fromPeer && r.kind !== "guest" ? activeSituationsNote(app, userId, typeof r.input.conversationId === "string" ? r.input.conversationId : undefined, Array.isArray(r.input.spaces) ? r.input.spaces as string[] : null) : "",
+      !hideSituations && !r.input.guest && !r.input.fromPeer && r.kind !== "guest" ? await activeSituationsNote(app, userId, typeof r.input.conversationId === "string" ? r.input.conversationId : undefined, Array.isArray(r.input.spaces) ? r.input.spaces as string[] : null) : "",
       related,
       related && withTools ? "任务后面有“同时在办的相关工作”时，说明别的运行正在（或刚刚）处理同一个会话、同一条消息或同一个事项。动手前先 `read_run` 看它做到哪、结论是什么，需要时 `read_conversation` 看它回在了哪里；它已经在答的不要再答一遍，要补充就接着它的结论说，结论不一致时说明哪边更新、依据是什么。" : "",
       places,
@@ -106,21 +107,21 @@ const WHY: Record<OwnerMove["why"], string> = { chat: "同一个会话", reply: 
  * item it touched. The run's own posts (as the bot, or as the owner for a reply to the asker) and the
  * messages it answers are not counted.
  */
-export function ownerMoves(app: App, runId: string): OwnerMove[] {
-  const r = getRun(app, runId);
-  const userId = runUser(app, runId);
+export async function ownerMoves(app: App, runId: string): Promise<OwnerMove[]> {
+  const r = await getRun(app, runId);
+  const userId = await runUser(app, runId);
   const since = r.createdAt;
   const sinceMs = Date.parse(since);
-  const keys = scopeOf(app, runId);
+  const keys = await scopeOf(app, runId);
   const triggers = keys.filter((k) => k.kind === "message").map((k) => k.key);
   const chats = keys.filter((k) => k.kind === "chat");
   const convs = new Map<string, OwnerMove["why"]>(keys.filter((k) => k.kind === "conversation").map((k) => [k.key, "conversation"]));
   const itemChats = new Set<string>();
-  const theirs = writtenBy(app, userId);
+  const theirs = await writtenBy(app, userId);
   for (const item of keys.filter((k) => k.kind === "item")) {
-    for (const m of all<{ kind: string; ref: string }>(app.db, "select kind, ref from item_materials where item_id = ? and kind in ('conversation','source')", item.key)) {
+    for (const m of await all<{ kind: string; ref: string }>(app.db, "select kind, ref from item_materials where item_id = ? and kind in ('conversation','source')", item.key)) {
       if (m.kind === "conversation") { if (!convs.has(m.ref)) convs.set(m.ref, "item"); continue; }
-      const uri = one<{ uri: string }>(app.db, "select uri from sources where id = ? and kind = 'chat'", m.ref)?.uri;
+      const uri = (await one<{ uri: string }>(app.db, "select uri from sources where id = ? and kind = 'chat'", m.ref))?.uri;
       const chat = chatOfUri(uri);
       if (chat) itemChats.add(chat);
     }
@@ -128,14 +129,14 @@ export function ownerMoves(app: App, runId: string): OwnerMove[] {
   const seen = new Set(awareOf(r).seen ?? []);
   const own = new Set<string>([
     ...triggers,
-    ...all<{ message_id: string }>(app.db, "select message_id from lark_sent where run_id = ?", runId).map((x) => x.message_id),
+    ...(await all<{ message_id: string }>(app.db, "select message_id from lark_sent where run_id = ?", runId)).map((x) => x.message_id),
     ...[(r.output.mentionReply as { messageId?: string | null } | undefined)?.messageId].filter((x): x is string => !!x),
   ]);
   const out: OwnerMove[] = [];
   const add = (m: OwnerMove) => { if (!seen.has(m.key) && !out.some((x) => x.key === m.key)) out.push(m); };
   const chatIds = [...new Set([...chats.map((c) => c.key), ...itemChats])];
   if (chatIds.length || triggers.length) {
-    const rows = all<{ message_id: string; chat_id: string; thread_id: string | null; parent_id: string | null; content: string; create_ms: number }>(app.db,
+    const rows = await all<{ message_id: string; chat_id: string; thread_id: string | null; parent_id: string | null; content: string; create_ms: number }>(app.db,
       `select message_id, chat_id, thread_id, parent_id, content, create_ms from lark_messages
         where ${theirs.sql} and create_ms > ?
           and (chat_id in (${chatIds.map(() => "?").join(",") || "''"}) or parent_id in (${triggers.map(() => "?").join(",") || "''"}))
@@ -151,13 +152,13 @@ export function ownerMoves(app: App, runId: string): OwnerMove[] {
         else if (itemChats.has(m.chat_id)) why = "item";
       }
       if (!why) continue;
-      add({ key: `lark:${m.message_id}`, at: new Date(m.create_ms).toISOString(), where: `飞书「${truncate(chatName(app, m.chat_id), 30)}」${m.thread_id ? "的话题" : ""}`, text: truncate(m.content.replace(/\s+/g, " "), 300), why });
+      add({ key: `lark:${m.message_id}`, at: new Date(m.create_ms).toISOString(), where: `飞书「${truncate(await chatName(app, m.chat_id), 30)}」${m.thread_id ? "的话题" : ""}`, text: truncate(m.content.replace(/\s+/g, " "), 300), why });
     }
   }
   if (convs.size) {
     const ids = [...convs.keys()];
     const inputIds = new Set((r.input.messageIds as string[] | undefined) ?? []);
-    const rows = all<{ id: string; conversation_id: string; text: string; created_at: string; ext: string | null; title: string }>(app.db,
+    const rows = await all<{ id: string; conversation_id: string; text: string; created_at: string; ext: string | null; title: string }>(app.db,
       `select m.id, m.conversation_id, m.text, m.created_at, json_extract(m.meta, '$.externalId') ext, c.title from messages m join conversations c on c.id = m.conversation_id
         where m.conversation_id in (${ids.map(() => "?").join(",")}) and ${OWNER_WORDS} and m.created_at > ? and coalesce(m.run_id, '') != ?
           and c.user_id = ? and coalesce(json_extract(m.meta, '$.userId'), 'owner') = ?
@@ -206,16 +207,16 @@ function recheckText(app: App, r: Run, moves: OwnerMove[], seenRefs: boolean, wh
 export async function preSendCheck(app: App, runId: string | null | undefined, name: string, args: Record<string, unknown>): Promise<{ text: string; isError: boolean } | null> {
   if (!runId || (!SENDS.has(name) && !(name === "submit_item_step" && (args.decision || args.operation || args.operation_note)))) return null;
   let r: Run;
-  try { r = getRun(app, runId); } catch { return null; }
-  if (r.status !== "running" || awareOf(r).recheckedAt || !isBackground(app, r)) return null;
-  const moves = ownerMoves(app, runId);
+  try { r = await getRun(app, runId); } catch { return null; }
+  if (r.status !== "running" || awareOf(r).recheckedAt || !await isBackground(app, r)) return null;
+  const moves = await ownerMoves(app, runId);
   // A notification cites what it is about; a 有人找你 hand-in is about the messages that started it.
   const refs = name === "notify" && Array.isArray(args.source_refs) ? (args.source_refs as string[])
     : name === "mention_result" ? ((r.input.mention as { refs?: string[] } | undefined)?.refs ?? []) : [];
   const seenRefs = await alreadySeen(app, refs);
   if (!moves.length && !seenRefs) return null;
-  setAware(app, runId, { seen: moves.map((m) => m.key), recheckedAt: now(), recheck: { by: name, lines: moves.length } });
-  addRunEvent(app, runId, "status", { text: `发出前复核：本人在这次运行开始之后${moves.length ? `说了 ${moves.length} 句相关的话` : "已经看过引用的消息"}，${name} 先不发，交回给它再看一遍` });
+  await setAware(app, runId, { seen: moves.map((m) => m.key), recheckedAt: now(), recheck: { by: name, lines: moves.length } });
+  await addRunEvent(app, runId, "status", { text: `发出前复核：本人在这次运行开始之后${moves.length ? `说了 ${moves.length} 句相关的话` : "已经看过引用的消息"}，${name} 先不发，交回给它再看一遍` });
   return { text: recheckText(app, r, moves, seenRefs, `这次 ${name} `), isError: false };
 }
 
@@ -228,16 +229,16 @@ export async function recheckAnswer(ctx: Pick<RunContext, "app" | "run" | "event
   const { app } = ctx;
   const runId = ctx.run.id;
   let r: Run;
-  try { r = getRun(app, runId); } catch { return draft; }
+  try { r = await getRun(app, runId); } catch { return draft; }
   const pending = awareOf(r).pendingRecheck;
   const completed = r.output.answerRecheck as { text: string } | undefined;
   if (completed) return completed.text;
-  if (!pending && (awareOf(r).recheckedAt || quietReason(app, runId) || !isBackground(app, r))) return draft;
-  const moves = ownerMoves(app, runId);
+  if (!pending && (awareOf(r).recheckedAt || await quietReason(app, runId) || !await isBackground(app, r))) return draft;
+  const moves = await ownerMoves(app, runId);
   const refs = ((r.input.mention as { refs?: string[] } | undefined)?.refs) ?? [];
   const seenRefs = await alreadySeen(app, refs);
   if (!pending && !moves.length && !seenRefs) return draft;
-  setAware(app, runId, { seen: moves.map((m) => m.key), recheckedAt: now(), recheck: { by: "answer", lines: moves.length } });
+  await setAware(app, runId, { seen: moves.map((m) => m.key), recheckedAt: now(), recheck: { by: "answer", lines: moves.length } });
   ctx.event("status", { text: `发出前复核：本人在这次运行开始之后${moves.length ? `说了 ${moves.length} 句相关的话` : "已经看过触发的消息"}，回答先不发，再过一轮` });
   const prompt = pending?.prompt ?? [
     "# 发出前复核",
@@ -254,16 +255,16 @@ export async function recheckAnswer(ctx: Pick<RunContext, "app" | "run" | "event
     "还要说就直接写出最终的回答（它会代替上面那份发出），不要提到这次复核。",
   ].join("\n");
   draft = pending?.draft ?? draft;
-  setAware(app, runId, { pendingRecheck: { prompt, draft } });
+  await setAware(app, runId, { pendingRecheck: { prompt, draft } });
   try {
     const text = await rerun(prompt);
-    const answer = quietReason(app, runId) ? text : text.trim() || draft;
-    setAware(app, runId, { pendingRecheck: null });
-    setRunOutput(app, runId, { answerRecheck: { text: answer } });
+    const answer = await quietReason(app, runId) ? text : text.trim() || draft;
+    await setAware(app, runId, { pendingRecheck: null });
+    await setRunOutput(app, runId, { answerRecheck: { text: answer } });
     return answer;
   } catch (e) {
     if (ctx.signal?.aborted || isStopping() || (e as Error).message === "CANCELLED") throw e;
-    setAware(app, runId, { pendingRecheck: null });
+    await setAware(app, runId, { pendingRecheck: null });
     ctx.event("status", { text: `复核那一轮出错（${truncate((e as Error).message, 120)}），按原来的回答发出` });
     return draft;
   }
@@ -273,15 +274,15 @@ export async function recheckAnswer(ctx: Pick<RunContext, "app" | "run" | "event
  * What the owner said in a running background run's scope since it last heard, for the end of its
  * next tool result; each message once. "" when nothing new.
  */
-export function ownerNews(app: App, runId: string | null | undefined): string {
+export async function ownerNews(app: App, runId: string | null | undefined): Promise<string> {
   if (!runId) return "";
   let r: Run;
-  try { r = getRun(app, runId); } catch { return ""; }
-  if (r.status !== "running" || !isBackground(app, r)) return "";
-  const moves = ownerMoves(app, runId);
+  try { r = await getRun(app, runId); } catch { return ""; }
+  if (r.status !== "running" || !await isBackground(app, r)) return "";
+  const moves = await ownerMoves(app, runId);
   if (!moves.length) return "";
-  setAware(app, runId, { seen: moves.map((m) => m.key) });
-  addRunEvent(app, runId, "status", { text: `本人在这次运行的范围里说了 ${moves.length} 句话，附在工具结果后交给它` });
+  await setAware(app, runId, { seen: moves.map((m) => m.key) });
+  await addRunEvent(app, runId, "status", { text: `本人在这次运行的范围里说了 ${moves.length} 句话，附在工具结果后交给它` });
   return [
     "",
     "---",
@@ -297,9 +298,9 @@ export function ownerNews(app: App, runId: string | null | undefined): string {
  * The notification came from a run that already went through the check before it posted: the push
  * does not gate it a second time (lark-bot.ts), it posts what the run decided.
  */
-export function checkedBeforeSend(app: App, runId: string | null | undefined): boolean {
+export async function checkedBeforeSend(app: App, runId: string | null | undefined): Promise<boolean> {
   if (!runId) return false;
-  return !!one(app.db, "select 1 from runs where id = ? and json_extract(output, '$.awareness.recheckedAt') is not null", runId);
+  return !!await one(app.db, "select 1 from runs where id = ? and json_extract(output, '$.awareness.recheckedAt') is not null", runId);
 }
 
 // ---- tools the host watches ----------------------------------------------------------------------
@@ -322,11 +323,11 @@ export async function afterToolCall(app: App, runId: string | null | undefined, 
   if (!runId) return "";
   try {
     const ids = itemsOfCall(name, args, text);
-    if (!ids.length || !one(app.db, "select 1 from runs where id = ?", runId)) return "";
-    for (const id of ids) addScope(app, runId, "item", id);
+    if (!ids.length || !await one(app.db, "select 1 from runs where id = ?", runId)) return "";
+    for (const id of ids) await addScope(app, runId, "item", id);
     if (name !== "upsert_item") return "";
     const linked = await linkRunPlaces(app, runId, ids[0], userId);
-    const names = linked.flatMap((p) => placeView(app, p)?.title ?? []);
+    const names = await seqFlatMap(linked, async (p) => (await placeView(app, p))?.title ?? []);
     return names.length ? `\n已把这件事关联到${names.map((n) => `「${truncate(n, 30)}」`).join("、")}：之后在这些地方工作的运行会看到它在别处的进展。不是同一件事就用 materials_remove 取消。` : "";
   } catch (e) {
     console.warn(`[omem] 记录工具 ${name} 碰过的事项失败：${(e as Error).message}`);
@@ -341,28 +342,28 @@ export async function afterToolCall(app: App, runId: string | null | undefined, 
  * what it had — its latest text, the working files it wrote, the items it touched, what it posted.
  * Only the same person's background runs; coding and reviews are stopped with stop_code_run.
  */
-export function takeOverRun(app: App, by: { runId: string | null; userId: string }, id: string): string {
-  const r = getRun(app, id);
+export async function takeOverRun(app: App, by: { runId: string | null; userId: string }, id: string): Promise<string> {
+  const r = await getRun(app, id);
   const { userId } = by;
-  if (runUser(app, id) !== userId) throw new HttpError(403, "只能接手自己的运行");
+  if (await runUser(app, id) !== userId) throw new HttpError(403, "只能接手自己的运行");
   if (id === by.runId) throw new HttpError(400, "不能接手自己这一轮");
   if (r.kind === "code" || r.kind === "review") throw new HttpError(400, "编码交办和评审用 stop_code_run 停下");
-  if (!isBackground(app, r)) throw new HttpError(400, "这个运行在回答别人的消息，不是后台工作，不能接手");
+  if (!await isBackground(app, r)) throw new HttpError(400, "这个运行在回答别人的消息，不是后台工作，不能接手");
   const wasRunning = r.status === "queued" || r.status === "running";
   if (wasRunning) {
-    setRunOutput(app, id, { takenOverBy: by.runId ?? userId });
-    addRunEvent(app, id, "status", { text: `本人${by.runId ? `在运行 ${by.runId} 里` : ""}接手了这件事，这一轮停下` });
-    cancelRun(app, id);
+    await setRunOutput(app, id, { takenOverBy: by.runId ?? userId });
+    await addRunEvent(app, id, "status", { text: `本人${by.runId ? `在运行 ${by.runId} 里` : ""}接手了这件事，这一轮停下` });
+    await cancelRun(app, id);
   }
-  const texts = all<{ data: string }>(app.db, "select data from run_events where run_id = ? and type = 'text' order by seq desc limit 3", id).map((e) => String(json<{ text?: string }>(e.data, {}).text ?? "")).reverse().join("").trim();
-  const writes = all<{ data: string }>(app.db, "select data from run_events where run_id = ? and type = 'tool-write' order by seq", id).map((e) => json<{ name?: string; args?: Record<string, unknown>; result?: string }>(e.data, {}));
+  const texts = (await all<{ data: string }>(app.db, "select data from run_events where run_id = ? and type = 'text' order by seq desc limit 3", id)).map((e) => String(json<{ text?: string }>(e.data, {}).text ?? "")).reverse().join("").trim();
+  const writes = (await all<{ data: string }>(app.db, "select data from run_events where run_id = ? and type = 'tool-write' order by seq", id)).map((e) => json<{ name?: string; args?: Record<string, unknown>; result?: string }>(e.data, {}));
   const files = writes.filter((w) => w.name === "write_file").map((w) => `- ${String(w.args?.path ?? w.args?.title ?? "")}：${truncate(String(w.result ?? ""), 120)}`);
   const posted = writes.filter((w) => w.name && SENDS.has(w.name)).map((w) => `- ${w.name}：${truncate(String(w.args?.title ?? w.args?.text ?? w.args?.markdown ?? ""), 120)}`);
-  const items = scopeOf(app, id).filter((k) => k.kind === "item").map((k) => {
-    const it = one<{ title: string; status: string }>(app.db, "select title, status from items where id = ?", k.key);
+  const items = (await seqMap((await scopeOf(app, id)).filter((k) => k.kind === "item"), async (k) => {
+    const it = await one<{ title: string; status: string }>(app.db, "select title, status from items where id = ?", k.key);
     return it ? `- ${k.key}「${truncate(it.title, 60)}」[${it.status}]` : "";
-  }).filter(Boolean);
-  const done = conclusionOf(getRun(app, id).output, r.status === "failed" ? r.error : null);
+  })).filter(Boolean);
+  const done = conclusionOf((await getRun(app, id)).output, r.status === "failed" ? r.error : null);
   return [
     `${wasRunning ? "已停下" : "这个运行已经结束了："}${id}「${r.title}」。它已经做到的：`,
     ...(texts ? ["", "最后写的文字：", truncate(texts, 3000)] : done ? ["", `结论：${done}`] : ["", "（还没有写出文字）"]),

@@ -18,9 +18,9 @@ import { testApp, testHome, testLarkConfig } from "../../helpers.ts";
 let app: App;
 beforeEach(() => {
   vi.spyOn(inbox, "receive").mockImplementation(async (app, input) => ({
-    thread: getThread(app, input.conversationId!), messageId: null, merged: false, reply: null, started: "new",
-    runId: createRun(app, { kind: "ask", userId: input.userId, title: "测试处理", lane: input.conversationId,
-      input: { conversationId: input.conversationId } }).id,
+    thread: await getThread(app, input.conversationId!), messageId: null, merged: false, reply: null, started: "new",
+    runId: (await createRun(app, { kind: "ask", userId: input.userId, title: "测试处理", lane: input.conversationId,
+      input: { conversationId: input.conversationId } })).id,
   }));
 });
 afterEach(() => {
@@ -33,15 +33,15 @@ const event = (id: string): RuleEvent => ({ key: id, kind: "message", at: new Da
   chat: { id: "oc_demo", name: "项目 A", kind: "group" }, sender: { id: "ou_demo", name: "小王", kind: "user" },
   message: { id, text: "查一下", type: "text", mentionsBot: true, mentionsOwner: false } });
 async function setup(claimChat = false, disabled = false) {
-  app = disabled ? testApp(testHome({ modules: { disabled: ["lark"] } })) : testApp();
+  app = disabled ? await testApp(await testHome({ modules: { disabled: ["lark"] } })) : await testApp();
   testLarkConfig(app).guests.enabled = false;
-  const context = saveContext(app, { userId: "owner", kind: "situation", name: "项目 A", note: "调查问题", spec: "assistant",
+  const context = await saveContext(app, { userId: "owner", kind: "situation", name: "项目 A", note: "调查问题", spec: "assistant",
     knobs: { instanceKey: "chat", claimChat, reply: "auto", batchMinutes: 0 } });
   const start = event("om_start");
   start.message!.mentionsBot = false;
   await routeSituation(app, context, start, "rule");
   vi.mocked(inbox.receive).mockClear();
-  return { context, instance: listSituations(app, "owner", { contextId: context.id })[0] };
+  return { context, instance: (await listSituations(app, "owner", { contextId: context.id }))[0] };
 }
 
 describe("持续跟进的群提问归属经渠道策略", () => {
@@ -52,7 +52,7 @@ describe("持续跟进的群提问归属经渠道策略", () => {
     expect(answer).toHaveBeenCalledExactlyOnceWith(app, null);
     expect(!!result.yielded).toBe(allowed);
     expect(inbox.receive).toHaveBeenCalledTimes(allowed ? 0 : 1);
-    expect(one(app.db, "select instance_id from situation_seen where context_id=? and key=?", context.id, "lark:om_question"))
+    expect(await one(app.db, "select instance_id from situation_seen where context_id=? and key=?", context.id, "lark:om_question"))
       .toMatchObject({ instance_id: allowed ? null : expect.any(String) });
   });
 
@@ -65,8 +65,8 @@ describe("持续跟进的群提问归属经渠道策略", () => {
     const e = event("om_question");
     if (userId === "owner") e.sender!.kind = "owner";
     if (userId === "member") {
-      createUser(app, { id: userId, name: "小王" });
-      linkIdentity(app, userId, "lark", "ou_demo");
+      await createUser(app, { id: userId, name: "小王" });
+      await linkIdentity(app, userId, "lark", "ou_demo");
     }
     const answer = vi.spyOn(guestPolicyHandlers()[0], "answersGroupAsk");
     expect(!!(await routeSituation(app, context, e, "rule")).yielded).toBe(yielded);
@@ -75,10 +75,10 @@ describe("持续跟进的群提问归属经渠道策略", () => {
 
   it("额外机器人的主人经飞书侧身份解析，其他应用的已登记身份仍是访客", async () => {
     const { context } = await setup();
-    createUser(app, { id: "member-a", name: "小林" });
+    await createUser(app, { id: "member-a", name: "小林" });
     testLarkConfig(app).bots.push({ id: "helper", enabled: true, appId: "cli_demo", agent: "assistant",
       ownerOpenId: "ou_helper_owner", userId: "member-a" });
-    linkIdentity(app, "member-a", "lark", "ou_other_app");
+    await linkIdentity(app, "member-a", "lark", "ou_other_app");
     const identity = vi.spyOn(guestIdentityOf("lark")!, "userOf");
     const answer = vi.spyOn(guestPolicyHandlers()[0], "answersGroupAsk");
     for (const [id, yielded] of [["ou_helper_owner", true], ["ou_other_app", false]] as const) {
@@ -104,7 +104,7 @@ describe("持续跟进的群提问归属经渠道策略", () => {
       senderName: "小王", userId: null, text: "查一下", bot: "main" })).toBe(true);
     expect(inbox.receive).toHaveBeenCalledExactlyOnceWith(app, expect.objectContaining({ conversationId: instance.conversationId,
       meta: expect.objectContaining({ sourceSpaces: [instance.spaceId], situationQuestion: expect.objectContaining({ messageId: "om_question" }) }) }));
-    expect(getThread(app, instance.conversationId).settings.spec ?? "assistant").toBe(context.spec);
+    expect((await getThread(app, instance.conversationId)).settings.spec ?? "assistant").toBe(context.spec);
     expect(spaces).not.toHaveBeenCalled();
     expect(empty).not.toHaveBeenCalled();
   });
@@ -126,12 +126,12 @@ describe("持续跟进的群提问归属经渠道策略", () => {
     const { instance } = await setup(false, true);
     const cli = vi.fn(async () => ({ code: 0, data: { name: "项目 A", chat_mode: "group", is_in_chat: true } }));
     setLarkCliForTests(cli);
-    const runId = one<{ id: string }>(app.db, "select id from runs where lane=?", instance.conversationId)!.id;
+    const runId = (await one<{ id: string }>(app.db, "select id from runs where lane=?", instance.conversationId))!.id;
     const result = await callTool({ app, userId: "owner", actor: "agent", role: "assistant", runId,
       spaceId: "personal", spaces: null, tools: null }, "update_situation", { chat: "oc_next" });
     expect(result).toMatchObject({ isError: true,
       text: expect.stringContaining("飞书机器人未连接：在 omem setup → 渠道 里配置飞书机器人并重启服务") });
     expect(cli).not.toHaveBeenCalled();
-    expect(one(app.db, "select chat_id from situation_instances where id=?", instance.id)).toEqual({ chat_id: "oc_demo" });
+    expect(await one(app.db, "select chat_id from situation_instances where id=?", instance.id)).toEqual({ chat_id: "oc_demo" });
   });
 });

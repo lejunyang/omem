@@ -13,7 +13,7 @@ export function registerPluginChannel(app: App, p: LoadedPlugin, def: PluginChan
   const id = `${p.manifest.id}-${def.id}`;
   if (p.channels.some((c) => c.id === id && c.running)) throw new Error(`已经有渠道 ${id}`);
   const state: ChannelState = { id, label: def.label, running: true, lastError: null };
-  const owner = () => String(def.owner?.(p.env.settings(app, "owner")) ?? "").trim();
+  const owner = async () => String(def.owner?.(await p.env.settings(app, "owner")) ?? "").trim();
   const inst: ChannelInstance = {
     id, provider: p.manifest.id, label: def.label, maxLength: def.maxLength, caps: {}, owner,
     unboundHint: (senderId) => `这个机器人还没有绑定主人。请在 设置 → 插件 → ${p.manifest.name} 填主人在这个平台上的 id：${senderId}`,
@@ -29,8 +29,8 @@ export function registerPluginChannel(app: App, p: LoadedPlugin, def: PluginChan
     },
     // send already recorded it; let the registry stop without failing the thread delivery or notice.
     onSendError() {},
-    direct(userId) {
-      const chatId = (userId === "owner" ? owner() : "") || identitiesOf(app, userId).find((i) => i.channel === id)?.external_id;
+    async direct(userId) {
+      const chatId = (userId === "owner" ? await owner() : "") || (await identitiesOf(app, userId)).find((i) => i.channel === id)?.external_id;
       return chatId ? { channel: id, chatId, kind: "p2p" } : null;
     },
   };

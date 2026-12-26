@@ -1,3 +1,4 @@
+import { seqEvery, seqFilter } from "../../../core/seq.ts";
 import { validatePolicy } from "./ai-policy.ts";
 import { guestSchema, validateGuestCommands, validateGuestSpec } from "./guest-policy.ts";
 import { classPolicySchema, classSchema, specAiSchema } from "../ai/ai-policy-schema.ts";
@@ -233,10 +234,10 @@ export function agentSpecHistory(app: App, name: string) {
 export type Skill = { name: string; description: string; status: "active" | "draft"; body: string; dir: string; files: string[]; requires: string[] };
 
 /** Whether what a skill needs is there (settings → AI). */
-export function skillUsable(app: App, s: Pick<Skill, "requires">) {
-  return s.requires.every((r) => {
+export async function skillUsable(app: App, s: Pick<Skill, "requires">) {
+  return seqEvery(s.requires, async (r) => {
     const m = /^ai:(image|voice|decision)$/.exec(r);
-    return !m || categoryStatus(app.config, m[1] as "image" | "voice" | "decision", app.home).ready;
+    return !m || (await categoryStatus(app.config, m[1] as "image" | "voice" | "decision", app.home)).ready;
   });
 }
 
@@ -374,7 +375,7 @@ export function readSkillFile(app: App, name: string, path: string) {
   return raw;
 }
 
-export function saveSkillFile(app: App, name: string, path: string, raw: string, create = false) {
+export async function saveSkillFile(app: App, name: string, path: string, raw: string, create = false) {
   const file = skillPath(app, name, path);
   if (Buffer.byteLength(raw) > MAX_SKILL_FILE || raw.includes("\0")) throw new HttpError(400, "只支持不超过 2 MB 的文本");
   if (create && existsSync(file)) throw new HttpError(409, "文件已存在");
@@ -387,21 +388,21 @@ export function saveSkillFile(app: App, name: string, path: string, raw: string,
   writeFileSync(file, raw);
   forgetSkillCache();
   commitLibrary(app.libraryDir, `user: edit skill ${name}/${path}`);
-  if (path === BROWSER_STEPS_FILE) reconcileSkillBrowserRules(app, name, validateBrowserSteps(raw));
+  if (path === BROWSER_STEPS_FILE) await reconcileSkillBrowserRules(app, name, validateBrowserSteps(raw));
 }
 
-export function deleteSkillFile(app: App, name: string, path: string) {
+export async function deleteSkillFile(app: App, name: string, path: string) {
   const file = skillPath(app, name, path);
   if (path === "SKILL.md") throw new HttpError(400, "SKILL.md 是技能入口，不能单独删除");
   readSkillFile(app, name, path);
   rmSync(file);
   forgetSkillCache();
   commitLibrary(app.libraryDir, `user: delete skill ${name}/${path}`);
-  if (path === BROWSER_STEPS_FILE) reconcileSkillBrowserRules(app, name);
+  if (path === BROWSER_STEPS_FILE) await reconcileSkillBrowserRules(app, name);
 }
 
 /** `adopted`: the proposal the owner (or a replay for them) took this text from. The commit says so: adopting a text is not writing it (skillWriter). */
-export function saveSkill(app: App, input: { name: string; description: string; body: string; status?: "active" | "draft"; files?: Record<string, string>; runId?: string | null; adopted?: string }, actor: "user" | "agent" = "agent") {
+export async function saveSkill(app: App, input: { name: string; description: string; body: string; status?: "active" | "draft"; files?: Record<string, string>; runId?: string | null; adopted?: string }, actor: "user" | "agent" = "agent") {
   checkName(input.name);
   if (!input.description.trim()) throw new HttpError(400, "技能需要一句描述：做什么、什么时候用");
   if (!input.body.trim()) throw new HttpError(400, "技能正文不能为空");
@@ -426,7 +427,7 @@ export function saveSkill(app: App, input: { name: string; description: string; 
   }
   forgetSkillCache();
   commitLibrary(app.libraryDir, input.adopted ? `${actor}: ${ADOPT}${input.adopted} for skill ${input.name}` : `${actor}: ${prev ? "update" : "create"} skill ${input.name}${input.status === "draft" ? " (draft)" : ""}`);
-  if (input.files?.[BROWSER_STEPS_FILE] !== undefined) reconcileSkillBrowserRules(app, input.name, validateBrowserSteps(input.files[BROWSER_STEPS_FILE]), input.runId);
+  if (input.files?.[BROWSER_STEPS_FILE] !== undefined) await reconcileSkillBrowserRules(app, input.name, validateBrowserSteps(input.files[BROWSER_STEPS_FILE]), input.runId);
   return readSkill(app, input.name);
 }
 
@@ -462,7 +463,7 @@ const ADOPT = "adopt proposal ";
  * agent's change back restores an earlier text: both are looked through to the commit that wrote
  * what is there. No history, or a commit that does not say: `unknown`.
  */
-export function skillWriter(app: App, name: string): "owner" | "agent" | "seed" | "unknown" {
+export async function skillWriter(app: App, name: string): Promise<"owner" | "agent" | "seed" | "unknown"> {
   const rel = `_skills/${checkName(name)}/SKILL.md`;
   const file = join(skillsDir(app), name, "SKILL.md");
   if (!existsSync(file) || !existsSync(join(app.libraryDir, ".git"))) return "unknown";
@@ -489,20 +490,20 @@ export function skillWriter(app: App, name: string): "owner" | "agent" | "seed" 
   if (message.startsWith(`user: ${ADOPT}`)) return "agent";
   // Adopted before the commit said so: the text is the one of a proposal that was taken.
   const text = body(now);
-  const adopted = all<{ body: string }>(app.db, "select body from profile_proposals where kind = 'skill' and status = 'applied' and json_extract(body, '$.name') = ?", name)
+  const adopted = (await all<{ body: string }>(app.db, "select body from profile_proposals where kind = 'skill' and status = 'applied' and json_extract(body, '$.name') = ?", name))
     .some((p) => String(json<{ body?: string }>(p.body, {}).body ?? "").trim() === text);
   return adopted ? "agent" : "owner";
 }
 /** The text there is the owner's own hand (skillWriter): an agent's whole new text does not replace it by itself. */
-export const skillEditedByOwner = (app: App, name: string) => skillWriter(app, name) === "owner";
+export const skillEditedByOwner = async (app: App, name: string) => await skillWriter(app, name) === "owner";
 
-export function deleteSkill(app: App, name: string, actor: "user" | "agent" = "user") {
+export async function deleteSkill(app: App, name: string, actor: "user" | "agent" = "user") {
   const dir = join(skillsDir(app), checkName(name));
   skillPath(app, name, "SKILL.md");
   if (!existsSync(dir)) throw new HttpError(404, `没有名为 ${name} 的技能`);
   rmSync(dir, { recursive: true, force: true });
   forgetSkillCache();
-  reconcileSkillBrowserRules(app, name);
+  await reconcileSkillBrowserRules(app, name);
   // A skill taken over from an agent's folder keeps its entry, switched off: installed there again,
   // it comes back off rather than on (agent-skills.ts).
   const groups = loadSkillGroups(app);
@@ -526,12 +527,11 @@ export function spaceSkillNames(settings: Record<string, unknown> | undefined): 
 }
 
 /** A mounted skill is visible in any of its spaces and to profiles that explicitly name it. */
-export function skillsOutsideScope(app: App, profileSkills: string[] | undefined, readable: string[] | null): Set<string> {
+export async function skillsOutsideScope(app: App, profileSkills: string[] | undefined, readable: string[] | null): Promise<Set<string>> {
   const outside = new Set<string>();
   if (!readable) return outside;
-  const allowed = new Set(profileSkills);
-  const spaces = new Set(readable);
-  const rows = all<{ id: string; settings: string }>(app.db, "select id, settings from spaces where instr(settings, '\"skills\"') > 0");
+  const allowed = new Set(profileSkills), spaces = new Set(readable);
+  const rows = await all<{ id: string; settings: string }>(app.db, "select id, settings from spaces where instr(settings, '\"skills\"') > 0");
   for (const row of rows) {
     const names = spaces.has(row.id) ? allowed : outside;
     for (const name of spaceSkillNames(json(row.settings, {}))) names.add(name);
@@ -548,31 +548,31 @@ export function skillsOutsideScope(app: App, profileSkills: string[] | undefined
  * `compact`: the run is handed the descriptions of the skills close to each message or task
  * (skill-suggest.ts), so the groups are named in one line instead of described one by one.
  */
-export function skillIndex(app: App, names?: string[], mounted: string[] = [], outside = skillsOutsideScope(app, names, []), compact = false) {
-  const { entries, groups } = skillIndexEntries(app, mounted, outside);
+export async function skillIndex(app: App, names?: string[], mounted: string[] = [], outside?: ReadonlySet<string>, compact = false) {
+  const { entries, groups } = await skillIndexEntries(app, mounted, outside ?? await skillsOutsideScope(app, names, []));
   return skillIndexText(entries, groups, names, compact);
 }
 
 /** The directory's entries and the titles of their groups, before formatting (skillIndex; the run entry hands them to skills.index). */
-export function skillIndexEntries(app: App, mounted: readonly string[], outside: ReadonlySet<string>, only?: readonly string[]): { entries: SkillIndexEntry[]; groups: SkillIndexGroups } {
+export async function skillIndexEntries(app: App, mounted: readonly string[], outside: ReadonlySet<string>, only?: readonly string[]): Promise<{ entries: SkillIndexEntry[]; groups: SkillIndexGroups }> {
   const groups = loadSkillGroups(app, outside);
-  const list = listSkills(app, { exclude: outside }).filter((s) => (!only || only.includes(s.name)) && skillUsable(app, s) && skillEnabled(groups, s.name) && !mounted.includes(s.name));
+  const list = await seqFilter(listSkills(app, { exclude: outside }), async (s) => (!only || only.includes(s.name)) && await skillUsable(app, s) && skillEnabled(groups, s.name) && !mounted.includes(s.name));
   const entries = list.map((s) => ({ name: s.name, description: s.description, group: groupOf(groups, s.name) }));
   return { entries, groups: Object.fromEntries(entries.filter(s => s.group).map(s => [s.group!, { title: groupTitle(groups, s.group!), description: groups.groups[s.group!]?.description?.trim() || "" }])) };
 }
 
 /** The skills mounted on these spaces, each with the spaces it is for. */
-export function spaceSkillsText(app: App, spaces: { id: string; name: string; settings: Record<string, unknown> }[]): { text: string; names: string[] } {
-  const skills = mountedSkills(app, spaces);
+export async function spaceSkillsText(app: App, spaces: { id: string; name: string; settings: Record<string, unknown> }[]): Promise<{ text: string; names: string[] }> {
+  const skills = await mountedSkills(app, spaces);
   return { text: mountedSkillsText(skills), names: skills.map((s) => s.name) };
 }
 
 /** The mounted skills before formatting (spaceSkillsText; the run entry hands them to skills.mounted). */
-export function mountedSkills(app: App, spaces: readonly { name: string; settings: Record<string, unknown> }[]) {
+export async function mountedSkills(app: App, spaces: readonly { name: string; settings: Record<string, unknown> }[]) {
   const by = new Map<string, string[]>();
   for (const sp of spaces) for (const n of spaceSkillNames(sp.settings)) by.set(n, [...(by.get(n) ?? []), sp.name]);
   const groups = loadSkillGroups(app);
-  return listSkills(app).filter((s) => by.has(s.name) && skillUsable(app, s) && skillEnabled(groups, s.name))
+  return (await seqFilter(listSkills(app), async (s) => by.has(s.name) && await skillUsable(app, s) && skillEnabled(groups, s.name)))
     .map(s => ({ name: s.name, description: s.description, spaces: by.get(s.name)! }));
 }
 

@@ -9,9 +9,9 @@ import { setDecisionFetchForTests } from "../../../src/kernel/asks/decision.ts";
 import { saveDecisionPlan } from "../../../src/kernel/asks/plans/manage.ts";
 import { triage } from "../../../src/loops/mentions/triage.ts";
 
-let app: ReturnType<typeof testApp>;
-beforeEach(() => {
-  app = testApp(testHome({ ai: {
+let app: Awaited<ReturnType<typeof testApp>>;
+beforeEach(async () => {
+  app = await testApp(await testHome({ ai: {
     providers: [{ id: "demo", kind: "typesafe" }],
     decision: { provider: "demo", model: "first", thresholds: { progress: 0.8 } },
   } }));
@@ -24,8 +24,8 @@ afterEach(() => {
   app.db.close();
 });
 
-const judge = (userId: string) => {
-  const ref = createRun(app, { kind: "mention", userId, title: "分诊", spaceId: personalSpaceId(userId) }).id;
+const judge = async (userId: string) => {
+  const ref = (await createRun(app, { kind: "mention", userId, title: "分诊", spaceId: personalSpaceId(userId) })).id;
   return triage(app, userId, { 消息: "项目 A 来得及吗？" }, { needProgress: true, ref });
 };
 function requests(choice: string, progress: number) {
@@ -52,7 +52,7 @@ it("先查按旧做法分两次问，共用阶梯下本人只问一次，成员�
   expect(await judge("owner")).toMatchObject(expected);
   app.config.firstLook.ladder = "shared";
   expect(await judge("owner")).toMatchObject(expected);
-  createUser(app, { id: "lin", name: "小林" });
+  await createUser(app, { id: "lin", name: "小林" });
   // 成员的只交给主助手，不问交给谁。
   expect(await judge("lin")).toMatchObject({ ...expected, handler: "assistant" });
   expect(calls()).toEqual([
@@ -60,7 +60,7 @@ it("先查按旧做法分两次问，共用阶梯下本人只问一次，成员�
     ["triage", "handler", "progress"],
     ["q"], ["q"],
   ]);
-  expect(all(app.db, "select choice,taken,threshold from decisions where scene='progress'")).toEqual(
+  expect(await all(app.db, "select choice,taken,threshold from decisions where scene='progress'")).toEqual(
     Array(3).fill({ choice: "yes", taken: "no", threshold: 0.8 }));
 });
 
@@ -90,7 +90,7 @@ it("旧做法只提醒时不问处理者和直接答复，共用阶梯一起问�
   app.config.firstLook.ladder = "shared";
   expect(await judge("owner")).toMatchObject(expected);
   expect(calls()).toEqual([["q"], ["triage", "handler", "progress"]]);
-  expect(all(app.db, "select choice from decisions where scene='progress'")).toEqual([]);
+  expect(await all(app.db, "select choice from decisions where scene='progress'")).toEqual([]);
 });
 
 it("旧做法第一级模型判定忽略就停，共用阶梯合问的直接答复题没过门槛也不单独追问", async () => {

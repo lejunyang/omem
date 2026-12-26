@@ -1,3 +1,4 @@
+import { seqMap } from "../../../../core/seq.ts";
 import { one } from "../../../../core/db.ts";
 import type { App } from "../../../../core/app.ts";
 import { allProfiles } from "../../../../core/config.ts";
@@ -15,8 +16,8 @@ import { aiLine, backendLabel, modelLabel } from "../../../../kernel/agent/ai/mo
  */
 type Probe = ProbeInfo;
 
-function probeOf(app: App, profileId: string): Probe | null {
-  const row = one(app.db, "select value from kv where key = ?", `probe:${profileId}`) as { value: string } | undefined;
+async function probeOf(app: App, profileId: string): Promise<Probe | null> {
+  const row = await one(app.db, "select value from kv where key = ?", `probe:${profileId}`) as { value: string } | undefined;
   if (!row) return null;
   try {
     return JSON.parse(row.value) as Probe;
@@ -29,13 +30,13 @@ function activeProfileId(app: App, threadProfile?: string) {
   return threadProfile ?? app.config.agents.default ?? allProfiles(app.config)[0]?.id ?? "";
 }
 
-export function modelCard(app: App, threadId: string): Record<string, unknown> {
-  const t = findThread(app, threadId);
+export async function modelCard(app: App, threadId: string): Promise<Record<string, unknown>> {
+  const t = await findThread(app, threadId);
   if (!t) throw new Error("会话不存在");
   const profiles = allProfiles(app.config);
   const profileId = activeProfileId(app, t.settings.profile);
   const profile = profiles.find((p) => p.id === profileId);
-  const probe = probeOf(app, profileId);
+  const probe = await probeOf(app, profileId);
   const offeredModels = probe?.models ?? (profile?.model ? [profile.model] : []);
   const model = t.settings.model ?? profile?.model ?? "";
   const known = effortsFor(probe, model);
@@ -43,7 +44,7 @@ export function modelCard(app: App, threadId: string): Record<string, unknown> {
   const effort = t.settings.effort ?? profile?.effort ?? "";
   const blocks: CardSpec["blocks"] = [
     {
-      markdown: `**当前会话模型**\n后端 **${backendLabel(profileId) || "未配置"}**${model ? ` · 模型 **${modelLabel(model, profileId)}**` : ""} · 强度 **${effort || "默认"}**\n设置只对这个群/话题生效，不影响其他会话。`,
+      markdown: `**当前会话模型**\n后端 **${backendLabel(profileId) || "未配置"}**${model ? ` · 模型 **${await modelLabel(model, profileId)}**` : ""} · 强度 **${effort || "默认"}**\n设置只对这个群/话题生效，不影响其他会话。`,
     },
     {
       form: {
@@ -52,13 +53,13 @@ export function modelCard(app: App, threadId: string): Record<string, unknown> {
           {
             type: "select",
             name: "profile",
-            options: [{ text: "跟随默认后端", value: "" }, ...profiles.map((p) => ({ text: aiLine({ profile: p.id, model: p.model }), value: p.id }))],
+            options: [{ text: "跟随默认后端", value: "" }, ...await seqMap(profiles, async (p) => ({ text: await aiLine({ profile: p.id, model: p.model }), value: p.id }))],
           },
           {
             type: "select",
             name: "model",
             placeholder: "模型（也可以在下面直接输入）",
-            options: [...offeredModels.map((m) => ({ text: modelLabel(m, profileId), value: m })), { text: "（Agent 默认）", value: "" }],
+            options: [...await seqMap(offeredModels, async (m) => ({ text: await modelLabel(m, profileId), value: m })), { text: "（Agent 默认）", value: "" }],
           },
           {
             type: "select",
@@ -87,17 +88,17 @@ export function modelCard(app: App, threadId: string): Record<string, unknown> {
 export type ModelAction = { value?: unknown; formValue?: unknown };
 
 /** Apply a model-card submission or button press; returns the new card and a toast. */
-export function applyModelCard(app: App, threadId: string, action: ModelAction): { card: Record<string, unknown>; toast: string; probe?: boolean } {
-  const t = findThread(app, threadId);
+export async function applyModelCard(app: App, threadId: string, action: ModelAction): Promise<{ card: Record<string, unknown>; toast: string; probe?: boolean }> {
+  const t = await findThread(app, threadId);
   if (!t) throw new Error("会话不存在");
   const value = typeof action.value === "string" ? safe(action.value) : (action.value as Record<string, unknown>);
   if (value && (value as { action?: string }).action === "model:off") {
-    updateThread(app, threadId, { settings: { model: null, effort: null, ownerNamedAi: t.settings.profile ? t.settings.ownerNamedAi : undefined } });
-    releaseThreadSession(threadId);
-    return { card: modelCard(app, threadId), toast: "已恢复默认模型" };
+    await updateThread(app, threadId, { settings: { model: null, effort: null, ownerNamedAi: t.settings.profile ? t.settings.ownerNamedAi : undefined } });
+    await releaseThreadSession(threadId);
+    return { card: await modelCard(app, threadId), toast: "已恢复默认模型" };
   }
   if (value && (value as { action?: string }).action === "model:probe")
-    return { card: modelCard(app, threadId), toast: "正在后台检测，完成后重新打开 /model 卡片", probe: true };
+    return { card: await modelCard(app, threadId), toast: "正在后台检测，完成后重新打开 /model 卡片", probe: true };
 
   const form = (typeof action.formValue === "string" ? safe(action.formValue) : action.formValue) as
     | { profile?: string; model?: string; effort?: string; modelText?: string }
@@ -105,12 +106,12 @@ export function applyModelCard(app: App, threadId: string, action: ModelAction):
   if (!form) throw new Error("卡片数据为空");
   const typed = (form.modelText ?? "").trim();
   const profileId = form.profile || t.settings.profile || activeProfileId(app);
-  const probe = probeOf(app, profileId);
+  const probe = await probeOf(app, profileId);
   // Normalize free text against offered names; when nothing matches, keep the
   // typed value (the ACP layer will say it is unavailable rather than guessing).
   let model = typed || form.model || "";
   if (typed && probe?.models?.length) model = resolveModelOption(typed, probe.models).value;
-  updateThread(app, threadId, {
+  await updateThread(app, threadId, {
     settings: {
       profile: form.profile || undefined,
       ownerNamedAi: form.profile || model || form.effort ? true : undefined,
@@ -118,8 +119,8 @@ export function applyModelCard(app: App, threadId: string, action: ModelAction):
       effort: form.effort || null,
     },
   });
-  releaseThreadSession(threadId);
-  return { card: modelCard(app, threadId), toast: `本会话改用 ${modelLabel(model, profileId) || "默认模型"} / ${form.effort || "默认强度"}` };
+  await releaseThreadSession(threadId);
+  return { card: await modelCard(app, threadId), toast: `本会话改用 ${await modelLabel(model, profileId) || "默认模型"} / ${form.effort || "默认强度"}` };
 }
 
 function safe(s: string): unknown {

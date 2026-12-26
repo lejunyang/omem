@@ -42,38 +42,38 @@ export type TextBatchResult = { scanned: number; indexed: number; nextCursor: st
 /** Backend preparation data; neither the coordinator nor callers see storage row numbers. */
 export type TextOwner = { id: string; spaceId: string; title: string; body: string; indexable: boolean; slug?: string; asks?: string; tags?: string };
 export interface TextIndexBackend {
-  create(kind: TextKind): void;
-  put(kind: TextKind, records: TextRecord[]): void;
-  remove(kind: TextKind, ids: string[]): void;
-  query<K extends TextKind>(kind: K, args: TextQuery): TextMatch<K>[];
-  owners(kind: TextKind, after: string, limit: number, mapped: boolean): TextOwner[];
+  create(kind: TextKind): unknown;
+  put(kind: TextKind, records: TextRecord[]): unknown;
+  remove(kind: TextKind, ids: string[]): unknown;
+  query<K extends TextKind>(kind: K, args: TextQuery): TextMatch<K>[] | Promise<TextMatch<K>[]>;
+  owners(kind: TextKind, after: string, limit: number, mapped: boolean): TextOwner[] | Promise<TextOwner[]>;
 }
 export interface TextIndex {
-  create(kind: TextKind): void;
-  put(kind: TextKind, records: TextRecord[]): void;
-  remove(kind: TextKind, ids: string[]): void;
-  query<K extends TextKind>(kind: K, args: TextQuery): TextMatch<K>[];
+  create(kind: TextKind): unknown;
+  put(kind: TextKind, records: TextRecord[]): unknown;
+  remove(kind: TextKind, ids: string[]): unknown;
+  query<K extends TextKind>(kind: K, args: TextQuery): TextMatch<K>[] | Promise<TextMatch<K>[]>;
   rebuild(kind: TextKind): Promise<void>;
-  reindex(kind: TextKind, args: TextBatch): TextBatchResult;
+  reindex(kind: TextKind, args: TextBatch): TextBatchResult | Promise<TextBatchResult>;
 }
 
 const indexes = new WeakMap<App, TextIndex>();
-export function textIndex(app: App): TextIndex {
+export async function textIndex(app: App): Promise<TextIndex> {
   let index = indexes.get(app);
   if (!index) {
     // PostgreSQL: the coordinator writes the active and the building ranking, and queries the active one
     // (search/postgres-text.ts selects the ranking at start and rebuilds in the background).
-    const storage: TextIndexBackend = dbBackend(app.db) === "postgres" ? postgresTextSwitch(app) : new SQLiteTextIndex(app.db);
+    const storage: TextIndexBackend = dbBackend(app.db) === "postgres" ? await postgresTextSwitch(app) : new SQLiteTextIndex(app.db);
     index = {
-      create: kind => storage.create(kind),
-      put: (kind, records) => storage.put(kind, records),
-      remove: (kind, ids) => storage.remove(kind, ids),
-      query: (kind, args) => storage.query(kind, args),
+      create: async kind => await storage.create(kind),
+      put: async (kind, records) => await storage.put(kind, records),
+      remove: async (kind, ids) => await storage.remove(kind, ids),
+      query: async (kind, args) => await storage.query(kind, args),
       reindex: (kind, args) => reindexTextBatch(app, storage, kind, args),
       async rebuild(kind) {
         let after = "";
         for (;;) {
-          const batch = reindexTextBatch(app, storage, kind, { job: "full", after, limit: 100 });
+          const batch = await reindexTextBatch(app, storage, kind, { job: "full", after, limit: 100 });
           if (batch.done) return;
           after = batch.nextCursor;
           await new Promise<void>(resolve => setImmediate(resolve));

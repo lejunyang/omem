@@ -5,6 +5,7 @@ import { larkConfig, type LarkConfig } from "../src/adapters/channels/lark/modul
 import { App } from "../src/core/app.ts";
 import { ensurePersonalSpace } from "../src/core/spaces.ts";
 import { one, run } from "../src/core/db.ts";
+import { turnsIdle } from "../src/kernel/db/turn.ts";
 import { pgMode, recopyTestDatabase, usePostgresHome } from "./postgres-test-db.ts";
 /** `describe.skipIf(sqliteOnly("…"))` for tests of what only a SQLite file has; see test/postgres-test-db.ts. */
 export { pgMode, sqliteOnly } from "./postgres-test-db.ts";
@@ -14,9 +15,9 @@ export type TestLarkConfig = LarkConfig;
 /** The writable `lark` section with its defaults, the module on or off: the same object adapters read. */
 export const testLarkConfig = (app: Pick<App, "config">): TestLarkConfig => larkConfig(app);
 
-export function testApp(at?: string) { return openTestApp(at, pgMode ? "postgres" : "sqlite"); }
+export async function testApp(at?: string) { return openTestApp(at, pgMode ? "postgres" : "sqlite"); }
 /** A SQLite app also when the run is on PostgreSQL: for tests that compare the two backends or test the SQLite file itself. */
-export function sqliteTestApp(at?: string) { return openTestApp(at, "sqlite"); }
+export async function sqliteTestApp(at?: string) { return openTestApp(at, "sqlite"); }
 
 /**
  * App.open for a data directory the test set up itself (its config.json written first), on the run's
@@ -24,14 +25,14 @@ export function sqliteTestApp(at?: string) { return openTestApp(at, "sqlite"); }
  * opening it again (App.open(home) or openHome(home)) reaches the same database. Unlike testApp() it
  * changes no settings and creates no personal space.
  */
-export function openHome(home: string) { return openOn(home, pgMode ? "postgres" : "sqlite"); }
+export async function openHome(home: string) { return openOn(home, pgMode ? "postgres" : "sqlite"); }
 
 /**
  * A new data directory with `config` as its config.json, for tests that start the service on it themselves
  * (`boot(home)`, a child process): with OMEM_TEST_DATABASE=postgres it already has its database, reset
  * like testApp()'s, so whatever opens it next reaches that database.
  */
-export function testHome(config: Record<string, unknown> = {}, prefix = "omem-test-") {
+export async function testHome(config: Record<string, unknown> = {}, prefix = "omem-test-") {
   const home = mkdtempSync(join(tmpdir(), prefix));
   writeFileSync(join(home, "config.json"), JSON.stringify(config));
   return readyHome(home);
@@ -43,9 +44,9 @@ export function testHome(config: Record<string, unknown> = {}, prefix = "omem-te
  * the home gets its database now (reset like testApp()'s; one it already has is kept), on SQLite nothing
  * changes. Returns the directory.
  */
-export function readyHome(home: string) {
+export async function readyHome(home: string) {
   holdOffUnlessSet(home);
-  if (pgMode) openHome(home).db.close();
+  if (pgMode) (await openHome(home)).db.close();
   return home;
 }
 
@@ -94,7 +95,7 @@ function fromTemplate(home: string) {
   return true;
 }
 
-function openOn(home: string, backend: "sqlite" | "postgres") {
+async function openOn(home: string, backend: "sqlite" | "postgres") {
   // OMEM_TEST_DATABASE=postgres: this home gets its own database in the run's shared PostgreSQL cluster.
   const reused = backend === "postgres" ? usePostgresHome(home) : undefined;
   const copied = backend === "sqlite" && fromTemplate(home);
@@ -102,19 +103,19 @@ function openOn(home: string, backend: "sqlite" | "postgres") {
   if (copied) {
     // The two rows a new database dates: as if it had been made just now.
     const at = new Date().toISOString();
-    run(app.db, "update users set created_at = ? where id = 'owner'", at);
-    run(app.db, "update kv set value = ? where key = 'item_expiry_since'", at);
+    await run(app.db, "update users set created_at = ? where id = 'owner'", at);
+    await run(app.db, "update kv set value = ? where key = 'item_expiry_since'", at);
   }
-  if (reused && one<{ r: string }>(app.db, "select omem_test.reset() as r")!.r !== "ok") {
+  if (reused && (await one<{ r: string }>(app.db, "select omem_test.reset() as r"))!.r !== "ok") {
     // A test before changed its structure: copy the template again.
     app.db.close(); recopyTestDatabase(reused); app = App.open(home);
   }
   return app;
 }
 
-function openTestApp(at: string | undefined, backend: "sqlite" | "postgres") {
-  const app = openOn(at ?? mkdtempSync(join(tmpdir(), "omem-test-")), backend);
-  ensurePersonalSpace(app);
+async function openTestApp(at: string | undefined, backend: "sqlite" | "postgres") {
+  const app = await openOn(at ?? mkdtempSync(join(tmpdir(), "omem-test-")), backend);
+  await ensurePersonalSpace(app);
   // Tests exercise notify/items directly, not the ingest first-nudge grace window.
   app.config.notify.firstNudgeDelayMinutes = 0;
   // Delegations in tests start coding at once; test/loops/designs/design-work.test.ts turns the check before coding on.
@@ -139,4 +140,29 @@ export function fakeEmbedder(id = "test:chars") {
       });
     },
   };
+}
+
+const immediately = globalThis.setImmediate, clock = performance.now.bind(performance);
+/**
+ * What a call nobody waits for brings about: asked again and again until there is something, on the real clock even
+ * where the test has put another in its place. Undefined after `ms`: the assertion that follows says what is missing.
+ */
+export async function until<T>(get: () => T | Promise<T>, ms = 5000): Promise<T | undefined> {
+  for (const end = clock() + ms; clock() < end;) {
+    const got = await get();
+    if (got) return got;
+    await new Promise<void>((go) => immediately(go));
+  }
+}
+/** Until nothing that was started without waiting for it is still at the database. */
+export async function rested() {
+  for (let quiet = 0; quiet < 5; quiet = turnsIdle() ? quiet + 1 : 0) await new Promise<void>((go) => immediately(go));
+}
+/** On the test's own clock: moved on until `work` is done, however many real rounds its queries take. */
+export async function moving<T>(work: Promise<T>, step = 1000): Promise<T> {
+  const { vi } = await import("vitest");
+  let over = false;
+  work.then(() => { over = true; }, () => { over = true; });
+  while (!over) { await rested(); if (!over) await vi.advanceTimersByTimeAsync(step); }
+  return work;
 }

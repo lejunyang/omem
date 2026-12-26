@@ -1,3 +1,4 @@
+import { seqMap } from "../../../../src/core/seq.ts";
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -19,8 +20,8 @@ const outlet = "localnotice:file";
 const user = { provider: "local-demo", subject: "operator" };
 const setting = { id: outlet, minUrgency: "normal" as const, askKinds: ["question"] };
 
-describe.each(["isolated", "inprocess"] as const)("通知出口 %s", mode => {
-  const app = testApp();
+describe.each(["isolated", "inprocess"] as const)("通知出口 %s", async mode => {
+  const app = await testApp();
   let server: Awaited<ReturnType<typeof startServer>>;
   const data = join(app.home, "plugin-data", "localnotice");
   const file = (id: string) => join(data, id + ".json");
@@ -34,9 +35,9 @@ describe.each(["isolated", "inprocess"] as const)("通知出口 %s", mode => {
     if (mode === "inprocess") vi.stubEnv("OMEM_PLUGIN_DATA", data);
     await loadPlugins(app, [{ dir: join(app.home, "plugins"), source: "data" }]);
     await trustPlugin(app, "localnotice", mode);
-    linkIdentity(app, "owner", user.provider, user.subject);
-    createUser(app, { id: "reader", name: "成员" });
-    headers = { authorization: "Bearer " + createApiToken(app, "reader") };
+    await linkIdentity(app, "owner", user.provider, user.subject);
+    await createUser(app, { id: "reader", name: "成员" });
+    headers = { authorization: "Bearer " + await createApiToken(app, "reader") };
     startNotifierOutlets(app);
     app.config.timezone = "UTC";
     app.config.notify.quietStart = app.config.notify.quietEnd = 0;
@@ -44,7 +45,7 @@ describe.each(["isolated", "inprocess"] as const)("通知出口 %s", mode => {
   });
   beforeEach(() => { app.config.notify.outlets.owner = [{ ...setting, askKinds: ["question"] }]; });
   afterAll(async () => {
-    untrustPlugin(app, "localnotice");
+    await untrustPlugin(app, "localnotice");
     forgetPlugin("localnotice");
     await server?.close();
     app.db.close();
@@ -53,7 +54,7 @@ describe.each(["isolated", "inprocess"] as const)("通知出口 %s", mode => {
 
   it("按当前成员列出、启用和试发出口", async () => {
     app.config.notify.outlets.owner = [];
-    const n = notify(app, { userId: "owner", title: "未开启" });
+    const n = await notify(app, { userId: "owner", title: "未开启" });
     await drainOutlets(app);
     expect(existsSync(file(n.id))).toBe(false);
     const url = "/api/notify/outlets";
@@ -74,15 +75,15 @@ describe.each(["isolated", "inprocess"] as const)("通知出口 %s", mode => {
   });
 
   it("只留网页的通知不进插件出口，作为旧通知的新状态时也不另发", async () => {
-    const record = notify(app, { userId: "owner", title: "读了 0 篇", urgency: "silent" });
-    const shown = notify(app, { userId: "owner", title: "等小王批准" });
+    const record = await notify(app, { userId: "owner", title: "读了 0 篇", urgency: "silent" });
+    const shown = await notify(app, { userId: "owner", title: "等小王批准" });
     await drainOutlets(app);
     expect(existsSync(file(record.id))).toBe(false);
     expect(existsSync(file(shown.id))).toBe(true);
-    const settled = notify(app, { userId: "owner", title: "小王批准了", urgency: "silent", replaces: shown.id });
+    const settled = await notify(app, { userId: "owner", title: "小王批准了", urgency: "silent", replaces: shown.id });
     await drainOutlets(app);
     expect(existsSync(file(settled.id))).toBe(false);
-    expect(one(app.db, "select count(*) n from outlet_deliveries where object_id in (?,?)", record.id, settled.id)).toEqual({ n: 0 });
+    expect(await one(app.db, "select count(*) n from outlet_deliveries where object_id in (?,?)", record.id, settled.id)).toEqual({ n: 0 });
   });
 
   it("夜间保留、早上补送；更新沿用回执，汇总复用宿主的释放时间", async () => {
@@ -90,13 +91,13 @@ describe.each(["isolated", "inprocess"] as const)("通知出口 %s", mode => {
     app.config.notify.quietStart = 22;
     app.config.notify.quietEnd = 9;
     try {
-      const item = upsertItem(app, undefined, {title:"项目 A", detail:"事项私有详情"});
-      const n = notify(app, { userId: "owner", title: "进展", body: "第一步", link: "#/notifications", entityId: item.id });
+      const item = await upsertItem(app, undefined, {title:"项目 A", detail:"事项私有详情"});
+      const n = await notify(app, { userId: "owner", title: "进展", body: "第一步", link: "#/notifications", entityId: item.id });
       await drainOutlets(app);
       expect(existsSync(file(n.id))).toBe(false);
-      const held = notify(app, { userId: "owner", title: "等待更新" });
+      const held = await notify(app, { userId: "owner", title: "等待更新" });
       await drainOutlets(app);
-      const urgent = notify(app, { userId: "owner", title: "紧急更新", urgency: "urgent", replaces: held.id });
+      const urgent = await notify(app, { userId: "owner", title: "紧急更新", urgency: "urgent", replaces: held.id });
       await drainOutlets(app);
       expect(message(held.id)).toMatchObject({ title: "紧急更新", dedupKey: held.id });
       expect(existsSync(file(urgent.id))).toBe(false);
@@ -106,18 +107,18 @@ describe.each(["isolated", "inprocess"] as const)("通知出口 %s", mode => {
       expect(message(n.id).about).toEqual({title:"项目 A", link:"#/items/" + item.id});
       expect(JSON.stringify(message(n.id))).not.toContain("事项私有详情");
       expect(message(n.id)).not.toHaveProperty("sourceRefs");
-      expect(listNotifications(app, "owner").find(x => x.id === n.id)).toMatchObject({ unread: false, pushed: { channel: outlet } });
+      expect((await listNotifications(app, "owner")).find(x => x.id === n.id)).toMatchObject({ unread: false, pushed: { channel: outlet } });
       vi.setSystemTime(new Date("2026-11-22T23:00:00Z"));
-      const next = notify(app, { userId: "owner", title: "第二步", replaces: n.id });
+      const next = await notify(app, { userId: "owner", title: "第二步", replaces: n.id });
       await drainOutlets(app);
       expect(message(n.id).title).toBe("第二步");
       expect(existsSync(file(next.id))).toBe(false);
       vi.setSystemTime(new Date("2026-11-23T09:01:00Z"));
       app.config.notify.outlets.owner[0].minUrgency = "later";
-      const later = notify(app, { userId: "owner", title: "汇总", urgency: "later" });
+      const later = await notify(app, { userId: "owner", title: "汇总", urgency: "later" });
       await drainOutlets(app);
       expect(existsSync(file(later.id))).toBe(false);
-      releaseLater(app, new Date(), { now: true });
+      await releaseLater(app, new Date(), { now: true });
       await drainOutlets(app);
       expect(message(later.id).title).toBe("汇总");
     } finally { vi.useRealTimers(); app.config.notify.quietStart = app.config.notify.quietEnd = 0; }
@@ -141,8 +142,8 @@ describe.each(["isolated", "inprocess"] as const)("通知出口 %s", mode => {
     setLarkClient({ im: { message: { create } } });
     try {
       vi.setSystemTime(new Date("2026-11-21T23:00:00Z"));
-      const first = notify(app, { userId: "owner", title: "先发的卡", link: "#/ui/first" });
-      const second = notify(app, { userId: "owner", title: "后一条进展" });
+      const first = await notify(app, { userId: "owner", title: "先发的卡", link: "#/ui/first" });
+      const second = await notify(app, { userId: "owner", title: "后一条进展" });
       await lark.push(first);
       await lark.push(second);
       await drainOutlets(app);
@@ -159,7 +160,7 @@ describe.each(["isolated", "inprocess"] as const)("通知出口 %s", mode => {
       }
       expect(create).toHaveBeenCalledTimes(1);
       expect(existsSync(file(first.id))).toBe(outcome === "失败");
-      const records = listNotifications(app, "owner");
+      const records = await listNotifications(app, "owner");
       expect(records.find(n => n.id === first.id)?.pushed?.channel).toBe(outcome === "成功" ? "lark" : outlet);
       expect(records.find(n => n.id === second.id)?.pushed?.channel).toBe(outlet);
     } finally {
@@ -185,7 +186,7 @@ describe.each(["isolated", "inprocess"] as const)("通知出口 %s", mode => {
     });
     try {
       vi.setSystemTime(new Date("2026-11-21T23:00:00Z"));
-      const n = notify(app, { userId: "owner", title: "待补送" });
+      const n = await notify(app, { userId: "owner", title: "待补送" });
       await lark.push(n);
       vi.setSystemTime(new Date("2026-11-22T09:01:00Z"));
       const pluginDelivery = drainOutlets(app);
@@ -194,7 +195,7 @@ describe.each(["isolated", "inprocess"] as const)("通知出口 %s", mode => {
       fail();
       await Promise.all([pluginDelivery, larkDelivery]);
       expect(create).toHaveBeenCalledTimes(1);
-      expect(listNotifications(app, "owner").find(row => row.id === n.id)?.pushed?.channel).toBe("lark");
+      expect((await listNotifications(app, "owner")).find(row => row.id === n.id)?.pushed?.channel).toBe("lark");
       vi.setSystemTime(new Date("2026-11-22T09:02:00Z"));
       await drainOutlets(app);
       expect(deliver).toHaveBeenCalledTimes(1);
@@ -209,62 +210,62 @@ describe.each(["isolated", "inprocess"] as const)("通知出口 %s", mode => {
   });
 
   it.each([1, 3])("普通门槛保留 %i 条低优先级进展在网页", async count => {
-    const entries = Array.from({ length: count }, () => notify(app, { userId: "owner", title: "低优先级进展", urgency: "later" }));
-    expect(releaseLater(app, new Date(), { now: true })).toBe(count);
+    const entries = await seqMap(Array.from({ length: count }), () => notify(app, { userId: "owner", title: "低优先级进展", urgency: "later" }));
+    expect(await releaseLater(app, new Date(), { now: true })).toBe(count);
     await drainOutlets(app);
-    const visible = listNotifications(app, "owner");
+    const visible = await listNotifications(app, "owner");
     for (const n of entries) expect(visible.some(row => row.id === n.id)).toBe(true);
     const released = count === 1 ? entries[0] : visible.find(row => row.bundle?.includes(entries[0].id))!;
     expect(existsSync(file(released.id))).toBe(false);
   });
 
   it("校验投递回执、投递时和回答时的身份、白名单与到期日", async () => {
-    const a = ask();
+    const a = await ask();
     await drainOutlets(app);
     expect(message(a.id).options).toEqual([{ label: "采用" }]);
     const input = { notifier: "file", user, ref: a.id, choice: 0 };
     await expect(answerFromOutlet(app, "other", input)).rejects.toThrow();
     await expect(answerFromOutlet(app, "localnotice", { ...input, ref: "unknown" })).rejects.toThrow();
-    linkIdentity(app, "reader", user.provider, user.subject);
+    await linkIdentity(app, "reader", user.provider, user.subject);
     await expect(answerFromOutlet(app, "localnotice", input)).rejects.toThrow();
-    linkIdentity(app, "owner", user.provider, user.subject);
-    linkIdentity(app, "owner", user.provider, "new");
+    await linkIdentity(app, "owner", user.provider, user.subject);
+    await linkIdentity(app, "owner", user.provider, "new");
     await expect(answerFromOutlet(app, "localnotice", { ...input, user: { ...user, subject: "new" } })).rejects.toThrow();
     app.config.notify.outlets.owner[0].askKinds = [];
     expect((await submit(a.id)).statusCode).toBe(400);
     app.config.notify.outlets.owner[0].askKinds = ["question"];
-    run(app.db, "update asks set created_at='2000-01-01T00:00:00.000Z' where id=?", a.id);
+    await run(app.db, "update asks set created_at='2000-01-01T00:00:00.000Z' where id=?", a.id);
     expect((await submit(a.id)).statusCode).toBe(400);
-    expect(getAsk(app, a.id).status).toBe("pending");
-    cancelAsk(app, a.id);
+    expect((await getAsk(app, a.id)).status).toBe("pending");
+    await cancelAsk(app, a.id);
     await drainOutlets(app);
     expect(message(a.id)).toEqual({ closed: true });
 
     for (const context of [{ handler: "flow-stage" }, { handler: "command-gate" }]) {
-      const gated = createAsk(app, { userId: "owner", runId: null, question: "是否继续？", context });
+      const gated = await createAsk(app, { userId: "owner", runId: null, question: "是否继续？", context });
       await drainOutlets(app);
       expect(existsSync(file(gated.id))).toBe(false);
-      expect(one(app.db, "select 1 from outlet_deliveries where object_id=?", gated.id)).toBeUndefined();
+      expect(await one(app.db, "select 1 from outlet_deliveries where object_id=?", gated.id)).toBeUndefined();
     }
   });
 
   it("无人回答的提问到期后自动关闭外部卡片", async () => {
-    const a = ask();
+    const a = await ask();
     await drainOutlets(app);
     expect(message(a.id).options).toEqual([{ label: "采用" }]);
     try {
       vi.setSystemTime(Date.parse(a.createdAt) + (staleDays(app) + 1) * 86400000);
-      expect(sweepStaleAsks(app).stale).toBeGreaterThan(0);
+      expect((await sweepStaleAsks(app)).stale).toBeGreaterThan(0);
       await drainOutlets(app);
-      expect(getAsk(app, a.id)).toMatchObject({ status: "cancelled", lapsed: expect.any(String) });
+      expect(await getAsk(app, a.id)).toMatchObject({ status: "cancelled", lapsed: expect.any(String) });
       expect(message(a.id)).toEqual({ closed: true });
       expect((await submit(a.id)).statusCode).toBe(400);
     } finally { vi.useRealTimers(); }
   });
 
   it("表单沿用宿主校验，审批要有明确的授权种类和决定", async () => {
-    const form = createAsk(app, { userId: "owner", runId: null, question: "写下名称", ui: { fields: [{ type: "text", id: "name", label: "名称", required: true }] } });
-    const approval = createAsk(app, { userId: "owner", runId: null, kind: "approval", question: "批准试验？" });
+    const form = await createAsk(app, { userId: "owner", runId: null, question: "写下名称", ui: { fields: [{ type: "text", id: "name", label: "名称", required: true }] } });
+    const approval = await createAsk(app, { userId: "owner", runId: null, kind: "approval", question: "批准试验？" });
     await drainOutlets(app);
     expect(message(form.id).fields[0].id).toBe("name");
     expect(existsSync(file(approval.id))).toBe(false);
@@ -275,7 +276,7 @@ describe.each(["isolated", "inprocess"] as const)("通知出口 %s", mode => {
     expect((await waiting).value).toEqual({name: "项目 A"});
     app.config.notify.outlets.owner[0].minUrgency = "urgent";
     app.config.notify.outlets.owner[0].askKinds.push("approval");
-    const allowed = createAsk(app, { userId: "owner", runId: null, kind: "approval", question: "批准试验？" });
+    const allowed = await createAsk(app, { userId: "owner", runId: null, kind: "approval", question: "批准试验？" });
     await drainOutlets(app);
     expect(message(allowed.id)).toMatchObject({requiresApproval:true, urgency:"urgent"});
     await expect(answerFromOutlet(app, "localnotice", { ...input, ref: allowed.id })).rejects.toThrow("明确");
@@ -285,7 +286,7 @@ describe.each(["isolated", "inprocess"] as const)("通知出口 %s", mode => {
   });
 
   it("停用期间在网页回答，恢复出口后撤回旧卡", async () => {
-    const a = ask();
+    const a = await ask();
     await drainOutlets(app);
     expect(message(a.id).options).toHaveLength(1);
     await setPluginEnabled(app, "localnotice", false);
@@ -296,16 +297,16 @@ describe.each(["isolated", "inprocess"] as const)("通知出口 %s", mode => {
       expect(await waiting).toMatchObject({ answeredBy: "owner", consumed: true });
       await drainOutlets(app);
       expect(message(a.id).options).toHaveLength(1);
-      expect(one(app.db, "select state,attempts from outlet_deliveries where object_id=? and op='retract'", a.id)).toEqual({ state: "pending", attempts: 0 });
+      expect(await one(app.db, "select state,attempts from outlet_deliveries where object_id=? and op='retract'", a.id)).toEqual({ state: "pending", attempts: 0 });
     } finally { await setPluginEnabled(app, "localnotice", true); }
     await drainOutlets(app);
     expect(message(a.id)).toEqual({ closed: true });
-    expect(one(app.db, "select state from outlet_deliveries where object_id=? and op='retract'", a.id)).toEqual({ state: "sent" });
+    expect(await one(app.db, "select state from outlet_deliveries where object_id=? and op='retract'", a.id)).toEqual({ state: "sent" });
   });
 
   it("两种回答都交给同一个等待者，关闭插件卡片并拒绝重复提交", async () => {
     for (const via of ["web", "plugin"]) {
-      const a = ask();
+      const a = await ask();
       await drainOutlets(app);
       const waiting = waitForAnswer(app, a.id, 5000);
       const res = via === "web" ? await server.inject({ method: "POST", url: "/api/asks/" + a.id + "/answer", payload: {choice:0} }) : await submit(a.id);
@@ -319,7 +320,7 @@ describe.each(["isolated", "inprocess"] as const)("通知出口 %s", mode => {
 });
 
 it.each(["isolated", "inprocess"] as const)("%s 受托成员的审批出口由本人逐个授权", async mode => {
-  const app = testApp();
+  const app = await testApp();
   const dir = join(app.home, "plugins", "delegate");
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "plugin.yaml"), JSON.stringify({ id: "delegate", name: "成员出口", permissions: { notify: { deliver: true, ask: true } } }));
@@ -330,9 +331,9 @@ it.each(["isolated", "inprocess"] as const)("%s 受托成员的审批出口由�
   }`);
   await loadPlugins(app, [{ dir: join(app.home, "plugins"), source: "data" }]);
   await trustPlugin(app, "delegate", mode);
-  createUser(app, { id: "member", name: "成员" });
-  linkIdentity(app, "member", user.provider, user.subject);
-  const headers = { authorization: "Bearer " + createApiToken(app, "member") };
+  await createUser(app, { id: "member", name: "成员" });
+  await linkIdentity(app, "member", user.provider, user.subject);
+  const headers = { authorization: "Bearer " + await createApiToken(app, "member") };
   startNotifierOutlets(app);
   const server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
   const first = { ...setting, id: "delegate:first", askKinds: ["approval"] };
@@ -351,8 +352,8 @@ it.each(["isolated", "inprocess"] as const)("%s 受托成员的审批出口由�
     expect((await put(false, [first])).statusCode).toBe(403);
     expect((await put(true, [first, second])).statusCode).toBe(200);
     expect((await put(false, [first, { ...second, askKinds: ["approval"] }])).statusCode).toBe(403);
-    createUser(app, { id: "manager", name: "管理员", role: "admin" });
-    const manager = { authorization: "Bearer " + createApiToken(app, "manager") };
+    await createUser(app, { id: "manager", name: "管理员", role: "admin" });
+    const manager = { authorization: "Bearer " + await createApiToken(app, "manager") };
     const target = "/api/notify/outlets?user=member";
     expect((await server.inject({ url: target, headers })).statusCode).toBe(403);
     for (const by of [undefined, manager, headers]) {
@@ -368,10 +369,10 @@ it.each(["isolated", "inprocess"] as const)("%s 受托成员的审批出口由�
     expect((await manage("member", [first, second])).statusCode).toBe(200);
     // Simulate an older member preference saved before separate grants existed.
     app.config.notify.outlets.member[1].askKinds = ["approval"];
-    const a = createAsk(app, { runId: null, userId: "member", kind: "approval", question: "批准试验？" });
+    const a = await createAsk(app, { runId: null, userId: "member", kind: "approval", question: "批准试验？" });
     await drainOutlets(app);
-    expect(one(app.db, "select outlet,ref from outlet_deliveries where object_id=?", a.id)).toEqual({ outlet: first.id, ref: a.id });
-    expect(one(app.db, "select count(*) n from outlet_deliveries where object_id=?", a.id)).toEqual({ n: 1 });
+    expect(await one(app.db, "select outlet,ref from outlet_deliveries where object_id=?", a.id)).toEqual({ outlet: first.id, ref: a.id });
+    expect(await one(app.db, "select count(*) n from outlet_deliveries where object_id=?", a.id)).toEqual({ n: 1 });
     const input = { notifier: "first", ref: a.id, user, approved: false };
     expect((await put(true, [{ ...first, askKinds: ["question"] }, second])).statusCode).toBe(200);
     app.config.notify.outlets.member[0].askKinds = ["approval"];
@@ -388,7 +389,7 @@ it.each(["isolated", "inprocess"] as const)("%s 受托成员的审批出口由�
 });
 
 it.each(["isolated", "inprocess"] as const)("%s 只授予普通投递时隔离提问；出口超时照常记录并重试，其他出口继续", async mode => {
-  const app = testApp();
+  const app = await testApp();
   const undo: (() => void)[] = [];
   const dir = join(app.home, "plugins", "probe");
   mkdirSync(dir, { recursive: true });
@@ -414,23 +415,23 @@ it.each(["isolated", "inprocess"] as const)("%s 只授予普通投递时隔离�
     app.config.notify.quietStart = app.config.notify.quietEnd = 0;
     app.config.notify.outlets.owner = [{ ...setting, id: "probe:probe", askKinds: ["approval"] }];
     startNotifierOutlets(app);
-    const n = notify(app, { userId: "owner", title: "进展" });
+    const n = await notify(app, { userId: "owner", title: "进展" });
     await drainOutlets(app);
     expect(heard).toContain(n.id);
-    expect(listNotifications(app, "owner")[0].id).toBe(n.id);
-    expect(one(app.db, "select state,attempts,error from outlet_deliveries where object_id=?", n.id)).toMatchObject({ state:"pending", attempts:1, error:expect.any(String) });
-    run(app.db, "update outlet_deliveries set due=0 where object_id=?", n.id);
+    expect((await listNotifications(app, "owner"))[0].id).toBe(n.id);
+    expect(await one(app.db, "select state,attempts,error from outlet_deliveries where object_id=?", n.id)).toMatchObject({ state:"pending", attempts:1, error:expect.any(String) });
+    await run(app.db, "update outlet_deliveries set due=0 where object_id=?", n.id);
     await drainOutlets(app);
-    const updated = notify(app, { userId: "owner", title: "更新", replaces:n.id });
+    const updated = await notify(app, { userId: "owner", title: "更新", replaces:n.id });
     await drainOutlets(app);
-    expect(one(app.db, "select state,ref from outlet_deliveries where object_id=?", updated.id)).toEqual({state:"skipped", ref:null});
-    const a = createAsk(app, { userId: "owner", runId:null, question:"测试", kind:"approval" });
+    expect(await one(app.db, "select state,ref from outlet_deliveries where object_id=?", updated.id)).toEqual({state:"skipped", ref:null});
+    const a = await createAsk(app, { userId: "owner", runId:null, question:"测试", kind:"approval" });
     await new Promise(resolve => setImmediate(resolve));
     await drainOutlets(app);
-    expect(one(app.db, "select 1 from outlet_deliveries where object_id=?", a.id)).toBeUndefined();
-    expect(one(app.db, "select count(*) as count from outlet_deliveries")).toEqual({count:2});
-    expect(one(app.db, "select state,ref from outlet_deliveries where object_id=?", updated.id)).toEqual({state:"skipped", ref:null});
-    cancelAsk(app, a.id);
+    expect(await one(app.db, "select 1 from outlet_deliveries where object_id=?", a.id)).toBeUndefined();
+    expect(await one(app.db, "select count(*) as count from outlet_deliveries")).toEqual({count:2});
+    expect(await one(app.db, "select state,ref from outlet_deliveries where object_id=?", updated.id)).toEqual({state:"skipped", ref:null});
+    await cancelAsk(app, a.id);
   } finally {
     vi.restoreAllMocks();
     forgetPlugin("probe");

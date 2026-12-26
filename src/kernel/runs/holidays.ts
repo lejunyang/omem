@@ -1,7 +1,8 @@
+import { seqMap } from "../../core/seq.ts";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { workDateSchema, type HolidaySource, type NetworkPolicy } from "../../core/config.ts";
-import { all, run, tx, stmt } from "../../core/db.ts";
+import { all, run, tx, stmt, dbTurn } from "../../core/db.ts";
 import { HttpError, now, sha256, zonedParts } from "../../core/util.ts";
 import { networkRequest } from "../agent/egress/network-request.ts";
 import { registerScheduleKind } from "./scheduler.ts";
@@ -12,7 +13,7 @@ export const sourceKey = (s: HolidaySource) => sha256(JSON.stringify(s));
 type YearDays = { days: Map<string, HolidayDay>; missing: string[] };
 const caches = new WeakMap<App, { signature: string; years: Map<string, YearDays> }>();
 export function invalidateHolidays(app: App) { caches.delete(app); }
-export function holidayYear(app: App, calendar: string, year: number): YearDays {
+export async function holidayYear(app: App, calendar: string, year: number): Promise<YearDays> {
   const signature = JSON.stringify(app.config.workHours);
   let cache = caches.get(app);
   if (!cache || cache.signature !== signature) { cache = { signature, years: new Map() }; caches.set(app, cache); }
@@ -24,14 +25,14 @@ export function holidayYear(app: App, calendar: string, year: number): YearDays 
   let missing: string[] = [];
   if (keys.length) {
     const marks = keys.map(() => "?").join(",");
-    const rows = all<{ source_key: string; date: string; off: number; name: string | null }>(app.db,
+    const rows = await all<{ source_key: string; date: string; off: number; name: string | null }>(app.db,
       `select source_key,date,off,name from holiday_days where source_key in (${marks}) and date>=? and date<? order by date`, ...keys, `${year}-01-01`, `${year + 1}-01-01`);
     // Later sources in the configured list win when two subscriptions disagree.
     for (const source of keys) for (const r of rows) if (r.source_key === source) {
       const old = days.get(r.date);
       days.set(r.date, { date: r.date, off: !!r.off, name: r.name, sources: [...(old?.sources ?? []), source] });
     }
-    const fetched = all<{ source_key: string }>(app.db, `select source_key from holiday_fetches where source_key in (${marks}) and year=? and fetched_at is not null`, ...keys, year);
+    const fetched = await all<{ source_key: string }>(app.db, `select source_key from holiday_fetches where source_key in (${marks}) and year=? and fetched_at is not null`, ...keys, year);
     missing = keys.filter(k => !fetched.some(r => r.source_key === k));
   }
   const value = { days, missing };
@@ -103,34 +104,34 @@ function fetchYear(app: App, source: HolidaySource, year: number, request: Holid
   if (!pending) { pending = new Map(); fetching.set(app, pending); }
   const previous = pending.get(pendingKey);
   if (previous) return previous;
-  const work = (async () => {
+  const work = dbTurn(async () => {
     const attempted = now();
     try {
       const url = source.kind === "nager" ? `https://date.nager.at/api/v3/PublicHolidays/${year}/${source.country}` : source.url.replaceAll("{year}", String(year));
       const parsed = parseHolidays(source, await request(url, AbortSignal.timeout(15000)));
       const days = new Map(parsed.filter(d => +d.date.slice(0, 4) === year).map(d => [d.date, d]));
       const fetched = now();
-      tx(app.db, () => {
-        run(app.db, "delete from holiday_days where source_key=? and date>=? and date<?", key, `${year}-01-01`, `${year + 1}-01-01`);
+      await tx(app.db, async () => {
+        await run(app.db, "delete from holiday_days where source_key=? and date>=? and date<?", key, `${year}-01-01`, `${year + 1}-01-01`);
         const insert = stmt(app.db, "insert into holiday_days(source_key,date,off,name,fetched_at) values(?,?,?,?,?)");
-        for (const d of days.values()) insert.run(key, d.date, d.off ? 1 : 0, d.name ?? null, fetched);
-        run(app.db, `insert into holiday_fetches values(?,?,?,?,?,null) on conflict(source_key,year) do update set fetched_at=excluded.fetched_at,count=excluded.count,attempted_at=excluded.attempted_at,error=null`, key, year, fetched, days.size, attempted);
+        for (const d of days.values()) await insert.run(key, d.date, d.off ? 1 : 0, d.name ?? null, fetched);
+        await run(app.db, `insert into holiday_fetches values(?,?,?,?,?,null) on conflict(source_key,year) do update set fetched_at=excluded.fetched_at,count=excluded.count,attempted_at=excluded.attempted_at,error=null`, key, year, fetched, days.size, attempted);
       });
     } catch (e) {
       // Do not store URLs, proxy credentials, response bodies or parser input in status errors.
       const error = e instanceof z.ZodError || e instanceof SyntaxError ? "节假日数据格式或日期不正确" : String(e instanceof Error ? e.message : e).replace(/https?:\/\/\S+/g, "[地址]").slice(0, 500);
-      run(app.db, `insert into holiday_fetches(source_key,year,attempted_at,error) values(?,?,?,?) on conflict(source_key,year) do update set attempted_at=excluded.attempted_at,error=excluded.error`, key, year, attempted, error);
+      await run(app.db, `insert into holiday_fetches(source_key,year,attempted_at,error) values(?,?,?,?) on conflict(source_key,year) do update set attempted_at=excluded.attempted_at,error=excluded.error`, key, year, attempted, error);
     } finally { invalidateHolidays(app); }
-  })().finally(() => pending!.delete(pendingKey));
+  }).finally(() => pending!.delete(pendingKey));
   pending.set(pendingKey, work);
   return work;
 }
-export function holidayStatus(app: App, calendarId?: string) {
+export async function holidayStatus(app: App, calendarId?: string) {
   const calendars = calendarId ? app.config.workHours.calendars.filter(c => c.id === calendarId) : app.config.workHours.calendars;
   if (calendarId && !calendars.length) throw new HttpError(400, "工作时间口径不存在");
-  return calendars.map(c => ({ calendar: c.id, sources: c.holidays.sources.map(source => {
+  return seqMap(calendars, async c => ({ calendar: c.id, sources: await seqMap(c.holidays.sources, async source => {
     const key = sourceKey(source);
-    const years = all<HolidayFetch>(app.db, "select * from holiday_fetches where source_key=? order by year desc limit 10", key);
+    const years = await all<HolidayFetch>(app.db, "select * from holiday_fetches where source_key=? order by year desc limit 10", key);
     const latest = [...years].sort((a, b) => b.attempted_at.localeCompare(a.attempted_at))[0];
     return { key, source, fetchedAt: years.map(y => y.fetched_at).filter((s): s is string => !!s).sort().at(-1) ?? null, attemptedAt: latest?.attempted_at ?? null, count: years.reduce((n, y) => n + y.count, 0), error: years.filter(y => y.error).map(y => `${y.year}: ${y.error}`).join("；") || null, years };
   }) }));
@@ -148,4 +149,4 @@ export async function refreshHolidays(app: App, calendarId?: string, request: Ho
   await Promise.all([0, 1].map(async () => { for (;;) { const job = queue.shift(); if (!job) return; await fetchYear(app, job.source, job.year, request); } }));
   return holidayStatus(app, calendarId);
 }
-registerScheduleKind("holiday-refresh", app => { void refreshHolidays(app).catch(e => console.warn("[omem] 刷新节假日失败", e)); });
+registerScheduleKind("holiday-refresh", app => { void dbTurn(() => refreshHolidays(app)).catch(e => console.warn("[omem] 刷新节假日失败", e)); });

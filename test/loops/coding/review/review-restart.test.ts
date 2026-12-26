@@ -15,9 +15,9 @@ import * as runner from "../../../../src/kernel/agent/run/runner.ts";
 
 afterEach(() => vi.restoreAllMocks());
 const identity = ["-c", "user.name=Example", "-c", "user.email=example@example.com"];
-function setup() {
+async function setup() {
   const home = mkdtempSync(join(tmpdir(), "omem-review-restart-"));
-  const app = testApp(home);
+  const app = await testApp(home);
   const dir = join(home, "repo");
   mkdirSync(dir);
   git(dir, ["init", "-q", "-b", "main"]);
@@ -25,37 +25,37 @@ function setup() {
   git(dir, ["add", "."]);
   git(dir, [...identity, "commit", "-qm", "初始代码"]);
   const base = git(dir, ["rev-parse", "HEAD"]).stdout.trim();
-  createSpace(app, { id: "project-a", kind: "repo", name: "项目 A", rootPath: dir });
-  const r = createRun(app, { userId: "owner", kind: "code", title: "改功能", spaceId: "project-a", input: { task: "调整功能", taskMode: true, round: 1, repos: ["project-a"] } });
+  await createSpace(app, { id: "project-a", kind: "repo", name: "项目 A", rootPath: dir });
+  const r = await createRun(app, { userId: "owner", kind: "code", title: "改功能", spaceId: "project-a", input: { task: "调整功能", taskMode: true, round: 1, repos: ["project-a"] } });
   const wt = { space: "project-a", path: dir, branch: "main", base, start: base, commits: true };
-  setRunOutput(app, r.id, { worktrees: [wt], repos: [{ space: wt.space, diffBytes: 0, check: null }] });
-  const task = addTask(app, r.id, { title: "调整功能", kind: "build" }, "coder");
-  updateTask(app, r.id, task.seq, { state: "done" });
-  const waiting = addTask(app, r.id, { title: "等助手补材料", kind: "owner" }, "coder");
-  updateTask(app, r.id, waiting.seq, { state: "assistant" });
-  recordCheckpoint(app, r.id, [wt], r.id, [task.seq], "实现完成");
+  await setRunOutput(app, r.id, { worktrees: [wt], repos: [{ space: wt.space, diffBytes: 0, check: null }] });
+  const task = await addTask(app, r.id, { title: "调整功能", kind: "build" }, "coder");
+  await updateTask(app, r.id, task.seq, { state: "done" });
+  const waiting = await addTask(app, r.id, { title: "等助手补材料", kind: "owner" }, "coder");
+  await updateTask(app, r.id, waiting.seq, { state: "assistant" });
+  await recordCheckpoint(app, r.id, [wt], r.id, [task.seq], "实现完成");
   return { home, app, dir, r, wt };
 }
 
 it.each(["plan", "checks", "summary", "summary-submitted"])("resumes after %s without repeating completed review stages", async phase => {
-  const { home, app, r, wt } = setup();
+  const { home, app, r, wt } = await setup();
   const names = ["reviewer", "review-business", "review-style"];
   const heads = reviewHeadsOf([wt]);
-  setRunOutput(app, r.id, {
+  await setRunOutput(app, r.id, {
     reviewCheckpoint: 1, reviewPlanHeads: heads, reviewHeads: heads,
     reviewPlan: { checks: names, maxRounds: 6, metrics: {}, reasons: [] },
     changePoints: { round: 1, points: [] }, reviewStage: phase.startsWith("summary") ? "lead" : "checks",
     ...(phase === "summary-submitted" ? { reviewLeadDraft: { round: 1, verdict: "approve", summary: "之前提交的汇总", rulings: [] } } : {}),
   });
-  for (const name of phase === "plan" ? [] : phase === "checks" ? names.slice(0, 2) : names) recordReview(app, { codeRunId: r.id, round: 1, check: name, verdict: "approved", summary: name + " 已核对", findings: [] });
-  const before = reviewFor(app, r.id, 1, "reviewer")?.id;
+  for (const name of phase === "plan" ? [] : phase === "checks" ? names.slice(0, 2) : names) await recordReview(app, { codeRunId: r.id, round: 1, check: name, verdict: "approved", summary: name + " 已核对", findings: [] });
+  const before = (await reviewFor(app, r.id, 1, "reviewer"))?.id;
   app.db.close();
-  const next = testApp(home);
+  const next = await testApp(home);
   const called: string[] = [];
   const spy = vi.spyOn(runner, "runRole").mockImplementation(async (a, input) => {
     called.push(input.hostSlot ?? input.role);
-    if (input.role === "review-lead") { if (phase !== "summary-submitted") setRunOutput(a, r.id, { reviewLeadDraft: { round: 1, verdict: "approve", summary: "通过", rulings: [] } }); }
-    else for (const check of input.checks ?? [input.role]) recordReview(a, { codeRunId: r.id, round: 1, check, verdict: "approved", summary: "通过", findings: [] });
+    if (input.role === "review-lead") { if (phase !== "summary-submitted") await setRunOutput(a, r.id, { reviewLeadDraft: { round: 1, verdict: "approve", summary: "通过", rulings: [] } }); }
+    else for (const check of input.checks ?? [input.role]) await recordReview(a, { codeRunId: r.id, round: 1, check, verdict: "approved", summary: "通过", findings: [] });
     return { text: "结论：通过", stopReason: "end_turn", agent: "fake", profileId: "fake", ai: { profile: "fake" } };
   });
   const statuses: string[] = [];
@@ -64,27 +64,27 @@ it.each(["plan", "checks", "summary", "summary-submitted"])("resumes after %s wi
     // The checks share one session, led by the first; what was handed in before the restart is not asked for again.
     expect(called).toEqual([...(phase === "plan" ? names.slice(0, 1) : phase === "checks" ? names.slice(2) : []), "review-summary"]);
     expect(statuses).toContain("沿用这一检查点的评审计划");
-    if (before) expect(reviewFor(next, r.id, 1, "reviewer")?.id).toBe(before);
-    if (phase === "summary-submitted") expect((getRun(next, r.id).output.reviewLead as { summary: string }).summary).toContain("之前提交的汇总");
+    if (before) expect((await reviewFor(next, r.id, 1, "reviewer"))?.id).toBe(before);
+    if (phase === "summary-submitted") expect(((await getRun(next, r.id)).output.reviewLead as { summary: string }).summary).toContain("之前提交的汇总");
   } finally { spy.mockRestore(); next.db.close(); }
 }, 60_000);
 
 it("plans and reviews again when the repository commit changes", async () => {
-  const { app, dir, r, wt } = setup();
+  const { app, dir, r, wt } = await setup();
   const heads = reviewHeadsOf([wt]);
-  setRunOutput(app, r.id, { reviewCheckpoint: 1, reviewPlanHeads: heads, reviewHeads: heads,
+  await setRunOutput(app, r.id, { reviewCheckpoint: 1, reviewPlanHeads: heads, reviewHeads: heads,
     reviewPlan: { checks: ["reviewer"], maxRounds: 6, metrics: {}, reasons: [] },
     changePoints: { round: 1, points: [] } });
-  recordReview(app, { codeRunId: r.id, round: 1, check: "reviewer", verdict: "approved", summary: "旧提交通过", findings: [] });
+  await recordReview(app, { codeRunId: r.id, round: 1, check: "reviewer", verdict: "approved", summary: "旧提交通过", findings: [] });
   writeFileSync(join(dir, "app.ts"), "export const value = 2;\n");
   git(dir, [...identity, "commit", "-qam", "修改实现"]);
   const called: string[] = [];
   vi.spyOn(runner, "runRole").mockImplementation(async (a, input) => {
     called.push(input.hostSlot ?? input.role);
-    if (input.hostSlot === "review-plan") setRunOutput(a, r.id, { reviewPlanDraft: { checks: [{ name: "reviewer", focus: "" }], summary: "检查新提交" } });
-    else if (input.hostSlot === "review-summary") setRunOutput(a, r.id, { reviewLeadDraft: { round: 1, verdict: "approve", summary: "新提交通过", rulings: [] } });
-    else if (input.hostSlot === "review-split") setRunOutput(a, r.id, { changePoints: { round: 1, points: [] } });
-    else recordReview(a, { codeRunId: r.id, round: 1, check: input.role, verdict: "approved", summary: "新提交通过", findings: [] });
+    if (input.hostSlot === "review-plan") await setRunOutput(a, r.id, { reviewPlanDraft: { checks: [{ name: "reviewer", focus: "" }], summary: "检查新提交" } });
+    else if (input.hostSlot === "review-summary") await setRunOutput(a, r.id, { reviewLeadDraft: { round: 1, verdict: "approve", summary: "新提交通过", rulings: [] } });
+    else if (input.hostSlot === "review-split") await setRunOutput(a, r.id, { changePoints: { round: 1, points: [] } });
+    else await recordReview(a, { codeRunId: r.id, round: 1, check: input.role, verdict: "approved", summary: "新提交通过", findings: [] });
     return { text: "结论：通过", stopReason: "end_turn", agent: "fake", profileId: "fake", ai: { profile: "fake" } };
   });
   try {
@@ -92,12 +92,12 @@ it("plans and reviews again when the repository commit changes", async () => {
     expect(called).toContain("review-plan");
     expect(called).toContain("reviewer");
     expect(called).toContain("review-summary");
-    expect(reviewFor(app, r.id, 1, "reviewer")?.summary).toBe("新提交通过");
+    expect((await reviewFor(app, r.id, 1, "reviewer"))?.summary).toBe("新提交通过");
   } finally { app.db.close(); }
 }, 60_000);
 
-it("commits the coder's unstaged new test and leaves files introduced by checks in the worktree", () => {
-  const { app, dir, wt } = setup();
+it("commits the coder's unstaged new test and leaves files introduced by checks in the worktree", async () => {
+  const { app, dir, wt } = await setup();
   try {
     writeFileSync(join(dir, "app.ts"), "export const value = 2;\n");
     mkdirSync(join(dir, "test"));

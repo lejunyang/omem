@@ -20,11 +20,11 @@ export async function byStep<S extends string>(soon: AbortSignal, first: S, work
 /** Waits until none of these is queued or running in the space: one may set off the next. */
 export async function settled({ app, done }: World, spaceId: string, kinds: RunKind[]) {
   const running = () => one<Pick<Run, "id">>(app.db, "select id from runs where space_id = ? and kind in (select value from json_each(?)) and status in ('queued','running') limit 1", spaceId, JSON.stringify(kinds));
-  for (let r = running(); r; r = running()) await done(r);
+  for (let r = await running(); r; r = await running()) await done(r);
 }
 
 /** The folders put in order. It goes on by itself, a run a round, while there is something left to move. */
 export async function tidy(world: World, spaceId: string, userId: string) {
-  await world.done(createRun(world.app, { kind: "wiki-organize", spaceId, title: "整理 Wiki 目录", userId }));
+  await world.done(await createRun(world.app, { kind: "wiki-organize", spaceId, title: "整理 Wiki 目录", userId }));
   await settled(world, spaceId, ["wiki-organize"]);
 }

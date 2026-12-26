@@ -1,3 +1,4 @@
+import { seqFilter, seqMap } from "../../../core/seq.ts";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, rmdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, normalize, sep } from "node:path";
@@ -132,10 +133,10 @@ function isLink(p: string) {
  * backend's folder in it is), omem's guide and the skill group hubs go in too, as in the agents'
  * own skill folders (agent-skills.ts), while the owner has the takeover on.
  */
-export function ensureAccountHome(app: App, userId: string, entry?: AccountEntry) {
+export async function ensureAccountHome(app: App, userId: string, entry?: AccountEntry) {
   const home = accountHome(app, userId);
   let made = privateDir(app.home, join("accounts", userId, "home"));
-  const state = credentialStateLayout(app);
+  const state = await credentialStateLayout(app);
   for (const d of [...(entry?.account.dirs ?? []), ...state.dirs]) made = privateDir(home, d) || made;
   for (const f of state.files) {
     if (dirname(f) !== ".") made = privateDir(home, dirname(f)) || made;
@@ -166,19 +167,19 @@ export function accountEnv(app: App, userId: string, entry: AccountEntry): Recor
   return Object.fromEntries(Object.entries(entry.account.env).map(([k, v]) => [k, expandHome(v, home)]));
 }
 
-export function localAccount(app: App, userId: string, backend: string, home = accountHome(app, userId)): SandboxAccount {
+export async function localAccount(app: App, userId: string, backend: string, home = accountHome(app, userId)): Promise<SandboxAccount> {
   // A member has his own HOME: retain the built-in list instead of the owner's configurable list.
-  const masked = credentialMaskPlan({ declared: credentialStateRels(app).map(rel => join(home, rel)),
+  const masked = credentialMaskPlan({ declared: (await credentialStateRels(app)).map(rel => join(home, rel)),
     state: [...defaultLoginPaths.map(path => path.startsWith("~/") ? join(home, path.slice(2)) : path),
       ...(process.env.SSH_AUTH_SOCK ? [process.env.SSH_AUTH_SOCK] : [])] });
   return { userId, backend, home, masked, env: {}, hide: [app.home], ro: [join(app.home, "bin"), omemInstallDir(), ...credentialInstallDirs(app)] };
 }
 
 /** What a run (or a login) with this user's account of this backend carries (agents/sandbox.ts). */
-export function accountRun(app: App, userId: string, entry: AccountEntry, nativeToken = true): SandboxAccount {
-  const base = localAccount(app, userId, entry.id);
+export async function accountRun(app: App, userId: string, entry: AccountEntry, nativeToken = true): Promise<SandboxAccount> {
+  const base = await localAccount(app, userId, entry.id);
   const spec = entry.account;
-  const token = nativeToken && spec.tokenEnv ? accountToken(app, userId, entry.id) : null;
+  const token = nativeToken && spec.tokenEnv ? await accountToken(app, userId, entry.id) : null;
   const env = accountEnv(app, userId, entry);
   if (spec.tokenEnv && token) env[spec.tokenEnv] = token;
   const home = canonical(base.home);
@@ -194,11 +195,11 @@ export function accountRun(app: App, userId: string, entry: AccountEntry, native
 }
 
 /** This user's account on each installed profile of the backend, ACP ones first (for probing and reading quota). */
-export function accountProfiles(app: App, userId: string, backend: string): AgentProfile[] {
+export async function accountProfiles(app: App, userId: string, backend: string): Promise<AgentProfile[]> {
   const entry = accountEntry(app, backend);
   if (!entry) return [];
-  const list = allProfiles(app.config).filter((p) => accountEntryFor(app, p)?.id === backend && (p.transport === "acp" || p.transport === "doubao-cli") && backendAvailable(p, app.home));
-  return list.sort((a, b) => Number(b.transport === "acp") - Number(a.transport === "acp")).map((p) => ({ ...p, ownAccount: accountRun(app, userId, entry) }));
+  const list = await seqFilter(allProfiles(app.config), async (p) => accountEntryFor(app, p)?.id === backend && (p.transport === "acp" || p.transport === "doubao-cli") && await backendAvailable(p, app.home));
+  return seqMap(list.sort((a, b) => Number(b.transport === "acp") - Number(a.transport === "acp")), async (p) => ({ ...p, ownAccount: await accountRun(app, userId, entry) }));
 }
 
 // ---------------------------------------------------------------- state
@@ -211,28 +212,28 @@ export function readStored(value: string | undefined): Stored {
     return { state: "none" };
   }
 }
-export function stored(app: App, userId: string, backend: string): Stored {
-  const row = one<{ value: string }>(app.db, "select value from kv where key = ?", KV(userId, backend));
+export async function stored(app: App, userId: string, backend: string): Promise<Stored> {
+  const row = await one<{ value: string }>(app.db, "select value from kv where key = ?", KV(userId, backend));
   return readStored(row?.value);
 }
-export function save(app: App, userId: string, backend: string, s: Stored) {
-  run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", KV(userId, backend), JSON.stringify(s));
+export async function save(app: App, userId: string, backend: string, s: Stored) {
+  await run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", KV(userId, backend), JSON.stringify(s));
 }
 /** Tests and the owner's tools: what is kept for one user and backend. */
-export function accountState(app: App, userId: string, backend: string): Stored {
+export async function accountState(app: App, userId: string, backend: string): Promise<Stored> {
   return stored(app, userId, backend);
 }
 export const isPlugin = (method?: string) => !!method && method !== "native";
 
-export function accountToken(app: App, userId: string, backend: string): string | null {
-  const c = findConnection(app, userId, TOKEN_PROVIDER(backend));
-  return c ? connectionSecrets(app, c.id)?.accessToken ?? null : null;
+export async function accountToken(app: App, userId: string, backend: string): Promise<string | null> {
+  const c = await findConnection(app, userId, TOKEN_PROVIDER(backend));
+  return c ? (await connectionSecrets(app, c.id))?.accessToken ?? null : null;
 }
 
 /** Logged in at the last check, the folder is still there, and a plugin login has not run out. */
-export function loggedIn(app: App, userId: string, backend: string) {
+export async function loggedIn(app: App, userId: string, backend: string) {
   if (!SAFE_ID.test(userId) || userId === OWNER) return false;
-  if (credentialBackendLogin(app, userId, backend)) return true;
-  const s = stored(app, userId, backend);
+  if (await credentialBackendLogin(app, userId, backend)) return true;
+  const s = await stored(app, userId, backend);
   return s.state === "logged-in" && (s.expiresAt === undefined || s.expiresAt > Date.now()) && existsSync(accountHome(app, userId));
 }

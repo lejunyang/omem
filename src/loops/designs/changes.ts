@@ -1,3 +1,4 @@
+import { seqMap } from "../../core/seq.ts";
 import { runUser } from "../../kernel/identity/run-subjects.ts";
 import { runPredicate, type RunAudience } from "../../kernel/identity/run-scope.ts";
 import type { App } from "../../core/app.ts";
@@ -37,22 +38,22 @@ function splitFile(design: Design, file: string): ChangedFile {
 }
 
 /** The work the design's code is in: its delegation or branch review (first run), if it still exists. */
-function workOf(app: App, design: Design): Run | null {
+async function workOf(app: App, design: Design): Promise<Run | null> {
   if (!design.workId) return null;
-  const r = one<{ id: string }>(app.db, "select id from runs where id = ? and kind = 'code'", design.workId);
-  return r ? getRun(app, r.id) : null;
+  const r = await one<{ id: string }>(app.db, "select id from runs where id = ? and kind = 'code'", design.workId);
+  return r ? await getRun(app, r.id) : null;
 }
 const isBranch = (root: Run) => !!(root.input as { branches?: unknown }).branches;
-function roundsOf(app: App, rootId: string, audience?: RunAudience) {
+async function roundsOf(app: App, rootId: string, audience?: RunAudience) {
   const filter = audience && runPredicate(audience);
-  const rows = all<{ id: string; visible: number }>(app.db,
+  const rows = await all<{ id: string; visible: number }>(app.db,
     `select id, ${filter?.sql ?? "1"} visible from runs where kind='code'
       and (id=? or json_extract(input,'$.continueFrom')=?) order by created_at`, ...(filter?.params ?? []), rootId, rootId);
   return rows.every(r => r.visible) ? rows.map(r => r.id) : [];
 }
 
-function tasksOfWork(app: App, rootId: string): TaskRow[] {
-  return all<{ seq: number; title: string; state: string; origin: string; commits: string; kind: string }>(app.db, "select seq, title, state, origin, commits, kind from code_tasks where work_id = ? order by seq", rootId)
+async function tasksOfWork(app: App, rootId: string): Promise<TaskRow[]> {
+  return (await all<{ seq: number; title: string; state: string; origin: string; commits: string; kind: string }>(app.db, "select seq, title, state, origin, commits, kind from code_tasks where work_id = ? order by seq", rootId))
     .map((t) => ({ seq: t.seq, title: t.title, state: t.state, kind: t.kind, origin: JSON.parse(t.origin || "{}"), commits: JSON.parse(t.commits || "{}") }));
 }
 
@@ -93,7 +94,7 @@ async function repoDirs(app: App, rootId: string) {
   try {
     const { worktreesOf } = await import("../coding/code.ts");
     const { gitDirOf } = await import("../coding/tasks/code-tasks.ts");
-    return new Map(worktreesOf(app, rootId).map((w) => [w.space, gitDirOf(app, w)]));
+    return new Map(await seqMap(await worktreesOf(app, rootId), async (w) => [w.space, await gitDirOf(app, w)]));
   } catch {
     return new Map<string, string | null>();
   }
@@ -135,11 +136,12 @@ function sectionStat(text: string) {
 }
 
 /** A branch review's diff, file by file: what it changed, with the lines, keyed `<space>/<path>`. */
-async function branchFiles(app: App, root: Run, last = roundsOf(app, root.id).at(-1) ?? root.id): Promise<Map<string, { space: string; path: string; text: string; add: number; del: number }>> {
+async function branchFiles(app: App, root: Run, round?: string): Promise<Map<string, { space: string; path: string; text: string; add: number; del: number }>> {
+  const last = round ?? (await roundsOf(app, root.id)).at(-1) ?? root.id;
   const out = new Map<string, { space: string; path: string; text: string; add: number; del: number }>();
   try {
     const { codePatches } = await import("../coding/code.ts");
-    for (const p of codePatches(app, last)) for (const s of patchSections(p.patch)) out.set(`${p.space}/${s.path}`, { space: p.space, path: s.path, text: s.text, ...sectionStat(s.text) });
+    for (const p of await codePatches(app, last)) for (const s of patchSections(p.patch)) out.set(`${p.space}/${s.path}`, { space: p.space, path: s.path, text: s.text, ...sectionStat(s.text) });
   } catch {
     // The patch is gone (an old run): nothing to count.
   }
@@ -147,10 +149,10 @@ async function branchFiles(app: App, root: Run, last = roundsOf(app, root.id).at
 }
 
 /** Findings that name each decision, over every round of the work. */
-function findingsBy(app: App, rounds: string[]): Map<string, { open: number; total: number }> {
+async function findingsBy(app: App, rounds: string[]): Promise<Map<string, { open: number; total: number }>> {
   const out = new Map<string, { open: number; total: number }>();
   if (!rounds.length) return out;
-  const rows = all<{ d: string; state: string; decision: string | null }>(app.db, `select f.design_decision d, f.state, f.decision from review_findings f join reviews r on r.id = f.review_id
+  const rows = await all<{ d: string; state: string; decision: string | null }>(app.db, `select f.design_decision d, f.state, f.decision from review_findings f join reviews r on r.id = f.review_id
     where r.code_run_id in (${rounds.map(() => "?").join(",")}) and f.design_decision is not null`, ...rounds);
   for (const f of rows) {
     const c = out.get(f.d) ?? { open: 0, total: 0 };
@@ -166,11 +168,11 @@ export async function designChanges(app: App, design: Design, audience?: RunAudi
     changes: design.body.decisions.map((d) => ({ decision: d.id, tasks: [], commits: 0, files: (d.files ?? []).map((f) => splitFile(design, f)), findings: { open: 0, total: 0 } })),
     outside: (design.body.outside ?? []).map((f) => splitFile(design, f)),
   });
-  const root = workOf(app, design);
+  const root = await workOf(app, design);
   if (!root) return plain();
-  const rounds = roundsOf(app, root.id, audience);
+  const rounds = await roundsOf(app, root.id, audience);
   if (!rounds.length) return { changes: [], outside: [] };
-  const findings = findingsBy(app, rounds);
+  const findings = await findingsBy(app, rounds);
   if (isBranch(root)) {
     const diff = await branchFiles(app, root, rounds.at(-1)!);
     const counted = (f: string): ChangedFile => {
@@ -183,7 +185,7 @@ export async function designChanges(app: App, design: Design, audience?: RunAudi
       outside: (design.body.outside ?? []).map(counted),
     };
   }
-  const tasks = tasksOfWork(app, root.id);
+  const tasks = await tasksOfWork(app, root.id);
   if (!tasks.length) {
     const base = plain();
     return { ...base, changes: base.changes.map((c) => ({ ...c, findings: findings.get(c.decision) ?? c.findings })) };
@@ -212,9 +214,9 @@ export async function designChanges(app: App, design: Design, audience?: RunAudi
  */
 export async function designDiff(app: App, design: Design, decision: string, audience?: RunAudience): Promise<{ patches: DesignPatch[] }> {
   if (decision !== "outside" && !design.body.decisions.some((d) => d.id === decision)) throw new HttpError(404, `方案 ${design.id} 没有决定 ${decision}`);
-  const root = workOf(app, design);
+  const root = await workOf(app, design);
   if (!root) throw new HttpError(404, "这份方案还没有关联的代码");
-  const rounds = roundsOf(app, root.id, audience);
+  const rounds = await roundsOf(app, root.id, audience);
   if (!rounds.length) throw new HttpError(404, "没有可读的差异");
   if (isBranch(root)) {
     const diff = await branchFiles(app, root, rounds.at(-1)!);
@@ -227,22 +229,22 @@ export async function designDiff(app: App, design: Design, decision: string, aud
     }
     // Both ends of the review's diff, so an editor can show the two sides of each file (`/api/runs/:id/file-at`).
     const { worktreesOf } = await import("../coding/code.ts");
-    const ends = new Map(worktreesOf(app, root.id).map((w) => [w.space, w.tip ? { from: w.base, to: w.tip } : {}]));
+    const ends = new Map((await worktreesOf(app, root.id)).map((w) => [w.space, w.tip ? { from: w.base, to: w.tip } : {}]));
     return { patches: [...by].map(([space, parts]) => ({ space, patch: parts.join(""), label: decision === "outside" ? "方案之外" : decision, ...ends.get(space) })) };
   }
-  const tasks = tasksOfWork(app, root.id);
+  const tasks = await tasksOfWork(app, root.id);
   const { by, outside } = taskSplit(design, tasks);
   const mine = decision === "outside" ? outside : by.get(decision) ?? [];
   const { worktreesOf } = await import("../coding/code.ts");
   const { workPatches } = await import("../coding/tasks/code-tasks.ts");
-  const userId = audience?.userId ?? runUser(app, root.id);
+  const userId = audience?.userId ?? await runUser(app, root.id);
   try {
-    if (mine.length) return { patches: await workPatches(app, root.id, worktreesOf(app, root.id), { userId, tasks: mine.map((t) => t.seq) }) };
+    if (mine.length) return { patches: await workPatches(app, root.id, await worktreesOf(app, root.id), { userId, tasks: mine.map((t) => t.seq) }) };
     // No task carries it (a work not driven by tasks, a change description that lists files): its
     // files' part of everything the work changed.
     const named = (decision === "outside" ? design.body.outside ?? [] : design.body.decisions.find((d) => d.id === decision)!.files ?? []).map((f) => splitFile(design, f));
     if (!named.length) return { patches: [] };
-    const whole = await workPatches(app, root.id, worktreesOf(app, root.id), { userId, work: true });
+    const whole = await workPatches(app, root.id, await worktreesOf(app, root.id), { userId, work: true });
     return {
       patches: whole.flatMap((p) => {
         const parts = patchSections(p.patch).filter((s) => named.some((f) => f.path === s.path && (!f.space || f.space === p.space)));
@@ -261,8 +263,8 @@ export async function designDiff(app: App, design: Design, decision: string, aud
  */
 export async function attributeBranch(app: App, codeRun: Run, decisions: { decision: string; files: string[] }[]): Promise<string> {
   const rootId = String((codeRun.input as { continueFrom?: string }).continueFrom ?? codeRun.id);
-  const root = getRun(app, rootId);
-  const design = designForWork(app, rootId);
+  const root = await getRun(app, rootId);
+  const design = await designForWork(app, rootId);
   if (!design || design.origin === "derived" || !design.revision) throw new HttpError(400, "这次评审没有对照方案：传 change_points 做需求拆分");
   if (!isBranch(root)) throw new HttpError(400, "按决定归属文件只用于分支评审；交办的改动按修改项挂在决定上");
   const diff = await branchFiles(app, root);
@@ -282,9 +284,9 @@ export async function attributeBranch(app: App, codeRun: Run, decisions: { decis
   for (const d of decisions) files[d.decision] = [...new Set([...(files[d.decision] ?? []), ...d.files.map((f) => norm(f)!)])];
   const placed = new Set(Object.values(files).flat());
   const outside = [...diff.keys()].filter((k) => !placed.has(k));
-  attributeFiles(app, design.id, { files, outside });
+  await attributeFiles(app, design.id, { files, outside });
   const round = (codeRun.input as { round?: number }).round ?? 1;
-  setRunOutput(app, codeRun.id, { designSplit: { round, designId: design.id, at: now() } });
+  await setRunOutput(app, codeRun.id, { designSplit: { round, designId: design.id, at: now() } });
   const empty = design.body.decisions.filter((d) => !files[d.id]?.length).map((d) => d.id);
   return `已把 ${placed.size} 个文件归到 ${Object.keys(files).filter((k) => files[k].length).length} 个决定上${outside.length ? `，${outside.length} 个文件在方案之外` : ""}${empty.length ? `；${empty.join("、")} 没有对应的改动` : ""}。`;
 }

@@ -23,21 +23,21 @@ describe("per-person agent sessions in one conversation", async () => {
     agents: { default: "fake", profiles: [{ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_PROMPT_LOG: prompts, FAKE_DELETE_LOG: deleted } }] },
     sessions: { mergeMs: 0, liveMinutes: 5, maxLive: 4, maxTurns: 40, idleHours: 0 },
   }));
-  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
-  afterAll(() => {
-    releaseAll();
-    server.close();
+  const { app, server } = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
+  afterAll(async () => {
+    await releaseAll();
+    await server.close();
   });
-  const a = createUser(app, { id: "member-a", name: "小王" });
-  const b = createUser(app, { id: "member-b", name: "小林" });
-  const c = createUser(app, { id: "member-c", name: "小周" });
+  const a = await createUser(app, { id: "member-a", name: "小王" });
+  const b = await createUser(app, { id: "member-b", name: "小林" });
+  const c = await createUser(app, { id: "member-c", name: "小周" });
   const group = { channel: "lark", chatId: "oc_people", isGroup: true };
   let n = 0;
   const ask = async (userId: string | undefined, text: string) => {
     const r = await receive(app, { ...group, userId: userId ?? "owner", externalMessageId: `om_p${++n}`, text });
     const done = await waitForRun(app, r.runId!);
     expect(done.error).toBeNull();
-    const echo = JSON.parse(String((getRun(app, r.runId!).output as { answer: string }).answer)) as Echo;
+    const echo = JSON.parse(String(((await getRun(app, r.runId!)).output as { answer: string }).answer)) as Echo;
     const prompt = readFileSync(prompts, "utf8").trimEnd().split("\n").map((line): string => JSON.parse(line)).find((p) => p.includes(`msg:${r.messageId}`)) ?? "";
     return { ...echo, prompt, threadId: r.thread.id };
   };
@@ -78,14 +78,14 @@ describe("per-person agent sessions in one conversation", async () => {
     expect([sessions.a, sessions.b]).not.toContain(o1.session);
     expect(o1.resumed).toBe(false);
     sessions.owner = o1.session;
-    const kept = rows(threadId);
+    const kept = await rows(threadId);
     expect(kept.map((r) => r.person)).toEqual(["member-a", "member-b", "owner"]);
     for (const r of kept) {
       expect(personOfKey(r.session_key)).toBe(r.person);
       expect(r.agent_session).toBe(sessions[r.person === "owner" ? "owner" : r.person === "member-a" ? "a" : "b"]);
     }
     // The conversation's own columns copy the latest entry.
-    expect(getThread(app, threadId)).toMatchObject({ agentSession: o1.session });
+    expect(await getThread(app, threadId)).toMatchObject({ agentSession: o1.session });
     const a3 = await ask(a.id, "A 回来了");
     expect(a3.session).toBe(sessions.a);
     expect(a3.prompt).toContain("本人在群里问");
@@ -94,7 +94,7 @@ describe("per-person agent sessions in one conversation", async () => {
   it(`a ${MAX_PEOPLE + 1}th person pushes out the least recently used one, whose backend session is deleted`, async () => {
     // Recency now: B (oldest), owner, A.
     const c1 = await ask(c.id, "C 第一次来");
-    expect(rows(threadId).map((r) => r.person)).toEqual(["member-a", "member-c", "owner"]);
+    expect((await rows(threadId)).map((r) => r.person)).toEqual(["member-a", "member-c", "owner"]);
     await expect.poll(() => wasDeleted(sessions.b), { timeout: 15000 }).toBe(true);
     for (const s of [sessions.a, sessions.owner, c1.session]) expect(wasDeleted(s)).toBe(false);
     sessions.c = c1.session;
@@ -104,13 +104,13 @@ describe("per-person agent sessions in one conversation", async () => {
     expect(b4.session).not.toBe(sessions.b);
     sessions.b = b4.session;
     // That pushed out the owner (least recently used now).
-    expect(rows(threadId).map((r) => r.person)).toEqual(["member-a", "member-b", "member-c"]);
+    expect((await rows(threadId)).map((r) => r.person)).toEqual(["member-a", "member-b", "member-c"]);
     await expect.poll(() => wasDeleted(sessions.owner), { timeout: 15000 }).toBe(true);
   }, 90000);
 
   it("a disabled member's session is neither continued nor kept", async () => {
-    updateUser(app, c.id, { disabled: true });
-    expect(personSessions(app, getThread(app, threadId)).map((e) => e.person)).toEqual(["member-b", "member-a"]);
+    await updateUser(app, c.id, { disabled: true });
+    expect((await personSessions(app, await getThread(app, threadId))).map((e) => e.person)).toEqual(["member-b", "member-a"]);
     await recoverSessionCleanup(app, () => {});
     expect(wasDeleted(sessions.c)).toBe(true);
     expect(wasDeleted(sessions.a)).toBe(false);
@@ -119,8 +119,8 @@ describe("per-person agent sessions in one conversation", async () => {
   it("a reset (/compact) clears every person's session, and the sweep deletes them on the backend", async () => {
     const reply = await receive(app, { userId: "owner", ...group, externalMessageId: `om_p${++n}`, text: "/compact" });
     expect(reply.reply).toMatch(/新的 Agent 会话/);
-    expect(rows(threadId)).toEqual([]);
-    expect(getThread(app, threadId)).toMatchObject({ agentSession: null, agentTurns: 0 });
+    expect(await rows(threadId)).toEqual([]);
+    expect(await getThread(app, threadId)).toMatchObject({ agentSession: null, agentTurns: 0 });
     await recoverSessionCleanup(app, () => {});
     expect(wasDeleted(sessions.a)).toBe(true);
     expect(wasDeleted(sessions.b)).toBe(true);
@@ -131,14 +131,14 @@ describe("per-person agent sessions in one conversation", async () => {
   it("a conversation saved before per-person sessions keeps its one session for whoever its key names", async () => {
     const first = await receive(app, { userId: "owner", channel: "lark", chatId: "oc_legacy", text: "旧会话第一句" });
     await waitForRun(app, first.runId!);
-    const before = JSON.parse(String((getRun(app, first.runId!).output as { answer: string }).answer)) as Echo;
+    const before = JSON.parse(String(((await getRun(app, first.runId!)).output as { answer: string }).answer)) as Echo;
     // As an older version left it: only the conversation's own columns.
-    run(app.db, "delete from conversation_sessions where conversation_id = ?", first.thread.id);
-    releaseThreadSession(first.thread.id);
+    await run(app.db, "delete from conversation_sessions where conversation_id = ?", first.thread.id);
+    await releaseThreadSession(first.thread.id);
     const next = await receive(app, { userId: "owner", channel: "lark", chatId: "oc_legacy", text: "旧会话第二句" });
     await waitForRun(app, next.runId!);
-    const after = JSON.parse(String((getRun(app, next.runId!).output as { answer: string }).answer)) as Echo;
+    const after = JSON.parse(String(((await getRun(app, next.runId!)).output as { answer: string }).answer)) as Echo;
     expect(after).toMatchObject({ session: before.session, resumed: true });
-    expect(rows(first.thread.id).map((r) => r.person)).toEqual(["owner"]);
+    expect((await rows(first.thread.id)).map((r) => r.person)).toEqual(["owner"]);
   }, 60000);
 });

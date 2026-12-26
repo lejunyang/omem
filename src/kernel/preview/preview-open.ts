@@ -1,3 +1,4 @@
+import { dbTurn, dbEvent } from "../../core/db.ts";
 import { createServer, request, type IncomingHttpHeaders, type IncomingMessage, type OutgoingHttpHeaders, type Server, type ServerResponse } from "node:http";
 import { connect, type Socket } from "node:net";
 import type { TLSSocket } from "node:tls";
@@ -236,7 +237,7 @@ async function forward(app: App, req: IncomingMessage, res: ServerResponse, m: M
   // The text is rewritten on a preview's own port: the dev server answers uncompressed.
   if (m.map) delete headers["accept-encoding"];
   const reader = bodyReader(req);
-  const space = previewSpace(app, t.id) ?? "";
+  const space = await previewSpace(app, t.id) ?? "";
   const under = m.mount.kind === "path" ? req.url!.slice(t.root.length - 1) : req.url!;
   const hookReq: PreviewHookRequest = {
     preview: t.id, space, port: route.port, method: req.method ?? "GET", url: req.url!, path: under || "/", headers, viewer, body: reader.body,
@@ -287,7 +288,7 @@ async function forward(app: App, req: IncomingMessage, res: ServerResponse, m: M
   } else req.pipe(up);
 }
 
-function viewerOf(app: App, id: string, req: IncomingMessage) {
+async function viewerOf(app: App, id: string, req: IncomingMessage) {
   return viewerFromCookie(app, id, cookies(req)[previewCookieName(id)]);
 }
 
@@ -299,7 +300,7 @@ async function handle(app: App, req: IncomingMessage, res: ServerResponse, mount
     return void res.end();
   }
   if (!t) return page(res, 404, "这里只有预览", mount.kind === "path" ? "这个端口只用来打开 omem 的预览，地址形如 /pv/<预览>/。" : "这个端口只用来打开 omem 的一个预览。");
-  const known = previewSpace(app, t.id);
+  const known = await previewSpace(app, t.id);
   if (!known) return page(res, 404, "没有这个预览", "预览的地址不对，或者它已经被清理了。");
   const cookiePath = mount.kind === "path" ? t.root : "/";
   const browserPath = mount.kind === "path" ? `/pv/${t.id}${t.rest}` : t.rest;
@@ -309,23 +310,23 @@ async function handle(app: App, req: IncomingMessage, res: ServerResponse, mount
   const ticket = q.get("t"), key = q.get("k");
   if (ticket !== null || key !== null) {
     const userId = ticket ? useTicket(app, t.id, ticket) : null;
-    const viewer: PreviewViewer | null = userId && canViewPreview(app, userId, t.id) ? { userId } : key ? ((k) => (k ? { keyId: k } : null))(useKey(app, t.id, key)) : null;
+    const viewer: PreviewViewer | null = userId && await canViewPreview(app, userId, t.id) ? { userId } : key ? ((k) => (k ? { keyId: k } : null))(await useKey(app, t.id, key)) : null;
     if (!viewer) return page(res, 403, "链接已经失效", ticket ? "从 omem 打开预览的链接只能用一次，一分钟内有效。回到 omem 再点一次。" : "这个链接已经过期或被作废了，请向给你链接的人要一个新的。");
     q.delete("t");
     q.delete("k");
     const rest = q.toString();
     const secure = mount.kind === "path" && isHttps(app, req);
-    res.writeHead(302, { location: `${browserPath}${rest ? `?${rest}` : ""}`, "set-cookie": previewCookie(app, t.id, viewer, secure, cookiePath), "cache-control": "no-store", "referrer-policy": "no-referrer" });
+    res.writeHead(302, { location: `${browserPath}${rest ? `?${rest}` : ""}`, "set-cookie": await previewCookie(app, t.id, viewer, secure, cookiePath), "cache-control": "no-store", "referrer-policy": "no-referrer" });
     return void res.end();
   }
-  const viewer = viewerOf(app, t.id, req);
+  const viewer = await viewerOf(app, t.id, req);
   if (!viewer) return page(res, 403, "没有权限", "这个预览要从 omem 里打开（能看它所在空间的人），或者用别人给你的带钥匙的链接打开。");
 
-  let route = previewRoute(app, t.id, t.port);
+  let route = await previewRoute(app, t.id, t.port);
   if (route.state === "ended" && route.resumable) {
-    const r = resumePreview(app, t.id);
+    const r = await resumePreview(app, t.id);
     if (!r.ok) return page(res, 410, "这个预览已经停了", r.reason);
-    route = previewRoute(app, t.id, t.port);
+    route = await previewRoute(app, t.id, t.port);
   }
   if (route.state === "unknown") return page(res, 404, "没有这个预览", "预览的地址不对，或者它已经被清理了。");
   if (route.state === "ended") return page(res, 410, "这个预览已经停了", route.reason ? `${route.reason}。请让发起的人重新开一次预览。` : "请让发起的人重新开一次预览。");
@@ -340,12 +341,12 @@ async function handle(app: App, req: IncomingMessage, res: ServerResponse, mount
 }
 
 /** A WebSocket (hot reload) on the preview: the cookie only, then the bytes both ways. */
-function upgrade(app: App, req: IncomingMessage, socket: Socket, head: Buffer, mount: Mount) {
+async function upgrade(app: App, req: IncomingMessage, socket: Socket, head: Buffer, mount: Mount) {
   socket.on("error", () => {});
   const t = parse(req.url ?? "/", mount);
   if (!t || t === "slash") return void socket.end("HTTP/1.1 404 Not Found\r\n\r\n");
-  if (!viewerOf(app, t.id, req)) return void socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
-  const route = previewRoute(app, t.id, t.port);
+  if (!await viewerOf(app, t.id, req)) return void socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
+  const route = await previewRoute(app, t.id, t.port);
   if (route.state !== "running" || (mount.kind === "path") === (route.base === "/")) return void socket.end("HTTP/1.1 503 Service Unavailable\r\n\r\n");
   const m = mounted(app, req, t, route, mount);
   const headers = upstreamHeaders(req.headers, route.port, fwdBase(m), { upgrade: true, https: m.https });
@@ -365,12 +366,12 @@ function upgrade(app: App, req: IncomingMessage, socket: Socket, head: Buffer, m
 /** An HTTP server that serves previews on `mount`: requests, WebSockets, nothing of omem's own. */
 export function previewServer(app: App, mount: Mount): Server {
   const server = createServer((req, res) => {
-    handle(app, req, res, mount).catch((e) => {
+    dbTurn(() => handle(app, req, res, mount)).catch((e) => {
       console.error(`[omem] 预览端口出错：${(e as Error).message}`);
       page(res, 500, "预览出错了", (e as Error).message);
     });
   });
-  server.on("upgrade", (req, socket, head) => upgrade(app, req, socket as Socket, head, mount));
+  server.on("upgrade", (req, socket, head) => dbEvent(() => upgrade(app, req, socket as Socket, head, mount)));
   server.on("clientError", (_e, socket) => socket.destroy());
   return server;
 }

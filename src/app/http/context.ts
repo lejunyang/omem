@@ -14,12 +14,12 @@ export function registerContextRoutes(server: FastifyInstance, app: App) {
   server.put("/api/context", async req => {
     const body = q(update, req.body);
     if ("module" in body) {
-      const result = changeModule(app.home, body.module, body.enabled, contextState());
-      if (result.changed) audit(app, who(req), "modules.update", body.module, { enabled: body.enabled });
+      const result = await changeModule(app.home, body.module, body.enabled, contextState());
+      if (result.changed) await audit(app, who(req), "modules.update", body.module, { enabled: body.enabled });
       return result;
     }
-    const result = changeContext(app.home, body.id, body.enabled, contextState());
-    if (result.changed) audit(app, who(req), "context.update", body.id, { enabled: body.enabled });
+    const result = await changeContext(app.home, body.id, body.enabled, contextState());
+    if (result.changed) await audit(app, who(req), "context.update", body.id, { enabled: body.enabled });
     return result;
   });
 }

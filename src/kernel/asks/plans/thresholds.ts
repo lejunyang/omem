@@ -1,3 +1,4 @@
+import { seqFlatMap, seqMap } from "../../../core/seq.ts";
 import type { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { getUser, updateUser } from "../../../core/users.ts";
@@ -16,35 +17,35 @@ import { planEditor } from "./manage.ts";
 declare module "../../modules/extension-points.ts" {
   interface ExtensionPoints {
     /** 按人的场景里，现在会替这个成员判的。每个模块答自己的，关着的模块不问。 */
-    judgedFor(app: App, userId: string): PersonalScene[];
+    judgedFor(app: App, userId: string): PersonalScene[] | Promise<PersonalScene[]>;
   }
 }
 
-const judgedFor = (app: App, userId: string) => new Set(extensions("judgedFor").flatMap((scenes) => scenes(app, userId)));
+const judgedFor = async (app: App, userId: string) => new Set(await seqFlatMap(extensions("judgedFor"), async (scenes) => await scenes(app, userId)));
 
-function requireMember(app: App, userId: string) {
-  if (isOwner(app, userId)) throw new HttpError(400, "本人的在 设置 → 后端与模型 → 决策 里改");
-  if (!planEditor(app, userId)) throw new HttpError(403, "只有成员可以看和改自己的判断门槛");
+async function requireMember(app: App, userId: string) {
+  if (await isOwner(app, userId)) throw new HttpError(400, "本人的在 设置 → 后端与模型 → 决策 里改");
+  if (!await planEditor(app, userId)) throw new HttpError(403, "只有成员可以看和改自己的判断门槛");
 }
 
-export function myThresholds(app: App, userId: string): MyThreshold[] {
-  requireMember(app, userId);
-  const own = getUser(app, userId).settings.thresholds ?? {}, judged = judgedFor(app, userId);
-  return PERSONAL_SCENES.filter((scene) => judged.has(scene)).map((scene) => ({
-    scene, value: sceneThreshold(app, scene, userId), default: sceneThreshold(app, scene, null), own: own[scene] !== undefined,
-    ...ownSuggestion(app, scene, userId),
+export async function myThresholds(app: App, userId: string): Promise<MyThreshold[]> {
+  await requireMember(app, userId);
+  const own = (await getUser(app, userId)).settings.thresholds ?? {}, judged = await judgedFor(app, userId);
+  return seqMap(PERSONAL_SCENES.filter((scene) => judged.has(scene)), async (scene) => ({
+    scene, value: await sceneThreshold(app, scene, userId), default: await sceneThreshold(app, scene, null), own: own[scene] !== undefined,
+    ...await ownSuggestion(app, scene, userId),
   }));
 }
 
 /** null 改回默认，以后跟着全局的走。 */
-export function setMyThresholds(app: App, userId: string, set: z.infer<typeof selfThresholdSchema>) {
-  requireMember(app, userId);
-  const judged = judgedFor(app, userId), next = { ...getUser(app, userId).settings.thresholds };
+export async function setMyThresholds(app: App, userId: string, set: z.infer<typeof selfThresholdSchema>) {
+  await requireMember(app, userId);
+  const judged = await judgedFor(app, userId), next = { ...(await getUser(app, userId)).settings.thresholds };
   for (const [scene, value] of Object.entries(set) as [PersonalScene, number | null][]) {
     if (value === null) delete next[scene];
     else if (judged.has(scene)) next[scene] = value;
     else throw new HttpError(409, `现在没有在替你判「${DECISION_SCENES[scene].label}」，不能设`);
   }
-  updateUser(app, userId, { settings: { thresholds: Object.keys(next).length ? next : undefined } });
-  audit(app, userId, "decision-thresholds.self", userId, set);
+  await updateUser(app, userId, { settings: { thresholds: Object.keys(next).length ? next : undefined } });
+  await audit(app, userId, "decision-thresholds.self", userId, set);
 }

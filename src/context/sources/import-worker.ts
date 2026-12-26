@@ -1,3 +1,4 @@
+import { dbAfter } from "../../core/db.ts";
 import { App } from "../../core/app.ts";
 import type { Config } from "../../core/config.ts";
 import { openDatabase } from "../../kernel/db/database.ts";
@@ -19,7 +20,7 @@ process.on("message", (m: Start & { continue?: boolean; parsed?: Answer }) => {
   if (m.continue) { resume?.(); resume = undefined; return; }
   if (started) return;
   started = true;
-  void run(m);
+  void dbAfter(() => run(m));
 });
 
 async function run(m: Start) {

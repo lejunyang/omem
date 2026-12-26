@@ -13,10 +13,10 @@ const CHECK_HINT = "（要先核对你在飞书里对这篇文档的阅读权限
  * Each original maps to the entry it is shown as: the first by target space and entry id. Null when
  * entries are not asked for, for a federated search (`shared`), or when there is none.
  */
-export function entryScope(app: App, opts: { userId: string; entries?: boolean; shared?: unknown }, spaces: string[] | undefined): Map<string, EntrySource> | null {
+export async function entryScope(app: App, opts: { userId: string; entries?: boolean; shared?: unknown }, spaces: string[] | undefined): Promise<Map<string, EntrySource> | null> {
   if (!opts.entries || opts.shared) return null;
   const pick = new Map<string, EntrySource>();
-  for (const e of entrySourcesFor(app, opts.userId, spaces)) if (!pick.has(e.originalId)) pick.set(e.originalId, e);
+  for (const e of await entrySourcesFor(app, opts.userId, spaces)) if (!pick.has(e.originalId)) pick.set(e.originalId, e);
   return pick.size ? pick : null;
 }
 
@@ -31,14 +31,14 @@ export function entryScope(app: App, opts: { userId: string; entries?: boolean; 
  * the owner's notes and level go. Returns the hits, and the projected ones with their original's id:
  * the caller no longer checks them by source id, and folds the same chat or document by the original.
  */
-export function projectEntryHits(app: App, userId: string, hits: Hit[], pick: Map<string, EntrySource>): { hits: Hit[]; projected: Map<Hit, string> } {
+export async function projectEntryHits(app: App, userId: string, hits: Hit[], pick: Map<string, EntrySource>): Promise<{ hits: Hit[]; projected: Map<Hit, string> }> {
   const projected = new Map<Hit, string>();
   const access = new Map<string, boolean | "check">();
   const out: Hit[] = [];
   for (const h of hits) {
     const entry = h.type === "chunk" && h.sourceId ? pick.get(h.sourceId) : undefined;
     if (!entry) { out.push(h); continue; }
-    if (!access.has(entry.originalId)) access.set(entry.originalId, sourceVisibleViaEntry(app, userId, entry.originalId, entry.spaceId));
+    if (!access.has(entry.originalId)) access.set(entry.originalId, await sourceVisibleViaEntry(app, userId, entry.originalId, entry.spaceId));
     const v = access.get(entry.originalId)!;
     if (v === false) continue;
     const { notes: _notes, attention: _attention, ...rest } = h;

@@ -39,8 +39,8 @@ export type ContextHome<K extends ContextKind> = Home[typeof contextLevels[K][nu
 
 /** A space id, including one that looks like a personal id, is never a user id.
  * The stored owner is authoritative. A worktree is a checkout, not a team. */
-export function spaceHome(app: App, id: string) {
-  const s = one<{ kind: SpaceKind; owner_id: string; parent_id: string | null }>(
+export async function spaceHome(app: App, id: string) {
+  const s = await one<{ kind: SpaceKind; owner_id: string; parent_id: string | null }>(
     app.db, "select kind,owner_id,parent_id from spaces where id=?", id);
   if (!s || s.kind === "worktree") return null;
   if (s.kind === "personal") return { level: "personal", userId: s.owner_id } as const;
@@ -49,8 +49,8 @@ export function spaceHome(app: App, id: string) {
 
 /** Only a declared level can be the home of a new copy. A missing or
  * unsupported location must never silently promote the copy to the library. */
-export function spaceContext<K extends ContextKind>(app: App, kind: K, spaceId: string) {
-  const home = spaceHome(app, spaceId);
+export async function spaceContext<K extends ContextKind>(app: App, kind: K, spaceId: string) {
+  const home = await spaceHome(app, spaceId);
   const allowed: readonly ContextLevel[] = contextLevels[kind];
   if (!home || !allowed.includes(home.level)) return null;
   return home as ContextHome<K> & typeof home;
@@ -58,9 +58,9 @@ export function spaceContext<K extends ContextKind>(app: App, kind: K, spaceId: 
 
 /** A personal summary uses the user's own space and shared work, even on a single-admin
  * installation where that person can open other people's personal spaces for maintenance. */
-export function personalContextSpaces(app: App, userId: string) {
-  const ids = all<{ id: string }>(app.db, "select id from spaces where kind <> 'personal' or owner_id = ?", userId).map(s => s.id);
-  return scopeFor(app, userId, ids) ?? ids;
+export async function personalContextSpaces(app: App, userId: string) {
+  const ids = (await all<{ id: string }>(app.db, "select id from spaces where kind <> 'personal' or owner_id = ?", userId)).map(s => s.id);
+  return await scopeFor(app, userId, ids) ?? ids;
 }
 
 /** Same attribution as ownerMoves: synthetic instructions, wakes and other speakers are not
@@ -71,7 +71,7 @@ export const OWNER_WORDS = `m.role='user' and coalesce(json_extract(m.meta,'$.us
   and json_extract(m.meta,'$.fromAsk') is null and json_extract(m.meta,'$.submission') is null`;
 
 /** Only the speaker's own words may authorize an edit or count as their correction. */
-export function conversationUserMessages(app: App, userId: string, conversationId: string,
+export async function conversationUserMessages(app: App, userId: string, conversationId: string,
   pick: { id: string } | { since: string; before: string; limit: number },
 ) {
   const at = "id" in pick ? "m.id=?" : "m.created_at>=? and m.created_at<?";
@@ -82,7 +82,7 @@ export function conversationUserMessages(app: App, userId: string, conversationI
     userId, conversationId, ...args);
 }
 
-export function recentUserMessages(app: App, userId: string, since: string, limit: number) {
+export async function recentUserMessages(app: App, userId: string, since: string, limit: number) {
   return all<{ id: string; conversation_id: string; text: string; created_at: string }>(
     app.db,
     `select m.id, m.conversation_id, m.text, m.created_at from messages m join conversations c on c.id=m.conversation_id

@@ -8,7 +8,7 @@ import { getRun } from "../../../../kernel/agent/runs/read.ts";
 import { isOwner, requirePerm } from "../../../../kernel/identity/permissions.ts";
 import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { ownTurn } from "../../../../kernel/tools/turn.ts";
-import { one } from "../../../../core/db.ts";
+import { one, dbTurn } from "../../../../core/db.ts";
 import { HttpError } from "../../../../core/util.ts";
 import { asLarkUser, canActOnLark } from "../auth/lark-user.ts";
 import { held } from "../../../../kernel/tools/approval.ts";
@@ -36,8 +36,8 @@ export function normalizedInvites(resolved: ResolvedInvite[], reason: string) {
  * not add, the rest goes on to the owner's card as before.
  */
 export async function inviteHere(ctx: ToolContext, resolved: ResolvedInvite[]): Promise<{ text: string; rest: ResolvedInvite[] } | string | null> {
-  const chat = runGroupChat(ctx);
-  if (!chat || !ownTurn(ctx)) return null;
+  const chat = await runGroupChat(ctx);
+  if (!chat || !await ownTurn(ctx)) return null;
   if (!resolved.every((r) => r.chatId === chat && r.people.length && !r.bots.length)) return null;
   const inv = await import("../identity/lark-invite.ts");
   const outcomes = await inv.runInvites(ctx.app, resolved, { runId: ctx.runId, bot: ctx.larkBot, ownerIdentity: false, requestedBy: ctx.userId });
@@ -48,9 +48,9 @@ export async function inviteHere(ctx: ToolContext, resolved: ResolvedInvite[]): 
 }
 
 /** The Feishu group this run's conversation is in, when the run may post there. */
-function runGroupChat(ctx: ToolContext): string | null {
+async function runGroupChat(ctx: ToolContext): Promise<string | null> {
   if (!ctx.runId || ctx.larkChats === undefined) return null;
-  const row = one<{ channel: string; external_id: string | null; settings: string }>(ctx.app.db,
+  const row = await one<{ channel: string; external_id: string | null; settings: string }>(ctx.app.db,
     "select c.channel, c.external_id, c.settings from runs r join conversations c on c.id = json_extract(r.input, '$.conversationId') where r.id = ?", ctx.runId);
   if (!row || !(row.channel === "lark" || row.channel.startsWith("lark:")) || !JSON.parse(row.settings || "{}").group) return null;
   const chat = (row.external_id ?? "").split("#")[0];
@@ -77,9 +77,9 @@ export async function memberInvite(ctx: ToolContext, a: InviteArgs) {
 
 /** Whether the member is in each chat, by their own Feishu login; false when they have none or it cannot tell. */
 async function memberInGroups(ctx: ToolContext, chats: string[]): Promise<boolean[]> {
-  if (!canActOnLark(ctx.app, ctx.userId)) return chats.map(() => false);
+  if (!await canActOnLark(ctx.app, ctx.userId)) return chats.map(() => false);
   return asLarkUser(ctx.app, ctx.userId, () =>
-    Promise.all(chats.map(async (id) => {
+    Promise.all(chats.map(async (id) => dbTurn(async () => {
       if (!/^oc_[\w-]+$/.test(id)) return false;
       try {
         const m = await (await import("../lark-cli.ts")).larkCli(["api", "GET", `/open-apis/im/v1/chats/${id}/members/is_in_chat`, "--as", "user"], 60_000);
@@ -87,7 +87,7 @@ async function memberInGroups(ctx: ToolContext, chats: string[]): Promise<boolea
       } catch {
         return false;
       }
-    })), ctx.runId);
+    }))), ctx.runId);
 }
 
 /**
@@ -100,7 +100,7 @@ async function memberInviteAsMember(ctx: ToolContext, a: InviteArgs) {
   const requester = ctx.userId;
   let resolved = await inv.resolveInvites(ctx.app, a.invites, a.bots_seen_in ?? []);
   const hasPeople = resolved.some((r) => r.people.length > 0);
-  const direct = (ctx.approved && ctx.approvedBy === requester) || (!hasPeople && !larkConfig(ctx.app).invite.botApproval && ownTurn(ctx));
+  const direct = (ctx.approved && ctx.approvedBy === requester) || (!hasPeople && !larkConfig(ctx.app).invite.botApproval && await ownTurn(ctx));
   if (direct) {
     const outcomes = await inv.runInvites(ctx.app, resolved, { runId: ctx.runId, approved: !!ctx.approved, bot: ctx.larkBot, requestedBy: requester, as: requester });
     return inv.describeOutcomes(outcomes);
@@ -113,7 +113,7 @@ async function memberInviteAsMember(ctx: ToolContext, a: InviteArgs) {
     resolved = here.rest;
   }
   const normalized = normalizedInvites(resolved, a.reason);
-  const pending = one<{ id: string }>(ctx.app.db, "select id from asks where user_id = ? and tool = 'lark_invite' and status = 'pending' and args = ? order by created_at desc limit 1", requester, JSON.stringify(normalized));
+  const pending = await one<{ id: string }>(ctx.app.db, "select id from asks where user_id = ? and tool = 'lark_invite' and status = 'pending' and args = ? order by created_at desc limit 1", requester, JSON.stringify(normalized));
   if (pending) return `${prefix}同样的拉人请求正在等对方批准（${pending.id}），用 wait_answer 等结果，不要重复申请。`;
   const question = inv.inviteQuestion(resolved, a.reason, "");
   if (Buffer.byteLength(question) > 20_000) throw new HttpError(400, "这次的名单太长，审批卡片放不下：分几次调用");
@@ -139,9 +139,9 @@ async function memberInviteAsOwner(ctx: ToolContext, a: InviteArgs) {
     resolved = here.rest;
   }
   const normalized = normalizedInvites(resolved, a.reason);
-  const pending = one<{ id: string }>(ctx.app.db, "select id from asks where user_id = ? and tool = 'lark_invite' and status = 'pending' and args = ? and json_extract(context, '$.askedBy') = ? order by created_at desc limit 1", OWNER, JSON.stringify(normalized), requester);
+  const pending = await one<{ id: string }>(ctx.app.db, "select id from asks where user_id = ? and tool = 'lark_invite' and status = 'pending' and args = ? and json_extract(context, '$.askedBy') = ? order by created_at desc limit 1", OWNER, JSON.stringify(normalized), requester);
   if (pending) return `${prefix}同样的拉人请求正在等本人批准（${pending.id}），用 wait_answer 等结果，不要重复申请。`;
-  const question = inv.inviteQuestion(resolved, a.reason, userName(ctx.app, requester));
+  const question = inv.inviteQuestion(resolved, a.reason, await userName(ctx.app, requester));
   if (Buffer.byteLength(question) > 20_000) throw new HttpError(400, "这次的名单太长，审批卡片放不下：分几次调用");
   const r = await held(ctx, "lark_invite", normalized, question, undefined, undefined, OWNER);
   if (r.isError) throw new HttpError(403, `${prefix}${r.text}`);
@@ -174,14 +174,14 @@ export function registerLarkChatCreateTool() {
       const requester = ctx.userId;
       const bot = ctx.larkBot || "main";
       const inv = await import("../identity/lark-invite.ts");
-      const quick = ctx.runId && bot === "main" ? getRun(ctx.app, ctx.runId).input.larkQuickCreate as QuickCreate | undefined : undefined;
+      const quick = ctx.runId && bot === "main" ? (await getRun(ctx.app, ctx.runId)).input.larkQuickCreate as QuickCreate | undefined : undefined;
       const shortcut = quick?.requester === requester;
       if (!shortcut && !a.people.length) throw new HttpError(400, "请指定要加入新群的人");
       const people = shortcut && quick.peer ? [...new Set([quick.peer.openId, ...a.people])] : a.people;
       if (people.length > 49) throw new HttpError(400, "加上私聊对方，最多邀请 49 人");
-      const memberApp = shortcut && !isOwner(ctx.app, requester);
-      if (memberApp && people.length) requirePerm(ctx.app, requester, "connector.use");
-      const directoryUser = shortcut ? requester : hostAccount(ctx.app).userId;
+      const memberApp = shortcut && !await isOwner(ctx.app, requester);
+      if (memberApp && people.length) await requirePerm(ctx.app, requester, "connector.use");
+      const directoryUser = shortcut ? requester : (await hostAccount(ctx.app)).userId;
       const resolved = await asLarkUser(ctx.app, directoryUser, () =>
         inv.resolveNewChat(ctx.app, { name: a.name, description: a.description, people, bots: a.bots }, requester, bot, memberApp ? "main" : "cli"), ctx.runId);
       if (shortcut) {
@@ -197,8 +197,8 @@ export function registerLarkChatCreateTool() {
         ...(a.message && { message: a.message }),
         reason: a.reason,
       };
-      if (!ownTurn(ctx)) {
-        const pending = one<{ id: string }>(ctx.app.db, "select id from asks where user_id = ? and tool = 'lark_chat_create' and status = 'pending' and args = ? order by created_at desc limit 1", requester, JSON.stringify(normalized));
+      if (!await ownTurn(ctx)) {
+        const pending = await one<{ id: string }>(ctx.app.db, "select id from asks where user_id = ? and tool = 'lark_chat_create' and status = 'pending' and args = ? order by created_at desc limit 1", requester, JSON.stringify(normalized));
         if (pending) return `同样的建群请求正在等批准（${pending.id}），用 wait_answer 等结果，不要重复申请。`;
         const question = inv.newChatQuestion(resolved, a.reason, a.message);
         if (Buffer.byteLength(question) > 20_000) throw new HttpError(400, "名单太长，审批卡片放不下：减少人数");

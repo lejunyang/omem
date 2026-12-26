@@ -12,19 +12,19 @@ const drawable = await import("../../../src/kernel/charts/render.ts").then(async
   const { layoutPicture } = await import("../../../src/kernel/charts/spec.ts"), { chartTheme } = await import("../../../src/kernel/charts/theme.ts"), { sample } = await import("../../../scripts/chart-samples.ts");
   return toPng(layoutPicture(chartTheme("lark"), sample("message"))).then(() => true, () => false);
 });
-const ctx = (app: ReturnType<typeof testApp>, runId: string | null) => ({ app, runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" as const, userId: "owner" });
+const ctx = (app: Awaited<ReturnType<typeof testApp>>, runId: string | null) => ({ app, runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" as const, userId: "owner" });
 const picture = { title: "本周工单 12 单，比上周少 9 单", charts: [{ kind: "columns", labels: ["2026-03-06", "2026-03-13", "2026-03-20"], series: [{ name: "工单", values: [18, 21, 12] }], highlight: "2026-03-20" }] };
 
 describe("make_chart", () => {
   it.runIf(drawable)("draws at three times the width of its place, in the style set for it, and keeps the PNG on the run", async () => {
-    const app = testApp(), r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "周报" });
+    const app = await testApp(), r = await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "周报" });
     const out = await callTool(ctx(app, r.id), "make_chart", { ...picture, place: "document" });
     expect(out.isError, out.text).toBe(false);
     expect(out.text).toContain("报刊，2880×");
     const [art] = await listArtifacts(app, r.id), url = /地址：(\/api\/artifacts\/([^/]+)\/(chart-[0-9a-f]+\.png))/.exec(out.text)!;
     expect(art).toMatchObject({ caption: picture.title });
     expect(out.text).toContain(`<img path="@${url[1]}" />`);
-    const file = artifactFile(app, url[2], url[3])!.file;
+    const file = (await artifactFile(app, url[2], url[3]))!.file;
     expect(await sharp(readFileSync(file)).metadata()).toMatchObject({ format: "png", width: 2880 });
 
     // A message takes the other style; the call's own style and colour go before both.
@@ -37,7 +37,7 @@ describe("make_chart", () => {
   });
 
   it.runIf(drawable)("reads the numbers from a file a script wrote; what the call says goes before it", async () => {
-    const app = testApp(), r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "周报" });
+    const app = await testApp(), r = await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "周报" });
     const dir = join(app.home, "chart-data");
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "weekly.json"), `\uFEFF${JSON.stringify({ ...picture, place: "document_half" })}`);
@@ -60,7 +60,7 @@ describe("make_chart", () => {
   });
 
   it("says what to change instead of drawing something wrong", async () => {
-    const app = testApp(), r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "周报" });
+    const app = await testApp(), r = await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "周报" });
     const wrong = await callTool(ctx(app, r.id), "make_chart", { ...picture, charts: [{ ...picture.charts[0], highlight: "2026-04-01" }] });
     expect(wrong).toMatchObject({ isError: true });
     expect(wrong.text).toContain("2026-04-01");

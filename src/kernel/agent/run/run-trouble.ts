@@ -1,7 +1,8 @@
+import { seqFilter, seqMap } from "../../../core/seq.ts";
 import { recordIncident } from "../../base/diagnostics/incidents.ts";
 import { troubleSignature } from "../../base/diagnostics/incident-text.ts";
 import type { App } from "../../../core/app.ts";
-import { all, one } from "../../../core/db.ts";
+import { all, one, dbEvent } from "../../../core/db.ts";
 import { notifyRecurring } from "../../asks/notify.ts";
 import { userName } from "../../../core/users.ts";
 import { canReadRun } from "../../identity/permissions.ts";
@@ -128,12 +129,12 @@ function steps(line: string) {
 }
 
 /** The run got past it: the same step worked later, or (an error starting the agent) another attempt finished the run. */
-function recovered(app: App, o: Occurrence, status: string | undefined) {
+async function recovered(app: App, o: Occurrence, status: string | undefined) {
   if (!HELD.has(o.trouble.area)) return false;
   if (!o.trouble.step) return status === "done";
   const failed = steps(o.trouble.step);
   if (!failed.length) return false;
-  return all<{ data: string }>(app.db, "select data from run_events where run_id = ? and type = 'tool' and at >= ? order by seq", o.runId, new Date(o.at).toISOString()).some(row => {
+  return (await all<{ data: string }>(app.db, "select data from run_events where run_id = ? and type = 'tool' and at >= ? order by seq", o.runId, new Date(o.at).toISOString())).some(row => {
     const e = JSON.parse(row.data) as { status?: string; title?: unknown };
     if (e.status !== "completed" || typeof e.title !== "string") return false;
     const later = steps(e.title);
@@ -141,26 +142,26 @@ function recovered(app: App, o: Occurrence, status: string | undefined) {
   });
 }
 
-function flush(app: App, p: Pending, now = false) {
+async function flush(app: App, p: Pending, now = false) {
   p.timer = undefined;
   // One the run got past by itself stays in the incidents and is not sent.
   const due: Occurrence[] = [], waiting: Occurrence[] = [];
   for (const o of p.fresh) {
-    const status = one<{ status: string }>(app.db, "select status from runs where id = ?", o.runId)?.status;
-    if (recovered(app, o, status)) continue;
+    const status = (await one<{ status: string }>(app.db, "select status from runs where id = ?", o.runId))?.status;
+    if (await recovered(app, o, status)) continue;
     (!now && HELD.has(o.trouble.area) && status === "running" && Date.now() - o.at < HOLD_MS ? waiting : due).push(o);
   }
   p.fresh = waiting;
   if (waiting.length) arm(app, p, FIRST_MS);
   if (!due.length) return;
-  const recipient = hostAccount(app).userId;
+  const recipient = (await hostAccount(app)).userId;
   // A batch can span accounts and the owner may have lost access while the timer was running.
-  const visible = due.filter(r => canReadRun(app, recipient, r.runId));
+  const visible = await seqFilter(due, r => canReadRun(app, recipient, r.runId));
   const latest = visible.at(-1);
   if (!latest) return;
   const { trouble } = latest;
   const preflight = trouble.area === "sandbox-minimal" || trouble.area === "sandbox-check";
-  const users = [...new Set(visible.map(r => r.userId))].map(u => u ? userName(app, u) : "后台");
+  const users = await seqMap([...new Set(visible.map(r => r.userId))], async u => u ? await userName(app, u) : "后台");
   const body = [
     trouble.hint ?? HINTS[trouble.area],
     preflight ? trouble.line : `报错：${trouble.line}`,
@@ -168,48 +169,48 @@ function flush(app: App, p: Pending, now = false) {
     `涉及：${users.join("、")}；最近的运行：${visible.slice(-5).map(r => `#/runs/${r.runId}`).join("  ")}`,
   ].filter(Boolean).join("\n");
   const title = TITLES[trouble.area];
-  notifyRecurring(app, "run-trouble:" + trouble.signature,
+  await notifyRecurring(app, "run-trouble:" + trouble.signature,
     { userId: recipient, title, body, link: `#/runs/${latest.runId}`, urgency: trouble.area === "backend-sandbox" || preflight ? "later" : "normal", tone: "warning" },
     { hours: 24, again: ({ times, since }) => ({ title: `${title}（${since.slice(5, 16).replace("T", " ")} 起第 ${times} 次通知）` }) });
   p.sentAt = Date.now();
 }
 
 function arm(app: App, p: Pending, wait: number) {
-  p.timer = setTimeout(() => { try { flush(app, p); } catch (e) { console.warn("[omem] 运行问题通知失败", e); } }, wait);
+  p.timer = setTimeout(() => dbEvent(async () => { try { await flush(app, p); } catch (e) { console.warn("[omem] 运行问题通知失败", e); } }), wait);
   p.timer.unref();
 }
 
 /** Tell the owner, folding the same problem across runs: once per run, the first within a minute, then at most every ten. */
-export function reportTrouble(app: App, runId: string, trouble: Trouble) {
+export async function reportTrouble(app: App, runId: string, trouble: Trouble) {
   let byKey = pending.get(app);
   if (!byKey) pending.set(app, (byKey = new Map()));
   let p = byKey.get(trouble.signature);
   if (!p) byKey.set(trouble.signature, (p = { runs: [], fresh: [], sentAt: 0 }));
   if (p.runs.some(r => r.runId === runId)) return;
-  recordIncident(app, { area: trouble.area.includes("sandbox") ? "sandbox" : "command", code: trouble.area,
-    severity: trouble.area === "sandbox-minimal" || trouble.area === "sandbox-check" ? "warn" : "error",
-    message: trouble.line, fingerprint: trouble.signature, runId, detail: { command: trouble.command } });
-  const userId = one<{ user_id: string | null }>(app.db, "select user_id from runs where id = ?", runId)?.user_id ?? null;
-  const seen = { runId, trouble, userId, at: Date.now() };
+  const seen: Occurrence = { runId, trouble, userId: null, at: Date.now() };
   p.runs.push(seen);
   p.fresh.push(seen);
   if (p.runs.length > 20) p.runs.shift();
   if (p.fresh.length > 20) p.fresh.shift();
+  await recordIncident(app, { area: trouble.area.includes("sandbox") ? "sandbox" : "command", code: trouble.area,
+    severity: trouble.area === "sandbox-minimal" || trouble.area === "sandbox-check" ? "warn" : "error",
+    message: trouble.line, fingerprint: trouble.signature, runId, detail: { command: trouble.command } });
+  seen.userId = (await one<{ user_id: string | null }>(app.db, "select user_id from runs where id = ?", runId))?.user_id ?? null;
   if (p.timer) return;
   arm(app, p, Math.max(FIRST_MS, p.sentAt + UPDATE_MS - Date.now()));
 }
 
 /** Called for every run event written (runs.ts addRunEvent); cheap unless a line matches. */
-export function noteRunEvent(app: App, runId: string, type: string, data: unknown) {
+export async function noteRunEvent(app: App, runId: string, type: string, data: unknown) {
   if (type !== "tool" && type !== "status") return;
   const trouble = sandboxTrouble(runId, type, data);
-  if (trouble) reportTrouble(app, runId, trouble);
+  if (trouble) await reportTrouble(app, runId, trouble);
 }
 
 /** Send what is waiting now (tests, shutdown). */
-export function flushTroubles(app: App) {
+export async function flushTroubles(app: App) {
   for (const p of pending.get(app)?.values() ?? []) {
     if (p.timer) clearTimeout(p.timer);
-    flush(app, p, true);
+    await flush(app, p, true);
   }
 }

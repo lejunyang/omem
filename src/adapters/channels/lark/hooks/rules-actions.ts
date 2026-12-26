@@ -9,10 +9,10 @@ import { captureChatNow } from "../lark-personal.ts";
 import { watchChat } from "../messages/lark-watch.ts";
 
 /** 现有规则入口只为本机账号执行；个人登录和会议确认也都属于这个账号。 */
-function asRuleAccount<T>(app: App, identity: RuleChannelIdentity, fn: () => T): T {
-  requireHostAccount(app, identity.userId);
-  requireHostAccount(app, identity.loginUserId);
-  requireHostAccount(app, identity.decisionUserId);
+async function asRuleAccount<T>(app: App, identity: RuleChannelIdentity, fn: () => T | Promise<T>): Promise<T> {
+  await requireHostAccount(app, identity.userId);
+  await requireHostAccount(app, identity.loginUserId);
+  await requireHostAccount(app, identity.decisionUserId);
   return asLarkUser(app, identity.loginUserId, fn);
 }
 

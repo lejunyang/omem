@@ -9,9 +9,9 @@ export type HookResponder = (req: PluginHookRequest, state: PluginHookAcceptStat
 
 const transportHeaders = new Set(["connection", "content-encoding", "content-length", "keep-alive", "trailer", "transfer-encoding", "upgrade"]);
 
-export function runHookAccept(accept: PluginHookAccept, req: PluginHookRequest, state: PluginHookAcceptState): Response {
+export async function runHookAccept(accept: PluginHookAccept, req: PluginHookRequest, state: PluginHookAcceptState): Promise<Response> {
   const started = performance.now();
-  const response = accept(req, state);
+  const response = await accept(req, state);
   if (isPromise(response)) {
     void response.catch(() => {});
     throw new Error("回调 accept 必须同步返回");

@@ -5,9 +5,9 @@ import { extensions } from "../modules/extension-points.ts";
 export type MessageFeedback = { channel: string; messageId: string; what: "disliked" | "recalled"; by: string | null };
 
 declare module "../modules/extension-points.ts" {
-  interface ExtensionPoints { messageFeedback: (app: App, feedback: MessageFeedback) => void }
+  interface ExtensionPoints { messageFeedback: (app: App, feedback: MessageFeedback) => unknown }
 }
 
-export function messageFeedback(app: App, feedback: MessageFeedback) {
-  for (const heard of extensions("messageFeedback")) heard(app, feedback);
+export async function messageFeedback(app: App, feedback: MessageFeedback) {
+  for (const heard of extensions("messageFeedback")) await heard(app, feedback);
 }

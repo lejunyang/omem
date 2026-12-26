@@ -18,35 +18,35 @@ type Ctx = Pick<RunContext, "app" | "run" | "event" | "signal">;
 type Rewrite = (prompt: string, signal: AbortSignal) => Promise<string>;
 
 /** 这次的回答要不要查；Agent 选择不说的没有回答。 */
-export const answerPick = (ctx: Ctx) => quietSet(ctx.app, ctx.run.id) ? null : pickFor(ctx.app, ctx.run.id, ANSWER);
+export const answerPick = async (ctx: Ctx) => await quietSet(ctx.app, ctx.run.id) ? null : await pickFor(ctx.app, ctx.run.id, ANSWER);
 
 /** 返回要发出去的那一版：没有问题、只记不改、没改成的都是原来的。 */
 export async function checkAnswer(ctx: Ctx, picked: Picked, answer: string, rewrite: Rewrite): Promise<string> {
   const { app, run: { id } } = ctx, at = now(), found = await review(app, answer, picked, id);
   if (!found) return answer;
   const { problems, answers } = found;
-  const back = problems.length > 0 && picked.mode === "revise" && returnedCount(app, id) < MAX_RETURNS;
+  const back = problems.length > 0 && picked.mode === "revise" && await returnedCount(app, id) < MAX_RETURNS;
   // 改完才记：中途重启的话，下一次启动从头再来。
-  const record = (outcome: "passed" | "noted" | "returned") => ({ at, id: addCheck(app, {
+  const record = async (outcome: "passed" | "noted" | "returned") => ({ at, id: await addCheck(app, {
     run_id: id, at, output: ANSWER.output, target: "", template: picked.template.id, audience: picked.audience?.id, mode: picked.mode, text: answer, problems, answers, outcome,
   }) });
   if (!back) {
-    record(problems.length ? "noted" : "passed");
+    await record(problems.length ? "noted" : "passed");
     return answer;
   }
   ctx.event("status", { text: `回答先不发，退回改一次写法：${problems.map(p => p.text).join("；")}` });
   const revised = await inTime(ctx, signal => rewrite(rewriteNote(problems), signal));
-  const extra = extraFacts(app, [id], answer, revised), quiet = quietSet(app, id);
+  const extra = await extraFacts(app, [id], answer, revised), quiet = await quietSet(app, id);
   const after = revised ? await review(app, revised, picked, id) : null;
-  const check = record("returned");
-  if (revised) noteRevised(app, check.id, revised, [...after?.problems ?? [], ...factsProblem(extra)]);
+  const check = await record("returned");
+  if (revised) await noteRevised(app, check.id, revised, [...after?.problems ?? [], ...factsProblem(extra)]);
   if (quiet) {
-    settleCheck(app, check, "dropped");
+    await settleCheck(app, check, "dropped");
     return revised || answer;
   }
   const use = !!revised && !extra.length;
   if (extra.length) ctx.event("status", { text: `改后的多出了原来没有、也没查到过的内容（${extra.join("、")}），用原来的` });
-  settleCheck(app, check, use ? "revised" : "original");
+  await settleCheck(app, check, use ? "revised" : "original");
   return use ? revised : answer;
 }
 

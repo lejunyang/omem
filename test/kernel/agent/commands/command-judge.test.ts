@@ -10,18 +10,18 @@ import { acpPermission } from "../../../../src/kernel/agent/acp/acp-permission.t
 import { testApp } from "../../../helpers.ts";
 
 it("插件判定在用户规则之后，覆盖 ACP、离线垫片、按对象审批及判定失败", async () => {
-  const app = testApp();
-  const runId = createRun(app, { userId: "owner", kind: "code", title: "判定验证" }).id;
+  const app = await testApp();
+  const runId = (await createRun(app, { userId: "owner", kind: "code", title: "判定验证" })).id;
   app.db.prepare("update runs set status='running' where id=?").run(runId);
   const ctx = { app, runId, userId: "owner", commandTurn: "turn", actor: "agent" as const, spaces: [], tools: null, spaceId: "" };
   const name = "sample";
   const call = (op: string, arg: string) => commandGate(app, ctx, { command: name, args: [op, arg], cwd: app.home });
   const judge = vi.fn<NonNullable<CredentialCommand["judge"]>>(c => ({ action: "approve", key: c.argv[0], approver: "caller", reason: "写入对象" }));
-  const drop = registerCredential("fixture", { id: "account", name: "示例", login: async () => ({ user: "sample" }), provides: { commands: [{ name, judge }] } });
+  const drop = await registerCredential("fixture", { id: "account", name: "示例", login: async () => ({ user: "sample" }), provides: { commands: [{ name, judge }] } });
   async function pending() {
-    const ask = () => listAsks(app, { status: "pending" })[0];
-    await vi.waitFor(() => expect(ask()).toBeDefined(), { timeout: 5000 });
-    return ask()!;
+    const ask = async () => (await listAsks(app, { status: "pending" }))[0];
+    await vi.waitFor(async () => expect(await ask()).toBeDefined(), { timeout: 5000 });
+    return (await ask())!;
   }
   try {
     commandGateDir(app);
@@ -69,16 +69,16 @@ it("插件判定在用户规则之后，覆盖 ACP、离线垫片、按对象审
 }, 20000);
 
 it("回答不是 omem 用户的同事时，插件命令等本人批准（开了本人登录兜底的只读调用直接跑），插件拒绝的照样拒绝", async () => {
-  const app = testApp();
-  const runId = createRun(app, { userId: "owner", kind: "ask", title: "同事提问" }).id;
+  const app = await testApp();
+  const runId = (await createRun(app, { userId: "owner", kind: "ask", title: "同事提问" })).id;
   app.db.prepare("update runs set status='running', trigger=? where id=?").run(JSON.stringify({ via: "chat", by: { key: "lark:ou_x", name: "小王" } }), runId);
   const ctx = { app, runId, userId: "owner", commandHomeUser: null, commandTurn: "turn", actor: "agent" as const, role: "assistant", spaces: [], tools: null, spaceId: "" };
   const name = "sample";
   const judge = vi.fn<NonNullable<CredentialCommand["judge"]>>(() => ({ action: "log" }));
-  const drop = registerCredential("fixture", { id: "account", name: "示例", login: async () => ({ user: "sample" }), provides: { commands: [{ name, judge }] } });
+  const drop = await registerCredential("fixture", { id: "account", name: "示例", login: async () => ({ user: "sample" }), provides: { commands: [{ name, judge }] } });
   const pending = async () => {
-    await vi.waitFor(() => expect(listAsks(app, { status: "pending" })[0]).toBeDefined(), { timeout: 5000 });
-    return listAsks(app, { status: "pending" })[0]!;
+    await vi.waitFor(async () => expect((await listAsks(app, { status: "pending" }))[0]).toBeDefined(), { timeout: 5000 });
+    return (await listAsks(app, { status: "pending" }))[0]!;
   };
   try {
     // The owner's own turn: a read the plugin lets through runs without a card.
@@ -105,7 +105,7 @@ it("回答不是 omem 用户的同事时，插件命令等本人批准（开了�
     expect((await write).decision).toBe("deny");
     judge.mockReturnValue({ action: "deny" });
     expect((await commandGate(app, ctx, { command: name, args: ["drop", "a"], cwd: app.home })).decision).toBe("deny");
-    expect(listAsks(app, { status: "pending" })).toHaveLength(0);
+    expect(await listAsks(app, { status: "pending" })).toHaveLength(0);
     // "这次运行里的同类操作": later calls of this run pass without a card; a write the plugin holds still asks.
     judge.mockReturnValue({ action: "log" });
     const first = commandGate(app, ctx, { command: name, args: ["get", "b"], cwd: app.home });
@@ -120,26 +120,26 @@ it("回答不是 omem 用户的同事时，插件命令等本人批准（开了�
 }, 20000);
 
 it("开了本人登录兜底时，替同事跑的只读调用不发卡片、留审计；不是只读的和插件要批准的照旧问本人", async () => {
-  const app = testApp();
+  const app = await testApp();
   app.config.credentials = { ...app.config.credentials, lending: "auto", ownerFallback: true };
-  const runId = createRun(app, { userId: "owner", kind: "ask", title: "同事提问" }).id;
+  const runId = (await createRun(app, { userId: "owner", kind: "ask", title: "同事提问" })).id;
   app.db.prepare("update runs set status='running', trigger=? where id=?").run(JSON.stringify({ via: "chat", by: { key: "lark:ou_x", name: "小王" } }), runId);
   const ctx = { app, runId, userId: "owner", commandHomeUser: null, commandTurn: "turn", actor: "agent" as const, role: "assistant", spaces: [], tools: null, spaceId: "" };
   const name = "sample";
   const judge = vi.fn<NonNullable<CredentialCommand["judge"]>>(() => null);
   const readOnlyCall = vi.fn<NonNullable<CredentialCommand["readOnlyCall"]>>(call => call.argv[0] === "lookup");
-  const drop = registerCredential("fixture", { id: "account", name: "示例", login: async () => ({ user: "sample" }),
+  const drop = await registerCredential("fixture", { id: "account", name: "示例", login: async () => ({ user: "sample" }),
     provides: { commands: [{ name, judge, readOnlyCall, readOnly: [{ subcommand: ["get"] }] }] } });
   const pending = async () => {
-    await vi.waitFor(() => expect(listAsks(app, { status: "pending" })[0]).toBeDefined(), { timeout: 5000 });
-    return listAsks(app, { status: "pending" })[0]!;
+    await vi.waitFor(async () => expect((await listAsks(app, { status: "pending" }))[0]).toBeDefined(), { timeout: 5000 });
+    return (await listAsks(app, { status: "pending" }))[0]!;
   };
   const audits = () => app.db.prepare("select detail from audit_events where action='credentials.command'").all() as { detail: string }[];
   try {
     // A declared read and a read the plugin recognizes at call time, whatever options follow.
     expect((await commandGate(app, ctx, { command: name, args: ["get", "a", "--with-desc"], cwd: app.home })).decision).toBe("allow");
     expect((await commandGate(app, ctx, { command: name, args: ["lookup", "--keyword", "a"], cwd: app.home })).decision).toBe("allow");
-    expect(listAsks(app, { status: "pending" })).toHaveLength(0);
+    expect(await listAsks(app, { status: "pending" })).toHaveLength(0);
     expect(audits()).toHaveLength(2);
     expect(JSON.parse(audits()[0]!.detail)).toMatchObject({ runId, holder: "owner", asker: "小王" });
     expect(JSON.stringify(app.db.prepare("select data from run_events where run_id=?").all(runId))).toContain("替群里的同事 小王 运行只读命令");

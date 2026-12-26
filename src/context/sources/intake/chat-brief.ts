@@ -51,26 +51,26 @@ function citedRange(findings: Finding[], sourceId: string): { from: number; to: 
  * One chat source: its profile (once per chat), the findings of the kinds asked for (newest first),
  * and the lines left to the original. Empty when the reader may not see the source.
  */
-function sourceBlock(app: App, id: string, reader: Reader, kinds: readonly FindingKind[] | null, profiled: Set<string>): string {
+async function sourceBlock(app: App, id: string, reader: Reader, kinds: readonly FindingKind[] | null, profiled: Set<string>): Promise<string> {
   let s;
-  try { s = getSource(app, id); } catch { return ""; }
-  if (s.deletedAt || !refsVisible(app, reader.userId, [`src:${s.id}`], reader.scope)) return "";
+  try { s = await getSource(app, id); } catch { return ""; }
+  if (s.deletedAt || !await refsVisible(app, reader.userId, [`src:${s.id}`], reader.scope)) return "";
   const chat = chatIdOf(s);
-  const lines = sourceLineCount(app, s.id);
+  const lines = await sourceLineCount(app, s.id);
   const parts: string[] = [];
   if (chat && !profiled.has(chat)) {
     profiled.add(chat);
     // Worded as every run is told about a chat (sources/run-context.ts).
-    const facts = chatFactLines(app, chat, reader, LIMITS.facts);
+    const facts = await chatFactLines(app, chat, reader, LIMITS.facts);
     if (facts.length) parts.push(`群画像：\n${facts.join("\n")}`);
   } else if (chat) parts.push("群画像见上面同一个群的材料");
-  const all_ = listFindings(app, reader.userId, { source: s.id, limit: 200, scope: reader.scope });
+  const all_ = await listFindings(app, reader.userId, { source: s.id, limit: 200, scope: reader.scope });
   const shown = (kinds ? all_.filter((f) => kinds.includes(f.kind)) : all_).slice(0, LIMITS.findings);
   if (shown.length) parts.push(`整理结果（新的在前）：\n${shown.map((f) => `- ${findingLine(f)}`).join("\n")}`);
   else if (all_.length) parts.push("整理结果都是事项往来（要本人做或答、本人的回复、改期），没有决定、结论或背景");
   // What 整理 actually read (finished runs), not the span its findings happen to cite: lines it read and
   // wrote nothing about held nothing to note; lines it never read are left to the original.
-  const read = ingestReadRanges(app, s.id, reader.userId).filter(([a]) => a <= lines);
+  const read = (await ingestReadRanges(app, s.id, reader.userId)).filter(([a]) => a <= lines);
   const level = s.level?.level as Level | undefined;
   const span = (r: [number, number][]) => r.map(([a, b]) => (a === b ? `${a}` : `${a}–${Math.min(b, lines)}`)).join("、");
   if (read.length) {
@@ -94,16 +94,16 @@ function sourceBlock(app: App, id: string, reader: Reader, kinds: readonly Findi
  * The block for a task: the chat sources among `sourceIds` (others are left out), each as
  * `sourceBlock` gives it, within a total size. "" when none of them is a chat the reader may see.
  */
-export function chatBrief(app: App, sourceIds: string[], reader: Reader, opts: { kinds?: readonly FindingKind[] | null; heading?: string } = {}): string {
+export async function chatBrief(app: App, sourceIds: string[], reader: Reader, opts: { kinds?: readonly FindingKind[] | null; heading?: string } = {}): Promise<string> {
   const profiled = new Set<string>();
   const blocks: string[] = [];
   let used = 0;
   let left = 0;
   for (const id of [...new Set(sourceIds)]) {
-    const s = one<{ kind: string }>(app.db, "select kind from sources where id = ?", id);
+    const s = await one<{ kind: string }>(app.db, "select kind from sources where id = ?", id);
     if (s?.kind !== "chat") continue;
     if (used >= LIMITS.total) { left++; continue; }
-    const text = sourceBlock(app, id, reader, opts.kinds === undefined ? KNOWLEDGE_KINDS : opts.kinds, profiled);
+    const text = await sourceBlock(app, id, reader, opts.kinds === undefined ? KNOWLEDGE_KINDS : opts.kinds, profiled);
     if (!text) continue;
     used += text.length;
     blocks.push(text);
@@ -119,16 +119,16 @@ export const CHAT_HEADING = "## 涉及的聊天：群画像和整理结果\n\n�
  * Chat sources of these spaces that have findings, the most recently organized first (for a plan of a
  * whole space), and how many chats there have none (organized before findings existed, skipped, not yet).
  */
-export function organizedChats(app: App, spaces: string[], limit = 8): { ids: string[]; without: number } {
+export async function organizedChats(app: App, spaces: string[], limit = 8): Promise<{ ids: string[]; without: number }> {
   if (!spaces.length) return { ids: [], without: 0 };
   const current = "f.source_id = s.id and f.superseded_at is null and f.retracted = 0";
-  const ids = all<{ id: string }>(app.db,
+  const ids = (await all<{ id: string }>(app.db,
     `select s.id from sources s where s.kind = 'chat' and s.deleted_at is null and s.space_id in (select value from json_each(?))
        and exists (select 1 from source_findings f where ${current})
-     order by (select max(f.created_at) from source_findings f where ${current}) desc limit ?`, JSON.stringify(spaces), limit).map((r) => r.id);
-  const without = one<{ n: number }>(app.db,
+     order by (select max(f.created_at) from source_findings f where ${current}) desc limit ?`, JSON.stringify(spaces), limit)).map((r) => r.id);
+  const without = (await one<{ n: number }>(app.db,
     `select count(*) n from sources s where s.kind = 'chat' and s.deleted_at is null and s.space_id in (select value from json_each(?))
-       and not exists (select 1 from source_findings f where ${current})`, JSON.stringify(spaces))!.n;
+       and not exists (select 1 from source_findings f where ${current})`, JSON.stringify(spaces)))!.n;
   return { ids, without };
 }
 
@@ -143,19 +143,19 @@ export function sourceIdsIn(...texts: (string | null | undefined)[]): string[] {
  * For grading or filing a chat source: the chat's purpose and kind (what 整理 wrote about it), and the
  * level 整理 gave this chat's sources after reading them, if it did. One line each; "" when nothing.
  */
-export function chatFacts(app: App, s: { id: string; kind: string; uri: string; meta?: Record<string, unknown> | null }, reader: Reader) {
+export async function chatFacts(app: App, s: { id: string; kind: string; uri: string; meta?: Record<string, unknown> | null }, reader: Reader) {
   const chat = chatIdOf(s);
   if (!chat) return { chat: null, facts: [] as ProfileFact[], ingestLevel: null as null | { level: Level; reason: string; sourceId: string } };
-  const facts = chatProfile(app, chat, reader.userId, reader.scope).facts.filter((f) => f.aspect === "purpose" || f.aspect === "kind" || f.aspect === "topic").slice(0, 6);
-  return { chat, facts, ingestLevel: ingestLevelOf(app, chat, s.id) };
+  const facts = (await chatProfile(app, chat, reader.userId, reader.scope)).facts.filter((f) => f.aspect === "purpose" || f.aspect === "kind" || f.aspect === "topic").slice(0, 6);
+  return { chat, facts, ingestLevel: await ingestLevelOf(app, chat, s.id) };
 }
 
 /**
  * The level an 整理 run set on this source, or else on another source of the same chat (its other
  * months): 整理 read the lines, so this is a level set from the text, with its reason.
  */
-export function ingestLevelOf(app: App, chat: string, sourceId: string): { level: Level; reason: string; sourceId: string } | null {
-  const r = one<{ id: string; attention: string | null; attention_reason: string }>(app.db,
+export async function ingestLevelOf(app: App, chat: string, sourceId: string): Promise<{ level: Level; reason: string; sourceId: string } | null> {
+  const r = await one<{ id: string; attention: string | null; attention_reason: string }>(app.db,
     `select s.id, s.attention, s.attention_reason from sources s join runs r on r.id = s.attention_run
       where (s.id = ?1 or json_extract(s.meta, '$.chatId') = ?2) and s.kind = 'chat' and s.deleted_at is null and s.attention_by = 'agent' and r.kind = 'ingest'
       order by s.id = ?1 desc, s.attention_at desc limit 1`, sourceId, chat);

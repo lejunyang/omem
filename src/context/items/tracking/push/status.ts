@@ -25,8 +25,8 @@ type Snapshot = { columns: Record<string, string[]>; says: Said[]; core: string 
 const MAX_LINES = 30, MAX_FACTS = 60;
 
 /** 团队订阅带来的单子；设成仅私下的不算。 */
-export function ticketsIn(app: App, spaceId: string, at: Date) {
-  const { rows, columns } = trackingOverview(app, spaceId, null, at.getTime()), held = privatelyHeld(app, "item", rows.map(r => r.item.id));
+export async function ticketsIn(app: App, spaceId: string, at: Date) {
+  const { rows, columns } = await trackingOverview(app, spaceId, null, at.getTime()), held = await privatelyHeld(app, "item", rows.map(r => r.item.id));
   return { columns, tickets: rows.flatMap((row): Ticket[] => { const ticket = ticketOf(row); return ticket && !held.has(row.item.id) ? [{ row, ticket }] : []; }) };
 }
 /** 有提醒的、读不到的在前。 */
@@ -38,8 +38,8 @@ const factLine = (app: App, { row, ticket }: Ticket) => {
   return [`《${plainWords(ticket.title)}》`, ticket.final ? `已经结束：${plainWords(ticket.statusLabel)}` : f.stages && `现在在${f.stages}`, f.owner && `负责人${f.owner}`, f.due, f.release, f.signals.length && `有提醒${f.signals.map(s => `「${s}」`).join("")}`, f.unread].filter(Boolean).join("，");
 };
 
-function compose(app: App, spaceId: string, at: Date, last: Post | undefined, says: Said[]) {
-  const { tickets, columns: order } = ticketsIn(app, spaceId, at), open = tickets.filter(t => !t.ticket.final), closed = tickets.filter(t => t.ticket.final);
+async function compose(app: App, spaceId: string, at: Date, last: Post | undefined, says: Said[]) {
+  const { tickets, columns: order } = await ticketsIn(app, spaceId, at), open = tickets.filter(t => !t.ticket.final), closed = tickets.filter(t => t.ticket.final);
   const columns = Object.fromEntries(open.map(t => [t.row.item.id, t.row.columns]));
   const count = new Map<string, number>();
   for (const c of Object.values(columns).flat()) count.set(c, (count.get(c) ?? 0) + 1);
@@ -54,7 +54,7 @@ function compose(app: App, spaceId: string, at: Date, last: Post | undefined, sa
     since = `和 ${dayText(app, last!.sentAt)}那次比，${parts.join("，") || "都没动"}`;
   }
   // 没定级的、清单里已经没有的都占一行。
-  const tiers = new Map(tiersOf(app, spaceId).tiers.map(t => [t.id, t])), tierOf = (t: Ticket) => tiers.get(t.row.tier?.id ?? ""), how = (t: Ticket) => tierOf(t)?.follow ?? "normal";
+  const tiers = new Map((await tiersOf(app, spaceId)).tiers.map(t => [t.id, t])), tierOf = (t: Ticket) => tiers.get(t.row.tier?.id ?? ""), how = (t: Ticket) => tierOf(t)?.follow ?? "normal";
   const line = (t: Ticket) => {
     const f = factsOf(app, t.row, t.ticket);
     return [linked(t.ticket), f.stages, f.owner, f.due, f.signals.length && `⚠ ${f.signals.join("、")}`, f.unread].filter(Boolean).join(" · ");
@@ -67,7 +67,7 @@ function compose(app: App, spaceId: string, at: Date, last: Post | undefined, sa
   const lightLabels = [...new Set(light.map(t => plainWords(tierOf(t)!.label)))].join("、"), lightFlagged = light.filter(t => t.row.signals.length).length;
   const web = webLink(app, `#/tracking/${encodeURIComponent(spaceId)}`);
   const core = [
-    [`**「${plainWords(findSpace(app, spaceId)?.name ?? spaceId)}」的需求现在到哪了**`, `共 ${open.length} 件${board ? `：${board}` : ""}`,
+    [`**「${plainWords((await findSpace(app, spaceId))?.name ?? spaceId)}」的需求现在到哪了**`, `共 ${open.length} 件${board ? `：${board}` : ""}`,
       [flagged && `有提醒的 ${flagged} 件`, unread && `读不到的 ${unread} 件`].filter(Boolean).join("，"), since].filter(Boolean).join("\n"),
     says.map(s => `- ${s.text}（${s.refs.map(r => r.link).join("、")}）`).join("\n"),
     ...open.filter(t => how(t) === "full").map(block),
@@ -79,30 +79,30 @@ function compose(app: App, spaceId: string, at: Date, last: Post | undefined, sa
   const asOf = oldest && `数据截至 ${dayOf(app, oldest) === todayIn(app, at) ? "" : `${dayText(app, oldest)} `}${clock(app, oldest)}`;
   return { open, text: [core, [asOf, /^https?:/.test(web) && `[在网页上看全部](${web})`].filter(Boolean).join(" · ")].filter(Boolean).join("\n\n"), snapshot: { columns, says, core } satisfies Snapshot };
 }
-const lastSent = (app: App, spaceId: string, at: Date) => postsSince(app, spaceId, new Date(at.getTime() - 60 * 86_400_000).toISOString()).filter(p => p.kind === "status" && p.state === "sent");
+const lastSent = async (app: App, spaceId: string, at: Date) => (await postsSince(app, spaceId, new Date(at.getTime() - 60 * 86_400_000).toISOString())).filter(p => p.kind === "status" && p.state === "sent");
 const idOf = (spaceId: string, day: string) => `tp_status_${spaceId}_${day}`;
 
 /** 到了设的那天那个点、今天还没有的，拟一条。重启错过了钟点的，当天补上。 */
 export async function statusDue(app: App, spaceId: string, at: Date) {
-  const { push: { status }, report: { chatId } } = trackingOf(app, spaceId), day = todayIn(app, at), { weekday, hour, minute } = zonedParts(at, app.config.timezone);
-  if (!chatId || !status.days.includes(WEEKDAYS[weekday]) || `${hour}:${String(minute).padStart(2, "0")}` < status.at || getPost(app, idOf(spaceId, day))) return;
-  const [last] = lastSent(app, spaceId, at), draft = compose(app, spaceId, at, last, []);
+  const { push: { status }, report: { chatId } } = await trackingOf(app, spaceId), day = todayIn(app, at), { weekday, hour, minute } = zonedParts(at, app.config.timezone);
+  if (!chatId || !status.days.includes(WEEKDAYS[weekday]) || `${hour}:${String(minute).padStart(2, "0")}` < status.at || await getPost(app, idOf(spaceId, day))) return;
+  const [last] = await lastSent(app, spaceId, at), draft = await compose(app, spaceId, at, last, []);
   if (!draft.open.length) return;
   const says = await explain(app, pressing(draft.open).slice(0, MAX_FACTS).map(t => ({ line: factLine(app, t), link: linked(t.ticket) })));
-  const { text, snapshot } = says.length ? compose(app, spaceId, at, last, says) : draft;
-  addPost(app, { id: idOf(spaceId, day), spaceId, kind: "status", chatId, day, why: "到了设定的时间", text, snapshot });
+  const { text, snapshot } = says.length ? await compose(app, spaceId, at, last, says) : draft;
+  await addPost(app, { id: idOf(spaceId, day), spaceId, kind: "status", chatId, day, why: "到了设定的时间", text, snapshot });
 }
 
 /** 今天那条发出去以后数据变了，改原消息：数字和列表重新算，依据变了的说明去掉，不加新的说明。改过字的不动，那是人写的。 */
 export async function statusChanged(app: App, spaceId: string, at: Date) {
-  const p = getPost(app, idOf(spaceId, todayIn(app, at)));
-  if (p?.state !== "sent" || p.edited || p.outcome.recalled || p.outcome.stuck || !hereSince(app, spaceId).status) return;
-  const old = p.snapshot as Snapshot, last = lastSent(app, spaceId, at).find(x => x.id !== p.id);
-  const now = ticketsIn(app, spaceId, at).tickets.filter(t => !t.ticket.final).map(t => factLine(app, t));
-  const { text, snapshot } = compose(app, spaceId, at, last, stillStands(old.says, now));
+  const p = await getPost(app, idOf(spaceId, todayIn(app, at)));
+  if (p?.state !== "sent" || p.edited || p.outcome.recalled || p.outcome.stuck || !(await hereSince(app, spaceId)).status) return;
+  const old = p.snapshot as Snapshot, last = (await lastSent(app, spaceId, at)).find(x => x.id !== p.id);
+  const now = (await ticketsIn(app, spaceId, at)).tickets.filter(t => !t.ticket.final).map(t => factLine(app, t));
+  const { text, snapshot } = await compose(app, spaceId, at, last, stillStands(old.says, now));
   if (snapshot.core === old.core) return;
   try {
     await channelOf(app, CHANNEL)!.edit!({ channel: CHANNEL, chatId: p.chatId, messageId: p.messageId! }, text);
-    setPost(app, p.id, { text, snapshot });
-  } catch (e) { setPost(app, p.id, { outcome: { ...p.outcome, stuck: (e as Error).message } }); }
+    await setPost(app, p.id, { text, snapshot });
+  } catch (e) { await setPost(app, p.id, { outcome: { ...p.outcome, stuck: (e as Error).message } }); }
 }

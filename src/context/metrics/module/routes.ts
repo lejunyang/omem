@@ -1,3 +1,4 @@
+import { seqMap } from "../../../core/seq.ts";
 import { itemScope } from "../../items/access.ts";
 import { spacesWithCapability } from "../../../kernel/identity/capabilities.ts";
 import { restrictedSourceFilter } from "../../../kernel/identity/visibility.ts";
@@ -28,61 +29,61 @@ import { metricScriptSchema, saveMetric, scriptVersion, takeByScript, takeText }
  */
 export function registerMetricRoutes(server: FastifyInstance, app: App, who: (req: FastifyRequest) => string) {
   const readable = (req: FastifyRequest) => spacesWithCapability(app, who(req), "metrics.view");
-  const visibleBranch = (id: string, req: FastifyRequest) => {
+  const visibleBranch = async (id: string, req: FastifyRequest) => {
     const user = who(req);
-    return visibleBranchIds(app, requireItem(app, id, user, "read"), user);
+    return visibleBranchIds(app, await requireItem(app, id, user, "read"), user);
   };
   server.get("/api/metrics/providers", async (req) => {
-    const spaces = readable(req);
+    const spaces = await readable(req);
     return [...metricProviders].filter(([, entry]) => !entry.spaces.length || !spaces || entry.spaces.some(id => spaces.includes(id)))
       .map(([id, { def }]) => ({ id, label: def.label, querySchema: z.toJSONSchema(def.querySchema, { io: "input" }) }));
   });
 
   // The owner's saved scripts, to pick one that takes a metric; nobody else runs or sees them.
-  server.get("/api/metrics/scripts", async (req) => (isOwner(app, who(req)) ? wakeScripts()?.list(app) ?? [] : []));
+  server.get("/api/metrics/scripts", async (req) => (await isOwner(app, who(req)) ? await wakeScripts()?.list(app) ?? [] : []));
   /** How the script's takes went, for its owner; another reader learns only that a script takes it. */
-  const shown = (m: Metric, userId: string) => {
+  const shown = async (m: Metric, userId: string) => {
     const { take, script, ...rest } = m;
     if (!script) return rest;
-    if (!isOwner(app, userId)) return { ...rest, ...(rest.lastError ? { lastError: "脚本没取成" } : {}), script: { name: script.name } };
+    if (!await isOwner(app, userId)) return { ...rest, ...(rest.lastError ? { lastError: "脚本没取成" } : {}), script: { name: script.name } };
     const lib = wakeScripts();
-    return { ...rest, script, take: take && { ...take, recent: take.recent.map((t) => ({ ...t, words: takeText(t) })) }, scriptState: scriptVersion(app, m) ? "ready" : lib?.proposed(app, script.name) ? "waiting" : "gone" };
+    return { ...rest, script, take: take && { ...take, recent: take.recent.map((t) => ({ ...t, words: takeText(t) })) }, scriptState: await scriptVersion(app, m) ? "ready" : await lib?.proposed(app, script.name) ? "waiting" : "gone" };
   };
 
   server.get("/api/metrics", async (req) => {
     const q = z.object({ item: z.string().optional(), context: z.string().optional(), source: z.string().optional(), dropped: z.string().optional() }).parse(req.query ?? {});
     // An item's metrics are its own and those of the items under it (a line shows its requirements').
-    const itemIds = q.item ? visibleBranch(q.item, req) : undefined;
-    const root = q.item ? getItem(app, rootOf(app, q.item)) : null;
-    const visibleRoot = root && itemAccess(app, who(req), root, "read") ? root.id : null;
-    const list = listMetrics(app, { itemIds, contextId: q.context, spaces: readable(req), includeDropped: q.dropped === "1" }).filter((m) => !q.source || m.source === q.source);
-    const scope = itemScope(app, who(req));
-    const items = new Map(all<{ id: string; title: string }>(app.db, `with recursive ancestors(id) as (
+    const itemIds = q.item ? await visibleBranch(q.item, req) : undefined;
+    const root = q.item ? await getItem(app, await rootOf(app, q.item)) : null;
+    const visibleRoot = root && await itemAccess(app, who(req), root, "read") ? root.id : null;
+    const list = (await listMetrics(app, { itemIds, contextId: q.context, spaces: await readable(req), includeDropped: q.dropped === "1" })).filter((m) => !q.source || m.source === q.source);
+    const scope = await itemScope(app, who(req));
+    const items = new Map((await all<{ id: string; title: string }>(app.db, `with recursive ancestors(id) as (
       select value from json_each(?) union select i.parent_id from items i join ancestors a on a.id=i.id where i.parent_id is not null
     ) select id,title from items where id in (select id from ancestors)
       and (? is null or space_id in (select value from json_each(?)))
       and (? is null or user_id=? or space_id in (select value from json_each(?)))`,
       JSON.stringify(list.map(m => m.itemId).filter(Boolean)), scope.spaceIds ? 1 : null, JSON.stringify(scope.spaceIds ?? []),
-      scope.userId ?? null, scope.userId ?? null, JSON.stringify(scope.sharedSpaces ?? [])).map(r => [r.id, r.title]));
+      scope.userId ?? null, scope.userId ?? null, JSON.stringify(scope.sharedSpaces ?? []))).map(r => [r.id, r.title]));
     const planId = (ref: string | null) => ref?.match(/^src:([\w-]+)/)?.[1] ?? "";
-    const sourceSpaces = spacesWithCapability(app, who(req), "sources.view");
-    const filter = restrictedSourceFilter(app, who(req));
-    const plans = new Map(all<{ id: string; title: string }>(app.db, `select id,title from sources where id in (select value from json_each(?))
+    const sourceSpaces = await spacesWithCapability(app, who(req), "sources.view");
+    const filter = await restrictedSourceFilter(app, who(req));
+    const plans = new Map((await all<{ id: string; title: string }>(app.db, `select id,title from sources where id in (select value from json_each(?))
       and deleted_at is null and ${filter.sql} and (? is null or space_id in (select value from json_each(?)))
       and (?='owner' or kind!='doc' or json_extract(meta,'$.documentId') is null or (visibility!='lark-access' and not exists (
         select 1 from spaces s where s.id=sources.space_id and json_extract(s.settings,'$.larkAccess')))
         or exists(select 1 from source_access a where a.user_id=? and a.source_id=sources.id and a.allowed=1 and a.checked_at>?))`,
       JSON.stringify(list.map(m => planId(m.planRef))), ...filter.params, sourceSpaces ? 1 : null, JSON.stringify(sourceSpaces ?? []),
-      who(req), who(req), new Date(Date.now() - 86400000).toISOString()).map(row => [row.id, row]));
+      who(req), who(req), new Date(Date.now() - 86400000).toISOString())).map(row => [row.id, row]));
     // The last six weeks of points, enough for a tile's course however many ways a metric is split.
     const since = new Date(Date.now() - 42 * 86400_000).toISOString();
-    return list.map((m) => {
-      const pts = ofBasis(m, metricPoints(app, m.id, { since, limit: 4000 }));
+    return seqMap(list, async (m) => {
+      const pts = ofBasis(m, await metricPoints(app, m.id, { since, limit: 4000 }));
       const fig = tileSeries(m, pts);
       // Which matter, and which work line above it, the metric watches: the data page groups by the line.
-      const line = q.item ? visibleRoot : m.itemId ? rootOf(app, m.itemId) : null;
+      const line = q.item ? visibleRoot : m.itemId ? await rootOf(app, m.itemId) : null;
       return {
-        ...shown(m, who(req)), change: changeOf(m, fig.values.map((value) => ({ value }))), spark: fig.values.slice(-30), figure: fig.name, groups: fig.groups, latest: latestOf(metricTable(m, pts)), points: pts.length, nextAt: nextTake(app, m),
+        ...await shown(m, who(req)), change: changeOf(m, fig.values.map((value) => ({ value }))), spark: fig.values.slice(-30), figure: fig.name, groups: fig.groups, latest: latestOf(metricTable(m, pts)), points: pts.length, nextAt: await nextTake(app, m),
         plan: plans.get(planId(m.planRef)) ?? null, itemTitle: items.get(m.itemId ?? "") ?? null, lineId: line && items.has(line) ? line : null, lineTitle: items.get(line ?? "") ?? null,
       };
     });
@@ -94,18 +95,18 @@ export function registerMetricRoutes(server: FastifyInstance, app: App, who: (re
   // linked to that item or to one under it.
   server.get("/api/metrics/files", async (req) => {
     const q = z.object({ item: z.string().optional() }).parse(req.query ?? {});
-    const spaces = readable(req);
-    const under = q.item ? new Set(visibleBranch(q.item, req)) : null;
-    const filter = restrictedSourceFilter(app, who(req));
-    const sources = spacesWithCapability(app, who(req), "sources.view");
+    const spaces = await readable(req);
+    const under = q.item ? new Set(await visibleBranch(q.item, req)) : null;
+    const filter = await restrictedSourceFilter(app, who(req));
+    const sources = await spacesWithCapability(app, who(req), "sources.view");
     const allowed = spaces?.filter(id => !sources || sources.includes(id));
-    const rows = all<{ id: string; title: string; uri: string; space_id: string; meta: string; updated_at: string; charts: number }>(
+    const rows = await all<{ id: string; title: string; uri: string; space_id: string; meta: string; updated_at: string; charts: number }>(
       app.db,
       `select id, title, uri, space_id, meta, updated_at, instr(text, '\`\`\`chart') > 0 charts from sources
        where kind = 'work' and deleted_at is null and ${filter.sql} ${allowed ? "and space_id in (select value from json_each(?))" : ""} and (uri like 'work/数据/%' or uri like 'work/观测/%' or instr(text, '\`\`\`chart') > 0) order by updated_at desc limit 300`, ...filter.params, ...(allowed ? [JSON.stringify(allowed)] : []),
     );
     // Data definitions (one per object, data/definitions.ts): which system, last confirmed, how often cited.
-    const defs = new Map(listDefinitions(app, allowed ?? null).map((d) => [d.id, d]));
+    const defs = new Map((await listDefinitions(app, allowed ?? null)).map((d) => [d.id, d]));
     return rows.map((r) => {
       const path = r.uri.replace(/^work\//, "");
       const def = defs.get(r.id);
@@ -119,30 +120,30 @@ export function registerMetricRoutes(server: FastifyInstance, app: App, who: (re
   });
 
   /** One metric to look at, by its id in the address. */
-  const visible = (req: FastifyRequest) => {
-    const m = requireMetric(app, (req.params as { id: string }).id), spaces = readable(req);
+  const visible = async (req: FastifyRequest) => {
+    const m = await requireMetric(app, (req.params as { id: string }).id), spaces = await readable(req);
     if (spaces && !spaces.includes(m.spaceId)) throw new HttpError(404, "没有这个指标");
     return m;
   };
   // Another threshold, or another figure to compare with, tried on the last month while the form is open.
   server.get("/api/metrics/:id/trial", async (req) => {
-    const m = visible(req);
+    const m = await visible(req);
     const q = z.object({ threshold: z.coerce.number().min(0.01).max(10), baseline: z.union([z.literal(""), z.coerce.number()]) }).parse(req.query ?? {});
     return trialThreshold(app, m, { threshold: q.threshold, baseline: q.baseline === "" ? undefined : q.baseline });
   });
 
   server.get("/api/metrics/:id", async (req) => {
-    const m = visible(req);
+    const m = await visible(req);
     const q = z.object({ days: z.coerce.number().int().min(1).max(365).optional() }).parse(req.query ?? {});
-    const r = readMetric(app, m.id, { days: q.days });
-    return { ...r, metric: shown(r.metric, who(req)) };
+    const r = await readMetric(app, m.id, { days: q.days });
+    return { ...r, metric: await shown(r.metric, who(req)) };
   });
 
   // The script now, instead of at its time.
   server.post("/api/metrics/:id/take", async (req) => {
-    const m = requireMetric(app, (req.params as { id: string }).id), userId = who(req);
-    if (!can(app, userId, "metrics.edit", m.spaceId)) throw new HttpError(403, "不能改这个指标");
-    if (!isOwner(app, userId)) throw new HttpError(403, "脚本以本人的登录执行，只有本人能现在取一次");
+    const m = await requireMetric(app, (req.params as { id: string }).id), userId = who(req);
+    if (!await can(app, userId, "metrics.edit", m.spaceId)) throw new HttpError(403, "不能改这个指标");
+    if (!await isOwner(app, userId)) throw new HttpError(403, "脚本以本人的登录执行，只有本人能现在取一次");
     const t = await takeByScript(app, m.id);
     if (!t) throw new HttpError(409, "现在不能用脚本取：指标停了，或者脚本不在预查库里");
     return { ...t, words: takeText(t) };
@@ -153,19 +154,19 @@ export function registerMetricRoutes(server: FastifyInstance, app: App, who: (re
   server.post("/api/metrics/decide", async (req) => {
     const b = z.object({ ids: z.array(z.string().min(1)).min(1).max(200), status: z.enum(["active", "dropped"]), note: z.string().trim().max(300).optional() }).safeParse(req.body ?? {});
     if (!b.success) throw new HttpError(400, `参数错误：${b.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("；")}`);
-    const ms = [...new Set(b.data.ids)].map((id) => requireMetric(app, id));
+    const ms = await seqMap([...new Set(b.data.ids)], (id) => requireMetric(app, id));
     const userId = who(req);
     for (const m of ms) {
-      if (!can(app, userId, "metrics.edit", m.spaceId)) throw new HttpError(403, "不能修改所选指标");
+      if (!await can(app, userId, "metrics.edit", m.spaceId)) throw new HttpError(403, "不能修改所选指标");
     }
-    const done = tx(app.db, () => ms.map((m) => defineMetric(app, { id: m.id, name: m.name, status: b.data.status, ...(b.data.note ? { ownerNote: b.data.note } : {}) }, { by: "owner", userId })));
+    const done = await tx(app.db, () => seqMap(ms, (m) => defineMetric(app, { id: m.id, name: m.name, status: b.data.status, ...(b.data.note ? { ownerNote: b.data.note } : {}) }, { by: "owner", userId })));
     return { changed: done.map((m) => ({ id: m.id, status: m.status })) };
   });
 
   // Keep (status active), drop (dropped, with an optional word why), pause, or change what it is and how it is drawn.
   server.put("/api/metrics/:id", async (req) => {
-    const m = requireMetric(app, (req.params as { id: string }).id);
-    if (!can(app, who(req), "metrics.edit", m.spaceId)) throw new HttpError(403, "不能改这个指标");
+    const m = await requireMetric(app, (req.params as { id: string }).id);
+    if (!await can(app, who(req), "metrics.edit", m.spaceId)) throw new HttpError(403, "不能改这个指标");
     const b = z.object({
       name: z.string().trim().min(2).max(120).optional(),
       providerId: z.string().min(1).nullable().optional(),
@@ -189,6 +190,6 @@ export function registerMetricRoutes(server: FastifyInstance, app: App, who: (re
     // Changes to text sent to the collector bind the next round to this editor's account.
     const { note, name, ...rest } = b.data;
     const { metric, note: said } = await saveMetric(app, { id: m.id, name: name ?? m.name, ...rest, ...(note !== undefined ? { ownerNote: note } : {}) }, { by: "owner", userId: who(req) });
-    return { ...shown(metric, who(req)), ...(said ? { said } : {}) };
+    return { ...await shown(metric, who(req)), ...(said ? { said } : {}) };
   });
 }

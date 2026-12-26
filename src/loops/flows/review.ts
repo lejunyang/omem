@@ -1,7 +1,8 @@
+import { seqFlatMap, seqMap } from "../../core/seq.ts";
 import type { RunHandler } from "../../kernel/runs/handlers.ts";
 import { inlineId } from "./inline.ts";
 import type { App } from "../../core/app.ts";
-import { all, one, run } from "../../core/db.ts";
+import { all, one, run, dbBegun, dbTurn } from "../../core/db.ts";
 import { json, localStamp, now, truncate } from "../../core/util.ts";
 import { OWNER, scopeFor } from "../../core/users.ts";
 import { flowReviewOn } from "../../kernel/identity/member-assist.ts";
@@ -188,33 +189,33 @@ export type FlowReview = {
 const round1 = (n: number) => Math.round(n * 10) / 10;
 type LogDb = { stage_id: string; at: string; from_state: StageState | null; to_state: StageState; actor: string; note: string; round: number; waiting_on: string | null; event: string | null };
 /** The stage log of the flow that started at `startedAt` on this item (later flows on the same item excluded). */
-export function flowLog(app: App, itemId: string, startedAt: string, until?: string): ReviewLogRow[] {
-  return all<LogDb>(app.db, `select stage_id,at,from_state,to_state,actor,note,round,waiting_on,event from item_stage_log where item_id=? and at>=?${until ? " and at<=?" : ""} order by at,id`, itemId, startedAt, ...(until ? [until] : []))
+export async function flowLog(app: App, itemId: string, startedAt: string, until?: string): Promise<ReviewLogRow[]> {
+  return (await all<LogDb>(app.db, `select stage_id,at,from_state,to_state,actor,note,round,waiting_on,event from item_stage_log where item_id=? and at>=?${until ? " and at<=?" : ""} order by at,id`, itemId, startedAt, ...(until ? [until] : [])))
     .map((r) => ({ stageId: r.stage_id, at: r.at, fromState: r.from_state, toState: r.to_state, actor: r.actor, note: r.note, round: r.round, waitingOn: r.waiting_on, event: r.event }));
 }
 const countBy = (rows: { key: string; n: number }[]) => Object.fromEntries(rows.map((r) => [r.key, r.n]));
 
 /** The review of an item's current flow, as of its end: computed from the records, no model. */
-export function computeReview(app: App, itemId: string, how: FlowEnd): FlowReview | null {
-  const f = one<{ flow_id: string; definition: string; started_at: string; ended_at: string | null; round: number }>(app.db, "select flow_id,definition,started_at,ended_at,round from item_flows where item_id=?", itemId);
+export async function computeReview(app: App, itemId: string, how: FlowEnd): Promise<FlowReview | null> {
+  const f = await one<{ flow_id: string; definition: string; started_at: string; ended_at: string | null; round: number }>(app.db, "select flow_id,definition,started_at,ended_at,round from item_flows where item_id=?", itemId);
   if (!f) return null;
-  const item = getItem(app, itemId), definition = json<{ name: string; stages: ReviewStageDef[] }>(f.definition, { name: f.flow_id, stages: [] });
+  const item = await getItem(app, itemId), definition = json<{ name: string; stages: ReviewStageDef[] }>(f.definition, { name: f.flow_id, stages: [] });
   const endedAt = f.ended_at ?? now();
-  const stages = reviewStages({ stages: definition.stages, log: flowLog(app, itemId, f.started_at), until: endedAt });
-  const granted = new Set(gateGrants(app, f.flow_id, item.userId).map((g) => g.stage));
+  const stages = reviewStages({ stages: definition.stages, log: await flowLog(app, itemId, f.started_at), until: endedAt });
+  const granted = new Set((await gateGrants(app, f.flow_id, item.userId)).map((g) => g.stage));
   const longest = stages.filter((s) => s.ownerMinutes > 0).sort((a, b) => b.ownerMinutes - a.ownerMinutes)[0];
-  const changes = all<{ type: string; status: string }>(app.db, "select type,status from item_changes where item_id=? and at>=? and at<=?", itemId, f.started_at, endedAt);
+  const changes = await all<{ type: string; status: string }>(app.db, "select type,status from item_changes where item_id=? and at>=? and at<=?", itemId, f.started_at, endedAt);
   const tally = (key: "type" | "status") => countBy([...new Set(changes.map((c) => c[key]))].map((k) => ({ key: k, n: changes.filter((c) => c[key] === k).length })));
   return {
     ...(how === "completed" && inlineId(f.flow_id) ? { templateSuggestion: "这次的阶段如果还会再用，可以存成模板。" } : {}),
     itemId, title: item.title, flowId: f.flow_id, flowName: definition.name, how, startedAt: f.started_at, endedAt,
     minutes: round1((Date.parse(endedAt) - Date.parse(f.started_at)) / 60000), rounds: f.round,
-    stages: stages.map((s) => ({ ...s, doingMinutes: round1(s.doingMinutes), gatedMinutes: round1(s.gatedMinutes), blockedMinutes: round1(s.blockedMinutes), ownerMinutes: round1(s.ownerMinutes), blocks: s.blocks.map((b) => ({ ...b, minutes: round1(b.minutes), note: truncate(b.note, 300) })), skipNote: s.skipNote && truncate(s.skipNote, 300),
-      streak: gateStreak(app, f.flow_id, s.id, item.userId), grantedNow: granted.has(s.id) })),
+    stages: await seqMap(stages, async (s) => ({ ...s, doingMinutes: round1(s.doingMinutes), gatedMinutes: round1(s.gatedMinutes), blockedMinutes: round1(s.blockedMinutes), ownerMinutes: round1(s.ownerMinutes), blocks: s.blocks.map((b) => ({ ...b, minutes: round1(b.minutes), note: truncate(b.note, 300) })), skipNote: s.skipNote && truncate(s.skipNote, 300),
+      streak: await gateStreak(app, f.flow_id, s.id, item.userId), grantedNow: granted.has(s.id) })),
     longestOwnerWait: longest ? { stage: longest.id, name: longest.name, minutes: round1(longest.ownerMinutes) } : null,
     reworks: stages.reduce((n, s) => n + s.reworks, 0),
     changes: { total: changes.length, byType: tally("type"), byStatus: tally("status") },
-    signals: countBy(all<{ key: string; n: number }>(app.db, "select type key,count(*) n from flow_signals where item_id=? and at>=? and at<=? group by type", itemId, f.started_at, endedAt)),
+    signals: countBy(await all<{ key: string; n: number }>(app.db, "select type key,count(*) n from flow_signals where item_id=? and at>=? and at<=? group by type", itemId, f.started_at, endedAt)),
   };
 }
 
@@ -223,15 +224,15 @@ export function computeReview(app: App, itemId: string, how: FlowEnd): FlowRevie
  * coach review. A flow reopened and ended again is reviewed again under the same key; one the coach
  * already read is not counted again.
  */
-export function saveReview(app: App, itemId: string, how: FlowEnd) {
-  const r = computeReview(app, itemId, how);
+export async function saveReview(app: App, itemId: string, how: FlowEnd) {
+  const r = await computeReview(app, itemId, how);
   if (!r) return null;
-  const item = getItem(app, itemId);
-  run(app.db, `insert into item_flow_reviews(item_id,started_at,flow_id,user_id,ended_at,how,review,updated_at) values(?,?,?,?,?,?,?,?)
+  const item = await getItem(app, itemId);
+  await run(app.db, `insert into item_flow_reviews(item_id,started_at,flow_id,user_id,ended_at,how,review,updated_at) values(?,?,?,?,?,?,?,?)
     on conflict(item_id,started_at) do update set flow_id=excluded.flow_id,user_id=excluded.user_id,ended_at=excluded.ended_at,how=excluded.how,review=excluded.review,updated_at=excluded.updated_at`,
     itemId, r.startedAt, r.flowId, item.userId, r.endedAt, how, JSON.stringify(r), now());
-  try { if (!inlineId(r.flowId)) coachIfDue(app, r.flowId, item.userId); } catch (e) { console.warn(`[omem] 流程复盘没有排上：${(e as Error).message}`); }
-  if (flowReviewOn(app, item.userId)) tellMember(app, item.userId, r).catch((e) => console.warn(`[omem] 流程回顾没有告诉成员：${(e as Error).message}`));
+  try { if (!inlineId(r.flowId)) await coachIfDue(app, r.flowId, item.userId); } catch (e) { console.warn(`[omem] 流程复盘没有排上：${(e as Error).message}`); }
+  if (flowReviewOn(app, item.userId)) { dbTurn(() => tellMember(app, item.userId, r)).catch((e) => console.warn(`[omem] 流程回顾没有告诉成员：${(e as Error).message}`)); await dbBegun(); }
   return r;
 }
 
@@ -243,7 +244,7 @@ export function saveReview(app: App, itemId: string, how: FlowEnd) {
 async function tellMember(app: App, userId: string, r: FlowReview) {
   const { notify } = await import("../../kernel/asks/notify.ts");
   const lines = reviewText(r, app.config.timezone).split("\n");
-  notify(app, {
+  await notify(app, {
     userId, title: `「${truncate(r.title, 30)}」的流程「${truncate(r.flowName, 20)}」${HOW[r.how]}`,
     body: truncate([lines[0], ...lines.slice(1, 9)].join("\n"), 1500), urgency: "later",
     entity: "item", entityId: r.itemId, sourceRefs: [], link: `#/work/${r.itemId}`,
@@ -252,14 +253,14 @@ async function tellMember(app: App, userId: string, r: FlowReview) {
 
 type ReviewDb = { item_id: string; started_at: string; flow_id: string; user_id: string; ended_at: string; how: FlowEnd; review: string; coach_run: string | null };
 /** The stored review of the flow that started at `startedAt` on this item, if it ended. */
-export function storedReview(app: App, itemId: string, startedAt: string): FlowReview | null {
-  const r = one<ReviewDb>(app.db, "select * from item_flow_reviews where item_id=? and started_at=?", itemId, startedAt);
+export async function storedReview(app: App, itemId: string, startedAt: string): Promise<FlowReview | null> {
+  const r = await one<ReviewDb>(app.db, "select * from item_flow_reviews where item_id=? and started_at=?", itemId, startedAt);
   return r ? json<FlowReview | null>(r.review, null) : null;
 }
 /** Reviews this person may read, newest first: their own items in the spaces the run may read. */
-export function listReviews(app: App, q: { userId: string; spaces?: string[] | null; flowId?: string; itemId?: string; limit?: number }) {
-  const readable = scopeFor(app, q.userId, q.spaces ?? null);
-  const rows = all<ReviewDb & { space_id: string }>(app.db, `select r.*,i.space_id from item_flow_reviews r join items i on i.id=r.item_id
+export async function listReviews(app: App, q: { userId: string; spaces?: string[] | null; flowId?: string; itemId?: string; limit?: number }) {
+  const readable = await scopeFor(app, q.userId, q.spaces ?? null);
+  const rows = await all<ReviewDb & { space_id: string }>(app.db, `select r.*,i.space_id from item_flow_reviews r join items i on i.id=r.item_id
     where r.user_id=?${q.flowId ? " and r.flow_id=?" : ""}${q.itemId ? " and r.item_id=?" : ""} order by r.ended_at desc limit 200`, q.userId, ...(q.flowId ? [q.flowId] : []), ...(q.itemId ? [q.itemId] : []));
   return rows.filter((r) => !readable || readable.includes(r.space_id)).slice(0, q.limit ?? 10).map((r) => ({ ...json<FlowReview>(r.review, {} as FlowReview), coachRun: r.coach_run }));
 }
@@ -270,17 +271,17 @@ const MIN_REVIEWS = 3;
  * read its reviews. A failed or cancelled run leaves them unread, so the next end tries again; one queued
  * or running is never doubled. Only the owner's items: only the owner may change a shared definition.
  */
-export function coachIfDue(app: App, flowId: string, userId: string) {
+export async function coachIfDue(app: App, flowId: string, userId: string) {
   if (userId !== OWNER) return null;
   const lane = `flow-review:${flowId}`;
-  if (runsInLane(app, lane).length) return null;
-  const unread = all<{ item_id: string; started_at: string; space_id: string }>(app.db, `select r.item_id,r.started_at,i.space_id from item_flow_reviews r join items i on i.id=r.item_id left join runs x on x.id=r.coach_run
-    where r.flow_id=? and r.user_id=? and (r.coach_run is null or x.id is null or x.status in ('failed','cancelled')) order by r.ended_at desc limit 10`, flowId, userId).reverse();
+  if ((await runsInLane(app, lane)).length) return null;
+  const unread = (await all<{ item_id: string; started_at: string; space_id: string }>(app.db, `select r.item_id,r.started_at,i.space_id from item_flow_reviews r join items i on i.id=r.item_id left join runs x on x.id=r.coach_run
+    where r.flow_id=? and r.user_id=? and (r.coach_run is null or x.id is null or x.status in ('failed','cancelled')) order by r.ended_at desc limit 10`, flowId, userId)).reverse();
   if (unread.length < MIN_REVIEWS) return null;
   const name = listFlows(app).find((f) => f.id === flowId)?.definition?.name ?? flowId;
   const spaces = [...new Set(unread.map((r) => r.space_id))];
-  const r = createRun(app, { kind: "flow-review", spaceId: spaces[0], title: `复盘流程「${name}」`, lane, userId, input: { flowId, spaces, reviews: unread.map((x) => ({ itemId: x.item_id, startedAt: x.started_at })) } });
-  for (const x of unread) run(app.db, "update item_flow_reviews set coach_run=?,updated_at=? where item_id=? and started_at=?", r.id, now(), x.item_id, x.started_at);
+  const r = await createRun(app, { kind: "flow-review", spaceId: spaces[0], title: `复盘流程「${name}」`, lane, userId, input: { flowId, spaces, reviews: unread.map((x) => ({ itemId: x.item_id, startedAt: x.started_at })) } });
+  for (const x of unread) await run(app.db, "update item_flow_reviews set coach_run=?,updated_at=? where item_id=? and started_at=?", r.id, now(), x.item_id, x.started_at);
   return r;
 }
 
@@ -312,9 +313,9 @@ export const runFlowReview: RunHandler = async ctx => {
   const { flowId, reviews, spaces } = ctx.run.input as { flowId: string; reviews: { itemId: string; startedAt: string }[]; spaces: string[] };
   const file = listFlows(ctx.app).find((f) => f.id === flowId);
   if (!file?.definition) return { quiet: true, summary: `流程 ${flowId} 已删除或读不了，不复盘` };
-  const found = reviews.flatMap((r) => storedReview(ctx.app, r.itemId, r.startedAt) ?? []);
-  const userId = runUser(ctx.app, ctx.run.id);
-  const granted = gateGrants(ctx.app, flowId, userId);
+  const found = await seqFlatMap(reviews, async (r) => await storedReview(ctx.app, r.itemId, r.startedAt) ?? []);
+  const userId = await runUser(ctx.app, ctx.run.id);
+  const granted = await gateGrants(ctx.app, flowId, userId);
   const task = [
     `# 复盘一份流程定义\n\n流程「${file.definition.name}」（id: ${flowId}）最近又有 ${found.length} 件事结束了。下面是宿主按记录算出来的回顾（不是模型写的），和这份定义现在的原文。`,
     `## 现在的定义\n\n\`\`\`yaml\n${file.raw.trim()}\n\`\`\``,
@@ -326,7 +327,7 @@ export const runFlowReview: RunHandler = async ctx => {
   const { runRole } = await import("../../kernel/agent/run/runner.ts");
   const result = await runRole(ctx.app, { role: "coach", spaceId: ctx.run.spaceId ?? spaces[0] ?? "personal", spaces, task, runId: ctx.run.id, userId, signal: ctx.signal,
     denyTools: ["remember", "supersede", "forget", "propose_profile_change", "propose_repo_lesson", "revise_reply_outcome"], onEvent: (e) => ctx.event(e.type, e) });
-  run(ctx.app.db, "update runs set profile_id=? where id=?", result.profileId, ctx.run.id);
-  const reason = quietReason(ctx.app, ctx.run.id);
+  await run(ctx.app.db, "update runs set profile_id=? where id=?", result.profileId, ctx.run.id);
+  const reason = await quietReason(ctx.app, ctx.run.id);
   return { quiet: !!reason, summary: result.text.trim() || reason || "" };
 };

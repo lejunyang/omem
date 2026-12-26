@@ -1,3 +1,4 @@
+import { seqMap } from "../../../../core/seq.ts";
 import type { App } from "../../../../core/app.ts";
 import { all } from "../../../../core/db.ts";
 import type { Section } from "../../../../context/wiki/outline/schema.ts";
@@ -13,21 +14,21 @@ export type WikiPage = { slug: string; meta: PageMeta; body: string; /** Resolve
  */
 export type WikiCopy = { spaceId: string; sections: Section[]; pages: WikiPage[] };
 
-export function copyWiki(app: App, spaceId: string): WikiCopy {
+export async function copyWiki(app: App, spaceId: string): Promise<WikiCopy> {
   const cites = new Map<string, Cite[]>();
-  const rows = all<{ page_id: string; source_id: string; line_start: number | null; line_end: number | null }>(app.db,
+  const rows = await all<{ page_id: string; source_id: string; line_start: number | null; line_end: number | null }>(app.db,
     "select c.page_id, c.source_id, c.line_start, c.line_end from page_cites c join pages p on p.id = c.page_id where p.space_id = ? order by c.page_id, c.source_id, c.line_start", spaceId);
   for (const r of rows) cites.set(r.page_id, [...cites.get(r.page_id) ?? [], { source: r.source_id, from: r.line_start, to: r.line_end }]);
-  return { spaceId, sections: listSections(app, spaceId), pages: listPages(app, spaceId).map(({ slug }) => {
-    const { meta, body } = readPage(app, spaceId, slug);
+  return { spaceId, sections: listSections(app, spaceId), pages: await seqMap(await listPages(app, spaceId), async ({ slug }) => {
+    const { meta, body } = await readPage(app, spaceId, slug);
     return { slug, meta, body, cites: cites.get(`${spaceId}/${slug}`) ?? [] };
   }) };
 }
 
 /** Into a disposable copy, whose Git history nobody reads: written without a commit each. */
-export function placeWiki(app: App, { spaceId, sections, pages }: WikiCopy, userId: string) {
-  if (sections.length) writeSections(app, spaceId, sections, userId, "放进评测用的副本");
-  for (const { slug, meta, body } of pages) writePage(app, spaceId, slug, { meta, body }, { actor: "user", commit: false });
+export async function placeWiki(app: App, { spaceId, sections, pages }: WikiCopy, userId: string) {
+  if (sections.length) await writeSections(app, spaceId, sections, userId, "放进评测用的副本");
+  for (const { slug, meta, body } of pages) await writePage(app, spaceId, slug, { meta, body }, { actor: "user", commit: false });
 }
 
 export function grouped<T>(items: readonly T[], keyOf: (item: T) => string): T[][] {

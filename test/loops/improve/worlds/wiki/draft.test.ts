@@ -1,3 +1,4 @@
+import { seqMap } from "../../../../../src/core/seq.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import "../../../../../src/main.ts";
 import type { App } from "../../../../../src/core/app.ts";
@@ -16,40 +17,40 @@ import { asker, modelFinder, modelInPage, modelMarker, type Ask } from "../../..
 import { at, oldSource, pastAsk, testApp } from "../../eval-fixture.ts";
 
 let app: App;
-beforeEach(() => { app = testApp(); });
+beforeEach(async () => { app = await testApp(); });
 const me = { spaces: ["personal"], userId: "owner" };
 /** 检索的子进程先起好：机器忙时起进程就用掉检索的五秒，搜到的成了空的。 */
 const warm = () => readProcess(app).request({ op: "sql", sql: "select 1", params: [] }, 60_000);
 /** 照顺序给出准备好的回答，记下每次问的是什么。 */
 function answering(...replies: unknown[]) {
   const asked: { title: string; prompt: string }[] = [];
-  const ask = (async (title: string, prompt: () => string) => { asked.push({ title, prompt: prompt() }); return replies[asked.length - 1] ?? null; }) as Ask;
+  const ask = (async (title: string, prompt: () => string | Promise<string>) => { asked.push({ title, prompt: await prompt() }); return replies[asked.length - 1] ?? null; }) as Ask;
   return { ask, asked };
 }
 
 describe("what the points and the questions are drafted from", () => {
-  it("takes the kinds of material in turn, the same ones for the same seed, and no record of a conversation", () => {
+  it("takes the kinds of material in turn, the same ones for the same seed, and no record of a conversation", async () => {
     const long = Array.from({ length: 900 }, (_, i) => `第 ${i + 1} 行写着一件事情`).join("\n");
-    const add = (kind: string, uri: string, text: string) => upsertSource(app, { spaceId: "personal", kind, uri, title: uri, text } as never).id;
-    for (let i = 0; i < 6; i++) add("doc", `doc-${i}`, long);
-    add("note", "note", "只有这一份笔记，写的是退款期限和谁来批准例外，不到七天的都能自己退，超过的找主管。");
-    add("conversation", "talk", long);
-    add("web", "short", "太短");
-    run(app.db, "update sources set attention = 'ignore', attention_by = 'owner' where id = ?", add("web", "ignored", long));
+    const add = async (kind: string, uri: string, text: string) => (await upsertSource(app, { spaceId: "personal", kind, uri, title: uri, text } as never)).id;
+    for (let i = 0; i < 6; i++) await add("doc", `doc-${i}`, long);
+    await add("note", "note", "只有这一份笔记，写的是退款期限和谁来批准例外，不到七天的都能自己退，超过的找主管。");
+    await add("conversation", "talk", long);
+    await add("web", "short", "太短");
+    await run(app.db, "update sources set attention = 'ignore', attention_by = 'owner' where id = ?", await add("web", "ignored", long));
     const sample = (seed: number, count = 4) => samplePassages(app, { ...me, count, seed });
-    expect(sample(1)).toEqual(sample(1));
-    expect(sample(1).map(p => p.kind).sort()).toEqual(["doc", "doc", "doc", "note"]);
-    expect(new Set([1, 2, 3, 4].map(s => sample(s, 1)[0].from)).size).toBeGreaterThan(1);
-    expect(sample(1, 99)).toHaveLength(7);
-    for (const p of sample(3, 99)) {
+    expect(await sample(1)).toEqual(await sample(1));
+    expect((await sample(1)).map(p => p.kind).sort()).toEqual(["doc", "doc", "doc", "note"]);
+    expect(new Set(await seqMap([1, 2, 3, 4], async s => (await sample(s, 1))[0].from)).size).toBeGreaterThan(1);
+    expect(await sample(1, 99)).toHaveLength(7);
+    for (const p of await sample(3, 99)) {
       expect(p.lines.join("\n").length).toBeLessThanOrEqual(5000);
-      expect(citedText(app, { source: p.source, from: p.from, to: p.from + p.lines.length - 1 })).toBe(p.lines.join("\n"));
+      expect(await citedText(app, { source: p.source, from: p.from, to: p.from + p.lines.length - 1 })).toBe(p.lines.join("\n"));
     }
   });
 
   it("keeps only the lines the passage really has", async () => {
-    const source = oldSource(app, "refund", "退款说明", "第一行\n签收后 7 天内可以自己退。\n\n超过 7 天由主管批准。");
-    run(app.db, "update sources set meta = ? where id = ?", JSON.stringify({ guard: { flags: [{ lineStart: 4, lineEnd: 4, score: 0.9 }] } }), source);
+    const source = await oldSource(app, "refund", "退款说明", "第一行\n签收后 7 天内可以自己退。\n\n超过 7 天由主管批准。");
+    await run(app.db, "update sources set meta = ? where id = ?", JSON.stringify({ guard: { flags: [{ lineStart: 4, lineEnd: 4, score: 0.9 }] } }), source);
     const passage = { source, kind: "doc", title: "退款说明", from: 2, lines: ["签收后 7 天内可以自己退。", "", "超过 7 天由主管批准。"] };
     const point = (o: object) => ({ claim: "说法", lines: [2, 2], want: "must", group: "退款", ...o });
     const { ask, asked } = answering({ points: [point({ group: "退款（期限）" }), point({ lines: [1, 2] }), point({ lines: [3, 3] }), point({ lines: [4, 5] })] });
@@ -65,7 +66,7 @@ describe("what the points and the questions are drafted from", () => {
 
   it("throws away a question the library answers after all", async () => {
     await warm();
-    const source = oldSource(app, "refund", "退款说明", "退款超过 7 天由主管批准，金额上限是五百元。");
+    const source = await oldSource(app, "refund", "退款说明", "退款超过 7 天由主管批准，金额上限是五百元。");
     const passage = { source, kind: "doc", title: "退款说明", from: 1, lines: ["退款超过 7 天由主管批准。"] };
     const ask = (reply: unknown) => answering({ question: "退款的金额上限是多少？" }, reply);
     const answered = ask({ answered: true });
@@ -78,36 +79,36 @@ describe("what the points and the questions are drafted from", () => {
 });
 
 describe("what somebody asked", () => {
-  it("is a question when the materials had the answer at the freezing, those asked later first", () => {
-    const frozen = at(-120), doc = oldSource(app, "doc", "退款说明", "签收后 7 天内可以自己退。\n超过 7 天由主管批准。"), cite = (id: string, line = 1) => `签收后 7 天内。[说明](src:${id}#L${line}-L${line})`;
-    const before = pastAsk(app, "几天内能自己退？", cite(doc), { minutesAgo: 180 });
-    const after = pastAsk(app, "超过 7 天找谁？", cite(doc, 2), { minutesAgo: 60 });
+  it("is a question when the materials had the answer at the freezing, those asked later first", async () => {
+    const frozen = at(-120), doc = await oldSource(app, "doc", "退款说明", "签收后 7 天内可以自己退。\n超过 7 天由主管批准。"), cite = (id: string, line = 1) => `签收后 7 天内。[说明](src:${id}#L${line}-L${line})`;
+    const before = await pastAsk(app, "几天内能自己退？", cite(doc), { minutesAgo: 180 });
+    const after = await pastAsk(app, "超过 7 天找谁？", cite(doc, 2), { minutesAgo: 60 });
     // 提问之后、冻结之前，开头多了一行：答案还在，行号往后挪了。
-    const moved = oldSource(app, "moved", "换货说明", "换货要带着原包装。\n运费由买家出。");
-    upsertSource(app, { spaceId: "personal", kind: "doc", uri: "moved", title: "换货说明", text: "2026 年修订\n换货要带着原包装。\n运费由卖家出。" });
-    run(app.db, "update source_versions set valid_to = ? where source_id = ?", at(-150), moved);
-    run(app.db, "update sources set updated_at = ? where id = ?", at(-150), moved);
-    pastAsk(app, "换货要带什么？", cite(moved), { minutesAgo: 200 });
+    const moved = await oldSource(app, "moved", "换货说明", "换货要带着原包装。\n运费由买家出。");
+    await upsertSource(app, { spaceId: "personal", kind: "doc", uri: "moved", title: "换货说明", text: "2026 年修订\n换货要带着原包装。\n运费由卖家出。" });
+    await run(app.db, "update source_versions set valid_to = ? where source_id = ?", at(-150), moved);
+    await run(app.db, "update sources set updated_at = ? where id = ?", at(-150), moved);
+    await pastAsk(app, "换货要带什么？", cite(moved), { minutesAgo: 200 });
     // 下面的都不能用：答案后来改了；冻结之后才有的材料；说没找到；有人纠正；引了记忆；不是会话的第一问；没有引用；太早；重复。
-    pastAsk(app, "运费谁出？", cite(moved, 2), { minutesAgo: 200 });
-    const late = oldSource(app, "late", "新规定", "新的规定。");
-    run(app.db, "update sources set captured_at = ? where id = ?", at(-90), late);
-    pastAsk(app, "新规定是什么？", cite(late), { minutesAgo: 60 });
-    pastAsk(app, "能开发票吗？", `没有找到相关的记录。${cite(doc)}`, { minutesAgo: 60 });
-    const wrong = pastAsk(app, "能退现金吗？", cite(doc), { minutesAgo: 60 });
-    run(app.db, "insert into feedback(channel, message_id, actor_id, emoji, polarity, run_id, on_bot, actor_kind, at) values('lark', 'm', 'owner', 'x', 'negative', ?, 1, 'user', ?)", wrong.runId, at(-59));
-    pastAsk(app, "主管是谁？", `${cite(doc)}（mem:m12345678）`, { minutesAgo: 60 });
-    pastAsk(app, "那周末呢？", cite(doc), { minutesAgo: 50, conv: after.conv });
-    pastAsk(app, "你好", "你好。", { minutesAgo: 60 });
-    pastAsk(app, "很早以前问的", cite(doc), { minutesAgo: 60 * 24 * 40 });
-    pastAsk(app, "几天内能自己退？", cite(doc), { minutesAgo: 190 });
+    await pastAsk(app, "运费谁出？", cite(moved, 2), { minutesAgo: 200 });
+    const late = await oldSource(app, "late", "新规定", "新的规定。");
+    await run(app.db, "update sources set captured_at = ? where id = ?", at(-90), late);
+    await pastAsk(app, "新规定是什么？", cite(late), { minutesAgo: 60 });
+    await pastAsk(app, "能开发票吗？", `没有找到相关的记录。${cite(doc)}`, { minutesAgo: 60 });
+    const wrong = await pastAsk(app, "能退现金吗？", cite(doc), { minutesAgo: 60 });
+    await run(app.db, "insert into feedback(channel, message_id, actor_id, emoji, polarity, run_id, on_bot, actor_kind, at) values('lark', 'm', 'owner', 'x', 'negative', ?, 1, 'user', ?)", wrong.runId, at(-59));
+    await pastAsk(app, "主管是谁？", `${cite(doc)}（mem:m12345678）`, { minutesAgo: 60 });
+    await pastAsk(app, "那周末呢？", cite(doc), { minutesAgo: 50, conv: after.conv });
+    await pastAsk(app, "你好", "你好。", { minutesAgo: 60 });
+    await pastAsk(app, "很早以前问的", cite(doc), { minutesAgo: 60 * 24 * 40 });
+    await pastAsk(app, "几天内能自己退？", cite(doc), { minutesAgo: 190 });
 
-    const asked = askedQuestions(app, { spaceId: "personal", userId: "owner", at: frozen, days: 30, limit: 9 });
+    const asked = await askedQuestions(app, { spaceId: "personal", userId: "owner", at: frozen, days: 30, limit: 9 });
     expect(asked.questions.map(q => [q.id, q.question, q.cites])).toEqual([["a1", "超过 7 天找谁？", [`src:${doc}#L2-L2`]], ["a2", "几天内能自己退？", [`src:${doc}#L1-L1`]], ["a3", "换货要带什么？", [`src:${moved}#L2-L2`]]]);
     expect(asked.questions[1]).toMatchObject({ from: "asked", at: before.asOf });
     // 这几段对话里有答案，要从冻结库里拿掉。
     expect(asked.conversations).toEqual([after.conv, before.conv, expect.any(String)]);
-    expect(askedQuestions(app, { spaceId: "personal", userId: "owner", at: frozen, days: 30, limit: 1 })).toMatchObject({ questions: [{ id: "a1" }], seen: 1 });
+    expect(await askedQuestions(app, { spaceId: "personal", userId: "owner", at: frozen, days: 30, limit: 1 })).toMatchObject({ questions: [{ id: "a1" }], seen: 1 });
   });
 });
 
@@ -116,7 +117,7 @@ describe("what the evaluation's judge is asked", () => {
   const wiki = { spaceId: "personal", sections: [], pages: [{ slug: "a/1", meta: { title: "退款", summary: "多久能退" }, body: "七天内能退", cites: [] }, { slug: "a/index", meta: { title: "目录说明", kind: "index" }, body: "", cites: [] }] };
 
   it("marks an answer by the lines the right one stands on, and one without an answer only as known or not", async () => {
-    const cites = [`src:${oldSource(app, "doc", "退款说明", "签收后 7 天内可以自己退。")}#L1-L1`];
+    const cites = [`src:${await oldSource(app, "doc", "退款说明", "签收后 7 天内可以自己退。")}#L1-L1`];
     const { ask, asked } = answering({ mark: "partly", why: "少了条件" }, { mark: "right" }, { mark: "unknown", why: "说了没有" }, "乱写");
     const mark = modelMarker(app, ask);
     expect(await mark(question({ cites }), "七天")).toEqual({ mark: "partly", why: "少了条件" });
@@ -148,8 +149,8 @@ describe("the drafting job", () => {
     const profile = agentProfileSchema.parse({ id: "judge", transport: "acp", command: process.execPath });
     app.config.agents.profiles = [profile];
     app.config.agents.roles["eval-judge"] = "judge";
-    const docs = [1, 2, 3, 4].map(i => oldSource(app, `doc-${i}`, `说明 ${i}`, `第 ${i} 份材料写着退款的一条规矩，要照着办，办完在系统里登记一下，写清是谁办的、哪天办的、为什么这么办。`));
-    pastAsk(app, "退款怎么登记？", `在系统里登记。[说明](src:${docs[0]}#L1-L1)`);
+    const docs = await seqMap([1, 2, 3, 4], i => oldSource(app, `doc-${i}`, `说明 ${i}`, `第 ${i} 份材料写着退款的一条规矩，要照着办，办完在系统里登记一下，写清是谁办的、哪天办的、为什么这么办。`));
+    await pastAsk(app, "退款怎么登记？", `在系统里登记。[说明](src:${docs[0]}#L1-L1)`);
     const titles: string[] = [];
     const judge = vi.spyOn(replays, "judgeCall").mockImplementation(async (_app, _parent, o) => {
       titles.push(o.title.replace(/ \d$/, ""));
@@ -169,7 +170,7 @@ describe("the drafting job", () => {
   it("asks nobody any more once the time is up", async () => {
     const over = new AbortController(), judge = vi.spyOn(replays, "judgeCall");
     over.abort();
-    expect(await asker(app, agentProfileSchema.parse({ id: "judge", transport: "acp", command: process.execPath }), "personal", over.signal)("问一句", () => "问题")).toBeNull();
+    expect(await (await asker(app, agentProfileSchema.parse({ id: "judge", transport: "acp", command: process.execPath }), "personal", over.signal))("问一句", () => "问题")).toBeNull();
     expect(judge).not.toHaveBeenCalled();
     judge.mockRestore();
   });

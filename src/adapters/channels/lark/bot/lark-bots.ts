@@ -45,15 +45,15 @@ export function registerRelay(ref: BotRef, fn: ((t: Turn) => Promise<void>) | nu
 }
 
 /** What each connected omem bot is called in Feishu and who answers for it. */
-export function botRoster(app: App): { ref: BotRef; name: string; role: string }[] {
+export async function botRoster(app: App): Promise<{ ref: BotRef; name: string; role: string }[]> {
   const out: { ref: BotRef; name: string; role: string }[] = [];
-  const main = one<{ value: string }>(app.db, "select value from kv where key = 'lark_bot_name'")?.value ?? larkBotInfo("main")?.name;
+  const main = (await one<{ value: string }>(app.db, "select value from kv where key = 'lark_bot_name'"))?.value ?? larkBotInfo("main")?.name;
   if (main && larkBotInfo("main")) out.push({ ref: "main", name: main, role: "主助手（本人的个人助理）" });
   for (const b of larkConfig(app).bots) {
     const info = larkBotInfo(b.id);
     if (!b.enabled || !info) continue;
     const spec = b.agent === "assistant" ? null : findAgentSpec(app, b.agent);
-    const whose = b.userId && b.userId !== OWNER ? `${userName(app, b.userId)}的助手，` : "";
+    const whose = b.userId && b.userId !== OWNER ? `${await userName(app, b.userId)}的助手，` : "";
     const what = b.description ? `${b.description}（${spec ? `Agent 档案 ${spec.name}` : "主助手角色"}）` : spec ? `Agent 档案 ${spec.name}：${spec.description}` : "主助手角色（独立的会话）";
     out.push({ ref: b.id, name: info.name, role: `${whose}${what}` });
   }
@@ -61,8 +61,8 @@ export function botRoster(app: App): { ref: BotRef; name: string; role: string }
 }
 
 /** The roster as a turn's context: who else is here, and how to hand something to them. */
-export function rosterNote(app: App, self: BotRef) {
-  const roster = botRoster(app);
+export async function rosterNote(app: App, self: BotRef) {
+  const roster = await botRoster(app);
   if (roster.length < 2) return "";
   const me = roster.find((r) => r.ref === self);
   return [
@@ -83,8 +83,8 @@ export function personSpoke(chatId: string, topicId?: string) {
  * After a bot posted `text` in a group: hand it to every other omem bot it @-s by name, within the
  * hand-off limit. Returns who it went to.
  */
-export function relayMentions(app: App, from: BotRef, t: { chatId: string; topicId?: string; messageId: string; text: string }): BotRef[] {
-  const roster = botRoster(app);
+export async function relayMentions(app: App, from: BotRef, t: { chatId: string; topicId?: string; messageId: string; text: string }): Promise<BotRef[]> {
+  const roster = await botRoster(app);
   const sender = roster.find((r) => r.ref === from);
   if (!sender) return [];
   const key = hopKey(t.chatId, t.topicId);
@@ -102,11 +102,11 @@ export function relayMentions(app: App, from: BotRef, t: { chatId: string; topic
 }
 
 /** A real @ for the bots this one knows the id of (learned from people's mentions), plain text otherwise. */
-export function renderBotMentions(app: App, self: BotRef, text: string) {
+export async function renderBotMentions(app: App, self: BotRef, text: string) {
   let out = text;
-  for (const r of botRoster(app)) {
+  for (const r of await botRoster(app)) {
     if (r.ref === self) continue;
-    const id = one<{ value: string }>(app.db, "select value from kv where key = ?", `lark_peer:${self}:${r.ref}`)?.value;
+    const id = (await one<{ value: string }>(app.db, "select value from kv where key = ?", `lark_peer:${self}:${r.ref}`))?.value;
     if (id) out = out.replaceAll(`@${r.name}`, `<at id=${id}></at>`);
   }
   return out;
@@ -116,29 +116,29 @@ export function renderBotMentions(app: App, self: BotRef, text: string) {
  * A person's message names other omem bots among its mentions: remember their ids as this bot
  * sees them (open_ids differ per app), so its own replies can @ them for real.
  */
-export function learnPeerIds(app: App, self: BotRef, mentions: { name?: string; id?: { open_id?: string } }[]) {
-  const roster = botRoster(app);
+export async function learnPeerIds(app: App, self: BotRef, mentions: { name?: string; id?: { open_id?: string } }[]) {
+  const roster = await botRoster(app);
   for (const m of mentions) {
     const peer = roster.find((r) => r.ref !== self && r.name === m.name);
     if (peer && m.id?.open_id)
-      run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", `lark_peer:${self}:${peer.ref}`, m.id.open_id);
+      await run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", `lark_peer:${self}:${peer.ref}`, m.id.open_id);
   }
 }
 
 /** Who wrote to one of lark.bots: the owner by this app's id, or a person the main bot knows by user_id. */
-export function botSender(app: App, bot: LarkBot, sender: { open_id?: string; user_id?: string }): string | null {
+export async function botSender(app: App, bot: LarkBot, sender: { open_id?: string; user_id?: string }): Promise<string | null> {
   // The person the bot was made by: the owner, or the member whose assistant it is.
   if (bot.ownerOpenId && sender.open_id === bot.ownerOpenId) return bot.userId ?? OWNER;
   if (!sender.user_id) return null;
-  const known = one<{ bot_open_id: string | null }>(app.db, "select bot_open_id from lark_people where user_id = ? and bot_open_id is not null", sender.user_id);
-  return known?.bot_open_id ? resolveIdentity(app, "lark", known.bot_open_id) : null;
+  const known = await one<{ bot_open_id: string | null }>(app.db, "select bot_open_id from lark_people where user_id = ? and bot_open_id is not null", sender.user_id);
+  return known?.bot_open_id ? await resolveIdentity(app, "lark", known.bot_open_id) : null;
 }
 
 /** The omem user behind a Feishu sender or card operator, as the given bot sees them. */
-export function larkUser(app: App, ids: { open_id?: string; user_id?: string }, bot: BotRef = currentBot()): string | null {
+export async function larkUser(app: App, ids: { open_id?: string; user_id?: string }, bot: BotRef = currentBot()): Promise<string | null> {
   if (bot === "main") return resolveIdentity(app, "lark", ids.open_id);
   const b = larkConfig(app).bots.find((x) => x.id === bot);
-  return b ? botSender(app, b, ids) : null;
+  return b ? await botSender(app, b, ids) : null;
 }
 
 /** Capture and the bot may see different open_ids. Verify ambiguous mentions in the bot's own read of the same message. */
@@ -148,14 +148,14 @@ export async function capturedBotMention(app: App, chatId: string, m: LarkMessag
   const cfg = larkConfig(app);
   const configured = [{ id: "main", appId: cfg.appId }, ...cfg.bots.filter(b => b.enabled)];
   const human = !isApp(m);
-  const person = human && m.sender?.id ? one<{ bot_open_id: string | null; user_id: string | null }>(app.db,
+  const person = human && m.sender?.id ? await one<{ bot_open_id: string | null; user_id: string | null }>(app.db,
     "select bot_open_id,user_id from lark_people where cli_open_id=?", m.sender.id) : undefined;
   let mentionsBot = false;
   for (const b of configured) {
     const bot = larkBotInfo(b.id);
     if (!bot?.openId) continue;
     let mentioned = ids.includes(bot.openId) || (!!b.appId && ids.includes(b.appId));
-    let user = human ? b.id === "main" && owner ? OWNER : larkUser(app, {
+    let user = human ? b.id === "main" && owner ? OWNER : await larkUser(app, {
       open_id: b.id === "main" ? person?.bot_open_id ?? m.sender?.id : undefined, user_id: person?.user_id ?? undefined,
     }, b.id) : null;
     const verifyMention = !mentioned && m.mentions?.some(x => !x.name || x.name === bot.name);
@@ -168,7 +168,7 @@ export async function capturedBotMention(app: App, chatId: string, m: LarkMessag
           mentioned = true;
           const openId = read.sender?.id;
           if (human && openId?.startsWith("ou_") && !isApp(read)) {
-            user ??= larkUser(app, { open_id: openId, user_id: person?.user_id ?? undefined }, b.id);
+            user ??= await larkUser(app, { open_id: openId, user_id: person?.user_id ?? undefined }, b.id);
             if (!user && b.id === "main" && !answersHumanGroupAsk(app, user)) {
               const { claimLarkSender } = await import("../identity/lark-identity.ts");
               user = await claimLarkSender(app, bot.client, { openId, userId: person?.user_id, name: m.sender?.name, message: { id: m.message_id, chatId } });
@@ -189,47 +189,47 @@ export async function capturedBotMention(app: App, chatId: string, m: LarkMessag
 export const botChannel = (bot: BotRef) => (bot === "main" ? "lark" : `lark:${bot}`);
 
 /** Before a turn of one of lark.bots: its conversation answers as the bot's profile (read each time). */
-export function bindAnswerer(app: App, bot: BotRef, addr: ThreadAddress) {
+export async function bindAnswerer(app: App, bot: BotRef, addr: ThreadAddress) {
   if (bot === "main") return;
   const agent = larkConfig(app).bots.find((b) => b.id === bot)?.agent ?? "assistant";
   const spec = agent === "assistant" ? undefined : agent;
-  const { thread } = resolveThread(app, addr);
-  if (thread.settings.spec !== spec) updateThread(app, thread.id, { settings: { ...thread.settings, spec } });
+  const { thread } = await resolveThread(app, addr);
+  if (thread.settings.spec !== spec) await updateThread(app, thread.id, { settings: { ...thread.settings, spec } });
 }
 
 /** In a group that opens a topic for each answer, the root arrives before Feishu assigns a thread_id.
  * Give it a separate conversation immediately so another question cannot enter its front desk. */
-export function answerTopic(app: App, channel: string, chatId: string, root: string) {
-  const settings = chatSettings(app, channel, chatId);
+export async function answerTopic(app: App, channel: string, chatId: string, root: string) {
+  const settings = await chatSettings(app, channel, chatId);
   return settings.reply === "topic" && chatContextOf(settings) !== "chat" ? root : undefined;
 }
 
 /** Both the first delivery receipt and the next inbound reply can supply the real topic id. */
-export function bindTopicRoot(app: App, channel: string, chatId: string, root: string, topic: string) {
+export async function bindTopicRoot(app: App, channel: string, chatId: string, root: string, topic: string) {
   if (!root || !topic || root === topic) return;
   const key = chatId + "#" + topic;
-  withinTx(app.db, () => {
-    const pending = one<{ id: string }>(app.db,
+  await withinTx(app.db, async () => {
+    const pending = await one<{ id: string }>(app.db,
       "select id from conversations where channel = ? and external_id = ? and status = 'active'", channel, chatId + "#" + root);
     if (!pending) return;
-    const bound = run(app.db, `update conversations set external_id = ?
+    const bound = await run(app.db, `update conversations set external_id = ?
       where id = ? and external_id = ? and status = 'active'
         and not exists (select 1 from conversations where channel = ? and external_id = ? and status = 'active')`,
       key, pending.id, chatId + "#" + root, channel, key);
-    if (bound.changes) updateThread(app, pending.id, { settings: { lastTopicId: topic } });
+    if (bound.changes) await updateThread(app, pending.id, { settings: { lastTopicId: topic } });
   });
 }
 
 /** The conversation of this topic was set to keep to itself (`isolatedTopic`, commands.ts). */
-export function topicIsolated(app: App, chatId: string, topicId?: string | null) {
+export async function topicIsolated(app: App, chatId: string, topicId?: string | null) {
   if (!topicId) return false;
-  return !!one(app.db, "select 1 from conversations where (channel = 'lark' or channel like 'lark:%') and external_id = ? and status = 'active' and json_extract(settings, '$.isolatedTopic') = 1 limit 1", `${chatId}#${topicId}`);
+  return !!await one(app.db, "select 1 from conversations where (channel = 'lark' or channel like 'lark:%') and external_id = ? and status = 'active' and json_extract(settings, '$.isolatedTopic') = 1 limit 1", `${chatId}#${topicId}`);
 }
 
 /** A topic that reads only its own lines: one opened by /topic, or any topic of a chat set to /context 话题独立. */
-export function topicKeepsToItself(app: App, chatId: string, topicId?: string | null, channel = "lark") {
+export async function topicKeepsToItself(app: App, chatId: string, topicId?: string | null, channel = "lark") {
   if (!topicId) return false;
-  return topicIsolated(app, chatId, topicId) || chatContextOf(chatSettings(app, channel, chatId)) === "isolated";
+  return await topicIsolated(app, chatId, topicId) || chatContextOf(await chatSettings(app, channel, chatId)) === "isolated";
 }
 
 /**
@@ -249,11 +249,11 @@ export function contextLines(lines: string[], topicId: string | null | undefined
 }
 
 /** Recent lines of the chat (whoever captured it), with the topic's own when there is one. */
-export function chatContext(app: App, chatId: string, topicId?: string, channel = "lark") {
-  const s = findSourceByUri(app, chatSpace(app, "lark", chatId), `lark:${chatId}`);
+export async function chatContext(app: App, chatId: string, topicId?: string, channel = "lark") {
+  const s = await findSourceByUri(app, await chatSpace(app, "lark", chatId), `lark:${chatId}`);
   if (!s) return "";
-  const lines = sourceText(app, s.id).split("\n").filter(Boolean);
-  return contextLines(lines, topicId, topicKeepsToItself(app, chatId, topicId, channel)).join("\n");
+  const lines = (await sourceText(app, s.id)).split("\n").filter(Boolean);
+  return contextLines(lines, topicId, await topicKeepsToItself(app, chatId, topicId, channel)).join("\n");
 }
 
 const mainMember = new Map<string, { at: number; yes: boolean }>();

@@ -93,15 +93,15 @@ export function readTree(worktrees: Tree[], a: Read): string {
 export async function readForReview(app: App, runId: string | null, a: Read): Promise<string> {
   const { codeRunOf } = await import("../review/context.ts");
   const { codeDiffView, worktreesOf } = await import("../code.ts");
-  const run = codeRunOf(app, runId);
+  const run = await codeRunOf(app, runId);
   if (!run) throw new HttpError(400, "这次运行不是评审");
-  const worktrees = worktreesOf(app, String((run.input as { continueFrom?: string }).continueFrom ?? run.id));
+  const worktrees = await worktreesOf(app, String((run.input as { continueFrom?: string }).continueFrom ?? run.id));
   if (a.action !== "git") return readTree(worktrees, a);
   const multi = worktrees.length > 1;
   if (a.git === "log") return worktrees.map((w) => `${multi ? `## ${w.space}\n` : ""}${git(workDirOf(w), ["log", "--oneline", "-50", `${w.start ?? w.base}..HEAD`]).stdout.trim() || "（没有提交）"}`).join("\n\n");
   if (a.git !== "diff") throw new HttpError(400, "评审会话里 git 只能用 diff（这次的改动）和 log（这次的提交）");
   const at = a.path ? locateIn(worktrees, a.path) : null;
-  const text = codeDiffView(app, run.id).patches.filter((p) => !at || p.space === at.wt.space).map((p) => {
+  const text = (await codeDiffView(app, run.id)).patches.filter((p) => !at || p.space === at.wt.space).map((p) => {
     // One file's part of the patch, or a folder's: the headers name the path on both sides.
     const patch = !at?.rel ? p.patch : p.patch.split(/^(?=diff --git )/m).filter((part) => { const m = /^diff --git a\/(.+?) b\/(.+)$/m.exec(part); return !!m && [m[1], m[2]].some((f) => f === at.rel || f.startsWith(`${at.rel}/`)); }).join("");
     return patch && multi ? `## ${p.space}\n${patch}` : patch;

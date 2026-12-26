@@ -27,16 +27,16 @@ it("主助手在对话里把团队空间的记忆提到全库，能管理设置�
   writeFileSync(join(home, "config.json"), JSON.stringify({ agents: { default: "fake", profiles: [{ id: "fake", transport: "acp",
     command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "aware", FAKE_TOOL_LOG: log, FAKE_ANSWER: "已提到全库，等能管理设置的人决定" } }] },
   sessions: { mergeMs: 0 } }));
-  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
   try {
     expect(loadRole("assistant", app).tools).toContain("propose_promotion");
-    createUser(app, { id: "zhou", name: "小周" });
-    createSpace(app, { id: "mall", name: "示例商城" });
-    createSpace(app, { id: "library", name: "团队知识" });
-    addMember(app, "library", "zhou", "manager");
+    await createUser(app, { id: "zhou", name: "小周" });
+    await createSpace(app, { id: "mall", name: "示例商城" });
+    await createSpace(app, { id: "library", name: "团队知识" });
+    await addMember(app, "library", "zhou", "manager");
     app.config.members.librarySpace = "library";
-    grantLibraryReaders(app);
-    const source = remember(app, { spaceId: "mall", kind: "agreement", subject: "退款流程", content: "退款先核对订单状态，再走原路退回。", createdBy: "user" });
+    await grantLibraryReaders(app);
+    const source = await remember(app, { spaceId: "mall", kind: "agreement", subject: "退款流程", content: "退款先核对订单状态，再走原路退回。", createdBy: "user" });
     const args = { kind: "memory.promote", source: `mem:${source.id}`, to: { level: "library" },
       content: { kind: "agreement", subject: "退款流程", content: "团队退款先核对订单状态，再原路退回。", sourceRefs: [], excerpt: { start: 0, end: 10 } } };
     const sent = await receive(app, { userId: "owner", channel: "web", text: `把示例商城的退款流程提到全库\n@call propose_promotion ${JSON.stringify(args)}`, mergeMs: 0 });
@@ -48,11 +48,11 @@ it("主助手在对话里把团队空间的记忆提到全库，能管理设置�
     const made = JSON.parse(calls[0].text);
     expect(made).toMatchObject({ state: "pending", from: { level: "space", spaceId: "mall" }, to: { level: "library" },
       origin: { type: "agent", userId: "owner", runId: sent.runId }, decision: { action: "settings.manage" } });
-    const [p] = listProposals(app.db, { kind: "memory.promote", limit: 5 }).entries;
+    const [p] = (await listProposals(app.db, { kind: "memory.promote", limit: 5 })).entries;
     expect(p.ref.id).toBe(made.ref.id);
     // The library space's own manager is not asked; the owner (who manages the settings) is.
-    expect(openProposalAsk(app, p.ref)!.policy.users).toEqual(["owner"]);
+    expect((await openProposalAsk(app, p.ref))!.policy.users).toEqual(["owner"]);
     const done = await decideProposal(app, { userId: "owner", runId: null }, p.ref, { action: "adopt", version: p.version });
-    expect(getMemory(app, done.resultRefs[0].slice(4))).toMatchObject({ spaceId: "library", subject: "退款流程", status: "active" });
-  } finally { releaseAll(); await server.close(); app.db.close(); }
+    expect(await getMemory(app, done.resultRefs[0].slice(4))).toMatchObject({ spaceId: "library", subject: "退款流程", status: "active" });
+  } finally { await releaseAll(); await server.close(); app.db.close(); }
 }, 90000);

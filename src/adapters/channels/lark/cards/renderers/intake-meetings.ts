@@ -140,9 +140,9 @@ export function renderIntakeCard(purpose: string, data: Record<string, unknown>)
   }
 }
 
-const render: AskRenderer = (app, ask) => {
+const render: AskRenderer = async (app, ask) => {
   if (ask.result) return JSON.parse(ask.result) as Record<string, unknown>;
-  const context = JSON.parse(one<{ context: string }>(app.db, "select context from asks where id=?", ask.id)!.context) as Record<string, unknown>;
+  const context = JSON.parse((await one<{ context: string }>(app.db, "select context from asks where id=?", ask.id))!.context) as Record<string, unknown>;
   if (ask.status === "cancelled") return buildCard({ title: "这张卡片过期了", color: "grey", blocks: decidedBlocks({ verdict: ask.lapsed ?? "这张卡片过期了" }) });
   return renderIntakeCard(ask.handler!, context.face as Record<string, unknown>);
 };

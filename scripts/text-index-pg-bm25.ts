@@ -18,7 +18,7 @@ export async function withPgTextsearch<T>(runtime: string, fn: (db: Db, pg: PgIn
     const driver = new PostgresDriver({ dir: process.env.OMEM_SQL_DRIVER_DIR!, connection: { ...pg.connection, statement_timeout: 20000 }, deadlineMillis: 30000 });
     try {
       const db = sqlDriverDb(driver);
-      exec(db, "set default_text_search_config='simple'; set max_parallel_maintenance_workers=0;");
+      await exec(db, "set default_text_search_config='simple'; set max_parallel_maintenance_workers=0;");
       return await fn(db, pg);
     } finally { driver.close(); }
   });

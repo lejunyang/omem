@@ -54,12 +54,12 @@ export function matchesStaticCondition(condition: Condition, input: ConditionInp
 }
 
 /** predicate 只读取当前槽，接收调用方构造的完整专有 payload。 */
-export function matchesContextCondition<S extends Slot, I extends InjectionInput<S> & ConditionInput>(
+export async function matchesContextCondition<S extends Slot, I extends InjectionInput<S> & ConditionInput>(
   condition: Condition, slot: S, input: I,
-): boolean {
+): Promise<boolean> {
   if (!matchesStaticCondition(condition, input)) return false;
   if (condition.predicate === undefined) return true;
   const binding = contextPredicate<S, I>(condition.predicate, slot);
   if (!binding) throw new Error(`context predicate ${condition.predicate} 槽 ${slot} 未绑定`);
-  return binding.value(input);
+  return await binding.value(input);
 }

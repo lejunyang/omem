@@ -1,10 +1,11 @@
+import { seqMap } from "../../core/seq.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { requireReviewModel } from "../../kernel/agent/backends/models.ts";
 import { repoLessonsForTask } from "./injection.ts";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { App } from "../../core/app.ts";
-import { all } from "../../core/db.ts";
+import { all, dbAfter } from "../../core/db.ts";
 import { git, resolveRef } from "../../core/git.ts";
 import { getSpace } from "../../core/spaces.ts";
 import { HttpError, stripAnsi, truncate } from "../../core/util.ts";
@@ -33,38 +34,38 @@ const jobs = new Map<string, Job[]>();
 // Ids keep counting after old jobs are dropped, so `output job=…` never finds a newer job under an old id.
 const jobCount = new Map<string, number>();
 
-function rootOf(app: App, runId: string) {
-  const r = getRun(app, runId);
+async function rootOf(app: App, runId: string) {
+  const r = await getRun(app, runId);
   return getRun(app, String((r.input as { continueFrom?: string }).continueFrom ?? r.id));
 }
 
-function rounds(app: App, rootId: string): Run[] {
-  return all<{ id: string }>(app.db, "select id from runs where id = ? or (kind = 'code' and json_extract(input, '$.continueFrom') = ?) order by created_at", rootId, rootId).map((x) => getRun(app, x.id));
+async function rounds(app: App, rootId: string): Promise<Run[]> {
+  return seqMap(await all<{ id: string }>(app.db, "select id from runs where id = ? or (kind = 'code' and json_extract(input, '$.continueFrom') = ?) order by created_at", rootId, rootId), (x) => getRun(app, x.id));
 }
 
 /** The delegation `runId` belongs to, checked against the calling device. */
-function peerWork(app: App, runId: string, caller: string) {
-  const root = rootOf(app, runId);
+async function peerWork(app: App, runId: string, caller: string) {
+  const root = await rootOf(app, runId);
   const peer = root.kind === "code" ? (root.input as CodeInput).peerCoder : undefined;
   if (!peer) throw new HttpError(400, `运行 ${runId} 不是交给设备外部 Agent 编码的交办`);
   if (peer.caller !== caller) throw new HttpError(403, `这次交办交给的是设备 ${peer.caller}，不是 ${caller}`);
   if (root.output.appliedAt || root.output.discardedAt) throw new HttpError(409, "这次交办已经确认或丢弃，工作区已释放");
-  const all = rounds(app, root.id);
+  const all = await rounds(app, root.id);
   const worktrees = (root.output.worktrees ?? []) as { space: string; path: string; branch: string; base: string; start?: string; commits?: boolean }[];
   return { root, peer, all, last: all.at(-1)!, worktrees };
 }
 
-const locate = (work: ReturnType<typeof peerWork>, path: string) => locateIn(work.worktrees, path);
+const locate = (work: Awaited<ReturnType<typeof peerWork>>, path: string) => locateIn(work.worktrees, path);
 
 /** Editing waits while a round of the delegation is queued or running (checks, review). */
-function editable(work: ReturnType<typeof peerWork>) {
+function editable(work: Awaited<ReturnType<typeof peerWork>>) {
   const busy = work.all.find((r) => r.status === "queued" || r.status === "running");
   if (busy) throw new HttpError(409, `第 ${work.all.indexOf(busy) + 1} 轮（${busy.id}）还在${busy.status === "queued" ? "排队" : "进行"}，等它结束再改`);
 }
 
 /** Commands the owner allows for a repository: `check`, `setup`, and the named lines of `peerCommands`. */
-export function peerCommands(app: App, spaceId: string): Record<string, string> {
-  const s = getSpace(app, spaceId).settings as { checkCommand?: string; setupCommand?: string; peerCommands?: string };
+export async function peerCommands(app: App, spaceId: string): Promise<Record<string, string>> {
+  const s = (await getSpace(app, spaceId)).settings as { checkCommand?: string; setupCommand?: string; peerCommands?: string };
   const out: Record<string, string> = {};
   if (s.checkCommand?.trim()) out.check = s.checkCommand.trim();
   if (s.setupCommand?.trim() && s.setupCommand.trim() !== "none") out.setup = s.setupCommand.trim();
@@ -122,7 +123,7 @@ export type WorkspaceAction = {
 /** Where an outside Agent's delegation takes hand-ins (report_tests): the current round and the folders it may hand in from. */
 export async function peerHandIn(app: App, runId: string, caller: string) {
   if (!moduleEnabled("coding")) throw new HttpError(404, "模块 coding 已关闭");
-  const work = peerWork(app, runId, caller);
+  const work = await peerWork(app, runId, caller);
   const art = await import("../../kernel/agent/run/artifacts.ts");
   const round = work.last.id;
   const multi = work.worktrees.length > 1;
@@ -132,25 +133,25 @@ export async function peerHandIn(app: App, runId: string, caller: string) {
 
 export async function peerWorkspace(app: App, runId: string, caller: string, a: WorkspaceAction): Promise<string> {
   if (!moduleEnabled("coding")) throw new HttpError(404, "模块 coding 已关闭");
-  const work = peerWork(app, runId, caller);
+  const work = await peerWork(app, runId, caller);
   const { root, worktrees } = work;
   const multi = worktrees.length > 1;
   switch (a.action) {
     case "brief": {
       const input = root.input as CodeInput;
       const stage = work.last.status === "queued" || work.last.status === "running" ? `第 ${work.all.length} 轮${work.last.status === "queued" ? "排队中" : "进行中"}${worktrees.length ? "" : "（在准备工作区和依赖）"}` : String(work.last.output.verdict ?? work.last.status);
-      const ws = worktrees.map((w) => {
-        const cmds = peerCommands(app, w.space);
+      const ws = (await seqMap(worktrees, async (w) => {
+        const cmds = await peerCommands(app, w.space);
         return `- ${w.space}：分支 ${w.branch}（从 ${w.base.slice(0, 8)} 起）${Object.keys(cmds).length ? `\n  可以运行的命令（action=run，command 写名字，args 追加参数）：\n${Object.entries(cmds).map(([k, v]) => `  - ${k}：${v}`).join("\n")}` : "\n  本人没有给这个仓库设可以运行的命令（仓库设置里的检查命令、准备命令、设备 Agent 可运行的命令）"}`;
-      }).join("\n");
-      const item = input.itemId ? `\n\n${await materialsBrief(app, input.itemId, runUser(app, root.id))}` : "";
+      })).join("\n");
+      const item = input.itemId ? `\n\n${await materialsBrief(app, input.itemId, await runUser(app, root.id))}` : "";
       // What the business and its repositories say about how they work: their SPACE.md and the skills mounted on them.
       const { spaceGuide } = await import("../../context/wiki/store.ts");
       const { spaceSkillsText } = await import("../../kernel/agent/prompt/specs.ts");
-      const home = root.spaceId ? getSpace(app, root.spaceId) : null;
-      const spaces = [...(home ? [home] : []), ...worktrees.filter((w) => w.space !== home?.id).map((w) => getSpace(app, w.space))];
+      const home = root.spaceId ? await getSpace(app, root.spaceId) : null;
+      const spaces = [...(home ? [home] : []), ...await seqMap(worktrees.filter((w) => w.space !== home?.id), (w) => getSpace(app, w.space))];
       const guides = spaces.map((sp) => ({ sp, text: spaceGuide(app, sp.id).trim() })).filter((g) => g.text).map((g) => `## ${g.sp.name}（${g.sp.id}）的说明（SPACE.md）\n\n${g.text}`).join("\n\n");
-      const mounted = spaceSkillsText(app, spaces).text;
+      const mounted = (await spaceSkillsText(app, spaces)).text;
       const notes = `${guides ? `\n\n${guides}` : ""}${mounted ? `\n\n## 这个空间和仓库的技能（这里的做法，做对应的事之前用 read_skill 读全文并照做）\n\n${mounted}` : ""}`;
       // A round queued from here (the owner's fix request) waits for this Agent: its task is the ask.
       const ask = work.last.id !== root.id && work.last.output.verdict === "awaiting-peer-code" ? `
@@ -159,7 +160,7 @@ export async function peerWorkspace(app: App, runId: string, caller: string, a: 
 
 ${String(work.last.input.task ?? "")}` : "";
       const reviews = work.all.length > 1 ? `\n\n## 各轮\n\n${work.all.map((r, i) => `- 第 ${i + 1} 轮 ${r.id}：${r.status}${r.output.verdict ? `，${r.output.verdict}` : ""}`).join("\n")}\n\n评审要求修改时，在同一个工作区接着改，再 finish。评审结论用 read_run 看。` : "";
-      return `# 交办 ${root.id}：${root.title}\n\n状态：${stage}\n\n## 任务\n\n${input.task}${item}${notes}\n\n${repoLessonsForTask(app, root, { repos: worktrees.map(w => w.space) })}\n\n## 工作区\n\n${ws || "（还在准备）"}${multi ? "\n\n路径写成 仓库空间id/路径。" : ""}\n\n## 怎么做\n\n用 action=list / read / grep 看代码，write / edit / delete 改文件，run 运行上面的命令，git 看状态、diff、提交（按功能分几次提交，不用 push）。改完用 action=finish 写一段说明：这台机器提交剩下的改动、运行检查命令，再按 review 交给评审（peer = 你自己用 review_task / submit_review 评审，here = 这台机器的评审 Agent）。跑过的测试用 report_tests（带 run_id）交结果，每个用例写它对应的需求点或测试点 id。${reviews}`;
+      return `# 交办 ${root.id}：${root.title}\n\n状态：${stage}\n\n## 任务\n\n${input.task}${item}${notes}\n\n${await repoLessonsForTask(app, root, { repos: worktrees.map(w => w.space) })}\n\n## 工作区\n\n${ws || "（还在准备）"}${multi ? "\n\n路径写成 仓库空间id/路径。" : ""}\n\n## 怎么做\n\n用 action=list / read / grep 看代码，write / edit / delete 改文件，run 运行上面的命令，git 看状态、diff、提交（按功能分几次提交，不用 push）。改完用 action=finish 写一段说明：这台机器提交剩下的改动、运行检查命令，再按 review 交给评审（peer = 你自己用 review_task / submit_review 评审，here = 这台机器的评审 Agent）。跑过的测试用 report_tests（带 run_id）交结果，每个用例写它对应的需求点或测试点 id。${reviews}`;
     }
     case "list":
     case "read":
@@ -197,7 +198,7 @@ ${String(work.last.input.task ?? "")}` : "";
       editable(work);
       const w = multi ? worktrees.find((x) => x.space === (a.path ?? "").split("/")[0]) : worktrees[0];
       if (!w) throw new HttpError(400, `几个仓库时 path 写仓库空间 id（${worktrees.map((x) => x.space).join("、")}）`);
-      const cmds = peerCommands(app, w.space);
+      const cmds = await peerCommands(app, w.space);
       const base = a.command ? cmds[a.command] : undefined;
       if (!base) throw new HttpError(400, `只能运行本人给仓库 ${w.space} 设的命令：${Object.keys(cmds).join("、") || "（没有设）"}`);
       const bad = (a.args ?? []).find((x) => !SAFE_ARG.test(x));
@@ -212,10 +213,10 @@ ${String(work.last.input.task ?? "")}` : "";
       // Screenshots and reports the command writes to OMEM_ARTIFACTS become the round's artifacts.
       const art = await import("../../kernel/agent/run/artifacts.ts");
       const round = work.last.id;
-      const finished = runShell(command, workDirOf(w), job, 30 * 60_000, { OMEM_ARTIFACTS: art.artifactInbox(app, round) }, commandPlace(app, round, w)).then(async () => {
+      const finished = runShell(command, workDirOf(w), job, 30 * 60_000, { OMEM_ARTIFACTS: art.artifactInbox(app, round) }, await commandPlace(app, round, w)).then(async () => dbAfter(async () => {
         const taken = await art.collectInbox(app, round, { source: "command", by: `peer:${caller}`, caption: `命令 ${command}` }).catch((e: Error) => ({ made: [], skipped: [e.message] }));
         job.artifacts = art.takenText(taken);
-      });
+      }));
       const waitMs = Math.min(100, Math.max(0, a.wait ?? 90)) * 1000;
       await Promise.race([finished, new Promise((r) => setTimeout(r, waitMs))]);
       return jobText(job);
@@ -259,7 +260,7 @@ ${String(work.last.input.task ?? "")}` : "";
           }
           if (!a.ref?.trim()) throw new HttpError(400, "merge 要给 ref（要合并进来的分支，如 origin/feat/x）");
           if (git(dir, ["status", "--porcelain"]).stdout.trim()) throw new HttpError(409, "工作区有没提交的改动，先 commit 再合并");
-          const remote = remoteOf(app, root.id);
+          const remote = await remoteOf(app, root.id);
           if (remote.own) await remote.fetch(dir, a.ref.trim());
           else git(dir, ["fetch", "-q", "origin"]);
           const target = resolveRef(dir, a.ref.trim());
@@ -286,13 +287,13 @@ ${String(work.last.input.task ?? "")}` : "";
       // an older run's work this one continues. Its base commit has to be here first (git=merge).
       editable(work);
       if (!a.from_run) throw new HttpError(400, "import 要给 from_run（要接过来的交办运行 id）");
-      const other = rootOf(app, a.from_run);
+      const other = await rootOf(app, a.from_run);
       if (other.kind !== "code" || other.id === root.id) throw new HttpError(400, `运行 ${a.from_run} 不是另一次编码交办`);
       if (other.output.appliedAt || other.output.discardedAt) throw new HttpError(409, `交办 ${other.id} 已经确认或丢弃`);
       const { codePatches } = await import("./code.ts");
-      const last = rounds(app, other.id).filter((r) => r.status === "done").at(-1) ?? other;
+      const last = (await rounds(app, other.id)).filter((r) => r.status === "done").at(-1) ?? other;
       const out: string[] = [];
-      for (const { space, patch } of codePatches(app, last.id)) {
+      for (const { space, patch } of await codePatches(app, last.id)) {
         const w = worktrees.find((x) => x.space === space);
         if (!w) { out.push(`${space}：这次交办没有这个仓库，跳过`); continue; }
         if (!patch.trim()) { out.push(`${space}：没有改动`); continue; }
@@ -305,7 +306,7 @@ ${String(work.last.input.task ?? "")}` : "";
         const conflicts = git(dir, ["diff", "--name-only", "--diff-filter=U"]).stdout.split("\n").filter(Boolean);
         const changed = git(dir, ["status", "--porcelain"]).stdout.split("\n").filter(Boolean).length;
         if (!r.ok && !conflicts.length) throw new HttpError(409, `${space}：没能应用交办 ${other.id} 的改动（它基于的提交可能还没合并进来，先 git=merge 它的基线）：${truncate(r.stderr, 600)}`);
-        out.push(`${space}：已导入交办 ${other.id}（第 ${rounds(app, other.id).indexOf(last) + 1} 轮）的 ${changed} 个文件改动，未提交${conflicts.length ? `；${conflicts.length} 个文件有冲突标记：${conflicts.join("、")}` : ""}。核对后用 git=commit 提交。`);
+        out.push(`${space}：已导入交办 ${other.id}（第 ${(await rounds(app, other.id)).indexOf(last) + 1} 轮）的 ${changed} 个文件改动，未提交${conflicts.length ? `；${conflicts.length} 个文件有冲突标记：${conflicts.join("、")}` : ""}。核对后用 git=commit 提交。`);
       }
       return out.join("\n") || "那次交办没有保存的改动";
     }
@@ -317,7 +318,7 @@ ${String(work.last.input.task ?? "")}` : "";
       if (peerReviewer) requireReviewModel(peerReviewer.model, app.config.review.excludedModels);
       const checked = work.last.output.repos as { space: string; check?: { commit?: string } | null }[] | undefined;
       const lessonBases = work.last.output.verdict === "awaiting-peer-code" ? work.last.output.lessonBases : Object.fromEntries(worktrees.map(w => [w.space, checked?.find(r => r.space === w.space)?.check?.commit ?? git(workDirOf(w), ["rev-parse", "HEAD"]).stdout.trim()]));
-      const next = queueStandaloneFix(app, root.id, work.last.id, a.summary.trim(), runUser(app, root.id), { peerFinished: true, peerReviewer, lessonBases });
+      const next = await queueStandaloneFix(app, root.id, work.last.id, a.summary.trim(), await runUser(app, root.id), { peerFinished: true, peerReviewer, lessonBases });
       return `已排队第 ${work.all.length + 1} 轮 ${next.id}：这台机器提交剩下的改动、运行检查命令，再${peerReviewer ? `等你评审（review_task，run_id=${next.id}，用 submit_review 逐项交）` : "交给这台机器的评审 Agent"}。进度用 read_run 看；评审要求修改就在同一个工作区接着改，再 finish。`;
     }
   }

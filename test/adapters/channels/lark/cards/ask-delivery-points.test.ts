@@ -15,8 +15,8 @@ import { all, run } from "../../../../../src/core/db.ts";
 import { createUser, linkIdentity } from "../../../../../src/core/users.ts";
 import { testApp, testLarkConfig } from "../../../../helpers.ts";
 
-describe("建议回退声明", () => {
-  const app = testApp();
+describe("建议回退声明", async () => {
+  const app = await testApp();
   const show = vi.fn(async () => true);
   const undo: (() => void)[] = [];
   let removeSink: () => void;
@@ -35,23 +35,23 @@ describe("建议回退声明", () => {
     id, provider: "example", label: "示例渠道", maxLength: 4000, caps: {}, notice: false,
     direct: () => null, send: vi.fn(async () => null),
   });
-  const suggestion = (a: ReturnType<typeof testApp>, channel: string | null) => {
-    const thread = channel ? createThread(a, { userId: "owner", channel, key: "example-room", spaceId: "personal" }) : null;
+  const suggestion = async (a: Awaited<ReturnType<typeof testApp>>, channel: string | null) => {
+    const thread = channel ? await createThread(a, { userId: "owner", channel, key: "example-room", spaceId: "personal" }) : null;
     const runId = `run_${crypto.randomUUID()}`;
-    run(a.db, "insert into runs(id,kind,space_id,status,title,input,created_at) values(?,?,?,?,?,?,?)", runId, "agent", "personal", "done", "项目 A", JSON.stringify({ conversationId: thread?.id }), new Date().toISOString());
+    await run(a.db, "insert into runs(id,kind,space_id,status,title,input,created_at) values(?,?,?,?,?,?,?)", runId, "agent", "personal", "done", "项目 A", JSON.stringify({ conversationId: thread?.id }), new Date().toISOString());
     return createAsk(a, { userId: "owner", runId, kind: "suggestion", question: "继续项目 A？", options: [{ label: "继续" }] });
   };
-  const expectFallback = async (a: ReturnType<typeof testApp>, channel: string | null, ms: number) => {
-    const ask = suggestion(a, channel);
+  const expectFallback = async (a: Awaited<ReturnType<typeof testApp>>, channel: string | null, ms: number) => {
+    const ask = await suggestion(a, channel);
     await settleAsks(a, ask.runId!);
     await vi.advanceTimersByTimeAsync(ms > 0 ? ms - 1 : 0);
     if (ms > 0) {
       expect(show).not.toHaveBeenCalled();
-      expect(getAsk(a, ask.id).shownAt).toBeNull();
+      expect((await getAsk(a, ask.id)).shownAt).toBeNull();
       await vi.advanceTimersByTimeAsync(1);
     }
     expect(show).toHaveBeenCalledExactlyOnceWith(a, expect.objectContaining({ id: ask.id }));
-    expect(getAsk(a, ask.id).shownAt).not.toBeNull();
+    expect((await getAsk(a, ask.id)).shownAt).not.toBeNull();
   };
 
   it("主飞书保留 60 秒回退", async () => {
@@ -85,7 +85,7 @@ describe("建议回退声明", () => {
     await expectFallback(app, "example-legacy", ms);
   });
   it.each(["main", "example-extra"])("另一个 app 的飞书 %s 沿用旧出口的 60 秒回退", async bot => {
-    const other = testApp();
+    const other = await testApp();
     try {
       const inst = larkChannelInstance(other, bot);
       undo.push(registerChannel(other, inst));
@@ -93,7 +93,7 @@ describe("建议回退声明", () => {
     } finally { other.db.close(); }
   });
   it("回复已投递时立即展示，回退计时不重复展示", async () => {
-    const ask = suggestion(app, "lark");
+    const ask = await suggestion(app, "lark");
     await settleAsks(app, ask.runId!);
     await showSuggestions(app, ask.runId!);
     expect(show).toHaveBeenCalledOnce();
@@ -102,8 +102,8 @@ describe("建议回退声明", () => {
   });
 });
 
-describe("提问投递和飞书渲染表", () => {
-  const app = testApp();
+describe("提问投递和飞书渲染表", async () => {
+  const app = await testApp();
   const post = vi.fn(async (_request: { data: { content: string } }) => ({ code: 0, data: { message_id: "om_card" } }));
   let unregister: () => void;
   beforeAll(() => {
@@ -119,73 +119,73 @@ describe("提问投递和飞书渲染表", () => {
   afterAll(() => { unregister(); setLarkClient(null); app.db.close(); });
 
   it("deliverTo 指向指定群，覆盖原会话；没有地址仍发原群", async () => {
-    const thread = createThread(app, { userId: "owner", channel: "lark", key: "oc_original", spaceId: "personal" });
-    addMessage(app, thread.id, "user", "选哪个方案？");
+    const thread = await createThread(app, { userId: "owner", channel: "lark", key: "oc_original", spaceId: "personal" });
+    await addMessage(app, thread.id, "user", "选哪个方案？");
     const deliverTo: ChatAddress = { channel: "lark", chatId: "oc_target", kind: "group" };
-    createAsk(app, { userId: "owner", runId: null, conversationId: thread.id, question: "项目 A 选哪个方案？", context: { deliverTo } });
+    await createAsk(app, { userId: "owner", runId: null, conversationId: thread.id, question: "项目 A 选哪个方案？", context: { deliverTo } });
     await expect.poll(() => post.mock.calls.length).toBe(1);
     expect(post).toHaveBeenLastCalledWith(expect.objectContaining({ params: { receive_id_type: "chat_id" }, data: expect.objectContaining({ receive_id: "oc_target", msg_type: "interactive" }) }));
-    createAsk(app, { userId: "owner", runId: null, conversationId: thread.id, question: "继续选哪个方案？" });
+    await createAsk(app, { userId: "owner", runId: null, conversationId: thread.id, question: "继续选哪个方案？" });
     await expect.poll(() => post.mock.calls.length).toBe(2);
     expect(post).toHaveBeenLastCalledWith(expect.objectContaining({ data: expect.objectContaining({ receive_id: "oc_original" }) }));
   });
 
-  it("handler 命中优先于 purpose，收到完整提问和渲染选项", () => {
-    const ask = createAsk(app, { userId: "owner", runId: null, question: "项目 A", context: { held: true, handler: "example-handler", purpose: "example-purpose" } });
+  it("handler 命中优先于 purpose，收到完整提问和渲染选项", async () => {
+    const ask = await createAsk(app, { userId: "owner", runId: null, question: "项目 A", context: { held: true, handler: "example-handler", purpose: "example-purpose" } });
     const card = { schema: "2.0", body: { elements: [{ tag: "markdown", content: "专用卡" }] } };
     const render = vi.fn(() => card);
     const purpose = vi.fn(() => ({}));
     askRenderers.set("example-handler", render);
     askRenderers.set("example-purpose", purpose);
     const opts = { mention: "ou_owner", note: "项目 A 的说明", title: "确认" };
-    expect(askCard(app, ask, opts)).toBe(card);
+    expect(await askCard(app, ask, opts)).toBe(card);
     expect(render).toHaveBeenCalledExactlyOnceWith(app, ask, opts);
     expect(purpose).not.toHaveBeenCalled();
-    expect(askCard(app, { ...ask, status: "answered" }, opts)).toBe(card);
+    expect(await askCard(app, { ...ask, status: "answered" }, opts)).toBe(card);
   });
 
-  it("purpose 命中使用专用卡，未命中使用原通用卡", () => {
-    const ask = createAsk(app, { userId: "owner", runId: null, question: "项目 A 选哪一个？", options: [{ label: "方案 A" }], context: { held: true, handler: "example-unmatched", purpose: "example-purpose" } });
-    const generic = askCard(app, ask);
+  it("purpose 命中使用专用卡，未命中使用原通用卡", async () => {
+    const ask = await createAsk(app, { userId: "owner", runId: null, question: "项目 A 选哪一个？", options: [{ label: "方案 A" }], context: { held: true, handler: "example-unmatched", purpose: "example-purpose" } });
+    const generic = await askCard(app, ask);
     expect(JSON.stringify(generic)).toContain("项目 A 选哪一个");
     expect(JSON.stringify(generic)).toContain("opt_0");
     const card = { schema: "2.0", body: { elements: [] } };
     askRenderers.set("example-purpose", () => card);
-    expect(askCard(app, getAsk(app, ask.id))).toBe(card);
+    expect(await askCard(app, await getAsk(app, ask.id))).toBe(card);
     askRenderers.clear();
-    expect(askCard(app, ask)).toEqual(generic);
+    expect(await askCard(app, ask)).toEqual(generic);
   });
 
   it("真实发卡入口使用命中的渲染器", async () => {
     const card = { schema: "2.0", body: { elements: [{ tag: "markdown", content: "项目 A 专用卡" }] } };
     askRenderers.set("example-delivery", () => structuredClone(card));
-    createAsk(app, { userId: "owner", runId: null, question: "项目 A", context: { purpose: "example-delivery", deliverTo: { channel: "lark", chatId: "oc_target", kind: "group" } } });
+    await createAsk(app, { userId: "owner", runId: null, question: "项目 A", context: { purpose: "example-delivery", deliverTo: { channel: "lark", chatId: "oc_target", kind: "group" } } });
     await expect.poll(() => post.mock.calls.length).toBe(1);
     expect(JSON.parse(post.mock.calls[0][0].data.content)).toEqual(card);
   });
 });
 
 describe("按渠道实例退化提问", () => {
-  let app: ReturnType<typeof testApp>;
+  let app: Awaited<ReturnType<typeof testApp>>;
   const undo: (() => void)[] = [];
-  beforeEach(() => { app = testApp(); });
+  beforeEach(async () => { app = await testApp(); });
   afterEach(() => { for (const u of undo.splice(0)) u(); app.db.close(); });
   const instance = (id: string): ChannelInstance => ({
     id, provider: "example", label: "示例渠道", maxLength: 4000, caps: {}, notice: false,
     direct: () => null, send: vi.fn(async () => null),
   });
-  const askIn = (channel: string) => {
-    const thread = createThread(app, { userId: "owner", channel, key: "example-room", spaceId: "personal" });
+  const askIn = async (channel: string) => {
+    const thread = await createThread(app, { userId: "owner", channel, key: "example-room", spaceId: "personal" });
     return createAsk(app, { userId: "owner", runId: null, conversationId: thread.id, question: "项目 A 选哪一个？", options: [{ label: "方案 A" }], context: { held: true } });
   };
 
   it("登记实例没有 asks 时，按真实会话投递入口发编号文本", async () => {
     const inst = instance("example-text");
     undo.push(registerChannel(app, inst));
-    const ask = askIn(inst.id);
+    const ask = await askIn(inst.id);
     await releaseAsk(app, ask.id);
     expect(inst.send).toHaveBeenCalledExactlyOnceWith({ channel: inst.id, chatId: "example-room", kind: "p2p" }, askText(ask, app), { runId: null, conversationId: ask.conversationId });
-    const messages = all<{ text: string; meta: string }>(app.db, "select text, meta from messages where conversation_id = ?", ask.conversationId);
+    const messages = await all<{ text: string; meta: string }>(app.db, "select text, meta from messages where conversation_id = ?", ask.conversationId);
     expect(messages).toHaveLength(1);
     expect(messages[0].text).toBe(askText(ask, app));
     expect(JSON.parse(messages[0].meta)).toMatchObject({ ask: ask.id });
@@ -196,8 +196,8 @@ describe("按渠道实例退化提问", () => {
     Object.assign(testLarkConfig(app), { appId: "cli_test", webApp: true });
     const inst = instance("example-text");
     undo.push(registerChannel(app, larkChannelInstance(app, "main")), registerChannel(app, inst));
-    const thread = createThread(app, { userId: "owner", channel: inst.id, key: "example-room", spaceId: "personal" });
-    const ask = createAsk(app, { userId: "owner", runId: null, conversationId: thread.id, question: "选哪种？",
+    const thread = await createThread(app, { userId: "owner", channel: inst.id, key: "example-room", spaceId: "personal" });
+    const ask = await createAsk(app, { userId: "owner", runId: null, conversationId: thread.id, question: "选哪种？",
       ui: { fields: [{ type: "text", id: "choice", label: "方案", required: false }] }, context: { held: true } });
     await releaseAsk(app, ask.id);
     expect(inst.send).toHaveBeenCalledWith(expect.anything(), expect.stringContaining(`在网页上填写：https://omem.example.test/#/ui/${ask.id}\n`), expect.anything());
@@ -209,12 +209,12 @@ describe("按渠道实例退化提问", () => {
     inst.caps.asks = { forms: false, edit: false };
     inst.asks = { show };
     undo.push(registerChannel(app, inst));
-    const ask = askIn(inst.id);
+    const ask = await askIn(inst.id);
     await releaseAsk(app, ask.id);
     expect(show).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: ask.id }));
     expect(inst.send).not.toHaveBeenCalled();
     show.mockResolvedValue(false);
-    const second = askIn(inst.id);
+    const second = await askIn(inst.id);
     await releaseAsk(app, second.id);
     expect(inst.send).toHaveBeenCalledOnce();
   });
@@ -224,7 +224,7 @@ describe("按渠道实例退化提问", () => {
     undo.push(registerChannel(app, inst));
     const show = vi.fn(async () => true);
     undo.push(addAskSink({ show }));
-    const ask = askIn(inst.id);
+    const ask = await askIn(inst.id);
     await releaseAsk(app, ask.id);
     expect(show).toHaveBeenCalledExactlyOnceWith(app, expect.objectContaining({ id: ask.id }));
     expect(inst.send).not.toHaveBeenCalled();
@@ -235,7 +235,7 @@ describe("按渠道实例退化提问", () => {
     const send = vi.fn(async () => {});
     const channel = registerPluginChannel(app, plugin, { id: "chat", label: "示例渠道", maxLength: 4000, send });
     undo.push(() => channel.stop());
-    const ask = askIn(channel.state.id);
+    const ask = await askIn(channel.state.id);
     await releaseAsk(app, ask.id);
     expect(send).toHaveBeenCalledExactlyOnceWith({ chatId: "example-room", topicId: undefined }, askText(ask, app));
   });
@@ -243,17 +243,17 @@ describe("按渠道实例退化提问", () => {
   it.each(["web", "cli", "plugin:example", "example-unknown"])("%s 没有登记实例时不额外投递", async channel => {
     const send = vi.fn(async () => {});
     undo.push(registerThreadSender(channel, send));
-    const ask = askIn(channel);
+    const ask = await askIn(channel);
     await releaseAsk(app, ask.id);
     expect(send).not.toHaveBeenCalled();
-    expect(all(app.db, "select id from messages where conversation_id = ?", ask.conversationId)).toEqual([]);
-    expect(all(app.db, "select id from notifications")).toEqual([]);
+    expect(await all(app.db, "select id from messages where conversation_id = ?", ask.conversationId)).toEqual([]);
+    expect(await all(app.db, "select id from notifications")).toEqual([]);
   });
 });
 
 describe("飞书的网页文字回退", () => {
   it("提问在线程发送，展示失败时改发主人私聊", async () => {
-    const app = testApp();
+    const app = await testApp();
     app.config.webUrl = "https://omem.example.test";
     Object.assign(testLarkConfig(app), { appId: "cli_test", webApp: true, ownerOpenId: "ou_owner" });
     const inst = larkChannelInstance(app, "main");
@@ -267,12 +267,12 @@ describe("飞书的网页文字回退", () => {
     registerBotReplies(app, "main", client, "lark", testLarkConfig(app));
     try {
       const thread = (key: string) => createThread(app, { userId: "owner", channel: "lark", key, spaceId: "personal" });
-      const original = thread("oc_project");
-      const ask = createAsk(app, { userId: "owner", runId: null, conversationId: original.id, question: "选哪种？",
+      const original = await thread("oc_project");
+      const ask = await createAsk(app, { userId: "owner", runId: null, conversationId: original.id, question: "选哪种？",
         ui: { fields: [{ type: "text", id: "choice", label: "方案", required: false }] }, context: { held: true } });
       expect(await deliverToThread(app, original.id, askText(ask, app), { ask: ask.id })).toBe(true);
       const view = "view1";
-      const gone = thread("oc_gone");
+      const gone = await thread("oc_gone");
       const display = `[在网页上查看](${uiLink(app, view)})`;
       expect(await deliverToThread(app, gone.id, display, { view })).toBe(true);
       expect(post.mock.calls.map(([r]) => r.data.receive_id)).toEqual(["oc_project", "oc_gone", "ou_owner"]);
@@ -285,7 +285,7 @@ describe("飞书的网页文字回退", () => {
           "https://applink.feishu.cn/client/web_app/open?appId=cli_test&mode=sidebar&lk_target_url=https%3A%2F%2Fomem.example.test%2Flark%2F%23%2Fui%2Fview1",
         ]
       `);
-      expect(all<{ text: string; meta: string }>(app.db, "select text, meta from messages where conversation_id=?", gone.id))
+      expect(await all<{ text: string; meta: string }>(app.db, "select text, meta from messages where conversation_id=?", gone.id))
         .toMatchObject([{ text: "[在网页上查看](https://omem.example.test/#/ui/view1)", meta: expect.stringContaining('"fallback":"owner-chat"') }]);
 
       inst.workLink = undefined;
@@ -297,9 +297,9 @@ describe("飞书的网页文字回退", () => {
 
 
       // A member's conversation goes to the member's own private chat with the bot, not the owner's.
-      createUser(app, { id: "member-a", name: "小林" });
-      linkIdentity(app, "member-a", "lark", "ou_member", { kind: "alias", appId: "cli_test" });
-      const member = createThread(app, { userId: "member-a", channel: "lark", key: "oc_gone", spaceId: "personal" });
+      await createUser(app, { id: "member-a", name: "小林" });
+      await linkIdentity(app, "member-a", "lark", "ou_member", { kind: "alias", appId: "cli_test" });
+      const member = await createThread(app, { userId: "member-a", channel: "lark", key: "oc_gone", spaceId: "personal" });
       post.mockClear();
       expect(await deliverToThread(app, member.id, "成员的后续", {})).toBe(true);
       expect(post.mock.calls.map(([r]) => r.data.receive_id)).toEqual(["oc_gone", "ou_member"]);

@@ -15,38 +15,38 @@ import { testApp } from "../../helpers.ts";
 
 it("只有主助手对话能保存判断方案，精读只能读和提议", async () => {
   const { peerToolNames } = await import("../../../src/kernel/agent/host/peer-agent.ts");
-  const app = testApp();
+  const app = await testApp();
   app.baseUrl = "http://127.0.0.1:1";
   const read = "read_decision_plan", save = "save_decision_plan", propose = "propose_decision_plan";
   const plans = [read, save, propose];
-  const selected = (options: Parameters<typeof prepareRun>[1]) => {
-    const prep = prepareRun(app, options);
+  const selected = async (options: Parameters<typeof prepareRun>[1]) => {
+    const prep = await prepareRun(app, options);
     const result = plans.filter(t => prep.tools.has(t));
-    revokeToolToken(prep.token);
+    await revokeToolToken(prep.token);
     return result;
   };
   const chat = { actor: { role: "assistant" }, spaceId: "personal", runId: null, scene: { chat: true, kind: "ask" } } as const;
-  expect(selected(chat)).toEqual([read, save]);
+  expect(await selected(chat)).toEqual([read, save]);
   for (const role of ["member", "viewer", "observer"]) {
-    const { id } = createUser(app, { id: role, name: "小林", role });
-    const tools = selected({ ...chat, userId: id, spaceId: personalSpaceId(id) });
+    const { id } = await createUser(app, { id: role, name: "小林", role });
+    const tools = await selected({ ...chat, userId: id, spaceId: personalSpaceId(id) });
     if (role === "member") expect(tools).toEqual([read, save]);
     else expect(tools).not.toContain(save);
   }
-  expect(selected({ ...chat, guestTurn: true })).toEqual([]);
-  expect(selected({ ...chat, scene: { chat: false, kind: "agent" } })).toEqual([]);
+  expect(await selected({ ...chat, guestTurn: true })).toEqual([]);
+  expect(await selected({ ...chat, scene: { chat: false, kind: "agent" } })).toEqual([]);
   for (const role of ["guest", "heartbeat", "dreamer"] as const)
-    expect(selected({ ...chat, actor: { role }, addTools: plans })).toEqual([]);
-  const run = createRun(app, { kind: "ingest", title: "整理项目 A", spaceId: "personal", userId: "owner" });
-  expect(selected({ actor: { role: "ingest" }, runId: run.id, spaceId: "personal", scene: { chat: false, kind: "ingest" } })).toEqual([read, propose]);
+    expect(await selected({ ...chat, actor: { role }, addTools: plans })).toEqual([]);
+  const run = await createRun(app, { kind: "ingest", title: "整理项目 A", spaceId: "personal", userId: "owner" });
+  expect(await selected({ actor: { role: "ingest" }, runId: run.id, spaceId: "personal", scene: { chat: false, kind: "ingest" } })).toEqual([read, propose]);
   expect(plans.filter(t => peerToolNames().has(t))).toEqual([]);
   expect(handInTools({}, plans)).toEqual([]);
   app.db.close();
 });
 
 describe("picking tools by group", () => {
-  it("keeps the owner's pick for a built-in role as an overlay: the role goes on following the source", () => {
-    const app = testApp();
+  it("keeps the owner's pick for a built-in role as an overlay: the role goes on following the source", async () => {
+    const app = await testApp();
     const before = roleTools(app, "assistant");
     expect(before).toMatchObject({ changed: false, fixed: false });
     expect(before.tools).toEqual(before.base);
@@ -76,8 +76,8 @@ describe("picking tools by group", () => {
     expect(roleState(app, "assistant")).toMatchObject({ customized: false, overlay: { tools: { add: [], remove: [] } } });
   });
 
-  it("does not let a role lose the tool it hands its result in with, nor widen what a guest role reaches", () => {
-    const app = testApp();
+  it("does not let a role lose the tool it hands its result in with, nor widen what a guest role reaches", async () => {
+    const app = await testApp();
     const planner = roleTools(app, "wiki-planner");
     expect(planner.handIn).toEqual(["submit_plan"]);
     expect(() => setRoleTools(app, "wiki-planner", planner.base.filter((t) => t !== "submit_plan"))).toThrow(/靠 submit_plan 交结果/);
@@ -91,8 +91,8 @@ describe("picking tools by group", () => {
     expect(() => setRoleTools(app, "no-such-role", [])).toThrow(/没有内置角色/);
   });
 
-  it("a profile's tools take groups and exclusions too, and a group that does not exist is refused", () => {
-    const app = testApp();
+  it("a profile's tools take groups and exclusions too, and a group that does not exist is refused", async () => {
+    const app = await testApp();
     saveAgentSpec(app, { name: "reader", description: "只读查资料", tools: ["group:read", "group:wiki", "-write_page", "recall"], prompt: "查资料。" }, "user");
     expect(readAgentSpec(app, "reader").tools).toEqual(["group:read", "group:wiki", "-write_page", "recall"]);
     const given = expandTools(readAgentSpec(app, "reader").tools);
@@ -104,32 +104,32 @@ describe("picking tools by group", () => {
     expect(readAgentSpec(app, "reader").tools).toContain("group:wiki");
   });
 
-  it("a suggestion that takes a tool away or adds one works on groups and on the default read tools", () => {
-    const app = testApp();
+  it("a suggestion that takes a tool away or adds one works on groups and on the default read tools", async () => {
+    const app = await testApp();
     // The tool comes with a whole group: it is left out of the group, not looked for by name.
-    const off = createProposal(app, { target: "assistant", kind: "settings", title: "不用忘记", reason: "它不该删记忆", content: { remove_tools: ["forget"] }, runId: null });
-    applyProposal(app, off, "owner");
+    const off = await createProposal(app, { target: "assistant", kind: "settings", title: "不用忘记", reason: "它不该删记忆", content: { remove_tools: ["forget"] }, runId: null });
+    await applyProposal(app, off, "owner");
     expect(loadRole("assistant", app).tools).not.toContain("forget");
     expect(roleTools(app, "assistant").tools).toContain("-forget");
     // Adding it back takes the exclusion away.
-    const on = createProposal(app, { target: "assistant", kind: "settings", title: "还是要", reason: "要清理过期的", content: { add_tools: ["forget"] }, runId: null });
-    applyProposal(app, on, "owner");
+    const on = await createProposal(app, { target: "assistant", kind: "settings", title: "还是要", reason: "要清理过期的", content: { add_tools: ["forget"] }, runId: null });
+    await applyProposal(app, on, "owner");
     expect(loadRole("assistant", app).tools).toContain("forget");
     expect(roleTools(app, "assistant").tools).not.toContain("-forget");
 
     // A profile that lists no tools has the default read tools: adding one keeps them.
     saveAgentSpec(app, { name: "plain", description: "默认工具", prompt: "查资料。" }, "user");
     expect(readAgentSpec(app, "plain").tools).toEqual([]);
-    const more = createProposal(app, { target: "plain", kind: "settings", title: "能记", reason: "要记下结论", content: { add_tools: ["remember"] }, runId: null });
-    applyProposal(app, more, "owner");
+    const more = await createProposal(app, { target: "plain", kind: "settings", title: "能记", reason: "要记下结论", content: { add_tools: ["remember"] }, runId: null });
+    await applyProposal(app, more, "owner");
     expect(readAgentSpec(app, "plain").tools).toEqual([...DEFAULT_SPEC_TOOLS, "remember"]);
   });
 
-  it("turning a skill off keeps its frontmatter and marks it as the owner's decision; a draft is never a replay candidate", () => {
-    const app = testApp();
-    saveSkill(app, { name: "weekly-note", description: "写周报的做法", body: "先列事实。", status: "draft" }, "agent");
+  it("turning a skill off keeps its frontmatter and marks it as the owner's decision; a draft is never a replay candidate", async () => {
+    const app = await testApp();
+    await saveSkill(app, { name: "weekly-note", description: "写周报的做法", body: "先列事实。", status: "draft" }, "agent");
     // A draft is a skill somebody switched off: the nightly replay does not try it out (it tries waiting proposals).
-    expect(skillCandidates(app)).toEqual([]);
+    expect(await skillCandidates(app)).toEqual([]);
     // An agent enabling it, then the owner turning it off: held, and other frontmatter untouched.
     writeFileSync(join(app.libraryDir, "_skills", "weekly-note", "SKILL.md"), ["---", "name: weekly-note", "description: 写周报的做法", "status: draft", "requires: [ai:image]", "---", "", "先列事实。", ""].join("\n"));
     setSkillStatus(app, "weekly-note", "active", "agent");
@@ -148,7 +148,7 @@ describe("picking tools by group", () => {
 
 describe("the roles that hand in findings and profiles", () => {
   it("name tools that exist: 整理 hands in findings instead of propose_item_update, work-state may write a shared profile fact", async () => {
-    const app = testApp();
+    const app = await testApp();
     const { toolList } = await import("../../../src/agents/tools.ts");
     const known = new Set(toolList().map((t) => t.name));
     for (const role of ["ingest", "work-state"] as const) expect(loadRole(role, app).tools.filter((t) => !known.has(t)), role).toEqual([]);
@@ -158,20 +158,20 @@ describe("the roles that hand in findings and profiles", () => {
   });
 });
 
-it("gives all five writing and reviewing roles add_asks alongside memory verdicts", () => {
-  const app = testApp();
+it("gives all five writing and reviewing roles add_asks alongside memory verdicts", async () => {
+  const app = await testApp();
   app.baseUrl = "http://127.0.0.1:1";
   for (const role of ["wiki-writer", "distill-scout", "file-scout", "dreamer", "memory-reviewer"] as const) {
-    const prep = prepareRun(app, { actor: { role }, spaceId: "personal", runId: null, scene: { chat: false, kind: role === "dreamer" ? "dream" : role === "wiki-writer" ? "wiki-write" : role === "memory-reviewer" ? "memory-review" : role } });
+    const prep = await prepareRun(app, { actor: { role }, spaceId: "personal", runId: null, scene: { chat: false, kind: role === "dreamer" ? "dream" : role === "wiki-writer" ? "wiki-write" : role === "memory-reviewer" ? "memory-review" : role } });
     expect(prep.tools.has("add_asks"), role).toBe(true);
-    revokeToolToken(prep.token);
+    await revokeToolToken(prep.token);
   }
   expect(loadRole("memory-reviewer", app).tools).toContain("review_memories");
   app.db.close();
 });
 
-it("does not require a hand-in tool that a narrowed run had taken away", () => {
-  const app = testApp();
+it("does not require a hand-in tool that a narrowed run had taken away", async () => {
+  const app = await testApp();
   app.baseUrl = "http://127.0.0.1:1";
   // The Wiki writer hands open questions in with settle_wiki_question; a method batch narrows it to the skill tools.
   const declared = loadRole("wiki-writer", app).tools;
@@ -182,8 +182,8 @@ it("does not require a hand-in tool that a narrowed run had taken away", () => {
   const required = handInTools({ investigationTools: method }, selected);
   expect(required).toContain("settle_nominations");
   expect(required).not.toContain("settle_wiki_question");
-  const prep = prepareRun(app, { actor: { role: "wiki-writer" }, spaceId: "personal", runId: null, scene: { chat: false, kind: "distill" }, addTools: ["settle_nominations", "read_run", "list_skills", "save_skill"], investigationTools: method });
+  const prep = await prepareRun(app, { actor: { role: "wiki-writer" }, spaceId: "personal", runId: null, scene: { chat: false, kind: "distill" }, addTools: ["settle_nominations", "read_run", "list_skills", "save_skill"], investigationTools: method });
   expect(required.filter((t) => !prep.tools.has(t))).toEqual([]);
-  revokeToolToken(prep.token);
+  await revokeToolToken(prep.token);
   app.db.close();
 });

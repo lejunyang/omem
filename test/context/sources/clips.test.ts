@@ -21,14 +21,14 @@ describe("clips", async () => {
   writeFileSync(join(home, "config.json"), JSON.stringify({ auth: { enabled: true },
     agents: { default: "fake", profiles: [{ id: "fake", transport: "acp", command: process.execPath,
       args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_PROMPT_LOG: prompts } }] } }));
-  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
   afterAll(() => server.close());
   const base = app.baseUrl!;
-  createSpace(app, { id: "proj-a", name: "项目 A" });
-  createSpace(app, { id: "proj-b", name: "项目 B" });
-  createUser(app, { id: "wang", name: "小王" });
-  addMember(app, "proj-a", "wang", "contributor");
-  const token = createApiToken(app, "wang", "chrome");
+  await createSpace(app, { id: "proj-a", name: "项目 A" });
+  await createSpace(app, { id: "proj-b", name: "项目 B" });
+  await createUser(app, { id: "wang", name: "小王" });
+  await addMember(app, "proj-a", "wang", "contributor");
+  const token = await createApiToken(app, "wang", "chrome");
 
   // A 1×1 PNG.
   const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
@@ -51,14 +51,14 @@ describe("clips", async () => {
     expect(r.status).toBe(200);
     const body = (await r.json()) as { mode: string; sourceId: string; imageSources: { key: string; sourceId: string }[] };
     expect(body.mode).toBe("source");
-    const note = one<{ title: string; kind: string; space_id: string }>(app.db, "select title, kind, space_id from sources where id = ?", body.sourceId)!;
+    const note = (await one<{ title: string; kind: string; space_id: string }>(app.db, "select title, kind, space_id from sources where id = ?", body.sourceId))!;
     expect(note).toMatchObject({ title: "退款页按钮间距", kind: "note", space_id: "proj-a" });
-    const image = one<{ kind: string; meta: string }>(app.db, "select kind, meta from sources where id = ?", body.imageSources[0].sourceId)!;
+    const image = (await one<{ kind: string; meta: string }>(app.db, "select kind, meta from sources where id = ?", body.imageSources[0].sourceId))!;
     expect(image.kind).toBe("image");
     const meta = JSON.parse(image.meta) as { original: string; pageUrl: string };
     expect(meta.original).toMatch(/^[a-f0-9]{16}\.png$/);
     expect(meta.pageUrl).toBe("https://shop.example.com/refund");
-    const text = one<{ text: string }>(app.db, "select text from sources where id = ?", body.sourceId)?.text ?? "";
+    const text = (await one<{ text: string }>(app.db, "select text from sources where id = ?", body.sourceId))?.text ?? "";
     expect(text).toContain(`omem-file:${meta.original}`);
     expect(text).toContain(`src:${body.imageSources[0].sourceId}`);
     expect(text).not.toContain("{{image:");
@@ -69,14 +69,14 @@ describe("clips", async () => {
     expect(r.status).toBe(200);
     const body = (await r.json()) as { mode: string; conversationId: string };
     expect(body.mode).toBe("ask");
-    const message = one<{ text: string }>(app.db, "select text from messages where conversation_id = ? and role = 'user'", body.conversationId);
+    const message = await one<{ text: string }>(app.db, "select text from messages where conversation_id = ? and role = 'user'", body.conversationId);
     expect(message?.text).toContain("这个按钮的颜色和设计稿不一致吗？");
     expect(message?.text).toContain("omem-file:");
   });
 
   it("from the owner's tab carries its redacted context into the prompt", async () => {
     const response = await post({ mode: "ask", space: "proj-a", text: "读这一页",
-      browser: { id: "desk", tabId: 42, title: "订单页", url: "https://shop.example.test/?token=secret-example" } }, createApiToken(app, "owner"));
+      browser: { id: "desk", tabId: 42, title: "订单页", url: "https://shop.example.test/?token=secret-example" } }, await createApiToken(app, "owner"));
     expect(response.status).toBe(200);
     const { runId } = await response.json() as { runId: string };
     expect((await waitForRun(app, runId)).status).toBe("done");
@@ -105,22 +105,22 @@ describe("clips", async () => {
       type: "fetch", status: 403, error: "访问 | 拒绝\nAuthorization: Bearer private-header", durationMs: 12 }],
     storageKeys: { local: ["theme"], session: ["token"] },
   };
-  const stored = (table: "sources" | "messages", id: string) =>
-    one<{ text: string; meta: string }>(app.db, `select text, meta from ${table} where id = ?`, id)!;
+  const stored = async (table: "sources" | "messages", id: string) =>
+    (await one<{ text: string; meta: string }>(app.db, `select text, meta from ${table} where id = ?`, id))!;
 
   it.each(["source", "ask", "demo"])("saves a redacted diagnostic through %s with its clip metadata", async (target) => {
-    const demo = target === "demo" ? startDemo(app, "owner", { goal: "排查页面报错" }) : undefined;
+    const demo = target === "demo" ? await startDemo(app, "owner", { goal: "排查页面报错" }) : undefined;
     const r = await post({
       mode: target === "source" ? "source" : "ask", space: demo?.spaceId ?? "proj-a",
       ...(demo ? { turn: false, conversationId: demo.id } : {}),
       text: "帮我看看报错", title: "Cookie: private-title", pageUrl: diagnostic.page.url,
       diagnostic, images: [{ key: "screen", title: "Bearer private-image", data: png }],
-    }, demo ? createApiToken(app, "owner", "chrome") : token);
+    }, demo ? await createApiToken(app, "owner", "chrome") : token);
     expect(r.status).toBe(200);
     const result = await r.json();
     expect(result.mode).toBe(demo ? "note" : target);
-    const record = target === "source" ? stored("sources", result.sourceId) : stored("messages", result.messageId);
-    const image = stored("sources", result.imageSources[0].sourceId);
+    const record = target === "source" ? await stored("sources", result.sourceId) : await stored("messages", result.messageId);
+    const image = await stored("sources", result.imageSources[0].sourceId);
     expect(JSON.parse(image.meta).clip.kind).toBe("diagnostic");
     const meta = JSON.parse(record.meta);
     expect(meta.clip.kind).toBe("diagnostic");
@@ -136,7 +136,7 @@ describe("clips", async () => {
     expect(record.text).toContain("sessionStorage 键名：token");
     if (demo) {
       expect(meta.demo.kind).toBe("pick");
-      expect(one(app.db, "select id from runs where kind = 'ask' and lane = ?", demo.id)).toBeFalsy();
+      expect(await one(app.db, "select id from runs where kind = 'ask' and lane = ?", demo.id)).toBeFalsy();
     } else if (target === "ask") {
       expect(result.runId).toBeTruthy();
     }
@@ -155,7 +155,7 @@ describe("clips", async () => {
       ...page, requests: [request, request, { ...request, url: "https://example.test/last", responseBody: request.responseBody.replace("余额不足", "最后一条") }],
     } });
     expect(r.status).toBe(200);
-    const { text } = stored("sources", (await r.json()).sourceId);
+    const { text } = await stored("sources", (await r.json()).sourceId);
     expect(text.length).toBeLessThanOrEqual(60_000);
     expect(text).not.toContain("private-");
     for (const value of ["### 网络请求", "| 200 |", "request-detail", "response-detail", '"page":1', "余额不足", "最后一条", "已截短"]) {
@@ -168,8 +168,8 @@ describe("clips", async () => {
   });
 
   it("rejects malformed, individually oversized and collectively oversized diagnostics before storing images", async () => {
-    const count = () => one<{ n: number }>(app.db, "select count(*) n from sources")!.n;
-    const before = count();
+    const count = async () => (await one<{ n: number }>(app.db, "select count(*) n from sources"))!.n;
+    const before = await count();
     for (const bad of [
       { errors: [{ type: "other", at: 0, message: "x" }] },
       { errors: [{ ...diagnostic.errors[0], snippet: ["source line"] }] },
@@ -185,7 +185,7 @@ describe("clips", async () => {
     }
     const tooLong = await post({ mode: "source", space: "proj-a", text: "字".repeat(60_000), diagnostic, images: [{ key: "s", data: png }] });
     expect(tooLong.status).toBe(413);
-    expect(count()).toBe(before);
+    expect(await count()).toBe(before);
   });
 
   it.each([[41_000, 0], [58_000, 1]])("fits the rendered clip after a %i-character question", async (length, omitted) => {
@@ -200,7 +200,7 @@ describe("clips", async () => {
     });
     expect(r.status).toBe(200);
     const { sourceId, imageSources } = await r.json();
-    const { text } = stored("sources", sourceId);
+    const { text } = await stored("sources", sourceId);
     expect(text.length).toBeLessThanOrEqual(60_000);
     expect(text.startsWith(question)).toBe(true);
     expect(text).toContain(imageSources[0].sourceId);

@@ -26,9 +26,9 @@ function reviewOf(row: Row) {
 
 function visibility(app: App, caller: ProposalCaller) {
   const targets = new Map<string, boolean>();
-  return (row: Row, share: SkillShare) => {
+  return async (row: Row, share: SkillShare) => {
     if (share.from === caller.userId) return true;
-    if (!targets.has(share.to)) targets.set(share.to, decisionMakers(app, shareDecision(share.to)).includes(caller.userId));
+    if (!targets.has(share.to)) targets.set(share.to, (await decisionMakers(app, shareDecision(share.to))).includes(caller.userId));
     const review = reviewOf(row);
     return targets.get(share.to) && (!review || review.context.answerPolicy.users.includes(caller.userId));
   };
@@ -51,23 +51,23 @@ function adapt(row: Row, s: SkillShare, caller: ProposalCaller): Proposal {
   };
 }
 
-function readRow(app: App, id: string, caller: ProposalCaller) {
-  const row = one<Row>(app.db, `select p.id,p.title,p.body,p.status,p.run_id,p.created_at,p.resolved_at,p.resolved_by,
+async function readRow(app: App, id: string, caller: ProposalCaller) {
+  const row = await one<Row>(app.db, `select p.id,p.title,p.body,p.status,p.run_id,p.created_at,p.resolved_at,p.resolved_by,
     a.id as review_id,a.context as review_context from profile_proposals p left join asks a
     on a.status='pending' and replace(a.context,' ','') like '%"shareProposal":"' || p.id || '"%'
     where p.kind='share' and p.id=?`, id);
   if (!row) throw new HttpError(404, "没有这份技能分享提议");
   const share = shareSchema.parse(JSON.parse(row.body));
-  if (!visibility(app, caller)(row, share)) throw new HttpError(403, "你不能查看这份技能分享提议");
+  if (!await visibility(app, caller)(row, share)) throw new HttpError(403, "你不能查看这份技能分享提议");
   return { row, share, proposal: adapt(row, share, caller) };
 }
 
-function current(app: App, proposal: Proposal, caller: ProposalCaller) {
+async function current(app: App, proposal: Proposal, caller: ProposalCaller) {
   if (proposal.ref.kind !== "skill.share") throw new HttpError(400, "技能提议种类不匹配");
-  const value = readRow(app, proposal.ref.id, caller);
+  const value = await readRow(app, proposal.ref.id, caller);
   if (value.proposal.version !== proposal.version) throw new HttpError(409, "技能提议内容已变，请重新打开");
   if (value.row.status !== "pending") throw new HttpError(409, "这份技能提议已经处理过");
-  authorizeShare(app, value.row.id, value.share, caller.userId);
+  await authorizeShare(app, value.row.id, value.share, caller.userId);
   return value;
 }
 
@@ -79,7 +79,7 @@ async function list(app: App, query: ProposalQuery, caller: ProposalCaller) {
   let cursor = query.cursor ? decodeProposalCursor(query.cursor) : null;
   for (;;) {
     // Fixed SQL keeps the original-table adapter portable; credentials are read with each batch.
-    const rows = all<Row>(app.db, `select p.id,p.title,p.body,p.status,p.run_id,p.created_at,p.resolved_at,p.resolved_by,
+    const rows = await all<Row>(app.db, `select p.id,p.title,p.body,p.status,p.run_id,p.created_at,p.resolved_at,p.resolved_by,
       a.id as review_id,a.context as review_context from profile_proposals p left join asks a
       on a.status='pending' and replace(a.context,' ','') like '%"shareProposal":"' || p.id || '"%'
       where p.kind='share' and (? is null or p.status=?)
@@ -88,7 +88,7 @@ async function list(app: App, query: ProposalQuery, caller: ProposalCaller) {
     cursor?.createdAt ?? null, cursor?.createdAt ?? null, cursor?.createdAt ?? null, cursor?.kind ?? null, cursor?.kind ?? null, cursor?.id ?? null);
     for (const row of rows) {
       const share = shareSchema.parse(JSON.parse(row.body));
-      if (!visible(row, share)) continue;
+      if (!await visible(row, share)) continue;
       const p = adapt(row, share, caller);
       if (query.space && p.from.level === "personal" && p.from.spaceId !== query.space && share.to !== query.space) continue;
       entries.push(p);
@@ -109,10 +109,10 @@ export const skillShareProposalKind: ProposalKind = {
   promotions: [{ from: "personal", to: "space" }, { from: "personal", to: "library" }],
   list,
   async read(app, id, caller): Promise<ProposalDetail> {
-    const { row, share, proposal } = readRow(app, id, caller);
+    const { row, share, proposal } = await readRow(app, id, caller);
     const actions: ProposalDetail["actions"] = [];
     if (row.status === "pending") {
-      try { authorizeShare(app, id, share, caller.userId); actions.push("adopt", "reject"); }
+      try { await authorizeShare(app, id, share, caller.userId); actions.push("adopt", "reject"); }
       catch (error) { if (!(error instanceof HttpError) || (error.status !== 403 && error.status !== 409)) throw error; }
     }
     const review = reviewOf(row);
@@ -120,20 +120,20 @@ export const skillShareProposalKind: ProposalKind = {
       ...(review ? { review: { askId: review.id, version: review.context.shareVersion } } : {}) };
   },
   decision(_app, proposal) { return shareDecision(shareSchema.parse(proposal.change).to); },
-  async validate(app, proposal, caller) { checkShare(app, current(app, proposal, caller).share); },
+  async validate(app, proposal, caller) { await checkShare(app, (await current(app, proposal, caller)).share); },
   async preview(app, proposal) {
     const s = shareSchema.parse(proposal.change);
     return [{ label: "技能正文", before: findSkill(app, s.name)?.body ?? null, after: s.body }];
   },
   async adopt(app, proposal, caller) {
-    current(app, proposal, caller);
-    applyProposal(app, proposal.ref.id, caller.userId);
-    return readRow(app, proposal.ref.id, caller).proposal;
+    await current(app, proposal, caller);
+    await applyProposal(app, proposal.ref.id, caller.userId);
+    return (await readRow(app, proposal.ref.id, caller)).proposal;
   },
   async reject(app, proposal, caller, note) {
-    current(app, proposal, caller);
-    rejectProposal(app, proposal.ref.id, caller.userId, note);
-    return readRow(app, proposal.ref.id, caller).proposal;
+    await current(app, proposal, caller);
+    await rejectProposal(app, proposal.ref.id, caller.userId, note);
+    return (await readRow(app, proposal.ref.id, caller)).proposal;
   },
   summary(proposal) { return { text: proposal.title, link: `#/evolution?entry=${encodeURIComponent(`proposal:${proposal.ref.id}`)}` }; },
 };

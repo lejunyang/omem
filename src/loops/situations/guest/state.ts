@@ -22,15 +22,15 @@ export type GuestStage = {
   taken?: { by: string; how: "joined" | "spoke"; at: string };
 };
 
-export function guestStage(app: App, instanceId: string): GuestStage | null {
-  const row = one<{ guest: string | null }>(app.db, "select guest from situation_instances where id=?", instanceId);
+export async function guestStage(app: App, instanceId: string): Promise<GuestStage | null> {
+  const row = await one<{ guest: string | null }>(app.db, "select guest from situation_instances where id=?", instanceId);
   return row?.guest ? JSON.parse(row.guest) as GuestStage : null;
 }
-export function saveGuestStage(app: App, instanceId: string, s: GuestStage) {
-  run(app.db, "update situation_instances set guest=? where id=?", JSON.stringify(s), instanceId);
+export async function saveGuestStage(app: App, instanceId: string, s: GuestStage) {
+  await run(app.db, "update situation_instances set guest=? where id=?", JSON.stringify(s), instanceId);
 }
 /** 这一次还在由访客档案答，主助手先不出面。 */
-export function guestAnswering(app: App, instanceId: string) {
-  const s = guestStage(app, instanceId);
+export async function guestAnswering(app: App, instanceId: string) {
+  const s = await guestStage(app, instanceId);
   return !!s && s.stage !== "taken";
 }

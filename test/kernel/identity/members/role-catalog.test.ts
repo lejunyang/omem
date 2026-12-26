@@ -14,7 +14,7 @@ declare module "../../../../src/kernel/identity/capabilities.ts" {
   interface ModuleCapabilities { "sample.all.view": true; "sample.detail.view": true }
 }
 
-const app = testApp();
+const app = await testApp();
 let server: Awaited<ReturnType<typeof startServer>>, token: string;
 beforeAll(async () => {
   setModulesForTests([...modules(), { id: "sample", label: "示例", description: "测试",
@@ -24,7 +24,7 @@ beforeAll(async () => {
     },
   }]);
   syncModules({});
-  token = createApiToken(app, "owner", "test");
+  token = await createApiToken(app, "owner", "test");
   server = await startServer(app, { port: 0, quiet: true });
 });
 afterAll(async () => { await server?.close(); setModulesForTests(); syncModules({}); app.db.close(); });
@@ -32,7 +32,7 @@ const request = (method: HTTPMethods, url: string, payload?: object) => server.i
 
 it("角色页所有可选项可以创建、修改和去重，未知项、错误作用域、助手专属开关不让新增", async () => {
   const url = "/api/access/roles";
-  const catalog = (await request("GET", "/api/capabilities")).json<ReturnType<typeof capabilityCatalog>>();
+  const catalog = (await request("GET", "/api/capabilities")).json<Awaited<ReturnType<typeof capabilityCatalog>>>();
   expect(catalog.filter(c => c.assignment === "member-assist").map(c => c.key).sort()).toEqual(["listen.own", "skills.own"]);
   const all = [...new Set([...Object.keys(GLOBAL_PERMS), ...Object.keys(SPACE_PERMS).map(p => p + "@*"), ...catalog.filter(c => c.assignment === "role").map(c => c.key)])];
   expect(all.length).toBeGreaterThan(60);
@@ -46,58 +46,58 @@ it("角色页所有可选项可以创建、修改和去重，未知项、错误�
   for (const key of ["listen.own", "skills.own", "*", "constructor", "unknown.value"])
     expect((await request("PUT", url + "/all-keys", { permissions: [...all, key] })).statusCode).toBe(400);
   // A pre-existing role with an old no-op assist checkbox still round trips.
-  run(app.db, "update roles set permissions=? where id=?", JSON.stringify(["listen.own", "sample.all.view"]), "all-keys");
+  await run(app.db, "update roles set permissions=? where id=?", JSON.stringify(["listen.own", "sample.all.view"]), "all-keys");
   expect((await request("PUT", url + "/all-keys", { name: "保留旧配置" })).json().permissions).toEqual(["listen.own", "sample.all.view"]);
 });
 
 it("权限清单与预设、空间旧权限、显式授予、只读空间和模块开关一致", async () => {
-  for (const [id, role] of [["reader-test", "observer"], ["editor-test", "member"], ["admin-test", "admin"]]) createUser(app, { id, name: id, role });
-  createSpace(app, { id: "catalog-space", name: "示例" });
-  for (const id of ["editor-test", "reader-test"]) addMember(app, "catalog-space", id, "editor");
-  const grants = (user: string, cap: Capability, space?: string) => capabilityAccess(app, user, space ?? null).source(cap, space);
-  expect(capabilityCatalog(app).find(c => c.key === "sample.all.view")).toMatchObject({ assignment: "role", explicitOnly: true });
-  expect(grants("reader-test", "sample.all.view")).toBeNull();
-  expect(grants("reader-test", "sample.detail.view", "catalog-space")).toBeNull();
-  expect(grants("editor-test", "sample.detail.view", "catalog-space")).toBe("spaceRole");
-  expect(grants("admin-test", "sample.detail.view", "catalog-space")).toBe("preset");
-  expect(grants("admin-test", "schedules.run")).toBe("preset"); // agents.manage
-  expect(grants("reader-test", "schedules.run")).toBeNull();
-  const { id } = saveRole(app, { id: "explicit-stats", name: "统计", scope: "global", permissions: ["sample.all.view", "settings.members"] });
-  createUser(app, { id: "stats-test", name: "统计", role: id });
-  expect(grants("stats-test", "sample.all.view")).toBe("preset");
-  expect(grants("stats-test", "settings.members.view")).toBe("preset");
-  expect(capabilityCatalog(app).find(c => c.key === "settings.members.view")?.presets).toContain(id);
+  for (const [id, role] of [["reader-test", "observer"], ["editor-test", "member"], ["admin-test", "admin"]]) await createUser(app, { id, name: id, role });
+  await createSpace(app, { id: "catalog-space", name: "示例" });
+  for (const id of ["editor-test", "reader-test"]) await addMember(app, "catalog-space", id, "editor");
+  const grants = async (user: string, cap: Capability, space?: string) => (await capabilityAccess(app, user, space ?? null)).source(cap, space);
+  expect((await capabilityCatalog(app)).find(c => c.key === "sample.all.view")).toMatchObject({ assignment: "role", explicitOnly: true });
+  expect(await grants("reader-test", "sample.all.view")).toBeNull();
+  expect(await grants("reader-test", "sample.detail.view", "catalog-space")).toBeNull();
+  expect(await grants("editor-test", "sample.detail.view", "catalog-space")).toBe("spaceRole");
+  expect(await grants("admin-test", "sample.detail.view", "catalog-space")).toBe("preset");
+  expect(await grants("admin-test", "schedules.run")).toBe("preset"); // agents.manage
+  expect(await grants("reader-test", "schedules.run")).toBeNull();
+  const { id } = await saveRole(app, { id: "explicit-stats", name: "统计", scope: "global", permissions: ["sample.all.view", "settings.members"] });
+  await createUser(app, { id: "stats-test", name: "统计", role: id });
+  expect(await grants("stats-test", "sample.all.view")).toBe("preset");
+  expect(await grants("stats-test", "settings.members.view")).toBe("preset");
+  expect((await capabilityCatalog(app)).find(c => c.key === "settings.members.view")?.presets).toContain(id);
   const denyManage = await request("PUT", "/api/members/stats-test/capabilities", { preset: id, overrides: [
     { capability: "settings.members", effect: "deny", scope_kind: "global", scope_id: "" },
   ] });
   expect(denyManage.statusCode).toBe(200);
-  expect(grants("stats-test", "settings.members.view")).toBeNull();
-  run(app.db, "update spaces set settings=? where id=?", JSON.stringify({ mirror: { peer: "demo" } }), "catalog-space");
-  expect(grants("editor-test", "sample.detail.view", "catalog-space")).toBeNull();
+  expect(await grants("stats-test", "settings.members.view")).toBeNull();
+  await run(app.db, "update spaces set settings=? where id=?", JSON.stringify({ mirror: { peer: "demo" } }), "catalog-space");
+  expect(await grants("editor-test", "sample.detail.view", "catalog-space")).toBeNull();
   app.config.members.ownerSeesPersonal = true;
-  expect(capabilityAccess(app, "owner").range("sources.digest")).not.toContain("catalog-space");
-  expect(grants("owner", "sample.detail.view", "catalog-space")).toBeNull();
+  expect((await capabilityAccess(app, "owner")).range("sources.digest")).not.toContain("catalog-space");
+  expect(await grants("owner", "sample.detail.view", "catalog-space")).toBeNull();
   syncModules({ modules: { disabled: ["sample"] } });
   try {
-    expect(grants("stats-test", "sample.all.view")).toBeNull();
-    expect(capabilityCatalog(app).some(c => c.key === "sample.all.view")).toBe(false);
-    expect(saveRole(app, { id, scope: "global", name: "仍可保存", permissions: ["sample.all.view"] }).permissions).toEqual(["sample.all.view"]);
+    expect(await grants("stats-test", "sample.all.view")).toBeNull();
+    expect((await capabilityCatalog(app)).some(c => c.key === "sample.all.view")).toBe(false);
+    expect((await saveRole(app, { id, scope: "global", name: "仍可保存", permissions: ["sample.all.view"] })).permissions).toEqual(["sample.all.view"]);
   } finally { syncModules({}); }
-  expect(grants("stats-test", "sample.all.view")).toBe("preset");
+  expect(await grants("stats-test", "sample.all.view")).toBe("preset");
 });
 
-it("目录里写的“谁带上谁”和真正判断时给的一样", () => {
+it("目录里写的“谁带上谁”和真正判断时给的一样", async () => {
   const space = "implied-space";
-  createSpace(app, { id: space, name: "示例二" });
+  await createSpace(app, { id: space, name: "示例二" });
   const roleKeys = [...Object.keys(GLOBAL_PERMS), ...Object.keys(SPACE_PERMS).map(p => p + "@*"), "settings.members"];
-  const id = saveRole(app, { id: "implied", name: "对照", scope: "global", permissions: [] }).id;
-  createUser(app, { id: "implied-test", name: "对照", role: id });
+  const id = (await saveRole(app, { id: "implied", name: "对照", scope: "global", permissions: [] })).id;
+  await createUser(app, { id: "implied-test", name: "对照", role: id });
   for (const key of roleKeys) {
     // Reading comes first for anything of a space, so it is always there beside the permission under test.
-    saveRole(app, { id, name: "对照", scope: "global", permissions: ["space.read@*", key] });
+    await saveRole(app, { id, name: "对照", scope: "global", permissions: ["space.read@*", key] });
     const held = ["space.read", key.replace(/@\*$/, "")];
-    const access = capabilityAccess(app, "implied-test");
-    for (const c of capabilityCatalog(app).filter(c => c.assignment === "role" && c.key !== key)) {
+    const access = await capabilityAccess(app, "implied-test");
+    for (const c of (await capabilityCatalog(app)).filter(c => c.assignment === "role" && c.key !== key)) {
       const said = c.everyone || c.includedIn.some(p => held.includes(p));
       expect(!!access.source(c.key, c.scope === "space" ? space : undefined), `${key} → ${c.key}`).toBe(said);
     }

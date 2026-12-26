@@ -33,7 +33,7 @@ export const proposalInput = z.strictObject({
 type Change = z.infer<typeof changesSchema>[number];
 type Draft = z.infer<typeof proposalInput>;
 
-function snapshotOf(set: ReturnType<typeof getMockSet>): Snapshot {
+function snapshotOf(set: Awaited<ReturnType<typeof getMockSet>>): Snapshot {
   return { name: set.name, sites: set.sites, repo: set.repo, content: set.content };
 }
 
@@ -87,84 +87,84 @@ function applyChanges(base: Snapshot | null, changes: Change[], expected?: strin
   return { result: parseMock(snapshotSchema, draft), guards };
 }
 
-function publish(app: App, setId: string, proposalId: string, space: string, runId: string | null, conversationId: string | null) {
-  app.emit({ type: "changed", entity: "mock-proposal", id: setId, proposalId, spaceId: space, runId, conversationId });
+async function publish(app: App, setId: string, proposalId: string, space: string, runId: string | null, conversationId: string | null) {
+  await app.emit({ type: "changed", entity: "mock-proposal", id: setId, proposalId, spaceId: space, runId, conversationId });
 }
 
 /** Work conversations belong to the Mock dialogue that opened them. Follow primary keys, at most 32 levels. */
-function proposalConversation(app: App, conversationId: string | null) {
+async function proposalConversation(app: App, conversationId: string | null) {
   if (!conversationId) return null;
-  return one<{ id: string }>(app.db, `with recursive parents(id,parent_id,channel,depth) as (
+  return (await one<{ id: string }>(app.db, `with recursive parents(id,parent_id,channel,depth) as (
     select id,parent_id,channel,0 from conversations where id=?
     union all select c.id,c.parent_id,c.channel,p.depth+1 from parents p join conversations c on c.id=p.parent_id where p.depth<31
-  ) select id from parents where channel='mock-assist' order by depth limit 1`, conversationId)?.id ?? conversationId;
+  ) select id from parents where channel='mock-assist' order by depth limit 1`, conversationId))?.id ?? conversationId;
 }
 
-export function proposeMockChange(app: App, input: Draft, space: string, runId: string | null, conversationId: string | null) {
-  conversationId = proposalConversation(app, conversationId);
+export async function proposeMockChange(app: App, input: Draft, space: string, runId: string | null, conversationId: string | null) {
+  conversationId = await proposalConversation(app, conversationId);
   const changes = parseMock(changesSchema, input.changes);
   const id = newId("mp");
   const setId = input.setId ?? newId("ms");
-  const baseRevision = tx(app.db, () => {
-    const set = input.setId ? getMockSet(app, setId) : null;
+  const baseRevision = await tx(app.db, async () => {
+    const set = input.setId ? await getMockSet(app, setId) : null;
     if (set && set.space !== space) throw new HttpError(403, "集不在指定空间");
     const revision = set?.revision ?? 0;
     if (input.baseRevision !== undefined && input.baseRevision !== revision) throw new MockConflict(revision);
     // Keep the submitted operations immutable when a later operation edits an earlier value.
     const { result, guards } = applyChanges(set && snapshotOf(set), structuredClone(changes));
-    siteRepository(app, getSpace(app, space), result.repo);
-    run(app.db, `insert into mock_proposals(id,set_id,space_id,base_revision,changes,guards,result,run_id,conversation_id,created_at)
+    await siteRepository(app, await getSpace(app, space), result.repo);
+    await run(app.db, `insert into mock_proposals(id,set_id,space_id,base_revision,changes,guards,result,run_id,conversation_id,created_at)
       values(?,?,?,?,?,?,?,?,?,?)`, id, setId, space, revision, JSON.stringify(changes), JSON.stringify(guards),
       JSON.stringify(result), runId, conversationId, now());
     return revision;
   });
-  publish(app, setId, id, space, runId, conversationId);
+  await publish(app, setId, id, space, runId, conversationId);
   return { id, setId, space, baseRevision, status: "pending", conversationId };
 }
 
 type Meta = { id: string; setId: string; baseRevision: number; status: string; runId: string | null; conversationId: string | null; createdAt: string };
 const metaColumns = "id,set_id setId,base_revision baseRevision,status,run_id runId,conversation_id conversationId,created_at createdAt";
-export function listProposals(app: App, setId: string, after = "") {
+export async function listProposals(app: App, setId: string, after = "") {
   return all<Meta>(app.db, `select ${metaColumns} from mock_proposals where set_id=? and status='pending' and id>? order by id limit 100`, setId, after);
 }
 
 /** 只取这段对话的待处理概要，空间过滤在同一条索引查询里完成。 */
-export function listConversationProposals(app: App, conversationId: string, spaces: string[] | null, setId?: string) {
+export async function listConversationProposals(app: App, conversationId: string, spaces: string[] | null, setId?: string) {
   return all<Meta>(app.db, `select ${metaColumns} from mock_proposals where conversation_id=? and status='pending'
     ${setId ? "and set_id=?" : ""} ${spaces ? "and space_id in (select value from json_each(?))" : ""}
     order by id limit 100`, conversationId, ...(setId ? [setId] : []), ...(spaces ? [JSON.stringify(spaces)] : []));
 }
 
-function proposalRow(app: App, setId: string, pid: string) {
-  const row = one<Meta & { space: string; changes: string; guards: string; result: string }>(app.db,
+async function proposalRow(app: App, setId: string, pid: string) {
+  const row = await one<Meta & { space: string; changes: string; guards: string; result: string }>(app.db,
     `select ${metaColumns},space_id space,changes,guards,result from mock_proposals where id=? and set_id=?`, pid, setId);
   if (!row) throw new HttpError(404, "提议不存在");
   return row;
 }
-export function previewProposal(app: App, setId: string, pid: string) {
-  const { guards, changes, result, ...meta } = proposalRow(app, setId, pid);
+export async function previewProposal(app: App, setId: string, pid: string) {
+  const { guards, changes, result, ...meta } = await proposalRow(app, setId, pid);
   return { ...meta, changes: JSON.parse(changes) as Change[], result: JSON.parse(result) as Snapshot };
 }
 
 /** The same space visibility and capability as the dedicated HTTP decision routes. */
-export function authorizeMockProposal(app: App, space: string, user: string, edit = false) {
-  const spaces = accessibleSpaces(app, user);
+export async function authorizeMockProposal(app: App, space: string, user: string, edit = false) {
+  const spaces = await accessibleSpaces(app, user);
   if (spaces && !spaces.includes(space)) throw new HttpError(404, "提议不存在");
-  if (edit && !can(app, user, "sources.edit", space)) throw new HttpError(403, "你不能决定这个空间的 Mock 提议");
+  if (edit && !await can(app, user, "sources.edit", space)) throw new HttpError(403, "你不能决定这个空间的 Mock 提议");
 }
 
-export function decideProposal(app: App, setId: string, pid: string, user: string, accept: boolean) {
-  const outcome = tx(app.db, () => {
-    const row = proposalRow(app, setId, pid);
-    authorizeMockProposal(app, row.space, user, true);
+export async function decideProposal(app: App, setId: string, pid: string, user: string, accept: boolean) {
+  const outcome = await tx(app.db, async () => {
+    const row = await proposalRow(app, setId, pid);
+    await authorizeMockProposal(app, row.space, user, true);
     if (row.status !== "pending") throw new HttpError(409, "提议已处理");
     let revision: number | undefined;
     if (accept) {
       if (row.baseRevision) {
-        const deleted = one<{ revision: number }>(app.db, "select revision from mock_sets where id=? and status='deleted'", setId);
+        const deleted = await one<{ revision: number }>(app.db, "select revision from mock_sets where id=? and status='deleted'", setId);
         if (deleted) throw new MockConflict(deleted.revision, "集已删除");
       }
-      const set = row.baseRevision ? getMockSet(app, setId) : null;
+      const set = row.baseRevision ? await getMockSet(app, setId) : null;
       const latest = set?.revision ?? 0;
       const changes: Change[] = JSON.parse(row.changes);
       let result: Snapshot = JSON.parse(row.result);
@@ -175,14 +175,14 @@ export function decideProposal(app: App, setId: string, pid: string, user: strin
           throw error;
         }
       }
-      revision = saveMockSet(app, result, { id: setId, space: row.space, baseRevision: latest, user,
-        note: changes[0].reason, conversationId: row.conversationId }).revision;
+      revision = (await saveMockSet(app, result, { id: setId, space: row.space, baseRevision: latest, user,
+        note: changes[0].reason, conversationId: row.conversationId })).revision;
     }
     const status = accept ? "accepted" : "rejected";
-    run(app.db, "update mock_proposals set status=? where id=?", status, pid);
+    await run(app.db, "update mock_proposals set status=? where id=?", status, pid);
     return { id: pid, setId, space: row.space, runId: row.runId, conversationId: row.conversationId, status, revision };
   });
-  if (accept) publishMockSet(app, setId, outcome.space);
-  publish(app, setId, pid, outcome.space, outcome.runId, outcome.conversationId);
+  if (accept) await publishMockSet(app, setId, outcome.space);
+  await publish(app, setId, pid, outcome.space, outcome.runId, outcome.conversationId);
   return outcome;
 }

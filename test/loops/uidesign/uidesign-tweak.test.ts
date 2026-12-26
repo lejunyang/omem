@@ -95,7 +95,7 @@ describe("调值面板的候选和档位", () => {
 
 const gitIn = (dir: string, ...args: string[]) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
 const script = (steps: unknown[]) => `PROTO_SCRIPT:${Buffer.from(JSON.stringify(steps)).toString("base64")}`;
-const app = testApp();
+const app = await testApp();
 const node = process.execPath;
 let promptLog = "";
 let server: Awaited<ReturnType<typeof startServer>>;
@@ -111,22 +111,22 @@ beforeAll(async () => {
   gitIn(repoDir, "init", "-q", "-b", "main");
   gitIn(repoDir, "-c", "user.name=t", "-c", "user.email=t@example.com", "add", "-A");
   gitIn(repoDir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "init");
-  createSpace(app, { id: "shop", name: "示例商城" });
-  createSpace(app, { id: "shop-web", name: "示例商城前端", kind: "repo", rootPath: repoDir, parentId: "shop" });
-  updateSpace(app, "shop-web", { settings: { previewCommands: `原型: "${node}" -e 0`, setupCommand: "none", uidesign: { repoProto: { command: "原型", sceneParam: "__mock=preset:{scene}", paths: ["src/**"] } } } });
+  await createSpace(app, { id: "shop", name: "示例商城" });
+  await createSpace(app, { id: "shop-web", name: "示例商城前端", kind: "repo", rootPath: repoDir, parentId: "shop" });
+  await updateSpace(app, "shop-web", { settings: { previewCommands: `原型: "${node}" -e 0`, setupCommand: "none", uidesign: { repoProto: { command: "原型", sceneParam: "__mock=preset:{scene}", paths: ["src/**"] } } } });
   setLintSpecForTests(() => lintSpec);
   setProtoWaitForTests(1_000);
-  createUser(app, { id: "lin", name: "小林" });
-  addMember(app, "shop", "lin", "editor");
-  addMember(app, "shop-web", "lin", "editor");
-  createUser(app, { id: "wang", name: "小王" });
+  await createUser(app, { id: "lin", name: "小林" });
+  await addMember(app, "shop", "lin", "editor");
+  await addMember(app, "shop-web", "lin", "editor");
+  await createUser(app, { id: "wang", name: "小王" });
   await loadPlugins(app, undefined, (m) => m.id === "uidesign");
   server = await startServer(app, { port: 0, quiet: true });
-  startWorker(app);
+  await startWorker(app);
 }, 60_000);
 afterAll(async () => {
   stopWorker();
-  releaseAll();
+  await releaseAll();
   setLintSpecForTests(null);
   setProtoWaitForTests(null);
   await server?.close();
@@ -141,15 +141,15 @@ const scenes = [{ name: "pending", title: "审核中", path: "/refund/1" }];
 
 describe("样式补丁", () => {
   it("在预览页上存补丁（成员、访客），读不了的人和不合法的值被拒；按批注改时结构化交出，写不回的退成普通批注", async () => {
-    const conv = createThread(app, { spaceId: "shop", channel: "web", userId: "owner" }).id;
+    const conv = (await createThread(app, { spaceId: "shop", channel: "web", userId: "owner" })).id;
     const { proto, runId } = await startProto(app, { userId: "owner", repoSpace: "shop-web", title: "退款撤回", conversationId: conv,
       brief: `退款详情页加撤回。${script([{ write: "src/refund.css", text: ".withdraw{padding-top:12px}\n" }, { call: "uidesign_proto_snapshot", args: { note: "第一版", scenes } }])}` });
     const first = await done(runId);
     expect(first.results[0].isError, first.results[0].text).toBe(false);
-    let previewId = getProto(app, proto.id).previewId;
+    let previewId = (await getProto(app, proto.id)).previewId;
     if (!previewId) {
       previewId = "pvtweak1";
-      run(app.db, "update uidesign_protos set preview_id = ? where id = ?", previewId, proto.id);
+      await run(app.db, "update uidesign_protos set preview_id = ? where id = ?", previewId, proto.id);
     }
     const ask = async (viewer: PreviewViewer, path: string, body?: unknown) => {
       const r = await answerOverlay(app, {
@@ -202,7 +202,7 @@ describe("样式补丁", () => {
       ] } },
       { call: "uidesign_proto_snapshot", args: { note: "按批注改", scenes } },
     ]);
-    const handed = handOffComments(app, "owner", proto.id, steps);
+    const handed = await handOffComments(app, "owner", proto.id, steps);
     expect(handed.comments.map((c) => c.seq)).toEqual([1, 2, 3]);
     const said = await done(handed.runId);
     expect(said.results.map((x) => x.isError)).toEqual([false, false, false]);
@@ -217,16 +217,16 @@ describe("样式补丁", () => {
     expect(said.results[1].text).toContain("#3：这条不是样式补丁");
     // The batch's text told how to write patches back.
     expect(readFileSync(promptLog, "utf8")).toContain(JSON.stringify(PATCH_HINT).slice(1, 60));
-    const c = listComments(app, { userId: "owner" }, proto.id);
+    const c = await listComments(app, { userId: "owner" }, proto.id);
     expect(c.find((x) => x.seq === 1)).toMatchObject({ status: "done", fixedIn: 2 });
     const back = c.find((x) => x.seq === 2)!;
     expect(back).toMatchObject({ status: "open", batchRun: null, fixedIn: null, reply: "列表行是 Table 组件画的，行间距要换组件的 size，不是 gap" });
     expect(back.patch).toMatchObject({ scope: "all", changes: [{ prop: "gap", to: "13px" }], writeback: { state: "cannot", runId: handed.runId } });
     expect(c.find((x) => x.seq === 3)).toMatchObject({ status: "open" });
     expect(said.results[2].text).toContain("样式补丁写不回 1 条，退成普通批注（补丁留着）");
-    const message = threadMessages(app, conv, { limit: 30 }).map((m) => m.text).join("\n");
+    const message = (await threadMessages(app, conv, { limit: 30 })).map((m) => m.text).join("\n");
     expect(message).toContain("- #2（设计小周）列表项（这一类 5 个）：间距 8 → 13（不在档位里）：列表行是 Table 组件画的");
     // Handed again, the patch that did not go in is an ordinary comment: shown with why, not as one to write back.
-    expect(getComment(app, back.id).patch?.writeback?.note).toContain("Table");
+    expect((await getComment(app, back.id)).patch?.writeback?.note).toContain("Table");
   }, 180_000);
 });

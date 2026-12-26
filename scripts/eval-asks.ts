@@ -10,7 +10,7 @@ const { closeReadProcess } = await import("../src/context/search/read-process.ts
 const { evaluateAsks } = await import("./eval/asks.ts");
 mkdirSync(".scratch", { recursive: true });
 const app = App.open(mkdtempSync(join(".scratch", "eval-asks-")));
-ensurePersonalSpace(app);
+await ensurePersonalSpace(app);
 try {
   console.log(JSON.stringify(await evaluateAsks(app), null, 2));
 } finally { closeReadProcess(app); app.db.close(); }

@@ -10,47 +10,47 @@ import { watchChat, unwatchChat } from "../../../../src/adapters/channels/lark/m
 import { modelCard } from "../../../../src/adapters/channels/lark/bot/lark-model-card.ts";
 import "../../../../src/adapters/channels/lark/hooks/chat.ts";
 
-let app: ReturnType<typeof testApp>;
-beforeEach(() => { app = testApp(); syncModules({ modules: { disabled: [] } }); });
+let app: Awaited<ReturnType<typeof testApp>>;
+beforeEach(async () => { app = await testApp(); syncModules({ modules: { disabled: [] } }); });
 afterEach(() => { vi.restoreAllMocks(); syncModules({ modules: { disabled: [] } }); app.db.close(); });
 const inbound = { userId: "owner", channel: "lark", text: "", isGroup: true };
 const thread = () => createThread(app, { userId: "owner", spaceId: "personal", channel: "lark", key: "oc_project" });
 
 it("watch 经对话扩展点传入原参数，保存结果与原入口相同", async () => {
-  const t = thread();
+  const t = await thread();
   const options = { spec: "assistant", on: "keyword" as const, pattern: "退款", reply: "draft" as const };
   await watchChat(app, "oc_expected", options);
   const watch = vi.spyOn(chatWatch("lark")!, "watch");
   expect(await runCommand(app, t, "/watch assistant keyword:退款 draft", inbound)).toBe("已设置：oc_project 的匹配 退款 的消息交给 assistant，回复方式 draft。");
   expect(watch).toHaveBeenCalledExactlyOnceWith(app, "oc_project", options);
-  const pick = (chatId: string) => contextsOfChat(app, chatId, "owner").map(c => ({ spec: c.spec, knobs: c.knobs, kind: c.kind, status: c.status }));
-  expect(pick("oc_project")).toEqual(pick("oc_expected"));
+  const pick = async (chatId: string) => (await contextsOfChat(app, chatId, "owner")).map(c => ({ spec: c.spec, knobs: c.knobs, kind: c.kind, status: c.status }));
+  expect(await pick("oc_project")).toEqual(await pick("oc_expected"));
 });
 
 it("unwatch 经扩展点传入同一群，和原入口一样暂停关注", async () => {
-  const t = thread();
+  const t = await thread();
   const options = { spec: "assistant", on: "all" as const, reply: "draft" as const };
   await watchChat(app, "oc_project", options); await watchChat(app, "oc_expected", options);
   await unwatchChat(app, "oc_expected");
   const unwatch = vi.spyOn(chatWatch("lark")!, "unwatch");
   expect(await runCommand(app, t, "/watch off", inbound)).toBe("已取消 oc_project 的关注。");
   expect(unwatch).toHaveBeenCalledExactlyOnceWith(app, "oc_project");
-  expect(contextsOfChat(app, "oc_project", "owner").map(c => c.status)).toEqual(contextsOfChat(app, "oc_expected", "owner").map(c => c.status));
+  expect((await contextsOfChat(app, "oc_project", "owner")).map(c => c.status)).toEqual((await contextsOfChat(app, "oc_expected", "owner")).map(c => c.status));
 });
 
 it("model 卡面经过扩展点，和未改动的原卡输出逐字段相同", async () => {
   app.config.agents.profiles = [{ id: "sample", transport: "acp", command: "sample", args: [], env: {}, idleTimeoutMs: 60000, model: "model-a" }];
   app.config.agents.default = "sample";
-  run(app.db, "insert into kv(key,value) values(?,?)", "probe:sample", JSON.stringify({ models: ["model-a", "model-b"], efforts: ["low", "high"] }));
-  const t = thread();
-  const expected = modelCard(app, t.id);
+  await run(app.db, "insert into kv(key,value) values(?,?)", "probe:sample", JSON.stringify({ models: ["model-a", "model-b"], efforts: ["low", "high"] }));
+  const t = await thread();
+  const expected = await modelCard(app, t.id);
   const card = vi.spyOn(chatModelCard("lark")!, "modelCard");
   expect(await runCommand(app, t, "/model", inbound)).toBe(JSON.stringify({ __omem_card: expected }));
   expect(card).toHaveBeenCalledExactlyOnceWith(app, t.id);
 });
 
 it("模块关闭时 model 与非飞书渠道同样退回文本，watch 保留命令回执且不调用处理者", async () => {
-  const t = thread();
+  const t = await thread();
   const expected = await runCommand(app, t, "/model", { ...inbound, channel: "web" });
   const watch = vi.spyOn(chatWatch("lark")!, "watch");
   const unwatch = vi.spyOn(chatWatch("lark")!, "unwatch");

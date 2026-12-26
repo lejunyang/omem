@@ -1,3 +1,4 @@
+import { seqFilter, seqFind } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
 import { allProfiles, listedModelsOf, type AgentProfile } from "../../../core/config.ts";
 import { pairedIn } from "../../peers/peers.ts";
@@ -52,7 +53,7 @@ type Arguments = { model: string; effort?: string; rest: string };
  * task: `/agy neon https://… 改一下` is neon plus a task. When no beginning names a model, those words
  * are reported as an unknown model: an English task goes on the next line.
  */
-function argumentsOf(text: string, resolves: (model: string) => boolean): Arguments {
+async function argumentsOf(text: string, resolves: (model: string) => boolean | Promise<boolean>): Promise<Arguments> {
   const [line, ...lines] = text.replace(/^[^\S\n]+/, "").split(/\r?\n/);
   // A Chinese effort is still an AI argument. A following Chinese sentence starts the task.
   const han = line.search(/\p{Script=Han}/u);
@@ -68,9 +69,9 @@ function argumentsOf(text: string, resolves: (model: string) => boolean): Argume
   for (let k = tokens.length; k > 0; k--) {
     const words = line.slice(tokens[0].end - tokens[0].text.length, tokens[k - 1].end);
     // A model whose own name ends like an effort (…-medium) is that model, not the effort.
-    if (resolves(words)) return { model: words, rest: restAfter(k) };
+    if (await resolves(words)) return { model: words, rest: restAfter(k) };
     const { model, effort } = effortOf(words);
-    if (effort && (!model || resolves(model))) return { model, effort, rest: restAfter(k) };
+    if (effort && (!model || await resolves(model))) return { model, effort, rest: restAfter(k) };
   }
   if (!tokens.length) return { model: "", rest: restAfter(0) };
   // Nothing matches: the words were meant as the model (an English task goes on the next line).
@@ -78,14 +79,14 @@ function argumentsOf(text: string, resolves: (model: string) => boolean): Argume
   return { model, effort, rest: restAfter(tokens.length) };
 }
 
-function modelsFor(app: App, profile: AgentProfile, userId: string) {
-  const probe = userProbe(app, userId, profile.id);
+async function modelsFor(app: App, profile: AgentProfile, userId: string) {
+  const probe = await userProbe(app, userId, profile.id);
   const models = profile.keyModels ?? (probe?.models.length ? probe.models : profile.model ? [profile.model] : []);
   const names = profile.keyRef ? listedModelsOf(profile.keyRef)?.endpoints : undefined;
   return models.map(id => ({ id, name: probe?.modelNames?.[id] ?? names?.[id] ?? id }));
 }
 
-function resolveModel(models: ReturnType<typeof modelsFor>, query: string) {
+function resolveModel(models: Awaited<ReturnType<typeof modelsFor>>, query: string) {
   const q = compact(query);
   const exact = models.filter(m => m.id.toLowerCase() === query.toLowerCase());
   if (exact.length) return exact;
@@ -107,26 +108,26 @@ function sameWords(query: string, m: { id: string; name: string }) {
 // The profile whose models include one named by this word, as loosely as `commands.match.bareModel`
 // allows: the whole id or name; its words in any order (neon4); a name a model's word starts with
 // (opus → claude-opus-5-5), or one contained with its version (opus5.5).
-function modelOwner(app: App, profiles: AgentProfile[], word: string, userId: string): { profile: AgentProfile; exact: boolean } | undefined {
+async function modelOwner(app: App, profiles: AgentProfile[], word: string, userId: string): Promise<{ profile: AgentProfile; exact: boolean } | undefined> {
   const level = app.config.commands?.match.bareModel ?? "prefix";
   if (level === "off") return undefined;
   const role = app.config.agents.roles.assistant ?? app.config.agents.default;
   const configured = new Set(app.config.agents.profiles.map(p => p.id));
   const preferred = app.config.commands?.prefer[word];
-  const order = [...profiles].filter(p => backendAvailable(p, app.home, app, userId)).sort((a, b) => Number(b.id === preferred) - Number(a.id === preferred)
+  const order = (await seqFilter([...profiles], p => backendAvailable(p, app.home, app, userId))).sort((a, b) => Number(b.id === preferred) - Number(a.id === preferred)
     || Number(b.id === role) - Number(a.id === role) || Number(!!a.peer) - Number(!!b.peer) || Number(configured.has(b.id)) - Number(configured.has(a.id)));
   const q = compact(word);
   // Words of letters shorter than 3 (the g of g1) say too little to stand for a model by themselves.
   const wordsCount = level !== "exact" && wordsOf(word).every(w => /\d/.test(w) || w.length >= 3);
   const exact = (m: { id: string; name: string }) => m.id.toLowerCase() === word || (q.length > 2 && compact(m.name) === q) || (wordsCount && sameWords(word, m));
-  const named = order.find(p => modelsFor(app, p, userId).some(exact));
+  const named = await seqFind(order, async p => (await modelsFor(app, p, userId)).some(exact));
   if (named) return { profile: named, exact: true };
   if (level !== "prefix") return undefined;
   const letters = /^([a-z][a-z-]*?)(\d[\d.]*)?$/.exec(word);
   if (!letters || letters[1].length < 3) return undefined;
   const matches = (m: { id: string; name: string }) => [m.id, m.name].some(s =>
     letters[2] ? compact(s).includes(q) : s.toLowerCase().split(/[^a-z0-9]+/).some(part => part.startsWith(letters[1])));
-  const guess = order.find(p => modelsFor(app, p, userId).some(matches));
+  const guess = await seqFind(order, async p => (await modelsFor(app, p, userId)).some(matches));
   return guess && { profile: guess, exact: false };
 }
 
@@ -151,25 +152,25 @@ export type CommandConflict = { word: string; kind: "backend" | "model"; backend
  * (gemini, codex with a key), and a model id several backends have (/claude-opus-5-5). An ACP backend and
  * its CLI fallback are one choice. `current` is the one the word picks now, `preferred` the owner's choice.
  */
-export function commandConflicts(app: App, userId: string): CommandConflict[] {
-  const profiles = allProfiles(app.config).filter(p => backendAvailable(p, app.home, app, userId));
+export async function commandConflicts(app: App, userId: string): Promise<CommandConflict[]> {
+  const profiles = await seqFilter(allProfiles(app.config), p => backendAvailable(p, app.home, app, userId));
   const devices = new Map(pairedIn(app.home).map(p => [p.id, p.back?.name]));
   const choice = (p: AgentProfile) => p.keyRef || p.peer ? p.id : backendProgram(p);
   const label = (p: AgentProfile) => ({ id: p.id, name: p.name ?? p.id });
   const out: CommandConflict[] = [];
   for (const [word, list] of backendWords(profiles, devices)) {
     if (/s/.test(word) || new Set(list.map(choice)).size < 2) continue;
-    out.push({ word, kind: "backend", backends: list.map(label), current: parseAiSpec(app, "/" + word, { userId }).ai?.profile ?? null, preferred: app.config.commands?.prefer[word] ?? null });
+    out.push({ word, kind: "backend", backends: list.map(label), current: (await parseAiSpec(app, "/" + word, { userId })).ai?.profile ?? null, preferred: app.config.commands?.prefer[word] ?? null });
   }
   const byModel = new Map<string, AgentProfile[]>();
-  for (const p of profiles) for (const m of modelsFor(app, p, userId)) {
+  for (const p of profiles) for (const m of await modelsFor(app, p, userId)) {
     const key = m.id.toLowerCase();
     if (!byModel.has(key)) byModel.set(key, []);
     if (!byModel.get(key)!.includes(p)) byModel.get(key)!.push(p);
   }
   for (const [word, list] of byModel) {
     if (/s/.test(word) || new Set(list.map(choice)).size < 2) continue;
-    out.push({ word, kind: "model", backends: list.map(label), current: modelOwner(app, allProfiles(app.config), word, userId)?.profile.id ?? null, preferred: app.config.commands?.prefer[word] ?? null });
+    out.push({ word, kind: "model", backends: list.map(label), current: (await modelOwner(app, allProfiles(app.config), word, userId))?.profile.id ?? null, preferred: app.config.commands?.prefer[word] ?? null });
   }
   return out.sort((a, b) => a.kind.localeCompare(b.kind) || a.word.localeCompare(b.word));
 }
@@ -195,7 +196,7 @@ export function validateCommandNames(config: App["config"], home: string, comman
     if (!profiles.some(p => p.id === id)) throw new HttpError(400, `命令词「${word}」选的后端 ${id} 不存在`);
 }
 
-export function parseAiSpec(app: App, text: string, { userId, waitForLogin = false, bareModel = false }: { userId: string; waitForLogin?: boolean; bareModel?: boolean }): AiSpec {
+export async function parseAiSpec(app: App, text: string, { userId, waitForLogin = false, bareModel = false }: { userId: string; waitForLogin?: boolean; bareModel?: boolean }): Promise<AiSpec> {
   const body = text.trim().replace(/^\//, "");
   const lower = body.toLowerCase();
   const result: AiSpec = { rest: text.trim(), notes: [] };
@@ -221,20 +222,20 @@ export function parseAiSpec(app: App, text: string, { userId, waitForLogin = fal
     // A slash command that is a bare model name (/opus, /sonnet high, /astra): the backend that has
     // that model, the conversation role's own backend first. Only for the command itself, not for the
     // free text after /topic or /跟进, whose first English word may happen to begin a model name.
-    const owner = bareModel && word ? modelOwner(app, profiles, word, userId) : undefined;
+    const owner = bareModel && word ? await modelOwner(app, profiles, word, userId) : undefined;
     if (!owner) return result;
-    const named = parseAiSpec(app, "/" + owner.profile.id + " " + body, { userId, waitForLogin });
+    const named = await parseAiSpec(app, "/" + owner.profile.id + " " + body, { userId, waitForLogin });
     // A word that is exactly one of the models answers for itself, also when that backend cannot be used now.
     return named.ai || named.ambiguous || (owner.exact && named.unknown) ? named : result;
   }
   let tail = body.slice(length);
   const group = groups.find(g => [g.name, g.id].some(n => n.toLowerCase() === name));
-  if (userId !== OWNER && !isAiMember(app, userId)) return { ...result, unknown: "这个账号不能选择 AI。" };
+  if (userId !== OWNER && !await isAiMember(app, userId)) return { ...result, unknown: "这个账号不能选择 AI。" };
   if (group) {
     result.group = group.id;
     result.rest = tail.trim();
-    const usable = userId === OWNER ? undefined : (p: AgentProfile) => memberAccountPlan(app, userId, p, false, waitForLogin).kind !== "blocked";
-    const pick = waitForLogin && userId !== OWNER ? memberLoginGroupPick(app, group.id, userId) : groupPick(app, group.id, userId, undefined, false, usable);
+    const usable = userId === OWNER ? undefined : async (p: AgentProfile) => (await memberAccountPlan(app, userId, p, false, waitForLogin)).kind !== "blocked";
+    const pick = waitForLogin && userId !== OWNER ? await memberLoginGroupPick(app, group.id, userId) : await groupPick(app, group.id, userId, undefined, false, usable);
     if (!pick) return { ...result, unknown: "AI 组「" + group.name + "」当前没有可用后端。" };
     result.ai = pick;
     return result;
@@ -257,13 +258,13 @@ export function parseAiSpec(app: App, text: string, { userId, waitForLogin = fal
     if (/\p{Script=Han}/u.test(token[0]) && !Object.hasOwn(effortValues, token[0])) break;
   }
   const login = (p: AgentProfile) => cachedMachineLoginState(app, p.loginDir ? p.id : backendProgram(p));
-  const available = candidates.filter(p => backendAvailable(p, app.home, app, userId)
+  const available = await seqFilter(candidates, async p => await backendAvailable(p, app.home, app, userId)
     && (userId !== OWNER || p.peer || p.keyRef || login(p) !== "none"));
   if (!available.length) {
     const entry = acpCatalog.find(e => e.id === (commonBackendAliases[name] ?? backendProgram(candidates[0])));
     return { ...result, unknown: [name + " 没装或现在不可用。", entry && installHint(entry)].filter(Boolean).join(" ") };
   }
-  const accessible = available.filter(p => userId === OWNER || memberAccountPlan(app, userId, p, false, waitForLogin).kind !== "blocked");
+  const accessible = await seqFilter(available, async p => userId === OWNER || (await memberAccountPlan(app, userId, p, false, waitForLogin)).kind !== "blocked");
   if (!accessible.length) return { ...result, unknown: "你的账号不能使用 " + name + "。" };
   const configured = new Set(app.config.agents.profiles.map(p => p.id));
   const accountRank = (p: AgentProfile) => p.keyRef || p.peer ? 2 : login(p) === "logged-in" ? 0 : 1;
@@ -278,17 +279,17 @@ export function parseAiSpec(app: App, text: string, { userId, waitForLogin = fal
     || Number(b.id.toLowerCase() === name) - Number(a.id.toLowerCase() === name));
   const first = accessible[0];
   const keys = accessible.filter(q => q.keyRef);
-  const lookup = (query: string) => {
-    const own = modelsFor(app, first, userId);
+  const lookup = async (query: string) => {
+    const own = await modelsFor(app, first, userId);
     const hits = resolveModel(own, query);
     if (hits.length || keys.length !== 1 || keys[0] === first) return { p: first, models: own, hits };
-    const alternatives = modelsFor(app, keys[0], userId);
+    const alternatives = await modelsFor(app, keys[0], userId);
     const found = resolveModel(alternatives, query);
     return found.length ? { p: keys[0], models: alternatives, hits: found } : { p: first, models: own, hits };
   };
-  const { model, effort, rest } = argumentsOf(tail, query => lookup(query).hits.length > 0);
+  const { model, effort, rest } = await argumentsOf(tail, async query => (await lookup(query)).hits.length > 0);
   result.rest = rest;
-  let { p, models, hits } = model ? lookup(model) : { p: first, models: modelsFor(app, first, userId), hits: [] as ReturnType<typeof modelsFor> };
+  let { p, models, hits } = model ? await lookup(model) : { p: first, models: await modelsFor(app, first, userId), hits: [] as Awaited<ReturnType<typeof modelsFor>> };
   // A CLI fallback of the same program as the ACP backend picked is not another choice (a subset of it).
   const fallback = (q: AgentProfile) => p.transport === "acp" && q.transport !== "acp" && !q.peer && !q.keyRef && backendProgram(q) === backendProgram(p);
   const others = accessible.filter(q => q !== p && !fallback(q));

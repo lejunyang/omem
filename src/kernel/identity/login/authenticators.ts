@@ -1,4 +1,5 @@
 import type { App } from "../../../core/app.ts";
+import { dbTurn } from "../../../core/db.ts";
 import { findUser } from "../../../core/users.ts";
 import { HttpError, sha256 } from "../../../core/util.ts";
 import { bearerLogin } from "./login.ts";
@@ -102,8 +103,8 @@ export async function checkBearer(app: App, token: string): Promise<void> {
     avatar: who.avatar ?? null,
     verifiedEmails: who.emailVerified && who.email ? [who.email] : [],
   };
-  const userId = bearerLogin(app, { id: a.id, channel: a.id, label: a.label }, identity);
-  const u = findUser(app, userId);
+  const userId = await dbTurn(() => bearerLogin(app, { id: a.id, channel: a.id, label: a.label }, identity));
+  const u = await findUser(app, userId);
   if (u?.disabledAt) throw new HttpError(403, "这个 omem 账号已停用");
   const ms = Math.max(0, Math.min(OK_MS, (who.expiresAt ?? Date.now() + OK_MS) - Date.now()));
   if (ms > 0) remember({ userId, provider: a.id, expiresAt: who.expiresAt ?? null }, ms);

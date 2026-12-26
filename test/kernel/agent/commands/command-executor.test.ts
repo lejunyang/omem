@@ -75,7 +75,7 @@ const support = sandboxSupport();
 for (const proxy of [false, true]) {
 const network = proxy ? egressSupport() : support;
 it.skipIf(!network.ok)("同身份执行器流式回传、stdin、退出码和取消 " + (proxy ? "（插件、出网代理）" : "（本人登记）") + (network.reason ?? ""), async () => {
-  const app = testApp();
+  const app = await testApp();
   const root = mkdtempSync(join(tmpdir(), "gate-integration-"));
   const home = join(root, "account"), cwd = join(root, "work"), bin = join(home, "bin");
   for (const dir of [join(home, ".fixture"), join(home, ".other"), cwd, bin]) mkdirSync(dir, { recursive: true });
@@ -90,13 +90,13 @@ it.skipIf(!network.ok)("同身份执行器流式回传、stdin、退出码和取
   vi.stubEnv("SAMPLE_TOKEN", "fixture");
   const sample = { name: "samplecli", state: [".fixture"], loginEnv: ["SAMPLE_TOKEN"] };
   if (!proxy) app.config.security.protectedCommands = [sample];
-  const unregister = registerCredential("fixture", { id: "sample", name: "示例", login: async () => ({ user: "example" }),
+  const unregister = await registerCredential("fixture", { id: "sample", name: "示例", login: async () => ({ user: "example" }),
     provides: { backends: [profile.id], commands: [...(proxy ? [sample] : []), { name: "othercli", state: [".other"] }] } }, undefined, app);
   const server = await startServer(app, { host: "127.0.0.1", port: 0, quiet: true });
   app.config.agents.ownSandbox.mode = "require";
   if (proxy) app.config.security.egress.mode = "all-sandboxed";
-  const runId = createRun(app, { userId: "owner", kind: "code", title: "示例" }).id;
-  const prep = prepareRun(app, { actor: { role: "coder" }, spaceId: "personal", runId, profile, cwd });
+  const runId = (await createRun(app, { userId: "owner", kind: "code", title: "示例" })).id;
+  const prep = await prepareRun(app, { actor: { role: "coder" }, spaceId: "personal", runId, profile, cwd });
   function invoke(command: string) {
     return launchRun(profile, { app, mcp: prep.mcp, ownSandbox: prep.isolation.box, runId }, (_account, ownSandbox) =>
       launch("/bin/sh", ["-ec", command], { cwd, ownSandbox, env: prep.mcp.env }));
@@ -134,7 +134,7 @@ it.skipIf(!network.ok)("同身份执行器流式回传、stdin、退出码和取
     expect((await once(denied, "close"))[0]).toBe(126);
     expect(reason).toContain("示例拒绝");
   } finally {
-    revokeToolToken(prep.token); await server.close(); unregister(); vi.unstubAllEnvs();
+    await revokeToolToken(prep.token); await server.close(); unregister(); vi.unstubAllEnvs();
     app.db.close(); rmSync(app.home, { recursive: true, force: true }); rmSync(root, { recursive: true, force: true });
   }
 }, 45000);
@@ -142,7 +142,7 @@ it.skipIf(!network.ok)("同身份执行器流式回传、stdin、退出码和取
 
 it.skipIf(!support.ok)("多个调用入口使用同一条拒绝规则，模拟登录只在执行器可读 " + (support.reason ?? ""), async () => {
   const { symlinkSync, copyFileSync, existsSync } = await import("node:fs");
-  const app = testApp();
+  const app = await testApp();
   const root = mkdtempSync(join(tmpdir(), "gate-paths-"));
   const home = join(root, "account"), cwd = join(root, "work"), bin = join(root, "bin");
   const pkg = join(root, "install", "node_modules", "samplecli");
@@ -193,7 +193,7 @@ esac
   app.config.security.operationRules.push({ id: "npm-install", revision: 1, enabled: true, action: "allow", match: { kind: "command", executable: "npm" } });
   app.config.security.operationRules.push({ id: "pnpm-install", revision: 1, enabled: true, action: "allow", match: { kind: "command", executable: "pnpm" } });
   const profile = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/sh", env: { NPM_TOKEN: "fixture-npm" } });
-  const prep = prepareRun(app, { actor: { role: "coder" }, spaceId: "personal", runId: null, profile, cwd });
+  const prep = await prepareRun(app, { actor: { role: "coder" }, spaceId: "personal", runId: null, profile, cwd });
   const box = prep.isolation.box!;
   box.plan.ro.push(home, bin, pkg, python);
   async function invoke(exe: string, args: string[]) {
@@ -248,7 +248,7 @@ esac
     ]);
     expect((await invoke("/bin/sh", ["-ec", 'test ! -s "$HOME/.git-credentials"; test ! -e "$1/omem.db"', "sh", app.home])).code).toBe(0);
   } finally {
-    revokeToolToken(prep.token); await server.close(); vi.unstubAllEnvs();
+    await revokeToolToken(prep.token); await server.close(); vi.unstubAllEnvs();
     app.db.close(); rmSync(app.home, { recursive: true, force: true }); rmSync(root, { recursive: true, force: true });
   }
 }, 45000);
@@ -259,7 +259,7 @@ it.skipIf(!support.ok).each(["本人登记", "凭据插件"])("%s 的成员命�
   const { createUser } = await import("../../../../src/core/users.ts");
   const { agentToolEnv } = await import("../../../../src/agents/tool-cli.ts");
   const { commandGateDir } = await import("../../../../src/kernel/agent/commands/command-gate.ts");
-  const app = testApp();
+  const app = await testApp();
   const root = mkdtempSync(join(tmpdir(), "member-command-"));
   const home = join(root, "owner"), cwd = join(root, "work"), bin = join(root, "bin");
   for (const dir of [join(home, ".fixture"), cwd, bin]) mkdirSync(dir, { recursive: true });
@@ -268,12 +268,12 @@ it.skipIf(!support.ok).each(["本人登记", "凭据插件"])("%s 的成员命�
   const sample = { name: "samplecli", state: [".fixture"], loginEnv: ["SAMPLE_TOKEN", "ALTERNATE_TOKEN"] };
   // A plugin may declare a login file as well: mounted once it exists, never made as a folder.
   const plugin = source === "凭据插件";
-  const unregister = plugin ? registerCredential("fixture", {
+  const unregister = plugin ? await registerCredential("fixture", {
     id: "sample", name: "示例", login: async () => ({ user: "example" }), provides: { commands: [{ ...sample, stateFiles: [".fixture-auth/auth.json"] }] },
   }) : undefined;
   if (source === "本人登记") app.config.security.protectedCommands = [sample];
-  createUser(app, { id: "member", name: "示例成员", role: "member" });
-  const member = ensureAccountHome(app, "member");
+  await createUser(app, { id: "member", name: "示例成员", role: "member" });
+  const member = await ensureAccountHome(app, "member");
   writeFileSync(join(member, ".fixture", "login"), "member");
   writeFileSync(join(home, ".fixture", "login"), "owner");
   if (plugin) {
@@ -282,7 +282,7 @@ it.skipIf(!support.ok).each(["本人登记", "凭据插件"])("%s 的成员命�
     writeFileSync(join(member, ".fixture-auth", "auth.json"), "+file");
   }
   writeFileSync(join(bin, "samplecli"), '#!/bin/sh -e\ntest "$SAMPLE_TOKEN" = member\ntest -z "${ALTERNATE_TOKEN+x}${OTHER_TOKEN+x}"\ncat "$HOME/.fixture/login"\nif [ -e "$HOME/.fixture-auth/auth.json" ]; then cat "$HOME/.fixture-auth/auth.json"; fi\n', { mode: 0o755 });
-  const account = localAccount(app, "member", "fixture");
+  const account = await localAccount(app, "member", "fixture");
   account.env = { SAMPLE_TOKEN: "member", OTHER_TOKEN: "unrelated" };
   const profile = { ...agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/sh", env: { ALTERNATE_TOKEN: "shared-profile" } }), ownAccount: account };
   const server = await startServer(app, { host: "127.0.0.1", port: 0, quiet: true });
@@ -296,7 +296,7 @@ it.skipIf(!support.ok).each(["本人登记", "凭据插件"])("%s 的成员命�
     expect((await once(child, "close"))[0], output).toBe(0);
     expect(output).toBe(plugin ? "member+file" : "member");
   } finally {
-    revokeToolToken(token); await server.close(); unregister?.(); vi.unstubAllEnvs();
+    await revokeToolToken(token); await server.close(); unregister?.(); vi.unstubAllEnvs();
     app.db.close(); rmSync(app.home, { recursive: true, force: true }); rmSync(root, { recursive: true, force: true });
   }
 }, 45000);
@@ -310,12 +310,12 @@ for (const user of [OWNER, "member"]) {
   const denied = user === OWNER ? ["hidden", "state", "data"] as const : ["other", "link", "state", "data"] as const;
   const cases = [...kubeconfigs.map(item => ({ ...item, allowed: true })), ...denied.map(key => ({ name: key, keys: [key], allowed: false }))];
   it.skipIf(!support.ok).each(cases)(`kubectl 按 ${user} 的 KUBECONFIG 读取配置：$name`, async ({ name, keys, allowed }) => {
-    const app = testApp();
+    const app = await testApp();
     const root = mkdtempSync(join(tmpdir(), "kube-login-"));
     const ownerHome = join(root, "owner"), cwd = join(root, "work"), bin = join(root, "bin");
     const member = user !== OWNER;
-    if (member) createUser(app, { id: user, name: "示例成员", role: "member" });
-    const home = member ? ensureAccountHome(app, user) : ownerHome;
+    if (member) await createUser(app, { id: user, name: "示例成员", role: "member" });
+    const home = member ? await ensureAccountHome(app, user) : ownerHome;
     const external = join(member ? home : root, "external");
     const paths = {
       standard: join(home, ".kube", "project.yaml"), external: join(external, "other project.yaml"),
@@ -341,13 +341,13 @@ for file in $KUBECONFIG; do cat "$file"; done
     const profile = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/sh", stateLayout: "codex" });
     if (files.length > 1 || member) profile.env.KUBECONFIG = member ? paths.other : config;
     const entry = accountEntry(app, "codex")!;
-    const account = member ? accountRun(app, user, { ...entry, account: { ...entry.account, env: { KUBECONFIG: config } } }) : undefined;
+    const account = member ? await accountRun(app, user, { ...entry, account: { ...entry.account, env: { KUBECONFIG: config } } }) : undefined;
     account?.ro.push(bin);
     app.config.agents.ownSandbox.mode = "require";
     if (name === "hidden") app.config.agents.ownSandbox.hidden = [dirname(paths.hidden)];
     const server = await startServer(app, { host: "127.0.0.1", port: 0, quiet: true });
     const runProfile = { ...profile, ownAccount: account };
-    const prep = prepareRun(app, { actor: { role: "coder" }, spaceId: personalSpaceId(user), userId: user, runId: null, profile: runProfile, cwd });
+    const prep = await prepareRun(app, { actor: { role: "coder" }, spaceId: personalSpaceId(user), userId: user, runId: null, profile: runProfile, cwd });
     prep.isolation.box?.plan.ro.push(home, external, bin);
     try {
       const child = launch("/bin/sh", ["-ec", `
@@ -372,7 +372,7 @@ KUBECONFIG=from-request exec kubectl "$dir"
         expect(stderr).toMatch(/KUBECONFIG|账号状态目录/);
       }
     } finally {
-      revokeToolToken(prep.token); await server.close(); vi.unstubAllEnvs();
+      await revokeToolToken(prep.token); await server.close(); vi.unstubAllEnvs();
       app.db.close(); rmSync(app.home, { recursive: true, force: true }); rmSync(root, { recursive: true, force: true });
     }
   });
@@ -381,7 +381,7 @@ KUBECONFIG=from-request exec kubectl "$dir"
 it.skipIf(!support.ok)("成员借用本人 AI 登录的沙箱运行：插件登记的写命令经执行器用他的 HOME 和登录变量，带工作区和 stdin，结果记到他名下", async () => {
   const { issueToolToken } = await import("../../../../src/agents/tools.ts");
   const { run } = await import("../../../../src/core/db.ts");
-  const app = testApp();
+  const app = await testApp();
   const root = mkdtempSync(join(tmpdir(), "borrowed-ai-command-"));
   const ownerHome = join(root, "owner"), cwd = join(root, "work"), bin = join(root, "bin");
   for (const dir of [join(ownerHome, ".fixture"), cwd, bin]) mkdirSync(dir, { recursive: true });
@@ -400,14 +400,14 @@ it.skipIf(!support.ok)("成员借用本人 AI 登录的沙箱运行：插件登�
       writeFileSync(join(current, "catalog"), "new");
       return [{ source: "v1/catalog", target: ".fixture/catalog" }];
     } };
-  const unregister = registerCredential("fixture", { id: "sample", name: "示例", login: async () => ({ user: "example" }),
+  const unregister = await registerCredential("fixture", { id: "sample", name: "示例", login: async () => ({ user: "example" }),
     provides: { backends: [profile.id], commands: [sample] } }, undefined, app);
-  createUser(app, { id: "member", name: "示例成员", role: "member" });
-  const member = ensureAccountHome(app, "member");
+  await createUser(app, { id: "member", name: "示例成员", role: "member" });
+  const member = await ensureAccountHome(app, "member");
   mkdirSync(join(member, ".fixture"), { recursive: true });
   writeFileSync(join(member, ".fixture", "login"), "member");
   writeFileSync(join(member, ".fixture", "catalog"), "old");
-  run(app.db, "insert into credential_holds(user_id,kind,state,sharing) values('member','fixture:sample','logged-in','{\"scope\":\"self\"}')");
+  await run(app.db, "insert into credential_holds(user_id,kind,state,sharing) values('member','fixture:sample','logged-in','{\"scope\":\"self\"}')");
   writeFileSync(join(bin, "samplecli"), `#!/bin/sh -e
 test "$SAMPLE_TOKEN" = "$HOME/.fixture/token"
 test "$(cat "$HOME/.fixture/catalog")" = new
@@ -418,9 +418,9 @@ read line; printf "%s" "$line"
 `, { mode: 0o755 });
   app.config.agents.ownSandbox.mode = "require";
   const server = await startServer(app, { host: "127.0.0.1", port: 0, quiet: true });
-  const runId = createRun(app, { userId: "owner", kind: "ask", spaceId: personalSpaceId("member"), title: "示例", input: {} }).id;
+  const runId = (await createRun(app, { userId: "owner", kind: "ask", spaceId: personalSpaceId("member"), title: "示例", input: {} })).id;
   // The member's run on the owner's AI login: no account of his on the profile, so the owner's sandbox.
-  const prep = prepareRun(app, { actor: { role: "coder" }, spaceId: personalSpaceId("member"), userId: "member", runId, profile, cwd });
+  const prep = await prepareRun(app, { actor: { role: "coder" }, spaceId: personalSpaceId("member"), userId: "member", runId, profile, cwd });
   expect(prep.isolation.box).toBeTruthy();
   prep.isolation.box!.plan.ro.push(bin);
   try {
@@ -444,19 +444,19 @@ read line; printf "%s" "$line"
     const used = app.db.prepare("select user_id from credential_holds where kind='fixture:sample' and last_used_at is not null").all() as { user_id: string }[];
     expect(used.map(r => r.user_id)).toEqual(["member"]);
     // Without a usable login of his the executor does not run it, and the owner's login is never used.
-    run(app.db, "update credential_holds set state='expired' where user_id='member'");
+    await run(app.db, "update credential_holds set state='expired' where user_id='member'");
     const refused = await invoke();
     expect(refused.code).not.toBe(0);
     expect(refused.stdout).not.toContain("owner");
     expect(refused.stderr).toContain("示例成员没有可用的示例登录");
   } finally {
-    revokeToolToken(prep.token); await server.close(); unregister(); vi.unstubAllEnvs();
+    await revokeToolToken(prep.token); await server.close(); unregister(); vi.unstubAllEnvs();
     app.db.close(); rmSync(app.home, { recursive: true, force: true }); rmSync(root, { recursive: true, force: true });
   }
 }, 45000);
 
 it.skipIf(!support.ok).each(["本人沙箱", "成员自有账号"])("%s：受保护命令在本轮 /tmp 的子目录里运行，写出的文件 Agent 读得到；不在共享目录时在隔离目录运行并说明", async kind => {
-  const app = testApp();
+  const app = await testApp();
   const root = mkdtempSync(join(tmpdir(), "executor-tmp-"));
   const home = join(root, "owner"), cwd = join(root, "work"), bin = join(root, "bin");
   for (const dir of [home, cwd, bin]) mkdirSync(dir, { recursive: true });
@@ -465,15 +465,15 @@ it.skipIf(!support.ok).each(["本人沙箱", "成员自有账号"])("%s：受保
   app.config.security.protectedCommands = [{ name: "samplecli", state: [], loginEnv: [] }];
   app.config.agents.ownSandbox.mode = "require";
   const member = kind === "成员自有账号";
-  const user = member ? createUser(app, { id: "member", name: "示例成员", role: "member" }).id : OWNER;
-  if (member) ensureAccountHome(app, user);
+  const user = member ? (await createUser(app, { id: "member", name: "示例成员", role: "member" })).id : OWNER;
+  if (member) await ensureAccountHome(app, user);
   const { localAccount } = await import("../../../../src/kernel/agent/accounts/accounts.ts");
   const base = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/sh" });
-  const account = member ? localAccount(app, user, base.id) : undefined;
+  const account = member ? await localAccount(app, user, base.id) : undefined;
   const profile = { ...base, ownAccount: account };
   const server = await startServer(app, { host: "127.0.0.1", port: 0, quiet: true });
-  const runId = createRun(app, { userId: "owner", kind: "ask", spaceId: personalSpaceId(user), title: "示例", input: {} }).id;
-  const prep = prepareRun(app, { actor: { role: "coder" }, spaceId: personalSpaceId(user), userId: user, runId, profile, cwd });
+  const runId = (await createRun(app, { userId: "owner", kind: "ask", spaceId: personalSpaceId(user), title: "示例", input: {} })).id;
+  const prep = await prepareRun(app, { actor: { role: "coder" }, spaceId: personalSpaceId(user), userId: user, runId, profile, cwd });
   try {
     const child = launch("/bin/sh", ["-ec", [
       "mkdir -p /tmp/w1/sub", "cd /tmp/w1/sub",
@@ -487,7 +487,7 @@ it.skipIf(!support.ok).each(["本人沙箱", "成员自有账号"])("%s：受保
     const tmp = (prep.isolation.box?.plan.privateTmp ?? prep.workspace?.privateTmp)!;
     expect(readFileSync(join(tmp, "w1", "sub", "made"), "utf8")).toBe("done");
   } finally {
-    revokeToolToken(prep.token); await server.close(); vi.unstubAllEnvs();
+    await revokeToolToken(prep.token); await server.close(); vi.unstubAllEnvs();
     app.db.close(); rmSync(app.home, { recursive: true, force: true }); rmSync(root, { recursive: true, force: true });
   }
 }, 45000);

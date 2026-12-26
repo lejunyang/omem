@@ -1,3 +1,4 @@
+import { seqFilter, seqMap } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { json, now, sha256 } from "../../core/util.ts";
@@ -30,7 +31,7 @@ export type Hidden = { items: HideItem[]; passages: Passages; /** Only what nobo
 type Source = { id: string; space_id: string; kind: string; uri: string; title: string; meta: string; text: string };
 
 /** Before anything of the plan is hidden, in the same transaction: none of it is collected again. */
-export const block = (app: App, userId: string, erasureId: string, plan: Plan) => addBlocks(app, userId, erasureId, blocksFor(app, userId, plan));
+export const block = async (app: App, userId: string, erasureId: string, plan: Plan) => addBlocks(app, userId, erasureId, await blocksFor(app, userId, plan));
 
 /**
  * Everything the plan names is out of sight when this returns, inside the caller's one transaction: the materials, what
@@ -38,48 +39,48 @@ export const block = (app: App, userId: string, erasureId: string, plan: Plan) =
  * without what it repeats of the deleted text. A material that is not here (another device's deletion) is passed over;
  * what cites it is not. `also`: what is known to be its text besides what is found here.
  */
-export function hide(app: App, userId: string, erasureId: string, plan: Plan, hold: Hold, also: readonly string[] = []): Hidden {
+export async function hide(app: App, userId: string, erasureId: string, plan: Plan, hold: Hold, also: readonly string[] = []): Promise<Hidden> {
   const items: HideItem[] = [], texts: string[] = [...also], shared: string[] = [], files = new Set<string>();
 
   const whole: string[] = [], released = new Map<ChannelErasure, Set<string>>();
   /** Every message of this copy's lines, or those given, is let go by the channel that keeps them. */
-  const letGo = (s: Source, messages?: Iterable<string>) => { const c = erasureOf(s.uri); if (c) { const to = released.get(c) ?? released.set(c, new Set()).get(c)!; for (const m of messages ?? c.lines(app, s.id).map((l) => l.message)) to.add(m); } };
+  const letGo = async (s: Source, messages?: Iterable<string>) => { const c = erasureOf(s.uri); if (c) { const to = released.get(c) ?? released.set(c, new Set()).get(c)!; for (const m of messages ?? (await c.lines(app, s.id)).map((l) => l.message)) to.add(m); } };
   for (const [id, lines] of plan.targets) {
-    const s = one<Source>(app.db, "select id, space_id, kind, uri, title, meta, text from sources where id = ? and deleted_at is null", id);
+    const s = await one<Source>(app.db, "select id, space_id, kind, uri, title, meta, text from sources where id = ? and deleted_at is null", id);
     if (!s) continue;
-    for (const f of storedFiles(app, id)) files.add(f);
+    for (const f of await storedFiles(app, id)) files.add(f);
     if (lines) {
       const messages = [...plan.resolved.messages.get(id)?.values() ?? []];
-      into(texts, hideAround(app, hold, id, lines));
-      const covered = coverLines(app, hold, id, lines, messages);
+      into(texts, await hideAround(app, hold, id, lines));
+      const covered = await coverLines(app, hold, id, lines, messages);
       into(texts, covered.own);
       into(shared, covered.said);
-      letGo(s, messages);
+      await letGo(s, messages);
       items.push({ kind: "source", ref: id, class: "target", spaceId: s.space_id, state: "masked", detail: { lines: spans(lines) } });
       continue;
     }
     if (s.kind === "chat") {
-      letGo(s);
+      await letGo(s);
       // The people in it may have copies of their own: which messages are nobody else's, their rows say.
       for (const line of s.text.split("\n")) (MESSAGE_LINE.test(line) ? shared : texts).push(chatBody(line));
     } else texts.push(s.title, s.text);
-    into(texts, hideAround(app, hold, id, null));
-    into(texts, hideSource(app, hold, s));
+    into(texts, await hideAround(app, hold, id, null));
+    into(texts, await hideSource(app, hold, s));
     whole.push(id);
     items.push({ kind: "source", ref: id, class: "target", spaceId: s.space_id, state: "hidden" });
   }
   for (const channel of channelErasures()) {
-    const messages = channel.release(app, hold, [...released.get(channel) ?? []], new Set(plan.targets.keys()));
+    const messages = await channel.release(app, hold, [...released.get(channel) ?? []], new Set(plan.targets.keys()));
     into(texts, messages.sole);
     into(shared, messages.held);
     for (const f of messages.files) files.add(f);
-    const more = channel.hide(app, hold, { sources: whole, messages: messages.gone });
+    const more = await channel.hide(app, hold, { sources: whole, messages: messages.gone });
     into(texts, more.texts);
     for (const f of more.files) files.add(f);
   }
   for (const id of plan.resolved.shared) items.push({ kind: "source", ref: id, class: "beyond", spaceId: null, state: "left" });
 
-  const cited = touchable(app, userId, plan.cited);
+  const cited = await touchable(app, userId, plan.cited);
   const memories = new Set(cited.flatMap((c) => (c.kind === "memory" && c.only ? [c.id] : [])));
   const gone: CiteGone = (id, from, to) => {
     const at = plan.targets.get(id);
@@ -89,151 +90,153 @@ export function hide(app: App, userId: string, erasureId: string, plan: Plan, ho
     return false;
   };
   const pages = cited.filter((c) => c.kind === "page");
-  for (const p of pages) texts.push(...pageTexts(app, p.id, p.only, gone, memories));
+  for (const p of pages) texts.push(...await pageTexts(app, p.id, p.only, gone, memories));
   const rows = cited.filter((c) => c.kind !== "page");
-  for (const c of rows) texts.push(...(c.only ? hideRow(app, hold, c) : []));
+  for (const c of rows) texts.push(...(c.only ? await hideRow(app, hold, c) : []));
   const said = [...texts, ...shared], passages = Passages.of(said), sole = shared.length ? Passages.of(texts) : passages;
   const text = goneOf(app, passages, said);
   for (const p of pages) {
-    const left = hidePage(app, hold, erasureId, p.id, p.only, gone, memories, text);
+    const left = await hidePage(app, hold, erasureId, p.id, p.only, gone, memories, text);
     if (left) items.push({ kind: "page", ref: p.id, class: p.only ? "only" : "shared", spaceId: p.spaceId, state: p.only ? "hidden" : "masked", ...(p.only ? {} : { detail: { left } }) });
   }
-  for (const c of rows) if (!c.only) freeRow(app, hold, c, text);
+  for (const c of rows) if (!c.only) await freeRow(app, hold, c, text);
   for (const c of rows) items.push({ kind: c.kind, ref: c.id, class: c.only ? "only" : "shared", spaceId: c.spaceId, state: c.only ? "hidden" : c.kind === "answer" ? "masked" : "rewrite", ...(c.itemId ? { detail: { item: c.itemId } } : {}) });
-  for (const id of sharesOf(app, cited.flatMap((c) => (c.kind === "answer" ? [c.id] : [])))) items.push({ kind: "share", ref: id, class: "trace", spaceId: null, state: "hidden" });
-  for (const id of relatedRuns(app, plan)) items.push({ kind: "run", ref: id, class: "trace", spaceId: null, state: "hidden", detail: { only: plan.runs.has(id) } });
-  for (const f of files) if (!fileHeld(app, f)) items.push({ kind: "file", ref: f, class: "target", spaceId: null, state: "hidden" });
+  for (const id of await sharesOf(app, cited.flatMap((c) => (c.kind === "answer" ? [c.id] : [])))) items.push({ kind: "share", ref: id, class: "trace", spaceId: null, state: "hidden" });
+  for (const id of await relatedRuns(app, plan)) items.push({ kind: "run", ref: id, class: "trace", spaceId: null, state: "hidden", detail: { only: plan.runs.has(id) } });
+  for (const f of files) if (!await fileHeld(app, f)) items.push({ kind: "file", ref: f, class: "target", spaceId: null, state: "hidden" });
   return { items, passages, sole, pages: pages.length > 0 };
 }
 
 /** What hangs on a material: notes, the passages citations kept, where it was shared to, why it was filed where it is. */
-function hideAround(app: App, hold: Hold, id: string, lines: ReadonlySet<number> | null): string[] {
+async function hideAround(app: App, hold: Hold, id: string, lines: ReadonlySet<number> | null): Promise<string[]> {
   const texts: string[] = [];
   const hit = (from: number | null, to: number | null) => { if (!lines) return true; if (from === null) return false; for (let l = from; l <= (to ?? from); l++) if (lines.has(l)) return true; return false; };
-  for (const n of all<{ id: number; line_start: number | null; line_end: number | null; note: string; quote: string | null }>(app.db, "select id, line_start, line_end, note, quote from source_notes where source_id = ?", id)) {
+  for (const n of await all<{ id: number; line_start: number | null; line_end: number | null; note: string; quote: string | null }>(app.db, "select id, line_start, line_end, note, quote from source_notes where source_id = ?", id)) {
     if (!hit(n.line_start, n.line_end)) continue;
     texts.push(n.note, n.quote ?? "");
-    hold.remove("source_notes", "id = ?", n.id);
+    await hold.remove("source_notes", "id = ?", n.id);
   }
   const at = now();
-  for (const a of all<{ holder: string; line_start: number; line_end: number }>(app.db, "select holder, line_start, line_end from cite_anchors where source_id = ?", id)) {
+  for (const a of await all<{ holder: string; line_start: number; line_end: number }>(app.db, "select holder, line_start, line_end from cite_anchors where source_id = ?", id)) {
     if (!hit(a.line_start, a.line_end)) continue;
-    hold.patch("cite_anchors", [{ holder: a.holder, source_id: id, line_start: a.line_start, line_end: a.line_end }], { quote: "", quote_hash: "", snapshot: null, cur_start: null, cur_end: null, state: lines ? "changed" : "gone", checked_at: at });
-    if (a.holder.startsWith("pf:")) hold.patch("profile_facts", [{ id: a.holder.slice(3) }], (old) => (old.stale_at ? null : { stale_at: at }), ["stale_at"]);
+    await hold.patch("cite_anchors", [{ holder: a.holder, source_id: id, line_start: a.line_start, line_end: a.line_end }], { quote: "", quote_hash: "", snapshot: null, cur_start: null, cur_end: null, state: lines ? "changed" : "gone", checked_at: at });
+    if (a.holder.startsWith("pf:")) await hold.patch("profile_facts", [{ id: a.holder.slice(3) }], (old) => (old.stale_at ? null : { stale_at: at }), ["stale_at"]);
   }
   return texts;
 }
 
-function hideSource(app: App, hold: Hold, s: Source): string[] {
+async function hideSource(app: App, hold: Hold, s: Source): Promise<string[]> {
   const texts: string[] = [], at = now(), meta = json<Record<string, unknown>>(s.meta, {});
-  hold.patch("sources", [{ id: s.id }], {
+  await hold.patch("sources", [{ id: s.id }], {
     // A chat goes on under its address once it is collected again; anything else would come as a new one, and a file's address has its name.
     ...(s.kind === "chat" ? {} : { title: GONE_TITLE, uri: `erased:${s.id}` }), text: "", hash: sha256(""), attention_reason: "", reading_store_hint: null,
     meta: JSON.stringify(Object.fromEntries(IDENTITY.flatMap((k) => (meta[k] === undefined ? [] : [[k, meta[k]]])))), deleted_at: at, updated_at: at,
   });
-  hideVersions(app, hold, s.id);
-  deleteSourceInTransaction(app, s.id);
+  await hideVersions(app, hold, s.id);
+  await deleteSourceInTransaction(app, s.id);
   // A copy merged into this one kept its text.
-  const merged = all<{ id: string; text: string }>(app.db, "select s.id, s.text from source_aliases a join sources s on s.id = a.alias_id where a.source_id = ?", s.id);
+  const merged = await all<{ id: string; text: string }>(app.db, "select s.id, s.text from source_aliases a join sources s on s.id = a.alias_id where a.source_id = ?", s.id);
   for (const a of merged) {
     texts.push(a.text);
-    hideVersions(app, hold, a.id);
-    hold.patch("sources", [{ id: a.id }], { title: GONE_TITLE, uri: `erased:${a.id}`, text: "", meta: "{}", updated_at: at });
-    hold.patch("source_aliases", [{ alias_id: a.id }], { detail: "{}" });
+    await hideVersions(app, hold, a.id);
+    await hold.patch("sources", [{ id: a.id }], { title: GONE_TITLE, uri: `erased:${a.id}`, text: "", meta: "{}", updated_at: at });
+    await hold.patch("source_aliases", [{ alias_id: a.id }], { detail: "{}" });
   }
-  hold.patch("source_entries", keys(app, "source_entries", "id", "source_id = ? and revoked_at is null", s.id), { revoked_at: at, revoked_by: "erasure", revoke_reason: "原件已删除" });
-  hold.patch("source_routes", [{ source_id: s.id }], { reason: "", pending: 0 });
-  hold.patch("source_moves", keys(app, "source_moves", "id", "source_id = ?", s.id), { reason: "" });
-  hold.patch("item_materials", keys(app, "item_materials", "id", "kind = 'source' and ref = ?", s.id), { label: "" });
-  for (const table of ["source_reading_pace", "archive_recheck", "work_record_changes"]) hold.remove(table, "source_id = ?", s.id);
+  await hold.patch("source_entries", await keys(app, "source_entries", "id", "source_id = ? and revoked_at is null", s.id), { revoked_at: at, revoked_by: "erasure", revoke_reason: "原件已删除" });
+  await hold.patch("source_routes", [{ source_id: s.id }], { reason: "", pending: 0 });
+  await hold.patch("source_moves", await keys(app, "source_moves", "id", "source_id = ?", s.id), { reason: "" });
+  await hold.patch("item_materials", await keys(app, "item_materials", "id", "kind = 'source' and ref = ?", s.id), { label: "" });
+  for (const table of ["source_reading_pace", "archive_recheck", "work_record_changes"]) await hold.remove(table, "source_id = ?", s.id);
   // How far it was read: collected again some day, it is read from its start.
-  hold.remove("kv", "key = ?", `ingest_to:${s.id}`);
-  hold.remove("kv", "key >= 'ingest_read:' and key < 'ingest_read;' and key like ?", `%:${s.id}`);
+  await hold.remove("kv", "key = ?", `ingest_to:${s.id}`);
+  await hold.remove("kv", "key >= 'ingest_read:' and key < 'ingest_read;' and key like ?", `%:${s.id}`);
   return texts;
 }
 /** What it said before it was changed (sources/versions.ts), and the files of those texts nothing else has. */
-function hideVersions(app: App, hold: Hold, id: string) {
-  const hashes = all<{ hash: string }>(app.db, "select distinct hash from source_versions where source_id = ?", id);
+async function hideVersions(app: App, hold: Hold, id: string) {
+  const hashes = await all<{ hash: string }>(app.db, "select distinct hash from source_versions where source_id = ?", id);
   if (!hashes.length) return;
-  hold.remove("source_versions", "source_id = ?", id);
-  for (const { hash } of hashes) if (!one(app.db, "select 1 from source_versions where hash = ? limit 1", hash)) hold.file(versionFile(hash));
+  await hold.remove("source_versions", "source_id = ?", id);
+  for (const { hash } of hashes) if (!await one(app.db, "select 1 from source_versions where hash = ? limit 1", hash)) await hold.file(versionFile(hash));
 }
-const keys = (app: App, table: string, key: string, where: string, ...params: string[]): Key[] => all<{ k: string | number }>(app.db, `select ${key} k from ${table} where ${where}`, ...params).map((r) => ({ [key]: r.k }));
+const keys = async (app: App, table: string, key: string, where: string, ...params: string[]): Promise<Key[]> => (await all<{ k: string | number }>(app.db, `select ${key} k from ${table} where ${where}`, ...params)).map((r) => ({ [key]: r.k }));
 
 /** A row written from nothing else says so instead. Returns what it said. */
-function hideRow(app: App, hold: Hold, c: Cited): string[] {
+async function hideRow(app: App, hold: Hold, c: Cited): Promise<string[]> {
   if (c.kind === "answer") {
-    const m = one<{ text: string }>(app.db, "select text from messages where id = ?", c.id);
-    hold.patch("messages", [{ id: c.id }], { text: ANSWER_GONE });
+    const m = await one<{ text: string }>(app.db, "select text from messages where id = ?", c.id);
+    await hold.patch("messages", [{ id: c.id }], { text: ANSWER_GONE });
     return m ? [m.text] : [];
   }
   if (c.kind === "page") return [];
   const carrier = CARRIERS[c.kind], id = c.kind === "item-event" ? Number(c.id) : c.id;
-  const row = one<Record<string, string | null>>(app.db, `select ${carrier.text.join(", ")} from ${carrier.table} where id = ?`, id);
+  const row = await one<Record<string, string | null>>(app.db, `select ${carrier.text.join(", ")} from ${carrier.table} where id = ?`, id);
   if (!row) return [];
-  hold.patch(carrier.table, [{ id }], carrier.blank, Object.keys(carrier.blank({})));
-  reindex(app, c);
+  await hold.patch(carrier.table, [{ id }], carrier.blank, Object.keys(carrier.blank({})));
+  await reindex(app, c);
   return Object.values(row).filter((v): v is string => !!v);
 }
 
 /** A row that stands on other things too, without what it repeats of the deleted text. */
-function freeRow(app: App, hold: Hold, c: Cited, gone: Gone) {
+async function freeRow(app: App, hold: Hold, c: Cited, gone: Gone) {
   if (c.kind === "page") return;
   if (c.kind === "answer") {
-    const text = gone.take(one<{ text: string }>(app.db, "select text from messages where id = ?", c.id)!.text, c.spaceId);
-    if (text !== null) hold.patch("messages", [{ id: c.id }], { text });
+    const text = await gone.take((await one<{ text: string }>(app.db, "select text from messages where id = ?", c.id))!.text, c.spaceId);
+    if (text !== null) await hold.patch("messages", [{ id: c.id }], { text });
     return;
   }
   const carrier = CARRIERS[c.kind], id = c.kind === "item-event" ? Number(c.id) : c.id, columns = c.kind === "memory" ? [...carrier.text, "asks", "tags"] : carrier.text;
-  const row = one<Record<string, string | null>>(app.db, `select ${columns.join(", ")} from ${carrier.table} where id = ?`, id)!;
+  const row = (await one<Record<string, string | null>>(app.db, `select ${columns.join(", ")} from ${carrier.table} where id = ?`, id))!;
   const patch: Record<string, string> = {};
   for (const k of columns) {
     const was = row[k];
     if (!was) continue;
     // A memory's questions and tags are lists: one that names it goes whole.
-    const next = k === "asks" || k === "tags" ? JSON.stringify(json<string[]>(was, []).filter((v) => !gone.in(v, c.spaceId))) : takeStored(was, (t) => gone.take(t, c.spaceId));
+    const next = k === "asks" || k === "tags" ? JSON.stringify(await seqFilter(json<string[]>(was, []), async (v) => !await gone.in(v, c.spaceId))) : await takeStored(was, async (t) => await gone.take(t, c.spaceId));
     if (next !== null && next !== was) patch[k] = next;
   }
   if (!Object.keys(patch).length) return;
-  hold.patch(carrier.table, [{ id }], { ...patch, ...("updated_at" in carrier.blank({}) ? { updated_at: now() } : {}) });
-  reindex(app, c);
+  await hold.patch(carrier.table, [{ id }], { ...patch, ...("updated_at" in carrier.blank({}) ? { updated_at: now() } : {}) });
+  await reindex(app, c);
 }
 
 /** A vector is of the words as they were: made again from what is left. */
-function reindex(app: App, c: Cited) {
+async function reindex(app: App, c: Cited) {
   if (c.kind !== "memory" && c.kind !== "finding") return;
-  run(app.db, `update ${CARRIERS[c.kind].table} set embedding = null where id = ?`, c.id);
-  if (c.kind === "memory") reindexMemory(app, c.id);
+  await run(app.db, `update ${CARRIERS[c.kind].table} set embedding = null where id = ?`, c.id);
+  if (c.kind === "memory") await reindexMemory(app, c.id);
 }
 
 /** Every address the deleted materials could come back by. */
-function blocksFor(app: App, userId: string, plan: Plan) {
+async function blocksFor(app: App, userId: string, plan: Plan) {
   const out: { kind: BlockKind; ref: string; spaceId: string; sourceId: string }[] = [];
   const own = personalSpaceId(userId);
   const chats = new Set<string>();
-  const sources = [...plan.targets.keys()].map((id) => one<{ id: string; space_id: string; kind: string; uri: string; meta: string }>(app.db, "select id, space_id, kind, uri, meta from sources where id = ?", id)!);
-  const add = (kind: BlockKind, ref: string, s: { id: string; space_id: string }, spaceId = eraseRight(app, userId, s.id) === "manage" ? s.space_id : own) => out.push({ kind, ref, spaceId, sourceId: s.id });
-  for (const s of sources) if (s.kind === "chat" && plan.targets.get(s.id) === null && !/[@/]/.test(s.uri)) { chats.add(s.uri); add("chat", s.uri, s); }
+  const sources = await seqMap([...plan.targets.keys()], async (id) => (await one<{ id: string; space_id: string; kind: string; uri: string; meta: string }>(app.db, "select id, space_id, kind, uri, meta from sources where id = ?", id))!);
+  const add = async (kind: BlockKind, ref: string, s: { id: string; space_id: string }, spaceId?: string) => {
+    out.push({ kind, ref, spaceId: spaceId ?? (await eraseRight(app, userId, s.id) === "manage" ? s.space_id : own), sourceId: s.id });
+  };
+  for (const s of sources) if (s.kind === "chat" && plan.targets.get(s.id) === null && !/[@/]/.test(s.uri)) { chats.add(s.uri); await add("chat", s.uri, s); }
   for (const s of sources) {
     if (chats.has(chatAddress(s.uri))) continue;
     if (s.kind === "chat") {
       const lines = plan.targets.get(s.id);
-      const messages = lines ? plan.resolved.messages.get(s.id)?.values() ?? [] : erasureOf(s.uri)?.lines(app, s.id).map((l) => l.message) ?? [];
-      for (const m of messages) add("message", m, s);
-      if (!lines) add("material", s.uri, s);
-    } else if (/^[a-z][\w+.-]*:/i.test(s.uri)) add("material", materialRef(originKeyOf({ kind: s.kind, uri: s.uri, meta: json(s.meta, {}) }) ?? s.uri), s);
+      const messages = lines ? plan.resolved.messages.get(s.id)?.values() ?? [] : (await erasureOf(s.uri)?.lines(app, s.id))?.map((l) => l.message) ?? [];
+      for (const m of messages) await add("message", m, s);
+      if (!lines) await add("material", s.uri, s);
+    } else if (/^[a-z][\w+.-]*:/i.test(s.uri)) await add("material", materialRef(originKeyOf({ kind: s.kind, uri: s.uri, meta: json(s.meta, {}) }) ?? s.uri), s);
   }
   // Their part of what others collect too: no longer collected for them.
   for (const id of plan.resolved.shared) {
-    const s = one<{ id: string; space_id: string; kind: string; uri: string; meta: string }>(app.db, "select id, space_id, kind, uri, meta from sources where id = ?", id)!;
-    add(s.kind === "chat" ? "chat" : "material", s.kind === "chat" ? chatAddress(s.uri) : materialRef(originKeyOf({ kind: s.kind, uri: s.uri, meta: json(s.meta, {}) }) ?? s.uri), s, own);
+    const s = (await one<{ id: string; space_id: string; kind: string; uri: string; meta: string }>(app.db, "select id, space_id, kind, uri, meta from sources where id = ?", id))!;
+    await add(s.kind === "chat" ? "chat" : "material", s.kind === "chat" ? chatAddress(s.uri) : materialRef(originKeyOf({ kind: s.kind, uri: s.uri, meta: json(s.meta, {}) }) ?? s.uri), s, own);
   }
   return out;
 }
 
-const storedFiles = (app: App, sourceId: string) => all<{ name: string }>(app.db, "select distinct name from stored_file_refs where origin = 'sources' and target = ?", sourceId).map((r) => r.name);
+const storedFiles = async (app: App, sourceId: string) => (await all<{ name: string }>(app.db, "select distinct name from stored_file_refs where origin = 'sources' and target = ?", sourceId)).map((r) => r.name);
 /** Something that stays has the file too: another material, a message someone keeps, what a person sent the assistant. */
-export const fileHeld = (app: App, name: string) => !!one(app.db, `select 1 from stored_file_refs r left join sources s on s.id = r.target
+export const fileHeld = async (app: App, name: string) => !!await one(app.db, `select 1 from stored_file_refs r left join sources s on s.id = r.target
   where r.name = ? and (r.origin = 'messages' or r.origin = 'lark_messages' or r.origin = 'sources' and s.deleted_at is null) limit 1`, name);
 
 /** Line numbers as ranges, for the record. */
@@ -244,12 +247,12 @@ function spans(lines: ReadonlySet<number>): [number, number][] {
 }
 
 /** Everything as it was, inside the caller's transaction. Returns the materials that are back. */
-export function unhide(app: App, erasureId: string): { sources: string[]; pages: boolean } {
-  const back = giveBack(app, erasureId);
-  for (const [id, lines] of back.lines) uncoverLines(app, id, lines);
-  for (const id of back.sources) reindexSource(app, id);
-  for (const id of back.memories) reindexMemory(app, id);
-  for (const p of back.pages) restorePage(app, p);
-  run(app.db, "delete from capture_blocks where erasure_id = ?", erasureId);
+export async function unhide(app: App, erasureId: string): Promise<{ sources: string[]; pages: boolean }> {
+  const back = await giveBack(app, erasureId);
+  for (const [id, lines] of back.lines) await uncoverLines(app, id, lines);
+  for (const id of back.sources) await reindexSource(app, id);
+  for (const id of back.memories) await reindexMemory(app, id);
+  for (const p of back.pages) await restorePage(app, p);
+  await run(app.db, "delete from capture_blocks where erasure_id = ?", erasureId);
   return { sources: [...back.sources, ...back.lines.keys()], pages: back.pages.length > 0 };
 }

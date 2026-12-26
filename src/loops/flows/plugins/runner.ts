@@ -1,3 +1,4 @@
+import { dbTurn } from "../../../core/db.ts";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { addRunEvent, getRun, setRunOutput, ResumeRunAt, type Run, type RunContext } from "../../../kernel/agent/run/runs.ts";
@@ -19,10 +20,11 @@ const cancellations = new Map<string, Promise<void>>();
 export async function cancelRunnerJob(app: App, r: Run) {
   const pending = cancellations.get(r.id);
   if (pending) return pending;
-  const output = getRun(app, r.id).output;
+  const output = (await getRun(app, r.id)).output;
   const result = resultSchema.optional().parse(output.runnerResult ?? undefined);
   if (result?.status !== "running" || output.cancelledRunnerRef === result.ref) return;
-  const cancellation = cancelExternalJob(app, r, result.ref).finally(() => cancellations.delete(r.id));
+  if (cancellations.has(r.id)) return cancellations.get(r.id);
+  const cancellation = dbTurn(() => cancelExternalJob(app, r, result.ref)).finally(() => cancellations.delete(r.id));
   cancellations.set(r.id, cancellation);
   return cancellation;
 }
@@ -30,25 +32,25 @@ export async function cancelRunnerJob(app: App, r: Run) {
 async function cancelExternalJob(app: App, r: Run, ref: string) {
   const entry = stageRunners.get(String(r.input.runner));
   if (!entry || !r.spaceId || entry.spaces.length && !entry.spaces.includes(r.spaceId) || !entry.def.cancel) {
-    addRunEvent(app, r.id, "status", {text:"外部作业未确认取消：当前空间的运行器未提供取消操作"});
+    await addRunEvent(app, r.id, "status", {text:"外部作业未确认取消：当前空间的运行器未提供取消操作"});
     return;
   }
-  const signal = entry.context(app, getItem(app,String(r.input.itemId)).userId, r.spaceId, AbortSignal.timeout(5000)).signal;
+  const signal = (await entry.context(app, (await getItem(app,String(r.input.itemId))).userId, r.spaceId, AbortSignal.timeout(5000))).signal;
   try {
     await untilAbort(signal, () => entry.def.cancel!(ref, signal));
-    setRunOutput(app, r.id, { cancelledRunnerRef: ref });
+    await setRunOutput(app, r.id, { cancelledRunnerRef: ref });
   }
-  catch (err) { addRunEvent(app, r.id, "error", {message:"取消外部作业失败：" + String(err)}); }
+  catch (err) { await addRunEvent(app, r.id, "error", {message:"取消外部作业失败：" + String(err)}); }
 }
 
 export async function runPluginStage(ctx: RunContext) {
-  const { app } = ctx, r = getRun(app, ctx.run.id);
+  const { app } = ctx, r = await getRun(app, ctx.run.id);
   const itemId = String(r.input.itemId), stageId = String(r.input.stageId);
-  const f = itemFlow(app, itemId), d = f?.definition.stages.find(stage => stage.id === stageId);
+  const f = await itemFlow(app, itemId), d = f?.definition.stages.find(stage => stage.id === stageId);
   if (!f || f.endedAt || f.startedAt !== r.input.flowStartedAt || !d || typeof d.by !== "object" || !("runner" in d.by)) return;
-  const s = getStage(app, itemId, stageId);
+  const s = await getStage(app, itemId, stageId);
   if (s.control.runId !== r.id || s.control.reported || s.state !== "doing") return;
-  const item = getItem(app, itemId), entry = stageRunners.get(d.by.runner), by = { actor: d.by.runner, runId: r.id };
+  const item = await getItem(app, itemId), entry = stageRunners.get(d.by.runner), by = { actor: d.by.runner, runId: r.id };
   const deadline = d.budget?.minutes === undefined ? Infinity : Date.parse(s.enteredAt!) + d.budget.minutes * 60_000;
   let result = r.output.runnerResult ? resultSchema.parse(r.output.runnerResult) : undefined;
   // The timer set to the deadline can fire a millisecond before Date.now() reaches it (the
@@ -57,13 +59,13 @@ export async function runPluginStage(ctx: RunContext) {
   const due = () => Date.now() >= deadline || !!expiry?.aborted;
   try {
     if (!entry || entry.spaces.length && !entry.spaces.includes(item.spaceId)) throw Error("当前空间的运行器不可用");
-    if (!runnerApproved(app, wholeFlow(f), itemId)) throw Error("插件运行器需要本人确认");
+    if (!await runnerApproved(app, wholeFlow(f), itemId)) throw Error("插件运行器需要本人确认");
     if (!result || result.status === "running") {
       const remaining = deadline - Date.now();
       if (remaining <= 0) throw Error("已到阶段时限");
       const timeout = AbortSignal.timeout(Math.min(5000, remaining));
       if (remaining <= 5000) expiry = timeout;
-      const signal = entry.context(app, item.userId, item.spaceId, AbortSignal.any([ctx.signal, timeout])).signal;
+      const signal = (await entry.context(app, item.userId, item.spaceId, AbortSignal.any([ctx.signal, timeout]))).signal;
       if (result && entry.def.check) {
         const ref = result.ref;
         result = resultSchema.parse(await untilAbort(signal, () => entry.def.check!(ref, signal)));
@@ -72,7 +74,7 @@ export async function runPluginStage(ctx: RunContext) {
         result = resultSchema.parse(await untilAbort(signal, () => entry.def.start({ ...input, settings: entry.settings(app, item.userId),
           attempt: s.attempt, idempotencyKey: r.id }, signal)));
       }
-      ctx.output({ runnerResult: result });
+      await ctx.output({ runnerResult: result });
       if (due()) throw Error("已到阶段时限");
       if (result.status === "running") throw new ResumeRunAt(Math.min(deadline, Date.now() + 30_000));
     }
@@ -80,7 +82,7 @@ export async function runPluginStage(ctx: RunContext) {
   } catch (e) {
     if (e instanceof ResumeRunAt) throw e;
     const note = due() ? "已到阶段时限" : String(e);
-    if (!ctx.signal.aborted && due()) await cancelRunnerJob(app, getRun(app, r.id));
+    if (!ctx.signal.aborted && due()) await cancelRunnerJob(app, await getRun(app, r.id));
     if (!ctx.signal.aborted) await reportStage(app, itemId, stageId, { state: "blocked", waitingOn: "owner", note,
       evidence: [r.id], pluginEvidence: result?.evidence }, by);
     throw Error(note);

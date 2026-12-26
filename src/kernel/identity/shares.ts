@@ -1,6 +1,7 @@
+import { seqFind } from "../../core/seq.ts";
 import { createHash, randomBytes } from "node:crypto";
 import type { App } from "../../core/app.ts";
-import { all, one, run, withinTx } from "../../core/db.ts";
+import { all, one, run, withinTx, dbTurn } from "../../core/db.ts";
 import { canonicalSourceId } from "../../context/sources/links/duplicates.ts";
 import { HttpError, json, newId, now } from "../../core/util.ts";
 import { scopeFor } from "../../core/users.ts";
@@ -55,17 +56,17 @@ const inScope = (scope: string[] | null, space: string) => scope === null || sco
 const intersect = (scope: string[] | null, limit: string[] | null) => limit === null ? scope : limit.filter(s => inScope(scope, s));
 
 /** A delayed delivery cannot re-use a past delegation or fall back to the initiator. */
-export function citationAccess(app: App, runId: string) {
-  const row = one<{ kind: string; input: string; space_id: string | null; user_id: string | null; beneficiary_id: string | null; identity_id: string | null }>(app.db,
+export async function citationAccess(app: App, runId: string) {
+  const row = await one<{ kind: string; input: string; space_id: string | null; user_id: string | null; beneficiary_id: string | null; identity_id: string | null }>(app.db,
     "select kind,input,space_id,user_id,beneficiary_id,identity_id from runs where id=?", runId);
   if (!row) return null;
-  const user = row.user_id ?? runUser(app, runId);
+  const user = row.user_id ?? await runUser(app, runId);
   const live = activeAssignment(runId);
   const userId = live?.beneficiaryId ?? user;
   const reader = live?.identityId ?? user;
   if ((row.beneficiary_id ?? user) !== userId || (row.identity_id ?? user) !== reader) return null;
-  let scope = runSpaceLimit(app, runId);
-  if (userId !== user) scope = scopeFor(app, userId, scope);
+  let scope = await runSpaceLimit(app, runId);
+  if (userId !== user) scope = await scopeFor(app, userId, scope);
   // Guest runs and older rows can carry the only copy of their limit in input.
   const spaces = json<{ spaces?: unknown }>(row.input, {}).spaces;
   if (Array.isArray(spaces)) scope = intersect(scope, spaces.filter((s): s is string => typeof s === "string"));
@@ -96,12 +97,12 @@ function clipLines(lines: string[]) {
   return out;
 }
 
-function sourceItem(app: App, scope: string[] | null, id: string, from: number | null, to: number | null) {
+async function sourceItem(app: App, scope: string[] | null, id: string, from: number | null, to: number | null) {
   // A merged duplicate's old id resolves to the copy that was kept (sources/duplicates.ts).
-  const s = one<{ title: string; kind: string; uri: string; text: string; space_id: string }>(app.db, "select title, kind, uri, text, space_id from sources where id = ? and deleted_at is null", canonicalSourceId(app, id));
+  const s = await one<{ title: string; kind: string; uri: string; text: string; space_id: string }>(app.db, "select title, kind, uri, text, space_id from sources where id = ? and deleted_at is null", await canonicalSourceId(app, id));
   if (!s || !inScope(scope, s.space_id)) return null;
   // Seen by fewer people than its space, or by what Feishu allows each: not copied into a link anyone opens.
-  if (keptHere(app, canonicalSourceId(app, id))) return null;
+  if (await keptHere(app, await canonicalSourceId(app, id))) return null;
   const all = s.text ? s.text.split("\n") : [];
   const total = all.length;
   const a = from ? Math.min(Math.max(1, from), Math.max(1, total)) : null;
@@ -121,22 +122,22 @@ function sourceItem(app: App, scope: string[] | null, id: string, from: number |
 }
 
 /** The page a `[[…]]` names: in the space it says, else the run's own, else the first that has it. */
-function findPage(app: App, scope: string[] | null, target: string, runSpace: string | null) {
+async function findPage(app: App, scope: string[] | null, target: string, runSpace: string | null) {
   const [where, section] = target.split("#");
   const [maybeSpace, maybeSlug] = where.includes(":") ? where.split(":") : [null, where];
   const slug = (maybeSlug ?? "").trim();
   if (!slug) return null;
-  const spaces = maybeSpace ? [maybeSpace] : [runSpace, ...(all<{ id: string }>(app.db, "select id from spaces").map((r) => r.id))].filter((s): s is string => !!s);
+  const spaces = maybeSpace ? [maybeSpace] : [runSpace, ...((await all<{ id: string }>(app.db, "select id from spaces")).map((r) => r.id))].filter((s): s is string => !!s);
   for (const space of spaces) {
     if (!inScope(scope, space)) continue;
-    try { return { page: readPage(app, space, slug), slug, section }; } catch {}
+    try { return { page: await readPage(app, space, slug), slug, section }; } catch {}
   }
   return null;
 }
 
-function pageItem(app: App, scope: string[] | null, target: string, runSpace: string | null) {
-  const found = findPage(app, scope, target, runSpace);
-  if (!found || privatelyHeld(app, "page", [found.page.id]).size) return null;
+async function pageItem(app: App, scope: string[] | null, target: string, runSpace: string | null) {
+  const found = await findPage(app, scope, target, runSpace);
+  if (!found || (await privatelyHeld(app, "page", [found.page.id])).size) return null;
   const { page, slug, section } = found;
   let body = page.body;
   if (section) {
@@ -159,37 +160,37 @@ function pageItem(app: App, scope: string[] | null, target: string, runSpace: st
  * `undefined`: not in a personal space. Null: there, but not this run's to cite (outside its spaces, or 仅私下 in an
  * answer others hear).
  */
-function personalPage(app: App, userId: string, scope: string[] | null, ref: string, runSpace: string | null): string | null | undefined {
-  const at = (kind: PrivateKind, id: string, space: string | undefined, path: string) =>
-    !space || !one(app.db, "select 1 from spaces where id = ? and kind = 'personal'", space) ? undefined
-      : inScope(scope, space) && !isHiddenPrivate(app, userId, kind, id) ? path : null;
+async function personalPage(app: App, userId: string, scope: string[] | null, ref: string, runSpace: string | null): Promise<string | null | undefined> {
+  const at = async (kind: PrivateKind, id: string, space: string | undefined, path: string) =>
+    !space || !await one(app.db, "select 1 from spaces where id = ? and kind = 'personal'", space) ? undefined
+      : inScope(scope, space) && !await isHiddenPrivate(app, userId, kind, id) ? path : null;
   let m: RegExpExecArray | null;
   if ((m = /^src:([A-Za-z0-9_-]+)(?:#L(\d+)(?:-L?(\d+))?)?$/.exec(ref))) {
-    const id = canonicalSourceId(app, m[1]);
-    const s = one<{ space_id: string }>(app.db, "select space_id from sources where id = ? and deleted_at is null", id);
+    const id = await canonicalSourceId(app, m[1]);
+    const s = await one<{ space_id: string }>(app.db, "select space_id from sources where id = ? and deleted_at is null", id);
     return at("source", id, s?.space_id, `/sources/${id}${m[2] ? `?from=${m[2]}&to=${m[3] ?? m[2]}` : ""}`);
   }
   if ((m = /^mem:([A-Za-z0-9_-]+)$/.exec(ref)))
-    return at("memory", m[1], one<{ space_id: string }>(app.db, "select space_id from memories where id = ?", m[1])?.space_id, `/memory?id=${m[1]}`);
+    return at("memory", m[1], (await one<{ space_id: string }>(app.db, "select space_id from memories where id = ?", m[1]))?.space_id, `/memory?id=${m[1]}`);
   if ((m = /^msg:([A-Za-z0-9_-]+)$/.exec(ref))) {
-    const c = one<{ id: string; space_id: string }>(app.db, "select c.id, c.space_id from messages m join conversations c on c.id = m.conversation_id where m.id = ?", m[1]);
+    const c = await one<{ id: string; space_id: string }>(app.db, "select c.id, c.space_id from messages m join conversations c on c.id = m.conversation_id where m.id = ?", m[1]);
     return at("source", "", c?.space_id, `/ask/${c?.id}`);
   }
-  const found = ref.startsWith("wiki:") ? findPage(app, scope, ref.slice(5), runSpace) : null;
-  return found ? at("page", found.page.id, found.page.spaceId, `/wiki/${found.page.spaceId}/${found.page.slug.split("/").map(encodeURIComponent).join("/")}`) : undefined;
+  const found = ref.startsWith("wiki:") ? await findPage(app, scope, ref.slice(5), runSpace) : null;
+  return found ? await at("page", found.page.id, found.page.spaceId, `/wiki/${found.page.spaceId}/${found.page.slug.split("/").map(encodeURIComponent).join("/")}`) : undefined;
 }
 
 type Snapshot = ShareItem extends infer T ? (T extends ShareItem ? Omit<T, "i" | "label" | "mark"> : never) : never;
-function snapshot(app: App, scope: string[] | null, ref: string, runSpace: string | null): Snapshot | null {
+async function snapshot(app: App, scope: string[] | null, ref: string, runSpace: string | null): Promise<Snapshot | null> {
   let m: RegExpExecArray | null;
   if ((m = /^src:([A-Za-z0-9_-]+)(?:#L(\d+)(?:-L?(\d+))?)?$/.exec(ref))) return sourceItem(app, scope, m[1], m[2] ? Number(m[2]) : null, m[3] ? Number(m[3]) : m[2] ? Number(m[2]) : null);
   if ((m = /^mem:([A-Za-z0-9_-]+)$/.exec(ref))) {
-    const r = one<{ text: string; space_id: string; status: string; kind: string; created_at: string }>(app.db, "select content as text, space_id, status, kind, created_at from memories where id = ?", m[1]);
-    if (!r || !inScope(scope, r.space_id) || privatelyHeld(app, "memory", [m[1]]).size) return null;
+    const r = await one<{ text: string; space_id: string; status: string; kind: string; created_at: string }>(app.db, "select content as text, space_id, status, kind, created_at from memories where id = ?", m[1]);
+    if (!r || !inScope(scope, r.space_id) || (await privatelyHeld(app, "memory", [m[1]])).size) return null;
     return { kind: "memory", title: "记忆", text: stripRefs(r.text), status: r.status, createdAt: r.created_at };
   }
   if ((m = /^msg:([A-Za-z0-9_-]+)$/.exec(ref))) {
-    const r = one<{ text: string; role: string; space_id: string; created_at: string }>(app.db, "select m.text, m.role, c.space_id, m.created_at from messages m join conversations c on c.id = m.conversation_id where m.id = ?", m[1]);
+    const r = await one<{ text: string; role: string; space_id: string; created_at: string }>(app.db, "select m.text, m.role, c.space_id, m.created_at from messages m join conversations c on c.id = m.conversation_id where m.id = ?", m[1]);
     if (!r || !inScope(scope, r.space_id)) return null;
     return { kind: "message", title: r.role === "user" ? "本人说" : "助理说", text: stripRefs(r.text).slice(0, MAX_CHARS), at: r.created_at };
   }
@@ -203,21 +204,21 @@ function snapshot(app: App, scope: string[] | null, ref: string, runSpace: strin
  * What is in a personal space is linked at its own page instead (personalPage).
  * The links are known before saving so the caller can number what it shows; `save` writes it.
  */
-export function prepareShare(app: App, input: { refs: ShareRef[]; runId: string; origin?: string }) {
+export async function prepareShare(app: App, input: { refs: ShareRef[]; runId: string; origin?: string }) {
   const base = webBase(app);
   if (!base || !input.refs.length) return null;
-  const access = citationAccess(app, input.runId);
-  if (!access || !can(app, access.userId, "share.external")) return null;
+  const access = await citationAccess(app, input.runId);
+  if (!access || !await can(app, access.userId, "share.external")) return null;
   const { userId, space: runSpace, scope, grant } = access;
   const items: ShareItem[] = [];
   const index = new Map<string, number>();
   const pages = new Map<string, string>();
-  readingForRun(app, input.runId, () => {
+  await readingForRun(app, input.runId, async () => {
     for (const r of input.refs) {
       if (index.has(r.ref) || pages.has(r.ref)) continue;
-      const own = personalPage(app, userId, scope, r.ref, runSpace);
+      const own = await personalPage(app, userId, scope, r.ref, runSpace);
       if (own) pages.set(r.ref, `${base}/#${own}`);
-      const item = own === undefined ? snapshot(app, scope, r.ref, runSpace) : null;
+      const item = own === undefined ? await snapshot(app, scope, r.ref, runSpace) : null;
       if (!item) continue;
       index.set(r.ref, items.length);
       items.push({ ...item, i: items.length, label: r.label } as ShareItem);
@@ -230,17 +231,17 @@ export function prepareShare(app: App, input: { refs: ShareRef[]; runId: string;
     url,
     link: (ref: string) => pages.get(ref) ?? (index.has(ref) ? `${url}/${index.get(ref)}` : null),
     /** Write it, when anything was copied; `marks` are the numbers the message shows for these refs, `title` its first line. */
-    save(marks: Map<string, number> = new Map(), title = "") {
+    async save(marks: Map<string, number> = new Map(), title = "") {
       if (!items.length) return null;
-      const current = citationAccess(app, input.runId);
-      if (!current || current.userId !== userId || current.grant !== grant || !can(app, userId, "share.external") ||
+      const current = await citationAccess(app, input.runId);
+      if (!current || current.userId !== userId || current.grant !== grant || !await can(app, userId, "share.external") ||
           (current.scope && (!scope || scope.some(s => !inScope(current.scope, s))))) throw new HttpError(403, "这次分享的权限已变更");
       for (const [ref, i] of index) if (marks.has(ref)) items[i].mark = marks.get(ref);
       const id = newId("sh");
       const days = app.config.shares.expiryDays;
       const created = now();
       const expires = days > 0 ? new Date(Date.parse(created) + days * 86400_000).toISOString() : null;
-      run(
+      await run(
         app.db,
         "insert into shares(id, token_hash, user_id, run_id, origin, title, items, created_at, expires_at) values(?,?,?,?,?,?,?,?,?)",
         id, hash(token), userId, input.runId, input.origin ?? "", title.slice(0, 120), JSON.stringify(items), created, expires,
@@ -266,33 +267,33 @@ const CODE_CONTEXT = 12, CODE_LINES = 240, MAX_EVIDENCE = 120;
 export async function shareReview(app: App, runId: string, userId: string, limit: string[] | null = null) {
   const base = webBase(app);
   if (!base) throw new HttpError(400, "omem 没有配置对外网址（设置 → 设备 → 网页地址），分享链接打不开");
-  function allowed(id: string) {
-    requirePerm(app, userId, "share.external");
-    if (!canReadRun(app, userId, id)) throw new HttpError(403, "看不了这次运行");
-    const access = citationAccess(app, id);
+  async function allowed(id: string) {
+    await requirePerm(app, userId, "share.external");
+    if (!await canReadRun(app, userId, id)) throw new HttpError(403, "看不了这次运行");
+    const access = await citationAccess(app, id);
     if (!access || (access.space && !inScope(limit, access.space))) throw new HttpError(403, "本次任务不能分享这次评审");
     return scopeFor(app, userId, intersect(access.scope, limit));
   }
-  const rootScope = allowed(runId);
-  const r = one<{ id: string; kind: string; title: string; output: string; input: string; finished_at: string | null; created_at: string; space_id: string | null }>(app.db, "select id, kind, title, output, input, finished_at, created_at, space_id from runs where id = ?", runId);
+  const rootScope = await allowed(runId);
+  const r = await one<{ id: string; kind: string; title: string; output: string; input: string; finished_at: string | null; created_at: string; space_id: string | null }>(app.db, "select id, kind, title, output, input, finished_at, created_at, space_id from runs where id = ?", runId);
   if (!r || r.kind !== "code") throw new HttpError(404, "没有这次评审");
   const out = json<{ codeChain?: { rounds: string[] }; reviewLead?: { summary?: string } }>(r.output, {});
   // The latest round that has a review: a round still being coded has none yet.
   const rounds = out.codeChain?.rounds ?? [r.id];
-  const last = [...rounds].reverse().find((id) => one(app.db, "select 1 from reviews where code_run_id = ? limit 1", id));
+  const last = await seqFind([...rounds].reverse(), (id) => one(app.db, "select 1 from reviews where code_run_id = ? limit 1", id));
   if (!last) throw new HttpError(409, "这次评审还没有结论");
-  const lastOut = last === r.id ? out : json<typeof out>(one<{ output: string }>(app.db, "select output from runs where id = ?", last)?.output, {});
-  const reviews = all<{ id: string }>(app.db, "select id from reviews where code_run_id = ?", last);
-  const rows = all<{ id: number; severity: string; title: string; detail: string; suggestion: string; owner_suggestion: string | null; file_path: string | null; line: number | null; state: string; merged_into: number | null; decision: string | null; decision_note: string | null; resolution: string | null }>(app.db,
+  const lastOut = last === r.id ? out : json<typeof out>((await one<{ output: string }>(app.db, "select output from runs where id = ?", last))?.output, {});
+  const reviews = await all<{ id: string }>(app.db, "select id from reviews where code_run_id = ?", last);
+  const rows = await all<{ id: number; severity: string; title: string; detail: string; suggestion: string; owner_suggestion: string | null; file_path: string | null; line: number | null; state: string; merged_into: number | null; decision: string | null; decision_note: string | null; resolution: string | null }>(app.db,
     `select id, severity, title, detail, suggestion, owner_suggestion, file_path, line, state, merged_into, decision, decision_note, resolution from review_findings where review_id in (${reviews.map(() => "?").join(",")}) and merged_into is null and state in ('open', 'accepted') order by case severity when 'blocker' then 0 when 'major' then 1 when 'minor' then 2 else 3 end, id`, ...reviews.map((x) => x.id));
 
   // ---- evidence: copied once per place, numbered from 1 (0 is the review itself)
-  const scope = last === runId ? rootScope : intersect(rootScope, allowed(last));
+  const scope = last === runId ? rootScope : intersect(rootScope, await allowed(last));
   const { readRunFile } = await import("../agent/run/run-file.ts");
   const files = new Map<string, Promise<{ path: string; lines: string[] } | null>>();
   const fileOf = (path: string) => {
-    if (!files.has(path)) files.set(path, readRunFile(app, last, { path }, userId).then((f) => {
-      if (!inScope(scope, f.space) || (f.sourceId && keptHere(app, f.sourceId)) || f.size > 2 * 1024 * 1024) return null;
+    if (!files.has(path)) files.set(path, dbTurn(() => readRunFile(app, last, { path }, userId)).then(async (f) => {
+      if (!inScope(scope, f.space) || (f.sourceId && await keptHere(app, f.sourceId)) || f.size > 2 * 1024 * 1024) return null;
       const bytes = f.bytes();
       return bytes.subarray(0, 8000).includes(0) ? null : { path: `${f.space}/${f.path}`, lines: bytes.toString("utf8").split(/\r?\n/) };
     }).catch(() => null));
@@ -315,7 +316,7 @@ export async function shareReview(app: App, runId: string, userId: string, limit
         const end = to ? Math.min(total, to + CODE_CONTEXT, start + CODE_LINES - 1) : Math.min(total, CODE_LINES);
         item = { kind: "source", title: f.path.split("/").pop() ?? f.path, sourceKind: "code", path: f.path, from, to, start, lines: clipLines(f.lines.slice(start - 1, end)), total, format: "code" };
       }
-    } else item = snapshot(app, scope, ref, r!.space_id);
+    } else item = await snapshot(app, scope, ref, r!.space_id);
     if (!item) return null;
     const i = evidence.length + 1;
     index.set(ref, i);
@@ -349,7 +350,7 @@ export async function shareReview(app: App, runId: string, userId: string, limit
   const input = json<{ branches?: Record<string, string | { branch: string; base?: string }>; base?: string }>(r.input, {});
   const branches = Object.entries(input.branches ?? {}).map(([repo, b]) => typeof b === "string" ? { repo, branch: b, base: input.base ?? null } : { repo, branch: b.branch, base: b.base ?? input.base ?? null });
   const summary = await linked(lastOut.reviewLead?.summary ?? "");
-  const current = last === runId ? allowed(runId) : intersect(allowed(runId), allowed(last));
+  const current = last === runId ? await allowed(runId) : intersect(await allowed(runId), await allowed(last));
   if (current && (!scope || scope.some(s => !current.includes(s)))) throw new HttpError(403, "这次分享的权限已变更");
   const item: ShareItem = { i: 0, label: r.title, kind: "review", title: r.title, verdict: findings.some((f) => f.decision === "fix") ? "changes-requested" : "approved", summary, branches, findings, at: r.finished_at ?? r.created_at };
   const token = randomBytes(32).toString("base64url");
@@ -357,7 +358,7 @@ export async function shareReview(app: App, runId: string, userId: string, limit
   const days = app.config.shares.expiryDays;
   const created = now();
   const expires = days > 0 ? new Date(Date.parse(created) + days * 86400_000).toISOString() : null;
-  run(app.db, "insert into shares(id, token_hash, user_id, run_id, origin, title, items, created_at, expires_at) values(?,?,?,?,?,?,?,?,?)",
+  await run(app.db, "insert into shares(id, token_hash, user_id, run_id, origin, title, items, created_at, expires_at) values(?,?,?,?,?,?,?,?,?)",
     id, hash(token), userId, r.id, "review", `评审：${r.title}`.slice(0, 120), JSON.stringify([item, ...evidence]), created, expires);
   const url = `${base}/#/share/${token}`;
   // Each finding opens at its own place on the page (`…/f<n>`, web Share.vue).
@@ -368,15 +369,15 @@ export async function shareReview(app: App, runId: string, userId: string, limit
  * What the share page shows; null when the token is unknown, revoked or expired.
  * @apart It counts a view, or empties what has expired: nothing is decided by the count.
  */
-export function readShare(app: App, token: string) {
+export async function readShare(app: App, token: string) {
   if (!SHARE_TOKEN.test(token)) return null;
-  const r = one<{ id: string; title: string; items: string; created_at: string; expires_at: string | null; revoked_at: string | null }>(app.db, "select id, title, items, created_at, expires_at, revoked_at from shares where token_hash = ?", hash(token));
+  const r = await one<{ id: string; title: string; items: string; created_at: string; expires_at: string | null; revoked_at: string | null }>(app.db, "select id, title, items, created_at, expires_at, revoked_at from shares where token_hash = ?", hash(token));
   if (!r || r.revoked_at) return null;
   if (r.expires_at && Date.parse(r.expires_at) <= Date.now()) {
-    run(app.db, "update shares set items = '[]' where id = ?", r.id);
+    await run(app.db, "update shares set items = '[]' where id = ?", r.id);
     return null;
   }
-  run(app.db, "update shares set views = views + 1, viewed_at = ? where id = ?", now(), r.id);
+  await run(app.db, "update shares set views = views + 1, viewed_at = ? where id = ?", now(), r.id);
   return { title: r.title, createdAt: r.created_at, expiresAt: r.expires_at, items: json<ShareItem[]>(r.items, []) };
 }
 
@@ -384,8 +385,8 @@ export type ShareSummary = { id: string; runId: string | null; messageId: string
 type Row = { id: string; run_id: string | null; message_id: string | null; origin: string; title: string; items: string; created_at: string; expires_at: string | null; revoked_at: string | null; views: number; viewed_at: string | null; labels: string | null };
 
 /** This account's shares, newest first (never the token: it is not kept). */
-export function listShares(app: App, userId: string, limit = 200): ShareSummary[] {
-  return all<Row>(app.db, "select *, (select json_group_array(json_extract(j.value, '$.label')) from json_each(shares.items) j) labels from shares where user_id = ? order by created_at desc limit ?", userId, limit).map((r) => ({
+export async function listShares(app: App, userId: string, limit = 200): Promise<ShareSummary[]> {
+  return (await all<Row>(app.db, "select *, (select json_group_array(json_extract(j.value, '$.label')) from json_each(shares.items) j) labels from shares where user_id = ? order by created_at desc limit ?", userId, limit)).map((r) => ({
     id: r.id,
     runId: r.run_id,
     messageId: r.message_id,
@@ -402,15 +403,15 @@ export function listShares(app: App, userId: string, limit = 200): ShareSummary[
 }
 
 /** Revoke: the link stops working and its copied content is dropped. */
-export function revokeShare(app: App, id: string, userId: string) {
-  withinTx(app.db, () => {
-    const r = one<{ id: string }>(app.db, "select id from shares where id = ? and user_id = ?", id, userId);
+export async function revokeShare(app: App, id: string, userId: string) {
+  await withinTx(app.db, async () => {
+    const r = await one<{ id: string }>(app.db, "select id from shares where id = ? and user_id = ?", id, userId);
     if (!r) throw new HttpError(404, "分享不存在");
-    run(app.db, "update shares set revoked_at = coalesce(revoked_at, ?), items = '[]' where id = ?", now(), id);
+    await run(app.db, "update shares set revoked_at = coalesce(revoked_at, ?), items = '[]' where id = ?", now(), id);
   });
 }
 
 /** The Feishu message a run's answer went out as, once it is known. */
-export function attachShareMessage(app: App, runId: string, messageId: string) {
-  run(app.db, "update shares set message_id = ? where run_id = ? and message_id is null", messageId, runId);
+export async function attachShareMessage(app: App, runId: string, messageId: string) {
+  await run(app.db, "update shares set message_id = ? where run_id = ? and message_id is null", messageId, runId);
 }

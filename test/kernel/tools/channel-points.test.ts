@@ -27,20 +27,20 @@ import { testApp, testLarkConfig } from "../../helpers.ts";
 
 const member = "ann";
 const group = "oc_sample";
-let app: ReturnType<typeof testApp>;
+let app: Awaited<ReturnType<typeof testApp>>;
 let calls: { args: string[]; actor?: string; credential?: string }[];
 const ruleRuns: string[] = [];
 
-beforeEach(() => {
-  app = testApp();
+beforeEach(async () => {
+  app = await testApp();
   app.config.approvals.waitSeconds = 0;
   testLarkConfig(app).appId = "cli_example";
   testLarkConfig(app).ownerOpenId = "ou_owner";
   resetLarkAuthForTests();
   clearRiskCache();
-  createUser(app, { id: member, name: "小安" });
-  run(app.db, "insert into lark_people(name,user_id,updated_at) values('小安','u_ann',?)", new Date().toISOString());
-  linkIdentity(app, member, "lark", "u_ann", { kind: "alias" });
+  await createUser(app, { id: member, name: "小安" });
+  await run(app.db, "insert into lark_people(name,user_id,updated_at) values('小安','u_ann',?)", new Date().toISOString());
+  await linkIdentity(app, member, "lark", "u_ann", { kind: "alias" });
   calls = [];
   setLarkCliForTests(async (args, _cwd, credential) => {
     calls.push({ args, actor: larkActor.getStore()?.userId, credential });
@@ -59,13 +59,13 @@ afterEach(() => {
 });
 
 /** An owner's rule run that may switch to the member (who agreed and connected Feishu). */
-function ruleRun(): ToolContext {
-  storeConnection(app, { userId: member, provider: "lark", accountId: "fixture", accountName: "小安",
+async function ruleRun(): Promise<ToolContext> {
+  await storeConnection(app, { userId: member, provider: "lark", accountId: "fixture", accountName: "小安",
     scopes: scopesFor("lark", ["doc-write"]), accessToken: "sample-token", expiresIn: 7200 });
-  const rule = saveRule(app, { name: "填周报", description: "用成员自己的身份查数据", trigger: { event: "schedule", cron: "0 17 * * 5" }, judge: "code",
+  const rule = await saveRule(app, { name: "填周报", description: "用成员自己的身份查数据", trigger: { event: "schedule", cron: "0 17 * * 5" }, judge: "code",
     actions: [{ type: "agent", spec: "assistant", task: "整理周报", reply: "none", runAs: [member] }] }, "user", "owner");
-  decideRunAs(app, rule.id, member, true, member);
-  const { id } = createRun(app, { kind: "agent", spaceId: "personal", title: "填周报", userId: "owner", input: { rule: { id: rule.id, runAs: [member] } } });
+  await decideRunAs(app, rule.id, member, true, member);
+  const { id } = await createRun(app, { kind: "agent", spaceId: "personal", title: "填周报", userId: "owner", input: { rule: { id: rule.id, runAs: [member] } } });
   ruleRuns.push(id);
   return { app, runId: id, actor: "agent", spaceId: "personal", spaces: null, tools: null, larkChats: [group], userId: "owner" };
 }
@@ -92,8 +92,8 @@ it("规则写 lark:名字 时按飞书认出的成员审批，飞书模块关着
     app.config.security.operationRules = [rule];
     await callTool({ app, userId: "owner", actor: "agent", runId: null, spaceId: "personal", spaces: null, tools: new Set([name]) }, name, {});
     expect(count).toBe(0);
-    expect(listAsks(app, { userId: member, status: "pending" })).toHaveLength(1);
-    expect(all(app.db, "select json_extract(detail,'$.approver') approver from audit_events where action = 'tool.approve'")).toEqual([{ approver: member }]);
+    expect(await listAsks(app, { userId: member, status: "pending" })).toHaveLength(1);
+    expect(await all(app.db, "select json_extract(detail,'$.approver') approver from audit_events where action = 'tool.approve'")).toEqual([{ approver: member }]);
   } finally { unregisterTools([name]); }
   await expect(toolRuleApprover(app, "lark:所有人")).rejects.toThrow("规则指定的审批人没有可用的 omem 账号");
   setDisabledModules(["lark"]);
@@ -102,7 +102,7 @@ it("规则写 lark:名字 时按飞书认出的成员审批，飞书模块关着
 });
 
 it("换成成员后用他的飞书连接，飞书模块关着时也不落到本人的登录", async () => {
-  const ctx = ruleRun();
+  const ctx = await ruleRun();
   expect((await callTool(ctx, "act_as", { user: member })).isError).toBe(false);
   expect((await callTool(ctx, "lark_read", { command: ["sheets", "+cells-get", "--url", "https://tenant.larkoffice.com/sheets/Sample"] })).isError).toBe(false);
   const remote = calls.filter(c => c.args.includes("--as"));
@@ -133,7 +133,7 @@ it("对账草稿由机器人发到关联群；飞书模块关着时报错，不�
     patch: async () => ({ code: 0 }),
     list: async () => ({ code: 0, data: { items: [] } }),
   } } });
-  const { id } = createRun(app, { kind: "flow-reconcile", spaceId: "personal", title: "对账", userId: "owner" });
+  const { id } = await createRun(app, { kind: "flow-reconcile", spaceId: "personal", title: "对账", userId: "owner" });
   const ctx: ToolContext = { app, userId: "owner", actor: "agent", runId: id, spaceId: "personal", spaces: null, tools: null, larkChats: [], larkDraft: true };
   await channelPost(ctx, group, "请确认交付时间");
   expect(posted).toEqual([{ target: group, type: "text" }]);
@@ -143,8 +143,8 @@ it("对账草稿由机器人发到关联群；飞书模块关着时报错，不�
 });
 
 it("成员的整理引用他不在的群时不建事项；飞书模块关着时采集过的群照样查", async () => {
-  const source = upsertSource(app, { spaceId: "personal", kind: "chat", uri: `lark:${group}`, title: "项目 A", text: "示例消息" });
-  const ingest = createRun(app, { kind: "ingest", spaceId: "personal", title: "整理", userId: member });
+  const source = await upsertSource(app, { spaceId: "personal", kind: "chat", uri: `lark:${group}`, title: "项目 A", text: "示例消息" });
+  const ingest = await createRun(app, { kind: "ingest", spaceId: "personal", title: "整理", userId: member });
   const ctx: ToolContext = { app, userId: member, actor: "agent", runId: ingest.id, spaceId: "personal", spaces: null, tools: null };
   await expect(notOwnersBusiness(ctx, [`src:${source.id}`])).rejects.toThrow("这些消息所在的群");
   setDisabledModules(["lark"]);

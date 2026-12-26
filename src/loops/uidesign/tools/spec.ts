@@ -19,16 +19,16 @@ def({
     spec: z.string().max(64).optional().describe("读这个空间能用的哪一份（规范名），默认按 for 选，再没有就是默认那份"),
     for: z.string().max(2000).optional().describe("按这个位置选规范：仓库里的文件路径（如 wap/src/pages/refund.vue），或页面地址（https://… 或 /m/…）"),
   }),
-  handler: (ctx, a) => {
-    const id = space(ctx, a.space);
-    const all = spaceSpecs(ctx.app, id);
+  handler: async (ctx, a) => {
+    const id = await space(ctx, a.space);
+    const all = await spaceSpecs(ctx.app, id);
     if (!all.length) return `这个空间还没有设计规范（空间 ${id} 的设置 uidesign.spec 和 uidesign.specs 都没有指定，所属的业务空间也没有）。`;
     const at = a.for?.trim();
     const which = a.spec?.trim()
-      ? pickSpaceSpec(ctx.app, id, a.spec)
+      ? await pickSpaceSpec(ctx.app, id, a.spec)
       : at
-        ? (() => {
-          const c = specNameFor(ctx.app, id, /^https?:\/\//i.test(at) || at.startsWith("/") ? { page: at } : { file: at });
+        ? await (async () => {
+          const c = await specNameFor(ctx.app, id, /^https?:\/\//i.test(at) || at.startsWith("/") ? { page: at } : { file: at });
           return c ? all.find((s) => s.name === c.name && (c.scope ? !s.default : s.default)) ?? null : null;
         })()
         : all.find((s) => s.default) ?? null;
@@ -47,9 +47,9 @@ def({
 def({
   name: "uidesign_spec_propose", write: true, schema: specProposalInput,
   description: "提议改这个空间的设计规范（不会直接改）：change.kind 是 component（组件对照）、custom-block（项目自有的块）、override（某组件允许的样式覆盖）、exception（规则例外）、pattern（页面模式）、rule（规则开关和参数）或 token（path 如 color.primary、space）。每条带 reason 和 evidence（材料引用）。有“改设计规范”权限的人接受后才写进规范文件并提交。",
-  handler: (ctx, a) => {
-    const id = space(ctx, a.space);
-    const p = proposeSpecChange(ctx.app, { space: id, spec: a.spec, change: a.change }, { userId: ctx.userId, runId: ctx.runId, conversationId: runThread(ctx) });
+  handler: async (ctx, a) => {
+    const id = await space(ctx, a.space);
+    const p = await proposeSpecChange(ctx.app, { space: id, spec: a.spec, change: a.change }, { userId: ctx.userId, runId: ctx.runId, conversationId: await runThread(ctx) });
     return `已记下提议 ${p.id}：规范 ${p.spec} 的 ${p.file}（${p.target}）。等有“改设计规范”权限的人接受后才生效。`;
   },
 });

@@ -31,8 +31,8 @@ export function registerAskUserTool() {
     },
     handler: async (ctx, a) => {
       if (ctx.shadow) return "（对比运行）不向本人提问，按你认为最合理的选择继续。";
-      if (findUser(ctx.app, ctx.userId)?.role === "observer") {
-        const ownChat = ctx.runId && one(ctx.app.db, `select 1 from runs r join conversations c
+      if ((await findUser(ctx.app, ctx.userId))?.role === "observer") {
+        const ownChat = ctx.runId && await one(ctx.app.db, `select 1 from runs r join conversations c
         on c.id=coalesce(json_extract(r.input,'$.conversationId'),json_extract(r.input,'$.threadId'))
         where r.id=? and r.kind='ask' and c.user_id=? and r.user_id=c.user_id`, ctx.runId, ctx.userId);
         if (!ownChat || a.to) throw new HttpError(403, "只能在自己的对话中追问");
@@ -43,14 +43,14 @@ export function registerAskUserTool() {
       if (a.to) {
         // Asking someone else: only in a turn of the person's own conversation, of someone who can see its space.
         const { conversationOfRun } = await import("../../../kernel/asks/asks.ts");
-        const conversationId = conversationOfRun(ctx.app, ctx.runId);
-        const conv = conversationId ? one<{ user_id: string; space_id: string }>(ctx.app.db, "select user_id, space_id from conversations where id = ?", conversationId) : undefined;
-        if (!conv || conv.user_id !== me || !ctx.runId || getRun(ctx.app, ctx.runId).kind !== "ask") throw new HttpError(400, "只有在本人自己的对话里、回答本人的这一轮才能去问别人");
+        const conversationId = await conversationOfRun(ctx.app, ctx.runId);
+        const conv = conversationId ? await one<{ user_id: string; space_id: string }>(ctx.app.db, "select user_id, space_id from conversations where id = ?", conversationId) : undefined;
+        if (!conv || conv.user_id !== me || !ctx.runId || (await getRun(ctx.app, ctx.runId)).kind !== "ask") throw new HttpError(400, "只有在本人自己的对话里、回答本人的这一轮才能去问别人");
         const { listUsers } = await import("../../../core/users.ts");
-        const who = findUser(ctx.app, a.to) ?? listUsers(ctx.app).find((u) => u.name === a.to!.trim()) ?? null;
+        const who = await findUser(ctx.app, a.to) ?? (await listUsers(ctx.app)).find((u) => u.name === a.to!.trim()) ?? null;
         if (!who || who.disabledAt || who.status !== "active") throw new HttpError(400, `没有这个人：${a.to}（写 omem 用户的 id 或名字）`);
         if (who.id === me) throw new HttpError(400, "to 是本人自己：不用写 to");
-        const spaces = accessibleSpaces(ctx.app, who.id);
+        const spaces = await accessibleSpaces(ctx.app, who.id);
         if (spaces && !spaces.includes(conv.space_id)) throw new HttpError(403, `${who.name} 看不到这个会话所在的空间，不能问 ta`);
         target = who.id;
         context = { askedBy: me, toName: who.name };
@@ -65,13 +65,13 @@ export function registerAskUserTool() {
         if (a.fields?.length && a.view.some((c) => c.type === "page")) throw new HttpError(400, "交互页和 fields 不能放在同一个提问里：要么让页面用 omem.submit 交回选择，要么用表单");
       }
       const { cancelAsk, createAsk, describeAnswer, waitForAnswer } = await import("../../../kernel/asks/asks.ts");
-      const replies = a.to ? [] : requireReply(ctx.app, ctx.runId);
+      const replies = a.to ? [] : await requireReply(ctx.app, ctx.runId);
       // A form asked again in the same run (a retried turn, a corrected form) replaces the one not yet filled in.
-      if (a.fields?.length && ctx.runId) for (const old of all<{ id: string }>(ctx.app.db, "select id from asks where run_id = ? and status = 'pending' and kind = 'question' and json_extract(ui, '$.fields') is not null", ctx.runId)) cancelAsk(ctx.app, old.id);
+      if (a.fields?.length && ctx.runId) for (const old of await all<{ id: string }>(ctx.app.db, "select id from asks where run_id = ? and status = 'pending' and kind = 'question' and json_extract(ui, '$.fields') is not null", ctx.runId)) await cancelAsk(ctx.app, old.id);
       const ui = a.fields || a.view ? { ...(a.fields ? { fields: a.fields } : {}), ...(a.view ? { view: a.view } : {}), ...(a.submit_label ? { submitLabel: a.submit_label } : {}) } : null;
       const askQuestion = !a.to && ctx.role !== "supervisor" ? createWorkerAsk : createAsk;
-      const ask = askQuestion(ctx.app, { runId: ctx.runId, userId: target, kind: "question", question: a.question, options: toOptions(a.options), allowText: a.allow_text ?? true, ui, ...(context ? { context } : {}) });
-      for (const claim of replies) claim.finish();
+      const ask = await askQuestion(ctx.app, { runId: ctx.runId, userId: target, kind: "question", question: a.question, options: toOptions(a.options), allowText: a.allow_text ?? true, ui, ...(context ? { context } : {}) });
+      for (const claim of replies) await claim.finish();
       if (ask.toName === "助手" && !a.to) {
         const got = await waitForAnswer(ctx.app, ask.id, (a.wait_seconds ?? 40) * 1000);
         return got.status === "pending" ? `已交给助手跟进（${ask.id}）。可以先做别的部分，再用 wait_answer 等回答。` : describeAnswer(got);

@@ -1,3 +1,4 @@
+import { seqEach, seqMap } from "../../../../src/core/seq.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
@@ -51,17 +52,17 @@ describe("browser URL comparison", () => {
 });
 
 describe("POST /api/browser/context", async () => {
-  const home = testHome({ auth: { enabled: true } }, "omem-browser-context-");
+  const home = await testHome({ auth: { enabled: true } }, "omem-browser-context-");
   const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
   afterAll(() => server.close());
   afterEach(() => vi.restoreAllMocks());
-  createSpace(app, { id: "project-a", name: "项目 A" });
-  createSpace(app, { id: "project-b", name: "项目 B" });
-  createUser(app, { id: "member-a", name: "小王" });
-  addMember(app, "project-a", "member-a", "contributor");
-  const token = createApiToken(app, "member-a", "browser");
-  const source = (uri: string, spaceId = "project-a", meta = {}, kind: "web" | "image" | "note" = "web") =>
-    upsertSource(app, { spaceId, uri, title: "退款操作说明", text: "退款处理流程和操作步骤", meta, kind }).id;
+  await createSpace(app, { id: "project-a", name: "项目 A" });
+  await createSpace(app, { id: "project-b", name: "项目 B" });
+  await createUser(app, { id: "member-a", name: "小王" });
+  await addMember(app, "project-a", "member-a", "contributor");
+  const token = await createApiToken(app, "member-a", "browser");
+  const source = async (uri: string, spaceId = "project-a", meta = {}, kind: "web" | "image" | "note" = "web") =>
+    (await upsertSource(app, { spaceId, uri, title: "退款操作说明", text: "退款处理流程和操作步骤", meta, kind })).id;
   const post = (body: unknown, member = false) => fetch(`${app.baseUrl}/api/browser/context`, {
     method: "POST", headers: { "content-type": "application/json", ...(member ? { authorization: `Bearer ${token}`, "x-forwarded-for": "203.0.113.9" } : {}) }, body: JSON.stringify(body),
   });
@@ -74,12 +75,12 @@ describe("POST /api/browser/context", async () => {
   const itemIds = (result: BrowserContextResult, id: string) => group(result, id)?.items.map(i => "id" in i ? i.id : i.name) ?? [];
 
   it("finds normalized and original addresses, same hosts across http/https, and excludes lookalikes", async () => {
-    const exact = source("https://shop.example.com/refund");
-    const original = source("https://SHOP.example.com/refund///?utm_source=mail#section");
-    const other = source("http://shop.example.com/orders");
-    const port = source("https://shop.example.com:8443/history");
-    source("https://shop.example.com.evil.test/refund");
-    source("https://sub.shop.example.com/refund");
+    const exact = await source("https://shop.example.com/refund");
+    const original = await source("https://SHOP.example.com/refund///?utm_source=mail#section");
+    const other = await source("http://shop.example.com/orders");
+    const port = await source("https://shop.example.com:8443/history");
+    await source("https://shop.example.com.evil.test/refund");
+    await source("https://sub.shop.example.com/refund");
     const result = await get("https://shop.example.com/refund/?from=share#section");
     expect(itemIds(result, "url-sources")).toEqual(expect.arrayContaining([exact, original]));
     expect(group(result, "url-sources")?.total).toBe(2);
@@ -88,15 +89,15 @@ describe("POST /api/browser/context", async () => {
     expect(group(result, "url-sources")?.items[0]).toMatchObject({ type: "source", ref: expect.stringMatching(/^src:/), kind: "web", spaceId: "project-a", updatedAt: expect.any(String) });
   });
   it("compares redacted query values and preserves route identity", async () => {
-    const exact = source("https://routes.example.com/app?token=old#/orders");
-    const other = source("https://routes.example.com/app?token=new#/refund");
+    const exact = await source("https://routes.example.com/app?token=old#/orders");
+    const other = await source("https://routes.example.com/app?token=new#/refund");
     const result = await get("https://routes.example.com/app?token=different&utm_medium=mail#/orders");
     expect(itemIds(result, "url-sources")).toEqual([exact]);
     expect(itemIds(result, "site-sources")).toEqual([other]);
   });
   it("finds clip images and notes by pageUrl, including newly saved text-only clips", async () => {
-    source("clip/example/image.png", "project-a", { pageUrl: "https://CLIPS.example.com/page/?utm_source=mail" }, "image");
-    const ingest = vi.spyOn(jobs, "scheduleIngest").mockReturnValue(null);
+    await source("clip/example/image.png", "project-a", { pageUrl: "https://CLIPS.example.com/page/?utm_source=mail" }, "image");
+    const ingest = vi.spyOn(jobs, "scheduleIngest").mockResolvedValue(null);
     const clip = await saveClip(app, "owner", clipSchema.parse({ mode: "source", space: "project-a", title: "操作说明", text: "退款操作", pageUrl: "https://clips.example.com/page" }));
     expect(ingest).toHaveBeenCalled();
     const result = await get("https://clips.example.com/page#part");
@@ -105,19 +106,19 @@ describe("POST /api/browser/context", async () => {
     expect(itemIds(await get("http://clips.example.com/other"), "site-sources")).toHaveLength(2);
   });
   it("finds Wiki citations from all matching originals, including those beyond the displayed five", async () => {
-    const ids = Array.from({ length: 7 }, (_, i) => source(`https://wiki.example.com/page${i}`));
-    writePage(app, "project-a", "refund/guide", { meta: { title: "退款指南" }, body: `[操作](src:${ids[6]}#L1-L1)\n[重复](src:${ids[6]}#L1-L1)` }, { commit: false });
+    const ids = await seqMap(Array.from({ length: 7 }), (_, i) => source(`https://wiki.example.com/page${i}`));
+    await writePage(app, "project-a", "refund/guide", { meta: { title: "退款指南" }, body: `[操作](src:${ids[6]}#L1-L1)\n[重复](src:${ids[6]}#L1-L1)` }, { commit: false });
     const result = await get("https://wiki.example.com/page0");
     expect(group(result, "site-sources")).toMatchObject({ total: 6, items: expect.any(Array) });
     expect(group(result, "site-sources")?.items).toHaveLength(5);
     expect(group(result, "wiki")).toMatchObject({ total: 1, items: [{ type: "page", id: "project-a/refund/guide", slug: "refund/guide", title: "退款指南", spaceId: "project-a" }] });
   });
   it("scopes originals, Wiki pages and counts to the member's capabilities and visibility", async () => {
-    const visible = source("https://private.example.com/page");
-    const hidden = source("https://private.example.com/page", "project-b");
-    const restricted = source("https://private.example.com/restricted");
-    setVisibility(app, restricted, "restricted");
-    writePage(app, "project-b", "private", { meta: { title: "另一空间的说明" }, body: `[操作](src:${visible}#L1-L1)` }, { commit: false });
+    const visible = await source("https://private.example.com/page");
+    const hidden = await source("https://private.example.com/page", "project-b");
+    const restricted = await source("https://private.example.com/restricted");
+    await setVisibility(app, restricted, "restricted");
+    await writePage(app, "project-b", "private", { meta: { title: "另一空间的说明" }, body: `[操作](src:${visible}#L1-L1)` }, { commit: false });
     const result = await get("https://private.example.com/page", true);
     expect(itemIds(result, "url-sources")).toEqual([visible]);
     expect(group(result, "url-sources")?.total).toBe(1);
@@ -128,20 +129,20 @@ describe("POST /api/browser/context", async () => {
   it.each(["space", "source"])("filters cached Lark denials before source counts and Wiki citations (%s)", async mode => {
     const spaceId = `lark-${mode}`;
     const base = `https://${mode === "space" ? "tenant" : "other-tenant"}.larkoffice.com`;
-    createSpace(app, { id: spaceId, name: "文档空间" });
-    updateSpace(app, spaceId, { settings: { larkAccess: mode === "space" } });
-    addMember(app, spaceId, "member-a", "manager");
-    const doc = (name: string, uri = `${base}/docx/${name}`) => {
-      const id = upsertSource(app, { spaceId, uri, kind: "doc", title: name, text: "文档正文", meta: { documentId: name } }).id;
-      if (mode === "source") setVisibility(app, id, "lark-access");
+    await createSpace(app, { id: spaceId, name: "文档空间" });
+    await updateSpace(app, spaceId, { settings: { larkAccess: mode === "space" } });
+    await addMember(app, spaceId, "member-a", "manager");
+    const doc = async (name: string, uri = `${base}/docx/${name}`) => {
+      const id = (await upsertSource(app, { spaceId, uri, kind: "doc", title: name, text: "文档正文", meta: { documentId: name } })).id;
+      if (mode === "source") await setVisibility(app, id, "lark-access");
       return id;
     };
-    const deniedExact = doc("denied-exact");
-    const deniedSite = doc("denied-site");
-    const allowedExact = doc("allowed-exact", `${base}/docx/denied-exact?utm_source=mail`);
-    const allowedSite = doc("allowed-site");
-    const unknown = doc("unknown");
-    const expired = doc("expired");
+    const deniedExact = await doc("denied-exact");
+    const deniedSite = await doc("denied-site");
+    const allowedExact = await doc("allowed-exact", `${base}/docx/denied-exact?utm_source=mail`);
+    const allowedSite = await doc("allowed-site");
+    const unknown = await doc("unknown");
+    const expired = await doc("expired");
     const recent = new Date().toISOString();
     for (const [id, user, allowed, checkedAt] of [
       [deniedExact, "member-a", 0, recent], [deniedSite, "member-a", 0, recent],
@@ -150,16 +151,16 @@ describe("POST /api/browser/context", async () => {
       [deniedExact, "owner", 0, recent], [deniedSite, "owner", 0, recent],
       [allowedExact, "owner", 0, recent], [allowedSite, "owner", 0, recent],
       [unknown, "owner", 0, recent],
-    ] as const) run(app.db, "insert into source_access(source_id,user_id,allowed,checked_at) values(?,?,?,?)", id, user, allowed, checkedAt);
+    ] as const) await run(app.db, "insert into source_access(source_id,user_id,allowed,checked_at) values(?,?,?,?)", id, user, allowed, checkedAt);
     for (const [slug, id] of [["exact-only", deniedExact], ["site-only", deniedSite], ["visible", allowedSite]]) {
-      writePage(app, spaceId, slug, { meta: { title: slug }, body: `[文档](src:${id}#L1-L1)` }, { commit: false });
+      await writePage(app, spaceId, slug, { meta: { title: slug }, body: `[文档](src:${id}#L1-L1)` }, { commit: false });
     }
-    expect(sourceVisible(app, "member-a", deniedExact)).toBe(false);
-    expect(sourceVisible(app, "member-a", allowedExact)).toBe(true);
-    expect(sourceVisible(app, "member-a", unknown)).toBe("check");
-    expect(sourceVisible(app, "member-a", expired)).toBe("check");
+    expect(await sourceVisible(app, "member-a", deniedExact)).toBe(false);
+    expect(await sourceVisible(app, "member-a", allowedExact)).toBe(true);
+    expect(await sourceVisible(app, "member-a", unknown)).toBe("check");
+    expect(await sourceVisible(app, "member-a", expired)).toBe("check");
     const ask = vi.spyOn(authProviders, "authFetch");
-    const accessBefore = all(app.db, "select * from source_access order by source_id,user_id");
+    const accessBefore = await all(app.db, "select * from source_access order by source_id,user_id");
     const exact = await get(`${base}/docx/denied-exact`, true);
     expect(itemIds(exact, "url-sources")).toEqual([allowedExact]);
     expect(group(exact, "url-sources")?.total).toBe(1);
@@ -183,41 +184,41 @@ describe("POST /api/browser/context", async () => {
     expect(itemIds(owner, "wiki")).toEqual(expect.arrayContaining([`${spaceId}/exact-only`, `${spaceId}/site-only`, `${spaceId}/visible`]));
     expect(group(owner, "wiki")?.total).toBe(3);
     expect(ask).not.toHaveBeenCalled();
-    expect(all(app.db, "select * from source_access order by source_id,user_id")).toEqual(accessBefore);
+    expect(await all(app.db, "select * from source_access order by source_id,user_id")).toEqual(accessBefore);
   });
   it("ignores denial caches outside Lark access checks and for other members", async () => {
     const base = "https://cache.example.com";
-    createSpace(app, { id: "cache-docs", name: "文档空间" });
-    updateSpace(app, "cache-docs", { settings: { larkAccess: true } });
-    addMember(app, "cache-docs", "member-a", "contributor");
+    await createSpace(app, { id: "cache-docs", name: "文档空间" });
+    await updateSpace(app, "cache-docs", { settings: { larkAccess: true } });
+    await addMember(app, "cache-docs", "member-a", "contributor");
     const ids = [
-      source(`${base}/web`, "cache-docs", { documentId: "web" }),
-      upsertSource(app, { spaceId: "cache-docs", uri: `${base}/without-token`, kind: "doc", title: "普通文档", text: "正文" }).id,
-      upsertSource(app, { spaceId: "project-a", uri: `${base}/space-visible`, kind: "doc", title: "空间可见文档", text: "正文", meta: { documentId: "space-visible" } }).id,
-      upsertSource(app, { spaceId: "cache-docs", uri: `${base}/other-member`, kind: "doc", title: "其他成员的缓存", text: "正文", meta: { documentId: "other-member" } }).id,
+      await source(`${base}/web`, "cache-docs", { documentId: "web" }),
+      (await upsertSource(app, { spaceId: "cache-docs", uri: `${base}/without-token`, kind: "doc", title: "普通文档", text: "正文" })).id,
+      (await upsertSource(app, { spaceId: "project-a", uri: `${base}/space-visible`, kind: "doc", title: "空间可见文档", text: "正文", meta: { documentId: "space-visible" } })).id,
+      (await upsertSource(app, { spaceId: "cache-docs", uri: `${base}/other-member`, kind: "doc", title: "其他成员的缓存", text: "正文", meta: { documentId: "other-member" } })).id,
     ];
-    ids.forEach((id, i) => run(app.db, "insert into source_access(source_id,user_id,allowed,checked_at) values(?,?,0,?)", id, i === 3 ? "other-member" : "member-a", new Date().toISOString()));
-    for (const id of ids) expect(sourceVisible(app, "member-a", id)).not.toBe(false);
+    await seqEach(ids, (id, i) => run(app.db, "insert into source_access(source_id,user_id,allowed,checked_at) values(?,?,0,?)", id, i === 3 ? "other-member" : "member-a", new Date().toISOString()));
+    for (const id of ids) expect(await sourceVisible(app, "member-a", id)).not.toBe(false);
     const result = await get(`${base}/uncollected`, true);
     expect(itemIds(result, "site-sources")).toEqual(expect.arrayContaining(ids));
     expect(group(result, "site-sources")?.total).toBe(ids.length);
   });
   it("returns no source or Wiki group when the only pageUrl candidate is denied", async () => {
     const url = "https://denied.example.com/page";
-    const id = upsertSource(app, { spaceId: "project-a", uri: "clip/denied-document", kind: "doc", title: "受限文档", text: "正文", meta: { documentId: "denied", pageUrl: url } }).id;
-    setVisibility(app, id, "lark-access");
-    run(app.db, "insert into source_access(source_id,user_id,allowed,checked_at) values(?,'member-a',0,?)", id, new Date().toISOString());
-    writePage(app, "project-a", "denied-document", { meta: { title: "受限文档说明" }, body: `[文档](src:${id}#L1-L1)` }, { commit: false });
+    const id = (await upsertSource(app, { spaceId: "project-a", uri: "clip/denied-document", kind: "doc", title: "受限文档", text: "正文", meta: { documentId: "denied", pageUrl: url } })).id;
+    await setVisibility(app, id, "lark-access");
+    await run(app.db, "insert into source_access(source_id,user_id,allowed,checked_at) values(?,'member-a',0,?)", id, new Date().toISOString());
+    await writePage(app, "project-a", "denied-document", { meta: { title: "受限文档说明" }, body: `[文档](src:${id}#L1-L1)` }, { commit: false });
     expect(await get(url, true)).toEqual({ groups: [] });
     expect(await get("http://denied.example.com/other", true)).toEqual({ groups: [] });
     expect(itemIds(await get(url), "url-sources")).toEqual([id]);
   });
   it("uses local search for useful titles and omits already cited pages", async () => {
-    const id = source("https://related.example.com/page");
-    writePage(app, "project-a", "refund/cited", { meta: { title: "退款处理流程" }, body: `退款处理流程\n[操作](src:${id}#L1-L1)` }, { commit: false });
-    writePage(app, "project-a", "refund/similar", { meta: { title: "退款处理流程" }, body: "退款处理流程和操作步骤" }, { commit: false });
-    const memory = remember(app, { spaceId: "project-a", kind: "fact", subject: "退款处理流程", content: "退款处理流程需要核对订单状态", createdBy: "user" });
-    remember(app, { spaceId: "project-b", kind: "fact", subject: "退款处理流程", content: "另一空间退款处理流程", createdBy: "user" });
+    const id = await source("https://related.example.com/page");
+    await writePage(app, "project-a", "refund/cited", { meta: { title: "退款处理流程" }, body: `退款处理流程\n[操作](src:${id}#L1-L1)` }, { commit: false });
+    await writePage(app, "project-a", "refund/similar", { meta: { title: "退款处理流程" }, body: "退款处理流程和操作步骤" }, { commit: false });
+    const memory = await remember(app, { spaceId: "project-a", kind: "fact", subject: "退款处理流程", content: "退款处理流程需要核对订单状态", createdBy: "user" });
+    await remember(app, { spaceId: "project-b", kind: "fact", subject: "退款处理流程", content: "另一空间退款处理流程", createdBy: "user" });
     const spy = vi.spyOn(searching, "search");
     const vector = vi.spyOn(embeddings, "vectorSearch");
     const retrieve = vi.spyOn(providers, "retrieve");
@@ -234,7 +235,7 @@ describe("POST /api/browser/context", async () => {
     expect(rerank).not.toHaveBeenCalled();
   });
   it("caps related results at five and counts the retrieved candidates", async () => {
-    for (let i = 0; i < 8; i++) writePage(app, "project-a", `delivery/guide-${i}`, { meta: { title: "配送说明 deliverycontext" }, body: "deliverycontext 配送操作步骤" }, { commit: false });
+    for (let i = 0; i < 8; i++) await writePage(app, "project-a", `delivery/guide-${i}`, { meta: { title: "配送说明 deliverycontext" }, body: "deliverycontext 配送操作步骤" }, { commit: false });
     const response = await post({ url: "https://delivery.example.com/page", title: "deliverycontext" });
     const result = await response.json() as BrowserContextResult;
     expect(group(result, "related")?.total).toBe(8);
@@ -247,7 +248,7 @@ describe("POST /api/browser/context", async () => {
     }
     writeFileSync(join(app.libraryDir, "skill-groups.json"), JSON.stringify({ groups: { off: { enabled: false } }, skills: { "disabled-guide": { enabled: false }, "group-off-guide": { group: "off" } } }));
     for (const [i, name] of ["refund-guide", "disabled-guide", "draft-guide", "group-off-guide", "deleted-guide", "other-guide", "member-guide", "refund-guide"].entries()) {
-      run(app.db, "insert into remote_recordings(id,kind,target,status,dir,skill,user_id,created_at) values(?,'browser',?,'done','recordings',?,?,?)",
+      await run(app.db, "insert into remote_recordings(id,kind,target,status,dir,skill,user_id,created_at) values(?,'browser',?,'done','recordings',?,?,?)",
         `recording-${i}`, name === "other-guide" ? "https://other.example.com/" : "http://SKILLS.example.com/refund", name, name === "member-guide" ? "member-a" : "owner", "2026-11-29T00:00:00Z");
     }
     const result = await get("https://skills.example.com/page");
@@ -272,35 +273,35 @@ describe("POST /api/browser/context", async () => {
     finally { await set([]); }
   });
   it("keeps other groups on search timeout and writes no sources, runs or run events", async () => {
-    source("https://timeout.example.com/page");
+    await source("https://timeout.example.com/page");
     vi.spyOn(searching, "search").mockImplementation(() => new Promise(() => {}));
-    const counts = () => ["sources", "runs", "run_events"].map(table => all<{ n: number }>(app.db, `select count(*) n from ${table}`)[0].n);
-    const before = counts();
+    const counts = () => seqMap(["sources", "runs", "run_events"], async table => (await all<{ n: number }>(app.db, `select count(*) n from ${table}`))[0].n);
+    const before = await counts();
     const start = performance.now();
     const result = await searchRun.run("unused-run", () => browserContext(app, "owner", { url: "https://timeout.example.com/page", title: "退款处理流程" }));
     expect(group(result, "url-sources")?.total).toBe(1);
     expect(group(result, "related")).toBeUndefined();
     expect(performance.now() - start).toBeLessThan(1500);
-    expect(counts()).toEqual(before);
+    expect(await counts()).toEqual(before);
     expect(searchLatency(app)).toEqual([]);
   });
-  it("uses indexes for exact URI, host ranges and pageUrl in the actual query", () => {
+  it("uses indexes for exact URI, host ranges and pageUrl in the actual query", async () => {
     const query = browserSourceQuery("https://shop.example.com/refund", { sources: ["project-a"], pages: ["project-a"], manages: [], userId: "member-a", privateOf: "member-a" });
     const cited = browserCitedQuery(["src-a", "src-b"], { sources: ["project-a"], pages: ["project-a"], manages: [], userId: "member-a", privateOf: "member-a" });
     const skills = browserSkillQuery("https://skills.example.com/page", "member-a");
     if (pgMode) {
       // PostgreSQL: with only these indexes on the table, each lookup has an index condition and nothing is read whole.
-      const source = postgresPlan(app.db, query.sql, query.params, ["sources_uri", "sources_uri_browser", "sources_page_url"])!;
+      const source = (await postgresPlan(app.db, query.sql, query.params, ["sources_uri", "sources_uri_browser", "sources_page_url"]))!;
       for (const index of ["sources_uri", "sources_uri_browser", "sources_page_url"]) expect(usesIndex(source, index), source).toBe(true);
       expect(source).not.toMatch(/Seq Scan on (sources|source_access|spaces)\b/);
-      const citedPg = postgresPlan(app.db, cited.sql, cited.params, ["page_cites_source"])!;
+      const citedPg = (await postgresPlan(app.db, cited.sql, cited.params, ["page_cites_source"]))!;
       expect(usesIndex(citedPg, "page_cites_source"), citedPg).toBe(true);
       expect(citedPg).not.toMatch(/Seq Scan on pages\b/);
-      const skillPg = postgresPlan(app.db, skills.sql, skills.params, ["remote_recordings_target"])!;
+      const skillPg = (await postgresPlan(app.db, skills.sql, skills.params, ["remote_recordings_target"]))!;
       expect(usesIndex(skillPg, "remote_recordings_target"), skillPg).toBe(true);
       return;
     }
-    const details = sqlitePlan(app.db, query.sql, ...query.params)!.join("\n");
+    const details = (await sqlitePlan(app.db, query.sql, ...query.params))!.join("\n");
     expect(details).toMatch(/SEARCH sources USING INDEX sources_uri \(uri=\?\)/);
     expect(details).toMatch(/SEARCH sources USING (?:COVERING )?INDEX sources_uri_browser \(uri>\? AND uri<\?\)/);
     expect(details).toMatch(/SEARCH sources USING (?:COVERING )?INDEX sources_page_url \(<expr>>\? AND <expr><\?\)/);
@@ -309,10 +310,10 @@ describe("POST /api/browser/context", async () => {
     expect(details).toMatch(/SEARCH p USING INDEX sqlite_autoindex_spaces_1 \(id=\?\)/);
     expect(details).not.toMatch(/SCAN (?:a|d|p)\b/);
     expect(details).not.toMatch(/SCAN sources/);
-    const citedPlan = sqlitePlan(app.db, cited.sql, ...cited.params)!.join("\n");
+    const citedPlan = (await sqlitePlan(app.db, cited.sql, ...cited.params))!.join("\n");
     expect(citedPlan).toMatch(/SEARCH c USING (?:COVERING )?INDEX page_cites_source/);
     expect(citedPlan).not.toMatch(/SCAN p\b/);
-    const skillPlan = sqlitePlan(app.db, skills.sql, ...skills.params)!.join("\n");
+    const skillPlan = (await sqlitePlan(app.db, skills.sql, ...skills.params))!.join("\n");
     expect(skillPlan).toMatch(/SEARCH remote_recordings USING (?:COVERING )?INDEX remote_recordings_target \(target>\? AND target<\?\)/);
     expect(skillPlan).not.toMatch(/SCAN remote_recordings/);
     expect(browserHostRanges("shop.example.com")).toHaveLength(2);

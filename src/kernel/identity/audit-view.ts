@@ -1,3 +1,4 @@
+import { seqMap } from "../../core/seq.ts";
 import { chatName } from "../../loops/chat/owner-now.ts";
 import { currentRules } from "../agent/commands/operation-policy.ts";
 import type { App } from "../../core/app.ts";
@@ -141,33 +142,33 @@ const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null
 
 function names(app: App, viewer: string) {
   const users = new Map<string, string>(), spaces = new Map<string, string | null>(), chats = new Map<string, string>();
-  const user = (id: string) => {
+  const user = async (id: string) => {
     if (id === "omem" || id === "system" || id === "hook" || id === "agent") return id === "agent" ? "助手" : "omem";
     if (id === viewer) return "你";
-    if (!users.has(id)) users.set(id, one(app.db, "select 1 from users where id = ?", id) ? userName(app, id) : id);
+    if (!users.has(id)) users.set(id, await one(app.db, "select 1 from users where id = ?", id) ? await userName(app, id) : id);
     return users.get(id)!;
   };
-  const space = (id: string) => {
-    if (!spaces.has(id)) spaces.set(id, one<{ name: string }>(app.db, "select name from spaces where id = ?", id)?.name ?? null);
+  const space = async (id: string) => {
+    if (!spaces.has(id)) spaces.set(id, (await one<{ name: string }>(app.db, "select name from spaces where id = ?", id))?.name ?? null);
     return spaces.get(id) ?? null;
   };
-  const chat = (id: string) => {
-    if (!chats.has(id)) chats.set(id, chatName(app, id));
+  const chat = async (id: string) => {
+    if (!chats.has(id)) chats.set(id, await chatName(app, id));
     return chats.get(id)!;
   };
   /** A target id as a person reads it: a member, a group, a space; otherwise as recorded. */
-  const target = (raw: string) => {
+  const target = async (raw: string) => {
     if (!raw) return "";
     if (/^o[cu]_\w+$/.test(raw)) return chat(raw);
-    if (one(app.db, "select 1 from users where id = ?", raw)) return user(raw);
+    if (await one(app.db, "select 1 from users where id = ?", raw)) return user(raw);
     // A run by its title: the row links to it (describe sets runId).
-    if (RUN_ID.test(raw)) return truncate(one<{ title: string }>(app.db, "select title from runs where id = ?", raw)?.title || raw, 60);
-    return space(raw) ?? raw;
+    if (RUN_ID.test(raw)) return truncate((await one<{ title: string }>(app.db, "select title from runs where id = ?", raw))?.title || raw, 60);
+    return await space(raw) ?? raw;
   };
   return { user, target };
 }
 
-function describe(app: App, r: Raw, d: Record<string, unknown>, n: ReturnType<typeof names>, rules: Map<string, string>): Pick<AuditRow, "text" | "target" | "result" | "tone" | "rule" | "runId"> {
+async function describe(app: App, r: Raw, d: Record<string, unknown>, n: ReturnType<typeof names>, rules: Map<string, string>): Promise<Pick<AuditRow, "text" | "target" | "result" | "tone" | "rule" | "runId">> {
   const runId = str(d.runId) ?? str(d.run) ?? (RUN_ID.test(r.target) ? r.target : null);
   const op = LABELS[r.action] ? null : /^(command|http|file|tool)\.([a-z]+)$/.exec(r.action);
   if (op) {
@@ -184,10 +185,10 @@ function describe(app: App, r: Raw, d: Record<string, unknown>, n: ReturnType<ty
       runId,
     };
   }
-  const base = { text: auditLabel(r.action), target: n.target(r.target), tone: null as AuditTone | null, rule: null as string | null, runId };
+  const base = { text: auditLabel(r.action), target: await n.target(r.target), tone: null as AuditTone | null, rule: null as string | null, runId };
   switch (r.action) {
     case "operation.approve":
-      return { ...base, target: r.target, tone: "ok", rule: str(d.ruleId) ? rules.get(String(d.ruleId)) ?? null : null, result: str(d.member) ? `给 ${n.user(String(d.member))}` : null };
+      return { ...base, target: r.target, tone: "ok", rule: str(d.ruleId) ? rules.get(String(d.ruleId)) ?? null : null, result: str(d.member) ? `给 ${await n.user(String(d.member))}` : null };
     case "lark.mention-reply":
       return { ...base, text: d.by === "owner" ? "你点了发送：回复找你的人" : "自动回复了找你的人", result: str(d.text) ? truncate(String(d.text), 120) : null };
     case "lark.mention-reply.drop":
@@ -195,16 +196,16 @@ function describe(app: App, r: Raw, d: Record<string, unknown>, n: ReturnType<ty
     case "lark.command-reply":
       return { ...base, tone: d.ok === false ? "danger" : null, result: str(d.problem) ?? (str(d.text) ? truncate(String(d.text), 120) : null) };
     case "lark.watch.reply":
-      return { ...base, target: one<{ name: string }>(app.db, "select name from listen_contexts where id = ?", r.target)?.name ?? r.target, result: d.reply === "auto" ? "以后直接发" : "先给你看" };
+      return { ...base, target: (await one<{ name: string }>(app.db, "select name from listen_contexts where id = ?", r.target))?.name ?? r.target, result: d.reply === "auto" ? "以后直接发" : "先给你看" };
     case "lark.watch.stop":
-      return { ...base, target: one<{ name: string }>(app.db, "select name from listen_contexts where id = ?", r.target)?.name ?? r.target, result: null };
+      return { ...base, target: (await one<{ name: string }>(app.db, "select name from listen_contexts where id = ?", r.target))?.name ?? r.target, result: null };
     case "lark.meeting-answer":
       return { ...base, result: str(d.question) ? truncate(String(d.question), 120) : null };
     case "space.member":
     case "space.remove":
-      return { ...base, result: [str(d.user) ? n.user(String(d.user)) : null, str(d.role)].filter(Boolean).join(" · ") || null };
+      return { ...base, result: [str(d.user) ? await n.user(String(d.user)) : null, str(d.role)].filter(Boolean).join(" · ") || null };
     case "source.give_back":
-      return { ...base, target: str(d.title) ?? base.target, result: `还到 ${n.target(String(d.to))}` };
+      return { ...base, target: str(d.title) ?? base.target, result: `还到 ${await n.target(String(d.to))}` };
     case "user.login-any":
       return { ...base, result: d.on ? "可以用任何绑定的方式登录" : "只能用指定的方式登录" };
     case "connection.add": case "connection.remove": case "connection.feature.on": case "connection.feature.off":
@@ -218,19 +219,19 @@ function describe(app: App, r: Raw, d: Record<string, unknown>, n: ReturnType<ty
   }
 }
 
-export function auditRows(app: App, viewer: string, o: { group?: AuditGroup; before?: number; limit?: number } = {}): { rows: AuditRow[]; more: boolean } {
+export async function auditRows(app: App, viewer: string, o: { group?: AuditGroup; before?: number; limit?: number } = {}): Promise<{ rows: AuditRow[]; more: boolean }> {
   const limit = Math.max(1, Math.min(200, o.limit ?? 50));
   const where = [o.group ? WHERE[o.group] : "1", o.before ? "id < ?" : "1"].join(" and ");
-  const raw = all<Raw>(app.db, `select id, at, actor, action, target, detail from audit_events where ${where} order by id desc limit ?`, ...(o.before ? [o.before] : []), limit + 1);
+  const raw = await all<Raw>(app.db, `select id, at, actor, action, target, detail from audit_events where ${where} order by id desc limit ?`, ...(o.before ? [o.before] : []), limit + 1);
   const n = names(app, viewer);
   // Rule titles as they are now: a rule that was since removed shows nothing.
   const rules = new Map<string, string>();
   try { for (const r of currentRules(app)) rules.set(r.id, r.title || ruleName(r.match)); } catch { /* no rules configured */ }
-  const rows = raw.slice(0, limit).map((r) => {
+  const rows = await seqMap(raw.slice(0, limit), async (r) => {
     const d = json<Record<string, unknown>>(r.detail, {});
     // What a rule decided happened in someone's run, not by their hand; an approval or a refusal is the person's own.
     const byRule = /^(command|http|file|tool)\./.test(r.action) && !(/\.(approve|reject)$/.test(r.action) && d.result !== "策略判定");
-    const who = n.user(r.actor), told = describe(app, r, d, n, rules);
+    const who = await n.user(r.actor), told = await describe(app, r, d, n, rules);
     // Something done to oneself (a login, one's own connection) needs no “to whom”.
     if (told.target === who) told.target = "";
     return { id: r.id, at: r.at, action: r.action, group: groupOf(r.action), actor: byRule && who !== "omem" ? `${who}的运行` : who, ...told, detail: viewer === OWNER ? d : {} };

@@ -17,8 +17,8 @@ import { credentialCommand } from "../../../../src/kernel/agent/credentials/cred
 import { callTool } from "../../../../src/agents/tools.ts";
 import { testApp } from "../../../helpers.ts";
 
-it("示例命令按虚构项目读取权限：没登录和过期输出 JSON，没权限输出纯文字，退出码各不相同", () => {
-  const app = testApp();
+it("示例命令按虚构项目读取权限：没登录和过期输出 JSON，没权限输出纯文字，退出码各不相同", async () => {
+  const app = await testApp();
   const file = resolve("examples/plugins/acmeauth/bin/acme-demo");
   const show = (project: string) => spawnSync(process.execPath, [file, "show", "--project", project], {
     env: { ...process.env, HOME: app.home }, encoding: "utf8",
@@ -38,7 +38,7 @@ it("示例命令按虚构项目读取权限：没登录和过期输出 JSON，�
 });
 
 it.skipIf(process.platform !== "linux")("共享登录目录在本人沙箱关闭时可用，prefer 和 require 在假 ACP 启动前拒绝", async () => {
-  const app = testApp();
+  const app = await testApp();
   const home = mkdtempSync(join(tmpdir(), "backend-login-")), bin = join(home, "bin");
   const rel = ".shared", cwd = join(app.home, "workspace");
   for (const dir of [bin, join(home, rel), cwd]) mkdirSync(dir, { recursive: true });
@@ -50,22 +50,22 @@ it.skipIf(process.platform !== "linux")("共享登录目录在本人沙箱关闭
     args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "peer-gate" }, account: { owns: [rel], dirs: [rel] } });
   app.config.agents.profiles = [profile];
   app.config.agents.ownSandbox.mode = "off";
-  const unregister = registerCredential("fixture", { id: "demo", name: "示例登录",
+  const unregister = await registerCredential("fixture", { id: "demo", name: "示例登录",
     provides: { backends: [profile.id], commands: [{ name: "acme", state: [rel] }] }, async login() { return { user: "sample" }; },
   }, undefined, app);
   try {
     const isolation = (backend = profile) => ownRun(app, backend, cwd, false);
-    expect(isolation().box).toBeUndefined();
-    const handle = await openAcp(profile, { cwd, ownSandbox: isolation().box });
+    expect((await isolation()).box).toBeUndefined();
+    const handle = await openAcp(profile, { cwd, ownSandbox: (await isolation()).box });
     try { expect(JSON.parse((await handle.prompt("检查登录", () => {})).text).status).toBe(0); }
     finally { handle.close(); await handle.stopped; }
     for (const mode of ["prefer", "require"] as const) {
       app.config.agents.ownSandbox.mode = mode;
       for (const ok of [true, false]) {
         setSandboxSupportForTests({ ok, reason: "测试用沙箱" });
-        expect(isolation).toThrow(/后端 demo.*与命令 acme.*~\/\.shared.*分开目录/);
+        await expect(isolation).rejects.toThrow(/后端 demo.*与命令 acme.*~\/\.shared.*分开目录/);
         const alias = { ...profile, id: "alternate", source: profile.id, account: undefined };
-        expect(() => isolation(alias)).toThrow(/后端 alternate.*与命令 acme.*分开目录/);
+        await expect(() => isolation(alias)).rejects.toThrow(/后端 alternate.*与命令 acme.*分开目录/);
       }
     }
   } finally {
@@ -76,13 +76,13 @@ it.skipIf(process.platform !== "linux")("共享登录目录在本人沙箱关闭
 
 // 成员登录要按 POSIX 路径核对账号目录（见 credentials.test.ts 的说明），Windows 上跳过。
 it.skipIf(process.platform === "win32")("示例插件一次登录供给命令行与后端，借用沙箱只挂本凭据的状态", async () => {
-  const app = testApp(), support = sandboxSupport();
+  const app = await testApp(), support = sandboxSupport();
   setSandboxSupportForTests(support.ok ? support : { ok: true, bwrap: "bwrap" });
   try {
     const dir = join(app.home, "plugins/acmeauth");
     cpSync(resolve("examples/plugins/acmeauth"), dir, { recursive: true });
-    createUser(app, { id: "ann", name: "成员 A" });
-    createUser(app, { id: "bob", name: "成员 B" });
+    await createUser(app, { id: "ann", name: "成员 A" });
+    await createUser(app, { id: "bob", name: "成员 B" });
     await loadPlugins(app, [{ dir: join(app.home, "plugins"), source: "data" }]);
     await trustPlugin(app, "acmeauth", "inprocess");
     const kind = "acmeauth:demo";
@@ -96,10 +96,10 @@ it.skipIf(process.platform === "win32")("示例插件一次登录供给命令行
     expect(await outcome({ ...call, output: "用法：…", reported: { kind: "denied", why: "?" } }, {} as never)).toMatchObject({ reason: "failed" });
     const asked = await callTool({ app, runId: null, spaceId: "personal-bob", spaces: ["personal-bob"], tools: null, actor: "agent", userId: "bob" }, "acmeauth_request_access", { project: "other" });
     expect(asked.text).toContain("已用 bob 的账号申请项目 other");
-    setCredentialSharing(app, "owner", kind, { scope: "self" });
-    setCredentialSharing(app, "bob", kind, { scope: "all" });
+    await setCredentialSharing(app, "owner", kind, { scope: "self" });
+    await setCredentialSharing(app, "bob", kind, { scope: "all" });
     const entry = accountEntry(app, kind)!;
-    const account = accountOf(withAccount(app, "ann", catalogProfile(entry)))!;
+    const account = accountOf(await withAccount(app, "ann", catalogProfile(entry)))!;
     const bin = resolve("examples/plugins/acmeauth/bin");
     expect(JSON.parse(execFileSync(process.execPath, [join(bin, "acme-demo"), "whoami"], { env: { ...process.env, HOME: account.home }, encoding: "utf8" }))).toEqual({ user: "bob" });
     const cwd = join(app.home, "workspaces/example");
@@ -124,21 +124,21 @@ it.skipIf(process.platform === "win32")("示例插件一次登录供给命令行
 });
 
 it.skipIf(!sandboxSupport().ok)("借用沙箱可在私有目录创建临时文件和套接字，持有人的其他文件不可见", async () => {
-  const app = testApp();
+  const app = await testApp();
   const profile = agentProfileSchema.parse({ id: "echo", transport: "acp", command: process.execPath, account: {
     env: { TMPDIR: "{home}/.tmp", XDG_RUNTIME_DIR: "{home}/.run" }, dirs: [".tmp", ".run", ".login/cache"], owns: [".login"],
   } });
   app.config.agents.profiles = [profile];
-  const unregister = registerCredential("example", { id: "login", name: "示例登录", provides: { backends: ["echo"] },
+  const unregister = await registerCredential("example", { id: "login", name: "示例登录", provides: { backends: ["echo"] },
     async login(ctx) { return { user: ctx.userId }; },
   }, () => ({}), app);
   try {
-    createUser(app, { id: "ann", name: "成员 A" });
-    createUser(app, { id: "bob", name: "成员 B" });
+    await createUser(app, { id: "ann", name: "成员 A" });
+    await createUser(app, { id: "bob", name: "成员 B" });
     await startCredentialLogin(app, "bob", "example:login");
-    setCredentialSharing(app, "owner", "example:login", { scope: "self" });
-    setCredentialSharing(app, "bob", "example:login", { scope: "all" });
-    const acct = accountOf(withAccount(app, "ann", profile))!;
+    await setCredentialSharing(app, "owner", "example:login", { scope: "self" });
+    await setCredentialSharing(app, "bob", "example:login", { scope: "all" });
+    const acct = accountOf(await withAccount(app, "ann", profile))!;
     for (const dir of ["", ".tmp", ".run"]) writeFileSync(join(acct.home, dir, "private.txt"), "private");
     writeFileSync(join(acct.home, ".login/cache/session"), "shared");
     const cwd = join(app.home, "workspace");

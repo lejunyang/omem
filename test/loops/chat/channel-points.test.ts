@@ -27,8 +27,8 @@ it("飞书助手处理者随模块关闭消失，重新打开恢复同一处理�
   expect(assistantChannels()).toEqual([channel]);
 });
 
-it("飞书助手处理者提供主应用和额外助手配置，并经同一入口保存", () => {
-  const app = testApp();
+it("飞书助手处理者提供主应用和额外助手配置，并经同一入口保存", async () => {
+  const app = await testApp();
   try {
     testLarkConfig(app).enabled = true;
     testLarkConfig(app).appId = "cli_main";
@@ -37,13 +37,13 @@ it("飞书助手处理者提供主应用和额外助手配置，并经同一入�
     expect(channel.enabled(app)).toBe(true);
     expect(channel.main(app)).toEqual({ appId: "cli_main", enabled: true });
     expect(channel.bindings(app)).toEqual(testLarkConfig(app).bots);
-    channel.saveBindings(app, [{ id: "writing", appId: "cli_writing", agent: "assistant", enabled: false }]);
+    await channel.saveBindings(app, [{ id: "writing", appId: "cli_writing", agent: "assistant", enabled: false }]);
     expect(testLarkConfig(app).bots).toEqual([{ id: "writing", appId: "cli_writing", agent: "assistant", enabled: false }]);
   } finally { app.db.close(); }
 });
 
-it("botInfo 和 saveSecret 使用现有机器人表和密钥存储", () => {
-  const app = testApp();
+it("botInfo 和 saveSecret 使用现有机器人表和密钥存储", async () => {
+  const app = await testApp();
   try {
     const channel = assistantChannel("lark")!;
     setLarkBotClient("project", {}, "ou_bot", "项目 A 助手");
@@ -78,7 +78,7 @@ it("registerBot 使用现有设备流，保留扫码、状态和取消参数", a
 });
 
 it("startBot 原样传入应用和机器人引用，启动步骤用桩避免真实连接", async () => {
-  const app = testApp();
+  const app = await testApp();
   try {
     await assistantChannel("lark")!.startBot(app, "project");
     expect(start).toHaveBeenCalledExactlyOnceWith(app, "project");

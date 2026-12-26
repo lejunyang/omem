@@ -1,3 +1,4 @@
+import { seqFilter } from "../../../core/seq.ts";
 import { uptime } from "node:os";
 import type { App } from "../../../core/app.ts";
 import { all, one, run, setKv, withinTx } from "../../../core/db.ts";
@@ -27,14 +28,14 @@ const CAUSE_TEXT: Record<Exclude<RestartCause, "planned">, string> = {
   crash: "程序出错退出", reboot: "机器重启或断电", killed: "进程被强制结束，没有留下报错（常见的是内存不足）",
 };
 
-const session = (app: App) => json<Session | null>(one<{ value: string }>(app.db, "select value from kv where key = ?", KEY)?.value, null);
+const session = async (app: App) => json<Session | null>((await one<{ value: string }>(app.db, "select value from kv where key = ?", KEY))?.value, null);
 const save = (app: App, s: Session) => setKv(app.db, KEY, JSON.stringify(s));
 
 /** First thing when asked to stop: what is cut off after this was meant to end. */
-export function noteServiceStopping(app: App) {
-  withinTx(app.db, () => {
-    const s = session(app);
-    if (s) save(app, { ...s, stoppingAt: new Date().toISOString() });
+export async function noteServiceStopping(app: App) {
+  await withinTx(app.db, async () => {
+    const s = await session(app);
+    if (s) await save(app, { ...s, stoppingAt: new Date().toISOString() });
   });
 }
 
@@ -42,45 +43,45 @@ const crashSince = (app: App, since: string) => one<{ message: string; at: strin
   "select message, last_at at from incidents where area = 'host' and code in ('uncaught','unhandled-rejection') and last_at >= ? order by last_at desc limit 1", since);
 
 /** What the previous service ended with; null when there was none on record. */
-export function endOfLastService(app: App, now: number, machineUpMs = uptime() * 1000): { cause: RestartCause; at: string; reason: string } | null {
-  const last = session(app);
+export async function endOfLastService(app: App, now: number, machineUpMs = uptime() * 1000): Promise<{ cause: RestartCause; at: string; reason: string } | null> {
+  const last = await session(app);
   if (!last) return null;
   if (last.stoppingAt) return { cause: "planned", at: last.stoppingAt, reason: "" };
-  const crash = crashSince(app, last.startedAt);
+  const crash = await crashSince(app, last.startedAt);
   if (crash) return { cause: "crash", at: crash.at, reason: crash.message };
   return { cause: now - machineUpMs > Date.parse(last.aliveAt) ? "reboot" : "killed", at: last.aliveAt, reason: "" };
 }
 
 /** Runs the end of the last service cut off, which this one queued again (runs.ts markRestarted). */
-const cutOff = (app: App, since: string) => all<{ id: string; title: string; kind: string; input: string }>(app.db,
-  "select id, title, kind, input from runs where status in ('queued','running') order by kind not in ('ask','front'), created_at")
+const cutOff = async (app: App, since: string) => (await all<{ id: string; title: string; kind: string; input: string }>(app.db,
+  "select id, title, kind, input from runs where status in ('queued','running') order by kind not in ('ask','front'), created_at"))
   .filter(r => (json<{ restarted?: { at?: string } }>(r.input, {}).restarted?.at ?? "") >= since);
 
 const lasted = (ms: number) => ms < 90_000 ? `${Math.max(1, Math.round(ms / 1000))} 秒` : `${Math.round(ms / 60_000)} 分钟`;
 
 /** Unplanned restarts since `days` ago, counted from the daily points. */
-export function unplannedRestarts(app: App, days: number, now = Date.now()): number {
-  return one<{ n: number }>(app.db, `select coalesce(sum(value), 0) n from metric_points where metric_id = 'omem.health.restarts' and length(at) = 10
-    and at >= ? and dims <> ?`, new Date(now - (days - 1) * 86400_000).toLocaleDateString("en-CA", { timeZone: app.config.timezone || "Asia/Shanghai" }), dimsKey({ m: "planned" }))!.n;
+export async function unplannedRestarts(app: App, days: number, now = Date.now()): Promise<number> {
+  return (await one<{ n: number }>(app.db, `select coalesce(sum(value), 0) n from metric_points where metric_id = 'omem.health.restarts' and length(at) = 10
+    and at >= ? and dims <> ?`, new Date(now - (days - 1) * 86400_000).toLocaleDateString("en-CA", { timeZone: app.config.timezone || "Asia/Shanghai" }), dimsKey({ m: "planned" })))!.n;
 }
 
 /** Once the service is up: `bootAt` is when its process began, so what it queued again can be told from older runs. */
-export function noteServiceStarted(app: App, bootAt: number, machineUpMs?: number) {
+export async function noteServiceStarted(app: App, bootAt: number, machineUpMs?: number) {
   const now = Date.now();
-  const end = endOfLastService(app, bootAt, machineUpMs);
-  save(app, { startedAt: new Date(bootAt).toISOString(), aliveAt: new Date(now).toISOString() });
+  const end = await endOfLastService(app, bootAt, machineUpMs);
+  await save(app, { startedAt: new Date(bootAt).toISOString(), aliveAt: new Date(now).toISOString() });
   if (!end) return null;
-  ensureHealthMetrics(app);
-  addPoints(app, now, [{ metric: "omem.health.restarts", dims: { m: end.cause }, value: 1 }]);
+  await ensureHealthMetrics(app);
+  await addPoints(app, now, [{ metric: "omem.health.restarts", dims: { m: end.cause }, value: 1 }]);
   if (end.cause === "planned") return end;
   const cause = CAUSE_TEXT[end.cause];
-  if (end.cause !== "crash") recordIncident(app, { area: "host", code: end.cause, severity: "fatal", message: cause, fingerprint: end.cause });
-  const runs = cutOff(app, new Date(bootAt).toISOString());
+  if (end.cause !== "crash") await recordIncident(app, { area: "host", code: end.cause, severity: "fatal", message: cause, fingerprint: end.cause });
+  const runs = await cutOff(app, new Date(bootAt).toISOString());
   const answers = runs.filter(r => r.kind === "ask" || r.kind === "front").length;
-  const week = unplannedRestarts(app, 7, now);
+  const week = await unplannedRestarts(app, 7, now);
   // Counted whole; named only where the reader may see the run.
-  const reader = hostAccount(app).userId, named = runs.filter(r => canReadRun(app, reader, r.id));
-  notifyHostRecurring(app, "service-restart", {
+  const reader = (await hostAccount(app)).userId, named = await seqFilter(runs, r => canReadRun(app, reader, r.id));
+  await notifyHostRecurring(app, "service-restart", {
     title: end.cause === "reboot" ? "机器重启过，omem 已恢复" : "omem 服务异常退出，已自动重启",
     body: [
       `${localStamp(end.at, app.config.timezone, { short: true })} 停下，${lasted(now - Date.parse(end.at))}后恢复。`,
@@ -95,18 +96,18 @@ export function noteServiceStarted(app: App, bootAt: number, machineUpMs?: numbe
 
 /** Keeps "still alive" on record, so an end that left no error can be dated. */
 export function keepServiceAlive(app: App) {
-  const timer = setInterval(() => inBackground("记录服务在运行", () => {
-    const s = session(app);
-    if (s && !s.stoppingAt) save(app, { ...s, aliveAt: new Date().toISOString() });
+  const timer = setInterval(() => inBackground("记录服务在运行", async () => {
+    const s = await session(app);
+    if (s && !s.stoppingAt) await save(app, { ...s, aliveAt: new Date().toISOString() });
   }), ALIVE_MS);
   timer.unref();
   app.events.once("close", () => clearInterval(timer));
 }
 
 /** For the health page and `omem service status`: how often in two weeks, and the last time. */
-export function restartSummary(app: App, now = Date.now()) {
-  const last = one<{ code: string; message: string; at: string }>(app.db,
+export async function restartSummary(app: App, now = Date.now()) {
+  const last = await one<{ code: string; message: string; at: string }>(app.db,
     "select code, message, last_at at from incidents where area = 'host' and code in ('uncaught','unhandled-rejection','killed','reboot') and last_at >= ? order by last_at desc limit 1",
     new Date(now - 14 * 86400_000).toISOString());
-  return { days14: unplannedRestarts(app, 14, now), last: last ? { at: last.at, reason: last.message } : null };
+  return { days14: await unplannedRestarts(app, 14, now), last: last ? { at: last.at, reason: last.message } : null };
 }

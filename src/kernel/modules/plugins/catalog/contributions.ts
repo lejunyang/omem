@@ -1,3 +1,4 @@
+import { seqMap } from "../../../../core/seq.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import YAML from "yaml";
@@ -28,13 +29,13 @@ export const pluginMcpSchema = z.object({
   .refine((s) => s.url ? !s.env.length : !s.headers.length, "命令用 env，网址用 headers");
 
 /** Reserved host state survives plugin removal and cannot be changed through plugin_query/put. */
-function imported(app: App, id: string, key: "rules" | "flows" | "answers" = "rules"): Record<string, string> {
-  const row = one<{ data: string }>(app.db, "select data from plugin_records where id = ?", `${id}:owner:_setup:${key}`);
+async function imported(app: App, id: string, key: "rules" | "flows" | "answers" = "rules"): Promise<Record<string, string>> {
+  const row = await one<{ data: string }>(app.db, "select data from plugin_records where id = ?", `${id}:owner:_setup:${key}`);
   return row ? JSON.parse(row.data) : {};
 }
-function remember(app: App, p: LoadedPlugin, names: Record<string, string>, key: "rules" | "flows" | "answers" = "rules") {
+async function remember(app: App, p: LoadedPlugin, names: Record<string, string>, key: "rules" | "flows" | "answers" = "rules") {
   const at = now(), id = p.manifest.id;
-  run(app.db, `insert into plugin_records(id,plugin,user_id,space_id,collection,key,data,created_at,updated_at)
+  await run(app.db, `insert into plugin_records(id,plugin,user_id,space_id,collection,key,data,created_at,updated_at)
     values(?,?,?,'personal','_setup',?,?,?,?) on conflict(id) do update set data=excluded.data,updated_at=excluded.updated_at`,
     `${id}:owner:_setup:${key}`, id, OWNER, key, JSON.stringify(names), at, at);
 }
@@ -47,9 +48,9 @@ const flowErrors = new Map<string, Record<string, string>>();
  * ones. A flow naming an object kind that is not there yet (its plugin off) is not added and is tried
  * again when a plugin is turned on; one the owner deleted later is not brought back.
  */
-export function seedFlows(app: App, p: LoadedPlugin) {
+export async function seedFlows(app: App, p: LoadedPlugin) {
   if (!p.enabled || !p.manifest.flows.length) return;
-  const done = imported(app, p.manifest.id, "flows");
+  const done = await imported(app, p.manifest.id, "flows");
   const errors: Record<string, string> = {};
   for (const file of p.manifest.flows) {
     if (Object.hasOwn(done, file)) continue;
@@ -63,7 +64,7 @@ export function seedFlows(app: App, p: LoadedPlugin) {
         if (typeof v === "string" && p.manifest.agents.includes(v)) doc.setIn(path, `${p.manifest.id}-${v}`);
       }
       done[file] = addFlowIfMissing(app, doc.toString(), file, `plugin ${p.manifest.id}`) ? "added" : "kept";
-      remember(app, p, done, "flows");
+      await remember(app, p, done, "flows");
     } catch (e) {
       errors[file] = (e as Error).message;
       console.warn(`[omem] 插件 ${p.manifest.id} 的流程 ${file} 没有加入：${errors[file]}`);
@@ -78,17 +79,17 @@ const answerErrors = new Map<string, Record<string, string>>();
  * 场景包带来的 `answers/<种类>/<id>.md`：每份写进知识库一次，已有同名文件的保留原来的。记下写入内容的摘要，
  * 卸载时只拿掉没改过的；本人删掉的不再补回来。
  */
-function seedAnswers(app: App, p: LoadedPlugin) {
+async function seedAnswers(app: App, p: LoadedPlugin) {
   const files = packAnswerFiles(p.dir);
   if (!files.length) return;
-  const done = imported(app, p.manifest.id, "answers");
+  const done = await imported(app, p.manifest.id, "answers");
   const errors: Record<string, string> = {};
   for (const f of files) {
     const key = `${f.kind}/${f.id}`;
     if (Object.hasOwn(done, key)) continue;
     try {
       done[key] = addAnswer(app, f.kind, f.id, f.raw, `plugin ${p.manifest.id}`) ? sha256(f.raw) : "kept";
-      remember(app, p, done, "answers");
+      await remember(app, p, done, "answers");
     } catch (e) {
       errors[key] = (e as Error).message;
       console.warn(`[omem] 插件 ${p.manifest.id} 的回答方式 ${key} 没有加入：${errors[key]}`);
@@ -98,17 +99,17 @@ function seedAnswers(app: App, p: LoadedPlugin) {
 }
 
 /** 卸载场景包：它写进知识库、之后没改过的回答方式一起拿掉。 */
-export function removeSeededAnswers(app: App, plugin: string) {
-  for (const [key, mark] of Object.entries(imported(app, plugin, "answers"))) {
+export async function removeSeededAnswers(app: App, plugin: string) {
+  for (const [key, mark] of Object.entries(await imported(app, plugin, "answers"))) {
     const [kind, id] = key.split("/") as [AnswerKind, string];
     const raw = libraryAnswer(app, kind, id);
     if (raw !== null && sha256(raw) === mark) deleteAnswer(app, kind, id);
   }
-  run(app.db, "delete from plugin_records where id = ?", `${plugin}:owner:_setup:answers`);
+  await run(app.db, "delete from plugin_records where id = ?", `${plugin}:owner:_setup:answers`);
 }
 
-function broughtAnswers(app: App, p: LoadedPlugin) {
-  const done = imported(app, p.manifest.id, "answers");
+async function broughtAnswers(app: App, p: LoadedPlugin) {
+  const done = await imported(app, p.manifest.id, "answers");
   return packAnswerFiles(p.dir).map(({ kind, id }) => {
     const key = `${kind}/${id}`, mark = done[key], error = answerErrors.get(p.manifest.id)?.[key] ?? null;
     const status = error ? "failed" : !mark ? "pending" : mark === "kept" ? "kept" : libraryAnswer(app, kind, id) !== null ? "added" : "deleted";
@@ -124,19 +125,19 @@ type ParsedRule = ReturnType<ExtensionPoints["taskRuleSeeds"]["parse"]>;
  * space unknown here exist only where the rule was made and are dropped too; a scheduled rule that
  * replied into that conversation only tells the owner until they pick one.
  */
-export function portableRule(r: ParsedRule, spaceKnown: (id: string) => boolean): ParsedRule {
+export async function portableRule(r: ParsedRule, spaceKnown: (id: string) => boolean | Promise<boolean>): Promise<ParsedRule> {
   const stop = r.actions.find((a) => a.type === "script" || a.type === "forward");
   if (stop) throw new HttpError(400, stop.type === "script" ? "带脚本的规则不随场景包走：脚本只能由本人在规则页保存" : "带转发的规则不随场景包走：转发到哪里要本人在规则页选");
-  const keep = (id?: string) => (id && spaceKnown(id) ? id : undefined);
+  const keep = async (id?: string) => (id && await spaceKnown(id) ? id : undefined);
   const scheduled = r.trigger.event === "schedule";
   return {
     ...r,
     enabled: false,
-    spaceId: keep(r.spaceId),
+    spaceId: await keep(r.spaceId),
     conversationId: undefined,
-    actions: r.actions.map((a) => {
+    actions: await seqMap(r.actions, async (a) => {
       if (a.type !== "agent") return a;
-      const b = { ...a, space: keep(a.space) };
+      const b = { ...a, space: await keep(a.space) };
       delete b.ai;
       delete b.fullAccess;
       if (scheduled && (b.reply === "auto" || b.reply === "draft")) b.reply = "none";
@@ -150,25 +151,25 @@ export function portableRule(r: ParsedRule, spaceKnown: (id: string) => boolean)
 const refused = new Map<string, Record<string, string>>();
 
 /** Only enabled plugins contribute; rules stay disabled and commands wait for trust. */
-export function seedContributions(app: App, p: LoadedPlugin) {
+export async function seedContributions(app: App, p: LoadedPlugin) {
   if (!p.enabled) return;
-  const names = imported(app, p.manifest.id);
+  const names = await imported(app, p.manifest.id);
   const errors: Record<string, string> = {};
   // 规则可以选包里自带的模板，存规则时要查得到它。
-  seedAnswers(app, p);
+  await seedAnswers(app, p);
   for (const seed of extensions("taskRuleSeeds")) for (const file of p.manifest.rules) {
     if (Object.hasOwn(names, file)) continue;
     try {
       const raw = YAML.parse(readFileSync(join(p.dir, "rules", `${file}.yaml`), "utf8"));
-      const input = portableRule(seed.parse({ ...raw, enabled: false }), (id) => !!findSpace(app, id));
+      const input = await portableRule(seed.parse({ ...raw, enabled: false }), async (id) => !!await findSpace(app, id));
       input.actions = input.actions.map((a) => {
         if ((a.type === "agent" || a.type === "watch" || a.type === "meeting-bot") && a.spec && p.manifest.agents.includes(a.spec)) return { ...a, spec: `${p.manifest.id}-${a.spec}` };
         return a;
       });
-      tx(app.db, () => {
-        const rule = saveRule(app, input, "user", OWNER, { origin: { plugin: p.manifest.id, name: p.manifest.name, file } });
+      await tx(app.db, async () => {
+        const rule = await saveRule(app, input, "user", OWNER, { origin: { plugin: p.manifest.id, name: p.manifest.name, file } });
         names[file] = rule.id;
-        remember(app, p, names);
+        await remember(app, p, names);
       }, { mode: "deferred" });
     } catch (e) {
       // One rule that cannot come in does not keep the plugin (or its other rules) out.
@@ -178,19 +179,19 @@ export function seedContributions(app: App, p: LoadedPlugin) {
     }
   }
   refused.set(p.manifest.id, errors);
-  seedFlows(app, p);
+  await seedFlows(app, p);
   for (const [short, s] of Object.entries(p.manifest.mcp)) {
     const name = `${p.manifest.id}-${short}`;
     if (app.config.mcp.servers[name] || (s.command && p.trust !== "trusted" && p.trust !== "builtin")) continue;
-    saveMcpServer(app, name, { description: s.description, readOnly: s.readOnly, command: s.command, args: s.args, url: s.url,
+    await saveMcpServer(app, name, { description: s.description, readOnly: s.readOnly, command: s.command, args: s.args, url: s.url,
       secrets: Object.fromEntries((s.url ? s.headers : s.env).map((key) => [key, null])) });
   }
 }
 
-export function broughtBy(app: App, p: LoadedPlugin) {
-  const rules = listRules(app), servers = listMcpServers(app), names = imported(app, p.manifest.id), flows = imported(app, p.manifest.id, "flows");
+export async function broughtBy(app: App, p: LoadedPlugin) {
+  const rules = await listRules(app), servers = listMcpServers(app), names = await imported(app, p.manifest.id), flows = await imported(app, p.manifest.id, "flows");
   return {
-    answers: broughtAnswers(app, p),
+    answers: await broughtAnswers(app, p),
     outlines: packOutlineSets(p.dir).map((set) => ({ name: set.name, errors: checkPackOutlines(set) })),
     // added: put into the flows by this plugin; kept: the owner already had one of that id; error: not added yet, and why.
     flows: p.manifest.flows.map((file) => ({ id: file, added: flows[file] === "added", kept: flows[file] === "kept", exists: flowExists(app, file), error: flowErrors.get(p.manifest.id)?.[file] ?? null })),

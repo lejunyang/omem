@@ -72,7 +72,7 @@ const acmectl = (args: string[], env = envWith()) => (win ? exec(`acmectl ${args
 async function pendingAsk(command: string, timeoutMs = 10_000) {
   const until = Date.now() + timeoutMs;
   while (Date.now() < until) {
-    const a = listAsks(app, { status: "pending" }).find((x) => x.handler === "command-gate" && x.question.includes(command));
+    const a = (await listAsks(app, { status: "pending" })).find((x) => x.handler === "command-gate" && x.question.includes(command));
     if (a) return a;
     await new Promise((r) => setTimeout(r, 50));
   }
@@ -80,7 +80,7 @@ async function pendingAsk(command: string, timeoutMs = 10_000) {
 }
 
 beforeAll(async () => {
-  app = testApp();
+  app = await testApp();
   realDir = mkdtempSync(join(tmpdir(), "omem-acme-"));
   if (win) writeFileSync(join(realDir, "acmectl.cmd"), "@echo REAL %*\r\n");
   else {
@@ -88,9 +88,9 @@ beforeAll(async () => {
     chmodSync(join(realDir, "acmectl"), 0o755);
   }
   server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
-  conversationId = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" }).id;
+  conversationId = (await createThread(app, { spaceId: "personal", channel: "web", userId: "owner" })).id;
   runId = `r_${Math.random().toString(36).slice(2, 10)}`;
-  run(app.db, "insert into runs(id,kind,space_id,status,title,input,created_at) values(?,?,?,?,?,?,?)", runId, "ask", "personal", "running", "测试运行", JSON.stringify({ conversationId }), new Date().toISOString());
+  await run(app.db, "insert into runs(id,kind,space_id,status,title,input,created_at) values(?,?,?,?,?,?,?)", runId, "ask", "personal", "running", "测试运行", JSON.stringify({ conversationId }), new Date().toISOString());
   token = issueToolToken({ userId: "owner", runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" });
 });
 afterAll(async () => {
@@ -221,9 +221,9 @@ describe("command rules", () => {
     expect(d.err).toContain("拒绝");
     expect(d.err).toContain("先等发布窗口");
     expect(d.out).not.toContain("REAL");
-    const actions = all<{ action: string }>(app.db, "select action from audit_events where action like 'command.%'").map((x) => x.action);
+    const actions = (await all<{ action: string }>(app.db, "select action from audit_events where action like 'command.%'")).map((x) => x.action);
     expect(actions).toEqual(expect.arrayContaining(["command.ask", "command.approve", "command.allow", "command.reject"]));
-    expect(all(app.db, "select 1 from run_events where run_id = ? and type = 'status' and json_extract(data, '$.commandGate.command') = 'acmectl'", runId).length).toBeGreaterThan(0);
+    expect((await all(app.db, "select 1 from run_events where run_id = ? and type = 'status' and json_extract(data, '$.commandGate.command') = 'acmectl'", runId)).length).toBeGreaterThan(0);
   }, 60_000);
 
   it("tells the wrapper it is working on a call before the approval it waits for", async () => {
@@ -276,9 +276,9 @@ describe("command rules", () => {
     const a = await pendingAsk("acmectl migrate --all");
     await answerAsk(app, a.id, { approved: true, by: "owner" });
     // Woken: a note in its conversation and a turn queued for it.
-    const woke = all<{ text: string }>(app.db, "select text from messages where conversation_id = ? and json_extract(meta, '$.wake') is not null", conversationId);
+    const woke = await all<{ text: string }>(app.db, "select text from messages where conversation_id = ? and json_extract(meta, '$.wake') is not null", conversationId);
     expect(woke.some((m) => m.text.includes("已批准命令") && m.text.includes("acmectl migrate --all"))).toBe(true);
-    expect(all(app.db, "select 1 from runs where kind = 'ask' and json_extract(input, '$.conversationId') = ? and json_extract(input, '$.wake') = 1", conversationId).length).toBe(1);
+    expect((await all(app.db, "select 1 from runs where kind = 'ask' and json_extract(input, '$.conversationId') = ? and json_extract(input, '$.wake') = 1", conversationId)).length).toBe(1);
     // The same command again (same conversation): through, once.
     const again = await acmectl(["migrate", "--all"]);
     expect(again.out).toContain("REAL migrate --all");
@@ -337,7 +337,7 @@ describe("command rules", () => {
     // Scripts run as .mjs.
     const code = `import { execFileSync } from "node:child_process";\nexecFileSync(${win ? `"acmectl drop users", { stdio: "inherit", shell: true }` : `"acmectl", ["drop", "users"], { stdio: "inherit" }`});`;
     const input = { ruleId: "rule_x", ruleName: "测试", runtime: "node", code, timeoutSec: 30, event: { type: "schedule" }, approval: { by: "none", status: "none" } };
-    const r = createRun(app, { userId: "owner", kind: "rule-script", spaceId: "personal", title: "t", input });
+    const r = await createRun(app, { userId: "owner", kind: "rule-script", spaceId: "personal", title: "t", input });
     // The script's own PATH does not have the fake command's directory: put it there for this test.
     const before = process.env[pathKey];
     process.env[pathKey] = [realDir, before].join(delimiter);
@@ -346,7 +346,7 @@ describe("command rules", () => {
     } finally {
       process.env[pathKey] = before;
     }
-    expect(all(app.db, "select 1 from audit_events where action = 'command.deny' and json_extract(detail, '$.runId') = ?", r.id).length).toBe(1);
+    expect((await all(app.db, "select 1 from audit_events where action = 'command.deny' and json_extract(detail, '$.runId') = ?", r.id)).length).toBe(1);
   }, 30_000);
 
   it("boundary: calling the real command by its absolute path is not intercepted", async () => {

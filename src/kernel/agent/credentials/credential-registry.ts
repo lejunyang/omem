@@ -17,9 +17,9 @@ const registry = new Map<string, CredentialMethod>();
 export type CredentialMethod = Omit<CredentialDef, "provides"> & {
   plugin: string; kind: string;
   provides: { backends: string[]; commands: CredentialCommand[]; downloads?: CredentialDownload[] };
-  settings(): Record<string, string | number | boolean | string[]>;
+  settings(): Record<string, string | number | boolean | string[]> | Promise<Record<string, string | number | boolean | string[]>>;
   /** One person's own values of the plugin's settings (plugin settings are kept per person). */
-  userSettings(userId: string): Record<string, string | number | boolean | string[]>;
+  userSettings(userId: string): Record<string, string | number | boolean | string[]> | Promise<Record<string, string | number | boolean | string[]>>;
   signal: AbortSignal;
 };
 const match = z.object({ subcommand: z.array(z.string().min(1)).min(1).optional(),
@@ -166,7 +166,7 @@ setBackendStateCheck(checkBackendCommandState);
 export const defaultSharingScope = (id: string) => id === OWNER ? "all" : "self";
 
 type Values = Record<string, string | number | boolean | string[]>;
-export function registerCredential(plugin: string, def: CredentialDef, settings = () => ({} as Values), app?: App, userSettings: (userId: string) => Values = (userId) => (userId === OWNER ? settings() : {})) {
+export async function registerCredential(plugin: string, def: CredentialDef, settings: () => Values | Promise<Values> = () => ({}), app?: App, userSettings: (userId: string) => Values | Promise<Values> = async (userId) => (userId === OWNER ? await settings() : {})) {
   if (!ID.test(def.id) || !def.name?.trim() || typeof def.login !== "function") throw new Error("凭据需要有效的 id、name 和 login");
   for (const name of ["ownerLogin", "refresh", "check", "logout", "provide", "precheck"] as const)
     if (def[name] !== undefined && typeof def[name] !== "function") throw new Error(`凭据 ${name} 需要回调函数`);
@@ -199,11 +199,11 @@ export function registerCredential(plugin: string, def: CredentialDef, settings 
   const m = { ...def, provides, kind, plugin, settings, userSettings, signal: lifetime.signal };
   if (app) {
     declaredPaths(app, m.provides.commands);
-    run(app.db, "insert into credential_kinds(kind,plugin,declaration) values(?,?,?) on conflict(kind) do update set declaration=excluded.declaration",
+    await run(app.db, "insert into credential_kinds(kind,plugin,declaration) values(?,?,?) on conflict(kind) do update set declaration=excluded.declaration",
       kind, plugin, JSON.stringify({ id: def.id, name: def.name, describe: def.describe, required: !!def.required, provides }));
-    run(app.db, "delete from kv where key=?", RETIRED + plugin);
+    await run(app.db, "delete from kv where key=?", RETIRED + plugin);
     // Registered again (new code, trust given again): the owner's last check is stale, check on the next tick.
-    run(app.db, `insert into credential_holds(user_id,kind,sharing) values(?,?,?)
+    await run(app.db, `insert into credential_holds(user_id,kind,sharing) values(?,?,?)
       on conflict(user_id,kind) do update set check_day=''`, OWNER, kind, JSON.stringify({ scope: defaultSharingScope(OWNER), members: [] }));
   }
   registry.set(kind, m);
@@ -216,9 +216,9 @@ const RETIRED = "credential-retired:";
  * The owner removed a plugin (uninstalled it or dropped its link): the login paths its credentials
  * declared before stop being held hidden. Registering one of its credentials again takes this back.
  */
-export function retireCredentialPlugin(app: App, plugin: string) {
-  run(app.db, "delete from kv where key=?", RETIRED + plugin);
-  run(app.db, "insert into kv(key,value) values(?,?)", RETIRED + plugin, new Date().toISOString());
+export async function retireCredentialPlugin(app: App, plugin: string) {
+  await run(app.db, "delete from kv where key=?", RETIRED + plugin);
+  await run(app.db, "insert into kv(key,value) values(?,?)", RETIRED + plugin, new Date().toISOString());
 }
 
 /**
@@ -228,10 +228,10 @@ export function retireCredentialPlugin(app: App, plugin: string) {
  * (the gate that lent it is gone with the plugin). Only the login paths are kept; a plugin the owner
  * removed is let go (retireCredentialPlugin).
  */
-export function rememberedCredentialCommands(app: App): CredentialCommand[] {
-  const retired = new Set(all<{ key: string }>(app.db, "select key from kv where key like ?", RETIRED + "%").map(r => r.key.slice(RETIRED.length)));
+export async function rememberedCredentialCommands(app: App): Promise<CredentialCommand[]> {
+  const retired = new Set((await all<{ key: string }>(app.db, "select key from kv where key like ?", RETIRED + "%")).map(r => r.key.slice(RETIRED.length)));
   const out: CredentialCommand[] = [];
-  for (const row of all<{ kind: string; plugin: string; declaration: string }>(app.db, "select kind,plugin,declaration from credential_kinds")) {
+  for (const row of await all<{ kind: string; plugin: string; declaration: string }>(app.db, "select kind,plugin,declaration from credential_kinds")) {
     if (registry.has(row.kind) || retired.has(row.plugin)) continue;
     let commands: unknown;
     try { commands = (JSON.parse(row.declaration) as { provides?: { commands?: unknown } }).provides?.commands; } catch { continue; }

@@ -28,25 +28,25 @@ const GRANT_MS = 30 * 60_000;
 type Ticket = { openId: string; name: string; at: number };
 
 /** Their working grant, if any (one that can add the bot to a doc). */
-export function hasGrant(app: App, openId: string) {
-  const c = findConnection(app, guestUserId(openId), "lark");
+export async function hasGrant(app: App, openId: string) {
+  const c = await findConnection(app, guestUserId(openId), "lark");
   return !!c && c.status === "active" && c.scopes.some((s) => s === ADD_MEMBER || s === "docs:doc" || s === "drive:drive");
 }
 
 /** A link for this person to authorize omem's app as themselves (valid half an hour; the page checks it is them). */
-export function grantLink(app: App, who: { openId: string; name: string }) {
+export async function grantLink(app: App, who: { openId: string; name: string }) {
   const base = (app.config.webUrl || app.baseUrl || "").replace(/\/+$/, "");
   if (!/^https?:\/\//.test(base)) throw new HttpError(400, "没有配置 omem 的网页地址（设置 → 设备 → 网页地址），发不了授权链接");
   // Other kv values are not JSON, and PostgreSQL may test the conditions in either order: read the time only under the key.
-  run(app.db, "delete from kv where key glob 'lark_grant:*' and case when key glob 'lark_grant:*' then cast(json_extract(value, '$.at') as integer) end < ?", Date.now() - GRANT_MS);
+  await run(app.db, "delete from kv where key glob 'lark_grant:*' and case when key glob 'lark_grant:*' then cast(json_extract(value, '$.at') as integer) end < ?", Date.now() - GRANT_MS);
   const ticket = randomBytes(18).toString("base64url");
-  run(app.db, "insert into kv(key,value) values(?,?)", `lark_grant:${ticket}`, JSON.stringify({ openId: who.openId, name: who.name, at: Date.now() } satisfies Ticket));
+  await run(app.db, "insert into kv(key,value) values(?,?)", `lark_grant:${ticket}`, JSON.stringify({ openId: who.openId, name: who.name, at: Date.now() } satisfies Ticket));
   return `${base}/api/auth/lark/grant/${ticket}`;
 }
 
 /** The person a grant link was made for; null when it is unknown or expired. */
-export function readGrant(app: App, ticket: string): Ticket | null {
-  const v = one<{ value: string }>(app.db, "select value from kv where key = ?", `lark_grant:${ticket}`)?.value;
+export async function readGrant(app: App, ticket: string): Promise<Ticket | null> {
+  const v = (await one<{ value: string }>(app.db, "select value from kv where key = ?", `lark_grant:${ticket}`))?.value;
   if (!v) return null;
   const t = JSON.parse(v) as Ticket;
   return Date.now() - t.at > GRANT_MS ? null : t;

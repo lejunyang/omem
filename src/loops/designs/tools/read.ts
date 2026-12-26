@@ -1,3 +1,4 @@
+import { seqMap } from "../../../core/seq.ts";
 import { z } from "zod";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { canRead, writeSpace, space, inScope } from "../../../kernel/tools/scope.ts";
@@ -19,8 +20,8 @@ const def = moduleDef("designs");
 /** A design this run may read (its space in the read scope). */
 export async function readableDesign(ctx: ToolContext, id: string) {
   const { getDesign } = await import("../store.ts");
-  const d = getDesign(ctx.app, id);
-  if (!canRead(ctx, d.spaceId)) throw new HttpError(403, `本次任务不能访问方案 ${id} 所在的空间 ${d.spaceId}`);
+  const d = await getDesign(ctx.app, id);
+  if (!await canRead(ctx, d.spaceId)) throw new HttpError(403, `本次任务不能访问方案 ${id} 所在的空间 ${d.spaceId}`);
   return d;
 }
 
@@ -42,10 +43,10 @@ function registerDesignReviewTools() {
     }),
     handler: async (ctx, a) => {
       const userId = beneficiaryFor(ctx);
-      const execution = toolExecution(ctx, a.execution, userId, policyScope(ctx.app, "design"));
-      const item = a.item_id ? getItem(ctx.app, itemFor(ctx, a.item_id)) : null;
-      const target = writeSpace(ctx, a.space ?? item?.spaceId);
-      const repos = [...new Set((a.repo_spaces ?? []).map((id) => space(ctx, id)))];
+      const execution = await toolExecution(ctx, a.execution, userId, policyScope(ctx.app, "design"));
+      const item = a.item_id ? await getItem(ctx.app, await itemFor(ctx, a.item_id)) : null;
+      const target = await writeSpace(ctx, a.space ?? item?.spaceId);
+      const repos = [...new Set(await seqMap(a.repo_spaces ?? [], (id) => space(ctx, id)))];
       const as = await import("../assess.ts");
       const sources = await as.resolveDesignSources(ctx.app, a.sources, { userId, spaces: ctx.spaces });
       if (a.design_id) await readableDesign(ctx, a.design_id);
@@ -74,21 +75,21 @@ function registerDesignReviewTools() {
     handler: async (ctx, a) => {
       const s = await import("../store.ts");
       const d = await readableDesign(ctx, a.design_id);
-      inScope(ctx, d.spaceId, "方案");
+      await inScope(ctx, d.spaceId, "方案");
       if (d.userId && d.userId !== beneficiaryFor(ctx)) throw new HttpError(403, "只能处理本人的方案");
-      const ownerSaid = ownerAskedThisTurn(ctx);
+      const ownerSaid = await ownerAskedThisTurn(ctx);
       if (a.owner_words && !ownerSaid) throw new HttpError(400, "这一轮没有本人的消息，不能当成本人原话转达；要本人定的先问本人（ask_user）");
       const byOwner = !!a.owner_words;
       if (a.action === "concern") {
         if (!a.concern || !a.state) throw new HttpError(400, "concern 要写 concern（意见 id）和 state");
-        const after = s.setConcernState(ctx.app, d.id, a.concern, { state: a.state, note: a.note, by: byOwner ? "owner" : "assistant" });
+        const after = await s.setConcernState(ctx.app, d.id, a.concern, { state: a.state, note: a.note, by: byOwner ? "owner" : "assistant" });
         const { designLine } = await import("../render.ts");
         return `已把 ${a.concern} 标为 ${a.state}。现在：${designLine(after)}`;
       }
       if (a.action === "answer") {
         if (!a.decision || !a.text?.trim()) throw new HttpError(400, "answer 要写 decision（决定 id）和 text");
         if (!byOwner) throw new HttpError(403, "决定上的问题由本人定：本人回答后用 owner_words=true 转达");
-        s.answerQuestion(ctx.app, d.id, a.decision, a.text);
+        await s.answerQuestion(ctx.app, d.id, a.decision, a.text);
         return `已记下本人对 ${a.decision} 的回答。${d.status === "review" ? "其余问题都答了以后再转达通过。" : ""}`;
       }
       if (!byOwner) {
@@ -96,7 +97,7 @@ function registerDesignReviewTools() {
         if (Object.keys(a.answers ?? {}).length) throw new HttpError(403, "决定上的问题由本人定，不能自己回答");
         if (s.designCounts(d.body).questions) throw new HttpError(403, "方案里有要本人定的问题，要本人确认");
       }
-      const after = s.decideDesign(ctx.app, d.id, { action: a.action, text: a.text, answers: a.answers, by: byOwner ? "owner" : "assistant" });
+      const after = await s.decideDesign(ctx.app, d.id, { action: a.action, text: a.text, answers: a.answers, by: byOwner ? "owner" : "assistant" });
       return a.action === "approve" ? `方案 ${d.id} 已通过（第 ${after.revision} 版）。` : `已把${a.action === "rethink" ? "“换个思路”" : "意见"}记在方案 ${d.id} 上，写方案的会话会按它改一版。`;
     },
   });

@@ -22,14 +22,14 @@ export function registerErasureRoutes(server: FastifyInstance, app: App) {
   /** What the person unticked, by key. */
   const except = z.array(z.string().max(300)).max(5000).optional();
   server.post("/api/erasures/preview", async (req) => { const o = q(z.object({ scope: scopeSchema, except }), req.body); return (await service()).preview(app, who(req), o.scope, o.except); });
-  server.post("/api/erasures", async (req) => settled((await service()).confirm(app, who(req), q(z.object({
+  server.post("/api/erasures", async (req) => settled(await (await service()).confirm(app, who(req), q(z.object({
     scope: scopeSchema, except, reason: z.string().max(500).optional(), now: z.boolean().optional(),
   }), req.body)), who(req)));
   server.get("/api/erasures", async (req) => (await service()).listErasures(app, who(req), q(page, req.query)));
   server.get("/api/erasures/:id", async (req) => (await service()).erasure(app, who(req), id(req)));
   server.post("/api/erasures/:id/undo", async (req) => (await service()).undo(app, who(req), id(req)));
-  server.post("/api/erasures/:id/now", async (req) => settled((await service()).eraseNow(app, who(req), id(req)), who(req)));
+  server.post("/api/erasures/:id/now", async (req) => settled(await (await service()).eraseNow(app, who(req), id(req)), who(req)));
   server.post("/api/erasures/:id/rewrite", async (req) => (await service()).rewriteNow(app, who(req), id(req)));
   server.get("/api/capture-blocks", async (req) => listBlocks(app, who(req), q(page, req.query)));
-  server.delete("/api/capture-blocks/:id", async (req) => { liftBlock(app, who(req), id(req)); return { ok: true }; });
+  server.delete("/api/capture-blocks/:id", async (req) => { await liftBlock(app, who(req), id(req)); return { ok: true }; });
 }

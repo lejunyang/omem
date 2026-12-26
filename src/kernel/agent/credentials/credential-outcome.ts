@@ -1,7 +1,7 @@
 import { credentialReadOnly, describeCall, describedCall, type DescribedOperation } from "../commands/operation-facts.ts";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
-import { run } from "../../../core/db.ts";
+import { run, dbBegun, dbTurn } from "../../../core/db.ts";
 import { COMMAND_FULL_OUTPUT_LIMIT, COMMAND_OUTPUT_LIMIT, now } from "../../../core/util.ts";
 import { commandError, outputFrame, priorMessageDenial, resultFrame, settled } from "./command-error.ts";
 import { applicationUrl, recordAccess } from "./credential-access.ts";
@@ -30,8 +30,8 @@ export function reportable(ctx: ToolContext) {
  * sessions.ts `guestTurn`): it has no command login of its own. A command a credential plugin declares
  * runs on the owner's login only after the owner approves that call (command-gate.ts).
  */
-export function guestCredential(ctx: ToolContext, name: string, args: string[] = []) {
-  if (ctx.commandHomeUser !== null || ctx.actor !== "agent" || !ctx.runId || (ctx.role === "guest" && !operationWho(ctx).guestSpec) || ctx.shadow || (ctx.view && !ctx.view.liveCommands) || ctx.boardAccess ||
+export async function guestCredential(ctx: ToolContext, name: string, args: string[] = []) {
+  if (ctx.commandHomeUser !== null || ctx.actor !== "agent" || !ctx.runId || (ctx.role === "guest" && !(await operationWho(ctx)).guestSpec) || ctx.shadow || (ctx.view && !ctx.view.liveCommands) || ctx.boardAccess ||
       beneficiaryFor(ctx) !== OWNER) return undefined;
   return credentialCommand(name, args);
 }
@@ -259,7 +259,7 @@ export async function pluginOutcome(app: App, entry: NonNullable<ReturnType<type
   reported?: NonNullable<CommandOutcomeCall["reported"]>, description?: DescribedOperation | null) {
   const { method, command } = entry;
   if (!command.outcome) return null;
-  const member = runBeneficiary(app, call.runId);
+  const member = await runBeneficiary(app, call.runId);
   const input = { command: call.command, argv: [...call.args], cwd: call.cwd ?? "", member, runId: call.runId,
     code: call.code, output: call.output, holder: call.holder, ...(reported ? { reported } : {}) };
   const described = description === undefined ? await describeCall(app, entry, input) : description;
@@ -284,13 +284,13 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
   const record = (reason?: OutcomeReason) => rememberExecuted(runId, { holder: user, command: req.command, args: req.args, cwd: req.cwd ?? "",
     code: req.code, output: req.output, plugin: method.kind, sandbox: false, reason, remind, onBehalf });
   const canAskOwner = remind && user !== OWNER && app.config.credentials.ownerFallback;
-  const member = command.describe ? runBeneficiary(app, runId) : user;
+  const member = command.describe ? await runBeneficiary(app, runId) : user;
   const call = { command: req.command, argv: req.args, cwd: req.cwd ?? "", member, runId };
   const described = command.describe ? await describeCall(app, entry, call) : null;
   // The plugin's code first; without an answer from it, the declared JSON fields.
   const hook = verdict ? null : await pluginOutcome(app, entry, { holder: user, runId, command: req.command, args: req.args, cwd: req.cwd, code: req.code, output: req.output }, undefined, described);
   const seen = { plugin: method.kind, program: baseName(req.command), argsHash: digest(req.args), holder: user, runId };
-  if (hook && hook.reason !== "ok" && hook.reason !== "failed") pluginRecognized(app, seen.plugin, seen.program, req.output);
+  if (hook && hook.reason !== "ok" && hook.reason !== "failed") await pluginRecognized(app, seen.plugin, seen.program, req.output);
   const frame = !verdict && (!hook || hook.reason === "denied" && !hook.applyUrl) ? resultFrame(req.output, req.code) : undefined;
   const declared = !hook && !verdict && (req.code !== 0 || settled(req.output)) ? declaredFailure(command, req.output, frame) : undefined;
   const common = !verdict && (!hook || hook.reason === "denied" && !hook.applyUrl) ? commandError(req.output, req.code, frame) : undefined;
@@ -307,14 +307,14 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
   // An authentication error is evidence about this request, not the account. Only
   // a matching, previously confirmed login example can ask the credential to check itself.
   const learned = described?.dynamic || verdict || hook || declaredResult || (common?.definitive && !common.authentication) ? null :
-    learnedTrouble(app, { ...seen, code: req.code, output: req.output }, common?.authentication ? ["expired", "unauthenticated"] : undefined);
+    await learnedTrouble(app, { ...seen, code: req.code, output: req.output }, common?.authentication ? ["expired", "unauthenticated"] : undefined);
   const succeeded = !verdict && (hook ? hook.reason === "ok" : req.code === 0 && !declaredResult && !common);
   const resource = (verdict ?? hook)?.resource ?? callResource(command, req.args, described);
   if (succeeded) {
     record();
-    if (resource && !described?.dynamic) recordAccess(app, method.kind, resource, user, true, runId); // Submission alone is not a verified read.
-    run(app.db, "update credential_holds set last_used_at=? where user_id=? and kind=?", now(), user, method.kind);
-    commandSucceeded(app, seen, (holder) => !["expired", "missing"].includes(credentialHold(app, holder, method.kind).state));
+    if (resource && !described?.dynamic) await recordAccess(app, method.kind, resource, user, true, runId); // Submission alone is not a verified read.
+    await run(app.db, "update credential_holds set last_used_at=? where user_id=? and kind=?", now(), user, method.kind);
+    await commandSucceeded(app, seen, async (holder) => !["expired", "missing"].includes((await credentialHold(app, holder, method.kind)).state));
     return {};
   }
   const result: { reason: OutcomeReason; applyUrl: string | null; why?: string; credential?: string } = verdict ?? (hook && hook.reason !== "ok" ? { reason: hook.reason, applyUrl: hook.applyUrl, why: hook.why, credential: hook.credential }
@@ -327,18 +327,18 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
   const hookLink = !verdict && hook && hook.reason !== "ok" ? hook.applyUrl : null;
   if (result.applyUrl && result.applyUrl !== hookLink && !applyHostAllowed(command, result.applyUrl)) result.applyUrl = null;
   const recorded = verdict ? undefined : record(diagnosticDenial ? "denied" : result.reason);
-  if (!verdict) commandFailedElsewhere(app, seen, req.output);
+  if (!verdict) await commandFailedElsewhere(app, seen, req.output);
   if (result.reason === "failed") {
     if (diagnosticDenial) {
-      const url = user === runBeneficiary(app, runId) ? result.applyUrl : null;
+      const url = user === await runBeneficiary(app, runId) ? result.applyUrl : null;
       return { reason: "failed", applyUrl: url, notice: "当前账号没有这个资源的权限。" + (url ? `可以前往 ${new URL(url).host} 申请：${url}` : "") };
     }
     const trouble = req.code !== 0 && !hook && !common?.definitive && undeclaredDenial(command.name, commandWords(req.args, 4), req.output);
-    if (trouble) reportTrouble(app, runId, trouble);
+    if (trouble) await reportTrouble(app, runId, trouble);
     // A plugin can explain a local failure without expiring the shared credential. Keep a lender's
     // diagnostics out of the requester's command output, even on the fallback path.
     if (hook?.reason === "failed" && hook.why)
-      return user === runBeneficiary(app, runId) ? { ...result, notice: hook.why } : { reason: "failed" };
+      return user === await runBeneficiary(app, runId) ? { ...result, notice: hook.why } : { reason: "failed" };
     if (!hook && !declaredResult && common?.authentication)
       return { reason: "failed", notice: "这条命令未通过认证，不能据此判断账号已过期。" };
     if (!hook && !declaredResult && common?.definitive)
@@ -354,20 +354,20 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
     const method = login;
     // A conversation is stuck on it: omem starts the login now (the card carries the official link)
     // and the conversation goes on once it works (credential-wait.ts). Otherwise only a reminder.
-    const requester = runBeneficiary(app, runId);
+    const requester = await runBeneficiary(app, runId);
     const stop = (notice: string) => {
       if (recorded) { recorded.reason = "failed"; recorded.reported = true; }
       return { reason: "failed" as const, notice };
     };
     if (result.credential && result.credential !== method.id)
       return stop("插件指定的独立登录没有登记。本次命令失败，没有改动其他账号，也不自动重跑。");
-    if (alreadyResumed(app, user, method.kind, runId, requester))
+    if (await alreadyResumed(app, user, method.kind, runId, requester))
       return stop(`${method.name}恢复后，命令仍报未认证。这项请求已停止自动续跑；请核对命令实际使用的登录环境。`);
     let waits = false, renews = false;
-    const status = await expireCommandCredential(app, user, method, (renewable) => {
+    const status = await expireCommandCredential(app, user, method, async (renewable) => {
       renews = renewable;
       // Do not create a continuation, even temporarily, for a command-only rejection.
-      waits = remind && (user === requester || user === OWNER || onBehalf) && canStartLogin(app, user, method) && waitForCredential(app, user, method.kind, runId, requester);
+      waits = remind && (user === requester || user === OWNER || onBehalf) && await canStartLogin(app, user, method) && await waitForCredential(app, user, method.kind, runId, requester);
       return remind && (!waits || renews);
     }, reported, unconfirmed);
     if (status !== "confirmed") {
@@ -378,14 +378,14 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
     if (renews) {
       if (remind) notice = `${method.name}的访问令牌不可用，omem 会先自动续签。不要让对方重新登录；只有续签凭据确认失效才会发授权通知。`;
     } else if (waits) {
-      startCredentialLogin(app, user, method.kind, `运行 ${command.name} 时${method.name}报告${result.reason === "expired" ? "登录过期" : "没有登录"}。`)
-        .catch(() => { /* Reported to them by the login itself. */ });
-      notice = `已把${method.name}的登录链接发给${userName(app, user)}，授权完成后这段对话会自动接着做。不要自己发起登录，也不要为等授权设唤醒或轮询；先把这次没查到的告诉对方。`;
+      dbTurn(() => startCredentialLogin(app, user, method.kind, `运行 ${command.name} 时${method.name}报告${result.reason === "expired" ? "登录过期" : "没有登录"}。`))
+        .catch(() => { /* Reported to them by the login itself. */ }); await dbBegun();
+      notice = `已把${method.name}的登录链接发给${await userName(app, user)}，授权完成后这段对话会自动接着做。不要自己发起登录，也不要为等授权设唤醒或轮询；先把这次没查到的告诉对方。`;
     }
   }
   if (result.reason === "denied") {
     for (const scope of new Set([resource, described?.dynamic ? described.resource : undefined]))
-      if (scope) recordAccess(app, method.kind, scope, user, false, runId, result.applyUrl ?? undefined);
+      if (scope) await recordAccess(app, method.kind, scope, user, false, runId, result.applyUrl ?? undefined);
   }
   if (result.reason === "denied" && canAskOwner) {
     const description = described;
@@ -394,7 +394,7 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
       for (const [key, at] of deniedWrites) if (Date.now() - at >= DENIED_WRITE_MS) deniedWrites.delete(key);
       deniedWrites.set(deniedKey(user, method.kind, req.args), Date.now());
       const effect = description?.effect === "unknown" ? "还未认定这条命令的性质。" : "这是写操作。";
-      notice = (notice ? notice + " " : "") + `${effect}可以先让${userName(app, user)}自己申请权限；要请${nameForOthers(app, OWNER)}用他的${method.name}执行这一次，就原样再运行同一条命令，omem 会发卡片请他批准（只对这一次有效）。`;
+      notice = (notice ? notice + " " : "") + `${effect}可以先让${await userName(app, user)}自己申请权限；要请${await nameForOthers(app, OWNER)}用他的${method.name}执行这一次，就原样再运行同一条命令，omem 会发卡片请他批准（只对这一次有效）。`;
     }
   }
   const said = [learned?.notice, notice].filter(Boolean).join(" ");

@@ -25,9 +25,9 @@ export const ownerOnly = (req: { headers: Record<string, unknown> }) => {
   if (who(req as never) !== OWNER) throw new HttpError(403, "只有本人能改关注程度和整理任务");
 };
 
-export function formatScope(app: App, req: FastifyRequest, capability: "sources.view" | "wiki.view") {
+export async function formatScope(app: App, req: FastifyRequest, capability: "sources.view" | "wiki.view") {
   const { space } = q(z.object({ space: z.string().min(1).optional() }), req.query);
   if (!space) return spacesWithCapability(app, who(req), capability);
-  requirePerm(app, who(req), capability, space);
+  await requirePerm(app, who(req), capability, space);
   return space;
 }

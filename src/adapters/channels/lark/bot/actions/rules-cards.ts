@@ -15,9 +15,9 @@ async function handleRuleScript(context: CardActionContext) {
   const { app, inter, operator, value, opName } = context;
   // A rule's script waiting for its approver (rules/script.ts).
   const approve = (value as { action?: string } | undefined)?.action === "approve";
-  closeInteraction(app, inter.id, operator);
+  await closeInteraction(app, inter.id, operator);
   try {
-    const card = scriptDecisionCard(decideScript(app, inter.payload as { runId: string }, approve, opName));
+    const card = scriptDecisionCard(await decideScript(app, inter.payload as { runId: string }, approve, opName));
     return { toast: { type: "success", content: approve ? "已批准，开始执行" : "不执行" }, card: rawCard(buildCard(card as never)) };
   } catch (e) {
     return { toast: { type: "error", content: (e as Error).message.slice(0, 80) } };
@@ -34,29 +34,29 @@ export async function handleFirstLook(context: CardActionContext) {
   const act = mention || (form && inter.purpose === "first-look") ? "continue" : String((value as { action?: string } | undefined)?.action ?? "");
   if (inter.purpose !== "probe-proposal") {
     if (act === "continue" && !inter.allowed.length) return { toast: { type: "error", content: "无法确认卡片的主人" } };
-    if (!run(app.db, "update card_interactions set status = 'done', handled_at = ?, handled_by = ? where id = ? and status = 'open'", new Date().toISOString(), operator, inter.id).changes) return { toast: { type: "info", content: "已经处理过了" } };
-    inter = getInteraction(app, inter.id)!;
-  } else closeInteraction(app, inter.id, operator);
+    if (!(await run(app.db, "update card_interactions set status = 'done', handled_at = ?, handled_by = ? where id = ? and status = 'open'", new Date().toISOString(), operator, inter.id)).changes) return { toast: { type: "info", content: "已经处理过了" } };
+    inter = (await getInteraction(app, inter.id))!;
+  } else await closeInteraction(app, inter.id, operator);
   try {
     if (inter.purpose === "probe-proposal") {
-      const decision = decideProposal(app, inter.payload as never, act, opName);
+      const decision = await decideProposal(app, inter.payload as never, act, opName);
       const card = proposalCard(inter.payload.proposal as never, decision, app.config.timezone);
       return { toast: { type: "success", content: act === "save" ? "已保存" : "不要了" }, card: rawCard(buildCard(card as never)) };
     }
     // Keep the original reminder and its answer buttons open.
     if (mention) {
-      const look = getRun(app, inter.runId!);
+      const look = await getRun(app, inter.runId!);
       if (!look.input.mentionLook) throw new Error("这张卡片不能接着查");
       const { toast } = await continueFromCard(app, look, opName, direction);
-      run(app.db, "update card_interactions set status = 'open', handled_at = null, handled_by = null where id = ?", inter.id);
+      await run(app.db, "update card_interactions set status = 'open', handled_at = null, handled_by = null where id = ?", inter.id);
       return { toast: { type: "success", content: toast } };
     }
     const r = await decideCard(app, inter.id, inter.payload as never, act, opName, direction);
-    if (r.keepOpen) run(app.db, "update card_interactions set status = 'open', handled_at = null, handled_by = null where id = ?", inter.id);
+    if (r.keepOpen) await run(app.db, "update card_interactions set status = 'open', handled_at = null, handled_by = null where id = ?", inter.id);
     return { toast: { type: "success", content: r.toast }, card: rawCard(firstLookDecisionCard(r, DIRECTION_FIELD)) };
   } catch (e) {
     // Not done: the card stays usable for another try.
-    run(app.db, "update card_interactions set status = 'open', handled_at = null, handled_by = null where id = ?", inter.id);
+    await run(app.db, "update card_interactions set status = 'open', handled_at = null, handled_by = null where id = ?", inter.id);
     return { toast: { type: "error", content: `没有办成：${(e as Error).message}`.slice(0, 80) } };
   }
 }

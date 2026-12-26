@@ -2,6 +2,7 @@
 // implementations behind what their manifests are asked synchronously (a module's tools/index.ts).
 // Loaded wherever a data directory is opened (core/app.ts) and wherever the tools are (agents/tools.ts),
 // so the manifests themselves can stay thin (src/app/module-list.ts).
+import { dbAfter } from "../core/db.ts";
 import { bringIn, bringInNow, bringLine, dropFile, keptMarks } from "../context/sources/filter/intake.ts";
 import { sayApplies } from "../context/sources/filter/judged.ts";
 import { fileSource } from "../context/sources/filter/share.ts";
@@ -110,8 +111,8 @@ extend("items", "ingestItemsFollowing", itemsFollowing);
 extend("flows", "tierFlowExists", flowExistsFor);
 extend("flows", "flowsUsed", flowsUsed);
 extend("flows", "beginFlow", async (...args) => (await import("../loops/flows/requests/begin.ts")).beginFlow(...args));
-extend("flows", "tierChanged", (app, itemId) => void import("../loops/flows/team/grade.ts").then((m) => m.followTier(app, itemId)).catch((e) => console.warn(`[omem] 事项 ${itemId} 的流程没有跟着级别变：${(e as Error).message}`)));
-extend("flows", "waitsOver", (app, itemId) => void import("../loops/flows/team/start-asks.ts").then((m) => m.startByTier(app, itemId)).catch((e) => console.warn(`[omem] 事项 ${itemId} 等的都做完了，流程没有开始：${(e as Error).message}`)));
+extend("flows", "tierChanged", (app, itemId) => void import("../loops/flows/team/grade.ts").then((m) => dbAfter(() => m.followTier(app, itemId))).catch((e) => console.warn(`[omem] 事项 ${itemId} 的流程没有跟着级别变：${(e as Error).message}`)));
+extend("flows", "waitsOver", (app, itemId) => void import("../loops/flows/team/start-asks.ts").then((m) => dbAfter(() => m.startByTier(app, itemId))).catch((e) => console.warn(`[omem] 事项 ${itemId} 等的都做完了，流程没有开始：${(e as Error).message}`)));
 extend("items", "ingestWatchContext", watchContext);
 extend("items", "ingestFollow", async (...args) => (await import("../loops/flows/follow/index.ts")).ingestFollow(...args));
 extend("intake", "ingestChatWatch", listenReason);

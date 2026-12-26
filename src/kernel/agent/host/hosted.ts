@@ -25,7 +25,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { App } from "../../../core/app.ts";
 import type { AgentProfile } from "../../../core/config.ts";
-import { all, one, run } from "../../../core/db.ts";
+import { all, one, run, dbEvent } from "../../../core/db.ts";
 import { now } from "../../../core/util.ts";
 import type { HostLifecycle, HostSpec } from "./agent-host.ts";
 import { FRAME, frame, frameReader } from "./host-frames.ts";
@@ -161,7 +161,7 @@ export class HostedChild extends EventEmitter {
   /** Left for the next omem (detachHostsForShutdown): nothing more is sent or reported. */
   private inert = false;
   private stopAsked = false;
-  private policy?: ReturnType<typeof egressPolicy>;
+  private policy?: Awaited<ReturnType<typeof egressPolicy>>;
   private policyQueue: { id: number; data: { url: string; body?: string; needsBody?: boolean } & Omit<Destination, "url" | "body"> }[] = [];
 
   constructor(o: { id: string; socket: string; key: string; attach: boolean; stdio?: unknown[] }) {
@@ -214,7 +214,7 @@ export class HostedChild extends EventEmitter {
     this.sock?.write(frame(FRAME.control, JSON.stringify(m)));
   }
 
-  setPolicy(policy: ReturnType<typeof egressPolicy>) { this.policy = policy; this.answerPolicies(); }
+  setPolicy(policy: Awaited<ReturnType<typeof egressPolicy>>) { this.policy = policy; this.answerPolicies(); }
   private answerPolicies() {
     if (!this.policy || !this.sock) return;
     for (const { id, data } of this.policyQueue.splice(0)) {
@@ -257,8 +257,8 @@ export class HostedChild extends EventEmitter {
 }
 
 /** A warm session starts a new run's turn; its host follows the turn's identity. */
-export function retargetHost(app: App, child: HostedChild, slot: { runId: string; slot: string }) {
-  run(app.db, "update agent_hosts set run_id = ?, slot = ?, updated_at = ? where id = ? and owner = ?", slot.runId, slot.slot, now(), child.id, ownerId(app));
+export async function retargetHost(app: App, child: HostedChild, slot: { runId: string; slot: string }) {
+  await run(app.db, "update agent_hosts set run_id = ?, slot = ?, updated_at = ? where id = ? and owner = ?", slot.runId, slot.slot, now(), child.id, ownerId(app));
   child.bind(slot.runId);
 }
 
@@ -303,22 +303,22 @@ export function hostPlan(app: App, profile: AgentProfile, o: { host?: { runId: s
 }
 
 /** Record a hosted agent's session once it has one: from now on a restart leaves its turn to the next omem. */
-export function recordHost(app: App, child: HostedChild, slot: { runId: string; slot: string }, s: { profileId: string; model?: string | null; effort?: string | null; relayToken?: string; cwd: string; sessionId: string; agent: string; caps: unknown; system: boolean; resumed: boolean; token?: string; privateTmp?: string }) {
+export async function recordHost(app: App, child: HostedChild, slot: { runId: string; slot: string }, s: { profileId: string; model?: string | null; effort?: string | null; relayToken?: string; cwd: string; sessionId: string; agent: string; caps: unknown; system: boolean; resumed: boolean; token?: string; privateTmp?: string }) {
   const at = now();
-  run(app.db, `insert or replace into agent_hosts(id,run_id,slot,profile_id,cwd,session_id,agent,caps,system,resumed,host_pid,agent_pid,socket,key,token_hash,private_tmp,owner,created_at,updated_at)
+  await run(app.db, `insert or replace into agent_hosts(id,run_id,slot,profile_id,cwd,session_id,agent,caps,system,resumed,host_pid,agent_pid,socket,key,token_hash,private_tmp,owner,created_at,updated_at)
     values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
   child.id, slot.runId, slot.slot, s.profileId, s.cwd, s.sessionId, s.agent, JSON.stringify(s.caps ?? {}), s.system ? 1 : 0, s.resumed ? 1 : 0,
   child.hostPid ?? null, child.pid ?? null, sockets.get(child.id) ?? "", keys.get(child.id) ?? "", s.token ? sha(s.token) : null, s.privateTmp ?? null, ownerId(app), at, at);
   keys.delete(child.id);
-  run(app.db, "update agent_hosts set ai = ?, relay_hash = ? where id = ?", JSON.stringify({ model: s.model ?? null, effort: s.effort ?? null }), s.relayToken ? sha(s.relayToken) : null, child.id);
+  await run(app.db, "update agent_hosts set ai = ?, relay_hash = ? where id = ?", JSON.stringify({ model: s.model ?? null, effort: s.effort ?? null }), s.relayToken ? sha(s.relayToken) : null, child.id);
   sockets.delete(child.id);
-  child.once("exit", () => forgetHost(app, child.id));
-  protectSession(app, s.sessionId, child.hostPid);
+  child.once("exit", () => dbEvent(() => forgetHost(app, child.id)));
+  await protectSession(app, s.sessionId, child.hostPid);
 }
 
 /** The backend session belongs to the host while it lives: cleanup leaves it alone (session-cleanup.ts activeElsewhere). */
-export function protectSession(app: App, sessionId: string, hostPid: number | undefined) {
-  if (hostPid) run(app.db, "update session_cleanup set owner_pid = ? where session_id = ? and transport = 'acp'", hostPid, sessionId);
+export async function protectSession(app: App, sessionId: string, hostPid: number | undefined) {
+  if (hostPid) await run(app.db, "update session_cleanup set owner_pid = ? where session_id = ? and transport = 'acp'", hostPid, sessionId);
 }
 
 async function collectHostStatus(app: App, path: string) {
@@ -326,7 +326,7 @@ async function collectHostStatus(app: App, path: string) {
   const { addRunEvent } = await import("../run/runs.ts");
   if (!existsSync(path)) return;
   const { runId, text } = JSON.parse(readFileSync(path, "utf8")) as { runId: string; text: string };
-  addRunEvent(app, runId, "status", { text });
+  await addRunEvent(app, runId, "status", { text });
   rmSync(path);
 }
 
@@ -336,11 +336,11 @@ export async function forgetHost(app: App, id: string) {
     if (existsSync(status)) await collectHostStatus(app, status);
     const usage = join(hostDir(app.home), id + ".egress");
     if (existsSync(usage)) {
-      const row = one<{ run_id: string }>(app.db, "select run_id from agent_hosts where id = ?", id);
-      if (row) (await import("../egress/egress-run.ts")).summarize(app, row.run_id, JSON.parse(readFileSync(usage, "utf8")));
+      const row = await one<{ run_id: string }>(app.db, "select run_id from agent_hosts where id = ?", id);
+      if (row) await (await import("../egress/egress-run.ts")).summarize(app, row.run_id, JSON.parse(readFileSync(usage, "utf8")));
       rmSync(usage);
     }
-    run(app.db, "delete from agent_hosts where id = ?", id);
+    await run(app.db, "delete from agent_hosts where id = ?", id);
   } catch { return; /* a restarted omem collects the report if the database has closed */ }
   for (const ext of [".json", ".log"]) rmSync(join(hostDir(app.home), id + ext), { force: true });
 }
@@ -352,8 +352,8 @@ function alive(pid: number | null) {
 }
 
 /** Indexed lookup before routing: this AI already owns the running turn. */
-export function heldHost(app: App, slot: { runId: string; slot: string }) {
-  const rows = all<HostRow>(app.db, "select * from agent_hosts where run_id = ? and slot = ? and owner != ? limit 2", slot.runId, slot.slot, ownerId(app));
+export async function heldHost(app: App, slot: { runId: string; slot: string }) {
+  const rows = await all<HostRow>(app.db, "select * from agent_hosts where run_id = ? and slot = ? and owner != ? limit 2", slot.runId, slot.slot, ownerId(app));
   return rows.length === 1 && alive(rows[0].host_pid) ? rows[0] : undefined;
 }
 
@@ -383,13 +383,13 @@ export type Attached = { child: HostedChild; row: HostRow; hello: HostHello };
  * re-run does that work itself now.
  */
 export async function claimHost(app: App, slot: { runId: string; slot: string }, profileId: string, cwd: string, token?: string): Promise<Attached | null> {
-  const rows = all<HostRow>(app.db, "select * from agent_hosts where run_id = ? and slot = ? and owner != ?", slot.runId, slot.slot, ownerId(app));
+  const rows = await all<HostRow>(app.db, "select * from agent_hosts where run_id = ? and slot = ? and owner != ?", slot.runId, slot.slot, ownerId(app));
   if (!rows.length) return null;
   const fit = rows.filter((r) => r.profile_id === profileId && r.cwd === cwd && alive(r.host_pid));
   const pick = fit.length === 1 ? fit[0] : undefined;
   for (const r of rows) if (r !== pick) await stopHost(app, r);
   if (!pick) return null;
-  if (!run(app.db, "update agent_hosts set owner = ?, updated_at = ? where id = ? and owner = ?", ownerId(app), now(), pick.id, pick.owner).changes) return null;
+  if (!(await run(app.db, "update agent_hosts set owner = ?, updated_at = ? where id = ? and owner = ?", ownerId(app), now(), pick.id, pick.owner)).changes) return null;
   const child = new HostedChild({ id: pick.id, socket: pick.socket, key: pick.key, attach: true });
   let hello: HostHello;
   try { hello = await child.ready; }
@@ -405,25 +405,25 @@ export async function claimHost(app: App, slot: { runId: string; slot: string },
   const { aliasToolToken, toolContextForToken } = await import("../../../agents/tools.ts");
   // The token the agent holds acts as this turn's (tools, spaces, run), revoked with it.
   if (hello.token && token && pick.token_hash === sha(hello.token) && aliasToolToken(hello.token, token)) {
-    (await import("../credentials/downloads.ts")).bindDownloads(app, hello.token);
+    await (await import("../credentials/downloads.ts")).bindDownloads(app, hello.token);
   }
   // The agent's sandbox keeps the /tmp it started with; the protected commands omem runs for it use the same one.
   // The folder this turn acquired is one kept across turns (sandbox-tmp.ts), released and pruned there.
   if (pick.private_tmp && token) {
-    const box = toolContextForToken(app, token)?.commandSandbox as { workspace?: { privateTmp?: string } } | undefined;
+    const box = (await toolContextForToken(app, token))?.commandSandbox as { workspace?: { privateTmp?: string } } | undefined;
     if (box?.workspace && box.workspace.privateTmp !== pick.private_tmp) box.workspace.privateTmp = pick.private_tmp;
   }
-  run(app.db, "update agent_hosts set host_pid = ?, agent_pid = ? where id = ?", hello.hostPid ?? pick.host_pid, hello.agentPid ?? pick.agent_pid, pick.id);
-  child.once("exit", () => forgetHost(app, pick.id));
-  protectSession(app, pick.session_id, hello.hostPid);
+  await run(app.db, "update agent_hosts set host_pid = ?, agent_pid = ? where id = ?", hello.hostPid ?? pick.host_pid, hello.agentPid ?? pick.agent_pid, pick.id);
+  child.once("exit", () => dbEvent(() => forgetHost(app, pick.id)));
+  await protectSession(app, pick.session_id, hello.hostPid);
   return { child, row: pick, hello };
 }
 
 export async function configureHost(app: App, child: HostedChild, profile: AgentProfile, token: string | undefined, relayEvent: import("../ai/ai-relay-addr.ts").RelayActivity, signal?: AbortSignal, taken?: Attached, relayOptions?: import("../ai/ai-relay-addr.ts").RelayOptions) {
   const { toolContextForToken } = await import("../../../agents/tools.ts");
   const { backendHosts, egressPolicy } = await import("../egress/egress-policy.ts");
-  const ctx = token && toolContextForToken(app, token);
-  if (ctx) child.setPolicy(egressPolicy(ctx, backendHosts(profile), signal));
+  const ctx = token && await toolContextForToken(app, token);
+  if (ctx) child.setPolicy(await egressPolicy(ctx, backendHosts(profile), signal));
   const relay = taken?.hello.relayToken;
   if (relay && taken.row.relay_hash === sha(relay)) {
     const { restoreRelayClient } = await import("../ai/ai-relay-addr.ts");
@@ -437,7 +437,7 @@ export async function configureHost(app: App, child: HostedChild, profile: Agent
  * running or queued run's host waits to be taken back (and stops itself after its hold).
  */
 export async function sweepAgentHosts(app: App) {
-  const rows = all<HostRow & { status: string | null }>(app.db,
+  const rows = await all<HostRow & { status: string | null }>(app.db,
     "select h.*, r.status from agent_hosts h left join runs r on r.id = h.run_id where h.owner != ?", ownerId(app));
   for (const r of rows) {
     if (!alive(r.host_pid)) await forgetHost(app, r.id);
@@ -449,7 +449,7 @@ export async function sweepAgentHosts(app: App) {
   const entries = (folder: string) => existsSync(folder) ? readdirSync(folder, { withFileTypes: true }).map(entry => ({ entry, folder })) : [];
   const listed = [...entries(dir), ...(sandboxes !== dir ? entries(sandboxes).filter(e => e.entry.name.endsWith(".sandbox")) : [])];
   if (!listed.length) return;
-  const known = new Set(all<{ id: string }>(app.db, "select id from agent_hosts").map((r) => r.id));
+  const known = new Set((await all<{ id: string }>(app.db, "select id from agent_hosts")).map((r) => r.id));
   for (const { entry, folder } of listed) {
     const path = join(folder, entry.name);
     try {
@@ -475,6 +475,6 @@ export async function sweepAgentHosts(app: App) {
 }
 
 /** How many hosts hold a turn for this omem to take back (diagnostics, tests). */
-export function waitingHosts(app: App) {
-  return one<{ n: number }>(app.db, "select count(*) n from agent_hosts where owner != ?", ownerId(app))!.n;
+export async function waitingHosts(app: App) {
+  return (await one<{ n: number }>(app.db, "select count(*) n from agent_hosts where owner != ?", ownerId(app)))!.n;
 }

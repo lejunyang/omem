@@ -289,11 +289,9 @@ describe("context 绑定与测试隔离", () => {
 
   it("同步和异步端口分别声明，只登记不调用端口或 predicate", () => {
     expectTypeOf<InjectionPort<InjectionInput<"environment">>["mode"]>().toEqualTypeOf<"sync">();
-    expectTypeOf<InjectionPort<InjectionInput<"cold">>["render"]>().returns.toEqualTypeOf<string>();
+    expectTypeOf<InjectionPort<InjectionInput<"cold">>["mode"]>().toEqualTypeOf<"sync">();
     expectTypeOf<InjectionPort<InjectionInput<"task">>["mode"]>().toEqualTypeOf<"sync" | "async">();
     expectTypeOf<InjectionPort<InjectionInput<"turn">>["render"]>().returns.toEqualTypeOf<string | Promise<string>>();
-    expectTypeOf<() => Promise<string>>().not.toMatchTypeOf<InjectionPort<InjectionInput<"environment">>["render"]>();
-    expectTypeOf<() => Promise<string>>().not.toMatchTypeOf<InjectionPort<InjectionInput<"cold">>["render"]>();
     type SampleInput = InjectionInput<"task"> & { title: string };
     expectTypeOf<InjectionPort<SampleInput>["render"]>().parameter(0).toEqualTypeOf<SampleInput>();
     expectTypeOf<InjectionPredicate<SampleInput>>().parameter(0).toEqualTypeOf<SampleInput>();

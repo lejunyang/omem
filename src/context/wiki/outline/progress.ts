@@ -25,27 +25,27 @@ export type OutlineProgress = {
 };
 
 /** 样张写完发出的那个提问；还没发时没有。 */
-const samplesAsk = (app: App, spaceId: string, since: string) => all<{ id: string; status: string; user_id: string; context: string }>(app.db,
-  "select id, status, user_id, context from asks where created_at >= ? and context like ? order by created_at desc", since, `%"${SAMPLES_ASK}"%`)
+const samplesAsk = async (app: App, spaceId: string, since: string) => (await all<{ id: string; status: string; user_id: string; context: string }>(app.db,
+  "select id, status, user_id, context from asks where created_at >= ? and context like ? order by created_at desc", since, `%"${SAMPLES_ASK}"%`))
   .find(r => { const c = JSON.parse(r.context) as { handler?: string; spaceId?: string }; return c.handler === SAMPLES_ASK && c.spaceId === spaceId; });
 
-export function outlineProgress(app: App, spaceId: string, userId: string): OutlineProgress | null {
-  if (!can(app, userId, "wiki.write", spaceId) && !can(app, userId, "space.manage", spaceId)) return null;
-  const proposal = (id: string) => proposalVisible(app, userId, readProposal(app.db, { kind: OUTLINE_KIND, id })!) ? { proposalId: id } : {};
-  const last = lastOutline(app, spaceId);
-  if (last && OPEN.has(last.state)) return { step: "proposed", ...proposal(last.id) };
+export async function outlineProgress(app: App, spaceId: string, userId: string): Promise<OutlineProgress | null> {
+  if (!await can(app, userId, "wiki.write", spaceId) && !await can(app, userId, "space.manage", spaceId)) return null;
+  const proposal = async (id: string) => await proposalVisible(app, userId, (await readProposal(app.db, { kind: OUTLINE_KIND, id }))!) ? { proposalId: id } : {};
+  const last = await lastOutline(app, spaceId);
+  if (last && OPEN.has(last.state)) return { step: "proposed", ...await proposal(last.id) };
   if (listSections(app, spaceId).length) {
-    const write = sampleWrites(app, spaceId)[0], batch = write && getGeneration(app, JSON.parse(write.input).generation);
+    const write = (await sampleWrites(app, spaceId))[0], batch = write && await getGeneration(app, JSON.parse(write.input).generation);
     if (!batch?.samples) return null;
-    const about = { ...("proposal" in batch.samples && proposal(batch.samples.proposal)), samples: samplesOf(app, batch.samples) };
+    const about = { ...("proposal" in batch.samples && await proposal(batch.samples.proposal)), samples: await samplesOf(app, batch.samples) };
     if (!batch.reportedAt) return { step: "sampling", ...about };
-    const ask = samplesAsk(app, spaceId, batch.startedAt);
-    if (ask?.status === "pending") return { step: "review", ...about, ...(addressedTo(app, ask, userId) && { askId: ask.id }) };
-    return samplesPending(app, spaceId) ? { step: "held", ...about } : null;
+    const ask = await samplesAsk(app, spaceId, batch.startedAt);
+    if (ask?.status === "pending") return { step: "review", ...about, ...(await addressedTo(app, ask, userId) && { askId: ask.id }) };
+    return await samplesPending(app, spaceId) ? { step: "held", ...about } : null;
   }
-  const run = one<{ id: string; status: string; input: string; created_at: string }>(app.db, "select id, status, input, created_at from runs where kind = 'wiki-plan' and space_id = ? order by created_at desc limit 1", spaceId);
-  const drafting = !!run && run.created_at > (last?.created_at ?? "") && (isNewWiki(app, spaceId) || JSON.parse(run.input).outline === true);
+  const run = await one<{ id: string; status: string; input: string; created_at: string }>(app.db, "select id, status, input, created_at from runs where kind = 'wiki-plan' and space_id = ? order by created_at desc limit 1", spaceId);
+  const drafting = !!run && run.created_at > (last?.created_at ?? "") && (await isNewWiki(app, spaceId) || JSON.parse(run.input).outline === true);
   if (drafting && (run.status === "queued" || run.status === "running")) return { step: "drafting", runId: run.id };
   if (drafting && run.status !== "done") return { step: "failed", runId: run.id };
-  return last && last.state !== "applied" ? { step: "declined", ...proposal(last.id) } : null;
+  return last && last.state !== "applied" ? { step: "declined", ...await proposal(last.id) } : null;
 }

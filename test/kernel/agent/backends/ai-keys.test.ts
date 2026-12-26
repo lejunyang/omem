@@ -106,8 +106,8 @@ describe("API-key providers", () => {
     const ep = keyedProfiles(withProviders([{ ...pr, models: ["ep-9"] }])).find((p) => p.id === "codex@ark")!;
     expect(await probeProfile(ep)).toMatchObject({ models: ["ep-9"], effortsByModel: { "ep-9": ["minimal", "low", "high"] } });
     // An endpoint ID is shown as the model behind it, and says what that model reads.
-    expect(modelDisplayName("ep-9")).toBe("glm-5");
-    expect(modelDisplayName("other")).toBe("other");
+    expect(await modelDisplayName("ep-9")).toBe("glm-5");
+    expect(await modelDisplayName("other")).toBe("other");
     // An endpoint whose model the listing does not name still shows what answered.
     noteModelAccess(home, "ark", { served: [["ep-new", "seed-next-261130"]] });
     expect(JSON.parse(readFileSync(join(home, "cache", "ai-models.json"), "utf8")).ark.endpoints["ep-new"]).toBe("seed-next-261130");
@@ -118,9 +118,9 @@ describe("API-key providers", () => {
     // A probe cached before an endpoint was checked: reading it names that endpoint, and gives its levels, from the listing as it is now.
     const kv = new Map<string, string>();
     const db = { prepare: () => ({ get: (k: unknown) => (kv.has(String(k)) ? { value: kv.get(String(k)) } : undefined), run: (k: unknown, v: unknown) => kv.set(String(k), String(v)) }) } as unknown as import("../../../../src/core/db.ts").Db;
-    saveProbe({ db }, "codex@ark", { at: "", agent: "codex", models: ["ep-9", "ep-later"], efforts: [], effortsByModel: { "ep-9": [], "ep-later": [] } });
+    await saveProbe({ db }, "codex@ark", { at: "", agent: "codex", models: ["ep-9", "ep-later"], efforts: [], effortsByModel: { "ep-9": [], "ep-later": [] } });
     noteModelAccess(home, "ark", { served: [["ep-later", "glm-5-260101"]] });
-    expect(cachedProbe({ db }, "codex@ark")).toMatchObject({ modelNames: { "ep-9": "glm-5", "ep-later": "glm-5" }, effortsByModel: { "ep-later": ["minimal", "low", "high"] }, efforts: ["minimal", "low", "high"] });
+    expect(await cachedProbe({ db }, "codex@ark")).toMatchObject({ modelNames: { "ep-9": "glm-5", "ep-later": "glm-5" }, effortsByModel: { "ep-later": ["minimal", "low", "high"] }, efforts: ["minimal", "low", "high"] });
     // Codex on a third party's key: a home of its own that turns off what it fetches from OpenAI and GitHub, and no vendor hosts let through.
     const env = keyEnv(ep);
     expect(env.CODEX_HOME).toBe(join(home, "agents", "keyed", "codex@ark"));
@@ -163,7 +163,7 @@ describe("API-key providers", () => {
     expect(asked[0]).toBe("https://ark.example.com/api/compatible/v1/models");
     expect(await findAnthropicUrl("https://other.example.com/v1", "k", (async () => new Response("", { status: 404 })) as unknown as typeof fetch)).toBeNull();
     const refuse = (async () => Response.json({ error: { code: "ModelIDAccessDisabled", message: "use an endpoint ID. Request id: 42" } }, { status: 404 })) as unknown as typeof fetch;
-    const rate = { app: testApp(), provider: p };
+    const rate = { app: await testApp(), provider: p };
     onTestFinished(() => rate.app.db.close());
     // Model names refused: the key takes endpoint IDs only.
     expect(await tryBackendModel({ ...p, model: "glm-5" }, "k", refuse, p.kind, rate)).toEqual({ ok: false, detail: "模型 glm-5 调不通（OpenAI 格式：这个 key 不能直接用模型名，只能用接入点 ID）", endpointOnly: true });
@@ -173,7 +173,7 @@ describe("API-key providers", () => {
   });
 
   it("waits for the shared RPM window before starting the second format's probe timeout", async () => {
-    const app = testApp();
+    const app = await testApp();
     const provider = withProviders([{ id: "ark", kind: "ark", model: "ep-1", limits: { rpm: 1 } }]).ai.providers[0];
     const formats = providerFormats(provider);
     const probe = { model: "ep-1", baseUrl: formats.openai?.url, anthropicUrl: formats.anthropic?.url };
@@ -208,7 +208,7 @@ describe("API-key providers", () => {
     }
   });
 
-  it("adds the key at launch and refuses a keyed profile without one", () => {
+  it("adds the key at launch and refuses a keyed profile without one", async () => {
     const home = mkdtempSync(join(tmpdir(), "omem-keys-"));
     useKeyHome(home);
     const [codex, claude] = keyedProfiles(withProviders([
@@ -216,7 +216,7 @@ describe("API-key providers", () => {
       { id: "a", kind: "anthropic", backends: ["claude-cli"] },
     ]));
     expect(() => keyEnv(codex)).toThrow(/还没有填写/);
-    expect(backendAvailable(codex, home)).toBe(false);
+    expect(await backendAvailable(codex, home)).toBe(false);
     setKey(home, "o", "sk-openai-1234");
     setKey(home, "a", "sk-ant-5678");
     expect(keyEnv(codex)).toEqual({ CODEX_API_KEY: "sk-openai-1234", OPENAI_API_KEY: "sk-openai-1234" });
@@ -226,25 +226,25 @@ describe("API-key providers", () => {
     expect(readKeys(home)).toEqual({ a: "sk-ant-5678" });
   });
 
-  it("says whether each category is usable", () => {
+  it("says whether each category is usable", async () => {
     const home = mkdtempSync(join(tmpdir(), "omem-keys-"));
     const config = withProviders([{ id: "o", kind: "openai" }, { id: "j", kind: "typesafe" }, { id: "c", kind: "anthropic" }], {
       voice: { provider: "o" },
       decision: { provider: "j" },
       image: { provider: "c" },
     });
-    expect(categoryStatus(config, "voice", home)).toMatchObject({ ready: false, detail: expect.stringMatching(/API key/) });
+    expect(await categoryStatus(config, "voice", home)).toMatchObject({ ready: false, detail: expect.stringMatching(/API key/) });
     setKey(home, "o", "k1");
     setKey(home, "j", "k2");
     setKey(home, "c", "k3");
-    expect(categoryStatus(config, "voice", home)).toMatchObject({ ready: true, model: "gpt-live-1" });
-    expect(categoryStatus(config, "decision", home)).toMatchObject({ ready: true, model: "jev-latest" });
+    expect(await categoryStatus(config, "voice", home)).toMatchObject({ ready: true, model: "gpt-live-1" });
+    expect(await categoryStatus(config, "decision", home)).toMatchObject({ ready: true, model: "jev-latest" });
     // Anthropic has no image model.
-    expect(categoryStatus(config, "image", home)).toMatchObject({ ready: false, detail: expect.stringMatching(/不提供/) });
+    expect(await categoryStatus(config, "image", home)).toMatchObject({ ready: false, detail: expect.stringMatching(/不提供/) });
     config.ai.voice.api = "realtime";
-    expect(categoryStatus(config, "voice", home).model).toBe("gpt-realtime-2.1");
+    expect((await categoryStatus(config, "voice", home)).model).toBe("gpt-realtime-2.1");
     config.ai.decision.provider = "startlux";
-    expect(categoryStatus(config, "decision", home).ready).toBe(false);
+    expect((await categoryStatus(config, "decision", home)).ready).toBe(false);
   });
 
   it("checks a key without spending anything", async () => {
@@ -286,8 +286,8 @@ describe("API-key providers", () => {
     // The Decisions API takes gpt-6-luna only: the other text models are not offered.
     expect(modelChoices(home, p, "decision")).toEqual({ default: "gpt-6-luna", models: ["gpt-6-luna"] });
     const config = configSchema.parse({ ai: { providers: [p], image: { provider: "o" }, voice: { provider: "o" } } });
-    expect(categoryStatus(config, "image", home)).toMatchObject({ ready: true, model: "gpt-image-2.6-flare" });
-    expect(categoryStatus(config, "voice", home).model).toBe("gpt-live-1.1");
+    expect(await categoryStatus(config, "image", home)).toMatchObject({ ready: true, model: "gpt-image-2.6-flare" });
+    expect((await categoryStatus(config, "voice", home)).model).toBe("gpt-live-1.1");
     expect(defaultFor(config, home, "voice.transcribe")).toBe("gpt-transcribe");
     // A failed refresh keeps the old list and says why.
     await refreshModels(home, p, (async () => new Response("bad key", { status: 401 })) as unknown as typeof fetch);
@@ -296,7 +296,7 @@ describe("API-key providers", () => {
 
   it("keeps keys out of config and settings, and drops a removed provider's key", async () => {
     const home = mkdtempSync(join(tmpdir(), "omem-keys-"));
-    const b = await boot(readyHome(home), { port: 0, quiet: true, background: false });
+    const b = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
     servers.push(b.server);
     const api = (path: string, method = "GET", body?: unknown) =>
       fetch(`${b.app.baseUrl}${path}`, { method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined }).then(async (r) => ({ status: r.status, body: await r.json() }));

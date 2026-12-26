@@ -131,16 +131,16 @@ export function planRepair(reports: Report[], turns: Counted[], end = Infinity) 
 export async function recover(db: Db, from: string, to: string, roots: string[], app?: App, repair = false) {
   const sessions = new Map<string, Window[]>();
   const collected = new Map<Window, { remaining: number; turns: Counted[]; reports: Report[]; started: string }>();
-  const rows = all<{ id: string; started_at: string; finished_at: string }>(db,
+  const rows = await all<{ id: string; started_at: string; finished_at: string }>(db,
     "select id,started_at,finished_at from runs where created_at>=? and created_at<? and status in ('done','failed','cancelled') and started_at is not null and finished_at is not null", from, to);
   for (const r of rows) {
     // A restart replaces started_at. The first recorded session or prompt still marks the earlier attempt.
-    const events = all<{ type: string; at: string; sid: string | null }>(db,
+    const events = await all<{ type: string; at: string; sid: string | null }>(db,
       "select type,at,json_extract(data,'$.sessionId') sid from run_events where run_id=? and type in ('session','prompt')", r.id);
     const ids = new Set(events.filter(e => e.type === "session").map(e => e.sid));
     if (!ids.size) continue;
     const window = { id: r.id, start: Math.min(Date.parse(r.started_at), ...events.map(e => Date.parse(e.at))), end: Date.parse(r.finished_at) };
-    collected.set(window, { remaining: ids.size, turns: [], reports: all<Report>(db, usageSql, r.id), started: r.started_at });
+    collected.set(window, { remaining: ids.size, turns: [], reports: await all<Report>(db, usageSql, r.id), started: r.started_at });
     for (const id of ids) {
       if (!id) continue;
       const runs = sessions.get(id) ?? [];
@@ -195,19 +195,19 @@ export async function recover(db: Db, from: string, to: string, roots: string[],
   if (app && pending.size) {
     const { recoverRunTokens, forgetRunSequence } = await import("../src/kernel/agent/runs/events.ts");
     const { refreshTokenDays } = await import("../src/context/metrics/omem-usage.ts");
-    tx(db, () => {
+    await tx(db, async () => {
       const created = new Set<string>();
       for (const [r, plan] of pending) {
         const { started, reports } = collected.get(r)!;
-        const row = one<{ created_at: string }>(db, "select created_at from runs where id=? and started_at=? and finished_at=? and status in ('done','failed','cancelled')", r.id, started, new Date(r.end).toISOString());
-        if (!row || JSON.stringify(reports) !== JSON.stringify(all<Report>(db, usageSql, r.id))) continue;
+        const row = await one<{ created_at: string }>(db, "select created_at from runs where id=? and started_at=? and finished_at=? and status in ('done','failed','cancelled')", r.id, started, new Date(r.end).toISOString());
+        if (!row || JSON.stringify(reports) !== JSON.stringify(await all<Report>(db, usageSql, r.id))) continue;
         created.add(row.created_at);
-        for (const update of plan.updates) run(db, "update run_events set at=?,data=? where run_id=? and seq=?", update.at, update.data, r.id, update.seq);
+        for (const update of plan.updates) await run(db, "update run_events set at=?,data=? where run_id=? and seq=?", update.at, update.data, r.id, update.seq);
         forgetRunSequence(r.id);
-        for (const t of plan.missing) recoverRunTokens(app, r.id, t.counts, new Date(t.end).toISOString());
+        for (const t of plan.missing) await recoverRunTokens(app, r.id, t.counts, new Date(t.end).toISOString());
         stats.applied++;
       }
-      refreshTokenDays(app, created);
+      await refreshTokenDays(app, created);
     }, { mode: "immediate" });
   }
   return stats;

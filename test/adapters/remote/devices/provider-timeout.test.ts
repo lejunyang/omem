@@ -4,10 +4,10 @@ import { expect, it, vi } from "vitest";
 import { acquireDevice, listDeviceProviders } from "../../../../src/adapters/remote/devices/leases.ts";
 import { auditLog } from "../../../../src/kernel/identity/permissions.ts";
 import { forgetPlugin, loadPlugins, trustPlugin } from "../../../../src/kernel/modules/plugins/registry.ts";
-import { testApp } from "../../../helpers.ts";
+import { testApp, until, rested } from "../../../helpers.ts";
 
 it("returns only a newly acquired device when an isolated provider reports success after timeout", async () => {
-  const app = testApp();
+  const app = await testApp();
   const root = join(app.home, "plugins");
   const dir = join(root, "latepool");
   mkdirSync(dir, { recursive: true });
@@ -40,12 +40,15 @@ it("returns only a newly acquired device when an isolated provider reports succe
           checked.push(returned);
           return returned === "existing";
         });
+        // The provider is at it by then.
+        await until(() => clock.mock.calls.length);
+        await rested();
         deadline.abort(new DOMException("Timed out", "TimeoutError"));
         await expect(opening).rejects.toMatchObject({ status: 504 });
       } finally { clock.mockRestore(); }
     }
     await expect.poll(() => checked.length, { timeout: 5_000 }).toBe(3);
-    await expect.poll(() => auditLog(app).filter(e => e.action === "remote.device.release"), { timeout: 5_000 }).toMatchObject([
+    await expect.poll(async () => (await auditLog(app)).filter(e => e.action === "remote.device.release"), { timeout: 5_000 }).toMatchObject([
       { target: "latepool:pool", detail: { key: "new", ok: true } },
     ]);
     const providers = await listDeviceProviders(app, "owner");

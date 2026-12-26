@@ -8,7 +8,7 @@ export type RunContext = {
   run: Run;
   signal: AbortSignal;
   event(type: string, data: unknown): void;
-  output(data: Record<string, unknown>): void;
+  output(data: Record<string, unknown>): unknown;
 };
 export type RunHandler = (ctx: RunContext) => Promise<Record<string, unknown> | void>;
 export const handlers = new Map<string, RunHandler>();
@@ -55,7 +55,7 @@ export const hasDisabledRuns = () => disabledKeys.size > 0 || disabledKinds.size
 
 /** A module's run cannot fall through to the ordinary agent or coding handler when it is off.
  * A resumed coding turn and its review can carry the guard's marker only on the first turn. */
-export function disabledRunModule(row: Queued, lookup: (id: string) => Queued | undefined): string | undefined {
+export async function disabledRunModule(row: Queued, lookup: (id: string) => Queued | undefined | Promise<Queued | undefined>): Promise<string | undefined> {
   if (!hasDisabledRuns()) return;
   const seen = new Set<string>();
   let current: Queued | undefined = row;
@@ -68,6 +68,6 @@ export function disabledRunModule(row: Queued, lookup: (id: string) => Queued | 
     const parent = current.kind === "review" ? input.codeRunId : current.kind === "code" ? input.continueFrom : undefined;
     if (typeof parent !== "string" || seen.has(parent)) return;
     seen.add(parent);
-    current = lookup(parent);
+    current = await lookup(parent);
   }
 }

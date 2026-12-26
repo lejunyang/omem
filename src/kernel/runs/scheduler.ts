@@ -3,7 +3,7 @@ import { modules, onModuleSync } from "../modules/sync.ts";
 import { recordIncident } from "../base/diagnostics/incidents.ts";
 import { Cron } from "croner";
 import type { App } from "../../core/app.ts";
-import { all, one, run } from "../../core/db.ts";
+import { all, one, run, oneAtATime, dbTurn, dbStart } from "../../core/db.ts";
 import { json, newId, now } from "../../core/util.ts";
 import { mark } from "../base/diagnostics/loop-monitor.ts";
 import { withTrigger } from "./run-trigger.ts";
@@ -44,12 +44,12 @@ const DEFAULTS: { id: string; kind: string; cron: string; enabled: boolean; labe
 ];
 export const scheduleLabels = Object.fromEntries(DEFAULTS.map((d) => [d.kind, d.label]));
 
-export function ensureDefaultSchedules(app: App) {
-  for (const d of DEFAULTS) insertScheduleIfMissing(app.db, d);
+export async function ensureDefaultSchedules(app: App) {
+  for (const d of DEFAULTS) await insertScheduleIfMissing(app.db, d);
 }
 
-export function listSchedules(app: App) {
-  return all<Row>(app.db, "select * from schedules order by id").filter(s => !inactive.has(s.kind)).map(toSchedule);
+export async function listSchedules(app: App) {
+  return (await all<Row>(app.db, "select * from schedules order by id")).filter(s => !inactive.has(s.kind)).map(toSchedule);
 }
 
 /** An API can display a built-in task before the scheduler has seeded its row. */
@@ -58,12 +58,12 @@ export function defaultSchedule(id: string): Schedule | undefined {
   return d ? { id: d.id, kind: d.kind, cron: d.cron, enabled: d.enabled, spaceId: null, config: {}, lastRunAt: null } : undefined;
 }
 
-export function upsertSchedule(app: App, input: Partial<Schedule> & { kind: string; cron: string }) {
-  const existing = input.id && one<{ kind: string }>(app.db, "select kind from schedules where id = ?", input.id);
+export async function upsertSchedule(app: App, input: Partial<Schedule> & { kind: string; cron: string }) {
+  const existing = input.id && await one<{ kind: string }>(app.db, "select kind from schedules where id = ?", input.id);
   if (inactive.has(input.kind) || (existing && inactive.has(existing.kind))) throw new HttpError(400, "模块已关闭，不能修改定时任务");
   new Cron(input.cron, { paused: true, timezone: app.config.timezone }).stop(); // validates
   const id = input.id ?? newId("sch");
-  run(
+  await run(
     app.db,
     `insert into schedules(id,kind,cron,space_id,config,enabled) values(?,?,?,?,?,?)
      on conflict(id) do update set cron=excluded.cron, space_id=excluded.space_id, config=excluded.config, enabled=excluded.enabled`,
@@ -74,11 +74,11 @@ export function upsertSchedule(app: App, input: Partial<Schedule> & { kind: stri
     JSON.stringify(input.config ?? {}),
     input.enabled ? 1 : 0,
   );
-  restartScheduler(app);
-  return toSchedule(one<Row>(app.db, "select * from schedules where id = ?", id)!);
+  await restartScheduler(app);
+  return toSchedule((await one<Row>(app.db, "select * from schedules where id = ?", id))!);
 }
 
-type Runner = (app: App, s: Schedule) => unknown;
+type Runner = (app: App, s: Schedule) => unknown | Promise<unknown>;
 const runners = new Map<string, Runner>();
 export function registerScheduleKind(kind: string, runner: Runner) {
   runners.set(kind, runner);
@@ -135,53 +135,59 @@ export function stopScheduler(app: App) {
   scheduler = undefined;
 }
 
+async function failed(app: App, s: Schedule, e: unknown) {
+  await recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e), spaceId: s.spaceId, detail: { schedule: s.id, kind: s.kind } });
+  console.warn(`[omem] 定时任务 ${s.id} 失败`, e);
+}
+/** The kind's own work; nobody waits for it. */
+async function hand(app: App, s: Schedule, runner: Runner) {
+  try { await runner(app, s); } catch (e) { await failed(app, s, e); }
+}
+
 /** One firing: marks the schedule as run, then hands it to its kind. Nothing here may throw into croner. */
-function fire(app: App, s: Schedule, runner: Runner) {
+async function fire(app: App, s: Schedule, runner: Runner) {
   // A backup-only instance keeps only the backup (node-mode.ts); read at each firing, so switching needs no restart.
   if (inactive.has(s.kind) || scheduleHeld(app, s.kind)) return;
-  const failed = (e: unknown) => {
-    recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e), spaceId: s.spaceId, detail: { schedule: s.id, kind: s.kind } });
-    console.warn(`[omem] 定时任务 ${s.id} 失败`, e);
-  };
   try {
     mark(`schedule ${s.kind}`);
-    run(app.db, "update schedules set last_run_at = ? where id = ?", now(), s.id);
+    await run(app.db, "update schedules set last_run_at = ? where id = ?", now(), s.id);
     // Runs the runner creates right away say which schedule fired them.
-    const result = withTrigger({ via: "schedule", source: { kind: "schedule", id: s.id, name: DEFAULTS.find((d) => d.id === s.id)?.label.split(/[：:（]/)[0] ?? s.id } }, () => runner(app, s));
-    void Promise.resolve(result).catch(failed);
-  } catch (e) { failed(e); }
+    void withTrigger({ via: "schedule", source: { kind: "schedule", id: s.id, name: DEFAULTS.find((d) => d.id === s.id)?.label.split(/[：:（]/)[0] ?? s.id } }, () => dbTurn(() => hand(app, s, runner)));
+  } catch (e) { await failed(app, s, e); }
 }
 
 /** The zone the timers were last made in, and when it last changed: times missed before a change are not made up. */
 let zoneNow = "";
 let zoneChangedAt = 0;
 
-export function restartScheduler(app: App) {
+export async function restartScheduler(app: App) {
   if (zoneNow && zoneNow !== app.config.timezone) zoneChangedAt = Date.now();
   zoneNow = app.config.timezone;
+  const listed = await listSchedules(app);
+  // Stopped and set up again in one go: two restarts at once would leave the timers of one of them running.
   if (scheduler) stopScheduler(scheduler.app);
   const jobs: Cron[] = [];
-  for (const s of listSchedules(app)) {
+  for (const s of listed) {
     if (!s.enabled) continue;
     const runner = runners.get(s.kind);
     if (!runner) continue;
-    jobs.push(new Cron(s.cron, { timezone: app.config.timezone, protect: true }, () => fire(app, s, runner)));
+    jobs.push(new Cron(s.cron, { timezone: app.config.timezone, protect: true }, () => dbTurn(() => fire(app, s, runner))));
   }
   // A firing the timer missed (it happened twice for the nightly dream with no trace, and a service
   // that was down at the time misses it too) is made up for within a minute or so.
-  const watchdog = setInterval(() => catchUpSchedules(app), 60_000);
+  const watchdog = setInterval(oneAtATime(() => catchUpSchedules(app)), 60_000);
   watchdog.unref();
   scheduler = { app, jobs, watchdog };
 }
 
 /** Refresh existing timers without starting background jobs in setup or the CLI. */
-export function refreshScheduler(app: App) {
-  if (scheduler?.app === app) restartScheduler(app);
+export async function refreshScheduler(app: App) {
+  if (scheduler?.app === app) await restartScheduler(app);
 }
 
 /** After the owner changed the time zone: the timers are made again in it, if this process runs them. */
-export function rezoneScheduler(app: App) {
-  if (scheduler && zoneNow !== app.config.timezone) restartScheduler(app);
+export async function rezoneScheduler(app: App) {
+  if (scheduler && zoneNow !== app.config.timezone) await restartScheduler(app);
 }
 
 /** How late a missed firing may still be made up: later than this it waits for its next time. */
@@ -197,9 +203,9 @@ const CATCH_UP_SKIP_NEXT_MS = 3600_000;
  * that never ran is left alone (a new library or a newly enabled task starts at its next time), so
  * is one missed longer ago than CATCH_UP_WITHIN_MS.
  */
-export function catchUpSchedules(app: App, at = new Date()): string[] {
+export async function catchUpSchedules(app: App, at = new Date()): Promise<string[]> {
   const fired: string[] = [];
-  for (const s of listSchedules(app)) {
+  for (const s of await listSchedules(app)) {
     if (!s.enabled || !s.lastRunAt || scheduleHeld(app, s.kind)) continue;
     const runner = runners.get(s.kind);
     if (!runner) continue;
@@ -216,27 +222,31 @@ export function catchUpSchedules(app: App, at = new Date()): string[] {
     const late = at.getTime() - due.getTime();
     if (late < CATCH_UP_AFTER_MS || late > CATCH_UP_WITHIN_MS || Date.parse(s.lastRunAt) >= due.getTime() || due.getTime() < zoneChangedAt) continue;
     console.warn(`[omem] 定时任务 ${s.id} 错过了 ${due.toISOString()} 的时间点（上次 ${s.lastRunAt}），现在补跑`);
-    fire(app, s, runner);
+    await fire(app, s, runner);
     fired.push(s.id);
   }
   return fired;
 }
 
-export function triggerSchedule(app: App, id: string) {
-  const s = listSchedules(app).find((x) => x.id === id);
+export async function triggerSchedule(app: App, id: string) {
+  const s = (await listSchedules(app)).find((x) => x.id === id);
   if (!s) return false;
-  runners.get(s.kind)?.(app, s);
-  run(app.db, "update schedules set last_run_at = ? where id = ?", now(), s.id);
+  const runner = runners.get(s.kind);
+  // What stops it from starting is told to whoever pressed it; what goes wrong later, nobody waits for.
+  let begun = false;
+  if (runner) await dbStart(async () => { try { await runner(app, s); } catch (e) { if (!begun) throw e; await failed(app, s, e); } });
+  begun = true;
+  await run(app.db, "update schedules set last_run_at = ? where id = ?", now(), s.id);
   return true;
 }
 
-export function nextRuns(app: App) {
-  return Object.fromEntries(listSchedules(app).map((s) => [s.id, s.enabled && !scheduleHeld(app, s.kind) ? (new Cron(s.cron, { paused: true, timezone: app.config.timezone }).nextRun()?.toISOString() ?? null) : null]));
+export async function nextRuns(app: App) {
+  return Object.fromEntries((await listSchedules(app)).map((s) => [s.id, s.enabled && !scheduleHeld(app, s.kind) ? (new Cron(s.cron, { paused: true, timezone: app.config.timezone }).nextRun()?.toISOString() ?? null) : null]));
 }
 
-export function deleteSchedule(app: App, id: string) {
-  const row = one<{ kind: string }>(app.db, "select kind from schedules where id = ?", id);
+export async function deleteSchedule(app: App, id: string) {
+  const row = await one<{ kind: string }>(app.db, "select kind from schedules where id = ?", id);
   if (row && inactive.has(row.kind)) throw new HttpError(400, "模块已关闭，不能删除定时任务");
-  run(app.db, "delete from schedules where id = ?", id);
-  restartScheduler(app);
+  await run(app.db, "delete from schedules where id = ?", id);
+  await restartScheduler(app);
 }

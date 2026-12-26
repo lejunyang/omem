@@ -30,24 +30,24 @@ const request = { role: "assistant" as const, spaceId: personalSpaceId(member), 
   runId: null, task: "Synthetic unit of work", requiredTools: [] };
 const pick = (profile = codex, model = first) => ({ profile, model, source: "user" as const, reason: "Selected for this run" });
 
-let app: ReturnType<typeof testApp>, server: Awaited<ReturnType<typeof startServer>>;
+let app: Awaited<ReturnType<typeof testApp>>, server: Awaited<ReturnType<typeof startServer>>;
 let removeCredential: () => void, removeBackends: () => void;
 let upstream: { member: string; model: string; runtime: string }[];
 
 beforeEach(async () => {
-  app = testApp();
+  app = await testApp();
   setSandboxSupportForTests({ ok: true, bwrap: "test-only", version: "test-only" });
-  createUser(app, { id: member, name: "Test member" });
+  await createUser(app, { id: member, name: "Test member" });
   for (const subject of [member, "owner"]) {
     if (subject !== "owner") mkdirSync(accountHome(app, subject), { recursive: true });
-    run(app.db, "insert into credential_holds(user_id,kind,state,sharing) values(?,?,'logged-in','{}')", subject, credential);
+    await run(app.db, "insert into credential_holds(user_id,kind,state,sharing) values(?,?,'logged-in','{}')", subject, credential);
   }
   declarePluginBackends(plugin, "Fixture", ["codex", "claude"].map(id => ({
     id, name: id, command: process.execPath, memberModelSource: "models",
   })));
   removeBackends = registerPluginBackends(plugin);
   upstream = [];
-  removeCredential = registerCredential(plugin, { id: "login", name: "Fixture login", provides: {},
+  removeCredential = await registerCredential(plugin, { id: "login", name: "Fixture login", provides: {},
     async login(ctx) { return { user: ctx.userId }; },
     modelSource: { id: "models", name: "Fixture source", runtimes: { codex: "codex", claude: "claude" },
       async catalog() { return [first, alternative].map(id => ({ id, name: "Sample", group: id, runtimes: ["codex", "claude"], efforts: ["low","high"] })); },
@@ -57,7 +57,7 @@ beforeEach(async () => {
       },
     },
   }, () => ({}), app);
-  setSourceSwitch(app, source, enabled);
+  await setSourceSwitch(app, source, enabled);
   app.config.agents.profiles.push(...[legacy, spare].map(id => ({
     id, transport: "acp" as const, command: process.execPath, model: "ordinary-model", args: [], env: {}, idleTimeoutMs: 1000,
   })));
@@ -73,7 +73,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  releaseAll();
+  await releaseAll();
   vi.restoreAllMocks();
   await server?.close();
   removeCredential?.();
@@ -98,11 +98,11 @@ it("applies the caller's exact saved model before spending is pinned, without ov
   const defaults = { model: first, effort: "high" };
   await saveModelDefault(app, source, member, {runtime:"codex",defaults});
   const input = { actor: {role:"assistant" as const}, userId:member, profileId:codex };
-  expect(resolveRunProfile(app,input)).toMatchObject(defaults);
-  expect(resolveRunProfile(app,{...input,userId:"owner"}).model).toBeUndefined();
-  expect(resolveRunProfile(app,{...input,profileId:claude}).model).toBeUndefined();
-  expect(resolveRunProfile(app,{...input,effort:"low"}).effort).toBe("low");
-  expect(resolveRunProfile(app,{...input,model:alternative})).toMatchObject({model:alternative,effort:undefined});
+  expect(await resolveRunProfile(app,input)).toMatchObject(defaults);
+  expect((await resolveRunProfile(app,{...input,userId:"owner"})).model).toBeUndefined();
+  expect((await resolveRunProfile(app,{...input,profileId:claude})).model).toBeUndefined();
+  expect((await resolveRunProfile(app,{...input,effort:"low"})).effort).toBe("low");
+  expect(await resolveRunProfile(app,{...input,model:alternative})).toMatchObject({model:alternative,effort:undefined});
   const execution = vi.spyOn(dispatch, "runBackend").mockImplementation(async (_host, profile) =>
     ({ agent: profile.id, text: "Done", stopReason: "end_turn" }));
   await runRole(app, { ...request, execution: { ...pick(), model:undefined } });
@@ -137,22 +137,22 @@ it("a named conversation model also stops on 429 without moving the turn to any 
       return rejectAtRelay(opts.app!, profile);
     },
   }));
-  const thread = createThread(app, { userId: member, channel: "web", spaceId: request.spaceId,
+  const thread = await createThread(app, { userId: member, channel: "web", spaceId: request.spaceId,
     settings: { memberAi: { [member]: { profile: codex, model: first } } } });
-  addMessage(app, thread.id, "user", "Synthetic turn");
-  const turn = createRun(app, { userId: member, kind: "ask", spaceId: request.spaceId,
+  await addMessage(app, thread.id, "user", "Synthetic turn");
+  const turn = await createRun(app, { userId: member, kind: "ask", spaceId: request.spaceId,
     title: "Synthetic turn", input: { conversationId: thread.id } });
-  run(app.db, "update runs set status='running' where id=?", turn.id);
+  await run(app.db, "update runs set status='running' where id=?", turn.id);
   const events: Array<[string, unknown]> = [];
   await expect(threadTurn({ app, run: turn, signal: new AbortController().signal, event: (kind, payload) => events.push([kind, payload]), output() {} },
-    thread.id, threadMessages(app, thread.id), member)).rejects.toThrow(quotaError);
+    thread.id, await threadMessages(app, thread.id), member)).rejects.toThrow(quotaError);
   expect(opens.mock.calls.map(([p]) => [p.id, p.model])).toEqual([[codex, first]]);
   expect(upstream).toEqual([{ member, model: first, runtime: "codex" }]);
   expect(events.some(([, data]) => data && typeof data === "object" && "failover" in data)).toBe(false);
 });
 
 it("a named member backend that is disabled never enters dispatch or the fallback chain", async () => {
-  setSourceSwitch(app, source, { ...enabled, enabled: false });
+  await setSourceSwitch(app, source, { ...enabled, enabled: false });
   const execution = vi.spyOn(dispatch, "runBackend").mockResolvedValue({ agent: spare, text: "Unexpected fallback", stopReason: "end_turn" });
   await expect(runRole(app, { ...request, execution: pick() })).rejects.toThrow();
   expect(execution).not.toHaveBeenCalled();

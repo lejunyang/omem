@@ -1,4 +1,4 @@
-import { exec, one, run, tx, type Db } from "../../core/db.ts";
+import { exec, one, run, tx, type Db } from "../db/sync.ts";
 import { modules } from "./host.ts";
 import type { ModuleManifest } from "./manifest.ts";
 

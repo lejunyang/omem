@@ -28,12 +28,12 @@ export type LarkActor = {
   userId: string;
   runId?: string | null;
   ruleId?: string;
-  beforeCall?: (args: string[]) => void;
-  afterWrite?: (args: string[]) => void;
+  beforeCall?: (args: string[]) => unknown;
+  afterWrite?: (args: string[]) => unknown;
 };
 export const larkActor = new AsyncLocalStorage<LarkActor>();
 /** `rejected`: Feishu turned the token down (lark-cli's `authentication` errors), so it is refreshed before the next call. */
-type Credentials = { appId: string; token: string; brand?: string; rejected?: () => void };
+type Credentials = { appId: string; token: string; brand?: string; rejected?: () => unknown };
 let credentials: ((actor: LarkActor, args: string[], writing: boolean) => Promise<Credentials>) | null = null;
 /** src/adapters/channels/lark/auth/lark-user.ts hands in how to get a person's token (kept out of here: no import cycle). */
 export function setLarkCredentials(fn: typeof credentials) {
@@ -124,18 +124,18 @@ export async function larkCliAsBot(bot: { appId: string; appSecret: string; bran
 /** Run the official lark-cli (bundled npm dependency) and parse its JSON output. */
 export async function larkCli(args: string[], timeoutMs = 90_000, cwd?: string, writing = false): Promise<any> {
   const context = larkActor.getStore();
-  context?.beforeCall?.(args);
+  await context?.beforeCall?.(args);
   const actor = larkActing();
   if (actor && !credentials) throw new Error("飞书：还不能以这个用户的身份调用（没有接上连接器）");
   const user = actor ? await credentials!(actor, args, writing) : null;
-  context?.beforeCall?.(args);
-  if (override) { const result = await override(args, cwd, actor?.userId); if (!user) noticeLoginGone(result); assertLarkResult(result); return result; }
+  await context?.beforeCall?.(args);
+  if (override) { const result = await override(args, cwd, actor?.userId); if (!user) await noticeLoginGone(result); assertLarkResult(result); return result; }
   const script = larkCliInstallation().script;
   const env = user ? { ...process.env, LARKSUITE_CLI_APP_ID: user.appId, LARKSUITE_CLI_USER_ACCESS_TOKEN: user.token, LARKSUITE_CLI_BRAND: user.brand ?? "feishu" } : undefined;
   try {
     const { stdout } = await exec(process.execPath, [script, ...args], { timeout: timeoutMs, maxBuffer: 50_000_000, windowsHide: true, cwd, env });
     const value = JSON.parse(stdout);
-    if (!user) noticeLoginGone(value);
+    if (!user) await noticeLoginGone(value);
     assertLarkResult(value);
     return value;
   } catch (e) {
@@ -165,13 +165,13 @@ export async function larkCli(args: string[], timeoutMs = 90_000, cwd?: string, 
     // The owner's login is gone altogether (expired and not refreshed, removed): the owner is asked to
     // log in again (lark-auth.ts watchOwnerLogin), once for every caller that runs into it.
     if (!user && LOGIN_GONE.test(`${detail} ${raw}`)) {
-      const asked = ownerLoginMissing?.() ?? "";
+      const asked = await ownerLoginMissing?.() ?? "";
       throw new Error(`飞书 CLI：本人的 lark-cli 登录不可用（token_missing）${asked ? `，${asked}` : ""}`);
     }
     // A person's own token turned down (lark-cli 1.0.98: exit 3, `authentication` token_invalid 99991668 and the
     // like): theirs to fix in omem, not lark-cli's login; refreshed before the next call.
     if (user && (type === "authentication" || /token_(invalid|expired)/.test(detail))) {
-      user.rejected?.();
+      await user.rejected?.();
       throw new Error(`飞书不接受你的授权（${redactLarkError(detail).slice(0, 200)}）：下次调用会先刷新；还不行就在 omem 的账号页重新连接飞书`);
     }
     // A missing permission (scope) is not a missing login, even though both say "unauthorized".
@@ -184,7 +184,7 @@ export async function larkCli(args: string[], timeoutMs = 90_000, cwd?: string, 
 /** A remote mutation, after the tool has validated its command and approval. */
 export async function larkCliWrite(args: string[], timeoutMs?: number, cwd?: string): Promise<any> {
   const value = await larkCli(args, timeoutMs, cwd, true);
-  larkActor.getStore()?.afterWrite?.(args);
+  await larkActor.getStore()?.afterWrite?.(args);
   return value;
 }
 
@@ -192,17 +192,17 @@ export async function larkCliWrite(args: string[], timeoutMs?: number, cwd?: str
 export const OWNER_LOGIN_DOMAINS = "im,contact,docs,drive,wiki,calendar,minutes,vc";
 
 /** Says what was done about it (a link sent, or why not), for the error the caller sees. */
-let ownerLoginMissing: (() => string) | null = null;
+let ownerLoginMissing: (() => string | Promise<string>) | null = null;
 const LOGIN_GONE = /token_missing|need_user_authorization|no token in keychain/i;
 /** A result saying the owner's login is gone (lark-cli may say so with exit code 0). */
-function noticeLoginGone(value: any) {
+async function noticeLoginGone(value: any) {
   if (value?.ok === false && LOGIN_GONE.test(JSON.stringify(value.error ?? value))) {
-    const asked = ownerLoginMissing?.();
+    const asked = await ownerLoginMissing?.();
     if (asked) value.error = { code: value.code, ...(value.error ?? {}), message: `${String(value.error?.message ?? value.msg ?? "token_missing")}；${asked}` };
   }
 }
 /** Told when a call finds no owner login at all (lark-auth.ts asks the owner to log in again). */
-export function onOwnerLoginMissing(f: (() => string) | null) {
+export function onOwnerLoginMissing(f: (() => string | Promise<string>) | null) {
   ownerLoginMissing = f;
 }
 /**
@@ -210,8 +210,8 @@ export function onOwnerLoginMissing(f: (() => string) | null) {
  * through report_command_trouble): ask again exactly as a call of omem's that finds no login does. What
  * was done, for the agent; undefined when nothing asks (no Feishu set up).
  */
-export function ownerLoginGone(): string | undefined {
-  return ownerLoginMissing?.();
+export async function ownerLoginGone(): Promise<string | undefined> {
+  return await ownerLoginMissing?.();
 }
 
 /** lark-cli said which scopes the call needs (any one of `scopes`). */

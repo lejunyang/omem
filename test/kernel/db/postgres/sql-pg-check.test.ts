@@ -47,14 +47,14 @@ describe.skipIf(!!skip)(`PostgreSQL 临时实例${skip ? `：跳过，${skip}` :
       const db = openSqliteFile(join(pg.dir, "fixture.sqlite"));
       let schema;
       try {
-        exec(db, `create table things(id integer primary key, label text default '{}', n integer check(n>=0), unique(label));
+        await exec(db, `create table things(id integer primary key, label text default '{}', n integer check(n>=0), unique(label));
           create index things_n on things(n) where n>0;
           create index things_json on things(json_extract(label,'$.a'));
           create table children(id text primary key, thing integer references things(id));
           create table keyed(code text); create unique index keyed_code on keyed(code);
           create table dependent(code text references keyed(code));
           create view thing_names as select id,label from things;`);
-        schema = inspectSchema(db);
+        schema = await inspectSchema(db);
       } finally { db.close(); }
       expect(schema.tables.find(t => t.name === "things")!.primaryKey).toEqual(["id"]);
       expect(schema.tables.find(t => t.name === "children")!.foreignKeys).toHaveLength(1);

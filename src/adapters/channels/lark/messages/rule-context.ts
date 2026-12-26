@@ -41,9 +41,9 @@ export async function search(app: App, queries: string[], start: number, end: nu
   const collect = async (args: string[], kind: "group" | "p2p") => {
     const candidate = (m: LarkMessage) => m.chat_id && !seen.has(m.message_id) && m.msg_type !== "system" && m.sender?.id !== owner;
     const addressed = (m: LarkMessage) => kind === "p2p" || mentionIds(m).includes(owner);
-    const messages = await fetchMessages(args, start, end, { pages: 2, onPage(page) {
+    const messages = await fetchMessages(args, start, end, { pages: 2, async onPage(page) {
       const fresh = page.filter(m => candidate(m) && addressed(m) && !origins.has(m.message_id));
-      const spaces = messageSourceSpaces(app, "lark", fresh.map(m => ({ id: m.message_id, chatId: m.chat_id })));
+      const spaces = await messageSourceSpaces(app, "lark", fresh.map(m => ({ id: m.message_id, chatId: m.chat_id })));
       fresh.forEach((m, i) => origins.set(m.message_id, spaces[i]));
     } });
     for (const m of messages) {
@@ -68,7 +68,7 @@ export async function search(app: App, queries: string[], start: number, end: nu
 }
 
 async function eventOf(app: App, m: LarkMessage, kind: "group" | "p2p", owner: string) {
-  const chatName = m.chat_name ?? one<{ name: string }>(app.db, "select name from lark_cursors where chat_id = ?", m.chat_id!)?.name ?? m.sender?.name ?? m.chat_id!;
+  const chatName = m.chat_name ?? (await one<{ name: string }>(app.db, "select name from lark_cursors where chat_id = ?", m.chat_id!))?.name ?? m.sender?.name ?? m.chat_id!;
   return capturedRuleMessage(app, { id: m.chat_id!, name: chatName, kind }, m, owner);
 }
 

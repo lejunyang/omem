@@ -1,3 +1,4 @@
+import { dbTurn } from "../../../../core/db.ts";
 import type { EvalAI } from "../../evals/config.ts";
 import { lineOf, linesMarkdown } from "../results.ts";
 import { openSuite, type SuiteBase } from "../suite.ts";
@@ -29,11 +30,11 @@ export type UpdateResult = CaseResult & { ms: number; tokens: number };
 /** Every change made to the library as it is, each in a copy of its own, and what became of the pages. */
 export async function runUpdates(o: SuiteBase & Pick<Asked, "spaceId" | "userId"> & { cases: UpdateCase[] }) {
   const { spaceId, userId, cases } = o, { result, notes, replay, each } = openSuite(o, "update", "更新 Wiki"), [judge] = o.setups;
-  const measured = await each(o.setups, async (setup, n) => (await Promise.all(cases.map(async (c): Promise<UpdateResult[]> => {
+  const measured = await each(o.setups, async (setup, n) => (await Promise.all(cases.map(async (c): Promise<UpdateResult[]> => dbTurn(async () => {
     const done = await replay(`更新 ${c.id}`, setup, n, { name: "wiki-update", params: { spaceId, userId, materials: c.materials } });
     const told = done && await replay(`判更新 ${c.id}`, { ...setup, config: judge.config }, n, { name: "wiki-points", params: { spaceId, sets: updateQuestions(c, done.output) } });
     return told ? [{ ...scoreUpdate(c, done.output, told.output.sets), ms: done.ms, tokens: spent(done.out) }] : [];
-  }))).flat());
+  })))).flat());
   const figures = measured.map(runs => runs.map(updateFigures)), names = o.setups.map(s => s.name);
   const lines = UPDATE_MEASURES.flatMap(m => lineOf(m, figures.map(runs => runs.map(f => f[m.key as keyof typeof f]))) ?? []);
   const all = measured.flat(2), idle = new Set(all.flatMap(r => r.claims.filter(c => c.was && !c.had.length).map(c => c.id))), unsure = all.reduce((n, r) => n + r.unsure, 0);

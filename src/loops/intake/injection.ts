@@ -17,15 +17,15 @@ type Target = Omit<Parameters<typeof nearCases>[1], "userId">;
 type CaseBase<S extends "task" | "turn"> = InjectionInput<S> & { localTools: false; userId: string };
 export type CasesNearTaskInput = CaseBase<"task"> & { target: Target | null };
 export type CasesNearTurnInput = CaseBase<"turn"> & { target: Target; picked: (ids: string[]) => void };
-export type CasesPlaybookTaskInput = CaseBase<"task"> & { site: "triage" | "handling" | "meeting"; context: () => ListenContext };
+export type CasesPlaybookTaskInput = CaseBase<"task"> & { site: "triage" | "handling" | "meeting"; context: () => ListenContext | Promise<ListenContext> };
 export type CasesPlaybookTurnInput = CaseBase<"turn"> & { context: () => ListenContext };
 // Function declarations throughout: app/context-code.ts may call registerCaseInjections while this module
 // is still half-loaded (an import cycle through the chat loop), and a const would not be initialised yet.
 export function caseInputsOn() { return intakeEnabled() && contextActive("cases"); }
 
 /** 老案例没有完整的、不可变的原始材料范围。能读这个群或某个关注，不等于能读全实例的草稿/个人反应。 */
-function globalCaseHistory(app: App, userId: string, readable: Subject["readable"]) {
-  return caseInputsOn() && readable === null && hasAllSpaces(app, userId);
+async function globalCaseHistory(app: App, userId: string, readable: Subject["readable"]) {
+  return caseInputsOn() && readable === null && await hasAllSpaces(app, userId);
 }
 
 type MentionCases = {
@@ -51,32 +51,32 @@ function caseRefs(_: unknown, text: string) { return Array.from(text.matchAll(/^
 export function registerCaseInjections() {
   extend("intake", "mentionCases", mentionCases());
   registerContextInjection<"task", CasesNearTaskInput>("intake", "cases.near", "task", "CasesNearTaskInput", {
-    mode: "sync", render: i => i.target && globalCaseHistory(i.app, i.userId, i.readable) ? casesText(nearCases(i.app, { ...i.target, userId: i.userId }, 12).filter(c => c.chat_kind !== "item").slice(0, 6)) : "", refs: caseRefs,
+    mode: "sync", render: async i => i.target && await globalCaseHistory(i.app, i.userId, i.readable) ? casesText((await nearCases(i.app, { ...i.target, userId: i.userId }, 12)).filter(c => c.chat_kind !== "item").slice(0, 6)) : "", refs: caseRefs,
   });
   registerContextInjection<"turn", CasesNearTurnInput>("intake", "cases.near", "turn", "CasesNearTurnInput", {
-    mode: "sync", render(i) {
-      const rows = nearCases(i.app, { ...i.target, userId: i.userId }, 6);
+    mode: "sync", async render(i) {
+      const rows = await nearCases(i.app, { ...i.target, userId: i.userId }, 6);
       i.picked(rows.map(r => r.id));
       return casesText(rows);
     },
     refs: caseRefs,
   });
-  const book = (i: CasesPlaybookTurnInput | CasesPlaybookTaskInput) => playbookOf(i.app, i.context(),
+  const book = async (i: CasesPlaybookTurnInput | CasesPlaybookTaskInput) => playbookOf(i.app, await i.context(),
     i.slot === "turn" ? 4000 : i.site === "triage" ? 2500 : 3000, { userId: i.userId, readable: i.readable === null ? null : [...i.readable] });
   registerContextInjection<"task", CasesPlaybookTaskInput>("intake", "cases.playbook", "task", "CasesPlaybookTaskInput", { mode: "sync", render: book });
   registerContextInjection<"turn", CasesPlaybookTurnInput>("intake", "cases.playbook", "turn", "CasesPlaybookTurnInput", { mode: "sync", render: book });
 }
 
 /** 一次入口一个 payload；没有共享的“当前关注”，选中的案例 id 和文本来自同一次查询。 */
-export function caseSite(app: App, userId: string, spaceId: string | null, readable: Subject["readable"], runId: string | null = null) {
-  const base = { app, userId, beneficiary: runId ? runBeneficiary(app, runId) : userId, spaceId: spaceId ?? personalSpaceId(userId), readable, runId, localTools: false as const, tools: new Set<string>() };
+export async function caseSite(app: App, userId: string, spaceId: string | null, readable: Subject["readable"], runId: string | null = null) {
+  const base = { app, userId, beneficiary: runId ? await runBeneficiary(app, runId) : userId, spaceId: spaceId ?? personalSpaceId(userId), readable, runId, localTools: false as const, tools: new Set<string>() };
   return {
     taskNear: (target: Target | null) => injected("cases.near", { ...base, slot: "task", scene: ["background"], target } satisfies CasesNearTaskInput),
-    taskBook: (site: CasesPlaybookTaskInput["site"], context: () => ListenContext) =>
+    taskBook: (site: CasesPlaybookTaskInput["site"], context: () => ListenContext | Promise<ListenContext>) =>
       injected("cases.playbook", { ...base, slot: "task", scene: ["background"], site, context } satisfies CasesPlaybookTaskInput),
-    turnNear(target: Target) {
+    async turnNear(target: Target) {
       let ids: string[] = [];
-      const text = injected("cases.near", { ...base, slot: "turn", scene: ["chat"], target, picked: picked => { ids = picked; } } satisfies CasesNearTurnInput);
+      const text = await injected("cases.near", { ...base, slot: "turn", scene: ["chat"], target, picked: picked => { ids = picked; } } satisfies CasesNearTurnInput);
       return { text, ids };
     },
     turnBook: (context: ListenContext) => injected("cases.playbook", { ...base, slot: "turn", scene: ["chat"], context: () => context } satisfies CasesPlaybookTurnInput),

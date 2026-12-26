@@ -32,24 +32,24 @@ const group = "oc_aabb";
 const member = "ann";
 const memberOpenId = "ou_ann";
 const ownerOpenId = "ou_owner";
-let app: ReturnType<typeof testApp>, ctx: ToolContext, ruleId: string;
+let app: Awaited<ReturnType<typeof testApp>>, ctx: ToolContext, ruleId: string;
 let calls: { args: string[]; actor?: string; credential?: string }[];
 let posted: { target: string; type: string }[];
 
-function connect() {
-  storeConnection(app, { userId: member, provider: "lark", accountId: "fixture", accountName: "小安",
+async function connect() {
+  await storeConnection(app, { userId: member, provider: "lark", accountId: "fixture", accountName: "小安",
     scopes: scopesFor("lark", ["doc-write"]), accessToken: "sample-token", expiresIn: 7200 });
 }
 
-beforeEach(() => {
-  app = testApp();
+beforeEach(async () => {
+  app = await testApp();
   app.config.approvals.waitSeconds = 0;
   testLarkConfig(app).appId = "cli_example";
   testLarkConfig(app).ownerOpenId = ownerOpenId;
   resetLarkAuthForTests();
   clearRiskCache();
-  createUser(app, { id: member, name: "小安" });
-  linkIdentity(app, member, "lark", memberOpenId, { kind: "alias" });
+  await createUser(app, { id: member, name: "小安" });
+  await linkIdentity(app, member, "lark", memberOpenId, { kind: "alias" });
 
   calls = [];
   posted = [];
@@ -87,15 +87,15 @@ beforeEach(() => {
     return { data: { document: { document_id: "NewDoc", content: "", revision_id: 2 }, values: [["示例"]] } };
   });
 
-  const conversation = createThread(app, { userId: "owner", spaceId: "personal", channel: "lark", key: group, title: "项目 A", settings: { group: true } });
-  const rule = saveRule(app, {
+  const conversation = await createThread(app, { userId: "owner", spaceId: "personal", channel: "lark", key: group, title: "项目 A", settings: { group: true } });
+  const rule = await saveRule(app, {
     name: "填周报", description: "用成员自己的身份查数据并整理周报",
     trigger: { event: "schedule", cron: "0 17 * * 5" }, judge: "code",
     actions: [{ type: "agent", spec: "assistant", task: "整理周报", reply: "none", runAs: [member] }],
   }, "user", "owner");
   ruleId = rule.id;
-  decideRunAs(app, ruleId, member, true, member);
-  const { id: runId } = createRun(app, { kind: "agent", spaceId: "personal", title: "填周报", userId: "owner",
+  await decideRunAs(app, ruleId, member, true, member);
+  const { id: runId } = await createRun(app, { kind: "agent", spaceId: "personal", title: "填周报", userId: "owner",
     input: { conversationId: conversation.id, rule: { id: ruleId, runAs: [member] } } });
   ctx = { app, runId, actor: "agent", spaceId: "personal", spaces: null, tools: null, larkChats: [group], userId: "owner" };
 });
@@ -138,14 +138,14 @@ it("新增工具漏登记身份时，换身份后禁止落到本人的个人登�
 });
 
 it("换身份后读文档、查会话、下载附件和写自己的文件都用成员身份，换回后读走本人的登录", async () => {
-  connect();
+  await connect();
   await actAs(member);
   expect((await callTool(ctx, "lark_doc_fetch", { doc })).text).toContain("示例正文");
   expect((await callTool(ctx, "import_url", { url: doc, depth: 0 })).text).toContain("已保存材料");
-  const imported = one<{ meta: string }>(app.db, "select meta from sources where uri = ?", doc)!;
+  const imported = (await one<{ meta: string }>(app.db, "select meta from sources where uri = ?", doc))!;
   const meta = JSON.parse(imported.meta);
   expect(meta).toMatchObject({ capturedBy: member, ruleCapture: true });
-  expect(withLarkDocReader(app, "personal", meta, async () => "would refresh")).toBeNull();
+  expect(await withLarkDocReader(app, "personal", meta, async () => "would refresh")).toBeNull();
   expect((await callTool(ctx, "lark_read", { command: ["sheets", "+cells-get", "--url", shared] })).isError).toBe(false);
   expect((await callTool(ctx, "list_lark_chats", {})).text).toContain("项目 A");
   expect((await callTool(ctx, "lark_message_file", { message_id: "om_sample", file_key: "file_example" })).text).toContain("src:");
@@ -153,9 +153,9 @@ it("换身份后读文档、查会话、下载附件和写自己的文件都用�
   expect((await callTool(ctx, "lark_doc_update", { doc, command: "append", content: "补一行" })).text).toContain("已编辑");
   expect(remoteCalls().length).toBeGreaterThan(7);
   expect(remoteCalls().every(({ actor, credential }) => actor === member && credential === member)).toBe(true);
-  expect(listAsks(app, { status: "pending" })).toHaveLength(0);
-  expect(all(app.db, "select actor from audit_events where action = 'lark.run-as.write'")).toEqual([{ actor: member }, { actor: member }]);
-  expect(all(app.db, "select data from run_events where run_id = ? and data like '%以小安的身份写入飞书%'", ctx.runId)).toHaveLength(2);
+  expect(await listAsks(app, { status: "pending" })).toHaveLength(0);
+  expect(await all(app.db, "select actor from audit_events where action = 'lark.run-as.write'")).toEqual([{ actor: member }, { actor: member }]);
+  expect(await all(app.db, "select data from run_events where run_id = ? and data like '%以小安的身份写入飞书%'", ctx.runId)).toHaveLength(2);
   expect((await callTool(ctx, "lark_write", { ...sheetWrite(shared), command: ["sheets", "+cells-clear", "--url", shared] })).text).toContain("高风险");
 
   await actAs(null);
@@ -178,14 +178,14 @@ it("消息仍走机器人，拉人要先换回，成员没登录会被提醒且�
   }
   // 只在本机查过命令是读还是写，没有一次带着谁的登录去飞书。
   expect(calls.filter(c => c.args.at(-1) !== "--help")).toHaveLength(0);
-  expect(one(app.db, "select 1 from notifications where user_id = ? and title like '飞书授权%'", member)).toBeTruthy();
+  expect(await one(app.db, "select 1 from notifications where user_id = ? and title like '飞书授权%'", member)).toBeTruthy();
 });
 
 it("机器人发消息时要补读引用位置，只用当前成员的连接读取", async () => {
-  connect();
+  await connect();
   await actAs(member);
-  const thread = createThread(app, { userId: "owner", spaceId: "personal", channel: "lark", key: "oc_bbcc", title: "项目 B" });
-  const source = addMessage(app, thread.id, "user", "核对周报数据", null, { externalId: "om_reference" });
+  const thread = await createThread(app, { userId: "owner", spaceId: "personal", channel: "lark", key: "oc_bbcc", title: "项目 B" });
+  const source = await addMessage(app, thread.id, "user", "核对周报数据", null, { externalId: "om_reference" });
   const out = await callTool(ctx, "lark_send", { chat_id: group, text: `已核对[原始消息](msg:${source})。` });
   expect(out.isError).toBe(false);
   expect(posted.at(-1)).toMatchObject({ target: group, type: "text" });
@@ -193,21 +193,21 @@ it("机器人发消息时要补读引用位置，只用当前成员的连接读�
 });
 
 it("文档审批只给当前成员；批准延迟执行时仍绑定申请时的身份，两边各自复用批准", async () => {
-  connect();
-  const pending = () => listAsks(app, { status: "pending", runId: ctx.runId! })[0];
+  await connect();
+  const pending = async () => (await listAsks(app, { status: "pending", runId: ctx.runId! }))[0];
   expect((await callTool(ctx, "lark_write", sheetWrite(shared))).text).toContain("需要本人批准");
-  const ownerAsk = pending();
+  const ownerAsk = await pending();
   expect((await answerAsk(app, ownerAsk.id, { by: "owner", approved: true })).result).toContain("已执行");
   await actAs(member);
 
   expect((await callTool(ctx, "lark_write", sheetWrite(shared))).text).toContain("需要小安批准");
-  const memberAsk = pending();
+  const memberAsk = await pending();
   expect(memberAsk).toMatchObject({ userId: member, askedBy: "owner", conversationId: null });
-  await expect.poll(() => one<{ allowed: string }>(app.db, "select allowed from card_interactions where json_extract(payload,'$.askId') = ?", memberAsk.id)?.allowed)
+  await expect.poll(async () => (await one<{ allowed: string }>(app.db, "select allowed from card_interactions where json_extract(payload,'$.askId') = ?", memberAsk.id))?.allowed)
     .toBe(JSON.stringify([memberOpenId]));
   expect(posted.at(-1)).toMatchObject({ target: memberOpenId, type: "interactive" });
   await expect(answerAsk(app, memberAsk.id, { by: "owner", approved: true })).rejects.toThrow(/只有.*成员能批准/);
-  expect(listAsks(app, { status: "pending", runId: ctx.runId! })).toHaveLength(1);
+  expect(await listAsks(app, { status: "pending", runId: ctx.runId! })).toHaveLength(1);
 
   await actAs(null);
   expect((await answerAsk(app, memberAsk.id, { by: member, approved: true })).result).toContain("已执行");
@@ -217,7 +217,7 @@ it("文档审批只给当前成员；批准延迟执行时仍绑定申请时的�
   await actAs(member);
   expect((await callTool(ctx, "lark_write", sheetWrite(shared))).text).toContain("已执行");
   expect(remoteCalls().at(-1)).toMatchObject({ actor: member });
-  expect(pending()).toBeUndefined();
+  expect(await pending()).toBeUndefined();
 
   const comment = { target: doc, command: ["drive", "+add-comment", "--url", doc], summary: "补充说明" };
   expect((await callTool(ctx, "lark_write", comment)).text).toContain("已执行");
@@ -226,11 +226,11 @@ it("文档审批只给当前成员；批准延迟执行时仍绑定申请时的�
 });
 
 it("撤回后正在等待批准的写入和后续读取都不会改用本人的登录", async () => {
-  connect();
+  await connect();
   await actAs(member);
   await callTool(ctx, "lark_write", sheetWrite(shared));
-  const pending = listAsks(app, { status: "pending", runId: ctx.runId! })[0];
-  decideRunAs(app, ruleId, member, false, member);
+  const pending = (await listAsks(app, { status: "pending", runId: ctx.runId! }))[0];
+  await decideRunAs(app, ruleId, member, false, member);
   const before = calls.length;
   expect((await answerAsk(app, pending.id, { by: member, approved: true })).result).toContain("已撤回");
   expect((await callTool(ctx, "lark_doc_fetch", { doc })).text).toContain("已撤回");
@@ -238,20 +238,20 @@ it("撤回后正在等待批准的写入和后续读取都不会改用本人的�
 });
 
 it("文档目录授权由成员批准，新建、复制和移动写入记在该成员名下", async () => {
-  connect();
+  await connect();
   await actAs(member);
   const under = `${origin}/wiki/Root`;
   const child = `${origin}/wiki/Child`;
   const grant = { under, operations: ["create", "copy", "move"], summary: "整理周报目录" };
   expect((await callTool(ctx, "lark_doc_authorize", grant)).text).toContain("需要小安批准");
-  const ask = listAsks(app, { userId: member, status: "pending", runId: ctx.runId! })[0];
+  const ask = (await listAsks(app, { userId: member, status: "pending", runId: ctx.runId! }))[0];
   expect((await answerAsk(app, ask.id, { by: member, approved: true })).result).toContain("已批准");
-  expect(all(app.db, "select 1 from audit_events where action = 'lark.run-as.write'")).toHaveLength(0);
+  expect(await all(app.db, "select 1 from audit_events where action = 'lark.run-as.write'")).toHaveLength(0);
   expect((await callTool(ctx, "lark_doc_create", { parent: under, title: "周报", content: "本周进展" })).text).toContain("新建《周报》");
   expect((await callTool(ctx, "lark_doc_copy", { doc: child, target: under, summary: "备份周报" })).text).toContain("已完整复制");
   expect((await callTool(ctx, "lark_doc_move", { doc: child, target: under })).text).toMatch(/已把 .* 移到/);
   expect(remoteCalls().every(({ actor }) => actor === member)).toBe(true);
-  expect(all(app.db, "select actor from audit_events where action = 'lark.run-as.write'")).toEqual(Array(3).fill({ actor: member }));
+  expect(await all(app.db, "select actor from audit_events where action = 'lark.run-as.write'")).toEqual(Array(3).fill({ actor: member }));
 
   await actAs(null);
   expect((await callTool(ctx, "lark_doc_create", { parent: under, title: "周报", content: "本周进展" })).text).toContain("需要本人批准");
@@ -263,7 +263,7 @@ it("显式机器人文档工具在成员没有个人登录时仍能用机器人�
   expect((await callTool(ctx, "lark_doc_fetch", { doc, identity: "bot" })).text).toContain("示例正文");
   expect((await callTool(ctx, "lark_doc_update", { doc, identity: "bot", command: "append", content: "追加结论" })).text).toContain("已用机器人的身份编辑");
   expect(remoteCalls().map(({ credential }) => credential)).toEqual(["bot:cli_example", "bot:cli_example"]);
-  expect(all(app.db, "select 1 from audit_events where action = 'lark.run-as.write'")).toHaveLength(0);
+  expect(await all(app.db, "select 1 from audit_events where action = 'lark.run-as.write'")).toHaveLength(0);
 });
 
 it.each([
@@ -271,23 +271,23 @@ it.each([
   { forMember: true, revoked: false },
   { forMember: true, revoked: true },
 ])("知识库恢复后用原连接读取，按原受益人和现有权限通知（为成员做 $forMember，撤权 $revoked）", async ({ forMember, revoked }) => {
-  connect();
+  await connect();
   const actor = { userId: member, ruleId, runId: ctx.runId! };
-  assignRun(app, actor.runId, member, forMember);
+  await assignRun(app, actor.runId, member, forMember);
   const recipient = forMember ? member : "owner";
-  const spaceId = revoked ? createSpace(app, { id: "team", name: "项目 A" }).id : personalSpaceId(recipient);
-  if (revoked) addMember(app, spaceId, member, "editor");
+  const spaceId = revoked ? (await createSpace(app, { id: "team", name: "项目 A" })).id : personalSpaceId(recipient);
+  if (revoked) await addMember(app, spaceId, member, "editor");
   const crawl = await asRuleLarkUser(app, actor, () =>
     startCrawl(app, { spaceId, url: `${origin}/wiki/Root`, depth: 0 }, { background: false }));
-  expect(getCrawl(app, crawl.id)).toMatchObject({ reader: actor, notifyUserId: recipient });
+  expect(await getCrawl(app, crawl.id)).toMatchObject({ reader: actor, notifyUserId: recipient });
   endActing(actor.runId);
-  if (revoked) removeMember(app, spaceId, member);
+  if (revoked) await removeMember(app, spaceId, member);
   // Start the worker outside the tool's async context, like a server restarting.
   calls.length = 0;
   expect(larkActor.getStore()).toBeUndefined();
-  resumeCrawls(app);
-  await expect.poll(() => getCrawl(app, crawl.id).status).toBe("done");
-  expect(all(app.db, "select user_id from notifications where title like '飞书知识库读取完成%'")).toEqual(revoked ? [] : [{ user_id: recipient }]);
+  await resumeCrawls(app);
+  await expect.poll(async () => (await getCrawl(app, crawl.id)).status).toBe("done");
+  expect(await all(app.db, "select user_id from notifications where title like '飞书知识库读取完成%'")).toEqual(revoked ? [] : [{ user_id: recipient }]);
   expect(remoteCalls().some(({ args }) => args.includes("+fetch"))).toBe(true);
   expect(remoteCalls().every(({ actor }) => actor === member)).toBe(true);
 });

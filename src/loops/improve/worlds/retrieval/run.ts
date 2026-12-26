@@ -1,3 +1,4 @@
+import { seqFlatMap } from "../../../../core/seq.ts";
 import type { App } from "../../../../core/app.ts";
 import type { Config } from "../../../../core/config.ts";
 import { scopeFor } from "../../../../core/users.ts";
@@ -47,7 +48,7 @@ export const LANES: RetrievalConfig[] = ([
 ] as const).map(([key, label, types, route]) => ({ key, label, search: { types: [...types], routes: only(route), rerank: false, perSource: 0 } }));
 
 /** The spaces a query is asked in, as far as this person may read them; undefined is every space. */
-export const spacesOf = (app: App, userId: string, spaces: string[] | null) => scopeFor(app, userId, spaces) ?? undefined;
+export const spacesOf = async (app: App, userId: string, spaces: string[] | null) => await scopeFor(app, userId, spaces) ?? undefined;
 
 /**
  * One search the way the assistant's tool runs it (app/tools/search.ts), inside a turn that answers, so that pages
@@ -57,15 +58,15 @@ export const spacesOf = (app: App, userId: string, spaces: string[] | null) => s
  */
 export async function askAs(app: App, userId: string, text: string, spaces: string[] | undefined, options: Partial<SearchOptions> = {}): Promise<{ hits: Hit[]; late: string[] }> {
   const entryOf = entryResolver(app), id = newId("rq"), turn = { id, kind: "ask", input: {}, userId, spaceId: null };
-  beginSearchLog(app, turn);
+  await beginSearchLog(app, turn);
   try {
     // The trace is kept outside the run: there is no run to write its events on.
-    const hits = await traceSearch(app, text, spaces, () => searchRun.run(id, () => search(app, text.slice(0, 500), {
-      limit: DEPTH, ...options, userId, spaces, visible: hitFilter(app, userId, entryOf), entries: true, record: false, countNotes: false,
+    const hits = await traceSearch(app, text, spaces, () => searchRun.run(id, async () => search(app, text.slice(0, 500), {
+      limit: DEPTH, ...options, userId, spaces, visible: await hitFilter(app, userId, entryOf), entries: true, record: false, countNotes: false,
     })));
     const late = Object.entries(searchLatency(app).at(-1)!.stages).flatMap(([name, s]) => (s.status === "ok" ? [] : [name]));
-    return { hits: visibleHits(app, userId, hits, entryOf), late };
-  } finally { finishSearchLog(app, id); }
+    return { hits: await visibleHits(app, userId, hits, entryOf), late };
+  } finally { await finishSearchLog(app, id); }
 }
 
 /** Every query under one configuration, one after another. A search with a part missing is run once more, then reported. */
@@ -79,9 +80,9 @@ export async function runConfig(app: App, queries: readonly Query[], config: Ret
     for (const q of queries) {
       const once = async () => {
         const started = performance.now();
-        const { hits, late } = await askAs(app, q.userId, q.text, spacesOf(app, q.userId, q.spaces), config.search);
+        const { hits, late } = await askAs(app, q.userId, q.text, await spacesOf(app, q.userId, q.spaces), config.search);
         if (reranks && hits.length > 1 && !late.includes("rerank") && hits.every((h) => h.rerank === undefined)) late.push("rerank");
-        return { found: hits.flatMap((h) => read(h, entryOf)), ms: Math.round(performance.now() - started), late };
+        return { found: await seqFlatMap(hits, (h) => read(h, entryOf)), ms: Math.round(performance.now() - started), late };
       };
       const first = await once();
       answers.push(first.late.length ? await once() : first);

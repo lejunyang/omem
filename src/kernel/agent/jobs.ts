@@ -1,3 +1,4 @@
+import { seqFlatMap, seqMap } from "../../core/seq.ts";
 import { batchScreenHandlers, guestPolicyHandlers, runBubbleHandlers, withinChannel } from "../channels/points.ts";
 import { extensions } from "../modules/extension-points.ts";
 import { channelList, channelOf, deliverTo } from "../channels/registry.ts";
@@ -93,21 +94,21 @@ registerHandler("front", async (ctx) => (await import("../../loops/chat/front-de
 
 registerHandler("ask", async ctx => {
   if (typeof ctx.run.input.cardTurnOf === "string") {
-    const thread = getThread(ctx.app, String(ctx.run.input.conversationId));
-    const original = cardRunAccount(ctx.app, ctx.run.input.cardTurnOf, thread);
-    if (!original || original.userId !== runUser(ctx.app, ctx.run.id) ||
+    const thread = await getThread(ctx.app, String(ctx.run.input.conversationId));
+    const original = await cardRunAccount(ctx.app, ctx.run.input.cardTurnOf, thread);
+    if (!original || original.userId !== await runUser(ctx.app, ctx.run.id) ||
         (ctx.run.input.userId && ctx.run.input.userId !== original.userId) ||
         (original.spaceId && original.spaceId !== ctx.run.spaceId)) throw new Error("卡片原会话的账号、空间或授权已变化");
   }
   if (ctx.run.input.itemStepApproval) return (await import("../../loops/flows/takeover.ts")).runApprovedItemStep(ctx, runAsk);
   if (!ctx.run.input.separated) return runAsk(ctx);
-  const thread = getThread(ctx.app, String(ctx.run.input.conversationId));
+  const thread = await getThread(ctx.app, String(ctx.run.input.conversationId));
   const [chatId, topic] = (thread.key ?? "").split("#");
   if (!chatId || !topic || !thread.settings.lastMessageId) return runAsk(ctx);
-  const own = runUser(ctx.app, ctx.run.id) === "owner" && !messagesById(ctx.app, thread.id, ctx.run.input.messageIds).some(m => m.meta.asker);
+  const own = await runUser(ctx.app, ctx.run.id) === "owner" && !(await messagesById(ctx.app, thread.id, ctx.run.input.messageIds)).some(m => m.meta.asker);
   // The whole turn speaks as the bot this topic belongs to, not only its progress.
   return withinChannel(thread.channel, async () => {
-    const progress = channelOf(ctx.app, thread.channel)?.progress?.({ channel: thread.channel, chatId,
+    const progress = await channelOf(ctx.app, thread.channel)?.progress?.({ channel: thread.channel, chatId,
       kind: thread.settings.group ? "group" : "p2p", topicId: topic, replyTo: thread.settings.lastMessageId }, ctx.run.id, { reply: { answersOwner: own } });
     let ok = false;
     try { const out = await runAsk(ctx); ok = true; return out; }
@@ -123,21 +124,21 @@ async function answerTurn(ctx: RunContext) {
   if (ctx.run.input.workSupplement) return (await import("../../context/work/agent-work.ts")).coordinateWorkSupplement(ctx);
   const input = ctx.run.input as { conversationId: string; messageIds?: string[]; messageId?: string; userId?: string };
   const ids = input.messageIds ?? (input.messageId ? [input.messageId] : []);
-  const all = threadMessages(ctx.app, input.conversationId, { limit: 400 });
+  const all = await threadMessages(ctx.app, input.conversationId, { limit: 400 });
   const pending = all.filter((m) => ids.includes(m.id));
-  const msgs = extensions("watchContexts")[0]?.prepareWatchBatch(ctx.app, input.conversationId, pending) ?? pending;
-  const instance = (await import("../../loops/situations/instances.ts")).instanceOfThread(ctx.app, input.conversationId);
+  const msgs = await extensions("watchContexts")[0]?.prepareWatchBatch(ctx.app, input.conversationId, pending) ?? pending;
+  const instance = await (await import("../../loops/situations/instances.ts")).instanceOfThread(ctx.app, input.conversationId);
   if (instance?.status === "ended") return { answer: "", quiet: true, skipped: "这一次跟进已结束" };
   if (!msgs.length) return { answer: "", skipped: "消息已不存在" };
   const passed = ctx.run.input.passedOn as { frontRunId: string } | undefined;
-  const passedIds = passed && one<{ input: string }>(ctx.app.db, "select input from runs where id=? and kind='front'", passed.frontRunId);
+  const passedIds = passed && await one<{ input: string }>(ctx.app.db, "select input from runs where id=? and kind='front'", passed.frontRunId);
   const originalIds = passedIds ? (JSON.parse(passedIds.input) as { messageIds: string[] }).messageIds : ids;
   const separated = ctx.run.input.separated === true;
   // Handed over from a page (a Feishu message action, inbox.ts postAnswer): nobody waits in the chat, the turn posts its answer.
   const posting = ctx.run.input.postAnswer === true;
   const passedAddress = passed || separated || posting ? { ...replyAddress(msgs.filter(m => originalIds.includes(m.id))), ...(ctx.run.input.recoverReply ? { recoverReply: true } : {}) } : {};
   const coordinate = (ctx.run.input as { coordinate?: { workId: string; sourceRunIds?: string[] } }).coordinate;
-  if (coordinate?.sourceRunIds?.length && (await import("../../context/work/agent-work.ts")).supersededWorkReports(ctx.app, coordinate.sourceRunIds))
+  if (coordinate?.sourceRunIds?.length && await (await import("../../context/work/agent-work.ts")).supersededWorkReports(ctx.app, coordinate.sourceRunIds))
     return { answer: "", quiet: true, skipped: "发起人已有新补充，旧尝试不再用于验收" };
   // A coding round's result handed to the assistant, already told by a turn about the same work that
   // ended after it (a wake-up it set for the round): not a second report of the same result.
@@ -146,16 +147,16 @@ async function answerTurn(ctx: RunContext) {
   const queuedWork = coordinate?.workId ?? (handedOff?.kind === "code" || handedOff?.kind === "code-tasks" ? handedOff.workId : undefined);
   if (queuedWork && msgs.every(m => m.role === "assistant")) {
     const { autoFollowFor } = await import("../../loops/supervise/auto-follow.ts");
-    const task = autoFollowFor(ctx.app, coordinate ? "agentWork" : "code", queuedWork);
+    const task = await autoFollowFor(ctx.app, coordinate ? "agentWork" : "code", queuedWork);
     if (task) {
       const { wakeSupervisor } = await import("../../loops/supervise/supervisor.ts");
-      wakeSupervisor(ctx.app, task.id, `接手此前排队的协调 ${ctx.run.id}：${ctx.run.title}。相关消息：${ids.join("、")}`);
+      await wakeSupervisor(ctx.app, task.id, `接手此前排队的协调 ${ctx.run.id}：${ctx.run.title}。相关消息：${ids.join("、")}`);
       return { answer: "", quiet: true, supervisedBy: task.id };
     }
   }
   if (handedOff?.kind === "code") {
     const { reportedSince } = await import("../../loops/coding/tasks/code-chain.ts");
-    const by = reportedSince(ctx.app, input.conversationId, handedOff, ctx.run.id);
+    const by = await reportedSince(ctx.app, input.conversationId, handedOff, ctx.run.id);
     if (by) {
       ctx.event("status", { text: `这一轮的结果 ${by} 已经告诉本人了，不再汇报` });
       return { answer: "", quiet: true, skipped: `已由 ${by} 汇报` };
@@ -168,18 +169,18 @@ async function answerTurn(ctx: RunContext) {
       skipped = await handler?.screen(ctx.app, input.conversationId, msgs, ctx.signal, { ref: ctx.run.id, reason: (text) => ctx.event("status", { text }) }) ?? null;
       if (skipped) break;
     }
-    skipped ??= extensions("watchContexts")[0]?.watchDeepLimit(ctx.app, input.conversationId, msgs) ?? null;
+    skipped ??= await extensions("watchContexts")[0]?.watchDeepLimit(ctx.app, input.conversationId, msgs) ?? null;
     if (skipped) {
       ctx.event("status", { text: `预筛：这一批不用看（${skipped}）` });
       // Kept in the conversation, so the next batch's handler knows these were seen.
-      addMessage(ctx.app, input.conversationId, "assistant", `（预筛跳过这 ${msgs.length} 条：${skipped}）`, ctx.run.id, { replyTo: ids, prefiltered: true });
+      await addMessage(ctx.app, input.conversationId, "assistant", `（预筛跳过这 ${msgs.length} 条：${skipped}）`, ctx.run.id, { replyTo: ids, prefiltered: true });
       return { answer: "", quiet: true, prefiltered: skipped };
     }
   }
   let r;
   try {
-    r = await stageResult(ctx, "conversation/answer", "对话回答", () => threadTurn(ctx, input.conversationId, msgs, input.userId ?? runUser(ctx.app, ctx.run.id)));
-    pairAnswered(ctx.app, ctx.run.id, r.text);
+    r = await stageResult(ctx, "conversation/answer", "对话回答", async () => threadTurn(ctx, input.conversationId, msgs, input.userId ?? await runUser(ctx.app, ctx.run.id)));
+    await pairAnswered(ctx.app, ctx.run.id, r.text);
   } catch (e) {
     // A restart cut it off: it continues after the restart, nothing to say.
     const { graceForInterrupt, isStopping } = await import("./run/runs.ts");
@@ -189,61 +190,61 @@ async function answerTurn(ctx: RunContext) {
     if (coordinate) await deliverCoordination(ctx, coordinate, `协调这一轮时出错，工作停在这里：${(e as Error).message}\n\n回复这条话题可以让我接着做。`, { failed: true }).catch(() => {});
     // A card answer, handed-back result or front transfer posts its own answer, including failure.
     else if (handedOff || ctx.run.input.fromAsk || passed || separated || posting) {
-      if (passed || separated || posting) setRunOutput(ctx.app, ctx.run.id, { channelDelivered: true });
+      if (passed || separated || posting) await setRunOutput(ctx.app, ctx.run.id, { channelDelivered: true });
       await deliverToThread(ctx.app, input.conversationId, `这一轮没做完就停了：${truncate((e as Error).message.split("\n")[0], 300)}\n\n回复“重试”或接着说，我从这里继续。`, { runId: ctx.run.id, replyTo: ids, failed: true, ...passedAddress })
         .catch((err: Error) => console.warn(`[omem] 运行 ${ctx.run.id} 失败的消息没发出：${err.message}`));
     }
     throw e;
   }
-  run(ctx.app.db, "update runs set profile_id = ? where id = ?", r.profileId, ctx.run.id);
+  await run(ctx.app.db, "update runs set profile_id = ? where id = ?", r.profileId, ctx.run.id);
   let answer = r.text.trim() || "（Agent 没有给出文字回答）";
   if (instance && msgs.some(m => m.meta.situationClose)) {
-    (await import("../../loops/situations/instances.ts")).finishSituation(ctx.app, instance.userId, instance.id, undefined, ctx.run.id);
-    addMessage(ctx.app, input.conversationId, "assistant", answer, ctx.run.id, { replyTo: ids });
+    await (await import("../../loops/situations/instances.ts")).finishSituation(ctx.app, instance.userId, instance.id, undefined, ctx.run.id);
+    await addMessage(ctx.app, input.conversationId, "assistant", answer, ctx.run.id, { replyTo: ids });
     return { answer, quiet: true, session: r.mode };
   }
   if (coordinate) {
     const id = await deliverCoordination(ctx, coordinate, answer, { agent: r.agent, session: r.mode, replyTo: ids });
-    maybeSummarize(ctx.app, input.conversationId);
+    await maybeSummarize(ctx.app, input.conversationId);
     return { answer, messageId: id, session: r.mode };
   }
   // Nobody waits on it and the owner spoke in its scope meanwhile: one more turn with their words first (awareness.ts).
   if (!ctx.run.input.itemStepApproval) {
-    answer = await recheckAnswer(ctx, answer, async (prompt) => (await threadTurn(ctx, input.conversationId, msgs, input.userId ?? runUser(ctx.app, ctx.run.id), prompt, "conversation/recheck")).text);
+    answer = await recheckAnswer(ctx, answer, async (prompt) => (await threadTurn(ctx, input.conversationId, msgs, input.userId ?? await runUser(ctx.app, ctx.run.id), prompt, "conversation/recheck")).text);
     // A reply that says nothing (only what it is about to do, a bare “收到”, only ways out): back to it once (reply-check.ts).
-    answer = await reviseHollow(ctx, answer, async (prompt) => (await threadTurn(ctx, input.conversationId, msgs, input.userId ?? runUser(ctx.app, ctx.run.id), prompt, "conversation/revise")).text);
+    answer = await reviseHollow(ctx, answer, async (prompt) => (await threadTurn(ctx, input.conversationId, msgs, input.userId ?? await runUser(ctx.app, ctx.run.id), prompt, "conversation/revise")).text);
     // What it sent back for a correction and never sent again goes out first, then the answer is looked over the same way (answer/check/).
     await settleOutputs(ctx);
     // `/pair 改稿` looks the writing over itself, once the answer is settled.
-    const style = pairForRun(ctx.app, ctx.run.id)?.rewriteSettings ? null : answerPick(ctx);
+    const style = pairForRun(ctx.app, ctx.run.id)?.rewriteSettings ? null : await answerPick(ctx);
     if (style) answer = await stageResult(ctx, "reply/style", "写法检查", () => checkAnswer(ctx, style, answer,
-      async (prompt, signal) => (await threadTurn({ ...ctx, signal }, input.conversationId, msgs, input.userId ?? runUser(ctx.app, ctx.run.id), prompt, "conversation/restyle")).text));
+      async (prompt, signal) => (await threadTurn({ ...ctx, signal }, input.conversationId, msgs, input.userId ?? await runUser(ctx.app, ctx.run.id), prompt, "conversation/restyle")).text));
   }
   const pair = pairForRun(ctx.app, ctx.run.id);
   if (pair) answer = await finishPairAnswer(ctx, pair, answer);
   // The first backend's safeguards declined the request and another answered: one line under the answer says so.
   if (r.refused) answer += `\n\n（${r.refused}。）`;
-  const pairing = pair ? { pairing: pairMeta(pair) } : {};
-  if (pair) ctx.output(pairing);
+  const pairing = pair ? { pairing: await pairMeta(pair) } : {};
+  if (pair) await ctx.output(pairing);
   // What the command noted (another backend that answers to the same name) is for whoever typed it, in the run's
   // steps, not in the answer the chat gets.
   const notes = ctx.run.input.commandNotes as string[] | undefined;
-  for (const text of notes ?? []) addRunEvent(ctx.app, ctx.run.id, "status", { text });
+  for (const text of notes ?? []) await addRunEvent(ctx.app, ctx.run.id, "status", { text });
   // It said it has nothing to say (stay_quiet, only where nobody waits on the turn): nothing is posted.
-  const quiet = quietReason(ctx.app, ctx.run.id);
+  const quiet = await quietReason(ctx.app, ctx.run.id);
   // Woken by a wake-up it set: nobody waits on it either.
   if ((ctx.run.input as { wake?: unknown }).wake && msgs.every((m) => !!m.meta.wake)) {
     if (quiet) return { answer, quiet: true, session: r.mode };
     // Woken inside a multi-agent work and it only handed out the next round: like a coordination
     // turn, kept in the work conversation (settings → 过程消息).
     const { workInConversation, onlyMovedOn } = await import("../../context/work/agent-work.ts");
-    const work = workInConversation(ctx.app, input.conversationId);
-    if (work && onlyMovedOn(ctx.app, ctx.run.id, work.askRunId, ids)) {
-      const id = addMessage(ctx.app, input.conversationId, "assistant", answer, ctx.run.id, { ...pairing, agent: r.agent, session: r.mode, replyTo: ids, progressOnly: true });
+    const work = await workInConversation(ctx.app, input.conversationId);
+    if (work && await onlyMovedOn(ctx.app, ctx.run.id, work.askRunId, ids)) {
+      const id = await addMessage(ctx.app, input.conversationId, "assistant", answer, ctx.run.id, { ...pairing, agent: r.agent, session: r.mode, replyTo: ids, progressOnly: true });
       return { answer, messageId: id, session: r.mode };
     }
     await deliverToThread(ctx.app, input.conversationId, answer, { ...pairing, runId: ctx.run.id, agent: r.agent, session: r.mode, replyTo: ids });
-    maybeSummarize(ctx.app, input.conversationId);
+    await maybeSummarize(ctx.app, input.conversationId);
     return { answer, session: r.mode };
   }
   // A first look's card said it was still looking (or the owner asked it to): the card hears how it ended.
@@ -252,7 +253,7 @@ async function answerTurn(ctx: RunContext) {
   }
   // A watched group's batch with nothing to do: kept in the conversation, out of the run list.
   if (msgs.every((m) => typeof m.meta.speaker === "string") && quiet) {
-    const id = addMessage(ctx.app, input.conversationId, "assistant", answer, ctx.run.id, { ...pairing, agent: r.agent, session: r.mode, replyTo: ids });
+    const id = await addMessage(ctx.app, input.conversationId, "assistant", answer, ctx.run.id, { ...pairing, agent: r.agent, session: r.mode, replyTo: ids });
     return { answer, messageId: id, quiet: true, session: r.mode };
   }
   // Woken by a result (a coding delegation ended) or by tasks waiting on it: nobody waits on this turn, so it is posted.
@@ -260,22 +261,22 @@ async function answerTurn(ctx: RunContext) {
   if (handoff || ctx.run.input.fromAsk || passed || separated || posting) {
     // What the turn left unsettled is said where the owner reads it, not left as a silent wait.
     const { listTasks, taskLabel } = await import("../../loops/coding/tasks/code-tasks.ts");
-    const left = handoff?.workId ? listTasks(ctx.app, handoff.workId).filter((t) => t.state === "assistant") : [];
+    const left = handoff?.workId ? (await listTasks(ctx.app, handoff.workId)).filter((t) => t.state === "assistant") : [];
     if ((handoff?.kind === "code-tasks" || handoff?.kind === "design" || handoff?.kind === "code") && quiet && !left.length) return { answer, quiet: true, session: r.mode };
     const note = left.length ? `\n\n（${left.map((t) => `${taskLabel(t.seq)}「${truncate(t.title, 40)}」`).join("、")} 交给了助手，这一轮还没处理，交办在这几项上停着。）` : "";
     answer = `${quiet ? "" : answer}${note}`.trim() || answer;
     await deliverToThread(ctx.app, input.conversationId, answer, { ...pairing, runId: ctx.run.id, agent: r.agent, session: r.mode, replyTo: ids, ...passedAddress });
-    maybeSummarize(ctx.app, input.conversationId);
+    await maybeSummarize(ctx.app, input.conversationId);
     return { answer, session: r.mode, channelDelivered: true };
   }
-  const login = aiLoginWait(ctx.app, ctx.run.id);
+  const login = await aiLoginWait(ctx.app, ctx.run.id);
   if ((ctx.run.input.recoverReply || login) && !ctx.signal.aborted) {
     await deliverToThread(ctx.app, input.conversationId, answer, { ...pairing, runId: ctx.run.id, agent: r.agent, session: r.mode, replyTo: ids, recoverReply: true, ...(login?.replyTo ? { larkReplyTo: login.replyTo, larkInThread: !!login.inThread } : {}) });
-    maybeSummarize(ctx.app, input.conversationId);
+    await maybeSummarize(ctx.app, input.conversationId);
     return { answer, session: r.mode, channelDelivered: true };
   }
-  const id = addMessage(ctx.app, input.conversationId, "assistant", answer, ctx.run.id, { ...pairing, agent: r.agent, session: r.mode, replyTo: ids });
-  maybeSummarize(ctx.app, input.conversationId);
+  const id = await addMessage(ctx.app, input.conversationId, "assistant", answer, ctx.run.id, { ...pairing, agent: r.agent, session: r.mode, replyTo: ids });
+  await maybeSummarize(ctx.app, input.conversationId);
   return { answer, messageId: id, session: r.mode };
 }
 
@@ -285,34 +286,34 @@ async function answerTurn(ctx: RunContext) {
  */
 export async function deliverCoordination(ctx: RunContext, coordinate: { workId: string; sourceRunIds?: string[] }, answer: string, meta: Record<string, unknown> = {}) {
   const { refreshWork, workDeliveryTarget, onlyMovedOn, supersededWorkReports } = await import("../../context/work/agent-work.ts");
-  const work = refreshWork(ctx.app, coordinate.workId);
+  const work = await refreshWork(ctx.app, coordinate.workId);
   const workConv = (ctx.run.input as { conversationId: string }).conversationId;
-  if (supersededWorkReports(ctx.app, coordinate.sourceRunIds ?? [])) {
+  if (await supersededWorkReports(ctx.app, coordinate.sourceRunIds ?? [])) {
     // A late result is history only; the narrow recheck's result will produce the next summary.
     return addMessage(ctx.app, workConv, "assistant", answer, ctx.run.id, { ...meta, progressOnly: true, supersededBySupplement: true });
   }
-  const reports = (coordinate.sourceRunIds ?? []).map((id) => {
-    const row = one<{ input: string; output: string | null; status: string; error: string | null }>(ctx.app.db, "select input, output, status, error from runs where id = ?", id);
+  const reports = (await seqMap(coordinate.sourceRunIds ?? [], async (id) => {
+    const row = await one<{ input: string; output: string | null; status: string; error: string | null }>(ctx.app.db, "select input, output, status, error from runs where id = ?", id);
     if (!row) return "";
     const agent = String((JSON.parse(row.input) as { spec?: string }).spec ?? "Agent");
     const body = row.status === "done" ? String((JSON.parse(row.output ?? "{}") as { answer?: string }).answer ?? "") : `失败：${row.error ?? ""}`;
     return `**${agent}**（运行 ${id}）\n\n${body}`;
-  }).filter(Boolean);
+  })).filter(Boolean);
   const details = reports.length ? { details: reports.join("\n\n---\n\n"), detailsTitle: reports.length > 1 ? `${reports.length} 份完整报告` : `完整报告（${reports[0].slice(2, reports[0].indexOf("**", 2))}）` } : {};
   // Where the owner follows the work: its topic or where it was asked — or wherever they carried the
   // work on since it started (agents/home.ts).
-  const planned = work ? workDeliveryTarget(ctx.app, work) : workConv;
-  const startedAt = one<{ created_at: string }>(ctx.app.db, "select created_at from conversations where id = ?", work?.workConversationId ?? workConv)?.created_at ?? "";
-  const target = homeFor(ctx.app, ctx.run.id, planned, startedAt);
+  const planned = work ? await workDeliveryTarget(ctx.app, work) : workConv;
+  const startedAt = (await one<{ created_at: string }>(ctx.app.db, "select created_at from conversations where id = ?", work?.workConversationId ?? workConv))?.created_at ?? "";
+  const target = await homeFor(ctx.app, ctx.run.id, planned, startedAt);
   const full = { ...meta, runId: ctx.run.id, coordinate: coordinate.workId, ...details };
   // It only handed out the next round (settings → 过程消息: milestones): kept in the work
   // conversation, not posted; the topic's progress card shows the work moving on.
   const answered = (ctx.run.input as { messageIds?: string[] }).messageIds ?? [];
-  if (!meta.failed && onlyMovedOn(ctx.app, ctx.run.id, coordinate.workId, answered)) {
+  if (!meta.failed && await onlyMovedOn(ctx.app, ctx.run.id, coordinate.workId, answered)) {
     return addMessage(ctx.app, workConv, "assistant", answer, ctx.run.id, { ...full, progressOnly: true });
   }
   // The work conversation keeps the reply either way (the assistant's next turn reads it there).
-  const id = target === workConv ? null : addMessage(ctx.app, workConv, "assistant", answer, ctx.run.id, full);
+  const id = target === workConv ? null : await addMessage(ctx.app, workConv, "assistant", answer, ctx.run.id, full);
   await deliverToThread(ctx.app, target, answer, full);
   return id;
 }
@@ -354,14 +355,14 @@ async function runAgentTask(ctx: RunContext) {
     resumeSessionId?: string;
   };
   const assignedSweep = name === "assistant" && rule?.id === ASSIGNED_SWEEP_RULE;
-  const claims = ruleRunClaims(ctx.app, ctx.run);
-  const takers = claims.map(c => c.reclaim());
+  const claims = await ruleRunClaims(ctx.app, ctx.run);
+  const takers = await seqMap(claims, c => c.reclaim());
   if (takers.length && takers.every(Boolean)) {
     const summary = `没有处理：触发的消息已由${takers[0]}接手`;
     ctx.event("status", { text: summary });
     return { quiet: true, summary };
   }
-  if (assignedSweep && !isAssignedSweepRule(ctx.app, rule?.id)) return { quiet: true };
+  if (assignedSweep && !await isAssignedSweepRule(ctx.app, rule?.id)) return { quiet: true };
   // Started while the rule's run for this chat was in progress (rules/actions.ts joinLane): the
   // triggers that joined since come with the task, and it continues that run's session.
   const { triggers, moreTriggers, resumeFromRun } = ctx.run.input as { triggers?: RuleTrigger[]; moreTriggers?: number; resumeFromRun?: string };
@@ -377,34 +378,34 @@ async function runAgentTask(ctx: RunContext) {
   // A round of multi-agent work: the agent continues its own session from its last round in this
   // work, and is told what happened in the work since (the owner's words, other agents' reports).
   const handover = ctx.run.input.handover as { thread: "new" | "continue" } | undefined;
-  const guest = handover?.thread === "continue" ? takeGuestSession(ctx.app, ctx.run.lane!) : undefined;
+  const guest = handover?.thread === "continue" ? await takeGuestSession(ctx.app, ctx.run.lane!) : undefined;
   let resumeSessionId: string | undefined = resumeRule ?? guest?.resumeSessionId;
   let fullTask = task;
   if (triggers && (triggers.length + (moreTriggers ?? 0) > 1 || ctx.run.input.frontRuleContinuation)) {
     const { markRuleFrontHandled, triggerNote } = await import("../../loops/chat/steer.ts");
     const separate = !ctx.run.input.frontRuleContinuation && (rule as { mergeReply?: string } | undefined)?.mergeReply === "separate";
-    markRuleFrontHandled(ctx.app, triggers, ctx.run.id);
+    await markRuleFrontHandled(ctx.app, triggers, ctx.run.id);
     if (ctx.run.input.frontRuleContinuation) fullTask = `下方原规则任务只作背景；这次只处理文末的追加事件，不要重做原事件的操作。\n\n${fullTask}`;
     fullTask = `${fullTask}\n\n---\n\n${triggerNote(ctx.run.input.frontRuleContinuation ? triggers : triggers.slice(1), moreTriggers ?? 0, !!lark?.chats?.length, separate ? "排队期间" : "上一轮处理期间", separate)}`;
   }
   if (resumeFromRun && !resumeSessionId) {
-    const previous = getRun(ctx.app, resumeFromRun);
+    const previous = await getRun(ctx.app, resumeFromRun);
     const same = previous.input.spec === name && previous.spaceId === ctx.run.spaceId
-      && runUser(ctx.app, previous.id) === runUser(ctx.app, ctx.run.id)
+      && await runUser(ctx.app, previous.id) === await runUser(ctx.app, ctx.run.id)
       && sameJson(previous.input.execution, execution) && sameJson(previous.input.assistantScope, assistantScope);
     if (same && previous.status === "done") resumeSessionId = previous.output.sessionId as string | undefined;
   }
   if (agentWorkId && !ctx.run.input.boardTaskId) {
     const { refreshWork, workContext } = await import("../../context/work/agent-work.ts");
-    const work = refreshWork(ctx.app, agentWorkId);
+    const work = await refreshWork(ctx.app, agentWorkId);
     if (work) {
       const prev = [...work.rounds].reverse().find((x) => x.agent === name && x.runId !== ctx.run.id && x.status === "done");
-      const previous = prev ? getRun(ctx.app, prev.runId) : undefined;
-      const expected = resolveRunProfile(ctx.app, { userId: runUser(ctx.app, ctx.run.id), actor: spec ? { spec } : { role }, ...executionArgs(execution) });
+      const previous = prev ? await getRun(ctx.app, prev.runId) : undefined;
+      const expected = await resolveRunProfile(ctx.app, { userId: await runUser(ctx.app, ctx.run.id), actor: spec ? { spec } : { role }, ...executionArgs(execution) });
       const ai = { profile: expected.id, model: expected.model, effort: expected.effort };
       const compatible = previous?.output.ai ? sameJson(previous.output.ai, ai) : previous?.profileId === expected.id && !previous.input.execution && !execution;
       resumeSessionId = compatible && sameJson(previous?.input.assistantScope, assistantScope) ? previous?.output.sessionId as string | undefined : undefined;
-      const context = workContext(ctx.app, work, ctx.run.id);
+      const context = await workContext(ctx.app, work, ctx.run.id);
       if (context) fullTask = `${context}\n\n---\n\n# 这一轮的任务\n\n${task}`;
     }
   }
@@ -415,7 +416,7 @@ async function runAgentTask(ctx: RunContext) {
   if (lent.length) fullTask = `${fullTask}\n\n---\n\n这一轮交办方临时借给你的工具（只在这一轮可用）：${lent.join("、")}。做这件事要用到它们时直接用，不用再回头找交办方代做。`;
   // Retried: what the failed attempt already did comes first, so nothing is posted twice.
   const retryOf = (ctx.run.input as { retryOf?: string }).retryOf;
-  if (retryOf) fullTask = `${(await import("./run/retry.ts")).attemptNote(ctx.app, retryOf)}\n\n---\n\n${fullTask}`;
+  if (retryOf) fullTask = `${await (await import("./run/retry.ts")).attemptNote(ctx.app, retryOf)}\n\n---\n\n${fullTask}`;
   const spaceId = ctx.run.spaceId ?? spec?.space ?? "personal";
   const spaces = spec && assistantScope && !spec.spaces.includes("*")
     ? [spaceId, ...spec.spaces].filter(id => !assistantScope.spaces || assistantScope.spaces.includes(id))
@@ -423,12 +424,12 @@ async function runAgentTask(ctx: RunContext) {
   const device = ctx.run.input.boardDevice as import("../../context/work/work-device.ts").BoardDevice | undefined;
   const scheduledScope = await checkScheduledTask(ctx);
   // 规则触发的（和它自己的唤醒）结论会给人看；run_agent 交办的报告是材料，写给交办它的助手。
-  const answerStyle = rule ? ruleAnswer(ctx, spec) : undefined;
-  const go = (resume?: string, turnTask = fullTask, stageKey = "agent/task", signal = ctx.signal) => {
-    let readScope = scheduledScope ? scheduledScope() : assistantScope?.readScope;
+  const answerStyle = rule ? await ruleAnswer(ctx, spec) : undefined;
+  const go = async (resume?: string, turnTask = fullTask, stageKey = "agent/task", signal = ctx.signal) => {
+    let readScope = scheduledScope ? await scheduledScope() : assistantScope?.readScope;
     if (ctx.run.input.resumeFromCard) {
-      const prior = resumeFromRun && cardRunAccount(ctx.app, resumeFromRun);
-      const next = cardRunAccount(ctx.app, ctx.run.id);
+      const prior = resumeFromRun && await cardRunAccount(ctx.app, resumeFromRun);
+      const next = await cardRunAccount(ctx.app, ctx.run.id);
       if (!prior || !next || prior.userId !== next.userId || prior.spaceId !== next.spaceId ||
           (assistantScope && assistantScope.userId !== next.userId) || !sameJson(prior.spaces, next.spaces))
         throw new Error("卡片原任务的账号、空间或授权已变化");
@@ -445,7 +446,7 @@ async function runAgentTask(ctx: RunContext) {
       // Runs nobody waits on may end saying nothing (stay_quiet, quiet.ts); a rule's may report it could not do its job.
       addTools: [...(rule ? ["report_rule_failure"] : []), ...(assignedSweep ? ["sync_assigned_item"] : []), ...(rule?.runAs?.length || rule?.runAsAnyone ? ["act_as"] : []), ...(rule || silent || meeting || (ctx.run.input as { wake?: boolean }).wake ? ["stay_quiet"] : []),
         // A look at a line hands in what it found (items/lines.ts); it may also find nothing new.
-        ...((ctx.run.input as { lineState?: string }).lineState ? ["submit_line_state", "stay_quiet"] : []), ...mentionTools(ctx.app, runUser(ctx.app, ctx.run.id), (ctx.run.input as { mention?: MentionInfo }).mention), ...(meeting?.suggest ? ["meeting_suggest"] : []),
+        ...((ctx.run.input as { lineState?: string }).lineState ? ["submit_line_state", "stay_quiet"] : []), ...await mentionTools(ctx.app, await runUser(ctx.app, ctx.run.id), (ctx.run.input as { mention?: MentionInfo }).mention), ...(meeting?.suggest ? ["meeting_suggest"] : []),
         // A meeting's summary hands in what it decided for the items it is about (agents/meeting-outcomes.ts).
         ...(typeof (ctx.run.input as { meetingId?: unknown }).meetingId === "string" && !(ctx.run.input as { meetingWindow?: boolean }).meetingWindow ? ["meeting_outcomes"] : []), ...lent],
       ...(assignedSweep ? { investigationTools: ["read_page", "list_skills", "read_skill", "connect_list", "connect_request", "lark_read", "read_source", "search", "sync_assigned_item"] } : {}),
@@ -471,7 +472,7 @@ async function runAgentTask(ctx: RunContext) {
       lark: assistantScope?.lark ?? lark,
     });
   };
-  const previousSession = resumeSessionId ?? getRun(ctx.app, ctx.run.id).output.sessionId;
+  const previousSession = resumeSessionId ?? (await getRun(ctx.app, ctx.run.id)).output.sessionId;
   let r;
   try { r = await go(resumeSessionId); }
   catch (e) {
@@ -481,19 +482,19 @@ async function runAgentTask(ctx: RunContext) {
   }
   if (typeof previousSession === "string" && r.sessionId && previousSession !== r.sessionId)
     await retireRecordedSession(ctx.app, previousSession, e => ctx.event(e.type, e));
-  run(ctx.app.db, "update runs set profile_id = ? where id = ?", r.profileId, ctx.run.id);
+  await run(ctx.app.db, "update runs set profile_id = ? where id = ?", r.profileId, ctx.run.id);
   // The report proper: what the agent wrote after its last tool call (its narration on the way is
   // in the run's events). Work rounds go to the main assistant, which writes the reply (agent-work.ts).
   let answer = replyOf(r).trim() || "（没有输出）";
   if (assignedSweep) {
-    notifyAssignedSweep(ctx.app, ctx.run.id);
+    await notifyAssignedSweep(ctx.app, ctx.run.id);
     return { answer, ai: r.ai };
   }
   // A run nobody waits on whose answer is posted: when the owner spoke in its scope meanwhile, one more
   // turn with their words (awareness.ts). Silent and meeting runs post through tools, checked there.
   // A 有人找你 handling that handed its result in (mention_result, checked when it was called): what it
   // wrote after that only closes the turn and is not posted, so there is nothing to look over again.
-  const handedIn = !!getRun(ctx.app, ctx.run.id).output.mentionResult;
+  const handedIn = !!(await getRun(ctx.app, ctx.run.id)).output.mentionResult;
   if (!silent && !meeting && !handedIn) {
     const session = r.sessionId;
     answer = await recheckAnswer(ctx, answer, async (prompt) => {
@@ -508,7 +509,7 @@ async function runAgentTask(ctx: RunContext) {
     // What it sent back for a correction and never sent again goes out first, then the answer itself is looked over
     // (answer/check/): a rule's, or one the owner asked this agent for. A report to another agent is not read by people.
     await settleOutputs(ctx);
-    const style = rule || (!ctx.run.parentId && !agentWorkId) ? answerPick(ctx) : null;
+    const style = rule || (!ctx.run.parentId && !agentWorkId) ? await answerPick(ctx) : null;
     if (style) answer = await stageResult(ctx, "reply/style", "写法检查", () => checkAnswer(ctx, style, answer,
       async (prompt, signal) => replyOf(await go(session, prompt, "agent/restyle", signal))));
   }
@@ -517,36 +518,36 @@ async function runAgentTask(ctx: RunContext) {
   if (lineNext) await (await import("../../context/items/work/lines.ts")).nextRunDone(ctx.app, lineNext, ctx.run.id, answer).catch((e: Error) => console.warn(`[omem] 下一步的结果没有记好：${e.message}`));
   // A meeting listened to for a 「关注」: what it noted, and the summary, go into that 关注's conversation too.
   const listenMeeting = (ctx.run.input as { listenMeeting?: import("../../loops/intake/listen-meetings.ts").ListenMeetingRun }).listenMeeting;
-  if (listenMeeting && !quietReason(ctx.app, ctx.run.id)) (await import("../../loops/intake/listen-meetings.ts")).noteMeetingRun(ctx.app, listenMeeting, ctx.run.id, answer);
+  if (listenMeeting && !await quietReason(ctx.app, ctx.run.id)) await (await import("../../loops/intake/listen-meetings.ts")).noteMeetingRun(ctx.app, listenMeeting, ctx.run.id, answer);
   // News of its own (a meeting's conclusion, which also carries the rule that brought the bot in):
   // posted in the chat itself, not in the topic the conversation last replied in (lark-bot.ts).
   const topLevel = (ctx.run.input as { topLevel?: boolean }).topLevel ? { topLevel: true } : {};
   if ((ctx.run.input as { wake?: boolean }).wake) {
     // A wake-up's process bubble is held until now: drop it when there is nothing to say, else
     // show it before the reply below.
-    const quiet = !!quietReason(ctx.app, ctx.run.id);
+    const quiet = !!await quietReason(ctx.app, ctx.run.id);
     for (const handler of runBubbleHandlers()) await handler?.end(ctx.app, ctx.run.id, { ok: true, quiet });
     if (quiet) return { answer, quiet: true, ai: r.ai, ...(r.sessionId ? { sessionId: r.sessionId } : {}) };
   }
-  const taker = claims.map(c => c.reclaim()).find(Boolean);
+  const taker = (await seqMap(claims, c => c.reclaim())).find(Boolean);
   if (taker) {
     ctx.event("status", { text: `结论没有发出：处理期间触发的消息已由${taker}接手` });
     return { answer, quiet: true, ai: r.ai };
   }
-  if (silent || meeting || getRun(ctx.app, ctx.run.id).output.ruleFailure) {
+  if (silent || meeting || (await getRun(ctx.app, ctx.run.id)).output.ruleFailure) {
     // Whatever it had to say it already posted (or told the owner); the text stays in the run.
-  } else if (rule && quietReason(ctx.app, ctx.run.id)) {
+  } else if (rule && await quietReason(ctx.app, ctx.run.id)) {
     // A first look's deep run with nothing to add: its first message is told so (first-look/first-look.ts).
-    if (ctx.run.input.firstLook) await (await import("./first-look/first-look.ts")).deliverDeep(ctx.app, getRun(ctx.app, ctx.run.id), null);
+    if (ctx.run.input.firstLook) await (await import("./first-look/first-look.ts")).deliverDeep(ctx.app, await getRun(ctx.app, ctx.run.id), null);
     // Nothing more to say. When it already posted (lark_send, to @ someone) its bubble stays: it did
     // work; with nothing posted the bubble goes too.
-    if (!one(ctx.app.db, "select 1 from lark_sent where run_id = ? limit 1", ctx.run.id)) return { answer, quiet: true, ai: r.ai, ...(r.sessionId ? { sessionId: r.sessionId } : {}) };
+    if (!await one(ctx.app.db, "select 1 from lark_sent where run_id = ? limit 1", ctx.run.id)) return { answer, quiet: true, ai: r.ai, ...(r.sessionId ? { sessionId: r.sessionId } : {}) };
   } else if (rule) {
     // Deliver to the rule's configured destination or notify the beneficiary privately.
-    for (const claim of claims) claim.finish();
+    for (const claim of claims) await claim.finish();
     // Someone's own rule posts in the group only while they may still see it and nobody else took the message meanwhile.
-    const held = replyAt && ownReplyStop(ctx.app, ctx.run);
-    if (ctx.run.input.firstLook) await (await import("./first-look/first-look.ts")).deliverDeep(ctx.app, getRun(ctx.app, ctx.run.id), answer);
+    const held = replyAt && await ownReplyStop(ctx.app, ctx.run);
+    if (ctx.run.input.firstLook) await (await import("./first-look/first-look.ts")).deliverDeep(ctx.app, await getRun(ctx.app, ctx.run.id), answer);
     else if (threadId) await deliverToThread(ctx.app, threadId, answer, { runId: ctx.run.id, agent: name, rule: rule.id, ...topLevel });
     else if (replyAt && !held) {
       // Reply under the trigger, in its topic unless inThread is false. Resolve @names as the bot
@@ -557,25 +558,25 @@ async function runAgentTask(ctx: RunContext) {
       await deliverTo(ctx.app, { channel: bot ? `lark:${bot}` : "lark", chatId: replyAt.chatId, kind: "group",
         replyTo: replyAt.messageId, underMessage: { inThread: replyAt.inThread } }, text, { runId: ctx.run.id, signed: true, ...(bot ? {} : { asCaller: true }) });
     }
-    else notify(ctx.app, { userId: runBeneficiary(ctx.app, ctx.run.id), title: `${name}（规则「${rule.name}」）`, body: truncate(held ? `（${held}，没有在群里回）\n\n${answer}` : answer, 3000), runId: ctx.run.id, link: `#/runs/${ctx.run.id}`, agentInitiated: true, ...(rule.own ? { personal: true } : {}) });
+    else await notify(ctx.app, { userId: await runBeneficiary(ctx.app, ctx.run.id), title: `${name}（规则「${rule.name}」）`, body: truncate(held ? `（${held}，没有在群里回）\n\n${answer}` : answer, 3000), runId: ctx.run.id, link: `#/runs/${ctx.run.id}`, agentInitiated: true, ...(rule.own ? { personal: true } : {}) });
   } else if (threadId && !agentWorkId && ctx.run.parentId && !(ctx.run.input as { wake?: boolean }).wake) {
     // A plain run_agent from an assistant turn: the report is material for that assistant, not a message (wakes.ts).
     // The owner's own "/as name task" has no parent turn and still answers in the thread.
-    (await import("../../loops/supervise/wakes.ts")).returnChildReport(ctx.app, { id: ctx.run.id, parentId: ctx.run.parentId ?? null }, threadId, name, task, answer);
+    await (await import("../../loops/supervise/wakes.ts")).returnChildReport(ctx.app, { id: ctx.run.id, parentId: ctx.run.parentId ?? null }, threadId, name, task, answer);
   } else if (threadId && !agentWorkId) await deliverToThread(ctx.app, threadId, `**${name}** 完成了「${truncate(task, 40)}」：\n\n${answer}`, { runId: ctx.run.id, agent: name, ...topLevel });
   return { answer, ai: r.ai, ...(r.sessionId ? { sessionId: r.sessionId } : {}) };
 }
 
 registerHandler("thread-summary", async (ctx) => {
   const { threadId } = ctx.run.input as { threadId: string };
-  const t = getThread(ctx.app, threadId);
-  const user = runUser(ctx.app, ctx.run.id);
-  const spaceId = turnSpaceFor(ctx.app, user, t.spaceId);
+  const t = await getThread(ctx.app, threadId);
+  const user = await runUser(ctx.app, ctx.run.id);
+  const spaceId = await turnSpaceFor(ctx.app, user, t.spaceId);
   // Conversation placement is independent from the member's execution workspace.
   // Recheck here so older queued jobs and permission changes do not reuse a private workspace.
-  if (t.userId !== user || !canReadConversation(ctx.app, user, { user_id: t.userId, space_id: t.spaceId })
-    || !can(ctx.app, user, "space.read", spaceId)) return { quiet: true };
-  const fresh = threadMessages(ctx.app, threadId, { after: t.summaryAt, limit: 80 }).filter((m) => !m.meta.command);
+  if (t.userId !== user || !await canReadConversation(ctx.app, user, { user_id: t.userId, space_id: t.spaceId })
+    || !await can(ctx.app, user, "space.read", spaceId)) return { quiet: true };
+  const fresh = (await threadMessages(ctx.app, threadId, { after: t.summaryAt, limit: 80 })).filter((m) => !m.meta.command);
   if (!fresh.length) return { quiet: true };
   // Group members in a 关注's conversation speak for themselves: only the owner's own words are “本人”.
   const who = (m: (typeof fresh)[number]) => (m.role === "user" ? (typeof m.meta.speaker === "string" ? m.meta.speaker : typeof m.meta.asker === "string" ? m.meta.asker : "本人") : handedReportAgent(m.meta) ? `${handedReportAgent(m.meta)} 交回的报告` : m.meta.interim === true ? "助理（中途消息）" : "助理");
@@ -587,16 +588,16 @@ registerHandler("thread-summary", async (ctx) => {
   // A group's summary is read by whoever talks there later: only what is shared, never the owner's cards.
   const { peopleChatsContext, readerFor, speakersOfChat } = await import("../../context/sources/run-context.ts");
   const chats = [...new Set([...(t.channel.startsWith("lark") && t.key?.startsWith("oc_") ? [t.key.split("#")[0]] : []), ...fresh.map((m) => m.meta.chatId).filter((c): c is string => typeof c === "string")])];
-  const known = peopleChatsContext(ctx.app, { chats, people: chats.flatMap((c) => speakersOfChat(ctx.app, c, { limit: 4 })) },
-    readerFor(ctx.app, user, [spaceId], t.channel === "listen" || !!t.settings.group), { heading: "## 涉及的群和人（整理记下的画像，供写对名字和角色；不是对话内容）", lines: false, maxChars: 1500 });
+  const known = await peopleChatsContext(ctx.app, { chats, people: await seqFlatMap(chats, (c) => speakersOfChat(ctx.app, c, { limit: 4 })) },
+    await readerFor(ctx.app, user, [spaceId], t.channel === "listen" || !!t.settings.group), { heading: "## 涉及的群和人（整理记下的画像，供写对名字和角色；不是对话内容）", lines: false, maxChars: 1500 });
   const task = `${t.summary ? `## 之前的摘要\n\n${t.summary}\n\n` : ""}## 之后的新对话\n\n${transcript}${listening}${known ? `\n\n${known}` : ""}`;
   const origins = t.channel === "listen"
-    ? mergeOrigins(summaryOrigins(t), watchSourceSpaces(ctx.app, t.spaceId, fresh.filter(m => m.role === "user")))
+    ? mergeOrigins(summaryOrigins(t), await watchSourceSpaces(ctx.app, t.spaceId, fresh.filter(m => m.role === "user")))
     : undefined;
   const r = await agent(ctx, "summarizer", spaceId, task, [spaceId]);
   const summary = r.text.trim();
   if (summary) {
-    updateThread(ctx.app, threadId, {
+    await updateThread(ctx.app, threadId, {
       summary, summaryAt: fresh[fresh.length - 1].createdAt,
       ...(origins !== undefined && { settings: { summaryOrigins: { hash: sha256(summary), spaces: origins } } }),
     });

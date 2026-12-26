@@ -1,3 +1,4 @@
+import { seqMap } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { OWNER } from "../../core/users.ts";
@@ -27,10 +28,10 @@ const SESSION_MS = 2 * 3600_000;
 const hm = (app: App, iso: string | number) => new Date(iso).toLocaleTimeString("zh-CN", { hour12: false, timeZone: app.config.timezone, hour: "2-digit", minute: "2-digit" });
 
 /** The name a chat goes by: its conversation's title, or the title of what was captured from it. */
-export function chatName(app: App, chatId: string) {
+export async function chatName(app: App, chatId: string) {
   return (
-    one<{ title: string }>(app.db, "select title from sources where uri = ? and deleted_at is null limit 1", `lark:${chatId}`)?.title ??
-    one<{ title: string }>(app.db, "select title from conversations where channel = 'lark-watch' and external_id = ? limit 1", chatId)?.title ??
+    (await one<{ title: string }>(app.db, "select title from sources where uri = ? and deleted_at is null limit 1", `lark:${chatId}`))?.title ??
+    (await one<{ title: string }>(app.db, "select title from conversations where channel = 'lark-watch' and external_id = ? limit 1", chatId))?.title ??
     chatId
   );
 }
@@ -43,23 +44,23 @@ export type OwnerSession = { conversationId: string; title: string; lastAt: numb
  * the last two hours, or a turn they asked for is still running. What the assistant does there, and
  * what comes back from it (a receipt, a failure), reaches the owner in that conversation.
  */
-export function ownerSessions(app: App, at = Date.now()): OwnerSession[] {
-  const spoke = all<{ id: string; title: string; last: string }>(
+export async function ownerSessions(app: App, at = Date.now()): Promise<OwnerSession[]> {
+  const spoke = await all<{ id: string; title: string; last: string }>(
     app.db,
     `select c.id, c.title, max(m.created_at) last from messages m join conversations c on c.id = m.conversation_id
       where c.user_id = ? and m.created_at >= ? and m.created_at <= ? and ${OWNER_WORDS} and trim(m.text) != ''
       group by c.id order by last desc limit 12`,
     OWNER, new Date(at - SESSION_MS).toISOString(), new Date(at).toISOString(),
   );
-  const running = new Set(all<{ c: string | null }>(app.db, "select json_extract(input, '$.conversationId') c from runs where kind = 'ask' and status in ('queued','running') and coalesce(user_id, 'owner') = ?", OWNER).flatMap((r) => (r.c ? [r.c] : [])));
+  const running = new Set((await all<{ c: string | null }>(app.db, "select json_extract(input, '$.conversationId') c from runs where kind = 'ask' and status in ('queued','running') and coalesce(user_id, 'owner') = ?", OWNER)).flatMap((r) => (r.c ? [r.c] : [])));
   const found = new Map<string, OwnerSession>(spoke.map((c) => [c.id, { conversationId: c.id, title: c.title, lastAt: Date.parse(c.last), running: running.has(c.id), items: [] }]));
   for (const id of running) {
     if (found.has(id)) continue;
-    const c = one<{ title: string; updated_at: string }>(app.db, "select title, updated_at from conversations where id = ? and user_id = ?", id, OWNER);
+    const c = await one<{ title: string; updated_at: string }>(app.db, "select title, updated_at from conversations where id = ? and user_id = ?", id, OWNER);
     if (c) found.set(id, { conversationId: id, title: c.title, lastAt: Date.parse(c.updated_at), running: true, items: [] });
   }
   for (const s of found.values()) {
-    s.items = all<{ id: string; title: string }>(
+    s.items = await all<{ id: string; title: string }>(
       app.db,
       "select i.id, i.title from item_materials m join items i on i.id = m.item_id where m.kind = 'conversation' and m.ref = ? and i.user_id = ? and i.status in ('open','waiting','snoozed') order by i.updated_at desc limit 5",
       s.conversationId, OWNER,
@@ -75,15 +76,15 @@ export function ownerSessions(app: App, at = Date.now()): OwnerSession[] {
  * with the assistant right now. A group, a document, a person's message is never covered: those the
  * owner may not have seen.
  */
-export function ownerAlreadyThere(app: App, n: { userId: string; entityId?: string; sourceRefs?: string[] }, at = Date.now()): string | null {
+export async function ownerAlreadyThere(app: App, n: { userId: string; entityId?: string; sourceRefs?: string[] }, at = Date.now()): Promise<string | null> {
   const refs = n.sourceRefs ?? [];
   if (n.userId !== OWNER || !refs.length) return null;
-  const sessions = ownerSessions(app, at);
+  const sessions = await ownerSessions(app, at);
   if (!sessions.length) return null;
   let where: OwnerSession | undefined;
   for (const ref of refs) {
     const id = /^src:([A-Za-z0-9_-]+)/.exec(ref)?.[1];
-    const src = id && one<{ kind: string; uri: string; meta: string }>(app.db, "select kind, uri, meta from sources where id = ? and deleted_at is null", id);
+    const src = id && await one<{ kind: string; uri: string; meta: string }>(app.db, "select kind, uri, meta from sources where id = ? and deleted_at is null", id);
     if (!src) return null;
     const hit = src.kind === "conversation" ? sessions.find((s) => src.uri === `conversation:${s.conversationId}`)
       : src.kind === "chat" && json<{ chatKind?: string }>(src.meta, {}).chatKind === "bot" && n.entityId ? sessions.find((s) => s.items.some((i) => i.id === n.entityId))
@@ -110,14 +111,14 @@ export type Told = { id: string; at: string; itemId: string; title: string; gist
  * this is news is its call, and these are the facts for it. A notification a newer one stands for,
  * and one that never went out before a newer state took its place, are left out.
  */
-export function toldOwner(app: App, itemIds: string[], at = Date.now()): Told[] {
-  return toldFor(app, hostAccount(app).userId, itemIds, at);
+export async function toldOwner(app: App, itemIds: string[], at = Date.now()): Promise<Told[]> {
+  return toldFor(app, (await hostAccount(app)).userId, itemIds, at);
 }
 
-function toldFor(app: App, userId: string, itemIds: string[], at: number): Told[] {
+async function toldFor(app: App, userId: string, itemIds: string[], at: number): Promise<Told[]> {
   const ids = [...new Set(itemIds)].slice(0, 200);
   if (!ids.length) return [];
-  const rows = all<{ id: string; at: string; title: string; body: string; read_at: string | null; context: string | null }>(
+  const rows = await all<{ id: string; at: string; title: string; body: string; read_at: string | null; context: string | null }>(
     app.db,
     `select id, at, title, body, read_at, context from notifications
       where user_id = ? and at >= ? and at <= ? and json_extract(context, '$.entityId') in (${ids.map(() => "?").join(",")})
@@ -135,9 +136,9 @@ function toldFor(app: App, userId: string, itemIds: string[], at: number): Told[
     if ((perItem.get(itemId) ?? 0) >= TOLD_PER_ITEM) continue;
     perItem.set(itemId, (perItem.get(itemId) ?? 0) + 1);
     const message = c.larkMessageId ?? c.pushed?.messageId;
-    const felt = message && isOwner(app, userId) ? all<{ polarity: string }>(app.db, "select polarity from feedback where message_id = ? and actor_kind = 'owner' and removed_at is null order by at desc limit 3", message).map((f) => f.polarity) : [];
-    const did = one<{ text: string }>(app.db, "select text from item_events where item_id = ? and actor = 'user' and kind != 'created' and at >= ? order by at desc limit 1", itemId, n.at);
-    const said = one<{ text: string }>(
+    const felt = message && await isOwner(app, userId) ? (await all<{ polarity: string }>(app.db, "select polarity from feedback where message_id = ? and actor_kind = 'owner' and removed_at is null order by at desc limit 3", message)).map((f) => f.polarity) : [];
+    const did = await one<{ text: string }>(app.db, "select text from item_events where item_id = ? and actor = 'user' and kind != 'created' and at >= ? order by at desc limit 1", itemId, n.at);
+    const said = await one<{ text: string }>(
       app.db,
       `select m.text from messages m join conversations c on c.id = m.conversation_id
         where c.user_id = ? and m.created_at >= ? and ${OWNER_WORDS} and trim(m.text) != ''
@@ -160,41 +161,41 @@ function toldFor(app: App, userId: string, itemIds: string[], at: number): Told[
 }
 
 /** The same as lines for a task: `时间 事项 id「标题」：正文要点（本人的反应）`. */
-export function toldOwnerText(app: App, itemIds: string[], at = Date.now()): string {
-  return toldText(app, toldOwner(app, itemIds, at));
+export async function toldOwnerText(app: App, itemIds: string[], at = Date.now()): Promise<string> {
+  return toldText(app, await toldOwner(app, itemIds, at));
 }
 
 function toldText(app: App, told: Told[]): string {
   return told.map((t) => `- ${localStamp(t.at, app.config.timezone, { short: true })} ${t.itemId}「${truncate(t.title.replace(/\s+/g, " "), 40)}」${t.gist ? `：${t.gist}` : ""}（${t.reaction}）`).join("\n");
 }
 
-export function watchContext(app: App, userId: string, itemIds: string[]) {
-  const recent = toldText(app, toldFor(app, userId, itemIds, Date.now()));
-  const here = isOwner(app, userId) ? ownerNow(app) : "";
+export async function watchContext(app: App, userId: string, itemIds: string[]) {
+  const recent = toldText(app, await toldFor(app, userId, itemIds, Date.now()));
+  const here = await isOwner(app, userId) ? await ownerNow(app) : "";
   return `最近 24 小时已经告诉过本人的：\n${recent || "（无）"}${here ? `\n\n本人此刻：\n${here}` : ""}`;
 }
 
-export function ownerNow(app: App, at = Date.now()): string {
+export async function ownerNow(app: App, at = Date.now()): Promise<string> {
   const day = new Date(at).toLocaleDateString("sv-SE", { timeZone: app.config.timezone });
-  const meetings = all<{ topic: string; status: string; started_at: string; ended_at: string | null }>(
+  const meetings = (await all<{ topic: string; status: string; started_at: string; ended_at: string | null }>(
     app.db,
     "select topic, status, started_at, ended_at from lark_meetings where started_at > ? order by started_at",
     new Date(at - 24 * 3600_000).toISOString(),
-  ).filter((m) => new Date(m.started_at).toLocaleDateString("sv-SE", { timeZone: app.config.timezone }) === day);
+  )).filter((m) => new Date(m.started_at).toLocaleDateString("sv-SE", { timeZone: app.config.timezone }) === day);
   const live = meetings.filter((m) => !m.ended_at && ["seen", "asked", "joined", "listening"].includes(m.status) && at - Date.parse(m.started_at) < MEETING_MAX_MS);
   const over = meetings.filter((m) => m.ended_at);
-  const spoke = all<{ chat_id: string; last: number }>(
+  const spoke = await all<{ chat_id: string; last: number }>(
     app.db,
     "select chat_id, max(create_ms) last from lark_messages where sender_kind = 'owner' and create_ms > ? group by chat_id order by last desc limit 6",
     at - SPOKE_MS,
   );
-  const hidden = hiddenAddresses(app, hostAccount(app).userId, spoke.map((s) => `lark:${s.chat_id}`));
+  const hidden = await hiddenAddresses(app, (await hostAccount(app)).userId, spoke.map((s) => `lark:${s.chat_id}`));
   const named = spoke.filter((s) => !hidden.has(`lark:${s.chat_id}`));
   return [
     ...live.map((m) => `- 正在开会：「${truncate(m.topic || "无标题", 40)}」（${hm(app, m.started_at)} 开始）。会上说的、会上共享的文档里的内容，本人此刻正在听。`),
     over.length ? `- 今天开过的会：${over.map((m) => `「${truncate(m.topic || "无标题", 30)}」${hm(app, m.started_at)}–${hm(app, m.ended_at!)}`).join("、")}。` : "",
-    named.length ? `- 最近一小时本人在这些会话里说过话：${named.map((s) => `「${truncate(chatName(app, s.chat_id), 30)}」（${Math.max(1, Math.round((at - s.last) / 60_000))} 分钟前）`).join("、")}。` : "",
-    ...ownerSessions(app, at).map((s) => {
+    named.length ? `- 最近一小时本人在这些会话里说过话：${(await seqMap(named, async (s) => `「${truncate(await chatName(app, s.chat_id), 30)}」（${Math.max(1, Math.round((at - s.last) / 60_000))} 分钟前）`)).join("、")}。` : "",
+    ...(await ownerSessions(app, at)).map((s) => {
       const about = s.items.length ? `，在办的是 ${s.items.map((i) => `${i.id}「${truncate(i.title, 30)}」`).join("、")}` : "";
       return `- 本人正在和助手的会话「${truncate(s.title.replace(/\s+/g, " "), 30)}」里亲自推进${about}（${s.running ? "助手这一轮还在做" : `${Math.max(1, Math.round((at - s.lastAt) / 60_000))} 分钟前还在说话`}）。那里的助手做了什么、做出来的结果和回执（部署、流水线、报错），本人在那个会话里自己会看到。`;
     }),
@@ -205,10 +206,10 @@ export function ownerNow(app: App, at = Date.now()): string {
  * How the owner uses a chat, from what is on record: how much they wrote there lately, and what
  * they asked the assistant to do there. For a run handling something from that chat on its own.
  */
-export function ownerInChat(app: App, chatId: string, at = Date.now()): string {
+export async function ownerInChat(app: App, chatId: string, at = Date.now()): Promise<string> {
   const since = at - 14 * 86400_000;
-  const wrote = one<{ n: number; last: number | null }>(app.db, "select count(*) n, max(create_ms) last from lark_messages where chat_id = ? and sender_kind = 'owner' and create_ms > ?", chatId, since);
-  const asks = all<{ title: string; created_at: string }>(
+  const wrote = await one<{ n: number; last: number | null }>(app.db, "select count(*) n, max(create_ms) last from lark_messages where chat_id = ? and sender_kind = 'owner' and create_ms > ?", chatId, since);
+  const asks = await all<{ title: string; created_at: string }>(
     app.db,
     `select r.title, r.created_at from runs r join conversations c on c.id = json_extract(r.input, '$.conversationId')
       where r.kind = 'ask' and r.user_id = 'owner' and (c.external_id = ? or c.external_id like ?) and (c.channel = 'lark' or c.channel like 'lark:%') and r.created_at > ?
@@ -231,35 +232,35 @@ export function ownerInChat(app: App, chatId: string, at = Date.now()): string {
  * `reader`, only what that reader may see of their shared profile, never the owner's card).
  * Named parts; each run takes the ones it needs and words its own heading around them.
  */
-export function ownerContextParts(app: App, opts: { now?: boolean; state?: boolean; chatId?: string; person?: { id?: string | null; name?: string | null }; reader?: { userId: string; guest?: boolean; scope?: string[] | null }; told?: string[] } = {}): Record<string, string> {
+export async function ownerContextParts(app: App, opts: { now?: boolean; state?: boolean; chatId?: string; person?: { id?: string | null; name?: string | null }; reader?: { userId: string; guest?: boolean; scope?: string[] | null }; told?: string[] } = {}): Promise<Record<string, string>> {
   const out: Record<string, string> = {};
   if (opts.chatId) {
-    const here = ownerInChat(app, opts.chatId);
+    const here = await ownerInChat(app, opts.chatId);
     if (here) out["本人在这个会话里"] = here;
   }
   if (opts.now) {
-    const at = ownerNow(app);
+    const at = await ownerNow(app);
     if (at) out["本人此刻"] = at;
   }
   if (opts.told?.length) {
-    const told = toldOwnerText(app, opts.told);
+    const told = await toldOwnerText(app, opts.told);
     if (told) out["最近 24 小时已经告诉过本人的"] = told;
   }
   if (opts.state && app.config.workState.inject) {
-    const brief = workStateBrief(app);
+    const brief = await workStateBrief(app);
     if (brief) out["本人近况"] = brief;
   }
   if (opts.person) {
     const reader = opts.reader ?? { userId: OWNER };
-    const line = personBrief(app, opts.person, reader);
+    const line = await personBrief(app, opts.person, reader);
     if (line) out[reader.userId === OWNER && !reader.guest ? "对方的人物卡" : "对方的画像"] = line;
   }
   return out;
 }
 
 /** The same as text: a heading line per part (`hints` adds a note after a heading). */
-export function ownerContextText(app: App, opts: Parameters<typeof ownerContextParts>[1] & { hints?: Record<string, string> } = {}): string {
-  return Object.entries(ownerContextParts(app, opts))
+export async function ownerContextText(app: App, opts: Parameters<typeof ownerContextParts>[1] & { hints?: Record<string, string> } = {}): Promise<string> {
+  return Object.entries(await ownerContextParts(app, opts))
     .map(([k, v]) => `${k}${opts.hints?.[k] ? `（${opts.hints[k]}）` : ""}：\n${v}`)
     .join("\n\n");
 }

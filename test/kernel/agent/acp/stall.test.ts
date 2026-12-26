@@ -79,13 +79,13 @@ describe("agent stalls and provider queue", () => {
     expect(isRetryableAgentError(err)).toBe(false);
     // Another backend still takes the run over; the others keep this one.
     expect(isBackendDown(err)).toBe(true);
-    const app = testApp();
+    const app = await testApp();
     const said: AgentEvent[] = [];
-    noteBreakdown(app, fake({}), err, (e) => said.push(e));
+    await noteBreakdown(app, fake({}), err, (e) => said.push(e));
     expect(said).toEqual([{ type: "status", text: "这次是卡在一个工具调用上，不算后端故障，其他运行照常用它" }]);
-    expect(downReason(app, fake({}))).toBeNull();
-    noteBreakdown(app, fake({}), new Error("Agent 超过 600 秒没有任何活动，已停止"), () => {});
-    expect(downReason(app, fake({}))).toMatch(/没有任何活动/);
+    expect(await downReason(app, fake({}))).toBeNull();
+    await noteBreakdown(app, fake({}), new Error("Agent 超过 600 秒没有任何活动，已停止"), () => {});
+    expect(await downReason(app, fake({}))).toMatch(/没有任何活动/);
     app.db.close();
   }, 20_000);
 
@@ -190,9 +190,9 @@ describe("agent stalls and provider queue", () => {
     const { setCatalogRetryForTests, setEffortWaitForTests } = await import("../../../../src/kernel/agent/acp/acp.ts");
     const { saveProbe } = await import("../../../../src/loops/improve/probe.ts");
     const { testApp } = await import("../../../helpers.ts");
-    const app = testApp();
+    const app = await testApp();
     // What the backend listed when it was last probed: m2 with its levels.
-    saveProbe(app, "fake", { at: new Date().toISOString(), agent: "fake-agent 1", models: ["m1", "m2", "m3"], efforts: ["low", "medium", "high", "xhigh"], effortsByModel: { m1: [], m2: ["low", "medium", "high"], m3: ["low", "xhigh"] } });
+    await saveProbe(app, "fake", { at: new Date().toISOString(), agent: "fake-agent 1", models: ["m1", "m2", "m3"], efforts: ["low", "medium", "high", "xhigh"], effortsByModel: { m1: [], m2: ["low", "medium", "high"], m3: ["low", "xhigh"] } });
     setEffortWaitForTests(200);
     const before = setCatalogRetryForTests({ named: [800, 800, 800, 800, 800], other: [300] });
     const named = { app, cwd: process.cwd(), prompt: "hi", strictSelection: { model: true, effort: true } };
@@ -229,14 +229,14 @@ describe("agent stalls and provider queue", () => {
     } finally {
       setCatalogRetryForTests(before);
       setEffortWaitForTests(3_000);
-      app.events.emit("close");
+      await app.events.emit("close");
       app.db.close();
     }
   }, 90_000);
 
   it("设置里定的强度模型没有时换成最近的一档，人点名的照旧报错；后端根本不让设时按它的默认", async () => {
     const { saveProbe } = await import("../../../../src/loops/improve/probe.ts");
-    const app = testApp();
+    const app = await testApp();
     const waits = setCatalogRetryForTests({ named: [], other: [] });
     setEffortWaitForTests(50);
     const status = (events: AgentEvent[]) => events.filter(e => e.type === "status").map(e => (e as { text: string }).text);
@@ -250,18 +250,18 @@ describe("agent stalls and provider queue", () => {
       expect((await turn({ FAKE_TRAE: "1" }, "minimal", "near")).join("\n")).toMatch(/没有思考强度 minimal，改用 low/);
       await expect(turn({ FAKE_TRAE: "1" }, "minimal", true)).rejects.toThrow(/指定 effort=minimal 不可用/);
       // 检测过这个模型只有 high，会话里没列：启动时就按 high。
-      saveProbe(app, "fake", { at: new Date().toISOString(), agent: "fake", models: ["m2"], efforts: ["high"] });
+      await saveProbe(app, "fake", { at: new Date().toISOString(), agent: "fake", models: ["m2"], efforts: ["high"] });
       const launched = { FAKE_TRAE: "1", FAKE_LAUNCHED: "m2:high", FAKE_CUT_UNTIL: String(Date.now() + 600_000) };
       expect(await turn(launched, "medium", "near")).toEqual(expect.arrayContaining([
         expect.stringMatching(/没有思考强度 medium，改用 high/), "思考强度 high 已在启动时指定（后端这次没有列出思考强度）"]));
       await expect(turn(launched, "medium", true)).rejects.toThrow(/不支持设置 effort，无法使用指定值 medium/);
       // 没检测过，会话也一直没有这项设置。
-      run(app.db, "delete from kv where key like 'probe:%'");
+      await run(app.db, "delete from kv where key like 'probe:%'");
       expect((await turn({ FAKE_TRAE: "1", FAKE_CUT_UNTIL: String(Date.now() + 600_000) }, "high", "near")).join("\n")).toMatch(/不支持设置 effort，使用其默认值/);
     } finally {
       setCatalogRetryForTests(waits);
       setEffortWaitForTests(3_000);
-      app.events.emit("close");
+      await app.events.emit("close");
       app.db.close();
     }
   }, 60_000);

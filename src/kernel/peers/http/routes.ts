@@ -1,3 +1,4 @@
+import { dbTurn } from "../../../core/db.ts";
 import { MAX_ATTACHMENT_BYTES } from "../../agent/run/attachments.ts";
 import { createReadStream, existsSync, readdirSync } from "node:fs";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -30,12 +31,12 @@ export async function registerPeerRoutes(server: FastifyInstance, app: App) {
     model: z.string().max(120).optional(),
     effort: z.string().max(40).optional(),
   });
-  server.get("/api/peer/tools", async (req) => {
+  server.get("/api/peer/tools", async (req) => dbTurn(async () => {
     if (who(req) !== OWNER) throw new HttpError(403, "只有本人能使用设备的工具接口");
     const o = q(peerScope.extend({ spaces: z.string().optional(), readOnly: z.string().optional() }), req.query);
     const { peerTools } = await import("../../agent/host/peer-agent.ts");
-    return { node: (await import("../peers.ts")).nodeId(app), tools: peerTools(app, { ...o, userId: who(req), spaces: o.spaces?.split(",").filter(Boolean), readOnly: o.readOnly === "1" || o.readOnly === "true" }) };
-  });
+    return { node: (await import("../peers.ts")).nodeId(app), tools: await peerTools(app, { ...o, userId: who(req), spaces: o.spaces?.split(",").filter(Boolean), readOnly: o.readOnly === "1" || o.readOnly === "true" }) };
+  }));
   server.post("/api/peer/tool", async (req) => {
     if (who(req) !== OWNER) throw new HttpError(403, "只有本人能使用设备的工具接口");
     const b = q(peerScope.extend({ session: z.string().min(1).max(80), name: z.string().max(80), args: z.unknown().optional() }), req.body);
@@ -122,7 +123,7 @@ export async function registerPeerRoutes(server: FastifyInstance, app: App) {
       node: nodeId(app),
       urls: localUrls(app),
       peers: listPeers(app).map((p) => ({ id: p.id, url: p.url, urls: p.urls ?? (p.url ? [p.url] : []), via: p.via ?? null, addedAt: p.addedAt, name: p.back?.name ?? null, ...backState(app, p.id) })),
-      paired: pairedTokens(app),
+      paired: await pairedTokens(app),
       agents,
     };
   };
@@ -159,7 +160,7 @@ export async function registerPeerRoutes(server: FastifyInstance, app: App) {
     const b = q(z.object({ on: z.boolean() }), req.body);
     const { setServeBack } = await import("../peer-back.ts");
     try {
-      setServeBack(app, (req.params as { id: string }).id, b.on);
+      await setServeBack(app, (req.params as { id: string }).id, b.on);
     } catch (e) {
       throw new HttpError(400, (e as Error).message);
     }
@@ -199,18 +200,18 @@ export async function registerPeerRoutes(server: FastifyInstance, app: App) {
     const rest = app.config.agents.profiles.filter((p) => !(p.peer?.id === b.peer && p.peer.agent === b.agent));
     const name = `${(b.name ?? b.agent).replace(/\s*\(ACP\)$/, "")}（${b.peer}）`;
     app.config.agents.profiles = [...rest, { id, name, transport: "acp", command: "omem", args: [], env: {}, idleTimeoutMs: 600_000, peer: { id: b.peer, agent: b.agent } }];
-    saveConfig(app.config, app.home);
+    await saveConfig(app.config, app.home);
     return peerView();
   });
   // A device paired with us asks to forget it: the token it holds stops working.
   server.post("/api/peer/unpair", async (req) => {
     const { revokeTokenValue } = await import("../../../core/users.ts");
     const token = bearer(req);
-    return { revoked: !!token && /^om_/.test(token) && revokeTokenValue(app, token) };
+    return { revoked: !!token && /^om_/.test(token) && await revokeTokenValue(app, token) };
   });
   server.delete("/api/peer/paired/:id", async (req) => {
     const { revokePairedToken } = await import("../../../core/users.ts");
-    if (!revokePairedToken(app, (req.params as { id: string }).id)) throw new HttpError(404, "没有这个配对令牌");
+    if (!await revokePairedToken(app, (req.params as { id: string }).id)) throw new HttpError(404, "没有这个配对令牌");
     return peerView();
   });
   // Forwarding to a device reached through this one. JSON bodies are parsed and sent on as JSON, as

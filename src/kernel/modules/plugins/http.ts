@@ -1,3 +1,5 @@
+import { dbEvent } from "../../../core/db.ts";
+import { seqMap } from "../../../core/seq.ts";
 import { telemetryGrant } from "./telemetry/telemetry-schema.ts";
 import { loadConfig, saveConfig } from "../../../core/config.ts";
 import { forgetFilters } from "../../identity/capture/filters.ts";
@@ -57,11 +59,11 @@ export function registerPluginRoutes(server: FastifyInstance, app: App, who: (re
   };
   const plugin = (req: FastifyRequest) => getPlugin((req.params as { id: string }).id);
 
-  const pluginView = (p: ReturnType<typeof describePlugin>, req: FastifyRequest) => {
+  const pluginView = async (p: Awaited<ReturnType<typeof describePlugin>>, req: FastifyRequest) => {
     if (who(req) === OWNER) return p;
     const { id, name, description, icon, iconChosen, source, slots, agents, skills, page, enabled, version, settings, tools, channels, voice } = p;
     // 别人也该看得到这个插件会收到什么；授权的空间只留他自己读得到的。
-    const mine = accessibleSpaces(app, who(req));
+    const mine = await accessibleSpaces(app, who(req));
     const telemetry = p.telemetry && { ...p.telemetry, grant: { ...p.telemetry.grant, spaces: p.telemetry.grant.spaces.filter(s => !mine || mine.includes(s)) } };
     const { tools: permissionTools, writes, hostTools, providers, platforms, agentLogin, uses, notify } = p.permissions;
     return {
@@ -71,7 +73,7 @@ export function registerPluginRoutes(server: FastifyInstance, app: App, who: (re
       permissions: { tools: permissionTools, writes, hostTools, providers, platforms, agentLogin, uses, notify, services: [], space: null },
     };
   };
-  server.get("/api/plugins", async req => listPlugins().map(p => pluginView(describePlugin(p), req)));
+  server.get("/api/plugins", async req => seqMap(listPlugins(), async p => pluginView(await describePlugin(p), req)));
   // Slots (slots.ts): which plugin blocks a page of omem's shows, then each block's content on its own,
   // so one that fails or is slow affects only itself. The item must be readable (404 otherwise).
   const slotQuery = z.object({ at: z.string(), item: z.string().max(80).optional(), stage: z.string().max(80).optional(), object: z.string().max(200).optional() });
@@ -94,13 +96,13 @@ export function registerPluginRoutes(server: FastifyInstance, app: App, who: (re
     const { confirmContent, ...grant } = parse(telemetryGrant.extend({ confirmContent: z.boolean().optional() }), req.body);
     const before = app.config.plugins.telemetry[id];
     if (grant.level === "content" && (before?.level !== "content" || (!before.enabled && grant.enabled) || grant.content.some(c => !before.content.includes(c))) && confirmContent !== true)
-      throw new HttpError(400, `请确认内容上报：类别 ${grant.content.join("、") || declared.content.join("、")}；接收地址 ${describeTelemetry(app, p.manifest)!.declared.sendsTo.join("、") || "插件未声明"}。这些内容可能包含提示词、模型输出、思考、工具参数与结果或消息正文。确认后带 confirmContent: true。`);
+      throw new HttpError(400, `请确认内容上报：类别 ${grant.content.join("、") || declared.content.join("、")}；接收地址 ${(await describeTelemetry(app, p.manifest))!.declared.sendsTo.join("、") || "插件未声明"}。这些内容可能包含提示词、模型输出、思考、工具参数与结果或消息正文。确认后带 confirmContent: true。`);
     app.config.plugins.telemetry[id] = grant;
-    saveConfig(app.config, app.home);
-    audit(app, who(req), "plugins.telemetry", id, { before, after: grant });
+    await saveConfig(app.config, app.home);
+    await audit(app, who(req), "plugins.telemetry", id, { before, after: grant });
     return describeTelemetry(app, p.manifest);
   });
-  server.get("/api/plugins/:id", async (req) => pluginView(describePlugin(plugin(req)), req));
+  server.get("/api/plugins/:id", async (req) => pluginView(await describePlugin(plugin(req)), req));
   // A callback's secret (hooks.ts): made and shown once, or revoked, by the owner on the plugin's page.
   const hookOf = (req: FastifyRequest) => {
     if (who(req) !== OWNER) throw new HttpError(403, "只有本人能管理回调");
@@ -110,7 +112,7 @@ export function registerPluginRoutes(server: FastifyInstance, app: App, who: (re
     return hook;
   };
   server.post("/api/plugins/:id/hooks/:name/secret", async (req) => {
-    const h = hookOf(req), secret = createHookSecret(app, h.plugin, h.name);
+    const h = hookOf(req), secret = await createHookSecret(app, h.plugin, h.name);
     const headerPath = hookPath(h.plugin, h.name), base = webBase(app);
     // url / legacyUrl: absolute at `webUrl` when one is configured (null: the page uses where it was opened from).
     return { secret, path: `${headerPath}/${secret}`, headerPath, secretHeader: hookKeyHeader(h),
@@ -118,13 +120,13 @@ export function registerPluginRoutes(server: FastifyInstance, app: App, who: (re
   });
   server.delete("/api/plugins/:id/hooks/:name/secret", async (req) => {
     const h = hookOf(req);
-    return { revoked: revokeHookSecret(app, h.plugin, h.name) };
+    return { revoked: await revokeHookSecret(app, h.plugin, h.name) };
   });
   /** The last request this callback refused before it became a delivery (hooks.ts noteHookRefused); null: none since the service started. */
   server.get("/api/plugins/:id/hooks/:name/refused", async (req) => {
     if (who(req) !== OWNER) throw new HttpError(403, "只有本人能查看回调投递");
     const p = plugin(req), name = (req.params as { name: string }).name;
-    return { lastRefused: describeHooks(app, p.manifest.id).find((h) => h.name === name)?.lastRefused ?? null };
+    return { lastRefused: (await describeHooks(app, p.manifest.id)).find((h) => h.name === name)?.lastRefused ?? null };
   });
   server.get("/api/plugins/:id/hooks/:name/deliveries", async (req) => {
     if (who(req) !== OWNER) throw new HttpError(403, "只有本人能查看回调投递");
@@ -154,20 +156,20 @@ export function registerPluginRoutes(server: FastifyInstance, app: App, who: (re
   });
   server.get("/api/plugins/:id/settings", async (req) => {
     const p = plugin(req);
-    return { fields: settingsFields(app, p.manifest.settings, who(req)), values: publicSettings(p.manifest.settings, p.env.settings(app, who(req))) };
+    return { fields: await settingsFields(app, p.manifest.settings, who(req)), values: publicSettings(p.manifest.settings, await p.env.settings(app, who(req))) };
   });
   server.put("/api/plugins/:id/settings", async (req) => {
     const p = plugin(req);
-    const values = savePluginSettings(app, p.manifest.id, p.manifest.settings, who(req), p.manifest.space?.id ?? "personal", parse(z.record(z.string(), z.unknown()), req.body), p.manifest);
-    app.emit({ type: "plugin", plugin: p.manifest.id, conversationId: "", settings: true });
-    return { fields: settingsFields(app, p.manifest.settings, who(req)), values: publicSettings(p.manifest.settings, values) };
+    const values = await savePluginSettings(app, p.manifest.id, p.manifest.settings, who(req), p.manifest.space?.id ?? "personal", parse(z.record(z.string(), z.unknown()), req.body), p.manifest);
+    await app.emit({ type: "plugin", plugin: p.manifest.id, conversationId: "", settings: true });
+    return { fields: await settingsFields(app, p.manifest.settings, who(req)), values: publicSettings(p.manifest.settings, values) };
   });
   server.get("/api/plugins/:id/data/:collection", async (req) => {
     const p = plugin(req);
     const o = parse(z.object({ key: z.string().optional(), limit: z.coerce.number().int().min(1).max(1000).optional() }), req.query);
     const store = pluginStore(app, p.manifest.id, who(req), p.manifest.space?.id ?? "personal");
     const collection = (req.params as { collection: string }).collection;
-    return o.key ? { data: store.get(collection, o.key) } : { records: store.list(collection, { limit: o.limit ?? 100 }) };
+    return o.key ? { data: await store.get(collection, o.key) } : { records: await store.list(collection, { limit: o.limit ?? 100 }) };
   });
   // The page calls the plugin's own tools marked `page`, as the owner; never host tools or another plugin's.
   server.post("/api/plugins/:id/call/:tool", async (req) => {
@@ -192,7 +194,7 @@ export function registerPluginRoutes(server: FastifyInstance, app: App, who: (re
   server.get("/api/plugins/:id/voice", async (req) => {
     const p = plugin(req);
     if (!p.manifest.voice) return { allowed: false, ready: false, detail: "这个插件没有声明语音", api: null, model: null };
-    return { allowed: true, ...voiceStatus(app) };
+    return { allowed: true, ...await voiceStatus(app) };
   });
   server.post("/api/plugins/:id/voice/realtime/secret", async (req) => {
     const p = voicePlugin(req);
@@ -206,7 +208,7 @@ export function registerPluginRoutes(server: FastifyInstance, app: App, who: (re
   });
 
   // Trust: a data-directory plugin's code runs only after the owner confirms it (trust.ts).
-  server.put("/api/plugins/:id/icon", async (req) => pluginView(setPluginIcon(app, plugin(req).manifest.id, String((req.body as { icon?: unknown })?.icon ?? "")), req));
+  server.put("/api/plugins/:id/icon", async (req) => pluginView(await setPluginIcon(app, plugin(req).manifest.id, String((req.body as { icon?: unknown })?.icon ?? "")), req));
   // isolated (default): its own process, only its directory; inprocess: inside omem, with omem's rights.
   server.post("/api/plugins/:id/trust", async (req) => {
     const b = req.body as { mode?: string; permanent?: unknown } | undefined;
@@ -244,14 +246,14 @@ export function registerPluginRoutes(server: FastifyInstance, app: App, who: (re
     // A linked one: only the link goes (its directory is the developer's own).
     if (p.linked) {
       await retirePlugin(app, id);
-      unlinkPlugin(app, id);
-      forgetFilters(app, id);
+      await unlinkPlugin(app, id);
+      await forgetFilters(app, id);
       return { ok: true, unlinked: true };
     }
     await retirePlugin(app, id);
-    removeInstalled(app, id);
+    await removeInstalled(app, id);
     setTrust(app, id, null);
-    forgetFilters(app, id);
+    await forgetFilters(app, id);
     return { ok: true };
   });
   server.delete("/api/plugins/:id/trust", async (req) => untrustPlugin(app, plugin(req).manifest.id));
@@ -316,13 +318,13 @@ function webDistRoot() {
  * The owner only: the token (the shell adds it as a query, like the event stream; another omem
  * forwarding sends it as a header), or this machine while omem trusts loopback (no token configured).
  */
-function streamAllowed(app: App, req: IncomingMessage) {
+async function streamAllowed(app: App, req: IncomingMessage) {
   const url = new URL(req.url ?? "/", "http://x");
   const auth = req.headers.authorization;
   const token = auth?.startsWith("Bearer ") ? auth.slice(7) : url.searchParams.get("token");
-  if (token) return userForToken(app, token) === OWNER;
+  if (token) return await userForToken(app, token) === OWNER;
   // The owner logged in from another machine (src/auth); another site's WebSocket gives itself away by its Origin.
-  const session = sessionFor(app, cookies(req)[SESSION_COOKIE]);
+  const session = await sessionFor(app, cookies(req)[SESSION_COOKIE]);
   if (session) return session.userId === OWNER && !session.restricted && sameOrigin(req);
   const ip = req.socket.remoteAddress ?? "";
   return !app.config.token && trustedLocal(req, ip, { refuseProxied: app.config.auth.enabled });
@@ -336,11 +338,11 @@ const STREAM = /^\/api\/plugins\/([a-z][a-z0-9]{1,23})\/streams\/([a-z][a-z0-9-]
  * of the owner's. The connection is passed through as it is, frames and all.
  */
 export function attachPluginStreams(app: App, server: Server) {
-  server.on("upgrade", (req: IncomingMessage, socket: Socket, head: Buffer) => {
+  server.on("upgrade", (req: IncomingMessage, socket: Socket, head: Buffer) => dbEvent(async () => {
     const m = STREAM.exec(req.url ?? "");
     if (!m) return;
     const refuse = (status: string) => void socket.end(`HTTP/1.1 ${status}\r\n\r\n`);
-    if (!streamAllowed(app, req)) return refuse("401 Unauthorized");
+    if (!await streamAllowed(app, req)) return refuse("401 Unauthorized");
     const p = findPlugin(m[1]);
     const stream = p?.manifest.streams.find((s) => s.name === m[2]);
     const spec = stream && p?.manifest.services.find((s) => s.name === stream.service);
@@ -374,5 +376,5 @@ export function attachPluginStreams(app: App, server: Server) {
       },
       () => refuse("503 Service Unavailable"),
     );
-  });
+  }));
 }

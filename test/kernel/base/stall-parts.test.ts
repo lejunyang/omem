@@ -9,14 +9,14 @@ afterEach(() => { stopLoopMonitor(); resetLoopStats(); vi.restoreAllMocks(); });
 
 it("a stall made of short queries says so: how many, how long, and which one was repeated", async () => {
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-  const app = testApp();
+  const app = await testApp();
   try {
     startLoopMonitor({ thresholdMs: 200 });
     await sleep(150);
     takeLoopWindow();
     const end = performance.now() + 700;
     let n = 0;
-    while (performance.now() < end) { one(app.db, "select count(*) n from sqlite_master where name = ?", "x"); n++; }
+    while (performance.now() < end) { await one(app.db, "select count(*) n from sqlite_master where name = ?", "x"); n++; }
     await sleep(250);
     const stall = loopStats().stalls[0];
     expect(stall.spans).toEqual([]);
@@ -28,7 +28,7 @@ it("a stall made of short queries says so: how many, how long, and which one was
     expect(w.sources[0].name).toBe(MANY_QUERIES);
     expect(w.parts.sqlN).toBe(n);
     // Counted whether or not the thread was held.
-    all(app.db, "select 1");
+    await all(app.db, "select 1");
     await sleep(250);
     const quiet = takeLoopWindow();
     expect(quiet.stalls).toBe(0);

@@ -53,23 +53,23 @@ afterEach(() => {
 
 describe("people across Feishu apps", () => {
   it("learns names and emails for lark-cli's ids once, in batches", async () => {
-    const app = testApp();
+    const app = await testApp();
     const calls = fakeContacts({ [A]: { name: "小王", email: "wang@example.com" }, [B]: { name: "小李", email: "li@example.com" } });
     await learnCliPeople(app, [A, B, A]);
     await learnCliPeople(app, [A]);
     expect(calls).toHaveLength(1);
-    expect(peopleByCliIds(app, [A, B]).get(B)).toMatchObject({ name: "小李", email: "li@example.com" });
+    expect((await peopleByCliIds(app, [A, B])).get(B)).toMatchObject({ name: "小李", email: "li@example.com" });
   });
 
   it("resolves who to @ by name or email, and says which one when names repeat", async () => {
-    const app = testApp();
-    rememberPerson(app, { cliOpenId: A, name: "小王", email: "wang@example.com" });
-    rememberPerson(app, { cliOpenId: B, name: "小李", email: "li1@example.com" });
-    rememberPerson(app, { cliOpenId: C, name: "小李", email: "li2@example.com" });
+    const app = await testApp();
+    await rememberPerson(app, { cliOpenId: A, name: "小王", email: "wang@example.com" });
+    await rememberPerson(app, { cliOpenId: B, name: "小李", email: "li1@example.com" });
+    await rememberPerson(app, { cliOpenId: C, name: "小李", email: "li2@example.com" });
     fakeBot({ "wang@example.com": "u_wang", "li2@example.com": "u_li2", "new@example.com": "u_new" });
     expect(await resolveMention(app, "小王")).toEqual({ name: "小王", userId: "u_wang", email: "wang@example.com" });
     // Remembered: no second lookup needed.
-    expect(one(app.db, "select user_id from lark_people where email = 'wang@example.com'")).toEqual({ user_id: "u_wang" });
+    expect(await one(app.db, "select user_id from lark_people where email = 'wang@example.com'")).toEqual({ user_id: "u_wang" });
     await expect(resolveMention(app, "小李")).rejects.toThrow(/“小李”有 2 条同名联系人记录，尚未核实是否同一人：小李（li1@example.com）、小李（li2@example.com）/);
     expect(await resolveMention(app, "li2@example.com")).toMatchObject({ userId: "u_li2" });
     expect(await resolveMention(app, "new@example.com")).toMatchObject({ userId: "u_new" });
@@ -95,11 +95,11 @@ describe("people across Feishu apps", () => {
   });
 
   it("@s people through lark_send", async () => {
-    const app = testApp();
-    rememberPerson(app, { cliOpenId: A, name: "小王", email: "wang@example.com" });
+    const app = await testApp();
+    await rememberPerson(app, { cliOpenId: A, name: "小王", email: "wang@example.com" });
     const sent = fakeBot({ "wang@example.com": "u_wang" }, { members: [{ member_id: B, name: "小王" }] });
-    createThread(app, { userId: "owner", spaceId: "personal", channel: "lark-watch", key: "oc_g" });
-    const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_g"] }))!;
+    await createThread(app, { userId: "owner", spaceId: "personal", channel: "lark-watch", key: "oc_g" });
+    const ctx = (await toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_g"] })))!;
     expect((await callTool(ctx, "lark_send", { chat_id: "oc_g", text: "@小王 发布清单好了吗", mentions: ["小王"] })).text).toMatch(/已发送/);
     expect(JSON.parse(sent[0].data.content).text).toBe(`<at user_id="${B}">小王</at> 发布清单好了吗`);
     await callTool(ctx, "lark_send", { chat_id: "oc_g", markdown: "**提醒**", mentions: ["wang@example.com"] });
@@ -107,9 +107,9 @@ describe("people across Feishu apps", () => {
   });
 
   it("uses known bot-side open_ids for people and bots, never capture ids or app ids", async () => {
-    const app = testApp();
-    rememberPerson(app, { botOpenId: B, name: "协作机器人" });
-    rememberPerson(app, { cliOpenId: A, name: "小王" });
+    const app = await testApp();
+    await rememberPerson(app, { botOpenId: B, name: "协作机器人" });
+    await rememberPerson(app, { cliOpenId: A, name: "小王" });
     fakeBot({});
     expect(await resolveMention(app, "协作机器人")).toMatchObject({ userId: B });
     expect(await resolveMention(app, B)).toMatchObject({ userId: B });
@@ -120,9 +120,9 @@ describe("people across Feishu apps", () => {
   });
 
   it("resolves split name records from the target group without joining identities by name", async () => {
-    const app = testApp();
-    rememberPerson(app, { cliOpenId: A, name: "小王", email: "wang@example.com" });
-    rememberPerson(app, { botOpenId: B, name: "小王" });
+    const app = await testApp();
+    await rememberPerson(app, { cliOpenId: A, name: "小王", email: "wang@example.com" });
+    await rememberPerson(app, { botOpenId: B, name: "小王" });
     const pages: any[] = [];
     setLarkClient({ im: { chatMembers: { get: async (args: any) => {
       pages.push(args);
@@ -133,12 +133,12 @@ describe("people across Feishu apps", () => {
     expect(await resolveMention(app, "小王", "oc_g")).toEqual({ name: "小王", userId: B, email: null });
     expect(pages).toHaveLength(2);
     expect(pages[1]).toMatchObject({ path: { chat_id: "oc_g" }, params: { member_id_type: "open_id", page_token: "next" } });
-    expect(peopleByCliIds(app, [A]).get(A)?.botOpenId).toBeNull();
+    expect((await peopleByCliIds(app, [A])).get(A)?.botOpenId).toBeNull();
   });
 
   it("finds a bot in historical mentions without requiring another simultaneous @", async () => {
-    const app = testApp();
-    rememberPerson(app, { cliOpenId: A, name: "协作机器人" });
+    const app = await testApp();
+    await rememberPerson(app, { cliOpenId: A, name: "协作机器人" });
     const reads: any[] = [];
     const client = (id: string) => ({ im: {
       chatMembers: { get: async () => ({ code: 0, data: { items: [], has_more: false } }) },
@@ -155,7 +155,7 @@ describe("people across Feishu apps", () => {
     expect(reads[0].params).toMatchObject({ container_id: "oc_g", container_id_type: "chat" });
     expect(await resolveMention(app, "协作机器人", "oc_g")).toMatchObject({ userId: B });
     expect(reads).toHaveLength(2);
-    expect(peopleByCliIds(app, [A]).get(A)?.botOpenId).toBeNull();
+    expect((await peopleByCliIds(app, [A])).get(A)?.botOpenId).toBeNull();
     setLarkBotClient("second", client(C));
     try {
       expect(await withBot("second", () => resolveMention(app, "协作机器人", "oc_g"))).toMatchObject({ userId: C });
@@ -165,7 +165,7 @@ describe("people across Feishu apps", () => {
   });
 
   it("rejects ambiguous or incomplete historical mentions, and never trusts capture ids", async () => {
-    const app = testApp();
+    const app = await testApp();
     let mode = "duplicate";
     setLarkClient({ im: {
       chatMembers: { get: async () => ({ code: 0, data: { items: [], has_more: false } }) },
@@ -185,7 +185,7 @@ describe("people across Feishu apps", () => {
   });
 
   it("rejects namesakes on a later page and incomplete member lists", async () => {
-    const app = testApp();
+    const app = await testApp();
     let mode = "duplicate";
     setLarkClient({ im: { chatMembers: { get: async ({ params }: any) => ({ code: 0, data: params.page_token
       ? { items: [{ member_id: C, name: "小王" }], has_more: mode !== "duplicate", page_token: "next" }
@@ -196,10 +196,10 @@ describe("people across Feishu apps", () => {
   });
 
   it("checks sending scope before looking up a target group's people", async () => {
-    const app = testApp();
+    const app = await testApp();
     let reads = 0;
     setLarkClient({ im: { message: { get: async () => ({ data: { items: [{ chat_id: "oc_other" }] } }) }, chatMembers: { get: async () => { reads++; throw new Error("should not read"); } } } });
-    const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_allowed"] }))!;
+    const ctx = (await toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_allowed"] })))!;
     expect(await callTool(ctx, "lark_send", { chat_id: "oc_other", text: "请确认", mentions: ["小王"] })).toMatchObject({ isError: true });
     expect(await callTool(ctx, "lark_send", { chat_id: "oc_allowed", reply_to: "om_other", text: "请确认", mentions: ["小王"] })).toMatchObject({ isError: true });
     expect(await callTool(ctx, "lark_send", { user_id: "oc_allowed", reply_to: "om_other", text: "请确认", mentions: ["小王"] })).toMatchObject({ isError: true });
@@ -207,15 +207,15 @@ describe("people across Feishu apps", () => {
   });
 
   it("reports a nonzero directory response as a permission error, not an unknown person", async () => {
-    const app = testApp();
+    const app = await testApp();
     setLarkClient({ contact: { user: { batchGetId: async () => ({ code: 99991672, msg: "Access denied" }) } } });
     await expect(resolveMention(app, "wang@example.com")).rejects.toThrow(/bot-permissions/);
   });
 
   it("skips absent names instead of falling back to global namesakes or email and sends the other mentions", async () => {
-    const app = testApp();
-    rememberPerson(app, { cliOpenId: A, name: "小李", email: "li@example.com" });
-    rememberPerson(app, { botOpenId: B, name: "小李", userId: "u_li" });
+    const app = await testApp();
+    await rememberPerson(app, { cliOpenId: A, name: "小李", email: "li@example.com" });
+    await rememberPerson(app, { botOpenId: B, name: "小李", userId: "u_li" });
     const sent: any[] = []; let directoryCalls = 0, pages = 0;
     setLarkClient({ contact: { user: { batchGetId: async () => { directoryCalls++; throw new Error("must not look up absent people"); } } },
       im: { chatMembers: { get: async ({ params }: any) => {
@@ -223,7 +223,7 @@ describe("people across Feishu apps", () => {
         return { code: 0, data: params.page_token ? { items: [{ member_id: C, name: "小王" }], has_more: false }
           : { items: [], has_more: true, page_token: "next" } };
       } }, message: { create: async (args: any) => { sent.push(args); return { code: 0, data: { message_id: "om_sent" } }; } } } });
-    const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_g"] }))!;
+    const ctx = (await toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_g"] })))!;
     const result = await callTool(ctx, "lark_send", { chat_id: "oc_g", text: "@小王 @小李 请核查", mentions: ["小王", "小李"] });
     expect(result.isError).toBe(false);
     expect(result.text).toMatch(/已发送.*已跳过不在目标群的 @ 对象：小李/);
@@ -237,7 +237,7 @@ describe("people across Feishu apps", () => {
   });
 
   it("sends Markdown that @s another app's bot as a post, so the bot hears it", async () => {
-    const app = testApp();
+    const app = await testApp();
     const sent: any[] = [];
     setLarkClient({ im: {
       chatMembers: { get: async () => ({ code: 0, data: { items: [{ member_id: C, name: "小王" }], has_more: false } }) },
@@ -246,7 +246,7 @@ describe("people across Feishu apps", () => {
         create: async (args: any) => { sent.push(args); return { code: 0, data: { message_id: "om_sent" } }; },
       },
     } });
-    const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_g"] }))!;
+    const ctx = (await toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_g"] })))!;
     const result = await callTool(ctx, "lark_send", { chat_id: "oc_g", markdown: "@构建管家 **编译失败**，请修复后告诉 @小王", mentions: ["构建管家", "小王"] });
     expect(result.isError, result.text).toBe(false);
     expect(sent[0].data.msg_type).toBe("post");
@@ -260,10 +260,10 @@ describe("people across Feishu apps", () => {
   });
 
   it("also checks a uniquely cached person's name and still posts when every ordinary mention is absent", async () => {
-    const app = testApp();
-    rememberPerson(app, { botOpenId: B, name: "小李", userId: "u_li" });
+    const app = await testApp();
+    await rememberPerson(app, { botOpenId: B, name: "小李", userId: "u_li" });
     const sent = fakeBot({});
-    const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_g"] }))!;
+    const ctx = (await toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_g"] })))!;
     const result = await callTool(ctx, "lark_send", { chat_id: "oc_g", markdown: "核查已完成", mentions: ["小李"] });
     expect(result.isError).toBe(false); expect(result.text).toContain("已跳过不在目标群");
     expect(JSON.stringify(sent[0].data)).not.toContain("<at");
@@ -276,28 +276,28 @@ describe("people across Feishu apps", () => {
   });
 
   it.each(["permission", "incomplete", "duplicate"])("does not turn %s member lookup errors into an absent-person skip", async mode => {
-    const app = testApp(); let sends = 0;
+    const app = await testApp(); let sends = 0;
     setLarkClient({ im: { chatMembers: { get: async () => mode === "permission" ? { code: 99991672 } : { code: 0, data: {
       items: mode === "duplicate" ? [{ member_id: B, name: "小李" }, { member_id: C, name: "小李" }] : [],
       has_more: mode === "incomplete", page_token: mode === "incomplete" ? "repeat" : undefined,
     } } }, message: { create: async () => { sends++; return { code: 0 }; } } } });
-    const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_g"] }))!;
+    const ctx = (await toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_g"] })))!;
     const result = await callTool(ctx, "lark_send", { chat_id: "oc_g", text: "核查结果", mentions: ["小李"] });
     expect(result.isError).toBe(true); expect(result.text).not.toContain("已跳过"); expect(sends).toBe(0);
   });
 
   it("keeps lark-cli's ids out of chat lines and shows emails on the page", async () => {
-    const app = testApp();
+    const app = await testApp();
     fakeContacts({ [A]: { name: "小王", email: "wang@example.com" }, [B]: { name: "小李", email: "li@example.com" } });
     const card = { message_id: "om_c", msg_type: "interactive", content: `<card title="待审批">\n提交人 @小王(${A}) 抄送 @Deng Zhou (周灯)(${C})\n</card>`, create_time: String(Date.now()), sender: { id: "cli_x", name: "审批", sender_type: "app" } };
     const text = { message_id: "om_t", msg_type: "text", content: "@小李 看下", create_time: String(Date.now()), sender: { id: A, name: "小王" }, mentions: [{ id: B, key: "@_user_1", name: "小李" }] };
     const line = formatLine(card as never, {});
     expect(line).toContain("提交人 @小王 抄送 @Deng Zhou (周灯)");
     expect(line).not.toContain("ou_");
-    const src = upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_x", title: "群", text: [line, formatLine(text as never, {})].join("\n") });
-    storeMessages(app, "oc_x", [card, text] as never, { sourceId: src.id, firstLine: 1 });
+    const src = await upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_x", title: "群", text: [line, formatLine(text as never, {})].join("\n") });
+    await storeMessages(app, "oc_x", [card, text] as never, { sourceId: src.id, firstLine: 1 });
     await learnPeople(app, [card, text] as never);
-    const view = sourceMessages(app, src.id);
+    const view = await sourceMessages(app, src.id);
     expect(view.messages[0].content).not.toContain("ou_");
     expect(view.messages[0].mentions).toEqual([
       { name: "小王", email: "wang@example.com" },
@@ -305,6 +305,6 @@ describe("people across Feishu apps", () => {
     ]);
     expect(view.messages[1].mentions).toEqual([{ name: "小李", email: "li@example.com" }]);
     // The stored row keeps the id.
-    expect(one<{ content: string }>(app.db, "select content from lark_messages where message_id = 'om_c'")!.content).toContain(A);
+    expect((await one<{ content: string }>(app.db, "select content from lark_messages where message_id = 'om_c'"))!.content).toContain(A);
   });
 });

@@ -1,3 +1,4 @@
+import { dbTurn } from "../../core/db.ts";
 import { beginNetworkAttempt } from "../agent/egress/network-policy.ts";
 import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
@@ -98,7 +99,7 @@ export async function serveAcp(app: App, req: IncomingMessage, socket: Duplex, h
   const { mcpBridge } = await import("../agent/run/runner.ts");
   const url = new URL(req.url ?? "/", "http://x");
   const profile = servableAgent(app, url.searchParams.get("agent") ?? "");
-  if (!profile || !backendAvailable(profile, app.home)) return void socket.end("HTTP/1.1 404 Not Found\r\nconnection: close\r\n\r\n");
+  if (!profile || !await backendAvailable(profile, app.home)) return void socket.end("HTTP/1.1 404 Not Found\r\nconnection: close\r\n\r\n");
   const caller = (url.searchParams.get("node") ?? "peer").toLowerCase().replace(/[^a-z0-9-]+/g, "-").slice(0, 40) || "peer";
   const cwd = join(app.home, "peer-acp", caller);
   mkdirSync(cwd, { recursive: true });
@@ -118,7 +119,7 @@ export async function serveAcp(app: App, req: IncomingMessage, socket: Duplex, h
     }
     child = launch(profile.command, profile.args, { cwd, env });
   } catch (e) {
-    if (gateToken) revokeToolToken(gateToken);
+    if (gateToken) await revokeToolToken(gateToken);
     network?.close();
     return void socket.end(`HTTP/1.1 503 Service Unavailable\r\ncontent-type: text/plain; charset=utf-8\r\nconnection: close\r\n\r\n${(e as Error).message}`);
   }
@@ -184,15 +185,15 @@ export async function serveAcp(app: App, req: IncomingMessage, socket: Duplex, h
     }
   }, head);
   serving.add(socket);
-  const done = () => {
-    if (gateToken) revokeToolToken(gateToken);
+  const done = () => dbTurn(async () => {
+    if (gateToken) await revokeToolToken(gateToken);
     serving.delete(socket);
     network?.close();
     if (child) stop(child);
     for (const t of tokens) relays.delete(t);
     for (const w of pending.values()) w.fail(new Error("与发起设备的连接已断开"));
     pending.clear();
-  };
+  });
   socket.on("close", done).on("error", done);
 }
 

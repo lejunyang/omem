@@ -4,7 +4,7 @@ import { extensions } from "../modules/extension-points.ts";
 export type OwnerReads = {
   channel: string;
   readIds(app: App, messageIds: string[]): Promise<Set<string>>;
-  reactionsSeen(app: App, messageId: string): string[] | null;
+  reactionsSeen(app: App, messageId: string): string[] | null | Promise<string[] | null>;
   reactions(app: App, messageId: string): Promise<string[] | null>;
 };
 
@@ -12,7 +12,7 @@ declare module "../modules/extension-points.ts" {
   interface ExtensionPoints {
     ownerReads: OwnerReads;
     /** Why a notification not delivered yet no longer goes to the person it is for (a module's own condition; null: it goes). */
-    noticeStop: (app: App, n: { runId?: string | null }) => string | null;
+    noticeStop: (app: App, n: { runId?: string | null }) => string | null | Promise<string | null>;
   }
 }
 

@@ -28,21 +28,21 @@ function evolution(entry: EvolutionEntry): Proposal {
 function command(row: CommandProposalHistory): Proposal {
   return base(`command:${row.id}`, `命令学习：${row.plugin}`, row, commandStates[row.state], row.state, row.created_at, row.run_id ? [row.run_id] : []);
 }
-function authorize(app: App, caller: ProposalCaller) { requireHostAccount(app, caller.userId); }
+async function authorize(app: App, caller: ProposalCaller) { await requireHostAccount(app, caller.userId); }
 function enabled() { return moduleEnabled("improve"); }
 async function list(app: App, query: ProposalQuery, caller: ProposalCaller) {
   // The list is read across every kind: for anyone but the host account this kind has nothing to show, and
   // must not fail the other kinds' entries. Reading one entry by id still refuses (read below).
-  if (hostAccount(app).userId !== caller.userId) return { entries: [], next: null };
+  if ((await hostAccount(app)).userId !== caller.userId) return { entries: [], next: null };
   if (!enabled() || query.kind !== undefined && query.kind !== kindId || query.space !== undefined) return { entries: [], next: null };
   const cursor = query.cursor === undefined ? null : decodeProposalCursor(query.cursor);
   // Evolution already bounds each historical source. Its readers keep the original visibility and links.
-  const history = listEvolution(app, { days: 0 }).entries.map(evolution);
+  const history = (await listEvolution(app, { days: 0 })).entries.map(evolution);
   const before = cursor ? { at: cursor.createdAt, id: cursor.kind < kindId ? "" : cursor.kind > kindId ? "\uffff"
     : cursor.id.startsWith("command:") ? cursor.id.slice("command:".length) : cursor.id < "command:" ? "" : "\uffff" } : undefined;
   const commands = query.state !== undefined && !["expired", "rejected"].includes(query.state) ? []
-    : commandProposalHistory(app, runAudience(app, caller.userId), { before, limit: 201,
-      state: query.state === "rejected" ? "declined" : undefined, excludeDeclined: query.state === "expired" }).map(command);
+    : (await commandProposalHistory(app, await runAudience(app, caller.userId), { before, limit: 201,
+      state: query.state === "rejected" ? "declined" : undefined, excludeDeclined: query.state === "expired" })).map(command);
   const entries = [...history, ...commands].filter(entry => (query.state === undefined || entry.state === query.state)
     && (!cursor || entry.createdAt < cursor.createdAt || entry.createdAt === cursor.createdAt
       && (kindId > cursor.kind || kindId === cursor.kind && entry.ref.id > cursor.id))).sort(compareProposals);
@@ -53,14 +53,14 @@ async function list(app: App, query: ProposalQuery, caller: ProposalCaller) {
 export const historyProposalKind: ProposalKind = {
   id: kindId, label: "进化历史", list,
   async read(app, id, caller) {
-    authorize(app, caller);
+    await authorize(app, caller);
     if (!enabled()) throw new HttpError(404, "进化历史已关闭");
     if (id.startsWith("command:")) {
-      const [row] = commandProposalHistory(app, runAudience(app, caller.userId), { id: id.slice("command:".length), limit: 1 });
+      const [row] = await commandProposalHistory(app, await runAudience(app, caller.userId), { id: id.slice("command:".length), limit: 1 });
       if (!row) throw new HttpError(404, "没有这条命令历史");
       return { proposal: command(row), diff: [], actions: [], originView: { ...row, actions: [] } };
     }
-    const detail = evolutionDetail(app, id);
+    const detail = await evolutionDetail(app, id);
     return { proposal: evolution(detail.entry), diff: [], actions: [],
       originView: { ...detail, entry: { ...detail.entry, actions: [], revise: false } } };
   },

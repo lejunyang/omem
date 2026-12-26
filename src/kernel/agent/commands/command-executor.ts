@@ -1,5 +1,6 @@
 // An approval is consumed by a single streaming connection. Only host-selected programs,
 // mounts and environment reach the child. The client supplies stdin, argv and a working directory.
+import { dbTurn } from "../../../core/db.ts";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -101,7 +102,7 @@ export function memberSshArgs(command: string, args: readonly string[], home: st
   return statSync(config, { throwIfNoEntry: false })?.isFile() && canonical(config) === config ? ["-F", config, ...args] : [...args];
 }
 
-export function executorMounts(app: App, user: string, scope: CommandSandbox, call: Call, command: CredentialCommand | undefined, git: boolean, npm: boolean,
+export async function executorMounts(app: App, user: string, scope: CommandSandbox, call: Call, command: CredentialCommand | undefined, git: boolean, npm: boolean,
   method?: CredentialMethod) {
   if (!isAbsolute(call.cwd)) throw new Error("工作目录必须是绝对路径");
   // cwd is interpreted INSIDE the new namespace. It never authorizes a host bind mount.
@@ -191,7 +192,7 @@ export function executorMounts(app: App, user: string, scope: CommandSandbox, ca
     env.SSH_AUTH_SOCK = canonical(process.env.SSH_AUTH_SOCK);
     ro.push(env.SSH_AUTH_SOCK); granted.add(env.SSH_AUTH_SOCK);
   }
-  if (git) Object.assign(env, { GIT_TERMINAL_PROMPT: "0" }, call.args.includes("pull") ? memberGitEnv(app, user) : {});
+  if (git) Object.assign(env, { GIT_TERMINAL_PROMPT: "0" }, call.args.includes("pull") ? await memberGitEnv(app, user) : {});
   // The root is empty outside the explicit mounts. A login's parent need not be masked
   // if the only visible directory inside it is the selected login itself.
   const privatePaths = [...(scope.own?.masked ?? account?.masked?.map(canonical) ?? []), ...(scope.own?.state ?? []), ...(scope.own?.stateFiles ?? []),
@@ -248,9 +249,9 @@ export function executorCwd(scope: CommandSandbox, cwd: string): { cwd: string; 
   return { cwd: EXECUTOR_SCRATCH, shared: false };
 }
 
-type Mounts = ReturnType<typeof executorMounts>;
+type Mounts = Awaited<ReturnType<typeof executorMounts>>;
 
-export async function launchExecutor(ctx: ToolContext, scope: CommandSandbox, mounts: Mounts, call: Call, user: string, git: boolean, signal: AbortSignal, check?: () => void) {
+export async function launchExecutor(ctx: ToolContext, scope: CommandSandbox, mounts: Mounts, call: Call, user: string, git: boolean, signal: AbortSignal, check?: () => unknown) {
   const { app, runId } = ctx;
   const support = sandboxSupport();
   if (!support.ok || !support.bwrap) throw new Error("命令执行器需要 Linux 沙箱");
@@ -258,9 +259,9 @@ export async function launchExecutor(ctx: ToolContext, scope: CommandSandbox, mo
   // Without a Git login of their own a member's reads go out on the owner's key, which stays with the host.
   const lent = git ? await lentGit(app, user, runId) : null;
   if (lent) Object.assign(env, lent.env);
-  const started = launchRun(scope.profile, { app, ownSandbox: scope.own, runId, source: "executor", context: ctx, signal }, (account, own) => {
+  const started = dbTurn(async () => launchRun(scope.profile, { app, ownSandbox: scope.own, runId, source: "executor", context: ctx, signal }, async (account, own) => {
     signal.throwIfAborted();
-    check?.();
+    await check?.();
     const network = own?.network ?? account?.network;
     if (network) ro.push(realpathSync(egressRelayPath));
     const pointers = [...(scope.workspace.pointers ?? []), ...(lent?.mounts ?? [])];
@@ -273,7 +274,7 @@ export async function launchExecutor(ctx: ToolContext, scope: CommandSandbox, mo
       masked, ro, rw, installView: mounts.installView, cwd: call.cwd, command: file, args: call.args });
     return withPinnedBinds(argv, undefined, (args, fds) => spawn(support.bwrap!, args,
       { env, cwd: "/", stdio: ["pipe", "pipe", "pipe", ...fds], detached: true }) as ChildProcessWithoutNullStreams);
-  });
+  }));
   if (lent) void started.then(child => child.once("close", lent.close), lent.close);
   return started;
 }
@@ -283,7 +284,7 @@ export async function launchExecutor(ctx: ToolContext, scope: CommandSandbox, mo
  * runWith), in the same executor as the calls it streams: this turn's /tmp, the workspace, the same
  * working-directory rule. `check` runs right before the process starts.
  */
-export async function collectedExecution(ctx: ToolContext, call: Call, command: CredentialCommand, method: CredentialMethod, signal: AbortSignal, check: (cwd: string) => void) {
+export async function collectedExecution(ctx: ToolContext, call: Call, command: CredentialCommand, method: CredentialMethod, signal: AbortSignal, check: (cwd: string) => unknown) {
   const scope = ctx.commandSandbox;
   if (!scope) throw new Error("本轮没有命令执行器");
   const user = ctx.userId;
@@ -292,9 +293,9 @@ export async function collectedExecution(ctx: ToolContext, call: Call, command: 
   const place = executorCwd(executionScope, call.cwd);
   const run = { ...call, cwd: place.cwd };
   const git = call.command === "git" && remoteGit(call.args), npm = call.command === "npm" || call.command === "pnpm";
-  const mounts = executorMounts(ctx.app, user, executionScope, run, command, git, npm, user === OWNER ? undefined : method);
+  const mounts = await executorMounts(ctx.app, user, executionScope, run, command, git, npm, user === OWNER ? undefined : method);
   if (isolatedLogin) Object.assign(mounts.env, await commandLogin(ctx.app, user, method, command, call.args, signal));
-  const child = await launchExecutor(ctx, executionScope, mounts, run, user, git, signal, () => check(place.cwd));
+  const child = await launchExecutor(ctx, executionScope, mounts, run, user, git, signal, async () => await check(place.cwd));
   return { child, shared: place.shared };
 }
 
@@ -310,7 +311,7 @@ export function sameCommandIdentity(ctx: ToolContext) {
 }
 
 /** `ownerApproved`: the gate held this call for the owner, who approved it (a turn answering a colleague, credential-outcome.ts `guestCredential`). */
-export function executionPermit(ctx: ToolContext, token: string, call: Call, ownerApproved = false) {
+export async function executionPermit(ctx: ToolContext, token: string, call: Call, ownerApproved = false) {
   const scope = ctx.commandSandbox;
   if (!scope) return;
   const { app, runId } = ctx;
@@ -328,18 +329,18 @@ export function executionPermit(ctx: ToolContext, token: string, call: Call, own
   const npm = call.command === "npm" || call.command === "pnpm";
   const user = ctx.userId;
   // A member's run on the owner's AI login: a declared command runs here as the requester, on his own login.
-  const loginOf = (ctx: ToolContext) => !!entry && borrowedAiLogin(ctx) && (usableCredential(app, user, entry.method.kind) || git && readsOnOwnerGit(app, user, call.args));
-  const asRequester = loginOf(ctx);
-  const forGuest = ownerApproved && !!entry && !!guestCredential(ctx, call.command, call.args);
+  const loginOf = async (ctx: ToolContext) => !!entry && borrowedAiLogin(ctx) && (await usableCredential(app, user, entry.method.kind) || git && await readsOnOwnerGit(app, user, call.args));
+  const asRequester = await loginOf(ctx);
+  const forGuest = ownerApproved && !!entry && !!await guestCredential(ctx, call.command, call.args);
   if ((command || standard || git || npm) && !sameCommandIdentity(ctx) && !asRequester && !forGuest)
     throw new Error(commandActor(ctx) && ctx.commandHomeUser === null
-      ? `这一轮在回答不是 omem 用户的同事，${call.command} 不能用${nameForOthers(app, OWNER)}的登录运行`
+      ? `这一轮在回答不是 omem 用户的同事，${call.command} 不能用${await nameForOthers(app, OWNER)}的登录运行`
       : commandActor(ctx) && ctx.commandHomeUser === OWNER && user !== OWNER
       // A member's run on a backend that cannot keep his own login borrows the owner's AI login only. Commands
       // a credential plugin declares never get here (the command gate runs them on his own login); these do.
       ? (entry
-        ? `这一轮的 AI 借用的是${nameForOthers(app, OWNER)}的登录；凭据插件登记的命令只用发起人自己的登录，发起人现在没有可用的登录`
-        : `这一轮的 AI 借用的是${nameForOthers(app, OWNER)}的登录。凭据插件登记的命令会改用发起人自己的登录运行，${call.command} 不是这类命令，` +
+        ? `这一轮的 AI 借用的是${await nameForOthers(app, OWNER)}的登录；凭据插件登记的命令只用发起人自己的登录，发起人现在没有可用的登录`
+        : `这一轮的 AI 借用的是${await nameForOthers(app, OWNER)}的登录。凭据插件登记的命令会改用发起人自己的登录运行，${call.command} 不是这类命令，` +
           "在这一轮里没有可用的登录；要用就请发起人接入自己的 AI 账号（账号 → 我的 AI 账号），让运行在自己的账号环境里进行")
       : "本轮没有使用这份命令凭据的权限");
   const rules = app.config.security.operationRules, legacy = app.config.security.commandRules;
@@ -351,15 +352,15 @@ export function executionPermit(ctx: ToolContext, token: string, call: Call, own
   const unsubscribe = onToolTokenRevoked(token, dispose);
   pending.set(id, { token, async start(input, output) {
     dispose();
-    const live = toolContextForToken(app, token);
-    if (!live || (user !== OWNER && !activeUser(findUser(app, user))) || live.runId !== runId || live.commandTurn !== turn || live.commandSandbox !== scope ||
+    const live = await toolContextForToken(app, token);
+    if (!live || (user !== OWNER && !activeUser(await findUser(app, user))) || live.runId !== runId || live.commandTurn !== turn || live.commandSandbox !== scope ||
         app.config.security.operationRules !== rules || app.config.security.commandRules !== legacy ||
         registered !== app.config.security.protectedCommands || entry?.method.signal.aborted || (runId && actingAs(runId)) ||
-        (asRequester && !loginOf(live))) throw new Error("运行、身份或规则已变化，请重新执行");
+        (asRequester && !await loginOf(live))) throw new Error("运行、身份或规则已变化，请重新执行");
     const isolatedLogin = entry && commandLoginProvider(user, entry.command);
     const executionScope = isolatedLogin ? { ...scope, workspace: { ro: [], rw: [] } } : scope;
     const place = desktop ? { cwd: call.cwd, shared: true } : executorCwd(executionScope, call.cwd);
-    const mounts = executorMounts(app, user, executionScope, { ...call, cwd: place.cwd }, command, git, npm, asRequester ? entry!.method : undefined);
+    const mounts = await executorMounts(app, user, executionScope, { ...call, cwd: place.cwd }, command, git, npm, asRequester ? entry!.method : undefined);
     const { home, ro, rw, file, env, masked, links } = mounts;
     const run = { ...call, cwd: place.cwd, args: memberSshArgs(call.command, call.args, home, user !== OWNER) };
     // The relay and its runtime are read-only. Do not mount the service checkout in the executor.
@@ -372,16 +373,16 @@ export function executionPermit(ctx: ToolContext, token: string, call: Call, own
       if (entry && isolatedLogin) {
         Object.assign(env, await commandLogin(app, user, entry.method, entry.command, call.args, signal));
         signal.throwIfAborted();
-        const current = toolContextForToken(app, token);
+        const current = await toolContextForToken(app, token);
         if (!current || current.runId !== runId || current.commandTurn !== turn || current.commandSandbox !== scope || (runId && actingAs(runId)) ||
             app.config.security.operationRules !== rules || app.config.security.commandRules !== legacy || app.config.security.protectedCommands !== registered)
           throw new Error("运行、身份或规则已变化，请重新执行");
       }
       const support = sandboxSupport();
       if (!support.ok || !support.bwrap) throw new Error("命令执行器需要 Linux 沙箱");
-      audit(app, user, "command.execute", call.command, { runId, ...(forGuest && ctx.role === "guest" ? { argsHash: digest(call.args) } : { argv: call.args }), cwd: call.cwd, ...(asRequester && { holder: user }) });
-      if (asRequester && runId && usableCredential(app, user, entry!.method.kind)) addRunEvent(app, runId, "status", { holder: user, command: call.command, reason: "这一轮的 AI 借用本人的登录，命令用发起人自己的登录",
-        text: `这一轮的 AI 借用${nameForOthers(app, OWNER)}的登录；${call.command} 用${userName(app, user)}自己的${entry!.method.name}运行。` });
+      await audit(app, user, "command.execute", call.command, { runId, ...(forGuest && ctx.role === "guest" ? { argsHash: digest(call.args) } : { argv: call.args }), cwd: call.cwd, ...(asRequester && { holder: user }) });
+      if (asRequester && runId && await usableCredential(app, user, entry!.method.kind)) await addRunEvent(app, runId, "status", { holder: user, command: call.command, reason: "这一轮的 AI 借用本人的登录，命令用发起人自己的登录",
+        text: `这一轮的 AI 借用${await nameForOthers(app, OWNER)}的登录；${call.command} 用${await userName(app, user)}自己的${entry!.method.name}运行。` });
       if (desktop) {
         await runDesktop(ctx, token, { home, ro, rw, file, env, masked, links }, call, (mount, network, args, desktopPointers) => {
           const { args: argv } = bwrapArgs({ minimalRoot: true, privateDirs: [home], network, ro: mount.ro, rw: mount.rw, binds: mount.binds,
@@ -414,7 +415,7 @@ export function executionPermit(ctx: ToolContext, token: string, call: Call, own
         const [[code]] = await Promise.all([exited, forward(child.stdout, 1), forward(child.stderr, 2)]);
         if (!place.shared) output.write(JSON.stringify([2, Buffer.from(ISOLATED_CWD_NOTICE).toString("base64")]) + "\n");
         output.end(JSON.stringify([0, code ?? 1]) + "\n");
-        if (runId) addRunEvent(app, runId, "status", { text: "沙箱命令执行结束：" + call.command, exitCode: code, cwd: call.cwd, ...(head && { stdoutHead: head }) });
+        if (runId) await addRunEvent(app, runId, "status", { text: "沙箱命令执行结束：" + call.command, exitCode: code, cwd: call.cwd, ...(head && { stdoutHead: head }) });
       } finally { abort(); signal.removeEventListener("abort", abort); input.unpipe(child.stdin); }
     } finally { revoke(); output.off("close", cancel); }
   } });

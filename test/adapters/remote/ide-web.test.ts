@@ -63,7 +63,7 @@ const fake = process.platform === "win32" ? join(dir, "fake.cmd") : join(dir, "f
 writeFileSync(fake, process.platform === "win32" ? `@"${process.execPath}" "${join(dir, "fake-serve-web.mjs")}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${join(dir, "fake-serve-web.mjs")}" "$@"\n`);
 if (process.platform !== "win32") chmodSync(fake, 0o755);
 
-const app = testApp();
+const app = await testApp();
 // Settings and extensions from this machine's real VS Code stay out of tests.
 // Server builds: serve-web's own download (the fake has none) unless a test sets the update service.
 app.config.ide = { web: { command: fake, reuseSettings: false, updateUrl: "off" } };
@@ -348,12 +348,12 @@ describe("web VS Code under /ide", () => {
 
   it("opens through `omem peer open`, also via a middle node, WebSocket included", async () => {
     const code = (id: string, url: string, token: string) => "omem1." + Buffer.from(JSON.stringify({ id, urls: [url], token })).toString("base64url");
-    const middle = testApp();
+    const middle = await testApp();
     middle.config.token = "middle-secret";
     const mid = await startServer(middle, { port: 0, host: "127.0.0.1", quiet: true });
     const midUrl = `http://127.0.0.1:${(mid.server.address() as { port: number }).port}`;
     await addPeer(middle, code("box", base, "owner-secret"));
-    const laptop = testApp();
+    const laptop = await testApp();
     await addPeer(laptop, code("mid", midUrl, "middle-secret"));
     await addPeer(laptop, code("box", "", "owner-secret"), { via: "mid" });
     // "box" is reached through "mid": laptop → mid (/api/peers/box/…) → box.
@@ -452,10 +452,10 @@ describe("web VS Code under /ide", () => {
     app.config.webUrl = "http://10.0.0.7:4317";
     const at = "10.0.0.7:4317";
     const page = { host: at, accept: "text/html" };
-    const owner = createSession(app, OWNER, { via: "lark" }).token;
-    createUser(app, { id: "xiaowang", name: "小王" });
-    const member = createSession(app, "xiaowang", { via: "lark" }).token;
-    const restricted = createSession(app, OWNER, { via: "lark", restricted: true }).token;
+    const owner = (await createSession(app, OWNER, { via: "lark" })).token;
+    await createUser(app, { id: "xiaowang", name: "小王" });
+    const member = (await createSession(app, "xiaowang", { via: "lark" })).token;
+    const restricted = (await createSession(app, OWNER, { via: "lark", restricted: true })).token;
     const send = (path: string, headers: Record<string, string>) =>
       new Promise<{ status: number; location?: string; cookie?: string; body: string }>((ok, fail) => {
         const req = request(`${base}${path}`, { headers }, (res) => {

@@ -1,3 +1,4 @@
+import { seqFlatMap, seqSome } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { all, iterate, one, run, tx } from "../../core/db.ts";
 import { json, now } from "../../core/util.ts";
@@ -13,7 +14,7 @@ type Row = { id: string; at: string; read_at: string | null; context: string | n
 const empty = (): OutcomeStats => ({ sent: 0, acted: 0, known: 0, read: 0, unread: 0, negative: 0 });
 
 /** 数据页按通知或运行日期汇总提醒。精读结束时只查刚读过的这一批。 */
-export function runNotices(app: App, query: { by: "notice"; userId: string; start: string; end: string }
+export async function runNotices(app: App, query: { by: "notice"; userId: string; start: string; end: string }
   | { by: "run"; start: string; end: string } | { by: "id"; runId: string }) {
   const { by } = query;
   const [start, end] = by === "id" ? [null, null] : [query.start, query.end];
@@ -31,10 +32,10 @@ export function runNotices(app: App, query: { by: "notice"; userId: string; star
 }
 
 /** Resolve only cited source IDs: primary-key lookups, never a scan of the source library. */
-function chats(app: App, refs: string[] = []) {
+async function chats(app: App, refs: string[] = []) {
   const ids = [...new Set(refs.flatMap((ref) => /^src:([\w-]+)(?:#|$)/.exec(ref)?.[1] ?? []))];
-  return ids.flatMap((id) => {
-    const s = one<{ id: string; title: string; uri: string; meta: string }>(app.db, "select id, title, uri, meta from sources where id = ? and kind = 'chat'", id);
+  return seqFlatMap(ids, async (id) => {
+    const s = await one<{ id: string; title: string; uri: string; meta: string }>(app.db, "select id, title, uri, meta from sources where id = ? and kind = 'chat'", id);
     if (!s) return [];
     const chatId = json<{ chatId?: string }>(s.meta, {}).chatId ?? /^lark:(oc_[^/#]+)/.exec(s.uri)?.[1];
     return [{ id: s.id, title: s.title, chatId }];
@@ -45,51 +46,51 @@ function chats(app: App, refs: string[] = []) {
  * Whether the owner wrote in the chat between two times (inclusive): a message sent for them (it carries the
  * signature, read as stored, the Feishu module on or off) is not theirs. Read until the first one that is.
  */
-function ownerWrote(app: App, stored: StoredChannelSemantics | null, chatId: string, from: number, to: number) {
-  for (const r of iterate<{ content: string }>(app.db, "select content from lark_messages where chat_id = ? and create_ms >= ? and create_ms <= ? and sender_kind = 'owner' and msg_type in ('text','post') and trim(content) != ''", chatId, from, to))
+async function ownerWrote(app: App, stored: StoredChannelSemantics | null, chatId: string, from: number, to: number) {
+  for await (const r of iterate<{ content: string }>(app.db, "select content from lark_messages where chat_id = ? and create_ms >= ? and create_ms <= ? and sender_kind = 'owner' and msg_type in ('text','post') and trim(content) != ''", chatId, from, to))
     if (!stored?.isSyntheticOwnerMessage(app, { text: r.content })) return true;
   return false;
 }
 
 /** One bounded pass after the owner has had two days to react. First matching rule wins. */
-export function labelOutcomes(app: App, { limit = 300 } = {}) {
+export async function labelOutcomes(app: App, { limit = 300 } = {}) {
   const at = now();
   const negative: string[] = [];
-  const rows = all<Row>(app.db, `select id, at, read_at, context from notifications indexed by notifications_outcome_pending
+  const rows = await all<Row>(app.db, `select id, at, read_at, context from notifications indexed by notifications_outcome_pending
     where outcome is null and at < ? and user_id = 'owner'
       and coalesce(json_extract(context, '$.urgency'), '') != 'silent'
       and json_extract(context, '$.replacedBy') is null and json_extract(context, '$.bundle') is null
     order by at limit ?`, new Date(Date.now() - 48 * 3600_000).toISOString(), Math.max(0, Math.min(300, Math.floor(limit))));
   const stored = storedChannelSemantics("lark");
-  tx(app.db, () => { for (const n of rows) {
+  await tx(app.db, async () => { for (const n of rows) {
     const c = json<Context>(n.context, {});
     const message = c.larkMessageId ?? c.pushed?.messageId;
     const until = new Date(Date.parse(n.at) + 24 * 3600_000).toISOString();
     let outcome: Outcome;
     if (c.pushed?.channel === "bundle" && c.quiet !== QUIET_HANDLED) outcome = "bundled";
-    else if (message && one(app.db, "select 1 from feedback where message_id = ? and actor_kind = 'owner' and polarity = 'negative' and removed_at is null limit 1", message)) outcome = "negative";
+    else if (message && await one(app.db, "select 1 from feedback where message_id = ? and actor_kind = 'owner' and polarity = 'negative' and removed_at is null limit 1", message)) outcome = "negative";
     else {
       const acted = (message && (
-        all<{ handled_at: string; handled_by: string | null }>(app.db, "select handled_at, handled_by from card_interactions where message_id = ? and handled_at is not null", message).some((r) => {
+        await seqSome(await all<{ handled_at: string; handled_by: string | null }>(app.db, "select handled_at, handled_by from card_interactions where message_id = ? and handled_at is not null", message), async (r) => {
           const time = Date.parse(r.handled_at.includes("T") ? r.handled_at : `${r.handled_at.replace(" ", "T")}Z`);
-          return time >= Date.parse(n.at) && time <= Date.parse(until) && (r.handled_by === "owner" || resolveIdentity(app, "lark", r.handled_by) === "owner");
+          return time >= Date.parse(n.at) && time <= Date.parse(until) && (r.handled_by === "owner" || await resolveIdentity(app, "lark", r.handled_by) === "owner");
         }) ||
-        one(app.db, "select 1 from feedback where message_id = ? and actor_kind = 'owner' and polarity in ('positive','ack') and removed_at is null and at >= ? and at <= ? limit 1", message, n.at, until)
-      )) || (c.entityId && one(app.db, "select 1 from item_events where item_id = ? and actor = 'user' and at >= ? and at <= ? limit 1", c.entityId, n.at, until)) ||
-        chats(app, c.sourceRefs).some((s) => s.chatId && ownerWrote(app, stored, s.chatId, Date.parse(n.at), Date.parse(until)));
+        await one(app.db, "select 1 from feedback where message_id = ? and actor_kind = 'owner' and polarity in ('positive','ack') and removed_at is null and at >= ? and at <= ? limit 1", message, n.at, until)
+      )) || (c.entityId && await one(app.db, "select 1 from item_events where item_id = ? and actor = 'user' and at >= ? and at <= ? limit 1", c.entityId, n.at, until)) ||
+        await seqSome(await chats(app, c.sourceRefs), async (s) => s.chatId && await ownerWrote(app, stored, s.chatId, Date.parse(n.at), Date.parse(until)));
       outcome = acted ? "acted" : c.quiet === QUIET_HANDLED ? "known" : n.read_at ? "read" : "unread";
     }
-    run(app.db, "update notifications set outcome = ?, outcome_at = ? where id = ? and outcome is null", outcome, at, n.id);
+    await run(app.db, "update notifications set outcome = ?, outcome_at = ? where id = ? and outcome is null", outcome, at, n.id);
     // Catching up a reaction the event handler missed, not replaying old history: a dislike from long
     // ago (everything unlabelled is labelled on the first run) does not turn into a rule today.
     if (outcome === "negative" && Date.parse(n.at) > Date.now() - 7 * 86400_000) negative.push(n.id);
   } });
-  for (const id of negative) queueNegativeNotification(app, id);
+  for (const id of negative) await queueNegativeNotification(app, id);
   return rows.length;
 }
 
 /** `userId`: whose notifications (the owner's by default). */
-function labelled(app: App, days: number, userId: string) {
+async function labelled(app: App, days: number, userId: string) {
   return all<Row>(app.db, "select id, at, context, outcome from notifications where user_id = ? and outcome is not null and at >= ?", userId, new Date(Date.now() - days * 86400_000).toISOString());
 }
 /** One sent as part of a list tells nothing about itself: it counts neither as sent nor as any reaction. */
@@ -98,28 +99,28 @@ function count(s: OutcomeStats, outcome: Outcome) {
   s.sent++;
   s[outcome]++;
 }
-function senderOf(app: App, c: Context) {
-  return c.runId ? one<{ kind: string }>(app.db, "select kind from runs where id = ?", c.runId)?.kind ?? "host" : "host";
+async function senderOf(app: App, c: Context) {
+  return c.runId ? (await one<{ kind: string }>(app.db, "select kind from runs where id = ?", c.runId))?.kind ?? "host" : "host";
 }
-export function outcomeStats(app: App, { days = 30, sender, sourceId, userId }: { days?: number; sender?: string; sourceId?: string; userId: string }): OutcomeStats {
+export async function outcomeStats(app: App, { days = 30, sender, sourceId, userId }: { days?: number; sender?: string; sourceId?: string; userId: string }): Promise<OutcomeStats> {
   const stats = empty();
-  for (const n of labelled(app, days, userId)) {
+  for (const n of await labelled(app, days, userId)) {
     const c = json<Context>(n.context, {});
-    if (sender && senderOf(app, c) !== sender) continue;
-    if (sourceId && !chats(app, c.sourceRefs).some((s) => s.id === sourceId)) continue;
+    if (sender && await senderOf(app, c) !== sender) continue;
+    if (sourceId && !(await chats(app, c.sourceRefs)).some((s) => s.id === sourceId)) continue;
     count(stats, n.outcome);
   }
   return stats;
 }
-export function outcomeBreakdown(app: App, userId: string, days = 30) {
+export async function outcomeBreakdown(app: App, userId: string, days = 30) {
   const senders = new Map<string, OutcomeStats>();
   const sources = new Map<string, OutcomeStats & { sourceId: string; title: string }>();
-  for (const n of labelled(app, days, userId)) {
+  for (const n of await labelled(app, days, userId)) {
     const c = json<Context>(n.context, {});
-    const sender = senderOf(app, c);
+    const sender = await senderOf(app, c);
     if (!senders.has(sender)) senders.set(sender, empty());
     count(senders.get(sender)!, n.outcome);
-    for (const s of chats(app, c.sourceRefs)) {
+    for (const s of await chats(app, c.sourceRefs)) {
       if (!sources.has(s.id)) sources.set(s.id, { sourceId: s.id, title: s.title, ...empty() });
       count(sources.get(s.id)!, n.outcome);
     }
