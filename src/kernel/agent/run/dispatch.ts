@@ -8,7 +8,6 @@ import type { App } from "../../../core/app.ts";
 import { one, dbLater } from "../../../core/db.ts";
 import type { AgentProfile } from "../../../core/config.ts";
 import { credentialSucceeded } from "../credentials/credentials.ts";
-import { findAcpSession } from "../acp/acp.ts";
 import { runAcp } from "../acp/run-acp.ts";
 import { SessionHandover } from "../acp/compaction.ts";
 import { runCli } from "../backends/cli.ts";
@@ -86,9 +85,6 @@ async function runOn(app: App, profile: AgentProfile, req: AgentRequest, emit: (
     const cleanup = await sessionCleanup(app, profile, req, emit);
     const acpProfile = doubaoAcpProfile(profile);
     const resumeSessionId = req.resumeSessionId && doubaoAcpSessionId(req.resumeSessionId);
-    // It loads a conversation from before ACP only once its session list has shown it.
-    if (resumeSessionId?.startsWith("conversation-"))
-      await doubaoRetry(() => findAcpSession(acpProfile, resumeSessionId, req.cwd, req.signal), req.signal).catch(() => null);
     return doubaoRetry(async () => runAcp(acpProfile, {
       ...req, app,
       // The CLI's sessions share one background service that keeps tool servers by name: two runs at
@@ -98,6 +94,8 @@ async function runOn(app: App, profile: AgentProfile, req: AgentRequest, emit: (
       env: withoutRunToken(req.env),
       system: [req.system, doubaoAcpNote(await doubaoToolNames(app, req))].filter(Boolean).join("\n\n"),
       resumeSessionId,
+      // Older conversations must appear in the session list first. Use this turn's connection.
+      beforeResume: resumeSessionId?.startsWith("conversation-") ? list => doubaoRetry(list, req.signal).catch(() => null) : undefined,
       cleanup: { ...cleanup, discard: (id) => cleanup.discard(id) },
     }, emit), req.signal, () => emit({ type: "status", text: "豆包 CLI 的后台服务正在退出，稍后重新连接" }));
   }

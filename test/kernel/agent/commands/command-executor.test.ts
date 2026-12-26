@@ -1,4 +1,6 @@
 import { once } from "node:events";
+import { IncomingMessage, ServerResponse } from "node:http";
+import { Socket } from "node:net";
 import { existsSync, mkdirSync, statSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
@@ -7,13 +9,13 @@ import { startServer } from "../../../../src/app/http/server.ts";
 import { prepareRun } from "../../../../src/kernel/agent/run/runner.ts";
 import { launch, stop } from "../../../../src/kernel/agent/host/spawn.ts";
 import { registerCredential } from "../../../../src/kernel/agent/credentials/credential-registry.ts";
-import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
-import { revokeToolToken } from "../../../../src/agents/tools.ts";
+import { createRun, runEvents } from "../../../../src/kernel/agent/run/runs.ts";
+import { revokeToolToken, toolContextForToken } from "../../../../src/agents/tools.ts";
 import { launchRun } from "../../../../src/kernel/agent/egress/egress-run.ts";
 import { egressSupport, sandboxSupport } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
 import { agentProfileSchema } from "../../../../src/core/config.ts";
 import { remoteGit } from "../../../../src/kernel/agent/git/git-command.ts";
-import { memberSshArgs } from "../../../../src/kernel/agent/commands/command-executor.ts";
+import { executionPermit, memberSshArgs, pendingExecution } from "../../../../src/kernel/agent/commands/command-executor.ts";
 import { accountEntry, accountRun, ensureAccountHome } from "../../../../src/kernel/agent/accounts/accounts.ts";
 import { createUser, OWNER, personalSpaceId } from "../../../../src/core/users.ts";
 import { testApp } from "../../../helpers.ts";
@@ -82,7 +84,7 @@ it.skipIf(!network.ok)("同身份执行器流式回传、stdin、退出码和取
   writeFileSync(join(home, ".fixture", "value"), "ready");
   writeFileSync(join(home, ".other", "login"), "other");
   const file = join(bin, "samplecli");
-  writeFileSync(file, '#!/bin/sh\ntest "$SAMPLE_TOKEN" = fixture || exit 4\ntest ! -e "$HOME/.backend/session" && test ! -e "$HOME/.other/login" || exit 3\ncat "$HOME/.fixture/value" || exit 2\nprintf "\\n"\nif test "$1" = hold; then sleep 2; touch late; exit; fi\nread line\nprintf "%s" "$line" >&2\nexit 17\n', { mode: 0o755 });
+  writeFileSync(file, '#!/bin/sh\ntest "$SAMPLE_TOKEN" = fixture || exit 4\ntest ! -e "$HOME/.backend/session" && test ! -e "$HOME/.other/login" || exit 3\ncat "$HOME/.fixture/value" || exit 2\nprintf "\\n"\nif test "$1" = hold; then trap "" TERM; while test ! -e release; do sleep 0.1; done; touch late; exit; fi\nread line\nprintf "%s" "$line" >&2\nexit 17\n', { mode: 0o755 });
   vi.stubEnv("HOME", home); vi.stubEnv("OMEM_DESKTOP_TOOLS", "off"); vi.stubEnv("PATH", bin + ":" + process.env.PATH);
   const profile = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/sh",
     account: { dirs: [".backend"], owns: [".backend"] } });
@@ -102,6 +104,15 @@ it.skipIf(!network.ok)("同身份执行器流式回传、stdin、退出码和取
       launch("/bin/sh", ["-ec", command], { cwd, ownSandbox, env: prep.mcp.env }));
   }
   try {
+    const context = (await toolContextForToken(app, prep.token))!;
+    const permit = await executionPermit(context, prep.token, { command: "samplecli", args: [], cwd });
+    const stream = pendingExecution(prep.token, permit!)!;
+    const input = new IncomingMessage(new Socket()), response = new ServerResponse(input);
+    response.destroy();
+    await expect(stream(input, response)).rejects.toMatchObject({ name: "AbortError" });
+    expect(pendingExecution(prep.token, permit!)).toBeUndefined();
+    await expect(stream(input, response)).rejects.toThrow("已使用");
+    input.destroy();
     if (prep.isolation.box?.homeStore) {
       const local = launch("/bin/sh", ["-ec", 'echo alternate > "$HOME/bin/samplecli"'], { cwd, ownSandbox: prep.isolation.box });
       expect((await once(local, "close"))[0]).toBe(0);
@@ -121,8 +132,13 @@ it.skipIf(!network.ok)("同身份执行器流式回传、stdin、退出码和取
     const exit = once(interrupted, "close");
     await Promise.race([once(interrupted.stdout, "data"), exit.then(() => { throw new Error("未进入执行器"); })]);
     stop(interrupted); await exit;
-    await new Promise(resolve => setTimeout(resolve, 2250));
-    expect(() => readFileSync(join(cwd, "late"))).toThrow();
+    // Wait for the executor to reap the process, even if the event loop was
+    // too busy to observe its first byte within a fixed number of seconds.
+    try {
+      await vi.waitFor(async () => expect((await runEvents(app, runId)).map(e => e.data)).toContainEqual(
+        expect.objectContaining({ cancelled: true, exitCode: null })), { timeout: 8_000 });
+    } finally { writeFileSync(join(cwd, "release"), ""); }
+    expect(existsSync(join(cwd, "late"))).toBe(false);
     app.config.security.operationRules = [{
       id: "sample-deny", enabled: true, revision: 1, action: "deny", title: "示例拒绝",
       match: { kind: "command", executable: "samplecli" },

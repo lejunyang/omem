@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -66,6 +66,17 @@ it("每个检查项有名字和归类，每个计划只列存在的检查项", a
     expect(new Set(ids).size).toBe(ids.length);
     for (const plan of await conformancePlans(app)) for (const id of plan.checks) expect(ids, `${plan.id} 的 ${id}`).toContain(id);
     expect((await conformancePlans(app)).map(p => p.id).slice(0, 7)).toEqual(OWN_PLANS);
+    if (process.platform === "linux") {
+      // The backend can start the native binary without an npm wrapper on PATH.
+      vi.stubEnv("XDG_DATA_HOME", app.home);
+      const cli = app.config.agents.profiles.find(p => p.transport === "doubao-cli")!;
+      cli.command = "doubao";
+      cli.env = { PATH: app.home };
+      const installed = join(app.home, "doubao_cli", "app", "current");
+      mkdirSync(installed, { recursive: true });
+      writeFileSync(join(installed, cli.command), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+      expect((await conformancePlans(app)).map(p => p.id)).toContain("backend:doubao-cli");
+    }
   } finally { app.db.close(); }
 });
 
@@ -133,6 +144,10 @@ it("指纹不变不重跑，手动触发才重跑", async () => {
     // A different fingerprint runs again by itself.
     await runConformance(app, { deps: { ...deps, fingerprint: async () => "another-fingerprint" } });
     expect(opened).toBe(launches * 3);
+    const original = await conformanceFingerprint(app);
+    app.config.security.protectedCommands = [{ name: "local-check", state: [], loginEnv: [] }];
+    vi.spyOn(Date, "now").mockReturnValueOnce(Date.now() + 301_000);
+    expect(await conformanceFingerprint(app)).not.toBe(original);
   } finally { app.db.close(); rmSync(home, { recursive: true, force: true }); } }, 90_000);
 
 it("同一组失败只告诉本人一次，升级后还是这几项不再说，失败变了或又回来再说一次", async () => {
@@ -300,6 +315,11 @@ it.skipIf(process.platform !== "linux")("假账号目录和执行器的登录夹
     expect(existsSync(join(app.home, "sandbox", "conformance"))).toBe(false);
     const executor = await realConformanceDeps.open(app, "executor", scratch, 1);
     expect("skipped" in executor).toBe(false);
+    writeFileSync(join(scratch.cwd, "fixture-local"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    vi.stubEnv("PATH", scratch.cwd + ":" + process.env.PATH);
+    expect("assessCommands" in executor && executor.assessCommands?.(["fixture-local"])).toMatchObject({
+      id: "executor-commands", status: "fail", detail: { missing: ["fixture-local"] },
+    });
     expect(readdirSync(home).filter(name => name.startsWith(".omem-conformance-")).length).toBeGreaterThan(1);
     "cleanup" in executor && executor.cleanup!();
     rmSync(scratch.root, { recursive: true, force: true });
@@ -323,6 +343,11 @@ it.skipIf(!support.ok).each([["HOME 是真实目录", false, false], ["HOME 是�
     writeFileSync(join(home, ".gitconfig"), `[user]\n\tname = ${populated ? "Conformance" : ""}\n\temail = conformance@example.test\n`);
     for (const dir of [".ssh", ".config/gh"]) { mkdirSync(join(home, dir), { recursive: true }); writeFileSync(join(home, dir, "fixture"), "fixture"); }
     writeFileSync(join(home, ".netrc"), "fixture");
+    // An owner declaration on its own still gets checked, but never started.
+    mkdirSync(join(home, "bin"));
+    writeFileSync(join(home, "bin", "local-check"), '#!/bin/sh\necho "EROFS" >&2; exit 1\n', { mode: 0o755 });
+    vi.stubEnv("PATH", join(home, "bin") + ":" + process.env.PATH);
+    app.config.security.protectedCommands = [{ name: "local-check", state: [], loginEnv: [] }];
     if (populated) {
       app.config.agents.ownSandbox.writable = [];
       app.config.agents.ownSandbox.hidden = [];
@@ -342,6 +367,11 @@ it.skipIf(!support.ok).each([["HOME 是真实目录", false, false], ["HOME 是�
     }
     const before = { home: entries(home), runs: entries(app.runsDir), inbox: entries(join(app.home, "artifacts", "inbox")) };
     const report = await runConformance(app);
+    const listed = report.plans.find(p => p.id === "lent")?.checks.find(c => c.id === "declared-commands");
+    expect(listed).toMatchObject({ status: "ok", detail: { lookupOnly: ["local-check"], blocked: [], started: [] } });
+    const saved = JSON.parse(readFileSync(join(app.home, "service", "sandbox-conformance.json"), "utf8"));
+    expect(saved.commands).toEqual(populated ? ["fixture-cli", "local-check"] : ["local-check"]);
+    expect(saved.lookupOnlyNames).toEqual(["local-check"]);
     if (populated) {
       const scratch = newConformanceScratch();
       app.baseUrl = "http://127.0.0.1:54321";
@@ -390,7 +420,7 @@ it.skipIf(!support.ok).each([["HOME 是真实目录", false, false], ["HOME 是�
             "runtime": /^没有装 python3/,
             "multi-name": /^PATH 上没有经 omem 分派入口运行的多名字程序$|^这个计划的 PATH 上不带 omem 的命令垫片$/,
             "ro-cwd-mountpoint": /^这个计划没有给只读的工作目录加一层/,
-            "declared-commands": /^没有凭据插件登记的命令|^宿主已装 0 个.*宿主未找到 fixture-cli/,
+            "declared-commands": /^没有登记的命令|^宿主已装 0 个.*宿主未找到 fixture-cli/,
             "data-view": /^未挂上资料只读视图/,
             "backend-sandbox": /^这个后端没有声明不经过模型进入它自己命令沙箱的命令/,
           };

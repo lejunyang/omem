@@ -22,6 +22,7 @@ import { addMessage, createThread, threadMessages } from "../../../../src/kernel
 import { addRunEvent, createRun, runEvents } from "../../../../src/kernel/agent/run/runs.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { prepareRun, runRole } from "../../../../src/kernel/agent/run/runner.ts";
+import { ownRun } from "../../../../src/kernel/agent/run/own-run.ts";
 import { sandboxSupport, setSandboxSupportForTests } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
 import { issueToolToken, revokeToolToken } from "../../../../src/agents/tools.ts";
 import { agentToolEnv } from "../../../../src/agents/tool-cli.ts";
@@ -106,6 +107,40 @@ describe("doubao cli", () => {
       expect((await backendCapabilities(fake)).omemAccess).toBe("shell-bridge");
     } finally { vi.unstubAllEnvs(); }
   });
+  it.skipIf(!sandboxSupport().ok)("恢复旧会话时，预查分页和重试都用本轮沙箱里的同一条连接", async () => {
+    const app = await testApp();
+    const cwd = mkdtempSync(join(tmpdir(), "resume-cli-"));
+    const log = join(cwd, "calls");
+    const script = `import { appendFileSync, existsSync } from "node:fs";
+      import { createInterface } from "node:readline";
+      if (process.argv.includes("--help")) { console.log("  doubao acp serve"); process.exit(0); }
+      let busy = true;
+      for await (const line of createInterface({ input: process.stdin })) {
+        const { method, id, params } = JSON.parse(line);
+        if (id === undefined) continue;
+        appendFileSync(process.env.LOG, method + (existsSync(process.env.PRIVATE) ? " host" : "") + "\\n");
+        let result = {};
+        if (method === "initialize") result = { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { list: {}, resume: {} } } };
+        if (method === "session/list") {
+          if (busy) { busy = false; console.log(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32603, message: "service_unavailable: retry" } })); continue; }
+          result = params.cwd ? { sessions: [] } : params.cursor ? { sessions: [{ sessionId: "conversation-42", cwd: process.cwd() }] } : { sessions: [], nextCursor: "next" };
+        }
+        if (method === "session/prompt") result = { stopReason: "end_turn" };
+        console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
+      }`;
+    const profile = { ...fake, id: "resume", args: ["--input-type=module", "-e", script, "--"], env: { LOG: log, PRIVATE: join(app.home, "private") } };
+    try {
+      writeFileSync(profile.env.PRIVATE, "fixture");
+      app.config.agents.ownSandbox = { mode: "require", hidden: [], writable: [] };
+      const { box } = await ownRun(app, profile, cwd, false);
+      expect(box).toBeDefined();
+      const r = await runBackend(app, profile, { cwd, ownSandbox: box, prompt: "继续", resumeSessionId: "42", persistSession: true }, () => {});
+      expect(r.sessionId).toBe("conversation-42");
+      expect(readFileSync(log, "utf8").trim().split("\n")).toEqual([
+        "initialize", "session/list", "session/list", "session/list", "session/list", "session/resume", "session/prompt",
+      ]);
+    } finally { app.db.close(); rmSync(cwd, { recursive: true, force: true }); }
+  }, 20_000);
   it("豆包进程的环境里不带本轮的 omem 令牌：它的终端在共用的后台服务里跑", () => {
     expect(withoutRunToken({ OMEM_URL: "http://127.0.0.1:1", OMEM_TOKEN: "t", PATH: "/bin" })).toEqual({ OMEM_URL: "http://127.0.0.1:1", PATH: "/bin" });
     expect(withoutRunToken(undefined)).toBeUndefined();

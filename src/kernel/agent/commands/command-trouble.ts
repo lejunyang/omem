@@ -21,7 +21,7 @@ import { dirname, join } from "node:path";
 import type { App } from "../../../core/app.ts";
 import { saveConfig } from "../../../core/config.ts";
 import { one, run } from "../../../core/db.ts";
-import { entryHint, programLookup, relatedEntry } from "./command-entry.ts";
+import { commandLookup, entryHint, programLookup, relatedEntry, visibleCommands } from "./command-entry.ts";
 import { OWNER } from "../../../core/users.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
 import { createAsk, registerAskHandler } from "../../asks/asks.ts";
@@ -70,7 +70,7 @@ export async function commandFailed(ctx: ToolContext, b: { command: string; args
   if (!eligible(ctx)) return {};
   if (credentialCommand(b.command, b.args) && (reportable(ctx) || borrowedAiLogin(ctx))) {
     // A wrapper with no underlying executable has no credential outcome to report.
-    const entry = b.code === 127 && relatedEntry(b.command, programLookup(ctx.commandSandbox?.profile.env));
+    const entry = b.code === 127 && relatedEntry(b.command, commandLookup(ctx.commandSandbox), await visibleCommands(ctx));
     return entry ? { notice: entryHint(b.command, entry) } : {};
   }
   const holder = ctx.commandHomeUser ?? OWNER, seen = { plugin: "", program: baseName(b.command), argsHash: digest(b.args), holder, runId: ctx.runId! };
@@ -122,7 +122,7 @@ export async function reportCommandTrouble(ctx: ToolContext, input: Omit<Trouble
   if (!last && ctx.tools?.has("run_protected_command")) {
     const { protectedCall, useToolInstead } = await import("../sandbox/protected-run.ts");
     const otherEntry = a.kind === "missing_tool" && (!a.target || a.target === a.command) &&
-      relatedEntry(a.command, programLookup(ctx.commandSandbox?.profile.env));
+      relatedEntry(a.command, commandLookup(ctx.commandSandbox), await visibleCommands(ctx));
     if (!otherEntry && protectedCall(ctx, a.command, a.args)) return useToolInstead([a.command, ...a.args].join(" "));
   }
   if (a.kind === "sandbox") return sandboxReport(ctx, runId, a, last);
@@ -207,7 +207,10 @@ async function missingTool(ctx: ToolContext, runId: string, a: TroubleReport, la
   if (!/^[A-Za-z0-9][\w.+-]{0,99}$/.test(program)) throw new HttpError(400, "missing_tool 的 target 写找不到的那个程序名（不带路径）");
   if (last) last.reported = true;
   const seen = last ? "" : "omem 没看到这条命令的执行；下面是 omem 按这一轮的 PATH 查的，不是按你的报告。\n";
-  const find = programLookup(ctx.commandSandbox?.profile.env), found = find(program);
+  const protectedProgram = program === baseName(a.command) && credentialCommand(program, a.args);
+  const find = protectedProgram ? commandLookup(ctx.commandSandbox) : programLookup(ctx.commandSandbox?.profile.env);
+  const found = find(program);
+  if (found === undefined) return seen + `执行器无法确认 ${program} 的实际入口。请核对服务的 PATH 和版本管理器，不要自行安装或换账号。`;
   const view = sandboxView(ctx.commandSandbox);
   if (found && view) {
     const got = pathAccess(view, found);
@@ -217,7 +220,7 @@ async function missingTool(ctx: ToolContext, runId: string, a: TroubleReport, la
   await addRunEvent(app, runId, "status", { text: `Agent 报告找不到 ${program}：${a.why}`.slice(0, 600), commandTrouble: { program, reason: "missing_tool", found: found ?? null } });
   if (found) return seen + `omem 检查的 PATH 上有 ${program}（${shortPath(found)}）。实际执行的 shell 可能用了不同的 PATH。若换目录后才报错，保留原来的启动目录，在同一条命令里先 cd 到可写目录，再按原命令名重试。不要直接执行上面的路径。`;
   // A missing dependency of another program still needs fixing, even when the dependency has a sibling.
-  const entry = program === baseName(a.command) && relatedEntry(program, find);
+  const entry = program === baseName(a.command) && relatedEntry(program, find, await visibleCommands(ctx));
   if (entry) return seen + entryHint(program, entry);
   const install = INSTALL[program];
   const printed = !install && last ? printedInstall(last.output, program) : null;

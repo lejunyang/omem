@@ -17,6 +17,8 @@ export interface ToolContext {
   /** Account whose HOME the local process sees. Defaults to the machine login. */
   commandHomeUser?: string | null;
   commandSandbox?: CommandSandbox;
+  /** Digest of process-level access a new tool token cannot replace on restart. */
+  processAccess?: string;
   /** Host-selected directory for browsers opened locally by this run. */
   browserProfilesRoot?: string;
   app: App;

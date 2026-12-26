@@ -18,6 +18,7 @@ import type { App } from "../../../core/app.ts";
 import { one, run, withinTx, dbBegun, dbTurn, dbAfter } from "../../../core/db.ts";
 import { recordIncident } from "../../base/diagnostics/incidents.ts";
 import { keepForGate } from "./conformance-gate.ts";
+import { assessExecutorPrograms, probePrograms } from "./conformance-commands.ts";
 import { notifyHostRecurring } from "../../asks/notify.ts";
 import { codeVersion } from "../../peers/peers.ts";
 import { OWNER } from "../../../core/users.ts";
@@ -29,15 +30,14 @@ import { accountEntries, expandPath, localAccount } from "../accounts/accounts.t
 import { backendCapabilities } from "../backends/capabilities.ts";
 import { baseSource, catalogProfile, entryForProfile, extraWritableArgs } from "../backends/catalog.ts";
 import { commandGateDir, gatePaths } from "../commands/command-gate.ts";
-import { programLookup } from "../commands/command-entry.ts";
 import { agentToolEnv } from "../../../agents/tool-cli.ts";
 import { launchRun } from "../egress/egress-run.ts";
 import type { ToolContext } from "../../tools/context.ts";
 import { executorMounts, launchExecutor, type CommandSandbox } from "../commands/command-executor.ts";
-import { credentialMethods, type CredentialCommand } from "../credentials/credential-registry.ts";
+import { commandDeclarations, type CredentialCommand } from "../credentials/credential-registry.ts";
 import { commandEnv, launchLent } from "../credentials/process.ts";
 import { credentialStateRels } from "../credentials/credentials.ts";
-import { ownCommandWorkspace, ownRun } from "../run/own-run.ts";
+import { ownCommandWorkspace, ownRun, sandboxExecutable } from "../run/own-run.ts";
 import { layeredCaches } from "./sandbox-home.ts";
 import type { OwnSandbox } from "./own-sandbox.ts";
 import { canonical } from "./own-sandbox.ts";
@@ -69,7 +69,8 @@ export const CONFORMANCE_CHECKS: readonly ConformanceCheck[] = [
   { id: "gate-shim", name: "PATH 上第一个 git 是 omem 的垫片，垫片可执行", kind: "function" },
   { id: "multi-name", name: "一个程序多个名字（工具管理器的垫片）时，不受保护的名字能直接跑完", kind: "function" },
   { id: "declared-state", name: "执行器里只看得到命令声明的状态目录", kind: "function" },
-  { id: "declared-commands", name: "宿主已装的凭据命令在沙箱里也能找到，抽查启动", kind: "function" },
+  { id: "declared-commands", name: "宿主已装的登记命令在沙箱里也能找到，抽查凭据插件的命令能否启动", kind: "function" },
+  { id: "executor-commands", name: "执行器能选到与代跑相同的程序", kind: "function" },
   { id: "data-view", name: "能读到资料视图中的样本，不能写回", kind: "function" },
   { id: "backend-state", name: "后端声明要写的状态目录在沙箱里可写", kind: "function" },
   { id: "backend-sandbox", name: "后端自己的命令沙箱里写得了 omem 宣布可写的目录", kind: "function" },
@@ -83,13 +84,14 @@ export const CONFORMANCE_CHECKS: readonly ConformanceCheck[] = [
 const OWN_COMMON = ["run-dir", "artifacts", "tmp-roundtrip", "home-write-layer", "cache-read", "runtime", "gate-shim", "multi-name", "login-hidden", "data-hidden", "env-clean", "real-home-untouched"];
 type PlanDef = { id: ConformancePlanId; name: string; checks: string[] };
 const checkName = (id: string) => CONFORMANCE_CHECKS.find(c => c.id === id)?.name ?? id;
+const backendProgram = (profile: AgentProfile) => resolveCommand(sandboxExecutable(profile), withAgentPath({ ...process.env, ...profile.env }));
 
 /** The backends installed on this machine that run locally, one plan per backend (profiles sharing a source share a plan). */
 export async function conformanceBackends(app: App): Promise<AgentProfile[]> {
   const seen = new Set<string>();
   return seqFilter(allProfiles(app.config), async p => {
     if (p.peer || (await backendCapabilities(p)).where !== "local") return false;
-    if (!resolveCommand(p.command, withAgentPath({ ...process.env, ...p.env }))) return false;
+    if (!backendProgram(p)) return false;
     const key = baseSource(p.source ?? p.id);
     if (seen.has(key)) return false;
     seen.add(key);
@@ -128,6 +130,8 @@ export type ConformanceScratch = { tag: string; root: string; cwd: string; tmp: 
 export type ConformanceView = Record<string, unknown>;
 export type ConformanceOpened = {
   view: ConformanceView;
+  /** The all-kinds dry run additionally checks the executor's actual program selection on the host. */
+  assessCommands?: (names: string[]) => Verdict | undefined;
   /** Runs the checks in a new sandbox of this plan. */
   run: (ids: string[], view: ConformanceView) => Promise<Verdict[]>;
   cleanup?: () => void;
@@ -153,6 +157,7 @@ export type ConformanceReport = {
 export type ConformanceDeps = {
   /** Opens one plan's sandbox for one launch (2: the launch after the first, for /tmp across launches). `commands`: the declared ones, where no plugin is loaded. */
   open: (app: App, plan: ConformancePlanId, scratch: ConformanceScratch, phase: 1 | 2, commands?: string[]) => Promise<ConformanceOpened | { skipped: string }>;
+  assessExecutor?: string[];
   fingerprint?: (app: App) => Promise<string>;
   notify?: (app: App, failures: ConformanceFailure[], key: string) => unknown;
 };
@@ -249,6 +254,8 @@ async function runPlan(app: App, plan: PlanDef, deps: ConformanceDeps, deadline:
     }
     // A check the probe did not answer for did not run.
     checks = plan.checks.map(id => checks.find(c => c.id === id) ?? { id, status: "fail", reason: "检查没有给出结果" });
+    const inventory = deps.assessExecutor && first.assessCommands?.(deps.assessExecutor);
+    if (inventory) checks.push(inventory);
     return result("done", checks);
   } catch (error) {
     return result("error", [], (error as Error).message);
@@ -290,7 +297,7 @@ async function tellOwner(app: App, failures: ConformanceFailure[], key: string) 
 
 async function saveReport(app: App, report: ConformanceReport) {
   const value = JSON.stringify(report);
-  keepForGate(app.home, failuresOf(report), declaredCommands(), await credentialStateRels(app), report.plans);
+  keepForGate(app.home, failuresOf(report), declaredCommands(app), await credentialStateRels(app), report.plans, lookupOnlyNames(app));
   await withinTx(app.db, async () => {
     if (!(await run(app.db, "update kv set value = ? where key = ?", value, KEY)).changes) await run(app.db, "insert into kv(key, value) values(?, ?)", KEY, value);
   });
@@ -405,7 +412,7 @@ function programStamp(path: string | null) {
 }
 
 function backendVersion(profile: AgentProfile) {
-  const resolved = resolveCommand(profile.command, withAgentPath({ ...process.env, ...profile.env }));
+  const resolved = backendProgram(profile);
   return resolved && [resolved.file, ...resolved.prefix].map(programStamp);
 }
 
@@ -426,7 +433,8 @@ async function readFingerprint(app: App): Promise<string> {
     omem: omemVersion(),
     bwrap: support.ok ? support.version ?? "ok" : "none",
     backends: (await conformanceBackends(app)).map(p => [baseSource(p.source ?? p.id), backendVersion(p)]),
-    commands: commandInventory(app, declaredCommands()).map(([name, path]) => [name, programStamp(path)]),
+    commands: commandInventory(app).map(([name, path]) => [name, path, programStamp(path)]),
+    lookupOnly: lookupOnlyNames(app),
     settings: { mode: settings.mode, includeKinds: settings.includeKinds ?? [], excludeKinds: settings.excludeKinds ?? [], writable: settings.writable, hidden: settings.hidden,
       loginPaths: settings.loginPaths ?? [], egress: app.config.security.egress.mode, accountIsolation: app.config.agents.accountIsolation },
     logins: [...await credentialStateRels(app)].sort(),
@@ -585,14 +593,17 @@ async function openAccount(app: App, scratch: ConformanceScratch, phase: 1 | 2):
   });
 }
 
-const declaredCommands = () => [...new Set(credentialMethods().flatMap(m => m.provides.commands.map(c => c.name)))];
-function commandInventory(app: App, names: string[]) {
-  const find = programLookup(commandEnv(true, gatePaths(app.home).guarded));
-  return [...new Set(names)].filter(name => typeof name === "string" && /^[\w][\w.+-]{0,99}$/.test(name)).map(name => [name, find(name)] as const);
+const declaredCommands = (app: App) => [...new Set(commandDeclarations(app.config.security.protectedCommands).map(c => c.name))];
+// A local protection rule says nothing about whether this program accepts a harmless --version.
+const lookupOnlyNames = (app: App) => app.config.security.protectedCommands.map(c => c.name);
+function commandInventory(app: App, saved: string[] = []) {
+  const env = withAgentPath(commandEnv(true, gatePaths(app.home).guarded));
+  return [...new Set([...saved, ...declaredCommands(app)])].filter(name => typeof name === "string" && /^[\w][\w.+-]{0,99}$/.test(name))
+    .map(name => [name, resolveCommand(name, env)?.file ?? null] as const);
 }
 
 /** A command on someone's login that omem runs apart from the run (credentials/process.ts launchLent), for a made-up declaration. */
-async function openLent(app: App, scratch: ConformanceScratch, member: boolean, commands = declaredCommands()): Promise<ConformanceOpened | { skipped: string }> {
+async function openLent(app: App, scratch: ConformanceScratch, member: boolean, commands?: string[]): Promise<ConformanceOpened | { skipped: string }> {
   return planResources(async defer => {
     const rel = ".omem-conformance-state", other = ".omem-conformance-other";
     const command: CredentialCommand = { name: "omem-conformance-sample", state: member ? [rel] : [], stateFiles: [], install: [] };
@@ -608,9 +619,7 @@ async function openLent(app: App, scratch: ConformanceScratch, member: boolean, 
       if (app.config.agents.ownSandbox.mode === "off") return { skipped: "本人沙箱关着（agents.ownSandbox.mode = off）" };
       own = (await ownRun(app, base, scratch.cwd, false, undefined, { kind: null, credentialState: command })).box;
       if (!own) return { skipped: "这台机器上没有本人沙箱的计划" };
-      const inventory = commandInventory(app, commands);
-      Object.assign(view, { logins: logins(homedir()), commands: inventory.filter(([, path]) => path).map(([name]) => name),
-        missingCommands: inventory.filter(([, path]) => !path).map(([name]) => name) });
+      Object.assign(view, { logins: logins(homedir()), ...probePrograms(commandInventory(app, commands)), lookupOnlyNames: lookupOnlyNames(app) });
     }
     return { view, run: async (ids, ctx) => collect(await launchLent(probeContext(app, (await hostAccount(app)).userId), { profile, own, command: process.execPath,
       args: [conformanceProbePath, "all", JSON.stringify(ids), JSON.stringify(ctx)], cwd: scratch.cwd, owner: !member })) };
@@ -659,6 +668,7 @@ async function openExecutor(app: App, scratch: ConformanceScratch): Promise<Conf
     const view: ConformanceView = { cwd: scratch.cwd, layered: false, gate: false, required: ["run-dir", "artifacts"], tmp: tmpContext(scratch, 1), homeFile: scratch.homeFile,
       state: { dir: rel, file: "login", content: "fixture", other: undeclared }, logins: logins(home), data: dataFiles(app) };
     return { view,
+      assessCommands: (names: string[]) => assessExecutorPrograms(commandInventory(app, names), scope.own?.plan.rw ?? [...scope.workspace.rw, runDir, inbox, home]),
       async run(ids, ctx) {
         // Only the probe is extra; the real executor builds and launches the namespace.
         mounts.ro.push(conformanceProbePath);
@@ -679,7 +689,7 @@ async function openBackend(app: App, profile: AgentProfile, scratch: Conformance
     if ("skipped" in ro) return ro;
     defer(ro.cleanup);
     const entry = entryForProfile(profile);
-    const resolved = resolveCommand(profile.command, withAgentPath({ ...process.env, ...profile.env }));
+    const resolved = backendProgram(profile);
     // How a real session tells the backend's own sandbox what it may write (acp.ts), in front of the backend's sandbox subcommand.
     const backendSandbox = entry?.commandSandbox && resolved
       ? { command: resolved.file, args: [...resolved.prefix, ...entry.commandSandbox, ...extraWritableArgs(profile, [...rw.box.plan.work.rw, rw.inbox, rw.box.runDir, ...layeredCaches(rw.box)])], caches: layeredCaches(rw.box) }

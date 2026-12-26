@@ -178,12 +178,27 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   const actor: Actor = input.spec ? { spec: input.spec } : { role: input.role };
   /** The turn taken back after a restart filled its session: what it wrote for the next one. */
   let handed: SessionHandover | undefined;
+  const work = async () => {
+    const { artifactInbox } = await import("./artifacts.ts");
+    const inbox = input.artifacts && input.runId && !input.shadow ? artifactInbox(app, input.runId) : undefined;
+    let reviewTrees: WorktreeRef[] | undefined;
+    if (!input.worktrees && input.runId && (input.reviewCheck || input.reviewLead)) {
+      const { workRootOf } = await import("../../../loops/coding/tasks/code-tasks.ts");
+      const { worktreesOf } = await import("../../../loops/coding/code.ts");
+      reviewTrees = await worktreesOf(app, await workRootOf(app, input.runId));
+    }
+    return { inbox, reviewTrees };
+  };
   const hostSlot = input.runId && !input.shadow && !input.replay ? { runId: input.runId, slot: input.hostSlot ?? input.checkName ?? input.spec?.name ?? input.role } : undefined;
   if (hostSlot) {
     const { pendingCloudTurn } = await import("./dispatch.ts");
     const cloud = await pendingCloudTurn(app, hostSlot.runId, hostSlot.slot);
     const cloudProfile = cloud && allProfiles(app.config).find(p => p.id === cloud.profileId);
-    if (cloud && cloudProfile) {
+    if (cloud) {
+      // A stored cloud reply is read by ID. Never turn it into a new local
+      // invocation if that backend was removed or its identifier was reused.
+      if (!cloudProfile || cloudProfile.transport !== "doubao" || cloudProfile.peer)
+        throw new HttpError(409, "原云端后端已移除或已改用其他执行方式，不能接回这次回复。请核对上轮结果后再重试。");
       await takeRestart(app, hostSlot.runId);
       const profile = { ...cloudProfile, model: cloud.model, effort: cloud.effort };
       // Only a turn that saved its tool grant needs the host bridge restored. Older replies
@@ -198,32 +213,20 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
         return { ...result, profileId: cloud.profileId, ai: { profile: cloud.profileId, model: cloud.model, effort: cloud.effort } };
       } finally { if (prep) await revokeToolToken(prep.mcp.token); }
     }
-    const { heldHost, claimHost } = await import("../host/hosted.ts");
+    const { heldHost, stopHost } = await import("../host/hosted.ts");
     const held = await heldHost(app, hostSlot);
     const profile = held && allProfiles(app.config).find(p => p.id === held.profile_id);
+    if (held && (!profile || profile.peer || profile.transport === "doubao")) {
+      await stopHost(app, held);
+      throw new HttpError(409, "原本机后端已移除或已改用其他执行方式。请核对上轮结果后再重试。");
+    }
     if (held && profile) {
-      const ai = held.ai ? JSON.parse(held.ai) as { model: string | null; effort: string | null } : { model: profile.model, effort: profile.effort };
-      const prep = await prepareRun(app, { ...input, actor, profile: { ...profile, model: ai.model ?? undefined, effort: ai.effort ?? undefined } });
-      const attached = await claimHost(app, hostSlot, held.profile_id, prep.cwd, prep.mcp.token);
-      if (attached) {
-        await takeRestart(app, hostSlot.runId);
-        const { openAcp } = await import("../acp/acp.ts");
-        try {
-          const handle = await openAcp(prep.profile, {
-            app, host: hostSlot, attached, cwd: prep.cwd, mcp: prep.mcp, workspace: prep.workspace,
-            ownSandbox: prep.isolation.box, signal: input.signal, handover: true,
-          }, input.onEvent ?? (() => {}));
-          try {
-            const result = await handle.prompt("", input.onEvent ?? (() => {}), input.signal);
-            return { ...result, profileId: profile.id, ai: { profile: profile.id, model: ai.model ?? undefined, effort: ai.effort ?? undefined } };
-          } catch (e) {
-            if (!(e instanceof SessionHandover)) throw e;
-            handed = e;
-          } finally { handle.close(); }
-          await handle.stopped;
-        } finally { await revokeToolToken(prep.token); }
-      }
-      await revokeToolToken(prep.token);
+      const { resumeHeldTurn } = await import("../host/held-turn.ts");
+      const result = await resumeHeldTurn(app, held, profile, input, runKind, async p => prepareRun(app, {
+        ...input, ...await work(), actor, profile: p, scene: input.scene ?? { kind: runKind, chat: runKind === "ask" || runKind === "guest" || runKind === "lark-command" },
+      }));
+      if (result instanceof SessionHandover) handed = result;
+      else if (result) return result;
     }
   }
   const scope = actorScope(app, actor, input.reviewCheck || input.reviewLead ? "review" : runKind);
@@ -404,15 +407,8 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
     model: input.execution?.model, effort: input.execution?.effort,
   }) : member && memberRaw && (shared || !await eligibility(memberRaw)) ? await selectMemberRunAccount(app, memberRaw, selection)
     : await accountProfile(app, { ...input, actor: aiActor }));
-  const { artifactInbox, collectInbox, takenText } = await import("./artifacts.ts");
-  const inbox = input.artifacts && input.runId && !input.shadow ? artifactInbox(app, input.runId) : undefined;
-  let reviewTrees: WorktreeRef[] | undefined;
-  if (!input.worktrees && input.runId && (input.reviewCheck || input.reviewLead)) {
-    const { workRootOf } = await import("../../../loops/coding/tasks/code-tasks.ts");
-    const { worktreesOf } = await import("../../../loops/coding/code.ts");
-    reviewTrees = await worktreesOf(app, await workRootOf(app, input.runId));
-  }
   const { awarenessNote } = await import("../../../loops/chat/awareness.ts");
+  const { inbox, reviewTrees } = await work();
   const prepare = async (profile: AgentProfile) => prepareRun(app, {
     ...input, actor, profile, reviewTrees, inbox, lessons, lessonIds: told.ids, recallNote: told.recallNote,
     scene: input.scene ?? { kind: runKind, chat: !internal && (runKind === "ask" || runKind === "guest" || runKind === "lark-command"), awareness: !internal && !!runInput.turnContext, data: runKind !== "guest" && await dataActive(app, [input.spaceId, ...(input.spaces ?? []), ...(input.alsoRead ?? [])]), itemWatch: !!input.ingestItems?.watch.length },
@@ -792,6 +788,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
     if (restarted?.sessionId && (restarted.ready ?? 0) >= 0) await run(app.db, "update session_cleanup set ready = 1, retry_at = ? where session_id = ? and transport = 'acp' and ready = -1", now(), restarted.sessionId);
     // What the agent left in its artifacts folder (finish_task took what belongs to a task).
     if (inbox && input.runId) {
+      const { collectInbox, takenText } = await import("./artifacts.ts");
       const taken = await collectInbox(app, input.runId, { source: "agent", by: input.spec?.name ?? input.checkName ?? input.role }).catch((e: Error) => ({ made: [], skipped: [e.message] }));
       if (taken.made.length || taken.skipped.length) emit({ type: "status", text: takenText(taken) });
     }

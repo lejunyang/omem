@@ -4,6 +4,10 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { agentProfileSchema } from "../../../../src/core/config.ts";
+import { createSpace } from "../../../../src/core/spaces.ts";
+import { registerCredential } from "../../../../src/kernel/agent/credentials/credential-registry.ts";
+import { addGrant } from "../../../../src/kernel/agent/sandbox/sandbox-grants.ts";
+import { hostAccount } from "../../../../src/kernel/identity/space-jobs.ts";
 import { ownRun, sandboxStatus } from "../../../../src/kernel/agent/run/own-run.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { runAccess, shortPath } from "../../../../src/kernel/agent/sandbox/own-sandbox.ts";
@@ -267,6 +271,59 @@ it.skipIf(process.platform !== "linux")("reports exactly the writable plan used 
 });
 
 const support = sandboxSupport();
+it.skipIf(process.platform !== "linux")("代跑只挂声明的登录，保留同名后端共用的目录和文件，不带本人额外授权", async () => {
+  const home = realpathSync(mkdtempSync(join("/var/tmp", "loan-home-")));
+  vi.stubEnv("HOME", home);
+  if (!support.ok) setSandboxSupportForTests({ ok: true, bwrap: "/bin/echo" });
+  const app = await testApp(join(home, ".omem"));
+  const command = { name: "fixture-cli", state: [".shared"], stateFiles: [".mixed/ticket"] };
+  const unregister = await registerCredential("fixture", { id: "login", name: "示例", login: async () => ({ user: "example" }),
+    provides: { commands: [command] } }, undefined, app);
+  try {
+    const { userId } = await hostAccount(app);
+    const [work, shared, mixed, backend, linked, writable, approved] = ["work", ".shared", ".mixed", ".backend", "project", "extra", "granted"].map(dir => join(home, dir));
+    for (const dir of [work, shared, mixed, backend, linked, writable, approved]) mkdirSync(dir);
+    for (const dir of [mixed, backend, linked]) writeFileSync(join(dir, "private"), "private");
+    writeFileSync(join(mixed, "ticket"), "selected");
+    writeFileSync(join(shared, "login"), "selected");
+    const cli = join(mixed, "fixture-cli");
+    writeFileSync(cli, '#!/bin/sh\nexec /bin/sh "$@"\n', { mode: 0o755 });
+    await createSpace(app, { id: "project", name: "项目 A", rootPath: linked });
+    await addGrant(app, userId, { path: approved, access: "rw", home, scopeKind: "user", scopeId: userId });
+    app.config.agents.ownSandbox = { mode: "require", hidden: [], writable: [writable], includeKinds: ["archive"] };
+    const dirs = [".shared", ".mixed", ".backend"];
+    const profile = agentProfileSchema.parse({ id: "fixture", command: cli, transport: "acp", account: { dirs, owns: dirs } });
+    app.config.agents.profiles = [profile];
+    const normal = agentProfileSchema.parse({ id: "regular", command: "/bin/sh", transport: "acp" });
+    const regular = await ownRun(app, normal, work, false, undefined, { kind: "archive", userId });
+    expect(regular.box?.plan.rw).toEqual(expect.arrayContaining([writable, approved]));
+    const id = (await createRun(app, { userId, kind: "ask", spaceId: "personal", title: "查资料" })).id;
+    const loan = () => ownRun(app, profile, work, false, id, { kind: null, credentialState: command,
+      inbox: join(app.home, "artifacts", "inbox", id), workspace: () => ({ ro: [], rw: [linked] }) });
+    const box = (await loan()).box!;
+    expect(box.plan.rw.toSorted()).toEqual([work, shared, join(mixed, "ticket")].toSorted());
+    expect(box.plan.hide).toEqual(expect.arrayContaining([mixed, linked]));
+    expect(box.plan.ro).toContain(cli);
+    expect(box.plan.ro).not.toContain(mixed);
+    expect(box.masked).toContain(backend);
+    expect(box.grants).toEqual([]);
+    expect(box.dataView).toBeUndefined();
+    expect(box.runtime).not.toContain(join(app.home, "library", "_skills"));
+    if (box.homeStore) expect(box.homeStore.discard).toBe(true);
+    if (support.ok) {
+      const child = launch(cli, ["-ec", 'grep -q selected ~/.shared/login; grep -q selected ~/.mixed/ticket; test ! -s ~/.mixed/private; test ! -s ~/.backend/private; test ! -s ~/project/private; echo updated > ~/.mixed/ticket; echo updated > ~/.shared/login'], { cwd: work, ownSandbox: box });
+      let err = "";
+      child.stderr.on("data", chunk => err += chunk);
+      expect((await once(child, "close"))[0], err).toBe(0);
+      for (const path of [join(shared, "login"), join(mixed, "ticket")]) expect(readFileSync(path, "utf8")).toBe("updated\n");
+    }
+    app.config.agents.ownSandbox.hidden = [shared];
+    expect((await loan()).box?.plan.rw).not.toContain(shared);
+    app.config.agents.ownSandbox.mode = "off";
+    expect((await loan()).box).toBeUndefined();
+  } finally { unregister(); app.db.close(); rmSync(home, { recursive: true, force: true }); }
+});
+
 it.skipIf(!support.ok)("获准的 Git 命令能从额外目录启动，也能通过 -C 访问它 " + (support.reason ?? ""), async () => {
   const app = await testApp();
   const root = realpathSync(mkdtempSync(join(tmpdir(), "command-work-")));

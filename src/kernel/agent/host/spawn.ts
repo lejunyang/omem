@@ -14,6 +14,7 @@ import { canonical, ownSandboxEnv, under, type OwnSandbox } from "../sandbox/own
 import { SandboxStartError, bwrapArgs, privateTmpAlias, sandboxSupport, sandboxCommand, type SandboxAccount, type WorkspaceMounts } from "../sandbox/sandbox.ts";
 import { HostedChild, prepareHostedSandbox, startHosted, type HostLaunch } from "./hosted.ts";
 import { commandPath, shownIn } from "../sandbox/mount-plan.ts";
+import { MissingProgram } from "../commands/program-path.ts";
 
 /**
  * Find an executable on PATH. On Windows npm installs `.cmd` shims, which
@@ -73,7 +74,7 @@ export function launch(command: string, args: string[], opts: LaunchOptions & { 
   const env = withAgentPath({ ...base, ...runEnv });
   if (guarded) env.PATH = commandPath(env.PATH, { gate: guarded });
   const resolved = resolveCommand(command, env);
-  if (!resolved) throw new Error(`找不到命令 ${command}。请安装对应 Agent CLI 或在设置中修改命令。`);
+  if (!resolved) throw new MissingProgram(`找不到命令 ${command}。请安装对应 Agent CLI 或在设置中修改命令。`);
   if (opts.directOnly && resolved.prefix.includes("/c")) throw new Error("命令需要经过 shell 才能启动");
   const account = opts.ownSandbox ?? opts.sandbox;
   const configFiles = account && !opts.sandbox?.borrowed
@@ -194,7 +195,7 @@ export function sandboxStartError(account: SandboxAccount | undefined, stderr: s
   if (reason) return new SandboxStartError(`这台机器不能隔离成员的运行：${reason}`);
 }
 
-export function stop(child: ChildProcess) {
+export function stop(child: ChildProcess, mode?: "immediate") {
   if (child.exitCode !== null || child.signalCode !== null) return;
   if (child instanceof HostedChild) return child.hostedStop();
   const kill = (signal: NodeJS.Signals) => {
@@ -204,6 +205,9 @@ export function stop(child: ChildProcess) {
       else child.kill(signal);
     } catch {}
   };
+  // A detached command executor whose permission has expired gets no extra time
+  // to run, even when the program ignores SIGTERM. Agent shutdown keeps its grace.
+  if (mode === "immediate") return kill("SIGKILL");
   kill("SIGTERM");
   setTimeout(() => kill("SIGKILL"), 2000).unref();
 }

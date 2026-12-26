@@ -355,13 +355,14 @@ it("通用拒绝也走已有只读资源的重查流程，写入、缺资源和�
     expect(r).toMatchObject({ reason: "failed", notice: expect.stringContaining("不满足自动换登录") });
     expect(r.retryDenied || r.retryUnknown).toBeFalsy();
   }
-  for (const message of ["API error: Unauthorized", "Error: HTTP 429", "EACCES: permission denied, open '/tmp/a'"]) {
-    const r = await outcome(read, 1, message);
+  const query = ["show", "--project", "sample"];
+  for (const message of ["API error: Unauthorized", "Error: HTTP 429", "EACCES: permission denied, open '/tmp/a'",
+    "HTTP 403: token expired", "HTTP 403: Rate limit exceeded", '{"ok":false,"error":{"message":"[Errno 13] Permission denied: file"}}']) {
+    const r = await outcome(query, 1, message);
     expect(r.reason).toBe("failed");
     expect(r.retryDenied || r.retryUnknown).toBeFalsy();
   }
   expect(await all(app.db, "select 1 from credential_access")).toEqual([]);
-  const query = ["show", "--project", "sample"];
   expect(await outcome(query, 0, denied)).toMatchObject({ reason: "denied", retryDenied: true });
   expect(await outcome(query, 1, "✗ Sample API error: Permission Denied")).toMatchObject({ reason: "denied", retryDenied: true });
   expect(await all(app.db, "select allowed from credential_access")).toEqual([{ allowed: 0 }]);
@@ -451,5 +452,24 @@ it("AI 报告之后也要按发起人当前的规则核对，不借用上一次�
   }
   expect(verify).not.toHaveBeenCalled();
   expect(await listAsks(app, { status: "pending" })).toEqual([]);
+  expect(await all(app.db, "select 1 from audit_events where action='credentials.command'")).toEqual([]);
+});
+
+it.each(["规则收紧", "发起人已查到", "运行令牌撤销"])("AI 报告后等待预检期间%s，旧报告不能启动借用", async change => {
+  app.config.credentials.ownerFallback = true;
+  const args = ["show", "--project", "sample"];
+  const { notice } = await outcome(args, 1, deniedText);
+  const execution_id = /execution_id=([\da-f]{16})/.exec(notice)![1];
+  verify.mockImplementationOnce(async () => {
+    if (change === "规则收紧") {
+      app.config.security.operationRules = [{ id: "rule", revision: 1, enabled: true, action: "deny", match: { kind: "command", executable: name } }];
+    } else if (change === "运行令牌撤销") await revokeToolToken(token);
+    else await outcome(args, 0, '{"ok":true}');
+    return { allowed: true, verifiedRead: true };
+  });
+  const out = await report(args, { kind: "denied", execution_id });
+  expect(verify).toHaveBeenCalledOnce();
+  expect(out.text).not.toContain("sample-owner");
+  if (change !== "运行令牌撤销") expect((await report(args, { kind: "denied", execution_id })).isError).toBe(true);
   expect(await all(app.db, "select 1 from audit_events where action='credentials.command'")).toEqual([]);
 });

@@ -154,6 +154,17 @@ posixIt("垫片不算已安装，提示同一凭据唯一可用的子命令，�
     // An actual missing dependency, an ambiguous match and a separate installation are different.
     expect((await report({ command: "other", target: absent, kind: "missing_tool" })).text).not.toContain(help);
     drop();
+    const supply = vi.fn(async () => ({ SAMPLE_TOKEN: "private-token" }));
+    drop = await registerCredential("fixture", {
+      id: "account", name: "示例账号", async login() { return { user: "sample" }; },
+      provides: { commands: [{ name: absent, readOnly: [{ subcommand: ["list"] }], loginEnv: ["SAMPLE_TOKEN"], ownerCommandEnv: supply },
+        { name: tool, subcommand: ["project"] }] },
+    }, () => ({}), app);
+    const collected = await wrapper(["list", "private-arg"], "", absent);
+    expect(supply).toHaveBeenCalledOnce();
+    expect(collected.err).toContain(help);
+    expect(collected.err).not.toMatch(/private-token|private-arg/);
+    drop();
     drop = await register([["project"], ["other"]]);
     expect(await commandLoginNote(app, "owner")).toBe("");
     drop();
