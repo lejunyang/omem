@@ -1,6 +1,6 @@
 import { createEmptyCard, fsrs, type Card, type CardInput, type Grade } from "ts-fsrs";
 import type { App } from "../../core/app.ts";
-import { all, one, run } from "../../core/db.ts";
+import { all, iterate, one, run, withinTx } from "../../core/db.ts";
 import { HttpError, json, newId, now, zoneMidnight, zonedParts } from "../../core/util.ts";
 
 /**
@@ -48,13 +48,21 @@ const toCard = (r: Row): StudyCard => {
   };
 };
 
-export async function createCard(app: App, input: { spaceId: string; front: string; back: string; sourceRefs?: string[]; userId: string; goalId?: string | null }) {
+type NewCard = { spaceId: string; front: string; back: string; sourceRefs?: string[]; userId: string; goalId?: string | null };
+
+export async function createCard(app: App, input: NewCard) {
   const front = input.front.trim();
   if (!front) throw new HttpError(400, "卡片正面不能为空");
   const { userId } = input;
   if (!userId?.trim()) throw new HttpError(400, "创建卡片需要指定用户");
   const dup = await one<{ id: string }>(app.db, "select id from cards where space_id = ? and front = ? and user_id = ?", input.spaceId, front, userId);
   if (dup) return { card: await getCard(app, dup.id), created: false };
+  const id = await insertCard(app, { ...input, front });
+  await app.emit({ type: "changed", entity: "card", id, spaceId: input.spaceId });
+  return { card: await getCard(app, id), created: true };
+}
+
+async function insertCard(app: App, input: NewCard) {
   const id = newId("c");
   const card = createEmptyCard(new Date());
   await run(
@@ -62,17 +70,53 @@ export async function createCard(app: App, input: { spaceId: string; front: stri
     "insert into cards(id,space_id,front,back,source_refs,state,due_at,created_at,user_id,goal_id) values(?,?,?,?,?,?,?,?,?,?)",
     id,
     input.spaceId,
-    front,
+    input.front,
     input.back.trim(),
     JSON.stringify(input.sourceRefs ?? []),
     JSON.stringify(card),
     card.due.toISOString(),
     now(),
-    userId,
+    input.userId,
     input.goalId ?? null,
   );
-  await app.emit({ type: "changed", entity: "card", id, spaceId: input.spaceId });
-  return { card: await getCard(app, id), created: true };
+  return id;
+}
+
+/** One pass over existing fronts, preserving the first answer to each new prompt in the file. */
+export async function importCards(app: App, userId: string, spaceId: string, text: string) {
+  if (!userId?.trim()) throw new HttpError(400, "创建卡片需要指定用户");
+  const sep = text.includes("\t") ? "\t" : ";";
+  const pending = new Map<string, string>();
+  let count = 0;
+  for (const [i, line] of text.replace(/^\uFEFF/, "").split(/\r?\n/).entries()) {
+    if (!line.trim() || line.startsWith("#")) continue;
+    const [front, ...rest] = line.replace(/<br\s*\/?>/gi, "\n").split(sep);
+    const key = front.trim();
+    if (!key) throw new HttpError(400, `第 ${i + 1} 行的卡片正面不能为空`);
+    if (!pending.has(key)) pending.set(key, rest.join(sep));
+    count++;
+  }
+  if (!count) return { created: 0, skipped: 0 };
+  const ids = await withinTx(app.db, async () => {
+    for await (const row of iterate<{ front: string }>(app.db, "select front from cards where user_id = ? and space_id = ?", userId, spaceId)) {
+      pending.delete(row.front);
+      if (!pending.size) break;
+    }
+    const ids: string[] = [];
+    for (const [front, back] of pending) ids.push(await insertCard(app, { userId, spaceId, front, back }));
+    return ids;
+  });
+  for (const id of ids) await app.emit({ type: "changed", entity: "card", id, spaceId });
+  return { created: ids.length, skipped: count - ids.length };
+}
+
+/** Export only the text fields, with no limit from the paged web list. */
+export async function* exportCards(app: App, userId: string, spaceId = "") {
+  const clean = (s: string) => s.replace(/\t/g, " ").replace(/\r?\n/g, "<br>");
+  yield "#separator:tab\n#html:true\n";
+  for await (const c of iterate<{ front: string; back: string }>(app.db,
+    "select front, back from cards where user_id = ? and (? = '' or space_id = ?) order by created_at desc, id desc", userId, spaceId, spaceId))
+    yield `${clean(c.front)}\t${clean(c.back)}\n`;
 }
 
 export async function getCard(app: App, id: string) {

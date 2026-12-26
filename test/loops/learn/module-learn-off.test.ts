@@ -78,6 +78,22 @@ it("全开沿用学习分组、角色、任务、权限和表顺序，首页与�
     const briefRun = await createRun(app, { kind: "brief", title: "简报", userId: "owner" });
     await __testHandlers.get("brief")!({ app, run: briefRun, signal: new AbortController().signal, event() {}, output() {} });
     expect(tasks.at(-1)).toContain("学习：1 张卡片到期待复习（共 1 张，今天已复习 0 张），简报里提一句并给出“学习”页入口。");
+    // Anki exports all cards in scope even if the web list stops at its first page.
+    const importText = (text: string) => server.inject({ method: "POST", url: "/api/cards/import", payload: { text } });
+    const rows = Array.from({ length: 1000 }, (_, i) => `问题 ${i}\t第一行<br>第二行`);
+    rows.push(" 问题 0 \t重复行");
+    expect((await importText(rows.join("\n"))).json()).toEqual({ created: 1000, skipped: 1 });
+    await run(app.db, `insert into cards(id, space_id, front, back, state, due_at, created_at, user_id)
+      values ('other', 'personal', '其他用户', '', '{}', '', '', 'learner'), ('elsewhere', 'practice', '其他空间', '', '{}', '', '', 'owner')`);
+    const exported = await server.inject("/api/cards/export.txt?space=personal");
+    expect(exported.statusCode).toBe(200);
+    expect(exported.body.trimEnd().split("\n")).toHaveLength(1001 + 2);
+    expect(exported.body).toContain("测试问题\t测试答案");
+    expect(exported.body).toContain("问题 0\t第一行<br>第二行");
+    expect(exported.body).not.toContain("其他");
+    expect((await importText("\uFEFF" + exported.body)).json()).toEqual({ created: 0, skipped: 1001 });
+    expect((await importText("例句\t释义\n\t缺少题面")).statusCode).toBe(400);
+    expect(await one(app.db, "select id from cards where front = '例句'")).toBeUndefined();
     syncModules(closed);
     await __testHandlers.get("brief")!({ app, run: briefRun, signal: new AbortController().signal, event() {}, output() {} });
     expect(tasks.at(-1)).not.toContain("张卡片到期待复习");

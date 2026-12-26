@@ -1,10 +1,11 @@
+import { Readable } from "node:stream";
 import { seqMap } from "../../../core/seq.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { createRun } from "../../../kernel/agent/run/runs.ts";
 import type { App } from "../../../core/app.ts";
 import { goalSummary, listGoals, upsertGoal } from "../goals.ts";
-import { createCard, dueCards, listCards, reviewCard, studyStats, updateCard } from "../cards.ts";
+import { createCard, dueCards, exportCards, importCards, listCards, reviewCard, studyStats, updateCard } from "../cards.ts";
 import { q, who } from "../../../kernel/http/request.ts";
 
 export function registerLearningRoutes(server: FastifyInstance, app: App) {
@@ -29,22 +30,12 @@ export function registerLearningRoutes(server: FastifyInstance, app: App) {
   // Anki-compatible plain text: one card per line, front<TAB>back (HTML allowed by Anki).
   server.get("/api/cards/export.txt", async (req, reply) => {
     const o = q(z.object({ space: z.string().optional() }), req.query);
-    const clean = (s: string) => s.replace(/\t/g, " ").replace(/\r?\n/g, "<br>");
-    reply.header("content-disposition", `attachment; filename="omem-cards${o.space ? "-" + o.space : ""}.txt"`).type("text/plain; charset=utf-8");
-    return "#separator:tab\n#html:true\n" + (await listCards(app, { userId: who(req), spaceId: o.space })).map((c) => `${clean(c.front)}\t${clean(c.back)}`).join("\n") + "\n";
+    reply.header("content-disposition", `attachment; filename="omem-cards${o.space ? "-" + encodeURIComponent(o.space) : ""}.txt"`).type("text/plain; charset=utf-8");
+    return Readable.from(exportCards(app, who(req), o.space));
   });
   server.post("/api/cards/import", async (req) => {
     const b = q(z.object({ space: z.string().default("personal"), text: z.string().min(1) }), req.body);
-    let created = 0;
-    let skipped = 0;
-    const sep = /\t/.test(b.text) ? "\t" : ";";
-    for (const line of b.text.split(/\r?\n/)) {
-      if (!line.trim() || line.startsWith("#")) continue;
-      const [front, ...rest] = line.split(sep);
-      const r = await createCard(app, { userId: who(req), spaceId: b.space, front: front.replace(/<br\s*\/?>/g, "\n"), back: rest.join(sep).replace(/<br\s*\/?>/g, "\n") });
-      r.created ? created++ : skipped++;
-    }
-    return { created, skipped };
+    return importCards(app, who(req), b.space, b.text);
   });
   server.get("/api/learn/goals", async (req) => seqMap(await listGoals(app, who(req)), (g) => goalSummary(app, g)));
   server.post("/api/learn/goals", async (req) => {
