@@ -1,8 +1,7 @@
 import { tokenize, isCode, word, identifier, type Token } from "./lexer.ts";
-import { createRequire } from "node:module";
+import postgresColumns from "../../../../schema/postgres/columns.json" with { type: "json" };
+import mysqlColumns from "../../../../schema/mysql/columns.json" with { type: "json" };
 import { mysqlTranslation } from "./mysql/index.ts";
-
-const load = createRequire(import.meta.url);
 import { outputShape } from "./shape.ts";
 import { recursiveTerms } from "./recursive.ts";
 import { querySources } from "./sources.ts";
@@ -16,7 +15,7 @@ export { tokenize } from "./lexer.ts";
 
 /** Pure translation; unsupported syntax is data, never an exception. */
 export function translate(sql: string, dialect: Dialect, context: TranslationContext = {}): Translation {
-  const baselineColumns = load(`../../../../schema/${dialect}/columns.json`) as TableShape[];
+  const baselineColumns = (dialect === "mysql" ? mysqlColumns : postgresColumns) as unknown as TableShape[];
   const known = new Map(baselineColumns.map(t => [t.name.toLowerCase(), t]));
   for (const t of context.tables ?? []) known.set(t.name.toLowerCase(), t);
   if (dialect === "mysql") return mysqlTranslation(sql, known);
