@@ -8,7 +8,7 @@ import { json, now, truncate, localStamp } from "../../../core/util.ts";
 import { chatOfLines, FINDING_KIND_LABELS, parseLineRef, refsVisible, type FindingKind, type LineRef } from "../../sources/findings.ts";
 import { ingestReadRanges } from "../../sources/store.ts";
 import { itemScope } from "../access.ts";
-import { getItem, isClosed, itemEvents, listItems, upsertItem, type Item, type ItemKind } from "../store.ts";
+import { getItem, isClosed, listItems, upsertItem, type Item, type ItemKind } from "../store.ts";
 import { descendantIds, lineLike } from "../tree.ts";
 import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { changeLines, workChanges } from "../../work/changes.ts";
@@ -52,14 +52,29 @@ function day(app: App, iso: string) {
   return new Intl.DateTimeFormat("zh-CN", { timeZone: app.config.timezone, month: "numeric", day: "numeric" }).format(new Date(iso));
 }
 
-/** The last time the item made progress: created, touched by the owner, or new evidence recorded. */
-export async function lastActivity(app: App, item: Item): Promise<string> {
-  const e = (await one<{ at: string | null }>(
-    app.db,
-    "select max(at) at from item_events where item_id = ? and kind not in ('reminded', 'reminder-failed') and (actor = 'user' or source_refs != '[]')",
-    item.id,
-  ))?.at;
-  return e && e > item.createdAt ? e : item.createdAt;
+// Ignore an unreadable old date without losing the other time or interrupting the sweep.
+function instant(value: string | null) {
+  const ms = value ? Date.parse(value) : NaN;
+  return Number.isFinite(ms) ? ms : -Infinity;
+}
+
+/** Neither an overdue deadline nor an early reminder cancels a later appointment. */
+export function latestSchedule(dueAt: string | null, remindAt: string | null) {
+  const due = instant(dueAt), reminder = instant(remindAt);
+  return due > reminder ? { at: due, label: "截止" } : { at: reminder, label: "提醒" };
+}
+
+/** New evidence or a person's action after creation restarts the period, including on a restored reminder. */
+async function activity(app: App, item: Pick<Item, "id" | "createdAt">) {
+  const row = await one<{ progress: string | null; reminded: string | null }>(app.db,
+    `select max(case when kind not in ('created','reminded','reminder-failed') and (actor = 'user' or source_refs != '[]') then at end) progress,
+      max(case when kind = 'reminded' then at end) reminded from item_events where item_id = ?`, item.id);
+  const lastActivity = row?.progress && row.progress > item.createdAt ? row.progress : item.createdAt;
+  return { lastActivity, progress: instant(row?.progress ?? null), reminded: instant(row?.reminded ?? null) };
+}
+
+export async function lastActivity(app: App, item: Pick<Item, "id" | "createdAt">): Promise<string> {
+  return (await activity(app, item)).lastActivity;
 }
 
 /** text: why it closes then, e.g. “7 天没有新进展（关注的默认期限）”. */
@@ -67,29 +82,38 @@ export type Expiry = { at: string; text: string };
 
 /** When an open item expires, and why then. Null for closed items or when expiry is off. */
 export async function itemExpiry(app: App, item: Item, managedItems?: ReadonlySet<string>): Promise<Expiry | null> {
+  return (await expiryInfo(app, item, managedItems))?.expiry ?? null;
+}
+
+async function expiryInfo(app: App, item: Item, managedItems?: ReadonlySet<string>) {
   const cfg = app.config.items;
   // A candidate waits for the owner's answer instead (items/auto.ts sweepCandidates).
   if (!cfg.expiry || isClosed(item.status) || item.status === "candidate") return null;
   // A watch opened for a long task stays available while the supervisor waits for a decision.
   const managed = managedItems ? managedItems.has(item.id) : item.kind === "watch"
     && await one(app.db, "select 1 from long_tasks where item_id=? and status in ('draft','active','paused')", item.id);
-  if (managed) return null;
-  const days = cfg.days;
-  if (item.kind === "reminder") {
-    const reminded = [...await itemEvents(app, item.id)].reverse().find((e) => e.kind === "reminded")?.at;
-    const anchor = item.remindAt ?? item.dueAt ?? reminded;
-    if (anchor) return { at: new Date(Date.parse(anchor) + days.reminder * DAY).toISOString(), text: `提醒时间过后 ${days.reminder} 天` };
-  }
   // A work line (or a top-level item shown as one) never expires: its lifecycle ends it (items/lifecycle.ts).
-  if (await lineLike(app, item)) return null;
-  // Put aside for later: kept much longer, still not forever.
+  if (managed || await lineLike(app, item)) return null;
+  const { lastActivity, progress, reminded } = await activity(app, item);
+  const expires = (at: number, text: string) => ({ lastActivity, expiry: { at: new Date(at).toISOString(), text } });
+  const scheduled = latestSchedule(item.dueAt, item.remindAt);
   const later = item.status === "snoozed";
-  const period = later ? Math.max(LATER_DAYS, days[item.kind === "reminder" || item.kind === "line" ? "todo" : item.kind]) : days[item.kind === "reminder" || item.kind === "line" ? "todo" : item.kind];
-  const base = Date.parse(await lastActivity(app, item)) + period * DAY;
-  const anchor = item.dueAt ?? item.remindAt;
-  const held = anchor ? Date.parse(anchor) + DAY : 0;
-  if (held > base) return { at: new Date(held).toISOString(), text: `${item.dueAt ? "截止" : "提醒"}时间过后 1 天` };
-  return { at: new Date(base).toISOString(), text: later ? `放着 ${period} 天没有新进展` : `${period} 天没有新进展（${kindLabel[item.kind]}的默认期限）` };
+  const days = cfg.days;
+  if (item.kind === "reminder" && !later) {
+    const anchor = Math.max(scheduled.at, reminded);
+    if (Number.isFinite(anchor)) {
+      const label = reminded > scheduled.at ? "提醒" : scheduled.label;
+      return expires(Math.max(anchor, progress) + days.reminder * DAY, progress > anchor
+        ? `${days.reminder} 天没有新进展` : `${label}时间过后 ${days.reminder} 天`);
+    }
+  }
+  // Put aside for later: kept much longer, still not forever.
+  const normal = days[item.kind === "reminder" || item.kind === "line" ? "todo" : item.kind];
+  const period = later ? Math.max(LATER_DAYS, normal) : normal;
+  const base = Date.parse(lastActivity) + period * DAY;
+  const held = scheduled.at + DAY;
+  if (held > base) return expires(held, `${scheduled.label}时间过后 1 天`);
+  return expires(base, later ? `放着 ${period} 天没有新进展` : `${period} 天没有新进展（${kindLabel[item.kind]}的默认期限）`);
 }
 
 /** When expiry began on this library; deadlines before it are the backlog. */
@@ -114,9 +138,9 @@ export async function dueItems(app: App, opts: { at?: Date; withinDays?: number;
   const out: DueItem[] = [];
   const managedItems = await managedItemIds(app);
   for (const item of await listItems(app, { status: "active", userId: opts.userId, viewer: opts.viewer, spaceIds: opts.spaceIds, limit: 100_000 })) {
-    const expiry = await itemExpiry(app, item, managedItems);
-    if (!expiry || Date.parse(expiry.at) > at) continue;
-    out.push({ item, expiry, lastActivity: await lastActivity(app, item), backlog: !backlog && expiry.at < since });
+    const info = await expiryInfo(app, item, managedItems);
+    if (!info || Date.parse(info.expiry.at) > at) continue;
+    out.push({ item, ...info, backlog: !backlog && info.expiry.at < since });
   }
   return out.sort((a, b) => a.expiry.at.localeCompare(b.expiry.at));
 }

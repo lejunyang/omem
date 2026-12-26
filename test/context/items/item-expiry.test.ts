@@ -7,6 +7,8 @@ import { createUser, personalSpaceId } from "../../../src/core/users.ts";
 import { setLarkCliForTests } from "../../../src/adapters/channels/lark/lark-cli.ts";
 import { applyBacklog, candidatesTask, digestBody, digestFor, dueItems, expireDue, expiringForReview, expiringTask, handledCandidates, itemExpiry, keepItem, LATER_DAYS, markChecked, markExpiryReviewed } from "../../../src/context/items/changes/expiry.ts";
 import { addItemEvent, getItem, itemEvents, upsertItem } from "../../../src/context/items/store.ts";
+import { sweepCandidates } from "../../../src/context/items/work/auto.ts";
+import { writeParent } from "../../../src/context/items/tree.ts";
 import { chatOpenItems } from "../../../src/context/sources/profiles.ts";
 import { recordFinding, retractFindingAs, reviseFinding } from "../../../src/context/sources/findings.ts";
 import { markIngestRead, upsertSource } from "../../../src/context/sources/store.ts";
@@ -39,6 +41,42 @@ describe("items close themselves", () => {
     expect((await dueItems(app)).map((d) => d.item.id)).toContain(todo.id);
     await addItemEvent(app, todo.id, "note", "我周五交", "user");
     expect((await dueItems(app)).map((d) => d.item.id)).not.toContain(todo.id);
+  });
+
+  it("截止和提醒取较晚的时间，保留或恢复的提醒不在下一轮立即过期", async () => {
+    const app = await testApp();
+    const future = ago(-3);
+    const todo = await upsertItem(app, undefined, { title: "交完材料再确认", dueAt: ago(5), remindAt: future });
+    await age(app, todo.id, 25);
+    const candidate = await upsertItem(app, undefined, { title: "继续留意", status: "candidate", dueAt: ago(5), remindAt: future });
+    await age(app, candidate.id, 25);
+    expect(await sweepCandidates(app)).toEqual([]);
+    const early = await upsertItem(app, undefined, { title: "提前准备", kind: "reminder", remindAt: ago(5), dueAt: future });
+    const kept = await upsertItem(app, undefined, { title: "保留旧提醒", kind: "reminder", remindAt: ago(4) });
+    const closed = await upsertItem(app, undefined, { title: "之后恢复", kind: "reminder", dueAt: ago(4) });
+    const parent = await upsertItem(app, undefined, { title: "整组核对", kind: "reminder", remindAt: ago(5) });
+    const child = await upsertItem(app, undefined, { title: "核对清单" });
+    await writeParent(app, child.id, parent.id);
+    const after = new Date(Date.parse(future) + DAY).toISOString();
+    expect((await itemExpiry(app, await getItem(app, todo.id)))?.at).toBe(after);
+    expect((await itemExpiry(app, early))?.at).toBe(after);
+    expect(await itemExpiry(app, parent)).toBeNull();
+    expect(await applyBacklog(app, "owner", [kept.id])).toEqual([closed.id]);
+    await keepItem(app, closed.id);
+    expect(await expireDue(app)).toEqual([]);
+    for (const id of [kept.id, closed.id]) {
+      const touched = (await itemEvents(app, id)).findLast(e => e.actor === "user")!;
+      expect((await itemExpiry(app, await getItem(app, id)))?.at).toBe(new Date(Date.parse(touched.at) + DAY).toISOString());
+    }
+  });
+
+  it("旧提醒里无法识别的日期不阻断整批收尾", async () => {
+    const app = await testApp();
+    const reminder = await upsertItem(app, undefined, { title: "等确认日期", kind: "reminder", remindAt: "待定", dueAt: ago(-4) });
+    const other = await upsertItem(app, undefined, { title: "清理旧清单" });
+    await age(app, other.id, 20);
+    expect((await dueItems(app)).map(d => d.item.id)).toEqual([other.id]);
+    expect((await itemExpiry(app, reminder))?.at).toBe(new Date(Date.parse(reminder.dueAt!) + DAY).toISOString());
   });
 
   it("leaves the backlog for the owner, expires the rest, and reopens on keep or new evidence", async () => {
