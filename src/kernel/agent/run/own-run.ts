@@ -149,7 +149,11 @@ async function planRun(app: App, profile: AgentProfile | undefined, cwd: string,
   const home = canonical(homedir());
   const data = canonical(app.home);
   const { dirs, existing, mounts } = stateLayout;
-  const stays = context.repositoryCommand || await delegationInSandbox(app, runId);
+  // A single command on a lent login has its own scratch directory. Neither the
+  // holder's regular grants nor the requesting run's workspace belong to it.
+  const lent = context.credentialState !== undefined;
+  const commandOnly = lent || context.repositoryCommand;
+  const stays = commandOnly || await delegationInSandbox(app, runId);
   // The folders the owner opened for his own runs (`writable`) are his.
   const config = normalizeSandbox(stays ? { ...settings, writable: [] } : settings, home, data);
   const declared = await credentialStatePaths(app);
@@ -171,18 +175,23 @@ async function planRun(app: App, profile: AgentProfile | undefined, cwd: string,
   const env = { ...process.env, ...profile?.env, ...context.env };
   const login = normalizeSandbox({ ...settings, writable: [], hidden: [...(settings.loginPaths ?? defaultLoginPaths),
     ...environmentLoginPaths(env)] }, home, data).hidden;
-  const masked = credentialMaskPlan({ login: [...login, ...(context.repositoryCommand ? backendLogins(app) : [])], declared, granted: [...grant, ...absent], unique: true });
+  const backends = commandOnly ? [...new Set(backendLogins(app).map(canonical))] : [];
+  // The CLI and an AI backend may share a state root. A declared child is mounted
+  // over an empty parent, so the rest of the backend's files never come with it.
+  const parents = backends.filter(path => !grant.includes(path) && grant.some(p => under(p, path)));
+  const inPrivateParent = (path: string) => parents.some(parent => under(path, parent)) && !grant.some(root => under(path, root));
+  const masked = credentialMaskPlan({ login: [...login, ...backends.filter(p => !parents.includes(p))], declared, granted: [...grant, ...absent], unique: true });
   const checked = normalizeSandbox({ ...config, writable: state }, home, data);
   for (const dir of checked.writable) checkStateDirectory(dir);
   // A keyed Codex / Claude Code points its config directory into the data directory, which the
   // sandbox hides: opened writable as the backend's state, like the run's own scratch folder.
-  const keyed = profile && keyedHome(profile);
+  const keyed = !lent && profile && keyedHome(profile);
   if (keyed) { mkdirSync(keyed.dir, { recursive: true }); checked.writable.push(canonical(keyed.dir)); }
   for (const file of existing) {
     if (!statSync(file).isFile()) throw new Error("沙箱状态文件需要普通文件：" + file);
   }
   // The skill folders for the backend's own skill loading: not while the skills module is off (its catalog is closed).
-  const machineSkills = moduleEnabled("skills") && (context.userId ?? await runUser(app, runId ?? null)) === OWNER && !context.restricted && !context.repositoryCommand
+  const machineSkills = !commandOnly && !context.restricted && moduleEnabled("skills") && (context.userId ?? await runUser(app, runId ?? null)) === OWNER
     ? [join(data, "library", "_skills"), join(data, "agent-skills", "hubs")] : [];
   if (machineSkills.length) {
     const ownSkills = personalSkillsDir(app, OWNER);
@@ -197,11 +206,12 @@ async function planRun(app: App, profile: AgentProfile | undefined, cwd: string,
   if (isolatedNetwork && existsSync(dependencies)) runtime.push(canonical(dependencies));
   // Do not resolve a granted file's pathname a second time: launch pins this exact source.
   const stateFiles = [...new Set([...normalizeSandbox({ ...settings, writable: existing }, home, data).writable, ...grantFiles])];
-  const box = { home, data, masked, isolatedNetwork, state: checked.writable, stateFiles, ...(stays && { linkedFolders: await linkedFolders(app) }),
-    ...(grantFiles.length ? { credentialFiles: grantFiles } : {}), writable: config.writable, hidden: config.hidden, runtime,
-    artifactDir: runId ? join(data, "artifacts", "inbox", runId) : undefined,
-    runDir: runId ? join(canonical(app.runsDir), runId, "scratch") : undefined,
-    readOnly, snapshot: runId ? join(canonical(app.runsDir), runId, "snap") : undefined,
+  const workspaceRun = lent ? undefined : runId;
+  const box = { home, data, masked, isolatedNetwork, state: checked.writable, stateFiles, ...(stays && { linkedFolders: [...await linkedFolders(app), ...parents] }),
+    ...(grantFiles.length ? { credentialFiles: grantFiles } : {}), writable: config.writable, hidden: config.hidden, runtime: runtime.filter(p => !inPrivateParent(p)),
+    artifactDir: workspaceRun ? join(data, "artifacts", "inbox", workspaceRun) : undefined,
+    runDir: workspaceRun ? join(canonical(app.runsDir), workspaceRun, "scratch") : undefined,
+    readOnly, snapshot: workspaceRun ? join(canonical(app.runsDir), workspaceRun, "snap") : undefined,
     secretEnv: sandboxSecretEnv(app) };
   const dir = canonical(cwd);
   if (dir !== data && under(dir, data) && !["library", "workspaces", "runs", "repos"].some(d => dir.startsWith(join(data, d) + "/")))
@@ -209,13 +219,18 @@ async function planRun(app: App, profile: AgentProfile | undefined, cwd: string,
   if (!readOnly && ([home, data, "/tmp"].some(p => under(p, dir)) || dir === "/"))
     throw new Error("工作目录范围太大，不能在本人沙箱中授予写权限");
   const exe = profile && sandboxExecutable(profile);
-  const program = exe ? resolveCommand(exe, withAgentPath({ ...process.env, ...profile?.env, ...context.env })) : null;
+  let program = exe ? resolveCommand(exe, withAgentPath({ ...process.env, ...profile?.env, ...context.env })) : null;
+  // Binding the program's entire installation here would undo the empty parent.
+  if (program && parents.length && inPrivateParent(canonical(program.file))) {
+    box.runtime.push(...new Set([program.file, canonical(program.file)]));
+    program = null;
+  }
   // Card-approved mounts for this user/space (sandbox-grants.ts): re-checked against the login layout now.
   // The synthetic "example" run of the status page must not count hits.
   // A restricted run (a guest's turn, a shadow, a read-only investigation) gets none: the owner approved them for ordinary runs.
-  const grants = context.restricted ? { ro: [], rw: [], missing: [], grants: [], skipped: [] } : await applyGrants(app, { userId: context.userId ?? await runUser(app, runId ?? null), spaceId: context.spaceId ?? null,
+  const grants = context.restricted || lent ? { ro: [], rw: [], missing: [], grants: [], skipped: [] } : await applyGrants(app, { userId: context.userId ?? await runUser(app, runId ?? null), spaceId: context.spaceId ?? null,
     home, masked });
-  const workspace = await context.workspace?.(readOnly);
+  const workspace = lent ? undefined : await context.workspace?.(readOnly);
   const planned = ownMounts({ ...box, grantRo: grants.ro, grantRw: grants.rw }, dir, workspace, context.inbox, program);
   const minimalPlan = grants.grants.length || box.writable.length
     ? ownMounts({ ...box, writable: [] }, dir, workspace, context.inbox, program) : undefined;
