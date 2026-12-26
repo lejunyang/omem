@@ -138,9 +138,15 @@ export async function addRunEvent(app: App, runId: string, type: string, data: u
   return seq;
 }
 
-export async function runEvents(app: App, runId: string, afterSeq = 0) {
+/** Read the last few events from the index when requested, still returning them in sequence order. */
+export async function runEvents(app: App, runId: string, afterSeq = 0, last?: number) {
   await flushText(app, runId);
-  return (await all<{ seq: number; at: string; type: string; data: string }>(app.db, "select seq, at, type, data from run_events where run_id = ? and seq > ? order by seq", runId, afterSeq)).map((e) => ({
+  if (last === 0) return [];
+  const order = last === undefined ? "order by seq" : "order by seq desc limit ?";
+  const rows = await all<{ seq: number; at: string; type: string; data: string }>(app.db,
+    `select seq, at, type, data from run_events where run_id = ? and seq > ? ${order}`, runId, afterSeq, ...(last === undefined ? [] : [last]));
+  if (last !== undefined) rows.reverse();
+  return rows.map((e) => ({
     seq: e.seq,
     at: e.at,
     type: e.type,
