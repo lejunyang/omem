@@ -41,7 +41,7 @@ const {
 } = editor;
 const {
   replyOptions, agentReplyOptions, REPLY_HINT, spaceName, spaceOptions, destinationValue, conversationOptions,
-  scheduleReplyOptions, specOptions, specAgent, accessHint, toggleAI, setAI, addPick, addAction, moveAction,
+  scheduleReplyOptions, specOptions, specAgent, categoryOptions, accessHint, toggleAI, setAI, addPick, addAction, moveAction,
   meetingRule, docRule, objectRule, omemRule, triggerOptions, destRule, isOwner, SCRIPT_HINT, approvalOptions,
   delayUnit, setDelay, docLinks, clampInt, meetingKindOptions, setCallNames, confirmOptions, setConfirmation,
   targetChats, ORIGIN, forwardOptions, setForwardTarget, setWaitChat, addOptions, condFields, objectKindOptions,
@@ -300,9 +300,14 @@ const SPACE_HINT = "消息和第一次看到的群只看这个空间的会话，
                 <span>文档模板</span>
                 <TemplateSelect use="document" :model-value="a.docTemplate" :spec="a.spec" size="sm" @update:model-value="(v) => ((a.docTemplate = v || undefined), touch())" />
               </div>
+              <div v-if="isOwner && options.categories?.length" class="field">
+                <span>任务类别</span>
+                <UiSelect :model-value="a.category ?? ''" :options="categoryOptions(a.spec)" size="sm" aria-label="任务类别" @update:model-value="v => { a.category = v || undefined; touch(); }" />
+                <small class="muted">只影响这一步交办。选自动时，先看档案有没有指定类别，再按触发方式归类。</small>
+              </div>
               <div class="row wrap">
                 <UiCheckbox :model-value="!!a.ai" size="sm" @change="(v) => toggleAI(a, v)">指定 AI</UiCheckbox>
-                <small class="muted">{{ a.ai ? "这条规则交出去的运行用下面选的后端、模型和思考强度。" : `不指定就用档案自己的设置${specAgent(a.spec) ? `（${specAgent(a.spec)}）` : ""}，按 设置 → 后端与模型 → 任务选型 可在开始前自动换成更合适的候选，出错时换兜底；模型写在要求里不会生效。` }}</small>
+                <small class="muted">{{ a.ai ? "这条规则交出去的运行用下面选的后端、模型和思考强度。" : "不指定时按任务类别和档案设置自动选。写在任务要求里的模型名不影响选择。" }}</small>
               </div>
               <AiDefaults v-if="a.ai" :model-value="{ agent: a.ai.profile, model: a.ai.model, effort: a.ai.effort }" :backends="options.backends ?? []" :default-backend="specAgent(a.spec)" @update:model-value="(v) => setAI(a, v)" @change="touch" />
               <div class="row wrap">

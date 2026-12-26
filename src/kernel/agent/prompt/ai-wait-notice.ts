@@ -8,7 +8,8 @@ import { can } from "../../identity/permissions.ts";
 import { modelDisplayName } from "../ai/ai-keys.ts";
 import { backendAvailable } from "../backends/availability.ts";
 import { downReason, excludedReason, hasRoom } from "../backends/capacity.ts";
-import { runClasses, type RunClass } from "../run/run-classes.ts";
+import { categoryName } from "../ai/categories.ts";
+import { type RunClass } from "../run/run-classes.ts";
 import { usedProfiles, type PolicyScope } from "./ai-policy.ts";
 
 /**
@@ -73,7 +74,7 @@ async function namesOf(app: App, use: string[]) {
 }
 async function shortName(app: App, w: Wait) {
   const names = await namesOf(app, w.use);
-  if (!names[0]) return runClasses[w.latest].name;
+  if (!names[0]) return categoryName(app.config.agents.policy, w.latest);
   return names.length > 1 ? `${names[0]} 等 ${names.length} 个` : names[0];
 }
 function lastWait(w: Wait) {
@@ -83,9 +84,9 @@ function lastWait(w: Wait) {
   return `上次等了 ${duration}。`;
 }
 const stampOf = (app: App, t: number) => localStamp(t, app.config.timezone, { short: true });
-const total = (w: Wait) => Object.values(w.classes).reduce((a, n) => a + n, 0);
-const breakdown = (w: Wait) => {
-  const parts = Object.entries(w.classes).map(([id, n]) => `${runClasses[id as RunClass].name} ${n} 次`);
+const total = (w: Wait) => Object.values(w.classes).reduce<number>((a, n) => a + (n ?? 0), 0);
+const breakdown = (app: App, w: Wait) => {
+  const parts = Object.entries(w.classes).map(([id, n]) => `${categoryName(app.config.agents.policy, id as RunClass)} ${n} 次`);
   return parts.length > 1 ? `（${parts.join("、")}）` : "";
 };
 
@@ -100,9 +101,9 @@ async function openBody(app: App, w: Wait) {
   const several = w.use.length > 1, rule = app.config.agents.policy.classes[w.latest];
   const title = (await one<{ title: string }>(app.db, "select title from runs where id = ?", w.runs.at(-1)!))?.title;
   const byRule = rule?.strict && JSON.stringify([...rule.use].sort()) === JSON.stringify([...w.use].sort());
-  const settings = byRule ? `设置 → 后端与模型 → 规则 →“${runClasses[w.latest].name}”` : "Agent 页里的“能用的 AI”";
+  const settings = byRule ? `设置 → 后端与模型 → 规则 →“${categoryName(app.config.agents.policy, w.latest)}”` : "Agent 页里的“能用的 AI”";
   return [
-    `${stampOf(app, w.since)} 起 ${total(w)} 次没做成${breakdown(w)}。${lastWait(w)}`,
+    `${stampOf(app, w.since)} 起 ${total(w)} 次没做成${breakdown(app, w)}。${lastWait(w)}`,
     several ? `能用的：${(await namesOf(app, w.use)).join("、")}` : "",
     w.why ? `原因：${w.why}` : "到了排队时限，按当前规则仍没有可用的 AI。",
     title && `最近一次：${truncate(title, 80)}`,
@@ -154,7 +155,7 @@ async function settle(app: App, w: Wait, usable: boolean) {
   const span = [...new Set([stampOf(app, w.since), stampOf(app, w.last)])].join(" 到 ");
   const n = await notify(app, {
     userId: w.userId, title: usable ? `又能用了：${name}` : w.use.length ? `没有任务再等它了：${name}` : `近一天没有新的等待超时：${name}`, link: "#/runs", plain: true, tone: "done",
-    body: `${span} 有 ${total(w)} 次没做成${breakdown(w)}。${lastWait(w)}有的会自动重来，要补的在运行记录里重试。`,
+    body: `${span} 有 ${total(w)} 次没做成${breakdown(app, w)}。${lastWait(w)}有的会自动重来，要补的在运行记录里重试。`,
     replaces: w.id, urgency: "silent",
   });
   await markReadIds(app, [n.id]);

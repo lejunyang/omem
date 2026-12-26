@@ -328,7 +328,7 @@ describe("a rule's own AI", () => {
     const { saveProbe } = await import("../../../src/loops/improve/probe.ts");
     const { fireScheduledRule } = await import("../../../src/loops/rules/engine.ts");
     const app = await testApp();
-    for (const id of ["first", "second"]) app.config.agents.profiles.push({ id, name: id, transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: {}, idleTimeoutMs: 60000, model: "m1" });
+    for (const id of ["first", "second"]) app.config.agents.profiles.push({ id, name: id, transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "echo", FAKE_LEGACY: "1" }, idleTimeoutMs: 60000, model: "m1" });
     app.config.agents.default = "first";
     for (const id of ["first", "second"]) await saveProbe(app, id, { at: new Date().toISOString(), agent: id, models: ["m1", "m2"], efforts: ["low", "high"], effortsByModel: { m1: [], m2: ["low", "high"] } });
     saveAgentSpec(app, { name: "patrol", description: "巡检", prompt: "巡检。", agent: "first" }, "user");
@@ -346,7 +346,27 @@ describe("a rule's own AI", () => {
     const plain = await saveRule(app, { ...base, name: "另一条", actions: [action] });
     await fireScheduledRule(app, plain.id);
     const plainRun = (await listFirings(app, plain.id))[0].results[0].runId!;
-    expect(JSON.parse((await one<{ input: string }>(app.db, "select input from runs where id = ?", plainRun))!.input).execution).toBeUndefined();
+    const { runScope } = await import("../../../src/kernel/agent/run/profiles.ts");
+    const plainInput = (await getRun(app, plainRun)).input;
+    expect(plainInput.execution).toBeUndefined();
+    expect(runScope(app, { role: "assistant" }, "agent", plainInput)?.classId).toBe("scheduled");
+    const grouped = await saveRule(app, { ...base, name: "定时检查", actions: [{ ...action, category: "alerts" }] }, "user", "owner");
+    await fireScheduledRule(app, grouped.id);
+    const groupedRun = (await listFirings(app, grouped.id))[0].results[0].runId!;
+    const groupedInput = (await getRun(app, groupedRun)).input;
+    expect(groupedInput.execution).toBeUndefined();
+    expect(runScope(app, { role: "assistant" }, "agent", groupedInput)?.classId).toBe("alerts");
+    // Same spec, same task, no named AI. Only the selected category constrains the second run.
+    const { runRole } = await import("../../../src/kernel/agent/run/runner.ts");
+    const { readAgentSpec } = await import("../../../src/kernel/agent/prompt/specs.ts");
+    const { policySchema } = await import("../../../src/kernel/agent/ai/ai-policy-schema.ts");
+    const fixed = { use: ["ai:second"], strict: true, order: "fixed" };
+    app.config.agents.policy = policySchema.parse({ classes: { agents: fixed, alerts: fixed, background: fixed } });
+    app.baseUrl = "http://127.0.0.1:1";
+    const execute = (runId: string) => runRole(app, { role: "assistant", spec: readAgentSpec(app, action.spec), choose: "rules",
+      task: action.task, userId: "owner", spaceId: "personal", runId, requiredTools: [] });
+    expect((await execute(plainRun)).ai.profile).toBe("first");
+    expect((await execute(groupedRun)).ai.profile).toBe("second");
     app.db.close();
   });
 });

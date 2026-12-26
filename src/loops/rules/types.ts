@@ -2,6 +2,7 @@ import type { ChannelEvent } from "../../kernel/channels/events.ts";
 export type { ChannelEvent } from "../../kernel/channels/events.ts";
 import { COMMAND_TIMEOUT_SEC } from "../../core/util.ts";
 import { z } from "zod";
+import { classSchema } from "../../kernel/agent/ai/ai-policy-schema.ts";
 import { OPS, type ConditionOf, type LeafOf, type Op } from "../../kernel/base/conditions.ts";
 
 /**
@@ -188,6 +189,7 @@ export const actionSchema = z.discriminatedUnion("type", [
     merge: z.boolean().optional(),
     /** Combined replies may steer into the current turn; separate replies keep one turn per trigger. */
     mergeReply: z.enum(["combined", "separate"]).optional(),
+    category: classSchema.optional(),
     /** The owner's pick of AI for this rule's runs (backend id, optional model and effort); without it the profile's own. */
     ai: z
       .object({ profile: z.string().trim().min(1), model: z.string().trim().optional(), effort: z.string().trim().optional() })

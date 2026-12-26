@@ -37,6 +37,7 @@ export async function memberRunOrder(app: App, scope?: PolicyScope, accepts: (p:
     return base ? [{ use: item.use, profile: { ...base, model: item.model ?? base.model,
       effort: item.effort ?? (!item.model || item.model === base.model ? base.effort : undefined) } }] : [];
   });
+  if (scope?.memberOwn) listed.sort((a, b) => Number(b.use === "own") - Number(a.use === "own"));
   return seqFilter([...lent, ...listed], async ({ profile, use }) => !await policyReason(scope, profile, use) && await accepts(profile));
 }
 
@@ -321,7 +322,7 @@ export async function selectMemberRunAccount(app: App, raw: AgentProfile, o: Opt
     throw noMemberAI(reason);
   }
   // Once asked to authorize, the original turn resumes on this member's login even if quota reset meanwhile.
-  const plan = await memberAccountPlan(app, userId, raw, !!waiting, true, o.accountUse);
+  const plan = await memberAccountPlan(app, userId, raw, !!waiting || (o.scope?.memberOwn ? "prefer" : false), true, o.accountUse);
   if (plan.kind === "ready") {
     const choice = selectedMemberAccount(plan.profile);
     if (choice && o.pinned && choice.ownerPressure && !waiting && !o.revising) {
@@ -372,7 +373,7 @@ export async function selectMemberRunAccount(app: App, raw: AgentProfile, o: Opt
   if ((!o.pinned || meanwhile && plan.kind === "login") && (plan.kind === "login" || plan.reason.startsWith("本人额度紧张") || app.config.agents.accountIsolation === "require" || accountPolicy(app, sourceOf(raw)) === "own-or-other")) {
     for (const fallback of o.alternatives ?? []) {
       if (!await backendAvailable(fallback, app.home, app, userId)) continue;
-      const next = await memberAccountPlan(app, userId, fallback);
+      const next = await memberAccountPlan(app, userId, fallback, o.scope?.memberOwn ? "prefer" : false);
       if (next.kind === "ready" && await available(app, next.profile, userId)) {
         await event(plan.reason + "，尝试 " + fallback.id, { account: { profile: raw.id, reason: plan.reason } });
         return next.profile;
@@ -390,7 +391,7 @@ async function afterMemberOrder(app: App, raw: AgentProfile, o: Options) {
     const key = p.id + "|" + (p.model ?? "");
     if (p.id === o.skipShared || tried.has(key) || !await backendAvailable(p, app.home, app, o.userId)) continue;
     tried.add(key);
-    const plan = await memberAccountPlan(app, o.userId, p, false, false);
+    const plan = await memberAccountPlan(app, o.userId, p, o.scope?.memberOwn ? "prefer" : false);
     if (plan.kind === "ready" && !await barred(o.scope, plan.profile) && await available(app, plan.profile, o.userId)) return plan;
   }
 }

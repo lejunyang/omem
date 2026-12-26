@@ -14,7 +14,7 @@ import { resolveRoleProfile } from "../backends/models.ts";
 import { backendAvailable } from "../backends/availability.ts";
 import { NetworkUnavailableError } from "../egress/network-policy.ts";
 import { choosableProfiles, sourceOf, excluded, isModelQuotaMessage, isQuotaMessage, markOutOfQuota, noteFailure, outOfQuotaUntil, pagesAtOnce } from "../backends/capacity.ts";
-import type { RunClass } from "./run-classes.ts";
+import { taskOrigin, type TaskOrigin } from "../ai/categories.ts";
 import { candidateProfiles } from "../backends/choose-ai.ts";
 import { quotaPressure } from "../accounts/quota.ts";
 import { PluginBackendUnavailable, referencedPluginProfiles } from "../backends/catalog.ts";
@@ -262,10 +262,14 @@ export async function quietAfterAll(app: App, runId: string | null, quietBefore:
  * chosen for it, the role's other configured backends, the fallbacks, then the owner's routing
  * candidates. Duplicates and options left out (limit 0, quota spent) are dropped.
  */
-/** `declared`: the class of this turn when the kind does not say it (an unattended turn of a 关注, sessions.ts); a profile's own class stays. */
-export function actorScope(app: App, actor: Actor, kind?: string, declared?: RunClass) {
-  if ("spec" in actor) return policyScope(app, kind ?? "agent", undefined, declared && !actor.spec.class ? { ...actor.spec, class: declared } : actor.spec);
-  return policyScope(app, kind, actor.role, declared ? { class: declared } : undefined);
+/** The caller can distinguish turns with the same kind (for example, an unattended turn of a 关注). */
+export function actorScope(app: App, actor: Actor, kind?: string, origin?: TaskOrigin) {
+  if ("spec" in actor) return policyScope(app, kind ?? "agent", undefined, actor.spec, origin);
+  return policyScope(app, kind, actor.role, undefined, origin);
+}
+
+export function runScope(app: App, actor: Actor, kind: string | undefined, input: Record<string, unknown>) {
+  return actorScope(app, actor, kind, taskOrigin(kind, input));
 }
 
 export async function failoverProfiles(app: App, actor: Actor, first: AgentProfile, own: AgentProfile | undefined, userId: string, scope: PolicyScope | null = actorScope(app, actor) ?? null): Promise<AgentProfile[]> {
