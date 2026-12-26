@@ -81,12 +81,28 @@ describe("主动删除", () => {
     const item = await upsertItem(app, undefined, { title: "拿仓库钥匙", spaceId: space, sourceRefs: [`src:${chat}#L1`], userId: "mei" });
     await run(app.db, "insert into notifications(id, at, title, body, user_id, context) values('n1',?,'小王','仓库的钥匙放在前台第二个抽屉里','mei','{}')", now());
     // What the pages were embedded as names their headings, and a past search says what was asked.
-    for (const p of ["keys", "move"]) await run(app.db, "insert into page_vectors(page_id, space_id, hash, sections, embedding) values(?,?,'h',?,x'00')", `${space}/${p}`, space, JSON.stringify([{ heading: "钥匙在前台第二个抽屉", from: 1, to: 2, key: "k" }]));
+    for (const p of ["keys", "move"]) await run(app.db, "insert into page_vectors(page_id, space_id, hash, sections, embedding) values(?,?,'h',?,?)", `${space}/${p}`, space, JSON.stringify([{ heading: "钥匙在前台第二个抽屉", from: 1, to: 2, key: "k" }]), Buffer.from([0]));
     await run(app.db, "insert into search_uses(run_id, user_id, at, text, cited) values(?,'mei',?,'仓库的钥匙放在前台第二个抽屉里吗',?)", read, now(), JSON.stringify([chat]));
     // Everything but what a change always touches (the time it was changed, and the indexes rebuilt from the rest).
     const TIMES = /^(updated_at|sync_updated_at|checked_at)$/, REBUILT = ["chunks", "change_log", "vector_log", "erasures", "erasure_items", "erasure_held", "audit_events", "ask_vectors", "page_vectors", "page_rowids", "memory_rowids", "page_writes"];
     const snapshot = async () => Object.fromEntries(await seqMap((await all<{ name: string }>(app.db, "select name from sqlite_master where type = 'table' and name not like 'sqlite_%' and name not like '%fts%' order by name"))
-      .filter((t) => !REBUILT.includes(t.name)), async (t) => [t.name, (await all(app.db, `select * from "${t.name}"`)).map((r) => JSON.stringify(Object.fromEntries(Object.entries(r as object).filter(([k]) => !TIMES.test(k))))).sort()]));
+      .filter((t) => !REBUILT.includes(t.name)), async (t) => {
+        let sql = `select * from "${t.name}"`;
+        // 各库建的全文索引和安装记录表按实际列名读取。
+        if (t.name === "chunks_bm25_df") {
+          // 分片由分块编号决定，重建后按词核对各分片合计的文档数。
+          sql = "select term,sum(documents) documents from chunks_bm25_df group by term";
+        } else if (t.name === "chunks_bm25_stats") {
+          sql = "select count(*) shards,sum(documents) documents,sum(total_length) total_length from chunks_bm25_stats";
+        } else if (t.name.endsWith("_text") || t.name.includes("_bm25") || t.name === "text_index_state" || t.name.startsWith("omem_")) {
+          const columns = await all<{ name: string }>(app.db, `select name from pragma_table_info('${t.name}')`);
+          // 重建分块会分配新编号。按材料和段序逐项核对索引的归属和内容。
+          const chunk = ["chunks_text", "chunks_bm25", "chunks_bm25_terms"].includes(t.name);
+          const fields = columns.map(c => chunk && c.name === "id" ? "c.source_id,c.ord" : `t."${c.name}"`);
+          sql = `select ${fields.join(",")} from "${t.name}" t${chunk ? " left join chunks c on c.id=t.id" : ""}`;
+        }
+        return [t.name, (await all(app.db, sql)).map((r) => JSON.stringify(Object.fromEntries(Object.entries(r as object).filter(([k]) => !TIMES.test(k))))).sort()];
+      }));
     const pages = () => seqMap(["keys", "move"], async (p) => { const { meta, body } = await readPage(app, space, p); return { meta: { ...meta, updated: null }, body }; });
     // What search has of them, by its own index.
     const indexed = () => seqMap(["chunk", "memory", "page"] as const, async (kind) => (await (await textIndex(app)).query(kind, { terms: terms("仓库钥匙"), spaces: [space], limit: 20 })).map((m) => ("text" in m.data ? m.data.text : m.id)).sort());
