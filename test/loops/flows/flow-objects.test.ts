@@ -26,7 +26,7 @@ import { flowsModule } from "../../../src/loops/flows/module.ts";
 import { syncModules } from "../../../src/kernel/modules/host.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import github, { pullRequestMatch } from "../../../plugins/github/server.ts";
-import { moving, testApp } from "../../helpers.ts";
+import { moving, rested, testApp } from "../../helpers.ts";
 
 let app: App;
 const servers: FastifyInstance[] = [];
@@ -72,7 +72,7 @@ afterEach(async () => {
   forgetPlugin("objectprobe");
   undoProvider();
   setAuthFetchForTests(null);
-  await new Promise((resolve) => setImmediate(resolve));
+  await rested();
   app.db.close();
   closeVault(app.home);
   rmSync(app.home, { recursive: true, force: true });

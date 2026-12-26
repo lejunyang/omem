@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { App } from "../../../../../src/core/app.ts";
 import { run } from "../../../../../src/core/db.ts";
+import { createRun, getRun } from "../../../../../src/kernel/agent/run/runs.ts";
+import * as liveCot from "../../../../../src/adapters/channels/lark/cards/lark-cot.ts";
+import { testApp, rested } from "../../../../helpers.ts";
 
 type Request = { method: string; url: string; data?: any; params?: any };
 type Event = { event_type: string; content: string };
@@ -47,6 +50,7 @@ function expectClosed() {
 }
 const logs = () => [...info.mock.calls, ...warn.mock.calls].map(([line]) => JSON.parse(String(line).split("lark-cot ")[1]));
 
+const sdk = { request: async (r: Request) => { requests.push(structuredClone(r)); return respond(r); } };
 beforeEach(async () => {
   vi.useFakeTimers();
   vi.resetModules();
@@ -55,7 +59,7 @@ beforeEach(async () => {
   requests = [];
   respond = async (r) => accepted(r);
   cot = await import("../../../../../src/adapters/channels/lark/cards/lark-cot.ts");
-  cot.setCotSdk({ request: async (r) => { requests.push(structuredClone(r)); return respond(r); } });
+  cot.setCotSdk(sdk);
 });
 afterEach(() => {
   cot.setCotSdk(null);
@@ -211,8 +215,9 @@ it("recognizes business-response content limits and logs cleanup failures separa
 });
 
 it("recalls a broken bubble without reporting task failure or cooling down the next turn", async () => {
-  const { testApp } = await import("../../../../helpers.ts");
-  const { createRun, getRun } = await import("../../../../../src/kernel/agent/run/runs.ts");
+  // 真库用例让气泡、run 和 testApp 共用 resetModules 之前登记的数据库引擎。
+  cot = liveCot;
+  cot.setCotSdk(sdk);
   const real = await testApp();
   const r = await createRun(real, { userId: "owner", kind: "agent", title: "处理消息", input: {} });
   await run(real.db, "update runs set status='running' where id=?", r.id);
@@ -222,10 +227,13 @@ it("recalls a broken bubble without reporting task failure or cooling down the n
   };
   await cot.startCot(real, r.id, { chatId: "oc_test", title: "处理消息" });
   await vi.advanceTimersByTimeAsync(300);
+  await rested();
   expect(requests.some((req) => req.method === "DELETE" && req.url.endsWith("/messages/om_test"))).toBe(true);
   expect(requests.some((req) => req.url.includes("/complete/"))).toBe(false);
   expect(await getRun(real, r.id)).toMatchObject({ status: "running", error: null, output: { thinkingDelivery: { status: "failed", reason: "timeout" } } });
-  expect(await cot.startCot(real, "next", { chatId: "oc_test" })).toBe(true);
+  const next = r.id + "-next";
+  expect(await cot.startCot(real, next, { chatId: "oc_test" })).toBe(true);
+  await cot.endCot(real, next, { ok: true, quiet: true });
   real.db.close();
 });
 
