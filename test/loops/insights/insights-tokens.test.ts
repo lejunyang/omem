@@ -100,6 +100,18 @@ it("块筛选只看一部分，总筛选按后端、模型和谁发起的收窄�
   expect(opened.dims.find(d => d.key === "origin")!.rows.map(r => r.label).sort()).toEqual(["本人或成员发起", "没记下", "访客和有人找你"]);
 });
 
+it("切换分项再切回来，平均值和明细始终取同一批运行", async () => {
+  const app = await setup();
+  const cached = { tokens: { part: "cached" } };
+  expect(value(await tokens(app, {}, cached.tokens), "tokens:average")).toBe(80);
+  expect(value(await tokens(app), "tokens:average")).toBe(616);
+  const detail = await insightBreakdown(app, "owner", filters, "tokens:average", { params: cached });
+  expect(detail).toMatchObject({ value: 80, total: 1, records: [{ id: "r1", value: 80 }] });
+  expect(await insightRecords(app, "owner", filters, "tokens:average", 0, cached)).toMatchObject({ total: 1, records: [{ id: "r1", value: 80 }] });
+  await expect(insightRecords(app, "owner", filters, "tokens:top:r2", 0, cached)).rejects.toThrow("没有这项统计的明细");
+  expect((await insightRecords(app, "owner", filters, "tokens:average")).total).toBe(6);
+});
+
 it("主动与后台按触发方式和场景分，跟进巡检和整理都是后台", () => {
   const row = (o: Partial<RunRow>) => ({ kind: "ask", via: null, trigger_by: null, quiet: 0, spec: null, roles: null, ...o }) as RunRow;
   expect(originOf(row({ via: "chat", trigger_by: "user:owner" }))).toBe("self");
@@ -123,6 +135,9 @@ it("成员只看到自己的运行和 token，别人的最耗运行打不开", a
   expect(JSON.stringify(s)).not.toMatch(/"r[1-79]"|runs\/r[1-79]/);
   await expect(() => insightRecords(a, "member-a", filters, "tokens:top:r4")).rejects.toThrow(/没有这项统计/);
   expect((await insights(a, "member-a", filters, { sections: ["tokens"] })).options.backends!.map(b => b.value)).toEqual(["codex-cli"]);
+  const byPerson = { tokens: { by: "person" } };
+  expect(await tokens(a, {}, byPerson.tokens, "member-a")).toEqual(s);
+  await expect(insightRecords(a, "member-a", filters, "tokens:person:user:member-a:runs", 0, byPerson)).rejects.toThrow("没有这项统计的明细");
 });
 
 it("没有运行报 token 时说清楚哪些后端不报，不用零冒充", async () => {

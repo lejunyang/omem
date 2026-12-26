@@ -42,11 +42,15 @@ function groupOf(list: InsightEntry<Ctx>[], e: InsightEntry<Ctx>): string {
   return anchor && anchor !== e ? groupOf(list, anchor) : "more";
 }
 const PAGE_GROUPS = [...GROUPS.slice(0, -1), { id: "more", title: "其他" }, GROUPS.at(-1)!];
+function sectionFilters(e: InsightEntry<Ctx>, owner: boolean) {
+  const filters = META[e.id]?.filters ?? e.filters;
+  return owner ? filters : filters?.map(f => f.key === "by" ? { ...f, choices: f.choices.filter(x => x.value !== "person") } : f).filter(f => f.choices.length);
+}
 /** The sections as the page lists them: by group, in order within each; and their own filters. */
 function sectionIndex(list: InsightEntry<Ctx>[], owner: boolean): SectionInfo[] {
   const info = list.map((e): SectionInfo => {
     const meta = META[e.id];
-    const filters = (meta?.filters ?? e.filters)?.map(f => f.key === "by" && !owner ? { ...f, choices: f.choices.filter(x => x.value !== "person") } : f);
+    const filters = sectionFilters(e, owner);
     return { id: e.id, title: meta?.title ?? e.title ?? e.id, description: meta?.description ?? e.description ?? "", group: groupOf(list, e),
       ...(filters?.length ? { filters } : {}), ...(meta?.optional ? { optional: true } : {}), ...(e.off ? { off: e.off } : {}) };
   });
@@ -59,7 +63,8 @@ function sectionIndex(list: InsightEntry<Ctx>[], owner: boolean): SectionInfo[] 
  * before, when comparing, read only once a section needs it), the sections built so far (by their own
  * filters), and the records behind every number they made.
  */
-type Entry = { at: number; input: Filters; f: Normal; c: Ctx; prev?: Ctx | null; built: Map<string, Section>; options?: ReportOptions; full?: Report; runs?: Map<string, RunRow> };
+type Counted = { section: Section; records: Ctx["records"] };
+type Entry = { at: number; input: Filters; f: Normal; c: Ctx; prev?: Ctx | null; built: Map<string, Counted>; options?: ReportOptions; full?: Report; runs?: Map<string, RunRow> };
 const cache = new WeakMap<App, Map<string, Entry>>();
 export function clearInsightsCache(app: App) { cache.delete(app); clearIdleReport(app); }
 const LIFE = 180_000;
@@ -90,17 +95,20 @@ const judgesText = (s: Section) => s.judges?.length ? `由 ${s.judges.join("、"
 /** Numbers with no earlier self: running totals, the weeks of a period, single runs. */
 const NO_PREVIOUS = /^(knowledge:(lessons|pages|read|unopenedPages|idleMemories)$|distill:waitingForUse$|usage:week:|tokens:top:|yield:pace:)/;
 /** A section built once per entry and its own filters: compared with the period before when asked. */
-async function built(app: App, e: Entry, list: InsightEntry<Ctx>[], id: string, given: Record<string, string> | undefined): Promise<Section> {
+async function built(app: App, e: Entry, list: InsightEntry<Ctx>[], id: string, given: Record<string, string> | undefined): Promise<Counted> {
   const entry = list.find(x => x.id === id);
   if (!entry) throw new HttpError(404, "没有这一块");
-  const params = paramsOf(META[id]?.filters ?? entry.filters, given);
+  const filters = sectionFilters(entry, e.c.owner);
+  const params = paramsOf(filters, given);
   // The owner changes the pages' sources on the page itself: a reload must show it.
   const key = `${id}?${new URLSearchParams(params)}${id === "distill" ? JSON.stringify(await pageSources(app)) : ""}`;
   const hit = e.built.get(key);
   if (hit) return hit;
+  // 同一指标在不同筛选下可能对应不同记录。每组筛选单独存明细，仍共用期间的运行和用量。
+  const c = filters?.length ? { ...e.c, records: new Map<string, RecordRef[]>() } : e.c;
   let s: Section;
   try {
-    s = await entry.build(e.c, params);
+    s = await entry.build(c, params);
     if (e.f.compare && !s.off) {
       e.prev ??= { ...await context(app, e.c.viewer, normalizeFilters(app, { ...e.input, ...previousPeriod(e.f) })), current: e.c };
       const previous = await entry.build(e.prev, params);
@@ -116,8 +124,9 @@ async function built(app: App, e: Entry, list: InsightEntry<Ctx>[], id: string, 
     // No SQL, paths or stored material in public errors.
     s = { ...section(id), title: META[id]?.title ?? entry.title ?? id, description: META[id]?.description ?? entry.description ?? "这部分暂时无法读取。", error: "这部分暂时无法读取，请稍后重试。" };
   }
-  e.built.set(key, s);
-  return s;
+  const counted = { section: s, records: c.records };
+  e.built.set(key, counted);
+  return counted;
 }
 const optionsOf = async (e: Entry) => e.options ??= await filterChoices(e.c);
 const head = (app: App, e: Entry) => ({ from: e.f.from, to: e.f.to, timezone: app.config.timezone, owner: e.c.owner, scenes, sceneTable });
@@ -134,7 +143,7 @@ export async function insights(app: App, viewer: string, input: Filters = {}, op
   if (plain && e.full) return e.full;
   const wanted = opts.sections ? new Set(opts.sections) : null;
   const order = sectionIndex(list, e.c.owner).map(s => s.id);
-  const sections = await seqMap(order.filter(id => !wanted || wanted.has(id)), id => built(app, e, list, id, opts.params?.[id]));
+  const sections = await seqMap(order.filter(id => !wanted || wanted.has(id)), async id => (await built(app, e, list, id, opts.params?.[id])).section);
   const report: Report = { ...head(app, e), generatedAt: new Date().toISOString(), options: await optionsOf(e),
     sections: wanted ? sections : list.map(x => sections.find(s => s.id === x.id)!).filter(s => s.off || !s.empty || s.id !== "study" && (s.id !== "flows" || s.notes.length > 0)) };
   if (plain) e.full = report;
@@ -147,7 +156,7 @@ export async function insightsOverview(app: App, viewer: string, input: Filters 
   const e = await entryFor(app, viewer, input);
   const list = await entries(e.c);
   const keys = await seqFlatMap(KEYS, async ([id, key]) => {
-    const m = (await built(app, e, list, id, undefined)).metrics.find(x => x.key === key);
+    const m = (await built(app, e, list, id, undefined)).section.metrics.find(x => x.key === key);
     return m && m.value !== null ? [m] : [];
   });
   return { ...head(app, e), generatedAt: new Date().toISOString(), options: await optionsOf(e), groups: PAGE_GROUPS.map(g => ({ id: g.id, title: g.title })), index: sectionIndex(list, e.c.owner), keys };
@@ -158,12 +167,13 @@ async function owning(app: App, viewer: string, input: Filters, metricKey: strin
   const id = metricKey.slice(0, metricKey.indexOf(":"));
   const list = await entries(e.c);
   if (!list.some(x => x.id === id)) throw new HttpError(404, "没有这项统计的明细");
-  const s = await built(app, e, list, id, params?.[id]);
-  return { e, s, list, id };
+  const { section: s, records: details } = await built(app, e, list, id, params?.[id]);
+  const records = details.get(metricKey);
+  if (s.error || !records) throw new HttpError(404, "没有这项统计的明细");
+  return { e, s, list, id, records };
 }
 export async function insightRecords(app: App, viewer: string, input: Filters, metricKey: string, offset = 0, params?: SectionParams) {
-  const records = (await owning(app, viewer, input, metricKey, params)).e.c.records.get(metricKey);
-  if (!records) throw new HttpError(404, "没有这项统计的明细");
+  const { records } = await owning(app, viewer, input, metricKey, params);
   offset = Math.max(0, Math.floor(offset) || 0);
   return { records: records.slice(offset, offset + 100), total: records.length };
 }
@@ -191,9 +201,7 @@ const BREAKDOWN_TOP = 8, BREAKDOWN_PAGE = 100;
  * someone asked is never shown.
  */
 export async function insightBreakdown(app: App, viewer: string, input: Filters, metricKey: string, opts: { picks?: string[]; q?: string; offset?: number; params?: SectionParams } = {}): Promise<Breakdown> {
-  const { e, s, list, id } = await owning(app, viewer, input, metricKey, opts.params);
-  const records = e.c.records.get(metricKey);
-  if (!records) throw new HttpError(404, "没有这项统计的明细");
+  const { e, s, list, id, records } = await owning(app, viewer, input, metricKey, opts.params);
   const m = [...s.metrics, ...s.charts.flatMap(c => c.points ?? [])].find(x => x.key === metricKey);
   const runs = e.runs ??= new Map(e.c.runs.map(r => [r.id, r]));
   // The run behind each record: named, linked, or the record is the run itself.
@@ -242,9 +250,8 @@ export async function insightBreakdown(app: App, viewer: string, input: Filters,
   if (previous === undefined && m && !/^(knowledge:(lessons|pages|read|unopenedPages|idleMemories)|distill:waitingForUse$|usage:(week|day):|tokens:top:|yield:pace:store)/.test(metricKey) && !/:\d{4}-\d{2}-\d{2}/.test(metricKey)) {
     try {
       const before = await entryFor(app, viewer, { ...e.input, ...previousPeriod(e.f) });
-      const p = (await built(app, before, list, id, opts.params?.[id])).metrics.find(x => x.key === metricKey);
-      const judged = async (x: Entry) => id === "quality" ? await built(app, x, list, "quality", undefined) : undefined;
-      if (p && (!metricKey.startsWith("quality:reply:") || sameJudges(await judged(e), await judged(before)))) previous = p.value;
+      const { section: prior } = await built(app, before, list, id, opts.params?.[id]);
+      if (!metricKey.startsWith("quality:reply:") || sameJudges(s, prior)) previous = prior.metrics.find(x => x.key === metricKey)?.value;
     } catch { /* the period before may fall outside what can be counted */ }
   }
   return {
