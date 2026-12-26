@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { testApp } from "../../../helpers.ts";
+import { rested, advanceAndWait, testApp } from "../../../helpers.ts";
 import { all, one, run, dbLater, dbBegun } from "../../../../src/core/db.ts";
 import { createRun, runUser, addRunEvent, flushRunText } from "../../../../src/kernel/agent/run/runs.ts";
 import { runAcp } from "../../../../src/kernel/agent/acp/run-acp.ts";
@@ -100,7 +100,7 @@ it("records tool, sandbox, command, backend and run failures, retaining original
 it("health windows emit samples and alert transitions once", async () => {
   const seen = subscribe(); vi.useFakeTimers();
   const stop = await startHealth(app); undo.push(stop);
-  await vi.advanceTimersByTimeAsync(5 * 60_000);
+  await advanceAndWait(...Array<number>(5).fill(60_000));
   await applyVerdicts(app, [{ kind: "loop", bad: true, title: "卡顿", body: "卡顿持续" }], 1);
   await applyVerdicts(app, [{ kind: "loop", bad: true, title: "卡顿", body: "卡顿持续" }], 1);
   await applyVerdicts(app, [{ kind: "loop", bad: false, title: "卡顿", body: "" }], 1);
@@ -121,7 +121,7 @@ it("records failed search stages, worker phases and synchronous or async schedul
     await run(app.db, "insert into schedules(id,kind,cron,enabled,last_run_at) values(?,?,?,1,?)", kind, kind, "0 12 * * *", "2026-12-04T12:00:00Z");
   }
   expect(await catchUpSchedules(app, new Date("2026-12-05T12:40:00Z"))).toHaveLength(2);
-  await Promise.resolve(); await Promise.resolve();
+  await rested();
   expect(await all(app.db, "select id from incidents where area='scheduler'")).toHaveLength(2);
 });
 it("a subscription paused after six failures records one incident", async () => {

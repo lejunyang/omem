@@ -17,7 +17,7 @@ import { createSpace, getSpace, updateSpace } from "../../../../src/core/spaces.
 import { managedSlot } from "../../../../src/loops/coding/branch/workspaces.ts";
 import { search } from "../../../../src/context/search/search.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
-import { testApp } from "../../../helpers.ts";
+import { testApp, until } from "../../../helpers.ts";
 
 const app = await testApp();
 afterAll(() => app.db.close());
@@ -109,6 +109,7 @@ describe("branches of a repository space", () => {
     await sweepWorktreeSpaces(app);
     expect((await branchIndexes(app, "shop-api")).map((s) => s.settings.branch)).toEqual(["feature/refund"]);
     // Never merged: its copies are gone, ids and all.
+    await until(async () => !(await sourceAt(moved.space, "refund.ts")));
     await expect(() => getSource(app, oldId)).rejects.toThrow(/材料不存在/);
   });
 
@@ -152,7 +153,7 @@ describe("branches of a repository space", () => {
     await merge("tmp/gone", ["gone.ts"]);
     git("branch", "-q", "-D", "tmp/gone");
     await sweepWorktreeSpaces(app);
-    await new Promise((r) => setTimeout(r, 50));
+    await until(async () => !(await sourceAt(gone.space, "gone.ts")));
     expect(await getSource(app, copy.id)).toMatchObject({ spaceId: "shop-api", uri: "gone.ts" });
     expect((await branchIndexes(app, "shop-api")).map((s) => s.settings.branch).sort()).toEqual(["feature/refund", "tmp/merged"]);
   });
