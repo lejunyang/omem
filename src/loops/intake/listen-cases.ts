@@ -4,7 +4,7 @@ import { all, one } from "../../core/db.ts";
 import { accessibleSpaces, personalSpaceId } from "../../core/users.ts";
 import { can, isOwner } from "../../kernel/identity/permissions.ts";
 import { readableSourceIds, sourceVisible } from "../../kernel/identity/visibility.ts";
-import { truncate } from "../../core/util.ts";
+import { json, truncate } from "../../core/util.ts";
 import type { ListenContext } from "./listen.ts";
 
 /**
@@ -87,6 +87,15 @@ export async function playbookOf(app: App, c: BookContext, max = 4000, opts: { d
 }
 
 export { NOT_MEETING };
+
+/** 案例可能合了几条消息。按完整编号找，回看历史时还要认出同一条答复生成的旧案例。 */
+export async function casesForMessage(app: App, contextId: string, messageId: string, answerCaseId?: string) {
+  const rows = await all<{ id: string; message_ids: string }>(app.db,
+    "select id, message_ids from reply_samples where context_id = ? and (id = ? or instr(message_ids, ?) > 0) order by created_at desc",
+    contextId, answerCaseId ?? null, JSON.stringify(messageId));
+  return rows.map(row => ({ id: row.id, messageIds: json<string[]>(row.message_ids, []) }))
+    .filter(row => row.id === answerCaseId || row.messageIds.includes(messageId));
+}
 
 export type CaseLite = {
   id: string; context_id: string | null; chat_id: string; chat_kind: string; chat_name: string; settled_at: string | null; asker_id: string | null; asker_name: string; ask: string;

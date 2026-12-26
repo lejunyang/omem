@@ -243,6 +243,27 @@ describe("「关注」", () => {
 
 
 describe("learning a 关注 from history", () => {
+  it("编号互为前缀的问题各记一条案例，巡检也不会把后来的回复记到另一条上", async () => {
+    const app = await testApp();
+    const { collectOwnerReplies, learnFromHistory } = await import("../../../src/loops/intake/listen-coach.ts");
+    const c = await saveContext(app, { userId: "owner", kind: "place", name: "项目 A", chats: ["oc_ops"], knobs: { reply: "none" } });
+    const at = Date.now() - 1000;
+    const pair = async (id: string) => {
+      await run(app.db, "insert into lark_messages(message_id,chat_id,sender_kind,content,create_ms) values(?,'oc_ops','user',?,?)", id, id, at);
+      await run(app.db, "insert into lark_messages(message_id,chat_id,sender_kind,content,create_ms,parent_id) values(?,'oc_ops','owner',?,?,?)", `reply_${id}`, `答 ${id}`, at + id.length, id);
+    };
+    const learn = () => learnFromHistory(app, c.id, { chats: c.chats, days: 1 });
+    await pair("om_123");
+    expect((await learn()).added).toBe(1);
+    await pair("om_12");
+    expect((await learn()).added).toBe(1);
+    await pair("om_1");
+    expect(await collectOwnerReplies(app)).toBe(1);
+    expect((await learn()).added).toBe(0);
+    expect(await all(app.db, "select ask, owner_reply from reply_samples where context_id = ? order by ask", c.id))
+      .toEqual(["om_1", "om_12", "om_123"].map(ask => ({ ask, owner_reply: `答 ${ask}` })));
+  });
+
   it("turns the owner's past answers in closed groups into cases, quoted or not, once, and queues the coach", async () => {
     const app = await testApp();
     const { learnFromHistory } = await import("../../../src/loops/intake/listen-coach.ts");

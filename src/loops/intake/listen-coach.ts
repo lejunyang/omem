@@ -9,7 +9,7 @@ import { hostAccount, requireHostAccount, requireHostRun } from "../../kernel/id
 import { runReadScope, runUser } from "../../kernel/identity/run-subjects.ts";
 import { createRun, type RunContext, runsInLane } from "../../kernel/agent/run/runs.ts";
 import { writeWorkFile } from "../../context/sources/work.ts";
-import { casesText, demoLessonsDir, demoLessonsOf, playbookOf, playbookPath, type CaseLite } from "./listen-cases.ts";
+import { casesForMessage, casesText, demoLessonsDir, demoLessonsOf, playbookOf, playbookPath, type CaseLite } from "./listen-cases.ts";
 import { defaultContext, getContext, listContexts, requireContext, saveContext, type ListenContext } from "./listen.ts";
 import { briefText } from "./watch-trial.ts";
 import { declinedStandards, proposeStandard, tighterScenes } from "./watch-standard.ts";
@@ -234,7 +234,7 @@ export async function learnFromHistory(app: App, contextId: string, opts: { chat
         : await one<Asked>(app.db, "select message_id, sender_name, sender_kind, content from lark_messages where chat_id = ? and create_ms < ? and create_ms > ? and sender_kind = 'user' and trim(content) != '' order by create_ms desc limit 1", chatId, m.create_ms, m.create_ms - 2 * 3600_000);
       if (!asked) continue;
       const id = await ownCaseId(app, m.message_id, c.id);
-      if (await one(app.db, "select 1 from reply_samples where id = ? or (context_id = ? and instr(message_ids, ?) > 0)", id, c.id, asked.message_id)) continue;
+      if ((await casesForMessage(app, c.id, asked.message_id, id)).length) continue;
       const at = new Date(m.create_ms).toISOString();
       await run(
         app.db,
@@ -268,7 +268,7 @@ export async function collectOwnerReplies(app: App) {
       latest = Math.max(latest, m.create_ms);
       const asked = await one<{ sender_name: string; sender_kind: string; content: string }>(app.db, "select sender_name, sender_kind, content from lark_messages where message_id = ?", m.parent_id!);
       if (!asked || asked.sender_kind === "owner" || asked.sender_kind === "app") continue;
-      const existing = await one<{ id: string }>(app.db, "select id from reply_samples where context_id = ? and instr(message_ids, ?) > 0", c.id, m.parent_id!);
+      const [existing] = await casesForMessage(app, c.id, m.parent_id!);
       if (existing) {
         await run(app.db, "update reply_samples set owner_reply = coalesce(owner_reply, ?), owner_reply_at = coalesce(owner_reply_at, ?) where id = ?", truncate(m.content, 800), new Date(m.create_ms).toISOString(), existing.id);
         continue;
