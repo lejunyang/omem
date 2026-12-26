@@ -2,7 +2,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { App } from "../../../../core/app.ts";
-import { all } from "../../../../core/db.ts";
+import { all, dbLater } from "../../../../core/db.ts";
 import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { runRole } from "../../../../kernel/agent/run/runner.ts";
 import { addRunEvent } from "../../../../kernel/agent/run/runs.ts";
@@ -60,26 +60,26 @@ modes: [read-only]
 const toolsOf = (parts: readonly Part[]) => [...new Set(parts.flatMap(p => PARTS[p].tools))];
 const TITLES: Record<Reads, string> = { wiki: "只看 Wiki", materials: "只看材料", "with-wiki": "材料和 Wiki", "with-memories": "材料和记忆", all: "材料、Wiki 和记忆" };
 /** What was remembered after the question was asked may be its answer. */
-const rememberedLater = (app: App, at: string | undefined) => at ? all<{ id: string }>(app.db, "select id from memories where created_at > ?", at).map(m => m.id) : [];
+const rememberedLater = async (app: App, at: string | undefined) => at ? (await all<{ id: string }>(app.db, "select id from memories where created_at > ?", at)).map(m => m.id) : [];
 
 /** One question of the exam, a run of its own with a fresh session. */
 export async function readerAnswer(app: App, q: Question, o: { spaceId: string; reads: Reads; ai: EvalAI; signal: AbortSignal }): Promise<Omit<Answered, "marked">> {
-  const parts = READS[o.reads], { userId } = hostAccount(app), started = Date.now();
-  const id = childRun(app, { userId }, "eval-arm", `Wiki 考试（${TITLES[o.reads]}）：${q.question}`, o.spaceId, { question: q.id, reads: o.reads, model: o.ai });
+  const parts = READS[o.reads], { userId } = await hostAccount(app), started = Date.now();
+  const id = await childRun(app, { userId }, "eval-arm", `Wiki 考试（${TITLES[o.reads]}）：${q.question}`, o.spaceId, { question: q.id, reads: o.reads, model: o.ai });
   const cwd = mkdtempSync(join(tmpdir(), "omem-exam-"));
   let answer: string | null = null, error: string | undefined;
   try {
     const result = await runRole(app, {
       role: "assistant", spaceId: o.spaceId, spaces: [o.spaceId], task: `# 考题\n\n${q.question}`, runId: id, cwd, signal: o.signal, userId,
       profileId: o.ai.profile, model: o.ai.model, effort: o.ai.effort, lark: { chats: [] }, shadow: { parentRunId: id }, noExtraMcp: true, fullAccess: false,
-      replay: { view: viewOf(parts, rememberedLater(app, q.at)), tools: toolsOf(parts), roleText: instructions(parts) }, onEvent: e => addRunEvent(app, id, e.type, e),
+      replay: { view: viewOf(parts, await rememberedLater(app, q.at)), tools: toolsOf(parts), roleText: instructions(parts) }, onEvent: e => dbLater(() => addRunEvent(app, id, e.type, e)),
     });
     answer = replyOf(result).trim() || null;
     if (!answer) error = "没有给出回答";
   } catch (e) { error = o.signal.aborted ? "没轮到，时间到了" : (e as Error).message; }
   finally { removeLater(cwd); }
-  finishChild(app, id, error ?? null, { answer });
-  const opened = callList(app, id).filter(c => OPENS[c.name] && !c.isError).map(c => String((c.args as Record<string, unknown> | null)?.[OPENS[c.name]] ?? "").replace(/^src:/, "").replace(/#.*$/, ""));
-  const { usage } = latestUsage(app, id);
+  await finishChild(app, id, error ?? null, { answer });
+  const opened = (await callList(app, id)).filter(c => OPENS[c.name] && !c.isError).map(c => String((c.args as Record<string, unknown> | null)?.[OPENS[c.name]] ?? "").replace(/^src:/, "").replace(/#.*$/, ""));
+  const { usage } = await latestUsage(app, id);
   return { id: q.id, from: q.from, answer, ...(error && { error }), opened: [...new Set(opened)], ms: Date.now() - started, tokens: usage.reported ? { input: usage.input, output: usage.output, cached: usage.cached } : null, runId: id };
 }

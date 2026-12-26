@@ -34,19 +34,19 @@ function directoryStats(data: string, scope: string[], repo: string) {
 
 /** Each wake resumes at the last observed local tip. Git never reads file contents into the prompt. */
 export async function supervisorBranches(app: App, task: LongTask, previous: [string, string][] = []) {
-  const roots = all<{ id: string }>(app.db, `select id from runs where kind='code'
+  const roots = (await all<{ id: string }>(app.db, `select id from runs where kind='code'
     and json_extract(input,'$.longTaskId')=? and json_extract(input,'$.continueFrom') is null
-    order by created_at desc limit 4`, task.id).map(r => r.id);
+    order by created_at desc limit 4`, task.id)).map(r => r.id);
   if (task.sourceKind === "code" && task.sourceId) roots.unshift(task.sourceId);
   const previousHeads = new Map(previous);
   const heads = new Map<string, string>(), sections: string[][] = [];
   for (const root of new Set(roots)) {
     if (sections.length === 4) break;
-    for (const wt of worktreesOf(app, root)) {
+    for (const wt of await worktreesOf(app, root)) {
       if (sections.length >= 4) break;
-      const repo = findSpace(app, wt.space);
+      const repo = await findSpace(app, wt.space);
       if (!wt.commits || !repo?.rootPath || (repo.id !== task.spaceId && repo.parentId !== task.spaceId)
-        || !can(app, task.userId, "space.read", repo.id) || !can(app, task.userId, "code.review.view", repo.id)) continue;
+        || !await can(app, task.userId, "space.read", repo.id) || !await can(app, task.userId, "code.review.view", repo.id)) continue;
       const key = JSON.stringify([root, repo.id, wt.branch]);
       const previousHead = previousHeads.get(key);
       if (previousHead) heads.set(key, previousHead);

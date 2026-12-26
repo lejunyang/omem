@@ -1,3 +1,4 @@
+import { seqFlatMap } from "../../../core/seq.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { closeSync, copyFileSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -111,11 +112,11 @@ const toArtifact = (r: Row): Artifact => ({
 
 /** The delegation a run belongs to (a round, a review of it, a helper of a round), or null. */
 export async function workOf(app: App, runId: string): Promise<string | null> {
-  const r = getRun(app, runId);
+  const r = await getRun(app, runId);
   const { workRootOf } = await import("../../../loops/coding/tasks/code-tasks.ts");
   if (r.kind === "code" || r.kind === "review") return workRootOf(app, runId);
   const helperOf = (r.input as { helperOf?: unknown }).helperOf;
-  return typeof helperOf === "string" ? workRootOf(app, helperOf) : null;
+  return typeof helperOf === "string" ? await workRootOf(app, helperOf) : null;
 }
 
 /** The folder a run's agent and the host's commands for it put artifacts in (`OMEM_ARTIFACTS`). */
@@ -131,12 +132,12 @@ export const evidenceTextSchema = z.string().max(4000).refine(value => value.tri
   .describe("直接提交证据正文（最多 4000 字符）。宿主保存为运行产物。填文本内容，文件路径不适用");
 
 export async function attachText(app: App, runId: string, content: string, meta: Meta): Promise<Artifact> {
-  const workId = await workOf(app, runId), spaceId = getRun(app, runId).spaceId;
+  const workId = await workOf(app, runId), spaceId = (await getRun(app, runId)).spaceId;
   const dir = mkdtempSync(join(artifactInbox(app, runId), ".evidence-"));
   const name = "证据.md", file = join(dir, name);
   try {
     writeFileSync(file, content, { mode: 0o600 });
-    const { artifact, skipped } = take(app, runId, workId, spaceId, file, name, meta, true);
+    const { artifact, skipped } = await take(app, runId, workId, spaceId, file, name, meta, true);
     if (!artifact) throw new HttpError(400, `证据没有收下：${skipped}`);
     return artifact;
   } finally {
@@ -149,13 +150,13 @@ export async function attachText(app: App, runId: string, content: string, meta:
  * artifact of the run, under the same limits as a file in the inbox. `name` is reduced to a file name.
  */
 export async function attachBytes(app: App, runId: string, data: Uint8Array, name: string, meta: Meta): Promise<Artifact> {
-  const workId = await workOf(app, runId), spaceId = getRun(app, runId).spaceId;
+  const workId = await workOf(app, runId), spaceId = (await getRun(app, runId)).spaceId;
   const clean = basename(name.replace(/\\/g, "/")).replace(/[\u0000-\u001f<>:"|?*]/g, "_").replace(/^\.+/, "").slice(0, 120) || "file.bin";
   const dir = mkdtempSync(join(artifactInbox(app, runId), ".bytes-"));
   const file = join(dir, clean);
   try {
     writeFileSync(file, data, { mode: 0o600 });
-    const { artifact, skipped } = take(app, runId, workId, spaceId, file, clean, meta, true);
+    const { artifact, skipped } = await take(app, runId, workId, spaceId, file, clean, meta, true);
     if (!artifact) throw new HttpError(400, `没有存下：${skipped}`);
     return artifact;
   } finally {
@@ -164,8 +165,8 @@ export async function attachBytes(app: App, runId: string, data: Uint8Array, nam
 }
 
 /** Bytes a delegation (or a run outside one) already keeps. */
-const used = (app: App, runId: string, workId: string | null) =>
-  one<{ n: number }>(app.db, workId ? "select coalesce(sum(size), 0) n from run_artifacts where work_id = ?" : "select coalesce(sum(size), 0) n from run_artifacts where run_id = ? and work_id is null", workId ?? runId)!.n;
+const used = async (app: App, runId: string, workId: string | null) =>
+  (await one<{ n: number }>(app.db, workId ? "select coalesce(sum(size), 0) n from run_artifacts where work_id = ?" : "select coalesce(sum(size), 0) n from run_artifacts where run_id = ? and work_id is null", workId ?? runId))!.n;
 
 /** Bound the report and reject hard links from the workspace before copying or moving it. */
 function pageSize(dir: string): number | string {
@@ -193,14 +194,14 @@ function pageSize(dir: string): number | string {
  * otherwise copied (a file in the workspace stays where it is). Returns null and a reason when it
  * is too big or the delegation is full.
  */
-function take(app: App, runId: string, workId: string | null, spaceId: string | null, from: string, name: string, meta: Meta, move: boolean): { artifact: Artifact | null; skipped?: string } {
+async function take(app: App, runId: string, workId: string | null, spaceId: string | null, from: string, name: string, meta: Meta, move: boolean): Promise<{ artifact: Artifact | null; skipped?: string }> {
   const st = lstatSync(from);
   const page = st.isDirectory();
   if (!page && (!st.isFile() || st.nlink !== 1)) return { artifact: null, skipped: `${name}：只收取独立的普通文件` };
   const size = page ? pageSize(from) : st.size;
   if (typeof size === "string") return { artifact: null, skipped: `${name}：${size}` };
   if (size > (page ? MAX_WORK / 4 : MAX_FILE)) return { artifact: null, skipped: `${name}：${Math.round(size / MB)} MB，超过上限` };
-  if (used(app, runId, workId) + size > MAX_WORK) return { artifact: null, skipped: `${name}：这次交办的产物已到 ${MAX_WORK / MB} MB 上限` };
+  if (await used(app, runId, workId) + size > MAX_WORK) return { artifact: null, skipped: `${name}：这次交办的产物已到 ${MAX_WORK / MB} MB 上限` };
   const id = newId("af");
   // A file without a known extension (a content-addressed store keeps hashes) is named by what it holds.
   const sniffed = page || kindOf(basename(from)) !== "file" ? null : sniff(from);
@@ -212,7 +213,7 @@ function take(app: App, runId: string, workId: string | null, spaceId: string | 
   // The same file handed in again (a screenshot that did not change, a recording copied twice) is
   // a link to the one already kept: rows stay apart, the bytes are stored once.
   const sha = page ? null : hashFile(from);
-  const matches = sha ? all<HashedArtifact>(app.db, "select id, entry, sha from run_artifacts where sha = ?", sha) : [];
+  const matches = sha ? await all<HashedArtifact>(app.db, "select id, entry, sha from run_artifacts where sha = ?", sha) : [];
   const same = matches[0];
   let linked = false;
   if (same) {
@@ -252,7 +253,7 @@ function take(app: App, runId: string, workId: string | null, spaceId: string | 
     id, key: randomBytes(18).toString("base64url"), run_id: runId, work_id: workId, space_id: spaceId, task: meta.task ?? null, req: meta.req ?? null,
     name, caption: (meta.caption ?? "").slice(0, 500), kind, mime: page ? "text/html; charset=utf-8" : mimeOf(entry), size, entry, source: meta.source, created_by: meta.by, created_at: now(),
   };
-  run(app.db, `insert into run_artifacts (id, key, run_id, work_id, space_id, task, req, name, caption, kind, mime, size, entry, source, created_by, created_at, sha)
+  await run(app.db, `insert into run_artifacts (id, key, run_id, work_id, space_id, task, req, name, caption, kind, mime, size, entry, source, created_by, created_at, sha)
     values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, row.id, row.key, row.run_id, row.work_id, row.space_id, row.task, row.req, row.name, row.caption, row.kind, row.mime, row.size, row.entry, row.source, row.created_by, row.created_at, sha);
   return { artifact: toArtifact(row) };
 }
@@ -300,12 +301,12 @@ function taskFolder(rel: string): { task: number | null; rest: string } {
  */
 async function takeFolder(app: App, runId: string, dir: string, meta: Meta & { fallback?: number | null }, move: boolean, prefix = ""): Promise<{ made: Artifact[]; skipped: string[] }> {
   const workId = await workOf(app, runId);
-  const spaceId = getRun(app, runId).spaceId;
+  const spaceId = (await getRun(app, runId)).spaceId;
   const made: Artifact[] = [];
   const skipped: string[] = [];
   const isTask = await taskCheck(app, workId);
   let count = 0;
-  const walk = (d: string, rel: string) => {
+  const walk = async (d: string, rel: string) => {
     for (const name of readdirSync(d).sort()) {
       if (name.startsWith(".")) continue;
       const full = join(d, name);
@@ -313,7 +314,7 @@ async function takeFolder(app: App, runId: string, dir: string, meta: Meta & { f
       if (st.isSymbolicLink()) continue;
       const path = rel ? `${rel}/${name}` : name;
       if (st.isDirectory() && !existsSync(join(full, "index.html"))) {
-        walk(full, path);
+        await walk(full, path);
         continue;
       }
       if (!st.isDirectory() && !st.isFile()) continue;
@@ -324,12 +325,12 @@ async function takeFolder(app: App, runId: string, dir: string, meta: Meta & { f
       const folder = taskFolder(path);
       const named = folder.task !== null && isTask(folder.task);
       const task = meta.task != null ? meta.task : named ? folder.task : meta.fallback != null && isTask(meta.fallback) ? meta.fallback : null;
-      const r = take(app, runId, workId, spaceId, full, `${prefix ? `${prefix}/` : ""}${named ? folder.rest : path}`, { ...meta, task }, move);
+      const r = await take(app, runId, workId, spaceId, full, `${prefix ? `${prefix}/` : ""}${named ? folder.rest : path}`, { ...meta, task }, move);
       if (r.artifact) made.push(r.artifact);
       if (r.skipped) skipped.push(r.skipped);
     }
   };
-  walk(dir, "");
+  await walk(dir, "");
   return { made, skipped };
 }
 
@@ -337,8 +338,8 @@ async function takeFolder(app: App, runId: string, dir: string, meta: Meta & { f
 async function taskCheck(app: App, workId: string | null): Promise<(seq: number) => boolean> {
   if (!workId) return () => false;
   const { isTaskWork, listTasks } = await import("../../../loops/coding/tasks/code-tasks.ts");
-  if (!isTaskWork(app, workId)) return () => false;
-  const seqs = new Set(listTasks(app, workId).map((t) => t.seq));
+  if (!await isTaskWork(app, workId)) return () => false;
+  const seqs = new Set((await listTasks(app, workId)).map((t) => t.seq));
   return (seq) => seqs.has(seq);
 }
 
@@ -383,7 +384,7 @@ export async function attachPath(app: App, runId: string, path: string, roots: s
     const workId = await workOf(app, runId);
     const tasks = await taskCheck(app, workId);
     if (meta.task != null && !tasks(meta.task)) throw new HttpError(400, `T${meta.task} 不是这次交办的修改项`);
-    const r = take(app, runId, workId, getRun(app, runId).spaceId, found, name, meta, false);
+    const r = await take(app, runId, workId, (await getRun(app, runId)).spaceId, found, name, meta, false);
     return shrinkImages(app, { made: r.artifact ? [r.artifact] : [], skipped: r.skipped ? [r.skipped] : [] });
   }
   if (!st.isDirectory()) throw new HttpError(400, `${path} 不是文件或目录`);
@@ -413,8 +414,8 @@ async function shrinkImages(app: App, r: { made: Artifact[]; skipped: string[] }
     renameSync(out.file, target);
     if (target !== file) rmSync(file, { force: true });
     const size = statSync(target).size;
-    run(app.db, "update run_artifacts set entry = ?, mime = ?, size = ?, sha = ? where id = ?", entry, mimeOf(entry), size, hashFile(target), a.id);
-    made.push(toArtifact(one<Row>(app.db, "select * from run_artifacts where id = ?", a.id)!));
+    await run(app.db, "update run_artifacts set entry = ?, mime = ?, size = ?, sha = ? where id = ?", entry, mimeOf(entry), size, hashFile(target), a.id);
+    made.push(toArtifact((await one<Row>(app.db, "select * from run_artifacts where id = ?", a.id))!));
   }
   return { made, skipped: r.skipped };
 }
@@ -423,14 +424,14 @@ async function shrinkImages(app: App, r: { made: Artifact[]; skipped: string[] }
 export async function listArtifacts(app: App, runId: string): Promise<Artifact[]> {
   const workId = await workOf(app, runId);
   const rows = workId
-    ? all<Row>(app.db, "select * from run_artifacts where work_id = ? order by created_at, id", workId)
-    : all<Row>(app.db, "select * from run_artifacts where run_id = ? order by created_at, id", runId);
+    ? await all<Row>(app.db, "select * from run_artifacts where work_id = ? order by created_at, id", workId)
+    : await all<Row>(app.db, "select * from run_artifacts where run_id = ? order by created_at, id", runId);
   return rows.map(toArtifact);
 }
 
 /** Artifacts per task of a delegation (counts for the task list). */
-export function artifactCounts(app: App, workId: string): Record<number, number> {
-  const rows = all<{ task: number; n: number }>(app.db, "select task, count(*) n from run_artifacts where work_id = ? and task is not null group by task", workId);
+export async function artifactCounts(app: App, workId: string): Promise<Record<number, number>> {
+  const rows = await all<{ task: number; n: number }>(app.db, "select task, count(*) n from run_artifacts where work_id = ? and task is not null group by task", workId);
   return Object.fromEntries(rows.map((r) => [r.task, r.n]));
 }
 
@@ -438,10 +439,10 @@ export function artifactCounts(app: App, workId: string): Record<number, number>
  * A file of an artifact, by its URL token (`<id>.<key>`) and the path below it: the entry, or a
  * file of a page. Null when the token is wrong or the path leaves the artifact.
  */
-export function artifactFile(app: App, token: string, path: string): { file: string; mime: string; size: number; artifact: Artifact } | null {
+export async function artifactFile(app: App, token: string, path: string): Promise<{ file: string; mime: string; size: number; artifact: Artifact } | null> {
   const m = /^([a-z0-9]+)\.([\w-]+)$/.exec(token);
   if (!m) return null;
-  const row = one<Row>(app.db, "select * from run_artifacts where id = ?", m[1]);
+  const row = await one<Row>(app.db, "select * from run_artifacts where id = ?", m[1]);
   if (!row || !sameSecret(m[2], row.key)) return null;
   const base = store(app, row.id);
   const rel = path ? path.split("/").map((p) => decodeURIComponent(p)).join("/") : row.entry;
@@ -459,13 +460,13 @@ export function artifactFile(app: App, token: string, path: string): { file: str
 }
 
 /** Deletes the artifacts of a run (or of a whole delegation). */
-export function deleteArtifacts(app: App, opts: { runId?: string; workId?: string; ids?: string[] }) {
+export async function deleteArtifacts(app: App, opts: { runId?: string; workId?: string; ids?: string[] }) {
   const rows = opts.ids
-    ? opts.ids.flatMap((id) => all<{ id: string }>(app.db, "select id from run_artifacts where id = ?", id))
-    : all<{ id: string }>(app.db, opts.workId ? "select id from run_artifacts where work_id = ?" : "select id from run_artifacts where run_id = ?", (opts.workId ?? opts.runId)!);
+    ? await seqFlatMap(opts.ids, (id) => all<{ id: string }>(app.db, "select id from run_artifacts where id = ?", id))
+    : await all<{ id: string }>(app.db, opts.workId ? "select id from run_artifacts where work_id = ?" : "select id from run_artifacts where run_id = ?", (opts.workId ?? opts.runId)!);
   for (const { id } of rows) {
     rmSync(store(app, id), { recursive: true, force: true });
-    run(app.db, "delete from run_artifacts where id = ?", id);
+    await run(app.db, "delete from run_artifacts where id = ?", id);
   }
   return rows.length;
 }
@@ -493,16 +494,16 @@ export function takenText(r: { made: Artifact[]; skipped: string[] }) {
 
 
 /** The screenshots a run handed in, oldest first, at most `max` (the latest ones when there are more). */
-export function runImages(app: App, runIds: string[], max = 4): Artifact[] {
+export async function runImages(app: App, runIds: string[], max = 4): Promise<Artifact[]> {
   if (!runIds.length) return [];
-  const rows = all<Row>(app.db, `select * from run_artifacts where run_id in (${runIds.map(() => "?").join(",")}) and kind = 'image' order by created_at desc, id desc limit ?`, ...runIds, max);
+  const rows = await all<Row>(app.db, `select * from run_artifacts where run_id in (${runIds.map(() => "?").join(",")}) and kind = 'image' order by created_at desc, id desc limit ?`, ...runIds, max);
   return rows.reverse().map(toArtifact);
 }
 
 /** Artifacts by id (those still kept), in the order asked. */
-export function artifactsByIds(app: App, ids: string[]): Artifact[] {
+export async function artifactsByIds(app: App, ids: string[]): Promise<Artifact[]> {
   if (!ids.length) return [];
-  const rows = all<Row>(app.db, `select * from run_artifacts where id in (${ids.map(() => "?").join(",")})`, ...ids);
+  const rows = await all<Row>(app.db, `select * from run_artifacts where id in (${ids.map(() => "?").join(",")})`, ...ids);
   const by = new Map(rows.map((r) => [r.id, toArtifact(r)]));
   return ids.flatMap((id) => by.get(id) ?? []);
 }

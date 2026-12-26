@@ -19,20 +19,20 @@ export type RunFile = { from: "worktree" | "branch" | "repo" | "source"; space: 
  * Only spaces `userId` may read.
  */
 export async function readRunFile(app: App, runId: string, o: { space?: string; path: string }, userId: string): Promise<RunFile> {
-  const r = getRun(app, runId);
+  const r = await getRun(app, runId);
   if (r.kind !== "code") throw new HttpError(400, "只有编码交办有文件");
   const { leavesTree, worktreesOf } = await import("../../../loops/coding/code.ts");
   const root = (r.output as { continueFrom?: string }).continueFrom ?? (r.input as { continueFrom?: string }).continueFrom ?? r.id;
-  const worktrees = worktreesOf(app, root);
-  const input = getRun(app, root).input as { repos?: string[]; readSpaces?: string[]; itemId?: string };
+  const worktrees = await worktreesOf(app, root);
+  const input = (await getRun(app, root)).input as { repos?: string[]; readSpaces?: string[]; itemId?: string };
   const repos = o.space ? [o.space] : [...new Set([...worktrees.map((w) => w.space), ...(input.repos ?? [])])];
-  const allowed = accessibleSpaces(app, userId);
+  const allowed = await accessibleSpaces(app, userId);
   for (const space of repos) {
     if (allowed && !allowed.includes(space)) continue;
     const path = o.path.startsWith(`${space}/`) && !o.space ? o.path.slice(space.length + 1) : o.path;
     const wt = worktrees.find((w) => w.space === space);
-    const appliedTo = (r.output.appliedTo ?? getRun(app, root).output.appliedTo) as { space: string; path: string }[] | undefined;
-    const base = wt && existsSync(wt.path) ? wt.path : appliedTo?.find(t => t.space === space)?.path ?? findSpace(app, space)?.rootPath;
+    const appliedTo = (r.output.appliedTo ?? (await getRun(app, root)).output.appliedTo) as { space: string; path: string }[] | undefined;
+    const base = wt && existsSync(wt.path) ? wt.path : appliedTo?.find(t => t.space === space)?.path ?? (await findSpace(app, space))?.rootPath;
     // A reviewed branch's tip, or a work branch between rounds (its workspace given back).
     const tip = wt?.tip ?? (wt?.commits ? `refs/heads/${wt.branch}` : undefined);
     if (wt && !existsSync(wt.path) && tip && base) {
@@ -49,9 +49,9 @@ export async function readRunFile(app: App, runId: string, o: { space?: string; 
   const readable = [...(input.readSpaces ?? []), ...(input.itemId ? await materialSpaces(app, input.itemId, userId) : [])].filter((s) => !allowed || allowed.includes(s));
   for (const space of readable) {
     const path = o.path.startsWith(`${space}/`) ? o.path.slice(space.length + 1) : o.path;
-    const s = one<{ id: string }>(app.db, "select id from sources where space_id = ? and uri = ? and deleted_at is null", space, path);
+    const s = await one<{ id: string }>(app.db, "select id from sources where space_id = ? and uri = ? and deleted_at is null", space, path);
     if (s) {
-      const text = Buffer.from(readSource(app, s.id).text, "utf8");
+      const text = Buffer.from((await readSource(app, s.id)).text, "utf8");
       return { from: "source", space, path, bytes: () => text, size: text.length, sourceId: s.id };
     }
   }

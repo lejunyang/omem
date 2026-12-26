@@ -4,8 +4,8 @@ import { replyProblem, reviseNote } from "../../../src/loops/chat/reply-quality.
 import { addRunEvent, createRun, getRun } from "../../../src/kernel/agent/run/runs.ts";
 import { testApp } from "../../helpers.ts";
 
-const apps: ReturnType<typeof testApp>[] = [];
-const fresh = () => { const app = testApp(); apps.push(app); return app; };
+const apps: Awaited<ReturnType<typeof testApp>>[] = [];
+const fresh = async () => { const app = await testApp(); apps.push(app); return app; };
 afterEach(() => { for (const app of apps.splice(0)) app.db.close(); });
 
 describe("replies that say nothing", () => {
@@ -46,50 +46,50 @@ describe("replies that say nothing", () => {
 });
 
 describe("sending a hollow reply back once", () => {
-  const ctxOf = (app: ReturnType<typeof testApp>, input: Record<string, unknown> = {}, kind: "ask" | "agent" = "ask") => {
-    const run = createRun(app, { userId: "owner", kind, spaceId: "personal", title: "一轮对话", input });
+  const ctxOf = async (app: Awaited<ReturnType<typeof testApp>>, input: Record<string, unknown> = {}, kind: "ask" | "agent" = "ask") => {
+    const run = await createRun(app, { userId: "owner", kind, spaceId: "personal", title: "一轮对话", input });
     const events: string[] = [];
-    return { ctx: { app, run: getRun(app, run.id), event: (_t: string, d: unknown) => void events.push(String((d as { text?: string }).text ?? "")) }, events, id: run.id };
+    return { ctx: { app, run: await getRun(app, run.id), event: (_t: string, d: unknown) => void events.push(String((d as { text?: string }).text ?? "")) }, events, id: run.id };
   };
 
   it("gives the agent one more turn and posts what it writes then", async () => {
-    const app = fresh();
-    const { ctx, events, id } = ctxOf(app);
+    const app = await fresh();
+    const { ctx, events, id } = await ctxOf(app);
     const prompts: string[] = [];
     const out = await reviseHollow(ctx, "我核对一下发布记录。", async (p) => { prompts.push(p); return "发布记录里 3 月 2 日那次回滚过，原因是配置漏了一项。"; });
     expect(out).toBe("发布记录里 3 月 2 日那次回滚过，原因是配置漏了一项。");
     expect(prompts).toHaveLength(1);
     expect(prompts[0]).toContain("没有发出去");
     expect(events[0]).toContain("退回重写一次");
-    expect(getRun(app, id).output.replyCheck).toEqual({ kind: "intent", revised: true, quiet: false });
+    expect((await getRun(app, id)).output.replyCheck).toEqual({ kind: "intent", revised: true, quiet: false });
   });
 
   it("leaves real replies, turns that arranged a follow-up and a turned-off check alone", async () => {
-    const app = fresh();
+    const app = await fresh();
     let calls = 0;
     const rerun = async () => { calls++; return "不该被调用"; };
-    const a = ctxOf(app);
+    const a = await ctxOf(app);
     expect(await reviseHollow(a.ctx, "项目 A 的退款入口在订单详情页右上角。", rerun)).toBe("项目 A 的退款入口在订单详情页右上角。");
-    const b = ctxOf(app);
-    addRunEvent(app, b.id, "tool-write", { name: "wake", args: {} });
+    const b = await ctxOf(app);
+    await addRunEvent(app, b.id, "tool-write", { name: "wake", args: {} });
     expect(await reviseHollow(b.ctx, "我核对一下发布记录。", rerun)).toBe("我核对一下发布记录。");
-    const c = ctxOf(app);
+    const c = await ctxOf(app);
     app.config.replies.check = false;
     expect(await reviseHollow(c.ctx, "我核对一下发布记录。", rerun)).toBe("我核对一下发布记录。");
     expect(calls).toBe(0);
   });
 
   it("never posts a marker: quiet where nobody waits, a plain line where somebody does; a failed rewrite keeps the draft", async () => {
-    const app = fresh();
+    const app = await fresh();
     // A wake-up's turn: nobody waits on it.
-    const wake = ctxOf(app, { wake: true }, "agent");
+    const wake = await ctxOf(app, { wake: true }, "agent");
     await reviseHollow(wake.ctx, "QUIET", async () => "QUIET");
-    expect(getRun(app, wake.id).output.stayQuiet).toBeTruthy();
+    expect((await getRun(app, wake.id)).output.stayQuiet).toBeTruthy();
     // Somebody asked: there has to be a reply.
-    const asked = ctxOf(app, { conversationId: "c1", messageIds: ["m1"] });
+    const asked = await ctxOf(app, { conversationId: "c1", messageIds: ["m1"] });
     expect(await reviseHollow(asked.ctx, "QUIET", async () => "QUIET")).toBe("（这一轮没有给出回答）");
-    expect(getRun(app, asked.id).output.stayQuiet).toBeUndefined();
-    const broken = ctxOf(app);
+    expect((await getRun(app, asked.id)).output.stayQuiet).toBeUndefined();
+    const broken = await ctxOf(app);
     expect(await reviseHollow(broken.ctx, "收到，我看看。", async () => { throw new Error("连接断了"); })).toBe("收到，我看看。");
     expect(broken.events.join("\n")).toContain("连接断了");
   });

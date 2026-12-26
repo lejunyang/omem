@@ -21,20 +21,20 @@ const replay = async <N extends JobName>(job: Pick<WorldJob<N>, "home" | "name" 
   const out = join(mkdtempSync(join(tmpdir(), "omem-world-")), "out");
   return { out, result: await runInWorld<N>({ at: "2026-03-02T01:30:00.000Z", timeoutMs: 240_000, config: settings, ...job, out }) };
 };
-function library(fill: (app: App) => void = () => {}) {
-  const app = testApp();
-  for (const id of ["project", "materials"]) createSpace(app, { id, name: id === "project" ? "项目 A" : "材料", kind: "project" });
-  relateSpaces(app, "project", "materials", { origin: "owner" });
-  importText(app, "materials", { uri: "README.md", text: "退款申请签收后 7 天内可以自己提。\n超过 7 天由主管批准。\n" });
+async function library(fill: (app: App) => void = () => {}) {
+  const app = await testApp();
+  for (const id of ["project", "materials"]) await createSpace(app, { id, name: id === "project" ? "项目 A" : "材料", kind: "project" });
+  await relateSpaces(app, "project", "materials", { origin: "owner" });
+  await importText(app, "materials", { uri: "README.md", text: "退款申请签收后 7 天内可以自己提。\n超过 7 天由主管批准。\n" });
   fill(app);
-  const source = one<{ id: string }>(app.db, "select id from sources")!.id;
+  const source = (await one<{ id: string }>(app.db, "select id from sources"))!.id;
   app.db.close();
   return { home: app.home, source };
 }
 
 describe.skipIf(sqliteOnly("冻结库是 SQLite 文件")).concurrent("a Wiki in a process of its own", () => {
   it("is written from nothing until nothing is waiting, by the way a person would go", async () => {
-    const { out, result } = await replay({ home: library().home, name: "wiki-zero", params: { spaceId: "project", userId: "owner", pages: 5 } });
+    const { out, result } = await replay({ home: (await library()).home, name: "wiki-zero", params: { spaceId: "project", userId: "owner", pages: 5 } });
     expect(result).toMatchObject({ status: "done", output: { stopped: { step: "write", by: "pages" }, left: ["steps/second"] } });
     const { outline, plan, pages, wiki } = result.output!;
     // 原始提议留着，样张也在里面。
@@ -52,16 +52,16 @@ describe.skipIf(sqliteOnly("冻结库是 SQLite 文件")).concurrent("a Wiki in 
   });
 
   it("is examined by one who has nothing else to read, and the materials by one who has no Wiki", async () => {
-    const { home, source } = library(), cite = `src:${source}#L1-L1`;
+    const { home, source } = await library(), cite = `src:${source}#L1-L1`;
     const questions: Question[] = [
       { id: "a1", question: "签收后几天内能自己退款？", answer: "7 天内", cites: [cite], from: "asked" },
       { id: "n1", question: "退款走哪家银行？", answer: "", cites: [], from: "none" },
     ];
     // 考的是别处写好的一份，放进一个没有页面的库里。
-    const written = testApp();
-    createSpace(written, { id: "project", name: "项目 A", kind: "project" });
-    placeWiki(written, { spaceId: "project", sections: [], pages: [{ slug: "cases/first", meta: { title: "退款", kind: "guide", summary: "多久能退" }, body: `签收后 7 天内可以自己提退款申请。[退款说明](${cite})`, cites: [] }] }, "owner");
-    const wiki = copyWiki(written, "project"), points = [{ id: "p1", claim: "签收 7 天内可以自己退款", cites: [cite], want: "must" as const, confirmed: true }, { id: "p2", claim: "超过期限由主管批准", cites: [cite], want: "must" as const, confirmed: true }];
+    const written = await testApp();
+    await createSpace(written, { id: "project", name: "项目 A", kind: "project" });
+    await placeWiki(written, { spaceId: "project", sections: [], pages: [{ slug: "cases/first", meta: { title: "退款", kind: "guide", summary: "多久能退" }, body: `签收后 7 天内可以自己提退款申请。[退款说明](${cite})`, cites: [] }] }, "owner");
+    const wiki = await copyWiki(written, "project"), points = [{ id: "p1", claim: "签收 7 天内可以自己退款", cites: [cite], want: "must" as const, confirmed: true }, { id: "p2", claim: "超过期限由主管批准", cites: [cite], want: "must" as const, confirmed: true }];
     const [own, materials] = await Promise.all([
       replay({ home, name: "wiki-exam", params: { spaceId: "project", reads: "wiki", ai: { profile: "fake" }, questions, wiki, points } }),
       replay({ home, name: "wiki-exam", params: { spaceId: "project", reads: "materials", ai: { profile: "fake" }, questions } }),

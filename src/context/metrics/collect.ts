@@ -1,6 +1,7 @@
+import { seqFilter } from "../../core/seq.ts";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
-import { one, run } from "../../core/db.ts";
+import { one, run, dbTurn } from "../../core/db.ts";
 import { now, sameJson, truncate } from "../../core/util.ts";
 import type { Run } from "../../kernel/agent/run/runs.ts";
 import { can } from "../../kernel/identity/permissions.ts";
@@ -23,9 +24,9 @@ import { changeTake, scriptDue, scriptGone, scriptVersion, takeByScript, TRIES }
 export { sweepMetricProposals } from "./metrics.ts";
 
 /** When the next point is due: null when it is not taken on a schedule (or not taken at all); now when never taken yet. */
-export function nextTake(app: App, m: Metric): string | null {
+export async function nextTake(app: App, m: Metric): Promise<string | null> {
   if (m.schedule === "none" || !COLLECTED.includes(m.status)) return null;
-  if (scriptVersion(app, m)) return new Date(scriptDue(app, m) || Date.now()).toISOString();
+  if (await scriptVersion(app, m)) return new Date(await scriptDue(app, m) || Date.now()).toISOString();
   const last = latestAttempt(m);
   return last ? new Date(Date.parse(last) + SCHEDULE_MS[m.schedule]).toISOString() : now();
 }
@@ -40,15 +41,15 @@ const providerPoint = z.object({
   source: z.string().max(2000).optional(),
 });
 
-function sameBinding(app: App, m: Metric) {
-  const current = getMetric(app, m.id);
+async function sameBinding(app: App, m: Metric) {
+  const current = await getMetric(app, m.id);
   return current && current.schedule !== "none" && COLLECTED.includes(current.status) && current.spaceId === m.spaceId && current.providerId === m.providerId &&
     current.providerUserId === m.providerUserId && sameJson(current.providerQuery, m.providerQuery);
 }
 
-function collectionResult(app: App, m: Metric, at: string, error?: string) {
+async function collectionResult(app: App, m: Metric, at: string, error?: string) {
   const patch = { lastAttemptAt: at, lastErrorAt: error ? at : null, lastError: error ?? null };
-  run(app.db, "update metrics set settings=json_patch(settings,?), updated_at=? where id=?", JSON.stringify(patch), at, m.id);
+  await run(app.db, "update metrics set settings=json_patch(settings,?), updated_at=? where id=?", JSON.stringify(patch), at, m.id);
 }
 
 async function collectProvider(app: App, batch: Metric[], at: number) {
@@ -58,9 +59,9 @@ async function collectProvider(app: App, batch: Metric[], at: number) {
   const userId = first.providerUserId!;
   try {
     if (!entry || (entry.spaces.length && !entry.spaces.includes(first.spaceId))) throw new Error(`指标数据源不可用：${first.providerId}`);
-    if (!can(app, userId, "metrics.edit", first.spaceId)) throw new Error("连接用户已失去指标空间的写权限");
+    if (!await can(app, userId, "metrics.edit", first.spaceId)) throw new Error("连接用户已失去指标空间的写权限");
     const signal = AbortSignal.timeout(15_000);
-    const ctx = entry.context(app, userId, first.spaceId, signal);
+    const ctx = await entry.context(app, userId, first.spaceId, signal);
     const metrics = batch.map(m => ({ id: m.id, query: entry.def.querySchema.parse(m.providerQuery) }));
     const starts = batch.map(m => m.lastAt ? Date.parse(m.lastAt) : at - SCHEDULE_MS[m.schedule as Exclude<MetricSchedule, "none">]);
     const from = new Date(Math.min(...starts)).toISOString();
@@ -75,19 +76,19 @@ async function collectProvider(app: App, batch: Metric[], at: number) {
       rows.push(p);
     }
     for (const m of batch) {
-      if (!sameBinding(app, m) || entry !== metricProviders.get(m.providerId!) || !can(app, userId, "metrics.edit", m.spaceId)) continue;
+      if (!await sameBinding(app, m) || entry !== metricProviders.get(m.providerId!) || !await can(app, userId, "metrics.edit", m.spaceId)) continue;
       const rows = grouped.get(m.id)!;
       if (rows.length) await recordPoints(app, m.id, rows.map(p => ({ at: p.at.length === 10 ? p.at : new Date(p.at).toISOString(), value: p.value, dims: p.dims, note: p.source })));
-      if (sameBinding(app, m)) collectionResult(app, m, to);
+      if (await sameBinding(app, m)) await collectionResult(app, m, to);
     }
   } catch (e) {
     const error = truncate(e instanceof Error ? e.message : String(e), 500) || "指标采集失败";
-    const failed = batch.filter(m => sameBinding(app, m));
-    for (const m of failed) collectionResult(app, m, to, error);
+    const failed = await seqFilter(batch, m => sameBinding(app, m));
+    for (const m of failed) await collectionResult(app, m, to, error);
     const newlyFailed = failed.filter(m => !m.lastError && m.status === "active");
-    if (newlyFailed.length && can(app, userId, "metrics.edit", first.spaceId)) {
+    if (newlyFailed.length && await can(app, userId, "metrics.edit", first.spaceId)) {
       const { notify } = await import("../../kernel/asks/notify.ts");
-      notify(app, { userId, title: `指标采集失败：${entry?.def.label ?? first.providerId}`,
+      await notify(app, { userId, title: `指标采集失败：${entry?.def.label ?? first.providerId}`,
         body: `${newlyFailed.map(m => m.name).join("、")}：${error}`, urgency: "later", plain: true });
     }
   }
@@ -98,7 +99,7 @@ export function collectDue(app: App, at = Date.now()): Promise<string[]> {
   if (!moduleEnabled("metrics")) return Promise.resolve([]);
   const pending = collecting.get(app);
   if (pending) return pending;
-  const work = collectScheduled(app, at).finally(() => collecting.delete(app));
+  const work = dbTurn(() => collectScheduled(app, at)).finally(() => collecting.delete(app));
   collecting.set(app, work);
   return work;
 }
@@ -106,13 +107,13 @@ export function collectDue(app: App, at = Date.now()): Promise<string[]> {
 async function collectScheduled(app: App, at: number) {
   const agentMetrics: Metric[] = [], scripts: Metric[] = [];
   const batches = new Map<string, Metric[]>();
-  for (const m of listMetrics(app, { collected: true })) {
+  for (const m of await listMetrics(app, { collected: true })) {
     if (m.schedule === "none") continue;
-    const ready = scriptVersion(app, m);
-    if (ready) { if (at >= scriptDue(app, m)) scripts.push(m); continue; }
+    const ready = await scriptVersion(app, m);
+    if (ready) { if (at >= await scriptDue(app, m)) scripts.push(m); continue; }
     // Its script is not in the library (not saved yet, or deleted): by the query meanwhile, when there is one.
     if (m.script && !m.query.trim()) {
-      if (m.take?.trouble?.kind !== "gone" && !wakeScripts()?.proposed(app, m.script.name)) scriptGone(app, m, at);
+      if (m.take?.trouble?.kind !== "gone" && !await wakeScripts()?.proposed(app, m.script.name)) await scriptGone(app, m, at);
       continue;
     }
     const last = latestAttempt(m);
@@ -126,7 +127,7 @@ async function collectScheduled(app: App, at: number) {
   }
   const created = await queueAgentMetrics(app, [...agentMetrics.map((m): MetricWork => ({ m, why: "take" })), ...await followUp(app, at)], at, getMetric);
   for (const batch of batches.values()) {
-    const current = batch.filter(m => sameBinding(app, m));
+    const current = await seqFilter(batch, m => sameBinding(app, m));
     if (current.length) await collectProvider(app, current, at);
   }
   startScripts(app, scripts, at);
@@ -142,16 +143,16 @@ export const scriptTakes = (app: App) => taking.get(app) ?? Promise.resolve();
 
 function startScripts(app: App, due: Metric[], at: number) {
   if (!due.length || taking.has(app)) return;
-  const work = (async () => {
+  const work = dbTurn(async () => {
     const queue = [...due];
-    await Promise.all(Array.from({ length: SIDE_BY_SIDE }, async () => {
+    await Promise.all(Array.from({ length: SIDE_BY_SIDE }, async () => dbTurn(async () => {
       for (let m = queue.shift(); m; m = queue.shift()) {
         try { await takeByScript(app, m.id, at); } catch (e) { console.warn(`[omem] 指标「${m.name}」的脚本取数：${(e as Error).message}`); }
       }
-    }));
+    })));
     // What they ran into goes to an agent now, not at the next patrol.
     if (moduleEnabled("metrics")) await queueAgentMetrics(app, await followUp(app, at), at, getMetric);
-  })().catch((e: Error) => console.warn(`[omem] 指标的脚本取数：${e.message}`)).finally(() => taking.delete(app));
+  }).catch((e: Error) => console.warn(`[omem] 指标的脚本取数：${e.message}`)).finally(() => taking.delete(app));
   taking.set(app, work);
 }
 
@@ -165,42 +166,42 @@ const ASK_AGAIN = 7 * 86400_000, ASK_KIND = 86400_000;
 /** What the scripts left to see to: troubles nobody was asked about yet and jumps to look at; what stayed unanswered goes to the owner. */
 async function followUp(app: App, at: number): Promise<MetricWork[]> {
   const out: MetricWork[] = [], stuck = new Map<string, Metric[]>();
-  for (const m of listMetrics(app, { collected: true })) {
+  for (const m of await listMetrics(app, { collected: true })) {
     const s = m.take;
     if (!s || !m.script || m.schedule === "none") continue;
     if (s.jump) {
       // A run that is no longer there (cleaned up) counts as over.
-      const done = s.jump.runId ? one<{ status: string }>(app.db, "select status from runs where id = ?", s.jump.runId)?.status ?? "done" : null;
+      const done = s.jump.runId ? (await one<{ status: string }>(app.db, "select status from runs where id = ?", s.jump.runId))?.status ?? "done" : null;
       const over = () => changeTake(app, m.id, (x) => ({ ...x, jump: undefined }));
-      if (done === "done") over();
+      if (done === "done") await over();
       else if (done === "failed" || done === "cancelled" || (!done && at - Date.parse(s.jump.at) > LOOK_WAIT)) {
-        over();
+        await over();
         if (m.status === "active") await tellOwner(app, m, s.jump.lines);
       } else if (!done) out.push({ m, why: "look" });
     }
     const t = s.trouble;
     // Its script is gone and an agent takes it by the query again: nothing of the script's is left to mend.
-    if (m.query.trim() && !scriptVersion(app, m)) continue;
+    if (m.query.trim() && !await scriptVersion(app, m)) continue;
     if (!t || (t.kind === "run" && s.fails < TRIES)) continue;
     const asked = s.asked?.kind === t.kind ? s.asked : undefined;
     if (!asked || at - Date.parse(asked.at) > (asked.sig === t.sig ? ASK_AGAIN : ASK_KIND)) out.push({ m, why: "fix" });
     if (asked && !asked.told && m.status === "active" && at - Date.parse(t.at) > STUCK) {
-      const key = JSON.stringify([metricAccount(app, m), m.script.name, t.sig]);
+      const key = JSON.stringify([await metricAccount(app, m), m.script.name, t.sig]);
       stuck.set(key, [...(stuck.get(key) ?? []), m]);
     }
   }
   // One notification per script and reason, however many metrics it takes.
   for (const ms of stuck.values()) {
-    const [m] = ms, userId = metricAccount(app, m);
-    for (const x of ms) changeTake(app, x.id, (s) => ({ ...s, asked: s.asked && { ...s.asked, told: true } }));
-    if (!userId || !can(app, userId, "metrics.edit", m.spaceId)) continue;
+    const [m] = ms, userId = await metricAccount(app, m);
+    for (const x of ms) await changeTake(app, x.id, (s) => ({ ...s, asked: s.asked && { ...s.asked, told: true } }));
+    if (!userId || !await can(app, userId, "metrics.edit", m.spaceId)) continue;
     const { notify } = await import("../../kernel/asks/notify.ts");
-    notify(app, { userId, title: `指标一直没取到数：脚本「${m.script!.name}」`, urgency: "later", plain: true, link: `#/insights?tab=work&metric=${m.id}`,
+    await notify(app, { userId, title: `指标一直没取到数：脚本「${m.script!.name}」`, urgency: "later", plain: true, link: `#/insights?tab=work&metric=${m.id}`,
       body: `${ms.map(x => x.name).join("、")}：${m.take!.trouble!.text}\n\n叫 AI 看过一次，还没好。漏掉的日子修好以后会自己补上。` });
   }
   return out;
 }
 
-export function metricRunScope(app: App, job: Run) {
+export async function metricRunScope(app: App, job: Run) {
   return collectionScope(app, job, getMetric);
 }

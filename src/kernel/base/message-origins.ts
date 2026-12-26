@@ -4,10 +4,10 @@ import type { App } from "../../core/app.ts";
 import { all, one, run, withinTx, iterate } from "../../core/db.ts";
 
 /** A message can have archived copies in several spaces. Look up only the incoming message ids. */
-export function archivedMessageCopies(app: Pick<App, "db">, messageIds: string[]) {
+export async function archivedMessageCopies(app: Pick<App, "db">, messageIds: string[]) {
   const copies = new Map<string, { id: string; spaceId: string }[]>();
   if (!messageIds.length) return copies;
-  const rows = all<{ message_id: string; id: string; space_id: string }>(app.db, `
+  const rows = await all<{ message_id: string; id: string; space_id: string }>(app.db, `
     with ids as (select value from json_each(?))
     select m.message_id, s.id, s.space_id from lark_messages m join sources s on s.id = m.source_id
       where m.message_id in (select value from ids)
@@ -36,8 +36,8 @@ export const heldMessage = (m: string) => `(${m}.content <> '${ERASED}' and (
 
 export type HeldMessage = { sender_kind: string; msg_type: string; content: string; create_ms: number };
 /** The chat's own record before one message: of its topic, or of the chat when it stands in none. Null when it is not on record. */
-export function heldBefore(app: Pick<App, "db">, messageId: string) {
-  const at = one<{ chat_id: string; thread_id: string | null; create_ms: number }>(app.db, "select chat_id, thread_id, create_ms from lark_messages where message_id = ?", messageId);
+export async function heldBefore(app: Pick<App, "db">, messageId: string) {
+  const at = await one<{ chat_id: string; thread_id: string | null; create_ms: number }>(app.db, "select chat_id, thread_id, create_ms from lark_messages where message_id = ?", messageId);
   return at && {
     chatId: at.chat_id, inTopic: !!at.thread_id,
     read: (order: "asc" | "desc", limit: number) => all<HeldMessage>(app.db,
@@ -50,15 +50,15 @@ export function heldBefore(app: Pick<App, "db">, messageId: string) {
  * After another device's rows came in (peers/pull.ts): messages of a chat not to be collected here, or blocked one by
  * one (identity/capture/blocks.ts), are not taken from them, unless a copy that stands here has them.
  */
-export function dropBlockedMessages(app: Pick<App, "db">) {
+export async function dropBlockedMessages(app: Pick<App, "db">) {
   const unheld = `content <> '${ERASED}' and not exists (select 1 from lark_message_lines hl join sources hs on hs.id = hl.source_id where hl.message_id = lark_messages.message_id and hs.deleted_at is null)`;
-  run(app.db, `delete from lark_messages where ${unheld} and source_id in (select b.source_id from capture_blocks b join sources s on s.id = b.source_id where s.deleted_at is not null and b.lifted_at is null)`);
-  run(app.db, `update lark_messages set content = ?, msg_type = 'text', raw_content = null, resources = '{}', mentions = '[]', reactions = '[]', parent_id = null, source_id = null, line = null
+  await run(app.db, `delete from lark_messages where ${unheld} and source_id in (select b.source_id from capture_blocks b join sources s on s.id = b.source_id where s.deleted_at is not null and b.lifted_at is null)`);
+  await run(app.db, `update lark_messages set content = ?, msg_type = 'text', raw_content = null, resources = '{}', mentions = '[]', reactions = '[]', parent_id = null, source_id = null, line = null
     where ${unheld} and message_id in (select ref from capture_blocks where kind = 'message' and lifted_at is null)`, ERASED);
 }
 
-export const archivedMessageSpaces = (app: Pick<App, "db">, messageIds: string[]) =>
-  new Map([...archivedMessageCopies(app, messageIds)].map(([id, copies]) => [id, [...new Set(copies.map(c => c.spaceId))]]));
+export const archivedMessageSpaces = async (app: Pick<App, "db">, messageIds: string[]) =>
+  new Map([...await archivedMessageCopies(app, messageIds)].map(([id, copies]) => [id, [...new Set(copies.map(c => c.spaceId))]]));
 
 export type Origins = string[] | null;
 
@@ -72,8 +72,8 @@ function externalIds(meta: Record<string, unknown>): string[] {
 }
 
 /** Include both the queued text's origin and any archives found since it was queued. */
-export function watchSourceSpaces(app: Pick<App, "db">, watchSpace: string | null, batch: { meta: Record<string, unknown> }[]) {
-  const archived = archivedMessageSpaces(app, batch.flatMap(({ meta }) => externalIds(meta)));
+export async function watchSourceSpaces(app: Pick<App, "db">, watchSpace: string | null, batch: { meta: Record<string, unknown> }[]) {
+  const archived = await archivedMessageSpaces(app, batch.flatMap(({ meta }) => externalIds(meta)));
   const spaces = new Set<string>();
   if (watchSpace) spaces.add(watchSpace);
   for (const { meta } of batch) {
@@ -100,31 +100,31 @@ export function summaryOrigins(t: Pick<Thread, "summary" | "settings">): Origins
 
 /** Record additional prompt material on the original turn's message before handing it to the agent.
  * It stays with the transcript across failed steering claims, retries and resumed sessions. */
-export function recordWatchMaterial(app: App, anchor: string, spaces: Origins) {
-  withinTx(app.db, () => {
-    const row = one<{ saved: string | null }>(app.db, "select meta -> '$.watchMaterialSpaces' saved from messages where id=?", anchor);
+export async function recordWatchMaterial(app: App, anchor: string, spaces: Origins) {
+  await withinTx(app.db, async () => {
+    const row = await one<{ saved: string | null }>(app.db, "select meta -> '$.watchMaterialSpaces' saved from messages where id=?", anchor);
     if (!row) throw new Error("关注运行的消息已不存在");
     const merged = mergeOrigins(row.saved === null ? [] : JSON.parse(row.saved), spaces);
-    run(app.db, "update messages set meta=json_set(meta,'$.watchMaterialSpaces',json(?)) where id=?", JSON.stringify(merged), anchor);
+    await run(app.db, "update messages set meta=json_set(meta,'$.watchMaterialSpaces',json(?)) where id=?", JSON.stringify(merged), anchor);
   });
 }
 
 /** An explicit message read becomes material for the watch turn that received it. */
-export function recordReadMessages(app: App, runId: string | null | undefined, space: string,
+export async function recordReadMessages(app: App, runId: string | null | undefined, space: string,
   messages: { meta: Record<string, unknown> }[], summary?: Pick<Thread, "summary" | "settings">) {
   if (!runId || (!messages.length && !summary?.summary)) return;
-  const turn = one<{ anchor: string | null }>(app.db, `select coalesce(r.input ->> '$.messageIds[0]', r.input ->> '$.messageId') anchor
+  const turn = await one<{ anchor: string | null }>(app.db, `select coalesce(r.input ->> '$.messageIds[0]', r.input ->> '$.messageId') anchor
     from runs r join conversations c on c.id=(r.input ->> '$.conversationId')
     where r.id=? and r.kind='ask' and c.channel='listen'`, runId);
   if (!turn?.anchor) return;
-  const origins = watchSourceSpaces(app, space, messages);
-  recordWatchMaterial(app, turn.anchor, summary ? mergeOrigins(origins, summaryOrigins(summary)) : origins);
+  const origins = await watchSourceSpaces(app, space, messages);
+  await recordWatchMaterial(app, turn.anchor, summary ? mergeOrigins(origins, summaryOrigins(summary)) : origins);
 }
 
 /** A follow-up search can quote earlier batches from session history or its summary. Walk only this
  * conversation's metadata in the read worker, stopping at the first unknown or unauthorized origin. */
-export function watchRunSourceSpaces(app: Pick<App, "db">, runId: string, granted?: readonly string[]) {
-  const turn = one<{ conversation: string; space: string; watchSpace: string | null; linked: number;
+export async function watchRunSourceSpaces(app: Pick<App, "db">, runId: string, granted?: readonly string[]) {
+  const turn = await one<{ conversation: string; space: string; watchSpace: string | null; linked: number;
     ids: string; steered: string }>(app.db,
     `select c.id conversation, c.space_id space, w.space_id watchSpace,
             (c.parent_id is not null or coalesce(json_array_length(c.settings, '$.links'), 0) > 0) linked,
@@ -140,14 +140,14 @@ export function watchRunSourceSpaces(app: Pick<App, "db">, runId: string, grante
   if (turn.watchSpace) origins.add(turn.watchSpace);
   if (granted && [...origins].some(space => !granted.includes(space))) return null;
   const ids = [...new Set<string>([...JSON.parse(turn.ids), ...JSON.parse(turn.steered)])];
-  const last = one<{ n: number; at: string | null }>(app.db,
+  const last = await one<{ n: number; at: string | null }>(app.db,
     `select count(*) n, max(m.created_at) at from json_each(?) i cross join messages m on m.id=i.value
       where m.conversation_id=? and m.role='user'`,
     JSON.stringify(ids), turn.conversation);
   if (!last?.at || last.n !== ids.length) return null;
   const batch: { meta: Record<string, unknown> }[] = [];
-  function includeBatch() {
-    const spaces = watchSourceSpaces(app, null, batch);
+  async function includeBatch() {
+    const spaces = await watchSourceSpaces(app, null, batch);
     batch.length = 0;
     if (!spaces || (granted && spaces.some(s => !granted.includes(s)))) return false;
     for (const space of spaces) origins.add(space);
@@ -155,11 +155,11 @@ export function watchRunSourceSpaces(app: Pick<App, "db">, runId: string, grante
   }
   // Meeting actions are transcript entries only. Summaries and cold starts omit commands.
   // An explicit read of such an entry records the material on the turn that received it.
-  for (const row of iterate(app.db, `select meta from messages where conversation_id=? and created_at<=? and role='user'
+  for await (const row of iterate(app.db, `select meta from messages where conversation_id=? and created_at<=? and role='user'
       and not (run_id is null and meta ->> '$.command' is 1 and meta ->> '$.transcriptOnly' is 1)
       order by created_at desc`, turn.conversation, last.at)) {
     batch.push({ meta: JSON.parse(String(row.meta)) });
-    if (batch.length === 200 && !includeBatch()) return null;
+    if (batch.length === 200 && !await includeBatch()) return null;
   }
-  return includeBatch() ? [...origins] : null;
+  return await includeBatch() ? [...origins] : null;
 }

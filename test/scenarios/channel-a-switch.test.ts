@@ -7,8 +7,8 @@ import "../../src/adapters/channels/lark/messages/lark-mentions.ts";
 import "../../src/adapters/channels/lark/hooks/stored-semantics.ts";
 import { testApp, testLarkConfig } from "../helpers.ts";
 
-it("飞书开→关→重开没有残留或重复登记；历史身份不随活动渠道消失", () => {
-  const app = testApp();
+it("飞书开→关→重开没有残留或重复登记；历史身份不随活动渠道消失", async () => {
+  const app = await testApp();
   testLarkConfig(app).ownerOpenId = "ou_z1_owner";
   try {
     for (const off of [false, true, false]) {

@@ -13,7 +13,7 @@ function multipart(files: { name: string; type: string; body: Buffer }[]) {
 }
 
 it("keeps files pasted into the chat and gives the agent their paths under the labels the text uses", async () => {
-  const app = testApp();
+  const app = await testApp();
   const server = await startServer(app, { port: 0, quiet: true });
   try {
     const up = await server.inject({ method: "POST", url: "/api/ask/attachments", ...multipart([{ name: "image.png", type: "image/png", body: PNG }, { name: "notes", type: "application/octet-stream", body: Buffer.from("退款对账的口径") }]) });
@@ -29,9 +29,9 @@ it("keeps files pasted into the chat and gives the agent their paths under the l
     // Only attachments: the labels stand in for the text. (No agent is configured, so the turn itself does not matter here.)
     const sent = await server.inject({ method: "POST", url: "/api/ask", payload: { text: "", attachments } });
     expect(sent.statusCode).toBe(200);
-    const msg = threadMessages(app, sent.json().conversationId, { limit: 5 }).find((m) => m.role === "user")!;
+    const msg = (await threadMessages(app, sent.json().conversationId, { limit: 5 })).find((m) => m.role === "user")!;
     expect(msg.text).toBe("[图片1] [文件1]");
-    const prompt = renderMessages([msg], app);
+    const prompt = await renderMessages([msg], app);
     expect(prompt).toContain(`[图片1] image.png：${app.filesDir}`);
     expect(prompt).toContain("（图片，用你的文件或图片工具打开看）");
     expect(prompt).toContain("[文件1] notes：");

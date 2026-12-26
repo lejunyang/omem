@@ -17,16 +17,16 @@ export type FirstLookInteraction = { chatId: string | null; conversationId: stri
 
 /** The rule chooses the recipient and buttons; the channel draws and delivers them. */
 export type FirstLookChannel = {
-  userId(app: App, userId: string, bot: string): string | null;
+  userId(app: App, userId: string, bot: string): string | null | Promise<string | null>;
   ownerInChat(app: App, chatId: string): Promise<boolean | null>;
   privateSuggestion?(messages: LookMessage[], text: string): CardBody;
   quote(messages: LookMessage[]): Record<string, unknown>;
   spec(body: CardBody, buttons: Buttons, note?: string): Record<string, unknown>;
   send(app: App, target: FirstLookTarget, content: FirstLookContent, interaction?: FirstLookInteraction): Promise<{ messageId: string; interactionId: string | null }>;
   reply(app: App, target: { replyTo: string; bot?: string; runId: string }, text: string): Promise<{ messageId: string }>;
-  interaction(app: App, id: string): { id: string; status: string; payload: CardPayload; bot: string } | null;
+  interaction(app: App, id: string): { id: string; status: string; payload: CardPayload; bot: string } | null | Promise<{ id: string; status: string; payload: CardPayload; bot: string } | null>;
   edit(messageId: string, body: CardBody, buttons: Buttons, note: string, bot: string): Promise<void>;
-  close(app: App, id: string, by: string): void;
+  close(app: App, id: string, by: string): unknown;
 };
 declare module "../../modules/extension-points.ts" {
   interface ExtensionPoints { firstLookCards: FirstLookChannel }

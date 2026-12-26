@@ -15,7 +15,7 @@ export async function withOutputs<T>(ctx: RunContext, work: () => Promise<T>): P
   const { app, run: { id } } = ctx;
   if (!running.has(id)) running.set(id, new Map());
   const settle = async () => {
-    if (pendingChecks(app, id).length) await (await import("./calls.ts")).settleOutputs(ctx);
+    if ((await pendingChecks(app, id)).length) await (await import("./calls.ts")).settleOutputs(ctx);
     running.delete(id);
   };
   let result: T;

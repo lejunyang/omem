@@ -49,8 +49,8 @@ describe("feishu bot setup", () => {
     await expect(registerLarkBot({ appId: "cli_b", onQr: () => {} })).rejects.toThrow(/另一个应用/);
   });
 
-  it("keeps the secret out of config in an owner-only file; the env var wins", () => {
-    const app = testApp();
+  it("keeps the secret out of config in an owner-only file; the env var wins", async () => {
+    const app = await testApp();
     saveLarkSecret(app.home, { appId: "cli_a", appSecret: "file-secret", name: "助理" });
     const file = join(app.home, "secrets", "lark.json");
     if (process.platform !== "win32") expect(statSync(file).mode & 0o077).toBe(0);
@@ -60,7 +60,7 @@ describe("feishu bot setup", () => {
   });
 
   it("lists apps omem holds and the one lark-cli uses, and reads lark-cli login state", async () => {
-    const app = testApp();
+    const app = await testApp();
     saveLarkSecret(app.home, { appId: "cli_saved", appSecret: "x" });
     setLarkCliForTests(async (args) => {
       if (args[0] === "profile") return [{ name: "cli_cli", appId: "cli_cli" }, { name: "cli_saved", appId: "cli_saved" }];
@@ -101,10 +101,10 @@ describe("feishu bot setup", () => {
 });
 
 describe("setup helpers", () => {
-  it("schedules exist before the service has ever started", () => {
-    const app = testApp();
-    ensureDefaultSchedules(app);
-    expect(listSchedules(app).map((s) => s.id)).toContain("lark-poll");
+  it("schedules exist before the service has ever started", async () => {
+    const app = await testApp();
+    await ensureDefaultSchedules(app);
+    expect((await listSchedules(app)).map((s) => s.id)).toContain("lark-poll");
   });
 
   it("runs uv and llama-server through osdk when they are not on PATH", () => {
@@ -114,12 +114,12 @@ describe("setup helpers", () => {
     expect(toolCommand("llama-server")).toBeNull();
   });
 
-  it("the local decision model is ready once setup has put its directory in the settings", () => {
-    const app = testApp();
-    const ready = () => decisionStatus(app.config, { provider: "startlux", model: "" }).ready;
-    expect(ready()).toBe(false);
+  it("the local decision model is ready once setup has put its directory in the settings", async () => {
+    const app = await testApp();
+    const ready = async () => (await decisionStatus(app.config, { provider: "startlux", model: "" })).ready;
+    expect(await ready()).toBe(false);
     app.config.guard.modelDir = "/nowhere";
-    expect(ready()).toBe(true);
+    expect(await ready()).toBe(true);
     expect(judgeModelFile("/nowhere")).toBeNull();
     expect(judgeProject()).toMatch(/scripts[\\/]startlux$/);
   });

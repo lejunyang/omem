@@ -1,3 +1,4 @@
+import { seqMap } from "../../../core/seq.ts";
 import { readFileSync } from "node:fs";
 import type { App } from "../../../core/app.ts";
 import { allProfiles, type AgentProfile } from "../../../core/config.ts";
@@ -104,25 +105,25 @@ export function parseConfig(text: string): Omit<EvalConfig, "key"> {
 const aiLabel = (a: EvalAI) => [a.profile, a.model, a.effort].filter(Boolean).join(" · ");
 
 /** The configurations as they will run: keys A, B…, the AI, role text and skill texts resolved now, so every case of the evaluation gets the same. */
-export function resolveConfigs(app: App, input: Omit<EvalConfig, "key">[], userId: string): EvalConfig[] {
+export async function resolveConfigs(app: App, input: Omit<EvalConfig, "key">[], userId: string): Promise<EvalConfig[]> {
   if (!input.length) input = [{ label: "" }];
   if (input.length > MAX_CONFIGS) throw new HttpError(400, `一次评测最多 ${MAX_CONFIGS} 个配置`);
-  return input.map((c, i) => {
+  return seqMap(input, async (c, i) => {
     const parsedPair = c.pairing && evalPairingSchema.safeParse(c.pairing);
     if (parsedPair && !parsedPair.success) throw new HttpError(400, "pairing 要选 off 或 scout；scout 可另指定 ai");
     const pairing = parsedPair?.success ? parsedPair.data : undefined;
     if (pairing?.mode === "scout" && pairing.ai) {
       const p = allProfiles(app.config).find(x => x.id === pairing.ai!.profile);
       if (!p) throw new HttpError(400, `没有这个帮查后端：${pairing.ai.profile}`);
-      if (!backendAvailable(p, app.home, app, userId)) throw new HttpError(400, `帮查后端 ${pairing.ai.profile} 现在不可用`);
+      if (!await backendAvailable(p, app.home, app, userId)) throw new HttpError(400, `帮查后端 ${pairing.ai.profile} 现在不可用`);
     }
     let ai = c.ai;
     if (ai) {
       const p = allProfiles(app.config).find((x) => x.id === ai!.profile);
       if (!p) throw new HttpError(400, `没有这个后端：${ai.profile}`);
-      if (!backendAvailable(p, app.home, app, userId)) throw new HttpError(400, `后端 ${ai.profile} 现在不可用`);
+      if (!await backendAvailable(p, app.home, app, userId)) throw new HttpError(400, `后端 ${ai.profile} 现在不可用`);
     } else {
-      const p = resolveRunProfile(app, { userId, actor: { role: "assistant" } });
+      const p = await resolveRunProfile(app, { userId, actor: { role: "assistant" } });
       ai = { profile: p.id, ...(p.model ? { model: p.model } : {}), ...(p.effort ? { effort: p.effort } : {}) };
     }
     let role = c.role;
@@ -163,9 +164,9 @@ export function configNote(cfg: EvalConfig) {
 export const EVAL_JUDGE_NOT_CHOSEN = "先给评判选模型：在 Agent 页打开内置角色 eval-judge（或夜间复盘用的 replay-judge）设置默认 AI，评测用它来打分。";
 
 /** Who scores: eval-judge's own AI when the owner chose one, else the one chosen for replay-judge. */
-export function evalJudge(app: App): { profile?: AgentProfile; error?: string } {
-  const own = judgeChoice(app, "eval-judge");
-  const j = own.chosen ? own : judgeChoice(app);
+export async function evalJudge(app: App): Promise<{ profile?: AgentProfile; error?: string }> {
+  const own = await judgeChoice(app, "eval-judge");
+  const j = own.chosen ? own : await judgeChoice(app);
   if (!j.chosen) return { error: EVAL_JUDGE_NOT_CHOSEN };
   return j.error || !j.profile ? { error: j.error ?? EVAL_JUDGE_NOT_CHOSEN } : { profile: j.profile };
 }

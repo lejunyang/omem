@@ -9,7 +9,7 @@ import { testApp } from "../../../../helpers.ts";
 
 afterEach(() => setLarkCliForTests(null));
 const ORIGIN = "https://tenant.larkoffice.com";
-const docSkipper = (...args: Parameters<typeof docRules>) => docRules(...args).skip;
+const docSkipper = async (...args: Parameters<typeof docRules>) => (await docRules(...args)).skip;
 
 // A small Feishu: a personal library (LIB) with one page, a team base (TEAM) with 方案 → 细节, a folder with a doc.
 const nodes: Record<string, { space_id: string; node_token: string; obj_token: string; obj_type: string; title: string; parent_node_token?: string }> = {
@@ -58,12 +58,12 @@ it("认链接：文档、知识库页面、知识库首页、文件夹；别的�
 });
 
 it("成员默认跳过个人文档库，本人默认不跳；排除页面连同子页面、整个知识库、文件夹里的文档", async () => {
-  const app = testApp();
-  createUser(app, { id: "ann", name: "小安", role: "member" });
-  expect(docCaptureOf(app, "ann")).toMatchObject({ on: true, skipLibrary: true, exclude: [] });
-  expect(docCaptureOf(app, OWNER)).toMatchObject({ on: true, skipLibrary: false });
+  const app = await testApp();
+  await createUser(app, { id: "ann", name: "小安", role: "member" });
+  expect(await docCaptureOf(app, "ann")).toMatchObject({ on: true, skipLibrary: true, exclude: [] });
+  expect(await docCaptureOf(app, OWNER)).toMatchObject({ on: true, skipLibrary: false });
   fakeLark([]);
-  const skip = docSkipper(app, "ann");
+  const skip = await docSkipper(app, "ann");
   expect(await skip(`${ORIGIN}/wiki/Diary`)).toBe("个人文档库");
   expect(await skip(`${ORIGIN}/wiki/Detail`)).toBeNull();
   expect(await skip(`${ORIGIN}/docx/Loose`)).toBeNull();
@@ -72,13 +72,13 @@ it("成员默认跳过个人文档库，本人默认不跳；排除页面连同�
   await setDocCapture(app, OWNER, { add: `${ORIGIN}/drive/folder/FolderPriv` });
   const c = await setDocCapture(app, OWNER, { add: `${ORIGIN}/docx/docOther` });
   expect(c.exclude.map((r) => [r.kind, r.title ?? ""])).toEqual([["wiki", "项目 A 方案"], ["folder", ""], ["doc", ""]]);
-  const own = docSkipper(app, OWNER);
+  const own = await docSkipper(app, OWNER);
   expect(await own(`${ORIGIN}/wiki/Detail`)).toBe("排除的知识库页面《项目 A 方案》");
   expect(await own(`${ORIGIN}/wiki/Other`)).toBe("排除的文档"); // the page of an excluded document
   expect(await own(`${ORIGIN}/docx/Secret`)).toBe("排除的文件夹"); // two folders down
   expect(await own(`${ORIGIN}/wiki/Diary`)).toBeNull();
   await setDocCapture(app, OWNER, { add: `${ORIGIN}/wiki/space/LIB` });
-  expect(await docSkipper(app, OWNER)(`${ORIGIN}/wiki/Diary`)).toMatch(/^排除的知识库/);
+  expect(await (await docSkipper(app, OWNER))(`${ORIGIN}/wiki/Diary`)).toMatch(/^排除的知识库/);
   await expect(setDocCapture(app, OWNER, { on: false })).rejects.toThrow(/设置/);
   await expect(setDocCapture(app, OWNER, { add: `${ORIGIN}/messenger/` })).rejects.toThrow(/认不出/);
   const after = await setDocCapture(app, OWNER, { remove: "PlanA" });
@@ -87,23 +87,23 @@ it("成员默认跳过个人文档库，本人默认不跳；排除页面连同�
 });
 
 it("最近打开的文档：排除的不读、不占这一轮的名额，链过去的也不跟", async () => {
-  const app = testApp();
+  const app = await testApp();
   const fetched = fakeLark(["/wiki/PlanA", "/wiki/Detail", "/docx/Loose"]);
   await setDocCapture(app, OWNER, { add: `${ORIGIN}/wiki/PlanA` });
   expect(await captureRecentDocs(app, new Map())).toBe(1);
   expect(fetched).toEqual(["Loose"]);
-  expect(all<{ title: string }>(app.db, "select title from sources where kind = 'doc'").map((s) => s.title)).toEqual(["Loose"]);
-  run(app.db, "delete from kv where key like 'lark_recent_doc:%'");
+  expect((await all<{ title: string }>(app.db, "select title from sources where kind = 'doc'")).map((s) => s.title)).toEqual(["Loose"]);
+  await run(app.db, "delete from kv where key like 'lark_recent_doc:%'");
   app.db.close();
 });
 
-it("登录页的选择：只对勾了的功能生效，授权回来时取一次", () => {
+it("登录页的选择：只对勾了的功能生效，授权回来时取一次", async () => {
   expect(captureChoice("docs,group", ["messages", "docs"])).toEqual({ group: true, docs: true });
   expect(captureChoice("", ["messages", "messages-p2p", "docs"])).toEqual({ group: false, p2p: false, docs: false });
   expect(captureChoice("p2p", ["docs"])).toEqual({ docs: false });
-  const app = testApp();
-  run(app.db, "insert into kv(key,value) values('auth_capture:st1', ?)", JSON.stringify({ docs: false }));
-  expect(pendingCapture(app, "st1")).toEqual({ docs: false });
-  expect(pendingCapture(app, "st1")).toBeNull();
+  const app = await testApp();
+  await run(app.db, "insert into kv(key,value) values('auth_capture:st1', ?)", JSON.stringify({ docs: false }));
+  expect(await pendingCapture(app, "st1")).toEqual({ docs: false });
+  expect(await pendingCapture(app, "st1")).toBeNull();
   app.db.close();
 });

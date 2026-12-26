@@ -13,7 +13,7 @@ it.skipIf(process.env.OMEM_TEST_BUILT_WEB !== "1").each([true, false])("真实�
   expect(existsSync(executable), "需要 Chromium；可用 CHROMIUM 指定路径").toBe(true);
   expect(existsSync("web/dist/index.html"), "先在此工作树构建网页").toBe(true);
   const raw = off ? { enabled: "保留的旧值" } : { enabled: false };
-  const app = testApp(testHome({ lark: raw, modules: { disabled: off ? ["lark"] : [] } }));
+  const app = await testApp(await testHome({ lark: raw, modules: { disabled: off ? ["lark"] : [] } }));
   try {
     const server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true, secure: false });
     try {

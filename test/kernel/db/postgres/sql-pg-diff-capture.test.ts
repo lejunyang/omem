@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { one, openSqliteFile } from '../../../../src/core/db.ts';
 import type { SqlSegment } from '../../../../scripts/sql-pg-diff-capture.ts';
 import { findPostgres } from '../../../../scripts/sql-pg-check.ts';
-it('真实测试生命周期捕获段前、失败调用、原生事务与复用句柄的新段',()=>{
+it('真实测试生命周期捕获段前、失败调用、原生事务与复用句柄的新段',async ()=>{
   const dir=mkdtempSync(join(tmpdir(),'omem-capture-test-')),root=resolve('.');
   try {
     const snapshots=join(dir,'snapshots'),temporary=join(dir,'temporary');mkdirSync(temporary);
@@ -22,10 +22,10 @@ it('真实测试生命周期捕获段前、失败调用、原生事务与复用�
     expect(writes.calls.map(c=>c.sql)).toEqual(['begin immediate',"update kv set value='after' where key='case'","insert into kv(key,value) values('case','duplicate')",'commit']);
     expect(writes.calls[2].error).toBe('unique');expect(segments[0].calls.at(-1)?.result).toMatchObject({lastInsertRowid:writes.lastInsertRowid});
     expect(segments.flatMap(s=>s.calls).some(c=>/create table|alter table/i.test(c.sql))).toBe(false);
-    const read=(path:string,key='case')=>{const db=openSqliteFile(path,{readOnly:true});try{return one<{value:string}>(db,'select value from kv where key=?',key)?.value;}finally{db.close();}};
-    expect(read(writes.snapshot)).toBe('before');expect(read(writes.endSnapshot!)).toBe('after');
-    const next=segments.find(s=>s.test.includes('复用句柄'))!;expect(read(next.snapshot)).toBe('after');expect(read(next.endSnapshot!)).toBe('next');expect(next.calls.at(-1)).toMatchObject({method:'iterate',error:'unique'});
-    const transaction=segments.find(s=>s.test.includes('新句柄'))!;expect(transaction.transaction).toBe(true);expect(read(transaction.snapshot,'tx')).toBeUndefined();expect(read(transaction.endSnapshot!,'tx')).toBe('visible');
+    const read=async (path:string,key='case')=>{const db=openSqliteFile(path,{readOnly:true});try{return (await one<{value:string}>(db,'select value from kv where key=?',key))?.value;}finally{db.close();}};
+    expect(await read(writes.snapshot)).toBe('before');expect(await read(writes.endSnapshot!)).toBe('after');
+    const next=segments.find(s=>s.test.includes('复用句柄'))!;expect(await read(next.snapshot)).toBe('after');expect(await read(next.endSnapshot!)).toBe('next');expect(next.calls.at(-1)).toMatchObject({method:'iterate',error:'unique'});
+    const transaction=segments.find(s=>s.test.includes('新句柄'))!;expect(transaction.transaction).toBe(true);expect(await read(transaction.snapshot,'tx')).toBeUndefined();expect(await read(transaction.endSnapshot!,'tx')).toBe('visible');
   }finally{rmSync(dir,{recursive:true,force:true});}
 },35000);
 

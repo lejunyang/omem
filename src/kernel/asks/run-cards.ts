@@ -9,15 +9,15 @@ type RecordOfAsk = Pick<Ask, "kind" | "question" | "options"> &
   { view?: ViewComponent[]; fields?: string };
 
 /** Called after the run access check. Displays follow GET /api/ui/:id, answers have their own recipients. */
-export function runCards(app: App, runId: string, reader: string, conversation?: { id: string; user_id: string }) {
-  const views = all<{ id: string; title: string; components: string }>(app.db,
-    "select id, title, components from ui_views where run_id = ? order by created_at, id", runId)
+export async function runCards(app: App, runId: string, reader: string, conversation?: { id: string; user_id: string }) {
+  const views = (await all<{ id: string; title: string; components: string }>(app.db,
+    "select id, title, components from ui_views where run_id = ? order by created_at, id", runId))
     .map(v => ({ id: v.id, title: v.title, components: JSON.parse(v.components) as ViewComponent[] }));
   const asks: RecordOfAsk[] = [];
-  for (const row of all<AskRow>(app.db, "select * from asks where run_id = ? order by created_at, id", runId)) {
+  for (const row of await all<AskRow>(app.db, "select * from asks where run_id = ? order by created_at, id", runId)) {
     const context = JSON.parse(row.context ?? "{}");
     if (context.notificationOnly) continue;
-    if (!addressedTo(app, row, reader)) {
+    if (!await addressedTo(app, row, reader)) {
       // suggest_next is part of the reply. A conversation reader may see what was offered,
       // without the recipient's response, the card id or a way to act on their behalf.
       if (row.kind === "suggestion" && conversation && row.conversation_id === conversation.id && row.user_id === conversation.user_id

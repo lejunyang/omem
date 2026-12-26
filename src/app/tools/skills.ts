@@ -33,9 +33,9 @@ function registerOrganizeSkillsTool() {
     handler: async (ctx, a) => {
       const { organizeSkills } = await import("../../context/skills/agent-skills.ts");
       const target = { kind: "skill-groups", id: "skill-groups" } as const;
-      const before = beforeBehavior(ctx, target);
+      const before = await beforeBehavior(ctx, target);
       const r = organizeSkills(ctx.app, { skills: a.skills, groups: a.groups }, ctx.role === "skill-organizer" ? "organizer" : ctx.actor);
-      noteBehavior(ctx, target, "技能分组", before, a);
+      await noteBehavior(ctx, target, "技能分组", before, a);
       return `已更新 ${r.changed} 项。${r.kept.length ? `本人定过、没有改：${r.kept.join("、")}。` : ""}`;
     },
   });
@@ -50,20 +50,20 @@ function registerOrganizeSkillsTool() {
 async function savePersonalFromTool(ctx: ToolContext, a: { name: string; description: string; body: string; files?: Record<string, string>; owner_request?: string; change_effect?: string; change_reason?: string }) {
   if (ctx.boardAccess || ctx.shadow || ctx.view) throw new HttpError(403, "这次运行不能存个人技能");
   const me = ctx.userId;
-  const whose = me === OWNER ? "本人" : userName(ctx.app, me);
-  if (!mayOwnSkills(ctx.app, me)) throw new HttpError(403, `${nameForOthers(ctx.app, OWNER)}还没有给${whose}打开“建自己的技能”`);
-  if (!ownTurn(ctx)) throw new HttpError(403, `个人技能只在${whose}自己的对话里、按他的话存。这次是后台运行：把想固定下来的做法写进回复或报告，由他决定要不要存`);
+  const whose = me === OWNER ? "本人" : await userName(ctx.app, me);
+  if (!await mayOwnSkills(ctx.app, me)) throw new HttpError(403, `${await nameForOthers(ctx.app, OWNER)}还没有给${whose}打开“建自己的技能”`);
+  if (!await ownTurn(ctx)) throw new HttpError(403, `个人技能只在${whose}自己的对话里、按他的话存。这次是后台运行：把想固定下来的做法写进回复或报告，由他决定要不要存`);
   const prev = findPersonalSkill(ctx.app, me, a.name);
   const byAgent = ctx.actor === "agent" && !!ctx.runId;
   if (byAgent && !a.owner_request) {
     const { contentVersion, mayPropose } = await import("../../context/items/choices.ts");
-    const taken = mayPropose(ctx.app, me, "skill", `personal:${a.name}`, contentVersion(a.body.trim()));
+    const taken = await mayPropose(ctx.app, me, "skill", `personal:${a.name}`, contentVersion(a.body.trim()));
     if (!taken.ok) throw new HttpError(409, `${whose} ${taken.at.slice(0, 10)} 删掉过个人技能 ${a.name}：一个月内不要自己再存同样的。他这一轮明确要求时带上 owner_request（他的原话）再保存`);
   }
   const sk = savePersonalSkill(ctx.app, me, { name: a.name, description: a.description, body: a.body, files: a.files, status: "active" }, ctx.actor === "agent" ? "agent" : "user");
   if (byAgent) {
     const body = [a.change_effect?.trim(), a.change_reason?.trim() && `原因：${a.change_reason.trim()}`, "只有为你跑的运行会用到它；在技能页的“我的”里可以改、停用或删除。"].filter(Boolean).join("\n");
-    notify(ctx.app, { userId: me, title: `${prev ? "改了" : "新建了"}你的个人技能「${sk.name}」`, body, link: `#/agents?tab=skills&mine=${sk.name}`, runId: ctx.runId, urgency: "silent", agentInitiated: true });
+    await notify(ctx.app, { userId: me, title: `${prev ? "改了" : "新建了"}你的个人技能「${sk.name}」`, body, link: `#/agents?tab=skills&mine=${sk.name}`, runId: ctx.runId, urgency: "silent", agentInitiated: true });
   }
   return `已存成${whose}自己的技能 ${sk.name}，已经生效：只有为${whose}跑的运行会用到，别的成员看不到。`;
 }
@@ -88,7 +88,7 @@ function registerSaveSkillTool() {
       attach: z.boolean().optional().describe("保存后是否挂到目标档案，默认 true；false 表示只建技能、不改任何档案"),
     }),
     handler: async (ctx, a) => {
-      const manages = can(ctx.app, ctx.userId, "agents.manage");
+      const manages = await can(ctx.app, ctx.userId, "agents.manage");
       if ((a.scope ?? (manages ? "team" : "personal")) === "personal") {
         if (a.agent !== undefined || a.attach === true || a.from_recording !== undefined || a.browser_steps !== undefined || a.recording_requests !== undefined)
           throw new HttpError(400, "个人技能不挂档案，也不带录制和浏览器固定步骤：去掉 agent、attach、from_recording、browser_steps、recording_requests");
@@ -96,19 +96,19 @@ function registerSaveSkillTool() {
       }
       if (!manages) {
         // A member's change to a team skill waits for whoever manages skills (docs/v2/context/personal-skills.md 5.4).
-        const me = ctx.userId, whose = userName(ctx.app, me), keeper = nameForOthers(ctx.app, OWNER);
-        if (!findSkill(ctx.app, a.name) || hiddenSkills(ctx)?.has(a.name)) throw new HttpError(403, `团队技能只有${keeper}和管理员能新建。要存成${whose}自己的技能用 scope=personal，之后可以用 share_skill 提给团队`);
+        const me = ctx.userId, whose = await userName(ctx.app, me), keeper = await nameForOthers(ctx.app, OWNER);
+        if (!findSkill(ctx.app, a.name) || (await hiddenSkills(ctx))?.has(a.name)) throw new HttpError(403, `团队技能只有${keeper}和管理员能新建。要存成${whose}自己的技能用 scope=personal，之后可以用 share_skill 提给团队`);
         if (a.agent !== undefined || a.attach === true || a.from_recording !== undefined || a.browser_steps !== undefined || a.recording_requests !== undefined || Object.keys(a.files ?? {}).length)
           throw new HttpError(400, "给团队技能提改动只能改说明和正文：去掉 files、agent、attach、from_recording、browser_steps、recording_requests");
-        if (!ownTurn(ctx)) throw new HttpError(403, `给团队技能提改动要${whose}在自己的对话里说。这次是后台运行：在回复或报告里写清想改哪里`);
+        if (!await ownTurn(ctx)) throw new HttpError(403, `给团队技能提改动要${whose}在自己的对话里说。这次是后台运行：在回复或报告里写清想改哪里`);
         const { createProposal } = await import("../../context/profiles/proposals/store.ts");
         const title = truncate((a.change_effect?.trim() || a.description).replace(/\s+/g, " ").trim(), 160);
-        const id = createProposal(ctx.app, { target: "assistant", kind: "skill", title, reason: [`${whose} 提的改动。`, a.change_reason?.trim()].filter(Boolean).join("\n\n"),
+        const id = await createProposal(ctx.app, { target: "assistant", kind: "skill", title, reason: [`${whose} 提的改动。`, a.change_reason?.trim()].filter(Boolean).join("\n\n"),
           content: { name: a.name, description: a.description, body: a.body, attach: false, from: me }, runId: ctx.runId ?? null });
-        notify(ctx.app, { userId: OWNER, title: `${whose} 想改团队技能「${a.name}」`, body: [title, a.change_reason?.trim() && `原因：${a.change_reason.trim()}`, "在进化页里对照着看，采纳后生效。"].filter(Boolean).join("\n"), link: "#/evolution", runId: ctx.runId, urgency: "later" });
+        await notify(ctx.app, { userId: OWNER, title: `${whose} 想改团队技能「${a.name}」`, body: [title, a.change_reason?.trim() && `原因：${a.change_reason.trim()}`, "在进化页里对照着看，采纳后生效。"].filter(Boolean).join("\n"), link: "#/evolution", runId: ctx.runId, urgency: "later" });
         return `团队技能 ${a.name} 没有直接改：已留成提议 ${id}，等${keeper}或管理员采纳，采不采纳都会通知${whose}。`;
       }
-      const methodBatch = ctx.runId && one(ctx.app.db, "select 1 from runs where id = ? and kind = 'distill' and json_extract(input, '$.group') = 'method'", ctx.runId);
+      const methodBatch = ctx.runId && await one(ctx.app.db, "select 1 from runs where id = ? and kind = 'distill' and json_extract(input, '$.group') = 'method'", ctx.runId);
       if (methodBatch && (a.attach === true || a.agent !== undefined || a.from_recording !== undefined || a.browser_steps !== undefined || a.recording_requests !== undefined || Object.keys(a.files ?? {}).some((f) => !/^references\/.+\.md$/.test(f))))
         throw new HttpError(400, "查法只能改技能正文和 references/ 下的 Markdown，不改档案、录制或操作规则");
       let files = a.files;
@@ -130,27 +130,27 @@ function registerSaveSkillTool() {
       // owner's own hand: its version waits as a proposal, as a profile review's does.
       if (ctx.actor === "agent" && ctx.runId) {
         const { contentVersion, mayPropose, recordChoice } = await import("../../context/items/choices.ts");
-        const taken = mayPropose(ctx.app, OWNER, "skill", a.name, contentVersion(a.body.trim()));
-        if (ownerSaid(ctx.app, ctx.runId, a.owner_request)) {
-          if (!taken.ok) recordChoice(ctx.app, { userId: OWNER, kind: "skill", target: a.name, choice: "keep", via: "chat" });
+        const taken = await mayPropose(ctx.app, OWNER, "skill", a.name, contentVersion(a.body.trim()));
+        if (await ownerSaid(ctx.app, ctx.runId, a.owner_request)) {
+          if (!taken.ok) await recordChoice(ctx.app, { userId: OWNER, kind: "skill", target: a.name, choice: "keep", via: "chat" });
         } else {
           const ask = "本人这一轮明确要求改它时，带上 owner_request（本人的原话）再保存";
           if (!taken.ok) throw new HttpError(409, `本人 ${taken.at.slice(0, 10)} 撤回过技能 ${a.name} 的这类改动：一个月内不要自己再做同样的。${ask}`);
           const prev = findSkill(ctx.app, a.name);
           if (prev && skillHeld(ctx.app, a.name)) throw new HttpError(409, `本人停用了技能 ${a.name}，没有改它。${ask}`);
-          if (prev && upkeepRoles.has(ctx.role ?? "") && skillEditedByOwner(ctx.app, a.name)) {
+          if (prev && upkeepRoles.has(ctx.role ?? "") && await skillEditedByOwner(ctx.app, a.name)) {
             const { OWNER_EDITED, holdSkillForOwner } = await import("../../loops/improve/proposals/learning.ts");
             if (fileNames.length) throw new HttpError(409, `技能 ${a.name} 的正文是本人亲手写或改过的，没有直接换；带附带文件的改动留不成建议，在报告里写清想改哪里、为什么，由本人决定。`);
             const target = a.agent ? checkProfile(ctx, a.agent) : "assistant";
-            const id = holdSkillForOwner(ctx.app, { target, name: a.name, description: a.description, body: a.body, effect: a.change_effect, why: a.change_reason, runId: ctx.runId });
+            const id = await holdSkillForOwner(ctx.app, { target, name: a.name, description: a.description, body: a.body, effect: a.change_effect, why: a.change_reason, runId: ctx.runId });
             return `技能 ${a.name} 的正文是本人亲手写或改过的，没有直接换成这一版：已留作建议 ${id}（${OWNER_EDITED}），本人在「进化」页里采纳后生效。`;
           }
         }
       }
-      const before = beforeBehavior(ctx, targetSkill, fileNames);
-      const sk = saveSkill(ctx.app, { name: a.name, description: a.description, body: a.body, files, status: "active", runId: ctx.runId }, ctx.actor);
-      noteBehavior(ctx, targetSkill, sk.name, before, a, fileNames);
-      if (a.from_recording) (await import("../../adapters/remote/recording/recordings.ts")).updateRecording(ctx.app, a.from_recording, { skill: sk.name });
+      const before = await beforeBehavior(ctx, targetSkill, fileNames);
+      const sk = await saveSkill(ctx.app, { name: a.name, description: a.description, body: a.body, files, status: "active", runId: ctx.runId }, ctx.actor);
+      await noteBehavior(ctx, targetSkill, sk.name, before, a, fileNames);
+      if (a.from_recording) await (await import("../../adapters/remote/recording/recordings.ts")).updateRecording(ctx.app, a.from_recording, { skill: sk.name });
       // Skills are reusable global files; "belonging to" an agent means being listed in
       // that spec's frontmatter. Name the target when teaching as the main assistant;
       // inside a spec the new skill defaults onto that spec.
@@ -161,16 +161,16 @@ function registerSaveSkillTool() {
           checkProfile(ctx, target);
           const spec = findAgentSpec(ctx.app, target);
           const mount = { kind: spec ? "agent" : "role", id: target } as const;
-          const priorMount = beforeBehavior(ctx, mount);
+          const priorMount = await beforeBehavior(ctx, mount);
           if (spec) {
             if (!spec.skills.includes(sk.name)) saveAgentSpec(ctx.app, { name: target, skills: [...spec.skills, sk.name] }, ctx.actor);
           } else updateRoleMeta(ctx.app, target, (m) => (m.skills.includes(sk.name) ? m : { ...m, skills: [...m.skills, sk.name] }), ctx.actor);
-          noteBehavior(ctx, mount, target, priorMount, { ...a, change_effect: `「${target}」以后可以用技能「${sk.name}」。` });
+          await noteBehavior(ctx, mount, target, priorMount, { ...a, change_effect: `「${target}」以后可以用技能「${sk.name}」。` });
           attachedTo = target;
         }
       }
       const where = attachedTo ? `，并挂到 ${attachedTo}` : "";
-      if (ctx.role === "dreamer" && ctx.runId && attachedTo) addRunEvent(ctx.app, ctx.runId, "dream-skill", { name: sk.name, agent: attachedTo });
+      if (ctx.role === "dreamer" && ctx.runId && attachedTo) await addRunEvent(ctx.app, ctx.runId, "dream-skill", { name: sk.name, agent: attachedTo });
       return `已保存技能 ${sk.name}${where}，已经生效${ctx.actor === "agent" && ctx.runId ? "；宿主会告诉本人改了什么，本人 7 天内可以撤回" : ""}。`;
     },
   });

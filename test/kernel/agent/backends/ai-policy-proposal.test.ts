@@ -14,12 +14,12 @@ import { runUser } from "../../../../src/kernel/identity/run-subjects.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
 import { testApp } from "../../../helpers.ts";
 
-const app = testApp();
+const app = await testApp();
 const fake = (id: string, model?: string) => agentProfileSchema.parse({ id, model, transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "aware" } });
 app.config.agents.profiles = [fake("writer"), fake("first", "gemini-neon"), fake("second", "gemini-flash")];
 app.config.agents.groups.find(g => g.id === "strong")!.items = [{ profile: "writer" }];
 app.config.agents.groups.find(g => g.id === "cheap")!.items = [{ profile: "writer" }];
-saveConfig(app.config, app.home);
+await saveConfig(app.config, app.home);
 const ctx: ToolContext = { app, userId: "owner", spaceId: "personal", spaces: null, runId: null, actor: "agent", tools: null, role: "assistant" };
 const draft = { changes: [{ class: "routine", addDeny: ["model:gemini"], addUse: ["cheap"], order: "fixed", strict: true }], unmatched: ["按费用自动报销"] };
 // The scripted ACP backend calls the writer's single MCP tool with the supplied structured draft.
@@ -37,13 +37,13 @@ const askFor = async (text: string) => {
   return getAsk(app, String(r.output.askId));
 };
 
-beforeAll(() => {
+beforeAll(async () => {
   for (const [kind, profile] of [["ingest", "first"], ["archive", "second"], ["ask", "first"]] as const) {
-    const r = createRun(app, { userId: "owner", kind, title: "先前的选择" });
-    sql(app.db, "update runs set status='done' where id=?", r.id);
-    addRunEvent(app, r.id, "status", { choice: { picked: profile + " · gemini-neon" } });
+    const r = await createRun(app, { userId: "owner", kind, title: "先前的选择" });
+    await sql(app.db, "update runs set status='done' where id=?", r.id);
+    await addRunEvent(app, r.id, "status", { choice: { picked: profile + " · gemini-neon" } });
   }
-  startWorker(app);
+  await startWorker(app);
 });
 afterAll(() => server.close());
 
@@ -57,7 +57,7 @@ it("设置接口通过强组和 MCP 起草，展开跨后端的排除并按类�
   expect(summary).toContain("按费用自动报销");
   expect(readFileSync(configPath(app.home), "utf8")).toBe(before);
   await expect(answerAsk(app, ask.id, { by: "member", choice: 0 })).rejects.toMatchObject({ status: 403 });
-  expect(getAsk(app, ask.id).status).toBe("pending");
+  expect((await getAsk(app, ask.id)).status).toBe("pending");
   const refused = await post(`/api/asks/${ask.id}/answer`, { choice: 2 });
   expect(refused.statusCode, refused.body).toBe(200);
   expect(readFileSync(configPath(app.home), "utf8")).toBe(before);
@@ -67,10 +67,10 @@ it("修改原话重新预览，仅确认新卡后写规则及原话，重复点�
   const before = structuredClone(app.config.agents.policy);
   const ask = await askFor(sentence("日常整理不用 Gemini"));
   await answerAsk(app, ask.id, { by: "owner", choice: 1 });
-  const edit = one<{ id: string }>(app.db, "select id from asks where json_extract(context,'$.handler')='ai-policy-revise' and status='pending'")!;
+  const edit = (await one<{ id: string }>(app.db, "select id from asks where json_extract(context,'$.handler')='ai-policy-revise' and status='pending'"))!;
   const words = sentence("日常整理只用省组", { changes: [{ class: "routine", addUse: ["cheap"], strict: true }] });
   await answerAsk(app, edit.id, { by: "owner", value: { text: words } });
-  const child = one<{ id: string }>(app.db, "select id from runs where parent_id=?", ask.runId)!;
+  const child = (await one<{ id: string }>(app.db, "select id from runs where parent_id=?", ask.runId))!;
   const updated = await waitForRun(app, child.id);
   expect(updated.status, updated.error ?? "").toBe("done");
   const id = String(updated.output.askId);
@@ -93,8 +93,8 @@ it("确认旧卡时检测其他进程写入的配置，保留后来保存的规�
 }, 60000);
 
 it("未授权成员不能起草，主助手不能直接递交模型改动", async () => {
-  const member = createUser(app, { id: "member", name: "成员", role: "member" });
-  const token = createApiToken(app, member.id, "测试");
+  const member = await createUser(app, { id: "member", name: "成员", role: "member" });
+  const token = await createApiToken(app, member.id, "测试");
   const denied = await server.inject({ method: "POST", url: "/api/ai/policy/propose", headers: { authorization: "Bearer " + token }, payload: { text: "改规则" } });
   expect(denied.statusCode).toBe(403);
   expect((await callTool({ ...ctx, userId: "member" }, "propose_ai_policy", { text: "日常整理不要用 Gemini" })).isError).toBe(true);
@@ -102,21 +102,21 @@ it("未授权成员不能起草，主助手不能直接递交模型改动", asyn
   const text = sentence("没有对应设置的要求", { changes: [], unmatched: ["没有对应设置的要求"] });
   const result = await callTool(ctx, "propose_ai_policy", { text });
   expect(result.isError, result.text).toBe(false);
-  const row = one<{ id: string }>(app.db, "select id from runs where kind='ai-policy-draft' and json_extract(input,'$.text')=?", text)!;
+  const row = (await one<{ id: string }>(app.db, "select id from runs where kind='ai-policy-draft' and json_extract(input,'$.text')=?", text))!;
   const done = await waitForRun(app, row.id);
   expect(done.status, done.error ?? "").toBe("done");
-  expect(getAsk(app, String(done.output.askId)).options.map(o => o.label)).toEqual(["改一下", "不改"]);
+  expect((await getAsk(app, String(done.output.askId))).options.map(o => o.label)).toEqual(["改一下", "不改"]);
 }, 60000);
 
 it("授权编辑者在自己的空间起草和修改，撤权后旧卡不能写设置", async () => {
   const userId = "policy-editor";
-  createUser(app, { id: userId, name: "小林" });
-  const headers = { authorization: "Bearer " + createApiToken(app, userId, "测试") };
+  await createUser(app, { id: userId, name: "小林" });
+  const headers = { authorization: "Bearer " + await createApiToken(app, userId, "测试") };
   const send = (text: string) => server.inject({ method: "POST", url: "/api/ai/policy/propose", headers, payload: { text } });
   const grant = (cap: string) => sql(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values(?,?,'global','','allow','0','owner')", userId, cap);
-  grant("settings.ai.view");
+  await grant("settings.ai.view");
   expect((await send("改一下规则")).statusCode).toBe(403);
-  grant("settings.ai.edit");
+  await grant("settings.ai.edit");
   const before = readFileSync(configPath(app.home), "utf8");
   const r = await send(sentence("整理不用 Gemini"));
   expect(r.statusCode, r.body).toBe(200);
@@ -125,28 +125,28 @@ it("授权编辑者在自己的空间起草和修改，撤权后旧卡不能写�
   const spaceId = personalSpaceId(userId);
   expect(job.spaceId).toBe(spaceId);
   expect(job.input.spaces).toEqual([spaceId]);
-  expect(runUser(app, job.id)).toBe(userId);
-  const ask = getAsk(app, String(job.output.askId));
+  expect(await runUser(app, job.id)).toBe(userId);
+  const ask = await getAsk(app, String(job.output.askId));
   expect(ask.userId).toBe(userId);
   expect(ask.answerers).toEqual([userId]);
   await expect(answerAsk(app, ask.id, { by: "owner", choice: 0 })).rejects.toMatchObject({ status: 403 });
   await answerAsk(app, ask.id, { by: userId, choice: 1 });
-  const edit = one<{ id: string }>(app.db, "select id from asks where run_id=? and user_id=? and status='pending'", job.id, userId)!;
+  const edit = (await one<{ id: string }>(app.db, "select id from asks where run_id=? and user_id=? and status='pending'", job.id, userId))!;
   await answerAsk(app, edit.id, { by: userId, value: { text: sentence("日常整理不用 Gemini") } });
-  const revised = one<{ id: string }>(app.db, "select id from runs where parent_id=?", job.id)!;
+  const revised = (await one<{ id: string }>(app.db, "select id from runs where parent_id=?", job.id))!;
   const child = await waitForRun(app, revised.id);
   expect(child.status, child.error ?? "").toBe("done");
-  expect(runUser(app, child.id)).toBe(userId);
+  expect(await runUser(app, child.id)).toBe(userId);
   const askId = String(child.output.askId);
   const revoke = (n: number) => sql(app.db, "update member_capability_overrides set revoked=? where user_id=? and capability='settings.ai.edit'", n, userId);
-  revoke(1);
+  await revoke(1);
   await expect(answerAsk(app, askId, { by: userId, choice: 0 })).rejects.toMatchObject({ status: 403 });
-  expect(getAsk(app, askId).status).toBe("pending");
+  expect((await getAsk(app, askId)).status).toBe("pending");
   expect(readFileSync(configPath(app.home), "utf8")).toBe(before);
-  revoke(0);
-  expect(() => startPolicyDraft(app, "换人", "owner", job.id)).toThrow("自己的运行");
+  await revoke(0);
+  await expect(() => startPolicyDraft(app, "换人", "owner", job.id)).rejects.toThrow("自己的运行");
   await answerAsk(app, askId, { by: userId, choice: 0 });
-  expect(one(app.db, "select actor from audit_events where action='settings.update' and json_extract(detail,'$.askId')=?", askId)).toEqual({ actor: userId });
+  expect(await one(app.db, "select actor from audit_events where action='settings.update' and json_extract(detail,'$.askId')=?", askId)).toEqual({ actor: userId });
 }, 90000);
 
 it("未知的组不会生成可保存的提案", async () => {

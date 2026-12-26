@@ -1,3 +1,4 @@
+import { seqMap, seqReplace } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { one } from "../../core/db.ts";
 import { truncate, webLink } from "../../core/util.ts";
@@ -41,22 +42,22 @@ const ID = /(?<![A-Za-z0-9_:/#=-])([ir])(0[a-z0-9]{8}[0-9a-f]{10})(?![A-Za-z0-9_
  * Bare ids of items and runs in a text for the owner: one that is found reads as its title (a link to
  * its page when the web address is set), one that is not is taken out. Ids inside links and code stay.
  */
-export function plainIds(app: App, text: string) {
+export async function plainIds(app: App, text: string) {
   const linked = (label: string, route: string) => {
     const url = webLink(app, route);
     return /^https?:/.test(url) ? `[${label}](${url})` : `「${label}」`;
   };
-  return text.split(/(```[\s\S]*?```|`[^`\n]*`|\]\([^)]*\))/).map((part, i) => {
+  return (await seqMap(text.split(/(```[\s\S]*?```|`[^`\n]*`|\]\([^)]*\))/), async (part, i) => {
     if (i % 2) return part;
-    return part.replace(ID, (_all, kind: string, rest: string) => {
+    return (await seqReplace(part, ID, async (_all, kind: string, rest: string) => {
       const id = kind + rest;
       const title = kind === "i"
-        ? one<{ title: string }>(app.db, "select title from items where id = ?", id)?.title
-        : one<{ title: string }>(app.db, "select title from runs where id = ?", id)?.title;
+        ? (await one<{ title: string }>(app.db, "select title from items where id = ?", id))?.title
+        : (await one<{ title: string }>(app.db, "select title from runs where id = ?", id))?.title;
       if (!title) return "";
       return kind === "i" ? linked(truncate(title, 30).replace(/[[\]]/g, ""), `#/items/${id}`) : linked("那次处理的记录", `#/runs/${id}`);
-    }).replace(/(事项|运行)\s+(?=[，。；、）)]|$)/gm, "$1").replace(/[ \t]{2,}/g, " ");
-  }).join("");
+    })).replace(/(事项|运行)\s+(?=[，。；、）)]|$)/gm, "$1").replace(/[ \t]{2,}/g, " ");
+  })).join("");
 }
 
 /** A line that is only a link to the message: “[原消息](src:…)”, with or without brackets around it. */
@@ -66,10 +67,10 @@ const LONE_ORIGIN = /^\s*[（(]?\s*\[(?:原消息|原话|消息原文|查看原�
  * The handler's text as the owner reads it: separators and blank lines at both ends go, so does a lone
  * link to the message at the end and bare ids. What it says is not touched.
  */
-export function ownerText(app: App, text: string) {
+export async function ownerText(app: App, text: string) {
   const lines = text.replace(/\r\n/g, "\n").split("\n");
   const junk = (l: string) => !l.trim() || /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(l);
   while (lines.length && junk(lines[0])) lines.shift();
   while (lines.length && (junk(lines.at(-1)!) || LONE_ORIGIN.test(lines.at(-1)!))) lines.pop();
-  return plainIds(app, lines.join("\n")).trim();
+  return (await plainIds(app, lines.join("\n"))).trim();
 }

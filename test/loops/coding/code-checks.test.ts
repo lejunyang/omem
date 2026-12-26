@@ -40,24 +40,24 @@ describe("the host's checks as the reviewers' evidence", () => {
     expect(r).toMatchObject({ code: 0, output: "abc123" });
   });
 
-  it("tells a verification whether the host's last check ran on the tasks' commits", () => {
-    const app = testApp();
+  it("tells a verification whether the host's last check ran on the tasks' commits", async () => {
+    const app = await testApp();
     const { dir, t1, t2, wt } = repo();
     try {
-      createSpace(app, { id: "shop-api", name: "订单服务", kind: "repo", rootPath: dir });
-      const r = createRun(app, { kind: "code", spaceId: "shop-api", title: "退款", input: { task: "退款", repos: ["shop-api"], taskMode: true }, userId: OWNER });
-      setRunOutput(app, r.id, { worktrees: [wt] });
+      await createSpace(app, { id: "shop-api", name: "订单服务", kind: "repo", rootPath: dir });
+      const r = await createRun(app, { kind: "code", spaceId: "shop-api", title: "退款", input: { task: "退款", repos: ["shop-api"], taskMode: true }, userId: OWNER });
+      await setRunOutput(app, r.id, { worktrees: [wt] });
       // No check command: only the coder's word.
-      expect(verifyChecks(app, r.id, getRun(app, r.id), [wt], [task(1, t1)])).toContain("仓库没有设检查命令");
+      expect(await verifyChecks(app, r.id, await getRun(app, r.id), [wt], [task(1, t1)])).toContain("仓库没有设检查命令");
       // A command, but no check since the task's commit.
-      const withCommand = createRun(app, { kind: "code", spaceId: "shop-api", title: "退款", input: { task: "退款", repos: ["shop-api"], checkCommand: "npm test", continueFrom: r.id }, userId: OWNER });
-      setRunOutput(app, withCommand.id, { repos: [{ space: "shop-api", diffStat: "", diffBytes: 0, check: { command: "npm test", code: 0, output: "3 passed", ms: 1000, commit: t1 } }] });
-      expect(latestCheck(app, r.id, "shop-api")?.commit).toBe(t1);
-      const later = verifyChecks(app, r.id, getRun(app, withCommand.id), [wt], [task(2, t2)]);
+      const withCommand = await createRun(app, { kind: "code", spaceId: "shop-api", title: "退款", input: { task: "退款", repos: ["shop-api"], checkCommand: "npm test", continueFrom: r.id }, userId: OWNER });
+      await setRunOutput(app, withCommand.id, { repos: [{ space: "shop-api", diffStat: "", diffBytes: 0, check: { command: "npm test", code: 0, output: "3 passed", ms: 1000, commit: t1 } }] });
+      expect((await latestCheck(app, r.id, "shop-api"))?.commit).toBe(t1);
+      const later = await verifyChecks(app, r.id, await getRun(app, withCommand.id), [wt], [task(2, t2)]);
       expect(later).toContain("这些项提交以后没有宿主检查记录");
       expect(later).toContain(`编码工作区（依赖和构建产物在这里）：${dir}`);
       // The check ran on a commit that holds the task's: its result goes along.
-      const covered = verifyChecks(app, r.id, getRun(app, withCommand.id), [wt], [task(1, t1)]);
+      const covered = await verifyChecks(app, r.id, await getRun(app, withCommand.id), [wt], [task(1, t1)]);
       expect(covered).toContain(`跑在提交 ${t1.slice(0, 8)}，包含这些项的提交：退出码 0`);
       expect(covered).toContain("3 passed");
     } finally {
@@ -66,30 +66,30 @@ describe("the host's checks as the reviewers' evidence", () => {
   });
 
   it("shows the reviewers which commit the check ran on, and that later commits went unchecked", async () => {
-    const app = testApp();
+    const app = await testApp();
     const { dir, base, t1, t2, wt } = repo();
     try {
-      createSpace(app, { id: "shop-api", name: "订单服务", kind: "repo", rootPath: dir });
-      const r = createRun(app, { kind: "code", spaceId: "shop-api", title: "退款", input: { task: "退款只按未发货的行计算", repos: ["shop-api"] }, userId: OWNER });
+      await createSpace(app, { id: "shop-api", name: "订单服务", kind: "repo", rootPath: dir });
+      const r = await createRun(app, { kind: "code", spaceId: "shop-api", title: "退款", input: { task: "退款只按未发货的行计算", repos: ["shop-api"] }, userId: OWNER });
       const check = { command: "npm test", code: 0, output: "Tests: 3 passed", ms: 42_000, base };
-      setRunOutput(app, r.id, { worktrees: [wt], coderSummary: "改了退款", repos: [{ space: "shop-api", diffStat: "", diffBytes: 0, check: { ...check, commit: t2 } }] });
+      await setRunOutput(app, r.id, { worktrees: [wt], coderSummary: "改了退款", repos: [{ space: "shop-api", diffStat: "", diffBytes: 0, check: { ...check, commit: t2 } }] });
       const same = (await reviewContext(app, r.id)).brief;
       expect(same).toContain(`跑在提交 ${t2.slice(0, 8)}，就是这次看的代码`);
       expect(same).toContain(`改动从 ${base.slice(0, 8)} 起（命令里的 OMEM_BASE）`);
       expect(same).toContain("用时 42 秒");
       expect(same).toContain("Tests: 3 passed");
-      setRunOutput(app, r.id, { repos: [{ space: "shop-api", diffStat: "", diffBytes: 0, check: { ...check, commit: t1 } }] });
+      await setRunOutput(app, r.id, { repos: [{ space: "shop-api", diffStat: "", diffBytes: 0, check: { ...check, commit: t1 } }] });
       expect((await reviewContext(app, r.id)).brief).toContain(`跑在提交 ${t1.slice(0, 8)}；这次看的是 ${t2.slice(0, 8)}，两者之间的改动没有经过检查`);
-      setRunOutput(app, r.id, { repos: [{ space: "shop-api", diffStat: "", diffBytes: 0, check: null }] });
+      await setRunOutput(app, r.id, { repos: [{ space: "shop-api", diffStat: "", diffBytes: 0, check: null }] });
       expect((await reviewContext(app, r.id)).brief).toContain("仓库没有设检查命令：宿主没有替这次改动跑检查");
     } finally {
       app.db.close();
     }
   });
 
-  it("tells reviewers, not the coder, how to judge the check instead of running the suite again", () => {
-    expect(commonGuide(new Set(["submit_review"]))).toContain("## 评审时的测试和检查结果");
-    expect(commonGuide(new Set(["verify_tasks"]))).toContain("不要再跑整套测试");
-    expect(commonGuide(new Set(["finish_task", "plan_tasks"]))).not.toContain("评审时的测试和检查结果");
+  it("tells reviewers, not the coder, how to judge the check instead of running the suite again", async () => {
+    expect(await commonGuide(new Set(["submit_review"]))).toContain("## 评审时的测试和检查结果");
+    expect(await commonGuide(new Set(["verify_tasks"]))).toContain("不要再跑整套测试");
+    expect(await commonGuide(new Set(["finish_task", "plan_tasks"]))).not.toContain("评审时的测试和检查结果");
   });
 });

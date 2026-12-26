@@ -4,9 +4,9 @@ import { bound } from "./bound.ts";
 const schedules: ModuleManifest["schedules"] = [{
   id: "learn", kind: "learn", cron: "12-59/15 * * * *", enabled: true,
   label: "学习：每天按学习目标出新卡，到点提醒复习（没有学习目标时什么都不做）",
-  run(app) {
+  async run(app) {
     if (!bound.learningTick) throw new Error("学习模块的实现还没加载（src/app/module-code.ts）");
-    return bound.learningTick(app);
+    return await bound.learningTick(app);
   },
 }];
 

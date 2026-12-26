@@ -1,3 +1,4 @@
+import { dbTurn, dbTurnAtFirstQuery } from "../../../core/db.ts";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { audit } from "../../../kernel/identity/permissions.ts";
@@ -33,23 +34,23 @@ async function invoke<T>(entry: ProviderEntry, ctx: CallContext, action: string,
 }
 
 export async function listDeviceProviders(app: App, userId: string) {
-  const rows = await Promise.all([...deviceProviders].map(async ([id, entry]) => {
-    const space = providerSpace(app, userId, entry);
+  const rows = await Promise.all([...deviceProviders].map(async ([id, entry]) => dbTurn(async () => {
+    const space = await providerSpace(app, userId, entry);
     if (!space) return null;
     const row = { id, label: entry.def.label, offers: [] };
     let account: ProviderAccount;
     try {
-      account = providerAccount(app, userId, entry);
-      const ctx = callContext(app, userId, entry, space, account);
+      account = await providerAccount(app, userId, entry);
+      const ctx = await callContext(app, userId, entry, space, account);
       const offers = await invoke(entry, ctx, "列出设备", async () => offersSchema.parse(await entry.def.list(ctx)));
-      if (space !== providerSpace(app, userId, entry) || !loginCurrent(app, userId, account)) return null;
+      if (space !== await providerSpace(app, userId, entry) || !await loginCurrent(app, userId, account)) return null;
       return { ...row, offers };
     } catch (e) {
       if (account && e instanceof HttpError && e.status === 403)
         return { ...row, login: { kind: account.kind, name: account.name } };
       return { ...row, error: e instanceof HttpError ? e.message : "暂时无法使用这个设备来源" };
     }
-  }));
+  })));
   return rows.filter(row => row !== null);
 }
 
@@ -57,9 +58,9 @@ export type DeviceRequest = Parameters<DeviceProvider["acquire"]>[1];
 
 export async function acquireDevice(app: App, userId: string, provider: string, req: DeviceRequest,
     alreadyHeld: (key: string) => boolean, closeSessions?: ProviderEntry["closeSessions"]) {
-  const { entry, space, account } = requireProvider(app, userId, provider);
+  const { entry, space, account } = await requireProvider(app, userId, provider);
   entry.closeSessions ??= closeSessions;
-  const ctx = callContext(app, userId, entry, space, account);
+  const ctx = await callContext(app, userId, entry, space, account);
   return invoke(entry, ctx, "占用设备", async () => {
     const raw = await entry.def.acquire({ ...ctx, idempotencyKey: newId("da") }, { ...req, minutes: req.minutes ?? leaseMinutes });
     const parsed = leaseSchema.safeParse(raw);
@@ -68,10 +69,10 @@ export async function acquireDevice(app: App, userId: string, provider: string, 
     const held = alreadyHeld(raw.key);
     try {
       // A device the person already held was not taken by this call: nothing to record, nothing to return later.
-      if (!held && raw.held !== true) audit(app, userId, "remote.device.acquire", provider, { key: raw.key, expiresAt: parsed.data?.expiresAt ?? null });
+      if (!held && raw.held !== true) await audit(app, userId, "remote.device.acquire", provider, { key: raw.key, expiresAt: parsed.data?.expiresAt ?? null });
       ctx.signal.throwIfAborted();
       if (!parsed.success) throw new Error("返回的设备租约无效");
-      if (!reservation.authorized()) throw new HttpError(403, "使用这个设备来源的权限已失效");
+      if (!await reservation.authorized()) throw new HttpError(403, "使用这个设备来源的权限已失效");
       return reservation;
     } catch (e) {
       if (!held) await reservation.close();
@@ -112,19 +113,19 @@ export class DeviceReservation {
       Date.parse(this.info.expiresAt ?? "") <= Date.now();
   }
 
-  authorized() {
-    return providerSpace(this.app, this.userId, this.entry) === this.space && loginCurrent(this.app, this.userId, this.account);
+  async authorized() {
+    return await providerSpace(this.app, this.userId, this.entry) === this.space && await loginCurrent(this.app, this.userId, this.account);
   }
 
-  track(watching: () => boolean, expire: () => void) {
-    const end = () => {
+  async track(watching: () => boolean, expire: () => unknown) {
+    const end = () => dbTurn(async () => {
       if (this.state !== "active") return;
       this.state = "expired";
       clearTimeout(this.timer);
-      expire();
-    };
+      await expire();
+    });
     this.entry.lifetime.addEventListener("abort", end, { once: true });
-    const check = (user: string) => { if (user === this.userId && !this.authorized()) end(); };
+    const check = (user: string) => dbTurnAtFirstQuery(async () => { if (user === this.userId && !await this.authorized()) await end(); });
     this.app.events.on("member-access", check);
     this.account?.lifetime.addEventListener("abort", end, { once: true });
     this.detach = () => {
@@ -132,14 +133,14 @@ export class DeviceReservation {
       this.app.events.off("member-access", check);
       this.account?.lifetime.removeEventListener("abort", end);
     };
-    const refresh = () => {
+    const refresh = async () => {
       clearTimeout(this.timer);
       if (this.state !== "active") return;
-      if (!this.authorized()) return end();
+      if (!await this.authorized()) return end();
       const expires = Date.parse(this.info.expiresAt ?? "");
       const now = Date.now();
       if (!Number.isFinite(expires)) {
-        this.timer = setTimeout(refresh, 30_000).unref();
+        this.timer = setTimeout(() => dbTurn(() => refresh()), 30_000).unref();
         return;
       }
       if (now >= expires) return end();
@@ -147,33 +148,33 @@ export class DeviceReservation {
       const renewAt = Math.max(expires - renewBefore, this.retryAt);
       // Even while renew is in flight the current deadline still applies.
       const wakeAt = renew && renewAt > now ? Math.min(renewAt, expires) : expires;
-      this.timer = setTimeout(refresh, Math.min(wakeAt - now, 30_000)).unref();
+      this.timer = setTimeout(() => dbTurn(() => refresh()), Math.min(wakeAt - now, 30_000)).unref();
       if (renew && renewAt <= now) {
         let ctx;
-        try { ctx = this.writeContext("dn"); } catch { return end(); }
+        try { ctx = await this.writeContext("dn"); } catch { return end(); }
         this.renewing = invoke(this.entry, ctx, "续期", async () =>
           expirySchema.parse(await renew.call(this.entry.def, ctx, { key: this.info.key, minutes: leaseMinutes })))
-          .then(({ expiresAt }) => {
+          .then(({ expiresAt }) => dbTurn(async () => {
             if (expiresAt && !this.expired) this.info.expiresAt = expiresAt;
-            audit(this.app, this.userId, "remote.device.renew", this.provider, { key: this.info.key, ok: true, expiresAt: expiresAt ?? null });
-          }, e => {
-            audit(this.app, this.userId, "remote.device.renew", this.provider, { key: this.info.key, ok: false });
+            await audit(this.app, this.userId, "remote.device.renew", this.provider, { key: this.info.key, ok: true, expiresAt: expiresAt ?? null });
+          }), e => dbTurn(async () => {
+            await audit(this.app, this.userId, "remote.device.renew", this.provider, { key: this.info.key, ok: false });
             throw e;
-          })
+          }))
           .catch(e => console.warn(`[omem] ${e.message}`))
-          .finally(() => {
+          .finally(() => dbTurn(async () => {
             this.renewing = undefined;
             this.retryAt = Date.now() + renewRetry;
-            refresh();
-          });
+            await refresh();
+          }));
       }
     };
-    refresh();
+    await refresh();
     return refresh;
   }
 
-  private writeContext(prefix: string) {
-    return { ...callContext(this.app, this.userId, this.entry, this.space, this.account), idempotencyKey: newId(prefix) };
+  private async writeContext(prefix: string) {
+    return { ...await callContext(this.app, this.userId, this.entry, this.space, this.account), idempotencyKey: newId(prefix) };
   }
 
   async close() {
@@ -186,13 +187,13 @@ export class DeviceReservation {
     if (this.info.held === true) return; // theirs before this session: it stays held
     let ok = false;
     try {
-      if (this.entry.lifetime.aborted || !loginCurrent(this.app, this.userId, this.account)) return;
-      const ctx = this.writeContext("dr");
+      if (this.entry.lifetime.aborted || !await loginCurrent(this.app, this.userId, this.account)) return;
+      const ctx = await this.writeContext("dr");
       await invoke(this.entry, ctx, "归还设备", () => this.entry.def.release(ctx, { key: this.info.key }));
       ok = true;
     } catch (e) { console.warn(`[omem] ${(e as Error).message}`); }
     finally {
-      try { audit(this.app, this.userId, "remote.device.release", this.provider, { key: this.info.key, ok }); }
+      try { await audit(this.app, this.userId, "remote.device.release", this.provider, { key: this.info.key, ok }); }
       catch (e) { console.warn(`[omem] 写入设备归还审计失败：${(e as Error).message}`); }
     }
   }

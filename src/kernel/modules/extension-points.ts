@@ -19,7 +19,7 @@ export interface ExtensionPoints {
   /** 内置模块的旧工作认领：在启动的禁用期结算后，普通编码交办与 worker 恢复前。不是外部插件钩子。 */
   beforeWorkRecovery: (app: App) => void | Promise<void>;
   /** The lines of a person's own skills in a run for them (agent/run/context-inputs.ts); none while the skills module is off. */
-  personalSkillLines: (app: App, userId: string) => string;
+  personalSkillLines: (app: App, userId: string) => string | Promise<string>;
 }
 
 type Registered = { module: string; handler: unknown };

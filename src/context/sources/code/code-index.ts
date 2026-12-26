@@ -1,9 +1,10 @@
+import { seqFilter } from "../../../core/seq.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { capabilityAccess } from "../../../kernel/identity/capabilities.ts";
 import type { App } from "../../../core/app.ts";
-import { all, one, run } from "../../../core/db.ts";
+import { all, one, run, dbTurn } from "../../../core/db.ts";
 import { git, gitAsync, repoRefsAsync, resolveRefAsync } from "../../../core/git.ts";
 import { remoteKey, remoteKeys } from "../../../kernel/base/repositories.ts";
 import { findSpace, listSpaces, spaceFamily, type Space } from "../../../core/spaces.ts";
@@ -42,7 +43,7 @@ async function originBranch(root: string, ref: string) {
 }
 
 /** Whether a sync of the space is queued or running already. */
-export const syncPending = (app: App, id: string) => !!one(app.db, "select 1 from runs where kind = 'sync' and space_id = ? and status in ('queued','running') limit 1", id);
+export const syncPending = async (app: App, id: string) => !!await one(app.db, "select 1 from runs where kind = 'sync' and space_id = ? and status in ('queued','running') limit 1", id);
 
 /** `fetched`: the remote was asked (and fetched from when something moved); `fetches`: how many `git fetch` actually ran. */
 export type RefreshReport = { spaces: { id: string; fetched?: boolean; synced: boolean; reason: string; error?: string }[]; fetches: number };
@@ -53,9 +54,9 @@ export type RefreshReport = { spaces: { id: string; fetched?: boolean; synced: b
  */
 export async function refreshRepoSpaces(app: App, opts: { userId: string; spaces?: string[]; force?: boolean; branch?: string }): Promise<RefreshReport> {
   const wanted = opts.spaces ? new Set(opts.spaces) : null;
-  const access = capabilityAccess(app, opts.userId);
+  const access = await capabilityAccess(app, opts.userId);
   const repos: Repo[] = [];
-  for (const s of listSpaces(app)) {
+  for (const s of await listSpaces(app)) {
     if ((wanted && !wanted.has(s.id)) || !s.rootPath || s.kind === "worktree" || !access.source("sources.edit", s.id)) continue;
     if (existsSync(s.rootPath) && (await gitAsync(s.rootPath, ["rev-parse", "--git-dir"])).ok) repos.push(s as Repo);
   }
@@ -88,7 +89,7 @@ export async function refreshRepoSpaces(app: App, opts: { userId: string; spaces
       }
       if (opts.branch) {
         const n = await originBranch(root, opts.branch);
-        if (n && overlayFor(app, group.map((s) => s.id), opts.branch)) names.add(n);
+        if (n && await overlayFor(app, group.map((s) => s.id), opts.branch)) names.add(n);
       }
       if (names.size) {
         // Ask the remote where those branches are first: nothing moved means no fetch at all, and a
@@ -122,10 +123,10 @@ export async function refreshRepoSpaces(app: App, opts: { userId: string; spaces
     for (const s of group) {
       const at = now();
       const mode = await usesBaselineAsync(s, origin) ? "baseline" : "directory";
-      if (fetched !== undefined) patchState(app, s.id, fetched ? { fetchedAt: at, error: null, errorAt: null } : { error: fetchError, errorAt: at }, {}, mode);
+      if (fetched !== undefined) await patchState(app, s.id, fetched ? { fetchedAt: at, error: null, errorAt: null } : { error: fetchError, errorAt: at }, {}, mode);
       const need = await needsSync(app, s, opts.force, refs, origin);
-      const pending = syncPending(app, s.id);
-      if (need && !pending) scheduleSpaceSync(app, s.id, opts.userId);
+      const pending = await syncPending(app, s.id);
+      if (need && !pending) await scheduleSpaceSync(app, s.id, opts.userId);
       report.spaces.push({ id: s.id, fetched, synced: need && !pending, reason: pending ? "已有同步在排队" : need ? "索引落后" : "没有变化", ...(fetchError ? { error: fetchError } : {}) });
     }
     // Followed work branches: their overlays move with them.
@@ -133,7 +134,7 @@ export async function refreshRepoSpaces(app: App, opts: { userId: string; spaces
     for (const s of group) {
       const errors: Record<string, string> = {};
       const follow = new Set(codeIndexConfig(s).branches ?? []);
-      if (opts.branch && overlayFor(app, [s.id], opts.branch)) follow.add(opts.branch);
+      if (opts.branch && await overlayFor(app, [s.id], opts.branch)) follow.add(opts.branch);
       for (const b of follow) {
         try {
           await indexBranch(app, s.id, b, { touch: false, refs });
@@ -141,15 +142,15 @@ export async function refreshRepoSpaces(app: App, opts: { userId: string; spaces
           errors[b] = (e as Error).message.slice(0, 300);
         }
       }
-      if (follow.size || codeIndexState(s)?.branchErrors) patchState(app, s.id, { branchErrors: Object.keys(errors).length ? errors : undefined }, {}, await usesBaselineAsync(s, origin) ? "baseline" : "directory");
+      if (follow.size || codeIndexState(s)?.branchErrors) await patchState(app, s.id, { branchErrors: Object.keys(errors).length ? errors : undefined }, {}, await usesBaselineAsync(s, origin) ? "baseline" : "directory");
     }
   }
   return report;
 }
 
 /** An existing branch index of one of these spaces for `branch`. */
-function overlayFor(app: App, spaces: string[], branch: string) {
-  return all<{ id: string; settings: string }>(app.db, "select id, settings from spaces where kind = 'worktree'").some((r) => {
+async function overlayFor(app: App, spaces: string[], branch: string) {
+  return (await all<{ id: string; settings: string }>(app.db, "select id, settings from spaces where kind = 'worktree'")).some((r) => {
     const st = JSON.parse(r.settings || "{}") as { repo?: string; branch?: string; runId?: string };
     return !st.runId && st.branch === branch && spaces.includes(st.repo ?? "");
   });
@@ -189,13 +190,13 @@ export async function expireOverlays(app: App, at = Date.now()): Promise<{ dropp
   const { startDropWorktreeSpace, sweepWorktreeSpaces } = await import("../../../loops/coding/branch/worktree-index.ts");
   const dropped: string[] = [];
   const followed = new Map<string, Set<string>>();
-  for (const s of listSpaces(app)) followed.set(s.id, new Set(codeIndexConfig(s).branches ?? []));
-  for (const r of all<{ id: string; settings: string; updated_at: string }>(app.db, "select id, settings, updated_at from spaces where kind = 'worktree'")) {
+  for (const s of await listSpaces(app)) followed.set(s.id, new Set(codeIndexConfig(s).branches ?? []));
+  for (const r of await all<{ id: string; settings: string; updated_at: string }>(app.db, "select id, settings, updated_at from spaces where kind = 'worktree'")) {
     const st = JSON.parse(r.settings || "{}") as OverlaySettings;
     let drop = false;
     // A drop that a restart cut short: go on with it.
     if (st.dropping) drop = true;
-    else if (st.runId) drop = delegationOver(app, st.runId, at);
+    else if (st.runId) drop = await delegationOver(app, st.runId, at);
     else if (st.branch) {
       if (!followed.get(st.repo ?? "")?.has(st.branch)) {
         const idle = days(st.usedAt ?? r.updated_at, at);
@@ -213,18 +214,18 @@ export async function expireOverlays(app: App, at = Date.now()): Promise<{ dropp
 }
 
 /** A delegation (or branch review) whose worktree index is no longer wanted. */
-function delegationOver(app: App, runId: string, at: number) {
-  const r = one<{ id: string; input: string }>(app.db, "select id, input from runs where id = ?", runId);
+async function delegationOver(app: App, runId: string, at: number) {
+  const r = await one<{ id: string; input: string }>(app.db, "select id, input from runs where id = ?", runId);
   if (!r) return true;
   const root = (JSON.parse(r.input || "{}") as { continueFrom?: string }).continueFrom ?? r.id;
-  const first = one<{ output: string }>(app.db, "select output from runs where id = ?", root);
+  const first = await one<{ output: string }>(app.db, "select output from runs where id = ?", root);
   if (!first) return true;
   const out = JSON.parse(first.output || "{}") as { appliedAt?: string; discardedAt?: string; supersededBy?: string };
   if (out.appliedAt || out.discardedAt || out.supersededBy) return true;
-  const rounds = all<{ id: string; status: string; at: string }>(app.db,
+  const rounds = await all<{ id: string; status: string; at: string }>(app.db,
     "select id, status, coalesce(finished_at, started_at, created_at) at from runs where id = ? or json_extract(input, '$.continueFrom') = ?", root, root);
   if (rounds.some((x) => x.status === "queued" || x.status === "running")) return false;
-  const children = one<{ n: number }>(app.db, `select count(*) n from runs where status in ('queued','running') and parent_id in (${rounds.map(() => "?").join(",")})`, ...rounds.map((x) => x.id))!.n;
+  const children = (await one<{ n: number }>(app.db, `select count(*) n from runs where status in ('queued','running') and parent_id in (${rounds.map(() => "?").join(",")})`, ...rounds.map((x) => x.id)))!.n;
   if (children) return false;
   const last = rounds.reduce((t, x) => (x.at > t ? x.at : t), "");
   return days(last, at) > OVERLAY_DAYS.delegation;
@@ -256,8 +257,8 @@ const day = (app: App, iso?: string | null) => {
  * and its commit, a branch index, a delegation's worktree, or a directory as checked out. Null for
  * spaces that are not code.
  */
-export function codeVersion(app: App, spaceId: string): string | null {
-  const s = findSpace(app, spaceId);
+export async function codeVersion(app: App, spaceId: string): Promise<string | null> {
+  const s = await findSpace(app, spaceId);
   if (!s) return null;
   if (s.kind === "worktree") {
     const st = s.settings as OverlaySettings & { baseRef?: string; committedAt?: string };
@@ -277,32 +278,32 @@ const HOOK_KEY = "code_hook_token";
 const hash = (t: string) => createHash("sha256").update(t).digest("hex");
 
 /** A new token for the change-notification endpoint (the old one stops working); shown once. */
-export function createHookToken(app: App) {
+export async function createHookToken(app: App) {
   const token = "omh_" + randomBytes(24).toString("base64url");
-  run(app.db, "insert into kv(key,value) values(?, ?) on conflict(key) do update set value = excluded.value", HOOK_KEY, JSON.stringify({ hash: hash(token), createdAt: now() }));
+  await run(app.db, "insert into kv(key,value) values(?, ?) on conflict(key) do update set value = excluded.value", HOOK_KEY, JSON.stringify({ hash: hash(token), createdAt: now() }));
   return token;
 }
 
-export function hookTokenInfo(app: App) {
-  const v = one<{ value: string }>(app.db, "select value from kv where key = ?", HOOK_KEY)?.value;
+export async function hookTokenInfo(app: App) {
+  const v = (await one<{ value: string }>(app.db, "select value from kv where key = ?", HOOK_KEY))?.value;
   if (!v) return null;
   const j = JSON.parse(v) as { hash: string; createdAt: string; usedAt?: string };
   return { createdAt: j.createdAt, usedAt: j.usedAt ?? null };
 }
 
-export function revokeHookToken(app: App) {
-  run(app.db, "delete from kv where key = ?", HOOK_KEY);
+export async function revokeHookToken(app: App) {
+  await run(app.db, "delete from kv where key = ?", HOOK_KEY);
 }
 
-export function checkHookToken(app: App, token: string) {
+export async function checkHookToken(app: App, token: string) {
   if (!token.startsWith("omh_")) return false;
-  const v = one<{ value: string }>(app.db, "select value from kv where key = ?", HOOK_KEY)?.value;
+  const v = (await one<{ value: string }>(app.db, "select value from kv where key = ?", HOOK_KEY))?.value;
   if (!v) return false;
   const j = JSON.parse(v) as { hash: string; createdAt: string };
   const a = Buffer.from(hash(token));
   const b = Buffer.from(j.hash);
   if (a.length !== b.length || !a.equals(b)) return false;
-  run(app.db, "update kv set value = ? where key = ?", JSON.stringify({ ...j, usedAt: now() }), HOOK_KEY);
+  await run(app.db, "update kv set value = ? where key = ?", JSON.stringify({ ...j, usedAt: now() }), HOOK_KEY);
   return true;
 }
 
@@ -310,33 +311,33 @@ export function checkHookToken(app: App, token: string) {
  * The spaces a change notification is about: a space id (a business space stands for its
  * repositories), or a repository address matched against each repository space's remotes.
  */
-export function spacesForNotice(app: App, input: { space?: string; repo?: string }): string[] {
+export async function spacesForNotice(app: App, input: { space?: string; repo?: string }): Promise<string[]> {
   if (input.space) {
-    if (!findSpace(app, input.space)) throw new HttpError(404, `没有空间 ${input.space}`);
-    return spaceFamily(app, input.space).filter((id) => !!findSpace(app, id)?.rootPath);
+    if (!await findSpace(app, input.space)) throw new HttpError(404, `没有空间 ${input.space}`);
+    return seqFilter(await spaceFamily(app, input.space), async (id) => !!(await findSpace(app, id))?.rootPath);
   }
   if (!input.repo?.trim()) throw new HttpError(400, "给出 repo（仓库地址）或 space（空间 id）");
   const key = remoteKey(input.repo);
-  return listSpaces(app).filter((s) => isRepo(s) && remoteKeys(s.rootPath!).has(key)).map((s) => s.id);
+  return (await listSpaces(app)).filter((s) => isRepo(s) && remoteKeys(s.rootPath!).has(key)).map((s) => s.id);
 }
 
 /** A push happened somewhere: fetch and refresh the matching spaces in the background. */
-export function notifyCodeChange(app: App, input: { space?: string; repo?: string; branch?: string }) {
-  const spaces = spacesForNotice(app, input);
+export async function notifyCodeChange(app: App, input: { space?: string; repo?: string; branch?: string }) {
+  const spaces = await spacesForNotice(app, input);
   const branch = input.branch?.replace(/^refs\/heads\//, "");
   if (spaces.length)
-    void refreshRepoSpaces(app, { userId: OWNER, spaces, branch }).catch((e) => console.warn(`[omem] 处理代码变更通知失败：${(e as Error).message}`));
+    void dbTurn(() => refreshRepoSpaces(app, { userId: OWNER, spaces, branch })).catch((e) => console.warn(`[omem] 处理代码变更通知失败：${(e as Error).message}`));
   return { spaces, queued: spaces.length > 0 };
 }
 
 /** What the settings page shows for one repository space. */
-export function codeIndexView(app: App, id: string) {
-  const s = findSpace(app, id);
+export async function codeIndexView(app: App, id: string) {
+  const s = await findSpace(app, id);
   if (!s) throw new HttpError(404, `没有空间 ${id}`);
   const root = s.rootPath && existsSync(s.rootPath) ? s.rootPath : null;
   const git_ = !!root && git(root, ["rev-parse", "--git-dir"]).ok;
   const config = codeIndexConfig(s);
-  const overlays = all<{ id: string; settings: string }>(app.db, "select id, settings from spaces where kind = 'worktree'")
+  const overlays = (await all<{ id: string; settings: string }>(app.db, "select id, settings from spaces where kind = 'worktree'"))
     .map((r) => ({ id: r.id, ...(JSON.parse(r.settings || "{}") as OverlaySettings & { baseRef?: string; committedAt?: string }) }))
     .filter((r) => r.repo === id && !r.runId && !r.dropping);
   return {
@@ -348,8 +349,8 @@ export function codeIndexView(app: App, id: string) {
     defaultRef: git_ ? baselineRef(root!, {}) : null,
     state: codeIndexState(s),
     lastSync: (s.settings.lastSync as string | undefined) ?? null,
-    version: codeVersion(app, id),
+    version: await codeVersion(app, id),
     overlays: overlays.map((b) => ({ space: b.id, branch: b.branch, commit: b.commit ?? null, committedAt: b.committedAt ?? null, usedAt: b.usedAt ?? null, baseRef: b.baseRef ?? null, followed: (config.branches ?? []).includes(b.branch ?? "") })),
-    syncing: syncPending(app, id),
+    syncing: await syncPending(app, id),
   };
 }

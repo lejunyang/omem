@@ -1,3 +1,4 @@
+import { dbTurn } from "../../../core/db.ts";
 import type { FastifyInstance } from "fastify";
 import type { App } from "../../../core/app.ts";
 import { trustedLocal } from "../../http/origin.ts";
@@ -11,18 +12,18 @@ export async function attachPeerStreams(server: FastifyInstance, app: App) {
   // Before the server waits for its connections: the ones this keeps open would hold it.
   server.addHook("preClose", async () => peerBack.stopPeerBack(app));
   // Its WebSocket: upgrades skip the hooks, so the owner's token is checked here.
-  server.server.on("upgrade", async (req, socket, head) => {
+  server.server.on("upgrade", async (req, socket, head) => dbTurn(async () => {
     // Another device runs one of this device's agents (core/peer-acp.ts): the owner's token.
     if (ACP_PATH.test(req.url ?? "")) {
       const h = req.headers.authorization;
-      const user = h?.startsWith("Bearer ") ? userForToken(app, h.slice(7)) : null;
+      const user = h?.startsWith("Bearer ") ? await userForToken(app, h.slice(7)) : null;
       const owner = h?.startsWith("Bearer ") ? user === OWNER : !app.config.token && trustedLocal(req, req.socket.remoteAddress ?? "", { refuseProxied: app.config.auth.enabled });
       if (!owner) {
         // Another person's server borrowing a backend it was lent (core/mesh.ts): within the grant's uses a day.
-        const lend = user ? (await import("../mesh.ts")).lendAllowed(app, user, new URL(req.url ?? "/", "http://x").searchParams.get("agent") ?? "") : { ok: false as const, reason: undefined };
+        const lend = user ? await (await import("../mesh.ts")).lendAllowed(app, user, new URL(req.url ?? "/", "http://x").searchParams.get("agent") ?? "") : { ok: false as const, reason: undefined };
         if (!lend.ok) return void socket.end(lend.reason ? `HTTP/1.1 403 Forbidden\r\ncontent-type: text/plain; charset=utf-8\r\nconnection: close\r\n\r\n${lend.reason}` : "HTTP/1.1 401 Unauthorized\r\n\r\n");
       }
-      return void serveAcp(app, req, socket, head, user ?? OWNER);
+      return void dbTurn(() => serveAcp(app, req, socket, head, user ?? OWNER));
     }
     const m = /^\/api\/peers\/([^/?]+)(\/.*)$/.exec(req.url ?? "");
     if (!m) return;
@@ -32,8 +33,8 @@ export async function attachPeerStreams(server: FastifyInstance, app: App) {
     const { tunnelUpgrade } = await import("../peer-tunnel.ts");
     const h = req.headers.authorization;
     const hops = Number(req.headers["x-omem-hops"] ?? 0);
-    if (!h?.startsWith("Bearer ") || userForToken(app, h.slice(7)) !== OWNER) return void socket.end("HTTP/1.1 401 Unauthorized\r\n\r\n");
+    if (!h?.startsWith("Bearer ") || await userForToken(app, h.slice(7)) !== OWNER) return void socket.end("HTTP/1.1 401 Unauthorized\r\n\r\n");
     if (hops > 3) return void socket.end("HTTP/1.1 508 Loop Detected\r\n\r\n");
     tunnelUpgrade(app, decodeURIComponent(m[1]), m[2], req, socket, head, hops + 1);
-  });
+  }));
 }

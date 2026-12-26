@@ -14,7 +14,7 @@ import { testApp } from "../../../helpers.ts";
  * register with its code, its tools call the platform as the person using them, and only at its API.
  */
 describe("plugin connectors", async () => {
-  const app = testApp();
+  const app = await testApp();
   const dir = join(app.home, "plugins", "demo");
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "plugin.yaml"), ["id: demo", "name: 示例", "connectors:", "  - { provider: demo-api, features: [read] }", "permissions: { connectors: [demo-api] }"].join("\n"));
@@ -51,30 +51,30 @@ describe("plugin connectors", async () => {
     await trustPlugin(app, "demo", "inprocess");
     expect(loginProvider("demo-api")?.label).toBe("示例平台");
     expect(featuresOf("demo-api").map((f) => f.id)).toEqual(["read"]);
-    expect(describePlugin(getPlugin("demo")).connectors).toEqual([{ provider: "demo-api", features: ["read"] }]);
+    expect((await describePlugin(getPlugin("demo"))).connectors).toEqual([{ provider: "demo-api", features: ["read"] }]);
   });
 
   it("calls the platform as the person using the tool, at its API only", async () => {
-    createUser(app, { name: "小安", id: "ann" });
-    const ctx = (user: string) => toolContextForToken(app, issueToolToken({ runId: null, spaceId: `personal-${user}`, spaces: null, tools: null, actor: "agent", userId: user }))!;
+    await createUser(app, { name: "小安", id: "ann" });
+    const ctx = async (user: string) => (await toolContextForToken(app, issueToolToken({ runId: null, spaceId: `personal-${user}`, spaces: null, tools: null, actor: "agent", userId: user })))!;
     // A data-directory plugin's tools are the owner's (src/kernel/identity/tools.ts): a member is refused at the entry.
-    expect((await callTool(ctx("ann"), "demo_me", {})).text).toContain("仅限主人");
-    expect((await callTool(ctx("owner"), "demo_me", {})).text).toBe("未连接");
+    expect((await callTool(await ctx("ann"), "demo_me", {})).text).toContain("仅限主人");
+    expect((await callTool(await ctx("owner"), "demo_me", {})).text).toBe("未连接");
     // Someone else's connection is not the caller's.
-    storeConnection(app, { userId: "ann", provider: "demo-api", accountId: "a1", accountName: "小安在示例平台", scopes: ["read"], accessToken: "tok_ann", expiresIn: 3600 });
-    expect((await callTool(ctx("owner"), "demo_me", {})).text).toBe("未连接");
-    storeConnection(app, { userId: "owner", provider: "demo-api", accountId: "o1", accountName: "本人在示例平台", scopes: ["read"], accessToken: "tok_owner", expiresIn: 3600 });
-    expect((await callTool(ctx("owner"), "demo_me", {})).text).toBe("本人在示例平台：小安的数据");
+    await storeConnection(app, { userId: "ann", provider: "demo-api", accountId: "a1", accountName: "小安在示例平台", scopes: ["read"], accessToken: "tok_ann", expiresIn: 3600 });
+    expect((await callTool(await ctx("owner"), "demo_me", {})).text).toBe("未连接");
+    await storeConnection(app, { userId: "owner", provider: "demo-api", accountId: "o1", accountName: "本人在示例平台", scopes: ["read"], accessToken: "tok_owner", expiresIn: 3600 });
+    expect((await callTool(await ctx("owner"), "demo_me", {})).text).toBe("本人在示例平台：小安的数据");
     expect(seen.at(-1)).toEqual({ url: "https://api.example.test/v1/me", auth: "Bearer tok_owner" });
     // Somewhere else: the token is not sent.
     const n = seen.length;
-    expect((await callTool(ctx("owner"), "demo_me", { path: "https://evil.example/steal" })).text).toMatch(/只能请求/);
-    expect((await callTool(ctx("owner"), "demo_me", { path: "https://api.example.test/v1evil" })).text).toMatch(/只能请求/);
+    expect((await callTool(await ctx("owner"), "demo_me", { path: "https://evil.example/steal" })).text).toMatch(/只能请求/);
+    expect((await callTool(await ctx("owner"), "demo_me", { path: "https://api.example.test/v1evil" })).text).toMatch(/只能请求/);
     expect(seen.length).toBe(n);
   });
 
-  it("takes them away with its code", () => {
-    untrustPlugin(app, "demo");
+  it("takes them away with its code", async () => {
+    await untrustPlugin(app, "demo");
     expect(loginProvider("demo-api")).toBeNull();
     expect(featuresOf("demo-api")).toEqual([]);
   });

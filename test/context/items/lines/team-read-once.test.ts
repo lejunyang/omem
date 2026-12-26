@@ -32,24 +32,24 @@ afterEach(async () => {
   resetDecisionCooldownForTests();
   await new Promise((r) => setImmediate(r));
   for (const app of apps.splice(0)) {
-    app.events.emit("close");
+    await app.events.emit("close");
     app.db.close();
     rmSync(app.home, { force: true, recursive: true });
   }
 });
 
 /** The owner, and 小安 and 小波 who use omem too and are in the group (Feishu listed them); neither has any setting on. */
-function setup(chat = "oc_g") {
-  const app = testApp(); apps.push(app);
+async function setup(chat = "oc_g") {
+  const app = await testApp(); apps.push(app);
   // 攒到一起的间隔在 loops/flows/follow/pace.test.ts 里测。
   app.config.flows.follow.gapMinutes = 0;
   app.baseUrl = "http://127.0.0.1:1";
   for (const [id, name] of [["ann", "小安"], ["bob", "小波"]]) {
-    createUser(app, { id, name });
-    linkIdentity(app, id, "lark", `ou_${id}`);
-    run(app.db, "insert into lark_chat_members(chat_id, user_id, listed_at) values(?, ?, '2026-12-01')", chat, id);
+    await createUser(app, { id, name });
+    await linkIdentity(app, id, "lark", `ou_${id}`);
+    await run(app.db, "insert into lark_chat_members(chat_id, user_id, listed_at) values(?, ?, '2026-12-01')", chat, id);
   }
-  run(app.db, "insert into lark_chat_member_sync(chat_id, checked_at, ok) values(?, '2026-12-01', 1)", chat);
+  await run(app.db, "insert into lark_chat_member_sync(chat_id, checked_at, ok) values(?, '2026-12-01', 1)", chat);
   forgetReaders(app);
   return app;
 }
@@ -64,43 +64,43 @@ function keepItems(app: App) {
 
 const line = (n: number, who: string, text: string) => `[2026-12-01 10:0${n}] ${who}: ${text} (om_${n})`;
 const HISTORY = [line(1, "小王", "@小安 退款单 A 卡在审核，麻烦看下"), line(2, "小林", "@小波 项目 A 周三上线，回归你来排"), line(3, "小王", "@小安 顺便把退款单 B 也看了")];
-const groupCopy = (app: App, spaceId: string, lines: string[], chat = "oc_g", title = "项目 A 群") =>
-  upsertSource(app, { spaceId, kind: "chat", uri: `lark:${chat}`, title, text: lines.join("\n"), meta: { chatId: chat, chatMode: "group", appendedFrom: 1 } }).id;
+const groupCopy = async (app: App, spaceId: string, lines: string[], chat = "oc_g", title = "项目 A 群") =>
+  (await upsertSource(app, { spaceId, kind: "chat", uri: `lark:${chat}`, title, text: lines.join("\n"), meta: { chatId: chat, chatMode: "group", appendedFrom: 1 } })).id;
 
 /** Runs a queued 整理 with an Agent that does `act` through the real tools; what it was told comes back. */
 async function runIngest(app: App, runId: string, act?: (call: (name: string, args: object) => Promise<{ isError: boolean; text: string }>) => Promise<void>) {
   const tasks: string[] = [];
   vi.spyOn(runner, "runRole").mockImplementation(async (_app, input) => {
     tasks.push(input.task);
-    openBatch(app, input.runId!);
-    const prepared = runner.prepareRun(app, { actor: { role: "ingest" }, spaceId: input.spaceId, runId: input.runId ?? null });
+    await openBatch(app, input.runId!);
+    const prepared = await runner.prepareRun(app, { actor: { role: "ingest" }, spaceId: input.spaceId, runId: input.runId ?? null });
     try {
-      const ctx = toolContextForToken(app, prepared.token)!;
+      const ctx = (await toolContextForToken(app, prepared.token))!;
       await act?.((name, args) => callTool(ctx, name, args));
-    } finally { revokeToolToken(prepared.token); }
+    } finally { await revokeToolToken(prepared.token); }
     return { text: "读完了", profileId: "fake", ai: { profile: "fake" } } as Awaited<ReturnType<typeof runner.runRole>>;
   });
-  await __testHandlers.get("ingest")!({ app, run: getRun(app, runId), signal: new AbortController().signal, event() {}, output() {} } as never);
-  run(app.db, "update runs set status = 'done' where id = ?", runId);
+  await __testHandlers.get("ingest")!({ app, run: await getRun(app, runId), signal: new AbortController().signal, event() {}, output() {} } as never);
+  await run(app.db, "update runs set status = 'done' where id = ?", runId);
   vi.restoreAllMocks();
   return tasks;
 }
-const statusEvents = (app: App, runId: string) => all<{ text: string }>(app.db, "select json_extract(data, '$.text') text from run_events where run_id = ? and type = 'status' order by seq", runId).map((r) => r.text);
+const statusEvents = async (app: App, runId: string) => (await all<{ text: string }>(app.db, "select json_extract(data, '$.text') text from run_events where run_id = ? and type = 'status' order by seq", runId)).map((r) => r.text);
 const notices = (app: App, userId: string) => all<{ title: string; body: string; quiet: string | null }>(app.db, "select title, body, json_extract(context, '$.quiet') quiet from notifications where user_id = ? order by at", userId);
 
 describe("one 整理 of a group for everyone in it (items/read-for.ts)", () => {
   it("only the owner captures: their matters go to 小安 and 小波, made or brought up to date, hung on their line, told once each", async () => {
-    const app = setup();
+    const app = await setup();
     keepItems(app);
     // 小安 gets item notices pushed; 小波 keeps the default (only the web list).
     app.config.members.assist.people.ann = { push: true };
-    const mine = groupCopy(app, "personal", HISTORY);
-    const bobsLine = upsertItem(app, undefined, { userId: "bob", spaceId: personalSpaceId("bob"), kind: "line", title: "项目 A 上线" }, "user");
-    const bobsItem = upsertItem(app, undefined, { userId: "bob", spaceId: personalSpaceId("bob"), title: "排项目 A 的回归", sourceRefs: [`src:${mine}#L2`] }, "user");
-    run(app.db, "update items set parent_id = ? where id = ?", bobsLine.id, bobsItem.id);
-    const ownersItem = upsertItem(app, undefined, { title: "本人的事" }, "user");
-    const elsewhere = groupCopy(app, "personal", [line(1, "小周", "别的群的事")], "oc_other", "别的群");
-    const reading = scheduleIngest(app, "personal", [mine])!;
+    const mine = await groupCopy(app, "personal", HISTORY);
+    const bobsLine = await upsertItem(app, undefined, { userId: "bob", spaceId: personalSpaceId("bob"), kind: "line", title: "项目 A 上线" }, "user");
+    const bobsItem = await upsertItem(app, undefined, { userId: "bob", spaceId: personalSpaceId("bob"), title: "排项目 A 的回归", sourceRefs: [`src:${mine}#L2`] }, "user");
+    await run(app.db, "update items set parent_id = ? where id = ?", bobsLine.id, bobsItem.id);
+    const ownersItem = await upsertItem(app, undefined, { title: "本人的事" }, "user");
+    const elsewhere = await groupCopy(app, "personal", [line(1, "小周", "别的群的事")], "oc_other", "别的群");
+    const reading = (await scheduleIngest(app, "personal", [mine]))!;
     expect(reading).not.toBeNull();
 
     const tasks = await runIngest(app, reading.id, async (call) => {
@@ -120,57 +120,57 @@ describe("one 整理 of a group for everyone in it (items/read-for.ts)", () => {
     expect(tasks[0]).toMatch(/小安（ann）、小波（bob）/);
     expect(tasks[0]).toContain(bobsItem.id);
 
-    const anns = all<{ id: string; space_id: string; title: string }>(app.db, "select id, space_id, title from items where user_id = 'ann' order by created_at");
+    const anns = await all<{ id: string; space_id: string; title: string }>(app.db, "select id, space_id, title from items where user_id = 'ann' order by created_at");
     expect(anns.map((i) => [i.title, i.space_id])).toEqual([["看退款单 A 的审核", personalSpaceId("ann")], ["看退款单 B", personalSpaceId("ann")]]);
-    expect(itemEvents(app, anns[0].id).map((e) => e.text).join("\n")).toContain("（由整理《项目 A 群》时记下）");
-    expect(all(app.db, "select title from items where user_id = 'bob' order by created_at").map((r) => (r as { title: string }).title)).toEqual(["项目 A 上线", "排项目 A 的回归", "周三上线后盯一下告警"]);
-    expect(one(app.db, "select status from items where id = ?", bobsItem.id)).toEqual({ status: "waiting" });
-    expect(itemEvents(app, bobsItem.id).map((e) => e.text).join("\n")).toMatch(/小林说周三上线，回归归小波排\n（由整理《项目 A 群》时记下）/);
-    expect(one(app.db, "select parent_id from items where user_id = 'bob' and title = '周三上线后盯一下告警'")).toEqual({ parent_id: bobsLine.id });
-    expect(all(app.db, "select 1 from items where user_id = 'owner' and id <> ?", ownersItem.id)).toEqual([]);
+    expect((await itemEvents(app, anns[0].id)).map((e) => e.text).join("\n")).toContain("（由整理《项目 A 群》时记下）");
+    expect((await all(app.db, "select title from items where user_id = 'bob' order by created_at")).map((r) => (r as { title: string }).title)).toEqual(["项目 A 上线", "排项目 A 的回归", "周三上线后盯一下告警"]);
+    expect(await one(app.db, "select status from items where id = ?", bobsItem.id)).toEqual({ status: "waiting" });
+    expect((await itemEvents(app, bobsItem.id)).map((e) => e.text).join("\n")).toMatch(/小林说周三上线，回归归小波排\n（由整理《项目 A 群》时记下）/);
+    expect(await one(app.db, "select parent_id from items where user_id = 'bob' and title = '周三上线后盯一下告警'")).toEqual({ parent_id: bobsLine.id });
+    expect(await all(app.db, "select 1 from items where user_id = 'owner' and id <> ?", ownersItem.id)).toEqual([]);
 
     // One notice each, whatever they were told about; pushed by their own setting.
-    const annSaw = notices(app, "ann"), bobSaw = notices(app, "bob");
+    const annSaw = await notices(app, "ann"), bobSaw = await notices(app, "bob");
     expect(annSaw).toEqual([expect.objectContaining({ title: "整理《项目 A 群》时替你记下了 2 件事", quiet: null })]);
     expect(bobSaw).toEqual([expect.objectContaining({ title: "整理《项目 A 群》时替你记下了 2 件事" })]);
     expect(bobSaw[0].quiet).toBeTruthy();
     expect(bobSaw[0].body).toMatch(/更新 \[排项目 A 的回归\]/);
     // The run says for whom it wrote, and what it cited.
-    expect(statusEvents(app, reading.id)).toEqual(expect.arrayContaining([expect.stringMatching(new RegExp(`替小波更新了事项 ${bobsItem.id}「排项目 A 的回归」（项目 A 群），引用 src:${mine}#L2`))]));
+    expect(await statusEvents(app, reading.id)).toEqual(expect.arrayContaining([expect.stringMatching(new RegExp(`替小波更新了事项 ${bobsItem.id}「排项目 A 的回归」（项目 A 群），引用 src:${mine}#L2`))]));
   });
 });
 
 describe("a document several people keep is read once per version (sources/doc-copies.ts)", () => {
-  const doc = (app: App, spaceId: string, revision: number, text: string) =>
-    upsertSource(app, { spaceId, kind: "doc", uri: "https://tenant.larkoffice.com/docx/D1", title: "退款方案", text, meta: { documentId: "D1", revision } }).id;
+  const doc = async (app: App, spaceId: string, revision: number, text: string) =>
+    (await upsertSource(app, { spaceId, kind: "doc", uri: "https://tenant.larkoffice.com/docx/D1", title: "退款方案", text, meta: { documentId: "D1", revision } })).id;
 
   it("the owner's copy reads it for 小安's too; her copy moves on; a new version is read again", async () => {
-    const app = setup();
+    const app = await setup();
     keepItems(app);
-    const mine = doc(app, "personal", 1, "退款单 A 由小安审核\n周三上线");
-    const hers = doc(app, personalSpaceId("ann"), 1, "退款单 A 由小安审核\n周三上线");
-    expect(scheduleIngest(app, personalSpaceId("ann"), [hers])).toBeNull();
-    const reading = scheduleIngest(app, "personal", [mine])!;
-    expect(listRuns(app, { kind: "ingest" }).map((r) => r.id)).toEqual([reading.id]);
+    const mine = await doc(app, "personal", 1, "退款单 A 由小安审核\n周三上线");
+    const hers = await doc(app, personalSpaceId("ann"), 1, "退款单 A 由小安审核\n周三上线");
+    expect(await scheduleIngest(app, personalSpaceId("ann"), [hers])).toBeNull();
+    const reading = (await scheduleIngest(app, "personal", [mine]))!;
+    expect((await listRuns(app, { kind: "ingest" })).map((r) => r.id)).toEqual([reading.id]);
     const tasks = await runIngest(app, reading.id, async (call) => {
       const made = await call("upsert_item", { for_user: "ann", title: "审核退款单 A", kind: "todo", why: "方案里写明由小安审核", follow: "审核完为止", source_refs: [`src:${mine}#L1`] });
       expect(made.isError, made.text).toBe(false);
     });
     expect(tasks[0]).toMatch(/文档）：小安（ann）/);
-    expect(docReaderOf(app, "lark:doc:D1", "1")).toMatchObject({ source_id: mine, run_id: reading.id });
+    expect(await docReaderOf(app, "lark:doc:D1", "1")).toMatchObject({ source_id: mine, run_id: reading.id });
     // On her item the lines are cited by her own copy: the owner's is in a space she cannot open.
-    expect(all(app.db, "select user_id, space_id, source_refs from items")).toEqual([{ user_id: "ann", space_id: personalSpaceId("ann"), source_refs: JSON.stringify([`src:${hers}#L1`]) }]);
-    expect(notices(app, "ann")).toEqual([expect.objectContaining({ title: "整理《退款方案》时替你记下「审核退款单 A」" })]);
+    expect(await all(app.db, "select user_id, space_id, source_refs from items")).toEqual([{ user_id: "ann", space_id: personalSpaceId("ann"), source_refs: JSON.stringify([`src:${hers}#L1`]) }]);
+    expect(await notices(app, "ann")).toEqual([expect.objectContaining({ title: "整理《退款方案》时替你记下「审核退款单 A」" })]);
 
     // A new version: read once more, by the first copy to have it; hers skips it again.
-    doc(app, "personal", 2, "退款单 A 由小安审核\n改到周四上线");
-    doc(app, personalSpaceId("ann"), 2, "退款单 A 由小安审核\n改到周四上线");
-    const again = scheduleIngest(app, "personal", [mine])!;
+    await doc(app, "personal", 2, "退款单 A 由小安审核\n改到周四上线");
+    await doc(app, personalSpaceId("ann"), 2, "退款单 A 由小安审核\n改到周四上线");
+    const again = (await scheduleIngest(app, "personal", [mine]))!;
     expect(again).not.toBeNull();
-    expect(scheduleIngest(app, personalSpaceId("ann"), [hers])).toBeNull();
+    expect(await scheduleIngest(app, personalSpaceId("ann"), [hers])).toBeNull();
     await runIngest(app, again.id);
-    expect(docReaderOf(app, "lark:doc:D1", "2")).toMatchObject({ source_id: mine, run_id: again.id });
-    expect(listRuns(app, { kind: "ingest" })).toHaveLength(2);
+    expect(await docReaderOf(app, "lark:doc:D1", "2")).toMatchObject({ source_id: mine, run_id: again.id });
+    expect(await listRuns(app, { kind: "ingest" })).toHaveLength(2);
   });
 });
 
@@ -179,20 +179,20 @@ describe("a group several items follow is read once by their follow-ups (loops/f
   function group(app: App) {
     let n = 0;
     const copies = { owner: "", ann: "" };
-    const say = (content: string, at: number) => {
+    const say = async (content: string, at: number) => {
       const message = `om_m${++n}`;
       for (const [who, spaceId] of [["owner", "personal"], ["ann", personalSpaceId("ann")]] as const) {
-        const s = appendToSource(app, { spaceId, uri: "lark:oc_m", kind: "chat", title: "退款小组", lines: [content], meta: { chatId: "oc_m", chatMode: "group" } });
+        const s = await appendToSource(app, { spaceId, uri: "lark:oc_m", kind: "chat", title: "退款小组", lines: [content], meta: { chatId: "oc_m", chatMode: "group" } });
         copies[who] = s.id;
-        if (who === "owner") run(app.db, "insert into lark_messages(message_id,chat_id,source_id,line,content,create_ms,sender_id,sender_name,sender_kind) values(?,?,?,?,?,?,'ou_wang','小王','user')", message, "oc_m", s.id, s.appendedFrom, content, at);
-        else run(app.db, "insert into lark_message_lines(source_id,message_id,line) values(?,?,?)", s.id, message, s.appendedFrom);
+        if (who === "owner") await run(app.db, "insert into lark_messages(message_id,chat_id,source_id,line,content,create_ms,sender_id,sender_name,sender_kind) values(?,?,?,?,?,?,'ou_wang','小王','user')", message, "oc_m", s.id, s.appendedFrom, content, at);
+        else await run(app.db, "insert into lark_message_lines(source_id,message_id,line) values(?,?,?)", s.id, message, s.appendedFrom);
       }
       return { owner: `src:${copies.owner}#L${n}`, ann: `src:${copies.ann}#L${n}` };
     };
     return { say, copies };
   }
-  function followSetup() {
-    const app = setup("oc_m");
+  async function followSetup() {
+    const app = await setup("oc_m");
     app.config.flows.follow.maxMessages = 1;
     app.config.flows.follow.maxRunsPerDay = 0;
     app.config.timezone = "UTC";
@@ -200,32 +200,32 @@ describe("a group several items follow is read once by their follow-ups (loops/f
     return { app, base, g: group(app), patrol: (offset: number) => followContexts(app, new Date(base + offset)) };
   }
   const following = async (app: App, userId: string, title: string, source: string) => {
-    const item = upsertItem(app, undefined, { userId, spaceId: personalSpaceId(userId), title }, "user");
+    const item = await upsertItem(app, undefined, { userId, spaceId: personalSpaceId(userId), title }, "user");
     await addMaterials(app, item.id, [{ kind: "source", ref: source }], userId, "user");
-    setItemListening(app, item.id, true);
+    await setItemListening(app, item.id, true);
     return item;
   };
   const followCtx = (app: App, runId: string): ToolContext => ({ app, runId, spaceId: "personal", spaces: null, tools: null, actor: "agent", userId: "owner", role: "item-follow" });
 
   it("the owner's item and 小安's follow one group: one run reads the new messages and notes changes for both; hers needs no setting", async () => {
-    const t = followSetup();
-    t.g.say("建了退款小组", t.base - 5000);
+    const t = await followSetup();
+    await t.g.say("建了退款小组", t.base - 5000);
     const mine = await following(t.app, "owner", "退款单 A 上线", t.g.copies.owner);
     const hers = await following(t.app, "ann", "退款单 A 的审核", t.g.copies.ann);
-    const other = await following(t.app, "owner", "别的事", groupCopy(t.app, "personal", ["[2026-12-01 10:00] 小周: 别的群 (om_x)"], "oc_x", "别的群"));
+    const other = await following(t.app, "owner", "别的事", await groupCopy(t.app, "personal", ["[2026-12-01 10:00] 小周: 别的群 (om_x)"], "oc_x", "别的群"));
     await t.patrol(0);
-    const said = t.g.say("退款单 A 审核通过了，周四上线", t.base + 500);
+    const said = await t.g.say("退款单 A 审核通过了，周四上线", t.base + 500);
     await t.patrol(1000);
 
-    const runs = listRuns(t.app, { kind: "item-follow" });
+    const runs = await listRuns(t.app, { kind: "item-follow" });
     expect(runs).toHaveLength(1);
-    const r = getRun(t.app, runs[0].id);
+    const r = await getRun(t.app, runs[0].id);
     expect(r.input.itemId).toBe(mine.id);
     expect(r.input.mates).toEqual([expect.objectContaining({ itemId: hers.id, userId: "ann", via: t.g.copies.owner, source: t.g.copies.ann })]);
     expect(String(r.input.task)).toContain(`${hers.id}「退款单 A 的审核」（小安的`);
     expect(String(r.input.task)).toContain(said.owner);
 
-    run(t.app.db, "update runs set status='running' where id=?", r.id);
+    await run(t.app.db, "update runs set status='running' where id=?", r.id);
     const ctx = followCtx(t.app, r.id);
     const note = async (args: object) => (await callTool(ctx, "note_item_change", args));
     expect((await note({ item: mine.id, type: "result", summary: "审核通过，周四上线", refs: [said.owner] })).isError).toBe(false);
@@ -234,31 +234,31 @@ describe("a group several items follow is read once by their follow-ups (loops/f
     // Only what the run lists, citing only this batch's lines of that group.
     expect((await note({ item: hers.id, type: "info", summary: "建群", refs: [`src:${t.g.copies.owner}#L1`] })).text).toMatch(/只能引用这批里它跟的那个群的行/);
     expect((await note({ item: other.id, type: "info", summary: "不在这一轮", refs: [said.owner] })).text).toMatch(/只能提交本次运行正在跟进的事项/);
-    await finishFollow(t.app, getRun(t.app, r.id));
-    run(t.app.db, "update runs set status='done' where id=?", r.id);
+    await finishFollow(t.app, await getRun(t.app, r.id));
+    await run(t.app.db, "update runs set status='done' where id=?", r.id);
 
-    expect(all(t.app.db, "select item_id, summary from item_changes where run_id = ? order by item_id", r.id)).toEqual(expect.arrayContaining([
+    expect(await all(t.app.db, "select item_id, summary from item_changes where run_id = ? order by item_id", r.id)).toEqual(expect.arrayContaining([
       { item_id: mine.id, summary: "审核通过，周四上线" }, { item_id: hers.id, summary: "退款单 A 审核通过" }]));
     // Her follow-up moved past the same messages and says with whom it read them.
-    expect(followView(t.app, hers.id)).toMatchObject([{ sourceId: t.g.copies.ann, pending: 0 }]);
-    expect(one<{ outcome: string }>(t.app.db, "select outcome from flow_signals where item_id = ? order by at desc limit 1", hers.id)?.outcome).toMatch(/和同群的事项一起看：记了 1 条变化/);
+    expect(await followView(t.app, hers.id)).toMatchObject([{ sourceId: t.g.copies.ann, pending: 0 }]);
+    expect((await one<{ outcome: string }>(t.app.db, "select outcome from flow_signals where item_id = ? order by at desc limit 1", hers.id))?.outcome).toMatch(/和同群的事项一起看：记了 1 条变化/);
 
     // The next message: again one run, the owner's.
-    t.g.say("周四上线改到周五", t.base + 5000);
+    await t.g.say("周四上线改到周五", t.base + 5000);
     await t.patrol(6000);
-    expect(listRuns(t.app, { kind: "item-follow" })).toHaveLength(2);
-    expect(listRuns(t.app, { kind: "item-follow" }).every((x) => x.input.itemId === mine.id)).toBe(true);
+    expect(await listRuns(t.app, { kind: "item-follow" })).toHaveLength(2);
+    expect((await listRuns(t.app, { kind: "item-follow" })).every((x) => x.input.itemId === mine.id)).toBe(true);
   });
 
   it("two items of one person following one group: one run, not two", async () => {
-    const t = followSetup();
-    t.g.say("建了退款小组", t.base - 5000);
+    const t = await followSetup();
+    await t.g.say("建了退款小组", t.base - 5000);
     const a = await following(t.app, "owner", "退款单 A 上线", t.g.copies.owner);
     const b = await following(t.app, "owner", "退款单 A 的对账", t.g.copies.owner);
     await t.patrol(0);
-    t.g.say("退款单 A 对账有差额", t.base + 500);
+    await t.g.say("退款单 A 对账有差额", t.base + 500);
     await t.patrol(1000);
-    const runs = listRuns(t.app, { kind: "item-follow" });
+    const runs = await listRuns(t.app, { kind: "item-follow" });
     expect(runs).toHaveLength(1);
     const [lead, mate] = [a.id, b.id].sort();
     expect(runs[0].input.itemId).toBe(lead);

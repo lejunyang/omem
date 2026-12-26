@@ -22,14 +22,14 @@ function model(id: string, group: string): MemberSourceModel {
 // The credential provider is synthetic: only one function can stand in for inference, it never uses the network.
 // Two people can see identically named models; a third distinct full ID must not silently become a default.
 describe.skipIf(process.platform === "win32")("member model source, real HTTP permissions and independent member catalogues", () => {
-  let app: ReturnType<typeof testApp>, server: Awaited<ReturnType<typeof startServer>>;
+  let app: Awaited<ReturnType<typeof testApp>>, server: Awaited<ReturnType<typeof startServer>>;
   let ann: string, bob: string, owner: string, removeBackends: () => void, removeCredential: () => void;
   let catalogues: Record<string, MemberSourceModel[]>, calls: { member: string; model: string; runtime: string }[];
   const enabled = {enabled:true, runtimes:{codex:true, claude:true}};
   const headers = (token: string) => ({authorization:"Bearer " + token});
-  function hold(member: string) {
+  async function hold(member: string) {
     mkdirSync(accountHome(app, member), { recursive:true });
-    run(app.db, "insert into credential_holds(user_id,kind,state,sharing,supplied_backends) values(?,?,'logged-in',?,?)", member, kind,
+    await run(app.db, "insert into credential_holds(user_id,kind,state,sharing,supplied_backends) values(?,?,'logged-in',?,?)", member, kind,
       JSON.stringify({scope:"all",members:[]}), JSON.stringify([codex,claude]));
   }
   async function config(payload = enabled, token = owner) {
@@ -39,7 +39,7 @@ describe.skipIf(process.platform === "win32")("member model source, real HTTP pe
     return server.inject({method:"POST", url:"/api/ai/member-relay/v1/"+format, headers:headers(token), payload:{model:id,stream:false}});
   }
 
-  function registerSource(failure?: Error) {
+  async function registerSource(failure?: Error) {
     return registerCredential(plugin,{id:"sso",name:"Fixture account",provides:{backends:[codex,claude]},
       async login(ctx) { return {user:ctx.userId}; },
       modelSource:{id:"source",name:"Fixture source",runtimes:{codex:"editor",claude:"assistant"},
@@ -49,14 +49,14 @@ describe.skipIf(process.platform === "win32")("member model source, real HTTP pe
   }
 
   beforeEach(async () => {
-    app=testApp(); app.config.auth.enabled=true;
-    createUser(app,{id:"ann",name:"A"}); createUser(app,{id:"bob",name:"B"});
-    ann=createApiToken(app,"ann"); bob=createApiToken(app,"bob"); owner=createApiToken(app,"owner");
+    app=await testApp(); app.config.auth.enabled=true;
+    await createUser(app,{id:"ann",name:"A"}); await createUser(app,{id:"bob",name:"B"});
+    ann=await createApiToken(app,"ann"); bob=await createApiToken(app,"bob"); owner=await createApiToken(app,"owner");
     calls=[]; catalogues={ann:[model(aModel,"Team A"),model(other,"Personal")],bob:[model(bModel,"Team B")]};
     declarePluginBackends(plugin,"Fixture",["editor","assistant"].map(id=>({id,name:id,command:"fixture-only",memberModelSource:"source"})));
     removeBackends=registerPluginBackends(plugin);
-    removeCredential=registerSource();
-    hold("ann");hold("bob");
+    removeCredential=await registerSource();
+    await hold("ann");await hold("bob");
     server=await startServer(app,{port:0,host:"127.0.0.1",quiet:true});
   });
   afterEach(async()=>{
@@ -114,11 +114,11 @@ describe.skipIf(process.platform === "win32")("member model source, real HTTP pe
     await config();
     const get = () => server.inject({url:settingsPath+"/models",headers:headers(ann)});
     removeCredential();
-    removeCredential = registerSource(Object.assign(new Error("private detail"), {code:"MODEL_LOGIN_REQUIRED"}));
+    removeCredential = await registerSource(Object.assign(new Error("private detail"), {code:"MODEL_LOGIN_REQUIRED"}));
     expect((await get()).json()).toEqual({authenticated:false,models:[]});
     await expect(bindModelSession(app,claude,"ann",aModel)).rejects.toMatchObject({status:403});
     removeCredential();
-    removeCredential = registerSource(new Error("private detail"));
+    removeCredential = await registerSource(new Error("private detail"));
     const response = await get();
     expect(response.statusCode).toBe(502);
     expect(response.body).not.toContain("private detail");
@@ -141,7 +141,7 @@ describe.skipIf(process.platform === "win32")("member model source, real HTTP pe
     try {
       removeCredential();
       expect((await request(old.token,aModel)).statusCode).toBe(401);
-      removeCredential=registerSource();
+      removeCredential=await registerSource();
       expect((await request(old.token,aModel)).statusCode).toBe(401);
       expect(calls).toEqual([]);
       const fresh=await bindModelSession(app,codex,"ann",aModel);
@@ -156,7 +156,7 @@ describe.skipIf(process.platform === "win32")("member model source, real HTTP pe
     await config(); const old=await bindModelSession(app,codex,"ann",aModel);
     try{
       await logoutCredential(app,"ann",kind);
-      run(app.db,"update credential_holds set state='logged-in' where user_id='ann' and kind=?",kind);
+      await run(app.db,"update credential_holds set state='logged-in' where user_id='ann' and kind=?",kind);
       expect((await request(old.token,aModel)).statusCode).toBe(401);expect(calls).toEqual([]);
       const fresh=await bindModelSession(app,codex,"ann",aModel);
       try{expect((await request(fresh.token,aModel)).statusCode).toBe(200);}finally{fresh.close();}
@@ -183,9 +183,9 @@ describe.skipIf(process.platform === "win32")("member model source, real HTTP pe
       catalogues.ann=[];
       expect((await request(a.token,aModel)).statusCode).toBe(403);
       catalogues.ann=[model(aModel,"Team A")];
-      run(app.db,"update credential_holds set expires_at=? where kind=? and user_id='ann'",Date.now()-1000,kind);
+      await run(app.db,"update credential_holds set expires_at=? where kind=? and user_id='ann'",Date.now()-1000,kind);
       expect((await request(a.token,aModel)).statusCode).toBe(403);
-      run(app.db,"delete from credential_holds where kind=? and user_id='ann'",kind);
+      await run(app.db,"delete from credential_holds where kind=? and user_id='ann'",kind);
       expect((await request(a.token,aModel)).statusCode).toBe(403);
     } finally {a.close();}
     expect((await request(a.token,aModel)).statusCode).toBe(401);

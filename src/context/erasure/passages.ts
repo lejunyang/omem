@@ -1,3 +1,4 @@
+import { seqMap } from "../../core/seq.ts";
 /**
  * Recognizing deleted text where it was copied to (docs/v2/context/capture-privacy.md 4.2): the hashes of every stretch
  * of 12 characters, which find a passage again and cannot give it back. Kept with the deletion (`erasure_prints`)
@@ -160,7 +161,7 @@ export class Passages {
   }
 
   /** The same through every string of a stored JSON value (or a plain text), as it is to be stored; null when unchanged. */
-  scrubStored(stored: string, close: boolean): string | null {
+  async scrubStored(stored: string, close: boolean): Promise<string | null> {
     return takeStored(stored, (text) => this.scrub(text, close));
   }
 
@@ -185,24 +186,24 @@ export class Passages {
 const mapped = (s: string | null) => (s === null ? null : JSON.stringify(s));
 
 /** `take` through every string of a stored JSON value (or a plain text), as it is to be stored; null when unchanged. */
-export function takeStored(stored: string, take: (text: string) => string | null): string | null {
+export async function takeStored(stored: string, take: (text: string) => string | null | Promise<string | null>): Promise<string | null> {
   let value: unknown;
-  try { value = JSON.parse(stored); } catch { return take(stored); }
-  if (value === null || typeof value !== "object") return typeof value === "string" ? mapped(take(value)) : null;
+  try { value = JSON.parse(stored); } catch { return await take(stored); }
+  if (value === null || typeof value !== "object") return typeof value === "string" ? mapped(await take(value)) : null;
   let changed = false;
-  const walk = (v: unknown): unknown => {
+  const walk = async (v: unknown): Promise<unknown> => {
     if (typeof v === "string") {
       // A tool's output is often JSON kept as a string.
-      const next = /^\s*[{[]/.test(v) ? takeStored(v, take) : take(v);
+      const next = /^\s*[{[]/.test(v) ? await takeStored(v, take) : await take(v);
       if (next === null) return v;
       changed = true;
       return next;
     }
-    if (Array.isArray(v)) return v.map(walk);
-    if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]));
+    if (Array.isArray(v)) return seqMap(v, walk);
+    if (v && typeof v === "object") return Object.fromEntries(await seqMap(Object.entries(v), async ([k, x]) => [k, await walk(x)]));
     return v;
   };
-  const next = walk(value);
+  const next = await walk(value);
   return changed ? JSON.stringify(next) : null;
 }
 

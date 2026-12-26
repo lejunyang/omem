@@ -38,8 +38,8 @@ modulesCommands(program, open);
 contextCommands(program, runtime.home);
 presetsCommands(program, open);
 for (const m of modules()) {
-  m.cli?.(program, () => {
-    const app = open();
+  m.cli?.(program, async () => {
+    const app = await open();
     if (!moduleEnabled(m.id)) {
       console.error(`模块 ${m.id} 已关闭`);
       app.db.close();

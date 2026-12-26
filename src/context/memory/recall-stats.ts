@@ -21,13 +21,13 @@ export type RecallPurpose = "answer" | "upkeep";
 
 export const recallPurpose = (who?: string | null): RecallPurpose => (who && upkeepRoles.has(who) ? "upkeep" : "answer");
 
-export function recordRecalls(app: App, ids: string[], ctx: { runId: string | null; profile?: string | null; spec?: string; via?: RecallVia; purpose?: RecallPurpose }) {
+export async function recordRecalls(app: App, ids: string[], ctx: { runId: string | null; profile?: string | null; spec?: string; via?: RecallVia; purpose?: RecallPurpose }) {
   if (!moduleEnabled("memory")) return;
   if (!ids.length) return;
   const purpose = ctx.purpose ?? recallPurpose(ctx.spec);
-  withinTx(app.db, () => {
+  await withinTx(app.db, async () => {
     for (const id of ids) {
-      run(
+      await run(
         app.db,
         "insert into memory_recalls(memory_id, run_id, agent_profile, agent_spec, used, at, via, purpose) values(?,?,?,?,0,?,?,?)",
         id,
@@ -43,11 +43,11 @@ export function recordRecalls(app: App, ids: string[], ctx: { runId: string | nu
 }
 
 /** A run "used" a memory when it cited it or wrote it into an item/page/message/run output. */
-export function markUsed(app: App, runId: string, memoryIds: string[]) {
+export async function markUsed(app: App, runId: string, memoryIds: string[]) {
   if (!moduleEnabled("memory")) return;
   if (!memoryIds.length) return;
   const placeholders = memoryIds.map(() => "?").join(",");
-  run(app.db, `update memory_recalls set used = 1 where run_id = ? and used = 0 and memory_id in (${placeholders})`, runId, ...memoryIds);
+  await run(app.db, `update memory_recalls set used = 1 where run_id = ? and used = 0 and memory_id in (${placeholders})`, runId, ...memoryIds);
 }
 
 export type ViaStats = { shown: number; used: number; memories: number; runs: number };
@@ -71,28 +71,28 @@ export type MemoryRecallStats = {
   upkeepRecalls: number;
 };
 
-export function recallStats(app: App, opts: { spaceId?: string; includeInactive?: boolean } = {}): MemoryRecallStats {
+export async function recallStats(app: App, opts: { spaceId?: string; includeInactive?: boolean } = {}): Promise<MemoryRecallStats> {
   const where: string[] = [];
   const params: string[] = [];
   if (opts.spaceId) where.push("m.space_id = ?"), params.push(opts.spaceId);
   if (!opts.includeInactive) where.push("m.status = 'active'");
   const mem = where.length ? where.join(" and ") : "1";
-  const totals = one<{ total: number; standing: number }>(app.db, `select count(*) total, coalesce(sum(m.kind = 'preference'), 0) standing from memories m where ${mem}`, ...params)!;
-  const rows = all<{ via: string; shown: number; used: number; memories: number; runs: number }>(
+  const totals = (await one<{ total: number; standing: number }>(app.db, `select count(*) total, coalesce(sum(m.kind = 'preference'), 0) standing from memories m where ${mem}`, ...params))!;
+  const rows = await all<{ via: string; shown: number; used: number; memories: number; runs: number }>(
     app.db,
     `select r.via, count(*) shown, coalesce(sum(r.used), 0) used, count(distinct r.memory_id) memories, count(distinct r.run_id) runs
      from memory_recalls r join memories m on m.id = r.memory_id where r.purpose = 'answer' and ${mem} group by r.via`,
     ...params,
   );
-  const overall = one<{ recalled: number; others: number; pairs: number; usedPairs: number }>(
+  const overall = (await one<{ recalled: number; others: number; pairs: number; usedPairs: number }>(
     app.db,
     `select count(distinct r.memory_id) recalled, count(distinct case when m.kind != 'preference' then r.memory_id end) others,
        count(distinct r.memory_id || '|' || coalesce(r.run_id, '')) pairs,
        count(distinct case when r.used = 1 then r.memory_id || '|' || coalesce(r.run_id, '') end) usedPairs
      from memory_recalls r join memories m on m.id = r.memory_id where r.purpose = 'answer' and ${mem}`,
     ...params,
-  )!;
-  const upkeep = one<{ n: number }>(app.db, `select count(*) n from memory_recalls r join memories m on m.id = r.memory_id where r.purpose = 'upkeep' and ${mem}`, ...params)!.n;
+  ))!;
+  const upkeep = (await one<{ n: number }>(app.db, `select count(*) n from memory_recalls r join memories m on m.id = r.memory_id where r.purpose = 'upkeep' and ${mem}`, ...params))!.n;
   const byVia: Record<RecallVia, ViaStats> = { recall: { shown: 0, used: 0, memories: 0, runs: 0 }, passive: { shown: 0, used: 0, memories: 0, runs: 0 }, lesson: { shown: 0, used: 0, memories: 0, runs: 0 } };
   for (const r of rows) if (r.via in byVia) byVia[r.via as RecallVia] = { shown: r.shown, used: r.used, memories: r.memories, runs: r.runs };
   const shown = rows.reduce((n, r) => n + r.shown, 0);
@@ -127,12 +127,12 @@ export type MemoryRecallRow = {
 };
 
 /** Per memory, counting runs that answer or act only. "never" leaves preferences out (a conversation always carries them). */
-export function memoriesWithRecall(app: App, opts: { viewer?: string; spaceId?: string; sort?: "recalls" | "never" | "unused" | "recent"; limit?: number } = {}): MemoryRecallRow[] {
+export async function memoriesWithRecall(app: App, opts: { viewer?: string; spaceId?: string; sort?: "recalls" | "never" | "unused" | "recent"; limit?: number } = {}): Promise<MemoryRecallRow[]> {
   const limit = Math.min(opts.limit ?? 500, 2000);
   const where: string[] = ["m.status = 'active'"];
   const params: (string | number)[] = [];
   if (opts.viewer) {
-    const own = privateFilter(app, opts.viewer, "m");
+    const own = await privateFilter(app, opts.viewer, "m");
     where.push(own.sql);
     params.push(...own.params);
   }
@@ -156,8 +156,8 @@ export function memoriesWithRecall(app: App, opts: { viewer?: string; spaceId?: 
 }
 
 /** Whether a run's output references memory ids, for marking used recalls on completion. */
-export function usedMemoryIds(app: App, runId: string, candidateIds: string[]): string[] {
+export async function usedMemoryIds(app: App, runId: string, candidateIds: string[]): Promise<string[]> {
   if (!candidateIds.length) return [];
-  const hay = writtenText(app, runId);
+  const hay = await writtenText(app, runId);
   return candidateIds.filter((id) => hay.includes(id));
 }

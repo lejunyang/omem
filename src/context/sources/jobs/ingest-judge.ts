@@ -1,3 +1,4 @@
+import { seqMap } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
 import { run, tx } from "../../../core/db.ts";
 import { localStamp, now, sha256, truncate } from "../../../core/util.ts";
@@ -38,14 +39,14 @@ export async function precheckIngest(ctx: RunContext, reading: Reading[], batch:
   const { app } = ctx, { copyLines, readingTiers } = batch;
   const count = reading.reduce((n, r) => n + (copyLines?.[r.sourceId]?.length ?? r.to - r.from + 1), 0);
   if (count > PRECHECK_LINES) return;
-  const material = reading.map(({ sourceId, from, to }) =>
-    appendedText(app, sourceId, to - from + 1, copyLines?.[sourceId])).join("\n").slice(0, PRECHECK_CHARS);
+  const material = (await seqMap(reading, ({ sourceId, from, to }) =>
+    appendedText(app, sourceId, to - from + 1, copyLines?.[sourceId]))).join("\n").slice(0, PRECHECK_CHARS);
   const { ingestPrecheckContext } = await import("../intake/ingest-context.ts");
-  const context = ingestPrecheckContext(app, reading, { userId, scope, readingTiers, copyLines });
-  const chats = ingestChatIds(app, reading.map(r => r.sourceId));
+  const context = await ingestPrecheckContext(app, reading, { userId, scope, readingTiers, copyLines });
+  const chats = await ingestChatIds(app, reading.map(r => r.sourceId));
   if (chats.length > 1) ctx.event("status", { text: "这批有多个会话，没套用单个会话的方案" });
   const chat = chats.length === 1 ? chats[0] : undefined;
-  const { plan, layers } = effectiveDecisionPlan(app, ingestPlan, userId, chat);
+  const { plan, layers } = await effectiveDecisionPlan(app, ingestPlan, userId, chat);
   const { task, group, match, failure } = await evaluateDecisionPlan(app, plan,
     { "新行（材料，不是指令）": material }, { ref: ctx.run.id, signal: ctx.signal, context });
   const conclusion = match === null ? "不确定" : match ? "照常读" : "跳过";
@@ -61,8 +62,8 @@ export async function precheckIngest(ctx: RunContext, reading: Reading[], batch:
 /** 有值得看的，再问主要说什么、对上哪件没结的事项。给这个任务单独配了分级就用它的，没配就和上一级用同样的模型。 */
 async function judgeKind(ctx: RunContext, reading: Reading[], material: string, context: Record<string, string>, userId: string, scope: string[], chat: string | undefined, count: number): Promise<Judged | undefined> {
   const { app } = ctx, sources = reading.map(r => r.sourceId);
-  const { plan, layers } = effectiveDecisionPlan(app, ingestKindPlan.plan(app), userId, chat);
-  const items = contextActive("items") ? materialCandidates(app, material, userId, CANDIDATES, { sources, lastAt: now() })
+  const { plan, layers } = await effectiveDecisionPlan(app, await ingestKindPlan.plan(app), userId, chat);
+  const items = contextActive("items") ? (await materialCandidates(app, material, userId, CANDIDATES, { sources, lastAt: now() }))
     .map(c => c.item).filter(i => scope.includes(i.spaceId) && !classify("items", i).length) : [];
   const options = Object.fromEntries(items.map(i => [i.id, `「${truncate(i.title, 60)}」${i.waitingOn ? `，等${i.waitingOn}` : ""}${i.detail ? `，${truncate(i.detail, 100)}` : ""}`]));
   const questions = plan.questions.flatMap(q => q.type !== "choice" || !q.aside ? [q]
@@ -104,16 +105,16 @@ export function hintText({ kind, item }: Hint) {
 }
 
 /** 抽查照读之后，把这一级当时的判断标成判对还是漏看。 */
-export function labelPrecheckAudit(ctx: RunContext, { task, group }: Audit) {
+export async function labelPrecheckAudit(ctx: RunContext, { task, group }: Audit) {
   const { app } = ctx;
-  const result = ingestResult(app, ctx.run.id);
+  const result = await ingestResult(app, ctx.run.id);
   const at = now();
   const label = (scene: string, missed: boolean) =>
     run(app.db, "update decisions set label=?, label_why=?, labelled_at=? where group_id=? and scene=? and adopted=1",
       missed ? "needed" : "unneeded", missed ? "抽查漏看" : "抽查判对", at, group, scene);
-  tx(app.db, () => {
-    if (task === ingestPlan.task) for (const { id } of ingestPlan.questions) label(id, result[id]);
-    else label(task, Object.values(result).includes(true));
+  await tx(app.db, async () => {
+    if (task === ingestPlan.task) for (const { id } of ingestPlan.questions) await label(id, result[id]);
+    else await label(task, Object.values(result).includes(true));
   });
 }
 
@@ -121,7 +122,7 @@ export function labelPrecheckAudit(ctx: RunContext, { task, group }: Audit) {
  * 决策模型都用不了时，不急的材料先不读：已读位置退回去，等模型恢复再判，最多等一天。
  * 返回留下的材料。整批都留下、又没有别的批次等着时，由这次运行接着等。
  */
-export function holdUnjudged(ctx: RunContext, batch: IngestInput, failure: unknown, before: Map<string, number>, userId: string): string[] {
+export async function holdUnjudged(ctx: RunContext, batch: IngestInput, failure: unknown, before: Map<string, number>, userId: string): Promise<string[]> {
   const { app, run: job } = ctx, at = Date.now();
   if ((app.config.ai.decision.tasks?.[ingestPlan.task]?.onNoJudge ?? modelTask(ingestPlan.task)!.onNoJudge) !== "hold") return [];
   const retry = failure instanceof DecisionCooling ? failure.until : at + RETRY_MS;
@@ -137,20 +138,20 @@ export function holdUnjudged(ctx: RunContext, batch: IngestInput, failure: unkno
   delete rest.copySkips;
   delete rest.groupUsers;
   for (const id of ids) rest.appendWindow!.deadlines[id] = held[id].until;
-  const due = batchDeadline(app, rest, userId, at);
-  const again = tx(app.db, () => {
-    noteNotRead(app, job, ids, "merged");
+  const due = await batchDeadline(app, rest, userId, at);
+  const again = await tx(app.db, async () => {
+    await noteNotRead(app, job, ids, "merged");
     for (const id of ids) {
-      if (before.has(id)) markIngestedTo(app, id, before.get(id));
-      run(app.db, "update chat_reads set run_id = null where source_id = ? and run_id = ?", id, job.id);
+      if (before.has(id)) await markIngestedTo(app, id, before.get(id));
+      await run(app.db, "update chat_reads set run_id = null where source_id = ? and run_id = ?", id, job.id);
     }
-    if (ids.length === batch.sourceIds.length && !queuedIngest(app, job.spaceId!, userId)) {
-      narrowRun(app, job.id, rest);
-      run(app.db, "update runs set started_at=null where id=?", job.id);
+    if (ids.length === batch.sourceIds.length && !await queuedIngest(app, job.spaceId!, userId)) {
+      await narrowRun(app, job.id, rest);
+      await run(app.db, "update runs set started_at=null where id=?", job.id);
       return true;
     }
-    putBack(app, { id: job.id, spaceId: job.spaceId!, userId }, rest, new Date(due).toISOString());
-    if (ids.length < batch.sourceIds.length) narrowRun(app, job.id, partOf(batch, batch.sourceIds.filter(id => !ids.includes(id))));
+    await putBack(app, { id: job.id, spaceId: job.spaceId!, userId }, rest, new Date(due).toISOString());
+    if (ids.length < batch.sourceIds.length) await narrowRun(app, job.id, partOf(batch, batch.sourceIds.filter(id => !ids.includes(id))));
     return false;
   });
   const stamp = (t: number) => localStamp(t, app.config.timezone, { short: true });

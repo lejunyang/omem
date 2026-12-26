@@ -18,14 +18,14 @@ declare module "../../src/kernel/agent/run/run-kinds.ts" {
 }
 
 it("模块关着时仍保留角色名和定时数据，运行不能启动，重开后只登记一次", async () => {
-  const app = testApp();
+  const app = await testApp();
   const role = "sample-editor";
   const file = join(app.home, role + ".md");
   const section = "## 校对\n<!-- when: sample-run -->\n核实出处";
   writeFileSync(file, "---\ndescription: 校对\ntools: [search]\ndelegate: true\n---\n" + section);
   const handler = vi.fn(async () => ({ checked: true }));
   const scheduled = vi.fn();
-  const queue = (notBefore?: string) => createRun(app, { userId: "owner", kind: "sample-run", title: "校对", notBefore }).id;
+  const queue = async (notBefore?: string) => (await createRun(app, { userId: "owner", kind: "sample-run", title: "校对", notBefore })).id;
   const tick = "sample-daily";
   const enable = () => syncModules({});
   try {
@@ -40,13 +40,13 @@ it("模块关着时仍保留角色名和定时数据，运行不能启动，重�
     expect(upkeepRoles.has(role)).toBe(true);
     expect(loadRole(role, app).tools).toEqual(["search"]);
     customizeRole(app, role);
-    ensureDefaultSchedules(app);
+    await ensureDefaultSchedules(app);
     expect(scheduleLabels[tick]).toBe("每天校对");
-    expect(triggerSchedule(app, tick)).toBe(true);
-    const pending = queue();
+    expect(await triggerSchedule(app, tick)).toBe(true);
+    const pending = await queue();
     const later = new Date(Date.now() + 3600_000).toISOString();
-    const deferred = queue(later);
-    const unrelated = createRun(app, { userId: "owner", kind: "ask", title: "另一个任务", notBefore: later }).id;
+    const deferred = await queue(later);
+    const unrelated = (await createRun(app, { userId: "owner", kind: "ask", title: "另一个任务", notBefore: later })).id;
     expect(sceneOf({ kind: "sample-run" })).toBe("其他");
 
     syncModules({ modules: { disabled: ["sample"] } });
@@ -60,24 +60,24 @@ it("模块关着时仍保留角色名和定时数据，运行不能启动，重�
     expect(toolSections(section, new Set())).toBe("");
     expect(defaultSchedule(tick)).toBeUndefined();
     expect(scheduleLabels[tick]).toBeUndefined();
-    expect(triggerSchedule(app, tick)).toBe(false);
-    expect(listSchedules(app).some(s => s.id === tick)).toBe(false);
-    startWorker(app);
-    expect(getRun(app, deferred)).toMatchObject({ status: "cancelled", error: "模块 sample 已关闭" });
-    expect(getRun(app, unrelated).status).toBe("queued");
+    expect(await triggerSchedule(app, tick)).toBe(false);
+    expect((await listSchedules(app)).some(s => s.id === tick)).toBe(false);
+    await startWorker(app);
+    expect(await getRun(app, deferred)).toMatchObject({ status: "cancelled", error: "模块 sample 已关闭" });
+    expect((await getRun(app, unrelated)).status).toBe("queued");
     expect(await waitForRun(app, pending)).toMatchObject({ status: "cancelled", error: "模块 sample 已关闭" });
-    expect(await waitForRun(app, queue())).toMatchObject({ status: "cancelled" });
+    expect(await waitForRun(app, await queue())).toMatchObject({ status: "cancelled" });
     expect(handler).not.toHaveBeenCalled();
     expect(scheduled).toHaveBeenCalledTimes(1);
 
     enable();
     enable();
-    expect(getRun(app, deferred).status).toBe("cancelled");
+    expect((await getRun(app, deferred)).status).toBe("cancelled");
     expect(listRoleStates(app).filter(r => r.name === role)).toMatchObject([{ customized: true }]);
-    expect(listSchedules(app).find(s => s.id === tick)?.lastRunAt).toBeTruthy();
-    expect(triggerSchedule(app, tick)).toBe(true);
+    expect((await listSchedules(app)).find(s => s.id === tick)?.lastRunAt).toBeTruthy();
+    expect(await triggerSchedule(app, tick)).toBe(true);
     expect(scheduled).toHaveBeenCalledTimes(2);
-    expect(await waitForRun(app, queue())).toMatchObject({ status: "done", output: { checked: true } });
+    expect(await waitForRun(app, await queue())).toMatchObject({ status: "done", output: { checked: true } });
     expect(handler).toHaveBeenCalledTimes(1);
   } finally {
     stopWorker();

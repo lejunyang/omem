@@ -1,3 +1,4 @@
+import { seqMap } from "../src/core/seq.ts";
 /**
  * Scale benchmark: build a large synthetic library from a JSONL corpus copied
  * into several spaces, then time full-text search (one space / all spaces),
@@ -38,10 +39,10 @@ if (process.argv.includes("--directory-import")) {
   for (const isolated of [false, true]) {
     const home = mkdtempSync(join(tmpdir(), "omem-bench-import-"));
     const app = App.open(home);
-    ensurePersonalSpace(app);
+    await ensurePersonalSpace(app);
     const root = join(home, "repo");
     mkdirSync(root);
-    createSpace(app, { id: "example", name: "示例仓库", kind: "repo", rootPath: root });
+    await createSpace(app, { id: "example", name: "示例仓库", kind: "repo", rootPath: root });
     for (let i = 0; i < count; i++) writeFileSync(join(root, `sample${i}.ts`), Array.from({ length: 50 }, (_, n) => `export function example${n}(value: number) { return value + ${i}; }`).join("\n"));
     let last = performance.now(), maxGap = 0, ticks = 0;
     const timer = setInterval(() => { const now = performance.now(); maxGap = Math.max(maxGap, now - last); last = now; ticks++; }, 5);
@@ -70,7 +71,7 @@ if (process.argv.includes("--code-rounds")) {
     const home = mkdtempSync(join(tmpdir(), "omem-bench-rounds-"));
     const app = App.open(home);
     try {
-      ensurePersonalSpace(app);
+      await ensurePersonalSpace(app);
       if (!indexed) app.db.exec("drop index runs_continue_from; drop index runs_parent;");
       // Shaped like the resident server: about 11k runs, inputs of 1–2 KB, 50 delegations of 4 rounds.
       const insert = app.db.prepare("insert into runs(id,kind,space_id,status,title,input,output,parent_id,created_at) values(?,?,'personal','done','示例',?,'{}',?,?)");
@@ -79,12 +80,12 @@ if (process.argv.includes("--code-rounds")) {
       for (let i = 0; i < 10_800; i++) insert.run(`r${i}`, "ask", JSON.stringify({ task: "示例任务正文。".repeat(100) }), i ? `r${i - 1}` : null, at(i));
       for (let d = 0; d < 50; d++) for (let k = 0; k < 4; k++) insert.run(`c${d}-${k}`, "code", JSON.stringify({ task: "示例任务正文。".repeat(100), round: k + 1, ...(k ? { continueFrom: `c${d}-0` } : {}) }), `a${d}`, at(20_000 + d * 10 + k));
       app.db.exec("commit");
-      const measure = (fn: () => unknown) => {
-        fn();
-        const times = Array.from({ length: 50 }, () => { const start = performance.now(); fn(); return performance.now() - start; }).sort((a, b) => a - b);
+      const measure = async (fn: () => unknown | Promise<unknown>) => {
+        await fn();
+        const times = (await seqMap(Array.from({ length: 50 }), async () => { const start = performance.now(); await fn(); return performance.now() - start; })).sort((a, b) => a - b);
         return { p50Ms: +times[25].toFixed(3), p90Ms: +times[45].toFixed(3) };
       };
-      results.push({ indexed, runs: 11_000, lastRound: measure(() => lastRound(app, "c25-0")), chainRounds: measure(() => codeChainRounds(app, "a25")) });
+      results.push({ indexed, runs: 11_000, lastRound: await measure(() => lastRound(app, "c25-0")), chainRounds: await measure(() => codeChainRounds(app, "a25")) });
     } finally { app.db.close(); rmSync(home, { recursive: true, force: true }); }
   }
   console.log(JSON.stringify(results));
@@ -102,7 +103,7 @@ if (process.argv.includes("--source-purge")) {
     const home = mkdtempSync(join(tmpdir(), "omem-bench-purge-"));
     const app = App.open(home);
     try {
-      ensurePersonalSpace(app);
+      await ensurePersonalSpace(app);
       if (!indexed) app.db.exec("drop index symbols_source; drop index source_locations_source;");
       const source = app.db.prepare("insert into sources(id,space_id,kind,uri,title,hash,text,captured_at,updated_at) values(?,'personal','code',?,'示例文件','hash','','2026-01-01','2026-01-01')");
       const symbol = app.db.prepare("insert into symbols(source_id,space_id,name,qname,kind,line_start,line_end) values(?,'personal',?,?,'function',1,2)");
@@ -116,7 +117,7 @@ if (process.argv.includes("--source-purge")) {
       }
       app.db.exec("commit");
       const start = performance.now();
-      for (let i = 0; i < 300; i++) purgeSource(app, `source-${i}`);
+      for (let i = 0; i < 300; i++) await purgeSource(app, `source-${i}`);
       results.push({ indexed, sources: 20_000, symbols: 100_000, purged: 300, ms: +(performance.now() - start).toFixed(1) });
     } finally { app.db.close(); rmSync(home, { recursive: true, force: true }); }
   }
@@ -136,7 +137,7 @@ if (process.argv.includes("--source-uri")) {
   const app = App.open(home);
   const results = [];
   try {
-    ensurePersonalSpace(app);
+    await ensurePersonalSpace(app);
     const text = "示例消息 ".repeat(Math.ceil(textKb * 1024 / 13));
     const source = app.db.prepare("insert into sources(id,space_id,kind,uri,title,hash,text,captured_at,updated_at) values(?,'personal','chat',?,'示例群','hash',?,'2026-01-01','2026-01-01')");
     app.db.exec("begin");
@@ -234,21 +235,21 @@ if (process.argv.includes("--runs")) {
   const home = mkdtempSync(join(tmpdir(), "omem-bench-runs-"));
   const app = App.open(home);
   try {
-    ensurePersonalSpace(app);
+    await ensurePersonalSpace(app);
     const id = (i: number) => `r${i.toString(36).padStart(19, "0")}`;
     const target = id(Math.floor(count / 2));
     const insert = app.db.prepare("insert into runs(id,kind,space_id,status,title,input,created_at) values(?,'ask','personal','done',?,?,'2026-01-01')");
     app.db.exec("begin");
     for (let i = 0; i < count; i++) insert.run(id(i), `示例问答 ${i}`, JSON.stringify({ task: `${"示例任务正文。".repeat(150)}${i % 1000 === 0 ? target : ""}` }));
     app.db.exec("commit");
-    const measure = (fn: () => unknown) => {
-      fn();
-      const times = Array.from({ length: 20 }, () => { const start = performance.now(); fn(); return performance.now() - start; }).sort((a, b) => a - b);
+    const measure = async (fn: () => unknown | Promise<unknown>) => {
+      await fn();
+      const times = (await seqMap(Array.from({ length: 20 }), async () => { const start = performance.now(); await fn(); return performance.now() - start; })).sort((a, b) => a - b);
       return { p50Ms: +times[10].toFixed(3), p90Ms: +times[18].toFixed(3) };
     };
     const text = { q: target, spaceId: "personal", brief: true, limit: 40 };
     const exact = { id: target, spaceId: "personal", brief: true, limit: 40 };
-    console.log(JSON.stringify({ count, textSearch: measure(() => [listRuns(app, text), countRuns(app, text)]), exactRun: measure(() => [listRuns(app, exact), countRuns(app, exact)]), globalId: measure(() => lookupId(app, target, "owner")) }));
+    console.log(JSON.stringify({ count, textSearch: await measure(async () => [await listRuns(app, text), await countRuns(app, text)]), exactRun: await measure(async () => [await listRuns(app, exact), await countRuns(app, exact)]), globalId: await measure(() => lookupId(app, target, "owner")) }));
   } finally { app.db.close(); rmSync(home, { recursive: true, force: true }); }
   process.exit(0);
 }
@@ -273,20 +274,20 @@ if (process.argv.includes("--requirements")) {
   const home = mkdtempSync(join(tmpdir(), "omem-bench-requirements-"));
   const app = App.open(home);
   try {
-    ensurePersonalSpace(app);
-    const { keys } = saveReqs(app, [{ op: "add", key: "page", kind: "page", title: "退款验收" }], { by: "user", label: "本人" }, { defaultSpace: "personal", canWrite: () => {}, canRead: () => {} });
-    const item = upsertItem(app, undefined, { spaceId: "personal", title: "退款改造", kind: "todo", userId: "owner" }, "user");
-    addLocalMaterials(app, item.id, [{ kind: "req", ref: keys.page }], "owner", "user");
+    await ensurePersonalSpace(app);
+    const { keys } = await saveReqs(app, [{ op: "add", key: "page", kind: "page", title: "退款验收" }], { by: "user", label: "本人" }, { defaultSpace: "personal", canWrite: () => {}, canRead: () => {} });
+    const item = await upsertItem(app, undefined, { spaceId: "personal", title: "退款改造", kind: "todo", userId: "owner" }, "user");
+    await addLocalMaterials(app, item.id, [{ kind: "req", ref: keys.page }], "owner", "user");
     const payload = "+code\n".repeat(Math.ceil(bytes / 6)).slice(0, bytes);
     for (let w = 0; w < works; w++) {
       let root = "";
       for (let round = 0; round < rounds; round++) {
-        const r = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: `退款 ${w} · 第 ${round + 1} 轮`, input: root ? { continueFrom: root } : {} });
+        const r = await createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: `退款 ${w} · 第 ${round + 1} 轮`, input: root ? { continueFrom: root } : {} });
         root ||= r.id;
-        setRunOutput(app, r.id, { verdict: "approved", patches: [{ patch: payload }] });
+        await setRunOutput(app, r.id, { verdict: "approved", patches: [{ patch: payload }] });
         app.db.prepare("update runs set status = 'done' where id = ?").run(r.id);
       }
-      addLocalMaterials(app, item.id, [{ kind: "run", ref: root }], "owner", "user");
+      await addLocalMaterials(app, item.id, [{ kind: "run", ref: root }], "owner", "user");
     }
     const prepare = app.db.prepare.bind(app.db);
     let queries = 0;
@@ -295,7 +296,7 @@ if (process.argv.includes("--requirements")) {
     for (let i = 0; i < 20; i++) {
       queries = 0;
       const start = performance.now();
-      if (reqWork(app, keys.page, "owner").length !== works) throw new Error("编码列表不完整");
+      if ((await reqWork(app, keys.page, "owner")).length !== works) throw new Error("编码列表不完整");
       ms.push(performance.now() - start);
     }
     ms.sort((a, b) => a - b);
@@ -325,7 +326,7 @@ const queriesPath = opt("--queries", "");
 
 const fresh = !existsSync(join(home, "omem.db"));
 const app = App.open(home);
-ensurePersonalSpace(app);
+await ensurePersonalSpace(app);
 const docs = readFileSync(corpusPath, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { id: string; text: string; title?: string });
 const mb = () => Math.round(process.memoryUsage().rss / 1e6);
 const time = async <T>(f: () => Promise<T> | T) => {
@@ -338,15 +339,15 @@ if (fresh) {
   const t0 = performance.now();
   for (let c = 0; c < copies; c++) {
     const id = `s${c}`;
-    if (!findSpace(app, id)) createSpace(app, { id, name: id, kind: "topic" });
-    for (const d of docs) upsertSource(app, { spaceId: id, kind: "doc", uri: d.id, title: d.title ?? d.text.slice(0, 30), text: d.text });
+    if (!await findSpace(app, id)) await createSpace(app, { id, name: id, kind: "topic" });
+    for (const d of docs) await upsertSource(app, { spaceId: id, kind: "doc", uri: d.id, title: d.title ?? d.text.slice(0, 30), text: d.text });
     console.error(`space ${id}: ${docs.length} docs, ${Math.round((performance.now() - t0) / 1000)} s, rss ${mb()} MB`);
   }
   // Random unit vectors, written straight into chunks.
-  const n = one<{ n: number }>(app.db, "select count(*) n from chunks")!.n;
+  const n = (await one<{ n: number }>(app.db, "select count(*) n from chunks"))!.n;
   const upd = app.db.prepare("update chunks set embedding = ? where id = ?");
   const ids = app.db.prepare("select id from chunks").all() as { id: number }[];
-  tx(app.db, () => {
+  await tx(app.db, () => {
     for (const { id } of ids) {
       const v = new Float32Array(dims);
       let s = 0;
@@ -356,12 +357,12 @@ if (fresh) {
       upd.run(new Uint8Array(v.buffer), id);
     }
   });
-  run(app.db, "insert into kv(key,value) values('embedding_model', 'bench') on conflict(key) do update set value = excluded.value");
+  await run(app.db, "insert into kv(key,value) values('embedding_model', 'bench') on conflict(key) do update set value = excluded.value");
   console.error(`built ${n} chunks in ${Math.round((performance.now() - t0) / 1000)} s`);
 }
 
-const chunks = one<{ n: number }>(app.db, "select count(*) n from chunks")!.n;
-const sources = one<{ n: number }>(app.db, "select count(*) n from sources")!.n;
+const chunks = (await one<{ n: number }>(app.db, "select count(*) n from chunks"))!.n;
+const sources = (await one<{ n: number }>(app.db, "select count(*) n from sources"))!.n;
 const dbSize = statSync(join(home, "omem.db")).size;
 console.log(`library: ${sources} sources, ${chunks} chunks, db ${Math.round(dbSize / 1e6)} MB`);
 

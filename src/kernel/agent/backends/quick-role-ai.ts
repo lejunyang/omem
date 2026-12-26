@@ -17,15 +17,15 @@ export async function quickRoleAI(app: App, role: "first-look" | "front-desk" | 
   const { profileFor } = await import("../run/runner.ts");
   const { userProbe, effortsFor } = await import("../../../loops/improve/probe.ts");
   const a = app.config.agents;
-  if (a.roles[role] || a.roleModels[role]) return { profileId: profileFor(app, role, userId).id, why: "按设置里给角色指定的 AI" };
-  const cheap = groupPick(app, "cheap", userId, policyScope(app, role));
+  if (a.roles[role] || a.roleModels[role]) return { profileId: (await profileFor(app, role, userId)).id, why: "按设置里给角色指定的 AI" };
+  const cheap = await groupPick(app, "cheap", userId, policyScope(app, role));
   if (cheap) {
-    const efforts = effortsFor(userProbe(app, userId, cheap.profile), cheap.model);
+    const efforts = effortsFor(await userProbe(app, userId, cheap.profile), cheap.model);
     const effort = efforts.includes("low") ? "low" : cheap.effort ?? (efforts.length ? lowest(efforts) : undefined);
     return { profileId: cheap.profile, ...(cheap.model ? { model: cheap.model } : {}), ...(effort ? { effort } : {}), why: "便宜档，低 effort" };
   }
-  const p = profileFor(app, role, userId);
-  const efforts = effortsFor(userProbe(app, userId, p.id), p.model);
+  const p = await profileFor(app, role, userId);
+  const efforts = effortsFor(await userProbe(app, userId, p.id), p.model);
   const effort = efforts.length ? lowest(efforts) : undefined;
   return { profileId: p.id, ...(effort ? { effort } : {}), why: "默认后端的最低 effort" };
 }

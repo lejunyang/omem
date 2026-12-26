@@ -10,7 +10,7 @@ let cliOwner: { at: number; id: string | undefined } | null = null;
  * when they have none for this message (the bot is not in that chat, or the events are off).
  */
 export async function ownerReactions(app: App, messageId: string): Promise<string[] | null> {
-  const seen = ownerReactionsSeen(app, messageId);
+  const seen = await ownerReactionsSeen(app, messageId);
   if (seen) return seen;
   // Reactions are read with lark-cli, whose ids belong to its own app: compare with the owner as it sees them.
   if (!cliOwner || Date.now() - cliOwner.at > 3600_000) cliOwner = { at: Date.now(), id: await (await import("../lark-personal.ts")).ownerOpenId() };

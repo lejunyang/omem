@@ -30,7 +30,7 @@ function fake(answer: (c: Call) => unknown, status = 200) {
 
 async function appWith(kind: string, model = ""): Promise<App> {
   const home = mkdtempSync(join(tmpdir(), "omem-decision-"));
-  const b = await boot(readyHome(home), { port: 0, quiet: true, background: false });
+  const b = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
   servers.push(b.server);
   b.app.config.ai.providers = [{ id: "d", name: "决策", kind: kind as never, backends: [] }];
   b.app.config.ai.decision = { provider: "d", model, fallback: "general", gatekeeper: true };
@@ -95,7 +95,7 @@ describe("decision model", () => {
 
   it("needs a Cloudflare account before Clef is usable", async () => {
     const app = await appWith("cloudflare");
-    expect(decisionReady(app)).toBe(false);
+    expect(await decisionReady(app)).toBe(false);
     expect(await decide(app, "x", { type: "yesno", instructions: "?" }, { task: "decision-test" })).toBeNull();
   });
 

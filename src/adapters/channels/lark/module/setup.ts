@@ -187,7 +187,7 @@ async function ensurePersonalLogin(app: App, cli: LarkCliState, out: (s: string)
   }
   if (cfg.appId && cli.appId === cfg.appId && cli.user?.openId && !cfg.ownerOpenId) cfg.ownerOpenId = cli.user.openId;
   if (await confirm({ message: "开启定时采集（每 10 分钟）？", default: true })) {
-    ensureDefaultSchedules(app);
-    run(app.db, "update schedules set enabled = 1 where id = 'lark-poll'");
+    await ensureDefaultSchedules(app);
+    await run(app.db, "update schedules set enabled = 1 where id = 'lark-poll'");
   }
 }

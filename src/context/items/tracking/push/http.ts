@@ -14,13 +14,13 @@ export function registerPushRoutes(server: FastifyInstance, app: App, who: (req:
   const space = (req: FastifyRequest) => (req.params as { space: string }).space;
   server.get("/api/tracking/:space/posts", async req => pushView(app, space(req), who(req)));
   server.post("/api/tracking/:space/posts/here", async req => {
-    sendFromHere(app, space(req), trackingOf(app, space(req)).push);
-    audit(app, who(req), "tracking.push-here", space(req), { node: nodeId(app) });
+    await sendFromHere(app, space(req), (await trackingOf(app, space(req))).push);
+    await audit(app, who(req), "tracking.push-here", space(req), { node: nodeId(app) });
     return { ok: true };
   });
   server.post("/api/tracking/:space/posts/confirm", async req => {
     const { kind, chatId } = q(z.object({ kind: z.enum(["status", "change", "nudge", "hello"]), chatId: z.string().min(1) }), req.body);
-    backToConfirm(app, { spaceId: space(req), kind, chatId }, who(req));
+    await backToConfirm(app, { spaceId: space(req), kind, chatId }, who(req));
     return { ok: true };
   });
 }

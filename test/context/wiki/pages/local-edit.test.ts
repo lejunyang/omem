@@ -6,13 +6,13 @@ import { applyEdits, editTask, pageSent, reviseTask } from "../../../../src/cont
 import { createRun, getRun, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
 import { testApp } from "../../../helpers.ts";
 
-const app = testApp();
+const app = await testApp();
 afterAll(() => { app.db.close(); rmSync(app.home, { recursive: true, force: true }); });
 const body = "开头一段。\n\n退款上限是 3000 元。\n\n## 步骤\n\n1. 提交\n2. 审批\n";
 const now = () => ({ title: "退款", summary: "怎么退款", body });
-const writer = (edit: boolean) => {
-  const r = createRun(app, { userId: "owner", kind: "wiki-write", spaceId: "personal", title: "写作", input: { brief: { slug: "refund" }, ...(edit ? { edit: true } : {}) } });
-  run(app.db, "update runs set status = 'running' where id = ?", r.id);
+const writer = async (edit: boolean) => {
+  const r = await createRun(app, { userId: "owner", kind: "wiki-write", spaceId: "personal", title: "写作", input: { brief: { slug: "refund" }, ...(edit ? { edit: true } : {}) } });
+  await run(app.db, "update runs set status = 'running' where id = ?", r.id);
   return r.id;
 };
 
@@ -23,31 +23,31 @@ it("只换指出的那几个字，别的一字不动；对不上或对上好几�
   expect(() => applyEdits(body, [{ old: "提交", new: "x" }, { old: "。", new: "x" }])).toThrow(/第 2 处的原文在页面里有 2 处/);
 });
 
-it("交回去改几处的写作不收整页，改完只让核对看改过的那几段", () => {
-  const id = writer(true);
-  expect(() => pageSent(app, id, "refund", now, { title: "退款", summary: "s", body: "整页重写" })).toThrow("只改指出的几处");
-  const got = pageSent(app, id, "refund", now, { edits: [{ old: "3000 元", new: "5000 元" }] });
+it("交回去改几处的写作不收整页，改完只让核对看改过的那几段", async () => {
+  const id = await writer(true);
+  await expect(() => pageSent(app, id, "refund", now, { title: "退款", summary: "s", body: "整页重写" })).rejects.toThrow("只改指出的几处");
+  const got = await pageSent(app, id, "refund", now, { edits: [{ old: "3000 元", new: "5000 元" }] });
   expect(got).toMatchObject({ title: "退款", summary: "怎么退款", body: body.replace("3000", "5000") });
-  const only = String(getRun(app, id).output.checkOnly);
+  const only = String((await getRun(app, id)).output.checkOnly);
   expect(only).toContain("- 退款上限是 5000 元。");
   expect(only).not.toContain("开头一段");
   // 核对后再改：接着草稿改，要看的还是和发布版比出来的全部改动。
-  setRunOutput(app, id, { draft: { slug: "refund", ...got } });
-  pageSent(app, id, "refund", now, { edits: [{ old: "2. 审批", new: "2. 主管审批" }] });
-  expect(String(getRun(app, id).output.checkOnly)).toMatch(/5000 元[\s\S]*主管审批/);
+  await setRunOutput(app, id, { draft: { slug: "refund", ...got } });
+  await pageSent(app, id, "refund", now, { edits: [{ old: "2. 审批", new: "2. 主管审批" }] });
+  expect(String((await getRun(app, id)).output.checkOnly)).toMatch(/5000 元[\s\S]*主管审批/);
   // 顺手写别的页，或这一页已经被删了，不受这个限制。
-  expect(pageSent(app, writer(true), "refund", () => null, { title: "退款", summary: "s", body: "重新写" }).body).toBe("重新写");
-  expect(pageSent(app, id, "refund-faq", () => null, { title: "问答", summary: "s", body: "新页" }).body).toBe("新页");
+  expect((await pageSent(app, await writer(true), "refund", () => null, { title: "退款", summary: "s", body: "重新写" })).body).toBe("重新写");
+  expect((await pageSent(app, id, "refund-faq", () => null, { title: "问答", summary: "s", body: "新页" })).body).toBe("新页");
 });
 
-it("平常写页：改几处或交整页都行，不能两样都给，也不能缺", () => {
-  const id = writer(false);
-  expect(pageSent(app, id, "refund", now, { edits: [{ old: "3000", new: "5000" }], title: "退款规则" }).title).toBe("退款规则");
-  expect(getRun(app, id).output.checkOnly).toBeUndefined();
-  expect(() => pageSent(app, id, "refund", now, { edits: [{ old: "3000", new: "5000" }], body: "x" })).toThrow("只用一个");
-  expect(() => pageSent(app, id, "refund", now, { body: "x" })).toThrow("title、summary 和 body");
-  expect(() => pageSent(app, id, "gone", () => null, { edits: [{ old: "a", new: "b" }] })).toThrow("还没有页面 gone");
-  expect(json(one<{ input: string }>(app.db, "select input from runs where id = ?", id)!.input, {})).not.toHaveProperty("edit");
+it("平常写页：改几处或交整页都行，不能两样都给，也不能缺", async () => {
+  const id = await writer(false);
+  expect((await pageSent(app, id, "refund", now, { edits: [{ old: "3000", new: "5000" }], title: "退款规则" })).title).toBe("退款规则");
+  expect((await getRun(app, id)).output.checkOnly).toBeUndefined();
+  await expect(() => pageSent(app, id, "refund", now, { edits: [{ old: "3000", new: "5000" }], body: "x" })).rejects.toThrow("只用一个");
+  await expect(() => pageSent(app, id, "refund", now, { body: "x" })).rejects.toThrow("title、summary 和 body");
+  await expect(() => pageSent(app, id, "gone", () => null, { edits: [{ old: "a", new: "b" }] })).rejects.toThrow("还没有页面 gone");
+  expect(json((await one<{ input: string }>(app.db, "select input from runs where id = ?", id))!.input, {})).not.toHaveProperty("edit");
 });
 
 it("任务里写清只改几处，核对后的那轮照样", () => {

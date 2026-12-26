@@ -11,16 +11,16 @@ import { all, run } from "../../../../src/core/db.ts";
 import type { TelemetryEventV1 } from "../../../../packages/plugin-sdk/telemetry.ts";
 
 const id = "telemetryexport";
-let app: ReturnType<typeof testApp>;
+let app: Awaited<ReturnType<typeof testApp>>;
 let dir: string;
 beforeEach(async () => {
-  app = testApp(); dir = join(app.home, "plugin-data", id);
+  app = await testApp(); dir = join(app.home, "plugin-data", id);
   await loadPlugins(app, undefined, m => m.id === id);
   await setPluginEnabled(app, id, true);
 });
-afterEach(async () => { await setPluginEnabled(app, id, false); app.events.emit("close"); vi.restoreAllMocks(); app.db.close(); });
+afterEach(async () => { await setPluginEnabled(app, id, false); await app.events.emit("close"); vi.restoreAllMocks(); app.db.close(); });
 function grant() { app.config.plugins.telemetry[id] = telemetryGrant.parse({ enabled: true, service: true, spaces: ["personal"], level: "meta" }); }
-function settings(patch: Record<string, unknown>) { getPlugin(id).env.saveSettings!(app, "owner", patch); }
+async function settings(patch: Record<string, unknown>) { await getPlugin(id).env.saveSettings!(app, "owner", patch); }
 const entry = () => telemetrySubscriptions.get(`${id}:telemetry:export`)!;
 function event(n: number, type: TelemetryEventV1["type"] = "error.host", data: Record<string, unknown> = {}): TelemetryEventV1 {
   return { v: 1, id: `fixture-${n}`, type, at: new Date().toISOString(), level: "meta", node: "demo", spaceId: null, data };
@@ -45,7 +45,7 @@ it("loads enabled by default with meta-only declarations but does nothing while 
   emitTelemetry(app, "tool.called", { fields: { metrics: { ms: 1 } } });
   await deliverPluginEvents(app); await flushTelemetry(app);
   expect(existsSync(dir)).toBe(false); expect(fetchSpy).not.toHaveBeenCalled(); expect(timer).not.toHaveBeenCalled();
-  expect(all(app.db, "select id from plugin_events")).toHaveLength(0);
+  expect(await all(app.db, "select id from plugin_events")).toHaveLength(0);
 });
 it("writes authorized durable and best-effort batches as JSON Lines, without members or content", async () => {
   grant();
@@ -60,7 +60,7 @@ it("writes authorized durable and best-effort batches as JSON Lines, without mem
   expect(readdirSync(dir)).toEqual([new Date().toISOString().slice(0, 10) + ".jsonl"]);
 });
 it("rotates by byte size, appends to the latest existing sequence, and cleans old daily files hourly", async () => {
-  grant(); settings({ maxFileMb: 0.001, keepDays: 7 });
+  grant(); await settings({ maxFileMb: 0.001, keepDays: 7 });
   mkdirSync(dir, { recursive: true });
   const today = new Date().toISOString().slice(0, 10);
   const past = (days: number) => new Date(Date.parse(today) - days * 86400_000).toISOString().slice(0, 10);
@@ -84,7 +84,7 @@ it("rotates by byte size, appends to the latest existing sequence, and cleans ol
 it("posts JSONL through host fetch with authentication and a ten-second deadline", async () => {
   const http = await collector();
   try {
-    grant(); settings({ url: http.url + "/events", authHeader: "X-Export-Key", authValue: "fixture-auth" });
+    grant(); await settings({ url: http.url + "/events", authHeader: "X-Export-Key", authValue: "fixture-auth" });
     const deadline = vi.spyOn(AbortSignal, "timeout");
     const batch = [event(1), event(2)];
     await callTelemetry(app, entry(), batch);
@@ -96,7 +96,7 @@ it("posts JSONL through host fetch with authentication and a ten-second deadline
 it("posts OTLP traces, logs and metrics under the configured base path with the default auth header", async () => {
   const http = await collector();
   try {
-    grant(); settings({ url: http.url + "/collector/?project=demo", format: "otlp", authValue: "fixture-auth" });
+    grant(); await settings({ url: http.url + "/collector/?project=demo", format: "otlp", authValue: "fixture-auth" });
     const batch = [
       { ...event(1, "run.finished", { durationMs: 25, status: "done" }), trace: { traceId: "root", spanId: "span" } },
       event(2, "error.host", { message: "示例错误", severity: "error" }), event(3, "usage.recorded", { contextUsed: 123 }),
@@ -113,7 +113,7 @@ it("posts OTLP traces, logs and metrics under the configured base path with the 
 it.each(["jsonl", "otlp"])("throws on %s HTTP failure and does not append a retried batch twice", async format => {
   const http = await collector(503);
   try {
-    grant(); settings({ url: http.url, format });
+    grant(); await settings({ url: http.url, format });
     const batch = [event(1)];
     await expect(callTelemetry(app, entry(), batch)).rejects.toThrow(/HTTP 503/);
     await expect(callTelemetry(app, entry(), batch)).rejects.toThrow(/HTTP 503/);
@@ -123,17 +123,17 @@ it.each(["jsonl", "otlp"])("throws on %s HTTP failure and does not append a retr
 it("lets the host retry durable failures with the same id and keeps one local copy", async () => {
   const http = await collector(503);
   try {
-    settings({ url: http.url }); grant();
+    await settings({ url: http.url }); grant();
     emitTelemetry(app, "error.host", { fields: { metrics: { code: "fixture" } } });
     await deliverPluginEvents(app);
-    run(app.db, "update plugin_deliveries set due = 0 where state = 'pending'");
+    await run(app.db, "update plugin_deliveries set due = 0 where state = 'pending'");
     await deliverPluginEvents(app);
     expect(http.requests).toHaveLength(2);
     expect(lines()).toHaveLength(1); expect(JSON.parse(http.requests[0].body).id).toBe(lines()[0].id);
   } finally { await http.close(); }
 });
 it("rejects non-HTTP addresses before writing or sending", async () => {
-  grant(); settings({ url: "file:///example.jsonl" });
+  grant(); await settings({ url: "file:///example.jsonl" });
   await expect(callTelemetry(app, entry(), [event(1)])).rejects.toThrow(/http 或 https/);
   expect(existsSync(dir)).toBe(false);
 });

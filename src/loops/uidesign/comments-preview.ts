@@ -70,7 +70,7 @@ const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : u
  */
 async function tokensFor(app: App, p: UiProto, at: string): Promise<{ tokens: OverlayTokens | null; tokensNote?: string }> {
   try {
-    const spec = lintSpecOverridden() ? lintSpecOf(app, p.repoSpaceId) : await (await import("./protos/index.ts")).loadProtoSpec(app, p, { path: pageWhere(at).page ?? "/" });
+    const spec = lintSpecOverridden() ? await lintSpecOf(app, p.repoSpaceId) : await (await import("./protos/index.ts")).loadProtoSpec(app, p, { path: pageWhere(at).page ?? "/" });
     return spec ? { tokens: overlayTokens(spec) } : { tokens: null, tokensNote: "这个空间还没有设计规范：只能填任意值" };
   } catch (e) {
     if (!(e instanceof SpecError)) throw e;
@@ -81,7 +81,7 @@ async function tokensFor(app: App, p: UiProto, at: string): Promise<{ tokens: Ov
 /** What the overlay asks under `/pv/<id>/__omem/`; null for anything else (it goes to the dev server). */
 export async function answerOverlay(app: App, req: PreviewHookRequest): Promise<PreviewHookReply | null> {
   if (!req.path.startsWith(OVERLAY_PREFIX)) return null;
-  const p = protoByPreview(app, req.preview);
+  const p = await protoByPreview(app, req.preview);
   if (!p) return json(404, { message: "这个预览不属于任何原型，没有批注" });
   const [path, query = ""] = req.path.slice(OVERLAY_PREFIX.length).split("?");
   if (path === "comments.js" && req.method === "GET")
@@ -95,12 +95,12 @@ export async function answerOverlay(app: App, req: PreviewHookRequest): Promise<
       const at = q.get("at") ?? "/";
       const asked = Number(q.get("version"));
       const version = Number.isInteger(asked) && asked >= 1 && asked <= p.version ? asked : p.version;
-      const comments = listComments(app, reader, p.id, { version, preview: req.preview }).map((c) => commentView(p, reader, c));
+      const comments = (await listComments(app, reader, p.id, { version, preview: req.preview })).map((c) => commentView(p, reader, c));
       return json(200, {
         proto: { id: p.id, title: p.title, version: p.version, status: p.status },
-        version, scene: protoSceneOf(app, p, at),
-        viewer: "userId" in req.viewer ? { kind: "user", name: userName(app, req.viewer.userId) } : { kind: "guest", name: null },
-        versions: versionScenes(app, p, req.base),
+        version, scene: await protoSceneOf(app, p, at),
+        viewer: "userId" in req.viewer ? { kind: "user", name: await userName(app, req.viewer.userId) } : { kind: "guest", name: null },
+        versions: await versionScenes(app, p, req.base),
         comments,
         ...(await tokensFor(app, p, at)),
       });
@@ -120,9 +120,9 @@ export async function answerOverlay(app: App, req: PreviewHookRequest): Promise<
           return json(400, { message: (e as Error).message });
         }
       }
-      const c = addComment(app, by, p.id, {
+      const c = await addComment(app, by, p.id, {
         body: str(b.body, 8000) ?? "", source: "preview", patch,
-        preview: req.preview, scene: protoSceneOf(app, p, at),
+        preview: req.preview, scene: await protoSceneOf(app, p, at),
         selector: str(b.selector, 1000) ?? patch?.selector ?? null,
         anchor: a && typeof a === "object" ? {
           text: str(a.text, 200),
@@ -139,7 +139,7 @@ export async function answerOverlay(app: App, req: PreviewHookRequest): Promise<
       // Changing needs no name: a key link's holder is known by the key; only their own words may change.
       const by: Commenter = "userId" in req.viewer ? { userId: req.viewer.userId } : { keyId: req.viewer.keyId, name: "访客" };
       const status = b.status === "open" || b.status === "done" || b.status === "dropped" ? b.status : undefined;
-      const c = updateComment(app, by, one[1], { status, body: str(b.body, 8000) }, req.preview);
+      const c = await updateComment(app, by, one[1], { status, body: str(b.body, 8000) }, req.preview);
       if (c.protoId !== p.id) return json(404, { message: "没有这条批注" });
       return json(200, commentView(p, by, c));
     }
@@ -151,9 +151,9 @@ export async function answerOverlay(app: App, req: PreviewHookRequest): Promise<
 }
 
 /** The overlay's script tag, for the pages of a prototype's preview (not for its own `/__omem/` answers). */
-export function overlayTag(app: App, preview: string, path: string, base = `/pv/${preview}/`): string | null {
+export async function overlayTag(app: App, preview: string, path: string, base = `/pv/${preview}/`): Promise<string | null> {
   if (path.startsWith(OVERLAY_PREFIX)) return null;
-  if (!protoByPreview(app, preview)) return null;
+  if (!await protoByPreview(app, preview)) return null;
   return `<script src="${api(base)}comments.js" defer data-omem-comments></script>`;
 }
 

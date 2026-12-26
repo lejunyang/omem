@@ -65,9 +65,9 @@ export function parseDefinition(path: string, text: string): DefinitionHead {
 type EntryRow = { id: string; space_id: string; uri: string; title: string; text: string; updated_at: string };
 export type Definition = DefinitionHead & { id: string; spaceId: string; path: string; updatedAt: string; keys: string[] };
 
-const entries = (app: App, spaces: string[] | null, limit?: number) =>
-  all<EntryRow>(app.db, `select id, space_id, uri, title, text, updated_at from sources where kind = 'work' and deleted_at is null and visibility <> 'private' and uri like 'work/${DEF_DIR}/%'
-    ${spaces ? "and space_id in (select value from json_each(?))" : ""} order by uri${limit ? " limit ?" : ""}`, ...(spaces ? [JSON.stringify(spaces)] : []), ...(limit ? [limit] : []))
+const entries = async (app: App, spaces: string[] | null, limit?: number) =>
+  (await all<EntryRow>(app.db, `select id, space_id, uri, title, text, updated_at from sources where kind = 'work' and deleted_at is null and visibility <> 'private' and uri like 'work/${DEF_DIR}/%'
+    ${spaces ? "and space_id in (select value from json_each(?))" : ""} order by uri${limit ? " limit ?" : ""}`, ...(spaces ? [JSON.stringify(spaces)] : []), ...(limit ? [limit] : [])))
     .map((r): Definition => {
       const path = r.uri.slice(5);
       const head = parseDefinition(path, r.text);
@@ -76,37 +76,37 @@ const entries = (app: App, spaces: string[] | null, limit?: number) =>
     });
 
 /** The entries of some spaces (null: all), with how often each was cited by an answer or a page. */
-export function listDefinitions(app: App, spaces: string[] | null) {
-  const list = entries(app, spaces);
-  const uses = citeCounts(app, list.map((d) => d.id));
+export async function listDefinitions(app: App, spaces: string[] | null) {
+  const list = await entries(app, spaces);
+  const uses = await citeCounts(app, list.map((d) => d.id));
   return list.map((d) => ({ ...d, uses: uses.get(d.id) ?? 0 }));
 }
 
 /** The entries with something in their 待确认 section, latest first. */
-export function unsettledDefinitions(app: App, spaces: string[] | null) {
-  return all<EntryRow>(app.db, `select id, space_id, uri, title, text, updated_at from sources where kind = 'work' and deleted_at is null and visibility <> 'private' and uri like 'work/${DEF_DIR}/%'
-    and text like '%# 待确认%' ${spaces ? "and space_id in (select value from json_each(?))" : ""} order by updated_at desc`, ...(spaces ? [JSON.stringify(spaces)] : []))
+export async function unsettledDefinitions(app: App, spaces: string[] | null) {
+  return (await all<EntryRow>(app.db, `select id, space_id, uri, title, text, updated_at from sources where kind = 'work' and deleted_at is null and visibility <> 'private' and uri like 'work/${DEF_DIR}/%'
+    and text like '%# 待确认%' ${spaces ? "and space_id in (select value from json_each(?))" : ""} order by updated_at desc`, ...(spaces ? [JSON.stringify(spaces)] : [])))
     .filter((r) => unsettledPoints(r.text).length);
 }
 
 /** The entry for an object by any of its names, in these spaces: the same object is one entry. */
-export function findDefinition(app: App, spaces: string[] | null, name: string): Definition | null {
+export async function findDefinition(app: App, spaces: string[] | null, name: string): Promise<Definition | null> {
   const key = definitionKey(name);
   if (!key) return null;
-  return entries(app, spaces).find((d) => d.keys.includes(key)) ?? null;
+  return (await entries(app, spaces)).find((d) => d.keys.includes(key)) ?? null;
 }
 
 /** The entries a text names an object of, longest name first: what a reading checks new definitions against. */
-export function definitionsNamed(app: App, spaceId: string, text: string, limit = 20): Definition[] {
+export async function definitionsNamed(app: App, spaceId: string, text: string, limit = 20): Promise<Definition[]> {
   const said = text.normalize("NFKC").toLowerCase().replace(/[`'"“”‘’「」《》\s]/g, "");
   const longest = (d: Definition) => Math.max(0, ...d.keys.filter(k => k.length > 1 && said.includes(k)).map(k => k.length));
-  return entries(app, [spaceId]).map(d => ({ d, n: longest(d) })).filter(x => x.n).sort((a, b) => b.n - a.n).slice(0, limit).map(x => x.d);
+  return (await entries(app, [spaceId])).map(d => ({ d, n: longest(d) })).filter(x => x.n).sort((a, b) => b.n - a.n).slice(0, limit).map(x => x.d);
 }
 
 /** Match all names in one bounded read of the target's definitions, without citation-count queries. */
-export function matchingDefinitions(app: App, spaceId: string, names: string[]): Definition[] {
+export async function matchingDefinitions(app: App, spaceId: string, names: string[]): Promise<Definition[]> {
   const keys = new Set(names.map(definitionKey).filter(Boolean));
-  const list = entries(app, [spaceId], 1001);
+  const list = await entries(app, [spaceId], 1001);
   if (list.length > 1000) throw new HttpError(409, "目标空间口径超过 1000 份，请先整理口径后再晋升");
   return list.filter(d => d.keys.some(key => keys.has(key)));
 }
@@ -116,7 +116,7 @@ export function matchingDefinitions(app: App, spaceId: string, names: string[]):
  * section at the end; a new entry for an object that already has one (any of its names) is refused with
  * the path to change instead.
  */
-export function checkDefinitionWrite(app: App, spaceId: string, path: string, text: string, mode: "replace" | "append" | undefined) {
+export async function checkDefinitionWrite(app: App, spaceId: string, path: string, text: string, mode: "replace" | "append" | undefined) {
   if (!isDefinitionPath(path) && !isCatalogPath(path)) return;
   if (mode === "append") throw new HttpError(400, `${isCatalogPath(path) ? "数据源目录" : "口径条目"}不追加：读出整份，把新的内容改进对应的地方（字段含义、筛选、最近确认），用 mode=replace 整份写回`);
   if (!isDefinitionPath(path)) return;
@@ -124,7 +124,7 @@ export function checkDefinitionWrite(app: App, spaceId: string, path: string, te
   const head = parseDefinition(here, text);
   const file = here.split("/").pop()!.replace(/\.md$/i, "");
   const keys = new Set([head.object, file, ...head.aliases].map(definitionKey).filter(Boolean));
-  const other = entries(app, [spaceId]).find((d) => d.path.replace(/\.md$/i, "") !== here.replace(/\.md$/i, "") && d.keys.some((k) => keys.has(k)));
+  const other = (await entries(app, [spaceId])).find((d) => d.path.replace(/\.md$/i, "") !== here.replace(/\.md$/i, "") && d.keys.some((k) => keys.has(k)));
   if (other) throw new HttpError(409, `这个对象已经有口径条目：${other.path}（src:${other.id}）。改那一份；同一个对象换了叫法就把新叫法写进它的“别名”`);
 }
 
@@ -132,11 +132,11 @@ export function checkDefinitionWrite(app: App, spaceId: string, path: string, te
  * Whether a space has data work to keep definitions for: data looked up there (the sweep's records), or
  * a data-source catalog or entries filed there. Without it nothing about definitions is asked or shown.
  */
-export function dataActive(app: App, spaces: string[]): boolean {
+export async function dataActive(app: App, spaces: string[]): Promise<boolean> {
   if (!spaces.length) return false;
   const list = JSON.stringify([...new Set(spaces)]);
-  return !!one(app.db, "select 1 from data_queries where space_id in (select value from json_each(?)) limit 1", list)
-    || !!one(app.db, `select 1 from sources where kind = 'work' and deleted_at is null and space_id in (select value from json_each(?)) and (uri = 'work/${CATALOG_PATH}' or uri like 'work/${DEF_DIR}/%') limit 1`, list);
+  return !!await one(app.db, "select 1 from data_queries where space_id in (select value from json_each(?)) limit 1", list)
+    || !!await one(app.db, `select 1 from sources where kind = 'work' and deleted_at is null and space_id in (select value from json_each(?)) and (uri = 'work/${CATALOG_PATH}' or uri like 'work/${DEF_DIR}/%') limit 1`, list);
 }
 
 /** Sections of the catalog that are dated additions (“11 月 27 日取数核验补充”): to be folded into entries and removed. */
@@ -145,7 +145,7 @@ export function datedSections(text: string): string[] {
 }
 
 /** The catalog of a space, when there is one. */
-export function catalogOf(app: App, spaceId: string) {
-  const r = one<{ id: string; text: string; meta: string }>(app.db, "select id, text, meta from sources where kind = 'work' and deleted_at is null and space_id = ? and uri = ?", spaceId, `work/${CATALOG_PATH}`);
+export async function catalogOf(app: App, spaceId: string) {
+  const r = await one<{ id: string; text: string; meta: string }>(app.db, "select id, text, meta from sources where kind = 'work' and deleted_at is null and space_id = ? and uri = ?", spaceId, `work/${CATALOG_PATH}`);
   return r ? { id: r.id, text: r.text, meta: json<Record<string, unknown>>(r.meta, {}) } : null;
 }

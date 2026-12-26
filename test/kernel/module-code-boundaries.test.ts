@@ -16,8 +16,8 @@ const codingTools = ["uidesign_fix", "uidesign_proto_promote"];
 const seen: { runId: string; tools: Set<string>; refused: boolean[] }[] = [];
 // Replace only the Agent execution; run preparation and tool authorization remain real.
 vi.spyOn(runner, "runRole").mockImplementation(async (app, input) => {
-  const prepared = runner.prepareRun(app, { ...input, actor: input.spec ? { spec: input.spec } : { role: input.role } });
-  const ctx = toolContextForToken(app, prepared.token)!;
+  const prepared = await runner.prepareRun(app, { ...input, actor: input.spec ? { spec: input.spec } : { role: input.role } });
+  const ctx = (await toolContextForToken(app, prepared.token))!;
   const refused = [];
   for (const tool of codingTools) refused.push((await callTool(ctx, tool, {})).isError);
   seen.push({ runId: input.runId!, tools: ctx.tools!, refused });
@@ -42,16 +42,16 @@ describe("模块同步后的编码启动边界", () => {
   });
 
   it.each(["assistant", "design-reader"])("有人找你交给 %s：开启、关闭、重开均不能启动设计编码", async handler => {
-    const app = testApp();
+    const app = await testApp();
     app.baseUrl = "http://127.0.0.1:4317";
     saveAgentSpec(app, { name: "design-reader", description: "读取设计材料", prompt: "读取材料", status: "active", tools: ["group:read", "group:uidesign-proto", "group:uidesign-fix"] }, "user");
     try {
       for (const disabled of [[], ["uidesign"], []]) {
         syncModules({ modules: { disabled } });
-        const from = createRun(app, { userId: "owner", kind: "mention", spaceId: "personal", title: "有人提问", input: {} });
-        const handling = startHandling(app, channel, from, { chatId: "chat-a", chatName: "项目 A", chatKind: "group", topicId: null, messageIds: [message.id] }, [message],
+        const from = await createRun(app, { userId: "owner", kind: "mention", spaceId: "personal", title: "有人提问", input: {} });
+        const handling = await startHandling(app, channel, from, { chatId: "chat-a", chatName: "项目 A", chatKind: "group", topicId: null, messageIds: [message.id] }, [message],
           { action: "handle", handler, what: "退款口径", urgency: "normal", canProgress: true, reason: "查材料即可回复", by: "设置" }, null);
-        await execute(app, getRun(app, handling.id));
+        await execute(app, await getRun(app, handling.id));
         expect(seen.at(-1)!.runId).toBe(handling.id);
         expect(seen.at(-1)!.tools.has("read_source")).toBe(true);
         for (const tool of codingTools) expect(seen.at(-1)!.tools.has(tool)).toBe(false);
@@ -61,10 +61,10 @@ describe("模块同步后的编码启动边界", () => {
   });
 
   it("run_agent 借工具：开启、关闭、重开均拒绝两个设计编码工具和角色交结果工具", async () => {
-    const app = testApp();
+    const app = await testApp();
     app.baseUrl = "http://127.0.0.1:4317";
     try {
-      const parent = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "读取设计", input: {} });
+      const parent = await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "读取设计", input: {} });
       for (const disabled of [[], ["uidesign"], []]) {
         syncModules({ modules: { disabled } });
         for (const tool of [...codingTools, "uidesign_proto_handoff"]) {
@@ -72,23 +72,23 @@ describe("模块同步后的编码启动边界", () => {
           expect(result.isError).toBe(true);
           expect(result.text).toContain(disabled.length ? `没有工具 ${tool}` : `${tool} 不能借给别的 Agent`);
         }
-        expect(all(app.db, "select id from runs where parent_id = ?", parent.id)).toHaveLength(0);
+        expect(await all(app.db, "select id from runs where parent_id = ?", parent.id)).toHaveLength(0);
       }
     } finally { app.db.close(); }
   });
 
   it("规则 run_agent 交给设计档案：开启、关闭、重开均不能启动设计编码", async () => {
-    const app = testApp();
+    const app = await testApp();
     app.baseUrl = "http://127.0.0.1:4317";
     saveAgentSpec(app, { name: "design-reader", description: "读取设计材料", prompt: "读取材料", status: "active", tools: ["group:read", "group:uidesign-proto", "group:uidesign-fix"] }, "user");
     try {
       for (const disabled of [[], ["uidesign"], []]) {
         syncModules({ modules: { disabled } });
-        const parent = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "规则处理", input: { spec: "assistant", rule: { id: "rule-a", name: "读取设计" } } });
+        const parent = await createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "规则处理", input: { spec: "assistant", rule: { id: "rule-a", name: "读取设计" } } });
         const result = await callTool(owner(app, parent.id), "run_agent", { name: "design-reader", task: "读取设计材料" });
         expect(result.isError).toBe(false);
-        const child = all<{ id: string }>(app.db, "select id from runs where parent_id = ?", parent.id)[0];
-        await execute(app, getRun(app, child.id));
+        const child = (await all<{ id: string }>(app.db, "select id from runs where parent_id = ?", parent.id))[0];
+        await execute(app, await getRun(app, child.id));
         expect(seen.at(-1)!.runId).toBe(child.id);
         expect(seen.at(-1)!.tools.has("read_source")).toBe(true);
         for (const tool of codingTools) expect(seen.at(-1)!.tools.has(tool)).toBe(false);

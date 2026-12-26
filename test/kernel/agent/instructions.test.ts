@@ -21,14 +21,14 @@ let lastApp: App | null = null;
 type Echo = { session: string; resumed: boolean; system: string | null; prompt: string; sent: Record<string, unknown> };
 
 async function setup(env: Record<string, string>) {
-  const app = testApp();
+  const app = await testApp();
   lastApp = app;
   app.config.agents.default = "fake";
   app.config.agents.profiles = [agentProfileSchema.parse({ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "echo", ...env } })];
   const server = await startServer(app, { port: 0, quiet: true });
   cleanups.push(() => server.close());
   return async (task: string, resumeSessionId?: string) => {
-    const run = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "测试交办" });
+    const run = await createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "测试交办" });
     const events: { type: string }[] = [];
     const r = await runRole(app, { role: "coder", spaceId: "personal", task, runId: run.id, resumeSessionId, persistSession: true, onEvent: (e) => events.push(e) });
     // What the run page reads: how the instructions went and how big the turn was.
@@ -64,7 +64,7 @@ describe("what the instructions carry", () => {
   });
 
   it("checks the owner's role copy on load and renders both parts of an agent profile", async () => {
-    const app = testApp();
+    const app = await testApp();
     app.baseUrl = "http://127.0.0.1:1";
     const { customizeRole, saveRoleOverride } = await import("../../../src/kernel/agent/prompt/builtin-roles.ts");
     const { readAgentSpec, saveAgentSpec } = await import("../../../src/kernel/agent/prompt/specs.ts");
@@ -76,8 +76,8 @@ describe("what the instructions carry", () => {
       instructions: "## 写入\n<!-- when: memory-write -->\n正文", tools: ["search"] }, "user");
     for (const actor of [{ role: "coder" as const }, { spec: readAgentSpec(app, "reader") }]) {
       for (const chat of [true, false]) {
-        const prepared = prepareRun(app, { actor, spaceId: "personal", runId: null, scene: { chat } });
-        revokeToolToken(prepared.token);
+        const prepared = await prepareRun(app, { actor, spaceId: "personal", runId: null, scene: { chat } });
+        await revokeToolToken(prepared.token);
         expect(prepared.system.includes("## 仅交谈")).toBe(chat);
         expect(prepared.system).not.toContain("## 写入");
         if ("spec" in actor) expect(prepared.system).toContain("## 常规");
@@ -88,46 +88,46 @@ describe("what the instructions carry", () => {
     app.db.close();
   });
 
-  it("leaves out the shared guide's sections about tools the run does not have", () => {
-    const app = testApp();
+  it("leaves out the shared guide's sections about tools the run does not have", async () => {
+    const app = await testApp();
     app.baseUrl = "http://127.0.0.1:1";
-    const coder = prepareRun(app, { actor: { role: "coder" }, spaceId: "personal", runId: null }).system;
+    const coder = (await prepareRun(app, { actor: { role: "coder" }, spaceId: "personal", runId: null })).system;
     expect(coder).toContain("## 工作方式");
     expect(coder).toContain("## 问本人、给本人选项");
     for (const h of ["## 怎么写记忆", "## 事项与本人的回复", "## 等一会再接着做", "## 按任务选择 AI", "## 工作文件与案例"]) expect(coder).not.toContain(h);
-    const assistant = prepareRun(app, { actor: { role: "assistant" }, spaceId: "personal", runId: null }).system;
+    const assistant = (await prepareRun(app, { actor: { role: "assistant" }, spaceId: "personal", runId: null })).system;
     for (const h of ["## 怎么写记忆", "## 事项与本人的回复", "## 等一会再接着做", "## 按任务选择 AI"]) expect(assistant).toContain(h);
     expect(assistant).not.toContain("<!-- tools:");
     // Rarely used practices are named and read when needed; what is left out in full is given in full where it cannot be looked up.
-    const lead = "先问三个问题", chat = prepareRun(app, { actor: { role: "assistant" }, spaceId: "personal", runId: null, scene: { chat: true, kind: "ask" } }).system;
+    const lead = "先问三个问题", chat = (await prepareRun(app, { actor: { role: "assistant" }, spaceId: "personal", runId: null, scene: { chat: true, kind: "ask" } })).system;
     expect(chat).toContain('`omem_help("怎么写记忆")`');
     expect(chat).toContain('`omem_help("流程：让一件事自己往前走")`');
     expect(chat).not.toContain(lead);
     expect(chat.match(/^## 怎么写记忆$/gm)).toHaveLength(1);
     expect(helpText([], "怎么写记忆")).toContain(lead);
-    expect(prepareRun(app, { actor: { role: "ingest" }, spaceId: "personal", runId: null, scene: { chat: false, kind: "ingest" } }).system).toContain(lead);
+    expect((await prepareRun(app, { actor: { role: "ingest" }, spaceId: "personal", runId: null, scene: { chat: false, kind: "ingest" } })).system).toContain(lead);
     app.db.close();
   });
 
-  it("selects the sections for the people and the task in this turn", () => {
-    const app = testApp();
+  it("selects the sections for the people and the task in this turn", async () => {
+    const app = await testApp();
     app.baseUrl = "http://127.0.0.1:1";
-    const render = (role: "assistant" | "coach", kind: "ask" | "flow-stage" | "profile-review" | "flow-review", chat = false, denyTools: string[] = []) =>
-      prepareRun(app, { actor: { role }, spaceId: "personal", runId: null, scene: { chat, kind, awareness: chat }, denyTools, addTools: ["stage_report", "stay_quiet"] }).system;
-    const chat = render("assistant", "ask", true);
+    const render = async (role: "assistant" | "coach", kind: "ask" | "flow-stage" | "profile-review" | "flow-review", chat = false, denyTools: string[] = []) =>
+      (await prepareRun(app, { actor: { role }, spaceId: "personal", runId: null, scene: { chat, kind, awareness: chat }, denyTools, addTools: ["stage_report", "stay_quiet"] })).system;
+    const chat = await render("assistant", "ask", true);
     expect(chat).toContain("## 会话与上下文");
     expect(chat).toContain("## 在聊天里处理或忽略事项");
     expect(chat).not.toContain("## 后台工作期间本人的补充");
     expect(chat).not.toContain("## 流程里的一个阶段");
-    const stage = render("assistant", "flow-stage");
+    const stage = await render("assistant", "flow-stage");
     expect(stage).toContain("## 后台工作期间本人的补充");
     expect(stage).toContain("## 流程里的一个阶段");
     expect(stage).not.toContain("## 会话与上下文");
     expect(stage).not.toContain("## 在聊天里处理或忽略事项");
-    expect(render("assistant", "ask", true, ["remember", "supersede"])).not.toContain("## 怎么写记忆");
-    expect(render("coach", "flow-review")).toContain("## 读流程回顾");
-    expect(render("coach", "flow-review")).not.toContain("## 复盘步骤");
-    expect(render("coach", "profile-review")).toContain("## 复盘步骤");
+    expect(await render("assistant", "ask", true, ["remember", "supersede"])).not.toContain("## 怎么写记忆");
+    expect(await render("coach", "flow-review")).toContain("## 读流程回顾");
+    expect(await render("coach", "flow-review")).not.toContain("## 复盘步骤");
+    expect(await render("coach", "profile-review")).toContain("## 复盘步骤");
     app.db.close();
   });
 
@@ -143,11 +143,11 @@ describe("what the instructions carry", () => {
     const app = lastApp!;
     app.config.memory.review.enabled = false;
     for (let i = 1; i <= 12; i++) {
-      const m = remember(app, { spaceId: "personal", kind: "preference", subject: `偏好${i}`, content: `本人的第 ${i} 条偏好。`, createdBy: "user", userId: "owner" });
+      const m = await remember(app, { spaceId: "personal", kind: "preference", subject: `偏好${i}`, content: `本人的第 ${i} 条偏好。`, createdBy: "user", userId: "owner" });
       // Written in a tight loop several share a millisecond; "newest" needs distinct times.
-      runSql(app.db, "update memories set updated_at = ? where id = ?", new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString(), m.id);
+      await runSql(app.db, "update memories set updated_at = ? where id = ?", new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString(), m.id);
     }
-    remember(app, { spaceId: "personal", kind: "experience", subject: "编码自己的", content: "改接口先跑契约测试。", createdBy: "user", agent: "coder" });
+    await remember(app, { spaceId: "personal", kind: "experience", subject: "编码自己的", content: "改接口先跑契约测试。", createdBy: "user", agent: "coder" });
     const first = await turn("实现退款按钮");
     expect(first.prompt).toContain("改接口先跑契约测试。");
     // Without vectors: the newest eight shared ones.
@@ -164,8 +164,8 @@ describe("what the instructions carry", () => {
     setEmbedderForTests(fakeEmbedder());
     try {
       const unrelated = ["周末喜欢爬山看日出", "手机上习惯从屏幕边缘斜滑返回", "出差优先选靠窗座位", "晚饭后散步半小时", "读书笔记按月整理", "喝咖啡不加糖", "看电影选中间排", "早上先回邮件", "冬天穿深色外套", "旅行带两本纸质书", "跑步听播客", "周报周五下午写"];
-      for (const c of unrelated) remember(app, { spaceId: "personal", kind: "preference", content: `本人${c}。`, createdBy: "user", userId: "owner" });
-      remember(app, { spaceId: "personal", kind: "preference", content: "实现退款按钮时先弹窗确认退款金额。", createdBy: "user", userId: "owner" });
+      for (const c of unrelated) await remember(app, { spaceId: "personal", kind: "preference", content: `本人${c}。`, createdBy: "user", userId: "owner" });
+      await remember(app, { spaceId: "personal", kind: "preference", content: "实现退款按钮时先弹窗确认退款金额。", createdBy: "user", userId: "owner" });
       await embedPending(app);
       while (await embedPendingMemories(app)) {}
       // The stand-in vectors count characters, so the floor is set where the related one clears it.

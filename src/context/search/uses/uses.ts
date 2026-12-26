@@ -1,3 +1,4 @@
+import { seqEach, seqFlatMap } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
 import { all, type Db, iterate, one, run, tx } from "../../../core/db.ts";
 import { json, now } from "../../../core/util.ts";
@@ -23,38 +24,38 @@ const HALF_LIFE_DAYS = 30;
 const PER_TURN = 12;
 
 /** One turn's searches, once it is over. A turn that cited and opened nothing says nothing. */
-export function recordUses(app: App, use: SearchUse) {
+export async function recordUses(app: App, use: SearchUse) {
   const cited = [...new Set(use.cited)].slice(0, PER_TURN);
   const opened = [...new Set(use.opened)].filter((id) => !cited.includes(id)).slice(0, PER_TURN);
   if (!cited.length && !opened.length) return;
-  const at = now(), had = new Set(all<{ text: string }>(app.db, "select text from search_uses where run_id = ?", use.runId).map((r) => r.text));
+  const at = now(), had = new Set((await all<{ text: string }>(app.db, "select text from search_uses where run_id = ?", use.runId)).map((r) => r.text));
   for (const text of new Set(use.texts.map((t) => t.trim().slice(0, 500)).filter(Boolean)))
-    if (!had.has(text)) run(app.db, "insert into search_uses(run_id, user_id, conversation_id, origin, at, text, cited, opened) values(?,?,?,?,?,?,?,?)",
+    if (!had.has(text)) await run(app.db, "insert into search_uses(run_id, user_id, conversation_id, origin, at, text, cited, opened) values(?,?,?,?,?,?,?,?)",
       use.runId, use.userId, use.conversationId, use.origin ?? null, at, text, JSON.stringify(cited), JSON.stringify(opened));
 }
 
 /** The next `limit` texts without a vector (embeddings.ts `embedPendingUses`). A provider kept to some spaces gets none: a question may be about any. */
 export async function embedUses(app: App, spaces: readonly string[] | undefined, limit: number, encode: (texts: string[]) => Promise<Float32Array[] | null>): Promise<number> {
   if (spaces) return 0;
-  const rows = all<{ id: number; text: string }>(app.db, "select id, text from search_uses where embedding is null order by id limit ?", limit);
+  const rows = await all<{ id: number; text: string }>(app.db, "select id, text from search_uses where embedding is null order by id limit ?", limit);
   if (!rows.length) return 0;
   const vectors = await encode(rows.map((r) => r.text));
   if (!vectors) return 0;
-  tx(app.db, () => rows.forEach((r, i) => run(app.db, "update search_uses set embedding = ? where id = ? and text = ?", pack(vectors[i]), r.id, r.text)));
+  await tx(app.db, () => seqEach(rows, (r, i) => run(app.db, "update search_uses set embedding = ? where id = ? and text = ?", pack(vectors[i]), r.id, r.text)));
   return rows.length;
 }
 
-export const anyUses = (app: App) => !!one(app.db, "select 1 from search_uses where embedding is not null limit 1");
+export const anyUses = async (app: App) => !!await one(app.db, "select 1 from search_uses where embedding is not null limit 1");
 
 export type UseOptions = { limit: number; at: string; spaces?: readonly string[]; /** This conversation's own turns are left out: what they used is in it already. */ conversationId?: string | null; /** Only what came from this place, this near at least. */ from?: { origin: string; near: number } };
 /** A material used before, by the passage of it nearest the question now. */
 export type UseHit = { sourceId: string; chunkId: number; score: number };
 
 /** In the read process. */
-export function scanUses(db: Db, q: Float32Array, opts: UseOptions): UseHit[] {
+export async function scanUses(db: Db, q: Float32Array, opts: UseOptions): Promise<UseHit[]> {
   if (opts.spaces?.length === 0) return [];
   const near: { id: number; run: string; score: number }[] = [], { from } = opts;
-  for (const r of iterate<{ id: number; run_id: string; embedding: Uint8Array }>(db,
+  for await (const r of iterate<{ id: number; run_id: string; embedding: Uint8Array }>(db,
     `select id, run_id, embedding from search_uses where ${from ? "origin = ? and " : ""}embedding is not null and at < ? and conversation_id is not ?`, ...(from ? [from.origin] : []), opts.at, opts.conversationId ?? "")) {
     const score = storedScore(q, r.embedding);
     if (score >= (from?.near ?? NEAR)) near.push({ id: r.id, run: r.run_id, score });
@@ -69,8 +70,8 @@ export function scanUses(db: Db, q: Float32Array, opts: UseOptions): UseHit[] {
     if (turns.size >= NEIGHBOURS) break;
   }
   const weights = new Map<string, number>();
-  const used = new Map(all<{ id: number; at: string; cited: string; opened: string }>(db, "select id, at, cited, opened from search_uses where id in (select value from json_each(?))",
-    JSON.stringify([...turns.values()].map((t) => t.id))).map((r) => [r.id, r]));
+  const used = new Map((await all<{ id: number; at: string; cited: string; opened: string }>(db, "select id, at, cited, opened from search_uses where id in (select value from json_each(?))",
+    JSON.stringify([...turns.values()].map((t) => t.id)))).map((r) => [r.id, r]));
   for (const t of turns.values()) {
     const u = used.get(t.id)!;
     const age = (Date.parse(opts.at) - Date.parse(u.at)) / 86400_000;
@@ -80,11 +81,11 @@ export function scanUses(db: Db, q: Float32Array, opts: UseOptions): UseHit[] {
     for (const id of json<string[]>(u.opened, [])) if (!cited.includes(id)) weights.set(id, (weights.get(id) ?? 0) + w * OPENED);
   }
   const ranked = [...weights].sort((a, b) => b[1] - a[1]);
-  const open = new Set(all<{ id: string; space_id: string }>(db, "select id, space_id from sources where id in (select value from json_each(?)) and deleted_at is null",
-    JSON.stringify(ranked.map(([id]) => id))).filter((r) => !opts.spaces || opts.spaces.includes(r.space_id)).map((r) => r.id));
-  return ranked.filter(([id]) => open.has(id)).slice(0, opts.limit).flatMap(([sourceId, score]) => {
+  const open = new Set((await all<{ id: string; space_id: string }>(db, "select id, space_id from sources where id in (select value from json_each(?)) and deleted_at is null",
+    JSON.stringify(ranked.map(([id]) => id)))).filter((r) => !opts.spaces || opts.spaces.includes(r.space_id)).map((r) => r.id));
+  return seqFlatMap(ranked.filter(([id]) => open.has(id)).slice(0, opts.limit), async ([sourceId, score]) => {
     let best: { id: number; score: number } | null = null;
-    for (const c of iterate<{ id: number; embedding: Uint8Array | null }>(db, "select id, embedding from chunks where source_id = ? order by ord", sourceId)) {
+    for await (const c of iterate<{ id: number; embedding: Uint8Array | null }>(db, "select id, embedding from chunks where source_id = ? order by ord", sourceId)) {
       const s = storedScore(q, c.embedding);
       if (!best || s > best.score) best = { id: c.id, score: s };
     }
@@ -96,10 +97,10 @@ export const useMatches = (app: App, q: Float32Array, opts: UseOptions) =>
   readProcess(app, "vector").request<UseHit[]>({ op: "search-uses", vector: q, options: opts }, 30_000);
 
 /** Materials a conversation's earlier turns cited or opened. */
-export const usedIn = (app: App, conversationId: string) =>
-  new Set(all<{ cited: string; opened: string }>(app.db, "select cited, opened from search_uses where conversation_id = ?", conversationId)
+export const usedIn = async (app: App, conversationId: string) =>
+  new Set((await all<{ cited: string; opened: string }>(app.db, "select cited, opened from search_uses where conversation_id = ?", conversationId))
     .flatMap((r) => [...json<string[]>(r.cited, []), ...json<string[]>(r.opened, [])]));
 
 /** Kept as long as the searches themselves (kernel/base/retention.ts). */
-export const pruneUses = (app: App, at = Date.now()) =>
-  Number(run(app.db, "delete from search_uses where id in (select id from search_uses where at < ? order by at limit 2000)", runDataSince(at)).changes);
+export const pruneUses = async (app: App, at = Date.now()) =>
+  Number((await run(app.db, "delete from search_uses where id in (select id from search_uses where at < ? order by at limit 2000)", runDataSince(at))).changes);

@@ -35,8 +35,8 @@ function fakeHome() {
 }
 
 describe("taking over the agents' skill folders", () => {
-  it("finds the folders of the known agents and writes to one per agent", () => {
-    const app = testApp();
+  it("finds the folders of the known agents and writes to one per agent", async () => {
+    const app = await testApp();
     const h = fakeHome();
     const dirs = agentSkillDirs(app, h.env);
     const paths = dirs.map((d) => d.path);
@@ -45,8 +45,8 @@ describe("taking over the agents' skill folders", () => {
     expect(dirs.find((d) => d.path === h.agents)!.agents).toEqual(expect.arrayContaining(["Codex", "TraeX"]));
   });
 
-  it("moves the skills into the library, groups them and leaves the guide and one hub per group", () => {
-    const app = testApp();
+  it("moves the skills into the library, groups them and leaves the guide and one hub per group", async () => {
+    const app = await testApp();
     const h = fakeHome();
     const dry = sweepAgentSkills(app, { dryRun: true, env: h.env });
     expect(dry.adopted.sort()).toEqual(["acme-cache", "acme-db", "acme-deploy", "acme-flow", "acme-logs", "solo-tool"]);
@@ -76,8 +76,8 @@ describe("taking over the agents' skill folders", () => {
     expect(again.entries!.every((e) => !e.written.length)).toBe(true);
   });
 
-  it("takes a reinstalled newer version without losing group, purpose or switch", () => {
-    const app = testApp();
+  it("takes a reinstalled newer version without losing group, purpose or switch", async () => {
+    const app = await testApp();
     const h = fakeHome();
     sweepAgentSkills(app, { env: h.env });
     organizeSkills(app, { skills: [{ name: "acme-db", purpose: "数据库", enabled: false }, { name: "solo-tool", group: "acme", purpose: "其他工具" }] });
@@ -88,34 +88,34 @@ describe("taking over the agents' skill folders", () => {
     const s = loadSkillGroups(app).skills["acme-db"];
     expect(s).toMatchObject({ group: "acme", purpose: "数据库", enabled: false });
     // A skill of the library's own with the same name stays as it is.
-    saveSkill(app, { name: "mine", description: "我自己的", body: "x" }, "user");
+    await saveSkill(app, { name: "mine", description: "我自己的", body: "x" }, "user");
     skill(h.agents, "mine", "别的工具装的");
     const c = sweepAgentSkills(app, { env: h.env });
     expect(c.conflicts).toEqual(["mine"]);
     expect(readSkill(app, "mine").description).toBe("我自己的");
     // Deleted after the takeover: installed again, it comes back off.
-    deleteSkill(app, "acme-cache");
+    await deleteSkill(app, "acme-cache");
     skill(h.agents, "acme-cache", "Acme 缓存");
     sweepAgentSkills(app, { env: h.env });
     expect(loadSkillGroups(app).skills["acme-cache"].enabled).toBe(false);
   });
 
   it("offers a group as one entry, routes by purpose and drops what is off", async () => {
-    const app = testApp();
+    const app = await testApp();
     const h = fakeHome();
     sweepAgentSkills(app, { env: h.env });
-    saveSkill(app, { name: "weekly-report", description: "写周报", body: "x" }, "user");
+    await saveSkill(app, { name: "weekly-report", description: "写周报", body: "x" }, "user");
     organizeSkills(app, {
       skills: [{ name: "acme-logs", purpose: "日志" }, { name: "acme-db", purpose: "数据库" }, { name: "acme-cache", enabled: false }],
       groups: [{ id: "acme", title: "Acme 平台", description: "Acme 内部平台的命令行：日志、数据库、发布" }],
     });
-    const index = skillIndex(app);
+    const index = await skillIndex(app);
     expect(index).toContain("weekly-report：写周报");
     expect(index).toMatch(/- acme（技能分组「Acme 平台」，4 个技能）：Acme 内部平台的命令行/);
     expect(index).not.toContain("acme-logs：");
     expect(index).not.toContain("acme-cache");
     // A profile that names a grouped skill still gets it with its description.
-    expect(skillIndex(app, ["acme-db"])).toMatch(/- acme-db：/);
+    expect(await skillIndex(app, ["acme-db"])).toMatch(/- acme-db：/);
 
     const hub = groupHub(app, "acme")!;
     expect(hub.count).toBe(4);
@@ -140,7 +140,7 @@ describe("taking over the agents' skill folders", () => {
   });
 
   it("builds a board task's group purpose pages from the currently visible members", async () => {
-    const app = testApp();
+    const app = await testApp();
     try {
       const state = loadSkillGroups(app);
       state.groups.guides = { enabled: true };
@@ -150,11 +150,11 @@ describe("taking over the agents' skill folders", () => {
         state.skills[name] = { group: "guides", purpose: i % 2 ? "A" : "B" };
       }
       saveSkillGroups(app, state);
-      createSpace(app, { id: "archive", name: "已归档" });
+      await createSpace(app, { id: "archive", name: "已归档" });
       const ctx: ToolContext = { userId: "owner", app, runId: null, actor: "agent", spaceId: "personal", spaces: ["personal"], tools: null, boardAccess: "read" };
       const read = () => callTool(ctx, "read_skill", { name: "guides", file: "purposes/01.md" });
       expect((await read()).text).toContain("guide-41");
-      updateSpace(app, "archive", { settings: { skills: ["guide-41"] } });
+      await updateSpace(app, "archive", { settings: { skills: ["guide-41"] } });
       const page = await read();
       expect(page.isError).toBe(false);
       expect(page.text).toContain("guide-39");
@@ -163,8 +163,8 @@ describe("taking over the agents' skill folders", () => {
     } finally { app.db.close(); }
   });
 
-  it("puts everything back on restore", () => {
-    const app = testApp();
+  it("puts everything back on restore", async () => {
+    const app = await testApp();
     const h = fakeHome();
     sweepAgentSkills(app, { env: h.env });
     // restore reads the folders from the real environment; point it at the fake home.
@@ -186,7 +186,7 @@ describe("taking over the agents' skill folders", () => {
 describe("the skill organizer", () => {
   it("is handed new and changed skills, and cannot change what the owner set", async () => {
     const { pendingSkills, skillOrganizeTask, finishSkillOrganize } = await import("../../../src/context/skills/agent-skills.ts");
-    const app = testApp();
+    const app = await testApp();
     const h = fakeHome();
     sweepAgentSkills(app, { env: h.env });
     const kinds = Object.fromEntries(pendingSkills(app).map((p) => [p.name, p.kind]));
@@ -225,7 +225,7 @@ describe("the skill organizer", () => {
     expect(loadSkillGroups(app).groups.acme.description).toBe("本人写的");
 
     // Upstream changes the description: looked at again, with the old one beside it.
-    saveSkill(app, { name: "acme-logs", description: "Acme 日志和链路追踪", body: "正文" }, "user");
+    await saveSkill(app, { name: "acme-logs", description: "Acme 日志和链路追踪", body: "正文" }, "user");
     const changed = pendingSkills(app).find((p) => p.name === "acme-logs")!;
     expect(changed.kind).toBe("changed");
     expect(changed.old).toContain("Acme logs 平台");

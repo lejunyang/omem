@@ -1,3 +1,4 @@
+import { seqEach } from "../../core/seq.ts";
 import { restrictedSourceFilter, type Visibility } from "../../kernel/identity/visibility.ts";
 import { prepareArchive, finishArchive, movable, moveSource } from "./intake/archive.ts";
 import { applyAttentionRules, effectiveLevel, levelSql, relocateNotes } from "./intake/attention.ts";
@@ -147,20 +148,20 @@ export class WrittenElsewhere extends Error {
  * Store the latest version of a source and rebuild its chunks/index. This table has the newest
  * original only (what a document said before is in versions.ts); conversation sources append.
  */
-export function upsertSource(app: App, input: UpsertInput): UpsertResult {
+export async function upsertSource(app: App, input: UpsertInput): Promise<UpsertResult> {
   watchCatalog(app);
-  const prepared = prepareArchive(app, input);
+  const prepared = await prepareArchive(app, input);
   if (prepared) {
-    if (prepared.sourceId && getSource(app, prepared.sourceId).spaceId !== prepared.input.spaceId) {
+    if (prepared.sourceId && (await getSource(app, prepared.sourceId)).spaceId !== prepared.input.spaceId) {
       // What was captured is written at this address there, below: it has to be this source's own.
-      movable(app, prepared.sourceId, prepared.input.spaceId, undefined, true);
-      moveSource(app, prepared.sourceId, prepared.input.spaceId, prepared.reason, prepared.mode, prepared.ruleId);
+      await movable(app, prepared.sourceId, prepared.input.spaceId, undefined, true);
+      await moveSource(app, prepared.sourceId, prepared.input.spaceId, prepared.reason, prepared.mode, prepared.ruleId);
     }
     input = prepared.input;
   }
   const text = input.text.replace(/\r\n?/g, "\n");
   const hash = sha256(text);
-  const existing = one<{ id: string; kind: string; hash: string; meta: string; title: string; mime: string | null; deleted_at: string | null }>(
+  const existing = await one<{ id: string; kind: string; hash: string; meta: string; title: string; mime: string | null; deleted_at: string | null }>(
     app.db,
     "select id, kind, hash, meta, title, mime, deleted_at from sources where space_id = ? and uri = ?",
     input.spaceId,
@@ -170,32 +171,32 @@ export function upsertSource(app: App, input: UpsertInput): UpsertResult {
   // Deleted on purpose (kernel/identity/capture/blocks.ts): what collects by itself does not bring it back; someone adding it by hand does.
   const collected = input.archive || input.kind === "chat" || input.kind === "conversation" || !!input.meta?.originKey;
   const blocked = collected && (!existing || !!existing.deleted_at)
-    && materialBlock(app, { spaceId: input.spaceId, userId: input.captureUserId ?? capturer(input) }, { uri: input.uri, originKey: originKeyOf(input) });
+    && await materialBlock(app, { spaceId: input.spaceId, userId: input.captureUserId ?? capturer(input) }, { uri: input.uri, originKey: originKeyOf(input) });
   if (blocked) return { id: existing?.id ?? blocked.sourceId, status: "unchanged" };
   // 看过哪些段落（guard.ts）跟着这份材料走，改了哪段再看哪段。
   const { guard, ...was } = json<Record<string, unknown>>(existing?.meta ?? "", {}), meta = { ...input.meta, ...(guard ? { guard } : {}) };
   const parsed = input.meta?.parser || was.parser;
   const sameFormat = !parsed || (!!existing && sameJson(was, input.meta ?? {}) && existing.title === input.title && existing.mime === (input.mime ?? null));
   if (existing && existing.hash === hash && !existing.deleted_at && sameFormat) {
-    if (prepared) finishArchive(app, existing.id, prepared);
+    if (prepared) await finishArchive(app, existing.id, prepared);
     return { id: existing.id, status: "unchanged" };
   }
   const id = existing?.id ?? newId("s");
   const at = now();
   // Notes follow their passage when a document changed (chats only grow, their lines stay).
-  const before = existing && !existing.deleted_at && !["chat", "conversation", "activity"].includes(input.kind) && one(app.db, "select 1 from source_notes where source_id = ? and line_start is not null limit 1", id)
-    ? sourceText(app, id)
+  const before = existing && !existing.deleted_at && !["chat", "conversation", "activity"].includes(input.kind) && await one(app.db, "select 1 from source_notes where source_id = ? and line_start is not null limit 1", id)
+    ? await sourceText(app, id)
     : null;
   // A chat that grew (or had a few lines rewritten) keeps the chunks none of whose lines changed.
   const chatBefore = existing && !existing.deleted_at && existing.kind === "chat" && input.kind === "chat" && !parsed
-    ? (input.previousText !== undefined && sha256(input.previousText.replace(/\r\n?/g, "\n")) === existing.hash ? input.previousText.replace(/\r\n?/g, "\n") : sourceText(app, id))
+    ? (input.previousText !== undefined && sha256(input.previousText.replace(/\r\n?/g, "\n")) === existing.hash ? input.previousText.replace(/\r\n?/g, "\n") : await sourceText(app, id))
     : null;
-  withinTx(app.db, () => {
-    const patched = chatBefore !== null && patchChatIndex(app, id, input.spaceId, input.uri, input.title, chatBefore, text);
+  await withinTx(app.db, async () => {
+    const patched = chatBefore !== null && await patchChatIndex(app, id, input.spaceId, input.uri, input.title, chatBefore, text);
     if (existing) {
-      if (!patched) clearIndex(app, id);
-      if (existing.hash !== hash) keepVersion(app, id, at);
-      run(
+      if (!patched) await clearIndex(app, id);
+      if (existing.hash !== hash) await keepVersion(app, id, at);
+      await run(
         app.db,
         "update sources set kind=?, title=?, mime=?, hash=?, text=?, meta=?, updated_at=?, deleted_at=null, origin_key=coalesce(?, origin_key) where id=?",
         input.kind,
@@ -209,7 +210,7 @@ export function upsertSource(app: App, input: UpsertInput): UpsertResult {
         id,
       );
     } else {
-      run(
+      await run(
         app.db,
         "insert into sources(id,space_id,kind,uri,title,mime,hash,text,meta,captured_at,updated_at,origin_key) values(?,?,?,?,?,?,?,?,?,?,?,?)",
         id,
@@ -227,38 +228,38 @@ export function upsertSource(app: App, input: UpsertInput): UpsertResult {
       );
       // Another month of a chat kept 仅私下, or a file sent in it, is so from the start (context/shared/range.ts), and
       // what its owner's capture settings keep 仅私下 (intake/capture-scope.ts).
-      run(app.db, `update sources set visibility = 'private', visibility_at = ? where id = ? and (? = 'private' or exists (select 1 from sources c
+      await run(app.db, `update sources set visibility = 'private', visibility_at = ? where id = ? and (? = 'private' or exists (select 1 from sources c
         where c.space_id = ? and c.uri = ? and c.kind = 'chat' and c.visibility = 'private' and c.id <> sources.id))`, at, id, String(input.meta?.captureScope ?? ""), input.spaceId, input.uri.replace(/[@/].*$/, ""));
     }
-    if (!patched) writeIndex(app, id, input.spaceId, input.kind, input.uri, input.title, text, input.meta);
-    if (before !== null) relocateNotes(app, id, before, text);
-    if (existing) relocateAnchors(app, id, text);
+    if (!patched) await writeIndex(app, id, input.spaceId, input.kind, input.uri, input.title, text, input.meta);
+    if (before !== null) await relocateNotes(app, id, before, text);
+    if (existing) await relocateAnchors(app, id, text);
   });
-  if (!["code", "conversation", "activity", "work"].includes(input.kind)) applyAttentionRules(app, id, { ...input, text });
-  if (prepared) finishArchive(app, id, prepared);
+  if (!["code", "conversation", "activity", "work"].includes(input.kind)) await applyAttentionRules(app, id, { ...input, text });
+  if (prepared) await finishArchive(app, id, prepared);
   else if (!existing &&!["code", "conversation", "activity", "work", "chat"].includes(input.kind)) {
-    run(app.db, "insert or ignore into source_routes(source_id,origin_space,mode,reason,decision_hash) values(?,?,'manual','导入时指定空间',?)", id, input.spaceId, hash);
+    await run(app.db, "insert or ignore into source_routes(source_id,origin_space,mode,reason,decision_hash) values(?,?,'manual','导入时指定空间',?)", id, input.spaceId, hash);
   }
-  app.emit({ type: "changed", entity: "source", id, spaceId: input.spaceId });
+  await app.emit({ type: "changed", entity: "source", id, spaceId: input.spaceId });
   return { id, status: existing ? "updated" : "created" };
 }
 
 /** Chunks, full-text rows, symbols and references for one source (caller holds the transaction). */
-function writeIndex(app: App, id: string, spaceId: string, kind: SourceKind, uri: string, title: string, text: string, meta?: Record<string, unknown>) {
+async function writeIndex(app: App, id: string, spaceId: string, kind: SourceKind, uri: string, title: string, text: string, meta?: Record<string, unknown>) {
   const display = meta?.parser && meta.display ? sourceDisplaySchema.safeParse(meta.display).data : undefined;
   const { chunks, outline } = chunkSource(kind, uri, title, text, display);
   const insChunk = stmt(app.db, "insert into chunks(source_id,space_id,ord,kind,title,path,line_start,line_end,text) values(?,?,?,?,?,?,?,?,?)");
   const records: TextRecord[] = [];
-  chunks.forEach((c, i) => {
-    const r = insChunk.run(id, spaceId, i, c.kind, c.title, c.path, c.lineStart, c.lineEnd, c.text);
+  await seqEach(chunks, async (c, i) => {
+    const r = await insChunk.run(id, spaceId, i, c.kind, c.title, c.path, c.lineStart, c.lineEnd, c.text);
     records.push({ id: String(r.lastInsertRowid), spaceId, titleTerms: terms(`${title} ${c.title} ${c.path} ${uri}`), bodyTerms: terms(c.text) });
   });
-  textIndex(app).put("chunk", records);
+  await (await textIndex(app)).put("chunk", records);
   if (outline) {
     const insSym = stmt(app.db, "insert into symbols(source_id,space_id,name,qname,kind,line_start,line_end,signature,exported) values(?,?,?,?,?,?,?,?,?)");
-    for (const s of outline.symbols) insSym.run(id, spaceId, s.name, s.qname, s.kind, s.lineStart, s.lineEnd, s.signature, s.exported ? 1 : 0);
+    for (const s of outline.symbols) await insSym.run(id, spaceId, s.name, s.qname, s.kind, s.lineStart, s.lineEnd, s.signature, s.exported ? 1 : 0);
     const insRef = stmt(app.db, "insert into code_refs(source_id,space_id,from_qname,to_name,kind,line,qualifier,bindings) values(?,?,?,?,?,?,?,?)");
-    for (const r of outline.refs) insRef.run(id, spaceId, r.fromQname, r.toName, r.kind, r.line, r.qualifier ?? null, r.bindings ? JSON.stringify(r.bindings) : null);
+    for (const r of outline.refs) await insRef.run(id, spaceId, r.fromQname, r.toName, r.kind, r.line, r.qualifier ?? null, r.bindings ? JSON.stringify(r.bindings) : null);
   }
 }
 
@@ -271,11 +272,11 @@ function writeIndex(app: App, id: string, spaceId: string, kind: SourceKind, uri
  * chunks are not what chunkChat made of `before`, the chat shrank, or nothing would be kept: the
  * caller rebuilds it whole then. Inside the caller's transaction.
  */
-function patchChatIndex(app: App, id: string, spaceId: string, uri: string, title: string, before: string, text: string): boolean {
+async function patchChatIndex(app: App, id: string, spaceId: string, uri: string, title: string, before: string, text: string): Promise<boolean> {
   const old = before.split("\n");
   const lines = text.split("\n");
   if (lines.length < old.length) return false;
-  const rows = all<{ id: number; space_id: string; ord: number; kind: string; title: string; path: string; line_start: number; line_end: number }>(
+  const rows = await all<{ id: number; space_id: string; ord: number; kind: string; title: string; path: string; line_start: number; line_end: number }>(
     app.db, "select id, space_id, ord, kind, title, path, line_start, line_end from chunks where source_id = ? order by ord", id);
   const was = chatWindows(old);
   if (rows.length !== was.length || rows.some((r, i) => r.ord !== i || r.space_id !== spaceId || r.kind !== "message" || r.title !== title || r.path !== "" || r.line_start !== was[i][0] || r.line_end !== was[i][1])) return false;
@@ -288,62 +289,62 @@ function patchChatIndex(app: App, id: string, spaceId: string, uri: string, titl
   const gone = rows.filter((r) => !keep[r.ord]).map((r) => r.id);
   if (gone.length) {
     vectorIndex().forget(gone);
-    textIndex(app).remove("chunk", gone.map(String));
+    await (await textIndex(app)).remove("chunk", gone.map(String));
     const del = stmt(app.db, "delete from chunks where id = ?");
-    for (const g of gone) del.run(g);
+    for (const g of gone) await del.run(g);
   }
   const insChunk = stmt(app.db, "insert into chunks(source_id,space_id,ord,kind,title,path,line_start,line_end,text) values(?,?,?,?,?,?,?,?,?)");
   const records: TextRecord[] = [];
-  now.forEach(([a, b], i) => {
+  await seqEach(now, async ([a, b], i) => {
     if (keep[i]) return;
     const body = lines.slice(a - 1, b).join("\n");
-    const r = insChunk.run(id, spaceId, i, "message", title, "", a, b, body);
+    const r = await insChunk.run(id, spaceId, i, "message", title, "", a, b, body);
     records.push({ id: String(r.lastInsertRowid), spaceId, titleTerms: terms(`${title} ${title}  ${uri}`), bodyTerms: terms(body) });
   });
-  textIndex(app).put("chunk", records);
+  await (await textIndex(app)).put("chunk", records);
   return true;
 }
 
 /** Rebuild one stored source's index from its text, inside the caller's transaction (merging libraries). */
-export function reindexSource(app: App, id: string) {
-  const s = one<{ space_id: string; kind: string; uri: string; title: string; text: string; meta: string; deleted_at: string | null }>(app.db, "select space_id, kind, uri, title, text, meta, deleted_at from sources where id = ?", id);
-  clearIndex(app, id);
-  if (s && !s.deleted_at) writeIndex(app, id, s.space_id, s.kind as SourceKind, s.uri, s.title, s.text, json(s.meta, {}));
+export async function reindexSource(app: App, id: string) {
+  const s = await one<{ space_id: string; kind: string; uri: string; title: string; text: string; meta: string; deleted_at: string | null }>(app.db, "select space_id, kind, uri, title, text, meta, deleted_at from sources where id = ?", id);
+  await clearIndex(app, id);
+  if (s && !s.deleted_at) await writeIndex(app, id, s.space_id, s.kind as SourceKind, s.uri, s.title, s.text, json(s.meta, {}));
 }
 
-function clearIndex(app: App, id: string) {
-  const rows = all<{ id: number }>(app.db, "select id from chunks where source_id = ?", id);
+async function clearIndex(app: App, id: string) {
+  const rows = await all<{ id: number }>(app.db, "select id from chunks where source_id = ?", id);
   vectorIndex().forget(rows.map((r) => r.id));
-  textIndex(app).remove("chunk", rows.map(r => String(r.id)));
-  run(app.db, "delete from chunks where source_id = ?", id);
-  run(app.db, "delete from symbols where source_id = ?", id);
-  run(app.db, "delete from code_refs where source_id = ?", id);
+  await (await textIndex(app)).remove("chunk", rows.map(r => String(r.id)));
+  await run(app.db, "delete from chunks where source_id = ?", id);
+  await run(app.db, "delete from symbols where source_id = ?", id);
+  await run(app.db, "delete from code_refs where source_id = ?", id);
 }
 
 /** Removing an original keeps a small tombstone so old citations explain themselves. */
-export function deleteSource(app: App, id: string) {
-  const s = getSource(app, id);
-  tx(app.db, () => deleteSourceInTransaction(app, id));
-  app.emit({ type: "changed", entity: "source", id, spaceId: s.spaceId });
+export async function deleteSource(app: App, id: string) {
+  const s = await getSource(app, id);
+  await tx(app.db, () => deleteSourceInTransaction(app, id));
+  await app.emit({ type: "changed", entity: "source", id, spaceId: s.spaceId });
 }
 
 /** The same tombstone inside the caller's transaction; the caller emits the change once it commits. */
-export function deleteSourceInTransaction(app: App, id: string) {
-  clearIndex(app, id);
-  run(app.db, "update sources set text = '', deleted_at = ?, updated_at = ? where id = ?", now(), now(), id);
-  forgetVersions(app, id);
-  goneAnchors(app, id);
+export async function deleteSourceInTransaction(app: App, id: string) {
+  await clearIndex(app, id);
+  await run(app.db, "update sources set text = '', deleted_at = ?, updated_at = ? where id = ?", now(), now(), id);
+  await forgetVersions(app, id);
+  await goneAnchors(app, id);
 }
 
 /** Remove an original and its index without a tombstone (temporary copies nothing cites for long). */
-export function purgeSource(app: App, id: string) {
-  tx(app.db, () => {
-    clearIndex(app, id);
-    run(app.db, "delete from sources where id = ?", id);
-    forgetVersions(app, id);
-    goneAnchors(app, id);
+export async function purgeSource(app: App, id: string) {
+  await tx(app.db, async () => {
+    await clearIndex(app, id);
+    await run(app.db, "delete from sources where id = ?", id);
+    await forgetVersions(app, id);
+    await goneAnchors(app, id);
   });
-  catalogSourceChanged(app, id, { gone: true });
+  await catalogSourceChanged(app, id, { gone: true });
 }
 
 /**
@@ -351,32 +352,32 @@ export function purgeSource(app: App, id: string) {
  * large library with vectors whose pages are not cached, one source's rows take a few hundred ms to
  * delete, so the caller purges thousands a batch at a time and lets the event loop run between.
  */
-export function purgeSources(app: App, ids: string[], budgetMs = Infinity) {
+export async function purgeSources(app: App, ids: string[], budgetMs = Infinity) {
   const start = performance.now();
   let n = 0;
-  tx(app.db, () => {
+  await tx(app.db, async () => {
     for (const id of ids) {
-      clearIndex(app, id);
-      run(app.db, "delete from sources where id = ?", id);
-      forgetVersions(app, id);
-      goneAnchors(app, id);
+      await clearIndex(app, id);
+      await run(app.db, "delete from sources where id = ?", id);
+      await forgetVersions(app, id);
+      await goneAnchors(app, id);
       n++;
       if (performance.now() - start >= budgetMs) break;
     }
   });
-  for (const id of ids.slice(0, n)) catalogSourceChanged(app, id, { gone: true });
+  for (const id of ids.slice(0, n)) await catalogSourceChanged(app, id, { gone: true });
   return n;
 }
 
 /** A source by id; an id merged into another source (sources/duplicates.ts) gives that source. */
-export function getSource(app: App, id: string): Source {
-  const r = one<Row>(app.db, `select ${COLS} from sources where id = ?`, aliasTarget(app, id) ?? id);
+export async function getSource(app: App, id: string): Promise<Source> {
+  const r = await one<Row>(app.db, `select ${COLS} from sources where id = ?`, await aliasTarget(app, id) ?? id);
   if (!r) throw new HttpError(404, `材料不存在：${id}`);
   return toSource(r);
 }
 
-export function findSourceByUri(app: App, spaceId: string, uri: string): Source | null {
-  const r = one<Row>(app.db, `select ${COLS} from sources where space_id = ? and uri = ?`, spaceId, uri);
+export async function findSourceByUri(app: App, spaceId: string, uri: string): Promise<Source | null> {
+  const r = await one<Row>(app.db, `select ${COLS} from sources where space_id = ? and uri = ?`, spaceId, uri);
   return r ? toSource(r) : null;
 }
 
@@ -420,25 +421,25 @@ export async function resolveSourceUris(app: App, lookups: SourceUriLookup[]) {
   return rows.map(row => row.id);
 }
 
-export function sourceText(app: App, id: string): string {
-  return one<{ text: string }>(app.db, "select text from sources where id = ?", id)?.text ?? "";
+export async function sourceText(app: App, id: string): Promise<string> {
+  return (await one<{ text: string }>(app.db, "select text from sources where id = ?", id))?.text ?? "";
 }
 
 /** Lines `from`–`to` (default: all); `last` takes the last that many lines instead (a chat's latest). */
-export function readSource(app: App, id: string, from?: number, to?: number, last?: number) {
-  const source = getSource(app, id);
-  const text = sourceText(app, source.id);
+export async function readSource(app: App, id: string, from?: number, to?: number, last?: number) {
+  const source = await getSource(app, id);
+  const text = await sourceText(app, source.id);
   const total = text ? text.split("\n").length : 0;
   const start = Math.max(1, last ? total - last + 1 : (from ?? 1));
   const end = Math.min(total, to ?? total);
   return { source: { ...source, lines: total }, lineStart: start, lineEnd: end, text: total ? sliceLines(text, start, end) : "" };
 }
 
-export function listSources(app: App, opts: { userId?: string; spaceId?: string; spaceIds?: string[] | null; kind?: string; q?: string; limit?: number; offset?: number; includeDeleted?: boolean; updatedSince?: string; level?: string; label?: string }) {
+export async function listSources(app: App, opts: { userId?: string; spaceId?: string; spaceIds?: string[] | null; kind?: string; q?: string; limit?: number; offset?: number; includeDeleted?: boolean; updatedSince?: string; level?: string; label?: string }) {
   const where: string[] = [];
   const params: (string | number)[] = [];
   if (opts.userId) {
-    const filter = restrictedSourceFilter(app, opts.userId);
+    const filter = await restrictedSourceFilter(app, opts.userId);
     where.push(filter.sql);
     params.push(...filter.params);
   }
@@ -481,8 +482,8 @@ export function listSources(app: App, opts: { userId?: string; spaceId?: string;
   const sql = `select ${COLS}, length(text) - length(replace(text, char(10), '')) + 1 as line_count
     from sources ${where.length ? "where " + where.join(" and ") : ""} order by ${opts.updatedSince ? "updated_at desc" : "uri"} limit ? offset ?`;
   const lim = Math.min(opts.limit ?? 500, 5000);
-  const rows = all<Row & { line_count: number }>(app.db, sql, ...params, lim, opts.offset ?? 0);
-  const total = one<{ n: number }>(app.db, `select count(*) n from sources ${where.length ? "where " + where.join(" and ") : ""}`, ...params)?.n ?? 0;
+  const rows = await all<Row & { line_count: number }>(app.db, sql, ...params, lim, opts.offset ?? 0);
+  const total = (await one<{ n: number }>(app.db, `select count(*) n from sources ${where.length ? "where " + where.join(" and ") : ""}`, ...params))?.n ?? 0;
   return { total, sources: rows.map((r) => ({ ...toSource(r), lines: r.line_count })) };
 }
 
@@ -491,11 +492,11 @@ export function listSources(app: App, opts: { userId?: string; spaceId?: string;
  * page is wrong (folder counts, missing folders), and paging a collapsed tree never scrolls.
  * Only what the tree shows, no line counts (those scan every text).
  */
-export function listSourcePaths(app: App, opts: { userId?: string; spaceId: string; kind?: string; q?: string }) {
+export async function listSourcePaths(app: App, opts: { userId?: string; spaceId: string; kind?: string; q?: string }) {
   const where = ["space_id = ?", "deleted_at is null"];
   const params: string[] = [opts.spaceId];
   if (opts.userId) {
-    const filter = restrictedSourceFilter(app, opts.userId);
+    const filter = await restrictedSourceFilter(app, opts.userId);
     where.push(filter.sql);
     params.push(...filter.params);
   }
@@ -508,13 +509,13 @@ export function listSourcePaths(app: App, opts: { userId?: string; spaceId: stri
   );
 }
 
-export function sourceOutline(app: App, id: string) {
-  const symbols = all<{ name: string; qname: string; kind: string; line_start: number; line_end: number; signature: string; exported: number }>(
+export async function sourceOutline(app: App, id: string) {
+  const symbols = await all<{ name: string; qname: string; kind: string; line_start: number; line_end: number; signature: string; exported: number }>(
     app.db,
     "select name,qname,kind,line_start,line_end,signature,exported from symbols where source_id = ? order by line_start",
     id,
   );
-  const sections = all<{ title: string; path: string; line_start: number; line_end: number; kind: string }>(
+  const sections = await all<{ title: string; path: string; line_start: number; line_end: number; kind: string }>(
     app.db,
     "select title,path,line_start,line_end,kind from chunks where source_id = ? order by ord",
     id,
@@ -528,10 +529,11 @@ export function sourceOutline(app: App, id: string) {
  * owner's poll minutes later) and each asks for the chat to be digested; without this the second
  * run reads the lines the first one already did.
  */
-export const ingestedTo = (app: App, id: string) => Number(one<{ value: string }>(app.db, "select value from kv where key = ?", `ingest_to:${id}`)?.value ?? 0);
-export const sourceLineCount = (app: App, id: string) => one<{ n: number }>(app.db, "select length(text) - length(replace(text, char(10), '')) + 1 n from sources where id = ?", id)?.n ?? 0;
-export function markIngestedTo(app: App, id: string, end = sourceLineCount(app, id)) {
-  run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", `ingest_to:${id}`, String(end));
+export const ingestedTo = async (app: App, id: string) => Number((await one<{ value: string }>(app.db, "select value from kv where key = ?", `ingest_to:${id}`))?.value ?? 0);
+export const sourceLineCount = async (app: App, id: string) => (await one<{ n: number }>(app.db, "select length(text) - length(replace(text, char(10), '')) + 1 n from sources where id = ?", id))?.n ?? 0;
+export async function markIngestedTo(app: App, id: string, endGiven?: Awaited<ReturnType<typeof sourceLineCount>>) {
+  const end = endGiven === undefined ? await sourceLineCount(app, id) : endGiven;
+  await run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", `ingest_to:${id}`, String(end));
 }
 /**
  * What finished ingest runs read of a source, per person (kv `ingest_read:<user>:<id>`): merged line
@@ -542,58 +544,58 @@ export function markIngestedTo(app: App, id: string, end = sourceLineCount(app, 
  */
 export type IngestReads = { r: [number, number][]; v: string | null };
 const ingestReadKey = (userId: string, id: string) => `ingest_read:${userId}:${id}`;
-export function ingestRead(app: App, userId: string, id: string): IngestReads {
-  const v = one<{ value: string }>(app.db, "select value from kv where key = ?", ingestReadKey(userId, id))?.value;
+export async function ingestRead(app: App, userId: string, id: string): Promise<IngestReads> {
+  const v = (await one<{ value: string }>(app.db, "select value from kv where key = ?", ingestReadKey(userId, id)))?.value;
   try {
     const o = v ? (JSON.parse(v) as IngestReads) : null;
     return { r: (o?.r ?? []).filter((x) => Array.isArray(x) && x.length === 2), v: o?.v ?? null };
   } catch { return { r: [], v: null }; }
 }
-export function noteIngestRead(app: App, userId: string, reads: { sourceId: string; from: number; to: number; version: string }[]) {
+export async function noteIngestRead(app: App, userId: string, reads: { sourceId: string; from: number; to: number; version: string }[]) {
   for (const x of reads) {
     if (!(x.to >= x.from && x.from >= 1)) continue;
     const merged: [number, number][] = [];
-    for (const [a, b] of [...ingestRead(app, userId, x.sourceId).r, [x.from, x.to] as [number, number]].sort((m, n) => m[0] - n[0])) {
+    for (const [a, b] of [...(await ingestRead(app, userId, x.sourceId)).r, [x.from, x.to] as [number, number]].sort((m, n) => m[0] - n[0])) {
       const last = merged.at(-1);
       if (last && a <= last[1] + 1) last[1] = Math.max(last[1], b);
       else merged.push([a, b]);
     }
     // A chat read in order is one range; gaps are batches that failed. The newest ranges are kept.
-    run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", ingestReadKey(userId, x.sourceId),
+    await run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", ingestReadKey(userId, x.sourceId),
       JSON.stringify({ r: merged.slice(-50), v: x.version } satisfies IngestReads));
   }
 }
-export const ingestReadRanges = (app: App, id: string, userId: string) => ingestRead(app, userId, id).r;
-export function markIngestRead(app: App, id: string, from: number, to: number, userId: string) {
-  withinTx(app.db, () => {
-    const version = one<{ updated_at: string }>(app.db, "select updated_at from sources where id = ?", id)?.updated_at ?? "";
-    noteIngestRead(app, userId, [{ sourceId: id, from, to, version }]);
+export const ingestReadRanges = async (app: App, id: string, userId: string) => (await ingestRead(app, userId, id)).r;
+export async function markIngestRead(app: App, id: string, from: number, to: number, userId: string) {
+  await withinTx(app.db, async () => {
+    const version = (await one<{ updated_at: string }>(app.db, "select updated_at from sources where id = ?", id))?.updated_at ?? "";
+    await noteIngestRead(app, userId, [{ sourceId: id, from, to, version }]);
   });
 }
 /**
  * Keep the first unread line and its arrival time across appends, even before a poll queues ingest.
  */
-export function appendedRange(app: App, existing: { id: string; meta: Record<string, unknown> } | null | undefined, firstNew: number) {
+export async function appendedRange(app: App, existing: { id: string; meta: Record<string, unknown> } | null | undefined, firstNew: number) {
   const before = existing?.meta.appendedFrom;
-  if (existing && typeof before === "number" && before < firstNew && ingestedTo(app, existing.id) < before)
+  if (existing && typeof before === "number" && before < firstNew && await ingestedTo(app, existing.id) < before)
     return { appendedFrom: before, unreadSince: existing.meta.unreadSince ?? Date.now() };
   return { appendedFrom: firstNew, unreadSince: Date.now() };
 }
 
 /** Append lines to a conversation-like source (chat transcripts). */
-export function appendToSource(app: App, input: Omit<UpsertInput, "text"> & { lines: string[] }) {
-  try { return appendTo(app, input); } catch (e) {
+export async function appendToSource(app: App, input: Omit<UpsertInput, "text"> & { lines: string[] }) {
+  try { return await appendTo(app, input); } catch (e) {
     // Filed in another space since: after what it has there.
     if (!(e instanceof WrittenElsewhere)) throw e;
-    return appendTo(app, { ...input, spaceId: getSource(app, e.id).spaceId });
+    return appendTo(app, { ...input, spaceId: (await getSource(app, e.id)).spaceId });
   }
 }
-function appendTo(app: App, input: Omit<UpsertInput, "text"> & { lines: string[] }) {
-  const found = findSourceByUri(app, input.spaceId, input.uri), existing = found && !found.deletedAt ? found : null;
-  const prev = existing ? sourceText(app, existing.id) : "";
+async function appendTo(app: App, input: Omit<UpsertInput, "text"> & { lines: string[] }) {
+  const found = await findSourceByUri(app, input.spaceId, input.uri), existing = found && !found.deletedAt ? found : null;
+  const prev = existing ? await sourceText(app, existing.id) : "";
   const text = (prev ? prev + "\n" : "") + input.lines.join("\n");
   // Returned: where these lines begin. Kept in meta: where the lines no ingest run has read begin.
   const appendedFrom = prev ? prev.split("\n").length + 1 : 1;
-  const unread = appendedRange(app, existing, appendedFrom);
-  return { ...upsertSource(app, { ...input, text, previousText: prev, goesOn: existing?.id ?? null, meta: { ...(found?.meta ?? {}), ...(input.meta ?? {}), ...unread } }), appendedFrom };
+  const unread = await appendedRange(app, existing, appendedFrom);
+  return { ...await upsertSource(app, { ...input, text, previousText: prev, goesOn: existing?.id ?? null, meta: { ...(found?.meta ?? {}), ...(input.meta ?? {}), ...unread } }), appendedFrom };
 }

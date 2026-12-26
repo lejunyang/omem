@@ -7,7 +7,7 @@ import { inQuietHours, notifyHost } from "../../../../kernel/asks/notify.ts";
 import { HttpError, zonedParts } from "../../../../core/util.ts";
 import { larkActing, larkActor, larkCli, LarkScopeError, onOwnerLoginMissing, OWNER_LOGIN_DOMAINS } from "../lark-cli.ts";
 import { larkOpenIdOf } from "./open-id.ts";
-import { one, run } from "../../../../core/db.ts";
+import { one, run, dbTurn } from "../../../../core/db.ts";
 
 /**
  * The owner's lark-cli login (user identity) and what it may do. lark-cli has its own app and
@@ -64,7 +64,7 @@ export async function cliUser() {
 /** The open_id in the app that issued the current caller's credentials. */
 export async function actingOpenId(app: App) {
   const actor = larkActing();
-  return actor ? larkOpenIdOf(app, actor.userId) : (await cliUser())?.openId;
+  return actor ? await larkOpenIdOf(app, actor.userId) : (await cliUser())?.openId;
 }
 
 /** Which needs of these features the login lacks (empty when all are there, or when scopes cannot be read: `unknown`). */
@@ -93,26 +93,26 @@ export async function requestUserScopes(app: App, scopes: string[], reason: stri
   if (!url || !code) throw new Error("lark-cli 没有返回授权链接");
   const seconds = Number(d?.expires_in) || 600;
   pending.set(key, { url, until: Date.now() + seconds * 1000 });
-  const asked = notifyHost(app, {
+  const asked = await notifyHost(app, {
     tone: "warning",
     title: "飞书授权：助手需要你确认",
     body: `${reason}需要你在 lark-cli 的登录里授权：${key}\n\n在飞书里打开链接确认（${Math.round(seconds / 60)} 分钟内有效）：${url}\n\n确认后 omem 会自动完成登录，之后重试即可。`,
     urgency: "normal",
   });
   // Polls until the owner confirms (or the code expires); then the new scopes are in the login.
-  void larkCli(["auth", "login", "--device-code", code, "--json"], seconds * 1000 + 30_000)
-    .then(async () => {
+  void dbTurn(() => larkCli(["auth", "login", "--device-code", code, "--json"], seconds * 1000 + 30_000))
+    .then(async () => dbTurn(async () => {
       cached = null;
       if (scopes.length > 1) {
         const have = await userScopes(true);
         const missing = scopes.filter((s) => !have?.has(s));
         if (missing.length) {
-          notifyHost(app, { title: "飞书授权尚未确认齐全", body: have ? `这次登录仍缺少：${missing.join("、")}。` : "已完成登录，但没有读到实际授权的权限清单。", tone: "warning", replaces: asked.id });
+          await notifyHost(app, { title: "飞书授权尚未确认齐全", body: have ? `这次登录仍缺少：${missing.join("、")}。` : "已完成登录，但没有读到实际授权的权限清单。", tone: "warning", replaces: asked.id });
           return;
         }
       }
-      notifyHost(app, { title: "飞书授权已完成", body: `lark-cli 已获得：${key}`, tone: "done", replaces: asked.id });
-    })
+      await notifyHost(app, { title: "飞书授权已完成", body: `lark-cli 已获得：${key}`, tone: "done", replaces: asked.id });
+    }))
     .catch((e) => console.warn(`[omem] 飞书授权没有完成（${key}）：${(e as Error).message}`))
     .finally(() => pending.delete(key));
   return { url, reused: false };
@@ -157,13 +157,13 @@ export async function asOwner<T>(app: App, reason: string, fn: () => Promise<T>,
     const actor = larkActing();
     // A colleague's grant (auth/grants.ts) lacks it: dropped, so the next try gives them a fresh link with what is needed.
     if (actor?.userId.startsWith("lark:")) {
-      (await import("../../../../kernel/identity/connections/connections.ts")).disconnect(app, actor.userId, "lark");
+      await (await import("../../../../kernel/identity/connections/connections.ts")).disconnect(app, actor.userId, "lark");
       throw new HttpError(403, `对方的飞书授权少了 ${scope}：再用 identity=bot 试一次会拿到新的授权链接，发给他重新同意。`);
     }
     if (actor) {
       const enabled = await loginProvider("lark")?.grantedScopes?.(app).catch(() => null);
-      const off = featuresOff(app, actor.userId, "lark");
-      const already = findConnection(app, actor.userId, "lark")?.scopes ?? [];
+      const off = await featuresOff(app, actor.userId, "lark");
+      const already = (await findConnection(app, actor.userId, "lark"))?.scopes ?? [];
       if (bundle) {
         if (off.includes(bundle.id)) throw new HttpError(403, `你在 omem 的账号页关掉了「${bundle.label}」，要用请在账号页重新打开。`);
         const relevant = requested.filter((s) => bundle.scopes.includes(s));
@@ -171,7 +171,7 @@ export async function asOwner<T>(app: App, reason: string, fn: () => Promise<T>,
         const missing = enabled ? bundle.scopes.filter((s) => !enabled.has(s)) : [];
         if (missing.length) throw new HttpError(403, `当前飞书应用还没开通「${bundle.label}」需要的权限（${missing.join("、")}），请应用管理员开通并发布后再试。`);
         const { needConnection } = await import("../../../../kernel/identity/connections/connect-wait.ts");
-        throw new HttpError(403, needConnection(app, actor.userId, actor.ruleId ? null : actor.runId, { features: [bundle.id], reason: `${reason}缺少表格写权限` }));
+        throw new HttpError(403, await needConnection(app, actor.userId, actor.ruleId ? null : actor.runId, { features: [bundle.id], reason: `${reason}缺少表格写权限` }));
       }
       const candidates = enabled ? requested.filter((s) => enabled.has(s)) : requested;
       if (!candidates.length)
@@ -193,7 +193,7 @@ export async function asOwner<T>(app: App, reason: string, fn: () => Promise<T>,
       const ask = required ?? candidates[0];
       const request = feature && required && (!enabled || scopesFor("lark", [feature.id]).every((s) => s === "offline_access" || enabled.has(s)))
         ? { features: [feature.id], requiredScopes: [required] } : { scopes: [ask] };
-      throw new HttpError(403, needConnection(app, actor.userId, actor.ruleId ? null : actor.runId, { ...request, reason: `${reason}缺少飞书权限 ${ask}` }));
+      throw new HttpError(403, await needConnection(app, actor.userId, actor.ruleId ? null : actor.runId, { ...request, reason: `${reason}缺少飞书权限 ${ask}` }));
     }
     const askScopes = bundle?.scopes ?? [scope];
     const missing = bundle ? `「${bundle.label}」` : requested.join(" 或 ");
@@ -227,20 +227,20 @@ let relogin: { done: Promise<void>; until: number } | null = null;
  */
 export function watchOwnerLogin(app: App) {
   const hhmm = (ms: number) => { const p = zonedParts(ms, app.config.timezone); return `${p.hour}:${String(p.minute).padStart(2, "0")}`; };
-  onOwnerLoginMissing(() => {
+  onOwnerLoginMissing(async () => {
     if (relogin) return `已把授权链接发给本人（${hhmm(relogin.until)} 前有效），等本人确认；不要自己跑 lark-cli auth login`;
     // A link lasts ten minutes and a notification waits out the quiet hours: ask once they are over
     // (the failures keep coming every minute), not with a link that has expired by morning.
-    if (inQuietHours(app)) return `现在是免打扰时段，免打扰结束（${app.config.notify.quietEnd} 点）后有运行再用到时会发授权链接`;
+    if (await inQuietHours(app)) return `现在是免打扰时段，免打扰结束（${app.config.notify.quietEnd} 点）后有运行再用到时会发授权链接`;
     // Every tool call runs as someone (auth/lark-user.ts asLarkUser); capture and polling do not.
     const waiting = !!larkActor.getStore();
-    const last = Number(one<{ value: string }>(app.db, "select value from kv where key = 'lark_relogin_asked_at'")?.value ?? 0);
+    const last = Number((await one<{ value: string }>(app.db, "select value from kv where key = 'lark_relogin_asked_at'"))?.value ?? 0);
     const gap = waiting ? RELOGIN_WAITING_MS : RELOGIN_EVERY_MS;
     if (Date.now() - last < gap) return `${hhmm(last)} 发过的授权链接没有确认（已过期），${hhmm(last + RELOGIN_WAITING_MS)} 后再有运行用到时会重发`;
-    run(app.db, "insert into kv(key,value) values('lark_relogin_asked_at', ?) on conflict(key) do update set value = excluded.value", String(Date.now()));
+    await run(app.db, "insert into kv(key,value) values('lark_relogin_asked_at', ?) on conflict(key) do update set value = excluded.value", String(Date.now()));
     const current: { done: Promise<void>; until: number } = { done: Promise.resolve(), until: Date.now() + 10 * 60_000 };
     relogin = current;
-    current.done = askOwnerLogin(app, (until) => { current.until = until; })
+    current.done = dbTurn(() => askOwnerLogin(app, (until) => { current.until = until; }))
       .catch((e) => console.warn(`[omem] 发起 lark-cli 重新登录失败：${(e as Error).message}`))
       .finally(() => { if (relogin === current) relogin = null; });
     return "已把重新登录的授权链接发给本人（10 分钟内有效），本人确认后再试；不要自己跑 lark-cli auth login";
@@ -255,7 +255,7 @@ async function askOwnerLogin(app: App, expires: (until: number) => void) {
   if (!url || !code) throw new Error("lark-cli 没有返回授权链接");
   const seconds = Number(d?.expires_in) || 600;
   expires(Date.now() + seconds * 1000);
-  const asked = notifyHost(app, {
+  const asked = await notifyHost(app, {
     tone: "warning",
     title: "飞书授权：lark-cli 的登录失效了",
     body: `omem 以你的身份读飞书（消息采集、私聊里的指令、规则的快速检查、读文档）要用 lark-cli 的登录，现在它没有可用的登录。\n\n在飞书里打开链接确认（${Math.round(seconds / 60)} 分钟内有效）：${url}\n\n确认后 omem 自己保存登录，不用再做别的。没来得及确认的话，之后有规则或助手用到飞书时（最快半小时后）会再发一次；也可以在运行 omem 的电脑上执行 omem setup。`,
@@ -263,8 +263,8 @@ async function askOwnerLogin(app: App, expires: (until: number) => void) {
   });
   await larkCli(["auth", "login", "--device-code", code, "--json"], seconds * 1000 + 30_000);
   cached = null;
-  run(app.db, "delete from kv where key = 'lark_relogin_asked_at'");
-  notifyHost(app, { title: "飞书授权已完成", body: "lark-cli 已重新登录，采集和指令会照常进行。", tone: "done", replaces: asked.id });
+  await run(app.db, "delete from kv where key = 'lark_relogin_asked_at'");
+  await notifyHost(app, { title: "飞书授权已完成", body: "lark-cli 已重新登录，采集和指令会照常进行。", tone: "done", replaces: asked.id });
 }
 
 /** Tests: forget the cached scopes and waiting logins. */

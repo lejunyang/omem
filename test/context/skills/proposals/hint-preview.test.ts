@@ -6,22 +6,22 @@ import { notePersonalSkillRead, promoteTick } from "../../../../src/context/skil
 import { savePersonalSkill } from "../../../../src/context/skills/personal-skills.ts";
 import { testApp } from "../../../helpers.ts";
 
-type TestApp = ReturnType<typeof testApp>;
+type TestApp = Awaited<ReturnType<typeof testApp>>;
 const apps: TestApp[] = [];
 afterEach(() => { for (const app of apps.splice(0)) app.db.close(); });
 const caller = (userId: string) => ({ userId, runId: null });
 const skill = { name: "weekly", description: "整理周报", body: "先按项目分段，再写风险", files: { "references/check.md": "交之前核对日期" } };
 
 async function submitted() {
-  const app = testApp(); apps.push(app);
-  for (const [id, name] of [["wang", "小王"], ["lin", "小林"], ["chen", "小陈"]]) createUser(app, { id, name });
-  createSpace(app, { id: "project-a", name: "项目 A" });
-  addMember(app, "project-a", "wang", "editor");
-  addMember(app, "project-a", "lin", "manager");
-  addMember(app, "project-a", "chen", "editor");
+  const app = await testApp(); apps.push(app);
+  for (const [id, name] of [["wang", "小王"], ["lin", "小林"], ["chen", "小陈"]]) await createUser(app, { id, name });
+  await createSpace(app, { id: "project-a", name: "项目 A" });
+  await addMember(app, "project-a", "wang", "editor");
+  await addMember(app, "project-a", "lin", "manager");
+  await addMember(app, "project-a", "chen", "editor");
   app.config.members.assist.defaults.skills = true;
   savePersonalSkill(app, "wang", skill, "user");
-  for (let i = 0; i < 5; i++) notePersonalSkillRead(app, "wang", "weekly", `run-${i}`);
+  for (let i = 0; i < 5; i++) await notePersonalSkillRead(app, "wang", "weekly", `run-${i}`);
   await promoteTick(app);
   const [draft] = (await listVisibleProposals(app, caller("wang"), { kind: "skill.hint", limit: 10 })).entries;
   return { app, draft };

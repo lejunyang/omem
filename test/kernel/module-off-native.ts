@@ -31,13 +31,13 @@ try {
   const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, windowsHide: true });
   git("init", "-q", "-b", "main");
   git("-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "示例商城");
-  createSpace(app, { id: "shop", kind: "repo", name: "示例商城", rootPath: repo });
+  await createSpace(app, { id: "shop", kind: "repo", name: "示例商城", rootPath: repo });
   // Only the choice and submitted version matter here. The preview command starts no live dev server.
-  updateSpace(app, "shop", { settings: {
+  await updateSpace(app, "shop", { settings: {
     setupCommand: "none", previewCommands: `原型: "${process.execPath}" --version`,
     uidesign: { repoProto: { command: "原型", paths: ["src/**"] } },
   } });
-  const round = createRun(app, { kind: "agent", spaceId: "shop", userId: "owner", title: "简报",
+  const round = await createRun(app, { kind: "agent", spaceId: "shop", userId: "owner", title: "简报",
     input: { spec: spec.name, task: "比较两种确认方式" } });
   const done = await waitForRun(app, round.id);
   assert.equal(done.status, "done", done.error ?? "");
@@ -51,23 +51,23 @@ try {
       background: `退款详情页 PROTO_SCRIPT:${Buffer.from(JSON.stringify(steps)).toString("base64")}`,
       options: scenes.map(s => ({ label: s.option })), prototype_in: "shop" }));
   assert.match(result, /几种做法的原型已经发起/);
-  const [proto] = listProtos(app, "owner");
+  const [proto] = await listProtos(app, "owner");
   const turn = await waitForRun(app, proto.runId!);
   assert.equal(turn.status, "done", turn.error ?? "");
-  const [version] = protoVersions(app, proto.id);
+  const [version] = await protoVersions(app, proto.id);
   assert(version, String(turn.output.answer));
   assert.deepEqual(versionOptions(version), ["抽屉", "弹窗"]);
-  const [brief] = listBriefs(app, "owner");
+  const [brief] = await listBriefs(app, "owner");
   assert.equal(proto.briefId, brief.id);
-  assert.equal(getAsk(app, brief.askId!).status, "pending");
+  assert.equal((await getAsk(app, brief.askId!)).status, "pending");
 
   // An unrelated prototype is still queued when the service shuts down.
   stopWorker();
   await startProto(app, { userId: "owner", repoSpace: "shop", title: "退款进度" });
-  setModule(app, "uidesign", false);
+  await setModule(app, "uidesign", false);
 } finally {
   stopWorker();
-  releaseAll();
+  await releaseAll();
   await server.close();
   app.db.close();
 }

@@ -23,7 +23,7 @@ export async function savePluginArtifact(app: App, call: { userId: string; runId
     const { getRun } = await import("../../agent/run/runs.ts");
     let exists = true;
     try {
-      getRun(app, call.runId);
+      await getRun(app, call.runId);
     } catch {
       exists = false;
     }
@@ -36,6 +36,6 @@ export async function savePluginArtifact(app: App, call: { userId: string; runId
   const { saveAttachment } = await import("../../agent/run/attachments.ts");
   const { storedPath } = await import("../../db/stored-files.ts");
   const { mimeOf } = await import("../../agent/run/artifacts.ts");
-  const saved = saveAttachment(app, Buffer.from(input.data.buffer, input.data.byteOffset, input.data.byteLength), name, mimeOf(name), call.userId);
-  return { id: `file:${saved.name}`, kind: "file", name: saved.filename, mime: mimeOf(saved.name), size: saved.size, url: `${webBase(app) ?? ""}/api/files/${saved.name}`, path: storedPath(app, saved.name) ?? undefined };
+  const saved = await saveAttachment(app, Buffer.from(input.data.buffer, input.data.byteOffset, input.data.byteLength), name, mimeOf(name), call.userId);
+  return { id: `file:${saved.name}`, kind: "file", name: saved.filename, mime: mimeOf(saved.name), size: saved.size, url: `${webBase(app) ?? ""}/api/files/${saved.name}`, path: await storedPath(app, saved.name) ?? undefined };
 }

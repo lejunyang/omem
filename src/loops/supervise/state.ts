@@ -12,6 +12,6 @@ export async function recoverLongTasks(app: App) {
   if (!longTasksActive()) return;
   const { backfillAutoFollow } = await import("./auto-follow.ts");
   await backfillAutoFollow(app);
-  const repeated = (await import("./supervisor-report.ts")).sweepRepeatedQuestions(app);
+  const repeated = await (await import("./supervisor-report.ts")).sweepRepeatedQuestions(app);
   if (repeated) console.log(`[omem] 长任务：关掉 ${repeated} 张重复提问的旧卡片，同一个问题只留最新的一张`);
 }

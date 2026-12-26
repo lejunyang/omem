@@ -15,11 +15,11 @@ import type { ToolContext } from "../../tools/context.ts";
 import { commandLine, fence, type Approver, type Remember, withEntry, rememberLabel } from "./policy.ts";
 
 /** Grants are per conversation, else per chain of runs (a wake continues its parent's chain). */
-export function chainOf(app: App, runId: string | null): string {
+export async function chainOf(app: App, runId: string | null): Promise<string> {
   if (!runId) return "none";
   let id = runId;
   for (let i = 0; i < 20; i++) {
-    const r = one<{ input: string; parent_id: string | null }>(app.db, "select input, parent_id from runs where id = ?", id);
+    const r = await one<{ input: string; parent_id: string | null }>(app.db, "select input, parent_id from runs where id = ?", id);
     if (!r) break;
     const input = safeJson(r.input) as { conversationId?: string; threadId?: string };
     const conv = input.conversationId ?? input.threadId;
@@ -153,23 +153,23 @@ export function waitDecision(id: string, ms: number, signal?: AbortSignal): Prom
   });
 }
 
-export function record(app: App, runId: string | null, actor: string, action: string, c: { command: string; args: string[]; cwd: string; approver?: string; result: string; rule?: number; askId?: string }) {
-  const grant = c.askId ? safeJson(one<{context:string}>(app.db,"select context from asks where id=?",c.askId)?.context) as GateContext : undefined;
-  audit(app, actor, action.replace(/^command\./,(grant?.kind ?? "command")+"."), c.command, { kind: grant?.kind ?? "command", member: grant?.member ?? actor, ruleId: grant?.ruleId, revision: grant?.revision, command: c.command, argsHash: grant?.argsHash ?? digest(c.args), cwd: c.cwd, runId, approver: c.approver ?? null, result: c.result, rule: c.rule ?? null, askId: c.askId ?? null });
-  if (runId && one(app.db, "select 1 from runs where id = ?", runId))
-    addRunEvent(app, runId, "status", { text: `命令拦截：${grant?.pre?.guestSpec ? c.command : truncate(commandLine(c.command, c.args), 200)} → ${c.result}`, commandGate: { command: c.command, action, approver: c.approver ?? null, askId: c.askId ?? null } });
+export async function record(app: App, runId: string | null, actor: string, action: string, c: { command: string; args: string[]; cwd: string; approver?: string; result: string; rule?: number; askId?: string }) {
+  const grant = c.askId ? safeJson((await one<{context:string}>(app.db,"select context from asks where id=?",c.askId))?.context) as GateContext : undefined;
+  await audit(app, actor, action.replace(/^command\./,(grant?.kind ?? "command")+"."), c.command, { kind: grant?.kind ?? "command", member: grant?.member ?? actor, ruleId: grant?.ruleId, revision: grant?.revision, command: c.command, argsHash: grant?.argsHash ?? digest(c.args), cwd: c.cwd, runId, approver: c.approver ?? null, result: c.result, rule: c.rule ?? null, askId: c.askId ?? null });
+  if (runId && await one(app.db, "select 1 from runs where id = ?", runId))
+    await addRunEvent(app, runId, "status", { text: `命令拦截：${grant?.pre?.guestSpec ? c.command : truncate(commandLine(c.command, c.args), 200)} → ${c.result}`, commandGate: { command: c.command, action, approver: c.approver ?? null, askId: c.askId ?? null } });
 }
 
 /** Reserve a one-shot for this prompt or consume it at the final check. */
-export function useGrant(app: App, id: string, wrapperTurn: string | null, reserveForTurn?: string) {
-  const g = safeJson(one<{ context: string }>(app.db, "select context from asks where id = ?", id)?.context) as GateContext;
+export async function useGrant(app: App, id: string, wrapperTurn: string | null, reserveForTurn?: string) {
+  const g = safeJson((await one<{ context: string }>(app.db, "select context from asks where id = ?", id))?.context) as GateContext;
   if (g.reuse === "window") return true;
   if (reserveForTurn)
-    return run(app.db, `update asks set context=json_set(context,'$.wrapperTurn',?) where id=?
-      and json_extract(context,'$.wrapperTurn') is null and coalesce(json_extract(context,'$.used'),0)=0`, reserveForTurn, id).changes > 0;
-  return run(app.db, `update asks set context=json_set(context,'$.used',1) where id=?
+    return (await run(app.db, `update asks set context=json_set(context,'$.wrapperTurn',?) where id=?
+      and json_extract(context,'$.wrapperTurn') is null and coalesce(json_extract(context,'$.used'),0)=0`, reserveForTurn, id)).changes > 0;
+  return (await run(app.db, `update asks set context=json_set(context,'$.used',1) where id=?
     and (json_extract(context,'$.wrapperTurn') is null or json_extract(context,'$.wrapperTurn')=?)
-    and coalesce(json_extract(context,'$.used'),0)=0`, id, wrapperTurn).changes > 0;
+    and coalesce(json_extract(context,'$.used'),0)=0`, id, wrapperTurn)).changes > 0;
 }
 
 // ---- approvals asked for in advance (request_command_approval) ----------------------------------
@@ -179,10 +179,10 @@ export type CommandOp = { kind: "command"; executable: string; argv: string[]; c
 export const preEligible = (ctx: ToolContext) => !!ctx.runId && ctx.actor === "agent" && ctx.role !== "guest" && ctx.commandHomeUser !== null && !ctx.shadow && !ctx.view && !ctx.boardAccess;
 /** The working directory as an approval binds it (a trailing slash does not make it another one). */
 export const cwdKey = (cwd: string) => cwd.trim().replace(/[\\/]+$/, "") || cwd.trim();
-export const contextOf = (app: App, id: string) => safeJson(one<{ context: string }>(app.db, "select context from asks where id = ?", id)?.context) as GateContext;
+export const contextOf = async (app: App, id: string) => safeJson((await one<{ context: string }>(app.db, "select context from asks where id = ?", id))?.context) as GateContext;
 
 /** The same one-shot command list is used for a request in advance and for guest approvals. */
-export function createPreAsk(app: App, runId: string, userId: string, context: GateContext) {
+export async function createPreAsk(app: App, runId: string, userId: string, context: GateContext) {
   const { title, summary, guestSpec } = context.pre!;
   const commands = context.pre!.commands!;
   const lines = commands.map((p) => commandLine(p.command, p.shown)).join("\n");
@@ -210,9 +210,9 @@ const preMatches = (p: PreCommand, op: CommandOp) =>
   p.command === executableName(op.executable) && p.argsHash === digest(op.argv) && (p.cwd === null || p.cwd === cwdKey(op.cwd));
 
 /** The newest pre-request in this chain that lists exactly this call: still waiting, or answered with this call not used yet. */
-export function latestPre(app: App, chain: string, op: CommandOp, exactDirectory = false): { id: string; index: number } | undefined {
+export async function latestPre(app: App, chain: string, op: CommandOp, exactDirectory = false): Promise<{ id: string; index: number } | undefined> {
   const at = now();
-  const rows = all<{ id: string; status: string; context: string }>(app.db, `select id, status, context from asks where json_extract(context,'$.handler')='command-gate'
+  const rows = await all<{ id: string; status: string; context: string }>(app.db, `select id, status, context from asks where json_extract(context,'$.handler')='command-gate'
     and json_extract(context,'$.pre') is not null and json_extract(context,'$.chain')=?
     and ((status='pending' and json_extract(context,'$.expiresAt') > ?) or (status='answered' and json_extract(context,'$.grantUntil') > ?))
     order by created_at desc limit 50`, chain, at, at);
@@ -223,27 +223,27 @@ export function latestPre(app: App, chain: string, op: CommandOp, exactDirectory
 }
 
 /** Reserve one call of a card for this prompt, or use it up at the final check (useGrant, for one call of the set). */
-export function usePreCommand(app: App, id: string, index: number, wrapperTurn: string | null, reserveForTurn?: string) {
+export async function usePreCommand(app: App, id: string, index: number, wrapperTurn: string | null, reserveForTurn?: string) {
   if (index < 0) return useGrant(app, id, wrapperTurn, reserveForTurn);
   const at = `$.pre.commands[${index}]`;
   if (reserveForTurn)
-    return run(app.db, `update asks set context=json_set(context,'${at}.wrapperTurn',?) where id=?
-      and json_extract(context,'${at}.wrapperTurn') is null and coalesce(json_extract(context,'${at}.used'),0)=0`, reserveForTurn, id).changes > 0;
-  return run(app.db, `update asks set context=json_set(context,'${at}.used',1) where id=?
+    return (await run(app.db, `update asks set context=json_set(context,'${at}.wrapperTurn',?) where id=?
+      and json_extract(context,'${at}.wrapperTurn') is null and coalesce(json_extract(context,'${at}.used'),0)=0`, reserveForTurn, id)).changes > 0;
+  return (await run(app.db, `update asks set context=json_set(context,'${at}.used',1) where id=?
     and (json_extract(context,'${at}.wrapperTurn') is null or json_extract(context,'${at}.wrapperTurn')=?)
-    and coalesce(json_extract(context,'${at}.used'),0)=0`, id, wrapperTurn).changes > 0;
+    and coalesce(json_extract(context,'${at}.used'),0)=0`, id, wrapperTurn)).changes > 0;
 }
 
 /** Note on the card what became of one call; `use` also uses it up (it went on to another card). Whether anything changed. */
-export function markPre(app: App, id: string, index: number, outcome: string, use = false) {
+export async function markPre(app: App, id: string, index: number, outcome: string, use = false) {
   const at = index < 0 ? "$" : `$.pre.commands[${index}]`;
-  return run(app.db, `update asks set context=json_set(context,'${at}.outcome',?${use ? `,'${at}.used',1` : ""}) where id=?${use ? ` and coalesce(json_extract(context,'${at}.used'),0)=0` : ""}`, outcome, id).changes > 0;
+  return (await run(app.db, `update asks set context=json_set(context,'${at}.outcome',?${use ? `,'${at}.used',1` : ""}) where id=?${use ? ` and coalesce(json_extract(context,'${at}.used'),0)=0` : ""}`, outcome, id)).changes > 0;
 }
 
 /** Whether `holder`'s own login for this command can be used here (the owner's is this machine's). */
-export function holderLogin(app: App, holder: string, kind: string) {
+export async function holderLogin(app: App, holder: string, kind: string) {
   if (holder !== OWNER) return usableCredential(app, holder, kind);
-  return availableLogin(app, OWNER, kind) && app.config.agents.accountIsolation !== "require" && app.config.security.egress.mode !== "all-sandboxed";
+  return await availableLogin(app, OWNER, kind) && app.config.agents.accountIsolation !== "require" && app.config.security.egress.mode !== "all-sandboxed";
 }
 
 export const shownName = (app: App, user: string) => nameForOthers(app, user);
@@ -293,35 +293,35 @@ export async function rememberJudged(app: App, c: GateContext, by: string, runId
   const p = getPlugin(pluginId);
   const field = p.manifest.settings.find(x => x.key === r.setting);
   if (!field || field.type !== "text") throw new Error(`插件 ${pluginId} 没有文字设置 ${r.setting}`);
-  const current = String(p.env.settings(app, user)[r.setting] ?? "");
+  const current = String((await p.env.settings(app, user))[r.setting] ?? "");
   const next = withEntry(current, r.value);
   if (next !== null) {
-    savePluginSettings(app, pluginId, p.manifest.settings, user, p.manifest.space?.id ?? "personal", { [r.setting]: next });
-    app.emit({ type: "plugin", plugin: pluginId, conversationId: "", settings: true });
+    await savePluginSettings(app, pluginId, p.manifest.settings, user, p.manifest.space?.id ?? "personal", { [r.setting]: next });
+    await app.emit({ type: "plugin", plugin: pluginId, conversationId: "", settings: true });
   }
-  audit(app, by, "operation.remember", c.command, { plugin: pluginId, setting: r.setting, value: r.value, member: user, runId });
+  await audit(app, by, "operation.remember", c.command, { plugin: pluginId, setting: r.setting, value: r.value, member: user, runId });
 }
 
-export function runInfo(app: App, runId: string | null) {
+export async function runInfo(app: App, runId: string | null) {
   if (!runId) return null;
-  const r = one<{ title: string; kind: string; input: string }>(app.db, "select title, kind, input from runs where id = ?", runId);
+  const r = await one<{ title: string; kind: string; input: string }>(app.db, "select title, kind, input from runs where id = ?", runId);
   if (!r) return null;
   const input = safeJson(r.input) as { spec?: string; role?: string; rule?: { name?: string } };
-  return { title: r.title, who: input.spec ?? input.role ?? r.kind, rule: input.rule?.name ?? null, link: sourceLink(app, runId) };
+  return { title: r.title, who: input.spec ?? input.role ?? r.kind, rule: input.rule?.name ?? null, link: await sourceLink(app, runId) };
 }
 
 /**
  * Where the approver sees what started a run: the Feishu message it answers (a wake or a background agent
  * takes its parent's), else its omem conversation, else the run itself.
  */
-export function sourceLink(app: App, runId: string): string {
+export async function sourceLink(app: App, runId: string): Promise<string> {
   let id: string | null = runId, conversation: string | undefined;
   for (let i = 0; id && i < 20; i++) {
-    const r: { input: string; parent_id: string | null } | undefined = one(app.db, "select input, parent_id from runs where id = ?", id);
+    const r: { input: string; parent_id: string | null } | undefined = await one(app.db, "select input, parent_id from runs where id = ?", id);
     if (!r) break;
     const input = safeJson(r.input) as { conversationId?: string; threadId?: string; messageIds?: string[] };
     for (const m of [...(input.messageIds ?? [])].reverse()) {
-      const url = citationUrl(app, `msg:${m}`);
+      const url = await citationUrl(app, `msg:${m}`);
       if (url) return url;
     }
     conversation ??= input.conversationId ?? input.threadId;
@@ -330,8 +330,8 @@ export function sourceLink(app: App, runId: string): string {
   return webLink(app, conversation ? `#/ask/${encodeURIComponent(conversation)}` : `#/runs/${runId}`);
 }
 
-export function settled(app: App, ask: Ask) {
-  const by = ask.answeredBy ? (findUser(app, ask.answeredBy) ? nameForOthers(app, ask.answeredBy) : ask.answeredBy) : undefined;
+export async function settled(app: App, ask: Ask) {
+  const by = ask.answeredBy ? (await findUser(app, ask.answeredBy) ? await nameForOthers(app, ask.answeredBy) : ask.answeredBy) : undefined;
   return ask.status === "cancelled" ? { kind: "expired" as const } : { kind: ask.approved ? ("approved" as const) : ("declined" as const), by, text: [ask.answer, ask.result].filter(Boolean).join("。") };
 }
 
@@ -339,9 +339,9 @@ export function settled(app: App, ask: Ask) {
 export async function tellRun(app: App, ask: Ask, c: GateContext, note: string) {
   const runId = ask.runId;
   const { notify } = await import("../../asks/notify.ts");
-  const r = runId ? one<{ input: string; user_id: string | null }>(app.db, "select input,user_id from runs where id = ?", runId) : undefined;
+  const r = runId ? await one<{ input: string; user_id: string | null }>(app.db, "select input,user_id from runs where id = ?", runId) : undefined;
   const userId = c.beneficiaryId ?? r?.user_id ?? c.member ?? ask.userId;
-  if (runId && (!r || !canReadRun(app, userId, runId))) {
+  if (runId && (!r || !await canReadRun(app, userId, runId))) {
     return notify(app, { userId, title: "命令审批有了结果", body: "这次审批已结束，原运行的详情不可见。", urgency: "silent" });
   }
   const fallback = () => notify(app, { userId, title: "命令审批有了结果", body: note, link: runId ? `#/runs/${runId}` : "#/", urgency: c.approverName === "本人" ? "silent" : "later" });
@@ -356,12 +356,12 @@ export async function tellRun(app: App, ask: Ask, c: GateContext, note: string) 
   if (!target) return fallback();
   try {
     const { fireWake } = await import("../../../loops/supervise/wakes.ts");
-    const w = fireWake(app, { note, target, setBy: { runId, agent: "命令审批" }, setAt: ask.createdAt });
-    if (w.runId && ask.approved) run(app.db, "update asks set context=json_set(context,'$.retryRunId',?) where id=?", w.runId, ask.id);
-    if (w.skipped) fallback();
+    const w = await fireWake(app, { note, target, setBy: { runId, agent: "命令审批" }, setAt: ask.createdAt });
+    if (w.runId && ask.approved) await run(app.db, "update asks set context=json_set(context,'$.retryRunId',?) where id=?", w.runId, ask.id);
+    if (w.skipped) await fallback();
   } catch (e) {
     console.warn(`[omem] 命令审批后唤醒运行 ${runId} 失败：${(e as Error).message}`);
-    fallback();
+    await fallback();
   }
 }
 
@@ -372,7 +372,7 @@ export async function tellRun(app: App, ask: Ask, c: GateContext, note: string) 
  */
 export async function releaseGuestCards(app: App, runId: string) {
   const { answerAsk } = await import("../../asks/asks.ts");
-  const waiting = all<{ id: string; context: string }>(app.db, `select id, context from asks where status='pending' and run_id=?
+  const waiting = await all<{ id: string; context: string }>(app.db, `select id, context from asks where status='pending' and run_id=?
     and json_extract(context,'$.handler')='command-gate' and json_extract(context,'$.ruleId') like 'guest/%'`, runId);
   let released = 0;
   for (const row of waiting) {

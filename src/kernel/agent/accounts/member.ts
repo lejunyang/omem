@@ -16,15 +16,15 @@ import { type AccountEntry, SAFE_ID, accountEntryFor, accountPolicy, loginRemind
 // ---------------------------------------------------------------- choosing the account of a run
 
 /** A person who can have accounts here: an active omem user other than the owner (not a guest). */
-export function member(app: App, userId: string) {
+export async function member(app: App, userId: string) {
   if (userId === OWNER) return false;
-  const u = findUser(app, userId);
+  const u = await findUser(app, userId);
   return !!u && u.role !== "owner" && u.kind === "person";
 }
 
-export function isAiMember(app: App, userId: string) {
+export async function isAiMember(app: App, userId: string) {
   if (userId === OWNER) return false;
-  const u = findUser(app, userId);
+  const u = await findUser(app, userId);
   return activeUser(u) && u.role !== "owner" && u.kind === "person";
 }
 
@@ -49,17 +49,17 @@ export function isolationStatus(app: App) {
 /** Where a person finds 我的 AI 账号: the page has no menu entry, only the person icon at the bottom left. */
 export const MY_AI_ACCOUNTS = "omem 网页左下角的人员图标（账号页）里的「我的 AI 账号」";
 
-export function accountBlocked(app: App, userId: string, p: AgentProfile): string | null {
+export async function accountBlocked(app: App, userId: string, p: AgentProfile): Promise<string | null> {
   if (p.transport === "doubao") return null;
-  if (!member(app, userId)) return null;
+  if (!await member(app, userId)) return null;
   const strict = app.config.agents.accountIsolation === "require";
   if (!SAFE_ID.test(userId)) return strict ? "这台机器不能隔离成员的运行：成员 ID 不适合作为账号目录" : null;
   const capability = isolationCapability(p);
   const entry = accountEntryFor(app, p);
-  if (entry && capability.supported && loggedIn(app, userId, entry.id)) return null;
+  if (entry && capability.supported && await loggedIn(app, userId, entry.id)) return null;
   const policy = accountPolicy(app, sourceOf(p));
   if (entry && policy === "owner") {
-    if (selectCredential(app, userId, entry.id, true, capability.supported)) return null;
+    if (await selectCredential(app, userId, entry.id, true, capability.supported)) return null;
     if (credentialKindsForBackend(entry.id).length || app.config.credentials.lending !== "auto")
       return `${entry.name} 没有可用的登录，请先登录自己的账号`;
   }
@@ -76,11 +76,11 @@ export function accountBlocked(app: App, userId: string, p: AgentProfile): strin
 }
 
 /** Once per member/backend and calendar day in the owner's timezone, including background authorization. */
-export function claimAiLoginReminder(app: App, userId: string, backend: string) {
+export async function claimAiLoginReminder(app: App, userId: string, backend: string) {
   const key = `ai-login-reminded:${userId}:${backend}`;
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: app.config.timezone }).format(new Date());
-  if (one<{ value: string }>(app.db, "select value from kv where key = ?", key)?.value === today) return false;
-  run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value=excluded.value", key, today);
+  if ((await one<{ value: string }>(app.db, "select value from kv where key = ?", key))?.value === today) return false;
+  await run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value=excluded.value", key, today);
   return true;
 }
 
@@ -91,59 +91,59 @@ export function claimAiLoginReminder(app: App, userId: string, backend: string) 
  * and only for a backend whose reminders the owner left on.
  */
 export async function remindOwnAiLogin(app: App, userId: string, p: AgentProfile, runId: string) {
-  if (!isAiMember(app, userId) || accountOf(p) || !isolationCapability(p).supported) return;
+  if (!await isAiMember(app, userId) || accountOf(p) || !isolationCapability(p).supported) return;
   const entry = accountEntryFor(app, p);
-  if (!entry || !loginReminderOn(app, entry.id) || loggedIn(app, userId, entry.id)) return;
+  if (!entry || !loginReminderOn(app, entry.id) || await loggedIn(app, userId, entry.id)) return;
   const { someoneWaitsOn } = await import("../run/runs.ts");
-  if (!someoneWaitsOn(app, runId) || !claimAiLoginReminder(app, userId, entry.id)) return;
+  if (!await someoneWaitsOn(app, runId) || !await claimAiLoginReminder(app, userId, entry.id)) return;
   const methods = credentialKindsForBackend(entry.id);
   if (methods.length) {
     const { inviteCredential } = await import("../credentials/credentials.ts");
-    for (const m of methods) inviteCredential(app, userId, m, "none", { command: entry.name, applyUrl: null, borrowedAi: true });
+    for (const m of methods) await inviteCredential(app, userId, m, "none", { command: entry.name, applyUrl: null, borrowedAi: true });
     return;
   }
   const { notify } = await import("../../asks/notify.ts");
-  notify(app, { userId, title: `用你自己的 ${entry.name} 账号`,
-    body: `你在 omem 里的对话这次借用的是${nameForOthers(app, OWNER)}的 ${entry.name} 账号。点 ${MY_AI_ACCOUNTS}，登录 ${entry.name}，之后就用你自己的账号和额度。`, link: "#/account" });
+  await notify(app, { userId, title: `用你自己的 ${entry.name} 账号`,
+    body: `你在 omem 里的对话这次借用的是${await nameForOthers(app, OWNER)}的 ${entry.name} 账号。点 ${MY_AI_ACCOUNTS}，登录 ${entry.name}，之后就用你自己的账号和额度。`, link: "#/account" });
 }
 
-export function unisolatedReason(app: App, userId: string, p: AgentProfile): string | undefined {
+export async function unisolatedReason(app: App, userId: string, p: AgentProfile): Promise<string | undefined> {
   if (p.transport === "doubao") return;
-  if (accountOf(p) || !member(app, userId)) return;
+  if (accountOf(p) || !await member(app, userId)) return;
   return isolationCapability(p).reason ?? (accountEntryFor(app, p) ? "这个后端借用本人的登录" : "这个后端沿用服务进程的环境");
 }
 
-export function accountFor<P extends AgentProfile>(app: App, userId: string | undefined, p: P): P {
-  if (!userId || !SAFE_ID.test(userId) || accountOf(p) || !member(app, userId)) return p;
+export async function accountFor<P extends AgentProfile>(app: App, userId: string | undefined, p: P): Promise<P> {
+  if (!userId || !SAFE_ID.test(userId) || accountOf(p) || !await member(app, userId)) return p;
   const entry = accountEntryFor(app, p);
   const sandbox = isolationCapability(p).supported;
   if (entry) {
-    const own = sandbox && loggedIn(app, userId, entry.id);
-    const use = selectCredential(app, userId, entry.id, !own && accountPolicy(app, entry.id) === "owner", sandbox);
+    const own = sandbox && await loggedIn(app, userId, entry.id);
+    const use = await selectCredential(app, userId, entry.id, !own && accountPolicy(app, entry.id) === "owner", sandbox);
     if (use) {
       if (use.holder === OWNER) return { ...p, [credentialUse]: use };
-      ensureAccountHome(app, use.holder, entry);
-      const account = accountRun(app, use.holder, entry, false);
+      await ensureAccountHome(app, use.holder, entry);
+      const account = await accountRun(app, use.holder, entry, false);
       if (use.holder !== userId) account.borrowed = { state: entry.account.owns, dirs: entry.account.dirs ?? [] };
       return { ...p, [credentialUse]: use, ownAccount: account };
     }
-    if (own) return { ...p, ownAccount: accountRun(app, userId, entry) };
+    if (own) return { ...p, ownAccount: await accountRun(app, userId, entry) };
   }
   if (!sandbox) return p;
   if (!entry && app.config.agents.accountIsolation === "require") {
-    ensureAccountHome(app, userId);
-    return { ...p, ownAccount: localAccount(app, userId, p.id) };
+    await ensureAccountHome(app, userId);
+    return { ...p, ownAccount: await localAccount(app, userId, p.id) };
   }
   return p;
 }
 
-export function withAccount<P extends AgentProfile>(app: App, userId: string, p: P, others?: () => AgentProfile[]): P {
-  const reason = accountBlocked(app, userId, p);
+export async function withAccount<P extends AgentProfile>(app: App, userId: string, p: P, others?: () => AgentProfile[] | Promise<AgentProfile[]>): Promise<P> {
+  const reason = await accountBlocked(app, userId, p);
   if (!reason) return accountFor(app, userId, p);
   const policy = accountPolicy(app, sourceOf(p));
   if (app.config.agents.accountIsolation === "require" || policy === "own-or-other") {
-    for (const q of others?.() ?? []) {
-      if (accountBlocked(app, userId, q) || !backendAvailable(q, app.home, app, userId)) continue;
+    for (const q of await others?.() ?? []) {
+      if (await accountBlocked(app, userId, q) || !await backendAvailable(q, app.home, app, userId)) continue;
       return accountFor(app, userId, q as P);
     }
     throw new Error(`${reason}；也没有别的符合条件的后端可换`);
@@ -177,20 +177,20 @@ export function memberAccountUseOf(app: App, userId: string, p: AgentProfile): M
 }
 
 /** Resolve before checking capacity. The owner's spent marks must not hide a member's own account. */
-export function memberAccountPlan<P extends AgentProfile>(app: App, userId: string, p: P, ownOnly = false, waitForLogin = false, use: MemberAccountUse | undefined = selectedMemberAccount(p)?.use): AccountPlan<P> {
-  if (memberBackend(p.source??p.id)) return sourceBackendEnabled(app,p.source??p.id) && (!use || use==="own")
+export async function memberAccountPlan<P extends AgentProfile>(app: App, userId: string, p: P, ownOnly = false, waitForLogin = false, use: MemberAccountUse | undefined = selectedMemberAccount(p)?.use): Promise<AccountPlan<P>> {
+  if (memberBackend(p.source??p.id)) return await sourceBackendEnabled(app,p.source??p.id) && (!use || use==="own")
     ? {kind:"ready",profile:p,reason:"仅使用本人的账号授权"} : {kind:"blocked",reason:"此来源未启用或不允许借用账号"};
-  if (p.transport === "doubao") return doubaoTokenSource(app, userId, p)
+  if (p.transport === "doubao") return await doubaoTokenSource(app, userId, p)
     ? { kind: "ready", profile: p, reason: "使用自己的豆包云端授权" }
-    : { kind: "blocked", reason: doubaoAuthorizationReason(app, userId) };
-  if (!isAiMember(app, userId)) return { kind: "ready", profile: p };
+    : { kind: "blocked", reason: await doubaoAuthorizationReason(app, userId) };
+  if (!await isAiMember(app, userId)) return { kind: "ready", profile: p };
   const entry = accountEntryFor(app, p);
   const backend = sourceOf(p);
   const policy = accountPolicy(app, backend);
   const supported = SAFE_ID.test(userId) && isolationCapability(p).supported;
-  const own = !!entry && supported && loggedIn(app, userId, entry.id);
-  const pressure = quotaPressure(app, p);
-  const tight = outOfQuotaUntil(app, p) ? "额度已用完" : pressure.plan;
+  const own = !!entry && supported && await loggedIn(app, userId, entry.id);
+  const pressure = await quotaPressure(app, p);
+  const tight = await outOfQuotaUntil(app, p) ? "额度已用完" : pressure.plan;
   const ample = quotaless(p) ? "不报额度" : "额度充足";
   const selected = (profile: P, holder: string, reason: string, ownerPressure?: string): AccountPlan<P> => ({
     kind: "ready", reason, profile: { ...profile, [memberAccountChoice]: { holder, reason, ownerPressure, use } },
@@ -200,19 +200,19 @@ export function memberAccountPlan<P extends AgentProfile>(app: App, userId: stri
     if (use === "own") {
       if (!entry || !supported) return { kind: "blocked", reason: "这个后端无法使用成员自己的登录" };
       if (!own) return { kind: "login", entry, reason: "成员没登录 " + entry.name };
-      return selected(accountFor(app, userId, p), userId, "成员已登录 " + entry.name + "，使用自己的账号");
+      return selected(await accountFor(app, userId, p), userId, "成员已登录 " + entry.name + "，使用自己的账号");
     }
     if (use === "shared") {
       if (entry) return { kind: "blocked", reason: "这个后端按人登录，请配置 own 或 owner" };
-      const blocked = accountBlocked(app, userId, p);
-      return blocked ? { kind: "blocked", reason: blocked } : selected(accountFor(app, userId, p), OWNER, "使用共享后端");
+      const blocked = await accountBlocked(app, userId, p);
+      return blocked ? { kind: "blocked", reason: blocked } : selected(await accountFor(app, userId, p), OWNER, "使用共享后端");
     }
     if (!entry || policy !== "owner" || app.config.agents.accountIsolation === "require")
       return { kind: "blocked", reason: "后端账号策略或严格隔离不允许借用本人登录" };
     if (tight) return { kind: "blocked", reason: "本人额度紧张（" + tight + "）" };
     if (!pressure.known) return { kind: "blocked", reason: "本人额度未知，跳过借用" };
-    if (!quotaless(p) && quotaOf(app, p)?.error) return { kind: "blocked", reason: "本人额度读取失败，跳过借用" };
-    const loan = selectCredential(app, userId, entry.id, true, supported, true);
+    if (!quotaless(p) && (await quotaOf(app, p))?.error) return { kind: "blocked", reason: "本人额度读取失败，跳过借用" };
+    const loan = await selectCredential(app, userId, entry.id, true, supported, true);
     const reason = "本人 " + entry.name + ` ${ample}，借用本人登录` + (p.model ? " · " + p.model : "");
     if (loan) return selected({ ...p, [credentialUse]: loan }, OWNER, reason);
     if (credentialKindsForBackend(entry.id).length || app.config.credentials.lending !== "auto")
@@ -221,26 +221,26 @@ export function memberAccountPlan<P extends AgentProfile>(app: App, userId: stri
   }
   if (ownOnly || tight) {
     const why = ownOnly ? "这次运行只用成员自己的账号" : `本人额度紧张（${tight}）`;
-    if (own) return selected(accountFor(app, userId, p), userId, `${why}，使用成员自己的登录`, tight ?? undefined);
+    if (own) return selected(await accountFor(app, userId, p), userId, `${why}，使用成员自己的登录`, tight ?? undefined);
     return entry && supported && !ownOnly
       ? { kind: "login", entry, reason: `${why}，等待成员登录自己的 ${entry.name}` }
       : { kind: "blocked", reason: `${why}，没有可用的成员登录` };
   }
   // A named backend has no explicit account source. Honour its first login source in the member order.
   if (own && app.config.agents.members.order.find(item => item.profile === p.id && item.use !== "shared")?.use === "own")
-    return selected(accountFor(app, userId, p), userId, "成员已登录 " + entry.name + "，按成员 AI 顺序先用自己的账号");
+    return selected(await accountFor(app, userId, p), userId, "成员已登录 " + entry.name + "，按成员 AI 顺序先用自己的账号");
   if (entry && pressure.known && policy === "owner" && app.config.agents.accountIsolation !== "require") {
-    const use = selectCredential(app, userId, entry.id, true, supported, true);
+    const use = await selectCredential(app, userId, entry.id, true, supported, true);
     if (use) return selected({ ...p, [credentialUse]: use }, OWNER, `本人${ample}，借用本人登录`);
-    if (!credentialKindsForBackend(entry.id).length && app.config.credentials.lending === "auto" && (supported || !accountBlocked(app, userId, p)))
+    if (!credentialKindsForBackend(entry.id).length && app.config.credentials.lending === "auto" && (supported || !await accountBlocked(app, userId, p)))
       return selected(p, OWNER, `本人${ample}，借用本人登录`);
   }
-  const blocked = accountBlocked(app, userId, p);
+  const blocked = await accountBlocked(app, userId, p);
   if (blocked) {
     if (waitForLogin && entry && supported && !own) return { kind: "login", entry, reason: blocked };
     return { kind: "blocked", reason: blocked };
   }
-  const profile = accountFor(app, userId, p);
+  const profile = await accountFor(app, userId, p);
   const holder = selectedCredential(profile)?.holder ?? (entry ? accountOf(profile)?.userId : undefined) ?? OWNER;
   const why = policy === "owner" && !pressure.known ? "本人额度未知，按后端设置" : "按后端账号设置";
   return selected(profile, holder, `${why}，${holder === userId ? "用成员自己的登录" : holder === OWNER ? "沿用本机登录" : "借用已开放的成员凭据"}`);
@@ -254,8 +254,8 @@ export function selectedMemberAccount(p: AgentProfile): MemberAccountChoice | un
  * The same profile with this user's account whether or not they are logged in now: for cleaning up
  * a session their account made earlier (session-cleanup.ts). Null when the account folder is gone.
  */
-export function recordedAccount<P extends AgentProfile>(app: App, userId: string, p: P): P | null {
+export async function recordedAccount<P extends AgentProfile>(app: App, userId: string, p: P): Promise<P | null> {
   const entry = accountEntryFor(app, p);
   if (p.peer || p.keyRef || p.transport === "doubao" || !SAFE_ID.test(userId) || userId === OWNER || !existsSync(accountHome(app, userId))) return null;
-  return { ...p, ownAccount: entry ? accountRun(app, userId, entry) : localAccount(app, userId, p.id) };
+  return { ...p, ownAccount: entry ? await accountRun(app, userId, entry) : await localAccount(app, userId, p.id) };
 }

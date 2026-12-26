@@ -1,3 +1,4 @@
+import { dbTurn } from "../../core/db.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
@@ -9,23 +10,23 @@ import { sectionList, sectionParams } from "./filters.ts";
 
 export function registerInsightRoutes(server: FastifyInstance, app: App) {
   // `sections=a,b`: only those are counted; a section's own filters come as `<section>.<key>` (filters.ts).
-  server.get("/api/insights", async (req) => {
+  server.get("/api/insights", async (req) => dbTurn(async () => {
     const { insights, insightFilters, readAhead } = await import("./insights.ts");
     const query = req.query as Record<string, unknown>;
     const filters = q(insightFilters, req.query), sections = sectionList(query.sections);
     await readAhead(app, who(req), filters, sections);
     return insights(app, who(req), filters, { sections, params: sectionParams(query) });
-  });
+  }));
   server.get("/api/insights/usage", async (req, reply) => {
     const { usageQuery, usageStats } = await import("./usage.ts");
     reply.header("cache-control", "private, no-store");
     return usageStats(app, who(req), q(usageQuery, req.query));
   });
   // The page's first read: the sections in order, their groups and own filters, the key numbers, the filters' choices.
-  server.get("/api/insights/overview", async (req) => {
+  server.get("/api/insights/overview", async (req) => dbTurn(async () => {
     const { insightsOverview, insightFilters } = await import("./insights.ts");
     return insightsOverview(app, who(req), q(insightFilters, req.query));
-  });
+  }));
   server.get("/api/insights/pairing", async (req) => {
     const { normalizeFilters, insightFilters } = await import("./insights.ts");
     const { pairingInsights } = await import("./pairing.ts");
@@ -35,13 +36,13 @@ export function registerInsightRoutes(server: FastifyInstance, app: App) {
   // What was looked over before it was written, by output and template (kernel/agent/answer/check/).
   server.get("/api/insights/output-checks", async (req) => {
     const { days } = q(z.object({ days: z.coerce.number().int().min(1).max(90).default(30) }), req.query);
-    return { days, rows: checkInsights(app, days) };
+    return { days, rows: await checkInsights(app, days) };
   });
   server.get("/api/insights/search-funnel", async (req) => {
     const { normalizeFilters, insightFilters } = await import("./insights.ts");
     const { searchFunnel } = await import("./search-funnel.ts");
     const f = normalizeFilters(app, q(insightFilters.pick({ from: true, to: true, space: true }), req.query));
-    const scope = accessibleSpaces(app, who(req));
+    const scope = await accessibleSpaces(app, who(req));
     if (f.space && scope && !scope.includes(f.space)) throw new HttpError(403, "没有这个空间的阅读权限");
     return searchFunnel(app, { from: f.start, to: f.end, spaces: f.space ? [f.space] : scope, ...(who(req) === OWNER ? {} : { userId: who(req) }) });
   });
@@ -58,14 +59,14 @@ export function registerInsightRoutes(server: FastifyInstance, app: App) {
     const f = normalizeFilters(app, q(insightFilters.pick({ from: true, to: true, space: true }), req.query));
     return knowledgeGaps(app, { from: f.start, to: f.end, spaceId: f.space });
   });
-  server.get("/api/insights/records", async (req) => {
+  server.get("/api/insights/records", async (req) => dbTurn(async () => {
     const { insightRecords, insightFilters, readAhead } = await import("./insights.ts");
     const o = q(insightFilters.extend({ metric: z.string().max(800), offset: z.coerce.number().int().min(0).default(0) }), req.query);
     await readAhead(app, who(req), o, [o.metric.split(":")[0]]);
     return insightRecords(app, who(req), o, o.metric, o.offset, sectionParams(req.query));
-  });
+  }));
   // One number taken apart for the data page's drawer: by day, by scene / agent / space / model / who / where, and its records.
-  server.get("/api/insights/breakdown", async (req) => {
+  server.get("/api/insights/breakdown", async (req) => dbTurn(async () => {
     const { insightBreakdown, insightFilters, readAhead } = await import("./insights.ts");
     const o = q(insightFilters.extend({
       metric: z.string().max(800), offset: z.coerce.number().int().min(0).default(0), q: z.string().max(200).optional(),
@@ -73,11 +74,11 @@ export function registerInsightRoutes(server: FastifyInstance, app: App) {
     }), req.query);
     await readAhead(app, who(req), o, [o.metric.split(":")[0]]);
     return insightBreakdown(app, who(req), o, o.metric, { picks: o.pick === undefined ? [] : [o.pick].flat(), q: o.q, offset: o.offset, params: sectionParams(req.query) });
-  });
-  server.get("/api/insights/export", async (req, reply) => {
+  }));
+  server.get("/api/insights/export", async (req, reply) => dbTurn(async () => {
     const { exportInsights, insightFilters, readAhead } = await import("./insights.ts");
     const o = q(insightFilters.extend({ format: z.enum(["md", "csv"]).default("md") }), req.query);
     await readAhead(app, who(req), o);
-    return reply.header("content-disposition", `attachment; filename="insights.${o.format}"`).type(o.format === "csv" ? "text/csv; charset=utf-8" : "text/markdown; charset=utf-8").send(exportInsights(app, who(req), o, o.format));
-  });
+    return reply.header("content-disposition", `attachment; filename="insights.${o.format}"`).type(o.format === "csv" ? "text/csv; charset=utf-8" : "text/markdown; charset=utf-8").send(await exportInsights(app, who(req), o, o.format));
+  }));
 }

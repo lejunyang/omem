@@ -18,9 +18,9 @@ import { workDirOf, workspaceMounts } from "../branch/workspaces.ts";
 import { changeBase } from "../branch/code-branch.ts";
 
 /** A round of a delegation that stays in the sandbox stops before anything runs where there is none, as after an update that lost it. */
-export function requireSandboxHere(app: App, runId: string) {
+export async function requireSandboxHere(app: App, runId: string) {
   const { ok, reason } = sandboxSupport();
-  if (!ok && delegationInSandbox(app, runId)) throw new HttpError(409, `这次交办只能在沙箱里跑，这台机器现在起不了沙箱（${reason ?? "没有可用的沙箱"}）。请 omem 的主人装好沙箱，再重试这一轮`);
+  if (!ok && await delegationInSandbox(app, runId)) throw new HttpError(409, `这次交办只能在沙箱里跑，这台机器现在起不了沙箱（${reason ?? "没有可用的沙箱"}）。请 omem 的主人装好沙箱，再重试这一轮`);
 }
 
 type Watch = (child: StartedCommand) => void;
@@ -33,15 +33,15 @@ export type CommandPlace = { start(command: string, cwd: string, env: Record<str
  * It commits into a Git directory of its own, whose commits the host takes over afterwards; that directory only
  * borrows the repository's objects, so its configuration and remotes stay outside.
  */
-export function commandPlace(app: App, runId: string, wt: WorktreeRef): CommandPlace | undefined {
-  if (!delegationInSandbox(app, runId)) return;
+export async function commandPlace(app: App, runId: string, wt: WorktreeRef): Promise<CommandPlace | undefined> {
+  if (!await delegationInSandbox(app, runId)) return;
   const actor = join(runId, "commands", randomUUID());
   return {
     async start(command, cwd, env, signal, watch) {
-      const workspace = workspaceMounts(app, [wt], actor, "write", true);
+      const workspace = await workspaceMounts(app, [wt], actor, "write", true);
       if (workspace.pointers) workspace.ro = workspace.ro.map(common => join(common, "objects"));
       const { startSandboxed } = await import("../../../kernel/agent/sandbox/sandbox-command.ts");
-      await startSandboxed({ app, runId, userId: runUser(app, runId), spaceId: wt.space, workspace }, command, cwd, env, signal, watch);
+      await startSandboxed({ app, runId, userId: await runUser(app, runId), spaceId: wt.space, workspace }, command, cwd, env, signal, watch);
     },
     async end() {
       try {
@@ -111,21 +111,21 @@ export function shell(command: string, cwd: string, signal: AbortSignal, timeout
 export type Check = { command: string; code: number; output: string; ms: number; commit?: string; base?: string; at?: string };
 
 /** Attribute the commands the host starts before launch, including a failed or interrupted invocation, and say where they run. */
-export function recordHostCommand(app: App, run: Run, space: string, operation: "setup" | "check", helperRunId?: string) {
-  const userId = runUser(app, run.id);
+export async function recordHostCommand(app: App, run: Run, space: string, operation: "setup" | "check", helperRunId?: string) {
+  const userId = await runUser(app, run.id);
   const workId = String(run.input.continueFrom ?? run.id);
   const runId = helperRunId ?? run.id;
-  const boxed = delegationInSandbox(app, runId);
+  const boxed = await delegationInSandbox(app, runId);
   const detail = { executor: boxed ? "sandbox" : "host", userId, workId, runId, ...(helperRunId && { roundId: run.id }), space, operation };
-  audit(app, "host", `code.${operation}`, runId, detail);
-  addRunEvent(app, runId, "status", { ...detail, text: `宿主${boxed ? "在沙箱里" : ""}为 ${userId} 的交办 ${workId} 在 ${space} ${operation === "setup" ? "准备依赖" : "执行仓库检查"}` });
+  await audit(app, "host", `code.${operation}`, runId, detail);
+  await addRunEvent(app, runId, "status", { ...detail, text: `宿主${boxed ? "在沙箱里" : ""}为 ${userId} 的交办 ${workId} 在 ${space} ${operation === "setup" ? "准备依赖" : "执行仓库检查"}` });
   return userId;
 }
 
 /** Prepare a worktree's dependencies; `helperRunId`: the coding helper whose worktree it is. */
-export function prepareTree(app: App, run: Run, wt: WorktreeRef, command: string, signal: AbortSignal, helperRunId?: string) {
-  recordHostCommand(app, run, wt.space, "setup", helperRunId);
-  return shell(command, workDirOf(wt), signal, undefined, undefined, commandPlace(app, helperRunId ?? run.id, wt));
+export async function prepareTree(app: App, run: Run, wt: WorktreeRef, command: string, signal: AbortSignal, helperRunId?: string) {
+  await recordHostCommand(app, run, wt.space, "setup", helperRunId);
+  return shell(command, workDirOf(wt), signal, undefined, undefined, await commandPlace(app, helperRunId ?? run.id, wt));
 }
 
 /** One execution path for repository checks and improvement measurements, including command rules. */
@@ -134,8 +134,8 @@ export async function repositoryCommand(app: App, run: Run, wt: WorktreeRef, com
   const { artifactInbox, collectInbox, takenText } = await import("../../../kernel/agent/run/artifacts.ts");
   const { commandGateDir, withGatePath } = await import("../../../kernel/agent/commands/command-gate.ts");
   const { issueToolToken, revokeToolToken } = await import("../../../agents/tools.ts");
-  const userId = recordHostCommand(app, run, wt.space, "check");
-  const place = commandPlace(app, run.id, wt);
+  const userId = await recordHostCommand(app, run, wt.space, "check");
+  const place = await commandPlace(app, run.id, wt);
   const given = { ...(base ? { OMEM_BASE: base } : {}), OMEM_ARTIFACTS: artifactInbox(app, run.id) };
   // The sandbox brings its own gate, token and environment (sandbox-command.ts).
   const gate = place ? null : commandGateDir(app);
@@ -144,18 +144,18 @@ export async function repositoryCommand(app: App, run: Run, wt: WorktreeRef, com
   try {
     const result = await shell(command, workDirOf(wt), signal, timeoutMs, Object.fromEntries(Object.entries(env).filter((e): e is [string, string] => e[1] !== undefined)), place);
     const taken = await collectInbox(app, run.id, { source: "check", by: "host", caption: `检查：${command}` });
-    if (taken.made.length || taken.skipped.length) addRunEvent(app, run.id, "status", { text: takenText(taken) });
+    if (taken.made.length || taken.skipped.length) await addRunEvent(app, run.id, "status", { text: takenText(taken) });
     return { command, ...result, output: result.output.slice(-8000), ...(base ? { base } : {}), commit: git(wt.path, ["rev-parse", "HEAD"]).stdout.trim(), at: new Date().toISOString() };
   } finally {
-    if (token) revokeToolToken(token);
+    if (token) await revokeToolToken(token);
   }
 }
 
 /** The host's last check of a repository in a delegation (any round), newest first. */
-export function latestCheck(app: App, rootId: string, space: string): Check | null {
-  const rows = all<{ id: string }>(app.db, "select id from runs where kind = 'code' and (id = ? or json_extract(input, '$.continueFrom') = ?) order by created_at desc limit 30", rootId, rootId);
+export async function latestCheck(app: App, rootId: string, space: string): Promise<Check | null> {
+  const rows = await all<{ id: string }>(app.db, "select id from runs where kind = 'code' and (id = ? or json_extract(input, '$.continueFrom') = ?) order by created_at desc limit 30", rootId, rootId);
   for (const { id } of rows) {
-    const out = getRun(app, id).output as { repos?: { space: string; check: Check | null }[]; improveChecks?: { space: string; check: Check }[] };
+    const out = (await getRun(app, id)).output as { repos?: { space: string; check: Check | null }[]; improveChecks?: { space: string; check: Check }[] };
     const improved = out.improveChecks?.filter((c) => c.space === space).at(-1)?.check;
     if (improved) return improved;
     const c = out.repos?.find((r) => r.space === space)?.check;

@@ -76,12 +76,12 @@ const signalKind = (signal: string) => signal.replace(/\d+/g, "#");
  * The dreamer read the evidence and found the two unrelated: remember the kinds of evidence it saw,
  * so the pair comes back only when something new points at it.
  */
-export function declineRelation(app: App, a: string, b: string, reason: string) {
+export async function declineRelation(app: App, a: string, b: string, reason: string) {
   const [x, y] = a < b ? [a, b] : [b, a];
-  const seen = relationCandidates(app, Infinity, { includeDeclined: true }).find((c) => c.a === x && c.b === y)?.signals ?? [];
-  const old = json<string[]>(one<{ signals: string }>(app.db, "select signals from space_relation_declines where space_a = ? and space_b = ?", x, y)?.signals ?? "[]", []);
+  const seen = (await relationCandidates(app, Infinity, { includeDeclined: true })).find((c) => c.a === x && c.b === y)?.signals ?? [];
+  const old = json<string[]>((await one<{ signals: string }>(app.db, "select signals from space_relation_declines where space_a = ? and space_b = ?", x, y))?.signals ?? "[]", []);
   const kinds = [...new Set([...old, ...seen.map(signalKind)])];
-  run(
+  await run(
     app.db,
     `insert into space_relation_declines(space_a, space_b, signals, reason, at) values(?,?,?,?,?)
      on conflict(space_a, space_b) do update set signals = excluded.signals, reason = excluded.reason, at = excluded.at`,
@@ -94,8 +94,8 @@ export function declineRelation(app: App, a: string, b: string, reason: string) 
   return kinds;
 }
 
-export function relationCandidates(app: App, limit = 12, opts: { includeDeclined?: boolean } = {}): RelationCandidate[] {
-  const known = new Set(all<{ space_a: string; space_b: string }>(app.db, "select space_a, space_b from space_relations").map((r) => `${r.space_a}|${r.space_b}`));
+export async function relationCandidates(app: App, limit = 12, opts: { includeDeclined?: boolean } = {}): Promise<RelationCandidate[]> {
+  const known = new Set((await all<{ space_a: string; space_b: string }>(app.db, "select space_a, space_b from space_relations")).map((r) => `${r.space_a}|${r.space_b}`));
   const found = new Map<string, Set<string>>();
   const add = (x: string, y: string, signal: string) => {
     if (!x || !y || x === y) return;
@@ -107,7 +107,7 @@ export function relationCandidates(app: App, limit = 12, opts: { includeDeclined
   };
 
   // Memories citing another space's originals.
-  for (const r of all<{ a: string; b: string; n: number }>(
+  for (const r of await all<{ a: string; b: string; n: number }>(
     app.db,
     `select m.space_id a, s.space_id b, count(*) n from memories m, json_each(m.source_refs) j
        join sources s on s.id = substr(j.value, 5, instr(j.value || '#', '#') - 5)
@@ -116,21 +116,21 @@ export function relationCandidates(app: App, limit = 12, opts: { includeDeclined
     add(r.a, r.b, `${r.a} 有 ${r.n} 条记忆引用 ${r.b} 的材料`);
 
   // Pages citing another space's originals.
-  for (const r of all<{ a: string; b: string; n: number }>(
+  for (const r of await all<{ a: string; b: string; n: number }>(
     app.db,
     "select p.space_id a, s.space_id b, count(distinct p.id) n from page_cites c join pages p on p.id = c.page_id join sources s on s.id = c.source_id where s.space_id != p.space_id group by a, b",
   ))
     add(r.a, r.b, `${r.a} 有 ${r.n} 个页面引用 ${r.b} 的材料`);
 
   // Wiki links across spaces (to_id is space/slug).
-  for (const r of all<{ a: string; b: string; n: number }>(
+  for (const r of await all<{ a: string; b: string; n: number }>(
     app.db,
     "select p.space_id a, substr(l.to_id, 1, instr(l.to_id, '/') - 1) b, count(*) n from page_links l join pages p on p.id = l.from_id where instr(l.to_id, '/') > 0 and substr(l.to_id, 1, instr(l.to_id, '/') - 1) != p.space_id group by a, b",
   ))
     add(r.a, r.b, `${r.a} 的页面链接到 ${r.b}（${r.n} 处）`);
 
   // Repositories depending on each other's packages.
-  const manifests = all<{ space_id: string; uri: string; text: string }>(
+  const manifests = await all<{ space_id: string; uri: string; text: string }>(
     app.db,
     `select s.space_id, s.uri, s.text from sources s join spaces p on p.id = s.space_id
       where p.root_path is not null and s.deleted_at is null and (${MANIFESTS.map(() => "s.uri = ? or s.uri like ?").join(" or ")})`,
@@ -152,7 +152,7 @@ export function relationCandidates(app: App, limit = 12, opts: { includeDeclined
 
   // The same tag in both.
   const tagSpaces = new Map<string, Set<string>>();
-  for (const r of all<{ space_id: string; tags: string }>(app.db, "select space_id, tags from memories where status = 'active' and tags != '[]'"))
+  for (const r of await all<{ space_id: string; tags: string }>(app.db, "select space_id, tags from memories where status = 'active' and tags != '[]'"))
     for (const t of json<string[]>(r.tags, [])) {
       if (!tagSpaces.has(t)) tagSpaces.set(t, new Set());
       tagSpaces.get(t)!.add(r.space_id);
@@ -164,13 +164,13 @@ export function relationCandidates(app: App, limit = 12, opts: { includeDeclined
   }
 
   // Nightly replay (agents/replay.ts): adding the other space to a question's search answered it better.
-  for (const r of all<{ target_id: string; n: number }>(app.db, "select target_id, count(*) n from replay_effects where effect = 'relate' and target_kind = 'space' and target_id like '%|%' group by target_id")) {
+  for (const r of await all<{ target_id: string; n: number }>(app.db, "select target_id, count(*) n from replay_effects where effect = 'relate' and target_kind = 'space' and target_id like '%|%' group by target_id")) {
     const [a, b] = r.target_id.split("|");
     add(a, b, `夜间复盘里 ${r.n} 次加上另一边的空间后答得更好`);
   }
 
   const declined = new Map(
-    opts.includeDeclined ? [] : all<{ space_a: string; space_b: string; signals: string }>(app.db, "select space_a, space_b, signals from space_relation_declines").map((r) => [`${r.space_a}|${r.space_b}`, new Set(json<string[]>(r.signals, []))]),
+    opts.includeDeclined ? [] : (await all<{ space_a: string; space_b: string; signals: string }>(app.db, "select space_a, space_b, signals from space_relation_declines")).map((r) => [`${r.space_a}|${r.space_b}`, new Set(json<string[]>(r.signals, []))]),
   );
   return [...found]
     .filter(([k, s]) => !declined.has(k) || [...s].some((x) => !declined.get(k)!.has(signalKind(x))))

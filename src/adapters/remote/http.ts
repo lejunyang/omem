@@ -1,3 +1,4 @@
+import { dbTurn } from "../../core/db.ts";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { can, isOwner } from "../../kernel/identity/permissions.ts";
@@ -30,8 +31,8 @@ const profiles = (app: App, userId: string) => {
   return existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory() && !d.name.startsWith("@")).map((d) => d.name) : [];
 };
 /** Is allowed to open browser sessions of their own (sessions.ts mayBrowse). */
-const browsesFor = (app: App) => (userId: string) => {
-  if (!mayBrowse(app, userId)) throw new HttpError(403, "没有使用远程浏览器的权限");
+const browsesFor = (app: App) => async (userId: string) => {
+  if (!await mayBrowse(app, userId)) throw new HttpError(403, "没有使用远程浏览器的权限");
 };
 
 /** The message that hands a finished recording to the assistant in the page's conversation. */
@@ -50,18 +51,18 @@ export function organizeText(r: Recording, about?: { item?: { id: string; title:
 
 async function organize(app: App, r: Recording, userId: string, conversationId?: string | null, about?: Parameters<typeof organizeText>[1]) {
   const sent = await ask(app, { text: organizeText(r, about), conversationId: conversationId ?? r.conversationId ?? undefined, userId });
-  updateRecording(app, r.id, { conversationId: sent.conversationId });
+  await updateRecording(app, r.id, { conversationId: sent.conversationId });
   return sent;
 }
 
-export function registerRemoteRoutes(server: FastifyInstance, app: App, who: (req: FastifyRequest) => string) {
-  const ownerOnly = (userId: string) => {
-    if (!isOwner(app, userId)) throw new HttpError(403, "只有本人能打开桌面、直连本机设备或使用本机浏览器的登录");
+export async function registerRemoteRoutes(server: FastifyInstance, app: App, who: (req: FastifyRequest) => string) {
+  const ownerOnly = async (userId: string) => {
+    if (!await isOwner(app, userId)) throw new HttpError(403, "只有本人能打开桌面、直连本机设备或使用本机浏览器的登录");
   };
   const browses = browsesFor(app);
-  markInterrupted(app);
+  await markInterrupted(app);
   // Nothing lent to a run survives a restart (lending.ts).
-  voidLendsAfterRestart(app);
+  await voidLendsAfterRestart(app);
   // Temporary profiles past their date go once nothing uses them (profiles.ts).
   const sweep = () => void sweepExpired(app, openProfiles).then(gone => {
     if (gone.length) console.log(`[omem] 删除了到期的临时浏览器资料：${gone.join("、")}`);
@@ -75,10 +76,10 @@ export function registerRemoteRoutes(server: FastifyInstance, app: App, who: (re
     if (!r.success) throw new HttpError(400, r.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "));
     return r.data;
   };
-  const view = (s: ReturnType<typeof getSession>, reply: FastifyReply, userId: string) => {
-    const access = viewerAccess(app, s, userId);
+  const view = async (s: ReturnType<typeof getSession>, reply: FastifyReply, userId: string) => {
+    const access = await viewerAccess(app, s, userId);
     reply.header("set-cookie", viewerCookie(app, s.id, userId, access)).header("cache-control", "no-store");
-    return { ...sessionView(s, s.kind === "device" && !isOwner(app, userId)),
+    return { ...sessionView(s, s.kind === "device" && !await isOwner(app, userId)),
       src: access.grantId || access.masked ? `/remote/${s.id}/?token=viewer&lang=zh` : viewerPath(s) };
   };
 
@@ -104,28 +105,28 @@ export function registerRemoteRoutes(server: FastifyInstance, app: App, who: (re
   server.get("/api/remote", async (req) => {
     const status = desktopControl.status();
     const device = deviceControl.status();
-    const user = who(req), desktop = isOwner(app, user), may = mayBrowse(app, user);
-    const emulator = moduleEnabled("emulator") && (canEmulate(app, user) || canEmulate(app, user, true)) &&
+    const user = who(req), desktop = await isOwner(app, user), may = await mayBrowse(app, user);
+    const emulator = moduleEnabled("emulator") && (await canEmulate(app, user) || await canEmulate(app, user, true)) &&
       ((desktop && (status.installed || device.installed)) || await emulatorInstalled(app.home));
     return { available: status.installed, version: status.version,
-      device: { available: device.installed, version: device.version, providers: hasDeviceProvider(app, user) },
-      emulator, sessions: listSessions(app, user), profiles: may ? profiles(app, user) : [], mayBrowse: may, desktop, windowAvailable: browserWindowAvailable() };
+      device: { available: device.installed, version: device.version, providers: await hasDeviceProvider(app, user) },
+      emulator, sessions: await listSessions(app, user), profiles: may ? profiles(app, user) : [], mayBrowse: may, desktop, windowAvailable: browserWindowAvailable() };
   });
-  server.get("/api/remote/devices", async req => {
+  server.get("/api/remote/devices", async req => dbTurn(async () => {
     const userId = who(req);
-    if (!mayUseProviders(app, userId)) throw new HttpError(403, "没有使用插件设备的权限");
-    const devices = isOwner(app, userId) ? await listDevices(userId) : [];
+    if (!await mayUseProviders(app, userId)) throw new HttpError(403, "没有使用插件设备的权限");
+    const devices = await isOwner(app, userId) ? await listDevices(userId) : [];
     return { devices, providers: await listDeviceProviders(app, userId) };
-  });
+  }));
   server.post("/api/remote/devices/connect", async req => {
-    ownerOnly(who(req));
+    await ownerOnly(who(req));
     const { address } = q(z.object({ address: z.string().trim().max(512) }), req.body);
     return { serial: await connectDevice(address) };
   });
   const grantFields = z.object({ mode: z.enum(["view", "operate"]), hours: z.number().positive().optional() });
   server.get("/api/remote/grant-candidates", async req => {
     const actor = who(req);
-    if (!mayBrowse(app, actor) && !ownsAgentBrowser(actor)) throw new HttpError(403, "只有能管理远程会话的人可以选成员");
+    if (!await mayBrowse(app, actor) && !ownsAgentBrowser(actor)) throw new HttpError(403, "只有能管理远程会话的人可以选成员");
     return grantCandidates(app, actor);
   });
   server.post("/api/remote/sessions/:id/grants", async req => {
@@ -140,18 +141,18 @@ export function registerRemoteRoutes(server: FastifyInstance, app: App, who: (re
     const { id, grantId } = req.params as { id: string; grantId: string };
     return changeGrant(app, getSession(id), who(req), null, grantId);
   });
-  server.get("/api/remote/screens", async (req) => (ownerOnly(who(req)), screens()));
+  server.get("/api/remote/screens", async (req) => (await ownerOnly(who(req)), screens()));
   // One's own long-lived profiles with what they take and whether something has them open; delete,
   // rename (the old name stays an alias), keep for a while (temporary) or for good.
   const profileName = z.string().min(1).max(40);
-  server.get("/api/remote/profiles", async (req) => (browses(who(req)), listProfiles(app, who(req), openProfiles(who(req)))));
+  server.get("/api/remote/profiles", async (req) => (await browses(who(req)), listProfiles(app, who(req), openProfiles(who(req)))));
   server.delete("/api/remote/profiles/:name", async (req) => {
-    browses(who(req));
+    await browses(who(req));
     return deleteProfile(app, who(req), q(profileName, (req.params as { name: string }).name), openProfiles(who(req)));
   });
   server.patch("/api/remote/profiles/:name", async (req) => {
     const userId = who(req);
-    browses(userId);
+    await browses(userId);
     const name = q(profileName, (req.params as { name: string }).name);
     const b = q(z.object({ name: profileName.optional(), keepDays: z.number().int().min(1).max(365).nullable().optional() }).strict().refine(b => b.name !== undefined || b.keepDays !== undefined), req.body);
     let current = name, renamed: Awaited<ReturnType<typeof renameProfile>> | null = null;
@@ -163,21 +164,21 @@ export function registerRemoteRoutes(server: FastifyInstance, app: App, who: (re
     return { ok: true, name: current, ...(renamed ? { mentions: renamed.mentions } : {}), ...(kept ? { expiresAt: kept.expiresAt } : {}) };
   });
   // This machine's own browser profiles, whose logins a session can start from a copy of.
-  server.get("/api/remote/browser-profiles", async (req) => (ownerOnly(who(req)), browserProfiles()));
+  server.get("/api/remote/browser-profiles", async (req) => (await ownerOnly(who(req)), browserProfiles()));
   // How sessions are shown: each user's picture settings, and which video codecs work here.
-  server.get("/api/remote/settings", async (req) => (browses(who(req)), { settings: readSettings(app, who(req)), video: cachedProbe(app), probing: probeRunning() }));
-  server.put("/api/remote/settings", async (req) => (browses(who(req)), saveSettings(app, who(req), q(remoteSettingsSchema.partial(), req.body))));
-  server.post("/api/remote/settings/probe", async (req) => (browses(who(req)), probeVideo(app)));
+  server.get("/api/remote/settings", async (req) => (await browses(who(req)), { settings: await readSettings(app, who(req)), video: await cachedProbe(app), probing: probeRunning() }));
+  server.put("/api/remote/settings", async (req) => (await browses(who(req)), await saveSettings(app, who(req), q(remoteSettingsSchema.partial(), req.body))));
+  server.post("/api/remote/settings/probe", async (req) => (await browses(who(req)), probeVideo(app)));
   server.post("/api/remote/sessions", async (req, reply) => {
     if ((req.body as { kind?: unknown } | null)?.kind === "device") {
       const userId = who(req);
-      if (!mayUseProviders(app, userId)) throw new HttpError(403, "没有使用设备的权限");
+      if (!await mayUseProviders(app, userId)) throw new HttpError(403, "没有使用设备的权限");
       const b = q(z.object({
         serial: deviceSerial.optional(), provider: z.string().min(1).max(128).optional(), key: z.string().min(1).optional(),
         minutes: z.number().int().positive().optional(), title: z.string().max(200).optional(),
       }).refine(b => b.provider ? !b.serial : !!b.serial && b.key === undefined && b.minutes === undefined,
         "请选择已连接的设备或一个设备来源"), req.body);
-      if (!b.provider) ownerOnly(userId);
+      if (!b.provider) await ownerOnly(userId);
       const title = b.title?.slice(0, 60);
       const s = b.provider ? await openProviderDevice(app, { ...b, provider: b.provider, userId, title })
         : await openDevice(app, { serial: b.serial!, userId, title });
@@ -199,10 +200,10 @@ export function registerRemoteRoutes(server: FastifyInstance, app: App, who: (re
     }), req.body);
     const userId = who(req);
     // Someone other than the owner only ever gets a browser, never this machine's screen.
-    if (b.kind === "desktop" || b.copyFrom || b.forMembers) ownerOnly(userId);
-    browses(userId);
-    const settings = readSettings(app, userId);
-    const viewer = viewerArgs(settings, b.kind, cachedProbe(app));
+    if (b.kind === "desktop" || b.copyFrom || b.forMembers) await ownerOnly(userId);
+    await browses(userId);
+    const settings = await readSettings(app, userId);
+    const viewer = viewerArgs(settings, b.kind, await cachedProbe(app));
     const s = b.kind === "browser"
       ? await openBrowser(app, { url: b.url || undefined, browser: b.browser ?? (settings.browser || undefined), profile: b.profile || undefined, temporaryDays: b.keepDays, copyFrom: b.copyFrom, closeRunning: b.closeRunning, visible: b.visible, viewer, userId, forMembers: b.forMembers })
       : await openDesktop(app, { monitor: b.monitor, window: b.window, title: b.title?.slice(0, 60), viewer, userId });
@@ -213,8 +214,8 @@ export function registerRemoteRoutes(server: FastifyInstance, app: App, who: (re
   server.post("/api/remote/sessions/:id/viewer", async (req, reply) => {
     const userId = who(req);
     const s = getSession((req.params as { id: string }).id, userId);
-    const settings = readSettings(app, userId);
-    const args = s.kind === "device" ? deviceViewerArgs(settings) : viewerArgs(settings, s.kind, cachedProbe(app));
+    const settings = await readSettings(app, userId);
+    const args = s.kind === "device" ? deviceViewerArgs(settings) : viewerArgs(settings, s.kind, await cachedProbe(app));
     return view(await restartViewer(app, s.id, userId, args), reply, userId);
   });
   server.post("/api/remote/sessions/:id/navigate", async (req) => navigate(app, (req.params as { id: string }).id, q(z.object({ url: z.string().min(1).max(2048) }), req.body).url, who(req)));
@@ -224,8 +225,8 @@ export function registerRemoteRoutes(server: FastifyInstance, app: App, who: (re
     const lend = getSession(id).lend;
     if (lend && lend.lender === who(req) && getSession(id).userId !== who(req)) { await revokeLend(app, lend.id, who(req)); return { ok: true }; }
     const session = getSession(id, who(req));
-    if (session.device?.lease) viewerAccess(app, session, who(req));
-    else browses(who(req));
+    if (session.device?.lease) await viewerAccess(app, session, who(req));
+    else await browses(who(req));
     await closeSession(app, id);
     return { ok: true };
   });
@@ -240,7 +241,7 @@ export function registerRemoteRoutes(server: FastifyInstance, app: App, who: (re
     const r = await stopRecording(app, getSession((req.params as { id: string }).id, userId));
     if (o.organize === "0") return { recording: r, conversationId: r.conversationId };
     const sent = await organize(app, r, userId, o.conversationId);
-    return { recording: getRecording(app, r.id), conversationId: sent.conversationId };
+    return { recording: await getRecording(app, r.id), conversationId: sent.conversationId };
   });
   server.get("/api/remote/recordings", async (req) => listRecordings(app, who(req)));
   // A recording made in the owner's own Chrome by the omem extension (import.ts): kept, then handed to
@@ -250,17 +251,17 @@ export function registerRemoteRoutes(server: FastifyInstance, app: App, who: (re
     const userId = who(req);
     // Made during a demonstration: it goes on that timeline and waits for the demonstration's stop.
     if (b.demoId) {
-      const demo = requireDemo(app, b.demoId, userId);
-      const r = importRecording(app, userId, { ...b, conversationId: demo.conversationId });
-      attachRecording(app, demo.id, r, b.startedAt ?? null, userId);
-      return { recording: getRecording(app, r.id), conversationId: demo.conversationId, demoId: demo.id };
+      const demo = await requireDemo(app, b.demoId, userId);
+      const r = await importRecording(app, userId, { ...b, conversationId: demo.conversationId });
+      await attachRecording(app, demo.id, r, b.startedAt ?? null, userId);
+      return { recording: await getRecording(app, r.id), conversationId: demo.conversationId, demoId: demo.id };
     }
-    const context = b.contextId ? (await import("../../loops/intake/listen.ts")).requireContext(app, b.contextId) : null;
-    const item = b.itemId ? (await import("../../context/items/store.ts")).getItem(app, b.itemId) : null;
-    const r = importRecording(app, userId, b);
+    const context = b.contextId ? await (await import("../../loops/intake/listen.ts")).requireContext(app, b.contextId) : null;
+    const item = b.itemId ? await (await import("../../context/items/store.ts")).getItem(app, b.itemId) : null;
+    const r = await importRecording(app, userId, b);
     if (!b.organize) return { recording: r, conversationId: null };
     const sent = await organize(app, r, userId, b.conversationId ?? context?.conversationId, item ? { item: { id: item.id, title: item.title } } : undefined);
-    return { recording: getRecording(app, r.id), conversationId: sent.conversationId };
+    return { recording: await getRecording(app, r.id), conversationId: sent.conversationId };
   });
   // Demonstrations (demos.ts): the owner shows how a piece of work goes; one at a time.
   server.get("/api/demos", async (req) => listDemos(app, who(req)));
@@ -274,12 +275,12 @@ export function registerRemoteRoutes(server: FastifyInstance, app: App, who: (re
     return stopDemo(app, who(req), (req.params as { id: string }).id, b.organize);
   });
   server.get("/api/remote/recordings/:id", async (req) => {
-    const r = getRecording(app, (req.params as { id: string }).id, who(req));
+    const r = await getRecording(app, (req.params as { id: string }).id, who(req));
     return { ...r, text: await readRecording(app, r.id, who(req), { part: "summary" }) };
   });
   server.post("/api/remote/recordings/:id/organize", async (req) => {
     const b = q(z.object({ conversationId: z.string().optional() }), req.body);
-    const r = getRecording(app, (req.params as { id: string }).id, who(req));
+    const r = await getRecording(app, (req.params as { id: string }).id, who(req));
     const sent = await organize(app, r, who(req), b.conversationId);
     return { conversationId: sent.conversationId };
   });
@@ -290,10 +291,10 @@ export function registerRemoteRoutes(server: FastifyInstance, app: App, who: (re
     raw.addContentTypeParser("*", (_req, _payload, done) => done(null));
     const pass = async (req: FastifyRequest, reply: FastifyReply) => {
       reply.hijack();
-      proxyHttp(app, req.raw, reply.raw);
+      await proxyHttp(app, req.raw, reply.raw);
     };
-    raw.all(`${REMOTE_BASE}/:id`, pass);
-    raw.all(`${REMOTE_BASE}/:id/*`, pass);
+    raw.all(`${REMOTE_BASE}/:id`, (a, b) => dbTurn(() => pass(a, b)));
+    raw.all(`${REMOTE_BASE}/:id/*`, (a, b) => dbTurn(() => pass(a, b)));
   });
 }
 

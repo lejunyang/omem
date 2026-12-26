@@ -23,17 +23,17 @@ type Source = NonNullable<CredentialMethod["provides"]["downloads"]>[number];
 type Grant = { token: string; method: CredentialMethod; source: Source; lifetime: AbortController };
 const grants = new WeakMap<App, Map<string, Grant>>();
 
-function caller(app: App, token: string) {
-  const ctx = toolContextForToken(app, token);
+async function caller(app: App, token: string) {
+  const ctx = await toolContextForToken(app, token);
   if (!ctx?.commandSandbox || !ctx.runId || !sameCommandIdentity(ctx) || actingAs(ctx.runId) ||
-      !activeUser(findUser(app, ctx.userId)) || isOwner(app, ctx.userId)) return null;
+      !activeUser(await findUser(app, ctx.userId)) || await isOwner(app, ctx.userId)) return null;
   return ctx;
 }
 
 // Also called for a verified alias when reattaching to a sandbox after a restart.
-export function bindDownloads(app: App, token: string) {
+export async function bindDownloads(app: App, token: string) {
   const sources = credentialMethods().flatMap(method => method.provides.downloads?.map(source => ({ method, source })) ?? []);
-  if (!sources.length || !caller(app, token)) return [];
+  if (!sources.length || !await caller(app, token)) return [];
   const map = grants.get(app) ?? new Map<string, Grant>();
   grants.set(app, map);
   const lifetime = new AbortController();
@@ -50,10 +50,10 @@ export function bindDownloads(app: App, token: string) {
   return bindings;
 }
 
-export function sandboxPackageEnv(app: App, token: string, base: string): Record<string, string> {
+export async function sandboxPackageEnv(app: App, token: string, base: string): Promise<Record<string, string>> {
   const env: Record<string, string> = { ...packageCaches };
   if (/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(base)) {
-    for (const binding of bindDownloads(app, token))
+    for (const binding of await bindDownloads(app, token))
       for (const [key, value] of Object.entries(binding.env)) env[key] = value.replace("{url}", base + binding.path);
   }
   return env;
@@ -93,13 +93,13 @@ export async function downloadRequest(app: App, req: FastifyRequest, reply: Fast
       !trustedLocal(req.raw, req.ip, { refuseProxied: true })) return reply.code(403).send();
   const path = req.url.slice(prefix.length);
   const { token, method, lifetime, source } = grant;
-  const ctx = caller(app, token);
+  const ctx = await caller(app, token);
   if (!ctx || outsideCommandTurn(ctx) || method.signal.aborted) return reply.code(403).send();
   if (!acceptedPath(path, source)) return reply.code(400).send();
-  const current = () => {
-    const live = caller(app, token);
+  const current = async () => {
+    const live = await caller(app, token);
     return live && !outsideCommandTurn(live) && live.runId === ctx.runId && live.commandTurn === ctx.commandTurn &&
-      live.userId === ctx.userId && usableCredential(app, ctx.userId, method.kind);
+      live.userId === ctx.userId && await usableCredential(app, ctx.userId, method.kind);
   };
   const disconnected = new AbortController();
   reply.raw.once("close", () => disconnected.abort());
@@ -109,16 +109,16 @@ export async function downloadRequest(app: App, req: FastifyRequest, reply: Fast
     const index = source.index?.accepts(decodeURIComponent(path)) === true;
     const { address: ip, family } = await lookup(url.hostname);
     const local = ownAddresses()(ip);
-    const policy = egressPolicy(ctx, new Set(), signal, "executor");
+    const policy = await egressPolicy(ctx, new Set(), signal, "executor");
     if (!(await policy.check({ url, method: "GET", tunnel: false, private: local || privateAddress(ip), local, ip })).allowed)
       return reply.code(403).send();
-    const login = current() && toolCredentialContext(app, ctx.userId, method.kind);
+    const login = await current() && await toolCredentialContext(app, ctx.userId, method.kind);
     if (!login) return reply.code(401).send("下载源需要成员自己的登录");
     let authorization: string;
     try {
       authorization = await untilAbort(signal, () => source.authorization({ ...login, signal }));
     } catch { return reply.code(401).send("无法取得成员的下载源授权"); }
-    if (!authorization || !current() || signal.aborted) return reply.code(403).send();
+    if (!authorization || !await current() || signal.aborted) return reply.code(403).send();
     // Pin the checked peer while retaining the fixed TLS name. No redirects or caller-supplied headers.
     const upstream = https.get(url, { signal, family, lookup: (_, __, done) => done(null, ip, family),
       headers: { authorization } });
@@ -126,7 +126,7 @@ export async function downloadRequest(app: App, req: FastifyRequest, reply: Fast
     // once() no longer handles request errors after headers. Revocation can interrupt a large zip.
     upstream.on("error", () => res.destroy());
     const status = res.statusCode ?? 502;
-    if (status !== 200 || !current()) {
+    if (status !== 200 || !await current()) {
       res.destroy();
       return reply.code(status >= 400 && status <= 599 ? status : 502).send();
     }
@@ -136,7 +136,7 @@ export async function downloadRequest(app: App, req: FastifyRequest, reply: Fast
     const metadata = type && /^(?:text\/html|application\/(?:[\w.-]+\+)?json)$/.test(type);
     if (metadata && index) {
       const body = await rewriteIndex(res, source, `http://${req.headers.host}${prefix}`);
-      if (signal.aborted || !current()) return reply.code(403).send();
+      if (signal.aborted || !await current()) return reply.code(403).send();
       return reply.type(type).send(body);
     }
     return reply.type(metadata ? type : "application/octet-stream").send(res);

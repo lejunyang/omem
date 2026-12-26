@@ -123,7 +123,7 @@ function stepRecord(s: Step, id: number, shots: Map<string, string>) {
 }
 
 /** Write the recording's files and its row; the organizing message is the caller's. */
-export function importRecording(app: App, userId: string, input: RecordingImport): Recording {
+export async function importRecording(app: App, userId: string, input: RecordingImport): Promise<Recording> {
   // Screenshots: only images, checked before anything is written; each kept once under images/ like aad's.
   const wanted = new Set(input.steps.map((s) => s.screenshot).filter(Boolean));
   const images = input.images.filter((img) => wanted.has(img.key)).map((img) => {
@@ -190,7 +190,7 @@ export function importRecording(app: App, userId: string, input: RecordingImport
   writeFileSync(join(dir, "evidence", "network.jsonl"), evidence.map((r) => JSON.stringify(r)).join("\n") + (evidence.length ? "\n" : ""));
 
   const target = input.startUrl ? redactUrl(input.startUrl) : "";
-  createRecording(app, { id, kind: "browser", goal: input.goal, target, dir, conversationId: input.conversationId ?? null, userId });
+  await createRecording(app, { id, kind: "browser", goal: input.goal, target, dir, conversationId: input.conversationId ?? null, userId });
   const marks = ordered.filter((s) => s.kind === "mark").length;
   const summary = { ...recordingSummary(dir), source: "chrome-extension", marks, responseBodies, firstPage: target || null };
   return updateRecording(app, id, { status: "done", summary, finishedAt: now() });

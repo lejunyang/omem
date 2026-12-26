@@ -97,7 +97,7 @@ export async function decideScenePlan(app: App, plan: DecisionPlan, material: Re
   const { name, questionId } = plan.scene!;
   const { mode, threshold } = plan.combine;
   if (plan.questions.length === 1 && plan.questions[0].id === questionId &&
-    (mode === "choice" || (mode === "all" && threshold === sceneThreshold(app, name, opts.userId ?? null)))) {
+    (mode === "choice" || (mode === "all" && threshold === await sceneThreshold(app, name, opts.userId ?? null)))) {
     return decideScene(app, name, material, planRequest(plan).questions[questionId], opts);
   }
   return (await evaluateDecisionPlan(app, plan, material, opts)).decision;
@@ -129,7 +129,7 @@ export async function evaluateDecisionPlan(app: App, plan: DecisionPlan, materia
   const result = answers && !signal?.aborted ? planResult(plan, answers) : null;
   const group = newId("dg"), at = now(), snapshot = scene ? capMaterial(input) : JSON.stringify(input);
   let decision: PlanDecision | undefined;
-  tx(app.db, () => {
+  await tx(app.db, async () => {
     for (const [name, question] of Object.entries(questions)) {
       const votes = planVotes.filter(v => v.name === (single ? "q" : name));
       if (single && !answers && !votes.length) continue;
@@ -140,7 +140,7 @@ export async function evaluateDecisionPlan(app: App, plan: DecisionPlan, materia
       const taken = primary && !main ? (result?.match ? "yes" : "no") : result?.taken[name];
       for (const vote of votes.length ? votes : [{ answer, tier: null, shadow: false }]) {
         const adopted = !!result && !!answer.choice && answer === vote.answer;
-        const row = recordDecision(app, primary, stored, snapshot, vote.answer, { ref, sources }, undefined, {
+        const row = await recordDecision(app, primary, stored, snapshot, vote.answer, { ref, sources }, undefined, {
           task, name: scene ? `${scene}:${name}` : name, group, at, stop: main && !primary ? "no" : stop,
           threshold, tier: vote.tier, shadow: vote.shadow, adopted,
           taken: adopted ? taken : undefined,

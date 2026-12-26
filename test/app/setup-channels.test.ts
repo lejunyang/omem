@@ -12,7 +12,7 @@ vi.mock("@inquirer/prompts", async (original) => ({
 }));
 
 it("skips the disabled channel's login prompts and leaves its stored settings intact", async () => {
-  const app = testApp(testHome({ modules: { disabled: ["lark"] } }));
+  const app = await testApp(await testHome({ modules: { disabled: ["lark"] } }));
   const before = structuredClone(testLarkConfig(app));
   const probe = vi.fn(async () => undefined);
   setLarkCliForTests(probe);

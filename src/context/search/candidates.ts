@@ -39,28 +39,28 @@ export function unpackCandidates(text: string): Candidate[] {
 
 const DAY = 86_400_000;
 /** Days since each changed, of materials and pages; a memory has no age here. */
-function ages(app: App, refs: readonly string[]): Map<string, number> {
+async function ages(app: App, refs: readonly string[]): Promise<Map<string, number>> {
   const of = (prefix: string) => JSON.stringify(refs.flatMap((r) => (r.startsWith(prefix) ? [r.slice(prefix.length)] : []))), at = Date.now();
   return new Map([
-    ...all<{ ref: string; at: string }>(app.db, "select 'src:' || id ref, captured_at at from sources where id in (select value from json_each(?))", of("src:")),
-    ...all<{ ref: string; at: string }>(app.db, "select 'page:' || id ref, updated_at at from pages where id in (select value from json_each(?))", of("page:")),
+    ...await all<{ ref: string; at: string }>(app.db, "select 'src:' || id ref, captured_at at from sources where id in (select value from json_each(?))", of("src:")),
+    ...await all<{ ref: string; at: string }>(app.db, "select 'page:' || id ref, updated_at at from pages where id in (select value from json_each(?))", of("page:")),
   ].map((r) => [r.ref, Math.max(0, (at - Date.parse(r.at)) / DAY)]));
 }
 
 /** @apart A row of its own: how old each candidate is may be read a moment before. */
-export function keepCandidates(app: App, runId: string, kind: CandidateKind, shown: number, list: readonly Candidate[]) {
-  const kept = list.slice(0, KEPT), age = ages(app, kept.map((c) => c.ref));
-  run(app.db, "insert into search_candidates(run_id, at, kind, shown, list) values(?,?,?,?,?)", runId, now(), kind, Math.min(shown, kept.length),
+export async function keepCandidates(app: App, runId: string, kind: CandidateKind, shown: number, list: readonly Candidate[]) {
+  const kept = list.slice(0, KEPT), age = await ages(app, kept.map((c) => c.ref));
+  await run(app.db, "insert into search_candidates(run_id, at, kind, shown, list) values(?,?,?,?,?)", runId, now(), kind, Math.min(shown, kept.length),
     packCandidates(kept.map((c) => ({ ...c, age: age.get(c.ref) ?? null }))));
 }
 
 /** The turn is over: which of each search's candidates it cited or opened, as places in the list with 2 or 1. */
-export function settleCandidates(app: App, runId: string, cited: ReadonlySet<string>, opened: ReadonlySet<string>) {
-  for (const r of all<{ id: number; list: string }>(app.db, "select id, list from search_candidates where run_id = ? and used is null", runId))
-    run(app.db, "update search_candidates set used = ? where id = ?",
+export async function settleCandidates(app: App, runId: string, cited: ReadonlySet<string>, opened: ReadonlySet<string>) {
+  for (const r of await all<{ id: number; list: string }>(app.db, "select id, list from search_candidates where run_id = ? and used is null", runId))
+    await run(app.db, "update search_candidates set used = ? where id = ?",
       JSON.stringify(unpackCandidates(r.list).flatMap(({ ref }, i) => (cited.has(ref) ? [[i, CITED]] : opened.has(ref) ? [[i, OPENED]] : []))), r.id);
 }
 
 /** Kept as long as the searches themselves (kernel/base/retention.ts). */
-export const pruneCandidates = (app: App, at = Date.now()) =>
-  Number(run(app.db, "delete from search_candidates where id in (select id from search_candidates where at < ? order by at limit 2000)", runDataSince(at)).changes);
+export const pruneCandidates = async (app: App, at = Date.now()) =>
+  Number((await run(app.db, "delete from search_candidates where id in (select id from search_candidates where at < ? order by at limit 2000)", runDataSince(at))).changes);

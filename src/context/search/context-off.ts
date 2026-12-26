@@ -39,13 +39,13 @@ export const sourceColumns = (alias: string) => ({ kind: `${alias}.kind`, uri: `
  * 向量扫描里跳过属于关着子类的片段：只在一行的分数够进前 K 时才问它属于哪份材料（主键查一次，记下），
  * 所以关着的片段占不了前 K 的位置，查询次数也只和进过前 K 的行数有关。没有关着的子类时返回 undefined。
  */
-export function chunkSkip(db: Db, rules: readonly ClassRule[] | undefined): ((chunkId: number) => boolean) | undefined {
+export function chunkSkip(db: Db, rules: readonly ClassRule[] | undefined): ((chunkId: number) => boolean | Promise<boolean>) | undefined {
   if (!rules?.length) return undefined;
   const seen = new Map<number, boolean>();
-  return (chunkId) => {
+  return async (chunkId) => {
     let skip = seen.get(chunkId);
     if (skip === undefined) {
-      const r = one<{ kind: string; uri: string }>(db, "select s.kind, s.uri from chunks c join sources s on s.id = c.source_id where c.id = ?", chunkId);
+      const r = await one<{ kind: string; uri: string }>(db, "select s.kind, s.uri from chunks c join sources s on s.id = c.source_id where c.id = ?", chunkId);
       skip = !!r && rules.some(rule => matchesClassRule(rule, r));
       seen.set(chunkId, skip);
     }

@@ -24,11 +24,11 @@ const NODE_ID = /^I?\d+:\d+(;I?\d+:\d+)*$/;
 const who = (ctx: ToolContext) => ctx.userId;
 
 /** The one line a write leaves in audit_events and the run. */
-function recordWrite(ctx: ToolContext, tool: string, result: Record<string, unknown>, detail: Record<string, unknown>, text: string) {
-  audit(ctx.app, who(ctx), `figma.canvas.${tool}`, String(result.fileKey ?? result.fileName ?? "figma"), {
+async function recordWrite(ctx: ToolContext, tool: string, result: Record<string, unknown>, detail: Record<string, unknown>, text: string) {
+  await audit(ctx.app, who(ctx), `figma.canvas.${tool}`, String(result.fileKey ?? result.fileName ?? "figma"), {
     runId: ctx.runId, fileKey: result.fileKey ?? null, fileName: result.fileName ?? null, page: (result.page as { name?: string } | undefined)?.name ?? null, ...detail,
   });
-  if (ctx.runId) addRunEvent(ctx.app, ctx.runId, "status", { text, write: { plugin: "figma-canvas", tool: `figma_canvas_${tool}`, ok: true } });
+  if (ctx.runId) await addRunEvent(ctx.app, ctx.runId, "status", { text, write: { plugin: "figma-canvas", tool: `figma_canvas_${tool}`, ok: true } });
 }
 
 function failed(r: CanvasResult, what: string): never {
@@ -65,7 +65,7 @@ async function keepProbe(ctx: ToolContext, probe: Probe, spaceId: string) {
   return saveProbe(ctx.app, ctx.runId, probe, spaceId);
 }
 
-export function canvasStatus(ctx: ToolContext): string {
+export async function canvasStatus(ctx: ToolContext): Promise<string> {
   const open = figmaPluginChannel(ctx.app).open(who(ctx));
   if (!open.length) return offlineText(ctx.app, who(ctx));
   return open.map((c, i) => {
@@ -127,11 +127,11 @@ export async function canvasDraw(ctx: ToolContext, a: z.infer<typeof drawArgs>, 
   const declined = changes.length > 0 && res.confirmed !== true;
   if (declined && changed.length) throw new HttpError(502, "插件没有确认就报告改了已有图层：这次结果不认，请更新插件");
   if (declined && !created.length) {
-    recordWrite(ctx, "draw", res, { executed: false, changes: changes.length, reason: res.declined ? "declined" : "unconfirmed" }, `Figma：改 ${changes.length} 个已有图层没有执行（设计同学${res.declined ? "选了不执行" : "没有确认"}）`);
+    await recordWrite(ctx, "draw", res, { executed: false, changes: changes.length, reason: res.declined ? "declined" : "unconfirmed" }, `Figma：改 ${changes.length} 个已有图层没有执行（设计同学${res.declined ? "选了不执行" : "没有确认"}）`);
     return `没有执行：设计同学${res.declined ? "在插件里选了“不执行”" : "没有在插件里确认"}这 ${changes.length} 处改动，画布没有变。`;
   }
   const page = res.page as { id: string; name: string } | undefined;
-  recordWrite(ctx, "draw", res, { executed: true, created: created.length, changed: changed.length, failed: fails.length }, `Figma：在「${page?.name ?? "?"}」画了 ${created.length} 个图层${changed.length ? `、改了 ${changed.length} 个` : ""}${fails.length ? `，${fails.length} 个没画成` : ""}`);
+  await recordWrite(ctx, "draw", res, { executed: true, created: created.length, changed: changed.length, failed: fails.length }, `Figma：在「${page?.name ?? "?"}」画了 ${created.length} 个图层${changed.length ? `、改了 ${changed.length} 个` : ""}${fails.length ? `，${fails.length} 个没画成` : ""}`);
   const readback = (res.readback as Exported[] | undefined) ?? [];
   const probe = readback.length ? exportsToProbe(readback, { fileKey: res.fileKey as string | null, fileName: res.fileName as string, page, variables: res.variables as Record<string, string> }) : null;
   const handle = probe ? await keepProbe(ctx, probe, spaceId) : null;
@@ -150,8 +150,8 @@ export async function canvasAnnotate(ctx: ToolContext, a: z.infer<typeof annotat
   if (a.check) {
     const { readCheck, checkFindings } = await import("../checks.ts");
     const { scopeFor } = await import("../../../core/users.ts");
-    const c = readCheck(ctx.app, scopeFor(ctx.app, who(ctx), ctx.spaces), a.check);
-    for (const f of checkFindings(ctx.app, c.id, "open")) {
+    const c = await readCheck(ctx.app, await scopeFor(ctx.app, who(ctx), ctx.spaces), a.check);
+    for (const f of await checkFindings(ctx.app, c.id, "open")) {
       if (!f.node || !NODE_ID.test(f.node)) { skipped++; continue; }
       const what = [f.rule, f.actual && `现在 ${f.actual}`, f.expected && `应为 ${f.expected}`, f.fix && `建议 ${f.fix}`].filter(Boolean).join("，");
       items.push({ node: f.node, text: what, level: f.level });
@@ -164,7 +164,7 @@ export async function canvasAnnotate(ctx: ToolContext, a: z.infer<typeof annotat
   const res = r.result ?? {};
   const annotated = Number(res.annotated ?? 0), labeled = Number(res.labeled ?? 0), cleared = Number(res.cleared ?? 0);
   const missing = (res.missing as string[] | undefined) ?? [];
-  recordWrite(ctx, "annotate", res, { items: items.length, annotated, labeled, cleared, missing: missing.length }, `Figma：标了 ${annotated + labeled} 个问题${cleared ? `，清掉 ${cleared} 个旧标注` : ""}`);
+  await recordWrite(ctx, "annotate", res, { items: items.length, annotated, labeled, cleared, missing: missing.length }, `Figma：标了 ${annotated + labeled} 个问题${cleared ? `，清掉 ${cleared} 个旧标注` : ""}`);
   return [
     cleared ? `清掉了 omem 以前标的 ${cleared} 处。` : "",
     items.length ? `标了 ${annotated + labeled} 个问题${annotated ? `（${annotated} 个用 Figma 的标注` : "（"}${labeled ? `${annotated ? "，" : ""}${labeled} 个画成“omem 标注”分组里的编号标签` : ""}）。` : "",
@@ -177,7 +177,7 @@ export async function canvasAnnotate(ctx: ToolContext, a: z.infer<typeof annotat
 export async function canvasFromProto(ctx: ToolContext, a: z.infer<typeof fromProtoArgs>, spaceId: string): Promise<string> {
   const { resolveBaseline, findNode } = await import("../compare-check.ts");
   const { scopeFor } = await import("../../../core/users.ts");
-  const scope = scopeFor(ctx.app, who(ctx), ctx.spaces);
+  const scope = await scopeFor(ctx.app, who(ctx), ctx.spaces);
   const ref = a.proto.trim();
   const base = await resolveBaseline(ctx.app, { userId: who(ctx), runId: ctx.runId, spaceId, canRead: (s) => !scope || scope.includes(s) }, /^prb/.test(ref) ? ref : ref.startsWith("proto:") ? ref : `proto:${ref}`);
   if (base.key.startsWith("figma:")) throw new HttpError(400, "给原型的场景（proto:…）或页面快照（prb…），不是 Figma 节点");
@@ -193,7 +193,7 @@ export async function canvasFromProto(ctx: ToolContext, a: z.infer<typeof fromPr
   let spec = null;
   const notes: string[] = [];
   try {
-    const name = specNameFor(ctx.app, spaceId, pageWhere(probe.url, probe.viewport?.[0]))?.name;
+    const name = (await specNameFor(ctx.app, spaceId, pageWhere(probe.url, probe.viewport?.[0])))?.name;
     spec = name ? loadSpecNamed(ctx.app, name) : null;
   } catch (e) {
     if (!(e instanceof SpecError)) throw e;

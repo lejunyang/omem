@@ -26,23 +26,23 @@ type Source = NonNullable<QueryRequest["managed"]>;
 const busy = new Set<string>();
 
 export async function readManaged(app: App, request: QueryRequest, source: Source, params: Record<string, string>,
-  check: () => void, expected?: Query["identity"]) {
-  const owner = hostAccount(app).userId;
+  check: () => unknown, expected?: Query["identity"]) {
+  const owner = (await hostAccount(app)).userId;
   const { profile, probe, field: labelPath } = source;
   const login = () => new LoginRequired("请共享人在远程页用「" + profile + "」重新登录，核对账号和身份接口后再试");
-  const locate = () => {
-    check();
-    if (process.platform !== "linux" || hostAccount(app).userId !== owner || request.browserId !== "managed:" + profile)
+  const locate = async () => {
+    await check();
+    if (process.platform !== "linux" || (await hostAccount(app)).userId !== owner || request.browserId !== "managed:" + profile)
       throw new HttpError(403, "受管资料不匹配");
     const info = lenderProfile(app, owner, profile);
     if (!info || info.name !== profile || readMeta(info.dir).expiresAt || lendOfDir(info.dir)) throw login();
     const stat = statSync(info.dir);
     return { dir: info.dir, stamp: [stat.dev, stat.ino, stat.birthtimeMs].join("-") };
   };
-  const { dir, stamp } = locate();
+  const { dir, stamp } = await locate();
   const digest = createHash("sha256").update(JSON.stringify([profile, probe, labelPath, stamp])).digest("hex");
-  const current = () => {
-    const now = locate();
+  const current = async () => {
+    const now = await locate();
     if (now.dir !== dir || now.stamp !== stamp) throw login();
   };
   if (expected && (expected.profile !== profile || expected.probe !== digest)) throw login();
@@ -52,19 +52,19 @@ export async function readManaged(app: App, request: QueryRequest, source: Sourc
   let mcp: AadMcp | undefined;
   let tab: Awaited<ReturnType<typeof queryTab>> | undefined;
   try {
-    current();
+    await current();
     let port = await alivePort(dir);
     if (!port) {
       if (await clearStaleLock(dir)) throw new HttpError(409, "这份资料正由其他浏览器使用，请稍后重试");
-      current();
+      await current();
       mcp = new AadMcp(["--allow-input"]);
       await mcp.start().catch(() => { throw new HttpError(409, "受管浏览器未能启动"); });
-      current();
+      await current();
       const opened = await mcp.call("browser_open", { profile_dir: dir, browser: "chrome", headless: true }, 30_000)
         .catch(() => { throw new HttpError(409, "受管资料暂时无法打开，请共享人在远程页核对"); });
       port = Number(opened.port);
     }
-    current();
+    await current();
     tab = await queryTab(dir, port);
     const inspect = async () => {
       const body = await tab!.read(request.origin + probe, current);
@@ -80,7 +80,7 @@ export async function readManaged(app: App, request: QueryRequest, source: Sourc
     url.search = new URLSearchParams(params).toString();
     const body = await tab.read(url.href, current);
     if (await inspect() !== label) throw login();
-    current();
+    await current();
     return { body, identity: { profile, label, probe: digest, name: "受管资料 · " + profile } };
   } catch (e) {
     if (e instanceof HttpError) throw e;

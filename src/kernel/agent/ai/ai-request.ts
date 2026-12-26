@@ -1,3 +1,4 @@
+import { dbLater } from "../../../core/db.ts";
 import type { TokenCounts } from "../types.ts";
 import { classifyError, isMinuteRateLimit, isTokenMinuteLimit } from "./ai-errors.ts";
 import { AI_MINUTE, aiPriority, aiRateLimit } from "./ai-rate-limit.ts";
@@ -35,10 +36,10 @@ export async function requestWithAiLimit<T = never>(
   options: { signal?: AbortSignal; deadline?: number; retryUntil?: number; onWait?: (ms: number) => void; priority?: number },
   send: () => Promise<Response>,
   onRetry?: (errorText: string, waitMs: number) => void,
-  checkPause?: () => T | null,
+  checkPause?: () => T | null | Promise<T | null>,
 ): Promise<Result | T> {
   const { retryUntil, ...rest } = options;
-  const paused = checkPause?.();
+  const paused = await checkPause?.();
   if (paused) return paused;
   if (typeof provider === "string") return { response: await send() };
   const queue = aiRateLimit(app, provider, model);
@@ -50,7 +51,7 @@ export async function requestWithAiLimit<T = never>(
     try {
       wait.signal.throwIfAborted();
       // Another model on the key may have spent its allowance while this one waited.
-      const paused = checkPause?.();
+      const paused = await checkPause?.();
       if (paused) {
         settle(0);
         return paused;
@@ -171,19 +172,19 @@ export async function requestModelText(
     if (!wait.signal?.aborted) return startHttpSend(app, target, start => { at = start; return send(); });
     return send();
   };
-  const retry = (text: string) => {
+  const retry = async (text: string) => {
     const sent = at!;
     at = undefined;
     const usage = new TokenUsage();
     usage.read(json(text, undefined));
-    recordModelSend(app, { ...target, at: sent }, "refused", usage.measured());
+    await recordModelSend(app, { ...target, at: sent }, "refused", usage.measured());
   };
   let outcome: "ok" | "refused" | "failed" = "failed";
   const usage = new TokenUsage();
   try {
-    if (!trial && endedKeyPauses(app, target.provider, model).length) first = await goFirst(app, target.provider, model, wait);
-    const result = await requestWithAiLimit(app, provider, model, estimate, wait, attempt, retry, trial ? undefined : () => {
-      const paused = keyPaused(app, target.provider, model);
+    if (!trial && (await endedKeyPauses(app, target.provider, model)).length) first = await goFirst(app, target.provider, model, wait);
+    const result = await requestWithAiLimit(app, provider, model, estimate, wait, attempt, (a) => dbLater(() => retry(a)), trial ? undefined : async () => {
+      const paused = await keyPaused(app, target.provider, model);
       return paused && { paused };
     });
     if ("paused" in result) {
@@ -192,7 +193,7 @@ export async function requestModelText(
       const response = Response.json(payload, { status: reason === "auth" ? 401 : 429 });
       const refused = { response, text: await response.text(), payload, parseError: undefined, minuteRetriesExhausted: undefined };
       if (site === "decision") return { ...refused, pausedUntil: until };
-      recordModelSend(app, { ...target, at: Date.now() }, "refused");
+      await recordModelSend(app, { ...target, at: Date.now() }, "refused");
       return refused;
     }
     const { response, errorText, settle, minuteRetriesExhausted } = result;
@@ -203,13 +204,13 @@ export async function requestModelText(
     if (response.ok) {
       if (settle) usage.apply(settle);
       outcome = "ok";
-      first?.done(true);
+      await first?.done(true);
     } else {
       const kind = classifyError(typeof provider === "string" ? provider : provider.kind, response.status, text).kind;
       if (kind === "daily" || kind === "quota" || kind === "auth") {
         // A decision marks its own (decision.ts pauseAfter), but those waiting on this one look right after it.
-        if (site === "oneoff" || first) markKeyPaused(app, target.provider, model, kind);
-      } else if (response.status < 500) first?.done(true);
+        if (site === "oneoff" || first) await markKeyPaused(app, target.provider, model, kind);
+      } else if (response.status < 500) await first?.done(true);
       if (kind === "rate" || kind === "daily" || kind === "quota") outcome = "refused";
     }
     return { response, text, payload, parseError, minuteRetriesExhausted };
@@ -219,8 +220,8 @@ export async function requestModelText(
     const response = new Response(e.message, { status: 429 });
     return { response, text: e.message, payload: undefined, parseError: undefined, minuteRetriesExhausted: undefined };
   } finally {
-    first?.done(false);
-    if (at !== undefined) recordModelSend(app, { ...target, at }, outcome, usage.measured());
+    await first?.done(false);
+    if (at !== undefined) await recordModelSend(app, { ...target, at }, outcome, usage.measured());
   }
 }
 

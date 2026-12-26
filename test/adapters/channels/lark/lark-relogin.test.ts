@@ -12,7 +12,7 @@ afterEach(() => {
 });
 
 it("asks the owner to log in again, once, when lark-cli has no login left, and finishes the login itself", async () => {
-  const app = testApp();
+  const app = await testApp();
   const calls: string[][] = [];
   let confirm!: () => void;
   const confirmed = new Promise<void>((ok) => { confirm = ok; });
@@ -34,19 +34,19 @@ it("asks the owner to log in again, once, when lark-cli has no login left, and f
   const logins = calls.filter((c) => c[0] === "auth" && c.includes("--no-wait"));
   expect(logins).toHaveLength(1);
   expect(logins[0]).toEqual(expect.arrayContaining(["--domain"]));
-  const asked = all<{ title: string; body: string }>(app.db, "select title, body from notifications");
+  const asked = await all<{ title: string; body: string }>(app.db, "select title, body from notifications");
   expect(asked).toHaveLength(1);
   expect(asked[0].body).toContain("https://tenant.larkoffice.com/auth?code=X");
   // The confirmed login is claimed with the device code (an agent's own login once left this out).
   expect(calls.some((c) => c.includes("--device-code") && c.includes("dc1"))).toBe(true);
   confirm();
   await new Promise((r) => setTimeout(r, 20));
-  expect(all<{ title: string }>(app.db, "select title from notifications").map((n) => n.title)).toContain("飞书授权已完成");
+  expect((await all<{ title: string }>(app.db, "select title from notifications")).map((n) => n.title)).toContain("飞书授权已完成");
   app.db.close();
 });
 
 it("sends a new link when a run needs the login and the last link expired unconfirmed; capture alone waits", async () => {
-  const app = testApp();
+  const app = await testApp();
   app.config.notify.quietStart = 0; app.config.notify.quietEnd = 0;
   const calls: string[][] = [];
   let n = 0;
@@ -62,7 +62,7 @@ it("sends a new link when a run needs the login and the last link expired unconf
   const logins = () => calls.filter((c) => c[0] === "auth" && c.includes("--no-wait")).length;
   expect(logins()).toBe(1);
   // The owner was away: the link expired. Forty minutes later a rule's run needs the login.
-  run(app.db, "update kv set value = ? where key = 'lark_relogin_asked_at'", String(Date.now() - 40 * 60_000));
+  await run(app.db, "update kv set value = ? where key = 'lark_relogin_asked_at'", String(Date.now() - 40 * 60_000));
   await expect(larkCli(["im", "+chat-list"])).rejects.toThrow(/没有确认/);
   expect(logins()).toBe(1);
   await expect(asLarkUser(app, "owner", () => larkCli(["im", "+messages-mget"]))).rejects.toThrow(/已把重新登录的授权链接发给本人/);

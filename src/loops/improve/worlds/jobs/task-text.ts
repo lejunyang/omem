@@ -12,13 +12,13 @@ export type Task = Pick<Run, "title" | "spaceId" | "input"> & { kind: RunKind; u
 export type Texts = { system: string | null; message: string };
 
 /** The first thing a run told an agent, as the prompt log kept it; null when it said nothing or the text is gone. */
-export function firstPrompt(app: App, runId: string): Texts | null {
-  const seq = one<{ seq: number }>(app.db, "select seq from run_events where run_id = ? and type = 'prompt' order by seq limit 1", runId)?.seq;
-  const kept = seq === undefined ? null : promptOfEvent(app, runId, seq);
+export async function firstPrompt(app: App, runId: string): Promise<Texts | null> {
+  const seq = (await one<{ seq: number }>(app.db, "select seq from run_events where run_id = ? and type = 'prompt' order by seq limit 1", runId))?.seq;
+  const kept = seq === undefined ? null : await promptOfEvent(app, runId, seq);
   return kept?.message ? { system: kept.system, message: kept.message } : null;
 }
 
-export const taskOf = (app: App, { kind, title, spaceId, input, id }: Run): Task => ({ kind, title, spaceId, input, userId: runUser(app, id) });
+export const taskOf = async (app: App, { kind, title, spaceId, input, id }: Run): Promise<Task> => ({ kind, title, spaceId, input, userId: await runUser(app, id) });
 
 /** Every backend keeps its name and model, which the choice of AI goes by, and starts an agent that says nothing. */
 function silence({ config }: App) {
@@ -32,7 +32,7 @@ function silence({ config }: App) {
 /** Starts a run again and stops it once it has told an agent its first task; nobody answers it. */
 export async function taskText({ app, signal }: World, task: Task): Promise<{ run: string; texts: Texts }> {
   silence(app);
-  const run = createRun(app, { ...task, userId: task.userId });
+  const run = await createRun(app, { ...task, userId: task.userId });
   await new Promise<void>((ok, fail) => {
     const listen = (e: AppEvent) => {
       if (e.type === "run-event" && e.runId === run.id && e.event.type === "prompt") ok();
@@ -42,10 +42,10 @@ export async function taskText({ app, signal }: World, task: Task): Promise<{ ru
     app.events.on("event", listen);
     signal.addEventListener("abort", () => fail(signal.reason), { once: true });
   });
-  cancelRun(app, run.id);
-  const texts = firstPrompt(app, run.id);
+  await cancelRun(app, run.id);
+  const texts = await firstPrompt(app, run.id);
   if (!texts) {
-    const { error, output } = getRun(app, run.id);
+    const { error, output } = await getRun(app, run.id);
     throw new Error(`「${task.title}」没有走到给 AI 发任务那一步：${error ?? output.summary ?? "没有留下原文"}`);
   }
   return { run: run.id, texts };

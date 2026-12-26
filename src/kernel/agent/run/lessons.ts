@@ -1,3 +1,4 @@
+import { seqMap } from "../../../core/seq.ts";
 import { loadRole } from "../load-role.ts";
 import { spacesWithCapability } from "../../identity/capabilities.ts";
 import type { App } from "../../../core/app.ts";
@@ -28,16 +29,16 @@ export const ownNames = (r: { role: string; spec?: { name: string } | null; chec
   r.spec ? [r.spec.name] : r.checks?.length ? [...r.checks] : [r.role];
 
 /** `own`: whose own memories count besides the shared ones (`ownNames`). */
-function lessonRows(app: App, spaceId: string, userId: string, own: readonly string[], vectors = false, view?: RunView) {
+async function lessonRows(app: App, spaceId: string, userId: string, own: readonly string[], vectors = false, view?: RunView) {
   // With review on, only memories the reviewer (or the owner) accepted are handed to every run:
   // a bad lesson repeated in every prompt costs more than a missing one.
   const vetted = app.config.memory.review.enabled ? "and (created_by = 'user' or review_verdict = 'keep')" : "";
   // A replay arm: the lessons as they stood at the question's time, minus what its variant leaves out.
   const w = memoryWhere(view, "memories");
-  const allowed = spacesWithCapability(app, userId, "memories.view");
-  const readable = privateFilter(app, userId, "memories");
+  const allowed = await spacesWithCapability(app, userId, "memories.view");
+  const readable = await privateFilter(app, userId, "memories");
   const mine = `agent in (${own.map(() => "?").join(",")})`;
-  return all<Lesson>(
+  return (await all<Lesson>(
     app.db,
     // A profile's own experience goes with it whatever space it runs in (an investigator learns from
     // the on-call groups of one project space and is called from the personal space).
@@ -53,7 +54,7 @@ function lessonRows(app: App, spaceId: string, userId: string, own: readonly str
     spaceId,
     ...own,
     ...readable.params,
-  ).map((r) => ({ ...r, content: asOfContent(view, r.content) }));
+  )).map((r) => ({ ...r, content: asOfContent(view, r.content) }));
 }
 
 /**
@@ -100,16 +101,16 @@ export const ABOUT_CHARS = 2000;
  */
 const ASKED_CHARS = 200;
 
-function lessonSet(app: App, rows: Lesson[], own: readonly string[], left: number, canRecall: boolean, userId: string, view?: RunView): LessonSet {
+async function lessonSet(app: App, rows: Lesson[], own: readonly string[], left: number, canRecall: boolean, userId: string, view?: RunView): Promise<LessonSet> {
   const folders: string[] = [];
   if (left > 0 && canRecall) {
-    const allowed = spacesWithCapability(app, userId, "memories.view");
-    for (const name of own) folders.push(ownFolderNote(app, name, 12, allowed));
+    const allowed = await spacesWithCapability(app, userId, "memories.view");
+    for (const name of own) folders.push(await ownFolderNote(app, name, 12, allowed));
   }
   const where = folders.filter(Boolean).join("\n");
   const note = where ? `你自己的经验还有 ${left} 条没列在这里，按目录放着；做到相关的事时用 recall(folder="目录", query="关键词") 查：\n${where}` : "";
   // The citations of what is told read as they are now (sources/cite-anchors.ts); a replay arm's as they stood then.
-  const told = view ? rows : rows.map((r) => ({ ...r, content: citeText(app, `mem:${r.id}`, r.content, { footer: false }) }));
+  const told = view ? rows : await seqMap(rows, async (r) => ({ ...r, content: await citeText(app, `mem:${r.id}`, r.content, { footer: false }) }));
   return { text: lessonLines(told, own), recallNote: note, ids: rows.map((r) => r.id) };
 }
 
@@ -118,8 +119,8 @@ function lessonSet(app: App, rows: Lesson[], own: readonly string[], left: numbe
  * experience while it is small. Shared experience and whatever did not fit reach a turn through
  * passive recall (sessions.ts), which is told these ids so it does not repeat them.
  */
-export function standingLessons(app: App, spaceId: string, userId: string, own: readonly string[], canRecall: boolean): LessonSet {
-  const rows = lessonRows(app, spaceId, userId, own);
+export async function standingLessons(app: App, spaceId: string, userId: string, own: readonly string[], canRecall: boolean): Promise<LessonSet> {
+  const rows = await lessonRows(app, spaceId, userId, own);
   const prefs = rows.filter((r) => r.kind === "preference").slice(0, STANDING_PREFS);
   const exp = rows.filter((r) => r.kind === "experience" && r.agent);
   const shown = own.flatMap((n) => exp.filter((r) => r.agent === n).slice(0, OWN_TOLD));
@@ -137,7 +138,7 @@ const IDLE_WAIT_MS = 10_000;
  * A session of several review checks is told as much of each one's own as that check would be alone.
  */
 async function taskLessons(app: App, spaceId: string, userId: string, own: readonly string[], description: string, task: string, canRecall: boolean, view?: RunView): Promise<LessonSet> {
-  const rows = lessonRows(app, spaceId, userId, own, true, view);
+  const rows = await lessonRows(app, spaceId, userId, own, true, view);
   const mine = rows.filter((r) => r.agent);
   const exp = mine.filter((r) => r.kind === "experience");
   const shared = rows.filter((r) => !r.agent);

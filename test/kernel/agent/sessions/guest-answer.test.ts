@@ -13,10 +13,10 @@ type Call = runner.RoleRunInput & { spec: AgentSpec; end: (text: string, more?: 
 let app: App, calls: Call[], ctx: RunContext, events: { type: string; data: any }[], stop: AbortController;
 const MINUTE = 60_000;
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: new Date("2026-12-01T02:00:00Z") });
-  app = testApp();
-  createSpace(app, { id: "team", name: "项目 A", kind: "project" });
+  app = await testApp();
+  await createSpace(app, { id: "team", name: "项目 A", kind: "project" });
   calls = [];
   events = [];
   stop = new AbortController();
@@ -29,11 +29,11 @@ beforeEach(() => {
 afterEach(async () => { stop.abort(); vi.restoreAllMocks(); vi.useRealTimers(); app.db.close(); await new Promise<void>(r => setImmediate(r)); });
 
 const flush = async (ms = 0) => { await vi.advanceTimersByTimeAsync(ms); };
-function ask(lookup?: object, onFacts = vi.fn()) {
+async function ask(lookup?: object, onFacts = vi.fn()) {
   saveAgentSpec(app, { name: "duty", description: "答疑助手", prompt: "回答值班问题。", tools: ["search", "run_protected_command"], space: "team",
     guest: { minutes: 10, ...(lookup ? { lookup } : {}) } as never }, "user");
-  const { id } = createRun(app, { kind: "guest", userId: "owner", spaceId: "team", title: "问题", input: {} });
-  ctx = { app, run: getRun(app, id), signal: stop.signal, event: (type, data) => void events.push({ type, data }), output: () => {} };
+  const { id } = await createRun(app, { kind: "guest", userId: "owner", spaceId: "team", title: "问题", input: {} });
+  ctx = { app, run: await getRun(app, id), signal: stop.signal, event: (type, data) => void events.push({ type, data }), output: () => {} };
   const spec = requireGuestSpec(app, "duty");
   const done = answerGuest(ctx, { role: "guest", spec, spaceId: "team", runId: id, task: "导出失败，编号 1001", persistSession: true, onEvent: (e) => void events.push({ type: e.type, data: e }) }, onFacts);
   done.catch((e) => { events.push({ type: "failed", data: { text: String(e?.stack ?? e) } }); });
@@ -52,7 +52,7 @@ it("只发列成条的数据；没查到时解释的话不发出去", () => {
 });
 
 it("查数的和主的同时开始：查到的先交出去，再递给正在排查的那个，最后只发一条答复", async () => {
-  const { id, done, onFacts } = ask({ task: "按编号查配额和最近一次导出", minutes: 3 });
+  const { id, done, onFacts } = await ask({ task: "按编号查配额和最近一次导出", minutes: 3 });
   await flush();
   expect(events.filter(e => e.type === "failed")).toEqual([]);
   expect(calls).toHaveLength(2);
@@ -66,7 +66,7 @@ it("查数的和主的同时开始：查到的先交出去，再递给正在排�
   side.end("编号 1001：配额 0，12 月 1 日 9:58 导出失败");
   await flush();
   expect(onFacts).toHaveBeenCalledExactlyOnceWith("编号 1001：配额 0，12 月 1 日 9:58 导出失败");
-  expect(takeSteering(app, id)).toContain("配额 0");
+  expect(await takeSteering(app, id)).toContain("配额 0");
   main.end("配额用完了，找小王加。");
   expect(await done).toMatchObject({ answer: "配额用完了，找小王加。", facts: expect.stringContaining("配额 0") });
   expect(events.filter(e => e.type === "failed")).toEqual([]);
@@ -76,7 +76,7 @@ it("查数的和主的同时开始：查到的先交出去，再递给正在排�
 it("答复先写好时，查到的数在同一个会话里对一遍：不影响就不改，有出入就用新的", async () => {
   for (const [next, answer] of [["不用改。", "可能是网络问题。"], ["配额用完了。", "配额用完了。"]]) {
     calls = [];
-    const { done, onFacts } = ask({ task: "查配额" });
+    const { done, onFacts } = await ask({ task: "查配额" });
     await flush();
     calls.find(c => !c.aside)!.end("可能是网络问题。");
     await flush();
@@ -91,7 +91,7 @@ it("答复先写好时，查到的数在同一个会话里对一遍：不影响�
 });
 
 it("答复写好了，查数的再等一分钟就不等了", async () => {
-  const { done } = ask({ task: "查配额" });
+  const { done } = await ask({ task: "查配额" });
   await flush();
   calls.find(c => !c.aside)!.end("配额用完了。");
   await flush(MINUTE + 10);
@@ -100,13 +100,13 @@ it("答复写好了，查数的再等一分钟就不等了", async () => {
 });
 
 it("快到时间先提醒，到点就停下，在同一个会话里按已经查到的写", async () => {
-  const { id, done } = ask({ task: "查配额" });
+  const { id, done } = await ask({ task: "查配额" });
   await flush();
   calls.find(c => c.aside)!.end("配额 0");
   const main = calls.find(c => !c.aside)!;
   main.onEvent!({ type: "session", sessionId: "s-9", resumed: false });
   await flush(8 * MINUTE + 10);
-  expect(takeSteering(app, id)).toMatch(/配额 0[\s\S]*两分钟/);
+  expect(await takeSteering(app, id)).toMatch(/配额 0[\s\S]*两分钟/);
   await flush(2 * MINUTE);
   expect(main.signal!.aborted).toBe(true);
   expect(calls[2]).toMatchObject({ resumeSessionId: "s-9" });
@@ -116,16 +116,16 @@ it("快到时间先提醒，到点就停下，在同一个会话里按已经查�
 });
 
 it("查数的没查到或没查成都不发东西，主的照常答；主的失败时它也停", async () => {
-  const nothing = ask({ task: "查配额" });
+  const nothing = await ask({ task: "查配额" });
   await flush();
   calls.find(c => c.aside)!.end("没有查到。");
   await flush();
-  expect(takeSteering(app, nothing.id)).toContain("自己查");
+  expect(await takeSteering(app, nothing.id)).toContain("自己查");
   calls.find(c => !c.aside)!.end("要补编号。");
   expect(await nothing.done).toEqual(expect.not.objectContaining({ facts: expect.anything() }));
   expect(nothing.onFacts).not.toHaveBeenCalled();
   calls = [];
-  const broken = ask({ task: "查配额" });
+  const broken = await ask({ task: "查配额" });
   await flush();
   calls.find(c => c.aside)!.fail("没有额度");
   await flush();
@@ -133,7 +133,7 @@ it("查数的没查到或没查成都不发东西，主的照常答；主的失�
   calls.find(c => !c.aside)!.end("要补编号。");
   expect((await broken.done).answer).toBe("要补编号。");
   calls = [];
-  const failed = ask({ task: "查配额" });
+  const failed = await ask({ task: "查配额" });
   await flush();
   calls.find(c => !c.aside)!.fail("后端坏了");
   await expect(failed.done).rejects.toThrow("后端坏了");
@@ -141,7 +141,7 @@ it("查数的没查到或没查成都不发东西，主的照常答；主的失�
 });
 
 it("没设小助手的档案只有主的一个", async () => {
-  const { done } = ask();
+  const { done } = await ask();
   await flush();
   expect(calls).toHaveLength(1);
   expect(calls[0].task).toBe("导出失败，编号 1001");

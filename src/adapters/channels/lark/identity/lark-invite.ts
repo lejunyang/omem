@@ -1,5 +1,6 @@
+import { seqFilter, seqMap } from "../../../../core/seq.ts";
 import type { App } from "../../../../core/app.ts";
-import { all, one, run, withinTx } from "../../../../core/db.ts";
+import { all, one, run, withinTx, dbTurn } from "../../../../core/db.ts";
 import { HttpError } from "../../../../core/util.ts";
 import { OWNER, userName } from "../../../../core/users.ts";
 import { audit } from "../../../../kernel/identity/permissions.ts";
@@ -35,8 +36,8 @@ const BOTS_PER_CALL = 5;
 const KNOWN_BOTS = "lark_known_bots";
 
 /** Bots seen in some group of the owner's: app_id → name. */
-export function knownBots(app: App): Record<string, string> {
-  const v = one<{ value: string }>(app.db, "select value from kv where key = ?", KNOWN_BOTS)?.value;
+export async function knownBots(app: App): Promise<Record<string, string>> {
+  const v = (await one<{ value: string }>(app.db, "select value from kv where key = ?", KNOWN_BOTS))?.value;
   try {
     return v ? (JSON.parse(v) as Record<string, string>) : {};
   } catch {
@@ -45,28 +46,28 @@ export function knownBots(app: App): Record<string, string> {
 }
 
 /** Remember the names of bots in a group's member list (rules/engine.ts `chatBots`). */
-export function rememberBots(app: App, bots: { appId?: string; name: string }[]) {
+export async function rememberBots(app: App, bots: { appId?: string; name: string }[]) {
   const seen = bots.filter((b): b is BotInvitee => !!b.appId?.startsWith("cli_") && !!b.name.trim());
   if (!seen.length) return;
-  withinTx(app.db, () => {
-    const known = knownBots(app);
+  await withinTx(app.db, async () => {
+    const known = await knownBots(app);
     let changed = false;
     for (const b of seen)
       if (known[b.appId] !== b.name) {
         known[b.appId] = b.name;
         changed = true;
       }
-    if (changed) run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", KNOWN_BOTS, JSON.stringify(known));
+    if (changed) await run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", KNOWN_BOTS, JSON.stringify(known));
   });
 }
 
 /** omem's own bots: the main one (`self`) and `lark.bots`, with the names they told us. */
-function ownBots(app: App): (BotInvitee & { ref: string })[] {
-  const name = (key: string, dflt: string) => one<{ value: string }>(app.db, "select value from kv where key = ?", key)?.value ?? dflt;
+async function ownBots(app: App): Promise<(BotInvitee & { ref: string })[]> {
+  const name = async (key: string, dflt: string) => (await one<{ value: string }>(app.db, "select value from kv where key = ?", key))?.value ?? dflt;
   const out: (BotInvitee & { ref: string })[] = [];
   const cfg = larkConfig(app);
-  if (cfg.appId) out.push({ ref: "self", appId: cfg.appId, name: name("lark_bot_name", "omem 的机器人") });
-  for (const b of cfg.bots) out.push({ ref: b.id, appId: b.appId, name: name(`lark_bot_name:${b.id}`, b.id) });
+  if (cfg.appId) out.push({ ref: "self", appId: cfg.appId, name: await name("lark_bot_name", "omem 的机器人") });
+  for (const b of cfg.bots) out.push({ ref: b.id, appId: b.appId, name: await name(`lark_bot_name:${b.id}`, b.id) });
   return out;
 }
 
@@ -97,7 +98,7 @@ async function resolvePerson(app: App, who: string, directory: "cli" | "main"): 
   if (!w) throw new Error("空的成员");
   type Row = { name: string; email: string | null; cli_open_id: string };
   if (w.startsWith("ou_")) {
-    const local = !memberApp && one<Row>(app.db, "select name, email, cli_open_id from lark_people where cli_open_id = ? and name != ''", w);
+    const local = !memberApp && await one<Row>(app.db, "select name, email, cli_open_id from lark_people where cli_open_id = ? and name != ''", w);
     if (local) return { openId: w, name: local.name, email: local.email };
     let users: CliUser[] = [];
     try {
@@ -107,13 +108,13 @@ async function resolvePerson(app: App, who: string, directory: "cli" | "main"): 
     }
     const u = users.find((x) => x.open_id === w);
     if (!u || !nameOf(u)) throw new Error(`“${w}”取不到名字：卡片上要让本人认出是谁。确认这是本人身份（lark-cli）下的 open_id，或改用邮箱`);
-    if (!memberApp) rememberPerson(app, { cliOpenId: w, name: nameOf(u), email: emailOf(u) });
+    if (!memberApp) await rememberPerson(app, { cliOpenId: w, name: nameOf(u), email: emailOf(u) });
     return { openId: w, name: nameOf(u), email: emailOf(u) };
   }
   const email = w.includes("@");
   const rows = memberApp ? [] : email
-    ? all<Row>(app.db, "select name, email, cli_open_id from lark_people where lower(email) = lower(?) and cli_open_id is not null and name != ''", w)
-    : all<Row>(app.db, "select name, email, cli_open_id from lark_people where name = ? and cli_open_id is not null", w);
+    ? await all<Row>(app.db, "select name, email, cli_open_id from lark_people where lower(email) = lower(?) and cli_open_id is not null and name != ''", w)
+    : await all<Row>(app.db, "select name, email, cli_open_id from lark_people where name = ? and cli_open_id is not null", w);
   const ids = [...new Set(rows.map((r) => r.cli_open_id))];
   if (ids.length === 1) return { openId: rows[0].cli_open_id, name: rows[0].name, email: rows[0].email };
   let users: CliUser[];
@@ -126,7 +127,7 @@ async function resolvePerson(app: App, who: string, directory: "cli" | "main"): 
   const unique = [...new Map(hits.map((u) => [u.open_id!, u])).values()];
   if (unique.length === 1) {
     const u = unique[0];
-    if (!memberApp) rememberPerson(app, { cliOpenId: u.open_id, name: nameOf(u) || w, email: emailOf(u) });
+    if (!memberApp) await rememberPerson(app, { cliOpenId: u.open_id, name: nameOf(u) || w, email: emailOf(u) });
     return { openId: u.open_id!, name: nameOf(u) || w, email: emailOf(u) };
   }
   if (unique.length > 1) throw new Error(`“${w}”有 ${unique.length} 个人：${candidates(unique)}。用 open_id 或邮箱指明是哪一位，不要猜`);
@@ -134,9 +135,9 @@ async function resolvePerson(app: App, who: string, directory: "cli" | "main"): 
 }
 
 /** A bot by `self`, an id in `lark.bots`, an app_id or a name. */
-function resolveBot(app: App, ref: string, seen: Record<string, string>): BotInvitee {
+async function resolveBot(app: App, ref: string, seen: Record<string, string>): Promise<BotInvitee> {
   const w = ref.trim();
-  const own = ownBots(app);
+  const own = await ownBots(app);
   const mine = own.find((b) => b.ref === w || b.appId === w);
   if (mine) return { appId: mine.appId, name: mine.name };
   if (w === "self") throw new Error("没有配置 omem 的飞书机器人（lark.appId）");
@@ -190,10 +191,10 @@ export async function resolveInvites(app: App, invites: InviteSpec[], botsSeenIn
       if (!bots) problems.push(`bots_seen_in：读不到群 ${id} 的机器人列表（本人要在群里）`);
     }
   }
-  const seen = knownBots(app);
+  const seen = await knownBots(app);
   const people = new Map<string, Promise<Invitee | Error>>();
   const person = (w: string) => {
-    if (!people.has(w)) people.set(w, resolvePerson(app, w, "cli").catch((e: Error) => e));
+    if (!people.has(w)) people.set(w, dbTurn(() => resolvePerson(app, w, "cli")).catch((e: Error) => e));
     return people.get(w)!;
   };
   const out: ResolvedInvite[] = [];
@@ -213,7 +214,7 @@ export async function resolveInvites(app: App, invites: InviteSpec[], botsSeenIn
     const bs: BotInvitee[] = [];
     for (const w of inv.bots ?? []) {
       try {
-        const b = resolveBot(app, w, seen);
+        const b = await resolveBot(app, w, seen);
         if (!bs.some((x) => x.appId === b.appId)) bs.push(b);
       } catch (e) {
         problems.push(`群「${chatName}」：${(e as Error).message}`);
@@ -241,8 +242,8 @@ export async function addChatMembers(chatId: string, kind: "open_id" | "user_id"
 export type InviteOutcome = { chatId: string; chatName: string; added: string[]; byBot: string[]; invalid: string[]; notExisted: string[]; pending: string[]; left: string[]; leftOpenIds: string[]; error?: string; /** Whose Feishu identity added the rest: absent for the owner. */ as?: string };
 
 /** A person's id for omem's bot: its own open_id for the main bot, else the tenant-wide user_id. */
-function botIdOf(app: App, bot: string, openId: string): { type: "open_id" | "user_id"; id: string } | null {
-  const row = one<{ bot_open_id: string | null; user_id: string | null }>(app.db, "select bot_open_id, user_id from lark_people where cli_open_id = ?", openId);
+async function botIdOf(app: App, bot: string, openId: string): Promise<{ type: "open_id" | "user_id"; id: string } | null> {
+  const row = await one<{ bot_open_id: string | null; user_id: string | null }>(app.db, "select bot_open_id, user_id from lark_people where cli_open_id = ?", openId);
   if (bot === "main" && row?.bot_open_id) return { type: "open_id", id: row.bot_open_id };
   return row?.user_id ? { type: "user_id", id: row.user_id } : null;
 }
@@ -257,7 +258,7 @@ async function addPeopleAsBot(app: App, bot: string, chatId: string, people: Inv
   for (const type of ["open_id", "user_id"] as const) {
     const ids = new Map<string, string>();
     for (const p of people) {
-      const b = botIdOf(app, bot, p.openId);
+      const b = await botIdOf(app, bot, p.openId);
       if (b?.type === type) ids.set(b.id, p.openId);
     }
     for (let i = 0; i < ids.size; i += PEOPLE_PER_CALL) {
@@ -294,7 +295,7 @@ export async function runInvites(app: App, resolved: ResolvedInvite[], opts: { r
   const outcomes: InviteOutcome[] = [];
   for (const r of resolved) {
     const label = new Map<string, string>([...r.people.map((p) => [p.openId, p.email ? `${p.name}（${p.email}）` : p.name] as const), ...r.bots.map((b) => [b.appId, `机器人 ${b.name}`] as const)]);
-    const o: InviteOutcome = { chatId: r.chatId, chatName: r.chatName, added: [], byBot: [], invalid: [], notExisted: [], pending: [], left: [], leftOpenIds: [], ...(opts.as && opts.as !== OWNER && { as: userName(app, opts.as) }) };
+    const o: InviteOutcome = { chatId: r.chatId, chatName: r.chatName, added: [], byBot: [], invalid: [], notExisted: [], pending: [], left: [], leftOpenIds: [], ...(opts.as && opts.as !== OWNER && { as: await userName(app, opts.as) }) };
     let people = r.people;
     if (opts.bot !== null && people.length && larkConfig(app).appId) {
       const viaBot = await addPeopleAsBot(app, opts.bot ?? "main", r.chatId, people);
@@ -324,7 +325,7 @@ export async function runInvites(app: App, resolved: ResolvedInvite[], opts: { r
     if (errors.length) o.error = errors.join("；");
     if (r.bots.length) (await import("./forward-group.ts")).forgetChatBots(r.chatId);
     const named = (ids: string[]) => ids.map((id) => label.get(id) ?? id);
-    audit(app, opts.as ?? OWNER, "lark.invite", r.chatId, {
+    await audit(app, opts.as ?? OWNER, "lark.invite", r.chatId, {
       runId: opts.runId ?? null,
       ...(opts.as && opts.as !== OWNER && { as: opts.as }),
       approved: !!opts.approved,
@@ -382,8 +383,8 @@ type BotIds = { userId?: string; openId?: string };
 export type ResolvedNewChat = { name: string; description: string; people: (Invitee & { ids: BotIds })[]; bots: BotInvitee[]; owner: BotIds & { name: string } };
 export type NewChatOutcome = { chatId: string; name: string; owner: string; added: string[]; failed: string[]; bots: string[] };
 
-function botIdsOf(app: App, bot: string, cliOpenId: string): BotIds {
-  const row = one<{ bot_open_id: string | null; user_id: string | null }>(app.db, "select bot_open_id, user_id from lark_people where cli_open_id = ?", cliOpenId);
+async function botIdsOf(app: App, bot: string, cliOpenId: string): Promise<BotIds> {
+  const row = await one<{ bot_open_id: string | null; user_id: string | null }>(app.db, "select bot_open_id, user_id from lark_people where cli_open_id = ?", cliOpenId);
   return { ...(row?.user_id && { userId: row.user_id }), ...(bot === "main" && row?.bot_open_id && { openId: row.bot_open_id }) };
 }
 
@@ -395,10 +396,10 @@ async function requesterIds(app: App, bot: string, userId: string): Promise<BotI
   const { larkOwnerOpenId, larkClientFor } = await import("../messages/lark-send.ts");
   const { findUser } = await import("../../../../core/users.ts");
   const { larkOpenIdOf } = await import("./open-id.ts");
-  const own = userId === OWNER ? larkOwnerOpenId(app, bot) : bot === "main" ? larkOpenIdOf(app, userId) : undefined;
-  const mainOpenId = userId === OWNER ? larkConfig(app).ownerOpenId : larkOpenIdOf(app, userId);
-  let uid = mainOpenId ? one<{ user_id: string | null }>(app.db, "select user_id from lark_people where bot_open_id = ? and user_id is not null", mainOpenId)?.user_id : null;
-  const email = findUser(app, userId)?.email?.trim().toLowerCase();
+  const own = userId === OWNER ? larkOwnerOpenId(app, bot) : bot === "main" ? await larkOpenIdOf(app, userId) : undefined;
+  const mainOpenId = userId === OWNER ? larkConfig(app).ownerOpenId : await larkOpenIdOf(app, userId);
+  let uid = mainOpenId ? (await one<{ user_id: string | null }>(app.db, "select user_id from lark_people where bot_open_id = ? and user_id is not null", mainOpenId))?.user_id : null;
+  const email = (await findUser(app, userId))?.email?.trim().toLowerCase();
   if (!uid && email) {
     const { userIdsOf } = await import("./lark-identity.ts");
     uid = (await userIdsOf(app, larkClientFor(bot), [email]).catch(() => new Map<string, string>())).get(email) ?? null;
@@ -413,7 +414,7 @@ async function requesterIds(app: App, bot: string, userId: string): Promise<BotI
 export async function resolveNewChat(app: App, spec: NewChatSpec, requester: string, bot: string, directory: "cli" | "main"): Promise<ResolvedNewChat> {
   const memberApp = directory === "main";
   const problems: string[] = [];
-  const ownerName = requester === OWNER ? "本人" : userName(app, requester);
+  const ownerName = requester === OWNER ? "本人" : await userName(app, requester);
   const owner = await requesterIds(app, bot, requester).catch((): BotIds => ({}));
   if (!owner.userId && !owner.openId) problems.push(`${ownerName}在 omem 的机器人那边还没有飞书身份（没私聊过机器人，账号也没有查得到的邮箱），定不了群主：先私聊一次 omem 的机器人`);
   const found: Invitee[] = [];
@@ -425,12 +426,12 @@ export async function resolveNewChat(app: App, spec: NewChatSpec, requester: str
       problems.push((e as Error).message);
     }
   }
-  const seen = knownBots(app);
+  const seen = await knownBots(app);
   const bots: BotInvitee[] = [];
   const self = bot === "main" ? larkConfig(app).appId : larkConfig(app).bots.find((b) => b.id === bot)?.appId;
   for (const w of spec.bots ?? []) {
     try {
-      const b = resolveBot(app, w, seen);
+      const b = await resolveBot(app, w, seen);
       // The bot making the group is in it already.
       if (b.appId !== self && !bots.some((x) => x.appId === b.appId)) bots.push(b);
     } catch (e) {
@@ -439,28 +440,28 @@ export async function resolveNewChat(app: App, spec: NewChatSpec, requester: str
   }
   if (bots.length > BOTS_PER_CALL - 1) problems.push(`新群里最多再拉 ${BOTS_PER_CALL - 1} 个机器人（omem 的机器人自己占一个）`);
   // The bot names people by the tenant-wide user_id: by email for whoever it has not seen yet.
-  const missing = memberApp ? [] : found.filter(p => {
-    const ids = botIdsOf(app, bot, p.openId);
+  const missing = memberApp ? [] : await seqFilter(found, async p => {
+    const ids = await botIdsOf(app, bot, p.openId);
     return !ids.userId && !ids.openId && !p.email;
   });
   if (missing.length) {
     const keys = missing.map(p => p.openId);
     await learnCliPeople(app, keys);
-    const learned = peopleByCliIds(app, keys);
+    const learned = await peopleByCliIds(app, keys);
     for (const p of missing) p.email = learned.get(p.openId)?.email ?? null;
   }
-  const noId = memberApp ? [] : found.filter((p) => !botIdsOf(app, bot, p.openId).userId && p.email);
+  const noId = memberApp ? [] : await seqFilter(found, async (p) => !(await botIdsOf(app, bot, p.openId)).userId && p.email);
   if (noId.length) {
     const { larkClientFor } = await import("../messages/lark-send.ts");
     const { userIdsOf } = await import("./lark-identity.ts");
     const ids = await userIdsOf(app, larkClientFor(bot), noId.map((p) => p.email!.trim().toLowerCase())).catch(() => new Map<string, string>());
     for (const p of noId) {
       const id = ids.get(p.email!.trim().toLowerCase());
-      if (id) rememberPerson(app, { cliOpenId: p.openId, userId: id, email: p.email, name: p.name });
+      if (id) await rememberPerson(app, { cliOpenId: p.openId, userId: id, email: p.email, name: p.name });
     }
   }
   // The member's connected account is in the main app itself, never in the personal CLI's id space.
-  const people = found.map((p) => ({ ...p, ids: memberApp ? { openId: p.openId } : botIdsOf(app, bot, p.openId) }));
+  const people = await seqMap(found, async (p) => ({ ...p, ids: memberApp ? { openId: p.openId } : await botIdsOf(app, bot, p.openId) }));
   for (const p of people)
     if (!p.ids.userId && !p.ids.openId) problems.push(`${p.name}${p.email ? `（${p.email}）` : ""}：omem 的机器人查不到这个人（通讯录里没有邮箱，或机器人没有 contact:user.id:readonly 权限），拉不进新群`);
   if (problems.length) throw new HttpError(400, `有 ${problems.length} 处要改，改好后整个重新调用：\n${problems.map((p, i) => `${i + 1}. ${p}`).join("\n")}`);
@@ -508,7 +509,7 @@ export async function createChatAsBot(app: App, r: ResolvedNewChat, opts: { bot?
   const chatId = res?.data?.chat_id;
   if (res?.code || !chatId) {
     const why = `${res?.code ?? ""} ${res?.msg ?? ""}`.trim();
-    auditIt(r.name, { appId, error: why });
+    await auditIt(r.name, { appId, error: why });
     const scope = /99991672|99991679|permission|scope|权限/i.test(why) ? "。omem 的机器人缺建群的权限（im:chat:create）：在 omem setup → 渠道 → 飞书 更新机器人的权限，发布新版本后再试" : "";
     throw new HttpError(502, `建群失败（飞书：${why.slice(0, 200) || "没有返回群 id"}）${scope}`);
   }
@@ -535,7 +536,7 @@ export async function createChatAsBot(app: App, r: ResolvedNewChat, opts: { bot?
     bots: r.bots.map((b) => b.name),
   };
   (await import("./forward-group.ts")).forgetChatBots(chatId);
-  auditIt(chatId, { appId, result: { added: out.added, failed: out.failed } });
+  await auditIt(chatId, { appId, result: { added: out.added, failed: out.failed } });
   return out;
 }
 

@@ -1,3 +1,4 @@
+import { dbTurn, dbTurnAtFirstQuery } from "../../../core/db.ts";
 import { networkInterfaces } from "node:os";
 import { readFileSync } from "node:fs";
 import { isIP, connect } from "node:net";
@@ -9,7 +10,7 @@ import type { AgentProfile, NetworkPolicy } from "../../../core/config.ts";
 export class NetworkUnavailableError extends Error {
   constructor(message: string) { super(`网络条件不满足：${message}`); this.name = "NetworkUnavailableError"; }
 }
-type Attempt = { controller: AbortController; runId?: string | null; stop?: () => void };
+type Attempt = { controller: AbortController; runId?: string | null; stop?: () => unknown };
 type Entry = {
   policy: NetworkPolicy; signature: string; version: number;
   status: "unchecked" | "checking" | "ready" | "unavailable" | "recovering";
@@ -25,12 +26,12 @@ type Entry = {
 };
 type State = { entries: Map<string, Entry>; timer?: NodeJS.Timeout; ticking: boolean; closed: boolean };
 const states = new WeakMap<App, State>();
-export function stopNetworkPolicies(app: App) {
+export async function stopNetworkPolicies(app: App) {
   const s = states.get(app);
   if (!s) return;
   s.closed = true;
   clearInterval(s.timer);
-  for (const e of s.entries.values()) { e.probeAbort?.abort(); for (const a of e.active) { a.controller.abort(); a.stop?.(); } }
+  for (const e of s.entries.values()) { e.probeAbort?.abort(); for (const a of e.active) { a.controller.abort(); await a.stop?.(); } }
 }
 const fingerprint = () => JSON.stringify(Object.entries(networkInterfaces()).sort(([a], [b]) => a.localeCompare(b)).map(([name, addresses]) => [name, addresses?.map((a) => `${a.family}:${a.address}`).sort()]));
 /** Container, VM and overlay interfaces come and go without changing where traffic leaves. */
@@ -98,8 +99,8 @@ function readable(message: string) {
   const what = { ECONNREFUSED: "连接被拒绝", ECONNRESET: "连接被重置", ETIMEDOUT: "连接超时", ENOTFOUND: "域名解析失败", EAI_AGAIN: "域名暂时解析不了", EHOSTUNREACH: "主机不可达", ENETUNREACH: "网络不可达", ECONNABORTED: "连接中断" }[m[1]];
   return `出口检测失败：${what}${m[2] ? `（${m[2]}）` : ""}`;
 }
-function notify(app: App, e: Entry) { app.emit({ type: "network", policyId: e.policy.id }); }
-function block(app: App, e: Entry, reason: string) {
+async function notify(app: App, e: Entry) { await app.emit({ type: "network", policyId: e.policy.id }); }
+async function block(app: App, e: Entry, reason: string) {
   const changed = e.reason !== reason || e.status === "ready";
   if (changed) { e.version++; e.probeAbort?.abort(); }
   e.validUntil = 0;
@@ -111,19 +112,19 @@ function block(app: App, e: Entry, reason: string) {
   if (e.policy.onFailure === "stop-and-fallback") for (const a of e.active) {
     if (!a.controller.signal.aborted) {
       a.controller.abort(new NetworkUnavailableError(`${e.policy.name}：${reason}`));
-      a.stop?.();
+      await a.stop?.();
     }
   }
-  if (changed) notify(app, e);
+  if (changed) await notify(app, e);
 }
-function state(app: App): State {
+async function state(app: App): Promise<State> {
   let s = states.get(app);
   if (!s) {
     s = { entries: new Map(), ticking: false, closed: false };
     states.set(app, s);
-    app.events.once("close", () => {
-      stopNetworkPolicies(app);
-    });
+    app.events.once("close", () => dbTurnAtFirstQuery(async () => {
+      await stopNetworkPolicies(app);
+    }));
   }
   const policies = app.config.agents.networkPolicies ?? [];
   for (const p of policies) {
@@ -134,10 +135,10 @@ function state(app: App): State {
     // check fails; saving the form no longer stops it.
     if (old) { old.version++; old.probeAbort?.abort(); }
     s.entries.set(p.id, { policy: p, signature, version: 0, status: "unchecked", reason: null, localReason: null, validUntil: 0, retryAt: 0, recoverUntil: 0, successes: 0, active: old?.active ?? new Set(), interfaces: fingerprintFor(p), portStrikes: 0, probeStrikes: 0 });
-    if (old) notify(app, s.entries.get(p.id)!);
+    if (old) await notify(app, s.entries.get(p.id)!);
   }
   for (const [id, e] of s.entries) if (!policies.some((p) => p.id === id)) { e.version++; e.probeAbort?.abort(); s.entries.delete(id); }
-  if (policies.length && !s.timer && !s.closed) s.timer = setInterval(() => { void pollNetworkPolicies(app).catch(() => {}); }, 2000).unref();
+  if (policies.length && !s.timer && !s.closed) s.timer = setInterval(() => { void dbTurn(() => pollNetworkPolicies(app)).catch(() => {}); }, 2000).unref();
   if (!policies.length) { clearInterval(s.timer); s.timer = undefined; }
   return s;
 }
@@ -148,7 +149,7 @@ async function checkLocal(app: App, e: Entry) {
     // DNS diagnostics are advisory. A config change schedules a fresh exit check without
     // interrupting an existing execution until an actual exit failure is observed.
     if (e.status === "ready") e.status = "unchecked";
-    notify(app, e);
+    await notify(app, e);
   }
   e.dnsKey = dnsKey;
   let reason = await localReason(e.policy);
@@ -160,7 +161,7 @@ async function checkLocal(app: App, e: Entry) {
   e.localCheckedAt = new Date().toISOString();
   const previous = e.localReason;
   e.localReason = reason;
-  if (reason) block(app, e, reason);
+  if (reason) await block(app, e, reason);
   else if (previous) {
     e.version++;
     e.validUntil = 0;
@@ -168,7 +169,7 @@ async function checkLocal(app: App, e: Entry) {
     e.retryAt = 0;
     e.status = "recovering";
     e.reason = "本地网络恢复了，再查一次出口";
-    notify(app, e);
+    await notify(app, e);
   }
   return !reason;
 }
@@ -186,14 +187,14 @@ async function check(app: App, e: Entry, force = false) {
     const recovering = e.recoverUntil > 0;
     if (recovering && e.recoverUntil <= Date.now()) e.recoverUntil = Date.now() + 60000;
     e.status = recovering ? "recovering" : "checking";
-    notify(app, e);
+    await notify(app, e);
     try {
       const [identity, ipv6, dns] = await Promise.all([
         networkRequest(e.policy.connection, e.policy.probe.url, AbortSignal.any([control.signal, AbortSignal.timeout(e.policy.probe.timeoutMs)])).then((body) => parseNetworkIdentity(body, e.policy)),
         e.policy.ipv6.enabled ? inspectIpv6(e.policy, control.signal, (body) => parseNetworkIdentity(body, e.policy), fingerprint()) : undefined,
         e.policy.dns.enabled ? inspectDns(e.policy) : undefined,
       ]);
-      if (e.version !== version || states.get(app)?.closed || state(app).entries.get(e.policy.id) !== e) return;
+      if (e.version !== version || states.get(app)?.closed || (await state(app)).entries.get(e.policy.id) !== e) return;
       // Check local state again: the network may have disappeared while the response was in flight.
       if (!await checkLocal(app, e) || e.version !== version) return;
       Object.assign(e, identity);
@@ -213,7 +214,7 @@ async function check(app: App, e: Entry, force = false) {
       e.retryAt = Date.now() + 5000;
       if (recovering && e.successes < 2) { e.status = "recovering"; e.reason = "出口查过一次正常，再查一次就恢复"; }
       else { e.status = "ready"; e.reason = null; e.validUntil = Date.now() + e.policy.probe.maxAgeSeconds * 1000; e.recoverUntil = 0; }
-      notify(app, e);
+      await notify(app, e);
     } catch (error) {
       if (e.version !== version || states.get(app)?.closed) return;
       e.checkedAt = new Date().toISOString();
@@ -222,19 +223,19 @@ async function check(app: App, e: Entry, force = false) {
         e.probeStrikes = 1;
         e.retryAt = Date.now() + 2000;
         e.status = "checking";
-        notify(app, e);
+        await notify(app, e);
         return;
       }
       e.probeStrikes = 0;
-      block(app, e, control.signal.aborted ? "出口检测超时" : readable((error as Error).message));
+      await block(app, e, control.signal.aborted ? "出口检测超时" : readable((error as Error).message));
       e.retryAt = Date.now() + 5000;
     } finally { clearTimeout(timer); if (e.probeAbort === control) e.probeAbort = undefined; }
   };
-  e.pending = work();
+  e.pending = dbTurn(() => work());
   try { await e.pending; } finally { e.pending = undefined; }
 }
 export async function pollNetworkPolicies(app: App) {
-  const s = state(app);
+  const s = await state(app);
   if (s.ticking || s.closed) return;
   s.ticking = true;
   try {
@@ -243,21 +244,21 @@ export async function pollNetworkPolicies(app: App) {
       if (e.interfaces === current) continue;
       e.interfaces = current;
       if (e.status === "unchecked") continue;
-      block(app, e, "网卡或地址变了，重新查出口");
+      await block(app, e, "网卡或地址变了，重新查出口");
       e.recoverUntil = Date.now() + 60000;
       e.retryAt = 0;
     }
-    await Promise.all([...s.entries.values()].map(async (e) => {
+    await Promise.all([...s.entries.values()].map(async (e) => dbTurn(async () => {
       if (!await checkLocal(app, e)) return;
       // Remote checks may take seconds. Keep them independent so the next local tick can
       // still stop a backend while its identity request is slow or stuck.
       if (e.active.size || e.recoverUntil > Date.now()) void check(app, e).catch(() => {});
-    }));
+    })));
   } finally { s.ticking = false; }
 }
 export async function refreshNetworkPolicies(app: App, id?: string, force = false) {
-  const entries = [...state(app).entries.values()].filter((e) => !id || e.policy.id === id);
-  await Promise.all(entries.map((e) => check(app, e, force)));
+  const entries = [...(await state(app)).entries.values()].filter((e) => !id || e.policy.id === id);
+  await Promise.all(entries.map((e) => dbTurn(() => check(app, e, force))));
   return networkPoliciesView(app);
 }
 
@@ -271,7 +272,7 @@ export async function refreshForRun(app: App, waitMs = 4000) {
   if (!app.config.agents.networkPolicies?.length) return;
   const waits: Promise<void>[] = [];
   let first = false;
-  for (const e of state(app).entries.values()) {
+  for (const e of (await state(app)).entries.values()) {
     if (e.status === "ready" && e.validUntil > Date.now()) continue;
     // Read before check() flips the status: several runs resumed by a restart arrive together, and
     // all but the first would otherwise see "checking" and go on without an answer.
@@ -284,36 +285,36 @@ export async function refreshForRun(app: App, waitMs = 4000) {
   // The first check after a start has no earlier result to fall back on: give it longer.
   if (waits.length) await Promise.race([Promise.all(waits), new Promise((r) => setTimeout(r, first ? Math.max(waitMs, FIRST_CHECK_WAIT_MS) : waitMs).unref())]);
 }
-function entryFor(app: App, profile: AgentProfile) {
+async function entryFor(app: App, profile: AgentProfile) {
   // Remote backends are governed on their execution host, never by this host's TUN.
   if (profile.peer || !app.config.agents.networkPolicies?.length) return undefined;
-  return [...state(app).entries.values()].find((e) => e.policy.backends.includes(profile.id));
+  return [...(await state(app)).entries.values()].find((e) => e.policy.backends.includes(profile.id));
 }
-export function networkReason(app: App, profile: AgentProfile) {
-  const e = entryFor(app, profile);
+export async function networkReason(app: App, profile: AgentProfile) {
+  const e = await entryFor(app, profile);
   if (!e) return null;
   if (e.status === "ready" && e.validUntil > Date.now()) return null;
   return `${e.policy.name}：${e.reason ?? (e.validUntil ? "出口结果过期了，用到时重查" : "还没查过出口")}`;
 }
-export function networkPoliciesView(app: App) {
-  return [...state(app).entries.values()].map((e) => ({ id: e.policy.id, status: e.status === "ready" && e.validUntil <= Date.now() ? "unchecked" : e.status, reason: e.reason, localReason: e.localReason, localCheckedAt: e.localCheckedAt, ip: e.ip, country: e.country, ipv6: e.ipv6, dns: e.dns, checkedAt: e.checkedAt, validUntil: e.validUntil ? new Date(e.validUntil).toISOString() : null, runs: [...new Set([...e.active].map((a) => a.runId).filter((id): id is string => !!id))] }));
+export async function networkPoliciesView(app: App) {
+  return [...(await state(app)).entries.values()].map((e) => ({ id: e.policy.id, status: e.status === "ready" && e.validUntil <= Date.now() ? "unchecked" : e.status, reason: e.reason, localReason: e.localReason, localCheckedAt: e.localCheckedAt, ip: e.ip, country: e.country, ipv6: e.ipv6, dns: e.dns, checkedAt: e.checkedAt, validUntil: e.validUntil ? new Date(e.validUntil).toISOString() : null, runs: [...new Set([...e.active].map((a) => a.runId).filter((id): id is string => !!id))] }));
 }
-export function networkEnvironment(app: App, profile: AgentProfile): Record<string, string> {
-  const p = entryFor(app, profile)?.policy;
+export async function networkEnvironment(app: App, profile: AgentProfile): Promise<Record<string, string>> {
+  const p = (await entryFor(app, profile))?.policy;
   if (!p) return {};
   const proxy = p.connection.type === "proxy" ? p.connection.url : "";
   // Override both spellings; an inherited lowercase variable must not silently win.
   return { HTTP_PROXY: proxy, HTTPS_PROXY: proxy, ALL_PROXY: "", http_proxy: proxy, https_proxy: proxy, all_proxy: "", NO_PROXY: "localhost,127.0.0.1,::1", no_proxy: "localhost,127.0.0.1,::1" };
 }
-export function networkProfile(app: App, profile: AgentProfile): AgentProfile {
-  return { ...profile, env: { ...profile.env, ...networkEnvironment(app, profile) } };
+export async function networkProfile(app: App, profile: AgentProfile): Promise<AgentProfile> {
+  return { ...profile, env: { ...profile.env, ...await networkEnvironment(app, profile) } };
 }
-export async function beginNetworkAttempt(app: App, profile: AgentProfile, opts: { signal?: AbortSignal; runId?: string | null; stop?: () => void } = {}) {
-  const e = entryFor(app, profile);
+export async function beginNetworkAttempt(app: App, profile: AgentProfile, opts: { signal?: AbortSignal; runId?: string | null; stop?: () => unknown } = {}) {
+  const e = await entryFor(app, profile);
   if (opts.signal?.aborted) throw new Error("CANCELLED");
   if (e) {
     await check(app, e);
-    const reason = networkReason(app, profile);
+    const reason = await networkReason(app, profile);
     if (reason) throw new NetworkUnavailableError(reason);
   }
   if (opts.signal?.aborted) throw new Error("CANCELLED");
@@ -321,12 +322,12 @@ export async function beginNetworkAttempt(app: App, profile: AgentProfile, opts:
   e?.active.add(attempt);
   const signal = opts.signal ? AbortSignal.any([opts.signal, attempt.controller.signal]) : attempt.controller.signal;
   return {
-    profile: networkProfile(app, profile), signal,
+    profile: await networkProfile(app, profile), signal,
     error(error: unknown): unknown { return opts.signal?.aborted ? new Error("CANCELLED") : attempt.controller.signal.aborted ? attempt.controller.signal.reason : error; },
     close() { e?.active.delete(attempt); },
   };
 }
-export async function withNetworkPolicy<T>(app: App, profile: AgentProfile, opts: { signal?: AbortSignal; runId?: string | null; stop?: () => void }, work: (profile: AgentProfile, signal: AbortSignal) => Promise<T>) {
+export async function withNetworkPolicy<T>(app: App, profile: AgentProfile, opts: { signal?: AbortSignal; runId?: string | null; stop?: () => unknown }, work: (profile: AgentProfile, signal: AbortSignal) => Promise<T>) {
   const attempt = await beginNetworkAttempt(app, profile, opts);
   try {
     if (attempt.signal.aborted) throw new Error("CANCELLED");

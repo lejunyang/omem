@@ -61,7 +61,7 @@ export async function toolRuleApprover(app: App, entry = "owner") {
   if (channel && entry.startsWith(`${channel.channel}:`)) id = await channel.approver(app, entry.slice(channel.channel.length + 1));
   // No channel loaded: its `<channel>:<name>` names no one here, never the omem user who happens to have that id.
   else if (!channel && !entry.startsWith("user:") && entry.includes(":")) id = null;
-  if (!id || !activeUser(findUser(app, id))) throw new Error("规则指定的审批人没有可用的 omem 账号");
+  if (!id || !activeUser(await findUser(app, id))) throw new Error("规则指定的审批人没有可用的 omem 账号");
   return id;
 }
 

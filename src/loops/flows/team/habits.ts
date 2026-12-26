@@ -1,3 +1,4 @@
+import { seqFlatMap, seqMap } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
 import { all } from "../../../core/db.ts";
 import { json, sameJson } from "../../../core/util.ts";
@@ -22,7 +23,7 @@ export type StepEdit = { op: "add" | "remove" | "by" | "gate"; stage: string; na
 /** 用过这份流程的一件。`begun` 是开始过的阶段。 */
 export type Went = { itemId: string; spaceId: string; startedAt: string; endedAt: string | null; definition: FlowDefinition; edits: StepEdit[]; begun: ReadonlySet<string> };
 
-function editsOf(app: App, spaceId: string, changes: FlowChanges | null): StepEdit[] {
+async function editsOf(app: App, spaceId: string, changes: FlowChanges | null): Promise<StepEdit[]> {
   if (!changes) return [];
   const { stages, removed } = differences(changes.edits), label = personLabel(app, false, spaceId), adds = new Map(changes.edits.flatMap(e => (e.op === "add" ? [[e.stage, e] as const] : [])));
   const said = (s: FlowStage) => describeStage(s, label, "事项主人");
@@ -31,15 +32,15 @@ function editsOf(app: App, spaceId: string, changes: FlowChanges | null): StepEd
   const nameOf = (id: string) => changes.stages.find(s => s.id === id)?.name ?? changes.edits.find(e => e.stage === id)!.name;
   return [
     ...removed.map((e): StepEdit => ({ op: "remove", stage: e.stage, name: e.name, text: `去掉「${e.name}」` })),
-    ...changes.stages.flatMap((s): StepEdit[] => {
+    ...await seqFlatMap(changes.stages, async (s): Promise<StepEdit[]> => {
       const d = stages.get(s.id);
       if (d?.added) {
         const after = templateStage(s.id);
         return [{ op: "add", stage: after, name: s.name, added: s, text: `在「${nameOf(after)}」后面加一段「${s.name}」` }];
       }
       return [
-        ...(d?.by ? [{ op: "by" as const, stage: s.id, name: s.name, to: s.by, text: `「${s.name}」换成${said(s).carrier}` }] : []),
-        ...(d?.gate ? [{ op: "gate" as const, stage: s.id, name: s.name, to: s.gate, text: `「${s.name}」的关卡改成“${said(s).gate}”` }] : []),
+        ...(d?.by ? [{ op: "by" as const, stage: s.id, name: s.name, to: s.by, text: `「${s.name}」换成${(await said(s)).carrier}` }] : []),
+        ...(d?.gate ? [{ op: "gate" as const, stage: s.id, name: s.name, to: s.gate, text: `「${s.name}」的关卡改成“${(await said(s)).gate}”` }] : []),
       ];
     }),
   ];
@@ -55,14 +56,14 @@ export function alike(a: string, b: string) {
 export const same = (a: StepEdit, b: StepEdit) => a.op === b.op && a.stage === b.stage && (a.op === "add" ? alike(a.name, b.name) : sameJson(a.to, b.to));
 
 /** 走过一份流程的事项，最近开始的在前。别人个人空间里的、设成仅私下的不算。 */
-export function went(app: App, flowId: string, since: string, spaceId: string | null = null): Went[] {
-  const rows = all<{ item_id: string; space_id: string; started_at: string; ended_at: string | null; definition: string; changes: string | null }>(app.db, `select f.item_id,i.space_id,f.started_at,f.ended_at,f.definition,f.changes
+export async function went(app: App, flowId: string, since: string, spaceId: string | null = null): Promise<Went[]> {
+  const rows = await all<{ item_id: string; space_id: string; started_at: string; ended_at: string | null; definition: string; changes: string | null }>(app.db, `select f.item_id,i.space_id,f.started_at,f.ended_at,f.definition,f.changes
     from item_flows f join items i on i.id=f.item_id join spaces s on s.id=i.space_id
-    where f.flow_id=? and f.started_at>=? and (? is null or i.space_id=?) and (s.kind<>'personal' or i.user_id=?) order by f.started_at desc, f.item_id`, flowId, since, spaceId, spaceId, hostAccount(app).userId);
-  const held = privatelyHeld(app, "item", rows.map(r => r.item_id));
-  return rows.filter(r => !held.has(r.item_id)).map(r => ({
+    where f.flow_id=? and f.started_at>=? and (? is null or i.space_id=?) and (s.kind<>'personal' or i.user_id=?) order by f.started_at desc, f.item_id`, flowId, since, spaceId, spaceId, (await hostAccount(app)).userId);
+  const held = await privatelyHeld(app, "item", rows.map(r => r.item_id));
+  return seqMap(rows.filter(r => !held.has(r.item_id)), async r => ({
     itemId: r.item_id, spaceId: r.space_id, startedAt: r.started_at, endedAt: r.ended_at, definition: json(r.definition, {} as FlowDefinition),
-    edits: editsOf(app, r.space_id, json<FlowChanges | null>(r.changes, null)), begun: begunStages(itemStages(app, r.item_id)),
+    edits: await editsOf(app, r.space_id, json<FlowChanges | null>(r.changes, null)), begun: begunStages(await itemStages(app, r.item_id)),
   }));
 }
 
@@ -89,22 +90,22 @@ export function habits(list: Went[]) {
 }
 
 /** “效果”页签上的流程一栏：这个空间的事项从 `since` 起走过哪几份。 */
-export function flowsUsed(app: App, spaceId: string, since: string): FlowUse[] {
+export async function flowsUsed(app: App, spaceId: string, since: string): Promise<FlowUse[]> {
   const names = new Map(listFlows(app).map(f => [f.id, f.definition?.name ?? f.id]));
-  return all<{ flow_id: string }>(app.db, "select distinct f.flow_id from item_flows f join items i on i.id=f.item_id where i.space_id=? and f.started_at>=?", spaceId, since).filter(r => names.has(r.flow_id)).map(({ flow_id: id }) => {
-    const list = went(app, id, since, spaceId), at = (w: Went) => ({ itemId: w.itemId, at: w.startedAt });
+  return (await seqMap((await all<{ flow_id: string }>(app.db, "select distinct f.flow_id from item_flows f join items i on i.id=f.item_id where i.space_id=? and f.started_at>=?", spaceId, since)).filter(r => names.has(r.flow_id)), async ({ flow_id: id }) => {
+    const list = await went(app, id, since, spaceId), at = (w: Went) => ({ itemId: w.itemId, at: w.startedAt });
     return { id, name: names.get(id)!, items: list.map(w => ({ ...at(w), changed: w.edits.length > 0 })), places: habits(list).map(h => ({ text: h.edit.text, items: h.all.map(at), inARow: h.inARow.length })).sort((a, b) => b.items.length - a.items.length) };
-  }).filter(f => f.items.length).sort((a, b) => b.items.length - a.items.length);
+  })).filter(f => f.items.length).sort((a, b) => b.items.length - a.items.length);
 }
 
 /** 一份流程每段一般花几个工作日、停住过几件，近半年走完的算；做完不到 `FEW` 件的一段不给天数。 */
-export function stageTimes(app: App, f: FlowDefinition, at = new Date()) {
-  const reviews = all<{ item_id: string; review: string }>(app.db, `select r.item_id,r.review from item_flow_reviews r join items i on i.id=r.item_id join spaces s on s.id=i.space_id
-    where r.flow_id=? and r.ended_at>=? and (s.kind<>'personal' or i.user_id=?)`, f.id, new Date(at.getTime() - LOOK_BACK_MS).toISOString(), hostAccount(app).userId);
-  const held = privatelyHeld(app, "item", reviews.map(r => r.item_id)), found = reviews.filter(r => !held.has(r.item_id)).map(r => JSON.parse(r.review) as FlowReview);
-  const stages = f.stages.map(s => {
+export async function stageTimes(app: App, f: FlowDefinition, at = new Date()) {
+  const reviews = await all<{ item_id: string; review: string }>(app.db, `select r.item_id,r.review from item_flow_reviews r join items i on i.id=r.item_id join spaces s on s.id=i.space_id
+    where r.flow_id=? and r.ended_at>=? and (s.kind<>'personal' or i.user_id=?)`, f.id, new Date(at.getTime() - LOOK_BACK_MS).toISOString(), (await hostAccount(app)).userId);
+  const held = await privatelyHeld(app, "item", reviews.map(r => r.item_id)), found = reviews.filter(r => !held.has(r.item_id)).map(r => JSON.parse(r.review) as FlowReview);
+  const stages = await seqMap(f.stages, async s => {
     const here = found.flatMap(r => r.stages.filter(x => x.id === s.id && x.enteredAt && !x.skipped && !x.recorded));
-    const days = here.filter(x => x.state === "done").map(x => workdaysSince(app, x.enteredAt!, x.doneAt!)).sort((a, b) => a - b);
+    const days = (await seqMap(here.filter(x => x.state === "done"), x => workdaysSince(app, x.enteredAt!, x.doneAt!))).sort((a, b) => a - b);
     return { id: s.id, name: s.name, done: days.length, days: days.length < FEW ? null : days[Math.floor((days.length - 1) / 2)], stuck: here.filter(x => x.blocks.length).length };
   });
   return { flows: found.length, few: FEW, stages };

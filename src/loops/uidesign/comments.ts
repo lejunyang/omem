@@ -16,8 +16,9 @@
  * and add. Changing a comment's status (closing it) is for whoever wrote it, whoever started the
  * prototype, or the owner; a key link's holder may only rewrite what they wrote.
  */
+import { seqMap } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
-import { all, one, run, withinTx } from "../../core/db.ts";
+import { all, one, run, withinTx, dbTurn } from "../../core/db.ts";
 import { getSpace } from "../../core/spaces.ts";
 import { accessibleSpaces, OWNER, userName } from "../../core/users.ts";
 import { HttpError, newId, now, truncate } from "../../core/util.ts";
@@ -86,17 +87,17 @@ export const COMMENT_HINT = "要改的地方：打开场景链接，点页面右
 const LIST_MAX = 300;
 const BATCH_MAX = 50;
 
-const readable = (app: App, userId: string, p: Pick<UiProto, "spaceId" | "repoSpaceId">) => {
+const readable = async (app: App, userId: string, p: Pick<UiProto, "spaceId" | "repoSpaceId">) => {
   if (userId === OWNER) return true;
-  const spaces = accessibleSpaces(app, userId);
+  const spaces = await accessibleSpaces(app, userId);
   return !spaces || spaces.includes(p.spaceId) || spaces.includes(p.repoSpaceId);
 };
 
 /** The prototype as this commenter may see it: a key link only for the prototype its preview belongs to. */
-function protoFor(app: App, by: Commenter, id: string, preview?: string): UiProto {
-  const p = getProto(app, id);
+async function protoFor(app: App, by: Commenter, id: string, preview?: string): Promise<UiProto> {
+  const p = await getProto(app, id);
   if ("userId" in by) {
-    if (!readable(app, by.userId, p)) throw new HttpError(404, `没有这个原型：${id}`);
+    if (!await readable(app, by.userId, p)) throw new HttpError(404, `没有这个原型：${id}`);
   } else if ("keyId" in by) {
     if (!preview || p.previewId !== preview) throw new HttpError(404, `没有这个原型：${id}`);
   }
@@ -104,9 +105,9 @@ function protoFor(app: App, by: Commenter, id: string, preview?: string): UiProt
 }
 
 /** The prototype a preview belongs to (its preview page gets the comments overlay); null for any other preview. */
-export function protoByPreview(app: App, previewId: string): UiProto | null {
-  const r = one<{ id: string }>(app.db, "select id from uidesign_protos where preview_id = ? and status <> 'dropped' order by updated_at desc limit 1", previewId);
-  return r ? getProto(app, r.id) : null;
+export async function protoByPreview(app: App, previewId: string): Promise<UiProto | null> {
+  const r = await one<{ id: string }>(app.db, "select id from uidesign_protos where preview_id = ? and status <> 'dropped' order by updated_at desc limit 1", previewId);
+  return r ? await getProto(app, r.id) : null;
 }
 
 /**
@@ -148,10 +149,10 @@ export function sceneFromPath(path: string, sceneParam: string | undefined): str
 }
 
 /** The scene a page of this prototype shows (by the repository's convention). */
-export function protoSceneOf(app: App, p: UiProto, path: string): string | null {
+export async function protoSceneOf(app: App, p: UiProto, path: string): Promise<string | null> {
   let param: string | undefined;
   try {
-    param = repoProtoOf(getSpace(app, p.repoSpaceId))?.sceneParam;
+    param = repoProtoOf(await getSpace(app, p.repoSpaceId))?.sceneParam;
   } catch {
     return null;
   }
@@ -180,8 +181,8 @@ export type ListOpts = { version?: number; status?: CommentStatus; scene?: strin
  * A prototype's comments, by number. `version`: what was said on that version, and, on the latest one,
  * what is still open or being changed from before and what that version fixed.
  */
-export function protoComments(app: App, p: UiProto, opts: ListOpts = {}): UiComment[] {
-  const rows = all<Row>(app.db, "select * from uidesign_comments where proto_id = ? order by seq limit ?", p.id, LIST_MAX).map(toComment);
+export async function protoComments(app: App, p: UiProto, opts: ListOpts = {}): Promise<UiComment[]> {
+  const rows = (await all<Row>(app.db, "select * from uidesign_comments where proto_id = ? order by seq limit ?", p.id, LIST_MAX)).map(toComment);
   return rows.filter((c) => {
     if (opts.status && c.status !== opts.status) return false;
     if (opts.scene && c.scene !== opts.scene) return false;
@@ -191,17 +192,17 @@ export function protoComments(app: App, p: UiProto, opts: ListOpts = {}): UiComm
   });
 }
 
-export function listComments(app: App, by: Commenter, protoId: string, opts: ListOpts & { preview?: string } = {}): UiComment[] {
-  return protoComments(app, protoFor(app, by, protoId, opts.preview), opts);
+export async function listComments(app: App, by: Commenter, protoId: string, opts: ListOpts & { preview?: string } = {}): Promise<UiComment[]> {
+  return protoComments(app, await protoFor(app, by, protoId, opts.preview), opts);
 }
 
-export function getComment(app: App, id: string): UiComment {
-  const r = one<Row>(app.db, "select * from uidesign_comments where id = ?", id);
+export async function getComment(app: App, id: string): Promise<UiComment> {
+  const r = await one<Row>(app.db, "select * from uidesign_comments where id = ?", id);
   if (!r) throw new HttpError(404, `没有这条批注：${id}`);
   return toComment(r);
 }
-function commentBySeq(app: App, protoId: string, seq: number): UiComment | null {
-  const r = one<Row>(app.db, "select * from uidesign_comments where proto_id = ? and seq = ?", protoId, seq);
+async function commentBySeq(app: App, protoId: string, seq: number): Promise<UiComment | null> {
+  const r = await one<Row>(app.db, "select * from uidesign_comments where proto_id = ? and seq = ?", protoId, seq);
   return r ? toComment(r) : null;
 }
 
@@ -233,8 +234,8 @@ export type AddInput = {
   preview?: string;
 };
 
-export function addComment(app: App, by: Commenter, protoId: string, input: AddInput): UiComment {
-  const p = protoFor(app, by, protoId, input.preview);
+export async function addComment(app: App, by: Commenter, protoId: string, input: AddInput): Promise<UiComment> {
+  const p = await protoFor(app, by, protoId, input.preview);
   if (p.status === "dropped") throw new HttpError(409, "这个原型已经放弃了，不再收批注");
   const words = input.body.trim();
   // A patch says itself: the sentence first, what the person added after it.
@@ -242,17 +243,17 @@ export function addComment(app: App, by: Commenter, protoId: string, input: AddI
   if (!body && !input.images?.length) throw new HttpError(400, "批注要写点什么");
   const version = input.version && input.version >= 1 && input.version <= p.version ? input.version : p.version;
   const author = "userId" in by
-    ? { user: by.userId, key: null, name: by.userId === OWNER ? userName(app, OWNER) : userName(app, by.userId) }
+    ? { user: by.userId, key: null, name: by.userId === OWNER ? await userName(app, OWNER) : await userName(app, by.userId) }
     : "keyId" in by ? { user: null, key: by.keyId, name: by.name.trim().slice(0, 40) } : { user: null, key: null, name: by.larkName.trim().slice(0, 40) || "飞书用户" };
   if (!author.name) throw new HttpError(400, "先写上你的名字，大家才知道是谁提的");
   const anchor = input.anchor ? JSON.stringify(cleanAnchor(input.anchor)) : null;
   const id = newId("udc");
   const at = now();
-  run(app.db, `insert into uidesign_comments(id,proto_id,space_id,seq,version,scene,selector,anchor,shot_id,body,images,author_user,author_key,author_name,source,status,batch_run,fixed_in,reply,reply_at,patch,created_at,updated_at)
+  await run(app.db, `insert into uidesign_comments(id,proto_id,space_id,seq,version,scene,selector,anchor,shot_id,body,images,author_user,author_key,author_name,source,status,batch_run,fixed_in,reply,reply_at,patch,created_at,updated_at)
     select ?,?,?,coalesce(max(seq),0)+1,?,?,?,?,?,?,?,?,?,?,?,'open',null,null,null,null,?,?,? from uidesign_comments where proto_id = ?`,
     id, p.id, p.spaceId, version, input.scene?.trim().slice(0, 80) || null, input.selector?.trim().slice(0, 1000) || null, anchor, input.shotId ?? null,
     body.slice(0, 8000), JSON.stringify((input.images ?? []).slice(0, 10)), author.user, author.key, author.name, input.source, input.patch ? JSON.stringify(input.patch) : null, at, at, p.id);
-  const comment = getComment(app, id);
+  const comment = await getComment(app, id);
   if (comment.author.userId !== p.createdBy) queueCommentNotice(app, p.id, comment);
   return comment;
 }
@@ -273,26 +274,26 @@ export type CommentPatch = { status?: Exclude<CommentStatus, "doing">; body?: st
  * A person changes a comment: its status (whoever wrote it, started the prototype, or the owner) or
  * its words (only whoever wrote it). A key link's holder may only rewrite their own.
  */
-export function updateComment(app: App, by: Commenter, id: string, patch: CommentPatch, preview?: string): UiComment {
-  const c = getComment(app, id);
-  const p = protoFor(app, by, c.protoId, preview);
+export async function updateComment(app: App, by: Commenter, id: string, patch: CommentPatch, preview?: string): Promise<UiComment> {
+  const c = await getComment(app, id);
+  const p = await protoFor(app, by, c.protoId, preview);
   if (patch.body !== undefined) {
     if (!mine(by, c)) throw new HttpError(403, "只能改自己提的批注");
     if (!patch.body.trim()) throw new HttpError(400, "批注要写点什么");
-    run(app.db, "update uidesign_comments set body = ?, updated_at = ? where id = ?", patch.body.trim().slice(0, 8000), now(), id);
+    await run(app.db, "update uidesign_comments set body = ?, updated_at = ? where id = ?", patch.body.trim().slice(0, 8000), now(), id);
   }
   if (patch.status && patch.status !== c.status) {
     if (!mayManage(p, by, c)) throw new HttpError(403, "keyId" in by || "larkName" in by ? "访客只能看和提批注，不能改状态" : "只有提的人、原型的发起人或本人能改批注的状态");
     // Closed or reopened by a person: out of any batch; done by a person counts at the current version.
-    run(app.db, "update uidesign_comments set status = ?, batch_run = null, fixed_in = ?, updated_at = ? where id = ?",
+    await run(app.db, "update uidesign_comments set status = ?, batch_run = null, fixed_in = ?, updated_at = ? where id = ?",
       patch.status, patch.status === "done" ? p.version || null : null, now(), id);
   }
   return getComment(app, id);
 }
 
-const runActive = (app: App, runId: string | null) => {
+const runActive = async (app: App, runId: string | null) => {
   if (!runId) return false;
-  const s = one<{ status: string }>(app.db, "select status from runs where id = ?", runId)?.status;
+  const s = (await one<{ status: string }>(app.db, "select status from runs where id = ?", runId))?.status;
   return s === "queued" || s === "running";
 };
 
@@ -320,8 +321,8 @@ const singleLine = (text: string) => text.replace(/\s+/g, " ").trim();
 const literal = (text: string) => singleLine(text).replace(/([\\`*_~!\[\]])/g, "\\$1")
   .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/@/g, "＠");
 const noticeAuthor = (c: UiComment) => `${literal(c.author.name)}${c.author.keyId ? "（访客）" : ""}`;
-const pendingCount = (app: App, protoId: string) => Number(one<{ n: number }>(app.db,
-  "select count(*) as n from uidesign_comments where proto_id = ? and status = 'open'", protoId)?.n ?? 0);
+const pendingCount = async (app: App, protoId: string) => Number((await one<{ n: number }>(app.db,
+  "select count(*) as n from uidesign_comments where proto_id = ? and status = 'open'", protoId))?.n ?? 0);
 
 function queueCommentNotice(app: App, protoId: string, comment: UiComment) {
   let batches = notices.get(app);
@@ -346,7 +347,7 @@ function queueCommentNotice(app: App, protoId: string, comment: UiComment) {
 
 function scheduleCommentNotice(app: App, protoId: string, batch: NoticeBatch, delay: number) {
   batch.timer = setTimeout(() => {
-    void flushCommentNotice(app, protoId, batch).catch((e: Error) => {
+    void dbTurn(() => flushCommentNotice(app, protoId, batch)).catch((e: Error) => {
       if (notices.get(app)?.get(protoId) === batch) clearCommentNotice(app, protoId);
       console.warn(`[omem] 原型的新批注提醒没发出：${e.message}`);
     });
@@ -354,16 +355,16 @@ function scheduleCommentNotice(app: App, protoId: string, batch: NoticeBatch, de
 }
 
 async function flushCommentNotice(app: App, protoId: string, batch: NoticeBatch) {
-  const p = getProto(app, protoId);
+  const p = await getProto(app, protoId);
   if (p.status === "dropped") { clearCommentNotice(app, protoId); return; }
   // A version hand-in consumes the batch. Retry only in case the run ends without one.
-  if (runActive(app, p.runId)) { scheduleCommentNotice(app, protoId, batch, noticeWindowMs); return; }
+  if (await runActive(app, p.runId)) { scheduleCommentNotice(app, protoId, batch, noticeWindowMs); return; }
   clearCommentNotice(app, protoId);
-  const examples = batch.first.map((seq) => commentBySeq(app, protoId, seq)).filter((c) => c !== null);
+  const examples = (await seqMap(batch.first, (seq) => commentBySeq(app, protoId, seq))).filter((c) => c !== null);
   if (!examples.length) return;
   const who = noticeAuthor(examples[0]);
   const authors = batch.authors.size > 1 ? `${who}等 ${batch.authors.size} 人` : who;
-  const versions = examples.some((c) => c.scene) ? protoVersions(app, protoId) : [];
+  const versions = examples.some((c) => c.scene) ? await protoVersions(app, protoId) : [];
   const lines = examples.map((c) => {
     const scene = c.scene ? versions.find((v) => v.seq === c.version)?.scenes.find((s) => s.name === c.scene) : undefined;
     const where = scene?.title && scene.title !== c.scene ? `${scene.title}（${c.scene}）` : c.scene;
@@ -371,7 +372,7 @@ async function flushCommentNotice(app: App, protoId: string, batch: NoticeBatch)
     const excerpt = text.length > 100 ? text.slice(0, 99).join("") + "…" : text.join("");
     return `- ${noticeAuthor(c)} · 第 ${c.version} 版 · ${where ? `场景 ${literal(where)}` : "未指定场景"}：${excerpt ? `“${literal(excerpt)}”` : "发了图片"}`;
   });
-  const remaining = pendingCount(app, protoId);
+  const remaining = await pendingCount(app, protoId);
   await say(app, p, [
     `原型「${literal(p.title)}」：${authors}提了 ${batch.count} 条批注。`,
     lines.join("\n"),
@@ -402,11 +403,11 @@ export function commentLine(c: UiComment, opts: { long?: boolean } = {}): string
  * (continueProto checks who may and that it is not busy), and are marked `doing`. Comments of a batch
  * whose run ended without a version (failed, stopped) are open again and come along.
  */
-export function handOffComments(app: App, userId: string, protoId: string, note?: string): { proto: UiProto; runId: string; comments: UiComment[] } {
-  const p = getProto(app, protoId);
-  if (!readable(app, userId, p)) throw new HttpError(404, `没有这个原型：${protoId}`);
-  for (const c of protoComments(app, p, { status: "doing" })) if (!runActive(app, c.batchRun)) run(app.db, "update uidesign_comments set status = 'open', batch_run = null, updated_at = ? where id = ? and status = 'doing'", now(), c.id);
-  const open = protoComments(app, p, { status: "open" });
+export async function handOffComments(app: App, userId: string, protoId: string, note?: string): Promise<{ proto: UiProto; runId: string; comments: UiComment[] }> {
+  const p = await getProto(app, protoId);
+  if (!await readable(app, userId, p)) throw new HttpError(404, `没有这个原型：${protoId}`);
+  for (const c of await protoComments(app, p, { status: "doing" })) if (!await runActive(app, c.batchRun)) await run(app.db, "update uidesign_comments set status = 'open', batch_run = null, updated_at = ? where id = ? and status = 'doing'", now(), c.id);
+  const open = await protoComments(app, p, { status: "open" });
   if (!open.length) throw new HttpError(400, `原型「${p.title}」没有待改的批注`);
   const batch = open.slice(0, BATCH_MAX);
   const text = [
@@ -416,9 +417,9 @@ export function handOffComments(app: App, userId: string, protoId: string, note?
     batch.some((c) => c.patch && !c.patch.writeback) ? PATCH_HINT : "",
     "每条改完用 uidesign_proto_comments(proto, update=[{comment: 编号, status: \"done\", note: 一句怎么改的}]) 标上；拿不准、或者不打算改的，用 status \"ask\" 写一句问题或理由，留给提的人看。都过一遍以后用 uidesign_proto_snapshot 交新一版：标了 done 的记在新版本上，没标的退回待改。",
   ].filter(Boolean).join("\n\n");
-  const r = continueProto(app, userId, p.id, text);
-  for (const c of batch) run(app.db, "update uidesign_comments set status = 'doing', batch_run = ?, updated_at = ? where id = ? and status = 'open'", r.runId, now(), c.id);
-  return { proto: r.proto, runId: r.runId, comments: batch.map((c) => getComment(app, c.id)) };
+  const r = await continueProto(app, userId, p.id, text);
+  for (const c of batch) await run(app.db, "update uidesign_comments set status = 'doing', batch_run = ?, updated_at = ? where id = ? and status = 'open'", r.runId, now(), c.id);
+  return { proto: r.proto, runId: r.runId, comments: await seqMap(batch, (c) => getComment(app, c.id)) };
 }
 
 /** Said with a batch that has style patches: how to write them back (the skill uidesign-prototype says more). */
@@ -431,11 +432,11 @@ export type ProtoCommentUpdate = { comment: number; status: "done" | "ask" | "ca
  * The prototyper (in a turn of this prototype) settles comments: done with a word on how (recorded at the
  * next version it hands in), or a question or reason left for whoever wrote it (the comment stays as it is).
  */
-export function prototyperUpdate(app: App, runId: string, protoId: string, updates: ProtoCommentUpdate[]): string[] {
-  const p = protoOfRun(app, runId);
+export async function prototyperUpdate(app: App, runId: string, protoId: string, updates: ProtoCommentUpdate[]): Promise<string[]> {
+  const p = await protoOfRun(app, runId);
   if (p.id !== protoId) throw new HttpError(403, `这一轮是原型 ${p.id} 的，不能改别的原型的批注`);
-  return updates.map((u) => {
-    const c = commentBySeq(app, p.id, u.comment);
+  return seqMap(updates, async (u) => {
+    const c = await commentBySeq(app, p.id, u.comment);
     if (!c) return `- #${u.comment}：没有这条批注`;
     if (c.status === "dropped") return `- #${u.comment}：已经关掉了，不用改`;
     const at = now();
@@ -443,14 +444,14 @@ export function prototyperUpdate(app: App, runId: string, protoId: string, updat
       if (!c.patch) return `- #${u.comment}：这条不是样式补丁，用 ask 说明为什么不改`;
       // Back to an ordinary comment: open, out of the batch, the patch kept with why it did not go in.
       const patch: StylePatch = { ...c.patch, writeback: { state: "cannot", note: u.note.trim(), runId, at } };
-      run(app.db, "update uidesign_comments set status = 'open', batch_run = null, fixed_in = null, patch = ?, reply = ?, reply_at = ?, updated_at = ? where id = ?", JSON.stringify(patch), u.note.trim(), at, at, c.id);
+      await run(app.db, "update uidesign_comments set status = 'open', batch_run = null, fixed_in = null, patch = ?, reply = ?, reply_at = ?, updated_at = ? where id = ?", JSON.stringify(patch), u.note.trim(), at, at, c.id);
       return `- #${u.comment}：写不回，已退成普通批注（补丁留着），等${c.author.name}再说`;
     }
     if (u.status === "done") {
-      run(app.db, "update uidesign_comments set status = 'done', fixed_in = null, reply = ?, reply_at = ?, updated_at = ? where id = ?", u.note.trim(), at, at, c.id);
+      await run(app.db, "update uidesign_comments set status = 'done', fixed_in = null, reply = ?, reply_at = ?, updated_at = ? where id = ?", u.note.trim(), at, at, c.id);
       return `- #${u.comment}：标为改好，交下一版时记在那一版上`;
     }
-    run(app.db, "update uidesign_comments set reply = ?, reply_at = ?, updated_at = ? where id = ?", u.note.trim(), at, at, c.id);
+    await run(app.db, "update uidesign_comments set reply = ?, reply_at = ?, updated_at = ? where id = ?", u.note.trim(), at, at, c.id);
     return `- #${u.comment}：已留话给${c.author.name}`;
   });
 }
@@ -460,18 +461,18 @@ export function prototyperUpdate(app: App, runId: string, protoId: string, updat
  * it; those of this turn's batch it left are open again. The lines for the version's message, including
  * open comments outside the batch that no longer need a separate notice.
  */
-export function settleCommentBatch(app: App, protoId: string, runId: string, seq: number): string {
-  return withinTx(app.db, () => {
+export async function settleCommentBatch(app: App, protoId: string, runId: string, seq: number): Promise<string> {
+  return withinTx(app.db, async () => {
     // Count before reopening the current batch so those comments are not counted twice in the message.
-    const otherOpen = pendingCount(app, protoId);
+    const otherOpen = await pendingCount(app, protoId);
     clearCommentNotice(app, protoId);
-    const done = all<Row>(app.db, "select * from uidesign_comments where proto_id = ? and status = 'done' and fixed_in is null order by seq limit ?", protoId, LIST_MAX).map(toComment);
-    const left = all<Row>(app.db, "select * from uidesign_comments where proto_id = ? and status = 'doing' and batch_run = ? order by seq limit ?", protoId, runId, LIST_MAX).map(toComment);
+    const done = (await all<Row>(app.db, "select * from uidesign_comments where proto_id = ? and status = 'done' and fixed_in is null order by seq limit ?", protoId, LIST_MAX)).map(toComment);
+    const left = (await all<Row>(app.db, "select * from uidesign_comments where proto_id = ? and status = 'doing' and batch_run = ? order by seq limit ?", protoId, runId, LIST_MAX)).map(toComment);
     const at = now();
-    for (const c of done) run(app.db, "update uidesign_comments set fixed_in = ?, batch_run = null, updated_at = ? where id = ?", seq, at, c.id);
-    for (const c of left) run(app.db, "update uidesign_comments set status = 'open', batch_run = null, updated_at = ? where id = ?", at, c.id);
+    for (const c of done) await run(app.db, "update uidesign_comments set fixed_in = ?, batch_run = null, updated_at = ? where id = ?", seq, at, c.id);
+    for (const c of left) await run(app.db, "update uidesign_comments set status = 'open', batch_run = null, updated_at = ? where id = ?", at, c.id);
     // Style patches of this turn the prototyper could not write back (already open again, as ordinary comments).
-    const cannot = all<Row>(app.db, "select * from uidesign_comments where proto_id = ? and status = 'open' and patch is not null order by seq limit ?", protoId, LIST_MAX)
+    const cannot = (await all<Row>(app.db, "select * from uidesign_comments where proto_id = ? and status = 'open' and patch is not null order by seq limit ?", protoId, LIST_MAX))
       .map(toComment).filter((c) => c.patch?.writeback?.runId === runId);
     if (!done.length && !left.length && !cannot.length && !otherOpen) return "";
     const lines = ["**这一批批注**"];
@@ -484,10 +485,10 @@ export function settleCommentBatch(app: App, protoId: string, runId: string, seq
 }
 
 /** `uidesign_proto_comments`: the list the prototyper and the assistant read. */
-export function commentsText(app: App, userId: string, protoId: string, opts: ListOpts = {}): string {
-  const p = getProto(app, protoId);
-  if (!readable(app, userId, p)) throw new HttpError(404, `没有这个原型：${protoId}`);
-  const list = protoComments(app, p, opts);
+export async function commentsText(app: App, userId: string, protoId: string, opts: ListOpts = {}): Promise<string> {
+  const p = await getProto(app, protoId);
+  if (!await readable(app, userId, p)) throw new HttpError(404, `没有这个原型：${protoId}`);
+  const list = await protoComments(app, p, opts);
   const head = `原型「${p.title}」（${p.id}）${opts.version ? `第 ${opts.version} 版` : "全部版本"}${opts.status ? `、状态 ${opts.status}` : ""}的批注：${list.length} 条（当前第 ${p.version} 版）。`;
   if (!list.length) return `${head}\n\n批注从预览页右下角的“批注”、浏览器扩展的“提给原型”、在版本消息下回复（飞书）或 omem 网页提。`;
   const counts = COMMENT_STATUSES.map((s) => [s, list.filter((c) => c.status === s).length] as const).filter(([, n]) => n);
@@ -503,10 +504,10 @@ const LARK_KEY = (messageId: string) => `uidesign-lark:${messageId}`;
  * known as a comment on that version. Read from the conversation's latest messages (the channel notes
  * `larkMessageId` on the one it sent).
  */
-export function noteVersionMessage(app: App, p: UiProto, seq: number) {
+export async function noteVersionMessage(app: App, p: UiProto, seq: number) {
   if (!p.conversationId) return;
-  withinTx(app.db, () => {
-    const rows = all<{ meta: string }>(app.db, "select meta from messages where conversation_id = ? and role = 'assistant' order by created_at desc limit 5", p.conversationId);
+  await withinTx(app.db, async () => {
+    const rows = await all<{ meta: string }>(app.db, "select meta from messages where conversation_id = ? and role = 'assistant' order by created_at desc limit 5", p.conversationId);
     for (const r of rows) {
       let meta: Record<string, unknown>;
       try {
@@ -515,18 +516,18 @@ export function noteVersionMessage(app: App, p: UiProto, seq: number) {
         continue;
       }
       if (meta.uidesignProto !== p.id || meta.version !== seq || typeof meta.larkMessageId !== "string") continue;
-      run(app.db, "delete from kv where key = ?", LARK_KEY(meta.larkMessageId));
-      run(app.db, "insert into kv(key, value) values(?, ?)", LARK_KEY(meta.larkMessageId), JSON.stringify({ proto: p.id, version: seq }));
+      await run(app.db, "delete from kv where key = ?", LARK_KEY(meta.larkMessageId));
+      await run(app.db, "insert into kv(key, value) values(?, ?)", LARK_KEY(meta.larkMessageId), JSON.stringify({ proto: p.id, version: seq }));
       return;
     }
   });
 }
 
 /** The prototype version a Feishu message is the message of (a reply's parent or its root). */
-export function versionOfLarkMessage(app: App, ...messageIds: (string | undefined)[]): { proto: string; version: number } | null {
+export async function versionOfLarkMessage(app: App, ...messageIds: (string | undefined)[]): Promise<{ proto: string; version: number } | null> {
   for (const id of messageIds) {
     if (!id) continue;
-    const v = one<{ value: string }>(app.db, "select value from kv where key = ?", LARK_KEY(id))?.value;
+    const v = (await one<{ value: string }>(app.db, "select value from kv where key = ?", LARK_KEY(id)))?.value;
     if (v) return JSON.parse(v) as { proto: string; version: number };
   }
   return null;
@@ -538,20 +539,20 @@ export function versionOfLarkMessage(app: App, ...messageIds: (string | undefine
  * else in that chat is recorded by name. `images`: the reply's images, kept as artifacts of the prototype's latest run.
  */
 export async function larkReplyComment(app: App, input: { messageId: string; parentId?: string; rootId?: string; userId: string | null; senderName: string; text: string; images?: { data: Uint8Array; name: string }[] }): Promise<UiComment | null> {
-  const at = versionOfLarkMessage(app, input.parentId, input.rootId);
+  const at = await versionOfLarkMessage(app, input.parentId, input.rootId);
   if (!at) return null;
   // Each bot in the chat hears the same reply: kept once.
   const seen = `uidesign-lark-reply:${input.messageId}`;
-  if (one(app.db, "select 1 from kv where key = ?", seen)) return null;
-  run(app.db, "insert into kv(key, value) values(?, ?)", seen, now());
+  if (await one(app.db, "select 1 from kv where key = ?", seen)) return null;
+  await run(app.db, "insert into kv(key, value) values(?, ?)", seen, now());
   let p: UiProto;
   try {
-    p = getProto(app, at.proto);
+    p = await getProto(app, at.proto);
   } catch {
     return null;
   }
   if (p.status === "dropped") return null;
-  const by: Commenter = input.userId && readable(app, input.userId, p) ? { userId: input.userId } : { larkName: input.senderName };
+  const by: Commenter = input.userId && await readable(app, input.userId, p) ? { userId: input.userId } : { larkName: input.senderName };
   const images: CommentImage[] = [];
   const holder = p.runId ?? p.holderRunId;
   if (holder && input.images?.length) {
@@ -578,14 +579,14 @@ export async function storeCommentImage(app: App, p: UiProto, data: Uint8Array, 
 }
 
 /** For the version switcher: each version's scenes and the addresses they open at under the preview's base. */
-export function versionScenes(app: App, p: UiProto, base: string) {
+export async function versionScenes(app: App, p: UiProto, base: string) {
   let param: string | undefined;
   try {
-    param = repoProtoOf(getSpace(app, p.repoSpaceId))?.sceneParam;
+    param = repoProtoOf(await getSpace(app, p.repoSpaceId))?.sceneParam;
   } catch {
     param = undefined;
   }
-  return protoVersions(app, p.id).slice(-20).map((v) => ({
+  return (await protoVersions(app, p.id)).slice(-20).map((v) => ({
     seq: v.seq,
     note: truncate(v.note.split("\n")[0], 80),
     scenes: v.scenes.map((s) => ({ name: s.name, title: s.title ?? s.name, href: sceneAddress(base, s.path, sceneValue(s), param) })),

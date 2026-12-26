@@ -17,60 +17,60 @@ describe("材料条目准备副本", () => {
     expect(pullTables.some(t => t.name === "page_cites")).toBe(false);
   });
 
-  it.each([true, false])("保留较早条目，撤销另一条并改写正文；本机较早=%s", localFirst => {
-    const { local, remote } = pair();
-    const mine = upsertSource(local, { spaceId: "personal", kind: "doc", uri: "note.md", title: "计划", text: "本机正文" });
-    const theirs = upsertSource(remote, { spaceId: "personal", kind: "doc", uri: "note.md", title: "计划", text: "对方正文" });
-    entry(local, "entry-local", mine.id, localFirst ? -20_000 : -10_000);
-    entry(remote, "entry-remote", theirs.id, localFirst ? -10_000 : -20_000);
-    const fetched = snapshot(remote), keep = localFirst ? "entry-local" : "entry-remote", drop = localFirst ? "entry-remote" : "entry-local";
+  it.each([true, false])("保留较早条目，撤销另一条并改写正文；本机较早=%s", async localFirst => {
+    const { local, remote } = await pair();
+    const mine = await upsertSource(local, { spaceId: "personal", kind: "doc", uri: "note.md", title: "计划", text: "本机正文" });
+    const theirs = await upsertSource(remote, { spaceId: "personal", kind: "doc", uri: "note.md", title: "计划", text: "对方正文" });
+    await entry(local, "entry-local", mine.id, localFirst ? -20_000 : -10_000);
+    await entry(remote, "entry-remote", theirs.id, localFirst ? -10_000 : -20_000);
+    const fetched = await snapshot(remote), keep = localFirst ? "entry-local" : "entry-remote", drop = localFirst ? "entry-remote" : "entry-local";
     try {
       writeFileSync(join(fetched.libraryDir, "evidence.md"), `[依据](src:${drop})`);
-      const prepared = prepareData(local.db, copyForMerge(fetched.dbDir), new Map());
+      const prepared = await prepareData(local.db, await copyForMerge(fetched.dbDir), new Map());
       const db = openDb(prepared.databasePath);
       try {
-        expect(all(db, "select id,source_id from source_entries where revoked_at is null")).toEqual([{ id: keep, source_id: mine.id }]);
-        expect(one(db, "select revoked_at,revoked_by,revoke_reason from source_entries where id=?", drop)).toEqual({ revoked_at: expect.any(String), revoked_by: null, revoke_reason: `拉取合并：并到条目 ${keep}` });
-        expect(all(db, "select id from source_entries")).toHaveLength(2);
+        expect(await all(db, "select id,source_id from source_entries where revoked_at is null")).toEqual([{ id: keep, source_id: mine.id }]);
+        expect(await one(db, "select revoked_at,revoked_by,revoke_reason from source_entries where id=?", drop)).toEqual({ revoked_at: expect.any(String), revoked_by: null, revoke_reason: `拉取合并：并到条目 ${keep}` });
+        expect(await all(db, "select id from source_entries")).toHaveLength(2);
       } finally { db.close(); }
       expect(prepared.entryIds.get(drop)).toBe(keep);
       expect(prepared.ids.get(theirs.id)).toBe(mine.id);
       expect(prepared.ids.has(drop)).toBe(false);
       rewriteLibrary(fetched.libraryDir, prepared, new Map());
       expect(readFileSync(join(fetched.libraryDir, "evidence.md"), "utf8")).toBe(`[依据](src:${keep})`);
-      expect(one(local.db, "select revoked_at from source_entries where id='entry-local'")).toEqual({ revoked_at: null });
-      expect(one(remote.db, "select source_id,revoked_at from source_entries where id='entry-remote'")).toEqual({ source_id: theirs.id, revoked_at: null });
+      expect(await one(local.db, "select revoked_at from source_entries where id='entry-local'")).toEqual({ revoked_at: null });
+      expect(await one(remote.db, "select source_id,revoked_at from source_entries where id='entry-remote'")).toEqual({ source_id: theirs.id, revoked_at: null });
     } finally { cleanupFetched(fetched.dbDir); local.db.close(); remote.db.close(); }
   });
 
-  it("别名目标撤销且原目标空间没有活条目时保留映射，不借用其他空间的条目", () => {
-    const { local, remote } = pair();
+  it("别名目标撤销且原目标空间没有活条目时保留映射，不借用其他空间的条目", async () => {
+    const { local, remote } = await pair();
     const input = { spaceId: "personal", kind: "doc" as const, uri: "note.md", title: "计划", text: "正文" };
-    const mine = upsertSource(local, input), theirs = upsertSource(remote, input);
-    entry(local, "entry-local", mine.id, -20_000);
-    entry(remote, "entry-remote", theirs.id, -10_000);
-    const fetched = snapshot(remote);
+    const mine = await upsertSource(local, input), theirs = await upsertSource(remote, input);
+    await entry(local, "entry-local", mine.id, -20_000);
+    await entry(remote, "entry-remote", theirs.id, -10_000);
+    const fetched = await snapshot(remote);
     try {
-      mergeLibrary(local, fetched);
-      expect(markRevoked(local, "entry-local", "owner", "撤回分享")).toBe(true);
-      createSpace(local, { id: "shop-b", name: "示例项目 B", kind: "project" });
-      insertEntry(local, { spaceId: "shop-b", sourceId: mine.id, proposalId: null, createdBy: "owner" });
-      const prepared = prepareData(local.db, copyForMerge(fetched.dbDir), new Map());
+      await mergeLibrary(local, fetched);
+      expect(await markRevoked(local, "entry-local", "owner", "撤回分享")).toBe(true);
+      await createSpace(local, { id: "shop-b", name: "示例项目 B", kind: "project" });
+      await insertEntry(local, { spaceId: "shop-b", sourceId: mine.id, proposalId: null, createdBy: "owner" });
+      const prepared = await prepareData(local.db, await copyForMerge(fetched.dbDir), new Map());
       expect(prepared.entryIds.get("entry-remote")).toBe("entry-local");
       expect(prepared.aliases).toContainEqual(["source_entries", "entry-remote", "entry-local"]);
       expect(rewriteRefs("src:entry-remote#L1", prepared)).toBe("src:entry-local#L1");
     } finally { cleanupFetched(fetched.dbDir); local.db.close(); remote.db.close(); }
   });
 
-  it("条目引用复用原件行映射，旧原件引用与未知引用保持原结果", () => {
-    const { local, remote } = pair();
-    const mine = appendToSource(local, { spaceId: "personal", kind: "chat", uri: "chat:demo", title: "讨论", lines: ["a", "本机记录", "b", "c", "d"] });
-    const theirs = appendToSource(remote, { spaceId: "personal", kind: "chat", uri: "chat:demo", title: "讨论", lines: ["a", "b", "c", "d", "e"] });
-    entry(local, "entry-local", mine.id, -20_000);
-    entry(remote, "entry-remote", theirs.id, -10_000);
-    const fetched = snapshot(remote);
+  it("条目引用复用原件行映射，旧原件引用与未知引用保持原结果", async () => {
+    const { local, remote } = await pair();
+    const mine = await appendToSource(local, { spaceId: "personal", kind: "chat", uri: "chat:demo", title: "讨论", lines: ["a", "本机记录", "b", "c", "d"] });
+    const theirs = await appendToSource(remote, { spaceId: "personal", kind: "chat", uri: "chat:demo", title: "讨论", lines: ["a", "b", "c", "d", "e"] });
+    await entry(local, "entry-local", mine.id, -20_000);
+    await entry(remote, "entry-remote", theirs.id, -10_000);
+    const fetched = await snapshot(remote);
     try {
-      const prepared = prepareData(local.db, copyForMerge(fetched.dbDir), new Map());
+      const prepared = await prepareData(local.db, await copyForMerge(fetched.dbDir), new Map());
       expect(prepared.lines.get("entry-remote")).toBe(prepared.lines.get(theirs.id));
       expect(rewriteRefs("src:entry-remote#L3-L5", prepared)).toBe("src:entry-local#L4-L6");
       const legacy = { ids: prepared.ids, lines: new Map([[theirs.id, prepared.lines.get(theirs.id)!]]) };

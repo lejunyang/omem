@@ -21,7 +21,7 @@ import { persistChatMessages, sourceMessages } from "../../../../src/adapters/ch
 import { captureSpace, ownerCaptureSpaces } from "../../../../src/kernel/identity/capture-space.ts";
 import { testApp, testLarkConfig } from "../../../helpers.ts";
 
-const apps: ReturnType<typeof testApp>[] = [];
+const apps: Awaited<ReturnType<typeof testApp>>[] = [];
 const member = "writer";
 const personal = personalSpaceId(member);
 const shop = "shop";
@@ -36,29 +36,29 @@ afterEach(async () => {
   await setImmediate();
 });
 
-function setup() {
-  const app = testApp();
+async function setup() {
+  const app = await testApp();
   apps.push(app);
-  createUser(app, { id: member, name: "小林" });
-  createSpace(app, { id: shop, name: "示例商城" });
-  createSpace(app, { id: later, name: "项目 B" });
-  setChatSettings(app, "lark", chat, { spaceId: shop });
+  await createUser(app, { id: member, name: "小林" });
+  await createSpace(app, { id: shop, name: "示例商城" });
+  await createSpace(app, { id: later, name: "项目 B" });
+  await setChatSettings(app, "lark", chat, { spaceId: shop });
   const model = vi.spyOn(runner, "runRole").mockResolvedValue(answer("已查过"));
   const handle = (job: Run) => __testHandlers.get(job.kind)!({ app, run: job, signal: new AbortController().signal, event() {}, output() {} });
   const stored = (job: Run) => one(app.db, "select user_id, space_id from runs where id=?", job.id);
-  const guest = (id: string, groupSpace?: string) => askAsGuest(app, {
+  const guest = async (id: string, groupSpace?: string) => (await askAsGuest(app, {
     messageId: id, senderId: "ou_guest", senderName: "小王", chatId: chat, chatType: groupSpace ? "group" : "p2p",
     text: "退款多久到账", fromApp: false, groupSpace,
-  })!;
+  }))!;
   app.config.ai.decision.gatekeeper = false;
   testLarkConfig(app).guests.spaces = [];
   return { app, handle, stored, guest, model };
 }
 
 it("飞书按发送者搜索漏消息时，翻完单聊各页，只处理本人发给别人的指令一次", async () => {
-  const { app } = setup();
+  const { app } = await setup();
   testLarkConfig(app).commands.enabled = true;
-  run(app.db, "insert into kv(key,value) values('lark_owner_chat','oc_bot')");
+  await run(app.db, "insert into kv(key,value) values('lark_owner_chat','oc_bot')");
   const message = (id: string, sender: string, chatId = chat) => ({
     message_id: id, chat_id: chatId, msg_type: "text", content: "/ai拉群 排查登录问题",
     sender: { id: sender }, create_time: String(Date.now()),
@@ -78,17 +78,17 @@ it("飞书按发送者搜索漏消息时，翻完单聊各页，只处理本人�
   });
   expect(await pollOwnerCommands(app)).toBe(1);
   expect(await pollOwnerCommands(app)).toBe(0);
-  const jobs = all<{ id: string }>(app.db, "select id from runs where kind='lark-command'");
+  const jobs = await all<{ id: string }>(app.db, "select id from runs where kind='lark-command'");
   expect(jobs).toHaveLength(1);
-  expect(getRun(app, jobs[0]!.id).input).toMatchObject({ kind: "group", messageId: "om_group", ownerOpenId: "ou_local" });
+  expect((await getRun(app, jobs[0]!.id)).input).toMatchObject({ kind: "group", messageId: "om_group", ownerOpenId: "ou_local" });
 });
 
 it("私聊指令延迟五分钟才搜到时仍能处理，升级不扩大旧窗口，最多回看十五分钟", async () => {
-  const { app } = setup();
+  const { app } = await setup();
   testLarkConfig(app).commands.enabled = true;
   const minute = 60_000;
   const at = Math.floor(Date.now() / minute) * minute;
-  run(app.db, "insert into kv(key,value) values('lark_cmd_since_ms',?)", String(at - minute));
+  await run(app.db, "insert into kv(key,value) values('lark_cmd_since_ms',?)", String(at - minute));
   const now = vi.spyOn(Date, "now").mockReturnValue(at);
   const starts: number[] = [];
   setLarkCliForTests(async args => {
@@ -110,7 +110,7 @@ it("私聊指令延迟五分钟才搜到时仍能处理，升级不扩大旧窗�
 });
 
 it("私聊指令记录本人和发指令的登录，切换飞书账号后不读原来的私聊", async () => {
-  const { app, model, stored, handle } = setup();
+  const { app, model, stored, handle } = await setup();
   testLarkConfig(app).commands.enabled = true;
   let login = "ou_local";
   const calls: string[][] = [];
@@ -121,19 +121,19 @@ it("私聊指令记录本人和发指令的登录，切换飞书账号后不读�
       sender: { id: login }, create_time: String(Date.now()) }] } };
   });
   expect(await pollOwnerCommands(app)).toBe(1);
-  const job = getRun(app, one<{ id: string }>(app.db, "select id from runs where kind='lark-command'")!.id);
-  expect(stored(job)).toEqual({ user_id: "owner", space_id: shop });
+  const job = await getRun(app, (await one<{ id: string }>(app.db, "select id from runs where kind='lark-command'"))!.id);
+  expect(await stored(job)).toEqual({ user_id: "owner", space_id: shop });
   calls.length = 0;
   login = "ou_another";
   await expect(handle(job)).rejects.toThrow("登录已变化");
-  run(app.db, "update runs set user_id=? where id=?", member, job.id);
+  await run(app.db, "update runs set user_id=? where id=?", member, job.id);
   await expect(handle(job)).rejects.toThrow("主人");
   expect(model).not.toHaveBeenCalled();
   expect(calls).toEqual([]);
 });
 
 it("私聊指令生成回复期间换登录，不能再以新账号发出", async () => {
-  const { app, model, handle } = setup();
+  const { app, model, handle } = await setup();
   let login = "ou_local";
   const sent: string[][] = [];
   setLarkCliForTests(async args => {
@@ -142,7 +142,7 @@ it("私聊指令生成回复期间换登录，不能再以新账号发出", asyn
     sent.push(args);
     return {};
   });
-  const job = createRun(app, { kind: "lark-command", userId: "owner", spaceId: shop, title: "代回", input: {
+  const job = await createRun(app, { kind: "lark-command", userId: "owner", spaceId: shop, title: "代回", input: {
     ownerOpenId: login, kind: "ai", chatId: chat, chatName: "示例商城", messageId: "om_cmd", at: Date.now(), text: "回复已收到",
   } });
   model.mockImplementationOnce(async () => { login = "ou_another"; return answer("已收到"); });
@@ -152,10 +152,10 @@ it("私聊指令生成回复期间换登录，不能再以新账号发出", asyn
 });
 
 it("访客用机器人的账号处理，门卫和回答者都只能读排队时已开放的空间", async () => {
-  const { app, model, stored, guest, handle } = setup();
+  const { app, model, stored, guest, handle } = await setup();
   testLarkConfig(app).guests.fullAccess = false;
-  const job = guest("om_q", shop);
-  expect(stored(job)).toEqual({ user_id: "owner", space_id: shop });
+  const job = await guest("om_q", shop);
+  expect(await stored(job)).toEqual({ user_id: "owner", space_id: shop });
   testLarkConfig(app).guests.spaces = [later];
   testLarkConfig(app).guests.fullAccess = true;
   model.mockResolvedValueOnce(answer('{"verdict":"answer"}'));
@@ -167,23 +167,23 @@ it("访客用机器人的账号处理，门卫和回答者都只能读排队时�
 });
 
 it("群换空间、撤销开放或有人把访客任务换成成员账号，都不能沿用旧范围", async () => {
-  const { app, model, guest, handle } = setup();
-  const group = guest("om_g", shop);
-  setChatSettings(app, "lark", chat, { spaceId: later });
+  const { app, model, guest, handle } = await setup();
+  const group = await guest("om_g", shop);
+  await setChatSettings(app, "lark", chat, { spaceId: later });
   await expect(handle(group)).resolves.toMatchObject({ verdict: "ignore" });
   testLarkConfig(app).guests.spaces = [shop];
-  const direct = guest("om_d");
+  const direct = await guest("om_d");
   testLarkConfig(app).guests.spaces = [];
   await expect(handle(direct)).resolves.toMatchObject({ verdict: "ignore" });
-  run(app.db, "update runs set user_id=? where id=?", member, direct.id);
+  await run(app.db, "update runs set user_id=? where id=?", member, direct.id);
   await expect(handle(direct)).rejects.toThrow("主人");
   expect(model).not.toHaveBeenCalled();
 });
 
 it("访客回答生成后发现空间已关闭，不返回答案", async () => {
-  const { app, guest, model, handle } = setup();
+  const { app, guest, model, handle } = await setup();
   testLarkConfig(app).guests.spaces = [shop];
-  const job = guest("om_reply");
+  const job = await guest("om_reply");
   model.mockResolvedValueOnce(answer('{"verdict":"answer"}')).mockImplementationOnce(async () => {
     testLarkConfig(app).guests.spaces = [];
     return answer("仅供测试的材料");
@@ -195,146 +195,146 @@ it("访客回答生成后发现空间已关闭，不返回答案", async () => {
 });
 
 it("知识库建议只认本人的全库任务，错误的排队记录不能挡住新任务", async () => {
-  const { app, handle, stored, model } = setup();
+  const { app, handle, stored, model } = await setup();
   testLarkConfig(app).knowledge.autoApply = "off";
-  run(app.db, "insert into wiki_spaces(id,name,status,discovered_at) values('kb-a','退款说明','new',?)", new Date().toISOString());
-  const old = createRun(app, { kind: "kb-scout", userId: member, spaceId: personal, title: "旧任务", input: { kbIds: ["kb-a"] } });
-  const limited = createRun(app, { kind: "kb-scout", userId: "owner", spaceId: "personal", title: "只看商城", input: { spaces: [shop], kbIds: ["kb-a"] } });
+  await run(app.db, "insert into wiki_spaces(id,name,status,discovered_at) values('kb-a','退款说明','new',?)", new Date().toISOString());
+  const old = await createRun(app, { kind: "kb-scout", userId: member, spaceId: personal, title: "旧任务", input: { kbIds: ["kb-a"] } });
+  const limited = await createRun(app, { kind: "kb-scout", userId: "owner", spaceId: "personal", title: "只看商城", input: { spaces: [shop], kbIds: ["kb-a"] } });
   await expect(handle(old)).rejects.toThrow("本机账号");
   await expect(handle(limited)).rejects.toThrow("全部空间");
   expect(model).not.toHaveBeenCalled();
-  const job = getRun(app, scheduleScout(app)!);
-  expect(stored(job)).toEqual({ user_id: "owner", space_id: "personal" });
-  expect(scheduleScout(app)).toBeNull();
+  const job = await getRun(app, (await scheduleScout(app))!);
+  expect(await stored(job)).toEqual({ user_id: "owner", space_id: "personal" });
+  expect(await scheduleScout(app)).toBeNull();
   const propose = (runId: string, userId: string) => callTool({
     app, runId, userId, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "kb-scout",
   }, "propose_knowledge_mapping", { kb: "kb-a", action: "map", space: shop, reason: "归入示例商城" });
   expect((await propose(old.id, "owner")).isError).toBe(true);
   expect((await propose(limited.id, "owner")).isError).toBe(true);
   expect((await propose(job.id, member)).isError).toBe(true);
-  expect(getKb(app, "kb-a")?.status).toBe("new");
+  expect((await getKb(app, "kb-a"))?.status).toBe("new");
   expect((await propose(job.id, "owner")).isError).toBe(false);
-  expect(getKb(app, "kb-a")).toMatchObject({ status: "proposed", proposal: { runId: job.id, space: shop } });
+  expect(await getKb(app, "kb-a")).toMatchObject({ status: "proposed", proposal: { runId: job.id, space: shop } });
 });
 
-function attachment(spaceId = shop) {
-  const { app, handle, stored } = setup();
-  if (spaceId === shop) addMember(app, shop, member, "editor");
+async function attachment(spaceId = shop) {
+  const { app, handle, stored } = await setup();
+  if (spaceId === shop) await addMember(app, shop, member, "editor");
   const messageId = "om_note";
   const file = "refund.md";
   mkdirSync(app.filesDir, { recursive: true });
   writeFileSync(join(app.filesDir, file), "# 退款说明\n按订单状态核对。");
   const resources = new Map([[messageId, { file_note: { type: "file", file, name: file, parse: { status: "pending" as const } } }]]);
-  persistChatMessages(app, {
+  await persistChatMessages(app, {
     chatId: chat, userId: member, name: "示例商城", spaceId, resources,
     messages: [{ message_id: messageId, chat_id: chat, msg_type: "file", content: '<file key="file_note" name="refund.md"/>', create_time: String(Date.now()) }],
   });
-  const job = getRun(app, one<{ id: string }>(app.db, "select id from runs where kind='lark-resource-parse'")!.id);
+  const job = await getRun(app, (await one<{ id: string }>(app.db, "select id from runs where kind='lark-resource-parse'"))!.id);
   const material = () => one(app.db, "select space_id from sources where uri=?", `lark:${chat}/${messageId}/file_note/${file}`);
-  const original = () => one<{ text: string }>(app.db, "select text from sources where kind='chat' and space_id=?", spaceId)!.text;
+  const original = async () => (await one<{ text: string }>(app.db, "select text from sources where kind='chat' and space_id=?", spaceId))!.text;
   return { app, job, handle, stored, material, original };
 }
 
 it("采集成员自己的附件时，解析器和后续整理都沿用该成员", async () => {
-  const { app, job, handle, stored, material, original } = attachment(personal);
+  const { app, job, handle, stored, material, original } = await attachment(personal);
   const prepare = vi.spyOn(files, "prepareFileImport");
-  expect(stored(job)).toEqual({ user_id: member, space_id: personal });
+  expect(await stored(job)).toEqual({ user_id: member, space_id: personal });
   await expect(handle(job)).resolves.toHaveProperty("sourceId");
   expect(prepare.mock.calls[0][3]).toMatchObject({ user: member });
-  expect(material()).toEqual({ space_id: personal });
-  expect(original()).toContain("src:");
-  expect(all(app.db, "select user_id,space_id from runs where kind='ingest'")).toEqual([{ user_id: member, space_id: personal }]);
+  expect(await material()).toEqual({ space_id: personal });
+  expect(await original()).toContain("src:");
+  expect(await all(app.db, "select user_id,space_id from runs where kind='ingest'")).toEqual([{ user_id: member, space_id: personal }]);
 });
 
 it("同一群先后采进成员个人空间和团队，附件只写回最初的那一份，重放也不跨空间挂引用", async () => {
-  const { app, job, handle, original, material } = attachment(personal);
-  expect(captureSpace(app, "lark", chat, member)).toBe(personal);
-  expect(all(app.db, "select space_id from sources where kind='chat'")).toEqual([{ space_id: personal }]);
-  const capture = () => persistChatMessages(app, {
-    chatId: chat, spaceId: captureSpace(app, "lark", chat, "owner"), name: "示例商城",
+  const { app, job, handle, original, material } = await attachment(personal);
+  expect(await captureSpace(app, "lark", chat, member)).toBe(personal);
+  expect(await all(app.db, "select space_id from sources where kind='chat'")).toEqual([{ space_id: personal }]);
+  const capture = async () => persistChatMessages(app, {
+    chatId: chat, spaceId: await captureSpace(app, "lark", chat, "owner"), name: "示例商城",
     messages: [{ message_id: "om_note", chat_id: chat, msg_type: "file", content: '<file key="file_note" name="refund.md"/>', create_time: "1700000000000" }],
   });
-  const team = capture().id!;
+  const team = (await capture()).id!;
   expect(team).not.toBe(job.input.sourceId);
-  expect(one(app.db, "select space_id from sources where id=?", team)).toEqual({ space_id: shop });
+  expect(await one(app.db, "select space_id from sources where id=?", team)).toEqual({ space_id: shop });
   const result = await handle(job);
   expect(result).toHaveProperty("sourceId");
-  expect(material()).toEqual({ space_id: personal });
-  expect(original()).toContain("src:");
-  expect(capture().id).toBe(team);
-  expect(one<{ text: string }>(app.db, "select text from sources where id=?", team)!.text).not.toContain("src:");
-  const file = (id: string) => sourceMessages(app, id).messages[0].resources.file_note;
-  expect(file(team)).not.toHaveProperty("sourceId");
-  expect(file(team)).not.toHaveProperty("parse");
-  expect(file(String(job.input.sourceId))).toMatchObject(result as { sourceId: string });
-  expect(all(app.db, "select user_id from runs where kind='lark-resource-parse'")).toEqual([{ user_id: member }]);
+  expect(await material()).toEqual({ space_id: personal });
+  expect(await original()).toContain("src:");
+  expect((await capture()).id).toBe(team);
+  expect((await one<{ text: string }>(app.db, "select text from sources where id=?", team))!.text).not.toContain("src:");
+  const file = async (id: string) => (await sourceMessages(app, id)).messages[0].resources.file_note;
+  expect(await file(team)).not.toHaveProperty("sourceId");
+  expect(await file(team)).not.toHaveProperty("parse");
+  expect(await file(String(job.input.sourceId))).toMatchObject(result as { sourceId: string });
+  expect(await all(app.db, "select user_id from runs where kind='lark-resource-parse'")).toEqual([{ user_id: member }]);
 });
 
-it("没有绑定的群只有成员的个人副本时，本人采集另存一份", () => {
-  const { app, job } = attachment(personal);
-  setChatSettings(app, "lark", chat, { spaceId: undefined });
-  expect(captureSpace(app, "lark", chat, "owner")).toBe("personal");
-  expect(ownerCaptureSpaces(app, "lark", [chat]).get(chat)).toBe("personal");
-  expect(captureSpace(app, "lark", chat, member)).toBe(personal);
-  expect(persistChatMessages(app, {
+it("没有绑定的群只有成员的个人副本时，本人采集另存一份", async () => {
+  const { app, job } = await attachment(personal);
+  await setChatSettings(app, "lark", chat, { spaceId: undefined });
+  expect(await captureSpace(app, "lark", chat, "owner")).toBe("personal");
+  expect((await ownerCaptureSpaces(app, "lark", [chat])).get(chat)).toBe("personal");
+  expect(await captureSpace(app, "lark", chat, member)).toBe(personal);
+  expect((await persistChatMessages(app, {
     chatId: chat, spaceId: "personal", name: "示例商城",
     messages: [{ message_id: "om_more", chat_id: chat, msg_type: "text", content: "新消息", create_time: "1700000000000" }],
-  }).id).not.toBe(job.input.sourceId);
-  expect(one(app.db, "select space_id from sources where id=?", String(job.input.sourceId))).toEqual({ space_id: personal });
+  })).id).not.toBe(job.input.sourceId);
+  expect(await one(app.db, "select space_id from sources where id=?", String(job.input.sourceId))).toEqual({ space_id: personal });
 });
 
 it("旧个人附件没有记录账号时按空间主人处理，其他账号不能重试", async () => {
-  const { app, job, handle, stored } = attachment(personal);
-  run(app.db, "update runs set user_id='owner' where id=?", job.id);
+  const { app, job, handle, stored } = await attachment(personal);
+  await run(app.db, "update runs set user_id='owner' where id=?", job.id);
   await expect(handle(job)).rejects.toThrow("采集账号");
   const { capturedBy: _capture, ...legacy } = job.input;
-  run(app.db, "update runs set user_id=null, beneficiary_id=null, identity_id=null, scope=null, input=? where id=?", JSON.stringify(legacy), job.id);
-  await handle(getRun(app, job.id));
-  expect(stored(job)).toEqual({ user_id: member, space_id: personal });
+  await run(app.db, "update runs set user_id=null, beneficiary_id=null, identity_id=null, scope=null, input=? where id=?", JSON.stringify(legacy), job.id);
+  await handle(await getRun(app, job.id));
+  expect(await stored(job)).toEqual({ user_id: member, space_id: personal });
 });
 
 it("附件转换期间撤回成员的空间权限，保留原消息和文件，不存解析结果", async () => {
-  const { app, job, handle, material, original } = attachment();
-  const before = original();
+  const { app, job, handle, material, original } = await attachment();
+  const before = await original();
   const read = files.prepareFileImport;
   vi.spyOn(files, "prepareFileImport").mockImplementationOnce(async (...args) => {
     const source = await read(...args);
-    removeMember(app, shop, member);
+    await removeMember(app, shop, member);
     return source;
   });
   await expect(handle(job)).rejects.toThrow();
-  expect(material()).toBeFalsy();
-  expect(original()).toBe(before);
-  expect(one(app.db, "select id from runs where kind='ingest'")).toBeFalsy();
+  expect(await material()).toBeFalsy();
+  expect(await original()).toBe(before);
+  expect(await one(app.db, "select id from runs where kind='ingest'")).toBeFalsy();
 });
 
 it("转换期间原聊天被移到其他空间，不能在新旧空间写入附件或引用", async () => {
-  const { app, job, handle, material } = attachment();
+  const { app, job, handle, material } = await attachment();
   const read = files.prepareFileImport;
   vi.spyOn(files, "prepareFileImport").mockImplementationOnce(async (...args) => {
     const source = await read(...args);
-    run(app.db, "update sources set space_id=? where kind='chat' and space_id=?", later, shop);
+    await run(app.db, "update sources set space_id=? where kind='chat' and space_id=?", later, shop);
     return source;
   });
   await expect(handle(job)).resolves.toMatchObject({ quiet: true, skipped: "附件已变化" });
-  expect(material()).toBeFalsy();
-  expect(one<{ text: string }>(app.db, "select text from sources where kind='chat' and space_id=?", later)?.text).not.toContain("src:");
+  expect(await material()).toBeFalsy();
+  expect((await one<{ text: string }>(app.db, "select text from sources where kind='chat' and space_id=?", later))?.text).not.toContain("src:");
 });
 
 it("附件写入的最后一步失败，材料、原消息引用和后续任务一起回滚", async () => {
-  const { app, job, handle, material, original } = attachment();
-  const before = original();
+  const { app, job, handle, material, original } = await attachment();
+  const before = await original();
   const ingest = jobs.scheduleIngest;
-  vi.spyOn(jobs, "scheduleIngest").mockImplementationOnce((...args) => {
-    ingest(...args);
-    expect(material()).toEqual({ space_id: shop });
-    expect(original()).toContain("src:");
+  vi.spyOn(jobs, "scheduleIngest").mockImplementationOnce(async (...args) => {
+    await ingest(...args);
+    expect(await material()).toEqual({ space_id: shop });
+    expect(await original()).toContain("src:");
     throw new Error("测试中断");
   });
   await expect(handle(job)).rejects.toThrow("测试中断");
-  expect(material()).toBeFalsy();
-  expect(original()).toBe(before);
-  expect(one(app.db, "select id from runs where kind='ingest'")).toBeFalsy();
-  const row = one<{ resources: string }>(app.db, "select resources from lark_messages where message_id='om_note'")!;
+  expect(await material()).toBeFalsy();
+  expect(await original()).toBe(before);
+  expect(await one(app.db, "select id from runs where kind='ingest'")).toBeFalsy();
+  const row = (await one<{ resources: string }>(app.db, "select resources from lark_messages where message_id='om_note'"))!;
   expect(JSON.parse(row.resources).file_note.parse).toMatchObject({ status: "failed", runId: job.id });
 });

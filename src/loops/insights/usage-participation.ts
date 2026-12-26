@@ -9,15 +9,15 @@ const manualVias = new Set(["chat", "member", "guest"]);
 const eligible = (r: Trigger) => Number(r.direct) === 1 && manualKinds.has(r.kind) && (manualVias.has(r.via ?? "") || r.kind === "guest" && !r.via);
 const chunks = (ids: string[], n: number) => Array.from({ length: Math.ceil(ids.length / n) }, (_, i) => ids.slice(i*n, (i+1)*n));
 
-export function summarizeParticipation(app: App, rows: Trigger[]) {
+export async function summarizeParticipation(app: App, rows: Trigger[]) {
   const direct = rows.filter(eligible);
   const keys = new Set(direct.flatMap(r => r.initiator ? [r.initiator] : []));
   const users = new Set<string>(), linked = new Map<string, string | null>();
   for (const ids of chunks([...keys].filter(k => k.startsWith("user:")).map(k => k.slice(5)), 400)) {
-    for (const r of all<{id:string}>(app.db, `select id from users where kind='person' and id in (${ids.map(() => "?").join(",")})`, ...ids)) users.add(r.id);
+    for (const r of await all<{id:string}>(app.db, `select id from users where kind='person' and id in (${ids.map(() => "?").join(",")})`, ...ids)) users.add(r.id);
   }
   for (const ids of chunks([...keys].filter(k => k.startsWith("lark:")).map(k => k.slice(5)), 400)) {
-    for (const r of all<{external_id:string;user_id:string}>(app.db, `select distinct i.external_id,i.user_id from identities i join users u on u.id=i.user_id and u.kind='person'
+    for (const r of await all<{external_id:string;user_id:string}>(app.db, `select distinct i.external_id,i.user_id from identities i join users u on u.id=i.user_id and u.kind='person'
       where (i.channel='lark' or i.channel like 'lark:%') and i.verified_at is not null and i.external_id in (${ids.map(() => "?").join(",")})`, ...ids)) {
       linked.set(r.external_id, linked.has(r.external_id) && linked.get(r.external_id) !== r.user_id ? null : r.user_id);
     }

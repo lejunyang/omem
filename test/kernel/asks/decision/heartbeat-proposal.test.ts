@@ -1,3 +1,4 @@
+import { seqMap } from "../../../../src/core/seq.ts";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { callTool, revokeToolToken, type ToolContext } from "../../../../src/agents/tools.ts";
 import { appendToSource } from "../../../../src/context/sources/store.ts";
@@ -11,23 +12,23 @@ const task = "heartbeat-precheck";
 const caller = { userId: "owner", runId: null };
 const read = "read_decision_plan", save = "save_decision_plan", propose = "propose_decision_plan";
 const change = { task, scope: "global", edit: [{ id: "related", instructions: "项目 A 需要今天处理吗？" }], reason: "关注今天的安排" };
-let app: ReturnType<typeof testApp>;
+let app: Awaited<ReturnType<typeof testApp>>;
 let ctx: ToolContext;
 
-beforeEach(() => {
-  app = testApp();
-  const run = createRun(app, { kind: "heartbeat", userId: caller.userId, spaceId: "personal", title: "巡检" });
+beforeEach(async () => {
+  app = await testApp();
+  const run = await createRun(app, { kind: "heartbeat", userId: caller.userId, spaceId: "personal", title: "巡检" });
   ctx = { app, userId: caller.userId, runId: run.id, role: "heartbeat", actor: "agent", spaceId: "personal", spaces: null, tools: null };
 });
 afterEach(() => app.db.close());
 
 it("巡检运行只能读和提议，主助手对话可以直接改和撤回", async () => {
   app.baseUrl = "http://127.0.0.1:1";
-  const prep = prepareRun(app, {
+  const prep = await prepareRun(app, {
     actor: { role: "heartbeat" }, spaceId: ctx.spaceId, runId: ctx.runId, scene: { chat: false, kind: "heartbeat" }, addTools: [save],
   });
   expect([read, save, propose].filter(t => prep.tools.has(t))).toEqual([read, propose]);
-  revokeToolToken(prep.token);
+  await revokeToolToken(prep.token);
   expect((await callTool(ctx, save, change)).isError).toBe(true);
   const assistant = { ...ctx, role: "assistant", runId: null };
   const before = await callTool(assistant, read, { task });
@@ -39,7 +40,7 @@ it("巡检运行只能读和提议，主助手对话可以直接改和撤回", a
 });
 
 it("巡检和精读各自只能提议自己的方案，运行种类也要相符", async () => {
-  const ingest = createRun(app, { kind: "ingest", userId: caller.userId, spaceId: "personal", title: "精读", input: { sourceIds: [] } });
+  const ingest = await createRun(app, { kind: "ingest", userId: caller.userId, spaceId: "personal", title: "精读", input: { sourceIds: [] } });
   const other = { ...change, task: "ingest-precheck", edit: [{ ...change.edit[0], id: "mine" }] };
   expect((await callTool(ctx, read, { task: other.task })).isError).toBe(true);
   expect((await callTool(ctx, propose, other)).isError).toBe(true);
@@ -49,13 +50,13 @@ it("巡检和精读各自只能提议自己的方案，运行种类也要相符"
 });
 
 it("巡检只能提议本批会话，采纳前看回放，撤销后还原", async () => {
-  const [source, other] = ["oc_a", "oc_b"].map(chat => appendToSource(app, {
+  const [source, other] = await seqMap(["oc_a", "oc_b"], async chat => (await appendToSource(app, {
     kind: "chat", spaceId: "personal", uri: `lark:${chat}`, title: "项目 A", lines: ["周五验收"],
-  }).id);
+  })).id);
   const view = async () => JSON.parse((await callTool(ctx, read, { task, chat: source })).text);
   const before = await view();
   const { type, instructions, yes, no } = before.plan.questions[0];
-  recordDecision(app, "heartbeat", { type, instructions, yes, no }, "{}", {
+  await recordDecision(app, "heartbeat", { type, instructions, yes, no }, "{}", {
     by: "预查", choice: "yes", probabilities: { yes: 0.95, no: 0.05 }, confidence: 0.95,
   }, { ref: ctx.runId!, sources: [source] });
   const request = (chat: string) => callTool(ctx, propose, { ...change, scope: "chat", chat });

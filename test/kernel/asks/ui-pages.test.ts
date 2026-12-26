@@ -13,12 +13,12 @@ import { registerChannel } from "../../../src/kernel/channels/registry.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { testApp, testLarkConfig } from "../../helpers.ts";
 
-function working(channel = "web") {
-  const app = testApp();
-  const t = createThread(app, { spaceId: "personal", channel, userId: "owner" });
+async function working(channel = "web") {
+  const app = await testApp();
+  const t = await createThread(app, { spaceId: "personal", channel, userId: "owner" });
   const runId = `r_${Math.random().toString(36).slice(2, 10)}`;
-  run(app.db, "insert into runs(id,kind,space_id,status,title,input,created_at) values(?,?,?,?,?,?,?)", runId, "agent", "personal", "running", "t", JSON.stringify({ conversationId: t.id }), new Date().toISOString());
-  const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
+  await run(app.db, "insert into runs(id,kind,space_id,status,title,input,created_at) values(?,?,?,?,?,?,?)", runId, "agent", "personal", "running", "t", JSON.stringify({ conversationId: t.id }), new Date().toISOString());
+  const ctx = (await toolContextForToken(app, issueToolToken({ userId: "owner", runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" })))!;
   return { app, thread: t, runId, ctx };
 }
 const pageId = (text: string) => /交互页 (pg\w+)/.exec(text)![1];
@@ -38,7 +38,7 @@ describe("interactive pages", () => {
   });
 
   it("ui_page keeps versions; show and ask_user point to them; a page's answer comes back like a form's", async () => {
-    const { app, thread, ctx } = working();
+    const { app, thread, ctx } = await working();
     expect((await callTool(ctx, "ui_page", { title: "两种设置页" })).isError).toBe(true);
     const first = await callTool(ctx, "ui_page", { title: "两种设置页", html: proto });
     const id = pageId(first.text);
@@ -49,7 +49,7 @@ describe("interactive pages", () => {
     await callTool(ctx, "show", { components: [{ type: "page", id }] });
     expect((await callTool(ctx, "ask_user", { question: "选哪个？", view: [{ type: "page", id }], fields: [{ id: "a", label: "a", type: "text" }], wait_seconds: 0 })).text).toMatch(/不能放在同一个提问里/);
     await callTool(ctx, "ask_user", { question: "在页面里试一下，选一个", view: [{ type: "page", id }], wait_seconds: 0 });
-    const ask = listAsks(app, { conversationId: thread.id })[0];
+    const ask = (await listAsks(app, { conversationId: thread.id }))[0];
     expect(ask.ui?.view).toEqual([{ type: "page", id, title: "两种设置页" }]);
     const server = await startServer(app, { port: 0, quiet: true });
     try {
@@ -66,14 +66,14 @@ describe("interactive pages", () => {
     } finally {
       await server.close();
     }
-    const done = getAsk(app, ask.id);
+    const done = await getAsk(app, ask.id);
     expect(done).toMatchObject({ status: "answered", value: { plan: "b" }, answer: "选了 B" });
     expect(describeAnswer(done)).toContain("在交互页里选好了");
     expect(describeAnswer(done)).toContain('结构化的值：{"plan":"b"}');
   });
 
   it("a coding run hands in a page from its workspace; a Feishu card links to it", async () => {
-    const { app, thread, ctx, runId } = working("lark");
+    const { app, thread, ctx, runId } = await working("lark");
     app.config.webUrl = "https://omem.example.test";
     const inbox = artifactInbox(app, runId);
     mkdirSync(join(inbox, "proto"), { recursive: true });
@@ -84,15 +84,15 @@ describe("interactive pages", () => {
     const r = await callTool(ctx, "ui_page", { title: "原型", path: "proto/settings.html" });
     const id = pageId(r.text);
     await callTool(ctx, "ask_user", { question: "选哪种？", view: [{ type: "page", id }], wait_seconds: 0 });
-    const ask = listAsks(app, { conversationId: thread.id })[0];
-    const card = JSON.stringify(askCard(app, ask));
+    const ask = (await listAsks(app, { conversationId: thread.id }))[0];
+    const card = JSON.stringify(await askCard(app, ask));
     expect(card).not.toContain("交互页“原型”");
     expect(card).toContain(`https://omem.example.test/#/ui/${ask.id}`);
     expect(card).toContain("打开交互页");
     Object.assign(testLarkConfig(app), { appId: "cli_test", webApp: true });
     const unregister = registerChannel(app, larkChannelInstance(app, "main"));
     try {
-      const linked = JSON.stringify(askCard(app, ask)).replaceAll(ask.id, "ask1");
+      const linked = JSON.stringify(await askCard(app, ask)).replaceAll(ask.id, "ask1");
       expect(linked.match(/https:\/\/applink[^"]+/)?.[0]).toMatchInlineSnapshot(`"https://applink.feishu.cn/client/web_app/open?appId=cli_test&mode=sidebar&lk_target_url=https%3A%2F%2Fomem.example.test%2Flark%2F%23%2Fui%2Fask1"`);
       expect(linked).toContain("打开交互页");
     } finally { unregister(); }

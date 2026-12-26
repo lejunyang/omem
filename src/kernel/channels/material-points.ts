@@ -15,9 +15,9 @@ export type ChannelMaterials = {
    * one is given, as in `from` elsewhere. `lines`: only these, else all. A file no plugin looked at (it is no material
    * of that space's) is not given there; a picture is, it cannot be looked at.
    */
-  mirror(app: App, from: string, to: string, covers: LineCover[], lines?: number[]): void;
+  mirror(app: App, from: string, to: string, covers: LineCover[], lines?: number[]): unknown;
   /** The messages of this copy that do not say what they said when they came, or are given without their files. */
-  covered(app: App, source: string): string[];
+  covered(app: App, source: string): string[] | Promise<string[]>;
   /**
    * Reads something again, as whoever it was collected for, and has it come in as new things do: messages of a chat
    * (`target`: the chat) by their ids, or one material by its address. `gone`: no longer there to read. `asThem`: by
@@ -31,7 +31,7 @@ export type ChannelMaterials = {
    * before that one (the message where they meet may be in both): the address of a past month there and the marks that
    * go with it, its lines as they are. `overlap` when it does not; null when this is not for the channel to say.
    */
-  past(app: App, part: string, live: string): { uri: string; meta: Record<string, unknown> } | "overlap" | null;
+  past(app: App, part: string, live: string): { uri: string; meta: Record<string, unknown> } | "overlap" | null | Promise<{ uri: string; meta: Record<string, unknown> } | "overlap" | null>;
 };
 declare module "../modules/extension-points.ts" {
   interface ExtensionPoints { channelMaterials: ChannelMaterials }

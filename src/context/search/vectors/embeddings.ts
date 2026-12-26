@@ -1,3 +1,4 @@
+import { seqEach } from "../../../core/seq.ts";
 import { existsSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import type { App } from "../../../core/app.ts";
@@ -51,14 +52,14 @@ export async function getEmbedder(app: App, inProcess = false, checkModel = true
     const entry = embedders.get(cfg.provider.slice(7));
     if (!entry) return null;
     const id = embeddingId(config)!;
-    const current = storedModel(app);
+    const current = await storedModel(app);
     if (checkModel && current && current !== id) {
       const error = `插件向量模型或维度已变化：${entry.def.name}（${entry.def.model}，${entry.def.dimensions} 维）。请在检索设置确认重建向量，或改回原来的提供者。`;
       recent.set(app, { lastMs: 0, lastError: error, writeError: error });
       const notice = current + "->" + id;
-      if (one<{value: string}>(app.db, "select value from kv where key='embedding_model_notice'")?.value !== notice) {
-        notifyHost(app, { title: "插件向量已暂停", body: error, urgency: "later", plain: true });
-        run(app.db, "insert or replace into kv(key,value) values('embedding_model_notice',?)", notice);
+      if ((await one<{value: string}>(app.db, "select value from kv where key='embedding_model_notice'"))?.value !== notice) {
+        await notifyHost(app, { title: "插件向量已暂停", body: error, urgency: "later", plain: true });
+        await run(app.db, "insert or replace into kv(key,value) values('embedding_model_notice',?)", notice);
       }
       return null;
     }
@@ -177,7 +178,7 @@ export async function embedPending(app: App, batch = 32): Promise<number> {
   if (!e) return 0;
   batch = Math.min(batch, e.maxBatch ?? batch);
   const scope = e.spaces ? ` and space_id in (${e.spaces.map(() => "?").join(",")})` : "";
-  const rows = all<{ id: number; space_id: string; title: string; path: string; text: string }>(
+  const rows = await all<{ id: number; space_id: string; title: string; path: string; text: string }>(
     app.db,
     // Through the index of chunks without a vector (`chunks_unembedded`): usually there are none, and
     // finding that out by reading the table took half a second on a large library, every half minute.
@@ -190,7 +191,7 @@ export async function embedPending(app: App, batch = 32): Promise<number> {
   const twin = stmt(app.db, "select embedding from chunks where length(text) = ? and substr(text, 1, 80) = ? and embedding is not null and text = ? and (case when path != '' then path else title end) = ? and id != ? limit 1");
   const known = new Map<number, Float32Array>();
   for (const r of rows) {
-    const t = twin.get(r.text.length, r.text.slice(0, 80), r.text, r.path || r.title, r.id) as { embedding: Uint8Array } | undefined;
+    const t = await twin.get(r.text.length, r.text.slice(0, 80), r.text, r.path || r.title, r.id) as { embedding: Uint8Array } | undefined;
     // The twin's stored vector, packed or the older float32 form (vector-codec.ts).
     if (t?.embedding) known.set(r.id, toFloats(t.embedding));
   }
@@ -198,12 +199,12 @@ export async function embedPending(app: App, batch = 32): Promise<number> {
   const input = (r: (typeof rows)[number]) => `${r.path || r.title}\n${r.text}`.slice(0, 2000);
   const fresh = [...new Set(rows.filter((r) => !known.has(r.id)).map(input))];
   const made = fresh.length ? await encode(app, e, fresh, "passage", true) : [];
-  if (!made || !stillSelected(app, e)) return 0;
+  if (!made || !await stillSelected(app, e)) return 0;
   const byInput = new Map(fresh.map((t, i) => [t, made[i]]));
   for (const r of rows) if (!known.has(r.id)) known.set(r.id, byInput.get(input(r))!);
   const upd = stmt(app.db, "update chunks set embedding = ? where id = ?");
-  tx(app.db, () => {
-    for (const r of rows) upd.run(pack(known.get(r.id)!), r.id);
+  await tx(app.db, async () => {
+    for (const r of rows) await upd.run(pack(known.get(r.id)!), r.id);
   });
   vectorIndex().add(app, rows.map((r) => ({ id: r.id, spaceId: r.space_id, vec: known.get(r.id)! })));
   return rows.length;
@@ -215,12 +216,12 @@ export async function embedPendingMemories(app: App, batch = 32): Promise<number
   if (!e) return 0;
   batch = Math.min(batch, e.maxBatch ?? batch);
   const scope = e.spaces ? ` and space_id in (${e.spaces.map(() => "?").join(",")})` : "";
-  const rows = all<{ id: string; subject: string; content: string }>(app.db, "select id, subject, content from memories indexed by memories_unembedded where status = 'active' and embedding is null" + scope + " limit ?", ...(e.spaces ?? []), batch);
+  const rows = await all<{ id: string; subject: string; content: string }>(app.db, "select id, subject, content from memories indexed by memories_unembedded where status = 'active' and embedding is null" + scope + " limit ?", ...(e.spaces ?? []), batch);
   if (!rows.length) return 0;
   const vecs = await encode(app, e, rows.map((r) => (r.subject ? `${r.subject}：${r.content}` : r.content).slice(0, 2000)), "passage", true);
-  if (!vecs || !stillSelected(app, e)) return 0;
+  if (!vecs || !await stillSelected(app, e)) return 0;
   const upd = stmt(app.db, "update memories set embedding = ? where id = ?");
-  tx(app.db, () => rows.forEach((r, i) => upd.run(new Uint8Array(vecs[i].buffer, vecs[i].byteOffset, vecs[i].byteLength), r.id)));
+  await tx(app.db, () => seqEach(rows, (r, i) => upd.run(new Uint8Array(vecs[i].buffer, vecs[i].byteOffset, vecs[i].byteLength), r.id)));
   return rows.length;
 }
 
@@ -230,15 +231,15 @@ export async function embedPendingAsks(app: App, batch = 32): Promise<number> {
   if (!e) return 0;
   batch = Math.min(batch, e.maxBatch ?? batch);
   const scope = e.spaces ? ` and a.space_id in (${e.spaces.map(() => "?").join(",")})` : "";
-  const rows = all<{ id: number; ask: string }>(app.db,
+  const rows = await all<{ id: number; ask: string }>(app.db,
     `select a.id,a.ask from ask_vectors a indexed by ask_vectors_pending
      left join memories m on a.target_type='memory' and m.id=a.target_id
      where a.embedding is null and (a.target_type='page' or m.status='active')${scope} limit ?`, ...(e.spaces ?? []), batch);
   if (!rows.length) return 0;
   const vecs = await encode(app, e, rows.map(r => r.ask), "passage", true);
-  if (!vecs || !stillSelected(app, e)) return 0;
+  if (!vecs || !await stillSelected(app, e)) return 0;
   const upd = stmt(app.db, "update ask_vectors set embedding=? where id=? and ask=?");
-  tx(app.db, () => rows.forEach((r, i) => upd.run(new Uint8Array(vecs[i].buffer, vecs[i].byteOffset, vecs[i].byteLength), r.id, r.ask)));
+  await tx(app.db, () => seqEach(rows, (r, i) => upd.run(new Uint8Array(vecs[i].buffer, vecs[i].byteOffset, vecs[i].byteLength), r.id, r.ask)));
   return rows.length;
 }
 
@@ -254,15 +255,15 @@ async function embedWith(app: App, batch: number, step: typeof embedPages): Prom
     const out: Float32Array[] = [];
     for (let i = 0; i < texts.length; i += size) {
       const rows = await encode(app, e, texts.slice(i, i + size).map((t) => t.slice(0, 2000)), "passage", true);
-      if (!rows || !stillSelected(app, e)) return null;
+      if (!rows || !await stillSelected(app, e)) return null;
       out.push(...rows);
     }
     return out;
   });
 }
 
-function stillSelected(app: App, e: EmbeddingProvider) {
-  const current = storedModel(app);
+async function stillSelected(app: App, e: EmbeddingProvider) {
+  const current = await storedModel(app);
   return (testEmbedder || embeddingId(app.config) === e.id) && (!current || current === e.id);
 }
 
@@ -270,16 +271,16 @@ async function writer(app: App) {
   if ((recent.get(app)?.pausedUntil ?? 0) > Date.now()) return null;
   const e = await getEmbedder(app);
   if (!e) return null;
-  if (!storedModel(app)) recordModel(app, e.id);
-  return stillSelected(app, e) ? e : null;
+  if (!await storedModel(app)) await recordModel(app, e.id);
+  return await stillSelected(app, e) ? e : null;
 }
 
 async function encode(app: App, e: EmbeddingProvider, texts: string[], kind: Kind, write = false) {
   const at = Date.now();
   try {
     const rows = await encodeBatch(e, texts, kind, app.config.embeddings.timeoutMs);
-    if (!stillSelected(app, e)) return null;
-    if (e.maxBatch) checkIndexDimensions(app, e.id, rows[0].length, write);
+    if (!await stillSelected(app, e)) return null;
+    if (e.maxBatch) await checkIndexDimensions(app, e.id, rows[0].length, write);
     recent.set(app, { ...(write ? {} : recent.get(app)), lastMs: Date.now() - at, lastError: null });
     return rows;
   } catch (err) {
@@ -301,23 +302,23 @@ export function embeddingSpaces(app: App, requested: readonly string[] | null) {
   return entry.spaces.filter(s => !requested || requested.includes(s));
 }
 
-export function embeddingStatus(app: App) {
+export async function embeddingStatus(app: App) {
   const cfg = app.config.embeddings;
   const isPlugin = cfg.provider.startsWith("plugin:");
   const plugin = isPlugin ? embedders.get(cfg.provider.slice(7)) : undefined;
   const unavailable = isPlugin && !plugin;
   const scoped = unavailable ? [] : plugin?.spaces.length ? plugin.spaces : undefined;
-  const indexed = plugin && storedModel(app);
+  const indexed = plugin && await storedModel(app);
   const changed = indexed && indexed !== embeddingId(app.config);
   const health = embeddingHealth(app);
   // Static SQL, the grant filtered here: the same first 1000 by id.
-  const excludedSpaces = scoped ? all<{id: string}>(app.db, "select id from spaces where id not like 'wt-%' order by id")
+  const excludedSpaces = scoped ? (await all<{id: string}>(app.db, "select id from spaces where id not like 'wt-%' order by id"))
     .map(s => s.id).filter(id => !scoped.includes(id)).slice(0, 1000) : [];
   return { provider: cfg.provider, kind: isPlugin ? "plugin" : cfg.provider,
     model: isPlugin ? plugin?.def.model ?? null : cfg.model, dimensions: isPlugin ? plugin?.def.dimensions ?? null : cfg.dimensions ??
-      (Number(one<{value: string}>(app.db, "select value from kv where key='embedding_dimensions'")?.value) || null),
+      (Number((await one<{value: string}>(app.db, "select value from kv where key='embedding_dimensions'"))?.value) || null),
     plugin: plugin?.plugin ?? null, name: plugin?.def.name ?? null, ...health,
-    pending: pendingVectorCount(app, scoped), embedded: embeddedVectorCounts(app), excludedSpaces, excludedReason: unavailable ? "插件向量提供者不可用" : excludedSpaces.length ? "插件未获授权，这些空间没有向量" : null,
+    pending: await pendingVectorCount(app, scoped), embedded: await embeddedVectorCounts(app), excludedSpaces, excludedReason: unavailable ? "插件向量提供者不可用" : excludedSpaces.length ? "插件未获授权，这些空间没有向量" : null,
     state: cfg.provider === "none" ? "off" : unavailable ? "unavailable" : changed ? "model-changed" : health.writeError ? "paused" : health.lastError ? "failed" : health.lastMs ? "ready" : "idle" };
 }
 
@@ -350,7 +351,7 @@ async function askedOnce(key: string, make: () => Promise<Float32Array | null>) 
 export async function embedQuery(app: App, text: string, kind: Kind = "query", spaces?: readonly string[] | null, sourceSpaces?: readonly string[] | null): Promise<Float32Array | null> {
   if (app.config.embeddings.provider === "none") return null;
   const e = await getEmbedder(app);
-  if (!e || !stillSelected(app, e)) return null;
+  if (!e || !await stillSelected(app, e)) return null;
   if (e.spaces && (sourceSpaces === null || sourceSpaces?.some(id => !e.spaces!.includes(id)))) return null;
   if (e.spaces && spaces && !spaces.some(s => e.spaces!.includes(s))) return null;
   const input = text.slice(0, 2000);
@@ -365,7 +366,7 @@ export async function embedTexts(app: App, texts: string[], kind: Kind, sourceSp
   if (!texts.length) return [];
   if (app.config.embeddings.provider === "none") return null;
   const e = await getEmbedder(app);
-  if (!e || !stillSelected(app, e)) return null;
+  if (!e || !await stillSelected(app, e)) return null;
   if (e.spaces && (sourceSpaces === null || sourceSpaces?.some(id => !e.spaces!.includes(id)))) return null;
   const size = Math.max(1, Math.min(e.maxBatch ?? app.config.embeddings.batch, app.config.embeddings.batch));
   const out: Float32Array[] = [];
@@ -414,12 +415,12 @@ export async function vectorSearch(app: App, query: string, spaces: string[] | u
     if (!vector) return [];
     return searchStage("vector", () => readProcess(app, "vector").request<{ chunkId: number; score: number }[]>({ op: "vector", query, spaces, limit, vector, config: { embeddings: app.config.embeddings }, ...opened() }, 30_000));
   }
-  if (!testEmbedder && storedModel(app) && storedModel(app) !== embeddingId(app.config)) return [];
+  if (!testEmbedder && await storedModel(app) && await storedModel(app) !== embeddingId(app.config)) return [];
   if (!testEmbedder) return searchStage("vector", () => readProcess(app, "vector").request<{ chunkId: number; score: number }[]>({ op: "vector", query, spaces, limit, config: { embeddings: app.config.embeddings }, ...opened() }, 30_000));
   const e = await getEmbedder(app);
   if (!e) return [];
   const q = await embedQuery(app, query, "query", spaces, sourceSpaces);
   if (!q) return [];
   await vectorIndex().prepare(app, spaces);
-  return vectorIndex().search(app, q, spaces, limit, originals.length ? originals : undefined, chunkSkip(app.db, excludeSources));
+  return await vectorIndex().search(app, q, spaces, limit, originals.length ? originals : undefined, chunkSkip(app.db, excludeSources));
 }

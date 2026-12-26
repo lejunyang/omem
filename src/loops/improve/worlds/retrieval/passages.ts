@@ -1,3 +1,4 @@
+import { seqFlatMap } from "../../../../core/seq.ts";
 import type { App } from "../../../../core/app.ts";
 import { one } from "../../../../core/db.ts";
 import { sha256, sliceLines } from "../../../../core/util.ts";
@@ -24,38 +25,38 @@ export type Found = Passage & {
 };
 
 type Parts = Record<string, string>;
-const ROW: Record<Exclude<Kind, "material">, (app: App, id: string) => Parts | undefined> = {
+const ROW: Record<Exclude<Kind, "material">, (app: App, id: string) => Parts | undefined | Promise<Parts | undefined>> = {
   page: (app, id) => one<Parts>(app.db, "select title, summary, body from pages where id = ?", id),
   memory: (app, id) => one<Parts>(app.db, "select subject, content from memories where id = ?", id),
   requirement: (app, id) => one<Parts>(app.db, "select title, body, acceptance from req_nodes where id = ?", id),
 };
-const whole = (app: App, kind: Exclude<Kind, "material">, id: string) => Object.values(ROW[kind](app, id) ?? {}).filter(Boolean).join("\n");
+const whole = async (app: App, kind: Exclude<Kind, "material">, id: string) => Object.values(await ROW[kind](app, id) ?? {}).filter(Boolean).join("\n");
 
 /** Hits as passages; hashes are looked up once per reader. A hit whose row is gone is left out. */
 export function passageReader(app: App) {
   const hashes = new Map<string, string | null>();
-  const hashOf = (id: string) => {
-    if (!hashes.has(id)) hashes.set(id, one<{ hash: string }>(app.db, "select hash from sources where id = ?", id)?.hash ?? null);
+  const hashOf = async (id: string) => {
+    if (!hashes.has(id)) hashes.set(id, (await one<{ hash: string }>(app.db, "select hash from sources where id = ?", id))?.hash ?? null);
     return hashes.get(id)!;
   };
-  return (hit: Hit, entryOf: EntryOf): Found[] => {
+  return async (hit: Hit, entryOf: EntryOf): Promise<Found[]> => {
     const kind: Kind = hit.type === "chunk" || hit.type === "symbol" ? "material" : hit.type;
-    const id = kind === "material" ? (entryOf(hit.sourceId!)?.originalId ?? hit.sourceId!) : hit.id;
-    const text = kind === "material" ? null : whole(app, kind, id);
-    const hash = kind === "material" ? hashOf(id) : text && sha256(text);
+    const id = kind === "material" ? ((await entryOf(hit.sourceId!))?.originalId ?? hit.sourceId!) : hit.id;
+    const text = kind === "material" ? null : await whole(app, kind, id);
+    const hash = kind === "material" ? await hashOf(id) : text && sha256(text);
     if (!hash) return [];
     return [{
       kind, hash, from: hit.lineStart ?? 0, to: hit.lineEnd ?? 0, id, via: hit.via,
       title: kind === "material" && hit.path && hit.path !== hit.title ? `${hit.title} › ${hit.path}` : hit.title,
       ...(hit.rerank === undefined ? {} : { rerank: hit.rerank }),
-      copies: (hit.elsewhere ?? []).flatMap((c) => hashOf(c.sourceId) ?? []),
+      copies: await seqFlatMap(hit.elsewhere ?? [], async (c) => await hashOf(c.sourceId) ?? []),
     }];
   };
 }
 
 /** What a judge reads: the lines themselves, or the part of a long text closest to the query. */
-export function passageText(app: App, p: Found, query: string, size: number) {
-  return snippet(p.kind === "material" ? sliceLines(sourceText(app, p.id), p.from, p.to) : whole(app, p.kind, p.id), query, size);
+export async function passageText(app: App, p: Found, query: string, size: number) {
+  return snippet(p.kind === "material" ? sliceLines(await sourceText(app, p.id), p.from, p.to) : await whole(app, p.kind, p.id), query, size);
 }
 
 export const linesOf = (p: Passage) => p.to - p.from + 1;

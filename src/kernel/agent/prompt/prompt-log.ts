@@ -68,8 +68,8 @@ function read(app: App, hash: string | undefined): string | null {
  * turn; a turn that continued a session did not send them again, and `system` is then what a new
  * session would have got at that moment (the session's own start may have differed a little).
  */
-export function promptOfEvent(app: App, runId: string, seq: number) {
-  const row = one<{ data: string }>(app.db, "select data from run_events where run_id = ? and seq = ? and type = 'prompt'", runId, seq);
+export async function promptOfEvent(app: App, runId: string, seq: number) {
+  const row = await one<{ data: string }>(app.db, "select data from run_events where run_id = ? and seq = ? and type = 'prompt'", runId, seq);
   if (!row) return null;
   const d = json<{ kept?: PromptKept; via?: string; systemSent?: boolean }>(row.data, {});
   const system = read(app, d.kept?.system);

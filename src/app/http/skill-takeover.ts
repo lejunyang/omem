@@ -13,10 +13,10 @@ import { q, who } from "../../kernel/http/request.ts";
 export function registerSkillTakeOverRoutes(server: FastifyInstance, app: App) {
   const ownerSkills = (req: FastifyRequest) => requireHostAccount(app, who(req));
   server.put("/api/agent-skills/settings", async (req) => {
-    ownerSkills(req);
+    await ownerSkills(req);
     const b = q(z.object({ takeOver: z.boolean().optional(), everyMinutes: z.number().int().min(1).max(1440).optional(), extraDirs: z.array(z.string().min(1)).max(20).optional(), autoOrganize: z.boolean().optional() }), req.body);
     const next = configSchema.parse({ ...app.config, agentSkills: { ...app.config.agentSkills, ...b } });
-    saveConfig(next, app.home);
+    await saveConfig(next, app.home);
     Object.assign(app.config, next);
     const m = await import("../../context/skills/agent-skills.ts");
     // Turned on: the first sweep right away, not at the next tick. With the skills module off there are no ticks, nor this sweep.
@@ -24,12 +24,12 @@ export function registerSkillTakeOverRoutes(server: FastifyInstance, app: App) {
     return m.takeOverStatus(app);
   });
   server.post("/api/agent-skills/restore", async (req) => {
-    ownerSkills(req);
+    await ownerSkills(req);
     const b = q(z.object({ backup: z.string().optional() }), req.body ?? {});
     const r = (await import("../../context/skills/agent-skills.ts")).restoreAgentSkills(app, b.backup);
     if (app.config.agentSkills.takeOver) {
       const next = configSchema.parse({ ...app.config, agentSkills: { ...app.config.agentSkills, takeOver: false } });
-      saveConfig(next, app.home);
+      await saveConfig(next, app.home);
       Object.assign(app.config, next);
     }
     return r;

@@ -39,17 +39,17 @@ const candidates = () => readFileSync(file("recall.jsonl"), "utf8").split("\n").
 if (what === "collect") {
   const app = App.open(o.home), seed = Number(o.seed ?? 1);
   mkdirSync(o.cases, { recursive: true });
-  const put = (name: string, make: () => string) => {
+  const put = async (name: string, make: () => string | Promise<string>) => {
     if (existsSync(file(name))) return console.log(`${file(name)} 已经有了，没动`);
-    writeFileSync(file(name), make());
+    writeFileSync(file(name), await make());
     console.log(file(name));
   };
-  put("recall.jsonl", () => recallCandidates(app, { since: new Date(Date.now() - Number(o.days ?? 30) * 86_400_000).toISOString(), limit: Number(o.limit ?? 50) }).map(c => JSON.stringify(c)).join("\n") + "\n");
-  put("recall.md", () => marksText(app, candidates()));
+  await put("recall.jsonl", async () => (await recallCandidates(app, { since: new Date(Date.now() - Number(o.days ?? 30) * 86_400_000).toISOString(), limit: Number(o.limit ?? 50) })).map(c => JSON.stringify(c)).join("\n") + "\n");
+  await put("recall.md", () => marksText(app, candidates()));
   if (o.space) {
-    const { id, name, kind } = getSpace(app, o.space);
-    put("review.json", () => JSON.stringify([{ id, seed, good: reviewedGood(app, id, Number(o.limit ?? 50), seed) }], null, 1));
-    if (o.from && o.to) put("exam.json", () => JSON.stringify([{ id, space: { id, name, kind }, days: materialDays(app, id, new Date(o.from!).toISOString(), new Date(o.to!).toISOString()), questions: [] }], null, 1));
+    const { id, name, kind } = await getSpace(app, o.space);
+    await put("review.json", async () => JSON.stringify([{ id, seed, good: await reviewedGood(app, id, Number(o.limit ?? 50), seed) }], null, 1));
+    if (o.from && o.to) await put("exam.json", async () => JSON.stringify([{ id, space: { id, name, kind }, days: await materialDays(app, id, new Date(o.from!).toISOString(), new Date(o.to!).toISOString()), questions: [] }], null, 1));
   }
   app.db.close();
 } else if (what === "run") {

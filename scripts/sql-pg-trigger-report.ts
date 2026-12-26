@@ -103,7 +103,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).hr
   const a=JSON.parse(readFileSync(before,'utf8')),b=JSON.parse(readFileSync(after,'utf8'));
   const db=openDb(':memory:');
   try {
-    const schema=inspectSchema(db),names=derivedTables(schema);
+    const schema=await inspectSchema(db),names=derivedTables(schema);
     writeFileSync(out,renderTriggerComparison(a.batches,b.batches,{before:a.durationMs,after:b.durationMs,replayed:b.rerun?.durationMs},schema.tables.filter(t=>!t.virtual&&names.has(t.name)).map(t=>t.name)));
   }finally{db.close();}
 }

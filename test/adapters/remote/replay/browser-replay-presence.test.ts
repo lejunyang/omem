@@ -20,15 +20,15 @@ it.each([
   { action: "log", whenPresent: "default", present: true, decision: "allow" },
   { action: "log", whenPresent: "ask", present: false, decision: "pending" },
 ] as const)("假扩展回放：通用 $action 规则、whenPresent=$whenPresent、在场=$present 返回 $decision", async ({ action, whenPresent, present, decision }) => {
-  const f = replayFixture();
+  const f = await replayFixture();
   const skill = "save-order", runId = "replay-presence";
-  saveSkill(f.app, { name: skill, description: "保存订单", body: "填写并保存",
+  await saveSkill(f.app, { name: skill, description: "保存订单", body: "填写并保存",
     files: { [BROWSER_STEPS_FILE]: JSON.stringify(f.data) } });
-  await answerAsk(f.app, listAsks(f.app, { status: "pending" })[0]!.id, { by: "owner", choice: 0 });
+  await answerAsk(f.app, (await listAsks(f.app, { status: "pending" }))[0]!.id, { by: "owner", choice: 0 });
   const ordinary: OperationRule = { id: "site-policy", enabled: true, revision: 1, action, whenPresent,
     match: { kind: "http", source: "browser", host: f.site } };
-  saveOperationRules(f.app, [...currentRules(f.app), ordinary]);
-  run(f.app.db, "insert into runs(id,kind,status,title,input,created_at) values(?,'ask','running','','{}',?)", runId, new Date().toISOString());
+  await saveOperationRules(f.app, [...currentRules(f.app), ordinary]);
+  await run(f.app.db, "insert into runs(id,kind,status,title,input,created_at) values(?,'ask','running','','{}',?)", runId, new Date().toISOString());
   const ctx: ToolContext = { app: f.app, runId, actor: "agent", role: "assistant", userId: "owner", spaceId: "personal", spaces: null, tools: null };
   const bridge = browserBridge(f.app);
   bridge.hello({ browserId: "desk", name: "浏览器", version: "1", sites: [f.site], capabilities: ["bridge-v1:replay"] });
@@ -40,14 +40,14 @@ it.each([
       method: "POST", url: `https://${f.site}/orders/1234/save`, presence: present,
       progress: { stoppedAt: "save", steps: [{ id: "edit", ok: true, actionDone: true }], text: "订单待保存" } });
     expect(judged).toMatchObject({ decision, reason: decision === "allow" ? "presence" : "rule" });
-    const pending = listAsks(f.app, { status: "pending" });
+    const pending = await listAsks(f.app, { status: "pending" });
     expect(pending).toHaveLength(decision === "pending" ? 1 : 0);
     if (decision === "pending") expect(pending[0]!.id).toBe(judged.askId);
-    const events = all<{ detail: string }>(f.app.db, "select detail from audit_events where action='browser.judge' and json_extract(detail,'$.runId')=?", runId);
+    const events = await all<{ detail: string }>(f.app.db, "select detail from audit_events where action='browser.judge' and json_extract(detail,'$.runId')=?", runId);
     expect(events).toHaveLength(1);
     expect(events.map(e => JSON.parse(e.detail))).toMatchObject([{ decision, method: "POST", host: f.site, path: "/orders/1234/save" }]);
   } finally {
-    f.app.emit({ type: "run", runId, status: "cancelled" });
+    await f.app.emit({ type: "run", runId, status: "cancelled" });
     await result;
   }
 });

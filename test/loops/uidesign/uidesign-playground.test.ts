@@ -29,7 +29,7 @@ const freePort = () =>
 const gitIn = (dir: string, ...args: string[]) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
 const script = (steps: unknown[]) => `PROTO_SCRIPT:${Buffer.from(JSON.stringify(steps)).toString("base64")}`;
 
-const app = testApp();
+const app = await testApp();
 let server: Awaited<ReturnType<typeof startServer>>;
 let wsDir = "";
 const node = process.execPath;
@@ -59,19 +59,19 @@ beforeAll(async () => {
   gitIn(wsDir, "init", "-q", "-b", "main");
   gitIn(wsDir, "-c", "user.name=t", "-c", "user.email=t@example.com", "add", "-A");
   gitIn(wsDir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "template");
-  createSpace(app, { id: "shop", name: "示例商城" });
-  createSpace(app, { id: "proto-ws", name: "原型工作区", kind: "repo", rootPath: wsDir });
+  await createSpace(app, { id: "shop", name: "示例商城" });
+  await createSpace(app, { id: "proto-ws", name: "原型工作区", kind: "repo", rootPath: wsDir });
   const command = process.platform === "win32" ? `"${node}" server.mjs %OMEM_PREVIEW_BASE%` : `"${node}" server.mjs "$OMEM_PREVIEW_BASE"`;
-  updateSpace(app, "proto-ws", { settings: { previewCommands: `原型: ${command}`, setupCommand: "none" } });
+  await updateSpace(app, "proto-ws", { settings: { previewCommands: `原型: ${command}`, setupCommand: "none" } });
   setLintSpecForTests(() => null);
   setProtoWaitForTests(60_000);
   await loadPlugins(app, undefined, (m) => m.id === "uidesign");
   server = await startServer(app, { port: 0, quiet: true });
-  startWorker(app);
+  await startWorker(app);
 }, 60_000);
 afterAll(async () => {
   stopWorker();
-  releaseAll();
+  await releaseAll();
   setLintSpecForTests(null);
   setProtoWaitForTests(null);
   await server?.close();
@@ -79,16 +79,16 @@ afterAll(async () => {
 
 describe("独立页面", () => {
   it("设置要指向仓库空间，参数名要合法；没设时说清怎么设", async () => {
-    expect(() => updateSpace(app, "shop", { settings: { uidesign: { playground: { space: "proto-ws", stateParam: "状 态" } } } })).toThrow(/参数名/);
+    await expect(() => updateSpace(app, "shop", { settings: { uidesign: { playground: { space: "proto-ws", stateParam: "状 态" } } } })).rejects.toThrow(/参数名/);
     await expect(startProto(app, { userId: "owner", repoSpace: "shop", title: "示意", carrier: "page" })).rejects.toThrow(/uidesign\.playground/);
-    createSpace(app, { id: "empty-ws", name: "没有预览命令的工作区", kind: "repo", rootPath: wsDir });
-    updateSpace(app, "shop", { settings: { uidesign: { playground: "empty-ws" } } });
+    await createSpace(app, { id: "empty-ws", name: "没有预览命令的工作区", kind: "repo", rootPath: wsDir });
+    await updateSpace(app, "shop", { settings: { uidesign: { playground: "empty-ws" } } });
     await expect(startProto(app, { userId: "owner", repoSpace: "shop", title: "示意", carrier: "page" })).rejects.toThrow(/预览命令/);
-    updateSpace(app, "shop", { settings: { uidesign: { playground: { space: "proto-ws", command: "原型", stateParam: "state" } } } });
+    await updateSpace(app, "shop", { settings: { uidesign: { playground: { space: "proto-ws", command: "原型", stateParam: "state" } } } });
   });
 
   it("发起 → 越界不收 → 交一版（状态按地址参数拼）→ 确认；不能直接转正", async () => {
-    const conv = createThread(app, { spaceId: "shop", channel: "web", userId: "owner" });
+    const conv = await createThread(app, { spaceId: "shop", channel: "web", userId: "owner" });
     const page = `<!doctype html><script>const s = new URLSearchParams(location.search).get("state") ?? "list";</script>`;
     const scenes = [{ name: "list", title: "有数据", path: "/protos/{proto}/" }, { name: "empty", title: "空", path: "/protos/{proto}/" }];
     const steps = script([
@@ -108,9 +108,9 @@ describe("独立页面", () => {
     expect(said.results[0].text).toContain("protos/other/index.html");
     expect(said.results[0].text).toContain(`protos/${proto.id}/**`);
     expect(said.results[1].isError, said.results[1].text).toBe(false);
-    const p = getProto(app, proto.id);
+    const p = await getProto(app, proto.id);
     expect(p).toMatchObject({ status: "review", version: 1 });
-    const [v1] = protoVersions(app, proto.id);
+    const [v1] = await protoVersions(app, proto.id);
     expect(v1.files).toEqual([`protos/${proto.id}/index.html`]);
     expect(v1.checks.scenes).toMatchObject({ total: 2, opened: 2, failed: 0 });
     expect(v1.scenes.map((s) => s.url)).toEqual([
@@ -119,10 +119,10 @@ describe("独立页面", () => {
     ]);
     expect(gitIn(wsDir, "show", "--name-only", "--format=", v1.commit)).toBe(`protos/${proto.id}/index.html`);
     // The task said where the page goes and that its data is written in.
-    expect(threadMessages(app, conv.id, { limit: 20 }).map((m) => m.text).join("\n")).toContain("原型「会员成长分列表」第 1 版");
-    const card = getAsk(app, v1.askIds[0]);
+    expect((await threadMessages(app, conv.id, { limit: 20 })).map((m) => m.text).join("\n")).toContain("原型「会员成长分列表」第 1 版");
+    const card = await getAsk(app, v1.askIds[0]);
     await answerAsk(app, card.id, { choice: 0, by: "owner" });
-    await vi.waitFor(() => expect(getProto(app, proto.id)).toMatchObject({ status: "confirmed", confirmedVersion: 1, stage: "confirmed" }));
+    await vi.waitFor(async () => expect(await getProto(app, proto.id)).toMatchObject({ status: "confirmed", confirmedVersion: 1, stage: "confirmed" }));
     // A standalone page is not in the business repository: it is not promoted by this tool.
     await expect(promoteProto(app, { userId: "owner", id: proto.id })).rejects.toThrow(/独立页面/);
   }, 180_000);

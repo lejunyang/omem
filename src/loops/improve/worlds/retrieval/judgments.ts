@@ -1,3 +1,5 @@
+import { dbTurn } from "../../../../core/db.ts";
+import { seqMap } from "../../../../core/seq.ts";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { json, now } from "../../../../core/util.ts";
@@ -80,7 +82,7 @@ const BATCH = 10;
 const GIVE_UP = 5;
 
 /** Judge what the configurations found and nobody has judged yet; without a judge, only count it. */
-export async function judgePool(judgments: Judgments, queries: readonly Query[], runs: readonly ConfigRun[], o: { judge?: Judge; by?: string; text: (f: Found, query: string) => string; parallel?: number }): Promise<{ pooled: number; added: number; left: number }> {
+export async function judgePool(judgments: Judgments, queries: readonly Query[], runs: readonly ConfigRun[], o: { judge?: Judge; by?: string; text: (f: Found, query: string) => string | Promise<string>; parallel?: number }): Promise<{ pooled: number; added: number; left: number }> {
   const pools = queries.map((_, i) => pooled(runs, i));
   const open = () => pools.map((pool, i) => pool.filter((f) => judgments.find(queries[i].text, f) === null));
   let added = 0, barren = 0, why = "回答里没有能用的分数";
@@ -89,7 +91,7 @@ export async function judgePool(judgments: Judgments, queries: readonly Query[],
     const jobs = open().flatMap((list, i) => Array.from({ length: Math.ceil(list.length / BATCH) }, (_, n) => ({ q: queries[i], batch: list.slice(n * BATCH, (n + 1) * BATCH) })));
     const work = async () => {
       for (let job = jobs.shift(); job; job = jobs.shift()) {
-        const { q, batch } = job, grades = await judge(q, batch.map((f) => ({ ...f, text: o.text(f, q.text) }))).catch((e: Error) => { why = e.message; return []; });
+        const { q, batch } = job, grades = await judge(q, await seqMap(batch, async (f) => ({ ...f, text: await o.text(f, q.text) }))).catch((e: Error) => { why = e.message; return []; });
         const judged = batch.flatMap(({ kind, hash, from, to }, n) => (grades[n] ? [{ kind, hash, from, to, ...grades[n] }] : []));
         barren = judged.length ? 0 : barren + 1;
         if (barren >= GIVE_UP) jobs.length = 0;
@@ -99,7 +101,7 @@ export async function judgePool(judgments: Judgments, queries: readonly Query[],
         added += judged.length;
       }
     };
-    await Promise.all(Array.from({ length: o.parallel ?? 1 }, work));
+    await Promise.all(Array.from({ length: o.parallel ?? 1 }, () => dbTurn(() => work())));
   }
   return { pooled: pools.reduce((n, p) => n + p.length, 0), added, left: open().reduce((n, p) => n + p.length, 0) };
 }

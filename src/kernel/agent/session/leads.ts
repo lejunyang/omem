@@ -1,3 +1,4 @@
+import { dbTurn } from "../../../core/db.ts";
 import type { App } from "../../../core/app.ts";
 import { extensions } from "../../modules/extension-points.ts";
 import type { PreparedRun } from "../run/runner.ts";
@@ -54,10 +55,10 @@ async function find(app: App, runId: string | null, prep: Pick<PreparedRun, "too
   let timer: NodeJS.Timeout | undefined;
   try {
     const found = await Promise.race([
-      Promise.all(extensions("turnLeads").map((leads) => leads(app, input))).then((lists) => lists.flat().slice(0, input.limit)),
+      Promise.all(extensions("turnLeads").map((leads) => dbTurn(() => leads(app, input)))).then((lists) => lists.flat().slice(0, input.limit)),
       new Promise<null>((resolve) => { timer = setTimeout(resolve, WAIT_MS[wait], null); }),
     ]);
-    if (runId) addRunEvent(app, runId, "leads", { refs: found?.map((l) => l.ref) ?? [], ms: Date.now() - started, ...(found ? {} : { late: true }) });
+    if (runId) await addRunEvent(app, runId, "leads", { refs: found?.map((l) => l.ref) ?? [], ms: Date.now() - started, ...(found ? {} : { late: true }) });
     return found ?? [];
   } catch (e) {
     console.warn("[omem] 找开场线索失败：", (e as Error).message);

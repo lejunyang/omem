@@ -18,21 +18,21 @@ import { pollMembers } from "../../../../../src/adapters/channels/lark/lark-memb
 import { captureRecentDocs, pollLark } from "../../../../../src/adapters/channels/lark/lark-personal.ts";
 import { testHome, testLarkConfig } from "../../../../helpers.ts";
 
-const { app, server } = await boot(testHome(), { port: 0, quiet: true, background: false });
+const { app, server } = await boot(await testHome(), { port: 0, quiet: true, background: false });
 const cfg = testLarkConfig(app);
 Object.assign(cfg, { appId: "cli_omem", ownerOpenId: "ou_owner" });
 cfg.capture = { ...cfg.capture, mode: "all", attachments: false, docs: false, calendar: false, minutes: false, backfill: { days: 0, policies: [], pagesPerMinute: 60, concurrency: 4 } };
-createSpace(app, { id: "project-a", name: "项目 A" });
+await createSpace(app, { id: "project-a", name: "项目 A" });
 for (const id of ["ann", "bob"]) {
-  createUser(app, { id, name: id === "ann" ? "小安" : "小波" });
-  linkIdentity(app, id, "lark", `ou_${id}`, { appId: "cli_omem" });
-  storeConnection(app, { userId: id, provider: "lark", accountId: `on_${id}`, accountName: id, scopes: scopesFor("lark", ["messages", "messages-p2p"]), accessToken: "at", refreshToken: "rt", expiresIn: 7200, refreshExpiresIn: 604800 });
-  setChatCapture(app, id, { group: true, p2p: true });
+  await createUser(app, { id, name: id === "ann" ? "小安" : "小波" });
+  await linkIdentity(app, id, "lark", `ou_${id}`, { appId: "cli_omem" });
+  await storeConnection(app, { userId: id, provider: "lark", accountId: `on_${id}`, accountName: id, scopes: scopesFor("lark", ["messages", "messages-p2p"]), accessToken: "at", refreshToken: "rt", expiresIn: 7200, refreshExpiresIn: 604800 });
+  await setChatCapture(app, id, { group: true, p2p: true });
 }
-addMember(app, "project-a", "ann", "editor");
-const tokens: Record<string, string> = { ann: createApiToken(app, "ann", "测试"), bob: createApiToken(app, "bob", "测试"), owner: createApiToken(app, "owner", "测试") };
+await addMember(app, "project-a", "ann", "editor");
+const tokens: Record<string, string> = { ann: await createApiToken(app, "ann", "测试"), bob: await createApiToken(app, "bob", "测试"), owner: await createApiToken(app, "owner", "测试") };
 afterAll(() => { setLarkCliForTests(null); server.close(); });
-afterEach(() => { for (const table of ["capture_settings", "capture_rules", "material_decisions"]) run(app.db, `delete from ${table}`); });
+afterEach(async () => { for (const table of ["capture_settings", "capture_rules", "material_decisions"]) await run(app.db, `delete from ${table}`); });
 
 const ORIGIN = "https://tenant.larkoffice.com";
 let opened: Record<string, { title: string; text: string }>;
@@ -90,7 +90,7 @@ it("接口：列出、加改删、排序，只动自己的；会话清单写明�
   expect((await call("ann", "PUT", `/rules/${saved.body.rule.id}`, { enabled: false })).body.rule).toMatchObject({ enabled: false, collect: "store" });
   expect((await call("ann", "PUT", "/order", { ids: [second.body.rule.id, saved.body.rule.id] })).body.rules.map((r: { id: string }) => r.id)).toEqual([second.body.rule.id, saved.body.rule.id]);
   await call("ann", "DELETE", `/rules/${second.body.rule.id}`);
-  expect(captureRules(app, "ann").map((r) => r.id)).toEqual([saved.body.rule.id]);
+  expect((await captureRules(app, "ann")).map((r) => r.id)).toEqual([saved.body.rule.id]);
   expect((await call("ann", "GET", "/not-kept")).body).toEqual({ rows: [] });
 });
 
@@ -112,87 +112,87 @@ it("和助手说：看、单独设、加规则都只动自己的，每次改写�
   expect(set.text).toContain("怎么处理：不采集");
   const rule = await tool("ann", { action: "save_rule", rule: { name: "不收薪资", conditions: { field: "text", op: "contains", value: "薪资" }, collect: "skip" } });
   expect(rule.text).toContain("「不收薪资」：内容里的词包含 薪资 → 怎么处理：不采集");
-  const [{ id }] = captureRules(app, "ann");
+  const [{ id }] = await captureRules(app, "ann");
   expect((await tool("bob", { action: "remove_rule", rule_id: id })).isError).toBe(true);
-  expect(captureSettings(app, "bob", "lark")).toEqual([]);
-  expect(auditLog(app, 20).filter((a) => a.action.startsWith("capture.")).slice(0, 2).map((a) => [a.actor, a.action]).reverse()).toEqual([["ann", "capture.setting"], ["ann", "capture.rule.add"]]);
-  const heard = createRun(app, { kind: "ingest", userId: "ann", spaceId: "personal-ann", title: "整理", input: {} });
+  expect(await captureSettings(app, "bob", "lark")).toEqual([]);
+  expect((await auditLog(app, 20)).filter((a) => a.action.startsWith("capture.")).slice(0, 2).map((a) => [a.actor, a.action]).reverse()).toEqual([["ann", "capture.setting"], ["ann", "capture.rule.add"]]);
+  const heard = await createRun(app, { kind: "ingest", userId: "ann", spaceId: "personal-ann", title: "整理", input: {} });
   expect((await tool("ann", { action: "remove_rule", rule_id: id }, { actor: "agent", runId: heard.id })).text).toContain("只听用户本人");
   expect((await tool("ann", { action: "view" }, { role: "ingest" })).isError).toBe(true);
   expect((await tool("ann", { action: "remove_rule", rule_id: id })).text).toContain("已删掉");
   expect((await tool("owner", { action: "set", target: "oc_group", collect: "store" })).isError).toBe(false);
-  expect(captureSettings(app, "owner", "lark")).toMatchObject([{ target: "oc_group", collect: "store" }]);
+  expect(await captureSettings(app, "owner", "lark")).toMatchObject([{ target: "oc_group", collect: "store" }]);
 });
 
 it("私聊设“可以共享”：参与归队判断，归过去以后接着往那份里写；改回“仅私下”就不再写过去", async () => {
   await pollMembers(app);
-  expect(sourceRoute(app, dm("personal-ann")!.id)).toMatchObject({ mode: "binding", pending: 0 });
+  expect(await sourceRoute(app, (await dm("personal-ann"))!.id)).toMatchObject({ mode: "binding", pending: 0 });
   await call("ann", "PUT", "/setting", { target: "oc_dm", scope: "shared" });
-  const { id, hash } = dm("personal-ann")!;
-  expect(sourceRoute(app, id)).toMatchObject({ mode: "fallback", pending: 1 });
-  run(app.db, "update runs set status = 'cancelled' where status in ('queued', 'running')");
-  const reading = createRun(app, { kind: "ingest", userId: "ann", spaceId: "personal-ann", title: "整理", input: { sourceIds: [id] } });
+  const { id, hash } = (await dm("personal-ann"))!;
+  expect(await sourceRoute(app, id)).toMatchObject({ mode: "fallback", pending: 1 });
+  await run(app.db, "update runs set status = 'cancelled' where status in ('queued', 'running')");
+  const reading = await createRun(app, { kind: "ingest", userId: "ann", spaceId: "personal-ann", title: "整理", input: { sourceIds: [id] } });
   const judging = await startJudging(app, reading.id, "personal-ann", [id], {});
   expect(judging.candidates).toMatchObject([{ id, shareable: true, member: "小安", allowed: ["project-a"] }]);
   expect(judging.section).toContain("一对一私聊也按内容判断归属");
-  const r = createRun(app, { kind: "archive", userId: "ann", spaceId: "personal-ann", title: "判断材料归属", input: { sourceIds: [id] } });
+  const r = await createRun(app, { kind: "archive", userId: "ann", spaceId: "personal-ann", title: "判断材料归属", input: { sourceIds: [id] } });
   const filed = await callTool({ ...ctx("ann"), runId: r.id, actor: "agent", role: "archivist" }, "classify_source", { source_id: id, hash, space: "project-a", reason: "讲的是项目 A", verdict: "business" });
   expect(filed.isError, filed.text).toBe(false);
 
   said.push({ id: "om_2", text: "灰度先开一成" });
   await pollMembers(app);
-  expect(dm("project-a")!.text).toContain("灰度先开一成");
-  expect(dm("personal-ann")).toBeUndefined();
+  expect((await dm("project-a"))!.text).toContain("灰度先开一成");
+  expect(await dm("personal-ann")).toBeUndefined();
 
   const back = await call("ann", "PUT", "/setting", { target: "oc_dm", scope: "private" });
   expect(back.body.filed).toEqual(["项目 A"]);
   said.push({ id: "om_3", text: "这句只给我看" });
   await pollMembers(app);
-  expect(dm("project-a")!.text).not.toContain("这句只给我看");
-  expect(dm("personal-ann")).toMatchObject({ visibility: "private", text: expect.stringContaining("这句只给我看") });
+  expect((await dm("project-a"))!.text).not.toContain("这句只给我看");
+  expect(await dm("personal-ann")).toMatchObject({ visibility: "private", text: expect.stringContaining("这句只给我看") });
   expect((await returnMemberDocs(app, "ann", [id])).results).toMatchObject([{ id }]);
 });
 
 it("本人的单聊也一样：设了“可以共享”才判断归属；规则定的“仅私下”从第一条起就只有他读得到", async () => {
   await pollLark(app);
-  const id = dm("personal")!.id;
-  expect(sourceRoute(app, id)).toMatchObject({ pending: 0, reason: "私聊留在原处，只由本人手动归档" });
+  const id = (await dm("personal"))!.id;
+  expect(await sourceRoute(app, id)).toMatchObject({ pending: 0, reason: "私聊留在原处，只由本人手动归档" });
   await call("owner", "PUT", "/setting", { target: "oc_dm", scope: "shared" });
-  expect(sourceRoute(app, id)).toMatchObject({ pending: 1 });
+  expect(await sourceRoute(app, id)).toMatchObject({ pending: 1 });
   await call("owner", "PUT", "/setting", { target: "oc_dm", scope: "mine" });
-  expect(sourceRoute(app, id)).toMatchObject({ pending: 0 });
+  expect(await sourceRoute(app, id)).toMatchObject({ pending: 0 });
   await call("owner", "PUT", "/setting", { target: "oc_dm", scope: null });
-  saveCaptureRule(app, "owner", { name: "单聊仅私下", conditions: { field: "kind", op: "equals", value: "p2p" }, scope: "private" });
+  await saveCaptureRule(app, "owner", { name: "单聊仅私下", conditions: { field: "kind", op: "equals", value: "p2p" }, scope: "private" });
   said.push({ id: "om_9", text: "新的一条" });
   await pollLark(app);
-  expect(dm("personal")!.visibility).toBe("private");
+  expect((await dm("personal"))!.visibility).toBe("private");
   // Said on the chat's page, it is the chat's own setting: the rule does not turn it back.
   const r = await fetch(`${app.baseUrl}/api/range`, { method: "PUT", headers: { authorization: `Bearer ${tokens.owner}`, "content-type": "application/json" }, body: JSON.stringify({ kind: "source", id, range: "mine" }) });
   expect(r.status).toBe(200);
   said.push({ id: "om_10", text: "再一条" });
   await pollLark(app);
-  expect(dm("personal")!).toMatchObject({ visibility: "space", text: expect.stringContaining("再一条") });
-  expect(captureSettings(app, "owner", "lark")).toMatchObject([{ target: "oc_dm", scope: "mine" }]);
+  expect((await dm("personal"))!).toMatchObject({ visibility: "space", text: expect.stringContaining("再一条") });
+  expect(await captureSettings(app, "owner", "lark")).toMatchObject([{ target: "oc_dm", scope: "mine" }]);
 });
 
 it("文档：按名字和正文里的词不收，正文挡下的规则不变就不再读；“仅私下”“跟着我”不参与归队", async () => {
   opened = { Resume: { title: "小安的简历", text: "经历" }, Pay: { title: "表格", text: "薪资明细" }, Note: { title: "随手记", text: "想法" }, Plan: { title: "项目 A 方案", text: "上线步骤" } };
   const doc = (name: string) => one<{ id: string; visibility: string }>(app.db, "select id, visibility from sources where kind = 'doc' and title = ? and space_id = 'personal'", name);
-  saveCaptureRule(app, "owner", { name: "简历不收", conditions: { field: "name", op: "contains", value: "简历" }, collect: "skip" });
-  saveCaptureRule(app, "owner", { name: "薪资不收", conditions: { field: "text", op: "contains", value: "薪资" }, collect: "skip" });
-  saveCaptureRule(app, "owner", { name: "随手记只给我", conditions: { field: "name", op: "contains", value: "随手记" }, scope: "private", collect: "store" });
-  saveCaptureSetting(app, "owner", "lark", { kind: "doc", target: "Plan", url: `${ORIGIN}/docx/Plan`, scope: "mine" });
+  await saveCaptureRule(app, "owner", { name: "简历不收", conditions: { field: "name", op: "contains", value: "简历" }, collect: "skip" });
+  await saveCaptureRule(app, "owner", { name: "薪资不收", conditions: { field: "text", op: "contains", value: "薪资" }, collect: "skip" });
+  await saveCaptureRule(app, "owner", { name: "随手记只给我", conditions: { field: "name", op: "contains", value: "随手记" }, scope: "private", collect: "store" });
+  await saveCaptureSetting(app, "owner", "lark", { kind: "doc", target: "Plan", url: `${ORIGIN}/docx/Plan`, scope: "mine" });
   const touched = new Map<string, Set<string>>();
   await captureRecentDocs(app, touched);
   await captureRecentDocs(app, touched);
   expect(fetched.sort()).toEqual(["Note", "Pay", "Plan", "Resume"]);
-  expect([doc("小安的简历"), doc("表格")]).toEqual([undefined, undefined]);
-  expect(all<{ text: string }>(app.db, "select text from sources").some((s) => s.text.includes("薪资"))).toBe(false);
-  expect(doc("随手记")!.visibility).toBe("private");
-  expect([...touched.get("personal")!]).toEqual([doc("项目 A 方案")!.id]);
-  expect(sourceRoute(app, doc("项目 A 方案")!.id)).toMatchObject({ mode: "fallback", pending: 0 });
-  run(app.db, "delete from capture_rules where name = '薪资不收'");
-  run(app.db, "update capture_rules set updated_at = '2999-01-01'");
+  expect([await doc("小安的简历"), await doc("表格")]).toEqual([undefined, undefined]);
+  expect((await all<{ text: string }>(app.db, "select text from sources")).some((s) => s.text.includes("薪资"))).toBe(false);
+  expect((await doc("随手记"))!.visibility).toBe("private");
+  expect([...touched.get("personal")!]).toEqual([(await doc("项目 A 方案"))!.id]);
+  expect(await sourceRoute(app, (await doc("项目 A 方案"))!.id)).toMatchObject({ mode: "fallback", pending: 0 });
+  await run(app.db, "delete from capture_rules where name = '薪资不收'");
+  await run(app.db, "update capture_rules set updated_at = '2999-01-01'");
   await captureRecentDocs(app, new Map());
-  expect(doc("表格")).toBeTruthy();
+  expect(await doc("表格")).toBeTruthy();
 });

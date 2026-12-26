@@ -13,9 +13,9 @@ import { translate } from "../src/kernel/db/sql-dialect/index.ts";
  * assertions on them are about SQLite's planner, so wrap them in `if (plan)`. Use postgresPlan for the
  * PostgreSQL side.
  */
-export function sqlitePlan(db: Db, sql: string, ...params: SqlParams): string[] | null {
+export async function sqlitePlan(db: Db, sql: string, ...params: SqlParams): Promise<string[] | null> {
   if (dbBackend(db) !== "sqlite") return null;
-  return all<{ detail: string }>(db, `explain query plan ${sql}`, ...params).map(row => String(row.detail));
+  return (await all<{ detail: string }>(db, `explain query plan ${sql}`, ...params)).map(row => String(row.detail));
 }
 
 /**
@@ -33,35 +33,35 @@ export function sqlitePlan(db: Db, sql: string, ...params: SqlParams): string[] 
  * names. The cluster user must
  * be a superuser (the test cluster's is): the sizing writes pg_class.
  */
-export function postgresPlan(db: Db, sql: string, params: SqlParams = [], indexes: string[] = [], options: { dropOthers?: boolean } = {}): string | null {
+export async function postgresPlan(db: Db, sql: string, params: SqlParams = [], indexes: string[] = [], options: { dropOthers?: boolean } = {}): Promise<string | null> {
   if (dbBackend(db) !== "postgres") return null;
-  exec(db, "begin");
+  await exec(db, "begin");
   try {
     if (indexes.length) {
       const marks = indexes.map(() => "?").join(", ");
-      const others = all<{ name: string }>(db, `select indexname as name from pg_indexes
+      const others = await all<{ name: string }>(db, `select indexname as name from pg_indexes
         where schemaname = current_schema() and tablename in (select tablename from pg_indexes where schemaname = current_schema() and indexname in (${marks}))
           and indexname not in (${marks}) and indexname not in (select conname from pg_constraint)`, ...indexes, ...indexes);
-      if (options.dropOthers !== false) for (const { name } of others) exec(db, `drop index "${name}"`);
+      if (options.dropOthers !== false) for (const { name } of others) await exec(db, `drop index "${name}"`);
       // Test tables hold a handful of rows, where reading one index whole costs the same as a lookup and the
       // planner breaks the tie arbitrarily. Size these tables like a real library's instead: analysed (so a
       // column of distinct values stays distinct), then a table with rows as a hundred thousand, an empty
       // one as never analysed (ten pages).
-      const tables = all<{ name: string }>(db, `select distinct t.relname as name from pg_index i join pg_class c on c.oid = i.indexrelid
+      const tables = await all<{ name: string }>(db, `select distinct t.relname as name from pg_index i join pg_class c on c.oid = i.indexrelid
         join pg_class t on t.oid = i.indrelid where c.relname in (${marks})`, ...indexes);
-      for (const { name } of tables) exec(db, `analyze "${name}"`);
-      run(db, `update pg_class set relpages = 1, reltuples = case when pg_relation_size(oid) = 0 then -1 else 100000 end
+      for (const { name } of tables) await exec(db, `analyze "${name}"`);
+      await run(db, `update pg_class set relpages = 1, reltuples = case when pg_relation_size(oid) = 0 then -1 else 100000 end
         where oid in (select i.indrelid from pg_index i join pg_class c on c.oid = i.indexrelid where c.relname in (${marks}))`, ...indexes);
     }
     // json_each takes a short list in omem (ids, spaces), not the thousand rows PostgreSQL assumes.
-    for (const { args } of all<{ args: string }>(db, `select pg_get_function_identity_arguments(p.oid) as args from pg_proc p
+    for (const { args } of await all<{ args: string }>(db, `select pg_get_function_identity_arguments(p.oid) as args from pg_proc p
         join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'omem_compat' and p.proname = 'json_each'`))
-      exec(db, `alter function omem_compat.json_each(${args}) rows 10`);
+      await exec(db, `alter function omem_compat.json_each(${args}) rows 10`);
     // Hash and merge joins read their inner side whole; switched off, a join shows whether an index can
     // look each row up (an `Index Cond` on the join column).
-    exec(db, "set local enable_seqscan = off; set local enable_hashjoin = off; set local enable_mergejoin = off");
-    return all<Record<string, unknown>>(db, `explain ${sql}`, ...params).map(row => String(Object.values(row)[0])).join("\n");
-  } finally { exec(db, "rollback"); }
+    await exec(db, "set local enable_seqscan = off; set local enable_hashjoin = off; set local enable_mergejoin = off");
+    return (await all<Record<string, unknown>>(db, `explain ${sql}`, ...params)).map(row => String(Object.values(row)[0])).join("\n");
+  } finally { await exec(db, "rollback"); }
 }
 
 /**
@@ -86,10 +86,10 @@ export function usesIndex(plan: string, index: string): boolean {
  * exactly one of the two is set. `indexes` go to postgresPlan; on PostgreSQL each must be used with a
  * condition (usesIndex), checked here.
  */
-export function queryPlan(db: Db, sql: string, params: SqlParams = [], indexes: string[] = []): { sqlite: string; postgres: null } | { sqlite: null; postgres: string } {
-  const sqlite = sqlitePlan(db, sql, ...params);
+export async function queryPlan(db: Db, sql: string, params: SqlParams = [], indexes: string[] = []): Promise<{ sqlite: string; postgres: null } | { sqlite: null; postgres: string }> {
+  const sqlite = await sqlitePlan(db, sql, ...params);
   if (sqlite) return { sqlite: sqlite.join("\n"), postgres: null };
-  const postgres = postgresPlan(db, sql, params, indexes)!;
+  const postgres = (await postgresPlan(db, sql, params, indexes))!;
   for (const index of indexes) expect(usesIndex(postgres, index), `${index} 没有按条件使用：\n${postgres}`).toBe(true);
   return { sqlite: null, postgres };
 }
@@ -106,20 +106,20 @@ const quoted = (text: string) => `'${text.replaceAll("'", "''")}'`;
  * the trigger raises SQLSTATE P0001 with the message as the constraint name, and the matcher checks that.
  * Returns the trigger's name too, for `dropFailure`.
  */
-export function failWrites(db: Db, table: string, event: string, message: string, when?: string) {
+export async function failWrites(db: Db, table: string, event: string, message: string, when?: string) {
   const name = `omem_test_fail_${++failures}`;
   if (dbBackend(db) === "sqlite") {
-    exec(db, `create trigger ${name} before ${event} on ${table}${when ? ` when ${when}` : ""} begin select raise(abort, ${quoted(message)}); end`);
+    await exec(db, `create trigger ${name} before ${event} on ${table}${when ? ` when ${when}` : ""} begin select raise(abort, ${quoted(message)}); end`);
     return { name, error: expect.objectContaining({ message: expect.stringContaining(message) }) as unknown as Error };
   }
   const condition = when ? translate(`select 1 where ${when}`, "postgres", {}).sql.replace(/^select 1 as "1" where /, "") : undefined;
-  exec(db, `create function ${name}() returns trigger language plpgsql as $$ begin
+  await exec(db, `create function ${name}() returns trigger language plpgsql as $$ begin
       raise exception using errcode = 'P0001', message = ${quoted(message)}, constraint = ${quoted(message)};
     end $$;
     create trigger ${name} before ${event} on ${table} for each row${condition ? ` when (${condition})` : ""} execute function ${name}()`);
   return { name, error: expect.objectContaining({ sqlState: "P0001", constraint: message }) as unknown as Error };
 }
 /** Removes a failure failWrites added. */
-export function dropFailure(db: Db, table: string, failure: { name: string }) {
-  exec(db, dbBackend(db) === "sqlite" ? `drop trigger ${failure.name}` : `drop trigger ${failure.name} on ${table}; drop function ${failure.name}()`);
+export async function dropFailure(db: Db, table: string, failure: { name: string }) {
+  await exec(db, dbBackend(db) === "sqlite" ? `drop trigger ${failure.name}` : `drop trigger ${failure.name} on ${table}; drop function ${failure.name}()`);
 }

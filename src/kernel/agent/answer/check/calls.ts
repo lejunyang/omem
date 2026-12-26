@@ -32,30 +32,30 @@ export async function checkCall(ctx: ToolContext, tool: Tool, args: unknown, wri
   // 批准以后重新执行的那一次已经查过。
   if (!w || !runId || ctx.actor !== "agent" || ctx.approved || ctx.operationGrant || ctx.itemStepOperation) return {};
   const target = w.target(args), text = w.text(args) ?? "", originals = originalsOf(runId);
-  const before = pendingCheck(app, runId, w.output, target);
+  const before = await pendingCheck(app, runId, w.output, target);
   if (before) {
     const original = originals?.get(before.id);
     return original?.using || !text ? {} : secondTry(app, runId, w, before, text, original);
   }
-  const picked = text ? pickFor(app, runId, w) : null;
+  const picked = text ? await pickFor(app, runId, w) : null;
   if (!picked) return {};
   const at = now(), found = await review(app, text, picked, runId);
   if (!found) return {};
-  const { problems } = found, back = problems.length > 0 && picked.mode === "revise" && !!originals && returnedCount(app, runId) < MAX_RETURNS;
-  const id = addCheck(app, { run_id: runId, at, output: w.output, target, template: picked.template.id, audience: picked.audience?.id, mode: picked.mode, text, problems, answers: found.answers,
+  const { problems } = found, back = problems.length > 0 && picked.mode === "revise" && !!originals && await returnedCount(app, runId) < MAX_RETURNS;
+  const id = await addCheck(app, { run_id: runId, at, output: w.output, target, template: picked.template.id, audience: picked.audience?.id, mode: picked.mode, text, problems, answers: found.answers,
     outcome: back ? "returned" : problems.length ? "noted" : "passed" });
   if (!problems.length) return {};
   if (!back) return { note: `\n\n（已经写出去了。写法上没做到这几条，后面写的时候注意：\n${problemList(problems)}）` };
   originals.set(id, { write, acting: actingAs(runId), using: false });
-  addRunEvent(app, runId, "status", { text: `${w.label}先没写出去，退回改一次：${problems.map(p => p.text).join("；")}` });
+  await addRunEvent(app, runId, "status", { text: `${w.label}先没写出去，退回改一次：${problems.map(p => p.text).join("；")}` });
   return { stop: { text: `还没写出去，这几条没做到：\n${problemList(problems)}\n改好后用同样的目标${target ? `（${target}）` : ""}再调一次 ${tool.name}。`, isError: true } };
 }
 
 /** 退回以后的下一次：不再拦，再查一遍只是记下来。消息多出了没有来历的数字或链接，就写原来那一版；文档常常分几次写，只记不换。 */
 async function secondTry(app: App, runId: string, w: Writes, before: Pending, text: string, original: Original | undefined) {
-  const picked = pickFor(app, runId, w), found = picked && await review(app, text, picked, runId);
-  const extra = extraFacts(app, [runId], before.text, text);
-  noteRevised(app, before.id, text, [...found?.problems ?? [], ...factsProblem(extra)]);
+  const picked = await pickFor(app, runId, w), found = picked && await review(app, text, picked, runId);
+  const extra = await extraFacts(app, [runId], before.text, text);
+  await noteRevised(app, before.id, text, [...found?.problems ?? [], ...factsProblem(extra)]);
   if (!extra.length || w.kind === "document" || !original || original.acting !== actingAs(runId)) return {};
   original.using = true;
   const out = await original.write();
@@ -64,46 +64,46 @@ async function secondTry(app: App, runId: string, w: Writes, before: Pending, te
 }
 
 /** 工具真的写成了：退回去的那一次有了结果。 */
-export function wrote(ctx: ToolContext, tool: Tool, args: unknown) {
+export async function wrote(ctx: ToolContext, tool: Tool, args: unknown) {
   if (!tool.writes || !ctx.runId || !tool.writes.text(args)) return;
-  const before = pendingCheck(ctx.app, ctx.runId, tool.writes.output, tool.writes.target(args));
+  const before = await pendingCheck(ctx.app, ctx.runId, tool.writes.output, tool.writes.target(args));
   if (!before) return;
   const originals = originalsOf(ctx.runId);
-  settleCheck(ctx.app, before, originals?.get(before.id)?.using ? "original" : "revised");
+  await settleCheck(ctx.app, before, originals?.get(before.id)?.using ? "original" : "revised");
   originals?.delete(before.id);
 }
 
 /** 退回以后改好的（或原来的）正等人批准，或者人已经答过：由那张卡片决定，不再替它写。 */
-function handedOver(app: App, runId: string, c: Pending) {
-  return all<{ tool: string | null }>(app.db, "select tool from asks where run_id = ? and created_at >= ?", runId, c.at)
+async function handedOver(app: App, runId: string, c: Pending) {
+  return (await all<{ tool: string | null }>(app.db, "select tool from asks where run_id = ? and created_at >= ?", runId, c.at))
     .some(a => tools.find(t => t.name === a.tool)?.writes?.output === c.output);
 }
 
 /** Agent 说完了：退回去还没写成的按原来的写出去。它选择不说、运行被取消的不写；重启过、原来的参数已经没了的，记下没写出去。 */
 export async function settleOutputs({ app, run: { id }, signal }: Pick<RunContext, "app" | "run" | "signal">) {
-  const left = pendingChecks(app, id);
+  const left = await pendingChecks(app, id);
   if (!left.length) return;
-  const quiet = quietSet(app, id), originals = originalsOf(id);
-  const end = (c: Pending, outcome: "dropped" | "held" | "lost", why: string) => {
-    settleCheck(app, c, outcome);
+  const quiet = await quietSet(app, id), originals = originalsOf(id);
+  const end = async (c: Pending, outcome: "dropped" | "held" | "lost", why: string) => {
+    await settleCheck(app, c, outcome);
     originals?.delete(c.id);
-    addRunEvent(app, id, "status", { text: `退回的${outputLabel(c.output)}没有写出去：${why}` });
+    await addRunEvent(app, id, "status", { text: `退回的${outputLabel(c.output)}没有写出去：${why}` });
   };
   closing.add(id);
   try {
     for (const c of left) {
       const original = originals?.get(c.id);
-      if (signal.aborted) end(c, "dropped", "运行停下了");
-      else if (quiet) end(c, "dropped", "Agent 选择不说");
-      else if (handedOver(app, id, c)) end(c, "held", "等人批准");
-      else if (!original) end(c, "lost", "服务重启过，Agent 没有再写");
-      else if (original.acting !== actingAs(id)) end(c, "lost", "写的时候用的身份已经换了");
+      if (signal.aborted) await end(c, "dropped", "运行停下了");
+      else if (quiet) await end(c, "dropped", "Agent 选择不说");
+      else if (await handedOver(app, id, c)) await end(c, "held", "等人批准");
+      else if (!original) await end(c, "lost", "服务重启过，Agent 没有再写");
+      else if (original.acting !== actingAs(id)) await end(c, "lost", "写的时候用的身份已经换了");
       else {
         original.using = true;
         const out = await original.write();
-        if (!originals!.has(c.id)) addRunEvent(app, id, "status", { text: `退回的${outputLabel(c.output)}没有再写，按原来的写出去了` });
-        else if (handedOver(app, id, c)) end(c, "held", "等人批准");
-        else end(c, "lost", truncate(out.text, 200));
+        if (!originals!.has(c.id)) await addRunEvent(app, id, "status", { text: `退回的${outputLabel(c.output)}没有再写，按原来的写出去了` });
+        else if (await handedOver(app, id, c)) await end(c, "held", "等人批准");
+        else await end(c, "lost", truncate(out.text, 200));
       }
     }
   } finally { closing.delete(id); }

@@ -1,3 +1,4 @@
+import { seqFilter } from "../../../../core/seq.ts";
 import { larkConfig } from "../module/config.ts";
 import type { App } from "../../../../core/app.ts";
 import { all, one, run, withinTx } from "../../../../core/db.ts";
@@ -104,25 +105,25 @@ export function answersHumanGroupAsk(app: App, userId: string | null) {
  * Spaces a guest's question may read: the group's (unless personal) and the ones opened to guests,
  * each a business space with its repositories (like members' grants, auth/permissions.ts).
  */
-export function guestSpaces(app: App, groupSpace?: string, spec?: AgentSpec): string[] {
+export async function guestSpaces(app: App, groupSpace?: string, spec?: AgentSpec): Promise<string[]> {
   const out: string[] = [];
-  const g = groupSpace ? findSpace(app, groupSpace) : null;
+  const g = groupSpace ? await findSpace(app, groupSpace) : null;
   // A dedicated profile names individual spaces. Neither related repositories nor general guest grants apply.
   if (spec) {
     const ids = [spec.space, ...spec.spaces, g?.kind !== "personal" ? g?.id : undefined];
-    return [...new Set(ids.filter((id): id is string => !!id && !!findSpace(app, id)))];
+    return [...new Set(await seqFilter(ids, async (id): Promise<boolean> => !!id && !!await findSpace(app, id)) as string[])];
   }
-  const add = (id: string) => { for (const s of spaceFamily(app, id)) if (!out.includes(s)) out.push(s); };
-  if (g && g.kind !== "personal") add(g.id);
-  for (const id of larkConfig(app).guests.spaces) if (findSpace(app, id)) add(id);
+  const add = async (id: string) => { for (const s of await spaceFamily(app, id)) if (!out.includes(s)) out.push(s); };
+  if (g && g.kind !== "personal") await add(g.id);
+  for (const id of larkConfig(app).guests.spaces) if (await findSpace(app, id)) await add(id);
   return out;
 }
 
 /** An empty space for guests when nothing else is open to them: the run needs one to stand in. */
-export function emptyGuestSpace(app: App) {
-  if (!findSpace(app, "guest")) {
+export async function emptyGuestSpace(app: App) {
+  if (!await findSpace(app, "guest")) {
     try {
-      createSpace(app, { id: "guest", name: "访客（空）", kind: "topic", description: "未登记的人提问时，没有可读空间就用这个空的空间；不要往里放资料" });
+      await createSpace(app, { id: "guest", name: "访客（空）", kind: "topic", description: "未登记的人提问时，没有可读空间就用这个空的空间；不要往里放资料" });
     } catch {}
   }
   return "guest";
@@ -132,58 +133,58 @@ export function emptyGuestSpace(app: App) {
  * A question counts immediately. A pending run reserves a group reply until the gate decides.
  * The JSON paths are written out: the index on the sender only serves a literal path.
  */
-function countGuestRuns(app: App, since: string, key: "senderId" | "chatId", id: string, max: number, spec = "") {
+async function countGuestRuns(app: App, since: string, key: "senderId" | "chatId", id: string, max: number, spec = "") {
   if (key === "senderId")
-    return all(app.db, `select id from runs where kind='guest' and created_at>? and json_extract(input,'$.senderId')=?
-      and (?='' or json_extract(input,'$.guestSpec')=?) limit ?`, since, id, spec, spec, max).length;
-  return all(app.db, `select id from runs where kind='guest' and created_at>? and json_extract(input,'$.chatId')=?
+    return (await all(app.db, `select id from runs where kind='guest' and created_at>? and json_extract(input,'$.senderId')=?
+      and (?='' or json_extract(input,'$.guestSpec')=?) limit ?`, since, id, spec, spec, max)).length;
+  return (await all(app.db, `select id from runs where kind='guest' and created_at>? and json_extract(input,'$.chatId')=?
     and (?='' or json_extract(input,'$.guestSpec')=?)
     and (status in ('queued','running') or (status='done' and json_extract(output,'$.answer')<>''))
-    limit ?`, since, id, spec, spec, max).length;
+    limit ?`, since, id, spec, spec, max)).length;
 }
 
 /** Questions from this sender in the last hour (refused and ignored ones count too). */
-export function recentAsks(app: App, senderId: string) {
+export async function recentAsks(app: App, senderId: string) {
   const since = new Date(Date.now() - 3600_000).toISOString();
   const max = larkConfig(app).guests.perHour;
-  return countGuestRuns(app, since, "senderId", senderId, max)
-    + all(app.db, "select message_id from situation_guest_asks where sender_id=? and at>? limit ?", senderId, since, max).length;
+  return await countGuestRuns(app, since, "senderId", senderId, max)
+    + (await all(app.db, "select message_id from situation_guest_asks where sender_id=? and at>? limit ?", senderId, since, max)).length;
 }
 
-export function takeSituationGuestAsk(app: App, senderId: string, messageId: string) {
-  return withinTx(app.db, () => {
-    if (one(app.db, "select 1 from situation_guest_asks where message_id=?", messageId)) return true;
-    if (recentAsks(app, senderId) >= larkConfig(app).guests.perHour) return false;
-    run(app.db, "insert into situation_guest_asks(message_id,sender_id,at) values(?,?,?)", messageId, senderId, new Date().toISOString());
+export async function takeSituationGuestAsk(app: App, senderId: string, messageId: string) {
+  return withinTx(app.db, async () => {
+    if (await one(app.db, "select 1 from situation_guest_asks where message_id=?", messageId)) return true;
+    if (await recentAsks(app, senderId) >= larkConfig(app).guests.perHour) return false;
+    await run(app.db, "insert into situation_guest_asks(message_id,sender_id,at) values(?,?,?)", messageId, senderId, new Date().toISOString());
     return true;
   });
 }
 
 /** A slash command and a question in the same topic address the same guest lane. */
-export function guestContext(app: App, q: Pick<GuestAsk, "bot" | "chatId" | "topicId" | "groupSpace">, spec?: AgentSpec) {
-  const { userId } = hostAccount(app);
-  const spaces = guestSpaces(app, q.groupSpace, spec);
-  const spaceId = spaces[0] ?? emptyGuestSpace(app);
-  const thread = spec && resolveThread(app, {
+export async function guestContext(app: App, q: Pick<GuestAsk, "bot" | "chatId" | "topicId" | "groupSpace">, spec?: AgentSpec) {
+  const { userId } = await hostAccount(app);
+  const spaces = await guestSpaces(app, q.groupSpace, spec);
+  const spaceId = spaces[0] ?? await emptyGuestSpace(app);
+  const thread = spec && (await resolveThread(app, {
     channel: botChannel(q.bot ?? "main"), chatId: q.chatId, topicId: q.topicId,
     guestSpec: spec.name, spaceId, userId, title: `访客档案 ${spec.name}`,
-  }).thread;
+  })).thread;
   return { userId, spaces, spaceId, thread };
 }
 
 /** Start the guest run; null when the sender or group has reached its limit. */
-export function askAsGuest(app: App, q: GuestAsk, spec = q.guestSpec ? requireGuestSpec(app, q.guestSpec) : undefined) {
+export async function askAsGuest(app: App, q: GuestAsk, spec = q.guestSpec ? requireGuestSpec(app, q.guestSpec) : undefined) {
   if (spec) {
     const zone = app.config.timezone;
     const beforeToday = new Date(zoneMidnight(zonedParts(Date.now(), zone).date, zone).getTime() - 1).toISOString();
     const { perDay, perChatDay } = spec.guest;
-    if (countGuestRuns(app, beforeToday, "senderId", q.senderId, perDay, spec.name) >= perDay ||
-        countGuestRuns(app, beforeToday, "chatId", q.chatId, perChatDay, spec.name) >= perChatDay) return null;
+    if (await countGuestRuns(app, beforeToday, "senderId", q.senderId, perDay, spec.name) >= perDay ||
+        await countGuestRuns(app, beforeToday, "chatId", q.chatId, perChatDay, spec.name) >= perChatDay) return null;
   }
-  if (recentAsks(app, q.senderId) >= larkConfig(app).guests.perHour) return null;
+  if (await recentAsks(app, q.senderId) >= larkConfig(app).guests.perHour) return null;
   // The bot runs the turn under the installation account. The external sender gets only guest grants.
-  const { userId, spaces, spaceId, thread } = guestContext(app, q, spec);
-  const binding = q.groupSpace && q.chatType === "group" ? captureSpace(app, "lark", q.chatId, userId) : undefined;
+  const { userId, spaces, spaceId, thread } = await guestContext(app, q, spec);
+  const binding = q.groupSpace && q.chatType === "group" ? await captureSpace(app, "lark", q.chatId, userId) : undefined;
   return createRun(app, {
     kind: "guest",
     userId,
@@ -201,28 +202,28 @@ export async function waitGuest(app: App, runId: string, early?: (text: string) 
   const done = await waitForRun(app, runId).finally(() => earlyReplies.delete(runId));
   if (done.status === "failed" && told) return { verdict: "answer", reason: "只查到了数据", answer: NO_CAUSE };
   if (done.status !== "done") return null;
-  return getRun(app, runId).output as GuestVerdict;
+  return (await getRun(app, runId)).output as GuestVerdict;
 }
 
 export async function guestRun(ctx: RunContext): Promise<GuestVerdict> {
   const { app, run } = ctx;
-  const { userId } = requireHostAccount(app, runUser(app, run.id));
+  const { userId } = await requireHostAccount(app, await runUser(app, run.id));
   const q = run.input as GuestAsk & { spaces: string[]; binding?: string; fullAccess?: boolean; threadId?: string };
   if (q.guestRuleId) ctx.event("status", { text: `规则选中访客档案 ${q.guestSpec}`, guestRuleId: q.guestRuleId });
   const spaceId = ctx.run.spaceId!;
   const spaces = q.spaces.length ? q.spaces : [spaceId];
   // Opening more spaces never expands an already queued turn. If an existing grant
   // is lost, discard any answer already based on that material.
-  const valid = () => {
-    requireHostAccount(app, runUser(app, run.id));
-    if (q.binding && q.binding !== captureSpace(app, "lark", q.chatId, userId)) return false;
+  const valid = async () => {
+    await requireHostAccount(app, await runUser(app, run.id));
+    if (q.binding && q.binding !== await captureSpace(app, "lark", q.chatId, userId)) return false;
     if (!q.spaces.length) return spaceId === "guest";
-    const allowed = guestSpaces(app, q.groupSpace, q.guestSpec ? requireGuestSpec(app, q.guestSpec) : undefined);
+    const allowed = await guestSpaces(app, q.groupSpace, q.guestSpec ? requireGuestSpec(app, q.guestSpec) : undefined);
     return q.spaces.includes(spaceId) && q.spaces.every(id => allowed.includes(id))
-      && runReadScope(app, run.id, q.spaces).length === q.spaces.length;
+      && (await runReadScope(app, run.id, q.spaces)).length === q.spaces.length;
   };
   const expired = { verdict: "ignore", reason: "访客可读空间已变化" } as const;
-  if (!valid()) return expired;
+  if (!await valid()) return expired;
   const where = q.chatType === "group" ? `群「${q.chatName ?? q.chatId}」` : "和机器人的私聊";
   const about = [
     `发送人：${q.senderName}${q.fromApp ? "（机器人）" : "（不是 omem 的用户）"}`,
@@ -233,11 +234,11 @@ export async function guestRun(ctx: RunContext): Promise<GuestVerdict> {
   // 门卫判断该不该答，另外按 设置 → 安全 里的几类看它要助手做什么（context/sources/guard.ts）。
   const looked = checkGuest(app, q.text, { signal: ctx.signal, within: WAIT_MS });
   const v = q.follow ? { verdict: "answer", reason: "持续跟进让档案主动答", reply: undefined } : (await decisionGate(ctx, q, where)) ?? (await (async () => {
-    if (!valid()) return null;
+    if (!await valid()) return null;
     const gate = await runRole(ctx.app, { role: "gatekeeper", userId, spaceId, spaces, readScope: spaces, task: about, runId: ctx.run.id, signal: ctx.signal, lark: { chats: [] } });
     return jsonIn<{ verdict?: string; reason?: string; reply?: string }>(replyOf(gate));
   })());
-  if (!valid()) return expired;
+  if (!await valid()) return expired;
   const marks = await looked ?? [], no = q.follow ? [] : marks.filter((m) => m.refuse);
   const verdict = v?.verdict === "refuse" || (v?.verdict === "answer" && no.length) ? "refuse" : v?.verdict === "answer" ? "answer" : "ignore";
   const reason = [String(v?.reason ?? (v ? "" : "门卫没有给出判断")), ...no.map((m) => `像是“${m.what}”（${Math.round(m.score * 100)}%）`)].filter(Boolean).join("；");
@@ -252,27 +253,27 @@ export async function guestRun(ctx: RunContext): Promise<GuestVerdict> {
     q.note ?? "你最后写的文字会由机器人原样发给提问的人。",
   ].join("\n");
   const spec = q.guestSpec ? requireGuestSpec(app, q.guestSpec) : undefined;
-  const session = spec && guestSession(app, q.threadId!, q.senderId, userId, spec, spaces);
+  const session = spec && await guestSession(app, q.threadId!, q.senderId, userId, spec, spaces);
   const fullAccess = q.fullAccess !== false && larkConfig(app).guests.fullAccess;
   const input = {
     role: "guest" as const, userId, fullAccess, spaceId, spaces, readScope: spaces, task, runId: ctx.run.id, signal: ctx.signal,
-    answer: guestAnswer(ctx, q, userId, spec),
+    answer: await guestAnswer(ctx, q, userId, spec),
     ...(session && { guestTurn: true, guestSenderId: q.senderId, ...session.resume }),
     lark: { chats: [] }, onEvent: (e: AgentEvent) => ctx.event(e.type, e),
   };
   // 先查到的数据：持续跟进的由它发，别的回在提问的消息下面。
   const early = async (facts: string) => {
-    if (!valid()) return;
-    if (q.follow) ctx.output({ facts });
+    if (!await valid()) return;
+    if (q.follow) await ctx.output({ facts });
     else await earlyReplies.get(run.id)?.(`${FACTS_FIRST}\n\n${facts}`);
   };
   const r: Awaited<ReturnType<typeof answerGuest>> = spec ? await answerGuest(ctx, { ...input, spec }, early) : await runRole(ctx.app, input).then(r => ({ ...r, answer: replyOf(r).trim() }));
-  if (!valid()) return expired;
+  if (!await valid()) return expired;
   let answer = r.answer;
   if (spec && session && answer) {
-    session.save(r);
+    await session.save(r);
     if (session.first && spec.guest.notice) answer = `${spec.guest.notice}\n\n${answer}`;
-    audit(app, userId, "lark.guest-answer", q.chatId, { senderId: q.senderId, guestSpec: spec.name, runId: run.id });
+    await audit(app, userId, "lark.guest-answer", q.chatId, { senderId: q.senderId, guestSpec: spec.name, runId: run.id });
   }
   return { verdict, reason, answer, ...(r.facts ? { facts: r.facts } : {}) };
 }
@@ -292,7 +293,7 @@ export async function decisionGate(ctx: RunContext, q: GuestAsk, where: string):
   const app = ctx.app;
   if (!app.config.ai.decision.gatekeeper) return null;
   const { decide, decisionReady, describeDecision } = await import("../../../../kernel/asks/decision.ts");
-  if (!decisionReady(app, "gatekeeper")) return null;
+  if (!await decisionReady(app, "gatekeeper")) return null;
   try {
     const r = await decide(
       app,
@@ -352,7 +353,7 @@ export function guestApprovalCard(a: Pick<GuestApproval, "chatName" | "chatId" |
 /** The owner answered the card: through, the bot that took the message answers it as for the owner. */
 export async function decideGuest(app: App, a: GuestApproval, approve: boolean, by: string) {
   const { addRunEvent } = await import("../../../../kernel/agent/run/runs.ts");
-  addRunEvent(app, a.runId, "status", { text: approve ? "本人同意了这次请求，交给主助手处理" : "本人没有同意，忽略" });
+  await addRunEvent(app, a.runId, "status", { text: approve ? "本人同意了这次请求，交给主助手处理" : "本人没有同意，忽略" });
   if (!approve) return;
   const fn = approvers.get(a.bot);
   if (!fn) throw new Error("处理这条消息的机器人现在没有运行");

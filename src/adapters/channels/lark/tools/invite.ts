@@ -40,21 +40,21 @@ export function registerLarkInviteTool() {
     handler: async (ctx, a) => {
       const requester = ctx.userId;
       if (requester !== OWNER) return memberInvite(ctx, a);
-      const situationInvite = allowSituationInvite(ctx.app, ctx.runId, ctx.userId, a);
+      const situationInvite = await allowSituationInvite(ctx.app, ctx.runId, ctx.userId, a);
       if (situationInvite === "bot") {
         if (a.invites[0].bots?.length) throw new HttpError(400, "升级邀请只接受名单中的真人");
-        const i = situationOfRun(ctx.app, ctx.runId, OWNER)!;
+        const i = (await situationOfRun(ctx.app, ctx.runId, OWNER))!;
         const targets = await (await import("../../../../loops/situations/escalations.ts")).inviteEscalationPeople(ctx.app, i, a.invites[0].people!, ctx.runId!);
         return `已用机器人邀请${targets.map(p => p.name).join("、")}进这一次的群。`;
       }
-      ownerOnly(ctx, "messages");
+      await ownerOnly(ctx, "messages");
       const empty = a.invites.filter((i) => !i.people?.length && !i.bots?.length).map((i) => i.chat_id);
       if (empty.length) throw new HttpError(400, `这些群没有要拉的人或机器人：${empty.join("、")}`);
       const total = a.invites.reduce((n, i) => n + (i.people?.length ?? 0) + (i.bots?.length ?? 0), 0);
       if (total > INVITE_MAX_MEMBERS) throw new HttpError(400, `一次最多拉 ${INVITE_MAX_MEMBERS} 个成员（这次 ${total} 个）：分几次调用`);
       const inv = await import("../identity/lark-invite.ts");
       let resolved = await inv.resolveInvites(ctx.app, a.invites, a.bots_seen_in ?? []);
-      allowSituationInvite(ctx.app, ctx.runId, ctx.userId, a);
+      await allowSituationInvite(ctx.app, ctx.runId, ctx.userId, a);
       const hasPeople = resolved.some((r) => r.people.length > 0);
       const cfg = larkConfig(ctx.app);
       const ownAppId = cfg.appId;
@@ -62,7 +62,7 @@ export function registerLarkInviteTool() {
       const direct =
         ctx.actor === "user" ||
         ctx.approved ||
-        (!hasPeople && (!cfg.invite.botApproval || (onlySelf && ownerAskedThisTurn(ctx))));
+        (!hasPeople && (!cfg.invite.botApproval || (onlySelf && await ownerAskedThisTurn(ctx))));
       if (!direct) {
         let prefix = "";
         const here = await inviteHere(ctx, resolved);
@@ -73,7 +73,7 @@ export function registerLarkInviteTool() {
         }
         // What the owner approves are ids: the held call runs again on exactly these.
         const normalized = normalizedInvites(resolved, a.reason);
-        const pending = one<{ id: string }>(ctx.app.db, "select id from asks where user_id = ? and tool = 'lark_invite' and status = 'pending' and args = ? order by created_at desc limit 1", ctx.userId, JSON.stringify(normalized));
+        const pending = await one<{ id: string }>(ctx.app.db, "select id from asks where user_id = ? and tool = 'lark_invite' and status = 'pending' and args = ? order by created_at desc limit 1", ctx.userId, JSON.stringify(normalized));
         if (pending) return `${prefix}同样的拉人请求正在等本人批准（${pending.id}），用 wait_answer 等结果，不要重复申请。`;
         const question = inv.inviteQuestion(resolved, a.reason);
         // The card shows the whole list: well within a Feishu card's size (about 30 KB) and a Markdown block's 20k characters.

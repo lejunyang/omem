@@ -29,7 +29,7 @@ describe("remote operation", () => {
     log = join(mkdtempSync(join(tmpdir(), "fake-aad-log-")), "calls.jsonl");
     process.env.FAKE_AAD_LOG = log;
     setToolResolverForTests((name) => (name === "aad" ? [process.execPath, fake] : null));
-    app = testApp();
+    app = await testApp();
     server = await startServer(app, { port: 0, quiet: true });
   });
   afterAll(async () => {
@@ -138,7 +138,7 @@ describe("remote operation", () => {
     expect(r.summary).toEqual({ actions: 2, replayable: 2, skipped: 0, requests: 12, screenshots: 1, workflow: true, firstPage: "https://example.test/admin" });
     for (const f of ["steps.jsonl", "walkthrough.md", "record.json", "workflow.yaml", join("evidence", "network.jsonl")]) expect(existsSync(join(r.dir, f))).toBe(true);
     expect(calls()).toContainEqual(["browser-record", "steps", "--out", r.dir, "--save", `omem-${r.id}`, "--overwrite"]);
-    expect(organizeText(getRecording(app, r.id))).toMatch(new RegExp(`录制 ${r.id}.*给商户开通退款权限[^]*2 个动作[^]*12 个请求[^]*skill-from-recording`));
+    expect(organizeText(await getRecording(app, r.id))).toMatch(new RegExp(`录制 ${r.id}.*给商户开通退款权限[^]*2 个动作[^]*12 个请求[^]*skill-from-recording`));
 
     // What an agent reads: the walkthrough, steps with their requests, request bodies (already redacted).
     expect(await readRecording(app, r.id, "owner", {})).toMatch(/要做的事：给商户开通退款权限[^]*填写「商户号」/);
@@ -176,7 +176,7 @@ describe("remote operation", () => {
     expect(kept).toContain("页面上用到的字段：第 3 步「已启用」的备注 ← [req-2] `status`");
     expect(kept).toContain("[req-7] 请求体 `merchant`");
     expect(kept).not.toMatch(/collect|qr\/check/);
-    expect(getRecording(app, r.id).skill).toBe("grant-refund");
+    expect((await getRecording(app, r.id)).skill).toBe("grant-refund");
     // The agent picks the endpoints the task used.
     const second = await callTool(ctx, "save_skill", { name: "grant-refund-picked", description: "给商户开通退款权限", body: "## 步骤\n…", from_recording: r.id, recording_requests: ["POST /api/refund/grant"], attach: false });
     expect(second.isError).toBe(false);

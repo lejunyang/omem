@@ -20,8 +20,8 @@ import { fakeLark, matchesFixture } from "./lark-fake.ts";
 
 let app: App;
 const undo: (() => void)[] = [];
-beforeEach(() => {
-  app = testApp();
+beforeEach(async () => {
+  app = await testApp();
   syncModules({});
   testLarkConfig(app).bots.push({ id: "helper", appId: "cli_helper", enabled: true } as never);
   saveAgentSpec(app, { name: "topic-helper", description: "话题回复", prompt: "按材料回答" }, "user");
@@ -39,12 +39,12 @@ function answering(text: string) {
 
 /** The rule's run as the scheduler runs it (runs.ts: as every channel's default identity), or inside `within`. */
 async function ruleRun(input: { replyAt: { chatId: string; messageId: string; inThread?: boolean }; bot?: string }, within?: string) {
-  const job = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "规则回复", input: {
+  const job = await createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "规则回复", input: {
     spec: "topic-helper", task: "回复触发消息", rule: { id: "rule_demo", name: "演示规则" }, replyAt: input.replyAt,
     lark: { chats: [input.replyAt.chatId], ...(input.bot ? { bot: input.bot } : {}) },
   } });
-  run(app.db, "update runs set status='running' where id=?", job.id);
-  const handle = () => __testHandlers.get("agent")!({ app, run: getRun(app, job.id), signal: new AbortController().signal, event() {}, output() {} });
+  await run(app.db, "update runs set status='running' where id=?", job.id);
+  const handle = async () => __testHandlers.get("agent")!({ app, run: await getRun(app, job.id), signal: new AbortController().signal, event() {}, output() {} });
   await (within ? withBot(within, handle) : withDefaultChannels(handle));
   return job.id;
 }
@@ -57,7 +57,7 @@ it("规则答案回到触发消息时，按规则的机器人设置查人并保�
   const lark = fakeLark({ bots: ["main", "helper"], gone: ["om_gone"] });
   undo.push(() => lark.stop());
   instances();
-  const doc = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "https://tenant.larkoffice.com/docx/Guide", title: "操作说明", text: "申请后需确认\n完成后可删除" });
+  const doc = await upsertSource(app, { spaceId: "personal", kind: "doc", uri: "https://tenant.larkoffice.com/docx/Guide", title: "操作说明", text: "申请后需确认\n完成后可删除" });
   answering(`结论见[操作说明](src:${doc.id}#L1-L1)，@小王 请确认。`);
   const cases = {
     mainInTopic: { replyAt: { chatId: "oc_demo", messageId: "om_trigger" } },

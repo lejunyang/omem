@@ -1,3 +1,4 @@
+import { seqFlatMap, seqReduce } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { truncate } from "../../core/util.ts";
@@ -30,11 +31,11 @@ export const NOT_FOUND = /没(有)?(找到|查到|搜到)|找不到|查不到|�
 /** The owner pushing back on the previous answer (opening words only). */
 export const CORRECTION = /^\s*(不对|错了|不是这样|不是的|你(搞|弄|记|说)错|搞错了|记错了|说错了|不准确|不是这个)/;
 
-export function shortcomings(app: App, opts: { since?: string; limit?: number } = {}): Shortcomings {
+export async function shortcomings(app: App, opts: { since?: string; limit?: number } = {}): Promise<Shortcomings> {
   const since = opts.since ?? new Date(Date.now() - 7 * 86400_000).toISOString();
   const limit = opts.limit ?? 12;
-  const { userId } = hostAccount(app);
-  const failedRuns = all<{ kind: string; n: number; error: string | null; id: string }>(
+  const { userId } = await hostAccount(app);
+  const failedRuns = (await all<{ kind: string; n: number; error: string | null; id: string }>(
     app.db,
     `with failed as (
        select id, kind, error, created_at from runs where status='failed' and created_at > ? and coalesce(beneficiary_id,user_id,?)=?
@@ -43,10 +44,10 @@ export function shortcomings(app: App, opts: { since?: string; limit?: number } 
             (select id from failed r2 where r2.kind=r.kind order by created_at desc limit 1) id
        from failed r group by kind order by n desc limit ?`,
     since, userId, userId, limit,
-  ).map((r) => ({ kind: r.kind, n: r.n, lastError: truncate(r.error ?? "", 200), lastRunId: r.id }));
+  )).map((r) => ({ kind: r.kind, n: r.n, lastError: truncate(r.error ?? "", 200), lastRunId: r.id }));
 
   // Pairs of (owner message, the assistant's next reply) and (assistant reply, the owner's next message).
-  const assistant = all<{ id: string; conversation_id: string; text: string; created_at: string }>(
+  const assistant = await all<{ id: string; conversation_id: string; text: string; created_at: string }>(
     app.db,
     `select m.id, m.conversation_id, m.text, m.created_at from messages m join conversations c on c.id=m.conversation_id
        left join runs r on r.id=m.run_id
@@ -58,18 +59,18 @@ export function shortcomings(app: App, opts: { since?: string; limit?: number } 
   for (const m of assistant) {
     if (notFound.length >= limit) break;
     if (!NOT_FOUND.test(m.text.slice(0, 600))) continue;
-    const q = one<{ text: string | null }>(app.db,
+    const q = await one<{ text: string | null }>(app.db,
       `select case when ${OWNER_WORDS} then m.text end as text from messages m join conversations c on c.id=m.conversation_id
          where m.conversation_id=? and m.role='user' and m.created_at<=? order by m.created_at desc limit 1`, m.conversation_id, m.created_at);
     if (!q?.text) continue;
     notFound.push({ messageId: m.id, conversationId: m.conversation_id, question: truncate(q.text.replace(/\s+/g, " "), 200), answer: truncate(m.text.replace(/\s+/g, " "), 200), at: m.created_at });
   }
-  const owner = recentUserMessages(app, userId, since, 400);
+  const owner = await recentUserMessages(app, userId, since, 400);
   const corrections: Shortcomings["corrections"] = [];
   for (const m of owner) {
     if (corrections.length >= limit) break;
     if (!CORRECTION.test(m.text)) continue;
-    const a = one<{ text: string | null }>(app.db,
+    const a = await one<{ text: string | null }>(app.db,
       `select case when coalesce(r.beneficiary_id,r.user_id,?)=? then m.text end as text from messages m left join runs r on r.id=m.run_id
          where m.conversation_id=? and m.role='assistant' and json_extract(m.meta,'$.interim') is not 1 and m.created_at<=?
          order by m.created_at desc limit 1`, userId, userId, m.conversation_id, m.created_at);
@@ -77,21 +78,21 @@ export function shortcomings(app: App, opts: { since?: string; limit?: number } 
     corrections.push({ messageId: m.id, conversationId: m.conversation_id, said: truncate(m.text.replace(/\s+/g, " "), 200), answer: truncate(a.text.replace(/\s+/g, " "), 200), at: m.created_at });
   }
 
-  const rejected = all<{ content: string; codes: string }>(app.db,
+  const rejected = await all<{ content: string; codes: string }>(app.db,
     `select w.content, w.codes from memory_rejections w left join runs r on r.id=w.run_id
        where w.tool <> 'write_page' and w.shadow=0 and w.at>? and w.space_id in (select id from spaces where kind <> 'personal' or owner_id = ?)
          and coalesce(r.beneficiary_id,r.user_id,?)=? order by w.at desc limit 200`, since, userId, userId, userId);
   const codes: Record<string, number> = {};
   for (const r of rejected) for (const c of JSON.parse(r.codes) as string[]) codes[c] = (codes[c] ?? 0) + 1;
-  const retracted = all<{ id: string; content: string; review_note: string | null }>(
+  const retracted = (await all<{ id: string; content: string; review_note: string | null }>(
     app.db,
     `select id, content, review_note from memories where review_verdict = 'retract' and reviewed_at > ?
        and space_id in (select id from spaces where kind <> 'personal' or owner_id = ?) order by reviewed_at desc limit ?`,
     since, userId, limit,
-  ).map((r) => ({ id: r.id, content: truncate(r.content, 120), note: truncate(r.review_note ?? "", 120) }));
-  const passive = one<{ shown: number; used: number }>(app.db,
+  )).map((r) => ({ id: r.id, content: truncate(r.content, 120), note: truncate(r.review_note ?? "", 120) }));
+  const passive = (await one<{ shown: number; used: number }>(app.db,
     `select count(*) shown, coalesce(sum(m.used), 0) used from memory_recalls m left join runs r on r.id=m.run_id
-       where m.via='passive' and m.at>? and coalesce(r.beneficiary_id,r.user_id,?)=?`, since, userId, userId)!;
+       where m.via='passive' and m.at>? and coalesce(r.beneficiary_id,r.user_id,?)=?`, since, userId, userId))!;
   const feedback = runFeedbackHandlers();
   return {
     since,
@@ -102,8 +103,8 @@ export function shortcomings(app: App, opts: { since?: string; limit?: number } 
     retracted,
     passive,
     reactions: {
-      negative: feedback.flatMap((handler) => handler.negative(app, userId, since, limit)),
-      positive: feedback.reduce((count, handler) => count + handler.positiveCount(app, userId, since), 0),
+      negative: await seqFlatMap(feedback, async (handler) => await handler.negative(app, userId, since, limit)),
+      positive: await seqReduce(feedback, async (count, handler) => count + await handler.positiveCount(app, userId, since), 0),
     },
   };
 }

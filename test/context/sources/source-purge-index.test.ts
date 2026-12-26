@@ -8,27 +8,27 @@ import { purgeSource } from "../../../src/context/sources/store.ts";
 import { openHome } from "../../helpers.ts";
 import { postgresPlan, sqlitePlan, usesIndex } from "../../db-backends.ts";
 
-it("purging a source uses indexed lookups and preserves other sources", { timeout: 120_000 }, () => {
+it("purging a source uses indexed lookups and preserves other sources", { timeout: 120_000 }, async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-purge-index-"));
-  const app = openHome(home);
+  const app = await openHome(home);
   try {
-    ensurePersonalSpace(app);
+    await ensurePersonalSpace(app);
     const make = (uri: string) => importText(app, "personal", { uri, kind: "code", text: "export function example() { return 1; }" });
-    const removed = make("removed.ts"), kept = make("kept.ts");
+    const removed = await make("removed.ts"), kept = await make("kept.ts");
     for (const source of [removed, kept]) app.db.prepare("insert into source_locations(origin_space,uri,source_id) values('personal',?,?)").run(source.id, source.id);
     for (const table of ["symbols", "source_locations"]) {
-      const plan = sqlitePlan(app.db, `delete from ${table} where source_id=?`, removed.id);
+      const plan = await sqlitePlan(app.db, `delete from ${table} where source_id=?`, removed.id);
       if (plan) {
         expect(plan.some((detail) => detail.includes(`SEARCH ${table} USING`))).toBe(true);
         expect(plan.some((detail) => detail.includes(`SCAN ${table}`))).toBe(false);
       } else {
         // EXPLAIN of the delete's lookup: the same condition as a read.
-        const index = `${table}_source`, pg = postgresPlan(app.db, `select 1 from ${table} where source_id=?`, [removed.id], [index])!;
+        const index = `${table}_source`, pg = (await postgresPlan(app.db, `select 1 from ${table} where source_id=?`, [removed.id], [index]))!;
         expect(usesIndex(pg, index), pg).toBe(true);
       }
     }
     expect(app.db.prepare("select count(*) as n from symbols where source_id=?").get(kept.id)?.n).toBeGreaterThan(0);
-    purgeSource(app, removed.id);
+    await purgeSource(app, removed.id);
     for (const table of ["sources", "symbols", "source_locations"]) {
       const column = table === "sources" ? "id" : "source_id";
       expect(app.db.prepare(`select count(*) as n from ${table} where ${column}=?`).get(removed.id)?.n).toBe(0);

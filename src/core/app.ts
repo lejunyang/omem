@@ -3,7 +3,7 @@ import { EventBus } from "./event-bus.ts";
 import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { loadConfig, omemHome, type Config } from "./config.ts";
-import { dbBackend, type Db } from "./db.ts";
+import { dbBackend, type Db, dbTurn } from "./db.ts";
 import { openDatabase } from "../kernel/db/database.ts";
 import { disableGitFsmonitor, ensureLibraryRepo } from "./git.ts";
 import { registerCommandHost } from "../kernel/base/protected-commands.ts";
@@ -68,9 +68,9 @@ export class App {
     registerCommandHost(this);
   }
 
-  emit(event: AppEvent) {
-    if (event.type === "run") telemetryRunStatus(this, event.runId, event.status);
-    this.events.emit("event", event);
+  async emit(event: AppEvent) {
+    if (event.type === "run") await telemetryRunStatus(this, event.runId, event.status);
+    await this.events.emit("event", event);
   }
 
   /**
@@ -84,11 +84,11 @@ export class App {
     const app = new App(home, config, openDatabase(home, config));
     if (dbBackend(app.db) === "postgres") {
       // Selects the full-text ranking (rebuilding beside the active index when it changed); queries go on meanwhile.
-      void import("../context/search/postgres/postgres-text.ts").then(({ preparePostgresTextIndex }) => preparePostgresTextIndex(app)).then(({ ready }) => ready)
-        .catch((error: unknown) => {
+      void import("../context/search/postgres/postgres-text.ts").then(({ preparePostgresTextIndex }) => dbTurn(() => preparePostgresTextIndex(app))).then(({ ready }) => ready)
+        .catch((error: unknown) => dbTurn(async () => {
           if (!app.db.isOpen) return;
-          recordIncident(app, { area: "search", code: "postgres-text-start", severity: "error", message: `PostgreSQL 全文检索启动失败：${String(error)}`, fingerprint: "postgres-text-start" });
-        });
+          await recordIncident(app, { area: "search", code: "postgres-text-start", severity: "error", message: `PostgreSQL 全文检索启动失败：${String(error)}`, fingerprint: "postgres-text-start" });
+        }));
     }
     return app;
   }

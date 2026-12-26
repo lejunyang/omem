@@ -29,7 +29,7 @@ export function worldCommands(evals: Command, { home }: CliRuntime) {
     .action(async (o) => {
       const [{ defaultUser, freezeWorld }, { worldSize }] = await Promise.all([import("../../loops/improve/worlds/freeze.ts"), import("../../loops/improve/worlds/store.ts")]);
       const start = performance.now(), from = { home: o.from ? resolve(o.from) : home() };
-      const w = await freezeWorld(from, dir(o), { name: o.name ?? o.space.join("、"), spaces: o.space, user: o.user ?? defaultUser(from.home), nodes: o.node, chats: o.chat, sources: o.source });
+      const w = await freezeWorld(from, dir(o), { name: o.name ?? o.space.join("、"), spaces: o.space, user: o.user ?? await defaultUser(from.home), nodes: o.node, chats: o.chat, sources: o.source });
       const size = worldSize(dir(o), w.id);
       console.log(`已冻结，用时 ${seconds(start)}\n${line(w)}\n  压缩后 ${mb(size.rows + size.texts)}（正文 ${mb(size.texts)}，和别的冻结库共用的也算在内）${w.absent.length ? `\n  来源的库里没有这些表：${w.absent.join("、")}` : ""}`);
     });

@@ -11,9 +11,9 @@ export const maskPhones = (text: string) =>
   text.replace(/(?<!\w)((?:\+?86[- ]?)?1[3-9]\d)([- ]?)\d{4}\2(\d{4})(?!\w)/g, "$1****$3");
 
 /** Where the text as it was written can be read: the conversation, else the run. */
-function original(app: App, at: { runId?: string | null; conversationId?: string | null }) {
+async function original(app: App, at: { runId?: string | null; conversationId?: string | null }) {
   if (!webBase(app)) return "原文在网页的会话记录里。";
-  const conversation = at.conversationId ?? (at.runId ? getRun(app, at.runId).input.conversationId : undefined);
+  const conversation = at.conversationId ?? (at.runId ? (await getRun(app, at.runId)).input.conversationId : undefined);
   const link = typeof conversation === "string" ? `#/ask/${encodeURIComponent(conversation)}` : at.runId ? `#/runs/${at.runId}` : null;
   return link ? `[在网页上看原文](${webLink(app, link)})` : "原文在网页的会话记录里。";
 }
@@ -26,9 +26,9 @@ function original(app: App, at: { runId?: string | null; conversationId?: string
  */
 export async function pastAudit<T>(app: App, at: { runId?: string | null; conversationId?: string | null; folded?: string }, markdown: string,
   send: (markdown: string, stage: "" | "masked" | "refused") => Promise<T>): Promise<T> {
-  const note = (text: string) => {
+  const note = async (text: string) => {
     console.warn(`[omem] ${text}（${at.runId ?? at.conversationId ?? "没有运行"}）`);
-    if (at.runId) addRunEvent(app, at.runId, "status", { text });
+    if (at.runId) await addRunEvent(app, at.runId, "status", { text });
   };
   try {
     return await send(markdown, "");
@@ -37,16 +37,16 @@ export async function pastAudit<T>(app: App, at: { runId?: string | null; conver
   }
   const masked = maskPhones(markdown);
   if (masked !== markdown || at.folded && maskPhones(at.folded) !== at.folded) try {
-    const sent = await send(`${masked}\n\n飞书审核没放行原文，像手机号的数字已打码。${original(app, at)}`, "masked");
-    note("飞书审核没放行这条回复，把像手机号的数字打码后发出");
+    const sent = await send(`${masked}\n\n飞书审核没放行原文，像手机号的数字已打码。${await original(app, at)}`, "masked");
+    await note("飞书审核没放行这条回复，把像手机号的数字打码后发出");
     return sent;
   } catch (e) {
     if (!auditRefused(e)) throw e;
   }
-  const sent = await send(`这条回复写好了，但飞书审核没放行，内容里可能有手机号这类敏感信息。${original(app, at)}`, "refused").catch(e => {
+  const sent = await send(`这条回复写好了，但飞书审核没放行，内容里可能有手机号这类敏感信息。${await original(app, at)}`, "refused").catch(e => {
     // Not recognised as a refusal any more: a caller wrapping this one does not go through the three again.
     throw auditRefused(e) ? new Error("飞书审核连说明也没放行") : e;
   });
-  note("飞书审核没放行这条回复，只发了一句说明和原文链接");
+  await note("飞书审核没放行这条回复，只发了一句说明和原文链接");
   return sent;
 }

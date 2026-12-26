@@ -20,7 +20,7 @@ afterAll(async () => {
 
 async function node(id: string) {
   const home = mkdtempSync(join(tmpdir(), `omem-peertools-${id}-`));
-  const b = await boot(readyHome(home), { port: 0, quiet: true, background: false });
+  const b = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
   b.app.config.node = { id };
   b.app.config.token = `owner-${id}`;
   servers.push(b.server);
@@ -35,10 +35,10 @@ describe("an outside Agent on another device uses this instance's tools", () => 
     const relay = await node("relay");
     const laptop = await node("laptop");
     // laptop reaches server only through relay: relay just forwards /api/ calls.
-    await addPeer(relay, invite(server, { userId: "owner", url: server.baseUrl! }).code);
-    await addPeer(laptop, invite(relay, { userId: "owner", url: relay.baseUrl! }).code);
-    await addPeer(laptop, invite(server, { userId: "owner", url: "http://unreachable.invalid" }).code, { via: "relay" });
-    createSpace(server, { id: "proj-b", name: "项目 B" });
+    await addPeer(relay, (await invite(server, { userId: "owner", url: server.baseUrl! })).code);
+    await addPeer(laptop, (await invite(relay, { userId: "owner", url: relay.baseUrl! })).code);
+    await addPeer(laptop, (await invite(server, { userId: "owner", url: "http://unreachable.invalid" })).code, { via: "relay" });
+    await createSpace(server, { id: "proj-b", name: "项目 B" });
 
     const call = (name: string, args?: unknown, scope: Record<string, unknown> = {}, session = "s1") =>
       peerJson<Call>(laptop, "server", "/api/peer/tool", { caller: "laptop", session, name, args, ...scope });
@@ -62,41 +62,41 @@ describe("an outside Agent on another device uses this instance's tools", () => 
     const help = await call("omem_help", { topic: "memory" }, {}, "help-only");
     expect(help.isError).toBe(false);
     expect(help.runId).toBeNull();
-    expect(listRuns(server, { kind: "peer-agent", includeQuiet: true })).toHaveLength(0);
+    expect(await listRuns(server, { kind: "peer-agent", includeQuiet: true })).toHaveLength(0);
 
     // ---- a read call: a run of its own, with a tool event
     const read = await call("list_spaces");
     expect(read.isError).toBe(false);
     expect(read.text).toContain("personal");
     expect(read.runId).toMatch(/^r/);
-    const runs = listRuns(server, { kind: "peer-agent", includeQuiet: true });
+    const runs = await listRuns(server, { kind: "peer-agent", includeQuiet: true });
     expect(runs).toHaveLength(1);
     expect(runs[0]).toMatchObject({ id: read.runId, status: "running", title: expect.stringContaining("设备 laptop 的外部 Agent") });
     expect(runs[0].input).toMatchObject({ caller: "laptop", session: "s1" });
-    expect(all(server.db, "select user_id, beneficiary_id, identity_id from runs where id=?", read.runId))
+    expect(await all(server.db, "select user_id, beneficiary_id, identity_id from runs where id=?", read.runId))
       .toEqual([{ user_id: "owner", beneficiary_id: "owner", identity_id: "owner" }]);
-    expect(() => peerToolContext(server, { session: "unknown", userId: "" }, null)).toThrow("已认证");
-    expect(runEvents(server, read.runId!).map((e) => e.type)).toContain("tool");
+    await expect(() => peerToolContext(server, { session: "unknown", userId: "" }, null)).rejects.toThrow("已认证");
+    expect((await runEvents(server, read.runId!)).map((e) => e.type)).toContain("tool");
 
     // ---- a write call (through omem_call): same session, same run; the memory carries the run and the peer as its agent
     const w = await call("omem_call", { tool: "remember", args: { content: "项目 A 每周二下午发布。", kind: "fact" } }, { agent: "claude-code", model: "claude-test", effort: "medium" });
     expect(w.isError).toBe(false);
     expect(w.runId).toBe(read.runId);
-    const mem = listMemories(server, { status: "active" }).find((m) => m.content === "项目 A 每周二下午发布。")!;
+    const mem = (await listMemories(server, { status: "active" })).find((m) => m.content === "项目 A 每周二下午发布。")!;
     expect(mem).toMatchObject({ runId: read.runId, agentProfile: "peer:laptop", model: "claude-test", effort: "medium", createdBy: "agent" });
     // The run shows what ran on the other side, like any run's AI.
-    expect(listRuns(server, { kind: "peer-agent", includeQuiet: true })[0].ai).toEqual({ profile: "peer:laptop:claude-code", model: "claude-test", effort: "medium" });
-    const events = runEvents(server, read.runId!);
+    expect((await listRuns(server, { kind: "peer-agent", includeQuiet: true }))[0].ai).toEqual({ profile: "peer:laptop:claude-code", model: "claude-test", effort: "medium" });
+    const events = await runEvents(server, read.runId!);
     expect(events.filter((e) => e.type === "tool")).toHaveLength(2);
     expect(events.some((e) => e.type === "tool-write" && (e.data as { name?: string }).name === "remember")).toBe(true);
-    expect(listRuns(server, { kind: "peer-agent", includeQuiet: true })).toHaveLength(1);
+    expect(await listRuns(server, { kind: "peer-agent", includeQuiet: true })).toHaveLength(1);
     // another session is another run
     const other = await call("list_spaces", {}, {}, "s2");
     expect(other.runId).not.toBe(read.runId);
-    expect(listRuns(server, { kind: "peer-agent", includeQuiet: true })).toHaveLength(2);
+    expect(await listRuns(server, { kind: "peer-agent", includeQuiet: true })).toHaveLength(2);
 
     // ---- outward tools are refused, directly and through omem_call, and the refusal is in the run
-    const before = all<{ n: number }>(server.db, "select count(*) n from notifications")[0].n;
+    const before = (await all<{ n: number }>(server.db, "select count(*) n from notifications"))[0].n;
     for (const [name, args] of [
       ["lark_send", { text: "hi" }],
       ["notify", { title: "t", body: "b" }],
@@ -110,13 +110,13 @@ describe("an outside Agent on another device uses this instance's tools", () => 
       expect(r.text, name).toMatch(/不对设备的外部 Agent 开放|不可用/);
     }
     expect((await call("lark_send", { text: "hi" })).text).toMatch(/不对设备的外部 Agent 开放/);
-    expect(all<{ n: number }>(server.db, "select count(*) n from notifications")[0].n).toBe(before);
-    expect(runEvents(server, read.runId!).some((e) => e.type === "tool" && (e.data as { refused?: boolean }).refused === true)).toBe(true);
+    expect((await all<{ n: number }>(server.db, "select count(*) n from notifications"))[0].n).toBe(before);
+    expect((await runEvents(server, read.runId!)).some((e) => e.type === "tool" && (e.data as { refused?: boolean }).refused === true)).toBe(true);
     // Handing work to this machine's Agents is queued as a run of the device's session, read back with read_run.
     const handed = await call("omem_call", { tool: "run_agent", args: { name: "assistant", task: "整理项目 B 的记忆目录" } });
     expect(handed.isError).toBe(false);
     const queued = handed.text.match(/运行 (r\w+)/)![1];
-    expect(listRuns(server, { kind: "agent", includeQuiet: true }).find((r) => r.id === queued)).toMatchObject({ parentId: read.runId, input: { spec: "assistant", fromPeer: "laptop" } });
+    expect((await listRuns(server, { kind: "agent", includeQuiet: true })).find((r) => r.id === queued)).toMatchObject({ parentId: read.runId, input: { spec: "assistant", fromPeer: "laptop" } });
     expect((await call("omem_call", { tool: "ask_agent", args: { name: "no-such-profile", question: "?" } })).text).toMatch(/没有名为 no-such-profile/);
     expect(full.has("run_agent") && full.has("ask_agent")).toBe(true);
     // a role-only tool is not available either
@@ -144,19 +144,19 @@ describe("an outside Agent on another device uses this instance's tools", () => 
     await expect(call("list_spaces", {}, { space: "proj-b", spaces: ["personal"] })).rejects.toThrow(/不在限定/);
     const inB = await call("omem_call", { tool: "remember", args: { content: "项目 B 每周三发布。", kind: "fact", space: "proj-b" } }, { space: "proj-b" }, "b");
     expect(inB.isError).toBe(false);
-    expect(listMemories(server, { spaceId: "proj-b" }).map((m) => m.content)).toContain("项目 B 每周三发布。");
+    expect((await listMemories(server, { spaceId: "proj-b" })).map((m) => m.content)).toContain("项目 B 每周三发布。");
     const narrowed = await call("omem_call", { tool: "remember", args: { content: "项目 B 每周四发布。", kind: "fact", space: "proj-b" } }, { spaces: ["personal"] }, "narrow");
     expect(narrowed.isError).toBe(true);
     expect(narrowed.text).toMatch(/不能访问空间 proj-b/);
-    expect(listMemories(server, { spaceId: "proj-b" }).map((m) => m.content)).not.toContain("项目 B 每周四发布。");
+    expect((await listMemories(server, { spaceId: "proj-b" })).map((m) => m.content)).not.toContain("项目 B 每周四发布。");
     const readB = await call("search", { query: "项目 B 发布", space: "proj-b" }, { spaces: ["personal"] }, "narrow");
     expect(readB.isError).toBe(true);
     expect(readB.text).toMatch(/不能访问空间 proj-b/);
 
     // ---- only the owner: a member's token is refused
     const { createApiToken, createUser } = await import("../../../src/core/users.ts");
-    const member = createUser(server, { id: "demo-member", name: "示例成员" });
-    const res = await fetch(`${server.baseUrl}/api/peer/tool`, { method: "POST", headers: { authorization: `Bearer ${createApiToken(server, member.id)}`, "content-type": "application/json" }, body: JSON.stringify({ session: "m", name: "list_spaces" }) });
+    const member = await createUser(server, { id: "demo-member", name: "示例成员" });
+    const res = await fetch(`${server.baseUrl}/api/peer/tool`, { method: "POST", headers: { authorization: `Bearer ${await createApiToken(server, member.id)}`, "content-type": "application/json" }, body: JSON.stringify({ session: "m", name: "list_spaces" }) });
     expect(res.status).toBe(403);
     expect((await fetch(`${server.baseUrl}/api/peer/tool`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status).toBe(401);
   }, 90000);

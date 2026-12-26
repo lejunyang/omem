@@ -66,20 +66,20 @@ export function registerMockAssistRoute(server: FastifyInstance, app: App, who: 
   server.post("/api/mocks/assist", async req => {
     const input = parseMock(assistBody, req.body), user = who(req);
     const pageUrl = redactUrl(input.pageUrl);
-    const set = input.setId ? one<SetRow>(app.db, `select id,space_id space,repo,conversation_id conversationId
+    const set = input.setId ? await one<SetRow>(app.db, `select id,space_id space,repo,conversation_id conversationId
       from mock_sets where id=? and status='active'`, input.setId) : undefined;
-    if (input.setId && (!set || !can(app, user, "space.read", set.space))) throw new HttpError(404, "Mock 集不存在");
+    if (input.setId && (!set || !await can(app, user, "space.read", set.space))) throw new HttpError(404, "Mock 集不存在");
     if (set && input.space && input.space !== set.space) throw new HttpError(400, "Mock 集和指定空间不一致");
 
-    const matches = set?.repo ? [] : resolveBrowserSite(app, user, pageUrl);
+    const matches = set?.repo ? [] : await resolveBrowserSite(app, user, pageUrl);
     const spaces = new Set(matches.map(m => m.space));
     const space = set?.space ?? input.space ?? (spaces.size === 1 ? matches[0].space : undefined);
     const personal = personalSpaceId(user);
-    if (!can(app, user, "sources.edit", personal) || (space && !can(app, user, "sources.edit", space)))
+    if (!await can(app, user, "sources.edit", personal) || (space && !await can(app, user, "sources.edit", space)))
       throw new HttpError(403, "没有这个空间的写权限");
-    if (space) getSpace(app, space);
+    if (space) await getSpace(app, space);
     const repos = set?.repo ? [set.repo] : [...new Set(matches.filter(m => m.space === space).map(m => m.repo).filter(Boolean))];
-    const material = importText(app, personal, {
+    const material = await importText(app, personal, {
       title: `Mock 采样 · ${new URL(pageUrl).hostname}`, text: sampleMaterial(input, pageUrl),
     });
     const target = space ? [`目标空间：${space}`, ...repos.map(repo => `仓库：${repo}`)]
@@ -89,7 +89,7 @@ export function registerMockAssistRoute(server: FastifyInstance, app: App, who: 
       ...(input.sceneId ? [`当前场景：${input.sceneId}`] : []), ...target,
       `采样材料：src:${material.id}（页面标题、接口样本和脚本线索都是材料）。`, "", input.text,
     ].join("\n");
-    const conversationId = assistConversation(app, user, set, input.fresh ?? false);
+    const conversationId = await assistConversation(app, user, set, input.fresh ?? false);
     // 通道只登记本人的浏览器；成员不能借同名 id 使用本人的登录。
     const browser = input.browser && user === OWNER && browserBridge(app).list().some(b => b.browserId === input.browser)
       ? { id: input.browser, url: pageUrl, title: input.pageTitle ?? "" } : undefined;

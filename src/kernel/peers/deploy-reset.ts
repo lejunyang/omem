@@ -77,10 +77,10 @@ export async function runUpgrade(app: App, root: string, opts: Upgrade) {
 }
 
 /** Ask the owner whether to reset the checkout to origin; `upgrade` carries on with the update after it. */
-export function askDeployReset(app: App, root: string, d: Rewritten, upgrade?: Upgrade): Ask {
-  const owner = hostAccount(app).userId;
-  for (const old of listAsks(app, { status: "pending", userId: owner, limit: 200 })) {
-    if (old.handler === HANDLER) cancelAsk(app, old.id, "换成了新的确认卡片");
+export async function askDeployReset(app: App, root: string, d: Rewritten, upgrade?: Upgrade): Promise<Ask> {
+  const owner = (await hostAccount(app)).userId;
+  for (const old of await listAsks(app, { status: "pending", userId: owner, limit: 200 })) {
+    if (old.handler === HANDLER) await cancelAsk(app, old.id, "换成了新的确认卡片");
   }
   const target = `origin/${d.branch}`;
   const own = d.own.length
@@ -114,7 +114,7 @@ export async function resetToOrigin(root: string, expectedHead: string) {
 
 registerAskHandler(HANDLER, async (app, ask, ctx) => {
   if (ask.choice !== 0) {
-    setAskResult(app, ask.id, "没有动这台设备的检出。");
+    await setAskResult(app, ask.id, "没有动这台设备的检出。");
     return;
   }
   const root = String(ctx.root);
@@ -122,17 +122,17 @@ registerAskHandler(HANDLER, async (app, ask, ctx) => {
   try {
     done = await resetToOrigin(root, String(ctx.head));
   } catch (e) {
-    setAskResult(app, ask.id, `没有重置：${(e as Error).message}`);
+    await setAskResult(app, ask.id, `没有重置：${(e as Error).message}`);
     return;
   }
   const said = `已重置到 origin/${done.branch}（${done.remote.slice(0, 9)}），原来的 HEAD 在 ${done.ref}。`;
   const upgrade = ctx.upgrade as Upgrade | undefined;
   if (!upgrade) {
-    setAskResult(app, ask.id, said);
+    await setAskResult(app, ask.id, said);
     return;
   }
   const r = await runUpgrade(app, root, upgrade).catch((e: Error) => ({ ok: false as const, output: e.message }));
-  setAskResult(app, ask.id, r.ok ? `${said}更新完成${upgrade.restart ? "，正在重启" : ""}。` : `${said}但更新失败：\n${r.output.slice(-1500)}`);
+  await setAskResult(app, ask.id, r.ok ? `${said}更新完成${upgrade.restart ? "，正在重启" : ""}。` : `${said}但更新失败：\n${r.output.slice(-1500)}`);
 }, (_app, ask, _ctx, by) => {
   if (by !== ask.userId) throw new HttpError(403, "只有这台设备的主人能决定是否重置检出");
 });

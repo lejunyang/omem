@@ -72,7 +72,7 @@ export async function workPatches(app: App, rootId: string, worktrees: WorktreeR
   const out: Patch[] = [];
   if (sel.work) {
     for (const wt of worktrees) {
-      const dir = gitDirOf(app, wt);
+      const dir = await gitDirOf(app, wt);
       if (!dir) continue;
       // A branch review: the branch against where it left its base.
       if (wt.tip) {
@@ -91,13 +91,13 @@ export async function workPatches(app: App, rootId: string, worktrees: WorktreeR
     return out;
   }
   if (sel.base) {
-    const lastHeads = headsAt(app, rootId, worktrees, listCheckpoints(app, rootId).at(-1)?.seq ?? 0);
+    const lastHeads = await headsAt(app, rootId, worktrees, (await listCheckpoints(app, rootId)).at(-1)?.seq ?? 0);
     for (const wt of worktrees) {
-      const dir = gitDirOf(app, wt);
+      const dir = await gitDirOf(app, wt);
       if (!dir) continue;
-      const remote = remoteOf(app, rootId);
+      const remote = await remoteOf(app, rootId);
       // On the initiator's own login only for the initiator: anyone else reads what is here.
-      if (sel.base.startsWith("origin/") && (!remote.own || sel.userId === runUser(app, rootId))) await remote.fetch(dir, sel.base, 60_000);
+      if (sel.base.startsWith("origin/") && (!remote.own || sel.userId === await runUser(app, rootId))) await remote.fetch(dir, sel.base, 60_000);
       const base = resolveRef(dir, sel.base);
       if (!base) throw new HttpError(400, `${wt.space} 里没有分支 ${sel.base}`);
       const own = wt.branch ? git(dir, ["rev-parse", "--verify", "--quiet", `refs/heads/${wt.branch}^{commit}`]).stdout.trim() : "";
@@ -111,9 +111,9 @@ export async function workPatches(app: App, rootId: string, worktrees: WorktreeR
   }
   if (sel.tasks?.length) {
     for (const seq of sel.tasks) {
-      const t = getTask(app, rootId, seq);
+      const t = await getTask(app, rootId, seq);
       for (const wt of worktrees) {
-        const dir = gitDirOf(app, wt);
+        const dir = await gitDirOf(app, wt);
         const shas = t.commits[wt.space] ?? [];
         const patch = dir ? taskPatch(dir, shas) : "";
         const from = dir && shas.length ? git(dir, ["rev-parse", `${shas[0]}^`]).stdout.trim() : "";
@@ -122,13 +122,13 @@ export async function workPatches(app: App, rootId: string, worktrees: WorktreeR
     }
     return out;
   }
-  const last = listCheckpoints(app, rootId).at(-1)?.seq ?? 0;
-  const from = sel.since === "viewed" ? workState(app, rootId).viewed?.[sel.userId] ?? 0 : sel.from ?? 0;
+  const last = (await listCheckpoints(app, rootId)).at(-1)?.seq ?? 0;
+  const from = sel.since === "viewed" ? (await workState(app, rootId)).viewed?.[sel.userId] ?? 0 : sel.from ?? 0;
   const to = sel.to ?? last;
-  const b = headsAt(app, rootId, worktrees, to);
-  const a = headsAt(app, rootId, worktrees, from, b);
+  const b = await headsAt(app, rootId, worktrees, to);
+  const a = await headsAt(app, rootId, worktrees, from, b);
   for (const wt of worktrees) {
-    const dir = gitDirOf(app, wt);
+    const dir = await gitDirOf(app, wt);
     if (!dir || !a[wt.space] || !b[wt.space] || a[wt.space] === b[wt.space]) continue;
     const patch = git(dir, ["diff", "--no-color", a[wt.space], b[wt.space]]).stdout;
     if (patch.trim()) out.push({ space: wt.space, patch, from: a[wt.space], to: b[wt.space] });
@@ -140,9 +140,9 @@ export async function workPatches(app: App, rootId: string, worktrees: WorktreeR
  * A file as it was at a commit of one of the work's repositories (VS Code shows both sides of a task's
  * change from these). Missing at that commit: null. `rev` WORKTREE: the file in the work's workspace now.
  */
-export function fileAt(app: App, worktrees: WorktreeRef[], space: string, path: string, rev: string): Buffer | null {
+export async function fileAt(app: App, worktrees: WorktreeRef[], space: string, path: string, rev: string): Promise<Buffer | null> {
   const wt = worktrees.find((w) => w.space === space);
-  const dir = wt && gitDirOf(app, wt);
+  const dir = wt && await gitDirOf(app, wt);
   if (!dir) throw new HttpError(404, `这次交办没有改 ${space}`);
   if (rev === WORKTREE) {
     if (!existsSync(wt.path)) throw new HttpError(409, "这次交办的工作区已经释放了");

@@ -1,3 +1,4 @@
+import { dbTurn } from "../../../core/db.ts";
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { promisify } from "node:util";
@@ -39,24 +40,24 @@ const registry = async () => {
 };
 
 /** A catalog backend with an npm package, whatever its install state. */
-function npmBackend(app: App, id: string) {
+async function npmBackend(app: App, id: string) {
   const entry = catalogEntry(id);
-  const profile = listAgentProfiles(app, hostAccount(app).userId).find((p) => p.id === id);
+  const profile = (await listAgentProfiles(app, (await hostAccount(app)).userId)).find((p) => p.id === id);
   if (!entry?.npm || !profile || profile.command !== entry.command) throw new HttpError(400, `${id} 不是目录里带 npm 包的后端`);
   return { entry, profile, npmName: entry.npm };
 }
 
-function installed(app: App, id: string) {
-  const { entry, profile, npmName } = npmBackend(app, id);
+async function installed(app: App, id: string) {
+  const { entry, profile, npmName } = await npmBackend(app, id);
   const pkg = adapterPackage(profile);
   if (pkg?.via !== "installed" || pkg.name !== npmName) throw new HttpError(400, `${id} 的适配器不是全局安装的 ${npmName}，不在这里升级`);
   return { entry, profile, pkg, npmName };
 }
 
 /** Whether a backend has an npm adapter here at all (settings shows the block only then). */
-export function hasAdapter(app: App, id: string) {
+export async function hasAdapter(app: App, id: string) {
   try {
-    installed(app, id);
+    await installed(app, id);
     return true;
   } catch {
     return false;
@@ -64,9 +65,9 @@ export function hasAdapter(app: App, id: string) {
 }
 
 /** A catalog backend with an npm package whose command is not found here: settings offers to install it. */
-export function canInstall(app: App, id: string) {
+export async function canInstall(app: App, id: string) {
   try {
-    const { entry } = npmBackend(app, id);
+    const { entry } = await npmBackend(app, id);
     return !commandExists(entry.command);
   } catch {
     return false;
@@ -207,7 +208,7 @@ export function startTask(id: string, action: AdapterJob["action"], meta: Pick<A
   if (running?.running) throw new HttpError(409, `${id} 正在${running.action === "install" ? "安装" : "升级"}`);
   const job: AdapterJob = { id, action, ...meta, startedAt: new Date().toISOString(), running: true, output: "" };
   jobs.set(id, job);
-  const p = queue.then(async () => {
+  const p = queue.then(async () => dbTurn(async () => {
     try {
       await work(job);
     } catch (e) {
@@ -218,7 +219,7 @@ export function startTask(id: string, action: AdapterJob["action"], meta: Pick<A
       job.finishedAt = new Date().toISOString();
     }
     return job;
-  });
+  }));
   queue = p.catch(() => {});
   done.set(id, p);
   return job;
@@ -238,7 +239,7 @@ export type AdapterStatus = {
 
 /** The installed version and npm's newest (asked from the public registry in osdk.toml). */
 export async function adapterStatus(app: App, id: string): Promise<AdapterStatus> {
-  const { profile, pkg, npmName } = installed(app, id);
+  const { profile, pkg, npmName } = await installed(app, id);
   const reg = await registry();
   let latest: string | null = null, latestError: string | undefined;
   try {
@@ -256,7 +257,7 @@ export async function adapterStatus(app: App, id: string): Promise<AdapterStatus
 
 /** After an install or upgrade: what is there now, and a fresh probe when the version changed. */
 async function settle(app: App, id: string, job: AdapterJob, code: number, want: string | undefined) {
-  const profile = listAgentProfiles(app, hostAccount(app).userId).find((p) => p.id === id);
+  const profile = (await listAgentProfiles(app, (await hostAccount(app)).userId)).find((p) => p.id === id);
   const found = profile ? adapterPackage(profile) : null;
   job.after = found?.via === "installed" ? found.version : null;
   const there = !!profile && commandExists(profile.command);
@@ -274,8 +275,8 @@ async function settle(app: App, id: string, job: AdapterJob, code: number, want:
     job.message = "osdk 加不了新命令：有别的 osdk 命令正在运行（Windows 上它们共用一个程序文件，比如开着的 omem peer open）。停掉它们后再装，或在终端里用 npm i -g 装";
   }
   if (job.ok && profile && job.after !== job.before) {
-    job.probe = await probeProfile(profile, app, hostAccount(app).userId);
-    if (!job.probe.error) saveProbe(app, id, job.probe);
+    job.probe = await probeProfile(profile, app, (await hostAccount(app)).userId);
+    if (!job.probe.error) await saveProbe(app, id, job.probe);
   }
 }
 
@@ -286,7 +287,7 @@ async function settle(app: App, id: string, job: AdapterJob, code: number, want:
  * An exact version also lifts a minimum-release-age policy for this install only.
  */
 export async function upgradeAdapter(app: App, id: string, version?: string) {
-  const { profile, pkg, npmName } = installed(app, id);
+  const { profile, pkg, npmName } = await installed(app, id);
   if (version !== undefined && !VERSION.test(version)) throw new HttpError(400, "version 要写成 1.2.3");
   let plan: Parameters<typeof startJob>[3];
   if (osdkManages(profile, npmName)) {
@@ -305,7 +306,7 @@ export async function upgradeAdapter(app: App, id: string, version?: string) {
  * and Node: `osdk use -g npm:<package>@latest`; otherwise `npm i -g` from the public registry.
  */
 export async function installAdapter(app: App, id: string) {
-  const { entry, npmName } = npmBackend(app, id);
+  const { entry, npmName } = await npmBackend(app, id);
   if (commandExists(entry.command)) throw new HttpError(409, `${entry.command} 已经装好了`);
   const useOsdk = osdkReady();
   if (!useOsdk && !commandExists("npm")) throw new HttpError(400, "这台机器上没有 npm，也没有 osdk：先装 Node.js");

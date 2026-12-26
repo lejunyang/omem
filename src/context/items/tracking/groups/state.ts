@@ -23,15 +23,15 @@ export type Trace = {
   declined?: string[]; agreed?: string[];
 };
 const PREFIX = "tracking_join:";
-export const traceOf = (app: App, chatId: string): Trace | null => json<Trace | null>(one<{ value: string }>(app.db, "select value from kv where key=?", PREFIX + chatId)?.value, null);
+export const traceOf = async (app: App, chatId: string): Promise<Trace | null> => json<Trace | null>((await one<{ value: string }>(app.db, "select value from kv where key=?", PREFIX + chatId))?.value, null);
 /** 记下现在这一步；上一步的提问、原因和人不带过来，回答过的带着。 */
-export function setTrace(app: App, g: Found, state: Trace["state"], more: Partial<Pick<Trace, "who" | "error" | "ask" | "external" | "declined" | "agreed">> = {}) {
-  const { external, declined, agreed } = traceOf(app, g.id) ?? {};
+export async function setTrace(app: App, g: Found, state: Trace["state"], more: Partial<Pick<Trace, "who" | "error" | "ask" | "external" | "declined" | "agreed">> = {}) {
+  const { external, declined, agreed } = await traceOf(app, g.id) ?? {};
   const next: Trace = { space: g.space, items: g.items.map(i => i.id), name: g.name, at: now(), state, external, declined, agreed, ...more };
-  setKv(app.db, PREFIX + g.id, JSON.stringify(next));
+  await setKv(app.db, PREFIX + g.id, JSON.stringify(next));
   return next;
 }
-export const traces = (app: App) => all<{ key: string; value: string }>(app.db, "select key,value from kv where key>=? and key<?", PREFIX, "tracking_join;")
+export const traces = async (app: App) => (await all<{ key: string; value: string }>(app.db, "select key,value from kv where key>=? and key<?", PREFIX, "tracking_join;"))
   .map(r => ({ id: r.key.slice(PREFIX.length), ...JSON.parse(r.value) as Trace }));
 
 // ------------------------------------------------------------------ 拉过的，从审计里读
@@ -43,12 +43,12 @@ export type Attempt = Detail & { at: string; who: string; chatId: string };
 export const recordAttempt = (app: App, g: Found, who: string, result: Detail["result"], error?: string) =>
   audit(app, who, ACTION, g.id, { via: "tracking", space: g.space, item: g.items[0].id, name: g.name, result, ...(error ? { error } : {}) } satisfies Detail);
 /** 一个空间最近的，新的在前。 */
-export function attempts(app: App, spaceId: string, since = ""): Attempt[] {
-  return all<{ at: string; actor: string; target: string; detail: string }>(app.db, "select at,actor,target,detail from audit_events where action=? and at>=? order by id desc", ACTION, since)
+export async function attempts(app: App, spaceId: string, since = ""): Promise<Attempt[]> {
+  return (await all<{ at: string; actor: string; target: string; detail: string }>(app.db, "select at,actor,target,detail from audit_events where action=? and at>=? order by id desc", ACTION, since))
     .map(r => ({ at: r.at, who: r.actor, chatId: r.target, ...JSON.parse(r.detail) as Detail })).filter(a => a.via === "tracking" && a.space === spaceId);
 }
-export function today(app: App, spaceId: string) {
-  const list = attempts(app, spaceId, zoneMidnight(zonedParts(Date.now(), app.config.timezone).date, app.config.timezone).toISOString());
+export async function today(app: App, spaceId: string) {
+  const list = await attempts(app, spaceId, zoneMidnight(zonedParts(Date.now(), app.config.timezone).date, app.config.timezone).toISOString());
   return {
     /** 今天进了（或等着批准）几个群。 */
     joined: new Set(list.filter(a => a.result !== "failed").map(a => a.chatId)).size,
