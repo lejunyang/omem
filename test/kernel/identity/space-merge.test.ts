@@ -1,0 +1,187 @@
+import { afterAll, expect, it, vi } from "vitest";
+import Fastify from "fastify";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { testApp, until } from "../../helpers.ts";
+import { registerSpaceRoutes } from "../../../src/app/http/spaces.ts";
+import { mergeSpace } from "../../../src/app/space-merge/index.ts";
+import { registerWikiRoutes } from "../../../src/context/wiki/http/pages.ts";
+import { readPage, writePage } from "../../../src/context/wiki/store.ts";
+import { importText } from "../../../src/context/sources/import.ts";
+import * as duplicates from "../../../src/context/sources/links/duplicates.ts";
+import { search } from "../../../src/context/search/search.ts";
+import { closeReadProcess } from "../../../src/context/search/read-process.ts";
+import { getCrawl } from "../../../src/adapters/channels/lark/docs/lark-wiki.ts";
+import { all, one, run, tx } from "../../../src/core/db.ts";
+import { saveConfig, readConfigDocument } from "../../../src/core/config.ts";
+import { git } from "../../../src/core/git.ts";
+import { createSpace, findSpace, spaceContentTables } from "../../../src/core/spaces.ts";
+import { createUser, addMember } from "../../../src/core/users.ts";
+import { HttpError } from "../../../src/core/util.ts";
+import { checkRoute } from "../../../src/kernel/identity/routes.ts";
+
+const app = await testApp();
+const db = app.db;
+const server = Fastify();
+server.addHook("preHandler", async req => {
+  const userId = String(req.headers.user);
+  Object.assign(req, { userId });
+  await checkRoute(app, req, userId);
+});
+server.setErrorHandler((error, _, reply) => reply.code(error instanceof HttpError ? error.status : 500).send(String(error)));
+registerSpaceRoutes(server, app);
+registerWikiRoutes(server, app);
+afterAll(async () => { await server.close(); closeReadProcess(app); db.close(); });
+
+const post = (from: string, body: object, user = "owner") =>
+  server.inject({ method: "POST", url: `/api/spaces/${from}/merge`, headers: { user }, payload: body });
+const get = (url: string, user: string) => server.inject({ method: "GET", url, headers: { user } });
+const create = (id: string) => createSpace(app, { id, name: id, kind: "project" });
+const head = () => git(app.libraryDir, ["rev-parse", "HEAD"]).stdout.trim();
+
+it("previews all tables and moves documents, wiki, knowledge progress, settings and history together", async () => {
+  await create("alpha");
+  await create("beta");
+  await createSpace(app, { id: "repo", kind: "repo", name: "代码", rootPath: app.home, parentId: "alpha" });
+  for (const id of ["both", "left"]) {
+    await createUser(app, { id, name: id });
+    await addMember(app, "alpha", id, "manager");
+  }
+  await addMember(app, "beta", "both", "reader");
+  const { id } = await importText(app, "alpha", { kind: "doc", uri: "first", text: "skyblueharbor" });
+  const addCopy = (space: string) => importText(app, space, { kind: "doc", uri: "same", text: "同一份" });
+  const a = await addCopy("alpha"), b = await addCopy("beta");
+  const original = await importText(app, "beta", { kind: "doc", uri: "original", text: "原文" });
+  const copy = await importText(app, "alpha", { kind: "doc", uri: "copy", text: "原文" });
+  await run(db, "update sources set origin_key='doc-key' where id in (?,?)", original.id, copy.id);
+  await importText(app, "alpha", { kind: "work", uri: "work:report", text: "工作记录" });
+  const chunk = await one(db, "select id,text from chunks where source_id = ?", id);
+  await run(db, "update source_routes set mode='rule' where source_id=?", id);
+  await writePage(app, "alpha", "one", { meta: { title: "第一页", aliases: ["intro"] }, body: `[[two]] [出处](src:${id}#L1)` });
+  await writePage(app, "alpha", "two", { meta: { title: "第二页" }, body: "[[one#段|第一]]" });
+  await writePage(app, "personal", "external", { meta: { title: "索引" }, body: "[[alpha:one]] [第二页](wiki:alpha:two)" });
+  await run(db, "insert into memories(id,space_id,kind,content,created_at,updated_at) values('m','alpha','fact','约定','1','1')");
+  await run(db, "insert into distill_nominations(id,space_id,kind,conclusion,target,created_at,updated_at) values('n','alpha','page','知识','page:alpha/one','1','1')");
+  await run(db, "insert into runs(id,kind,space_id,status,scope,created_at) values('r','ask','alpha','done',?,'1')", JSON.stringify(["alpha", "beta"]));
+  await run(db, "insert into rules(id,name,description,trigger,conditions,actions,space_id,created_at,updated_at) values('rule','规则','','{}',?,?,'alpha','1','1')",
+    JSON.stringify({ field: "doc.space", op: "equals", value: "alpha" }), JSON.stringify([{ type: "agent", space: "alpha" }]));
+  await run(db, "insert into space_relations(space_a,space_b,origin,created_at,updated_at) values('alpha','personal','owner','1','1')");
+  app.config.onebot.groupSpaces = { example: "alpha" };
+  app.config.plugins.eventSpaces = { example: ["alpha", "beta"] };
+  await saveConfig(app.config, app.home);
+  await run(db, "insert into wiki_questions(id,space_id,page,question,source,status,created_at,updated_at) values('q','alpha','one','问题','agent','open','1','1')");
+  await run(db, "insert into page_corrections(id,space_id,slug,wrong,right,by,at,updated_at) values('c','alpha','two','甲','乙','owner','1','1')");
+  await run(db, "insert into wiki_spaces(id,target_space,crawl_id,checked_at) values('kb','alpha','task','1')");
+  await run(db, "insert into wiki_node_homes(token,wiki_space_id,space_id,at) values('folder','kb','alpha','1')");
+  await run(db, "insert into lark_kb_reads(at,kb_id,space_id,read) values('1','kb','alpha',10)");
+  await run(db, "insert into lark_kb_pending(source_id,kb_id,space_id,read_at) values(?,'kb','alpha','1')", id);
+  await run(db, "insert into lark_kb_failures(space_id,url,at,tries) values('alpha','url','1',3)");
+  const crawl = { id: "task", spaceId: "alpha", status: "paused", ids: [id], queue: ["next"] };
+  await run(db, "insert into kv(key,value) values('lark_wiki_crawl/task',?)", JSON.stringify(crawl));
+  await run(db, "insert into chat_settings(channel,chat_id,settings) values('example','room',?)", JSON.stringify({ spaceId: "alpha" }));
+  await run(db, "insert into archive_rules(id,body) values('rule',?)", JSON.stringify({ target: "alpha", name: "alpha" }));
+  for (const s of ["alpha", "beta"]) await run(db, "insert into memory_folders(space_id,path,description,created_at,updated_at) values(?,'notes',?,'1','1')", s, s);
+  const profile = join(app.libraryDir, "_agents", "example.md");
+  mkdirSync(join(app.libraryDir, "_agents"), { recursive: true });
+  writeFileSync(profile, "---\nspace: alpha\nspaces: [alpha, beta]\n---\nalpha");
+  mkdirSync(join(app.libraryDir, "alpha", "sections"));
+  writeFileSync(join(app.libraryDir, "alpha", "sections", "first.md"), "收录提纲");
+  const before = head();
+  const opts = { into: "beta", dir: "old" };
+  expect((await post("alpha", opts, "both")).statusCode).toBe(403);
+  const preview = await post("alpha", opts);
+  expect(preview.statusCode, preview.body).toBe(200);
+  const plan = preview.json();
+  for (const t of await spaceContentTables(app, true)) expect(plan.counts, t).toHaveProperty(t);
+  expect(plan).toMatchObject({ dryRun: true, blockers: [], counts: { sources: 4, pages: 2, lark_wiki_crawl: 1 },
+    members: [{ user_id: "left" }], kept: { memory_folders: 1, space_members: 1 } });
+  expect(plan.duplicates).toContainEqual(expect.objectContaining({ id: a.id, mergeInto: b.id }));
+  expect(plan.duplicates).toContainEqual(expect.objectContaining({ id: copy.id, mergeInto: original.id }));
+  expect(plan.change).toContain("config.onebot.groupSpaces.example");
+  expect(app.config.plugins.eventSpaces.example).toEqual(["alpha", "beta"]);
+  expect(plan.review).toContain("archive_rules.body[rule].name");
+  expect(head()).toBe(before);
+  expect(await getCrawl(app, "task")).toEqual(crawl);
+  expect(await one(db, "select 1 from source_moves where reason='空间合并'")).toBeUndefined();
+  expect((await readPage(app, "alpha", "two")).body).toContain("[[one#");
+  expect((await post("alpha", { ...opts, dryRun: false })).json()).toMatchObject({ running: true });
+  const progress = "/api/spaces/alpha/merge?into=beta";
+  const result = await until(async () => {
+    const p = (await get(progress, "owner")).json();
+    return !p.running && p;
+  }, 15000);
+  expect(result).toMatchObject({ phase: "done", counts: plan.counts, kept: plan.kept, guide: plan.guide, outline: [{ text: "收录提纲" }] });
+  expect((await get(progress, "both")).statusCode).toBe(403);
+  expect(await findSpace(app, "alpha")).toBeNull();
+  expect((await findSpace(app, "repo"))?.parentId).toBe("beta");
+  expect(git(app.libraryDir, ["rev-parse", "HEAD^"]).stdout.trim()).toBe(before);
+  for (const t of await spaceContentTables(app, true)) expect(await one(db, `select 1 from ${t} where space_id='alpha'`), t).toBeUndefined();
+  expect(await one(db, "select id,text from chunks where source_id=? and space_id='beta'", id)).toEqual(chunk);
+  expect(await duplicates.aliasTarget(app, a.id)).toBe(b.id);
+  expect(await one(db, "select mode from source_routes where source_id=?", id)).toEqual({ mode: "rule" });
+  expect(await duplicates.aliasTarget(app, copy.id)).toBe(original.id);
+  expect(await one(db, "select count(*) n from source_moves where reason='空间合并'")).toEqual({ n: 4 });
+  expect(await one(db, "select space_id from sources where kind='work'")).toEqual({ space_id: "beta" });
+  expect(await one(db, "select scope from runs where id='r'")).toEqual({ scope: '["beta"]' });
+  expect(await one(db, "select space_a,space_b from space_relations")).toEqual({ space_a: "beta", space_b: "personal" });
+  expect(await one(db, "select actions,conditions from rules where id='rule'")).toEqual({
+    actions: JSON.stringify([{ type: "agent", space: "beta" }]), conditions: JSON.stringify({ field: "doc.space", op: "equals", value: "beta" }),
+  });
+  expect(app.config.plugins.eventSpaces.example).toEqual(["beta"]);
+  expect(readConfigDocument(app.home)).toMatchObject({ onebot: { groupSpaces: { example: "beta" } } });
+  expect(await all(db, "select user_id,role from space_members where space_id='beta'")).toEqual([{ user_id: "both", role: "reader" }]);
+  expect(await one(db, "select description from memory_folders where space_id='beta'")).toEqual({ description: "beta" });
+  expect((await readPage(app, "alpha", "intro")).body).toContain("[[old/two]]");
+  expect((await readPage(app, "beta", "old/two")).body).toContain("[[old/one#段|第一]]");
+  expect((await readPage(app, "personal", "external")).body).toContain("[[beta:old/one]] [第二页](wiki:beta:old/two)");
+  expect((await get("/api/wiki/alpha/page/one", "both")).json()).toMatchObject({ id: "beta/old/one" });
+  expect((await get("/api/wiki/alpha/page/one", "left")).statusCode).toBe(403);
+  expect(await one(db, "select page from wiki_questions where id='q'")).toEqual({ page: "old/one" });
+  expect(await one(db, "select slug from page_corrections where id='c'")).toEqual({ slug: "old/two" });
+  expect(await one(db, "select target from distill_nominations where id='n'")).toEqual({ target: "page:beta/old/one" });
+  for (const t of ["memories", "runs", "wiki_node_homes", "lark_kb_pending"]) expect(await one(db, `select space_id from ${t} where space_id='beta'`)).toBeTruthy();
+  expect(await one(db, "select target_space,crawl_id,checked_at from wiki_spaces")).toEqual({ target_space: "beta", crawl_id: "task", checked_at: "1" });
+  expect(await getCrawl(app, "task")).toEqual({ ...crawl, spaceId: "beta" });
+  expect(await all(db, "select read from lark_kb_reads where space_id='beta'")).toEqual([{ read: 10 }]);
+  expect(await one(db, "select tries from lark_kb_failures where space_id='beta'")).toEqual({ tries: 3 });
+  expect(readFileSync(profile, "utf8")).toContain("space: beta");
+  expect(await one(db, "select settings from chat_settings where chat_id='room'")).toEqual({ settings: JSON.stringify({ spaceId: "beta" }) });
+  expect(await one(db, "select action from audit_events where action='space.merge'")).toBeTruthy();
+  expect(await search(app, "skyblueharbor", { userId: "owner", spaces: ["beta"] })).toContainEqual(expect.objectContaining({ sourceId: id }));
+});
+
+it("resumes after the last committed batch without repeating moves", async () => {
+  await create("batch");
+  await create("target");
+  await tx(db, async () => {
+    for (let i = 0; i < 100; i++) await run(db, "insert into sources(id,space_id,kind,uri,title,hash,text,captured_at,updated_at) values(?,'batch','doc',?,'','','','1','1')", "doc" + i, "doc" + i);
+  });
+  for (const s of ["batch", "target"]) await importText(app, s, { kind: "doc", uri: "zzz", text: "末尾" });
+  const fail = vi.spyOn(duplicates, "mergeSources").mockRejectedValueOnce(new Error("中断"));
+  const go = () => mergeSpace(app, "batch", { into: "target", dryRun: false }, "owner", false);
+  await expect(go()).rejects.toThrow("中断");
+  fail.mockRestore();
+  expect(await one(db, "select count(*) n from sources where space_id='batch'")).toEqual({ n: 1 });
+  // Collected into both spaces while it was interrupted, and one gone: neither stops it nor is left behind.
+  for (const s of ["batch", "target"]) await importText(app, s, { kind: "doc", uri: "late", text: "后来的" });
+  await run(db, "delete from sources where space_id='batch' and uri='zzz'");
+  expect(await go()).toMatchObject({ phase: "done", done: 101, total: 101 });
+  expect(await one(db, "select count(*) n from source_moves where from_space='batch'")).toEqual({ n: 101 });
+});
+
+it("reports page conflicts before moving anything and rejects active runs and protected spaces", async () => {
+  for (const s of ["west", "east"]) {
+    await create(s);
+    await writePage(app, s, "home", { meta: { title: s }, body: s });
+  }
+  expect((await post("west", { into: "east" })).json().collisions).toEqual(["home"]);
+  expect((await post("west", { into: "east", dryRun: false })).statusCode).toBe(409);
+  expect((await readPage(app, "west", "home")).body.trim()).toBe("west");
+  const go = { into: "east", dir: "prefix", dryRun: false };
+  for (const status of ["running", "queued"]) {
+    await run(db, "insert into runs(id,space_id,kind,status,created_at) values(?,'west','ask',?,'1')", status, status);
+    expect((await post("west", go)).statusCode).toBe(409);
+    await run(db, "delete from runs where id=?", status);
+  }
+  expect((await post("personal", go)).statusCode).toBe(409);
+});

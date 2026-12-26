@@ -122,6 +122,21 @@
 - 全文检索跟着 `chunks.space_id` 走，向量经 `vector_log` 触发器更新到新空间的矩阵；
 - `source_locations` 记住原来的采集入口：同一份文档再采集（会议、知识库、群里再贴一次链接）会更新原来那份，不在个人空间里重复建一份；群里再贴一次链接时，一天内读过的不再读（`importLinkedDocs` 现在也认已移走的文档）。
 
+### 把整个业务空间并入另一个
+
+主人调用 `POST /api/spaces/:id/merge`，传目标空间 `into` 和可选的 Wiki 目录 `dir`。默认预演。两边都要是业务空间，个人空间、仓库、临时工作区和镜像都排除。原空间有排队或执行中的运行，或目标路径已有页面时，先解决再合并。
+
+| 结果字段 | 含义 |
+| --- | --- |
+| `counts`、`kept` | 原空间各表涉及的行数，唯一键冲突时保留目标行的数量 |
+| `duplicates`、`collisions`、`blockers` | 同地址或同来源材料的合并去向、占用的页面路径、阻止执行的原因 |
+| `members`、`change`、`review` | 只在原空间的成员、会改的配置位置、留给主人判断的位置 |
+| `guide`、`outline` | 原来的 `SPACE.md` 和收录提纲原文，供主人挑选 |
+
+传 `dryRun: false` 后在后台合并。用 `GET /api/spaces/:id/merge?into=目标空间` 查 `running`、`phase`、`done`、`total`、`startedAt` 和出错时的 `error`。材料每 100 份提交一次，进度写入同一笔事务。中断后用同一对空间再提交，沿用第一次执行的目录。
+
+材料保留归属方式，重复材料由 `mergeSources` 合并。页面换路径后，旧链接按目标空间授权。知识库的抓取任务沿用原队列。成员名单以目标空间为准。原空间清空后走 `deleteSpace`，资料库只提交一次，审计记作 `space.merge`。
+
 ## 7. 大库上不占住服务
 
 第一版在一个真实大小的库上（个人空间约 3000 份、全库材料一万多条加几万条代码、记忆和事项各几千、页面一千多、引用几万、消息几十万行）点“现在检查”后把服务卡死：`collectRecheck` 对几千个候选逐个算指纹，每个都对事项和记忆的 `source_refs` 做 `json_each` 全表展开、按 `json_extract(meta)` 扫整张 `sources` 表找同目录文档，全部在主线程上同步执行；判断时每份材料还对 `lark_messages.content` 做一次 `like '%token%'` 全表扫描。现在：

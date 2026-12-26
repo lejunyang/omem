@@ -145,14 +145,14 @@ export function organizeNeeds(pages: (Pick<PageSummary, "slug"> & { title?: stri
 export type PageMove = { from: string; to: string };
 
 /** Fix links to moved pages in `body` (`[[slug]]`, `[[space:slug]]`, `](wiki:slug)`); `here` is the page's own space. */
-export function rewriteLinks(body: string, here: string, moved: { space: string; map: Map<string, string> }): string {
+export function rewriteLinks(body: string, here: string, moved: { space: string; into?: string; map: Map<string, string> }): string {
   const fix = (raw: string) => {
     const colon = raw.indexOf(":");
     const space = colon > 0 ? raw.slice(0, colon) : here;
     const slug = (colon > 0 ? raw.slice(colon + 1) : raw).trim();
     if (space !== moved.space) return raw;
     const to = moved.map.get(slug);
-    return to ? (colon > 0 ? `${space}:${to}` : to) : raw;
+    return to ? (colon > 0 ? `${moved.into ?? space}:${to}` : to) : raw;
   };
   return body
     .replace(/\[\[([^\]|#]+)((?:#[^\]|]*)?(?:\|[^\]]*)?)\]\]/g, (m, t: string, rest: string) => {
@@ -198,7 +198,7 @@ function pruneEmptyDirs(dir: string, root: string) {
 }
 
 /** Files changed as one: `before` is called with a file about to be written or removed, `undo` puts every one of them back. */
-function fileChanges(root: string) {
+export function fileChanges(root: string) {
   const was = new Map<string, Buffer | null>();
   return {
     before(file: string) {

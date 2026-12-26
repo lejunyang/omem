@@ -11,6 +11,7 @@ import { can, requirePerm } from "../../kernel/identity/permissions.ts";
 import { accessibleSpaces, addMember, OWNER } from "../../core/users.ts";
 import { spaceGuide, writeSpaceGuide } from "../../context/wiki/store.ts";
 import { q, who } from "../../kernel/http/request.ts";
+import { mergeProgress, mergeSpace } from "../space-merge/index.ts";
 
 export function registerSpaceRoutes(server: FastifyInstance, app: App) {
   // ------------------------------------------------------------------- spaces
@@ -83,6 +84,14 @@ export function registerSpaceRoutes(server: FastifyInstance, app: App) {
   server.get("/api/spaces/:id", async (req) => {
     const id = (req.params as { id: string }).id;
     return { ...spaceView(await getSpace(app, id), req), guide: spaceGuide(app, id), content: await spaceContent(app, id) };
+  });
+  server.post("/api/spaces/:id/merge", async req => {
+    const body = q(z.object({ into: z.string().min(1), dir: z.string().optional(), dryRun: z.boolean().default(true) }), req.body);
+    return mergeSpace(app, (req.params as { id: string }).id, body, who(req), true);
+  });
+  server.get("/api/spaces/:id/merge", async req => {
+    const { into } = q(z.object({ into: z.string().min(1) }), req.query);
+    return mergeProgress(app, (req.params as { id: string }).id, into);
   });
   // Only a space that holds nothing (core/spaces.ts deleteSpace says what is in the way).
   server.delete("/api/spaces/:id", async (req) => deleteSpace(app, (req.params as { id: string }).id));
