@@ -195,16 +195,16 @@ export async function runCli(profile: AgentProfile, req: AgentRequest, emit: (e:
         else if (item.type === "error" || item.type === "turn.failed") failure = item.message ?? item.error?.message ?? "Agent 返回错误";
       }
     };
-    child.stdout.on("data", (d: Buffer) => {
-      buffer += d.toString();
+    child.stdout.setEncoding("utf8").on("data", (d: string) => {
+      buffer += d;
       let i;
       while ((i = buffer.indexOf("\n")) >= 0) {
         line(buffer.slice(0, i));
         buffer = buffer.slice(i + 1);
       }
     });
-    child.stderr.on("data", (d: Buffer) => {
-      stderr = (stderr + d.toString()).slice(-4000);
+    child.stderr.setEncoding("utf8").on("data", (d: string) => {
+      stderr = (stderr + d).slice(-4000);
       watchdog.touch();
     });
     child.once("error", (e) => {

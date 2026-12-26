@@ -1,5 +1,10 @@
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
+import * as processes from "../../../../src/kernel/agent/egress/egress-run.ts";
+import { runDoubaoCli } from "../../../../src/adapters/backends/doubao/doubao-cli.ts";
+import { watchQueueLines } from "../../../../src/kernel/agent/acp/updates.ts";
 import { resolve } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { cliTokens, runCli } from "../../../../src/kernel/agent/backends/cli.ts";
 import { agentProfileSchema } from "../../../../src/core/config.ts";
 import type { AgentEvent } from "../../../../src/kernel/agent/types.ts";
@@ -39,4 +44,36 @@ it("a CLI turn without usage records no tokens", async () => {
   await runCli(profile, { cwd: process.cwd(), prompt: "x" }, (e) => events.push(e));
   expect(events.some((e) => e.type === "tokens")).toBe(false);
   expect(cliTokens({ type: "result", usage: { input_tokens: 1 } })).toBeNull();
+});
+
+it.each(["codex-cli", "claude-cli", "doubao-cli"])("keeps split UTF-8 in %s replies", async transport => {
+  const text = "已收到 📦";
+  const line = transport === "codex-cli" ? JSON.stringify({ type: "item.completed", item: { type: "agent_message", text } })
+    : transport === "claude-cli" ? JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text }] } }) : text;
+  const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() });
+  const launch = vi.spyOn(processes, "launchRun").mockImplementationOnce(async () => {
+    setImmediate(() => {
+      for (const byte of Buffer.from(line + "\n")) child.stdout.write(Buffer.from([byte]));
+      child.stdout.end();
+      child.emit("close", 0);
+    });
+    return child;
+  });
+  try {
+    const profile = agentProfileSchema.parse({ id: "cli", transport, command: "fake-cli" });
+    const run = transport === "doubao-cli" ? runDoubaoCli : runCli;
+    expect((await run(profile, { cwd: process.cwd(), prompt: "x" }, () => {})).text).toBe(text);
+  } finally { launch.mockRestore(); }
+});
+
+it("reads a split UTF-8 queue message without changing the ACP byte stream", () => {
+  const stream = new PassThrough();
+  const emit = vi.fn();
+  watchQueueLines(stream, () => {}, emit, () => null);
+  const update = { sessionUpdate: "queue_update", position: 8, message: "队列中" };
+  const bytes = Buffer.from(JSON.stringify({ method: "session/update", params: { update } }) + "\n");
+  for (const byte of bytes) stream.write(Buffer.from([byte]));
+  stream.end();
+  expect(emit).toHaveBeenCalledWith({ type: "queue", queued: true, position: 8, message: update.message });
+  expect(stream.readableEncoding).toBeNull();
 });

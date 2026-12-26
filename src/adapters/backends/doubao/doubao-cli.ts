@@ -265,12 +265,12 @@ export async function runDoubaoCli(profile: AgentProfile, req: AgentRequest, emi
           reject(new Error("CANCELLED"));
         };
         req.signal?.addEventListener("abort", onAbort, { once: true });
-        child.stdout.on("data", (d: Buffer) => {
-          stdout += d.toString();
+        child.stdout.setEncoding("utf8").on("data", (d: string) => {
+          stdout += d;
           watchdog.touch();
         });
-        child.stderr.on("data", (d: Buffer) => {
-          stderr = (stderr + d.toString()).slice(-8000);
+        child.stderr.setEncoding("utf8").on("data", (d: string) => {
+          stderr = (stderr + d).slice(-8000);
           const id = sessionIn(stderr);
           if (id && id !== sessionId) {
             sessionId = id;
@@ -363,8 +363,8 @@ async function checkOnce(exe: string, args: string[], account: ReturnType<typeof
   }
   return new Promise((resolve, reject) => {
     let out = "";
-    child.stdout?.on("data", (d: Buffer) => (out += d));
-    child.stderr?.on("data", (d: Buffer) => (out += d));
+    child.stdout?.setEncoding("utf8").on("data", (d: string) => (out += d));
+    child.stderr?.setEncoding("utf8").on("data", (d: string) => (out += d));
     const onAbort = () => stop(child);
     const timer = setTimeout(onAbort, timeoutMs);
     signal?.addEventListener("abort", onAbort, { once: true });
