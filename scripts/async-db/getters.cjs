@@ -1,8 +1,0 @@
-// 会查库的 get 访问器改成方法，读它的地方加括号。列出不能自动改的（解构、展开）。
-const g = require("./graph.cjs").load({ tests: true }), { ts, need, rel, ck, where } = g, fs = require("fs"); const DRY = process.argv.includes("--dry");
-const acc = new Set([...need].filter(f => ts.isGetAccessor(f))); console.log("访问器", [...acc].map(where).join(" "));
-const edits = new Map(), add = (sf, at, end, s) => (edits.get(sf) ?? edits.set(sf, []).get(sf)).push({ at, end, s }); let n = 0;
-for (const f of acc) { const sf = f.getSourceFile(), kw = f.getChildren(sf).find(c => c.kind === ts.SyntaxKind.GetKeyword); add(sf, kw.getStart(sf), f.name.getStart(sf), ""); }
-const decl = s => s?.declarations?.some(d => acc.has(d));
-for (const sf of g.program.getSourceFiles()) if (/^(src|test|scripts)\//.test(rel(sf))) (function v(x) { if (ts.isPropertyAccessExpression(x) && decl(ck.getSymbolAtLocation(x.name))) { n++; add(sf, x.getEnd(), x.getEnd(), "()"); console.log("  读", where(x), x.parent.getText().slice(0, 80).replace(/\s+/g, " ")); } if (ts.isBindingElement(x) && ts.isObjectBindingPattern(x.parent)) { const t = ck.getTypeAtLocation(x.parent), p = t && ck.getPropertyOfType(t, (x.propertyName ?? x.name).getText()); if (decl(p)) console.log("  解构", where(x), x.parent.getText().slice(0, 80)); } if (ts.isSpreadAssignment(x) && ck.getTypeAtLocation(x.expression).getProperties().some(decl)) console.log("  展开", where(x)); ts.forEachChild(x, v); })(sf);
-if (!DRY) for (const [sf, es] of edits) { let t = sf.text; for (const e of es.sort((a, b) => b.at - a.at)) t = t.slice(0, e.at) + e.s + t.slice(e.end); fs.writeFileSync(rel(sf), t); } console.log("改", n, "处读");

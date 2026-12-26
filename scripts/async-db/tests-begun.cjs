@@ -1,8 +1,0 @@
-// 测试里当场起、不等的那些（报一条遥测之类）：后面补 await dbBegun()。node scripts/async-db/tests-begun.cjs <函数名|…> <文件…>
-const ts = require("typescript"), fs = require("fs"), path = require("path"), K = ts.SyntaxKind; const [, , names, ...files] = process.argv; const want = new Set(names.split("|"));
-const isFn = n => ts.isArrowFunction(n) || ts.isFunctionExpression(n) || ts.isFunctionDeclaration(n) || ts.isMethodDeclaration(n);
-for (const f of files) { let text = fs.readFileSync(f, "utf8"); const sf = ts.createSourceFile(f, text, 99, true), ed = []; let c = 0;
-  (function v(n) { ts.forEachChild(n, v); if (!ts.isExpressionStatement(n) || !ts.isCallExpression(n.expression)) return; const e = n.expression.expression, nm = ts.isIdentifier(e) ? e.text : ts.isPropertyAccessExpression(e) ? e.name.text : ""; if (!want.has(nm) || /^\s*await dbBegun/.test(text.slice(n.end, n.end + 30))) return; let q = n.parent; while (q && !isFn(q)) q = q.parent; if (!q || !q.modifiers?.some(m => m.kind === K.AsyncKeyword)) return console.log("不在 async 里", f, sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1); c++; if (ts.isBlock(n.parent)) ed.push([n.end, " await dbBegun();"]); else ed.push([n.getStart(sf), "{ "], [n.end, " await dbBegun(); }"]); })(sf);
-  if (!c) continue; for (const [a, s] of ed.sort((a, b) => b[0] - a[0])) text = text.slice(0, a) + s + text.slice(a);
-  if (!/\bdbBegun\b[^;]*from/.test(text)) { const m = /import \{([^}]*)\} from "((?:\.\.\/)+src\/core\/db\.ts)";/.exec(text); text = m ? text.replace(m[0], `import {${m[1].replace(/\s*$/, "")}, dbBegun } from "${m[2]}";`) : `import { dbBegun } from "${path.posix.relative(path.posix.dirname(f), "src/core/db.ts")}";\n` + text; }
-  fs.writeFileSync(f, text); console.log(f, c); }
