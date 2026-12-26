@@ -113,7 +113,13 @@ export async function assignRun(app: App, runId: string, identity: string | null
  */
 export const actingAs = (runId: string | null | undefined) => activeAssignment(runId)?.identityId ?? null;
 
-type Caller = { actor?: string; userId: string; runId?: string | null };
+// Object spreads retain this call's readers. Approvals and other JSON snapshots must recheck the live assignment.
+const callReaders = Symbol("callReaders");
+export interface CallReaders {
+  readonly [callReaders]?: readonly string[];
+}
+
+type Caller = CallReaders & { actor?: string; userId: string; runId?: string | null };
 const ownersAgent = (ctx: Caller) => ctx.actor === "agent" && ctx.userId === OWNER;
 
 /** Whose logins (Feishu connection, declared commands) a call in the owner's rule run uses after act_as. */
@@ -134,3 +140,15 @@ export function actingFor(ctx: Caller) {
 
 /** A tool call always has a caller. A live assignment may change whose inbox it serves. */
 export const beneficiaryFor = (ctx: Caller) => actingFor(ctx) ?? ctx.userId;
+
+/** Local content must be visible to the caller and, when working for a member, to that member too. */
+export function readersFor(ctx: Caller): readonly string[] {
+  if (ctx[callReaders]) return ctx[callReaders];
+  const member = actingFor(ctx);
+  return member ? [ctx.userId, member] : [ctx.userId];
+}
+
+/** Capture before the first await, without changing a reusable tool token or the login used for delivery. */
+export function pinReaders<T extends Caller>(ctx: T): T {
+  return ctx[callReaders] ? ctx : { ...ctx, [callReaders]: readersFor(ctx) };
+}
