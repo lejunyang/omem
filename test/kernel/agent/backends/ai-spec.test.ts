@@ -76,6 +76,20 @@ it("链接和后面的任务不算进模型名；整串模型 id 或换了顺序
   expect((await parseAiSpec(app, "/claude write a short summary", { userId: "owner" })).unknown).toContain("找不到模型 write a short summary");
   expect(await parseAiSpec(app, "/claude opus fix the parser", { userId: "owner" })).toMatchObject({ ai: { model: "claude-opus-5-5" }, rest: "fix the parser" });
 });
+it("命令冲突保留含字母 s 的后端和模型名，跳过有空白的名称", async () => {
+  const { commandConflicts } = await import("../../../../src/kernel/agent/prompt/ai-spec.ts");
+  const [first, second, third, fourth] = app.config.agents.profiles;
+  first.name = second.name = "assist";
+  third.name = fourth.name = "team tool";
+  for (const p of [first, second]) await probe(p.id, ["sample-fast", "demo model"]);
+  const conflicts = await commandConflicts(app, "owner");
+  expect(conflicts).toEqual(expect.arrayContaining([
+    expect.objectContaining({ word: "assist", kind: "backend" }),
+    expect.objectContaining({ word: "sample-fast", kind: "model" }),
+  ]));
+  expect(conflicts.some(c => /\s/.test(c.word))).toBe(false);
+});
+
 it("匹配方式可调：只写模型名的宽严、拼写纠正；几个后端同名时按本人选的", async () => {
   await probe("antigravity", ["gemini-4-neon", "gemini-pro-orchestrator-g1-pro"]);
   const pick = async (text: string) => (await parseAiCommand(app, text, "owner") as { spec: { ai?: { profile: string; model?: string } } } | null)?.spec.ai ?? null;
