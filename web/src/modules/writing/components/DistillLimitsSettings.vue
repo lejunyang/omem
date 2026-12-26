@@ -12,7 +12,7 @@ import SetRow from "../../settings/components/SetRow.vue";
  */
 type ScoutLimits = { batch: number; perDay: number; parallel: number };
 type Limits = {
-  writing: { runsPerDay: number; batch: number; dataBatch: number; pagesPerBatch: number };
+  writing: { runsPerDay: number; batch: number; dataBatch: number; pagesPerBatch: number; parallel: number };
   scouts: Record<"distill-scout" | "file-scout", ScoutLimits>;
   backfill: { runsPerDay: number; batch: number };
 };
@@ -56,8 +56,11 @@ const SCOUTS: { kind: keyof Limits["scouts"]; name: string; unit: string }[] = [
       <UiCheckbox :model-value="autoWrite" switch aria-label="自动写 Wiki" @change="setAutoWrite" />
     </SetRow>
 
-    <SetRow label="写作：每天最多几批" hint="0–200；一批写一个空间里的一类提名。0 是先不写，提名照常攒着" :off="!autoWrite">
+    <SetRow label="写作：每天最多几批" hint="0–200，花谁的 AI 额度就算谁的；一批写一个空间里的一类提名。0 是先不写，提名照常攒着" :off="!autoWrite">
       <input class="input set-num" type="number" min="0" max="200" aria-label="写作每天最多几批" :value="limits.writing.runsPerDay" @change="(e) => setWriting('runsPerDay', e, 0, 200, '写作每天的批数')" />
+    </SetRow>
+    <SetRow label="写作：同时最多几批" hint="1–8；一个账号一次写一批，几个账号可以一起写" :off="!autoWrite || !limits.writing.runsPerDay">
+      <input class="input set-num" type="number" min="1" max="8" aria-label="写作同时最多几批" :value="limits.writing.parallel" @change="(e) => setWriting('parallel', e, 1, 8, '同时写作的批数')" />
     </SetRow>
     <SetRow label="写作：一批几条提名" hint="1–50；页面、经验、查法、工作文件这几类" :off="!autoWrite">
       <input class="input set-num" type="number" min="1" max="50" aria-label="写作一批几条提名" :value="limits.writing.batch" @change="(e) => setWriting('batch', e, 1, 50, '写作一批的条数')" />

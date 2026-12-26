@@ -3,6 +3,7 @@ import type { App } from "../../../core/app.ts";
 import { all, iterate, one, setKv, tx } from "../../../core/db.ts";
 import { HttpError, json } from "../../../core/util.ts";
 import { audit } from "../../../kernel/identity/permissions.ts";
+import { spaceJobUser } from "../../../kernel/identity/space-jobs.ts";
 import { guessedKinds, type Origin } from "../origin.ts";
 import { isWikiKnowledgePage } from "../pages/kind.ts";
 import type { NominationRow } from "./nominations.ts";
@@ -159,18 +160,22 @@ export async function slowNominations(app: App, rows: NominationRow[], at: numbe
   if (!tight.size) return { last, wait };
   const kindsOf = async (id: string) => (await one<{ target: string | null }>(app.db, "select target from distill_nominations where id = ?", id))?.target?.startsWith("page:")
     ? [] : (await guessedKinds(app, id)).filter(kind => tight.has(kind));
-  const batches = new Map<string, number>();
-  for (const { input } of await all<{ input: string }>(app.db, "select input from runs where kind = 'distill' and created_at >= ?", new Date(at - DAY).toISOString())) {
+  // 一天的批数按账号分开算，占了几批也按账号数。
+  const batches = new Map<string, number>(), key = (user: string | null, kind: string) => `${user ?? ""}\u0000${kind}`;
+  for (const { user_id, input } of await all<{ user_id: string | null; input: string }>(app.db, "select user_id, input from runs where kind = 'distill' and created_at >= ?", new Date(at - DAY).toISOString())) {
     const { group, ids } = JSON.parse(input) as { group: string; ids: string[] };
-    if (group === "page") for (const kind of new Set(await seqFlatMap(ids, kindsOf))) batches.set(kind, (batches.get(kind) ?? 0) + 1);
+    if (group === "page") for (const kind of new Set(await seqFlatMap(ids, kindsOf))) batches.set(key(user_id, kind), (batches.get(key(user_id, kind)) ?? 0) + 1);
   }
   // 向上取整：一天只写一批的，收紧以后还是有机会写。
   const half = Math.ceil(app.config.wiki.distill.writing.runsPerDay / 2);
+  const users = new Map<string, string | null>();
   for (const n of rows) {
     if (n.note && !n.note.startsWith("page:")) continue;
     const kinds = await kindsOf(n.id);
-    if (kinds.length) last.add(n.id);
-    if (kinds.some(kind => (batches.get(kind) ?? 0) >= half)) wait.add(n.id);
+    if (!kinds.length) continue;
+    last.add(n.id);
+    if (!users.has(n.space_id)) users.set(n.space_id, await spaceJobUser(app, n.space_id));
+    if (kinds.some(kind => (batches.get(key(users.get(n.space_id)!, kind)) ?? 0) >= half)) wait.add(n.id);
   }
   return { last, wait };
 }
