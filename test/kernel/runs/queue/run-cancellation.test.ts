@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import type { AppEvent } from "../../../src/core/app.ts";
-import { cancelRun, createRun, getRun, registerHandler, runEvents, startWorker, stopWorker, updateQueuedRun, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
-import { rested, testApp } from "../../helpers.ts";
+import type { AppEvent } from "../../../../src/core/app.ts";
+import { cancelRun, createRun, getRun, registerHandler, runEvents, startWorker, stopWorker, updateQueuedRun, waitForRun } from "../../../../src/kernel/agent/run/runs.ts";
+import { rested, testApp } from "../../../helpers.ts";
 
 const app = await testApp();
 app.config.interactiveConcurrency = 1;
