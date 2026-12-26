@@ -213,6 +213,13 @@ describe("「关注」", () => {
       const list = (await server.inject({ method: "GET", url: "/api/listen" })).json();
       expect(list.map((c: { kind: string }) => c.kind)).toContain("default");
       expect((await server.inject({ method: "POST", url: "/api/listen", payload: { chats: ["oc_w"], knobs: { reply: "draft" } } })).statusCode).toBe(400);
+      await run(app.db, "insert into lark_messages(message_id,chat_id,sender_kind,content,create_ms) values('om_paused','oc_paused','user','过去的消息',?)", Date.now() - 3600_000);
+      const paused = (await server.inject({ method: "POST", url: "/api/listen", payload: { name: "先不开始", chats: ["oc_paused"], status: "paused", knobs: { reply: "none", backlog: "off" } } })).json();
+      expect(paused.status).toBe("paused");
+      expect(await chatListened(app, "oc_paused")).toBe(false);
+      expect(await threadMessages(app, paused.conversationId)).toEqual([]);
+      await server.inject({ method: "PUT", url: `/api/listen/${paused.id}`, payload: { status: "active" } });
+      expect(await chatListened(app, "oc_paused")).toBe(true);
       const made = await server.inject({ method: "POST", url: "/api/listen", payload: { name: "网页建的", chats: ["oc_w", "oc_w2"], brief: { handle: ["报错"], skip: [], valid: "有依据" }, knobs: { ownerAsks: "draft" } } });
       expect(made.statusCode).toBe(200);
       const id = made.json().id;

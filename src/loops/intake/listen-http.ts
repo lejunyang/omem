@@ -287,8 +287,8 @@ export function registerListenRoutes(server: FastifyInstance, app: App, who: (re
     const input = { chats: b.chats, spaceId: b.spaceId, spec: b.spec, knobs };
     await memberInput(userId, input);
     const channel = watchChannel("lark");
-    const c = await saveContext(app, { kind: "place", userId, name: b.name, chats: input.chats, note: b.note, spec: input.spec, spaceId: input.spaceId, brief: b.brief ? { ...b.brief, at: now(), confirmedAt: now() } : undefined, knobs: input.knobs, expiresAt: b.expiresAt ?? null }, async (id) => await channel?.groupName(app, id) ?? id);
-    await channel?.seedContext(app, c).catch(() => 0);
+    const c = await saveContext(app, { kind: "place", userId, name: b.name, status: b.status, chats: input.chats, note: b.note, spec: input.spec, spaceId: input.spaceId, brief: b.brief ? { ...b.brief, at: now(), confirmedAt: now() } : undefined, knobs: input.knobs, expiresAt: b.expiresAt ?? null }, async (id) => await channel?.groupName(app, id) ?? id);
+    if (c.status === "active") await channel?.seedContext(app, c).catch(() => 0);
     return view(app, (await getContext(app, c.id))!, userId);
   });
 
