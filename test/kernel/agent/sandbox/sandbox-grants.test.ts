@@ -232,6 +232,9 @@ describe("发卡：offerSandboxGrant", () => {
     const [ask] = await listAsks(app, { status: "pending" });
     expect(ask.options.map(o => o.label)).toEqual(["让他的运行可以读", "让他的运行可以读写", "这个空间的运行都可以读", "不行"]);
     await answerAsk(app, ask.id, { by: OWNER, choice: ask.options.length - 1 });
+    const [saved] = await all<{ context: string }>(app.db, "select context from asks where id=?", ask.id);
+    const context = JSON.parse(saved.context);
+    await run(app.db, "update asks set context=? where id=?", JSON.stringify(context, null, 2), ask.id);
     expect(await offerSandboxGrant(app, input)).toBe("refused");
     // Outside the seven-day window the same path can be asked again.
     await run(app.db, "update asks set answered_at = ? where id = ?", new Date(Date.now() - 8 * 86_400_000).toISOString(), ask.id);

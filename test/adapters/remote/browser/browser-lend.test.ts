@@ -268,7 +268,8 @@ it("只读借出：借来的浏览器里写请求一律拒绝，读请求放行�
 it("写请求逐条问主人：卡发给主人，只有主人能批；选这次运行里一律放行后不再问", async () => {
   const { app, ctx, borrow, gateAsk } = await fixture();
   await borrow(2);
-  expect((await httpScope(app, ctx)).watch).toContainEqual({ host: null, methods: null });
+  const before = await httpScope(app, ctx);
+  expect(before.watch).toContainEqual({ host: null, methods: null });
   const first = httpGate(app, ctx, write("B-BROWSER"));
   const card = await gateAsk();
   expect(card.userId).toBe("member-b");
@@ -276,6 +277,14 @@ it("写请求逐条问主人：卡发给主人，只有主人能批；选这次�
   await expect(answerAsk(app, card.id, { approved: true, choice: 1, by: OWNER })).rejects.toThrow();
   await answerAsk(app, card.id, { approved: true, choice: 1, by: "member-b" });
   expect((await first).decision).toBe("allow");
+  // A SQL JSON update may serialize the same approval with whitespace between keys and values.
+  const [saved] = await all<{ context: string }>(app.db, "select context from asks where id=?", card.id);
+  await run(app.db, "update asks set context=? where id=?", JSON.stringify(JSON.parse(saved.context), null, 2), card.id);
+  const [left, right] = await Promise.all([httpScope(app, ctx), httpScope(app, ctx)]);
+  expect(left.revision).not.toBe(before.revision);
+  expect(right).toEqual(left);
+  expect(left.watch).not.toContainEqual({ host: null, methods: null });
+  expect(await all(app.db, "select 1 from audit_events where action='browser.lend.run-wide'")).toHaveLength(1);
   expect((await httpGate(app, ctx, write("B-BROWSER", "https://release.example.com/api/again"))).decision).toBe("allow");
   expect((await listAsks(app, { status: "pending" })).filter(a => a.handler === "command-gate")).toEqual([]);
   expect((await httpScope(app, ctx)).watch).not.toContainEqual({ host: null, methods: null });

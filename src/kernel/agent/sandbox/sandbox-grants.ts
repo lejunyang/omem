@@ -12,7 +12,7 @@ import { posix } from "node:path";
 import { audit } from "../../identity/permissions.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
-import { HttpError, newId, now, truncate } from "../../../core/util.ts";
+import { HttpError, json, newId, now, truncate } from "../../../core/util.ts";
 import { OWNER } from "../../../core/users.ts";
 import { createAsk, registerAskHandler, type AskOption } from "../../asks/asks.ts";
 import { credentialStatePaths } from "../credentials/credentials.ts";
@@ -295,8 +295,9 @@ export async function offerSandboxGrant(app: App, b: GrantCardInput): Promise<"a
   const key = `grant:${b.subject}:${path}`;
   // Earlier cards about the same subject and path: one still waiting, or one the owner refused recently.
   const earlier = (await all<{ status: string; context: string | null; answered_at: string | null }>(app.db,
-    "select status, context, answered_at from asks where user_id = ? and status in ('pending', 'answered') and context like ?", OWNER, `%"handler":"${GRANT_HANDLER}"%`))
-    .map(r => ({ ...r, context: JSON.parse(r.context ?? "{}") as { key?: string; refusedAt?: string } })).filter(r => r.context.key === key);
+    "select status, context, answered_at from asks where user_id = ? and status in ('pending', 'answered') and context like ?", OWNER, `%"handler"%"${GRANT_HANDLER}"%`))
+    .map(r => ({ ...r, context: json<{ handler?: string; key?: string; refusedAt?: string }>(r.context, {}) }))
+    .filter(r => r.context?.handler === GRANT_HANDLER && r.context.key === key);
   if (earlier.some(r => r.status === "pending")) return "again";
   if (earlier.some(r => r.status === "answered" && r.context.refusedAt && !!r.answered_at && Date.now() - Date.parse(r.answered_at) < REFUSE_DAYS * 86_400_000)) return "refused";
   const own = b.subject === OWNER;
