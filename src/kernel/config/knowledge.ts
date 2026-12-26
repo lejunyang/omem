@@ -20,7 +20,7 @@ const scoutLimits = (batch: number) => z.object({
 }).default(() => ({ batch, perDay: 60, parallel: 3 }));
 export const distillLimitsSchema = z.object({
   writing: z.object({
-    /** 一天最多几批写作；0 是停掉。 */
+    /** 一天最多几批写作，花谁的额度就算谁的；0 是停掉。 */
     runsPerDay: z.number().int().min(0).max(200).default(8),
     /** 一批最多几条提名（页面、经验、查法、工作文件）。 */
     batch: z.number().int().min(1).max(50).default(10),
@@ -28,7 +28,9 @@ export const distillLimitsSchema = z.object({
     dataBatch: z.number().int().min(1).max(100).default(25),
     /** 一批最多写几个页面，多出来的下一批先写。默认和一批几条提名一样多，不会写不下。 */
     pagesPerBatch: z.number().int().min(1).max(50).default(10),
-  }).default(() => ({ runsPerDay: 8, batch: 10, dataBatch: 25, pagesPerBatch: 10 })),
+    /** 同时最多几批：一个账号一次一批，几个账号可以一起写。 */
+    parallel: z.number().int().min(1).max(8).default(3),
+  }).default(() => ({ runsPerDay: 8, batch: 10, dataBatch: 25, pagesPerBatch: 10, parallel: 3 })),
   /** 按核查角色的运行类型：distill-scout 核查口径线索，file-scout 核查以前写的工作文件。 */
   scouts: z.object({ "distill-scout": scoutLimits(20), "file-scout": scoutLimits(8) })
     .default(() => ({ "distill-scout": { batch: 20, perDay: 60, parallel: 3 }, "file-scout": { batch: 8, perDay: 60, parallel: 3 } })),

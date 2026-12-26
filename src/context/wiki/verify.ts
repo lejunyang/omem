@@ -35,7 +35,7 @@ import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { wikiWritesItself } from "./auto-writing.ts";
 import { prepareWikiReading, wikiWriter } from "./reader.ts";
 import { json, newId, now, truncate } from "../../core/util.ts";
-import { createRun, getRun, setRunOutput, type Run, type RunContext } from "../../kernel/agent/run/runs.ts";
+import { createRun, getRun, ResumeRunAt, setRunOutput, type Run, type RunContext } from "../../kernel/agent/run/runs.ts";
 import { recordSourceBatch, type SourcePassage } from "../../kernel/agent/runs/events.ts";
 import type { RoleName } from "../../core/config.ts";
 import { extractCites, folderOverview, listPages, pageExists, writePage, appendLog } from "./store.ts";
@@ -243,7 +243,7 @@ async function check(ctx: RunContext, spaceId: string, task: string, readSpaces:
       // IDs, as the audit keeps the writer's (quality/audit.ts): the quality page reads both by name.
       ai = aiText(r.ai);
     } catch (e) {
-      if (ctx.signal.aborted) throw e;
+      if (ctx.signal.aborted || e instanceof ResumeRunAt) throw e;
       error = truncate((e as Error).message, 120);
       if (e instanceof RunSetupError || e instanceof SandboxStartError) return { got: null, ai, error, attempts: attempt };
     }
