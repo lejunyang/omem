@@ -28,7 +28,8 @@ export const PULL_PART_LABELS: Record<PullPart, string> = {
 };
 /** `strip`: leave out what a merge rebuilds itself (search chunks, code outline). */
 /** `since` (with `strip`): only the sources and run events changed after this moment (the other side's clock); the puller has the rest from its last complete pull. */
-export type PullSelection = { parts: PullPart[]; strip?: boolean; since?: string };
+/** `own`: also what stays with a device otherwise and a backup of it should have (pull-own.ts). */
+export type PullSelection = { parts: PullPart[]; strip?: boolean; since?: string; own?: boolean };
 /**
  * `stallMs`: how long a pull from a device keeps asking again when nothing gets through (default a
  * quarter of an hour); `chunkBytes`: the size of a piece of the snapshot; `retryMs` / `pollMs`: the
@@ -165,6 +166,7 @@ T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 "$N" --no-warnings -e ${sh(snapshotScript)} "$H" "$T" ${sh(JSON.stringify(selection))}
 set --
 ${selection.parts.includes("library") ? `if [ -d "$H/library" ]; then set -- "$@" library; fi` : ""}
+${selection.own ? `if [ -d "$H/evals" ]; then set -- "$@" evals; fi` : ""}
 tar -cf - -C "$T" . -C "$H" "$@"`;
   const ssh = (cmd: string, out: string, input?: string) => {
     const fd = openSync(out, "w");
@@ -205,13 +207,14 @@ export async function buildSnapshot(app: App, selection?: SnapshotSelection, int
   const parts = selection?.parts ?? [...PULL_PARTS];
   try {
     await new Promise<void>((resolve, reject) => {
-      const child = spawn(process.execPath, ["--no-warnings", "-e", snapshotScript, app.home, dir, JSON.stringify({ parts, strip: !!selection?.strip, ...(selection?.since ? { since: selection.since } : {}) })], { stdio: ["ignore", "ignore", "pipe"], ...(signal ? { signal } : {}) });
+      const child = spawn(process.execPath, ["--no-warnings", "-e", snapshotScript, app.home, dir, JSON.stringify({ parts, strip: !!selection?.strip, ...(selection?.since ? { since: selection.since } : {}), ...(selection?.own ? { own: true } : {}) })], { stdio: ["ignore", "ignore", "pipe"], ...(signal ? { signal } : {}) });
       let error = "";
       child.stderr.on("data", (b: Buffer) => { error = (error + b.toString()).slice(-1000); });
       child.on("error", reject);
       child.on("close", (code) => code === 0 ? resolve() : reject(new Error(`生成快照失败：${error}`)));
     });
     const names = ["library", "files"].filter((name) => parts.includes(name as PullPart) && !(name === "files" && selection?.separateFiles) && existsSync(join(app.home, name)));
+    if (selection?.own && existsSync(join(app.home, "evals"))) names.push("evals");
     return { dir, members: ["-C", dir, ".", ...(names.length ? ["-C", app.home, ...names] : [])] };
   } catch (e) { rmSync(dir, { recursive: true, force: true }); throw e; }
 }
@@ -290,7 +293,7 @@ async function fetchHeldSnapshot(app: App, peerId: string, selection: PullSelect
   const at = (id: string) => `/api/peer/snapshot/${id}`;
   for (let round = 1; ; round++) {
     const made = await patiently(opts, "向对方要快照", async () => {
-      const res = await peerFetch(app, peerId, "/api/peer/snapshot", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ parts: selection.parts.join(","), strip: !!selection.strip, files: "separate", history: true, ...(selection.since ? { since: selection.since } : {}) }), timeoutMs: 60_000 });
+      const res = await peerFetch(app, peerId, "/api/peer/snapshot", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ parts: selection.parts.join(","), strip: !!selection.strip, files: "separate", history: true, ...(selection.since ? { since: selection.since } : {}), ...(selection.own ? { own: true } : {}) }), timeoutMs: 60_000 });
       if (res.status === 404 || res.status === 405) return void (await res.body?.cancel());
       if (!res.ok) throw new Error(`拉取失败：${res.status} ${(await res.text()).slice(0, 200)}`);
       return (await res.json()) as { id: string };
@@ -382,7 +385,7 @@ export async function fetchPeer(app: App, peerId: string, opts: FetchOptions = {
   try {
     if (!(await fetchHeldSnapshot(app, peerId, selection, join(dir, "snapshot.tar"), opts))) {
       // An older device: the snapshot in one stream, made anew for every request.
-      const query = new URLSearchParams({ parts: selection.parts.join(","), strip: selection.strip ? "1" : "0", files: "separate", history: "1", ...(selection.since ? { since: selection.since } : {}) });
+      const query = new URLSearchParams({ parts: selection.parts.join(","), strip: selection.strip ? "1" : "0", files: "separate", history: "1", ...(selection.since ? { since: selection.since } : {}), ...(selection.own ? { own: "1" } : {}) });
       await download(`/api/peer/snapshot?${query}`, join(dir, "snapshot.tar"));
     }
     const fetched = unpack(dir, selection);

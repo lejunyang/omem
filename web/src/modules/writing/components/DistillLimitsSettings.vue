@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { intIn, useSettings } from "../../settings/lib/ctx";
+import UiCheckbox from "../../../ui/UiCheckbox.vue";
 import SetCard from "../../settings/components/SetCard.vue";
 import SetRow from "../../settings/components/SetRow.vue";
 
@@ -17,10 +18,14 @@ type Limits = {
 };
 const { config, saveConfig } = useSettings();
 const limits = computed<Limits | null>(() => config.value.wiki?.distill ?? null);
+const autoWrite = computed<boolean>(() => config.value.wiki?.autoWrite ?? true);
 
 // PUT /api/settings replaces an object it is given, so the whole `wiki` goes back with the one number changed.
 function save(next: Limits, note: string) {
   void saveConfig({ wiki: { ...config.value.wiki, distill: next } }, note);
+}
+function setAutoWrite(on: boolean) {
+  void saveConfig({ wiki: { ...config.value.wiki, autoWrite: on } }, on ? "接着自动写 Wiki" : "先不自动写 Wiki");
 }
 function setWriting(key: keyof Limits["writing"], e: Event, min: number, max: number, label: string) {
   const d = limits.value!;
@@ -47,16 +52,20 @@ const SCOUTS: { kind: keyof Limits["scouts"]; name: string; unit: string }[] = [
   <SetCard v-if="limits" id="set-distill-limits" title="提名、核查与写作的批次" :keys="['wiki']">
     <template #help>从回答和材料里提名的东西，先核查、再按批写成页面、经验、查法和口径。这里定每天最多跑几批、一批多少条。每一批是对应角色的一次运行，批数直接决定它一天花多少 AI 额度；角色用哪个 AI 在 Agent 页改。等着的提名比写的多时，调大写作的批数；想省额度就调小，设成 0 是先停掉。</template>
 
-    <SetRow label="写作：每天最多几批" hint="0–200；一批写一个空间里的一类提名。0 是先不写，提名照常攒着">
+    <SetRow label="自动写 Wiki" hint="想省写作的额度时先关掉。把提名写成页面、补写重点文档、查未决问题、整理目录和改抽检查出的错都停，提名照常攒着；你或同事开口要写的照写">
+      <UiCheckbox :model-value="autoWrite" switch aria-label="自动写 Wiki" @change="setAutoWrite" />
+    </SetRow>
+
+    <SetRow label="写作：每天最多几批" hint="0–200；一批写一个空间里的一类提名。0 是先不写，提名照常攒着" :off="!autoWrite">
       <input class="input set-num" type="number" min="0" max="200" aria-label="写作每天最多几批" :value="limits.writing.runsPerDay" @change="(e) => setWriting('runsPerDay', e, 0, 200, '写作每天的批数')" />
     </SetRow>
-    <SetRow label="写作：一批几条提名" hint="1–50；页面、经验、查法、工作文件这几类">
+    <SetRow label="写作：一批几条提名" hint="1–50；页面、经验、查法、工作文件这几类" :off="!autoWrite">
       <input class="input set-num" type="number" min="1" max="50" aria-label="写作一批几条提名" :value="limits.writing.batch" @change="(e) => setWriting('batch', e, 1, 50, '写作一批的条数')" />
     </SetRow>
-    <SetRow label="写作：口径类一批几条" hint="1–100；口径条目短，一批可以多一些">
+    <SetRow label="写作：口径类一批几条" hint="1–100；口径条目短，一批可以多一些" :off="!autoWrite">
       <input class="input set-num" type="number" min="1" max="100" aria-label="口径类一批几条" :value="limits.writing.dataBatch" @change="(e) => setWriting('dataBatch', e, 1, 100, '口径类一批的条数')" />
     </SetRow>
-    <SetRow label="写作：一批最多写几个页面" hint="1–50；多出来的下一批先写">
+    <SetRow label="写作：一批最多写几个页面" hint="1–50；多出来的下一批先写" :off="!autoWrite">
       <input class="input set-num" type="number" min="1" max="50" aria-label="一批最多写几个页面" :value="limits.writing.pagesPerBatch" @change="(e) => setWriting('pagesPerBatch', e, 1, 50, '一批最多写的页面数')" />
     </SetRow>
 

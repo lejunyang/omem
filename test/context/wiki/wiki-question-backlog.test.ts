@@ -84,8 +84,12 @@ describe("Wiki question backlog selection and lapse", () => {
     reads(app, "p1", 3);
     app.config.wiki.questions.nightly = 2;
     const { resolveNightly } = await import("../../../src/context/wiki/verify.ts");
+    // Not writing by itself (wiki.autoWrite): old ones still lapse, nothing is looked into.
+    app.config.wiki.autoWrite = false;
+    expect(resolveNightly(app)).toEqual({ lapsed: 1, questions: 0, runs: [] });
+    app.config.wiki.autoWrite = true;
     const first = resolveNightly(app);
-    expect(first).toMatchObject({ lapsed: 1, questions: 2 });
+    expect(first).toMatchObject({ lapsed: 0, questions: 2 });
     expect(first.runs).toHaveLength(1);
     const made = one<{ space_id: string; input: string }>(app.db, "select space_id, input from runs where id = ?", first.runs[0])!;
     expect(made.space_id).toBe("personal");
