@@ -1,6 +1,6 @@
 import { seqFilter, seqMap } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
-import { all, one, run, withinTx, dbTurn } from "../../core/db.ts";
+import { all, one, run, withinTx, dbTurn, dbAfter } from "../../core/db.ts";
 import { activeUser, findUser, OWNER, personalSpaceId, userName } from "../../core/users.ts";
 import { withConsultation } from "../identity/consultation.ts";
 import { HttpError, json, now, truncate } from "../../core/util.ts";
@@ -115,7 +115,7 @@ let timer: NodeJS.Timeout | null = null;
 export function startMesh(app: App) {
   if (timer) clearInterval(timer);
   const tick = () => {
-    if (listPeers(app).length) void dbTurn(() => refreshCards(app)).catch(() => {});
+    if (listPeers(app).length) void dbAfter(() => refreshCards(app)).catch(() => {});
   };
   timer = setInterval(tick, 10 * 60_000);
   timer.unref();
