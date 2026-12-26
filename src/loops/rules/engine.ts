@@ -578,16 +578,15 @@ export async function testRule(app: App, userId: string, input: RuleInput, opts:
   if (!recent) return { checked: 0, matches: [] };
   const { samples, eventOf } = recent;
   const matches: { messageId: string; chat: string; sender: string; text: string; at: string; reason: string; by: string }[] = [];
+  const allowAi = !!opts.ai && rule.judge !== "code";
   let aiTried = 0;
   for (const r of samples) {
+    if (rule.judge === "ai" && !allowAi) break;
     const e = eventOf(r);
-    const wantsAi = rule.judge !== "code";
-    const allowAi = !!opts.ai && wantsAi && aiTried < AI_SAMPLES;
-    if (rule.judge === "ai" && !allowAi) continue;
     const d = await judge(app, { ...rule, id: `test:${now()}`, ...(opts.own && { userId }) }, e, { ai: allowAi, previewUser: userId });
     if (allowAi && d.by !== "code") aiTried++;
     if (d.match) matches.push({ messageId: r.message_id, chat: e.chat!.name, sender: e.sender!.name, text: e.message!.text.slice(0, 200), at: e.at, reason: d.reason, by: d.by });
-    if (matches.length >= 50) break;
+    if (matches.length >= 50 || aiTried >= AI_SAMPLES) break;
   }
   return {
     checked: samples.length,
