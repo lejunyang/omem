@@ -13,6 +13,8 @@ export interface QueryTransport {
   cursor(sql: string, values: WireValue[]): Promise<Cursor>;
   destroy(): void;
   close(): Promise<void>;
+  /** The connection is gone: the server closed it, or it was destroyed. */
+  readonly lost: boolean;
   readonly transaction: TxState;
 }
 export interface Transport extends QueryTransport {

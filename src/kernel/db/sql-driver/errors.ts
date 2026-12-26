@@ -18,7 +18,7 @@ export class SqlDriverError extends Error {
   constructor(category: ErrorCategory, fields: { errno?: number; sqlState?: string; constraint?: string; table?: string; column?: string } = {}, backend = "PostgreSQL") {
     // Server detail/message may contain values, usernames or credentials. Only structured identifiers survive,
     // and they are named in the text the way SQLite names them ("no such table: t").
-    const said = [fields.sqlState && `SQLSTATE ${fields.sqlState}`, fields.sqlState === "53300" && "数据库的连接数满了", fields.table && `表 ${fields.table}`, fields.column && `列 ${fields.column}`, fields.constraint && `约束 ${fields.constraint}`].filter(Boolean);
+    const said = [fields.sqlState && `SQLSTATE ${fields.sqlState}`, (fields.sqlState === "53300" || fields.errno === 1040 || fields.errno === 1203) && "数据库的连接数满了", fields.table && `表 ${fields.table}`, fields.column && `列 ${fields.column}`, fields.constraint && `约束 ${fields.constraint}`].filter(Boolean);
     super(`${backend} ${category}${fields.errno ? " " + fields.errno : ""}${said.length ? `（${said.join("，")}）` : ""}`);
     this.name = "SqlDriverError";
     this.category = category;

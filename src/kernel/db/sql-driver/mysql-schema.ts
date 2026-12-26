@@ -74,12 +74,14 @@ export async function checkMysql(driver: MysqlDriver) {
   const [settings] = await driver.native("select @@global.log_bin as logging, @@global.log_bin_trust_function_creators as trusted", []);
   const grants = await driver.native(`select privilege_type as priv from information_schema.user_privileges
     where grantee=concat(quote(substring_index(current_user(),'@',1)),'@',quote(substring_index(current_user(),'@',-1)))
-    union select privilege_type from information_schema.schema_privileges where table_schema=database()
+    union select privilege_type from information_schema.schema_privileges where database() like table_schema escape '\\'
     and grantee=concat(quote(substring_index(current_user(),'@',1)),'@',quote(substring_index(current_user(),'@',-1)))`, []);
+  // 经角色拿到的权限不在这两张表里，有角色时不猜。
+  const [roles] = await driver.native("select count(*) as n from information_schema.enabled_roles", []);
   const permissions = new Set(grants.map(r => r.priv));
   const problems: string[] = [];
   const missing = ["CREATE ROUTINE", "TRIGGER"].filter(p => !permissions.has(p));
-  if (missing.length) problems.push(`请让管理员在当前库给安装账号授予 ${missing.join("、")} 权限`);
+  if (missing.length && !roles.n) problems.push(`请让管理员在当前库给安装账号授予 ${missing.join("、")} 权限`);
   if (settings.logging && !settings.trusted && !permissions.has("SUPER"))
     problems.push("二进制日志已开启，建函数和触发器需要管理员设置 SET GLOBAL log_bin_trust_function_creators=1，或由有 SUPER 权限的账号安装");
   return { server, version, missingTables, missingFunctions, problems, empty: !objects.size };
@@ -120,8 +122,9 @@ export async function initMysql(driver: MysqlDriver, dir = schemaDir("mysql")) {
   await driver.native(`create table omem_schema_progress (version int, step int, kind varchar(16), obj varchar(64),
     primary key(version,step)) engine=InnoDB comment='${marker}'`);
   for (const [i, sql] of script.entries()) {
-    await driver.native(sql);
+    // 先记再建：恰好在两步之间被强杀，下一次也知道这个对象是自己建的。
     await record(driver, 0, i + 1, sql);
+    await driver.native(sql);
   }
   for (const [id, moduleVersion] of Object.entries(baselineModuleVersions(dir))) if (moduleVersion > 0)
     await driver.native(`insert into omem_module_versions values(?,?,concat(${now},'Z'))`, [id, moduleVersion]);

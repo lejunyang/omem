@@ -79,7 +79,7 @@ export async function setupDatabaseSection(config: Config, home: string, options
           out(`已初始化 MySQL，结构版本 ${await initMysql(driver)}`);
           return true;
         }
-        return version === requiredVersion() && !missingTables.length && !missingFunctions.length && !problems.length;
+        return version === requiredVersion() && !missingTables.length && !missingFunctions.length;
       }
       return true;
     } finally { await driver.close(); }
