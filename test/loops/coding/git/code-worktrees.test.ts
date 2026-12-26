@@ -108,6 +108,29 @@ describe("delegated coding across repositories", () => {
     await discardCodeRun(app, id);
   });
 
+  it("keeps each round readable but applies only the latest patch in a shared legacy worktree", async () => {
+    const { id, worktrees } = await finishedRun({ "shop-web": { "app.ts": "export const v = 1;\n" } });
+    const next = await createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "继续", input: { continueFrom: id } });
+    const path = worktrees[0].path;
+    writeFileSync(join(path, "app.ts"), "export const v = 2;\n");
+    sh(path, "add", "app.ts");
+    const patches = join(app.runsDir, next.id, "patches");
+    await setRunOutput(app, next.id, { ...(await getRun(app, id)).output, patchesByRound: true });
+    await sql(app.db, "update runs set status='done' where id=?", next.id);
+    await expect(applyCodeRun(app, next.id)).rejects.toThrow(/缺少本轮补丁/);
+    mkdirSync(patches, { recursive: true });
+    writeFileSync(join(patches, "shop-web.patch"), sh(path, "diff", "--cached", "HEAD"));
+    expect((await codePatches(app, id))[0].patch).toContain("v = 1");
+    expect((await codePatches(app, next.id))[0].patch).toContain("v = 2");
+    await expect(codeApplyTargets(app, id)).rejects.toThrow(/最新一轮/);
+    await expect(applyCodeRun(app, id)).rejects.toThrow(/最新一轮/);
+    expect(existsSync(path)).toBe(true);
+    expect(sh(web, "status", "--porcelain")).toBe("");
+    await applyCodeRun(app, next.id);
+    expect(readFileSync(join(web, "app.ts"), "utf8")).toContain("v = 2");
+    sh(web, "reset", "-q", "--hard");
+  });
+
   it("applies a legacy second round to the original remote-only branch without switching the main checkout", async () => {
     const original = sh(api, "branch", "--show-current").trim();
     sh(api, "update-ref", "refs/remotes/origin/feature/refund", "HEAD");

@@ -177,7 +177,7 @@ export async function patchFiles(app: App, runId: string): Promise<{ space: stri
   const repos = (r.output as { repos?: RepoResult[] }).repos ?? [];
   // Older continuations only wrote patches under the first round. Never mix rounds within a set.
   const own = patchDir(app, runId);
-  const dir = typeof r.input.continueFrom === "string" && !existsSync(own) ? patchDir(app, r.input.continueFrom) : own;
+  const dir = !r.output.patchesByRound && typeof r.input.continueFrom === "string" && !existsSync(own) ? patchDir(app, r.input.continueFrom) : own;
   return repos.map(({ space }) => ({ space, file: join(dir, `${space}.patch`) })).filter((x) => existsSync(x.file));
 }
 

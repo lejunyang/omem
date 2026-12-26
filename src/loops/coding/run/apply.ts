@@ -13,8 +13,9 @@ import { getRun, setRunOutput, type Run } from "../../../kernel/agent/run/runs.t
 import { dropWorktreeSpace, worktreeSpacesOf } from "../branch/worktree-index.ts";
 import { leasedTo, releaseWorkspace, workDirOf } from "../branch/workspaces.ts";
 import { checkedOutAt, confirmBranchRun, isBranchWork, releaseBranchRun, releaseBranchRunAsync } from "../branch/code-branch.ts";
+import { latestRound } from "../code-steer.ts";
 import { type CodeInput, isBranchReview } from "./request.ts";
-import { worktreesOf, patchFiles } from "./worktrees.ts";
+import { worktreesOf, patchFiles, type RepoResult } from "./worktrees.ts";
 import { workRoundIds } from "./sync.ts";
 
 function branchFromRef(ref: string): string | null {
@@ -34,9 +35,13 @@ async function applyTargets(app: App, runId: string): Promise<ApplyTarget[]> {
   if (isBranchReview(r)) throw new HttpError(400, "分支评审只给评审意见，没有可应用的改动；要改，基于该分支交办编码（from_branch）");
   if (r.output.appliedAt || first.output.appliedAt) throw new HttpError(409, "这次交办已经应用过");
   if (r.output.discardedAt || first.output.discardedAt) throw new HttpError(409, "这次交办已经丢弃");
+  // Applying a historical patch would also release the workspace holding the newer changes.
+  if ((await latestRound(app, runId)).id !== runId) throw new HttpError(409, "这次交办已经续轮，请核对最新一轮的改动后再应用");
   if ((first.output.syncPending as unknown[] | undefined)?.length) throw new HttpError(409, "还有没处理完的 Git 冲突，先在提醒卡片里继续或放弃这次同步");
   const wts = await worktreesOf(app, first.id);
   const withPatch = (await patchFiles(app, runId)).filter(p => readFileSync(p.file, "utf8").trim());
+  const missing = ((r.output.repos ?? []) as RepoResult[]).find(repo => repo.diffBytes > 0 && !withPatch.some(p => p.space === repo.space));
+  if (missing) throw new HttpError(409, `${missing.space} 缺少本轮补丁，无法应用。编码工作区已保留`);
   // A space with only sync commits (a merge, a pull) is applied too, by fast-forward.
   const all = [...withPatch, ...wts.filter(w => w.syncHead && !withPatch.some(p => p.space === w.space)).map(w => ({ space: w.space, file: "" }))];
   const targets = await seqMap(all, async (p): Promise<ApplyTarget> => {
