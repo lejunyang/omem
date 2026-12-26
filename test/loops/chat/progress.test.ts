@@ -508,7 +508,7 @@ describe("进度投影", () => {
     await run(app.db, `insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by)
       values('reader','flows.view','space','shared','deny',?,'owner')`, at);
     expect((await runProgress(app, "code", reader)).map(v => v.kind).sort()).toEqual(["code", "review"]);
-  });
+  }, pgMode || mysqlMode ? 120_000 : undefined);
 
   it("固定来源状态映射", () => {
     expect(states).toMatchInlineSnapshot(`

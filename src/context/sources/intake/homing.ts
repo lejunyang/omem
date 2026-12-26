@@ -479,6 +479,10 @@ async function runSweep(app: App, opts: { budget?: number; maxMs?: number }): Pr
   const found = clock.over() ? { citedByPage: 0, cited: 0, knowledgeBase: 0, siblings: 0, context: 0 } : await collectRecheck(app, clock);
   let byRule = 0;
   const chosen: { id: string; space: string; reason: string }[] = [];
+  // 过了判断额度还要按规则和绑定归档。没有规则时，只查能把文档带往别处的知识库和会话。
+  const rules = (await listArchiveRules(app)).some(r => r.enabled);
+  const mapped = new Set((await all<{ id: string }>(app.db,
+    "select id from wiki_spaces where status='mapped' union select wiki_space_id id from wiki_node_homes")).map(r => r.id));
   const rows = await all<{ source_id: string; reason: string }>(app.db, "select source_id, reason from archive_recheck order by priority, queued_at limit 1000");
   let i = 0;
   for (const q of rows) {
@@ -490,6 +494,7 @@ async function runSweep(app: App, opts: { budget?: number; maxMs?: number }): Pr
       continue;
     }
     const s = await getSource(app, q.source_id);
+    if (chosen.length >= budget && !rules && !s.meta.chatId && (s.kind !== "doc" || !mapped.has(String(s.meta.wikiSpaceId)))) continue;
     const p = await prepareArchive(app, { ...s, text: await sourceText(app, s.id), archive: true });
     if (p && (p.mode === "rule" || p.mode === "binding") && p.input.spaceId !== s.spaceId) {
       try {
