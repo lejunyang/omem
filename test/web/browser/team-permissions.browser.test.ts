@@ -35,7 +35,7 @@ const totals = { runs: 3, reportedRuns: 2, inputTokens: 0, outputTokens: 12, tot
 const missing = { runs: 1, reportedRuns: 0, inputTokens: null, outputTokens: null, totalTokens: null };
 const api = "/api/insights/usage";
 const base = "http://fixture.invalid/";
-const demo = { id: "sample", role: "member", name: "小林", perms: [], spaces: ["a", "b"], wiki: [] as string[], caps: [] as string[], spaceCaps: {} };
+const demo = { id: "sample", role: "member", name: "小林", perms: [], spaces: ["a", "b"], manages: [] as string[], wiki: [] as string[], caps: [] as string[], spaceCaps: {} };
 type Viewer = Partial<typeof demo>;
 const role = { name: "项目协作", scope: "global", description: "", permissions: ["listen.own", "skills.own", "agents.view"] };
 const keys = ["listen.own", "skills.own", "agents.view", ...Array.from({ length: 62 }, (_, i) => "work.sample" + i), "insights.all.view", "metrics.edit", "wiki.review.view"];
@@ -103,7 +103,11 @@ describe.skipIf(!existsSync(executable))("team access in the web app with interc
       if (p.startsWith("/api/access/roles") && req.method() !== "GET") { saves.push(req.postDataJSON()); return json({}); }
       if (p === "/api/capabilities") return json(catalog);
       if (p === "/api/members/assist") return json({ defaults: { listen: true, skills: false, uses: [] }, people: {}, members: [] });
-      if (p === "/api/users") return json([{ id: "m", name: "小夏", status: "active", role: "member", spaces: [], identities: [] }]);
+      if (p === "/api/users") return json([{ id: "m", name: "小夏", status: "active", role: "member", canEditMemberships: true, identities: [], spaces: [
+        { space: "personal-project", name: "项目组", kind: "project", role: "reader" },
+        { space: "mine", name: "个人资料", kind: "personal", role: "manager" },
+        { space: "b", name: "项目 B", kind: "project", role: "reader" },
+      ] }]);
       if (p === "/api/members/m/capabilities") return json({ preset: "member", overrides: [], effective: {} });
       if (p === "/api/credentials/all" || p === "/api/agent-accounts" || p === "/api/remote") return route.fulfill({ status: 403, json: {} });
       if (p === "/api/events") return route.abort();
@@ -227,6 +231,21 @@ describe.skipIf(!existsSync(executable))("team access in the web app with interc
     expect(calls.slice(before).some(c => /auth\/providers|credentials|agent-accounts|\/api\/settings$|\/members\/assist/.test(c))).toBe(false);
     await page.getByRole("button", { name: "展开", exact: true }).last().click();
     expect(await page.locator(".roles button").count()).toBe(0);
+    await done();
+  });
+
+  it("uses the actual space type and current management scope for member changes", async () => {
+    const { page, done } = await open("/settings?tab=members", { caps: ["settings.members"], manages: ["personal-project", "mine"] });
+    await page.locator("#member-m .person-row").click();
+    const row = page.locator("#member-m");
+    expect(await row.getByLabel("项目组里的角色").count()).toBe(1);
+    expect(await row.getByLabel("个人资料里的角色").count()).toBe(0);
+    expect(await row.getByLabel("移出 个人资料").count()).toBe(0);
+    expect(await row.getByLabel("移出 项目 B").count()).toBe(0);
+    expect(await row.getByTitle("改 小夏 的邮箱").count()).toBe(0);
+    const removed = page.waitForRequest("**/api/users/m/spaces");
+    await row.getByLabel("移出 项目组").click();
+    expect((await removed).postDataJSON()).toEqual({ space: "personal-project", role: null });
     await done();
   });
 

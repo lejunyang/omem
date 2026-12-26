@@ -1,6 +1,6 @@
 import { seqMap } from "../../core/seq.ts";
 import { maybeSendCredentialOnboarding } from "../agent/credentials/credentials.ts";
-import { ownerOnlyMemberGrants, requireDelegableChanges, requireMemberSpaceGrant } from "./member-management.ts";
+import { mayManageMember, ownerOnlyMemberGrants, requireDelegableChanges, requireMemberSpaceGrant } from "./member-management.ts";
 import { capabilityAccess, capabilityCatalog, ASSIST_CAPABILITIES, assistKey, capabilityLabel, declaredCapability, isCapability, memberCapabilities, type Capability, type Override } from "./capabilities.ts";
 import { setAssist } from "./member-assist.ts";
 import { consumeProbeTicket } from "./login/cloud-probe-ticket.ts";
@@ -529,7 +529,8 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
     if (id === OWNER) throw new HttpError(400, "本人的账号不用这样设置");
   };
   server.get("/api/users", async (req) => {
-    const visible = await accessibleSpaces(app, who(req));
+    const actor = who(req);
+    const visible = await accessibleSpaces(app, actor);
     const members = await all<{ space_id: string; user_id: string; role: string }>(app.db, "select space_id, user_id, role from space_members");
     return (await seqMap((await listUsers(app))
       .filter((u) => u.kind === "person"), async (u) => ({
@@ -539,7 +540,11 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
         createdAt: u.createdAt,
         lastSeenAt: await lastSeen(app, u.id),
         identities: (await identitiesOf(app, u.id)).map(identityView),
-        spaces: await seqMap(members.filter((m) => m.user_id === u.id && (!visible || visible.includes(m.space_id))), async (m) => ({ space: m.space_id, name: (await findSpace(app, m.space_id))?.name ?? m.space_id, role: m.role })),
+        canEditMemberships: mayManageMember(actor, u),
+        spaces: await seqMap(members.filter((m) => m.user_id === u.id && (!visible || visible.includes(m.space_id))), async (m) => {
+          const space = await findSpace(app, m.space_id);
+          return { space: m.space_id, name: space?.name ?? m.space_id, kind: space?.kind, role: m.role };
+        }),
       })))
       .sort((a, b) => Number(b.status === "pending") - Number(a.status === "pending"));
   });

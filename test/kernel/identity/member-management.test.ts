@@ -66,6 +66,21 @@ describe.each(actors)("成员管理 · %s", actor => {
   });
 });
 
+it("成员列表给出实际空间类型和管理对象的范围", async () => {
+  const project = await createSpace(app, { id: "personal-project", name: "项目 A", kind: "project" });
+  await addMember(app, project.id, "other", "reader");
+  const roster = async (actor: string) => (await request(actor, "GET", "/api/users")).json<{ id: string; canEditMemberships: boolean; spaces: object[] }[]>();
+  const owner = await roster("owner");
+  const other = owner.find(u => u.id === "other")!;
+  expect(other.spaces).toContainEqual(expect.objectContaining({ space: project.id, kind: "project" }));
+  expect(other.spaces).toContainEqual(expect.objectContaining({ space: "personal-other", kind: "personal" }));
+  expect(owner.find(u => u.id === "admin")!.canEditMemberships).toBe(true);
+  const admin = await roster("admin");
+  expect(admin.find(u => u.id === "admin")!.canEditMemberships).toBe(false);
+  expect(admin.find(u => u.id === "other")!.canEditMemberships).toBe(true);
+  expect(JSON.stringify((await roster("delegate")).find(u => u.id === "other")!.spaces)).not.toContain(project.id);
+});
+
 it("无效的全局角色不会留下预建账号或个人空间，修正后可以重试", async () => {
   const account = { name: "小林", email: "lin@example.test" };
   for (const role of ["owner", "reader", "missing"]) {
