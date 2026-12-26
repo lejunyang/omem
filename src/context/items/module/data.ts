@@ -1,4 +1,4 @@
-// 事项模块的运行和定时。名字、cron 和标签照核心原样：之前存下的运行和改过的定时接着由本模块处理。
+// 事项模块的运行和定时。名字和 cron 沿用核心的设置：之前存下的运行和改过的定时接着由本模块处理。
 import { dbAfter } from "../../../kernel/db/turn.ts";
 import type { App } from "../../../core/app.ts";
 import type { ModuleManifest } from "../../../kernel/modules/manifest.ts";
@@ -7,7 +7,7 @@ const periodic = () => import("../../../kernel/agent/jobs/periodic.ts");
 
 const schedules: ModuleManifest["schedules"] = [
   {
-    id: "item-digest", kind: "item-digest", cron: "30 9 * * *", enabled: true, label: "事项清点：每天一张卡片，列出自动收尾的和明天过期的，可逐条保留或恢复（没有变化时不发；开着“今天”时你的这部分进那张卡，不单独发）",
+    id: "item-digest", kind: "item-digest", cron: "30 9 * * *", enabled: true, label: "事项清点：汇总自动收尾的事项和工作线。开着“今天”时，你的清点合到那张卡里。",
     run(app: App) {
       void periodic().then(m => dbAfter(() => m.itemDigestDue(app))).catch(async (e) => dbAfter(async () => {
         const { recordIncident } = await import("../../../kernel/base/diagnostics/incidents.ts");
