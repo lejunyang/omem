@@ -55,9 +55,9 @@ export async function startMysql(tools: MysqlTools) {
     }
     children.delete(server);
     unlinkSync(join(dir, "starting.pid"));
-    function mysql(sql: string, force = false) {
+    function mysql(sql: string, force = false, info = false) {
       const result = spawnSync(tools.mysql, [...client, "--batch", "--raw", "--skip-column-names", "--default-character-set=utf8mb4",
-        ...(force ? ["--force"] : []), "omem"], { input: session + sql, encoding: "utf8", windowsHide: true, maxBuffer: 64 << 20 });
+        ...(info ? ["-vv"] : []), ...(force ? ["--force"] : []), "omem"], { input: session + sql, encoding: "utf8", windowsHide: true, maxBuffer: 64 << 20 });
       if (result.error) throw result.error;
       if (result.status !== 0) throw new Error(result.stderr);
       return { stdout: result.stdout.replaceAll("\r\n", "\n"), stderr: result.stderr };

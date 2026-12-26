@@ -2,23 +2,37 @@ import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
-import { sqliteTestApp } from "../../../helpers.ts";
-import { all, dbTurn, exec, type Db } from "../../../../src/core/db.ts";
+import type { Db } from "../../../../src/core/db.ts";
 import { encodeValue, type ValueRow } from "../../../../src/kernel/db/sql-values.ts";
 import { sqliteErrorKind } from "../../../../src/kernel/db/sql-record.ts";
 import { findMysql, withMysql, type startMysql } from "../../../../scripts/sql-mysql-check.ts";
-import { inspectSchema, quoteName as q, type CheckSchema, type CheckTable } from "../../../../scripts/sql-schema.ts";
-import { affectedTables, syncDefaultColumns } from "../../../../scripts/sql-pg-diff.ts";
+import type { CheckSchema, CheckTable } from "../../../../scripts/sql-schema.ts";
 import { derivedIdentityRows, triggerValueComparison } from "../../../../scripts/sql-pg-trigger-values.ts";
 import { triggerCases } from "../../../fixtures/sql-pg-triggers.fixture.ts";
 import { tokenize, word } from "../../../../src/kernel/db/sql-dialect/lexer.ts";
 
-import { checkStatic, readCases } from "./translation.ts";
+import { translate } from "../../../../src/kernel/db/sql-dialect/index.ts";
+import { checkStatic, readCases, runtime, writeCases } from "./translation.ts";
+
+const { sqliteTestApp, all, dbTurn, exec, inspectSchema, quoteName: q } = runtime;
+const { affectedTables, syncDefaultColumns } = await runtime.pgDiff;
 
 type Client = Awaited<ReturnType<typeof startMysql>>["mysql"];
 const tools = findMysql();
 const skip = tools ? "" : "跳过，PATH 和 OMEM_MYSQL_BIN 中没找到 mysqld、mysql、mysqladmin";
 const read = (file: string) => readFileSync("schema/mysql/" + file, "utf8");
+
+it("MySQL 翻译按步骤重排参数，拒绝虚表和没有安全译法的写入",()=>{
+  const t=translate("update kv set value=?1 where key=?2 returning key,value","mysql");
+  expect(t.mysql?.write?.before?.slots).toEqual([2]);
+  expect(t.mysql?.slots).toEqual([1,"keys"]);
+  expect(t.mysql?.write?.after?.slots).toEqual(["keys"]);
+  expect(t.mysql?.write?.changes).toBe("locked");
+  for(const sql of ["select rowid from chunks_fts","select * from vec_chunks",
+    "update kv set key=value,value=key","select json_extract(?, '$.a', '$.b')",
+    "insert into kv values('a','b') on conflict do update set value='c'"])
+    expect(translate(sql,"mysql").unsupported,sql).not.toEqual([]);
+});
 
 it("MySQL 基线与迁移后空库逐字节一致", async () => {
   await promisify(execFile)(process.execPath, ["scripts/sql-mysql-schema.ts", "--check"]);
@@ -45,6 +59,7 @@ it.skipIf(!tools)(`MySQL 空库、条件唯一键和全部 SQLite 触发器${ski
       checkCatalogue(mysql, schema);
       checkUnique(mysql, schema);
       await compareTriggers(mysql, db, schema);
+      await writeCases(mysql,db);
     });
   } finally { db.close(); }
   expect(existsSync(dir)).toBe(false);

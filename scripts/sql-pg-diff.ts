@@ -2,8 +2,8 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, copyFileSy
 import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { spawn } from "node:child_process";
-import { createHash } from 'node:crypto';
+import { sqlFingerprint, DEFAULT_TESTS, runTests, bindParameters, deterministicOrder, readQuery, redactReportPaths } from "./sql-diff-common.ts";
+export { bindParameters, deterministicOrder, readQuery, redactReportPaths } from "./sql-diff-common.ts";
 import knownDifferences from './sql-pg-known.json' with {type:'json'};
 const knownCases:Array<{hash:string;mode:string;columns:string[];excludedTables:string[];evidence:string[];why:string}>=knownDifferences.cases;
 import { all, one, run, exec, iterate, openDb, openSqliteFile, sqliteFunction, type SqlParams, type Db } from "../src/core/db.ts";
@@ -46,49 +46,11 @@ export function pgLiteral(value: SqlValue): string {
   // Explicit escape strings also protect newlines/backslashes and psql command boundaries.
   return "E'" + value.replaceAll("\\","\\\\").replaceAll("'","''").replaceAll("\r","\\r").replaceAll("\n","\\n") + "'";
 }
-export function bindParameters(translation: Translation, params: SqlInvocation["params"]): SqlValue[] {
-  const named = params[0] !== null && typeof params[0] === "object" && "named" in params[0] ? params[0].named : undefined;
-  const positional = named ? params.slice(1) : params;
-  return translation.parameters.map(p => {
-    const namedSlots = new Set(translation.parameters.filter(p=>p.name).map(p=>p.sqlite));
-    const index = p.sqlite - 1 - (named ? [...namedSlots].filter(slot=>slot<p.sqlite).length : 0);
-    const value = p.name && named ? Object.hasOwn(named,p.name) ? named[p.name] : named[p.name.slice(1)] : positional[index] as SqlValue;
-    if (value === undefined) throw new Error(`未绑定参数槽位 ${p.sqlite}`);
-    if (p.encoding === "json") {
-      if(value!==null&&typeof value==='object'&&'bigint' in value)return value.bigint;
-      if(value!==null&&typeof value==='object'&&'real' in value)return value.real==='-Infinity'?'-9e999':'9e999';
-      return JSON.stringify(decodeValue(value));
-    }
-    return value;
-  });
-}
 /** CSV NULL is unquoted; every non-NULL field is quoted, including empty strings. */
 export function csvValue(value: unknown): string {
   if (value === null) return "\\N";
   const text = ArrayBuffer.isView(value) ? "\\x"+Buffer.from(value.buffer,value.byteOffset,value.byteLength).toString("hex") : String(value);
   return '"'+text.replaceAll('"','""')+'"';
-}
-export function readQuery(sql: string): boolean {
-  const code = tokenize(sql).tokens.filter(isCode);
-  return ["select","with"].includes(word(code[0])) && !code.some(t=>["insert","update","delete","create","pragma","attach"].includes(word(t))) && !code.slice(0,-1).some(t=>t.text === ";");
-}
-/** Compare order only if all top-level keys are projected and unique in the actual result. */
-export function deterministicOrder(sql: string, rows: ValueRow[]): boolean {
-  const code = tokenize(sql).tokens.filter(isCode); let depth=0, order=-1;
-  code.forEach((t,n)=>{ if(t.text==="(")depth++;else if(t.text===")")depth--;else if(!depth&&word(t)==="order"&&word(code[n+1])==="by")order=n+2; });
-  if(order<0) return false;
-  const keys: string[]=[];
-  for(let n=order;n<code.length && !["limit","offset"].includes(word(code[n]));n++) {
-    const t=code[n]; if(t.text==="," || ["asc","desc","nulls","first","last"].includes(word(t)))continue;
-    if(t.kind!=="identifier"&&t.kind!=="quoted"&&t.kind!=="number")return false;
-    if(code[n+1]?.text===".")n+=2;
-    const key=t.kind==="number" ? Object.keys(rows[0]??{})[Number(t.text)-1] : identifier(code[n]);
-    if(!key || rows.some(r=>!Object.hasOwn(r,key)))return false; keys.push(key);
-  }
-  if(!keys.length)return false;
-  const seen=new Set<string>();
-  for(const row of rows){const key=JSON.stringify(keys.map(k=>row[k]));if(seen.has(key))return false;seen.add(key);}
-  return true;
 }
 export function derivedTables(schema: CheckSchema): Set<string> {
   const names=new Set(schema.tables.filter(t=>t.virtual).map(t=>t.name));
@@ -248,7 +210,7 @@ export function diffDecision(result:DiffResult):{kind:string;cause:string;action
 /** Only audited SQL fingerprints get a relaxed semantic comparison. Raw result
  * digests/previews remain unchanged and the outcome has its own category. */
 export function knownDifference(sql:string,expected:ValueRow[],actual:ValueRow[]):string|undefined {
-  const hash=createHash('sha256').update(tokenize(sql).tokens.map(t=>t.kind==='space'?' ':t.text).join('').trim()).digest('hex');
+  const hash=sqlFingerprint(sql);
   const known=knownCases.find(c=>c.hash===hash);
   if(!known)return;
   if(known.mode==='catalogue')return compareRows(expected.filter(r=>!known.excludedTables.includes(String(r.name))),actual,false)==='same'?known.why:undefined;
@@ -281,10 +243,6 @@ function exampleRows(left: ReturnType<typeof summarizeRows>|undefined, right: Re
   const changed=[...keys].filter(key=>JSON.stringify(a.map(r=>r[key]))!==JSON.stringify(b.map(r=>r[key])));
   const compact=(rows:ValueRow[],count:number)=>({rowCount:count,rows:rows.map(row=>Object.fromEntries(changed.filter(k=>Object.hasOwn(row,k)).map(k=>[k,row[k]]))),missing:changed.filter(k=>!rows.some(r=>Object.hasOwn(r,k)))});
   return {sqlite:compact(a,left?.rows??0),postgres:compact(b,right?.rows??0)};
-}
-export function redactReportPaths(value: string): string {
-  return value.replace(/(?<![A-Za-z0-9/])(?:[A-Za-z]:[\\/]|\/(?:tmp|home|Users|data\d+|private\/tmp|var\/tmp)\/)[^\s'"`<>|;:,)}\]]+/g,"<测试路径>")
-    .replace(/(?<![A-Za-z0-9/])(?:\/[A-Za-z0-9_.-]+){3,}/g,"<测试路径>");
 }
 function reportReason(value: string): string {
   return redactReportPaths(value).replace(/\r\n|\r|\n/g,"<br>").replaceAll("|","\\|");
@@ -556,22 +514,6 @@ export function redactDiffResults<T extends DiffResult>(results:T[]):T[] {
     if(value!==null&&typeof value==='object'&&!Array.isArray(value))return Object.fromEntries(Object.entries(value).map(([k,v])=>[redactReportPaths(k),v]));
     return typeof value==='string'?redactReportPaths(value):value;
   }));
-}
-const DEFAULT_TESTS=["test/context/wiki/miss-scout.test.ts","test/context/items/pending.test.ts","test/loops/rules/rules.test.ts","test/kernel/db/postgres/sql-pg-diff-cases.test.ts"];
-async function runTests(root:string, directory:string, tests:string[]) {
-  const config=join(directory,"vitest.config.mts"),testTmp=join(directory,"test-tmp");mkdirSync(testTmp,{mode:0o700});
-  const url=(p:string)=>pathToFileURL(join(root,p)).href;
-  writeFileSync(config,`import base from '${url('vitest.config.ts')}';export default {...base,root:${JSON.stringify(root)},test:{...base.test,setupFiles:[${JSON.stringify(join(root,'test/setup.ts'))},${JSON.stringify(join(root,'scripts/sql-pg-diff-capture.ts'))}]}};`);
-  const child=spawn(process.execPath,[join(root,"node_modules/vitest/vitest.mjs"),"run",...tests,"--config",config,"--maxWorkers=2"],{cwd:root,env:{...process.env,TMPDIR:testTmp,TMP:testTmp,TEMP:testTmp,OMEM_SQL_RECORD:join(directory,"sql.jsonl"),OMEM_SQL_RECORD_RESULTS:join(directory,"results.jsonl"),OMEM_SQL_DIFF_SNAPSHOTS:join(directory,"snapshots")},stdio:["ignore","pipe","pipe"]});
-  child.stdout.on("data",data=>process.stdout.write(redactReportPaths(String(data))));
-  child.stderr.on("data",data=>process.stderr.write(redactReportPaths(String(data))));
-  const signals=['SIGINT','SIGTERM','SIGHUP'] as const;
-  let interrupted=false;
-  const stop=()=>{interrupted=true;child.kill('SIGTERM');};
-  signals.forEach(signal=>process.on(signal,stop));
-  try {
-    await new Promise<void>((resolveDone,reject)=>{child.on("error",reject);child.on("close",code=>code||interrupted ? reject(new Error(interrupted?'录制测试被中断':`录制测试退出 ${code}`)) : resolveDone());});
-  }finally{signals.forEach(signal=>process.off(signal,stop));}
 }
 export async function diffSnapshots(pg:PgInstance, schema:CheckSchema, manifests:Array<{snapshot:string;calls:SqlInvocation[]}>, directory:string):Promise<DiffResult[]> {
   const results:DiffResult[]=[];const skipped=excludedTables(schema);

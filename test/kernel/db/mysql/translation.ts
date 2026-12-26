@@ -1,18 +1,28 @@
 import { expect } from "vitest";
-import { all, type Db } from "../../../../src/core/db.ts";
+import { summarizeRows, type ValueRow } from "../../../../src/kernel/db/sql-values.ts";
+import type { SqlInvocation } from "../../../../src/kernel/db/sql-record.ts";
+import { createRequire } from "node:module";
+import type { Db } from "../../../../src/core/db.ts";
 import { translate } from "../../../../src/kernel/db/sql-dialect/index.ts";
 import { nameSql } from "../../../../src/kernel/db/sql-dialect/expressions.ts";
-import { inspectSqlPlans, tables, tableNames } from "../../../../scripts/sql-plan-guard.ts";
-import { SQLITE_FILE_MODULES, type SqlEntry } from "../../../../scripts/sql-inventory.ts";
-import { bindMysql, mysqlRows, readMysqlRow } from "../../../../scripts/sql-mysql-diff.ts";
+import type { SqlEntry } from "../../../../scripts/sql-inventory.ts";
+
 import type { startMysql } from "../../../../scripts/sql-mysql-check.ts";
 import type { CheckSchema } from "../../../../scripts/sql-schema.ts";
 
+export const runtime = createRequire(import.meta.url)("./runtime.ts") as typeof import("./runtime.ts");
+const { all, run, dbTurn, SQLITE_FILE_MODULES } = runtime;
+const { inspectSqlPlans, tables, tableNames } = await runtime.plans;
+const { bindMysql, mysqlRows, readMysqlRow, replayCalls } = await runtime.mysqlDiff;
+
 type Client = Awaited<ReturnType<typeof startMysql>>["mysql"];
 
-export function scope(e:SqlEntry) {
+function scope(e:SqlEntry) {
   if (!e.static) return "动态";
-  if (SQLITE_FILE_MODULES.some(m=>m.file===e.file)) return "SQLite 文件";
+  if (SQLITE_FILE_MODULES.some(m=>m.file===e.file)) {
+    const dml=["select","insert","update","delete"].includes(e.kind) || /^(begin|commit|rollback)$/i.test(e.sql);
+    if(!dml || /\b(?:pull_entry_\w+|connections|dbstat|pull_source_keys)\b|\b(?:from|join|into|update)\s+(?:r|main|entry_pull|src)\./i.test(e.sql)) return "SQLite 文件";
+  }
   if (e.origin==="migration" || e.file==="src/core/db.ts" && e.function==="openDb") return "历史迁移";
   if (e.file.includes("search/postgres/") || /json_array_elements_text\(/.test(e.sql)) return "PostgreSQL 检索";
   if (e.file.includes("sql-driver/") && !/^(begin|commit|rollback)$/i.test(e.sql) || e.file.endsWith("threads-worker.ts") && e.kind==="pragma") return "驱动专用";
@@ -20,12 +30,19 @@ export function scope(e:SqlEntry) {
 }
 
 export async function checkStatic(mysql:Client,schema:CheckSchema,entries:SqlEntry[]) {
+  const excluded:Record<string,number>={"SQLite 文件":89,"历史迁移":38,"PostgreSQL 检索":16,"驱动专用":12,"拼接片段":45};
+  for(const e of entries) {
+    const reason=scope(e);
+    if(e.static && reason) excluded[reason]--;
+  }
+  expect(Object.values(excluded).every(n=>n>=0),JSON.stringify(excluded)).toBe(true);
   const selected=entries.filter(e=>!scope(e));
-  const list=selected.filter(e=>!["insert","update","delete"].includes(e.kind)).flatMap(e=>{
-    const t=translate(e.sql,"mysql");
+  const list=selected.flatMap(e=>{
+    const t=translate(e.sql,"mysql",{tables:[{name:"omem_module_versions",columns:["module","version","updated_at"],primaryKey:["module"],uniqueKeys:[["module"]]}]});
     expect(t.unsupported,e.file+":"+e.line).toEqual([]);
     if (/^start transaction$/i.test(t.sql)) { mysql(t.sql+"; rollback;"); return []; }
-    return [{sql:t.sql,e}];
+    const w=t.mysql!.write;
+    return [w?.before?.sql,w?.setup,t.sql,w?.cleanup,w?.after?.sql].flatMap(sql=>sql?[{sql,e}]:[]);
   });
   // 模块版本表由安装器在业务表之外维护。
   mysql("create table omem_module_versions(module varchar(191) primary key,version bigint not null,updated_at longtext not null)");
@@ -37,10 +54,12 @@ export async function checkStatic(mysql:Client,schema:CheckSchema,entries:SqlEnt
 
 // SQLite 条件索引在 MySQL 上覆盖全部行。范围很宽或外表只有几百行时，优化器会改用扫描。
 const exceptions=new Set([
-  "knowledgeOrigin","speakersFrom","capturedChats","pruneSearchLog","embedPending","resolveSourceUris",
-  "workFileHeld","writtenPages","idlePages","ownerSenderId","workFacts","workFactsChanged","peopleDue",
-  "policyUsage","readSandboxAssets","busyDelegations","ownerMessages","readerChatSources","toolLatency",
-  "publicWork","focusedHistory","queueTimedOwnerReconcile","visibleCopies",
+  "sources#knowledgeOrigin","sources#resolveSourceUris","sources#workFileHeld","sources#readerChatSources","sources#visibleCopies",
+  "lark_messages#speakersFrom","lark_messages#capturedChats","lark_messages#ownerSenderId","lark_messages#ownerMessages",
+  "lark_messages#workFacts","lark_messages#workFactsChanged","lark_messages#peopleDue",
+  "search_log#pruneSearchLog","search_log#writtenPages","search_log#idlePages","chunks#embedPending",
+  "run_events#policyUsage","run_events#toolLatency","run_artifacts#readSandboxAssets",
+  "runs#busyDelegations","runs#publicWork","runs#collectProducts","runs#backfillCodeFollow",
 ]);
 
 async function checkPlans(mysql:Client,schema:CheckSchema,selected:SqlEntry[]) {
@@ -76,9 +95,9 @@ async function checkPlans(mysql:Client,schema:CheckSchema,selected:SqlEntry[]) {
     if (line.startsWith("@")) {at=Number(line.slice(1));continue;}
     const [, ,alias,,access]=line.split("\t");
     const {e,aliases,names}=cases[at];
-    if (access==="ALL" && aliases.has(alias)) scans.push(`${names.get(alias)} ${e.file}#${e.function}`);
+    if (access==="ALL" && aliases.has(alias)) scans.push(`${names.get(alias)}#${e.function}`);
   }
-  expect(scans.filter(name=>!exceptions.has(name.split("#").at(-1)!))).toEqual([]);
+  expect(scans.filter(name=>!exceptions.has(name))).toEqual([]);
 }
 
 export async function readCases(mysql:Client,db:Db) {
@@ -88,15 +107,25 @@ export async function readCases(mysql:Client,db:Db) {
     ["select length('甲a') n,substr('abc',0,2) a,substr('abc',-1,1) b,substr('abc',3,-2) c,instr('甲a','a') i,'x'||null v"],
     ["select max(2,null) a,min(1,2) b,5/2 c,round(2.5) d,iif(1,'a','b') e,total(null) f,sum(null) g"],
     ["select strftime('%Y-%m-%dT%H:%M:%fZ',1.321,'unixepoch') at,unixepoch('1970-01-02') s,julianday('1970-01-01') j,date('1970-01-01','+1 day') d,datetime('1970-01-01') dt"],
+    ["select 'abc'=0 a,1='1' b, 'abc'>1 c, 2 < '0' d"],
+    ["select json_extract(?,'$.x')=? a,json_extract(?,'$.x')=? b",'{"x":true}',1,'{"x":false}',0],
+    ["select value from json_each(?) j where j.value=0",'[0,"0",false,"a"]'],
     ["select null is 0 a,null is not 1 b,1 is distinct from null c,(1,2)<(1,3) d"],
     ["with t(n) as (select 1 union all select 2) select count(*) filter(where n=1) c,group_concat(n,'|' order by n desc) g from t"],
     ["with t(n) as (select null union all select 1) select n from t order by n nulls last limit -1"],
     ["with recursive tree(x) as (values('a') union all select x||'b' from tree where length(x)<4) select x from tree"],
+    ["select 'Ab' collate nocase='ab' a,'É' collate nocase='é' b"],
+    ["select sum(n) filter(where n=2) s from (select 1 n union all select 2) t"],
     ["select key,value,type,atom,fullkey from json_each(?) order by key",'[1,"1",true,false,null,{"a":1}]'],
     ["select key,value,type,atom,fullkey from json_each(?) order by key",'{"a":1,"b":false}'],
+    ["select (select json_extract(d,'$.n') from (select ? d) x) n",'{"n":7}'],
     ["select json_extract(?,'$.a') a,json_extract(?,'$.b') b,json_extract(?,'$.c') c",'{"a":true}','{"b":null}','{"c":[1,2]}'],
     ["select json_extract(?,'$.x')=? a,json_extract(?,'$.x')=? b,json_extract(?,'$.x')>0 c",'{"x":1}',1,'{"x":"1"}',1,'{"x":"0"}'],
+    ["select json_array(json_extract(?,'$.a'),json_extract(?,'$.b'),json_extract(?,'$.c')) a",'{"a":true}','{"b":2}','{"c":[1]}'],
+    ["select json_extract(?,'$.a')=? ok",JSON.stringify({a:"a".repeat(192)}),"a".repeat(191)+"b"],
+    ["select value from json_each(?) where json_extract(value,'$.flag')",'[{"flag":true},{"flag":false},{"flag":"1x"},{"flag":"abc"}]'],
     ["select json_group_array(json_extract(value,'$.n')) a from json_each(?)",'[{"n":true},{"n":"1"},{"n":2}]'],
+    ["pragma table_info(profile_facts)"],
     ["select name from sqlite_master where type='table' and name='kv'"],
   ];
   for (const [sql,...params] of cases) {
@@ -106,4 +135,53 @@ export async function readCases(mysql:Client,db:Db) {
     expect(stderr,sql).toBe("");
     expect(stdout.trim().split("\n").filter(Boolean).map(line=>readMysqlRow(t,line)),sql).toEqual(await all(db,sql,...params));
   }
+}
+
+export async function writeCases(mysql:Client,db:Db) {
+  const statements=[
+    "insert into kv(key,value) values('m2:a','0') returning key,value",
+    "update kv set value='0' where key='m2:a'",
+    "select key=0 a,0=key b,key is 0 c,value is 0 d from kv where key='m2:a'",
+    "insert or ignore into kv(key,value) values('m2:a','2')",
+    "insert or ignore into kv(key,value) values('m2:null',null)",
+    "insert into kv(key,value) values('m2:a','0') on conflict(key) do update set value=excluded.value",
+    "insert into kv(key,value) values('m2:a','1') on conflict(key) do update set value=excluded.value where value='2' returning key,value",
+    "insert into kv(key,value) values('m2:a','1') on conflict(key) do update set value=excluded.value where value='0' returning key,value",
+    "insert into kv(key,value) values('m2:a','2') on conflict(key) do nothing returning key",
+    "insert or replace into kv(key,value) values('m2:b','2')",
+    "replace into kv(key,value) values('m2:b','3')",
+    "insert or replace into kv(key,value) select 'm2:b','4' where exists(select 1 from kv where key='missing')",
+    "update kv set value=value||'!' where rowid in (select rowid from kv where key like 'm2:%' order by key limit 1)",
+    "update kv set value=k.value from (select value from kv where key='m2:b') k where kv.key='m2:a'",
+    "update kv set value=value||'x' where key like 'm2:%' returning key,value",
+    "delete from kv where key='m2:b' returning key,value",
+    "with ids as (select key from kv where key='m2:a') delete from kv where key in (select key from ids)",
+    "insert into req_links(id,from_id,to_id,kind,note,created_at) values('a','a','b','old','note','0')",
+    "insert into req_links(id,from_id,to_id,kind,note,created_at) values('b','a','b','new','next','1') on conflict(from_id,to_id) do update set kind=excluded.kind,note=kind returning id,kind,note",
+    "update req_links set kind='last',note=kind where id='a' returning kind,note",
+    "delete from req_links where id='a'",
+    "insert into spaces(id,name,created_at,updated_at) values('m2','项目 A','0','0')",
+    "insert into sources(id,space_id,kind,uri,title,hash,text,captured_at,updated_at) values('s','m2','doc','a','a','h','a','0','0')",
+    "insert into chunks(id,source_id,space_id,ord,kind,line_start,line_end,text,embedding) values(7,'s','m2',0,'doc',1,1,'a',x'01')",
+    "select ord='abc' a,ord is 'abc' b,ord is not 'abc' c from chunks where id=7",
+    "update chunks set embedding=embedding where id=7",
+    "update chunks set title=title where id=7",
+    "select count(*) n from vector_log where chunk_id=7",
+  ];
+  const calls:SqlInvocation[]=[];
+  await dbTurn(async()=>{
+    for(const sql of statements) {
+      const read=sql.includes(" returning ") || sql.startsWith("select ");
+      const result=read ? summarizeRows(await all<ValueRow>(db,sql)) : {changes:Number((await run(db,sql)).changes)};
+      calls.push({sql,result,entry:read?"all":"run",method:read?"all":"run",kind:"call",params:[],frames:[],database:"test"});
+    }
+  });
+  expect(replayCalls(mysql,"begin;",calls).filter(r=>r.reason!=="same")).toEqual([]);
+  const wrong=translate("insert into req_links(id,from_id,to_id,created_at) values('b','x','y','1') on conflict(id) do update set note='wrong'","mysql");
+  const {stdout,stderr}=mysql("begin; insert into req_links(id,from_id,to_id,created_at) values('a','x','y','0');"+wrong.sql+";select id,note from req_links;rollback;",true);
+  expect(stderr).toMatch(/ERROR 3141/);
+  expect(stdout).toBe("a\t\n");
+  const foreign=translate("insert or ignore into source_viewers(source_id,user_id,at) values('missing','a','0')","mysql");
+  expect(foreign.mysql!.write!.ignore).not.toContain(1452);
+  expect(()=>mysql(foreign.sql)).toThrow(/1452/);
 }

@@ -5,7 +5,7 @@ import {
   baselineFiles, columnCatalogue, foreignKeys, freshSchema, inspectSchema, moduleVersions,
   quoteName as q, type CheckTable,
 } from "./sql-schema.ts";
-import { generateTriggers } from "./sql-mysql-triggers.ts";
+import { generateTriggers, updateEvents } from "./sql-mysql-triggers.ts";
 
 import { jsonIndexValue } from "../src/kernel/db/sql-dialect/mysql/json.ts";
 const root = resolve(import.meta.dirname, "..");
@@ -214,7 +214,10 @@ async function generate() {
     for (const fk of table.foreignKeys) if (fk.table !== table.name) add(tables.get(fk.table)!);
     const { sql, metadata } = createTable(table, fks.filter(f => f.table === table.name).map(f => f.clause), tables);
     statements.push(sql);
-    extra.set(table.name, metadata);
+    const updateOf = Object.fromEntries(schema.deferred.filter(t=>t.table===table.name && updateEvents.has(t.name))
+      .map(t=>[t.name,/after update of (.+?) on /i.exec(t.sql)![1].split(/,\s*/)]));
+    const defaults = Object.fromEntries(table.columnInfo.filter(c=>c.dflt_value!==null).map(c=>[c.name,c.dflt_value]));
+    extra.set(table.name, {...metadata,...(Object.keys(updateOf).length ? {updateOf} : {}),...(Object.keys(defaults).length ? {defaults} : {})});
   }
   for (const table of tables.values()) add(table);
   // 版本裁剪通过父键级联删除，避免在触发器里直接写 mock_set_revisions。

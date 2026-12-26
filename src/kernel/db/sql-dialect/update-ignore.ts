@@ -3,13 +3,13 @@ import type { TableShape } from './index.ts';
 
 /** Reference retargeting changes one column to one bound value. Rows that would
  * violate a unique key stay where they are; foreign-key failures still fail. */
-export function updateIgnore(sql: string, tables: TableShape[]): { sql: string; error?: string } {
+export function updateIgnore(sql: string, tables: TableShape[], dialect: "postgres" | "mysql" = "postgres"): { sql: string; error?: string } {
   const tokens = tokenize(sql, 'postgres').tokens.filter(isCode);
   if (word(tokens[0]) !== 'update' || word(tokens[1]) !== 'or' || word(tokens[2]) !== 'ignore') return { sql };
   const table = tables.find(t => t.name === identifier(tokens[3]));
   if (!table || word(tokens[4]) !== 'set' || tokens[6]?.text !== '=' || tokens[7]?.kind !== 'parameter' || word(tokens[8]) !== 'where')
     return { sql, error: 'UPDATE OR IGNORE 仅覆盖单列参数重定向，其他写法需逐项契约' };
-  const column = identifier(tokens[5]), value = `(${tokens[7].text})::${table.columnTypes?.[identifier(tokens[5])] ?? 'text'}`;
+  const column = identifier(tokens[5]), value = dialect === "mysql" ? tokens[7].text : `(${tokens[7].text})::${table.columnTypes?.[identifier(tokens[5])] ?? 'text'}`;
   const quote = (s: string) => '"' + s.replaceAll('"', '""') + '"';
   const current = (c: string) => quote(table.name) + '.' + quote(c);
   const keys = [table.primaryKey, ...table.uniqueKeys].filter(k => k.includes(column));

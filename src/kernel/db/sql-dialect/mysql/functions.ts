@@ -1,5 +1,5 @@
 import { type Part, decode, lit } from "../expressions.ts";
-import { jsonType } from "./json.ts";
+import { native, jsonType } from "./json.ts";
 
 export function fold(sql: string) {
   // LOWER 和不分大小写的排序规则都会折叠非 ASCII 字符。
@@ -12,7 +12,7 @@ function time(fn: string, args: string[], parts: Part[][]) {
   const x = args[at];
   let date = !x || x === "'now'" ? "utc_timestamp(3)" : args[at + 1] === "'unixepoch'"
     ? `timestampadd(microsecond,round((${x})*1000)*1000,'1970-01-01 00:00:00.000')`
-    : `cast(trim(trailing 'Z' from ${x}) as datetime(3))`;
+    : `cast(trim(trailing 'Z' from ${x}) as ${native.datetime}(3))`;
   for (const modifier of args.slice(at+1)) {
     if (modifier === "'unixepoch'") continue;
     const unit = / (days?|hours?|minutes?|seconds?)'$/i.exec(modifier)?.[1];
@@ -34,7 +34,8 @@ export function builtin(fn: string, a: string[], parts: Part[][]): string | unde
   const [x,y,z] = a;
   switch (fn) {
     case "datetime": case "date": case "strftime": case "unixepoch": case "julianday": return time(fn,a,parts);
-    case "char": return `char(${a} using utf8mb4)`;
+    case "char": return `${native.char}(${a} using utf8mb4)`;
+    case "rtrim": case "ltrim": return y ? `trim(${fn==="rtrim"?"trailing":"leading"} ${y} from ${x})` : undefined;
     case "iif": return `if(${a})`;
     case "total": return `coalesce(sum(${x})+0e0,0e0)`;
     case "max": case "min": return a.length > 1 ? `${fn === "max" ? "greatest" : "least"}(${a})` : undefined;
@@ -51,18 +52,18 @@ export function builtin(fn: string, a: string[], parts: Part[][]): string | unde
     case "group_concat": {
       const order = x.match(/\s+order\s+by\s+.+$/i)?.[0] ?? "";
       const sep = y?.split(/\s+order\s+by\s+/i);
-      return `group_concat(${x}${sep?.[1] && !order ? " order by "+sep[1] : ""} separator ${sep?.[0] ?? "','"} )`;
+      return `${native.group_concat}(${x}${sep?.[1] && !order ? " order by "+sep[1] : ""} separator ${sep?.[0] ?? "','"} )`;
     }
-    case "json_type": return jsonType(y ? `json_extract(${x},${y})` : x);
+    case "json_type": return jsonType(y ? `${native.json_extract}(${x},${y})` : x);
     case "json_array_length": {
-      const raw = y ? `json_extract(${x},${y})` : x;
-      return `if(json_type(${raw}) collate utf8mb4_0900_bin='ARRAY',json_length(${raw}),if(${raw} is null,null,0))`;
+      const raw = y ? `${native.json_extract}(${x},${y})` : x;
+      return `if(${native.json_type}(${raw}) collate utf8mb4_0900_bin='ARRAY',${native.json_length}(${raw}),if(${raw} is null,null,0))`;
     }
     case "json": return `cast(${x} as json)`;
-    case "json_patch": return `json_merge_patch(${a})`;
-    case "json_group_object": return `coalesce(json_objectagg(${a}),json_object())`;
+    case "json_patch": return `${native.json_merge_patch}(${a})`;
+    case "json_group_object": return `coalesce(${native.json_objectagg}(${a}),${native.json_object}())`;
     case "json_insert": case "json_set": case "json_remove": {
-      const args = a.map((v,i) => i%2 && v.endsWith("[#]'") ? `concat(left(${v},char_length(${v})-2),json_length(${x},left(${v},char_length(${v})-3)),']')` : v);
+      const args = a.map((v,i) => i%2 && v.endsWith("[#]'") ? `concat(left(${v},char_length(${v})-2),${native.json_length}(${x},left(${v},char_length(${v})-3)),']')` : v);
       return `${fn}(${args})`;
     }
   }
