@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const pgMode = process.env.OMEM_TEST_DATABASE === "postgres";
@@ -38,6 +38,7 @@ export async function useDatabaseHome(home: string) {
   if (raw.database?.backend === testBackend && raw.database[testBackend]?.database) return;
   const pg = pgMode ? await (await import("./postgres-test-db.ts")).postgresDatabase() : undefined;
   const database = pg?.database ?? await (await import("./mysql-test-db.ts")).mysqlDatabase();
+  mkdirSync(home, { recursive: true });
   writeFileSync(path, JSON.stringify({ ...raw, database }, null, 2));
   return pg?.reset;
 }
