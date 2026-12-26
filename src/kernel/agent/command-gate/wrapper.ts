@@ -384,7 +384,7 @@ const tape = v.tape ? taper() : null;
 const watch = !!v.watch && !v.report;
 // Told to omem before the wrapper gives up after omem allowed the command (not found, would not start, executor error).
 async function failSeen(code, message) {
-  if (watch) {
+  if (watch || v.report && code === 127) {
     const seen = await reportFailed(code, "[omem] " + message + "\n");
     if (seen.notice) process.stderr.write("[omem] " + seen.notice + "\n");
   }
