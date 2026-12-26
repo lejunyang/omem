@@ -275,7 +275,7 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
     }
   }
   // A member's own 关注 (channels/listen-member.ts): only the account sources the owner allows him, in order, no login wait.
-  const memberOptions = { userId, runId: ctx.run.id, threadId, messages, pinned: specified, signal: ctx.signal, revising: !!promptOverride, uses,
+  const memberOptions = { userId, runId: ctx.run.id, threadId, messages, pinned: specified, signal: ctx.signal, revising: !!promptOverride, uses, scope,
     fallbackOrder: memberFallback, order: memberOrder ?? (uses && app.config.agents.members.order.length ? await memberRunOrder(app, scope, accepts) : undefined) };
   const profile = member ? await selectMemberRunAccount(app, raw, { ...memberOptions,
     alternatives: memberFallback || (specified && app.config.agents.routing.pinnedFallback === "never") ? [] :

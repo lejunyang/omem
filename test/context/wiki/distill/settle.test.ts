@@ -8,6 +8,7 @@ import * as distill from "../../../../src/context/wiki/distill.ts";
 import { decideNomination } from "../../../../src/context/wiki/distill/nominations.ts";
 import { dataTask, rowsOf } from "../../../../src/context/wiki/distill/tasks.ts";
 import { writePage } from "../../../../src/context/wiki/store.ts";
+import { noMemberAI } from "../../../../src/kernel/agent/prompt/ai-policy.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { testApp } from "../../../helpers.ts";
 
@@ -32,7 +33,7 @@ describe("提名的结果：不等人确认，也不因为等不到 AI 搁下", 
       await distill.settleWrites(app);
       return (await one<{ status: string; tries: number; write_run: string | null; note: string }>(app.db, "select status, tries, write_run, note from distill_nominations where id = ?", id))!;
     };
-    for (let i = 0; i < 3; i++) expect(await fail("等待 AI 超时：写作 的 AI 范围内没有可用后端：示例")).toMatchObject({ status: "pending", tries: 0, write_run: null, note: expect.stringMatching(/^later:refund\n/) });
+    for (const error of ["等待 AI 超时：写作 的 AI 范围内没有可用后端：示例", noMemberAI("codex：本人额度紧张（额度已用完）").message, noMemberAI("成员没登录 Codex").message]) expect(await fail(error)).toMatchObject({ status: "pending", tries: 0, write_run: null, note: expect.stringMatching(/^later:refund\n/) });
     expect(await fail("写作结束但没有提交页面 refund")).toMatchObject({ status: "pending", tries: 1 });
     expect(await fail("写作结束但没有提交页面 refund")).toMatchObject({ status: "insufficient", tries: 2, note: "页面 refund 两次都没有写成，引用的材料有更新时再写" });
   });

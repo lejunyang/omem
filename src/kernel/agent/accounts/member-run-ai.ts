@@ -17,7 +17,7 @@ import { aiLoginChannel, type AiLoginWhere } from "./channel-points.ts";
 import { disabledReason, downReason, excluded, excludedReason, hasRoom, limitOf, sourceOf } from "../backends/capacity.ts";
 import { notify } from "../../asks/notify.ts";
 import { homeOf } from "../host/home.ts";
-import { groupItems, policyReason, profilesFor, usedProfiles, type PolicyScope } from "../prompt/ai-policy.ts";
+import { groupItems, noMemberAI, policyReason, profilesFor, usedProfiles, type PolicyScope } from "../prompt/ai-policy.ts";
 import { resolveRoleProfile } from "../backends/models.ts";
 import { keyOf } from "../ai/ai-keys.ts";
 import { quotaAvoid } from "./quota.ts";
@@ -46,6 +46,9 @@ export async function unavailableReason(app: App, p: AgentProfile) {
 
 /** Every slot is taken and nothing else is wrong with it: with nothing better the run waits for one, and says so there (capacity.ts acquire). */
 const onlyBusy = async (app: App, p: AgentProfile) => !await excludedReason(app, p) && !await hasRoom(app, p) && !await downReason(app, p) && !await quotaAvoid(app, p);
+
+/** What the rule for this class leaves out is no last resort either; without "only these" its list is a preference, its exclusions stand. */
+const barred = async (scope: PolicyScope | undefined, p: AgentProfile, use?: MemberAccountUse) => !!scope && !!await policyReason(scope.strict ? scope : { ...scope, use: [] }, p, use);
 
 async function available(app: App, p: AgentProfile, userId: string) {
   return await backendAvailable(p, app.home, app, userId) && !await unavailableReason(app, p);
@@ -233,6 +236,8 @@ type Options = {
   alternatives?: AgentProfile[];
   revising?: boolean;
   order?: MemberRunOrder;
+  /** The rule the run is under: past the order, an AI it leaves out is not taken. */
+  scope?: PolicyScope;
   /** For a named AI, consult the member order only if its account cannot be used. */
   fallbackOrder?: MemberRunOrder;
   accountUse?: MemberAccountUse;
@@ -254,7 +259,7 @@ export async function selectMemberRunAccount(app: App, raw: AgentProfile, o: Opt
   if (o.quiet) {
     const { profile, text } = await quietMemberChoice(app, raw, o);
     if (runId && text) await addRunEvent(app, runId, "status", { text, ...(profile && { account: { ...selectedMemberAccount(profile), profile: profile.id } }) });
-    if (!profile) throw new Error(text);
+    if (!profile) throw noMemberAI(text);
     return profile;
   }
   const waiting = await aiLoginWait(app, runId);
@@ -313,7 +318,7 @@ export async function selectMemberRunAccount(app: App, raw: AgentProfile, o: Opt
     if (busy) return busy;
     const reason = skipped.join("；") || "成员 AI 顺序中没有符合本次 AI 规则的后端";
     await event(reason, {});
-    throw new Error(reason);
+    throw noMemberAI(reason);
   }
   // Once asked to authorize, the original turn resumes on this member's login even if quota reset meanwhile.
   const plan = await memberAccountPlan(app, userId, raw, !!waiting, true, o.accountUse);
@@ -386,7 +391,7 @@ async function afterMemberOrder(app: App, raw: AgentProfile, o: Options) {
     if (p.id === o.skipShared || tried.has(key) || !await backendAvailable(p, app.home, app, o.userId)) continue;
     tried.add(key);
     const plan = await memberAccountPlan(app, o.userId, p, false, false);
-    if (plan.kind === "ready" && await available(app, plan.profile, o.userId)) return plan;
+    if (plan.kind === "ready" && !await barred(o.scope, plan.profile) && await available(app, plan.profile, o.userId)) return plan;
   }
 }
 
@@ -402,13 +407,14 @@ async function quietMemberChoice(app: App, raw: AgentProfile, o: Options): Promi
   const list = await seqFilter([...(o.order ?? []).map(i => ({ p: i.profile, use: i.use as MemberAccountUse | undefined })), ...[raw, ...(o.alternatives ?? [])].map(p => ({ p, use: undefined }))], async ({ p }) => { const k = p.id + "|" + (p.model ?? ""); if (p.id === o.skipShared || seen.has(k) || !await backendAvailable(p, app.home, app, userId)) return false; seen.add(k); return true; });
   for (const { p } of list) {
     const plan = await memberAccountPlan(app, userId, p, true, false);
-    if (plan.kind !== "ready" || !await available(app, plan.profile, userId)) continue;
+    if (plan.kind !== "ready" || await barred(o.scope, plan.profile) || !await available(app, plan.profile, userId)) continue;
     return { profile: plan.profile, text: `后台运行先用成员自己的账号：${plan.reason}` };
   }
   const skipped: string[] = [];
   let busy: AgentProfile | undefined;
   for (const { p, use } of list) {
     const plan = await memberAccountPlan(app, userId, p, false, false, use === "own" ? undefined : use);
+    if (plan.kind === "ready" && await barred(o.scope, plan.profile)) continue;
     if (plan.kind === "ready" && await available(app, plan.profile, userId)) return { profile: plan.profile, text: `成员没有能用的自己的登录，${plan.reason}` };
     if (plan.kind === "ready" && await onlyBusy(app, plan.profile)) busy ??= plan.profile;
     skipped.push(`${p.id}：${plan.kind === "ready" ? "当前无可用额度或空位" : plan.reason}`);
@@ -426,8 +432,8 @@ async function routineMemberAccount(app: App, raw: AgentProfile, o: Options, use
   const why: string[] = [];
   for (const use of uses) {
     const seen = new Set<string>();
-    const list = [...(o.order ?? []).filter(i => i.use === use).map(i => i.profile), raw, ...(o.alternatives ?? [])]
-      .filter(p => { const k = p.id + "|" + (p.model ?? ""); if (p.id === o.skipShared || seen.has(k)) return false; seen.add(k); return true; });
+    const list = await seqFilter([...(o.order ?? []).filter(i => i.use === use).map(i => i.profile), raw, ...(o.alternatives ?? [])],
+      async p => { const k = p.id + "|" + (p.model ?? ""); if (p.id === o.skipShared || seen.has(k) || await barred(o.scope, p, use)) return false; seen.add(k); return true; });
     const r = await firstOfUse(app, userId, use, list);
     if ("profile" in r) {
       if (runId) await addRunEvent(app, runId, "status", { text: [...why, `例行推进用${ACCOUNT_USE_LABEL[use]}${r.reason ? `：${r.reason}` : ""}`].join("；"), account: { ...selectedMemberAccount(r.profile), profile: r.profile.id } });
