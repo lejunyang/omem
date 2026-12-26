@@ -34,7 +34,7 @@ import { agentToolEnv } from "../../../agents/tool-cli.ts";
 import { launchRun } from "../egress/egress-run.ts";
 import type { ToolContext } from "../../tools/context.ts";
 import { executorMounts, launchExecutor, type CommandSandbox } from "../commands/command-executor.ts";
-import { credentialMethods, type CredentialCommand } from "../credentials/credential-registry.ts";
+import { commandDeclarations, type CredentialCommand } from "../credentials/credential-registry.ts";
 import { commandEnv, launchLent } from "../credentials/process.ts";
 import { credentialStateRels } from "../credentials/credentials.ts";
 import { ownCommandWorkspace, ownRun } from "../run/own-run.ts";
@@ -69,7 +69,7 @@ export const CONFORMANCE_CHECKS: readonly ConformanceCheck[] = [
   { id: "gate-shim", name: "PATH 上第一个 git 是 omem 的垫片，垫片可执行", kind: "function" },
   { id: "multi-name", name: "一个程序多个名字（工具管理器的垫片）时，不受保护的名字能直接跑完", kind: "function" },
   { id: "declared-state", name: "执行器里只看得到命令声明的状态目录", kind: "function" },
-  { id: "declared-commands", name: "宿主已装的凭据命令在沙箱里也能找到，抽查启动", kind: "function" },
+  { id: "declared-commands", name: "宿主已装的登记命令在沙箱里也能找到，抽查凭据插件的命令能否启动", kind: "function" },
   { id: "data-view", name: "能读到资料视图中的样本，不能写回", kind: "function" },
   { id: "backend-state", name: "后端声明要写的状态目录在沙箱里可写", kind: "function" },
   { id: "backend-sandbox", name: "后端自己的命令沙箱里写得了 omem 宣布可写的目录", kind: "function" },
@@ -290,7 +290,7 @@ async function tellOwner(app: App, failures: ConformanceFailure[], key: string) 
 
 async function saveReport(app: App, report: ConformanceReport) {
   const value = JSON.stringify(report);
-  keepForGate(app.home, failuresOf(report), declaredCommands(), await credentialStateRels(app), report.plans);
+  keepForGate(app.home, failuresOf(report), declaredCommands(app), await credentialStateRels(app), report.plans, lookupOnlyNames(app));
   await withinTx(app.db, async () => {
     if (!(await run(app.db, "update kv set value = ? where key = ?", value, KEY)).changes) await run(app.db, "insert into kv(key, value) values(?, ?)", KEY, value);
   });
@@ -426,7 +426,8 @@ async function readFingerprint(app: App): Promise<string> {
     omem: omemVersion(),
     bwrap: support.ok ? support.version ?? "ok" : "none",
     backends: (await conformanceBackends(app)).map(p => [baseSource(p.source ?? p.id), backendVersion(p)]),
-    commands: commandInventory(app, declaredCommands()).map(([name, path]) => [name, programStamp(path)]),
+    commands: commandInventory(app).map(([name, path]) => [name, programStamp(path)]),
+    lookupOnly: lookupOnlyNames(app),
     settings: { mode: settings.mode, includeKinds: settings.includeKinds ?? [], excludeKinds: settings.excludeKinds ?? [], writable: settings.writable, hidden: settings.hidden,
       loginPaths: settings.loginPaths ?? [], egress: app.config.security.egress.mode, accountIsolation: app.config.agents.accountIsolation },
     logins: [...await credentialStateRels(app)].sort(),
@@ -585,14 +586,16 @@ async function openAccount(app: App, scratch: ConformanceScratch, phase: 1 | 2):
   });
 }
 
-const declaredCommands = () => [...new Set(credentialMethods().flatMap(m => m.provides.commands.map(c => c.name)))];
-function commandInventory(app: App, names: string[]) {
+const declaredCommands = (app: App) => [...new Set(commandDeclarations(app.config.security.protectedCommands).map(c => c.name))];
+// A local protection rule says nothing about whether this program accepts a harmless --version.
+const lookupOnlyNames = (app: App) => app.config.security.protectedCommands.map(c => c.name);
+function commandInventory(app: App, saved: string[] = []) {
   const find = programLookup(commandEnv(true, gatePaths(app.home).guarded));
-  return [...new Set(names)].filter(name => typeof name === "string" && /^[\w][\w.+-]{0,99}$/.test(name)).map(name => [name, find(name)] as const);
+  return [...new Set([...saved, ...declaredCommands(app)])].filter(name => typeof name === "string" && /^[\w][\w.+-]{0,99}$/.test(name)).map(name => [name, find(name)] as const);
 }
 
 /** A command on someone's login that omem runs apart from the run (credentials/process.ts launchLent), for a made-up declaration. */
-async function openLent(app: App, scratch: ConformanceScratch, member: boolean, commands = declaredCommands()): Promise<ConformanceOpened | { skipped: string }> {
+async function openLent(app: App, scratch: ConformanceScratch, member: boolean, commands?: string[]): Promise<ConformanceOpened | { skipped: string }> {
   return planResources(async defer => {
     const rel = ".omem-conformance-state", other = ".omem-conformance-other";
     const command: CredentialCommand = { name: "omem-conformance-sample", state: member ? [rel] : [], stateFiles: [], install: [] };
@@ -610,7 +613,7 @@ async function openLent(app: App, scratch: ConformanceScratch, member: boolean, 
       if (!own) return { skipped: "这台机器上没有本人沙箱的计划" };
       const inventory = commandInventory(app, commands);
       Object.assign(view, { logins: logins(homedir()), commands: inventory.filter(([, path]) => path).map(([name]) => name),
-        missingCommands: inventory.filter(([, path]) => !path).map(([name]) => name) });
+        missingCommands: inventory.filter(([, path]) => !path).map(([name]) => name), lookupOnlyNames: lookupOnlyNames(app) });
     }
     return { view, run: async (ids, ctx) => collect(await launchLent(probeContext(app, (await hostAccount(app)).userId), { profile, own, command: process.execPath,
       args: [conformanceProbePath, "all", JSON.stringify(ids), JSON.stringify(ctx)], cwd: scratch.cwd, owner: !member })) };
