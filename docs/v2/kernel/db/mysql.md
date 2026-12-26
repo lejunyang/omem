@@ -270,6 +270,10 @@ OMEM_TEST_DATABASE=mysql pnpm exec vitest run test/kernel/db/db-entry-transactio
 
 在 Actions 手动运行 `mysql-suite`，八片各用运行机自带的 MySQL 8.0，每片 4 个进程，限时 60 分钟。各片独立报告失败用例。
 
+### 应用测试里的差异
+
+- SQLite 用 `[#-1]` 取数组末项，MySQL 用 `[last]`。翻译时只替换路径里的下标，写进字段的同名文字原样保留。
+
 ## 6. 分几件做
 
 | 件 | 内容 | 依赖 |
