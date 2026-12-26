@@ -239,6 +239,7 @@ export async function saveReqs(app: App, ops: ReqOp[], w: ReqWriter, check: { ca
   const ref = (id: string) => (id.startsWith("$") ? (keys.get(id.slice(1)) ?? id) : id.replace(/^req:/, ""));
   const done: { id: string; what: string }[] = [];
   const touched = new Set<string>();
+  const retyped = new Set<string>();
   const confirmed = w.by === "user";
   await tx(app.db, async () => {
     for (const op of ops) {
@@ -280,7 +281,10 @@ export async function saveReqs(app: App, ops: ReqOp[], w: ReqWriter, check: { ca
         if (op.acceptance !== undefined) next.acceptance = clean(op.acceptance, 4000);
         if (op.refs !== undefined) next.refs = cleanRefs(op.refs);
         if (op.tests !== undefined) next.tests = cleanTests(op.tests);
-        if (op.kind !== undefined) next.kind = op.kind;
+        if (op.kind !== undefined && op.kind !== node.kind) {
+          next.kind = op.kind;
+          retyped.add(node.id);
+        }
         if (op.parent !== undefined) {
           const parent = op.parent ? await getReq(app, ref(op.parent)) : null;
           if (parent && parent.spaceId !== node.spaceId) throw new HttpError(400, "不能挪到别的空间下面；跨业务的关系用 link");
@@ -314,6 +318,7 @@ export async function saveReqs(app: App, ops: ReqOp[], w: ReqWriter, check: { ca
         if (node.status === "active") continue;
         const parent = node.parentId ? await getReq(app, node.parentId) : null;
         if (parent && parent.status !== "active") throw new HttpError(400, `先恢复上级「${parent.title}」`);
+        checkParent(node.kind, parent);
         const next = { ...node, status: "active" as const, version: node.version + 1, confirmed, updatedAt: now() };
         await writeNode(app, next);
         await snapshot(app, next, "restore", w, { reason: op.reason });
@@ -341,6 +346,13 @@ export async function saveReqs(app: App, ops: ReqOp[], w: ReqWriter, check: { ca
           done.push({ id: node.id, what: `取消关联「${node.title}」和「${to.title}」` });
         }
       }
+    }
+    // The same batch can move a child away or remove it after changing the parent's kind.
+    for (const id of retyped) {
+      const parent = await getReq(app, id);
+      if (parent.status !== "active") continue;
+      const children = await all<{ kind: ReqKind }>(app.db, "select kind from req_nodes where space_id = ? and parent_id = ? and status = 'active'", parent.spaceId, id);
+      for (const child of children) checkParent(child.kind, parent);
     }
     for (const id of touched) await reindexReq(app, id);
   });

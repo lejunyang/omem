@@ -148,4 +148,17 @@ describe("requirement trees", () => {
     expect(again).toMatch(/peer:laptop 按本人要求 功能.*验收改为：第 4 张提示今日已领完/);
     expect(again).not.toMatch(/「优惠券页」：标题/);
   });
+
+  it("改上级类型和恢复节点也不能把测试点放在页面下", async () => {
+    const { keys } = await save([
+      { op: "add", key: "feature", kind: "feature", title: "登录校验" },
+      { op: "add", key: "test", kind: "test", parent: "$feature", title: "密码错误" },
+    ]);
+    const retype = { op: "edit", id: keys.feature, kind: "page", change: "correct" } as const;
+    await expect(() => save([retype])).rejects.toThrow(/测试点不能放在/);
+    expect((await findReq(app, keys.feature))?.kind).toBe("feature");
+    await save([retype, { op: "delete", id: keys.test, change: "correct" }]);
+    await expect(() => save([{ op: "restore", id: keys.test }])).rejects.toThrow(/测试点不能放在/);
+    expect((await findReq(app, keys.test))?.status).toBe("deleted");
+  });
 });
