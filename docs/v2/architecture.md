@@ -59,6 +59,7 @@ Channel（渠道）        Web、CLI、MCP、飞书机器人、飞书个人消�
     <space>/
       wiki/index.md           空间首页与目录（Agent 维护）
       wiki/**/*.md            页面，路径就是目录（a/b/c.md 是目录 a/b 里的页面 c），frontmatter 含 title/summary/kind/updated，移动过的页面还有 aliases（旧路径）
+      shelved/**/*.md         收起的 Wiki 知识页，沿用原来的相对路径
       log.md                  整理日志（追加）
       SPACE.md                空间说明：用户、范围、写作要求（人可编辑）
     _agents/*.md              Agent 档案
@@ -183,6 +184,10 @@ Channel（渠道）        Web、CLI、MCP、飞书机器人、飞书个人消�
 6. `wiki-gate`：新写的页在核对之前判一次该不该单独成页，也用来找已发布的页里不必单独成页的（docs/v2/context/wiki-outline.md）。
 
 **目录**：页面的路径就是目录，没有单独的目录表。网页的目录树由 `buildNav`（`wiki/store.ts`）从路径生成，目录名取自它自己的 `index` 页标题（点目录名打开这页），没有就用路径最后一段；空间的 `index` 是首页，不进树。`move_page`（`movePages`）移动页面或整个目录：内容和“引用的材料在写作时是什么状态”不变，旧路径写进页面的 `aliases` 并进 `page_aliases` 表（可从文件重建），其他页面里的 `[[链接]]` 和 `](wiki:…)` 改成新路径，`readPage` / `pageContext` 对旧路径也能打开。收录提纲里栏目的目录整个搬走时，栏目跟着改（docs/v2/context/wiki-outline.md“目录改名”）。全部改动一起成或者都不变，一次一个提交。重写页面（`writePage`）保留文件里已有的 `aliases`，写作者只给标题、摘要和类型时旧路径也不会丢；之前因重写丢掉的旧路径用 `restoreAliases` 从知识库的 Git 历史补回（远程 `wiki-restore-aliases`，默认只列出）。规划和写作角色按“页面按用户问题分目录、顶层只放总览入门”写 slug。
+
+**收起和恢复**（`wiki/pages/shelved.ts`）。收起时把知识页从 `wiki/` 移到同一空间的 `shelved/`，在文件头写入 `shelved`（时间）、`shelvedBy`（用户 ID）和 `shelvedWhy`（原因）。`removeIndex` 清掉页面、全文索引、向量、别名和引用，别的页指向它的链接保留。按路径打开时从文件读取正文和可见范围。
+
+恢复时去掉这三项，文件移回原处，由 `indexPage` 重新入库。页面 ID 仍是 `<空间>/<slug>`。两种操作都按批提交到知识库 Git，审计记录列出成功的路径。备份和设备拉取随 `library/` 带上这些文件。
 
 **材料变化后的自动检查**（`wiki/upkeep.ts`）：宿主只决定什么时候、多少。每次有材料变化时开一个 30 分钟的防抖计时，另有启动 3 分钟后和每小时各看一次：某页引用的材料变了或被删，材料已安静 30 分钟，该页 24 小时内没被检查过，空间 3 小时内没跑过检查，就为这个空间排一个 `wiki-linter` 运行，一次最多 10 页（最久没处理的先）；聊天、会话、动态、会议这类只追加的材料变化不触发；空间设置 `autoLint: false` 关闭。顶层页面 ≥ 6 页或某目录直接页面 > 40 页时同样排 `wiki-organize`（6 小时一次，一轮没移动任何页面则一周后再看，`autoOrganize: false` 关闭）。手动检查（网页“现在检查全部”、`omem wiki lint`）不受这些限制。
 

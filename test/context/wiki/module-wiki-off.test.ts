@@ -66,7 +66,9 @@ it("全开沿用原规则、定时、角色、工具组、命令、拉取表和�
   try {
     expect(wikiModule.adopts).toEqual({ roles: roles.filter(adopted), runKinds: kinds.filter(adopted), schedules: ["wiki-coverage", "wiki-resolve", "miss-scout"] });
     expect(wikiModule.routes!.legacy).toEqual(legacy);
-    expect(Object.keys(wikiModule.routes!.rules)).toHaveLength(32 + legacy.length);
+    const shelf = ["POST /api/wiki/:space/shelve", "POST /api/wiki/:space/unshelve", "GET /api/wiki/:space/shelved"];
+    for (const key of shelf) expect(wikiModule.routes!.rules[key]).toEqual(wikiModule.routes!.rules["DELETE /api/wiki/:space/page/*"]);
+    expect(Object.keys(wikiModule.routes!.rules)).toHaveLength(32 + shelf.length + legacy.length);
     expect(ROUTE_RULES["GET /api/graph"]).toEqual({ cap: "search.use", at: "q.space" });
     expect(ROUTE_RULES["PUT /api/wiki/:space/asks/*"]).toEqual({ s: "wiki.write", at: "p.space", visible: "wiki.view" });
     for (const key of Object.keys(wikiModule.routes!.rules)) {

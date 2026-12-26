@@ -6,7 +6,7 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
     scopes: ["personal", "space"],
     storage: {
       tables: ["pages", "page_links", "page_cites", "page_writes", "page_aliases", "page_helps"],
-      files: ["library/<空间>/wiki/*.md", "library/<空间>/sections/*.md"],
+      files: ["library/<空间>/wiki/*.md", "library/<空间>/shelved/*.md", "library/<空间>/sections/*.md"],
     },
     read: { tools: ["search", "list_pages", "read_page", "collect_eval_case", "answer_wiki_question", "generate_wiki", "submit_plan", "submit_page_gate", "list_wiki_sections", "nominate_distill", "pair_note"], search: true, injections: [
       // 收录提纲的目录：栏目名、什么时候看、多少页（outline/pages.ts），有提纲的空间才有。

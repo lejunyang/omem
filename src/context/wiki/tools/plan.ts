@@ -9,6 +9,9 @@ import { inScope } from "../../../kernel/tools/scope.ts";
 import { checkPlan } from "../outline/planning.ts";
 import { skippedSchema } from "../outline/schema.ts";
 import { checkSlug } from "../pages/storage.ts";
+import { matchesShelved } from "../pages/near.ts";
+import { listShelved } from "../pages/shelved.ts";
+import { isWikiKnowledgePage } from "../pages/kind.ts";
 import { FACT_KINDS } from "../verify.ts";
 
 // The wiki module's hand-in tools (src/context/wiki/module.ts).
@@ -53,10 +56,21 @@ export function registerWikiPlanTools() {
       if (!ctx.runId) throw new HttpError(400, "只能在规划运行中提交");
       // The same topic already written in a related space: the plan says whether to link there or why to write here (wiki/checks.ts).
       const { sameTopicElsewhere } = await import("../checks.ts");
-      const target = (await getRun(ctx.app, ctx.runId)).spaceId ?? ctx.spaceId;
+      const run = await getRun(ctx.app, ctx.runId);
+      const target = run.spaceId ?? ctx.spaceId;
       for (const page of a.pages) {
         checkSlug(page.slug);
         if (!knownKind(target, page.kind)) throw new HttpError(400, "未注册的页面类型：" + page.kind);
+      }
+      const notes: string[] = [];
+      if (run.kind === "wiki-plan") {
+        const shelved = await listShelved(ctx.app, ctx.userId, target);
+        const named = !!run.input.focus && !run.input.auto && !(run.input.sourceIds as string[] | undefined)?.length;
+        a.pages = a.pages.filter(p => {
+          if (!isWikiKnowledgePage(target, p.slug, p.kind) || !matchesShelved(shelved, p.slug, p.title)) return true;
+          notes.push(`${p.slug}：${named ? "有一页收起了，恢复它可能更快" : "这页已经收起"}`);
+          return named;
+        });
       }
       checkPlan(ctx.app, target, a.pages);
       const unexplained = (await seqMap(a.pages
@@ -68,7 +82,8 @@ export function registerWikiPlanTools() {
           `计划没有收下：这些页面在相关空间已有同主题的页面，先读那边的页面再决定——同一件事就从 pages 里去掉、写进 reuse 链接过去；本空间确实要另写（讲本空间特有的部分）就在这一页的 overlap 里写明理由：\n${unexplained.map((x) => `- ${x.p.slug}「${x.p.title}」：${x.same.map((s) => `${s.space}:${s.slug}「${s.title}」`).join("、")}`).join("\n")}`,
         );
       await setRunOutput(ctx.app, ctx.runId, { plan: a.pages, ...(a.reuse?.length ? { reuse: a.reuse } : {}), ...(a.skipped?.length ? { skipped: a.skipped } : {}) });
-      return `${a.pages.length ? `已收到 ${a.pages.length} 页的计划` : "已收到：这次没有要写的页面"}${a.reuse?.length ? `；${a.reuse.length} 个主题链接到相关空间` : ""}${a.skipped?.length ? `；${a.skipped.length} 个主题不单独写` : ""}`;
+      const receipt = `${a.pages.length ? `已收到 ${a.pages.length} 页的计划` : "已收到：这次没有要写的页面"}${a.reuse?.length ? `；${a.reuse.length} 个主题链接到相关空间` : ""}${a.skipped?.length ? `；${a.skipped.length} 个主题不单独写` : ""}`;
+      return [receipt, ...notes].join("\n");
     },
   });
 
