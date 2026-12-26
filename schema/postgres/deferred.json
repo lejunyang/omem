@@ -2547,23 +2547,38 @@
     },
     {
       "file": "src/context/search/sqlite-text-index.ts",
-      "line": 39,
+      "line": 41,
+      "sql": "delete from ${…} where rowid in (select value from json_each(?))"
+    },
+    {
+      "file": "src/context/search/sqlite-text-index.ts",
+      "line": 42,
+      "sql": "insert into ${…}(rowid,${…}) select json_extract(value,'$[0]'), json_extract(value,'$[1]'), json_extract(value,'$[2]') from json_each(?)"
+    },
+    {
+      "file": "src/context/search/sqlite-text-index.ts",
+      "line": 46,
       "sql": "insert into ${…}(rowid,${…}) values(?,?,?)"
     },
     {
       "file": "src/context/search/sqlite-text-index.ts",
-      "line": 40,
+      "line": 47,
       "sql": "delete from ${…} where rowid = ?"
     },
     {
       "file": "src/context/search/sqlite-text-index.ts",
-      "line": 61,
-      "sql": "delete from ${…} where rowid = ?"
+      "line": 62,
+      "sql": "select rowid from ${…} where ${…} in (select value from json_each(?))"
     },
     {
       "file": "src/context/search/sqlite-text-index.ts",
-      "line": 66,
-      "sql": "delete from ${…} where rowid = ?"
+      "line": 63,
+      "sql": "delete from ${…} where rowid in (select value from json_each(?))"
+    },
+    {
+      "file": "src/context/search/sqlite-text-index.ts",
+      "line": 64,
+      "sql": "delete from ${…} where rowid in (select value from json_each(?))"
     },
     {
       "file": "src/context/sources/catalog.ts",

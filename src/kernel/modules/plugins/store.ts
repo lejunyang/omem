@@ -24,7 +24,7 @@ export function pluginStore(app: App, plugin: string, userId: string, spaceId: s
     return collection;
   };
   return {
-    async transaction<T>(fn: () => T): Promise<T> { return withinTx(app.db, fn); },
+    async transaction<T>(fn: () => T | Promise<T>): Promise<T> { return withinTx(app.db, fn); },
     async get<T = Record<string, unknown>>(collection: string, key: string): Promise<T | null> {
       const r = await one<Row>(app.db, "select * from plugin_records where id = ?", recordId(plugin, userId, check(collection), key));
       return r ? toRecord<T>(r).data : null;

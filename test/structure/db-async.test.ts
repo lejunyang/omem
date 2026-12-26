@@ -1,8 +1,8 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import ts from "typescript";
 import { expect, it } from "vitest";
 import { checkDbAsync } from "../../scripts/db-async.ts";
+
+// The repository itself is read by `pnpm run check:db-async`, a part of `pnpm run typecheck`.
 
 /** One file of source under src/, with the entry it queries through. */
 function check(text: string, file = "src/a.ts") {
@@ -48,9 +48,3 @@ it("work that starts without a turn of its own and writes", () => {
 it("a line that says why it is fine", () => {
   expect(check(`export function a() {\n// db-async: 结果没人要\nvoid run("insert"); }`)).toEqual([]);
 });
-
-it("仓库里没有漏等的查库，也没有不占一轮就写库的", async () => {
-  // In a process of its own: reading the whole repository here would leave the test runner unanswered.
-  const out = await promisify(execFile)(process.execPath, ["--no-warnings", "--max-old-space-size=8192", "scripts/db-async.ts"], { maxBuffer: 1 << 24 }).then((r) => r.stdout, (e: { stdout: string }) => e.stdout || String(e));
-  expect(out, "怎么改见 docs/v2/kernel/db/async-db.md；看过确实没事的在那一行上面写 // db-async: 原因").toBe("");
-}, 300_000);

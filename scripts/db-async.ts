@@ -10,7 +10,8 @@ import ts from "typescript";
  * - 回调没人等：异步函数交给不等它、又要用它结果的回调（filter、some、sort、replace…）。
  * - 没占一轮：不等它做完的、定时器和事件叫起来的，会写库却没有自己的一轮（dbTurn / dbAfter / dbEvent / dbLater / dbStart）。
  *
- * `node scripts/db-async.ts [src 或 test 下的目录…]`，有问题时退出码 1。看过确实没事的，在那一行或上一行写 `// db-async: 原因`。
+ * `pnpm run typecheck` 会跑它。单独跑：`node scripts/db-async.ts [src 或 test 下的目录…]`，有问题时退出码 1。
+ * 看过确实没事的，在那一行或上一行写 `// db-async: 原因`。
  */
 const { SyntaxKind: K, TypeFlags } = ts;
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -158,5 +159,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     console.log(`${kind}：${of.length} 处`);
     for (const f of of) console.log(`  ${f.at}  ${f.text}`);
   }
+  if (found.length) console.log("怎么改见 docs/v2/kernel/db/async-db.md 的“写代码时要守的”；看过确实没事的，在那一行上面写 // db-async: 原因");
   process.exitCode = found.length ? 1 : 0;
 }

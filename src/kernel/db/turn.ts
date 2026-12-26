@@ -72,7 +72,7 @@ const store = new AsyncLocalStorage<Turn | undefined>();
 
 export type TurnSeen = { waited: number; held: number; last: string; from?: string };
 /** Told of every turn that is over or given up: the service's figures, and the load tests'. */
-export const turnWatch: { seen?: (t: TurnSeen) => void; failed: (e: unknown) => void } = {
+export const turnWatch: { seen?: (t: TurnSeen) => void; /** A dbRead that came to this write and starts over. */ again?: (write: string) => void; failed: (e: unknown) => void } = {
   failed: (e) => console.error("[omem] 后写的一步没有做成：", e),
 };
 
@@ -246,9 +246,10 @@ export async function dbRead<T>(fn: () => T | Promise<T>): Promise<T> {
   return done.value;
 }
 /** Before a write outside any turn: refused in the first try of a dbRead. */
-export function mayWrite() {
+export function mayWrite(what: string) {
   const r = store.getStore()?.reading;
   if (!r || r.over) return;
+  if (!r.wants) turnWatch.again?.(what);
   r.wants = true;
   throw new Error("只读的一段要写库：占住这一轮再来一遍");
 }

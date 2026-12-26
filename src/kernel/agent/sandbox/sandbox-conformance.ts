@@ -8,7 +8,7 @@
 // `conformanceFailures` answers for one plan. Nothing here changes a mount plan: a failing check is the
 // finding. The script itself is sandbox-conformance-probe.ts.
 import { seqFilter } from "../../../core/seq.ts";
-import { spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { execFile, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { accessSync, chmodSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -391,23 +391,31 @@ function omemVersion() {
   catch { return "unknown"; }
 }
 
-function backendVersion(profile: AgentProfile) {
+function backendVersion(profile: AgentProfile): Promise<string> {
   const resolved = resolveCommand(profile.command, withAgentPath({ ...process.env, ...profile.env }));
-  if (!resolved) return "not installed";
-  const r = spawnSync(resolved.file, [...resolved.prefix, "--version"], { encoding: "utf8", timeout: 5000 });
-  return (r.stdout || r.stderr).trim().split("\n")[0]?.slice(0, 80) || (r.error ? "no answer" : "unknown");
+  if (!resolved) return Promise.resolve("not installed");
+  return new Promise((done) => execFile(resolved.file, [...resolved.prefix, "--version"], { encoding: "utf8", timeout: 5000 }, (e, stdout, stderr) =>
+    // A code that is a number is the program's own answer; it did not start, or not answer in time, otherwise.
+    done((stdout || stderr).trim().split("\n")[0]?.slice(0, 80) || (e && typeof e.code !== "number" ? "no answer" : "unknown"))));
 }
 
 /** What the result depends on: omem's version, bubblewrap's, each installed backend's, the sandbox and egress settings, the declared login paths. */
-export async function conformanceFingerprint(app: App): Promise<string> {
+export function conformanceFingerprint(app: App): Promise<string> {
   const cached = fingerprints.get(app);
-  if (cached && Date.now() - cached.at < 5 * 60_000) return cached.value;
+  if (cached && Date.now() - cached.at < 5 * 60_000) return Promise.resolve(cached.value);
+  let asking = fingerprinting.get(app);
+  if (!asking) fingerprinting.set(app, asking = readFingerprint(app).finally(() => fingerprinting.delete(app)));
+  return asking;
+}
+/** The backends are asked at once, and by one caller for all who come meanwhile: some take a second each. */
+const fingerprinting = new WeakMap<App, Promise<string>>();
+async function readFingerprint(app: App): Promise<string> {
   const support = sandboxSupport();
   const settings = app.config.agents.ownSandbox;
   const parts = {
     omem: omemVersion(),
     bwrap: support.ok ? support.version ?? "ok" : "none",
-    backends: (await conformanceBackends(app)).map(p => [baseSource(p.source ?? p.id), backendVersion(p)]),
+    backends: await Promise.all((await conformanceBackends(app)).map(async p => [baseSource(p.source ?? p.id), await backendVersion(p)])),
     settings: { mode: settings.mode, includeKinds: settings.includeKinds ?? [], excludeKinds: settings.excludeKinds ?? [], writable: settings.writable, hidden: settings.hidden,
       loginPaths: settings.loginPaths ?? [], egress: app.config.security.egress.mode, accountIsolation: app.config.agents.accountIsolation },
     logins: [...await credentialStateRels(app)].sort(),
