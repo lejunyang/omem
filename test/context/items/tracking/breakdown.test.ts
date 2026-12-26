@@ -129,13 +129,18 @@ describe("交一张拆分表", () => {
 
 describe("改完再确认", () => {
   it("改过的表一次建好：事项、归谁、挂到线下、先后、级别、里程碑；重复确认不重复建", async () => {
+    app.config.timezone = "America/New_York";
     await propose();
-    const t = await table(), test: Row = { key: "n1", item: null, title: "回归测试", detail: "", owner: "lead", tier: null, due: "2026-12-29", waits: ["web"], milestone: "ready", basis: [] };
+    const t = await table(), test: Row = { key: "n1", item: null, title: "回归测试", detail: "", owner: "lead", tier: null, due: "2026-11-01", waits: ["web"], milestone: "ready", basis: [] };
+    row(t, "退款接口").due = "2026-03-08";
     row(t, "退款页面").owner = "lin"; row(t, "退款页面").tier = "normal"; t.milestones[0].name = "可以提测";
     const p = await pending();
     await adopt({ ...t, rows: [...t.rows, test] });
     const items = await under();
-    expect(items.map(i => [i.title, i.user_id, i.tier, i.due_at && i.due_at.slice(0, 10)])).toEqual([["退款接口", "lin", "normal", "2026-12-25"], ["退款页面", "lin", "normal", null], ["回归测试", "lead", null, "2026-12-29"]]);
+    // 切换夏令时的两天都在当地 23:59 截止。
+    expect(items.map(i => [i.title, i.user_id, i.tier, i.due_at])).toEqual([
+      ["退款接口", "lin", "normal", "2026-03-09T03:59:00.000Z"], ["退款页面", "lin", "normal", null], ["回归测试", "lead", null, "2026-11-02T04:59:00.000Z"],
+    ]);
     expect(JSON.parse(items[0].source_refs)).toEqual([`src:${doc}#L1`]);
     const id = (title: string) => items.find(i => i.title === title)!.id;
     expect((await waitsOf(app, items.map(i => i.id))).map(l => [l.itemId, l.waitsFor, l.origin, l.addedBy])).toEqual([[id("退款页面"), id("退款接口"), "breakdown", "lead"], [id("回归测试"), id("退款页面"), "breakdown", "lead"]].sort((a, b) => a[0]!.localeCompare(b[0]!)));

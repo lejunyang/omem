@@ -147,10 +147,8 @@ export function zonedParts(t: string | number | Date, timeZone: string) {
   return { year, month, day, hour: Number(p.hour) % 24, minute: Number(p.minute), weekday: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(p.weekday), date: `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}` };
 }
 
-/** The instant a day ("YYYY-MM-DD") starts in a time zone. */
-export function zoneMidnight(day: string, timeZone: string): Date {
-  const target = Date.parse(`${day}T00:00:00Z`);
-  let ms = target;
+/** Read the offset at the guessed instant and correct it across a clock change. */
+function wallMinute(target: number, timeZone: string, ms = target): Date {
   for (let i = 0; i < 3; i++) {
     const p = zonedParts(ms, timeZone);
     const asUtc = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute);
@@ -158,6 +156,17 @@ export function zoneMidnight(day: string, timeZone: string): Date {
     ms += target - asUtc;
   }
   return new Date(ms);
+}
+
+/** The instant a day ("YYYY-MM-DD") starts in a time zone. */
+export function zoneMidnight(day: string, timeZone: string): Date {
+  return wallMinute(Date.parse(`${day}T00:00:00Z`), timeZone);
+}
+
+/** The next midnight can be missing. If 23:59 occurs twice, start from the later offset. */
+export function zoneLastMinute(day: string, timeZone: string): Date {
+  const target = Date.parse(`${day}T23:59:00Z`);
+  return wallMinute(target, timeZone, target + 86_400_000);
 }
 
 export function localStamp(t: string | number | Date, timeZone?: string, opts: { short?: boolean; seconds?: boolean } = {}): string {

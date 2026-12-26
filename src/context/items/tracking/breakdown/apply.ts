@@ -1,18 +1,16 @@
 import type { App } from "../../../../core/app.ts";
-import { newId, sameJson, zoneMidnight } from "../../../../core/util.ts";
+import { newId, sameJson } from "../../../../core/util.ts";
 import { audit } from "../../../../kernel/identity/permissions.ts";
 import { setParent } from "../../parent.ts";
 import { getItem, upsertItem, type Item } from "../../store.ts";
 import { setTierByPerson, tierIdOf } from "../classify.ts";
+import { dueAtOf } from "../days.ts";
 import { addLink } from "../plan/links.ts";
 import { saveMilestone } from "../plan/milestones.ts";
 import type { Need } from "../plan/schema.ts";
 import { milestonesOf } from "../plan/store.ts";
 import { tellOwners } from "./assign.ts";
 import type { Table } from "./schema.ts";
-
-/** 计划那天的最后一分钟，事项的截止这么存。 */
-const endOf = (app: App, day: string) => new Date(zoneMidnight(day, app.config.timezone).getTime() + 86_340_000).toISOString();
 
 /**
  * 确认以后一次建好（docs/v2/loops/team-tracking.md 4.2）：事项、挂到线下、先后、级别、里程碑，再告诉各人分到了什么。在提议的那个事务里
@@ -22,7 +20,7 @@ export async function applyTable(app: App, line: Item, table: Table, by: string)
   const ids = new Map<string, string>(), fresh: Item[] = [];
   for (const r of table.rows) {
     let item = r.item ? await getItem(app, r.item) : await upsertItem(app, undefined, {
-      spaceId: line.spaceId, userId: r.owner!, title: r.title, detail: r.detail, dueAt: r.due && endOf(app, r.due), sourceRefs: r.basis, note: `拆「${line.title}」时定下的`,
+      spaceId: line.spaceId, userId: r.owner!, title: r.title, detail: r.detail, dueAt: dueAtOf(app, r.due), sourceRefs: r.basis, note: `拆「${line.title}」时定下的`,
     }, "user");
     if (!r.item) fresh.push(item);
     if (item.parentId !== line.id && !(r.item && item.parentId)) item = await setParent(app, item.id, line.id, "user");
