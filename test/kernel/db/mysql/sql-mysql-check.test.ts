@@ -30,7 +30,11 @@ it.skipIf(!tools)(`MySQL 空库、条件唯一键和全部 SQLite 触发器${ski
     await withMysql(tools!, async instance => {
       ({ dir, pid } = instance);
       const { mysql } = instance;
-      for (const file of ["compat", "baseline", "triggers"]) mysql(read(file + ".sql"));
+      mysql(read("compat.sql"));
+      mysql(read("baseline.sql"));
+      // 先核对索引，避免为执行计划的 6,000 行数据逐行维护派生表。
+      checkRecentPlans(mysql);
+      mysql(read("triggers.sql"));
       checkCatalogue(mysql, schema);
       checkUnique(mysql, schema);
       await compareTriggers(mysql, db, schema);
@@ -51,11 +55,40 @@ function checkCatalogue(mysql: Client, schema: CheckSchema) {
   const columns = rows("select table_name,column_name from information_schema.columns where table_schema=database() order by table_name,ordinal_position");
   const keys = rows("select table_name,index_name,group_concat(column_name order by seq_in_index) from information_schema.statistics where table_schema=database() group by table_name,index_name");
   const fks = rows("select table_name,column_name,referenced_table_name,referenced_column_name from information_schema.key_column_usage where table_schema=database() and referenced_table_name is not null");
+  expect(mysql(`select k.table_name,k.column_name from information_schema.key_column_usage k
+    join information_schema.columns c on c.table_schema=k.table_schema and c.table_name=k.table_name and c.column_name=k.column_name
+    join information_schema.columns p on p.table_schema=k.referenced_table_schema and p.table_name=k.referenced_table_name
+      and p.column_name=k.referenced_column_name
+    where k.table_schema=database() and (c.column_type<>p.column_type or not(c.collation_name<=>p.collation_name))`).stdout).toBe("");
   const checks = rows("select table_name from information_schema.table_constraints where table_schema=database() and constraint_type='CHECK'");
   const forTable = (rows: string[], t: string) => rows.filter(r => r.startsWith(t + "\t")).map(r => r.slice(t.length + 1));
-  const catalogue = JSON.parse(read("columns.json")) as Array<{name:string; addedRowid:boolean; uniqueIndexes:{name:string;terms:string[];condition?:string}[]}>;
+  const catalogue = JSON.parse(read("columns.json")) as Array<{name:string; addedRowid:boolean; maxLengths:Record<string,number|null>; uniqueIndexes:{name:string;terms:string[];condition?:string}[]}>;
+  const varchar = rows(`select table_name,column_name,character_maximum_length,collation_name
+    from information_schema.columns where table_schema=database() and data_type='varchar'`);
+  const prefixes = rows(`select distinct concat(table_name,'.',column_name),sub_part from information_schema.statistics
+    where table_schema=database() and sub_part is not null`);
+  const allowed = [
+    "ask_vectors.ask", "audit_events.target", "browser_watches.url_key", "capture_settings.target",
+    "code_refs.from_qname", "code_refs.to_name", "code_refs.to_qname", "credential_access.resource",
+    "external_item_links.external_key", "external_item_links.subjects", "flow_objects.key",
+    "git_commit_cursors.branch", "holiday_days.source_key", "holiday_fetches.source_key",
+    "item_changes.source_key", "item_provider_targets.target", "kv.value", "lark_doc_subscriptions.link",
+    "lark_kb_failures.url", "lark_people.name", "learned_command_troubles.pattern", "memory_folders.path",
+    "metric_points.dims", "mock_set_sites.host_pattern", "mock_set_sites.path_prefix", "operation_facts.op",
+    "outlet_deliveries.ref", "owner_choices.target", "pair_notes.ref", "peer_grants.name",
+    "platform_watches.target", "plugin_hook_deliveries.key", "plugin_hook_deliveries.name", "plugin_records.id",
+    "plugin_records.key", "pulled_repositories.checkout", "remote_recordings.target", "rules.name",
+    "sandbox_grants.path", "script_checks.args", "search_uses.text", "source_locations.uri",
+    "source_reads.origin_key", "sources.origin_key", "sources.title", "sources.uri", "stored_file_refs.name",
+    "stored_file_uploads.name", "symbols.name", "symbols.qname", "uidesign_briefs.title",
+    "uidesign_checks.target", "uidesign_pairs.page", "uidesign_pairs.root",
+  ];
+  expect(prefixes.sort()).toEqual(allowed.map(k => k + "\t191").sort());
   for (const t of tables) {
     const meta = catalogue.find(m => m.name === t.name)!;
+    expect(Object.keys(meta.maxLengths), t.name).toEqual(t.columns);
+    expect(forTable(varchar, t.name).sort(), t.name).toEqual(t.columns.filter(k => meta.maxLengths[k] !== null)
+      .map(k => [k,meta.maxLengths[k],"utf8mb4_0900_bin"].join("\t")).sort());
     const rowid = t.rowid === "rowid" && !t.columns.includes("rowid");
     expect(meta.addedRowid, t.name).toBe(rowid);
     expect(forTable(columns, t.name), t.name).toEqual([...t.columns, ...(rowid ? ["rowid"] : [])]);
@@ -64,6 +97,10 @@ function checkCatalogue(mysql: Client, schema: CheckSchema) {
     if (t.name === "mock_set_revisions") refs.push("set_id\tomem_mock_revision_keys\tset_id","revision\tomem_mock_revision_keys\trevision");
     expect(forTable(fks, t.name).sort(), t.name).toEqual(refs.sort());
     const indexes = new Map(forTable(keys, t.name).map(row => row.split("\t") as [string,string]));
+    if (t.name === "sources") {
+      expect(indexes.get("sources_recent")).toBe("updated_at");
+      indexes.delete("sources_recent");
+    }
     if (rowid) expect(indexes.delete("rowid"), t.name).toBe(true);
     if (t.primaryKey.length && !t.indexes.some(i => i.origin === "pk")) expect(indexes.delete("PRIMARY"), t.name).toBe(true);
     for (const index of t.indexes) {
@@ -80,6 +117,32 @@ function checkCatalogue(mysql: Client, schema: CheckSchema) {
       const group = t.foreignKeys.find(f => f.seq === 0 && f.from === name);
       expect(t.foreignKeys.filter(f => f.id === group?.id).map(f => f.from).join(","), t.name + "." + name).toBe(cols);
     }
+  }
+}
+
+function checkRecentPlans(mysql: Client) {
+  const { stdout } = mysql(`
+    begin;
+    insert into runs(id,kind,created_at)
+      with recursive numbers(n) as (select 1 union all select n+1 from numbers where n<2000)
+      select concat('run-',n),'code',date_format(timestampadd(second,n,'2026-01-01'),'%Y-%m-%dT%H:%i:%s.000Z') from numbers;
+    insert into spaces(id,name,created_at,updated_at) values('a','项目 A','2026-01-01','2026-01-01');
+    insert into sources(id,space_id,kind,uri,title,hash,text,captured_at,updated_at)
+      select id,'a','note',concat('fixture:',id),id,'','',created_at,created_at from runs;
+    insert into run_events(run_id,seq,at,type,data) select id,1,created_at,'log','{}' from runs;
+    explain format=tree select id from runs order by created_at desc limit 20;
+    explain format=tree select id from sources order by updated_at desc limit 20;
+    explain format=tree select run_id,seq from run_events order by run_id desc,seq desc limit 20;
+    rollback;`);
+  for (const table of ["runs", "sources", "run_events"]) {
+    expect(stdout).toMatch(new RegExp(`index scan on ${table} using`, "i"));
+  }
+  expect(stdout).not.toMatch(/\bsort\b|table scan/i);
+  for (const [column, length] of [["created_at",40],["kind",64],["id",191]] as const) {
+    const values = { id: "'long'", kind: "'code'", created_at: "'2026-01-01'" };
+    values[column] = `repeat('例',${length + 1})`;
+    expect(() => mysql(`insert into runs(id,kind,created_at) values(${Object.values(values)});`))
+      .toThrow(new RegExp(`ERROR 1406 .*${column}`));
   }
 }
 

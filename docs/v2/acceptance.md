@@ -415,6 +415,7 @@ Wiki 收录提纲（`test/context/wiki/outline/`）：
 
 1. 运行 `node scripts/sql-mysql-schema.ts --check`，核对普通表、视图、触发器和列清单的生成文件。
 2. 运行 `npx vitest run test/kernel/db/mysql`。有 MySQL 时在空库核对表、列、索引、外键和检查约束，逐个验证条件唯一键，和 SQLite 比较写入、回滚与级联删除后的表内容。找不到工具时显示跳过原因。
+3. 同一实例核对列长度、排序规则和前缀索引清单，三档超长写入均报 1406。各写入 2,000 行运行、材料和事件，按时间或事件序号倒序取 20 行，执行计划走索引，无 Sort 或 Table scan。
 
 ## 数据库通用化第 3 步：PostgreSQL 基线（2026-12-06）
 

@@ -10,23 +10,47 @@ import { generateTriggers } from "./sql-mysql-triggers.ts";
 const root = resolve(import.meta.dirname, "..");
 type Index = CheckTable["indexes"][number];
 const collation = "utf8mb4_0900_bin";
-// 只列有界的键。路径、名称、外部引用、哈希、JSON 维度和业务自定的 key 都按全文判重。
-const bounded = new Set([
-  "id", "root", "waits_for", "replaces", "read_by", "space_a", "space_b", "home_space", "origin_space", // 内部记录和空间标识
-  "kind", "state", "type", "op", "origin", "entity", "outcome", "scope", "scope_kind", // 枚举值
-  "target_kind", "target_type", "source_kind", "table_name", // 类型和表名来自声明
-  "date", "day", "at", "started_at", // 固定日期或时间格式
-  "sync_key", // 同步协议的随机标识
+// 这里只处理直接参与键的列。JSON 函数索引给取出的字段定宽，原文仍存 longtext。
+const widths = { time: 40, fixed: 64, other: 191 };
+const timeColumn = /(_at|^at|_day|^day|^date|_until|valid_to|valid_from|not_before)$/;
+const fixed = new Set([
+  "status", "state", "visibility", "outcome", "area", "scope_kind", "target_kind", "target_type", "source_kind",
+  "distill_leads.kind", "distill_nominations.kind", "erasure_items.kind", "item_materials.kind", "owner_choices.kind", "peer_grants.kind",
+  "learned_command_troubles.kind", "run_scope.kind", "runs.kind", "situation_marks.kind", "sources.kind",
+  "decision_plan_layers.scope", "item_changes.type", "model_sends.site", "model_sends.lane", "outlet_deliveries.op",
+  "card_interactions.purpose", "uidesign_findings.level", "material_decisions.result",
+  "peer_aliases.entity", "stored_file_backfill.origin", "stored_file_refs.origin", "injection_renders.slot",
 ]);
-function types(table: CheckTable) {
-  const unique = table.indexes.filter(i => i.unique).flatMap(i => i.columns.map(c => c.name));
-  return Object.fromEntries(table.columnInfo.map(c => {
-    const key = c.pk || unique.includes(c.name) || table.foreignKeys.some(f => f.from === c.name);
-    const fixed = bounded.has(c.name) || c.name.endsWith("_id"); // 实体标识和外键同宽
-    const type = c.type === "INTEGER" ? "bigint" : c.type === "REAL" ? "double" : c.type !== "TEXT" ? "longblob"
-      : key && fixed ? "varchar(191)" : "longtext";
-    return [c.name, type];
-  }));
+// 写入来源、同名列的区别见 docs/v2/kernel/db/mysql.md 第 2 节。
+const unbounded = new Set([
+  "title", "dims", "ai", "uri", "to_name", "qname", "origin_key", "roles", "name", "from_qname", "to_qname",
+  "path", "args", "resource", "url", "url_key", "source_key", "lark_doc_subscriptions.link",
+  "git_commit_cursors.branch", "pulled_repositories.checkout", "mock_set_sites.host_pattern", "mock_set_sites.path_prefix",
+  "uidesign_pairs.page", "uidesign_pairs.root", "learned_command_troubles.pattern", "external_item_links.subjects",
+  "ask_vectors.ask", "search_uses.text", "operation_facts.op", "outlet_deliveries.ref", "kv.value",
+  "audit_events.target", "remote_recordings.target", "uidesign_checks.target", "pair_notes.ref",
+  "platform_watches.target", "item_provider_targets.target", "external_item_links.external_key",
+  "capture_settings.target", "owner_choices.target", "flow_objects.key", "plugin_hook_deliveries.key",
+  "plugin_records.key", "plugin_records.id",
+]);
+
+function columnLengths(table: CheckTable, tables: Map<string, CheckTable>) {
+  const indexed = new Set(table.indexes.flatMap(i => i.columns.map(c => c.name)));
+  const lengths: Record<string, number | null> = {};
+  let bytes = 0;
+  for (const c of table.columnInfo) {
+    const fk = table.foreignKeys.find(f => f.from === c.name);
+    const parent = fk && tables.get(fk.table)!;
+    const name = fk ? fk.to ?? parent!.primaryKey[fk.seq] : c.name;
+    const qualified = `${parent?.name ?? table.name}.${name}`;
+    const key = c.pk || indexed.has(c.name) || fk;
+    const length = c.type !== "TEXT" || !key || unbounded.has(name) || unbounded.has(qualified) ? null
+      : timeColumn.test(name) ? widths.time : fixed.has(name) || fixed.has(qualified) ? widths.fixed : widths.other;
+    lengths[c.name] = length;
+    if (length) bytes += 4 * length + (4 * length > 255 ? 2 : 1);
+  }
+  if (bytes > 65535) throw new Error(`${table.name} 的 varchar 合计 ${bytes} 字节，超过 65535`);
+  return lengths;
 }
 
 function expression(sql: string, table: CheckTable) {
@@ -51,7 +75,7 @@ function keyParts(index: Index) {
   return parts;
 }
 
-function indexes(table: CheckTable, defs: string[]) {
+function indexes(table: CheckTable, defs: string[], lengths: Record<string, number | null>) {
   const keys = [];
   const types = table.columnTypes!;
   if (table.primaryKey.length && !table.indexes.some(i => i.origin === "pk")) {
@@ -60,22 +84,35 @@ function indexes(table: CheckTable, defs: string[]) {
   for (const index of table.indexes) {
     const primary = index.origin === "pk";
     const condition = index.sql?.match(/\bwhere\s+([^]*)$/i)?.[1].trim();
-    // runs_insights 是 SQLite 的 25 项覆盖索引。InnoDB 最多 16 项，保留最左侧过滤与排序列。
-    const parts = keyParts(index).slice(0, 16).map((raw, n) => {
+    // 保留原有 JSON 函数索引的 CAST 宽度，查询侧必须使用同一表达式。
+    const jsonWidth = index.name === "sources_page_url" ? 109 : index.name === "sources_doc_lookup" ? 153 : widths.other;
+    const parts = keyParts(index).map((raw, n) => {
       const name = index.columns[n].name;
       const desc = /\s+desc$/i.test(raw) ? " desc" : "";
       const expr = raw.replace(/\s+(?:asc|desc)$/i, "").replace(/\s+collate nocase$/i, "");
       const sql = name ? q(name) : expression(expr, table);
       const numeric = name ? ["bigint","double"].includes(types[name]) : /^(?:length\(|\(case )/i.test(expr);
       const hash = !numeric && (!name || types[name] === "longtext");
-      return { name, expr, sql, desc, numeric, hash, nocase: /collate nocase/i.test(raw) };
+      const width = name ? lengths[name] ?? widths.other : jsonWidth;
+      return { name, expr, sql, desc, numeric, hash, width, bytes: numeric ? 8 : width * 4, nocase: /collate nocase/i.test(raw) };
     });
-    const digest = parts.some(p => p.hash);
     if (index.unique) {
+      // 唯一键保留全部项。先算入无界文本的 32 字节摘要，再从末项起把超宽的文本换成摘要。
+      let size = parts.reduce((n, p) => n + (p.hash ? 32 : p.bytes), 0);
+      for (let i = parts.length - 1; size > 3072; i--) {
+        const part = parts[i];
+        if (!part.numeric && !part.hash) {
+          part.hash = true;
+          size -= part.bytes - 32;
+        }
+      }
+      const digest = parts.some(p => p.hash);
       // InnoDB 主键不能有表达式。含长文本的逻辑主键由完整摘要唯一键实现。
-      const label = primary && !digest ? "primary key" : `unique key ${q(index.name)}`;
+      const label = primary && !digest && table.name !== "search_seen" ? "primary key" : `unique key ${q(index.name)}`;
       const terms = parts.map(p => {
         let sql = p.hash ? `unhex(sha2(${p.sql},256))` : p.sql;
+        // UNHEX 的声明宽度会超过实际摘要长度。列摘要显式定宽，JSON 表达式沿用原函数索引。
+        if (p.hash && p.name) sql = `cast(${sql} as binary(32))`;
         if (condition) sql = `case when ${expression(condition, table)} then ${sql} end`;
         return (condition || p.hash || !p.name ? `(${sql})` : sql) + p.desc;
       });
@@ -83,28 +120,39 @@ function indexes(table: CheckTable, defs: string[]) {
       keys.push({ name: index.name, columns: parts.map(p => p.name ?? p.expr), condition, terms });
       if (!digest) continue;
     }
-    // 普通索引也计入 varchar 全长，宽联合键按剩余字节平分文本前缀。
-    const count = parts.filter(p => !p.numeric).length;
-    const width = Math.min(191, Math.floor((3072 - (parts.length - count) * 8) / (4 * count)));
-    const terms = parts.map(p => {
-      if (!p.name) {
+    // 普通索引保留能放下的连续左侧列，只有无界文本用前缀。
+    const terms: string[] = [];
+    let bytes = 0;
+    for (const p of parts) {
+      bytes += p.bytes;
+      if (bytes > 3072 || terms.length === 16) break;
+      if (p.name) {
+        const prefix = types[p.name] === "longtext" ? `(${p.width})` : "";
+        terms.push(p.sql + prefix + p.desc);
+      } else {
         const col = p.nocase ? "utf8mb4_0900_as_ci" : collation;
-        return (p.numeric ? `(${p.sql})` : `(cast(${p.sql} as char(${width}) character set utf8mb4) collate ${col})`) + p.desc;
+        terms.push((p.numeric ? `(${p.sql})` : `(cast(${p.sql} as char(${p.width}) character set utf8mb4) collate ${col})`) + p.desc);
       }
-      return p.sql + (!p.numeric && (p.hash || width < 191) ? `(${width})` : "") + p.desc;
-    });
+    }
     defs.push(`key ${q(index.name + (index.unique ? "_prefix" : ""))} (${terms})`);
   }
+  // SQLite 的 sources_recent_in_space 以 space_id 开头，跨空间取最近材料需要单独的时间索引。
+  if (table.name === "sources") defs.push('key "sources_recent" ("updated_at" desc)');
   return keys;
 }
 
-function createTable(table: CheckTable, constraints: string[]) {
-  table.columnTypes = types(table);
+function createTable(table: CheckTable, constraints: string[], tables: Map<string, CheckTable>) {
+  const maxLengths = columnLengths(table, tables);
+  table.columnTypes = {};
   const defs = table.columnInfo.map(c => {
     const identity = table.rowid === c.name && c.pk;
-    let sql = `${q(c.name)} ${table.columnTypes![c.name]}`;
-    // 摘要唯一键保留 SQLite 的可空性，search_seen.ref 可由缺少 ref 的检索结果写入 NULL。
-    if (c.notnull || c.pk && table.columnTypes![c.name] !== "longtext") sql += " not null";
+    const length = maxLengths[c.name];
+    const type = c.type === "INTEGER" ? "bigint" : c.type === "REAL" ? "double" : c.type !== "TEXT" ? "longblob"
+      : length ? `varchar(${length})` : "longtext";
+    table.columnTypes![c.name] = type;
+    let sql = `${q(c.name)} ${type}`;
+    // 检索结果可缺少 ref。保留 search_seen.ref 的可空唯一键。
+    if (c.notnull || c.pk && table.name !== "search_seen") sql += " not null";
     if (identity) sql += " auto_increment";
     if (c.dflt_value !== null) {
       const value = c.dflt_value.replace(/randomblob\(16\)/i, "random_bytes(16)");
@@ -115,10 +163,10 @@ function createTable(table: CheckTable, constraints: string[]) {
   const addedRowid = table.rowid === "rowid" && !table.columns.includes("rowid");
   if (addedRowid) defs.push('"rowid" bigint not null auto_increment unique');
   for (const check of table.checks) defs.push(`check (${expression(check, table)})`);
-  const uniqueIndexes = indexes(table, defs);
+  const uniqueIndexes = indexes(table, defs, maxLengths);
   defs.push(...constraints);
   const sql = `create table ${q(table.name)} (\n  ${defs.join(",\n  ")}\n) engine=InnoDB default charset=utf8mb4 collate=${collation};`;
-  return { sql, metadata: { addedRowid, uniqueIndexes } };
+  return { sql, metadata: { addedRowid, uniqueIndexes, maxLengths } };
 }
 
 function view(name: string, sql: string) {
@@ -160,14 +208,14 @@ async function generate() {
   function add(table: CheckTable) {
     if (extra.has(table.name)) return;
     for (const fk of table.foreignKeys) if (fk.table !== table.name) add(tables.get(fk.table)!);
-    const { sql, metadata } = createTable(table, fks.filter(f => f.table === table.name).map(f => f.clause));
+    const { sql, metadata } = createTable(table, fks.filter(f => f.table === table.name).map(f => f.clause), tables);
     statements.push(sql);
     extra.set(table.name, metadata);
   }
   for (const table of tables.values()) add(table);
   // 版本裁剪通过父键级联删除，避免在触发器里直接写 mock_set_revisions。
   statements.push(`create table omem_mock_revision_keys (
-  set_id varchar(191) not null, revision bigint not null, primary key(set_id,revision),
+  set_id ${tables.get("mock_sets")!.columnTypes!.id} not null, revision bigint not null, primary key(set_id,revision),
   foreign key(set_id) references mock_sets(id) on delete cascade
 ) engine=InnoDB default charset=utf8mb4 collate=${collation};
 alter table mock_set_revisions add foreign key(set_id,revision) references omem_mock_revision_keys(set_id,revision) on delete cascade;`);

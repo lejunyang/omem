@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-26
 ---
 
+## 2026-12-26　MySQL 索引按整列排序
+
+- 索引文本列按时间、固定取值和其余业务键分成 40、64、191 字符三档，`columns.json` 的 `maxLengths` 记录每列上限。
+- 长文本保留前缀索引。联合普通索引超宽时去掉末尾的列，唯一键用摘要保留全部项。
+- 跨空间取最近材料走 `sources_recent`。真库检查运行、材料和事件的排序计划，验证超长写入报错。
+
 ## 2026-12-26　MySQL M1 的临时库、表结构和触发器
 
 - `node scripts/sql-mysql-check.ts` 在本机启动临时 MySQL，装入基线，退出时停库并删除实例目录。它和 PostgreSQL 共用端口分配、Windows 模板复制和退出清理。
