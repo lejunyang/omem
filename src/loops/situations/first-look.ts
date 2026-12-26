@@ -1,3 +1,4 @@
+import { seqMap } from "../../core/seq.ts";
 import { situationAccepts, situationResumable } from "./state.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import type { App } from "../../core/app.ts";
@@ -27,11 +28,11 @@ import type { SituationInstance } from "./instances.ts";
 
 /** Put the look immediately ahead of the first handler turn in the same lane. A failure,
  * cancellation or restart cannot strand the handler waiting on an in-process callback. */
-export function queueSituationLook(app: App, i: SituationInstance, c: ListenContext, text: string, e?: RuleEvent, parentId?: string, ruleReply?: string) {
+export async function queueSituationLook(app: App, i: SituationInstance, c: ListenContext, text: string, e?: RuleEvent, parentId?: string, ruleReply?: string) {
   if (!moduleEnabled("situations")) return null;
   if (!c.knobs.firstLook) return null;
-  if (looksToday(app, c.id) >= c.knobs.perDay) {
-    noteLadderHeld(app, situationMember(app, c.id) ?? i.userId, "quick");
+  if (await looksToday(app, c.id) >= c.knobs.perDay) {
+    await noteLadderHeld(app, await situationMember(app, c.id) ?? i.userId, "quick");
     return null;
   }
   const message = e?.kind === "message" ? e.message : undefined;
@@ -44,32 +45,32 @@ export function queueSituationLook(app: App, i: SituationInstance, c: ListenCont
     direct: chat?.kind === "group" && c.knobs.reply === "auto", bot: chat ? e?.bot : undefined,
     situation: { instanceId: i.id, contextId: c.id, name: c.name, text, event: { ...probeEvent(text, e), ...(ruleReply ? { ruleReply } : {}) } },
   };
-  return createRun(app, { kind: "first-look", input, spaceId: i.spaceId, lane: i.conversationId, userId: i.userId, parentId,
-    title: truncate(`帮你回复（持续跟进「${c.name}」）：${i.current}`, 80) }).id;
+  return (await createRun(app, { kind: "first-look", input, spaceId: i.spaceId, lane: i.conversationId, userId: i.userId, parentId,
+    title: truncate(`帮你回复（持续跟进「${c.name}」）：${i.current}`, 80) })).id;
 }
 
 function probeEvent(text: string, e?: RuleEvent): Record<string, unknown> {
   return e ? { ...e, via: "situation" } : { kind: "situation-start", at: now(), text, via: "situation" };
 }
 
-export function lookStillNeeded(app: App, instanceId: string) {
+export async function lookStillNeeded(app: App, instanceId: string) {
   if (!moduleEnabled("situations")) return false;
-  const row = one<{ startedAt: string; windowUntil: string; quietUntil: string | null }>(app.db,
+  const row = await one<{ startedAt: string; windowUntil: string; quietUntil: string | null }>(app.db,
     "select started_at startedAt,window_until windowUntil,quiet_until quietUntil from situation_instances where id=? and status='active' and closing_run is null", instanceId);
-  return !!row && situationResumable(app, row);
+  return !!row && await situationResumable(app, row);
 }
 
 /**
  * The owner already took this up in the chat (his own words after the trigger, or an omem answer sent
  * there since): the look sends no card. Returns what the handler is told, or null to go on.
  */
-export function ownerTookItUp(app: App, input: FirstLookInput, messages: LookMessage[], runId: string) {
+export async function ownerTookItUp(app: App, input: FirstLookInput, messages: LookMessage[], runId: string) {
   const chat = input.chat?.id;
   if (!chat || !messages.length) return null;
   const since = messages.map(m => m.at).sort()[0];
-  const why = chatAnsweredSince(app, input.userId, chat, messages, since);
+  const why = await chatAnsweredSince(app, input.userId, chat, messages, since);
   if (!why) return null;
-  for (const m of messages) noteYield(app, { event: m.id, actor: "watch", to: "本人", reason: `${why}，帮你回复让开`, runId });
+  for (const m of messages) await noteYield(app, { event: m.id, actor: "watch", to: "本人", reason: `${why}，帮你回复让开`, runId });
   return { why, situationLook: `帮你回复没有发：${why}。本人已经在管这一次，先读群里本人说了什么，接着跟进，不重复本人的话。` };
 }
 
@@ -99,68 +100,68 @@ export async function probeSituationSignal(app: App, i: SituationInstance, c: Li
 }
 
 // A team suggestion has no host conversation, probes, ongoing item, or public delivery path.
-function teamEnabled(app: App, c: ListenContext, at: number) {
+async function teamEnabled(app: App, c: ListenContext, at: number) {
   const k = c.knobs;
-  return moduleEnabled("situations") && situationAccepts(app, at) && c.kind === "situation" && activeSituation(c) &&
-    c.userId === hostAccount(app).userId && c.spaceId && findSpace(app, c.spaceId)?.kind === "project" &&
+  return moduleEnabled("situations") && await situationAccepts(app, at) && c.kind === "situation" && activeSituation(c) &&
+    c.userId === (await hostAccount(app)).userId && c.spaceId && (await findSpace(app, c.spaceId))?.kind === "project" &&
     k.teamFirstLook && k.instanceKey === "chat" && k.firstLook && !k.forMember && k.reply !== "shadow" &&
     k.othersAsks !== "handle" && at >= Date.parse(c.updatedAt) &&
     Date.now() - at < (k.windowMinutes ?? DEFAULT_WINDOW_MINUTES) * 60_000;
 }
 
-function teamRecipient(app: App, c: ListenContext, id: string, via: "bot" | "capture", chatId: string, message: LookMessage) {
+async function teamRecipient(app: App, c: ListenContext, id: string, via: "bot" | "capture", chatId: string, message: LookMessage) {
   const channel = firstLookChannel(), chats = situationChats("lark"), space = c.spaceId;
   if (!space || !channel?.privateSuggestion || !chats?.replied) return null;
-  const p = chats.recipient?.(app, id, via);
-  const member = p && findUser(app, p.userId);
+  const p = await chats.recipient?.(app, id, via);
+  const member = p && await findUser(app, p.userId);
   if (!p || p.userId === c.userId || !activeUser(member) || member.kind !== "person" ||
-      !one(app.db, "select 1 from space_members where space_id=? and user_id=?", space, p.userId) ||
-      !can(app, p.userId, "space.read", space) || channel.userId(app, p.userId, "main") !== p.address) return null;
-  const original = chats.audience?.(app, chatId, message.id);
+      !await one(app.db, "select 1 from space_members where space_id=? and user_id=?", space, p.userId) ||
+      !await can(app, p.userId, "space.read", space) || await channel.userId(app, p.userId, "main") !== p.address) return null;
+  const original = await chats.audience?.(app, chatId, message.id);
   if (original && (original.fromOwner || original.mentionsOwner || original.mentionsBot ||
       !original.mentions.some(mention => p.aliases.includes(mention)))) return null;
   const at = Date.parse(message.at);
   const since = at - (c.knobs.windowMinutes ?? DEFAULT_WINDOW_MINUTES) * 60_000;
-  if (chats.replied(app, chatId, message.topicId ?? original?.topicId ?? null, at, p.aliases, since) ||
-      chatAnsweredSince(app, c.userId, chatId, [message], message.at)) return null;
+  if (await chats.replied(app, chatId, message.topicId ?? original?.topicId ?? null, at, p.aliases, since) ||
+      await chatAnsweredSince(app, c.userId, chatId, [message], message.at)) return null;
   return p;
 }
 
 // The opener can arrive before its topic id exists. Carry its original date over to the
 // topic (and vice versa) so duplicate signals cannot renew the hold or queue another look.
-function claimTeamTopic(app: App, member: string, chat: string, m: NonNullable<RuleEvent["message"]>, at: string, window: number) {
+async function claimTeamTopic(app: App, member: string, chat: string, m: NonNullable<RuleEvent["message"]>, at: string, window: number) {
   const audience = `team-look:${member}`, time = Date.parse(at);
-  const root = m.rootId || (m.topicId && situationChats("lark")?.firstInTopic?.(app, chat, m.topicId, time - window, time));
+  const root = m.rootId || (m.topicId && await situationChats("lark")?.firstInTopic?.(app, chat, m.topicId, time - window, time));
   const keys = [...new Set([m.topicId, root || m.parentId || m.id].filter(Boolean))];
-  const records = keys.map(id => {
+  const records = await seqMap(keys, async id => {
     const key = JSON.stringify([chat, id]);
-    return { key, previous: one<{ at: string }>(app.db, "select at from situation_seen where context_id=? and key=?", audience, key)?.at };
+    return { key, previous: (await one<{ at: string }>(app.db, "select at from situation_seen where context_id=? and key=?", audience, key))?.at };
   });
   const latest = records.map(r => r.previous).filter((v): v is string => !!v).sort().at(-1);
   const held = latest && time - Date.parse(latest) < window;
   const stamp = held ? latest : at;
   for (const { key, previous } of records) {
-    if (!previous) markSeen(app, audience, key, null, stamp);
-    else if (previous < stamp) run(app.db, "update situation_seen set at=? where context_id=? and key=?", stamp, audience, key);
+    if (!previous) await markSeen(app, audience, key, null, stamp);
+    else if (previous < stamp) await run(app.db, "update situation_seen set at=? where context_id=? and key=?", stamp, audience, key);
   }
   return !held;
 }
 
 /** A single opt-in covers only verified people explicitly @-mentioned in this group.
  * Different rules or duplicate capture must not produce a second suggestion for one person. */
-export function queueTeamLooks(app: App, c: ListenContext, e: RuleEvent) {
+export async function queueTeamLooks(app: App, c: ListenContext, e: RuleEvent) {
   const m = e.message, chat = e.chat, who = e.sender, via = e.via;
   const at = Date.parse(e.at);
   if (!m || !chat || chat.kind !== "group" || !who?.id || who.kind !== "user" || m.mentionsOwner ||
       m.mentionsBot || m.botWillAnswer || !m.text.trim() || (via !== "bot" && via !== "capture") ||
-      (via === "bot" ? e.bot !== "main" : !!e.bot && e.bot !== "main") || !c.spaceId || !teamEnabled(app, c, at)) return [];
+      (via === "bot" ? e.bot !== "main" : !!e.bot && e.bot !== "main") || !c.spaceId || !await teamEnabled(app, c, at)) return [];
   const people = recipients(m);
   if (!people.length || m.mentions?.some(broadcast)) return [];
   const message = { id: m.id, text: m.text, sender: who.name && who.name !== who.id ? who.name : "提问人", topicId: m.topicId, at: e.at };
   const space = c.spaceId, jobs: string[] = [];
   for (const id of people) {
-    if (looksToday(app, c.id) >= c.knobs.perDay) break;
-    const p = teamRecipient(app, c, id, via, chat.id, message);
+    if (await looksToday(app, c.id) >= c.knobs.perDay) break;
+    const p = await teamRecipient(app, c, id, via, chat.id, message);
     if (!p || p.aliases.includes(who.id)) continue;
     const member = p.userId;
     const input: FirstLookInput = {
@@ -169,11 +170,11 @@ export function queueTeamLooks(app: App, c: ListenContext, e: RuleEvent) {
       brief: "替群里被 @ 的成员拟一条回复。只用这条消息和该成员能读的本项目资料。能答完就选 answered，只有这时成员才会看到建议。已经有人回答、无需回复或没有可靠依据时选 quiet。不要替人承诺。",
       probes: [], to: "ephemeral", direct: false,
     };
-    if (lookClaims(app, input, [message]).blocked) continue;
-    const plan = extensions("watchContexts")[0]?.teamLookPlan(app, member);
+    if (await lookClaims(app, input, [message]).blocked()) continue;
+    const plan = await extensions("watchContexts")[0]?.teamLookPlan(app, member);
     if (!plan) continue;
-    const created = withinTx(app.db, () => {
-      if (!claimTeamTopic(app, member, chat.id, m, e.at, (c.knobs.windowMinutes ?? DEFAULT_WINDOW_MINUTES) * 60_000)) return;
+    const created = await withinTx(app.db, async () => {
+      if (!await claimTeamTopic(app, member, chat.id, m, e.at, (c.knobs.windowMinutes ?? DEFAULT_WINDOW_MINUTES) * 60_000)) return;
       return createRun(app, { kind: "first-look", userId: member, spaceId: space, input: { ...input, ...plan },
         lane: `firstlook:listen:${c.id}:team:${member}:${chat.id}`, title: truncate(`帮你回复 · ${chat.name === chat.id ? "群消息" : chat.name}`, 80) });
     });
@@ -188,41 +189,41 @@ export async function runTeamLook(ctx: RunContext, input: FirstLookInput, look: 
   const { app, run: job } = ctx;
   const { situationTeam: team, userId, chat, messages } = input;
   const [message] = messages;
-  const skip = (skipped: string) => {
-    ctx.output({ quiet: true, skipped });
+  const skip = async (skipped: string) => {
+    await ctx.output({ quiet: true, skipped });
     return { quiet: true, skipped };
   };
   if (!team || input.source !== "situation" || !chat || chat.kind !== "group" || messages.length !== 1 ||
-      !job.spaceId || job.output.teamAttempt || runUser(app, job.id) !== userId || input.spaces?.length !== 1 ||
+      !job.spaceId || job.output.teamAttempt || await runUser(app, job.id) !== userId || input.spaces?.length !== 1 ||
       input.spaces[0] !== job.spaceId || input.direct || input.to !== "ephemeral" || input.situation || input.probes.length)
     return skip("这次不能投递团队私卡");
   const claims = lookClaims(app, input, messages);
-  const allowed = () => {
+  const allowed = async () => {
     const watch = extensions("watchContexts")[0];
-    const c = watch?.getContext(app, team.contextId);
-    if (ctx.signal.aborted || claims.blocked || !c || c.spaceId !== job.spaceId || c.updatedAt !== team.revision ||
-        !teamEnabled(app, c, Date.parse(message.at)) || !runSpaceLimit(app, job.id)?.includes(job.spaceId!)) return false;
-    const p = teamRecipient(app, c, team.mention, team.via, chat.id, message);
+    const c = await watch?.getContext(app, team.contextId);
+    if (ctx.signal.aborted || await claims.blocked() || !c || c.spaceId !== job.spaceId || c.updatedAt !== team.revision ||
+        !await teamEnabled(app, c, Date.parse(message.at)) || !(await runSpaceLimit(app, job.id))?.includes(job.spaceId!)) return false;
+    const p = await teamRecipient(app, c, team.mention, team.via, chat.id, message);
     if (p?.userId !== userId || p.address !== team.address) return false;
-    const plan = watch.teamLookPlan(app, userId, true);
+    const plan = await watch.teamLookPlan(app, userId, true);
     return !!plan && JSON.stringify(plan.accountUses) === JSON.stringify(job.input.accountUses);
   };
-  if (!allowed()) return skip("无需再给这位成员拟回复");
+  if (!await allowed()) return skip("无需再给这位成员拟回复");
   const start = Date.now();
   const result = await look();
   const stages = { look: { ms: Date.now() - start, outcome: result.outcome, by: result.by } };
-  ctx.output({ stages });
+  await ctx.output({ stages });
   if (result.by !== "model" || result.outcome !== "answered" || !result.text.trim()) {
-    noteLookVerdict(app, job, input, messages, "quiet");
+    await noteLookVerdict(app, job, input, messages, "quiet");
     return { stages, quiet: true };
   }
   const channel = firstLookChannel();
-  if (!channel?.privateSuggestion || !allowed()) {
-    noteLookVerdict(app, job, input, messages, "quiet");
+  if (!channel?.privateSuggestion || !await allowed()) {
+    await noteLookVerdict(app, job, input, messages, "quiet");
     return { stages, quiet: true, withheld: "成员已处理或授权已变，未发团队私卡" };
   }
   const body = channel.privateSuggestion(messages, result.text.trim());
-  ctx.output({ teamAttempt: true });
+  await ctx.output({ teamAttempt: true });
   let sent;
   try {
     sent = await channel.send(app, { kind: "ephemeral", chatId: chat.id, userId: team.address, bot: "main", runId: job.id }, { body, buttons: {} });
@@ -231,7 +232,7 @@ export async function runTeamLook(ctx: RunContext, input: FirstLookInput, look: 
   }
   const delivered: Delivered = { to: "ephemeral", messageId: sent.messageId, chatId: chat.id, replyTo: message.id,
     interactionId: null, at: now(), why: ["只给原消息点名的项目成员看"] };
-  ctx.output({ delivered });
-  noteLookVerdict(app, job, input, messages, result.outcome);
+  await ctx.output({ delivered });
+  await noteLookVerdict(app, job, input, messages, result.outcome);
   return { stages, delivered, outcome: result.outcome };
 }

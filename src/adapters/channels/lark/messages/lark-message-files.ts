@@ -29,10 +29,10 @@ export type MessageFile = { key: string; name: string; chatId: string; sourceId?
 
 const MEDIA = /\.(mp4|mov|avi|webm|mkv|m4v|mp3|wav|ogg|opus|m4a|aac|flac|amr)$/i;
 
-export async function messageFile(app: App, messageId: string, key: string | undefined, may: { space(id: string): boolean; chat(id: string): boolean; reader?(chatId: string, createMs: number | null): boolean; writable?: string[] | null; archivedSpace?: string; user: string }): Promise<MessageFile> {
-  const checkRecall = () => { if (larkResourceRecalled(app, messageId)) throw new HttpError(404, "消息附件不可用"); };
-  checkRecall();
-  const row = one<{ chat_id: string; content: string; raw_content: string | null; msg_type: string; resources: string; source_id: string | null; create_ms: number | null }>(
+export async function messageFile(app: App, messageId: string, key: string | undefined, may: { space(id: string): boolean | Promise<boolean>; chat(id: string): boolean; reader?(chatId: string, createMs: number | null): boolean | Promise<boolean>; writable?: string[] | null; archivedSpace?: string; user: string }): Promise<MessageFile> {
+  const checkRecall = async () => { if (await larkResourceRecalled(app, messageId)) throw new HttpError(404, "消息附件不可用"); };
+  await checkRecall();
+  const row = await one<{ chat_id: string; content: string; raw_content: string | null; msg_type: string; resources: string; source_id: string | null; create_ms: number | null }>(
     app.db,
     "select chat_id, content, raw_content, msg_type, resources, source_id, create_ms from lark_messages where message_id = ?",
     messageId,
@@ -57,11 +57,11 @@ export async function messageFile(app: App, messageId: string, key: string | und
   // Only a fresh read with a member's own login belongs in their collection.
   // A saved message still belongs to the chat's archive, even when a member asks for it.
   const login = !row && larkActing()?.userId;
-  const spaceId = may.archivedSpace ?? (row?.source_id ? one<{ space_id: string }>(app.db, "select space_id from sources where id = ?", row.source_id)?.space_id : undefined)
-    ?? (login && login === may.user ? captureSpace(app, "lark", chatId!, login) : hostCaptureSpace(app, "lark", chatId!));
-  if (!may.space(spaceId) && !may.chat(chatId!) && !may.reader?.(chatId!, createMs)) throw new HttpError(403, "这条消息所在的群不在本次任务能读的范围内");
+  const spaceId = may.archivedSpace ?? (row?.source_id ? (await one<{ space_id: string }>(app.db, "select space_id from sources where id = ?", row.source_id))?.space_id : undefined)
+    ?? (login && login === may.user ? await captureSpace(app, "lark", chatId!, login) : await hostCaptureSpace(app, "lark", chatId!));
+  if (!await may.space(spaceId) && !may.chat(chatId!) && !await may.reader?.(chatId!, createMs)) throw new HttpError(403, "这条消息所在的群不在本次任务能读的范围内");
 
-  checkRecall();
+  await checkRecall();
   const refs = json<Record<string, ResourceRef>>(row?.resources, {});
   const keys = key ? [key] : [...new Set([...Object.keys(refs).filter((k) => !refs[k].optional), ...resourceKeys(content, row?.raw_content, type).required])];
   if (!keys.length) throw new HttpError(404, `消息 ${messageId} 没有附件`);
@@ -69,12 +69,12 @@ export async function messageFile(app: App, messageId: string, key: string | und
   const k = keys[0];
   const ref = refs[k];
   const name = ref?.name ?? new RegExp(`key="${k}"[^>]*name="([^"]+)"`).exec(content)?.[1] ?? k;
-  if (ref?.sourceId && one(app.db, "select 1 from sources where id = ? and deleted_at is null", ref.sourceId)) return { key: k, name, chatId: chatId!, sourceId: ref.sourceId };
+  if (ref?.sourceId && await one(app.db, "select 1 from sources where id = ? and deleted_at is null", ref.sourceId)) return { key: k, name, chatId: chatId!, sourceId: ref.sourceId };
 
   if (may.writable && !may.writable.length) throw new HttpError(403, "附件尚未存为材料，本次运行只读，不能保存附件");
-  const file = (ref?.file && storedPath(app, ref.file) ? ref.file : null) ?? (await messageResourceFile(app, messageId, k));
-  checkRecall();
-  const path = file ? storedPath(app, file) : null;
+  const file = (ref?.file && await storedPath(app, ref.file) ? ref.file : null) ?? (await messageResourceFile(app, messageId, k));
+  await checkRecall();
+  const path = file ? await storedPath(app, file) : null;
   if (!file || !path) throw new HttpError(404, "下载不到这个附件");
   if (MEDIA.test(name) || MEDIA.test(file) || ["media", "audio"].includes(ref?.type ?? type)) return { key: k, name, chatId: chatId!, path, media: true };
 
@@ -93,12 +93,12 @@ export async function messageFile(app: App, messageId: string, key: string | und
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-  checkRecall();
+  await checkRecall();
   if (row) {
-    const now = json<Record<string, ResourceRef>>(one<{ resources: string }>(app.db, "select resources from lark_messages where message_id = ?", messageId)?.resources, {});
+    const now = json<Record<string, ResourceRef>>((await one<{ resources: string }>(app.db, "select resources from lark_messages where message_id = ?", messageId))?.resources, {});
     const base = { ...(now[k] ?? { type: k.startsWith("img_") ? "image" : "file" }), file, name };
     now[k] = imported ? { ...base, sourceId: imported.id, parse: { status: "done" } } : base;
-    run(app.db, "update lark_messages set resources = ? where message_id = ?", JSON.stringify(now), messageId);
+    await run(app.db, "update lark_messages set resources = ? where message_id = ?", JSON.stringify(now), messageId);
   }
   if (!imported) return { key: k, name, chatId: chatId!, path, ...(unreadable ? { unreadable } : {}) };
   return { key: k, name, chatId: chatId!, sourceId: imported.id };

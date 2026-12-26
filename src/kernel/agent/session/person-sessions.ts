@@ -1,3 +1,4 @@
+import { seqFilter } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { json, now } from "../../../core/util.ts";
@@ -52,32 +53,32 @@ export function personOfMessage(meta: Record<string, unknown>) {
 }
 
 /** A member who was disabled or removed: their sessions are not continued and are cleaned up. */
-function inactive(app: App, person: string) {
+async function inactive(app: App, person: string) {
   if (person === OWNER || person.startsWith("guest:")) return false;
-  return !one(app.db, "select 1 from users where id = ? and disabled_at is null and status = 'active'", person);
+  return !await one(app.db, "select 1 from users where id = ? and disabled_at is null and status = 'active'", person);
 }
 
 /** Copy the most recently used entry to the conversation's own columns (or clear them when none is left). */
-export function syncLatest(app: App, conversationId: string) {
-  const r = one<Row>(app.db, "select * from conversation_sessions where conversation_id = ? order by last_used_at desc limit 1", conversationId);
-  run(app.db, "update conversations set agent_profile = ?, agent_session = ?, agent_cwd = ?, agent_turns = ? where id = ?",
+export async function syncLatest(app: App, conversationId: string) {
+  const r = await one<Row>(app.db, "select * from conversation_sessions where conversation_id = ? order by last_used_at desc limit 1", conversationId);
+  await run(app.db, "update conversations set agent_profile = ?, agent_session = ?, agent_cwd = ?, agent_turns = ? where id = ?",
     r?.session_key ?? null, r?.agent_session ?? null, r?.cwd ?? null, r?.turns ?? 0, conversationId);
 }
 
 /** The people's sessions of a conversation, most recently used first. */
-export function personSessions(app: App, t: Thread): PersonSession[] {
-  let rows = all<Row>(app.db, "select * from conversation_sessions where conversation_id = ? order by last_used_at desc", t.id);
+export async function personSessions(app: App, t: Thread): Promise<PersonSession[]> {
+  let rows = await all<Row>(app.db, "select * from conversation_sessions where conversation_id = ? order by last_used_at desc", t.id);
   if (!rows.length && t.agentSession && t.agentProfile) {
     // Saved before sessions were kept per person: its one session is the entry of whoever its key names.
     const state: PersonState = { ...(t.settings.instructionScene ? { scene: t.settings.instructionScene } : {}), ...(t.settings.focusSeen ? { focusSeen: t.settings.focusSeen } : {}) };
-    run(app.db, "insert or ignore into conversation_sessions(conversation_id,person,session_key,agent_session,cwd,turns,state,last_used_at) values(?,?,?,?,?,?,?,?)",
+    await run(app.db, "insert or ignore into conversation_sessions(conversation_id,person,session_key,agent_session,cwd,turns,state,last_used_at) values(?,?,?,?,?,?,?,?)",
       t.id, personOfKey(t.agentProfile), t.agentProfile, t.agentSession, t.agentCwd, t.agentTurns, JSON.stringify(state), t.updatedAt);
-    rows = all<Row>(app.db, "select * from conversation_sessions where conversation_id = ? order by last_used_at desc", t.id);
+    rows = await all<Row>(app.db, "select * from conversation_sessions where conversation_id = ? order by last_used_at desc", t.id);
   }
-  const gone = rows.filter((r) => inactive(app, r.person));
+  const gone = await seqFilter(rows, (r) => inactive(app, r.person));
   if (gone.length) {
-    for (const r of gone) run(app.db, "delete from conversation_sessions where conversation_id = ? and person = ?", t.id, r.person);
-    syncLatest(app, t.id);
+    for (const r of gone) await run(app.db, "delete from conversation_sessions where conversation_id = ? and person = ?", t.id, r.person);
+    await syncLatest(app, t.id);
   }
   return rows.filter((r) => !gone.includes(r)).map(toEntry);
 }
@@ -86,32 +87,32 @@ export function personSessions(app: App, t: Thread): PersonSession[] {
  * Save the person's entry after a turn. Returns the entries pushed out (more than MAX_PEOPLE people),
  * whose backend sessions the caller retires; the periodic sweep (session-cleanup.ts) also catches them.
  */
-export function savePersonSession(app: App, conversationId: string, entry: Omit<PersonSession, "lastUsedAt">): PersonSession[] {
-  run(app.db, `insert into conversation_sessions(conversation_id,person,session_key,agent_session,cwd,turns,state,last_used_at) values(?,?,?,?,?,?,?,?)
+export async function savePersonSession(app: App, conversationId: string, entry: Omit<PersonSession, "lastUsedAt">): Promise<PersonSession[]> {
+  await run(app.db, `insert into conversation_sessions(conversation_id,person,session_key,agent_session,cwd,turns,state,last_used_at) values(?,?,?,?,?,?,?,?)
     on conflict(conversation_id,person) do update set session_key = excluded.session_key, agent_session = excluded.agent_session, cwd = excluded.cwd,
       turns = excluded.turns, state = excluded.state, last_used_at = excluded.last_used_at`,
   conversationId, entry.person, entry.key, entry.session, entry.cwd, entry.turns, JSON.stringify(entry.state), now());
-  const rows = all<Row>(app.db, "select * from conversation_sessions where conversation_id = ? order by last_used_at desc", conversationId);
+  const rows = await all<Row>(app.db, "select * from conversation_sessions where conversation_id = ? order by last_used_at desc", conversationId);
   const evicted = rows.filter((r) => r.person !== entry.person).slice(MAX_PEOPLE - 1);
-  for (const r of evicted) run(app.db, "delete from conversation_sessions where conversation_id = ? and person = ?", conversationId, r.person);
-  syncLatest(app, conversationId);
+  for (const r of evicted) await run(app.db, "delete from conversation_sessions where conversation_id = ? and person = ?", conversationId, r.person);
+  await syncLatest(app, conversationId);
   return evicted.map(toEntry);
 }
 
 /** Forget every person's session of a conversation (/compact, /space, /link): the next turns start afresh. */
-export function clearPersonSessions(app: App, conversationId: string) {
-  run(app.db, "delete from conversation_sessions where conversation_id = ?", conversationId);
+export async function clearPersonSessions(app: App, conversationId: string) {
+  await run(app.db, "delete from conversation_sessions where conversation_id = ?", conversationId);
 }
 
 /**
  * Entries nothing may continue any more: of deleted conversations and of members who were disabled
  * or removed. Their sessions are then unreferenced and the sweep retires them (session-cleanup.ts).
  */
-export function pruneUnusableSessions(app: App) {
-  run(app.db, "delete from conversation_sessions where conversation_id not in (select id from conversations)");
-  const gone = all<{ conversation_id: string; person: string }>(app.db,
+export async function pruneUnusableSessions(app: App) {
+  await run(app.db, "delete from conversation_sessions where conversation_id not in (select id from conversations)");
+  const gone = await all<{ conversation_id: string; person: string }>(app.db,
     `select conversation_id, person from conversation_sessions where person != ? and person not like 'guest:%'
        and person not in (select id from users where disabled_at is null and status = 'active')`, OWNER);
-  for (const r of gone) run(app.db, "delete from conversation_sessions where conversation_id = ? and person = ?", r.conversation_id, r.person);
-  for (const id of new Set(gone.map((r) => r.conversation_id))) syncLatest(app, id);
+  for (const r of gone) await run(app.db, "delete from conversation_sessions where conversation_id = ? and person = ?", r.conversation_id, r.person);
+  for (const id of new Set(gone.map((r) => r.conversation_id))) await syncLatest(app, id);
 }

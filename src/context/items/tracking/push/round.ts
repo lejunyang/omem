@@ -1,3 +1,5 @@
+import { seqFlatMap } from "../../../../core/seq.ts";
+import { dbTurn } from "../../../../core/db.ts";
 import type { App } from "../../../../core/app.ts";
 import { listSpaces } from "../../../../core/spaces.ts";
 import { channelOf } from "../../../../kernel/channels/registry.ts";
@@ -19,21 +21,21 @@ const active = new WeakMap<App, Promise<void>>();
 export function pushRound(app: App, at = new Date()): Promise<void> {
   const running = active.get(app);
   if (running) return running;
-  const p = (async () => {
+  const p = dbTurn(async () => {
     if (!channelOf(app, CHANNEL)) return;
-    lapseWaiting(app, at);
-    const spaces = listSpaces(app).flatMap(s => { const { push } = trackingOf(app, s.id), here = hereSince(app, s.id); return Object.keys(here).length ? [{ id: s.id, push, here }] : []; });
-    for (const s of spaces) if (s.push.change.on) noteFinished(app, s.id, at);
-    if (!talkingHours(app, at)) return;
+    await lapseWaiting(app, at);
+    const spaces = await seqFlatMap(await listSpaces(app), async s => { const { push } = await trackingOf(app, s.id), here = await hereSince(app, s.id); return Object.keys(here).length ? [{ id: s.id, push, here }] : []; });
+    for (const s of spaces) if (s.push.change.on) await noteFinished(app, s.id, at);
+    if (!await talkingHours(app, at)) return;
     if (spaces.some(s => s.push.nudge.on && s.here.nudge)) await lapseUnanswered(app, at.getTime());
     for (const s of spaces) {
       const one = async (what: string, work: () => Promise<void>) => work().catch(e => console.warn(`[omem] 空间 ${s.id} 的${what}这一轮没做成：${(e as Error).message}`));
       if (s.push.status.on && s.here.status) await one("整体状态", async () => { await statusDue(app, s.id, at); await statusChanged(app, s.id, at); });
       if (s.push.nudge.on && s.here.nudge) await one("推进", () => nudgesDue(app, s.id, at));
     }
-    changesDue(app, at);
+    await changesDue(app, at);
     await present(app, at);
-  })().finally(() => { if (active.get(app) === p) active.delete(app); });
+  }).finally(() => { if (active.get(app) === p) active.delete(app); });
   active.set(app, p);
   return p;
 }

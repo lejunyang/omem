@@ -75,9 +75,9 @@ function insert<T extends { id: string; after?: string }>(builtin: T[], extra: T
 export const insightCacheKey = () => [revision, ...modules().filter(m => !moduleEnabled(m.id)).map(m => m.id)];
 
 /** A section in its place, built-in or contributed, with what the page needs to list it before it is built. */
-export type InsightEntry<C> = { id: string; after?: string; title?: string; description?: string; group?: string; filters?: SectionFilter[]; off?: string; build(c: C, params: Record<string, string>): Section };
+export type InsightEntry<C> = { id: string; after?: string; title?: string; description?: string; group?: string; filters?: SectionFilter[]; off?: string; build(c: C, params: Record<string, string>): Section | Promise<Section> };
 export function insightEntries<C extends { app: App; viewer: string; f: NormalFilters; runs: RunRow[] }>(
-  builtin: { id: string; build(c: C, params: Record<string, string>): Section }[],
+  builtin: { id: string; build(c: C, params: Record<string, string>): Section | Promise<Section> }[],
   metric: (c: C, key: string, label: string, value: number | null, records: RecordRef[], unit?: string, note?: string, cell?: Metric["cell"]) => Metric,
   refs: (runs: RunRow[]) => RecordRef[],
 ): InsightEntry<C>[] {
@@ -106,12 +106,12 @@ export function insightEntries<C extends { app: App; viewer: string; f: NormalFi
 }
 
 export function insightBuilders<C extends { app: App; viewer: string; f: NormalFilters; runs: RunRow[] }>(
-  builtin: ((c: C) => Section)[],
+  builtin: ((c: C) => Section | Promise<Section>)[],
   metric: (c: C, key: string, label: string, value: number | null, records: RecordRef[], unit?: string, note?: string, cell?: Metric["cell"]) => Metric,
   refs: (runs: RunRow[]) => RecordRef[],
-): ((c: C) => Section)[] {
+): ((c: C) => Section | Promise<Section>)[] {
   const entries = insightEntries<C>(builtin.map((build, i) => ({ id: INSIGHT_SECTION_IDS[i], build })), metric, refs);
-  return entries.map(e => builtin.find(b => b === (e.build as unknown)) ?? ((c: C) => e.build(c, {})));
+  return entries.map(e => builtin.find(b => b === (e.build as unknown)) ?? (async (c: C) => await e.build(c, {})));
 }
 
 export function appendDigestParts(app: App, since: string, until: string, builtin: { id: string; text: string }[], counts: Record<string, number>): string[] {

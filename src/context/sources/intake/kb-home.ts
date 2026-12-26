@@ -29,36 +29,36 @@ type WikiMeta = { wikiSpaceId?: unknown; wikiNodeToken?: unknown; wikiParentNode
 export type KbHome = { space: string; why: string; kb: string; dir?: string };
 
 const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
-const isHome = (app: App, space: string | null | undefined) => {
-  const s = space ? findSpace(app, space) : null;
+const isHome = async (app: App, space: string | null | undefined) => {
+  const s = space ? await findSpace(app, space) : null;
   return !!s && s.kind !== "personal" && s.kind !== "worktree" && s.kind !== "repo";
 };
 
 /** The nearest directory above (or at) a node that the owner filed under a space of its own. */
-function dirHome(app: App, node: string | undefined, parent: string | undefined) {
+async function dirHome(app: App, node: string | undefined, parent: string | undefined) {
   const seen = new Set<string>();
   let at = node ?? parent;
   // The document's own parent, for a node the tree has not recorded yet.
   let fallback = node ? parent : undefined;
   while (at && !seen.has(at) && seen.size < 40) {
     seen.add(at);
-    const h = one<{ space_id: string; title: string }>(app.db, "select h.space_id, coalesce(n.title, '') title from wiki_node_homes h left join wiki_nodes n on n.token = h.token where h.token = ?", at);
+    const h = await one<{ space_id: string; title: string }>(app.db, "select h.space_id, coalesce(n.title, '') title from wiki_node_homes h left join wiki_nodes n on n.token = h.token where h.token = ?", at);
     if (h) return { token: at, space: h.space_id, title: h.title };
-    at = one<{ parent_token: string | null }>(app.db, "select parent_token from wiki_nodes where token = ?", at)?.parent_token ?? fallback;
+    at = (await one<{ parent_token: string | null }>(app.db, "select parent_token from wiki_nodes where token = ?", at))?.parent_token ?? fallback;
     fallback = undefined;
   }
   return null;
 }
 
 /** The space a knowledge-base document belongs in, or null when its knowledge base is not filed under a business space. */
-export function kbHome(app: App, meta: WikiMeta | null | undefined): KbHome | null {
+export async function kbHome(app: App, meta: WikiMeta | null | undefined): Promise<KbHome | null> {
   const kbId = str(meta?.wikiSpaceId);
   if (!kbId) return null;
-  const kb = one<{ name: string; status: string; target_space: string | null }>(app.db, "select name, status, target_space from wiki_spaces where id = ?", kbId);
-  const hasDirs = !!one(app.db, "select 1 from wiki_node_homes where wiki_space_id = ? limit 1", kbId);
-  const dir = hasDirs ? dirHome(app, str(meta?.wikiNodeToken), str(meta?.wikiParentNodeToken)) : null;
-  if (dir && isHome(app, dir.space)) return { space: dir.space, kb: kbId, dir: dir.token, why: `所在的知识库目录「${dir.title || dir.token}」归入这个空间` };
-  if (kb?.status !== "mapped" || !isHome(app, kb.target_space)) return null;
+  const kb = await one<{ name: string; status: string; target_space: string | null }>(app.db, "select name, status, target_space from wiki_spaces where id = ?", kbId);
+  const hasDirs = !!await one(app.db, "select 1 from wiki_node_homes where wiki_space_id = ? limit 1", kbId);
+  const dir = hasDirs ? await dirHome(app, str(meta?.wikiNodeToken), str(meta?.wikiParentNodeToken)) : null;
+  if (dir && await isHome(app, dir.space)) return { space: dir.space, kb: kbId, dir: dir.token, why: `所在的知识库目录「${dir.title || dir.token}」归入这个空间` };
+  if (kb?.status !== "mapped" || !await isHome(app, kb.target_space)) return null;
   return { space: kb.target_space!, kb: kbId, why: `所在的飞书知识库《${kb.name || kbId}》归入这个空间` };
 }
 
@@ -67,12 +67,12 @@ export function kbHome(app: App, meta: WikiMeta | null | undefined): KbHome | nu
  * owner captures): none when that would take it out of a member's own personal space, or into a space
  * the capturing member cannot read — their copy stays where they can see it.
  */
-export function kbHomeFor(app: App, meta: WikiMeta | null | undefined, askedSpace: string, actingUser?: string | null): KbHome | null {
-  const home = kbHome(app, meta);
+export async function kbHomeFor(app: App, meta: WikiMeta | null | undefined, askedSpace: string, actingUser?: string | null): Promise<KbHome | null> {
+  const home = await kbHome(app, meta);
   if (!home || home.space === askedSpace) return home;
-  const asked = one<{ kind: string; owner_id: string | null }>(app.db, "select kind, owner_id from spaces where id = ?", askedSpace);
+  const asked = await one<{ kind: string; owner_id: string | null }>(app.db, "select kind, owner_id from spaces where id = ?", askedSpace);
   if (asked?.kind === "personal" && asked.owner_id && asked.owner_id !== OWNER) return null;
-  if (actingUser && actingUser !== OWNER && !(accessibleSpaces(app, actingUser) ?? [home.space]).includes(home.space)) return null;
+  if (actingUser && actingUser !== OWNER && !(await accessibleSpaces(app, actingUser) ?? [home.space]).includes(home.space)) return null;
   return home;
 }
 
@@ -82,31 +82,31 @@ export function pinned(route: { mode: string; reason: string } | null | undefine
 }
 
 /** After a document was stored in its knowledge base's space instead of the one asked for: say why, and let the asking space find it. */
-export function noteKbRoute(app: App, id: string, askedSpace: string, uri: string, home: KbHome) {
-  run(app.db, `insert into source_routes(source_id,origin_space,mode,reason,decision_hash,pending) values(?,?,'binding',?,(select hash from sources where id = ?),0)
+export async function noteKbRoute(app: App, id: string, askedSpace: string, uri: string, home: KbHome) {
+  await run(app.db, `insert into source_routes(source_id,origin_space,mode,reason,decision_hash,pending) values(?,?,'binding',?,(select hash from sources where id = ?),0)
     on conflict(source_id) do update set mode='binding', reason=excluded.reason, pending=0 where source_routes.mode != 'manual' or source_routes.reason = ?`, id, askedSpace, home.why, id, IMPORTED);
-  if (askedSpace !== home.space) run(app.db, "insert or ignore into source_locations(origin_space,uri,source_id) values(?,?,?)", askedSpace, uri, id);
+  if (askedSpace !== home.space) await run(app.db, "insert or ignore into source_locations(origin_space,uri,source_id) values(?,?,?)", askedSpace, uri, id);
 }
 
 // ---- a directory filed under another space ----------------------------------------------
 
-export function listDirHomes(app: App) {
-  return all<{ token: string; wiki_space_id: string | null; space_id: string; title: string; kb: string; at: string }>(app.db,
+export async function listDirHomes(app: App) {
+  return (await all<{ token: string; wiki_space_id: string | null; space_id: string; title: string; kb: string; at: string }>(app.db,
     `select h.token, h.wiki_space_id, h.space_id, coalesce(n.title, '') title, coalesce(w.name, '') kb, h.at
-       from wiki_node_homes h left join wiki_nodes n on n.token = h.token left join wiki_spaces w on w.id = h.wiki_space_id order by h.at desc`)
+       from wiki_node_homes h left join wiki_nodes n on n.token = h.token left join wiki_spaces w on w.id = h.wiki_space_id order by h.at desc`))
     .map((r) => ({ token: r.token, kb: r.wiki_space_id, kbName: r.kb, title: r.title, space: r.space_id, at: r.at }));
 }
 
 /** File a knowledge-base directory (and what is below it) under a space; null: back to its knowledge base's space. */
-export function setDirHome(app: App, token: string, space: string | null, by = "owner") {
-  const node = one<{ wiki_space_id: string | null }>(app.db, "select wiki_space_id from wiki_nodes where token = ?", token);
+export async function setDirHome(app: App, token: string, space: string | null, by = "owner") {
+  const node = await one<{ wiki_space_id: string | null }>(app.db, "select wiki_space_id from wiki_nodes where token = ?", token);
   if (!node) throw new HttpError(404, "没有这个知识库目录");
   if (space === null) {
-    run(app.db, "delete from wiki_node_homes where token = ?", token);
+    await run(app.db, "delete from wiki_node_homes where token = ?", token);
     return listDirHomes(app);
   }
-  if (!isHome(app, space)) throw new HttpError(400, "目录只能归到业务空间（不是个人空间、代码仓库或临时工作区）");
-  run(app.db, "insert into wiki_node_homes(token, wiki_space_id, space_id, by, at) values(?,?,?,?,?) on conflict(token) do update set space_id = excluded.space_id, by = excluded.by, at = excluded.at", token, node.wiki_space_id, space, by, now());
+  if (!await isHome(app, space)) throw new HttpError(400, "目录只能归到业务空间（不是个人空间、代码仓库或临时工作区）");
+  await run(app.db, "insert into wiki_node_homes(token, wiki_space_id, space_id, by, at) values(?,?,?,?,?) on conflict(token) do update set space_id = excluded.space_id, by = excluded.by, at = excluded.at", token, node.wiki_space_id, space, by, now());
   return listDirHomes(app);
 }
 
@@ -117,29 +117,29 @@ export type Stray = { id: string; title: string; from: string; to: string; kb: s
 type Row = { id: string; space_id: string; uri: string; title: string; kb: string; node: string | null; parent: string | null; doc: string | null; mode: string | null; reason: string | null };
 
 /** Homes of a knowledge base's documents, with the parent chain read once (only where a directory has its own home). */
-function homeResolver(app: App) {
-  const kbs = new Map(all<{ id: string; name: string; target_space: string | null }>(app.db, "select id, name, target_space from wiki_spaces where status = 'mapped'").map((k) => [k.id, k]));
-  const dirs = new Map(all<{ token: string; wiki_space_id: string | null; space_id: string }>(app.db, "select token, wiki_space_id, space_id from wiki_node_homes").map((d) => [d.token, d]));
+async function homeResolver(app: App) {
+  const kbs = new Map((await all<{ id: string; name: string; target_space: string | null }>(app.db, "select id, name, target_space from wiki_spaces where status = 'mapped'")).map((k) => [k.id, k]));
+  const dirs = new Map((await all<{ token: string; wiki_space_id: string | null; space_id: string }>(app.db, "select token, wiki_space_id, space_id from wiki_node_homes")).map((d) => [d.token, d]));
   const withDirs = new Set([...dirs.values()].map((d) => d.wiki_space_id));
   const parents = new Map<string, string | null>();
-  for (const kb of withDirs) if (kb) for (const n of all<{ token: string; parent_token: string | null }>(app.db, "select token, parent_token from wiki_nodes where wiki_space_id = ?", kb)) parents.set(n.token, n.parent_token);
+  for (const kb of withDirs) if (kb) for (const n of await all<{ token: string; parent_token: string | null }>(app.db, "select token, parent_token from wiki_nodes where wiki_space_id = ?", kb)) parents.set(n.token, n.parent_token);
   const ok = new Map<string, boolean>();
-  const home = (space: string | null | undefined) => (space ? ok.get(space) ?? ok.set(space, isHome(app, space)).get(space)! : false);
-  return (r: Pick<Row, "kb" | "node" | "parent">): { space: string; why: string } | null => {
+  const home = async (space: string | null | undefined) => (space ? ok.get(space) ?? ok.set(space, await isHome(app, space)).get(space)! : false);
+  return async (r: Pick<Row, "kb" | "node" | "parent">): Promise<{ space: string; why: string } | null> => {
     if (withDirs.has(r.kb)) {
       let at = r.node ?? r.parent;
       for (let i = 0; at && i < 40; i++) {
         const d = dirs.get(at);
-        if (d && home(d.space_id)) return { space: d.space_id, why: "所在的知识库目录归入这个空间" };
+        if (d && await home(d.space_id)) return { space: d.space_id, why: "所在的知识库目录归入这个空间" };
         at = parents.get(at) ?? (at === r.node ? r.parent : null);
       }
     }
     const kb = kbs.get(r.kb);
-    return kb && home(kb.target_space) ? { space: kb.target_space!, why: `所在的飞书知识库《${kb.name || r.kb}》归入这个空间` } : null;
+    return kb && await home(kb.target_space) ? { space: kb.target_space!, why: `所在的飞书知识库《${kb.name || r.kb}》归入这个空间` } : null;
   };
 }
 
-function rows(app: App, kb?: string) {
+async function rows(app: App, kb?: string) {
   return all<Row>(app.db,
     `select s.id, s.space_id, s.uri, s.title, json_extract(s.meta, '$.wikiSpaceId') kb, json_extract(s.meta, '$.wikiNodeToken') node,
             json_extract(s.meta, '$.wikiParentNodeToken') parent, json_extract(s.meta, '$.documentId') doc, r.mode, r.reason
@@ -151,14 +151,14 @@ function rows(app: App, kb?: string) {
  * Documents of filed knowledge bases that sit in another space, and what bringing them home would do:
  * move, merge into the copy already there (the same node or document), or keep (the owner put it there).
  */
-export function kbStrays(app: App, opts: { kb?: string } = {}): Stray[] {
-  const resolve = homeResolver(app);
-  const list = rows(app, opts.kb);
+export async function kbStrays(app: App, opts: { kb?: string } = {}): Promise<Stray[]> {
+  const resolve = await homeResolver(app);
+  const list = await rows(app, opts.kb);
   // The copy at home, by node and by document.
   const atHome = new Map<string, string>();
   const homes = new Map<string, { space: string; why: string } | null>();
   for (const r of list) {
-    const h = resolve(r);
+    const h = await resolve(r);
     homes.set(r.id, h);
     if (!h || h.space !== r.space_id) continue;
     if (r.node) atHome.set(`${h.space}|n:${r.node}`, r.id);
@@ -166,7 +166,7 @@ export function kbStrays(app: App, opts: { kb?: string } = {}): Stray[] {
     atHome.set(`${h.space}|u:${r.uri}`, r.id);
   }
   // A member's own personal space keeps what the member captured there.
-  const theirs = new Set(all<{ id: string }>(app.db, "select id from spaces where kind = 'personal' and owner_id is not null and owner_id != ?", OWNER).map((s) => s.id));
+  const theirs = new Set((await all<{ id: string }>(app.db, "select id from spaces where kind = 'personal' and owner_id is not null and owner_id != ?", OWNER)).map((s) => s.id));
   const out: Stray[] = [];
   for (const r of list) {
     const h = homes.get(r.id);
@@ -188,10 +188,10 @@ export function kbStrays(app: App, opts: { kb?: string } = {}): Stray[] {
  * synchronous step (each knowledge base is one indexed query, sources_wiki_space).
  */
 export async function allKbStrays(app: App): Promise<Stray[]> {
-  const ids = all<{ id: string }>(app.db, "select id from wiki_spaces where status = 'mapped' union select wiki_space_id from wiki_node_homes where wiki_space_id is not null").map((r) => r.id);
+  const ids = (await all<{ id: string }>(app.db, "select id from wiki_spaces where status = 'mapped' union select wiki_space_id from wiki_node_homes where wiki_space_id is not null")).map((r) => r.id);
   const out: Stray[] = [];
   for (const id of ids) {
-    out.push(...kbStrays(app, { kb: id }));
+    out.push(...await kbStrays(app, { kb: id }));
     await new Promise<void>((r) => setImmediate(r));
   }
   return out;
@@ -219,7 +219,7 @@ export type RehomeReport = { dryRun: boolean; moved: number; merged: number; kep
  * absorbs the stray copy, whose id keeps resolving (source_aliases). Yields to the event loop as it goes.
  */
 export async function rehomeKb(app: App, opts: { kb?: string; dryRun?: boolean; limit?: number } = {}): Promise<RehomeReport> {
-  const strays = opts.kb ? kbStrays(app, { kb: opts.kb }) : await allKbStrays(app);
+  const strays = opts.kb ? await kbStrays(app, { kb: opts.kb }) : await allKbStrays(app);
   const todo = strays.filter((s) => s.action !== "keep").slice(0, opts.limit ?? 5000);
   const bySpace: Record<string, number> = {};
   for (const s of todo) bySpace[s.from] = (bySpace[s.from] ?? 0) + 1;
@@ -233,7 +233,7 @@ export async function rehomeKb(app: App, opts: { kb?: string; dryRun?: boolean; 
   for (const s of todo) {
     try {
       if (s.action === "merge") {
-        tx(app.db, () => mergeSources(app, s.id, s.into!, "kb-home"));
+        await tx(app.db, () => mergeSources(app, s.id, s.into!, "kb-home"));
         report.merged++;
       } else {
         try {
@@ -241,9 +241,9 @@ export async function rehomeKb(app: App, opts: { kb?: string; dryRun?: boolean; 
           report.moved++;
         } catch (e) {
           // The address is taken there by a copy that carries no knowledge-base position: that one absorbs it.
-          const there = (e as HttpError).status === 409 ? one<{ id: string }>(app.db, "select t.id from sources t join sources s on s.uri = t.uri where s.id = ? and t.space_id = ? and t.deleted_at is null", s.id, s.to) : undefined;
+          const there = (e as HttpError).status === 409 ? await one<{ id: string }>(app.db, "select t.id from sources t join sources s on s.uri = t.uri where s.id = ? and t.space_id = ? and t.deleted_at is null", s.id, s.to) : undefined;
           if (!there) throw e;
-          tx(app.db, () => mergeSources(app, s.id, there.id, "kb-home"));
+          await tx(app.db, () => mergeSources(app, s.id, there.id, "kb-home"));
           report.merged++;
         }
       }
@@ -256,7 +256,7 @@ export async function rehomeKb(app: App, opts: { kb?: string; dryRun?: boolean; 
     }
   }
   if (report.moved || report.merged) {
-    catalogChanged(app, undefined, undefined, "知识库归位");
+    await catalogChanged(app, undefined, undefined, "知识库归位");
     console.log(`[omem] 知识库归位：移动 ${report.moved} 份，合并 ${report.merged} 份${report.failed.length ? `，${report.failed.length} 份没成` : ""}`);
   }
   return report;

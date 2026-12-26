@@ -9,6 +9,7 @@
  * repositories (as the design pages list them); without a space, every space the person may read.
  * Days are UTC days of the rows' ISO times.
  */
+import { seqReduce } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { childSpaces, findSpace, listSpaces } from "../../core/spaces.ts";
@@ -78,25 +79,25 @@ export function statsPeriod(q: { days?: number; from?: string; to?: string }, no
 }
 
 /** The spaces counted: a business space with its repositories, a repository alone; none given: all the person reads. */
-function statsSpaces(app: App, userId: string, space?: string): string[] {
-  const readable = accessibleSpaces(app, userId);
+async function statsSpaces(app: App, userId: string, space?: string): Promise<string[]> {
+  const readable = await accessibleSpaces(app, userId);
   if (space) {
-    const s = findSpace(app, space);
+    const s = await findSpace(app, space);
     if (!s || (readable && !readable.includes(s.id))) throw new HttpError(403, "不能看这个空间");
-    const family = [s.id, ...(s.kind === "repo" ? [] : childSpaces(app, s.id).filter((c) => c.kind === "repo").map((c) => c.id))];
+    const family = [s.id, ...(s.kind === "repo" ? [] : (await childSpaces(app, s.id)).filter((c) => c.kind === "repo").map((c) => c.id))];
     return family.filter((id) => !readable || readable.includes(id));
   }
-  return readable ?? listSpaces(app).map((s) => s.id);
+  return readable ?? (await listSpaces(app)).map((s) => s.id);
 }
 
 type BriefRow = { covered: string; overturned: number; lead_ms: number | null };
 type ProtoRow = { carrier: string; status: string; confirmed_version: number | null; stage: string | null; stages: string | null; created_at: string };
 type CheckRow = { id: string; kind: string; outcome: string };
 
-export function uidesignStats(app: App, userId: string, q: { space?: string; days?: number; from?: string; to?: string }): UiDesignStats {
+export async function uidesignStats(app: App, userId: string, q: { space?: string; days?: number; from?: string; to?: string }): Promise<UiDesignStats> {
   const { from, to } = statsPeriod(q);
   const since = from, until = `${to}￿`;
-  const spaces = statsSpaces(app, userId, q.space);
+  const spaces = await statsSpaces(app, userId, q.space);
   let capped = false;
   // One more than the cap is read, so a space with more says so.
   const n = STATS_CAP + 1;
@@ -109,11 +110,11 @@ export function uidesignStats(app: App, userId: string, q: { space?: string; day
   let ignored = 0;
   const exceptions = { total: 0, accepted: 0, pending: 0, rejected: 0 };
   for (const s of spaces) {
-    briefs.push(...cap(all<BriefRow>(app.db, "select covered, overturned, lead_ms from uidesign_briefs where space_id = ? and created_at >= ? and created_at <= ? order by created_at desc limit ?", s, since, until, n)));
-    protos.push(...cap(all<ProtoRow>(app.db, "select carrier, status, confirmed_version, stage, stages, created_at from uidesign_protos where space_id = ? and created_at >= ? and created_at <= ? order by created_at desc limit ?", s, since, until, n)));
-    checks.push(...cap(all<CheckRow>(app.db, "select id, kind, outcome from uidesign_checks where space_id = ? and created_at >= ? and created_at <= ? order by created_at desc limit ?", s, since, until, n)));
-    ignored += one<{ n: number }>(app.db, "select count(*) as n from uidesign_findings where space_id = ? and status = 'ignored' and updated_at >= ? and updated_at <= ?", s, since, until)?.n ?? 0;
-    for (const p of cap(all<{ status: string }>(app.db, "select status from uidesign_spec_proposals where space_id = ? and kind = 'exception' and created_at >= ? and created_at <= ? and evidence like '%uidesign-check:%' order by created_at desc limit ?", s, since, until, n))) {
+    briefs.push(...cap(await all<BriefRow>(app.db, "select covered, overturned, lead_ms from uidesign_briefs where space_id = ? and created_at >= ? and created_at <= ? order by created_at desc limit ?", s, since, until, n)));
+    protos.push(...cap(await all<ProtoRow>(app.db, "select carrier, status, confirmed_version, stage, stages, created_at from uidesign_protos where space_id = ? and created_at >= ? and created_at <= ? order by created_at desc limit ?", s, since, until, n)));
+    checks.push(...cap(await all<CheckRow>(app.db, "select id, kind, outcome from uidesign_checks where space_id = ? and created_at >= ? and created_at <= ? order by created_at desc limit ?", s, since, until, n)));
+    ignored += (await one<{ n: number }>(app.db, "select count(*) as n from uidesign_findings where space_id = ? and status = 'ignored' and updated_at >= ? and updated_at <= ?", s, since, until))?.n ?? 0;
+    for (const p of cap(await all<{ status: string }>(app.db, "select status from uidesign_spec_proposals where space_id = ? and kind = 'exception' and created_at >= ? and created_at <= ? and evidence like '%uidesign-check:%' order by created_at desc limit ?", s, since, until, n))) {
       exceptions.total++;
       if (p.status === "accepted" || p.status === "pending" || p.status === "rejected") exceptions[p.status]++;
     }
@@ -143,7 +144,7 @@ export function uidesignStats(app: App, userId: string, q: { space?: string; day
   }
 
   const count = (kind: string) => checks.filter((c) => c.kind === kind);
-  const findingsOf = (list: CheckRow[]) => list.reduce((n, c) => n + (one<{ n: number }>(app.db, "select count(*) as n from uidesign_findings where check_id = ?", c.id)?.n ?? 0), 0);
+  const findingsOf = (list: CheckRow[]) => seqReduce(list, async (n, c) => n + ((await one<{ n: number }>(app.db, "select count(*) as n from uidesign_findings where check_id = ?", c.id))?.n ?? 0), 0);
   const source = count("source"), page = count("page"), compare = count("compare");
 
   return {
@@ -160,8 +161,8 @@ export function uidesignStats(app: App, userId: string, q: { space?: string; day
     },
     checks: {
       source: { total: source.length, blocked: source.filter((c) => c.outcome === "blocked").length, released: source.filter((c) => c.outcome === "released").length },
-      page: { total: page.length, findings: findingsOf(page) },
-      compare: { total: compare.length, findings: findingsOf(compare) },
+      page: { total: page.length, findings: await findingsOf(page) },
+      compare: { total: compare.length, findings: await findingsOf(compare) },
       ignored, exceptions,
     },
   };

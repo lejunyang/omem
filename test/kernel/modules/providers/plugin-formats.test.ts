@@ -19,7 +19,7 @@ import { pagesToCheck, runWikiUpkeep } from "../../../../src/context/wiki/upkeep
 import { readPage } from "../../../../src/context/wiki/store.ts";
 import { testApp } from "../../../helpers.ts";
 
-const app = testApp();
+const app = await testApp();
 const ctx: ToolContext = { userId: "owner", app, actor: "agent", runId: null, spaceId: "personal", spaces: null, tools: null };
 const dir = join(app.home, "documents");
 const payload = JSON.stringify({ title: "directoryrecord", body: "第一行\n第二行" });
@@ -36,7 +36,7 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   for (const stop of undo) stop();
-  untrustPlugin(app, "formats");
+  await untrustPlugin(app, "formats");
   await server?.close();
   app.db.close();
 });
@@ -56,12 +56,12 @@ it("uploads by MIME, captures a matching URL, and imports a directory through th
   const mock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(payload));
   try {
     expect((await callTool(ctx, "import_url", { url })).isError).toBe(false);
-    expect(findSourceByUri(app, "personal", url)?.meta.parser).toEqual(detail.source.meta.parser);
+    expect((await findSourceByUri(app, "personal", url))?.meta.parser).toEqual(detail.source.meta.parser);
   } finally { mock.mockRestore(); }
   writeFileSync(join(dir, "records.jsonl"), payload);
   const report = await importDirectory(app, "personal", dir, "owner");
   expect(report).toMatchObject({ created: 1, skipped: [] });
-  expect(readSource(app, report.sourceIds[0]).source.meta.display).toEqual(detail.source.meta.display);
+  expect((await readSource(app, report.sourceIds[0])).source.meta.display).toEqual(detail.source.meta.display);
   expect((await server.inject("/api/sources/parsers?space=personal")).json()).toContainEqual(expect.objectContaining({ id: "formats:jsonl", lastError: null }));
 });
 
@@ -70,7 +70,7 @@ it("loads trusted parsers for a standalone CLI directory import and exits", asyn
   mkdirSync(folder);
   writeFileSync(join(folder, "cli.jsonl"), payload);
   await promisify(execFile)(process.execPath, ["src/cli-main.ts", "--home", app.home, "add", folder, "--no-ingest"], { timeout: 30000 });
-  expect(findSourceByUri(app, "personal", "cli-docs/cli.jsonl")?.meta.parser).toEqual({ id: "formats:jsonl", version: "1" });
+  expect((await findSourceByUri(app, "personal", "cli-docs/cli.jsonl"))?.meta.parser).toEqual({ id: "formats:jsonl", version: "1" });
 }, 35000);
 
 it("limits hooks to declared permissions and spaces, and honors parser order", async () => {
@@ -83,8 +83,8 @@ it("limits hooks to declared permissions and spaces, and honors parser order", a
   register({ sourceParser: true }).sourceParser(def);
   register({ wikiPageKind: true }).wikiPageKind({ kind: "demo-kind", label: "示例", describe: "示例说明", template: "## 专用段落" });
   expect(parserList("personal", "owner").map(p => p.id)).not.toContain("scoped:lines");
-  createUser(app, { id: "reader", name: "用户" });
-  const headers = { authorization: "Bearer " + createApiToken(app, "reader") };
+  await createUser(app, { id: "reader", name: "用户" });
+  const headers = { authorization: "Bearer " + await createApiToken(app, "reader") };
   const response = await server.inject({ url: "/api/sources/parsers", headers });
   expect(response.statusCode).toBe(200);
   expect(response.json().map((p: { id: string }) => p.id)).not.toContain("scoped:lines");
@@ -97,7 +97,7 @@ it("limits hooks to declared permissions and spaces, and honors parser order", a
 });
 
 it("手动导入按调用者解析，自动采集按空间主人解析，账号停用后不借别人的配置", async () => {
-  const member = createUser(app, { id: "collector", name: "小陈" });
+  const member = await createUser(app, { id: "collector", name: "小陈" });
   const space = personalSpaceId(member.id);
   const users: string[] = [];
   api.sourceParser({ id: "actor", label: "采集样例", match: { extensions: [".sample"] }, async parse(ctx) {
@@ -109,7 +109,7 @@ it("手动导入按调用者解析，自动采集按空间主人解析，账号�
   await importFile(app, space, file, { user: "owner", uri: "manual" });
   await importCapturedFile(app, space, file, "captured");
   expect(users).toEqual(["owner", member.id]);
-  updateUser(app, member.id, { disabled: true });
+  await updateUser(app, member.id, { disabled: true });
   await expect(importCapturedFile(app, space, file, "disabled")).rejects.toThrow(/导入材料/);
   expect(users).toHaveLength(2);
 });
@@ -123,32 +123,32 @@ it("only takes over a built-in format explicitly, rejects invalid output before 
   const file = join(app.home, "note.md");
   writeFileSync(file, "# Note");
   const saved = (await importFile(app, "personal", file, { user: "owner" }))!;
-  expect(readSource(app, saved.id).text).toBe("# Note");
+  expect((await readSource(app, saved.id)).text).toBe("# Note");
   app.config.documents.parserOrder = ["fixture:table"];
   expect((await importFile(app, "personal", file, { user: "owner" }))!.status).toBe("updated");
-  const sections = sourceOutline(app, saved.id).sections;
+  const sections = (await sourceOutline(app, saved.id)).sections;
   expect(sections.at(-1)?.line_end).toBe(4);
   expect(sections.some(s => s.line_end === 2 || s.line_end === 3)).toBe(false);
-  reindexSource(app, saved.id);
-  expect(sourceOutline(app, saved.id).sections).toEqual(sections);
+  await reindexSource(app, saved.id);
+  expect((await sourceOutline(app, saved.id)).sections).toEqual(sections);
   end = 5;
   await expect(importFile(app, "personal", file, { user: "owner", uri: "bad.md" })).rejects.toThrow("display 行号");
-  expect(findSourceByUri(app, "personal", "bad.md")).toBeFalsy();
+  expect(await findSourceByUri(app, "personal", "bad.md")).toBeFalsy();
   await expect(importFile(app, "personal", file, { user: "owner" })).rejects.toThrow("display 行号");
-  expect(readSource(app, saved.id).text).toBe(text);
+  expect((await readSource(app, saved.id)).text).toBe(text);
   expect((await server.inject("/api/sources/parsers?space=personal")).json()).toContainEqual(expect.objectContaining({ id: "fixture:table", lastError: expect.stringContaining("display") }));
 });
 
 it("uses the registered template, returns check findings to the writer, and schedules periodic upkeep", async () => {
-  const source = importText(app, "personal", { uri: "api-spec", text: "请求参数为编号" });
+  const source = await importText(app, "personal", { uri: "api-spec", text: "请求参数为编号" });
   const args = { page: "api/example", title: "示例接口", kind: "api-reference", summary: "示例", body: `## 请求\n[参数](src:${source.id}#L1-L1)` };
   expect(kindBrief("personal", args.kind)).toContain("## 用途");
   expect((await callTool(ctx, "write_page", args)).text).toContain("缺少小节：返回");
   expect((await callTool(ctx, "write_page", { ...args, body: args.body + "\n## 返回\n结果" })).isError).toBe(false);
   const later = Date.now() + 31 * 86400000;
-  const lint = runWikiUpkeep(app, later).find(job => job.kind === "wiki-lint")!;
+  const lint = (await runWikiUpkeep(app, later)).find(job => job.kind === "wiki-lint")!;
   const log = join(app.home, "lint-prompt");
-  const run = getRun(app, lint.runId);
+  const run = await getRun(app, lint.runId);
   expect(run.input).toMatchObject({ pages: [], recheck: [{ page: args.page, note: expect.stringContaining("30 天") }] });
   app.config.agents.default = "fake";
   app.config.agents.profiles = [agentProfileSchema.parse({ id: "fake", transport: "acp", command: process.execPath,
@@ -164,15 +164,15 @@ it("uses the registered template, returns check findings to the writer, and sche
 
 it("can turn off source-change upkeep for one kind", async () => {
   api.wikiPageKind({ kind: "manual", label: "手册", describe: "人工维护", template: "## 操作", upkeep: { onSourcesChanged: false } });
-  const source = importText(app, "personal", { uri: "doc", kind: "doc", text: "旧版" });
+  const source = await importText(app, "personal", { uri: "doc", kind: "doc", text: "旧版" });
   const body = `[材料](src:${source.id}#L1-L1)`;
   for (const kind of ["manual", "guide"]) {
     const writer = kind === "guide" ? { ...ctx, role: "wiki-writer" } : ctx;
     const args = { page: kind, title: kind, kind, summary: "示例", body: kind === "guide" ? "指南适用于旧版。" + body : body };
     expect((await callTool(writer, "write_page", args)).isError).toBe(false);
   }
-  importText(app, "personal", { uri: "doc", kind: "doc", text: "新版" });
-  const due = pagesToCheck(app, "personal", Date.now() + 86400000);
+  await importText(app, "personal", { uri: "doc", kind: "doc", text: "新版" });
+  const due = await pagesToCheck(app, "personal", Date.now() + 86400000);
   expect(due.map(p => p.slug)).toContain("guide");
   expect(due.map(p => p.slug)).not.toContain("manual");
 });
@@ -189,12 +189,12 @@ it("saves on check timeout and keeps existing pages and records readable after u
   const parsed = (await importFile(app, "personal", file, { user: "owner" }))!;
   const page = { page: "api/unloaded", title: "示例", summary: "说明", kind: "api-reference", body: "## 请求\n\n## 返回" };
   expect((await callTool(ctx, "write_page", page)).isError).toBe(false);
-  untrustPlugin(app, "formats");
-  expect(readSource(app, parsed.id).source.meta.display).toBeTruthy();
-  expect(readPage(app, "personal", page.page).meta.kind).toBe("api-reference");
+  await untrustPlugin(app, "formats");
+  expect((await readSource(app, parsed.id)).source.meta.display).toBeTruthy();
+  expect((await readPage(app, "personal", page.page)).meta.kind).toBe("api-reference");
   expect((await callTool(ctx, "write_page", { ...page, body: "更新正文" })).isError).toBe(false);
   expect((await callTool(ctx, "write_page", { page: "api/new", title: "示例", summary: "新建", kind: "api-reference", body: "正文" })).isError).toBe(true);
   await importFile(app, "personal", file, { user: "owner" });
-  expect(readSource(app, parsed.id).text).toBe(payload);
-  expect(readSource(app, parsed.id).source.meta.display).toBeUndefined();
+  expect((await readSource(app, parsed.id)).text).toBe(payload);
+  expect((await readSource(app, parsed.id)).source.meta.display).toBeUndefined();
 });

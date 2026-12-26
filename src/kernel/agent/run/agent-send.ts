@@ -11,28 +11,28 @@ export function agentSend(app: App, site: "agent" | "oneoff", task: string) {
   let sent: { provider: string; model: string; at: number } | undefined;
   /** The backend of this turn, until its model is heard from. */
   let unheard: AgentProfile | undefined;
-  const heard = () => {
-    if (unheard) modelAnswered(app, unheard);
+  const heard = async () => {
+    if (unheard) await modelAnswered(app, unheard);
     unheard = undefined;
   };
   let outcome: "ok" | "failed" | "refused" = "ok";
   const tokens = { input: 0, output: 0 };
   return {
-    event(e: AgentEvent) {
+    async event(e: AgentEvent) {
       // ACP and CLI already choose the backend's own counts or the relay's for each prompt.
       if (e.type === "tokens") {
         tokens.input += e.input;
         tokens.output += e.output;
       }
       // Its text may be the provider's own words about a limit; a thought or a tool call is the model's.
-      if (e.type === "tool" || e.type === "thought") heard();
+      if (e.type === "tool" || e.type === "thought") await heard();
     },
     async run(profile: AgentProfile, turn: () => Promise<AgentResult>) {
-      sent = startAgentSend(app, site, task, profile);
+      sent = await startAgentSend(app, site, task, profile);
       unheard = profile;
       try {
         const result = await turn();
-        heard();
+        await heard();
         sent.model = result.model ?? sent.model;
         return result;
       } catch (e) {
@@ -46,8 +46,8 @@ export function agentSend(app: App, site: "agent" | "oneoff", task: string) {
         throw e;
       }
     },
-    record() {
-      if (sent) recordModelSend(app, { site, task, ...sent }, outcome, tokens);
+    async record() {
+      if (sent) await recordModelSend(app, { site, task, ...sent }, outcome, tokens);
     },
   };
 }

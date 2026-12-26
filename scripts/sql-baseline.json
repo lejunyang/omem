@@ -4,7 +4,7 @@
     "connections": {
       "count": 4,
       "files": {
-        "src/core/db.ts": 1,
+        "src/kernel/db/sync.ts": 1,
         "src/kernel/peers/pull-snapshot.ts": 3
       }
     },
@@ -108,7 +108,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 829,
+      "count": 870,
       "files": {
         "src/adapters/channels/lark/board-lark-read.ts": 1,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
@@ -206,7 +206,7 @@
         "src/context/search/read-process.ts": 2,
         "src/context/search/read-worker.ts": 5,
         "src/context/search/search.ts": 7,
-        "src/context/search/sqlite-text-index.ts": 14,
+        "src/context/search/sqlite-text-index.ts": 17,
         "src/context/search/uses/uses.ts": 1,
         "src/context/search/vectors/embedding-index.ts": 8,
         "src/context/search/vectors/embeddings.ts": 3,
@@ -251,7 +251,7 @@
         "src/context/work/work-board.ts": 7,
         "src/context/work/work-state-job.ts": 2,
         "src/context/work/work-state.ts": 1,
-        "src/core/db.ts": 22,
+        "src/core/db.ts": 29,
         "src/core/spaces.ts": 5,
         "src/core/users.ts": 1,
         "src/kernel/agent/command-gate/requests.ts": 3,
@@ -285,6 +285,9 @@
         "src/kernel/db/sql-driver/index.ts": 7,
         "src/kernel/db/sql-driver/setup.ts": 2,
         "src/kernel/db/storage-scan.ts": 3,
+        "src/kernel/db/sync.ts": 20,
+        "src/kernel/db/threads-worker.ts": 6,
+        "src/kernel/db/threads.ts": 5,
         "src/kernel/identity/audit-view.ts": 1,
         "src/kernel/identity/capabilities.ts": 1,
         "src/kernel/identity/capture/blocks.ts": 5,
@@ -449,7 +452,7 @@
       }
     },
     "json_extract": {
-      "count": 692,
+      "count": 693,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 3,
         "src/adapters/channels/lark/bot/actions/context.ts": 1,
@@ -530,6 +533,7 @@
         "src/context/search/asks/asks-backfill.ts": 2,
         "src/context/search/browser/browser-context-query.ts": 2,
         "src/context/search/search.ts": 1,
+        "src/context/search/sqlite-text-index.ts": 1,
         "src/context/skills/share/review.ts": 1,
         "src/context/sources/catalog/placement.ts": 1,
         "src/context/sources/code/code-baseline.ts": 1,
@@ -773,7 +777,7 @@
       }
     },
     "json_each": {
-      "count": 320,
+      "count": 326,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 1,
         "src/adapters/channels/lark/board-lark-read.ts": 2,
@@ -817,7 +821,7 @@
         "src/context/search/candidates.ts": 2,
         "src/context/search/opening/opening.ts": 2,
         "src/context/search/search.ts": 6,
-        "src/context/search/sqlite-text-index.ts": 1,
+        "src/context/search/sqlite-text-index.ts": 6,
         "src/context/search/uses/uses.ts": 2,
         "src/context/search/vectors/finding-vectors.ts": 2,
         "src/context/search/vectors/page-vectors.ts": 1,
@@ -852,6 +856,7 @@
         "src/context/wiki/pages/storage.ts": 1,
         "src/context/work/agent-work.ts": 1,
         "src/context/work/work-board.ts": 2,
+        "src/core/spaces.ts": 1,
         "src/kernel/agent/accounts/quota.ts": 2,
         "src/kernel/agent/backends/capacity.ts": 1,
         "src/kernel/agent/backends/cloud-probe.ts": 1,
@@ -1383,7 +1388,7 @@
       }
     },
     "on conflict": {
-      "count": 247,
+      "count": 249,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 5,
         "src/adapters/channels/lark/bot/lark-bots.ts": 1,
@@ -1491,6 +1496,7 @@
         "src/kernel/db/sql-dialect/lexer.ts": 1,
         "src/kernel/db/sql-dialect/rules.ts": 3,
         "src/kernel/db/sql-driver/schema.ts": 1,
+        "src/kernel/db/sync.ts": 1,
         "src/kernel/identity/capture-space.ts": 1,
         "src/kernel/identity/connections/connect-wait.ts": 1,
         "src/kernel/identity/http.ts": 1,
@@ -1512,6 +1518,7 @@
         "src/kernel/peers/peer-backup.ts": 1,
         "src/kernel/peers/pull-repos.ts": 1,
         "src/kernel/peers/pull.ts": 1,
+        "src/kernel/preview/preview-access.ts": 1,
         "src/kernel/preview/previews.ts": 1,
         "src/kernel/runs/handling.ts": 2,
         "src/kernel/runs/holidays.ts": 2,
@@ -1567,7 +1574,7 @@
       }
     },
     "rowid": {
-      "count": 103,
+      "count": 106,
       "files": {
         "src/adapters/channels/lark/bot/messages.ts": 1,
         "src/adapters/channels/lark/bot/replies.ts": 1,
@@ -1580,7 +1587,7 @@
         "src/context/items/providers.ts": 1,
         "src/context/items/work/req-tests.ts": 1,
         "src/context/memory/passive.ts": 1,
-        "src/context/search/sqlite-text-index.ts": 9,
+        "src/context/search/sqlite-text-index.ts": 12,
         "src/context/sources/catalog.ts": 1,
         "src/context/sources/code/callgraph.ts": 2,
         "src/context/sources/intake/archive.ts": 2,
@@ -1657,7 +1664,7 @@
       }
     },
     "pragma": {
-      "count": 25,
+      "count": 26,
       "files": {
         "src/context/search/read-worker.ts": 1,
         "src/context/sources/profile-coverage.ts": 1,
@@ -1666,6 +1673,7 @@
         "src/kernel/db/file-refs-worker.ts": 1,
         "src/kernel/db/sql-driver/import-sqlite.ts": 3,
         "src/kernel/db/sqlite-file.ts": 5,
+        "src/kernel/db/threads-worker.ts": 1,
         "src/kernel/identity/vault.ts": 1,
         "src/kernel/peers/pull-data.ts": 2,
         "src/kernel/peers/pull-snapshot.ts": 3,
@@ -1718,7 +1726,7 @@
       }
     },
     "indexed by": {
-      "count": 70,
+      "count": 71,
       "files": {
         "src/adapters/web-search/research.ts": 1,
         "src/context/memory/passive.ts": 1,
@@ -1731,7 +1739,7 @@
         "src/context/wiki/distill.ts": 2,
         "src/context/wiki/distill/nominations.ts": 1,
         "src/context/wiki/distill/tasks.ts": 1,
-        "src/context/wiki/miss-leads.ts": 1,
+        "src/context/wiki/miss-leads.ts": 2,
         "src/context/wiki/pages/storage.ts": 1,
         "src/context/wiki/store.ts": 1,
         "src/kernel/agent/credentials/credentials.ts": 2,

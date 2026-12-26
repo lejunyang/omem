@@ -1,3 +1,5 @@
+import { seqEach } from "../../../core/seq.ts";
+import { dbTurn, dbLater } from "../../../core/db.ts";
 import { modelLaunchInfo,materializeModelLaunch } from "../credentials/member-model-launch.ts";
 import { rolloutReader } from "./rollout-usage.ts";
 import { pluginBackendStatus } from "../backends/catalog.ts";
@@ -7,9 +9,7 @@ import { keyedModelEnv, keyedModelInfo } from "../../../core/config.ts";
 import { packageVersion } from "../../../core/version.ts";
 import { ClientSideConnection, ndJsonStream, type RequestPermissionRequest, type SessionConfigOption } from "@agentclientprotocol/sdk";
 import { Readable } from "node:stream";
-import type { App } from "../../../core/app.ts";
 import type { AgentProfile } from "../../../core/config.ts";
-import type { ProbeInfo } from "../../../loops/improve/probe.ts";
 import { archiveSession } from "../session/session-archive.ts";
 import { resolveModelChoice, resolveModelOption, sameModel, similarModels } from "../backends/models.ts";
 import { entryForProfile, extraWritableArgs, launchConfigEnv, launchSwitches, promptUsageOf, requirePluginBackend } from "../backends/catalog.ts";
@@ -43,46 +43,6 @@ const REFUSED_RETRIES = 2;
 const REFUSED_END_MS = 30_000;
 
 /**
- * Detect a backend's models again because a session did not list the one a run asked for, and save what
- * it lists now (probe.ts saveProbe, which notes renames). A list clearly shorter than the last is the same
- * cut-down catalog the session got, not what the backend has: not saved, null, and the run waits as before.
- * Runs missing a model at the same time share one detection; a saved one is reused for some minutes.
- */
-const redetections = new WeakMap<App, Map<string, { at: number; done: Promise<ProbeInfo | null>; found?: boolean }>>();
-const REDETECT_REUSE_MS = 10 * 60_000, REDETECT_RETRY_MS = 60_000;
-async function redetectModels(app: App, profile: AgentProfile, emitSetup: (e: AgentEvent) => void): Promise<ProbeInfo | null> {
-  if (profile.keyModels || profile.transport !== "acp") return null;
-  const userId = accountOf(profile)?.userId;
-  const key = `${profile.id}@${userId ?? ""}`;
-  const mine = redetections.get(app) ?? new Map();
-  redetections.set(app, mine);
-  const last = mine.get(key);
-  if (last && (last.found === undefined || Date.now() - last.at < (last.found ? REDETECT_REUSE_MS : REDETECT_RETRY_MS))) return last.done;
-  emitSetup({ type: "status", text: `${profile.name ?? profile.id} 这次没有列出指定的模型，先重新检测它的模型列表` });
-  const entry: { at: number; done: Promise<ProbeInfo | null>; found?: boolean } = { at: Date.now(), done: Promise.resolve(null) };
-  entry.done = (async (): Promise<ProbeInfo | null> => {
-    const { hostAccount } = await import("../../identity/space-jobs.ts");
-    const { probeProfile, saveProbe, cachedProbe } = await import("../../../loops/improve/probe.ts");
-    const before = cachedProbe(app, profile.id, userId);
-    const probe = await probeProfile({ ...profile, model: undefined, effort: undefined }, app, userId ?? hostAccount(app).userId);
-    if (probe.error || !probe.models.length) return null;
-    if (before && !before.error && probe.models.length < Math.ceil(distinctModels(before) * 0.8)) return null;
-    saveProbe(app, profile.id, probe, userId);
-    return cachedProbe(app, profile.id, userId);
-  })().catch(() => null).then((p) => { entry.found = !!p; return p; });
-  mine.set(key, entry);
-  return entry.done;
-}
-
-/** How many models a probe lists, counting once a model also listed under its display name (recordModelId adds those). */
-function distinctModels(p: ProbeInfo) {
-  const names = Object.entries(p.modelNames ?? {}).filter(([id, name]) => !sameModel(id, name)).map(([, name]) => name);
-  const kept: string[] = [];
-  for (const m of p.models) if (!kept.some((k) => sameModel(k, m)) && !names.some((n) => sameModel(n, m))) kept.push(m);
-  return kept.length;
-}
-
-/**
  * Network or login failures can leave only a built-in catalog without thinking levels. Such sessions
  * may hang. Reopen until the requested model and level appear or report a retryable error. When
  * neither was specified, accept the defaults after two retries.
@@ -107,10 +67,10 @@ export async function openAcp(profile: AgentProfile, opts: AcpOpenOptions, emitS
       const missing = (e as { missing?: { key: string; value: string } }).missing;
       if (!redetected && missing?.key === "model" && opts.app) {
         redetected = true;
+        const { redetectModels, renamedModel } = await import("../../../loops/improve/probe.ts");
         const fresh = await redetectModels(opts.app, profile, emitSetup);
         if (fresh) {
-          const { renamedModel } = await import("../../../loops/improve/probe.ts");
-          if (fresh.models.some((m) => sameModel(m, missing.value)) || renamedModel(opts.app, fresh, missing.value, fresh.models)) continue;
+          if (fresh.models.some((m) => sameModel(m, missing.value)) || await renamedModel(opts.app, fresh, missing.value, fresh.models)) continue;
           const close = similarModels(missing.value, fresh.models);
           throw agentRunError(`指定的模型 ${missing.value} 不可用：刚重新检测过 ${fresh.agent}，它已经没有这个模型了${close.length ? `，最接近的是 ${close.join("、")}；在 设置 → AI 里把用到 ${missing.value} 的地方换成它` : `，现在列出 ${fresh.models.slice(0, 12).join("、")}；在 设置 → AI 里换一个`}`, "other", false, missing.value);
         }
@@ -131,7 +91,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
   if (opts.signal?.aborted) throw new Error("CANCELLED");
   // What this backend listed the last time it was probed (probe.ts): what it is known to have.
   const probes = !modelLaunchInfo(profile) && opts.app && !opts.probe ? await import("../../../loops/improve/probe.ts") : null;
-  const known = probes ? probes.cachedProbe(opts.app!, profile.id, accountOf(profile)?.userId) : null;
+  const known = probes ? await probes.cachedProbe(opts.app!, profile.id, accountOf(profile)?.userId) : null;
   // The model and level go in at launch where the backend takes them (catalog.ts launchConfig): the session then
   // runs on them even while its catalog lists neither. A level the backend is known not to have for the model is left out.
   // An empty list for the model, from a catalog that predates it, is no answer: the level goes in at launch.
@@ -142,12 +102,12 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
   // that came along from a group or candidate entry is dropped instead of failing a run that required it.
   const noLevels = !!profile.effort && !!listed && !listed.length && !entryForProfile(profile)?.launchConfig?.effort;
   if (noLevels) {
-    emitSetup({ type: "status", text: `${modelDisplayName(profile.model) || "这个模型"} 没有思考强度设置，不用 ${profile.effort}，按它的默认` });
+    emitSetup({ type: "status", text: `${await modelDisplayName(profile.model) || "这个模型"} 没有思考强度设置，不用 ${profile.effort}，按它的默认` });
     profile = { ...profile, effort: undefined };
   }
   const fitted = listed && opts.strictSelection?.effort !== true ? probes!.fitEffort(profile.effort, listed) : profile.effort;
   if (fitted !== profile.effort) {
-    emitSetup({ type: "status", text: `${modelDisplayName(profile.model) || "这个模型"} 没有思考强度 ${profile.effort}，改用 ${fitted}` });
+    emitSetup({ type: "status", text: `${await modelDisplayName(profile.model) || "这个模型"} 没有思考强度 ${profile.effort}，改用 ${fitted}` });
     profile = { ...profile, effort: fitted };
   }
   const levelKnown = !profile.effort || !listed || listed.includes(profile.effort) || (!listed.length && !!entryForProfile(profile)?.launchConfig?.effort);
@@ -266,7 +226,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
         return optionId ? { outcome: { outcome: "selected", optionId } } : { outcome: { outcome: "cancelled" } };
       },
       async sessionUpdate({ sessionId: updatedSession, update }) {
-        onUpdate(updatedSession, update, false);
+        await onUpdate(updatedSession, update, false);
       },
       async readTextFile() {
         throw new Error("omem does not expose client fs");
@@ -281,7 +241,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
    * One session update. `quiet`: one replayed from a held turn that omem had already seen before the
    * restart (it counts for the reply, its events are not reported again).
    */
-  function onUpdate(updatedSession: string, update: Parameters<NonNullable<ReturnType<ConstructorParameters<typeof ClientSideConnection>[0]>["sessionUpdate"]>>[0]["update"], quiet: boolean) {
+  async function onUpdate(updatedSession: string, update: Parameters<NonNullable<ReturnType<ConstructorParameters<typeof ClientSideConnection>[0]>["sessionUpdate"]>>[0]["update"], quiet: boolean) {
         if (sessionId && updatedSession !== sessionId) return;
         touch();
         if (update.sessionUpdate === "config_option_update") {
@@ -321,7 +281,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
               const q = QUEUE_TEXT.exec(chunk);
               if (q) {
                 const position = q[1] ? Number(q[1]) : undefined;
-                promptQueue?.enter(Number.isFinite(position) ? position : undefined);
+                await promptQueue?.enter(Number.isFinite(position) ? position : undefined);
               } else if (QUEUE_END_TEXT.test(chunk)) promptQueue?.exit();
             }
             break;
@@ -380,14 +340,14 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
         }
   }
   /** Replay what a host held of the turn: the part omem had seen quietly, the rest as new output. */
-  function replayHeld(t: NonNullable<typeof heldTurn>) {
-    t.log.forEach((line, i) => {
+  async function replayHeld(t: NonNullable<typeof heldTurn>) {
+    await seqEach(t.log, async (line, i) => {
       const quiet = t.first + i < t.delivered;
       let m: { method?: string; params?: { sessionId?: string; update?: unknown } };
       try { m = JSON.parse(line); } catch { return; }
       if (m.method !== "session/update" || !m.params?.update) return;
-      if (!quiet && /queue/i.test(line)) sniffQueue(line);
-      onUpdate(m.params.sessionId ?? sessionId, m.params.update as never, quiet);
+      if (!quiet && /queue/i.test(line)) await sniffQueue(line);
+      await onUpdate(m.params.sessionId ?? sessionId, m.params.update as never, quiet);
     });
   }
   const close = () => {
@@ -445,13 +405,13 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
       session = (await Promise.race([connection.newSession({ cwd: opts.cwd, mcpServers, ...system }), failed])) as SessionInfo;
       sessionId = session.sessionId!;
     }
-    opts.cleanup?.created(sessionId);
+    await opts.cleanup?.created(sessionId);
     const tokensOf = promptUsageReader(promptUsageOf(profile), !taken && !resumed);
     const rollout = rolloutReader(profile, opts.cwd, sessionId, env);
     let prompted = false;
-    if (taken) hosted!.protectSession(opts.app!, sessionId, taken.hello.hostPid);
+    if (taken) await hosted!.protectSession(opts.app!, sessionId, taken.hello.hostPid);
     let disposal: Promise<void> | undefined;
-    discard = () => disposal ??= (async () => {
+    discard = () => disposal ??= dbTurn(async () => {
       let timer: NodeJS.Timeout | undefined;
       try {
         const operation = async () => {
@@ -485,13 +445,13 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
         clearTimeout(timer);
         close();
       }
-    })();
+    });
     // Persist ownership before events or setup choices can fail or the host can exit.
     if (!opts.probe) emitSetup({ type: "session", sessionId, resumed: resumed || !!taken });
     // From here a restart leaves this turn to the next omem (hosted.ts).
     if (hosted && hostLaunch && !taken && child instanceof hosted.HostedChild) {
       await Promise.race([child.ready, failed]);
-      hosted.recordHost(opts.app!, child, opts.host!, { profileId: profile.id, model: profile.model, effort: profile.effort, relayToken: relay?.token, cwd: opts.cwd, sessionId, agent: init.agentInfo?.name ?? profile.command, caps, system: "systemPrompt" in system, resumed, token: opts.mcp?.token, privateTmp: opts.workspace?.privateTmp ?? opts.ownSandbox?.plan.privateTmp ?? opts.ownSandbox?.plan.work.privateTmp });
+      await hosted.recordHost(opts.app!, child, opts.host!, { profileId: profile.id, model: profile.model, effort: profile.effort, relayToken: relay?.token, cwd: opts.cwd, sessionId, agent: init.agentInfo?.name ?? profile.command, caps, system: "systemPrompt" in system, resumed, token: opts.mcp?.token, privateTmp: opts.workspace?.privateTmp ?? opts.ownSandbox?.plan.privateTmp ?? opts.ownSandbox?.plan.work.privateTmp });
     }
     touch();
     const { modes, options: initialOptions, modeOption, optionFull, currentMode, wanted } = sessionMode(profile, opts, session, !!taken, emit);
@@ -505,10 +465,10 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
     const agentName = init.agentInfo?.name ?? profile.command;
     // A model asked for by an ID the backend has since renamed (the last probe's display name for it, or a
     // rename a later probe saw) is the same model under its new ID: use that, and say so.
-    const pickModel = (value: string, values: string[], names: Map<string, string>) => {
+    const pickModel = async (value: string, values: string[], names: Map<string, string>) => {
       if (memberLaunch) return {value,matched:values.includes(value),renamed:false};
       const chosen = resolveModelChoice(value, values, names, opts.strictSelection?.excludedModels);
-      const to = chosen.matched || !probes ? null : probes.renamedModel(opts.app!, known, value, values);
+      const to = chosen.matched || !probes ? null : await probes.renamedModel(opts.app!, known, value, values);
       if (!to) return { ...chosen, renamed: false };
       const again = resolveModelChoice(to, values, names, opts.strictSelection?.excludedModels);
       if (!again.matched) return { ...chosen, renamed: false };
@@ -591,7 +551,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
       }
       if (!option && key === "model" && session.models?.availableModels?.length) {
         const ids = session.models.availableModels.map((m) => m.modelId);
-        const chosen = pickModel(value, ids, new Map(session.models.availableModels.flatMap(m => m.name ? [[m.name, m.modelId] as const] : [])));
+        const chosen = await pickModel(value, ids, new Map(session.models.availableModels.flatMap(m => m.name ? [[m.name, m.modelId] as const] : [])));
         if (!chosen.matched) {
           cutDown("model", value, ids);
           if (opts.strictSelection?.model) throw new Error(`指定模型 ${value} 不可用，可选：${ids.join(", ")}`);
@@ -615,13 +575,13 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
         continue;
       }
       const values = optionValues(option);
-      let chosen = key === "model" ? pickModel(value, values, optionNames(option)) : { value, matched: values.includes(value), renamed: false };
+      let chosen = key === "model" ? await pickModel(value, values, optionNames(option)) : { value, matched: values.includes(value), renamed: false };
       if (!chosen.matched) {
         cutDown(key, value, values);
         // The same as at launch, for a backend not probed since it changed.
         const near = key === "effort" && opts.strictSelection?.effort === "near" ? probes?.fitEffort(value, values) : undefined;
         if (near && near !== value) {
-          emitSetup({ type: "status", text: `${modelDisplayName(selectedModel) || "这个模型"} 没有思考强度 ${value}，改用 ${near}` });
+          emitSetup({ type: "status", text: `${await modelDisplayName(selectedModel) || "这个模型"} 没有思考强度 ${value}，改用 ${near}` });
           chosen = { value: near, matched: true, renamed: false };
         }
       }
@@ -638,8 +598,8 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
     }
     selectedModel = (options.find(isModelOption) as { currentValue?: string } | undefined)?.currentValue || selectedModel;
     profile = { ...profile, model: profile.keyModels ? profile.model : selectedModel ?? profile.model };
-    if (probes && selectedModel && !profile.keyModels) probes.recordModelId(opts.app!, profile, selectedModel);
-    emitSetup({ type: "status", text: taken ? `接回重启前仍在运行的 ${agentName}：这一轮没有中断，等它做完${taken.hello.turn?.done ? "（omem 不在时已经做完）" : ""}` : `${resumed ? "已恢复" : "已连接"} ${agentName}${profile.model ? ` · ${modelDisplayName(profile.model)}` : ""}` });
+    if (probes && selectedModel && !profile.keyModels) await probes.recordModelId(opts.app!, profile, selectedModel);
+    emitSetup({ type: "status", text: taken ? `接回重启前仍在运行的 ${agentName}：这一轮没有中断，等它做完${taken.hello.turn?.done ? "（omem 不在时已经做完）" : ""}` : `${resumed ? "已恢复" : "已连接"} ${agentName}${profile.model ? ` · ${await modelDisplayName(profile.model)}` : ""}` });
     setupWatch.close();
     touch = () => {};
     opts.signal?.removeEventListener("abort", onSetupAbort);
@@ -654,7 +614,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
       alive: () => !dead,
       runningCommand: () => busy && [...tools.values()].some((t) => t.kind === "execute" && (t.startedAt ?? 0) >= turnStartedAt && t.status !== "completed" && t.status !== "failed"),
       retargetHost: (runId, slot) => {
-        if (hosted && child instanceof hosted.HostedChild) hosted.retargetHost(opts.app!, child, { runId, slot });
+        if (hosted && child instanceof hosted.HostedChild) dbLater(() => hosted.retargetHost(opts.app!, child, { runId, slot }));
       },
       close,
       stopped,
@@ -676,8 +636,8 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
         if (signal?.aborted) { if (signal.reason instanceof NetworkUnavailableError) close(); throw new Error("CANCELLED"); }
         if (dead) throw new Error("Agent 进程已结束");
         if (busy) throw new Error("这个 Agent 会话正在处理上一条消息");
-        if (!heldTurn && opts.app) { const restricted = modelRestriction(opts.app, profile); if (restricted) throw restricted; }
-        const unavailable = !heldTurn && opts.app && queueUnavailableReason(opts.app, profile);
+        if (!heldTurn && opts.app) { const restricted = await modelRestriction(opts.app, profile); if (restricted) throw restricted; }
+        const unavailable = !heldTurn && opts.app && await queueUnavailableReason(opts.app, profile);
         if (unavailable) throw agentRunError(unavailable, "unavailable", false, profile.model);
         busy = true;
         opts.cleanup?.active?.(sessionId, true);
@@ -719,7 +679,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
           // replayed and its own result awaited, no new prompt is sent (promptText is the re-run's, unused).
           const held = heldTurn;
           heldTurn = null;
-          if (held) replayHeld(held);
+          if (held) await replayHeld(held);
           usage.begin();
           const asked = held ? connection.extMethod("_omem/await_turn", {}) as Promise<{ stopReason: string; usage?: unknown }> : connection.prompt({ sessionId, prompt: [{ type: "text", text: promptText }] });
           refused = null;
@@ -727,9 +687,9 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
           // no exit code means it was killed, possibly by a restart of omem (runs.ts graceForInterrupt).
           const whyClosed = async (e: unknown) => e instanceof Error && e.message === "ACP connection closed" && !signal?.aborted
             ? await Promise.race([failed.catch((x: unknown) => x), new Promise<unknown>((ok) => setTimeout(() => ok(e), 500).unref())]) : e;
-          const turnError = (e: unknown) => (signal?.aborted ? undefined : usage.failure()) ?? (sourceOf(profile) === "traex" && isTraeModelRestriction(e)
-            ? noteModelRestriction(opts.app, profile, !gotOutput && !usedTool && !refused && !held) : promptError(e));
-          let result = await Promise.race([asked, failed]).catch(async (e) => { throw turnError(await whyClosed(e)); });
+          const turnError = async (e: unknown) => (signal?.aborted ? undefined : usage.failure()) ?? (sourceOf(profile) === "traex" && isTraeModelRestriction(e)
+            ? await noteModelRestriction(opts.app, profile, !gotOutput && !usedTool && !refused && !held) : promptError(e));
+          let result = await Promise.race([asked, failed]).catch(async (e) => { throw await turnError(await whyClosed(e)); });
           await spent(result);
           // Stopped here for its context (compaction.ts): a handover for a new session, or the answer as far as it got.
           if (compaction.asked() && result.stopReason === "cancelled" && !signal?.aborted) {
@@ -738,7 +698,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
             if (opts.handover) emit = (e) => { if (e.type !== "text" && e.type !== "thought") shown(e); };
             since = Date.now();
             usage.begin();
-            result = await Promise.race([connection.prompt({ sessionId, prompt: [{ type: "text", text: (opts.handover ? handoverPrompt : wrapUpPrompt)(compaction.times()) }] }), failed]).catch((e) => { throw turnError(e); });
+            result = await Promise.race([connection.prompt({ sessionId, prompt: [{ type: "text", text: (opts.handover ? handoverPrompt : wrapUpPrompt)(compaction.times()) }] }), failed]).catch(async (e) => { throw await turnError(e); });
             await spent(result);
             emit = shown;
             if (opts.handover && !signal?.aborted) throw new SessionHandover(handoverNote(segments.join("\n\n"), said));
@@ -757,7 +717,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
             const note = `[omem] 刚才的一步操作没有放行（${message}），这一轮因此被中断。这不是让你停下：${files ? scratch.length ? "改文件的工具这一轮只能动 /tmp（本轮临时目录）里的文件，别处的改不了；要留下跟进记录就用 omem 的 write_file；" : "这一轮不能用改文件的工具，要落临时文件就用命令写到 /tmp；" : "这个操作在这一轮里做不了；"}换个办法把刚才的事接着做完，确实绕不开就在回答里说明卡在哪一步。`;
             since = Date.now();
             usage.begin();
-            result = await Promise.race([connection.prompt({ sessionId, prompt: [{ type: "text", text: note }] }), failed]).catch((e) => { throw turnError(e); });
+            result = await Promise.race([connection.prompt({ sessionId, prompt: [{ type: "text", text: note }] }), failed]).catch(async (e) => { throw await turnError(e); });
             await spent(result);
           }
           if (signal?.aborted) throw new Error("CANCELLED");

@@ -6,16 +6,16 @@ import { terms } from "./tokenize.ts";
 import type { TextKind, TextBatch, TextBatchResult, TextRecord, TextIndexBackend, TextOwner } from "./text-index.ts";
 
 /** Bounded preparation shared by indexes; files are read before the write transaction. */
-export function reindexTextBatch(app: App, storage: TextIndexBackend, kind: TextKind, args: TextBatch, db: Db = app.db): TextBatchResult {
-  const prepared = prepareTextBatch(app, storage, kind, args);
-  tx(db, () => writeTextBatch(db, storage, kind, args, prepared));
+export async function reindexTextBatch(app: App, storage: TextIndexBackend, kind: TextKind, args: TextBatch, db: Db = app.db): Promise<TextBatchResult> {
+  const prepared = await prepareTextBatch(app, storage, kind, args);
+  await tx(db, () => writeTextBatch(db, storage, kind, args, prepared));
   return prepared.result;
 }
 
 /** A coordinator can prepare under its own write lock and commit its checkpoint atomically. */
-export function prepareTextBatch(app: App, storage: TextIndexBackend, kind: TextKind, args: TextBatch, lockedOwners?: TextOwner[]) {
+export async function prepareTextBatch(app: App, storage: TextIndexBackend, kind: TextKind, args: TextBatch, lockedOwners?: TextOwner[]) {
   const limit = Math.max(1, Math.min(500, args.limit));
-  const rows = lockedOwners ?? storage.owners(kind, args.after, limit, false);
+  const rows = lockedOwners ?? await storage.owners(kind, args.after, limit, false);
   const records: TextRecord[] = [], removed: string[] = [];
   const asks = new Map<string, string[]>();
   for (const row of rows) {
@@ -24,7 +24,7 @@ export function prepareTextBatch(app: App, storage: TextIndexBackend, kind: Text
     let title = row.title, body = row.body;
     if (kind === "page") {
       if (!pageExists(app, spaceId, row.slug!)) { removed.push(id); continue; }
-      const page = readPage(app, spaceId, row.slug!);
+      const page = await readPage(app, spaceId, row.slug!);
       const questions = page.meta.asks ?? [];
       asks.set(id, questions);
       title = `${page.meta.title} ${page.meta.summary ?? ""} ${row.slug} ${questions.join(" ")}`;
@@ -36,9 +36,9 @@ export function prepareTextBatch(app: App, storage: TextIndexBackend, kind: Text
   return { records, removed, asks, result: { scanned: rows.length, indexed: records.length, nextCursor, done: rows.length === 0 } };
 }
 
-export function writeTextBatch(db: Db, storage: TextIndexBackend, kind: TextKind, _args: TextBatch, prepared: ReturnType<typeof prepareTextBatch>) {
+export async function writeTextBatch(db: Db, storage: TextIndexBackend, kind: TextKind, _args: TextBatch, prepared: Awaited<ReturnType<typeof prepareTextBatch>>) {
   const { records, removed, asks } = prepared;
-  if (kind === "page") for (const [id, questions] of asks) run(db, "update pages set asks=? where id=?", JSON.stringify(questions), id);
-  storage.remove(kind, removed);
-  storage.put(kind, records);
+  if (kind === "page") for (const [id, questions] of asks) await run(db, "update pages set asks=? where id=?", JSON.stringify(questions), id);
+  await storage.remove(kind, removed);
+  await storage.put(kind, records);
 }

@@ -19,13 +19,13 @@ it("puts a reminder's title together: who, where, then the point as plain words"
   expect(pointText("一".repeat(60)).length).toBeLessThanOrEqual(40);
 });
 
-it("cleans what is plainly not for the owner out of a handler's text, and leaves what it says", () => {
-  const app = testApp();
+it("cleans what is plainly not for the owner out of a handler's text, and leaves what it says", async () => {
+  const app = await testApp();
   app.config.webUrl = "https://omem.example.test";
-  const item = upsertItem(app, undefined, { spaceId: "personal", title: "退款改造：按商品行退" }, "user");
-  const r = createRun(app, { userId: "owner", kind: "agent", title: "有人找你：小王", notBefore: new Date(Date.now() + 86400_000).toISOString(), input: { spec: "assistant", task: "" } });
+  const item = await upsertItem(app, undefined, { spaceId: "personal", title: "退款改造：按商品行退" }, "user");
+  const r = await createRun(app, { userId: "owner", kind: "agent", title: "有人找你：小王", notBefore: new Date(Date.now() + 86400_000).toISOString(), input: { spec: "assistant", task: "" } });
   const text = ["---", "", `小王问退款口径，属于事项 ${item.id}，上次处理见 ${r.id}，另有 i0zzzzzzzz0123456789。`, "", `依据见[案例页](src:${item.id}#L3) 和 \`${item.id}\`。`, "", "[原消息](src:s1#L9)", "", "---"].join("\n");
-  const out = ownerText(app, text);
+  const out = await ownerText(app, text);
   expect(out.startsWith("小王问退款口径")).toBe(true);
   expect(out).toContain(`[退款改造：按商品行退](https://omem.example.test/#/items/${item.id})`);
   expect(out).toContain(`[那次处理的记录](https://omem.example.test/#/runs/${r.id})`);
@@ -36,9 +36,9 @@ it("cleans what is plainly not for the owner out of a handler's text, and leaves
   expect(out).not.toContain("[原消息]");
   expect(out).not.toContain("---");
   // A link to the message inside a sentence is the handler's own citation: kept.
-  expect(ownerText(app, "他问的是这句（[原消息](src:s1#L9)），按未发货行算。")).toContain("[原消息](src:s1#L9)");
+  expect(await ownerText(app, "他问的是这句（[原消息](src:s1#L9)），按未发货行算。")).toContain("[原消息](src:s1#L9)");
   // Without a web address the title stands alone.
   app.config.webUrl = "";
-  expect(plainIds(app, `见 ${item.id}`)).toBe("见 「退款改造：按商品行退」");
+  expect(await plainIds(app, `见 ${item.id}`)).toBe("见 「退款改造：按商品行退」");
   app.db.close();
 });

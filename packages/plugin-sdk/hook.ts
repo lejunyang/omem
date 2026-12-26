@@ -3,7 +3,7 @@ export type PluginHookFormat = "webhook" | "openai-chat";
 export type PluginHookJson = null | boolean | number | string | PluginHookJson[] | { [key: string]: PluginHookJson };
 export type PluginHookAcceptState = { duplicate: boolean; conflict: boolean; deliveryId: string };
 export type PluginHookResponse = { status: number; headers?: Record<string, string>; body: PluginHookJson };
-export type PluginHookAccept = (request: PluginHookRequest, state: PluginHookAcceptState) => PluginHookResponse;
+export type PluginHookAccept = (request: PluginHookRequest, state: PluginHookAcceptState) => PluginHookResponse | Promise<PluginHookResponse>;
 
 export type PluginHookOptions = {
   name: string;

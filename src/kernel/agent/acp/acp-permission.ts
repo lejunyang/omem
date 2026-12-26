@@ -111,11 +111,11 @@ export async function acpPermission(request: RequestPermissionRequest, opts: {
   let allowed = opts.writable || !changes || own;
   const targets = changes && !allowed ? ops.flatMap(op => op.kind === "file" ? [op.path] : []) : [];
   if (opts.app && ops.length) {
-    const ctx = opts.token ? toolContextForToken(opts.app, opts.token)
-      : modelOnlyContext(opts.app, opts.backend, opts.runId ?? null, opts.accountUserId);
+    const ctx = opts.token ? await toolContextForToken(opts.app, opts.token)
+      : await modelOnlyContext(opts.app, opts.backend, opts.runId ?? null, opts.accountUserId);
     if (!ctx) allowed = false;
     else {
-      const who = operationWho(ctx);
+      const who = await operationWho(ctx);
       for (const raw of ops) {
         const op = raw.kind === "command" ? { ...raw, executable: basename(raw.executable) } : raw;
         const wrapper = opts.guardedDir && op.kind === "command" ? resolve(opts.guardedDir, op.executable) : undefined;
@@ -129,7 +129,7 @@ export async function acpPermission(request: RequestPermissionRequest, opts: {
         }
         const { rule, action } = decide(opts.app, op, who);
         const guestCommand = who.guestSpec && op.kind === "command";
-        if (action === "log" && !guestCommand) auditOperation(opts.app, op, who, rule, action, allowed ? "允许" : "拒绝");
+        if (action === "log" && !guestCommand) await auditOperation(opts.app, op, who, rule, action, allowed ? "允许" : "拒绝");
         const judged = !rule && op.kind === "command" && op.argv && credentialCommand(op.executable, op.argv)?.command.judge;
         if (guestCommand || action === "deny" || ((judged || action === "approve") && allowed)) {
           const throughWrapper = wrapper && raw.kind === "command" && existsSync(wrapper)

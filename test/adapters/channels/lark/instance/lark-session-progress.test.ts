@@ -9,7 +9,7 @@ import { finishCot } from "../../../../../src/adapters/channels/lark/cards/lark-
 
 afterEach(() => setLarkClient(null));
 it("分离回复经真实实例沿用旧进度请求，思考气泡关闭时不发兜底卡", async () => {
-  const app = testApp();
+  const app = await testApp();
   app.config.agents.progress.thinking = "off";
   const requests: { kind: string; args: unknown }[] = [];
   setLarkClient({ im: {
@@ -24,12 +24,12 @@ it("分离回复经真实实例沿用旧进度请求，思考气泡关闭时不�
     },
   } });
   try {
-    const job = createRun(app, { kind: "ask", userId: "owner", spaceId: "personal", title: "演示进度" });
-    run(app.db, "update runs set status='running' where id=?", job.id);
-    const old = startReplyProgress(app, { chatId: "oc_demo", messageId: "om_trigger", inThread: true }, job.id, { bubble: false, fallbackCard: false });
+    const job = await createRun(app, { kind: "ask", userId: "owner", spaceId: "personal", title: "演示进度" });
+    await run(app.db, "update runs set status='running' where id=?", job.id);
+    const old = await startReplyProgress(app, { chatId: "oc_demo", messageId: "om_trigger", inThread: true }, job.id, { bubble: false, fallbackCard: false });
     finishCot(app, job.id, true); await old.close();
     const expected = requests.splice(0);
-    const progress = larkChannelInstance(app, "main").progress!({ channel: "lark", chatId: "oc_demo", kind: "group", topicId: "omt_demo", replyTo: "om_trigger" }, job.id, { reply: { answersOwner: true } });
+    const progress = await larkChannelInstance(app, "main").progress!({ channel: "lark", chatId: "oc_demo", kind: "group", topicId: "omt_demo", replyTo: "om_trigger" }, job.id, { reply: { answersOwner: true } });
     await progress.close(true);
     expect(requests).toEqual(expected);
     expect(requests.map(r => r.kind)).toEqual(["reaction", "unreact"]);

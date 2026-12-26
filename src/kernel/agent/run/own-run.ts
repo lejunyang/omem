@@ -1,10 +1,11 @@
+import { seqFilter } from "../../../core/seq.ts";
 import { existsSync, lstatSync, mkdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { withAgentPath } from "../../../core/tools.ts";
 import { keyedHome } from "../ai/ai-keys.ts";
 import type { App } from "../../../core/app.ts";
-import { all } from "../../../core/db.ts";
+import { all, dbLater } from "../../../core/db.ts";
 import { listAgentSpecs } from "../prompt/specs.ts";
 import { personalSkillsDir } from "../../../context/skills/personal-skills.ts";
 import { moduleEnabled } from "../../modules/switch.ts";
@@ -71,7 +72,7 @@ export function sandboxSecretEnv(app: Pick<App, "config">): string[] {
   return [...new Set([...moduleSecretEnv(app), ...core])];
 }
 
-type MountContext = { userId?: string; spaceId?: string | null; restricted?: boolean; workspace?: (readOnly: boolean) => WorkspaceMounts | undefined; inbox?: string; env?: NodeJS.ProcessEnv; kind?: string | null; credentialState?: Pick<CredentialCommand, "state" | "stateFiles">;
+type MountContext = { userId?: string; spaceId?: string | null; restricted?: boolean; workspace?: (readOnly: boolean) => WorkspaceMounts | undefined | Promise<WorkspaceMounts | undefined>; inbox?: string; env?: NodeJS.ProcessEnv; kind?: string | null; credentialState?: Pick<CredentialCommand, "state" | "stateFiles">;
   /** More logins to mask: a repository's command sees none of the AI backends' (backendLogins). */
   logins?: string[] };
 
@@ -80,16 +81,16 @@ export const backendLogins = (app: Pick<App, "config">) =>
   [...[...acpCatalog, ...accountOnlyCatalog].map(catalogProfile), ...app.config.agents.profiles].flatMap(p => backendState(p, app.config.agents.profiles).loginState);
 
 /** The folders spaces are linked to on this machine. Those omem keeps are in its data directory, which is hidden as a whole. */
-function linkedFolders(app: App) {
+async function linkedFolders(app: App) {
   const data = canonical(app.home);
-  const rows = all<{ root_path: string }>(app.db, "select distinct root_path from spaces where root_path is not null");
+  const rows = await all<{ root_path: string }>(app.db, "select distinct root_path from spaces where root_path is not null");
   return rows.filter(r => existsSync(r.root_path)).map(r => canonical(r.root_path)).filter(path => !under(path, data));
 }
 
 /** In a member's own account sandbox too, a delegation that stays in the sandbox sees a repository only through its worktrees. */
-export function hideLinkedFolders(app: App, runId: string | null, profile: AgentProfile): AgentProfile {
+export async function hideLinkedFolders(app: App, runId: string | null, profile: AgentProfile): Promise<AgentProfile> {
   const account = accountOf(profile);
-  return account && delegationInSandbox(app, runId) ? { ...profile, ownAccount: { ...account, hide: [...account.hide, ...linkedFolders(app)] } } as AgentProfile : profile;
+  return account && await delegationInSandbox(app, runId) ? { ...profile, ownAccount: { ...account, hide: [...account.hide, ...await linkedFolders(app)] } } as AgentProfile : profile;
 }
 
 /** The command executor shares the run's final workspace, including its approved folders. */
@@ -98,11 +99,11 @@ export function ownCommandWorkspace(box: OwnSandbox): WorkspaceMounts {
   return { ...work, ro: [...work.ro, ...(box.grantRo ?? [])], rw: [...work.rw, ...(box.grantRw ?? [])], grants: box.grants };
 }
 
-export function ownRun(app: App, profile: AgentProfile, cwd: string, readOnly: boolean, runId?: string | null, context: MountContext = {}): { box?: OwnSandbox; note?: string } {
+export async function ownRun(app: App, profile: AgentProfile, cwd: string, readOnly: boolean, runId?: string | null, context: MountContext = {}): Promise<{ box?: OwnSandbox; note?: string }> {
   const settings = app.config.agents.ownSandbox;
-  const local = !profile.peer && backendCapabilities(profile).where === "local";
+  const local = !profile.peer && (await backendCapabilities(profile)).where === "local";
   // A delegation that stays in the sandbox gets a box whatever the owner chose for his own runs.
-  const stays = delegationInSandbox(app, runId);
+  const stays = await delegationInSandbox(app, runId);
   if (settings.mode === "off" && !stays || accountOf(profile)) return {};
   if (!local) return { note: "云端或其他设备上的运行不在这台的沙箱里" };
   // null keeps guest and lending isolation independent of the owner’s rollout filter.
@@ -122,14 +123,14 @@ export function ownRun(app: App, profile: AgentProfile, cwd: string, readOnly: b
     if (settings.mode === "require") throw new Error(note);
     return { note };
   }
-  const box = planRun(app, profile, cwd, readOnly, runId, context, settings, state);
-  const store = homeStore(box.data, box.home, context.userId ?? runUser(app, runId ?? null));
+  const box = await planRun(app, profile, cwd, readOnly, runId, context, settings, state);
+  const store = homeStore(box.data, box.home, context.userId ?? await runUser(app, runId ?? null));
   const overlay = overlaySupport(store);
   // A lent login, a guest's turn, a shadow: programs write caches and logs into HOME all the same, and fail
   // on a read-only one. They get a layer like everyone, dropped at the end instead of kept with the identity.
   const passing = !!(context.credentialState || context.restricted);
-  box.onSandboxStatus = text => { if (runId) addRunEvent(app, runId, "status", { text }); else console.warn(text); };
-  if (!passing) box.dataView = sandboxData(app, store.identity);
+  box.onSandboxStatus = text => dbLater(async () => { if (runId) await addRunEvent(app, runId, "status", { text }); else console.warn(text); });
+  if (!passing) box.dataView = await sandboxData(app, store.identity);
   if (overlay.ok) box.homeStore = passing ? throwawayStore(store) : store;
   // A read-only workspace is bound read-only over HOME's layer too (openHomeLayer leaves out what the plan
   // mounts), and a backend with a sandbox of its own (Codex-based ones) then fails every command creating
@@ -148,14 +149,14 @@ export function sandboxExecutable(profile: AgentProfile) {
   return profile.transport === "doubao-cli" ? doubaoExecutable(profile) : profile.command;
 }
 
-function planRun(app: App, profile: AgentProfile | undefined, cwd: string, readOnly: boolean, runId: string | null | undefined, context: MountContext, settings: App["config"]["agents"]["ownSandbox"], stateLayout = backendState(profile, app.config.agents.profiles)): OwnSandbox {
+async function planRun(app: App, profile: AgentProfile | undefined, cwd: string, readOnly: boolean, runId: string | null | undefined, context: MountContext, settings: App["config"]["agents"]["ownSandbox"], stateLayout = backendState(profile, app.config.agents.profiles)): Promise<OwnSandbox> {
   const home = canonical(homedir());
   const data = canonical(app.home);
   const { dirs, existing, mounts } = stateLayout;
-  const stays = delegationInSandbox(app, runId);
+  const stays = await delegationInSandbox(app, runId);
   // The folders the owner opened for his own runs (`writable`) are his.
   const config = normalizeSandbox(stays ? { ...settings, writable: [] } : settings, home, data);
-  const declared = credentialStatePaths(app);
+  const declared = await credentialStatePaths(app);
   // The existing lending executor works in a host-created empty directory and receives only this declaration.
   const grantDirs = (context.credentialState?.state ?? []).map(rel => canonical(join(home, rel))).filter(path => declared.includes(path));
   // Not covered either: on HOME's layer a cover is an empty file, which the command takes for a login.
@@ -185,7 +186,7 @@ function planRun(app: App, profile: AgentProfile | undefined, cwd: string, readO
     if (!statSync(file).isFile()) throw new Error("沙箱状态文件需要普通文件：" + file);
   }
   // The skill folders for the backend's own skill loading: not while the skills module is off (its catalog is closed).
-  const machineSkills = moduleEnabled("skills") && (context.userId ?? runUser(app, runId ?? null)) === OWNER && !context.restricted
+  const machineSkills = moduleEnabled("skills") && (context.userId ?? await runUser(app, runId ?? null)) === OWNER && !context.restricted
     ? [join(data, "library", "_skills"), join(data, "agent-skills", "hubs")] : [];
   if (machineSkills.length) {
     const ownSkills = personalSkillsDir(app, OWNER);
@@ -200,7 +201,7 @@ function planRun(app: App, profile: AgentProfile | undefined, cwd: string, readO
   if (isolatedNetwork && existsSync(dependencies)) runtime.push(canonical(dependencies));
   // Do not resolve a granted file's pathname a second time: launch pins this exact source.
   const stateFiles = [...new Set([...normalizeSandbox({ ...settings, writable: existing }, home, data).writable, ...grantFiles])];
-  const box = { home, data, masked, isolatedNetwork, state: checked.writable, stateFiles, ...(stays && { linkedFolders: linkedFolders(app) }),
+  const box = { home, data, masked, isolatedNetwork, state: checked.writable, stateFiles, ...(stays && { linkedFolders: await linkedFolders(app) }),
     ...(grantFiles.length ? { credentialFiles: grantFiles } : {}), writable: config.writable, hidden: config.hidden, runtime,
     artifactDir: runId ? join(data, "artifacts", "inbox", runId) : undefined,
     runDir: runId ? join(canonical(app.runsDir), runId, "scratch") : undefined,
@@ -216,37 +217,37 @@ function planRun(app: App, profile: AgentProfile | undefined, cwd: string, readO
   // Card-approved mounts for this user/space (sandbox-grants.ts): re-checked against the login layout now.
   // The synthetic "example" run of the status page must not count hits.
   // A restricted run (a guest's turn, a shadow, a read-only investigation) gets none: the owner approved them for ordinary runs.
-  const grants = context.restricted ? { ro: [], rw: [], missing: [], grants: [], skipped: [] } : applyGrants(app, { userId: context.userId ?? runUser(app, runId ?? null), spaceId: context.spaceId ?? null,
+  const grants = context.restricted ? { ro: [], rw: [], missing: [], grants: [], skipped: [] } : await applyGrants(app, { userId: context.userId ?? await runUser(app, runId ?? null), spaceId: context.spaceId ?? null,
     home, masked });
-  const workspace = context.workspace?.(readOnly);
+  const workspace = await context.workspace?.(readOnly);
   const planned = ownMounts({ ...box, grantRo: grants.ro, grantRw: grants.rw }, dir, workspace, context.inbox, program);
   const minimalPlan = grants.grants.length || box.writable.length
     ? ownMounts({ ...box, writable: [] }, dir, workspace, context.inbox, program) : undefined;
   return { ...box, grantRo: grants.ro, grantRw: grants.rw, grants: grants.grants, grantMissing: grants.missing, plan: planned, minimalPlan };
 }
 
-export function sandboxStatus(app: App, config = app.config) {
+export async function sandboxStatus(app: App, config = app.config) {
   const home = canonical(homedir()), data = canonical(app.home);
   const sample = join(data, "workspaces", "example", "1");
-  const profiles = allProfiles(config).filter(p => !p.peer && backendCapabilities(p).where === "local");
+  const profiles = await seqFilter(allProfiles(config), async p => !p.peer && (await backendCapabilities(p)).where === "local");
   const backends = profiles.map(p => {
     const state = backendState(p, config.agents.profiles);
     return { id: p.id, state: [...state.dirs, ...state.existing] };
   });
   const example = backends.find(p => p.state.length) ?? backends[0];
   // The sandbox's path rules are POSIX. Where paths are not (Windows), no run can enter it and there is no example to work out.
-  const writable = sep === "/" ? [...planRun(app, profiles.find(p => p.id === example?.id), sample, false, "example",
-    { inbox: join(data, "artifacts", "inbox", "example") }, { mode: "off", writable: [], hidden: [] }).plan.rw, "/tmp"] : [];
+  const writable = sep === "/" ? [...(await planRun(app, profiles.find(p => p.id === example?.id), sample, false, "example",
+    { inbox: join(data, "artifacts", "inbox", "example") }, { mode: "off", writable: [], hidden: [] })).plan.rw, "/tmp"] : [];
   const fullAccessGrants = {
     roles: listRoleStates(app).filter(r => r.overlay.fullAccess).map(r => ({ id: r.name, name: r.description })),
     profiles: listAgentSpecs(app, { includeDrafts: true }).filter(p => p.fullAccess).map(p => ({ id: p.name, name: p.name })),
-    rules: all<{ id: string; name: string }>(app.db, `select id,name from rules indexed by rules_full_access
+    rules: await all<{ id: string; name: string }>(app.db, `select id,name from rules indexed by rules_full_access
       where instr(json(actions), '"fullAccess":true') > 0 order by id`),
   };
   const store = homeStore(data, home, "owner");
   return { ...config.agents.ownSandbox, home, overlay: overlaySupport(store), layers: homeLayers(store), fullAccessGrants, fullAccess: config.agents.fullAccess, support: sandboxSupport(), backends,
-    grants: grantCount(app),
-    defaults: { exampleBackend: example?.id, writable, hidden: [data, ...credentialStatePaths(app)], loginPaths: defaultLoginPaths },
+    grants: await grantCount(app),
+    defaults: { exampleBackend: example?.id, writable, hidden: [data, ...await credentialStatePaths(app)], loginPaths: defaultLoginPaths },
     visibility: "默认遮住常用登录文件和凭据插件的状态目录，其他 HOME 文件的写入由本机写时复制能力决定，额外隐藏目录可加到 hidden。成员自有账号另行隔离，云端和其他设备不在这台的沙箱里。",
     warning: config.agents.fullAccess === "all" ? "没进沙箱的运行不受任何限制（指后端的沙箱和审批）。omem 工具授权与命令垫片照常检查。" : undefined };
 }

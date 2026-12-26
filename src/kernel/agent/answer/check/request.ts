@@ -10,9 +10,9 @@ const MAX_CHARS = 1200;
 type Asking = { conversationId?: string; messageIds?: string[]; rule?: { wants?: string }; text?: string };
 
 /** 规则触发的是规则写的要求，访客的是他的提问，对话是对方这一轮说的话；到点唤醒、没有人开口的是空的。 */
-export function requestOf(app: App, runId: string): string {
-  const row = one<{ input: string }>(app.db, "select input from runs where id = ?", runId);
+export async function requestOf(app: App, runId: string): Promise<string> {
+  const row = await one<{ input: string }>(app.db, "select input from runs where id = ?", runId);
   const { conversationId, messageIds, rule, text } = json<Asking>(row?.input ?? "{}", {});
-  const said = conversationId && messageIds ? messagesById(app, conversationId, messageIds).filter(m => m.role === "user" && !m.meta.wake).map(m => m.text).join("\n") : "";
+  const said = conversationId && messageIds ? (await messagesById(app, conversationId, messageIds)).filter(m => m.role === "user" && !m.meta.wake).map(m => m.text).join("\n") : "";
   return truncate((rule?.wants ?? (said || text || "")).trim(), MAX_CHARS);
 }

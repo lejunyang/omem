@@ -1,3 +1,4 @@
+import { seqMap } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { one, run, withinTx } from "../../core/db.ts";
 import { HttpError, now } from "../../core/util.ts";
@@ -23,34 +24,34 @@ export function providerKey(app: App, p: WebProvider) {
 export function webReady(app: App, capability: Capability) {
   return providers.some(p => p.capabilities.includes(capability) && app.config.web.search.providers.some(x => x.id === p.id && x.enabled) && !!providerKey(app, p));
 }
-export function webUsage(app: App, id: string, date = new Date().toISOString().slice(0, 10)) {
-  const today = one<{ calls: number; estimated_usd: number }>(app.db, "select calls,estimated_usd from web_usage where provider=? and date=?", id, date);
+export async function webUsage(app: App, id: string, date = new Date().toISOString().slice(0, 10)) {
+  const today = await one<{ calls: number; estimated_usd: number }>(app.db, "select calls,estimated_usd from web_usage where provider=? and date=?", id, date);
   const month = date.slice(0, 7);
-  const monthly = one<{ calls: number; usd: number }>(app.db, "select coalesce(sum(calls),0) calls,coalesce(sum(estimated_usd),0) usd from web_usage where provider=? and date>=? and date<?", id, month + "-01", month + "-32")!;
-  const last = one<{ last_error: string; error_at: string }>(app.db, "select last_error,error_at from web_usage where provider=? and last_error is not null order by date desc limit 1", id);
+  const monthly = (await one<{ calls: number; usd: number }>(app.db, "select coalesce(sum(calls),0) calls,coalesce(sum(estimated_usd),0) usd from web_usage where provider=? and date>=? and date<?", id, month + "-01", month + "-32"))!;
+  const last = await one<{ last_error: string; error_at: string }>(app.db, "select last_error,error_at from web_usage where provider=? and last_error is not null order by date desc limit 1", id);
   return { today: today?.calls ?? 0, month: monthly.calls, estimatedUsd: monthly.usd, lastError: last ? { message: last.last_error, at: last.error_at } : null };
 }
-export function reserveUsage(app: App, p: WebProvider, cost: number) {
-  return withinTx(app.db, () => {
+export async function reserveUsage(app: App, p: WebProvider, cost: number) {
+  return withinTx(app.db, async () => {
     const config = app.config.web.search.providers.find(x => x.id === p.id);
     if (!config?.enabled || !providerKey(app, p)) throw new WebError(409, `${p.name} 未启用或没有密钥`, true);
-    const usage = webUsage(app, p.id);
+    const usage = await webUsage(app, p.id);
     if ((config.dailyCap !== undefined && usage.today >= config.dailyCap) || (config.monthlyCap !== undefined && usage.month >= config.monthlyCap))
       throw new WebError(409, `${p.name} 的本机用量已达上限`, true);
-    run(app.db, `insert into web_usage(provider,date,calls,estimated_usd) values(?,?,1,?)
+    await run(app.db, `insert into web_usage(provider,date,calls,estimated_usd) values(?,?,1,?)
       on conflict(provider,date) do update set calls=web_usage.calls+1,estimated_usd=web_usage.estimated_usd+excluded.estimated_usd`, p.id, new Date().toISOString().slice(0, 10), cost);
   });
 }
-export function recordWebError(app: App, id: string, error: string) {
-  run(app.db, `insert into web_usage(provider,date,last_error,error_at) values(?,?,?,?)
+export async function recordWebError(app: App, id: string, error: string) {
+  await run(app.db, `insert into web_usage(provider,date,last_error,error_at) values(?,?,?,?)
     on conflict(provider,date) do update set last_error=excluded.last_error,error_at=excluded.error_at`, id, new Date().toISOString().slice(0, 10), error, now());
 }
-export function webSettings(app: App) {
-  return { settings: app.config.web.search, researchBudget: { ...researchMonth(app), perTaskUsd: app.config.web.search.research.perTaskUsd, monthlyUsd: app.config.web.search.research.monthlyUsd }, providers: providers.map(p => {
-    const usage = webUsage(app, p.id);
+export async function webSettings(app: App) {
+  return { settings: app.config.web.search, researchBudget: { ...await researchMonth(app), perTaskUsd: app.config.web.search.research.perTaskUsd, monthlyUsd: app.config.web.search.research.monthlyUsd }, providers: await seqMap(providers, async p => {
+    const usage = await webUsage(app, p.id);
     const amount = p.free.period === "day" ? usage.today : usage.month;
     // One-time credits require lifetime usage; this provider has only a few thousand daily rows.
-    const total = p.free.period === "once" ? one<{ calls: number }>(app.db, "select coalesce(sum(calls),0) calls from web_usage where provider=?", p.id)!.calls : amount;
+    const total = p.free.period === "once" ? (await one<{ calls: number }>(app.db, "select coalesce(sum(calls),0) calls from web_usage where provider=?", p.id))!.calls : amount;
     return { id: p.id, name: p.name, capabilities: p.capabilities, supports: p.supports, prices: p.prices, free: p.free, docs: p.docs,
       keyHint: keyHint(providerKey(app, p)), ready: app.config.web.search.providers.some(x => x.id === p.id && x.enabled) && !!providerKey(app, p), usage,
       ...(p.research ? { researchDomains: p.research.domains } : {}),
@@ -59,9 +60,9 @@ export function webSettings(app: App) {
   }) };
 }
 
-export function researchMonth(app: App) {
+export async function researchMonth(app: App) {
   const month = new Date().toISOString().slice(0, 7);
-  const usage = one<{ usd: number; tasks: number }>(app.db, "select coalesce(sum(estimated_usd),0) usd,count(*) tasks from web_research_tasks where created_at>=? and created_at<?", month + "-01", month + "-32")!;
+  const usage = (await one<{ usd: number; tasks: number }>(app.db, "select coalesce(sum(estimated_usd),0) usd,count(*) tasks from web_research_tasks where created_at>=? and created_at<?", month + "-01", month + "-32"))!;
   return { estimatedUsd: usage.usd, tasks: usage.tasks, remainingUsd: Math.max(0, app.config.web.search.research.monthlyUsd - usage.usd) };
 }
 
@@ -92,21 +93,21 @@ export async function webSearch(app: App, input: SearchInput & WebCall) {
       }
       try {
         const estimate = p.prices.search! + Math.max(0, Math.min(input.limit, p.supports.limit) - 10) * (p.prices.additionalResult ?? 0);
-        reserveUsage(app, p, estimate);
+        await reserveUsage(app, p, estimate);
         cost += estimate;
         const results = await p.search!(providerKey(app, p), { ...input, limit: Math.min(input.limit, p.supports.limit) });
         count = results.length;
         return { results, provider, estimatedUsd: cost, ...(switched.length ? { note: `已换提供方：${switched.join("；")}，使用 ${p.name}` } : {}) };
       } catch (e) {
         const message = (e as Error).message;
-        recordWebError(app, p.id, message);
+        await recordWebError(app, p.id, message);
         if (input.provider || !(e instanceof WebError && e.fallback)) throw e;
         switched.push(`${p.name}：${message}`);
       }
     }
     throw new HttpError(409, `没有可用的搜索提供方${switched.length ? `：${switched.join("；")}` : "，请本人配置并启用"}`);
   } finally {
-    if (input.runId) addRunEvent(app, input.runId, "web", { operation: "search", provider, query: input.query, count, elapsedMs: Date.now() - start, estimatedUsd: cost, ...(switched.length ? { switched } : {}) });
+    if (input.runId) await addRunEvent(app, input.runId, "web", { operation: "search", provider, query: input.query, count, elapsedMs: Date.now() - start, estimatedUsd: cost, ...(switched.length ? { switched } : {}) });
   }
 }
 
@@ -122,10 +123,10 @@ export async function webRead(app: App, input: { url: string } & WebCall): Promi
     for (const p of candidates) {
       provider = p.id;
       try {
-        reserveUsage(app, p, p.prices.read!); cost += p.prices.read!;
+        await reserveUsage(app, p, p.prices.read!); cost += p.prices.read!;
         result = await p.read!(providerKey(app, p), input.url); break;
       } catch (e) {
-        recordWebError(app, p.id, (e as Error).message);
+        await recordWebError(app, p.id, (e as Error).message);
         switched.push(`${p.name}：${(e as Error).message}`);
         if (input.provider || !(e instanceof WebError && e.fallback)) throw e;
       }
@@ -140,7 +141,7 @@ export async function webRead(app: App, input: { url: string } & WebCall): Promi
     count = 1;
     return { ...result, ...(switched.length ? { note: `已换提供方：${switched.join("；")}，使用 ${provider}` } : {}), text: result.text.slice(0, READ_LIMIT), ...(result.text.length > READ_LIMIT ? { truncated: true } : {}) };
   } finally {
-    if (input.runId) addRunEvent(app, input.runId, "web", { operation: "read", provider, query: input.url, count, elapsedMs: Date.now() - start, estimatedUsd: cost });
+    if (input.runId) await addRunEvent(app, input.runId, "web", { operation: "read", provider, query: input.url, count, elapsedMs: Date.now() - start, estimatedUsd: cost });
   }
 }
 

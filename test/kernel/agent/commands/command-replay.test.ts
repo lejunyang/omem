@@ -16,7 +16,7 @@ import { addMessage, ensureConversation } from "../../../../src/kernel/agent/ses
 import { issueToolToken, revokeToolToken } from "../../../../src/agents/tools.ts";
 import type { App } from "../../../../src/core/app.ts";
 import { commandRuleSchema } from "../../../../src/core/config.ts";
-import { one, run } from "../../../../src/core/db.ts";
+import { one, run, dbTurn } from "../../../../src/core/db.ts";
 import { healthReport } from "../../../../src/kernel/base/diagnostics/health.ts";
 import { collectCase } from "../../../../src/loops/improve/evals/cases.ts";
 import { LiveCommandCache, replayIgnoreOptions } from "../../../../src/loops/improve/evals/live-command.ts";
@@ -36,9 +36,12 @@ describe.skipIf(process.platform === "win32")("command replay", () => {
   let counter: string;
   let removeCredential: () => void;
   const tokens: string[] = [];
-  const newRun = (kind: "ask" | "eval-arm" = "ask") => {
-    const r = createRun(app, { userId: "owner", kind, spaceId: "personal", title: "示例查询", input: {} });
-    run(app.db, "update runs set status='done' where id=?", r.id);
+  const newRun = async (kind: "ask" | "eval-arm" = "ask") => {
+    const r = await dbTurn(async () => {
+      const r = await createRun(app, { userId: "owner", kind, spaceId: "personal", title: "示例查询", input: {} });
+      await run(app.db, "update runs set status='done' where id=?", r.id);
+      return r;
+    });
     return r;
   };
   const path = (dir: string) => [dir, process.env.PATH].join(delimiter);
@@ -53,13 +56,13 @@ describe.skipIf(process.platform === "win32")("command replay", () => {
       (e, stdout, stderr) => done({ code: e?.code ?? 0, stdout, stderr }));
   });
   const resultRoot = (id: string) => { const dir = join(app.home, id); mkdirSync(dir); return dir; };
-  const arm = (tape: TapeReplay, live: LiveCommandCache, asOf = timestamp(1)) => {
-    const r = newRun("eval-arm"), cwd = resultRoot(r.id);
+  const arm = async (tape: TapeReplay, live: LiveCommandCache, asOf = timestamp(1)) => {
+    const r = await newRun("eval-arm"), cwd = resultRoot(r.id);
     return { id: r.id, cwd, token: context(r.id, { tape, asOf, commandReplay: { root: cwd, live } }) };
   };
 
   beforeAll(async () => {
-    app = testApp();
+    app = await testApp();
     bin = join(app.home, "fake-bin");
     counter = join(app.home, "calls.txt");
     mkdirSync(bin);
@@ -79,7 +82,7 @@ fi
 printf 'REAL %s\\n' "$*"
 `, { mode: 0o755 });
     vi.stubEnv("PATH", path(bin));
-    removeCredential = registerCredential("test-replay", {
+    removeCredential = await registerCredential("test-replay", {
       id: "login", name: "示例登录", login: async () => ({ user: "demo" }),
       provides: { commands: [{ name: "acmectl", loginEnv: ["DEMO_REPLAY_TOKEN"],
         readOnly: [{ subcommand: ["lookup"], options: { mutate: false } }],
@@ -94,7 +97,7 @@ printf 'REAL %s\\n' "$*"
     server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
   });
   afterAll(async () => {
-    for (const token of tokens) revokeToolToken(token);
+    for (const token of tokens) await revokeToolToken(token);
     removeCredential?.();
     await server?.close();
     stopWorker();
@@ -104,30 +107,30 @@ printf 'REAL %s\\n' "$*"
   });
 
   it("flags missing wrapper calls on each run, but sends the service alert only once that day", async () => {
-    const execute = (id: string, command: unknown, callId = "one") => {
-      addRunEvent(app, id, "tool", { id: callId, kind: "execute", status: "in_progress", input: { command } });
-      addRunEvent(app, id, "tool", { id: callId, status: "completed" });
+    const execute = async (id: string, command: unknown, callId = "one") => {
+      await addRunEvent(app, id, "tool", { id: callId, kind: "execute", status: "in_progress", input: { command } });
+      await addRunEvent(app, id, "tool", { id: callId, status: "completed" });
     };
-    const warnings = (id: string) => runEvents(app, id).filter(e => e.type === "status" && (e.data as { kind?: string }).kind === "command-gate-bypass");
+    const warnings = async (id: string) => (await runEvents(app, id)).filter(e => e.type === "status" && (e.data as { kind?: string }).kind === "command-gate-bypass");
     const guarded = commandGateDir(app)!;
-    const seen = newRun().id;
+    const seen = (await newRun()).id;
     const stopSeen = watchCommandGate(app, seen, guarded);
     await exec(["lookup"], context(seen));
-    execute(seen, ["acmectl", "lookup"]);
-    execute(seen, "echo 'acmectl lookup'; command -v acmectl", "quoted");
-    expect(warnings(seen)).toHaveLength(0);
-    const count = () => one<{ n: number }>(app.db, "select count(*) n from notifications where title like '受管命令缺少拦截记录%'")!.n;
+    await execute(seen, ["acmectl", "lookup"]);
+    await execute(seen, "echo 'acmectl lookup'; command -v acmectl", "quoted");
+    expect(await warnings(seen)).toHaveLength(0);
+    const count = async () => (await one<{ n: number }>(app.db, "select count(*) n from notifications where title like '受管命令缺少拦截记录%'"))!.n;
     for (const mode of ["login", "pipeline", "partial"]) {
-      const id = newRun().id;
+      const id = (await newRun()).id;
       const stop = watchCommandGate(app, id, guarded);
       if (mode === "partial") await exec(["lookup"], context(id));
-      execute(id, mode === "login" ? ["bash", "-lc", "acmectl lookup > /tmp/example.log"] : mode === "pipeline" ? "printf data | acmectl lookup" : "acmectl lookup; acmectl lookup; acmectl lookup");
-      expect(warnings(id)).toEqual([expect.objectContaining({ data: expect.objectContaining({ text: expect.stringContaining("omem setup shell-gate") }) })]);
-      expect(count()).toBe(1);
+      await execute(id, mode === "login" ? ["bash", "-lc", "acmectl lookup > /tmp/example.log"] : mode === "pipeline" ? "printf data | acmectl lookup" : "acmectl lookup; acmectl lookup; acmectl lookup");
+      expect(await warnings(id)).toEqual([expect.objectContaining({ data: expect.objectContaining({ text: expect.stringContaining("omem setup shell-gate") }) })]);
+      expect(await count()).toBe(1);
       stop();
     }
-    expect(healthReport(app).alerts).toContainEqual(expect.objectContaining({ kind: "command-gate-bypass" }));
-    expect(healthReport(app, Date.now() + 86400_000).alerts.some(a => a.kind === "command-gate-bypass")).toBe(false);
+    expect((await healthReport(app)).alerts).toContainEqual(expect.objectContaining({ kind: "command-gate-bypass" }));
+    expect((await healthReport(app, Date.now() + 86400_000)).alerts.some(a => a.kind === "command-gate-bypass")).toBe(false);
     stopSeen();
   });
 
@@ -154,10 +157,10 @@ printf 'REAL %s\\n' "$*"
   });
 
   it("records changed text and binary files, replays under the arm's cwd, and skips unsafe paths", async () => {
-    const r = newRun(), cwd = resultRoot(r.id);
+    const r = await newRun(), cwd = resultRoot(r.id);
     const cache = new LiveCommandCache(new AbortController().signal);
     const tape = new TapeReplay([]);
-    const replay = arm(tape, cache);
+    const replay = await arm(tape, cache);
     const absolute = join(replay.cwd, "absolute.txt");
     const outside = join(app.home, "untouched.txt");
     const args = ["files", "relative.txt", "--destination=binary.dat", "oversize.dat", absolute, outside, "unchanged.txt"];
@@ -191,7 +194,7 @@ printf 'REAL %s\\n' "$*"
     const args = ["files", file];
     const entries = [{ at: timestamp(1), t: "command" as const, name: "acmectl", args, text: "", files: [{ path: file, encoding: "utf8" as const, data: "录下的文件" }] }];
     const cache = new LiveCommandCache(new AbortController().signal);
-    const a = arm(new TapeReplay(entries), cache), b = arm(new TapeReplay(entries), cache);
+    const a = await arm(new TapeReplay(entries), cache), b = await arm(new TapeReplay(entries), cache);
     try {
       const results = await Promise.all([exec(args, a.token, a.cwd), exec(args, b.token, b.cwd)]);
       expect(results).toEqual(Array.from({ length: 2 }, () => ({ code: 0, stdout: "", stderr: "" })));
@@ -212,7 +215,7 @@ printf 'REAL %s\\n' "$*"
   it("queries a recent read once across arms; misses old, write, denied and approval calls", async () => {
     const cache = new LiveCommandCache(new AbortController().signal);
     const first = new TapeReplay([]), second = new TapeReplay([]), old = new TapeReplay([]);
-    const a = arm(first, cache), b = arm(second, cache), c = arm(old, cache, timestamp(4));
+    const a = await arm(first, cache), b = await arm(second, cache), c = await arm(old, cache, timestamp(4));
     const args = ["lookup", "--zone=b"];
     const before = calls();
     const results = await Promise.all([exec(args, a.token, a.cwd), exec(args, b.token, b.cwd)]);
@@ -228,12 +231,12 @@ printf 'REAL %s\\n' "$*"
     expect(calls() - before).toBe(1);
     expect(first.misses).toHaveLength(6);
     expect(old.live).toHaveLength(0);
-    expect(one<{ n: number }>(app.db, "select count(*) n from asks")!.n).toBe(0);
+    expect((await one<{ n: number }>(app.db, "select count(*) n from asks"))!.n).toBe(0);
   });
 
   it.skipIf(!sandboxSupport().ok)("uses the isolated executor's declared login and restores its relative output file", async () => {
     const cache = new LiveCommandCache(new AbortController().signal);
-    const view = new TapeReplay([]), a = arm(view, cache);
+    const view = new TapeReplay([]), a = await arm(view, cache);
     const previous = app.config.agents.ownSandbox.mode;
     const token = process.env.DEMO_REPLAY_TOKEN;
     process.env.DEMO_REPLAY_TOKEN = "示例登录";
@@ -255,124 +258,127 @@ printf 'REAL %s\\n' "$*"
     app.config.agents.profiles = [{ ...profile, args: [...profile.args] }, { ...profile, id: "test-judge", args: [...profile.args], env: { FAKE_MODE: "eval" } }];
     app.config.agents.default = profile.id;
     app.config.agents.roles["eval-judge"] = "test-judge";
-    const conversationId = ensureConversation(app, { spaceId: "personal" });
-    const messageId = addMessage(app, conversationId, "user", "项目 A 的值班是谁？");
-    const original = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "示例问题", input: { conversationId, messageIds: [messageId] } });
-    addMessage(app, conversationId, "assistant", "小王。", original.id);
-    run(app.db, "update messages set created_at = ? where id = ?", timestamp(1), messageId);
-    run(app.db, "update runs set status = 'done', created_at = ?, started_at = ?, finished_at = ?, output = ? where id = ?", timestamp(1), timestamp(1), timestamp(1), '{"answer":"小王。"}', original.id);
+    const conversationId = await ensureConversation(app, { spaceId: "personal" });
+    const messageId = await addMessage(app, conversationId, "user", "项目 A 的值班是谁？");
+    const original = await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "示例问题", input: { conversationId, messageIds: [messageId] } });
+    await addMessage(app, conversationId, "assistant", "小王。", original.id);
+    await run(app.db, "update messages set created_at = ? where id = ?", timestamp(1), messageId);
+    await run(app.db, "update runs set status = 'done', created_at = ?, started_at = ?, finished_at = ?, output = ? where id = ?", timestamp(1), timestamp(1), timestamp(1), '{"answer":"小王。"}', original.id);
     recordCommand(app, original.id, { command: "acmectl", args: ["lookup", "--zone=old"], code: 0, stdout: "小王。", stderr: "" });
     const c = await collectCase(app, original.id, { userId: "owner", by: "owner" });
     const before = calls();
-    startWorker(app);
-    const job = startEval(app, { userId: "owner", caseIds: [c.id], configs: [{ label: "甲" }, { label: "乙" }] });
+    await startWorker(app);
+    const job = await startEval(app, { userId: "owner", caseIds: [c.id], configs: [{ label: "甲" }, { label: "乙" }] });
     expect(await waitForRun(app, job.runId)).toMatchObject({ status: "done" });
-    const result = getEval(app, job.id, "owner");
+    const result = await getEval(app, job.id, "owner");
     expect(result.summary?.configs.map(x => [x.live, x.misses])).toEqual([[1, 0], [1, 0]]);
     expect(summaryLine(result.summary!)).toContain("1 次实时查询");
     expect(result.rows[0].results.A.live).toEqual([expect.objectContaining({ name: "acmectl", code: 0 })]);
     expect(result.rows[0].results.B.live).toEqual(result.rows[0].results.A.live);
-    expect(compareConfigs(app, job.id, "A", "B", "owner").rows[0].a?.live).toBe(1);
+    expect((await compareConfigs(app, job.id, "A", "B", "owner")).rows[0].a?.live).toBe(1);
     expect(calls() - before).toBe(1);
   }, 60_000);
 });
 
 describe("command gate bypass watch", () => {
-  it("does not infer a bypass from blocked or unobserved failures and still checks the next successful call", () => {
-    const app = testApp();
+  it("does not infer a bypass from blocked or unobserved failures and still checks the next successful call", async () => {
+    const app = await testApp();
     try {
       const dir = join(app.home, "guarded");
       mkdirSync(dir);
       writeFileSync(join(dir, "acmectl"), "");
-      const id = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "示例" }).id;
+      const id = (await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "示例" })).id;
       watchCommandGate(app, id, dir);
       const call = (key: string, status: string, output?: string) =>
         addRunEvent(app, id, "tool", { id: key, kind: "execute", input: { command: "acmectl list" }, status, output });
-      const warnings = () => runEvents(app, id).filter(e => (e.data as { kind?: string }).kind === "command-gate-bypass");
-      call("one", "failed", "[omem] 连不上 omem：connect EPERM 127.0.0.1。命令 acmectl 受命令规则保护，连不上时不执行。");
-      call("two", "failed");
+      const warnings = async () => (await runEvents(app, id)).filter(e => (e.data as { kind?: string }).kind === "command-gate-bypass");
+      await call("one", "failed", "[omem] 连不上 omem：connect EPERM 127.0.0.1。命令 acmectl 受命令规则保护，连不上时不执行。");
+      await call("two", "failed");
       sawCommandGate(app, id, "acmectl");
-      call("retry", "completed");
-      expect(warnings()).toHaveLength(0);
-      addRunEvent(app, id, "tool", { id: "piped", kind: "execute", input: { command: "acmectl list | head" }, status: "completed" });
-      expect(warnings()).toHaveLength(0);
-      addRunEvent(app, id, "tool", { id: "piped2", kind: "execute", input: { command: "acmectl list | head" }, status: "completed" });
-      expect(warnings()[0]?.data).toMatchObject({ text: expect.stringContaining("末尾的程序成功") });
-      expect(warnings()).toHaveLength(1);
+      await call("retry", "completed");
+      expect(await warnings()).toHaveLength(0);
+      await addRunEvent(app, id, "tool", { id: "piped", kind: "execute", input: { command: "acmectl list | head" }, status: "completed" });
+      expect(await warnings()).toHaveLength(0);
+      await addRunEvent(app, id, "tool", { id: "piped2", kind: "execute", input: { command: "acmectl list | head" }, status: "completed" });
+      expect((await warnings())[0]?.data).toMatchObject({ text: expect.stringContaining("末尾的程序成功") });
+      expect(await warnings()).toHaveLength(1);
     } finally { app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
   });
 
-  it("does not expect a command that a lookup in the same line did not find", () => {
-    const app = testApp();
+  it("does not expect a command that a lookup in the same line did not find", async () => {
+    const app = await testApp();
     try {
       const dir = join(app.home, "guarded");
       mkdirSync(dir);
       writeFileSync(join(dir, "acmectl"), "");
-      const id = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "示例" }).id;
+      const id = (await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "示例" })).id;
       watchCommandGate(app, id, dir);
       const call = (key: string, command: string, output: string) => addRunEvent(app, id, "tool", { id: key, kind: "execute", input: { command }, status: "completed", output });
-      const warnings = () => runEvents(app, id).filter(e => (e.data as { kind?: string }).kind === "command-gate-bypass");
-      call("absent", "which acmectl && acmectl list; echo done", "done");
-      call("quiet", "command -v acmectl >/dev/null && acmectl list || true", "");
-      expect(warnings()).toHaveLength(0);
+      const warnings = async () => (await runEvents(app, id)).filter(e => (e.data as { kind?: string }).kind === "command-gate-bypass");
+      await call("absent", "which acmectl && acmectl list; echo done", "done");
+      await call("quiet", "command -v acmectl >/dev/null && acmectl list || true", "");
+      expect(await warnings()).toHaveLength(0);
       // Found, and run without a receipt: the bypass this watch is for.
-      call("found", "which acmectl && acmectl list", "/usr/local/bin/acmectl\nproject-a");
-      expect(warnings()).toHaveLength(1);
+      await call("found", "which acmectl && acmectl list", "/usr/local/bin/acmectl\nproject-a");
+      expect(await warnings()).toHaveLength(1);
     } finally { app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
   });
 
-  it("matches pre-restart approval only for the same run and arguments", () => {
-    const app = testApp();
+  it("matches pre-restart approval only for the same run and arguments", async () => {
+    const app = await testApp();
     try {
       const dir = join(app.home, "guarded");
       mkdirSync(dir);
       writeFileSync(join(dir, "acmectl"), "");
       for (const mode of ["same", "pipeline", "other-run", "other-args", "two-managed", "changed-input", "reused", "late"]) {
-        const id = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "示例" }).id;
+        const id = (await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "示例" })).id;
         const tail = mode === "same" ? "" : mode === "two-managed" ? " | acmectl list 'project A'" : " | grep 'a|b' | head";
         const call = { id: "pending", kind: "execute", input: { command: "acmectl list 'project A'" + tail } };
-        addRunEvent(app, id, "tool", { ...call, status: "in_progress" });
-        if (mode === "reused") addRunEvent(app, id, "tool", { ...call, id: "another", status: "in_progress" });
+        await addRunEvent(app, id, "tool", { ...call, status: "in_progress" });
+        if (mode === "reused") await addRunEvent(app, id, "tool", { ...call, id: "another", status: "in_progress" });
         if (mode === "late") {
           vi.useFakeTimers({ toFake: ["Date"] });
           watchCommandGate(app, id, dir);
           vi.setSystemTime(Date.now() + 1000);
         }
-        audit(app, "owner", "command.allow", "acmectl", { runId: mode === "other-run" ? "another" : id,
+        await audit(app, "owner", "command.allow", "acmectl", { runId: mode === "other-run" ? "another" : id,
           argsHash: digest(["list", mode === "other-args" ? "project B" : "project A"]) });
         watchCommandGate(app, id, dir);
         if (mode === "changed-input") call.input.command += " | tail";
-        addRunEvent(app, id, "tool", { ...call, status: "completed" });
-        const warned = () => runEvents(app, id).some(e => (e.data as { kind?: string }).kind === "command-gate-bypass");
-        expect(warned(), mode).toBe(!["same", "pipeline", "reused"].includes(mode));
+        await addRunEvent(app, id, "tool", { ...call, status: "completed" });
+        const warned = async () => (await runEvents(app, id)).some(e => (e.data as { kind?: string }).kind === "command-gate-bypass");
+        expect(await warned(), mode).toBe(!["same", "pipeline", "reused"].includes(mode));
         if (mode === "reused") {
-          addRunEvent(app, id, "tool", { ...call, id: "another", status: "completed" });
-          expect(warned()).toBe(true);
+          await addRunEvent(app, id, "tool", { ...call, id: "another", status: "completed" });
+          expect(await warned()).toBe(true);
         }
       }
     } finally { vi.useRealTimers(); app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
   });
 
-  it("does not count local git, which the wrapper runs without asking omem; a push it does count", () => {
-    const app = testApp();
+  it("does not count local git, which the wrapper runs without asking omem; a push it does count", async () => {
+    const app = await testApp();
     try {
       const dir = join(app.home, "guarded");
       mkdirSync(dir);
       writeFileSync(join(dir, "git"), "");
-      const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "示例查询", input: {} });
-      run(app.db, "update runs set status='done' where id=?", r.id);
+      const r = await dbTurn(async () => {
+        const r = await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "示例查询", input: {} });
+        await run(app.db, "update runs set status='done' where id=?", r.id);
+        return r;
+      });
       const stop = watchCommandGate(app, r.id, dir);
-      const execute = (command: unknown, callId: string) => {
-        addRunEvent(app, r.id, "tool", { id: callId, kind: "execute", status: "in_progress", input: { command } });
-        addRunEvent(app, r.id, "tool", { id: callId, status: "completed" });
+      const execute = async (command: unknown, callId: string) => {
+        await addRunEvent(app, r.id, "tool", { id: callId, kind: "execute", status: "in_progress", input: { command } });
+        await addRunEvent(app, r.id, "tool", { id: callId, status: "completed" });
       };
-      const warnings = () => runEvents(app, r.id).filter(e => e.type === "status" && (e.data as { kind?: string }).kind === "command-gate-bypass");
-      execute("git worktree list && git -C repo status --short", "local");
-      execute(["git", "log", "-1"], "argv");
-      execute(["bash", "-lc", "git diff HEAD"], "login");
-      expect(warnings()).toHaveLength(0);
-      execute("git -C repo push origin main", "remote");
-      expect(warnings()).toEqual([expect.objectContaining({ data: expect.objectContaining({ commands: ["git"] }) })]);
+      const warnings = async () => (await runEvents(app, r.id)).filter(e => e.type === "status" && (e.data as { kind?: string }).kind === "command-gate-bypass");
+      await execute("git worktree list && git -C repo status --short", "local");
+      await execute(["git", "log", "-1"], "argv");
+      await execute(["bash", "-lc", "git diff HEAD"], "login");
+      expect(await warnings()).toHaveLength(0);
+      await execute("git -C repo push origin main", "remote");
+      expect(await warnings()).toEqual([expect.objectContaining({ data: expect.objectContaining({ commands: ["git"] }) })]);
       stop();
     } finally {
       app.db.close();

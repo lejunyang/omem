@@ -11,23 +11,23 @@ import { prepareWatchBatch, watchDeepLimit, watchRunClaims } from "./watch-trial
 import { adoptChat, chatListened, contextByIdOrName, contextsOfChat, expireContexts, getContext, itemContext, LISTEN_CHANNEL, listContexts, saveContext } from "./listen.ts";
 
 /** 巡检预查也要看持续跟进的活动实例，已经开始收尾的除外。 */
-function watchesAnyChat(app: App, userId: string, chats: string[]) {
+async function watchesAnyChat(app: App, userId: string, chats: string[]) {
   const at = now();
-  const contexts = all<{ chats: string }>(app.db,
+  const contexts = await all<{ chats: string }>(app.db,
     `select chats from listen_contexts where user_id=? and kind in ('place','item') and status='active'
       and (expires_at is null or expires_at>?)`, userId, at);
   if (contexts.some(c => json<string[]>(c.chats, []).some(chat => chats.includes(chat)))) return true;
-  return moduleEnabled("situations") && all<{ chat_id: string }>(app.db,
+  return moduleEnabled("situations") && (await all<{ chat_id: string }>(app.db,
     `select s.chat_id from situation_instances s join listen_contexts c on c.id=s.context_id
       where s.user_id=? and s.status='active' and s.closing_run is null and s.chat_id is not null
         and c.user_id=? and c.kind='situation' and c.status='active' and (c.expires_at is null or c.expires_at>?)`,
-    userId, userId, at).some(r => chats.includes(r.chat_id));
+    userId, userId, at)).some(r => chats.includes(r.chat_id));
 }
 
 const watchContexts = {
   teamLookPlan, contextsOfChat, listContexts, getContext, contextByIdOrName, itemContext, saveContext, adoptChat,
   followProblemMessages, expireContexts, watchesAnyChat, chatListened, prepareWatchBatch, watchDeepLimit, watchRunClaims, watchBatchLimit,
-  contextName: (app: App, id: string) => one<{ name: string }>(app.db, "select name from listen_contexts where id = ?", id)?.name ?? id,
+  contextName: async (app: App, id: string) => (await one<{ name: string }>(app.db, "select name from listen_contexts where id = ?", id))?.name ?? id,
   // 从会话入口加载时，这两个常量要等模块初始化完才能读。
   get channel() { return LISTEN_CHANNEL; },
   get runInput() { return listenRunInput; },
@@ -43,5 +43,5 @@ declare module "../../kernel/modules/extension-points.ts" {
 extend("intake", "watchContexts", watchContexts);
 extend("intake", "meetingBrief", listenMeetingHead);
 // 成员自己的关注里，有会先预筛、又没单独设过严格程度的，才用得上他的门槛（kernel/asks/plans/thresholds.ts）。
-extend("intake", "judgedFor", (app, userId) => mayListen(app, userId) && listContexts(app, { activeOnly: true, userId })
+extend("intake", "judgedFor", async (app, userId) => await mayListen(app, userId) && (await listContexts(app, { activeOnly: true, userId }))
   .some((c) => watchBatchUsesPrefilter(app, c) && c.knobs.strictness === undefined) ? ["watch"] : []);

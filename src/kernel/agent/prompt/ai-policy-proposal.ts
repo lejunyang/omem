@@ -1,3 +1,4 @@
+import { seqFilter, seqMap } from "../../../core/seq.ts";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { allProfiles, prepareConfigSave, saveConfig, type AgentProfile, type Config } from "../../../core/config.ts";
@@ -46,54 +47,54 @@ function checkRevision(config: Config, expected: unknown) {
 
 const policyDecision = (ownerId: string) => ({ action: "settings.ai.edit", ownerId } as const);
 
-function checkEditor(app: App, userId: string) {
-  if (!decisionMakers(app, policyDecision(userId)).includes(userId)) throw new HttpError(403, "起草规则需要查看和编辑 AI 设置的权限");
+async function checkEditor(app: App, userId: string) {
+  if (!(await decisionMakers(app, policyDecision(userId))).includes(userId)) throw new HttpError(403, "起草规则需要查看和编辑 AI 设置的权限");
   return personalSpaceId(userId);
 }
 
-export function startPolicyDraft(app: App, text: string, userId: string, parentId: string | null = null) {
-  const spaceId = checkEditor(app, userId);
-  if (parentId && (runUser(app, getRun(app, parentId).id) !== userId || runBeneficiary(app, parentId) !== userId))
+export async function startPolicyDraft(app: App, text: string, userId: string, parentId: string | null = null) {
+  const spaceId = await checkEditor(app, userId);
+  if (parentId && (await runUser(app, (await getRun(app, parentId)).id) !== userId || await runBeneficiary(app, parentId) !== userId))
     throw new HttpError(403, "只能从自己的运行起草 AI 规则");
   return createRun(app, { kind: "ai-policy-draft", title: "起草 AI 规则", userId, spaceId, parentId,
     input: { text: policyText.parse(text), spaces: [spaceId] } });
 }
 
-function draftEditor(app: App, runId: string, caller?: string) {
-  const job = getRun(app, runId);
-  const userId = runUser(app, runId);
-  const spaceId = checkEditor(app, userId);
+async function draftEditor(app: App, runId: string, caller?: string) {
+  const job = await getRun(app, runId);
+  const userId = await runUser(app, runId);
+  const spaceId = await checkEditor(app, userId);
   // Drafts queued by earlier versions ran for the installer without recording a space.
-  if (job.spaceId === null) requireHostJob(app, job);
+  if (job.spaceId === null) await requireHostJob(app, job);
   if (job.kind !== "ai-policy-draft" || (caller !== undefined && caller !== userId) ||
-      (job.spaceId !== null && job.spaceId !== spaceId) || !runReadScope(app, runId, [spaceId]).length)
+      (job.spaceId !== null && job.spaceId !== spaceId) || !(await runReadScope(app, runId, [spaceId])).length)
     throw new HttpError(403, "这份 AI 规则草稿与发起人或空间不符");
   return { userId, spaceId, job };
 }
 
-function answerEditor(app: App, ask: Ask) {
+async function answerEditor(app: App, ask: Ask) {
   if (!ask.runId || !ask.answeredBy || ask.userId !== ask.answeredBy) throw new HttpError(403, "只有发起人能处理这份 AI 规则草稿");
-  return draftEditor(app, ask.runId, ask.answeredBy).userId;
+  return (await draftEditor(app, ask.runId, ask.answeredBy)).userId;
 }
 
-function backendModels(app: App, p: AgentProfile, userId: string) {
+async function backendModels(app: App, p: AgentProfile, userId: string) {
   const items = app.config.agents.groups.flatMap(g => g.items).filter(i => i.profile === p.id);
-  const probe = userProbe(app, userId, p.id);
+  const probe = await userProbe(app, userId, p.id);
   return [...new Set([p.model, ...(p.keyModels ?? []), ...(probe?.models ?? []), ...items.map(i => i.model)].filter((m): m is string => !!m))];
 }
 
 export async function runPolicyDraft(ctx: RunContext) {
   const { app, run } = ctx;
-  const { userId, spaceId } = draftEditor(app, run.id);
+  const { userId, spaceId } = await draftEditor(app, run.id);
   if (run.output.askId) return;
-  const strong = groupPick(app, "strong", userId, policyScope(app, run.kind));
+  const strong = await groupPick(app, "strong", userId, policyScope(app, run.kind));
   if (!strong) throw new HttpError(409, "强组在当前范围内没有可用的 AI，请在设置里检查强组");
-  const backends = allProfiles(app.config).filter(p => backendAvailable(p, app.home, app, userId)).map(p => ({
-    id: p.id, name: p.name, models: backendModels(app, p, userId), modelNames: userProbe(app, userId, p.id)?.modelNames,
+  const backends = await seqMap(await seqFilter(allProfiles(app.config), p => backendAvailable(p, app.home, app, userId)), async p => ({
+    id: p.id, name: p.name, models: await backendModels(app, p, userId), modelNames: (await userProbe(app, userId, p.id))?.modelNames,
   }));
-  ctx.output({ revision: revision(app.config) });
+  await ctx.output({ revision: revision(app.config) });
   const { runRole } = await import("../run/runner.ts");
-  draftEditor(app, run.id, userId);
+  await draftEditor(app, run.id, userId);
   await runRole(app, {
     role: "ai-policy-writer", spaceId, userId, spaces: [spaceId], readScope: [spaceId], runId: run.id,
     requiredTools: ["propose_ai_policy"], execution: { ...strong, source: "flow", reason: "强组起草 AI 规则" },
@@ -103,7 +104,7 @@ export async function runPolicyDraft(ctx: RunContext) {
       `设置里另外指定的 AI：${JSON.stringify(pinnedAIs(app).map(({ label, classId, pick }) => ({ label, class: classId, ...pick })))}`,
       `当前规则：${JSON.stringify(app.config.agents.policy)}`].join("\n\n"),
   });
-  if (!getRun(app, run.id).output.askId) throw new Error("强组没有提交规则草稿，请换个说法重试");
+  if (!(await getRun(app, run.id)).output.askId) throw new Error("强组没有提交规则草稿，请换个说法重试");
 }
 
 const editRefs = (old: string[], add: string[] = [], remove: string[] = []) =>
@@ -126,10 +127,10 @@ function applyDraft(config: Config, draft: Draft) {
   return { policy, changed };
 }
 
-function preview(app: App, draft: Draft, userId: string) {
+async function preview(app: App, draft: Draft, userId: string) {
   const { policy, changed } = applyDraft(app.config, draft);
   const proposed = { config: { ...app.config, agents: { ...app.config.agents, policy } } };
-  const usage = policyUsage(app);
+  const usage = await policyUsage(app);
   const profiles = new Map(allProfiles(app.config).map(p => [p.id, p]));
   const history = usage.map(u => ({
     class: u.class, count: u.count, ai: { ...profiles.get(u.profile), id: u.profile, model: u.model, effort: u.effort },
@@ -137,8 +138,8 @@ function preview(app: App, draft: Draft, userId: string) {
   const groups = app.config.agents.groups.flatMap(g => g.items);
   const catalog: PolicyAI[] = [...profiles.values()];
   for (const p of profiles.values()) {
-    const probe = userProbe(app, userId, p.id);
-    for (const model of backendModels(app, p, userId)) {
+    const probe = await userProbe(app, userId, p.id);
+    for (const model of await backendModels(app, p, userId)) {
       catalog.push({ ...p, model, effort: model === p.model ? p.effort : undefined });
       for (const effort of effortsFor(probe, model)) catalog.push({ ...p, model, effort });
     }
@@ -158,12 +159,12 @@ function preview(app: App, draft: Draft, userId: string) {
     const before = policyScope(app, undefined, undefined, { class: id })!;
     const after = policyScope(proposed, undefined, undefined, { class: id })!;
     const rule = policy.classes[id]!;
-    const affected = history.filter(h => h.class === id && !policyReason(before, h.ai) && policyReason(after, h.ai))
+    const affected = (await seqFilter(history, async h => h.class === id && !await policyReason(before, h.ai) && await policyReason(after, h.ai)))
       .reduce((total, h) => total + h.count, 0);
     // One sentence per setting inside the class's box: a fields block draws as half-width tiles with the value
     // under its label (lark-send.ts), which suits numbers, not a rule read as a sentence.
     const lines = [];
-    if (JSON.stringify(before.use) !== JSON.stringify(after.use)) lines.push(`可选范围：${rule.use.map(ref => refText(app, ref, userId)).join(" → ") || "不限"}`);
+    if (JSON.stringify(before.use) !== JSON.stringify(after.use)) lines.push(`可选范围：${(await seqMap(rule.use, ref => refText(app, ref, userId))).join(" → ") || "不限"}`);
     if (before.order !== after.order) lines.push(`顺序：${rule.order === "fixed" ? "按上面的先后" : "由决策模型选择"}`);
     if (before.strict !== after.strict) lines.push(`范围内都用不了时：${rule.strict ? "排队等待" : "沿用普通兜底设置"}`);
     lines.push(`近 7 天有 ${affected} 次选择的 AI 将被移出范围。`);
@@ -171,20 +172,19 @@ function preview(app: App, draft: Draft, userId: string) {
     view.push({ type: "callout", tone: "info", title: runClasses[id].name, text: lines.map(line => "- " + line).join("\n") });
     for (const selector of rule.deny) {
       const single = { ...after, use: [], deny: [{ selector, rule: "" }] };
-      const matches = catalog.filter(ai => policyReason(single, ai))
-        .map(ai => aiLine({ profile: ai.id, model: ai.model, effort: selector.startsWith("ai:") ? ai.effort : undefined }));
+      const matches = await seqMap(await seqFilter(catalog, ai => policyReason(single, ai)), ai => aiLine({ profile: ai.id, model: ai.model, effort: selector.startsWith("ai:") ? ai.effort : undefined }));
       const labels = [...new Set(matches)];
-      view.push({ type: "fold", title: `不用 ${selectorText(app, selector, catalog, userId)}（${labels.length} 项）`, text: labels.map(label => "- " + label).join("\n") || "当前没有匹配的 AI", open: labels.length <= 3 });
+      view.push({ type: "fold", title: `不用 ${await selectorText(app, selector, catalog, userId)}（${labels.length} 项）`, text: labels.map(label => "- " + label).join("\n") || "当前没有匹配的 AI", open: labels.length <= 3 });
     }
     const removed = (app.config.agents.policy.classes[id]?.deny ?? []).filter(s => !rule.deny.includes(s));
-    if (removed.length) view.push({ type: "markdown", text: "取消排除：" + removed.map(s => selectorText(app, s, catalog, userId)).join("、") });
+    if (removed.length) view.push({ type: "markdown", text: "取消排除：" + (await seqMap(removed, s => selectorText(app, s, catalog, userId))).join("、") });
   }
   // An AI fixed elsewhere in the settings (the long-task follow-up, a role's default) that the new rules would refuse.
-  const blocked = pinnedAIs(app).filter(({ classId, ai }) => changed.has(classId)
-    && !policyReason(policyScope(app, undefined, undefined, { class: classId })!, ai)
-    && policyReason(policyScope(proposed, undefined, undefined, { class: classId })!, ai));
+  const blocked = await seqFilter(pinnedAIs(app), async ({ classId, ai }) => changed.has(classId)
+    && !await policyReason(policyScope(app, undefined, undefined, { class: classId })!, ai)
+    && await policyReason(policyScope(proposed, undefined, undefined, { class: classId })!, ai));
   if (blocked.length) view.push({ type: "callout", tone: "warning", title: "设置里指定的这些 AI 会被新规则挡住",
-    text: blocked.map(b => `- ${b.label}：${aiWords(app, userId, b.pick)}（${runClasses[b.classId].name}）`).join("\n") });
+    text: (await seqMap(blocked, async b => `- ${b.label}：${await aiWords(app, userId, b.pick)}（${runClasses[b.classId].name}）`)).join("\n") });
   if (!changed.size) view.push({ type: "markdown", text: "没有可保存的规则变更。" });
   if (draft.prefer.length) view.push({ type: "callout", tone: "info", title: "这些是倾向，没有写成规则",
     text: draft.prefer.map(s => "- " + s).join("\n") + "\n\n决策模型在范围内排先后时参考总体偏好。要一定做到，请说“只用”或“别用”。" });
@@ -214,10 +214,10 @@ function pinnedAIs(app: App) {
 
 const plainName = (name: string) => name.replace(/\s*[(（](ACP|CLI|命令行)[)）]\s*$/i, "");
 /** “Codex · gpt-6.2-astra · xhigh”, as the settings page says it (web/src/modules/agent/lib/ai-policy.ts aiText). */
-function aiWords(app: App, userId: string | undefined, p: AiPick, all?: { model: string; effort: string }) {
+async function aiWords(app: App, userId: string | undefined, p: AiPick, all?: { model: string; effort: string }) {
   const profile = allProfiles(app.config).find(x => x.id === p.profile);
   const parts = [profile?.name ? plainName(profile.name) : p.profile];
-  if (p.model) parts.push(userProbe(app, userId, p.profile)?.modelNames?.[p.model] ?? modelLabel(p.model, p.profile));
+  if (p.model) parts.push((await userProbe(app, userId, p.profile))?.modelNames?.[p.model] ?? await modelLabel(p.model, p.profile));
   else if (all) parts.push(all.model);
   if (p.effort) parts.push(p.effort);
   else if (all && p.model) parts.push(all.effort);
@@ -228,7 +228,7 @@ const parseRef = (value: string): AiPick => {
   return { profile, model: model || undefined, effort: effort || undefined };
 };
 /** A `use` entry: a group by its name, or one AI in words. */
-function refText(app: App, ref: string, userId: string) {
+async function refText(app: App, ref: string, userId: string) {
   if (ref.startsWith("ai:")) return aiWords(app, userId, parseRef(ref.slice(3)));
   return app.config.agents.groups.find(g => g.id === ref)?.name ?? ref;
 }
@@ -238,7 +238,7 @@ const FAMILY_NAMES: Record<string, string> = {
   zhipu: "GLM", moonshot: "Kimi", xai: "Grok", meta: "Llama", mistral: "Mistral", minimax: "MiniMax",
 };
 /** A deny selector the way the settings page says it (web/src/modules/agent/lib/ai-policy.ts selectorText): the owner reads the card, not the rule syntax. */
-export function selectorText(app: App, selector: string, catalog: PolicyAI[], userId?: string) {
+export async function selectorText(app: App, selector: string, catalog: PolicyAI[], userId?: string) {
   const at = selector.indexOf(":");
   const type = selector.slice(0, at);
   const value = selector.slice(at + 1).trim();
@@ -258,32 +258,32 @@ export function selectorText(app: App, selector: string, catalog: PolicyAI[], us
   return selector;
 }
 
-export function submitPolicyDraft(app: App, runId: string, caller: string, draft: Draft) {
-  const { userId, job: r } = draftEditor(app, runId, caller);
+export async function submitPolicyDraft(app: App, runId: string, caller: string, draft: Draft) {
+  const { userId, job: r } = await draftEditor(app, runId, caller);
   if (r.output.askId) return String(r.output.askId);
   checkRevision(app.config, r.output.revision);
-  const { view, changed } = preview(app, draft, userId);
+  const { view, changed } = await preview(app, draft, userId);
   const text = String(r.input.text);
   const labels = [...(changed.size ? ["确认"] : []), "改一下", "不改"];
-  return withinTx(app.db, () => {
-    const ask = createAsk(app, { runId, conversationId: null, userId, decision: policyDecision(userId),
+  return withinTx(app.db, async () => {
+    const ask = await createAsk(app, { runId, conversationId: null, userId, decision: policyDecision(userId),
       question: text,
       options: labels.map(label => ({ label })), allowText: false,
       ui: { view, head: { title: "AI 规则预览", tag: { text: "待确认", tone: "warning" } } },
       context: { handler: "ai-policy-proposal", text, draft, revision: r.output.revision },
     });
-    setRunOutput(app, runId, { askId: ask.id });
+    await setRunOutput(app, runId, { askId: ask.id });
     return ask.id;
   });
 }
 
-registerAskAction("ai-policy-proposal", (app, ask, ctx) => {
-  const userId = answerEditor(app, ask);
+registerAskAction("ai-policy-proposal", async (app, ask, ctx) => {
+  const userId = await answerEditor(app, ask);
   const choice = ask.options[ask.choice ?? -1]?.label;
   if (choice === "不改") return "已保留原规则。";
   const text = policyText.parse(ctx.text);
   if (choice === "改一下") {
-    createAsk(app, { runId: ask.runId, conversationId: null, userId, decision: policyDecision(userId), allowText: false, question: "把希望采用的完整规则再写一遍。\n\n原话：" + text,
+    await createAsk(app, { runId: ask.runId, conversationId: null, userId, decision: policyDecision(userId), allowText: false, question: "把希望采用的完整规则再写一遍。\n\n原话：" + text,
       ui: { fields: [{ id: "text", type: "textarea", label: "修改后的规则", required: true, ...(text.length <= 4000 ? { default: text } : {}) }], submitLabel: "重新预览" },
       context: { handler: "ai-policy-revise" } });
     return "已打开修改卡，提交后会生成新预览。";
@@ -296,15 +296,15 @@ registerAskAction("ai-policy-proposal", (app, ask, ctx) => {
   const at = now();
   for (const id of changed) policy.classes[id]!.said.push({ text, at });
   const next = { ...current, agents: { ...current.agents, policy } };
-  saveConfig(next, app.home, candidate => validatePolicy({ config: candidate }, candidate.agents.policy));
+  await saveConfig(next, app.home, candidate => validatePolicy({ config: candidate }, candidate.agents.policy));
   Object.assign(app.config, next);
-  audit(app, userId, "settings.update", "settings", { changes: { ai: ["agents.policy"] }, askId: ask.id });
+  await audit(app, userId, "settings.update", "settings", { changes: { ai: ["agents.policy"] }, askId: ask.id });
   return "已保存 AI 规则和你的原话。";
 });
 
-registerAskAction("ai-policy-revise", (app, ask) => {
-  const userId = answerEditor(app, ask);
-  startPolicyDraft(app, policyText.parse(ask.value?.text ?? ask.answer), userId, ask.runId);
+registerAskAction("ai-policy-revise", async (app, ask) => {
+  const userId = await answerEditor(app, ask);
+  await startPolicyDraft(app, policyText.parse(ask.value?.text ?? ask.answer), userId, ask.runId);
   return "已提交修改后的原话，等强组生成新预览。";
 });
 

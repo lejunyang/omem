@@ -1,3 +1,4 @@
+import { seqFilter, seqFind, seqFlatMap, seqReduce } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { findSpace } from "../../../core/spaces.ts";
@@ -32,20 +33,20 @@ const MESSAGE_ID = /\((om_[\w-]+)\)\s*$/;
 export type Copy = { id: string; spaceId: string; rank: number; user: string | null; /** 仅私下: read for its own person only, never for the other copies. */ private: boolean };
 
 /** The Feishu chat a chat source is a copy of, or null. */
-export function chatOfSource(app: App, sourceId: string): string | null {
-  const r = one<{ kind: string; origin_key: string | null }>(app.db, "select kind, origin_key from sources where id = ?", sourceId);
+export async function chatOfSource(app: App, sourceId: string): Promise<string | null> {
+  const r = await one<{ kind: string; origin_key: string | null }>(app.db, "select kind, origin_key from sources where id = ?", sourceId);
   // Not a month put aside (`…@2026-10`): nothing is appended there.
   return r?.kind === "chat" && /^lark:chat:oc_[\w-]+$/.test(r.origin_key ?? "") ? r.origin_key!.slice("lark:chat:".length) : null;
 }
 
 /** Known to be a group (some copy says so, Feishu listed its members, or three or more people spoke) and not a private or bot chat. */
-export function knownGroup(app: App, chatId: string): boolean {
-  const kinds = all<{ kind: string | null; mode: string | null }>(app.db,
+export async function knownGroup(app: App, chatId: string): Promise<boolean> {
+  const kinds = await all<{ kind: string | null; mode: string | null }>(app.db,
     "select json_extract(meta, '$.chatKind') kind, json_extract(meta, '$.chatMode') mode from sources where origin_key = ? and kind = 'chat' and deleted_at is null", `lark:chat:${chatId}`);
   if (kinds.some((k) => k.kind === "p2p" || k.kind === "bot" || k.mode === "p2p")) return false;
   if (kinds.some((k) => k.kind === "group" || k.kind === "topic" || k.mode === "group" || k.mode === "topic")) return true;
-  if (one(app.db, "select 1 from lark_chat_member_sync where chat_id = ? and ok = 1", chatId)) return true;
-  return (one<{ n: number }>(app.db, "select count(distinct sender_id) n from (select sender_id from lark_messages where chat_id = ? limit 2000)", chatId)?.n ?? 0) >= 3;
+  if (await one(app.db, "select 1 from lark_chat_member_sync where chat_id = ? and ok = 1", chatId)) return true;
+  return ((await one<{ n: number }>(app.db, "select count(distinct sender_id) n from (select sender_id from lark_messages where chat_id = ? limit 2000)", chatId))?.n ?? 0) >= 3;
 }
 
 /** The platform's revision a copy was captured at (`meta.revision`), if it says. */
@@ -55,7 +56,7 @@ export function revisionOf(meta: string | null): string | null {
 }
 
 /** The copies of a group, in the order that decides who reads (see above). Fewer than two: nothing to share. */
-export function chatCopies(app: App, chatId: string): Copy[] {
+export async function chatCopies(app: App, chatId: string): Promise<Copy[]> {
   return copiesOf(app, `lark:chat:${chatId}`, "chat");
 }
 
@@ -65,11 +66,11 @@ export function chatCopies(app: App, chatId: string): Copy[] {
  * accounts were made. `user` is whose personal space a copy is in (null: a shared space); `version`
  * is the platform's revision when the copy has one, else its text's hash.
  */
-export function copiesOf(app: App, originKey: string, kind?: string): (Copy & { version: string })[] {
-  const rows = all<{ id: string; space_id: string; kind: string | null; owner_id: string | null; meta: string | null; hash: string; visibility: string }>(app.db,
+export async function copiesOf(app: App, originKey: string, kind?: string): Promise<(Copy & { version: string })[]> {
+  const rows = await all<{ id: string; space_id: string; kind: string | null; owner_id: string | null; meta: string | null; hash: string; visibility: string }>(app.db,
     `select s.id, s.space_id, sp.kind, sp.owner_id, s.meta, s.hash, s.visibility from sources s left join spaces sp on sp.id = s.space_id
       where s.origin_key = ? and s.deleted_at is null and (? is null or s.kind = ?)`, originKey, kind ?? null, kind ?? null);
-  const order = listUsers(app).map((u) => u.id);
+  const order = (await listUsers(app)).map((u) => u.id);
   const copies = rows.map((r) => {
     const user = r.kind === "personal" ? (r.owner_id && r.owner_id !== OWNER ? r.owner_id : r.space_id === "personal" ? OWNER : r.owner_id ?? OWNER) : null;
     const rank = user === null ? 0 : user === OWNER ? 1 : 2 + Math.max(0, order.indexOf(user));
@@ -79,38 +80,38 @@ export function copiesOf(app: App, originKey: string, kind?: string): (Copy & { 
 }
 
 /** The copies to share a chat's reading with: null for a source that is not a copy of a group, or the only one there ever was. */
-export function sharedCopies(app: App, sourceId: string): { chatId: string; copies: Copy[] } | null {
-  const chatId = chatOfSource(app, sourceId);
+export async function sharedCopies(app: App, sourceId: string): Promise<{ chatId: string; copies: Copy[] } | null> {
+  const chatId = await chatOfSource(app, sourceId);
   if (!chatId) return null;
-  const copies = chatCopies(app, chatId).filter((c) => !c.private);
-  if (!copies.some((c) => c.id === sourceId) || !knownGroup(app, chatId)) return null;
-  if (copies.length < 2 && !one(app.db, "select 1 from chat_reads where chat_id = ? and source_id <> ? limit 1", chatId, sourceId)) return null;
+  const copies = (await chatCopies(app, chatId)).filter((c) => !c.private);
+  if (!copies.some((c) => c.id === sourceId) || !await knownGroup(app, chatId)) return null;
+  if (copies.length < 2 && !await one(app.db, "select 1 from chat_reads where chat_id = ? and source_id <> ? limit 1", chatId, sourceId)) return null;
   return { chatId, copies };
 }
 
 /** What a deleted copy was to read and had not: the copy that reads it now, and from which of its lines. */
-export function leftUnread(app: App, deletedId: string): { copy: Copy; from: number } | null {
-  const chatId = chatOfSource(app, deletedId);
-  const left = chatId ? all<{ message_id: string }>(app.db, "select message_id from chat_reads where chat_id = ? and source_id = ? and run_id is null", chatId, deletedId) : [];
-  const copy = left.length ? chatCopies(app, chatId!).find((c) => !c.private && digested(app, c.id)) : undefined;
+export async function leftUnread(app: App, deletedId: string): Promise<{ copy: Copy; from: number } | null> {
+  const chatId = await chatOfSource(app, deletedId);
+  const left = chatId ? await all<{ message_id: string }>(app.db, "select message_id from chat_reads where chat_id = ? and source_id = ? and run_id is null", chatId, deletedId) : [];
+  const copy = left.length ? await seqFind(await chatCopies(app, chatId!), async (c) => !c.private && await digested(app, c.id)) : undefined;
   if (!copy) return null;
-  const lineOf = locator(app, copy.id), from = left.reduce((n, m) => Math.min(n, lineOf(m.message_id) ?? n), Infinity);
+  const lineOf = locator(app, copy.id), from = await seqReduce(left, async (n, m) => Math.min(n, await lineOf(m.message_id) ?? n), Infinity);
   return from === Infinity ? null : { copy, from };
 }
 
 /** Whether 整理 reads this copy at all (as scheduleIngest decides): else it cannot read for the others. */
-export function digested(app: App, sourceId: string) {
+export async function digested(app: App, sourceId: string) {
   try {
-    const s = getSource(app, sourceId);
-    if (s.deletedAt || s.level?.level === "reference" || s.level?.level === "ignore" || fixedReadingTier(app, sourceId).tier === "store") return false;
-    const space = findSpace(app, s.spaceId);
+    const s = await getSource(app, sourceId);
+    if (s.deletedAt || s.level?.level === "reference" || s.level?.level === "ignore" || (await fixedReadingTier(app, sourceId)).tier === "store") return false;
+    const space = await findSpace(app, s.spaceId);
     return !!space && space.settings.autoIngest !== false && (space.kind !== "repo" || space.settings.autoIngest === true);
   } catch {
     return false;
   }
 }
 
-const textOf = (app: App, id: string) => one<{ text: string }>(app.db, "select text from sources where id = ?", id)?.text ?? "";
+const textOf = async (app: App, id: string) => (await one<{ text: string }>(app.db, "select text from sources where id = ?", id))?.text ?? "";
 
 /**
  * The line (1-based) a message is on in a copy, or undefined. New messages sit near the end of a long
@@ -119,8 +120,8 @@ const textOf = (app: App, id: string) => one<{ text: string }>(app.db, "select t
 function locator(app: App, id: string) {
   let text: string | null = null;
   let total = 0;
-  return (message: string): number | undefined => {
-    if (text === null) { text = textOf(app, id); total = text.split("\n").length; }
+  return async (message: string): Promise<number | undefined> => {
+    if (text === null) { text = await textOf(app, id); total = text.split("\n").length; }
     const at = text.lastIndexOf(`(${message})`);
     if (at < 0) return undefined;
     let after = 0;
@@ -141,13 +142,13 @@ export type CopyPlan = {
  * Which of this copy's lines from `from` on are this run's to read. With `claim` (the run that starts
  * reading now) they are recorded as read by it. Null: not a shared group, read it as before.
  */
-export function planCopyRead(app: App, sourceId: string, from: number, claim?: string): CopyPlan | null {
-  const shared = sharedCopies(app, sourceId);
+export async function planCopyRead(app: App, sourceId: string, from: number, claim?: string): Promise<CopyPlan | null> {
+  const shared = await sharedCopies(app, sourceId);
   if (!shared) return null;
   const { chatId, copies } = shared;
   const mine = copies.findIndex((c) => c.id === sourceId);
-  const others = copies.flatMap((c, i) => i === mine ? [] : [{ ...c, before: i < mine, lineOf: locator(app, c.id), cursor: ingestedTo(app, c.id), digested: digested(app, c.id) }]);
-  const lines = textOf(app, sourceId).split("\n");
+  const others = await seqFlatMap(copies, async (c, i) => i === mine ? [] : [{ ...c, before: i < mine, lineOf: locator(app, c.id), cursor: await ingestedTo(app, c.id), digested: await digested(app, c.id) }]);
+  const lines = (await textOf(app, sourceId)).split("\n");
   const read: number[] = [];
   const skipped: CopyPlan["skipped"] = [];
   const skip = (line: number, by: string) => {
@@ -164,23 +165,23 @@ export function planCopyRead(app: App, sourceId: string, from: number, claim?: s
       else skip(line, skipped.at(-1)!.by);
       continue;
     }
-    const row = one<{ run_id: string | null; source_id: string }>(app.db, "select run_id, source_id from chat_reads where chat_id = ? and message_id = ?", chatId, message);
+    const row = await one<{ run_id: string | null; source_id: string }>(app.db, "select run_id, source_id from chat_reads where chat_id = ? and message_id = ?", chatId, message);
     if (row?.source_id === sourceId) {
       // Already read through this copy by an earlier run (a range read again): not twice.
       if (row.run_id && row.run_id !== claim) { skip(line, row.run_id); continue; }
       read.push(line);
-      if (claim && !row.run_id) run(app.db, "update chat_reads set run_id = ?, at = ? where chat_id = ? and message_id = ?", claim, now(), chatId, message);
+      if (claim && !row.run_id) await run(app.db, "update chat_reads set run_id = ?, at = ? where chat_id = ? and message_id = ?", claim, now(), chatId, message);
       continue;
     }
     if (row?.run_id) { skip(line, row.run_id); continue; }
     if (row && digestedCopy(row.source_id)) { skip(line, `copy:${row.source_id}`); continue; }
     // Not settled yet (or left to a copy no longer read): handed to a run through another copy before
     // this was recorded, else the first copy in the order that has it.
-    const before = others.find((o) => o.cursor > 0 && (o.lineOf(message) ?? Infinity) <= o.cursor);
+    const before = await seqFind(others, async (o) => o.cursor > 0 && (await o.lineOf(message) ?? Infinity) <= o.cursor);
     if (before) { skip(line, `copy:${before.id}`); continue; }
-    const higher = others.find((o) => o.before && o.digested && o.lineOf(message) !== undefined);
+    const higher = await seqFind(others, async (o) => o.before && o.digested && await o.lineOf(message) !== undefined);
     const reader = higher?.id ?? sourceId;
-    run(app.db, `insert into chat_reads(chat_id, message_id, source_id, run_id, at) values(?,?,?,?,?)
+    await run(app.db, `insert into chat_reads(chat_id, message_id, source_id, run_id, at) values(?,?,?,?,?)
       on conflict(chat_id, message_id) do update set source_id = excluded.source_id, run_id = excluded.run_id, at = excluded.at`,
       chatId, message, reader, reader === sourceId ? claim ?? null : null, now());
     if (higher) skip(line, `copy:${higher.id}`);
@@ -190,45 +191,45 @@ export function planCopyRead(app: App, sourceId: string, from: number, claim?: s
 }
 
 /** Lines after `after` this run took and did not read: this copy's again, for its next run. */
-export function releaseLines(app: App, sourceId: string, runId: string, after: number) {
-  const chatId = chatOfSource(app, sourceId);
+export async function releaseLines(app: App, sourceId: string, runId: string, after: number) {
+  const chatId = await chatOfSource(app, sourceId);
   if (!chatId) return;
-  for (const line of textOf(app, sourceId).split("\n").slice(after)) {
+  for (const line of (await textOf(app, sourceId)).split("\n").slice(after)) {
     const message = MESSAGE_ID.exec(line)?.[1];
-    if (message) run(app.db, "update chat_reads set run_id = null where chat_id = ? and message_id = ? and source_id = ? and run_id = ?", chatId, message, sourceId, runId);
+    if (message) await run(app.db, "update chat_reads set run_id = null where chat_id = ? and message_id = ? and source_id = ? and run_id = ?", chatId, message, sourceId, runId);
   }
 }
 
 /** Which copy reads this message of a group and the run that read it (null: not yet): for tracing a skipped copy back to the reading. */
-export function readerOf(app: App, chatId: string, messageId: string) {
-  return one<{ run_id: string | null; source_id: string; at: string }>(app.db, "select run_id, source_id, at from chat_reads where chat_id = ? and message_id = ?", chatId, messageId) ?? null;
+export async function readerOf(app: App, chatId: string, messageId: string) {
+  return await one<{ run_id: string | null; source_id: string; at: string }>(app.db, "select run_id, source_id, at from chat_reads where chat_id = ? and message_id = ?", chatId, messageId) ?? null;
 }
 
 /**
  * The people here in a group: those Feishu listed as members, and whoever captures a copy of it.
  * Active people only; the owner when their own copy is among them or Feishu listed them.
  */
-export function peopleInGroup(app: App, chatId: string): string[] {
-  const ids = new Set(all<{ user_id: string }>(app.db, "select user_id from lark_chat_members where chat_id = ?", chatId).map((r) => r.user_id));
-  for (const c of chatCopies(app, chatId)) if (c.user) ids.add(c.user);
+export async function peopleInGroup(app: App, chatId: string): Promise<string[]> {
+  const ids = new Set((await all<{ user_id: string }>(app.db, "select user_id from lark_chat_members where chat_id = ?", chatId)).map((r) => r.user_id));
+  for (const c of await chatCopies(app, chatId)) if (c.user) ids.add(c.user);
   return activePeople(app, ids);
 }
 
 /** The bot also writes its own capture in the host's personal space. Only a personal
  * capture cursor or membership identifies the host as present for guest routing. */
-export function groupUserCount(app: App, chatId: string, presence?: GroupPresence) {
-  const people = new Set(peopleInGroup(app, chatId));
-  const host = hostAccount(app).userId;
-  if (people.has(host) && (presence?.complete || !one(app.db, `select 1 from lark_cursors where chat_id = ?
+export async function groupUserCount(app: App, chatId: string, presence?: GroupPresence) {
+  const people = new Set(await peopleInGroup(app, chatId));
+  const host = (await hostAccount(app)).userId;
+  if (people.has(host) && (presence?.complete || !await one(app.db, `select 1 from lark_cursors where chat_id = ?
     union all select 1 from lark_chat_members where chat_id = ? and user_id = ?`, chatId, chatId, host))) people.delete(host);
-  if (presence) for (const user of activePeople(app, presence.users)) people.add(user);
-  const listed = presence?.complete ?? one(app.db, "select 1 from lark_chat_member_sync where chat_id = ? and ok = 1", chatId);
+  if (presence) for (const user of await activePeople(app, presence.users)) people.add(user);
+  const listed = presence?.complete ?? await one(app.db, "select 1 from lark_chat_member_sync where chat_id = ? and ok = 1", chatId);
   if (people.size || listed) return people.size;
 }
 
 /** Of these ids, the people who use omem now (the owner always), the owner first. */
-export function activePeople(app: App, ids: Iterable<string>): string[] {
-  return [...new Set(ids)].filter((id) => id === OWNER || (activeUser(findUser(app, id)) && findUser(app, id)!.kind === "person"))
+export async function activePeople(app: App, ids: Iterable<string>): Promise<string[]> {
+  return (await seqFilter([...new Set(ids)], async (id) => id === OWNER || (activeUser(await findUser(app, id)) && (await findUser(app, id))!.kind === "person")))
     .sort((a, b) => (a === OWNER ? -1 : b === OWNER ? 1 : a.localeCompare(b)));
 }
 
@@ -237,9 +238,9 @@ export function activePeople(app: App, ids: Iterable<string>): string[] {
  * with other omem users in it besides `reader`: everyone in it (peopleInGroup), whether they capture it
  * or not, and whether or not another copy of it is shared. Null otherwise.
  */
-export function groupReadFor(app: App, sourceId: string, reader: string): { chatId: string; people: string[] } | null {
-  const chatId = chatOfSource(app, sourceId);
-  if (!chatId || !knownGroup(app, chatId) || privatelyHeld(app, "source", [sourceId]).size) return null;
-  const people = peopleInGroup(app, chatId);
+export async function groupReadFor(app: App, sourceId: string, reader: string): Promise<{ chatId: string; people: string[] } | null> {
+  const chatId = await chatOfSource(app, sourceId);
+  if (!chatId || !await knownGroup(app, chatId) || (await privatelyHeld(app, "source", [sourceId])).size) return null;
+  const people = await peopleInGroup(app, chatId);
   return people.some((p) => p !== reader) ? { chatId, people } : null;
 }

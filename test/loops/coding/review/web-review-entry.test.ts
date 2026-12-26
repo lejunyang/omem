@@ -94,9 +94,9 @@ it("冷启动后打开角色和档案表单，已选插件后端显示来源和�
   const { saveConfig } = await import("../../../../src/core/config.ts");
   const { saveAgentSpec } = await import("../../../../src/kernel/agent/prompt/specs.ts");
   const { startServer } = await import("../../../../src/app/http/server.ts");
-  const saved = testApp(), id = "removed:worker";
+  const saved = await testApp(), id = "removed:worker";
   saved.config.agents.roles.assistant = id;
-  saveConfig(saved.config,saved.home);
+  await saveConfig(saved.config,saved.home);
   saveAgentSpec(saved,{name:"demo",description:"核对材料",agent:id,prompt:"核对材料"},"user");
   saved.db.close();
   const host = Host.open(saved.home);

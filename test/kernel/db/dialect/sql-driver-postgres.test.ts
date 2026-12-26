@@ -41,13 +41,13 @@ describe.skipIf(!!reason)("PostgreSQL synchronous driver", () => {
     if (originalDirectory === undefined) delete process.env.OMEM_SQL_DRIVER_DIR; else process.env.OMEM_SQL_DRIVER_DIR = originalDirectory;
     expect(existsSync(pg.dir)).toBe(false);
   }, 30000);
-  it("connects, checks the complete baseline, and reads a small query", () => {
+  it("connects, checks the complete baseline, and reads a small query", async () => {
     expect(driver.get("select 1 as n")).toEqual({ n: 1 });
     // Configuration never stores a password; the Windows cluster's random one arrives through the configured environment variable.
     const { password, ...connection } = driverOptions().connection;
     if (password) process.env.OMEM_TEST_PG_PASSWORD = password;
-    const check = (() => {
-      try { return checkPostgres({ database: databaseSchema.parse({ backend: "postgres", postgres: { ...connection, passwordEnv: "OMEM_TEST_PG_PASSWORD" } }) }, pg.dir); }
+    const check = await (async () => {
+      try { return await checkPostgres({ database: databaseSchema.parse({ backend: "postgres", postgres: { ...connection, passwordEnv: "OMEM_TEST_PG_PASSWORD" } }) }, pg.dir); }
       finally { delete process.env.OMEM_TEST_PG_PASSWORD; }
     })();
     expect(check.version).toMatch(/^PostgreSQL 16/); expect(check.missingTables).toEqual([]); expect(check.missingFunctions).toEqual([]);
@@ -244,13 +244,13 @@ describe.skipIf(!!reason)("SQLite/PostgreSQL facade parity", () => {
       const driver = new PostgresDriver({ dir, connection: pg.connection });
       try {
         for (const [id, name] of [["fixture-a", "A"], ["fixture-b", "B"]]) {
-          run(sqlite, "insert into spaces(id,name,kind,created_at,updated_at) values(?,?,?,?,?)", id, name, "project", "2026", "2026");
-          const row = all(sqlite, "select * from spaces where id=?", id)[0];
+          await run(sqlite, "insert into spaces(id,name,kind,created_at,updated_at) values(?,?,?,?,?)", id, name, "project", "2026", "2026");
+          const row = (await all(sqlite, "select * from spaces where id=?", id))[0];
           driver.run(`insert into spaces(${expectedColumns.map(c => `"${c}"`).join(",")}) values(${expectedColumns.map(() => "?").join(",")})`, ...expectedColumns.map(c => row[c]));
         }
         for (const [index, sql] of parityQueries.entries()) {
           const params = index === 3 ? ["fixture-a"] : index === 4 ? [1, 1] : index === 5 ? ['["fixture-a","fixture-b"]'] : [];
-          const sqliteRows = all(sqlite, sql, ...params), pgRows = driver.all(sql, ...params);
+          const sqliteRows = await all(sqlite, sql, ...params), pgRows = driver.all(sql, ...params);
           expect(pgRows, `query ${index + 1}: ${sql}`).toEqual(sqliteRows.map(row => ({ ...row })));
         }
       } finally { driver.close(); sqlite.close(); }

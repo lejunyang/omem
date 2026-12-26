@@ -1,3 +1,4 @@
+import { seqMap } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { unreachableChannel } from "../../kernel/channels/points.ts";
 import { channelOf } from "../../kernel/channels/registry.ts";
@@ -18,9 +19,9 @@ const OPENING = "收到，在这个话题里处理。";
  * in the chat, elsewhere in a new conversation. A message already in a topic never comes here (front-desk.ts).
  */
 export async function startSeparate(app: App, front: Run, rawTitle: string) {
-  const { thread, messages, userId } = frontInput(app, front);
+  const { thread, messages, userId } = await frontInput(app, front);
   const title = rawTitle.replace(/\s+/g, " ").trim();
-  const out = getRun(app, front.id).output;
+  const out = (await getRun(app, front.id)).output;
   if (out.handedTo || out.passedTo || openingSeparate.has(front.id)) return "这几条消息已经交出去了。";
   if (staysHere(thread, messages)) return "已经在话题里，不再另开；用 hand_to_assistant 让主助手在这里接着答。";
   const address = replyAddress(messages);
@@ -38,31 +39,31 @@ export async function startSeparate(app: App, front: Run, rawTitle: string) {
       return { topicId: topic.topicId!, messageId: topic.replyTo!, anchor };
     })() : undefined;
     if (stopRequested(front.id)) return "这次前台轮已停止。";
-    const next = createThread(app, { userId, spaceId: turnSpaceFor(app, userId, thread.spaceId), title,
+    const next = await createThread(app, { userId, spaceId: await turnSpaceFor(app, userId, thread.spaceId), title,
       channel: opened ? thread.channel : thread.channel === "cli" ? "cli" : "web",
       key: opened ? `${chatId}#${opened.topicId}` : null,
       settings: { links: [thread.id], separatedFrom: thread.id, ...(opened ? { lastMessageId: opened.messageId, lastTopicId: opened.topicId, group: thread.settings.group } : {}) } });
-    const context = opened && thread.settings.group ? chatWatch("lark")?.chatContext?.(app, chatId, opened.topicId) ?? "" : "";
-    const copied = messages.map(m => {
+    const context = opened && thread.settings.group ? await chatWatch("lark")?.chatContext?.(app, chatId, opened.topicId) ?? "" : "";
+    const copied = await seqMap(messages, async m => {
       const meta = { ...m.meta, separatedFrom: { conversationId: thread.id, messageId: m.id } };
       if (opened && context) Object.assign(meta, { context, contextLabel: "群里" });
       if (opened) Object.assign(meta, { externalId: opened.messageId, larkInThread: true, topicId: opened.topicId, topicRootId: opened.anchor });
-      return { text: m.text, meta, id: addMessage(app, next.id, "user", m.text, null, meta) };
+      return { text: m.text, meta, id: await addMessage(app, next.id, "user", m.text, null, meta) };
     });
-    const queued = queueTurn(app, next, copied, { userId, trigger: front.trigger, answer: true, input: {
+    const queued = (await queueTurn(app, next, copied, { userId, trigger: front.trigger, answer: true, input: {
       separated: true, ...(opened ? { recoverReply: true } : {}), ...carried(front),
-    } })!;
+    } }))!;
     const movedTo = { conversationId: next.id, runId: queued.runId };
-    for (const m of messages) run(app.db, "update messages set meta=json_set(meta,'$.movedTo',json(?)) where id=?", JSON.stringify(movedTo), m.id);
+    for (const m of messages) await run(app.db, "update messages set meta=json_set(meta,'$.movedTo',json(?)) where id=?", JSON.stringify(movedTo), m.id);
     const link = opened
       ? `https://applink.feishu.cn/client/chat/open?openChatId=${encodeURIComponent(chatId)}&openThreadId=${encodeURIComponent(opened.topicId)}`
       : webLink(app, `#/ask/${encodeURIComponent(next.id)}`);
     const moveReply = `这件事在[${opened ? "新话题" : "新会话"}](${link})里单独处理。`;
-    setRunOutput(app, front.id, { handedTo: queued.runId, movedTo, moveReply });
+    await setRunOutput(app, front.id, { handedTo: queued.runId, movedTo, moveReply });
     const meta = { front: true, movedTo, replyTo: messages.map(m => m.id) };
     if (opened) {
       // The topic shows under their message in the chat already: only omem's own page keeps the link.
-      addMessage(app, thread.id, "assistant", moveReply, null, meta);
+      await addMessage(app, thread.id, "assistant", moveReply, null, meta);
       return "已在对方那条消息下开了话题，主助手在里面接着做。";
     }
     await deliverToThread(app, thread.id, moveReply, { ...meta, ...address });

@@ -12,12 +12,12 @@ import { memberInstallView, MemberInstallViewError } from "../../../../src/kerne
 import { launch } from "../../../../src/kernel/agent/host/spawn.ts";
 import { sandboxSupport } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
 
-let app: ReturnType<typeof testApp>, home: string, drop: () => void;
+let app: Awaited<ReturnType<typeof testApp>>, home: string, drop: () => void;
 let callback: NonNullable<CredentialCommand["memberInstallView"]>, command: CredentialCommand;
-beforeEach(() => {
-  app = testApp(); home = accountHome(app, "reader");
+beforeEach(async () => {
+  app = await testApp(); home = accountHome(app, "reader");
   mkdirSync(join(home, ".sample"), { recursive: true });
-  drop = registerCredential("sample", { id: "cli", name: "示例", login: async () => ({ user: "demo" }),
+  drop = await registerCredential("sample", { id: "cli", name: "示例", login: async () => ({ user: "demo" }),
     provides: { commands: [{ name: "samplecli", state: [".sample"], memberInstallView: ctx => callback(ctx) }] } });
   command = credentialCommand("samplecli")!.command;
 });
@@ -59,7 +59,7 @@ it.skipIf(!sandboxSupport().ok)("一次性命令同时看到新清单、只读�
   };
   writeFileSync(join(home, ".sample", "login"), "member");
   writeFileSync(join(home, ".sample", "catalog"), "old");
-  const account = { ...localAccount(app, "reader", "sample"), masked: [], borrowed: {
+  const account = { ...await localAccount(app, "reader", "sample"), masked: [], borrowed: {
     state: [".sample"], dirs: [], installView: memberInstallView(app, "reader", command, []) } };
   const cwd = mkdtempSync(join(tmpdir(), "sample-work-"));
   try {

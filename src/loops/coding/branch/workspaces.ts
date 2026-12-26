@@ -1,3 +1,4 @@
+import { seqMap } from "../../../core/seq.ts";
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { App } from "../../../core/app.ts";
@@ -83,13 +84,13 @@ export function reviewWorkspace(app: App, root: string, worktrees: WorktreeRef[]
  * delegation that stays in the sandbox, nothing its own files choose is mounted either (a link out of the tree), and
  * where it has no Git directory of its own the pointer the host's Git follows is read-only.
  */
-export function workspaceMounts(app: App, trees: (Pick<WorktreeRef, "space" | "path" | "slot"> & Partial<Pick<WorktreeRef, "branch" | "commits">>)[], runId?: string, access: "read" | "write" = "write", within = false): WorkspaceMounts {
+export async function workspaceMounts(app: App, trees: (Pick<WorktreeRef, "space" | "path" | "slot"> & Partial<Pick<WorktreeRef, "branch" | "commits">>)[], runId?: string, access: "read" | "write" = "write", within = false): Promise<WorkspaceMounts> {
   const ro = new Set<string>();
   const links: NonNullable<WorkspaceMounts["links"]> = [];
   const pointers: NonNullable<WorkspaceMounts["pointers"]> = [];
   const metadata: string[] = [];
-  const workdirs = trees.map(tree => {
-    const root = getSpace(app, tree.space).rootPath;
+  const workdirs = await seqMap(trees, async tree => {
+    const root = (await getSpace(app, tree.space)).rootPath;
     const common = root && commonDir(root);
     if (!common) throw new Error(`找不到 ${tree.space} 的 Git 公共目录`);
     ro.add(common);
@@ -97,7 +98,7 @@ export function workspaceMounts(app: App, trees: (Pick<WorktreeRef, "space" | "p
     if (isLink(dir)) throw new Error(`工作树目录变成了符号链接：${dir}`);
     const target = realpathSync(dir);
     if (access === "write" && runId && tree.commits) {
-      const mount = memberGitMount(app, runId, tree.space, target, common, tree.branch);
+      const mount = await memberGitMount(app, runId, tree.space, target, common, tree.branch);
       metadata.push(mount.dir);
       pointers.push({ source: mount.pointer, path: join(target, ".git") });
     } else if (within) ro.add(join(target, ".git"));
@@ -145,23 +146,23 @@ const cleared = (head: string) => [["reset", "-q", "--hard"], ["checkout", "-q",
  * delegation left is only for that person's next sandboxed one: anyone else gets the tree without it. The mark also
  * keeps the host's own Git from running anything out of the tree, and commits there in that person's name (core/git.ts treeArgs).
  */
-function handOver(app: App, root: string, runId: string, dir: string) {
+async function handOver(app: App, root: string, runId: string, dir: string) {
   const admin = gitDir(dir)!, mark = join(admin, SANDBOXED_TREE);
-  const by = delegationInSandbox(app, runId) ? runUser(app, runId) : "";
+  const by = await delegationInSandbox(app, runId) ? await runUser(app, runId) : "";
   const before = existsSync(mark) ? readFileSync(mark, "utf8").split("\n")[0] : "";
   if (before && before !== by) {
     for (const args of cleared(git(root, ["rev-parse", "HEAD"]).stdout.trim())) git(dir, args);
     rmSync(join(admin, SETUP), { force: true });
   }
-  const who = by && personIdentity(app, by);
+  const who = by && await personIdentity(app, by);
   if (by) writeFileSync(mark, who ? [by, who.name, who.email].join("\n") : by);
   else rmSync(mark, { force: true });
 }
 
 /** A worktree of the run's own at `path`, detached at `commit`, where no slot could be lent. */
-export function addTree(app: App, root: string, runId: string, path: string, commit: string) {
-  const made = git(root, [...(delegationInSandbox(app, runId) ? TREE_GUARD : []), "worktree", "add", "-q", "--detach", path, commit]);
-  if (made.ok) handOver(app, root, runId, path);
+export async function addTree(app: App, root: string, runId: string, path: string, commit: string) {
+  const made = git(root, [...(await delegationInSandbox(app, runId) ? TREE_GUARD : []), "worktree", "add", "-q", "--detach", path, commit]);
+  if (made.ok) await handOver(app, root, runId, path);
   return made;
 }
 
@@ -282,9 +283,9 @@ const parked = (path: string) => !!git(path, ["for-each-ref", "--count=1", "--co
  * taken back from that run (its link goes; its next round leases again). Null when none: the
  * caller makes a worktree of its own. The slot keeps whatever is checked out; the caller moves it.
  */
-export function leaseWorkspace(app: App, repo: Space, runId: string, link: string, log: (text: string) => void, opts: { idle?: (run: string) => boolean } = {}): { path: string } | null {
+export async function leaseWorkspace(app: App, repo: Space, runId: string, link: string, log: (text: string) => void, opts: { idle?: (run: string) => boolean | Promise<boolean> } = {}): Promise<{ path: string } | null> {
   const root = repo.rootPath!;
-  const take = (path: string, from?: string) => {
+  const take = async (path: string, from?: string) => {
     const reason = unusable(root, path);
     if (reason) {
       log(`跳过工作区 ${path}：${reason}`);
@@ -304,7 +305,7 @@ export function leaseWorkspace(app: App, repo: Space, runId: string, link: strin
     } catch {
       return null;
     }
-    handOver(app, root, runId, path);
+    await handOver(app, root, runId, path);
     // Leftovers of a run that stopped half way; ignored files (dependencies) stay.
     if (dirty(path)) {
       git(path, ["reset", "-q", "--hard"]);
@@ -323,7 +324,7 @@ export function leaseWorkspace(app: App, repo: Space, runId: string, link: strin
   };
   const all = slots(app, repo);
   for (const path of all.filter((p) => existsSync(p))) {
-    const got = take(path);
+    const got = await take(path);
     if (got) return got;
   }
   for (const path of all.filter((p) => !existsSync(p))) {
@@ -334,15 +335,15 @@ export function leaseWorkspace(app: App, repo: Space, runId: string, link: strin
       log(`没能建工作区 ${path}：${made.stderr.trim().slice(0, 300)}`);
       continue;
     }
-    const got = take(path);
+    const got = await take(path);
     if (got) return got;
   }
   if (!opts.idle) return null;
   for (const path of all.filter((p) => existsSync(p))) {
     const dir = gitDir(path);
     const run = dir ? readLease(join(dir, LEASE))?.run : null;
-    if (!run || run === runId || !opts.idle(run) || dirty(path) || !parked(path)) continue;
-    const got = take(path, run);
+    if (!run || run === runId || !await opts.idle(run) || dirty(path) || !parked(path)) continue;
+    const got = await take(path, run);
     if (got) return got;
   }
   return null;

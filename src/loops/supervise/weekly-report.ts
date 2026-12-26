@@ -1,3 +1,4 @@
+import { seqFind, seqFlatMap, seqMap } from "../../core/seq.ts";
 import { highQuietRules } from "../rules/quiet-stats.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
@@ -39,31 +40,30 @@ export function weekLabel(app: App, at = new Date()): string {
 }
 
 /** 定时入口没有必需的写目标时安静跳过；显式排队仍给调用者具体错误。 */
-export function scheduledWeeklyReport(app: App) {
+export async function scheduledWeeklyReport(app: App) {
   if (consumerActive("supervise.weekly-report")) return scheduleWeeklyReport(app);
 }
 
 /** Queue the weekly report unless one is waiting or running. */
-export function scheduleWeeklyReport(app: App) {
+export async function scheduleWeeklyReport(app: App) {
   if (!consumerActive("supervise.weekly-report")) throw new HttpError(409, "周报未启用");
-  const { userId, spaceId } = hostAccount(app);
-  const busy = ["queued", "running"].flatMap(status => listRuns(app, { kind: "brief", status, spaceId }))
-    .find(r => r.input.mode === "weekly" && isHostJob(app, r));
+  const { userId, spaceId } = await hostAccount(app);
+  const busy = await seqFind(await seqFlatMap(["queued", "running"], status => listRuns(app, { kind: "brief", status, spaceId })), async r => r.input.mode === "weekly" && await isHostJob(app, r));
   if (busy) return busy;
   return createRun(app, { kind: "brief", userId, spaceId, title: `周报 ${weekLabel(app)}`, input: { mode: "weekly" } });
 }
 
 type ReportFile = { id: string; uri: string; text: string; updatedAt: string };
 
-function reportFile(app: App, label: string): ReportFile | null {
-  const r = one<{ id: string; uri: string; text: string; updated_at: string }>(app.db, "select id, uri, text, updated_at from sources where space_id = ? and kind = 'work' and uri = ? and deleted_at is null order by updated_at desc limit 1", hostAccount(app).spaceId, workUri(weeklyPath(label)));
+async function reportFile(app: App, label: string): Promise<ReportFile | null> {
+  const r = await one<{ id: string; uri: string; text: string; updated_at: string }>(app.db, "select id, uri, text, updated_at from sources where space_id = ? and kind = 'work' and uri = ? and deleted_at is null order by updated_at desc limit 1", (await hostAccount(app)).spaceId, workUri(weeklyPath(label)));
   return r ? { id: r.id, uri: r.uri, text: r.text, updatedAt: r.updated_at } : null;
 }
 
 /** This week's report as written so far (the morning card links it on Fridays), or null. */
-export function weeklyReportFile(app: App, at = new Date()) {
+export async function weeklyReportFile(app: App, at = new Date()) {
   const label = weekLabel(app, at);
-  const f = reportFile(app, label);
+  const f = await reportFile(app, label);
   return f ? { id: f.id, label } : null;
 }
 
@@ -76,51 +76,51 @@ export function ownerEdits(written: string, current: string, max = 15) {
 }
 
 /** The latest earlier report as it stands, and what the owner changed in it since it was written. */
-export function previousReport(app: App, label: string) {
-  const r = one<{ id: string; uri: string; text: string; updated_at: string }>(
+export async function previousReport(app: App, label: string) {
+  const r = await one<{ id: string; uri: string; text: string; updated_at: string }>(
     app.db,
     "select id, uri, text, updated_at from sources where space_id = ? and kind = 'work' and uri like ? and uri < ? and deleted_at is null order by uri desc limit 1",
-    hostAccount(app).spaceId,
+    (await hostAccount(app)).spaceId,
     `${workUri(WEEKLY_DIR)}/%`,
     workUri(weeklyPath(label)),
   );
   if (!r) return null;
   const prevLabel = r.uri.slice(workUri(WEEKLY_DIR).length + 1).replace(/\.md$/, "");
-  const written = one<{ value: string }>(app.db, "select value from kv where key = ?", WRITTEN(prevLabel))?.value ?? null;
+  const written = (await one<{ value: string }>(app.db, "select value from kv where key = ?", WRITTEN(prevLabel)))?.value ?? null;
   const edits = written !== null && written.trim() !== r.text.trim() ? ownerEdits(written, r.text) : null;
   return { label: prevLabel, id: r.id, text: r.text, edited: !!edits, edits, known: written !== null };
 }
 
 /** Work lines that ended this week with their closing summary, and those that went into 观察 (items/lifecycle.ts). */
-export function linesEnded(app: App, since: string) {
-  const { userId } = hostAccount(app);
-  const ended = all<{ id: string; title: string; status: string; closed_at: string; now: string | null }>(app.db,
+export async function linesEnded(app: App, since: string) {
+  const { userId } = await hostAccount(app);
+  const ended = await all<{ id: string; title: string; status: string; closed_at: string; now: string | null }>(app.db,
     `select i.id, i.title, i.status, i.closed_at, i.now from items i where i.parent_id is null and i.status in ('done','cancelled') and i.closed_at > ? and i.user_id = ? and i.visibility <> 'private'
        and (i.kind = 'line' or i.phase is not null or exists(select 1 from items c where c.parent_id = i.id) or exists(select 1 from item_events e where e.item_id = i.id and e.kind = 'line-end'))
      order by i.closed_at limit 15`, since, userId);
-  const watching = all<{ id: string; title: string; phase_since: string; watch_until: string | null }>(app.db,
+  const watching = await all<{ id: string; title: string; phase_since: string; watch_until: string | null }>(app.db,
     "select id, title, phase_since, watch_until from items where parent_id is null and phase = 'watching' and phase_since > ? and status in ('open','waiting','snoozed') and user_id = ? and visibility <> 'private' order by phase_since limit 15", since, userId);
-  const reason = (id: string) => one<{ text: string }>(app.db, "select text from item_events where item_id = ? and kind = 'line-end' order by id desc limit 1", id)?.text.replace(/\n?<!--[\s\S]*?-->\s*$/, "").trim();
+  const reason = async (id: string) => (await one<{ text: string }>(app.db, "select text from item_events where item_id = ? and kind = 'line-end' order by id desc limit 1", id))?.text.replace(/\n?<!--[\s\S]*?-->\s*$/, "").trim();
   return [
-    ...ended.map((l) => {
+    ...await seqMap(ended, async (l) => {
       const summary = json<{ summary?: string } | null>(l.now, null)?.summary;
-      return `- ${l.id}「${truncate(l.title, 50)}」${l.status === "cancelled" ? "放弃了" : "结束了"}（${localStamp(l.closed_at, app.config.timezone, { short: true }).slice(0, 5)}${reason(l.id) ? `；${truncate(reason(l.id)!, 100)}` : ""}）${summary ? `\n  收尾小结：${truncate(summary.replace(/\s+/g, " "), 600)}` : ""}`;
+      return `- ${l.id}「${truncate(l.title, 50)}」${l.status === "cancelled" ? "放弃了" : "结束了"}（${localStamp(l.closed_at, app.config.timezone, { short: true }).slice(0, 5)}${await reason(l.id) ? `；${truncate((await reason(l.id))!, 100)}` : ""}）${summary ? `\n  收尾小结：${truncate(summary.replace(/\s+/g, " "), 600)}` : ""}`;
     }),
     ...watching.map((l) => `- ${l.id}「${truncate(l.title, 50)}」进入观察（${localStamp(l.phase_since, app.config.timezone, { short: true }).slice(0, 5)} 起${l.watch_until ? `，到 ${localStamp(l.watch_until, app.config.timezone, { short: true }).slice(0, 5)}` : ""}）`),
   ];
 }
 
 /** The task of the weekly mode: the week's material, the previous report and where to write. */
-export function weeklyTask(app: App, since: string, until: string, label: string) {
-  const { userId } = hostAccount(app);
+export async function weeklyTask(app: App, since: string, until: string, label: string) {
+  const { userId } = await hostAccount(app);
   const path = weeklyPath(label);
-  const prev = previousReport(app, label);
-  const current = reportFile(app, label);
-  const listen = listenDigest(app, since, { examples: 0, summaryChars: 600, knobs: false, when: "本周" });
-  const metrics = listMetrics(app, { activeOnly: true }).filter((m) => m.lastAt && m.lastAt > since);
-  const { changes } = workChanges(app, { userId, spaces: personalContextSpaces(app, userId), since, kinds: changeKinds.work, limit: 2000, newest: true, alone: false });
+  const prev = await previousReport(app, label);
+  const current = await reportFile(app, label);
+  const listen = await listenDigest(app, since, { examples: 0, summaryChars: 600, knobs: false, when: "本周" });
+  const metrics = (await listMetrics(app, { activeOnly: true })).filter((m) => m.lastAt && m.lastAt > since);
+  const { changes } = await workChanges(app, { userId, spaces: await personalContextSpaces(app, userId), since, kinds: changeKinds.work, limit: 2000, newest: true, alone: false });
   const flagged = metricLines(changes);
-  const lines = workStateBrief(app, 3000);
+  const lines = await workStateBrief(app, 3000);
   const section = (title: string, rows: string[], none = "（无）") => `## ${title}\n\n${rows.join("\n") || none}`;
   return [
     `# 周报（${label}）`,
@@ -138,14 +138,14 @@ export function weeklyTask(app: App, since: string, until: string, label: string
     current ? `## 这周已经有一份（src:${current.id}，可能是本人改过的）\n\n在它的基础上更新，本人写的地方原样保留：\n\n${truncate(current.text, 6000)}` : "",
     lines ? `## 本人近况（work-state 整理的这几周在推进的线；全文 read_page(space="personal", page="state/work")）\n\n${lines}` : "",
     listen.text ? listen.text.replace(/^### /, "## ") : "",
-    contextActive("lines") ? section("本周结束和进入观察的工作线（结束的带收尾小结）", linesEnded(app, since)) : "",
+    contextActive("lines") ? section("本周结束和进入观察的工作线（结束的带收尾小结）", await linesEnded(app, since)) : "",
     section("事项本周的变化（已结束的在前）", itemLines(changes).slice(0, 30), NO_CHANGE),
-    section("流程进展", flowLines(app, changes).slice(0, 15), NO_CHANGE),
-    section("安静率高的规则（过去 7 天，供本人核对，不自动改规则）", highQuietRules(app, new Date(until))),
+    section("流程进展", (await flowLines(app, changes)).slice(0, 15), NO_CHANGE),
+    section("安静率高的规则（过去 7 天，供本人核对，不自动改规则）", await highQuietRules(app, new Date(until))),
     section("编码交办和评审", codeLines(changes).slice(0, 15), NO_CHANGE),
     section("会议", meetingLines(app, changes).slice(-20), NO_CHANGE),
     metrics.length || flagged.length
-      ? `## 指标（本周取过数的；放图用 metric_read(chart=true) 拿图表块）\n\n${metricsSummary(app, metrics)}${flagged.length ? `\n\n超过门槛的：\n${flagged.join("\n")}` : ""}`
+      ? `## 指标（本周取过数的；放图用 metric_read(chart=true) 拿图表块）\n\n${await metricsSummary(app, metrics)}${flagged.length ? `\n\n超过门槛的：\n${flagged.join("\n")}` : ""}`
       : "",
   ]
     .filter(Boolean)
@@ -156,15 +156,15 @@ export function weeklyTask(app: App, since: string, until: string, label: string
 export async function weeklyReport(ctx: RunContext) {
   if (!consumerActive("supervise.weekly-report")) return { quiet: true };
   const app = ctx.app;
-  const { userId, spaceId } = requireHostJob(app, ctx.run);
-  const spaces = personalContextSpaces(app, userId);
+  const { userId, spaceId } = await requireHostJob(app, ctx.run);
+  const spaces = await personalContextSpaces(app, userId);
   const until = now();
   const weekAgo = new Date(Date.now() - 7 * 86400_000).toISOString();
-  const last = one<{ value: string }>(app.db, "select value from kv where key = 'weekly_report_at'")?.value ?? weekAgo;
+  const last = (await one<{ value: string }>(app.db, "select value from kv where key = 'weekly_report_at'"))?.value ?? weekAgo;
   // A report missed for weeks still covers this week only.
   const since = last > weekAgo ? last : weekAgo;
   const label = weekLabel(app, new Date(until));
-  const task = weeklyTask(app, since, until, label);
+  const task = await weeklyTask(app, since, until, label);
   const r = await runRole(app, {
     role: "brief",
     spaceId,
@@ -179,15 +179,15 @@ export async function weeklyReport(ctx: RunContext) {
     addTools: ["metric_read"],
     onEvent: (e) => ctx.event(e.type, e),
   });
-  run(app.db, "update runs set profile_id = ? where id = ?", r.profileId, ctx.run.id);
+  await run(app.db, "update runs set profile_id = ? where id = ?", r.profileId, ctx.run.id);
   if (ctx.signal.aborted) throw new Error("CANCELLED");
-  const file = reportFile(app, label);
-  const mine = !!file && (file.updatedAt >= until || one(app.db, "select 1 from sources where id = ? and json_extract(meta, '$.runId') = ?", file.id, ctx.run.id));
+  const file = await reportFile(app, label);
+  const mine = !!file && (file.updatedAt >= until || await one(app.db, "select 1 from sources where id = ? and json_extract(meta, '$.runId') = ?", file.id, ctx.run.id));
   if (!file || !mine) throw new Error(`这次没有写出周报文件 ${weeklyPath(label)}（个人空间）`);
   // What the run left: next week's run compares the file with it to see what the owner changed.
-  run(app.db, "insert into kv(key,value) values(?, ?) on conflict(key) do update set value = excluded.value", WRITTEN(label), file.text);
-  run(app.db, "insert into kv(key,value) values('weekly_report_at', ?) on conflict(key) do update set value = excluded.value", until);
+  await run(app.db, "insert into kv(key,value) values(?, ?) on conflict(key) do update set value = excluded.value", WRITTEN(label), file.text);
+  await run(app.db, "insert into kv(key,value) values('weekly_report_at', ?) on conflict(key) do update set value = excluded.value", until);
   const said = replyOf(r).trim();
-  notify(app, { title: `周报 · ${label}`, body: truncate(said || "这周的周报写好了，点开看；直接在文件里改，下周照你改的写。", 600), link: `#/sources/${file.id}`, urgency: "later", runId: ctx.run.id, userId });
+  await notify(app, { title: `周报 · ${label}`, body: truncate(said || "这周的周报写好了，点开看；直接在文件里改，下周照你改的写。", 600), link: `#/sources/${file.id}`, urgency: "later", runId: ctx.run.id, userId });
   return { summary: said, file: file.id, label };
 }

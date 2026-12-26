@@ -67,7 +67,7 @@ export function registerReadTools(api: PluginApi) {
     }),
     async handler(ctx, a) {
       const c = await figma(ctx);
-      needFeature(ctx, c, DESIGN, "读节点");
+      await needFeature(ctx, c, DESIGN, "读节点");
       const key = fileKey(a.file);
       const ids = nodeIds(a.file, a.nodes, MAX_NODES);
       const depth = a.depth ?? DEPTH.default;
@@ -128,7 +128,7 @@ export function registerReadTools(api: PluginApi) {
     async handler(ctx, a) {
       if (!ctx.saveArtifact) throw new Error("这里存不了图片");
       const c = await figma(ctx);
-      needFeature(ctx, c, DESIGN, "渲染节点");
+      await needFeature(ctx, c, DESIGN, "渲染节点");
       const key = fileKey(a.file);
       const ids = nodeIds(a.file, a.nodes, MAX_RENDER);
       const format = a.format ?? "png";
@@ -221,7 +221,7 @@ export function registerReadTools(api: PluginApi) {
     async handler(ctx, a) {
       if (!a.file === !a.team) throw new Error("file 和 team 给一个");
       const c = await figma(ctx);
-      needFeature(ctx, c, DESIGN, "读组件库");
+      await needFeature(ctx, c, DESIGN, "读组件库");
       let components: FigmaComponentMeta[] = [];
       let sets: FigmaComponentSetMeta[] = [];
       let more = false;
@@ -267,7 +267,7 @@ async function fromStyles(ctx: PluginContext, c: PluginConnection, key: string) 
   try {
     styles = (await figmaJson<{ meta: { styles: FigmaStyle[] } }>(c, `/v1/files/${encodeURIComponent(key)}/styles`)).meta?.styles ?? [];
   } catch (e) {
-    const said = refused(ctx, e, "读样式", "library", "读组件库");
+    const said = await refused(ctx, e, "读样式", "library", "读组件库");
     return { tokens: { version: 1 as const, color: {}, space: [], radius: [], font: { size: [], weight: [] } }, notes: [said] };
   }
   const usable = styles.filter((s) => s.style_type !== "GRID").slice(0, 500);

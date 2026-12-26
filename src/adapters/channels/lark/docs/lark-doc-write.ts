@@ -48,7 +48,7 @@ async function spaceName(app: App, spaceId: string) {
     if (/缺少飞书权限/.test((e as Error).message)) throw e;
   }
   // The name the knowledge-base catalog already has; never the bare numeric id (it read as noise on the approval).
-  return one<{ name: string }>(app.db, "select name from wiki_spaces where id = ? and name != ''", spaceId)?.name ?? "";
+  return (await one<{ name: string }>(app.db, "select name from wiki_spaces where id = ? and name != ''", spaceId))?.name ?? "";
 }
 
 /** Who owns a Drive doc or folder (`drive metas`), and whether that is the person using the tool. */
@@ -133,10 +133,10 @@ export async function createDoc(app: App, input: { title: string; content: strin
 }
 
 /** Ask for copy and its prerequisite reads together before making any Wiki requests. */
-export function checkCopyScopes(app: App) {
+export async function checkCopyScopes(app: App) {
   const actor = larkActing();
   if (!actor || actor.userId.startsWith("lark:")) return;
-  const connection = findConnection(app, actor.userId, "lark");
+  const connection = await findConnection(app, actor.userId, "lark");
   if (connection?.status !== "active") return;
   const have = new Set(connection.scopes);
   const missingCopy = ![LARK_WIKI_COPY_SCOPE, LARK_LEGACY_WIKI_SCOPE].some((scope) => have.has(scope));
@@ -144,7 +144,7 @@ export function checkCopyScopes(app: App) {
     .filter((options) => !options.some((scope) => have.has(scope))).map(([scope]) => scope);
   const requiredScopes = missingCopy ? [...missingReads, LARK_WIKI_COPY_SCOPE] : missingReads;
   if (!requiredScopes.length) return;
-  throw new HttpError(403, needConnection(app, actor.userId, actor.ruleId ? null : actor.runId, {
+  throw new HttpError(403, await needConnection(app, actor.userId, actor.ruleId ? null : actor.runId, {
     features: ["doc-write"], requiredScopes,
     reason: `以本人身份复制飞书文档缺少飞书权限 ${requiredScopes.join("、")}`,
   }));
@@ -208,10 +208,10 @@ export function ownBot(app: App) {
 }
 
 /** The bot cannot open the doc: what to ask whoever wants the change. */
-function botDenied(app: App, e: unknown): never {
+async function botDenied(app: App, e: unknown): Promise<never> {
   const msg = (e as Error).message;
   if (/3380004|permission|forbidden|1770032|91204|没有权限|无权限/i.test(msg)) {
-    const name = one<{ value: string }>(app.db, "select value from kv where key = 'lark_bot_name'")?.value || "omem 的机器人";
+    const name = (await one<{ value: string }>(app.db, "select value from kv where key = 'lark_bot_name'"))?.value || "omem 的机器人";
     throw new HttpError(403, `机器人「${name}」没有这篇文档的权限：请要改文档的人在文档右上角“分享”里搜「${name}」，把它加为“可编辑”的协作者，加好后再试（${truncateMsg(msg)}）`);
   }
   throw e;

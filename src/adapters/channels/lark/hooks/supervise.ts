@@ -11,15 +11,15 @@ export const supervisorOperations = { "暂停": "pause", "继续": "resume", "�
 
 /** The progress card stays on its original bot, message and topic. */
 async function showProgress(app: App, task: LongTask, ask: Ask) {
-  const thread = getThread(app, task.threadId);
-  const card = supervisorCard(app, ask, {});
+  const thread = await getThread(app, task.threadId);
+  const card = await supervisorCard(app, ask, {});
   await withBot(botOfChannel(thread.channel), async () => {
-    const saved = supervisorState(app, task.id).cardId;
+    const saved = (await supervisorState(app, task.id)).cardId;
     if (saved) return updateLarkCard(saved, card);
     const sent = await sendLark({ replyTo: thread.settings.lastMessageId!, inThread: true, purpose: "progress", conversationId: thread.id }, { card });
-    recordInteraction(app, { messageId: sent.messageId, chatId: thread.key?.split("#")[0] ?? null, conversationId: thread.id, runId: null,
+    await recordInteraction(app, { messageId: sent.messageId, chatId: thread.key?.split("#")[0] ?? null, conversationId: thread.id, runId: null,
       purpose: "ask", allowed: [], payload: { askId: ask.id, longTaskId: task.id } });
-    patchSupervisorState(app, task.id, { cardId: sent.messageId });
+    await patchSupervisorState(app, task.id, { cardId: sent.messageId });
   });
 }
 

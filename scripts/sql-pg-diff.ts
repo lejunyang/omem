@@ -152,14 +152,14 @@ export async function importSnapshot(pg: PgInstance, db: ReturnType<typeof openS
   for(const table of ordinary) {
     const columns=table.columns.includes("rowid") || table.rowid!=="rowid" ? table.columns : ["rowid",...table.columns];
     const csv:string[]=[];
-    for(const row of iterate<Record<string,unknown>>(db,`select ${columns.map(quoteName).join(",")} from ${quoteName(table.name)}`))csv.push(columns.map(c=>csvValue(row[c])).join(","));
+    for await (const row of iterate<Record<string,unknown>>(db,`select ${columns.map(quoteName).join(",")} from ${quoteName(table.name)}`))csv.push(columns.map(c=>csvValue(row[c])).join(","));
     if(!csv.length)continue;
     const file=join(directory,`table-${tables++}.csv`);writeFileSync(file,csv.join("\n")+"\n",{mode:0o600});rows+=csv.length;
     script+=`\\copy ${quoteName(table.name)} (${columns.map(quoteName).join(",")}) from '${file.replaceAll("'","''")}' with (format csv, null '\\N')\n`;
   }
   for(const table of ordinary.filter(t=>t.rowid)) {
     const column=table.rowid!;
-    const sequence = /\bautoincrement\b/i.test(table.sqliteSql) && one(db,"select 1 from sqlite_schema where name='sqlite_sequence'") ? one<{seq:number}>(db,"select seq from sqlite_sequence where name=?",table.name)?.seq ?? 0 : 0;
+    const sequence = /\bautoincrement\b/i.test(table.sqliteSql) && await one(db,"select 1 from sqlite_schema where name='sqlite_sequence'") ? (await one<{seq:number}>(db,"select seq from sqlite_sequence where name=?",table.name))?.seq ?? 0 : 0;
     script+=`select setval(pg_get_serial_sequence(${pgLiteral(quoteName(table.name))},${pgLiteral(column)}),greatest(coalesce(max(${quoteName(column)}),0),${sequence},1),greatest(coalesce(max(${quoteName(column)}),0),${sequence})>=1) from ${quoteName(table.name)};\n`;
   }
   script+="set session_replication_role=origin;\n";
@@ -365,21 +365,21 @@ export function syncDefaultColumns(schema:CheckSchema,table:string):Set<string> 
   return columns;
 }
 /** Ask SQLite to allocate using the real rowid contract and AUTOINCREMENT high-water mark. */
-export function nextSqliteRowid(db:Db,table:CheckTable):SqlValue {
-  exec(db,'savepoint diff_sequence_probe');
+export async function nextSqliteRowid(db:Db,table:CheckTable):Promise<SqlValue> {
+  await exec(db,'savepoint diff_sequence_probe');
   try {
     const auto=/\bautoincrement\b/i.test(table.sqliteSql);
-    exec(db,`create temp table diff_sequence_probe(id integer primary key${auto?' autoincrement':''})`);
-    exec(db,`insert into diff_sequence_probe(id) select ${quoteName(table.rowid!)} from ${quoteName(table.name)}`);
+    await exec(db,`create temp table diff_sequence_probe(id integer primary key${auto?' autoincrement':''})`);
+    await exec(db,`insert into diff_sequence_probe(id) select ${quoteName(table.rowid!)} from ${quoteName(table.name)}`);
     if(auto) {
-      const seq=one<{seq:number|bigint}>(db,'select seq from main.sqlite_sequence where name=?',table.name)?.seq;
+      const seq=(await one<{seq:number|bigint}>(db,'select seq from main.sqlite_sequence where name=?',table.name))?.seq;
       if(seq!==undefined) {
-        run(db,"delete from temp.sqlite_sequence where name='diff_sequence_probe'");
-        run(db,"insert into temp.sqlite_sequence(name,seq) values('diff_sequence_probe',?)",seq);
+        await run(db,"delete from temp.sqlite_sequence where name='diff_sequence_probe'");
+        await run(db,"insert into temp.sqlite_sequence(name,seq) values('diff_sequence_probe',?)",seq);
       }
     }
-    return encodeValue(one<{id:number|bigint}>(db,'insert into diff_sequence_probe default values returning id')!.id);
-  }finally{exec(db,'rollback to diff_sequence_probe;release diff_sequence_probe');}
+    return encodeValue((await one<{id:number|bigint}>(db,'insert into diff_sequence_probe default values returning id'))!.id);
+  }finally{await exec(db,'rollback to diff_sequence_probe;release diff_sequence_probe');}
 }
 /** A single psql session preserves transactions, savepoints and failed-transaction state. */
 export async function diffWriteSegments(pg:PgInstance,schema:CheckSchema,manifests:SqlSegment[],directory:string):Promise<SegmentResult[]> {
@@ -401,14 +401,14 @@ export async function diffWriteSegments(pg:PgInstance,schema:CheckSchema,manifes
     try {
       try{await importSnapshot(pg,db,schema,dir,skipped);}catch(e){invalid='段前快照导入失败：'+String(e);}
       if(audit)script+='truncate omem_compat.trigger_audit;\n';
-      if(!invalid)for(const table of schema.tables.filter(t=>t.columns.includes('sync_key')))for(const row of all<{sync_key:string}>(db,`select sync_key from ${quoteName(table.name)}`))keyPairs.set(row.sync_key,row.sync_key);
+      if(!invalid)for(const table of schema.tables.filter(t=>t.columns.includes('sync_key')))for(const row of await all<{sync_key:string}>(db,`select sync_key from ${quoteName(table.name)}`))keyPairs.set(row.sync_key,row.sync_key);
       if(manifest.lastInsertRowid!==undefined) {
-        exec(db,'create temp table diff_connection_state(id integer primary key)');
-        run(db,'insert into diff_connection_state(id) values(?)',...[decodeValue(manifest.lastInsertRowid)] as SqlParams);
-        exec(db,'drop table diff_connection_state');
+        await exec(db,'create temp table diff_connection_state(id integer primary key)');
+        await run(db,'insert into diff_connection_state(id) values(?)',...[decodeValue(manifest.lastInsertRowid)] as SqlParams);
+        await exec(db,'drop table diff_connection_state');
       }
-      exec(db,`pragma foreign_keys=${manifest.foreignKeys?1:0}`);
-      if(manifest.transaction){exec(db,'begin');script+='begin;\n';}
+      await exec(db,`pragma foreign_keys=${manifest.foreignKeys?1:0}`);
+      if(manifest.transaction){await exec(db,'begin');script+='begin;\n';}
       for(const call of manifest.calls) {
         const r:SegmentResult={...base(call.sql,'call'),entry:call.entry,method:call.method,location:call.frames[0]?`${call.frames[0].file}:${call.frames[0].line}`:undefined,shape:call.params.map(p=>p===null?'null':typeof p)};results.push(r);
         const read=readQuery(call.sql),write=mainTable(call.sql,schema),table=write?.table,transaction=/^\s*(?:begin(?:\s+(?:immediate|deferred|exclusive))?|commit|end|rollback(?:\s+to\s+\w+)?|savepoint\s+\w+|release\s+\w+)\s*;?\s*$/i.test(call.sql);
@@ -425,10 +425,10 @@ export async function diffWriteSegments(pg:PgInstance,schema:CheckSchema,manifes
         const expected:Outcome={};
         try {
           const params=decodeParams(call.params);
-          if(call.method==='exec'){exec(db,call.sql);expected.rows=[];}
-          else if(call.method==='run'){const v=run(db,call.sql,...params);expected.changes=encodeValue(v.changes);expected.lastInsertRowid=encodeValue(v.lastInsertRowid);}
+          if(call.method==='exec'){await exec(db,call.sql);expected.rows=[];}
+          else if(call.method==='run'){const v=await run(db,call.sql,...params);expected.changes=encodeValue(v.changes);expected.lastInsertRowid=encodeValue(v.lastInsertRowid);}
           else {
-            const rows=call.method==='iterate'?[...iterate<Record<string,unknown>>(db,call.sql,...params)]:all<Record<string,unknown>>(db,call.sql,...params);
+            const rows=call.method==='iterate'?await all<Record<string,unknown>>(db,call.sql,...params):await all<Record<string,unknown>>(db,call.sql,...params);
             expected.rows=valueRows(call.method==='get'?rows.slice(0,1):rows);
             if(call.method==='iterate'&&'rows' in call.result)expected.rows=expected.rows.slice(0,call.result.rows);
           }
@@ -464,7 +464,7 @@ export async function diffWriteSegments(pg:PgInstance,schema:CheckSchema,manifes
         const cols=columns;
         const sql=`select ${cols.map(quoteName).join(',')} from ${quoteName(table.name)}`,r={...base(sql,'table'),table:table.name};results.push(r);
         if(invalid||dirty.has(table.name)){r.reason=invalid??'前序范围外写入影响表：'+table.name;continue;}
-        enqueue(r,{rows:valueRows(all(db,sql))},`select coalesce(json_agg(row_to_json(t.*)),'[]'::json) from (${sql}) t;`,[],new Set(table.columnInfo.filter(c=>/blob/i.test(c.type)).map(c=>c.name)));
+        enqueue(r,{rows:valueRows(await all(db,sql))},`select coalesce(json_agg(row_to_json(t.*)),'[]'::json) from (${sql}) t;`,[],new Set(table.columnInfo.filter(c=>/blob/i.test(c.type)).map(c=>c.name)));
         const volatile=syncDefaultColumns(schema,table.name);
         if(table.name==='change_log')volatile.add('at');
         if(volatile.size)r.warnings.push('生成列契约：'+[...volatile].join(','));
@@ -473,7 +473,7 @@ export async function diffWriteSegments(pg:PgInstance,schema:CheckSchema,manifes
         const r={...base(`下一自增值 ${table.name}.${table.rowid}`,'sequence'),table:table.name};results.push(r);
         if(invalid||dirty.has(table.name)){r.reason=invalid??'前序范围外写入影响表：'+table.name;continue;}
         const sequence=`pg_get_serial_sequence(${pgLiteral(quoteName(table.name))},${pgLiteral(table.rowid!)})`;
-        enqueue(r,{rows:[{next:nextSqliteRowid(db,table)}]},`with first as materialized (select nextval(${sequence}) n) select json_build_array(json_build_object('next',n,'diff_lower',coalesce((select max(${quoteName(table.rowid!)}) from ${quoteName(table.name)}),0)+1,'diff_second',nextval(${sequence}))) from first;`);
+        enqueue(r,{rows:[{next:await nextSqliteRowid(db,table)}]},`with first as materialized (select nextval(${sequence}) n) select json_build_array(json_build_object('next',n,'diff_lower',coalesce((select max(${quoteName(table.rowid!)}) from ${quoteName(table.name)}),0)+1,'diff_second',nextval(${sequence}))) from first;`);
       }
       script+='rollback;\n';const output=await pg.psql(script);window.end=Date.now()+5;
       let history:SqlValue=manifest.lastInsertRowid??0;
@@ -594,7 +594,7 @@ export async function diffSnapshots(pg:PgInstance, schema:CheckSchema, manifests
         if(result.reason)continue;
         try {
           const params=call.params.map(p=>p!==null&&typeof p==='object'&&'named' in p?Object.fromEntries(Object.entries(p.named).map(([k,v])=>[k,decodeValue(v)])):decodeValue(p as SqlValue)) as SqlParams;
-          let rows=all<Record<string,unknown>>(db,call.sql,...params).map(row=>Object.fromEntries(Object.entries(row).map(([k,v])=>[k,encodeValue(v)])) as ValueRow);
+          let rows=(await all<Record<string,unknown>>(db,call.sql,...params)).map(row=>Object.fromEntries(Object.entries(row).map(([k,v])=>[k,encodeValue(v)])) as ValueRow);
           if(call.method==='get')rows=rows.slice(0,1);
           const bindings=bindParameters(translation,call.params);
           bindings.forEach(pgLiteral);
@@ -625,7 +625,7 @@ async function main(args:string[]) {
   try {
     await runTests(root,dir,tests);
     const manifests=readFileSync(join(dir,"snapshots/snapshots.jsonl"),"utf8").trim().split('\n').map(line=>JSON.parse(line));
-    const fresh=openDb(join(dir,"schema.sqlite"));let schema:CheckSchema;try{schema=inspectSchema(fresh);}finally{fresh.close();}
+    const fresh=openDb(join(dir,"schema.sqlite"));let schema:CheckSchema;try{schema=await inspectSchema(fresh);}finally{fresh.close();}
     const replayed=await withPostgres(tools,async pg=>{
       const reads=await diffSnapshots(pg,schema,manifests.map(m=>({snapshot:m.endSnapshot??m.snapshot,calls:m.calls})),dir);
       return {reads,writes:await diffWriteSegments(pg,schema,manifests,dir)};

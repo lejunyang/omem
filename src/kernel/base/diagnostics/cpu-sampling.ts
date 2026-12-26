@@ -3,7 +3,7 @@ import { HttpError } from "../../../core/util.ts";
 import { summarize, type Sampled } from "./cpu-samples.ts";
 
 /**
- * What the main thread does, function by function, for a stretch of time (docs/v2/kernel/db/async-db.md stage 0): the loop
+ * What the main thread does, function by function, for a stretch of time (docs/v2/kernel/db/async-db.md §6): the loop
  * monitor tells how long it was held and by what kind of step, this tells whose. V8's own sampler, a hundred times a
  * second; no port is opened. It costs next to nothing while it runs, but starting it holds the thread for up to a second
  * (every function compiled so far is listed), so it is run when asked for, never by itself.

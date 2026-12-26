@@ -1,3 +1,4 @@
+import { seqFlatMap, seqSome } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { one } from "../../core/db.ts";
 import { personalSpaceId } from "../../core/users.ts";
@@ -42,10 +43,10 @@ function parseChatLine(sourceId: string, chatId: string, line: string): ChatLine
 }
 
 /** Resolve one `src:<id>#La-Lb` chat reference into its parsed lines. */
-function refChatLines(app: App, ref: string): ChatLine[] {
+async function refChatLines(app: App, ref: string): Promise<ChatLine[]> {
   const m = /^src:([A-Za-z0-9_-]+)(?:#L(\d+)(?:-L?(\d+))?)?$/.exec(ref);
   if (!m) return [];
-  const row = one<{ kind: string; uri: string; text: string }>(app.db, "select kind, uri, text from sources where id=? and deleted_at is null", m[1]);
+  const row = await one<{ kind: string; uri: string; text: string }>(app.db, "select kind, uri, text from sources where id=? and deleted_at is null", m[1]);
   if (!row || row.kind !== "chat" || !row.uri.startsWith("lark:oc_")) return [];
   const chatId = chatOfUri(row.uri)!;
   const lines = row.text.split("\n");
@@ -65,10 +66,10 @@ export async function quietHandledNotification(app: App, n: Notification, deferr
     // What a patrol read in the owner's own working session with the assistant, or in a bot's receipts
     // for that work, the owner has in front of them: read status in Feishu says nothing about that.
     const { ownerAlreadyThere } = await import("../../loops/chat/owner-now.ts");
-    const there = ownerAlreadyThere(app, n);
+    const there = await ownerAlreadyThere(app, n);
     if (there) {
-      markQuiet(app, n.id, there);
-      markReadIds(app, [n.id]);
+      await markQuiet(app, n.id, there);
+      await markReadIds(app, [n.id]);
       return true;
     }
     const { ownerKnowsBackgroundNotification } = await import("./owner-notification-knowledge.ts");
@@ -76,11 +77,11 @@ export async function quietHandledNotification(app: App, n: Notification, deferr
   } else if (app.config.notify.onlyUnread && n.sourceRefs?.length) {
     // An overnight delay gives the owner time to act even if the run already checked before sending.
     const { checkedBeforeSend } = await import("../../loops/chat/awareness.ts");
-    handled = (deferred || !checkedBeforeSend(app, n.runId)) && (n.personal ? memberReplied(app, n) : await ownerAlreadyHandled(app, n).catch(() => false));
+    handled = (deferred || !await checkedBeforeSend(app, n.runId)) && (n.personal ? await memberReplied(app, n) : await ownerAlreadyHandled(app, n).catch(() => false));
   }
   if (handled) {
-    markQuiet(app, n.id, QUIET_HANDLED);
-    markReadIds(app, [n.id]);
+    await markQuiet(app, n.id, QUIET_HANDLED);
+    await markReadIds(app, [n.id]);
   }
   return handled;
 }
@@ -88,19 +89,19 @@ export async function quietHandledNotification(app: App, n: Notification, deferr
 export async function ownerAlreadyHandled(app: App, n: NotificationLike, signals: HandledSignals = {}): Promise<boolean> {
   const { read: byRead = true, reacted: byReaction = true, replied: byReply = true } = signals;
   const refs = n.sourceRefs ?? [];
-  const triggers = refs.length ? refs.flatMap((r) => refChatLines(app, r)) : [];
+  const triggers = refs.length ? await seqFlatMap(refs, (r) => refChatLines(app, r)) : [];
 
   // The strongest, timing-independent signal: the owner sent a message in the
   // same chat/topic after the trigger. Works even when the trigger message is
   // not resolvable (so fall back to "this chat, recent" when refs resolve to none).
   if (byReply && triggers.length) {
     for (const h of triggers) {
-      if (ownerRepliedAfter(app, h.chatId, h.topicId, h.atMs, h.messageId)) return true;
+      if (await ownerRepliedAfter(app, h.chatId, h.topicId, h.atMs, h.messageId)) return true;
     }
   } else if (byReply && refs.length) {
     for (const ref of refs) {
-      const chat = chatOfRef(app, ref);
-      if (chat && ownerRepliedRecently(app, chat, 30 * 60_000)) return true;
+      const chat = await chatOfRef(app, ref);
+      if (chat && await ownerRepliedRecently(app, chat, 30 * 60_000)) return true;
     }
   }
 
@@ -116,16 +117,15 @@ export async function ownerAlreadyHandled(app: App, n: NotificationLike, signals
 }
 
 /** A member's own notice: they have answered there since the message, or since the assistant found out about it. What they have read is not known here. */
-function memberReplied(app: App, n: Notification) {
-  return mentionSettings(app, n.userId).skipWhen.replied && (n.sourceRefs ?? []).flatMap((r) => refChatLines(app, r))
-    .some((h) => wroteSince(app, n.userId, n.agentInitiated ? { ...h, atMs: Date.parse(n.at) } : h));
+async function memberReplied(app: App, n: Notification) {
+  return (await mentionSettings(app, n.userId)).skipWhen.replied && await seqSome(await seqFlatMap(n.sourceRefs ?? [], (r) => refChatLines(app, r)), (h) => wroteSince(app, n.userId, n.agentInitiated ? { ...h, atMs: Date.parse(n.at) } : h));
 }
 
 /** The chat id behind a src: chat reference, when it resolves. */
-function chatOfRef(app: App, ref: string): string | null {
+async function chatOfRef(app: App, ref: string): Promise<string | null> {
   const m = /^src:([A-Za-z0-9_-]+)/.exec(ref);
   if (!m) return null;
-  const row = one<{ kind: string; uri: string }>(app.db, "select kind, uri from sources where id=? and deleted_at is null", m[1]);
+  const row = await one<{ kind: string; uri: string }>(app.db, "select kind, uri from sources where id=? and deleted_at is null", m[1]);
   return row && row.kind === "chat" ? chatOfUri(row.uri) : null;
 }
 
@@ -151,9 +151,9 @@ export type OwnerFollowUp = {
  * What the owner did after the chat messages an item cites: their later lines in the same
  * chat/topic. Used to tell whether an item has been dealt with (src/context/items/changes/expiry.ts).
  */
-export function ownerFollowUp(app: App, refs: string[], limit = 6, userId: string): OwnerFollowUp {
+export async function ownerFollowUp(app: App, refs: string[], limit = 6, userId: string): Promise<OwnerFollowUp> {
   // A cited range can include the owner's own reply; that is the follow-up, not the trigger.
-  const cited = refs.flatMap((r) => refChatLines(app, r));
+  const cited = await seqFlatMap(refs, (r) => refChatLines(app, r));
   const triggers = cited.some((t) => !t.self) ? cited.filter((t) => !t.self) : cited;
   const out: OwnerFollowUp = { triggers: triggers.map((t) => ({ messageId: t.messageId, atMs: t.atMs, sourceId: t.sourceId })), lines: [], latestMs: 0 };
   const seen = new Set<string>();
@@ -163,12 +163,12 @@ export function ownerFollowUp(app: App, refs: string[], limit = 6, userId: strin
     const after = Math.max(...triggers.filter((x) => x.chatId === t.chatId).map((x) => x.atMs));
     // Several people may capture the same chat, each copy marking its own capturer “（本人）”: read this
     // person's own copy, else the cited one.
-    let rows = chatSince(app, t.chatId, after, personalSpaceId(userId));
+    let rows = await chatSince(app, t.chatId, after, personalSpaceId(userId));
     if (!rows.length) {
-      const cited = one<{ id: string; text: string; space_id: string }>(app.db, "select id, text, space_id from sources where id = ? and deleted_at is null", t.sourceId);
+      const cited = await one<{ id: string; text: string; space_id: string }>(app.db, "select id, text, space_id from sources where id = ? and deleted_at is null", t.sourceId);
       if (!cited) continue;
       // The cited one, and the chat's live source in its space when the cited one was put aside since.
-      const live = chatSince(app, t.chatId, after, cited.space_id).filter((r) => r.id !== cited.id);
+      const live = (await chatSince(app, t.chatId, after, cited.space_id)).filter((r) => r.id !== cited.id);
       rows = [cited, ...live.slice(-1)];
     }
     for (const row of rows)
@@ -190,9 +190,9 @@ export function ownerFollowUp(app: App, refs: string[], limit = 6, userId: strin
  * and also the one put aside before it (channels/lark-chat-roll.ts) when the live one begins after
  * `sinceMs`. A busy chat starts a new live source each month, so a reply on the 31st is in the old one.
  */
-function chatSince(app: App, chatId: string, sinceMs: number, spaceId?: string): { id: string; text: string }[] {
+async function chatSince(app: App, chatId: string, sinceMs: number, spaceId?: string): Promise<{ id: string; text: string }[]> {
   const space = spaceId ?? null;
-  const live = one<{ id: string; text: string }>(app.db, "select id, text from sources where (? is null or space_id = ?) and uri = ? and deleted_at is null", space, space, `lark:${chatId}`);
+  const live = await one<{ id: string; text: string }>(app.db, "select id, text from sources where (? is null or space_id = ?) and uri = ? and deleted_at is null", space, space, `lark:${chatId}`);
   if (!live) return [];
   let first: number | null = null;
   for (const line of live.text.split("\n", 50)) {
@@ -202,7 +202,7 @@ function chatSince(app: App, chatId: string, sinceMs: number, spaceId?: string):
   if (first !== null && first <= sinceMs) return [live];
   const prefix = `lark:${chatId}@`;
   // The latest month first, and of one month the part put aside last (`…@2026-11~2` after `…@2026-11`).
-  const before = one<{ id: string; text: string }>(app.db,
+  const before = await one<{ id: string; text: string }>(app.db,
     "select id, text from sources where (? is null or space_id = ?) and uri >= ? and uri < ? and deleted_at is null and kind = 'chat' order by uri desc limit 1",
     space, space, prefix, `${prefix}\uffff`);
   return before ? [before, live] : [live];
@@ -212,11 +212,11 @@ function chatSince(app: App, chatId: string, sinceMs: number, spaceId?: string):
  * A later owner line in the same chat — and same topic when the trigger is in
  * one — means the owner is actively handling it. Uses already-captured lines.
  */
-function ownerRepliedAfter(app: App, chatId: string, topicId: string | null, afterMs: number, triggerId: string | null = null): boolean {
+async function ownerRepliedAfter(app: App, chatId: string, topicId: string | null, afterMs: number, triggerId: string | null = null): Promise<boolean> {
   // Captured lines carry the minute only: a reply in the same minute as the message (“在的”) counts when
   // it comes after the message's own line in the record, which is in order.
   const minute = Math.floor(afterMs / 60_000) * 60_000;
-  const rows = chatSince(app, chatId, minute);
+  const rows = await chatSince(app, chatId, minute);
   if (!rows.length) return false;
   let reached = false;
   for (const line of rows.flatMap((r) => r.text.split("\n"))) {
@@ -235,9 +235,9 @@ function ownerRepliedAfter(app: App, chatId: string, topicId: string | null, aft
 }
 
 /** Owner spoke in the chat within `windowMs` before now (fallback when no trigger time). */
-function ownerRepliedRecently(app: App, chatId: string, windowMs: number): boolean {
+async function ownerRepliedRecently(app: App, chatId: string, windowMs: number): Promise<boolean> {
   const cutoff = Date.now() - windowMs;
-  const rows = chatSince(app, chatId, cutoff);
+  const rows = await chatSince(app, chatId, cutoff);
   if (!rows.length) return false;
   for (const line of rows.flatMap((r) => r.text.split("\n"))) {
     const p = parseChatLine("", chatId, line);

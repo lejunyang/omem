@@ -18,7 +18,7 @@ const proofs = new Map<string, Pick<Trial, "app" | "userId" | "request"> & { ide
 export async function runPreview({ app, run, signal }: RunContext) {
   const trial = trials.get(run.id);
   if (!trial || trial.app !== app) throw new Error("试查已经结束");
-  const account = requireHostAccount(app, trial.userId);
+  const account = await requireHostAccount(app, trial.userId);
   try {
     const { identity, body } = await readEndpoint({ app, ...account, runId: run.id, actor: "user", role: "assistant", tools: null, spaces: null },
       trial.request, trial.input, () => {
@@ -35,8 +35,8 @@ export async function runPreview({ app, run, signal }: RunContext) {
 }
 
 export async function preview(app: App, userId: string, request: QueryRequest, input: Record<string, string>) {
-  const account = requireHostAccount(app, userId);
-  const run = createRun(app, { userId, spaceId: account.spaceId, kind: "queries-preview", title: "试查 · " + request.origin });
+  const account = await requireHostAccount(app, userId);
+  const run = await createRun(app, { userId, spaceId: account.spaceId, kind: "queries-preview", title: "试查 · " + request.origin });
   const trial: Trial = { app, userId, request, input };
   trials.set(run.id, trial);
   try {
@@ -50,7 +50,7 @@ export async function preview(app: App, userId: string, request: QueryRequest, i
     return { token, profile: identity.name, label: identity.label, fields };
   } finally {
     trials.delete(run.id);
-    audit(app, userId, "queries.preview", request.origin, { runId: run.id, ok: !!trial.result });
+    await audit(app, userId, "queries.preview", request.origin, { runId: run.id, ok: !!trial.result });
   }
 }
 

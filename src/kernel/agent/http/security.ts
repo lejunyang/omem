@@ -5,7 +5,7 @@ import { sep } from "node:path";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
-import { tx } from "../../../core/db.ts";
+import { tx, dbTurn, dbBegun, dbRead } from "../../../core/db.ts";
 import { clearOperationFact, listOperationFacts, operationEffectSchema, operationFactSchema, operationPluginSchema, setOperationFact } from "../commands/operation-facts.ts";
 import { protectedCommandsSchema } from "../../base/protected-commands.ts";
 import { declaredPaths } from "../credentials/credential-registry.ts";
@@ -18,25 +18,25 @@ import { q, authOf, who } from "../../http/request.ts";
 
 export function registerSecurityRoutes(server: FastifyInstance, app: App) {
   // conformance: the sandbox conformance matrix's last result (agents/sandbox-conformance.ts) and whether it is of the current fingerprint.
-  server.get("/api/security/sandbox", async () => ({ ...(await import("../run/own-run.ts")).sandboxStatus(app),
-    conformance: (await import("../sandbox/sandbox-conformance.ts")).conformanceStatus(app) }));
+  server.get("/api/security/sandbox", async () => dbRead(async () => ({ ...await (await import("../run/own-run.ts")).sandboxStatus(app),
+    conformance: await (await import("../sandbox/sandbox-conformance.ts")).conformanceStatus(app) })));
   server.post("/api/security/sandbox/conformance", async req => {
     const { namedReport, runConformance } = await import("../sandbox/sandbox-conformance.ts");
     (await import("../sandbox/sandbox.ts")).refreshSandboxSupport();
     await (await import("../sandbox/sandbox-recovery.ts")).recheckSandboxes(app, true);
     const report = await runConformance(app, { force: true });
-    audit(app, who(req), "sandbox.conformance.run", "security", { fingerprint: report.fingerprint, available: report.available });
+    await audit(app, who(req), "sandbox.conformance.run", "security", { fingerprint: report.fingerprint, available: report.available });
     // Just run on the current fingerprint: not stale.
     return { ...namedReport(report), stale: false };
   });
   server.get("/api/security/sandbox/grants", async () => {
     const { listGrants } = await import("../sandbox/sandbox-grants.ts");
-    return { grants: listGrants(app) };
+    return { grants: await listGrants(app) };
   });
   server.delete("/api/security/sandbox/grants/:id", async req => {
     const { id } = req.params as { id: string };
     const { revokeGrant } = await import("../sandbox/sandbox-grants.ts");
-    const grant = revokeGrant(app, who(req), id);
+    const grant = await revokeGrant(app, who(req), id);
     if (grant.askId) await import("../sandbox/sandbox-check.ts").then(m => m.checkGrantChange(app, grant))
       .catch(() => console.warn("[omem] 撤销授权后的沙箱预检失败"));
     return { grant };
@@ -46,7 +46,7 @@ export function registerSecurityRoutes(server: FastifyInstance, app: App) {
     const { homeStore, clearHomeLayer } = await import("../sandbox/sandbox-home.ts");
     const { canonical } = await import("../sandbox/own-sandbox.ts");
     clearHomeLayer(homeStore(canonical(app.home), canonical(homedir()), identity));
-    audit(app, who(req), "sandbox.layer.clear", identity);
+    await audit(app, who(req), "sandbox.layer.clear", identity);
     return { ok: true };
   });
   server.put("/api/security/sandbox", async req => {
@@ -62,7 +62,7 @@ export function registerSecurityRoutes(server: FastifyInstance, app: App) {
       ownSandbox = normalizeSandbox({ ...app.config.agents.ownSandbox, ...settings }, homedir(), app.home);
     } catch (e) { throw new HttpError(400, (e as Error).message); }
     const next = { ...app.config, agents: { ...app.config.agents, ownSandbox, fullAccess } };
-    const status = saveConfig(next, app.home, candidate => {
+    const status = await saveConfig(next, app.home, async candidate => {
       if ((fullAccess === "all" || candidate.agents.fullAccess === "all") && confirmAll !== true)
         throw new HttpError(400, "完全访问选 all 需要明确确认 confirmAll");
       try {
@@ -71,16 +71,16 @@ export function registerSecurityRoutes(server: FastifyInstance, app: App) {
           throw new Error("可写目录需要先在本机建好：" + path);
         for (const path of dirs.hidden) if (existsSync(path) && !statSync(path).isDirectory())
           throw new Error("隐藏项必须是目录：" + path);
-        return sandboxStatus(app, candidate);
+        return await sandboxStatus(app, candidate);
       } catch (e) { throw new HttpError(400, (e as Error).message); }
     });
     Object.assign(app.config, next);
-    audit(app, who(req), "sandbox.settings", "security", { ...next.agents.ownSandbox, fullAccess: next.agents.fullAccess });
+    await audit(app, who(req), "sandbox.settings", "security", { ...next.agents.ownSandbox, fullAccess: next.agents.fullAccess });
     // The sandbox settings are part of the conformance matrix's fingerprint: run it again for the new ones.
     const conformance = await import("../sandbox/sandbox-conformance.ts");
     (await import("../sandbox/sandbox-recovery.ts")).clearSandboxFaults(app);
-    void conformance.refreshConformance(app).catch(e => console.warn("[omem] 改沙箱设置后重跑兼容矩阵失败：" + e.message));
-    return { ...status, conformance: conformance.conformanceStatus(app) };
+    void dbTurn(() => conformance.refreshConformance(app)).catch(e => console.warn("[omem] 改沙箱设置后重跑兼容矩阵失败：" + e.message)); await dbBegun();
+    return { ...status, conformance: await conformance.conformanceStatus(app) };
   });
   const requireProtectedCommandOwner = (req: FastifyRequest) => {
     if (who(req) !== OWNER || authOf(req)?.via === "local") throw new HttpError(403, "请以本人身份登录后登记受保护命令");
@@ -93,22 +93,22 @@ export function registerSecurityRoutes(server: FastifyInstance, app: App) {
     requireProtectedCommandOwner(req);
     const { commands } = q(z.object({ commands: protectedCommandsSchema }).strict(), req.body);
     const next = { ...app.config, security: { ...app.config.security, protectedCommands: commands } };
-    saveConfig(next, app.home, candidate => {
+    await saveConfig(next, app.home, candidate => {
       try { declaredPaths(app, candidate.security.protectedCommands); }
       catch (err) { throw new HttpError(400, (err as Error).message); }
     });
     Object.assign(app.config, next);
     commandGateDir(app);
-    audit(app, who(req), "command.protected.settings", "security", { commands: commands.map(c => c.name) });
+    await audit(app, who(req), "command.protected.settings", "security", { commands: commands.map(c => c.name) });
     return { commands: app.config.security.protectedCommands };
   });
   server.get("/api/security/egress", async () => (await import("../egress/egress-run.ts")).egressStatus(app));
   server.put("/api/security/egress", async req => {
     const egress = q(egressSchema.strict(), req.body);
     const next = { ...app.config, security: { ...app.config.security, egress } };
-    saveConfig(next,app.home);
+    await saveConfig(next,app.home);
     Object.assign(app.config,next);
-    audit(app,who(req),"egress.settings","security",{ mode:egress.mode });
+    await audit(app,who(req),"egress.settings","security",{ mode:egress.mode });
     return egress;
   });
   const rulesView = () => {
@@ -124,35 +124,35 @@ export function registerSecurityRoutes(server: FastifyInstance, app: App) {
     // Older settings clients rebuild every rule and omit the presence setting.
     const askWhenPresent = new Set(currentRules(app).filter(r => r.whenPresent === "ask").map(r => r.id));
     const skillScopes = new Map(currentRules(app).filter(r => r.scope?.skill).map(r => [r.id, r.scope!.skill!]));
-    saveOperationRules(app, rules.map(rule =>
+    await saveOperationRules(app, rules.map(rule =>
       ({ ...rule,
         ...(rule.match.kind === "http" && rule.whenPresent === undefined && askWhenPresent.has(rule.id) ? { whenPresent: "ask" as const } : {}),
         ...(rule.scope?.skill === undefined && skillScopes.has(rule.id) ? { scope: { ...rule.scope, skill: skillScopes.get(rule.id)! } } : {}),
       })));
     commandGateDir(app);
-    audit(app, who(req), "operation.rules", "security", { count: rules.length });
+    await audit(app, who(req), "operation.rules", "security", { count: rules.length });
     return rulesView();
   });
   server.get("/api/security/operation-facts", async req => {
     if (who(req) !== OWNER) throw new HttpError(403, "操作认定只有本人能查看");
     const filters = q(z.object({ plugin: operationPluginSchema.optional(), effect: operationEffectSchema.or(z.literal("pending")).optional() }), req.query);
-    return { facts: listOperationFacts(app, who(req), filters) };
+    return { facts: await listOperationFacts(app, who(req), filters) };
   });
   server.put("/api/security/operation-facts", async req => {
     if (who(req) !== OWNER) throw new HttpError(403, "操作认定只有本人能修改");
     const { facts } = q(z.object({ facts: z.array(operationFactSchema) }).strict(), req.body);
-    tx(app.db, () => {
+    await tx(app.db, async () => {
       for (const fact of facts) {
-        if (fact.effect === null) clearOperationFact(app, who(req), { plugin: fact.plugin, op: fact.op });
-        else setOperationFact(app, who(req), fact);
+        if (fact.effect === null) await clearOperationFact(app, who(req), { plugin: fact.plugin, op: fact.op });
+        else await setOperationFact(app, who(req), fact);
       }
     });
-    return { facts: listOperationFacts(app, who(req)) };
+    return { facts: await listOperationFacts(app, who(req)) };
   });
 
   // The command rules: the owner's own, never an agent's (no tool writes them).
   server.get("/api/security/command-rules", async (req) => {
     if (who(req) !== OWNER) throw new HttpError(403, "命令规则只有本人能看和改");
-    return { rules: app.config.security.commandRules, approvers: approverChoices(app), platform: process.platform };
+    return { rules: app.config.security.commandRules, approvers: await approverChoices(app), platform: process.platform };
   });
 }

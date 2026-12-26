@@ -1,3 +1,4 @@
+import { seqEach } from "../../../src/core/seq.ts";
 import { rmSync } from "node:fs";
 import { expect, it } from "vitest";
 import { startServer } from "../../../src/app/http/server.ts";
@@ -10,32 +11,32 @@ import { run } from "../../../src/core/db.ts";
 import { testApp } from "../../helpers.ts";
 
 it("本人用量、全员用量及其访客去重通过网页和运行工具使用，授权不打开明细", async () => {
-  const app = testApp(), server = await startServer(app, {port:0, host:"127.0.0.1", quiet:true});
+  const app = await testApp(), server = await startServer(app, {port:0, host:"127.0.0.1", quiet:true});
   try {
     const grant = "insights.all.view";
     const role = (perms: string[]) => saveRole(app, { id:"usage-readers", name:"统计组", scope:"global", permissions:perms });
-    role([]);
-    const m = createUser(app, {id:"member-alpha",name:"小林",role:"usage-readers"}).id;
-    const other = createUser(app, {id:"member-beta",name:"小王",role:"observer"}).id;
-    const team = createSpace(app, {id:"sample-team",name:"示例项目"}).id;
-    addMember(app, team, m, "reader");
+    await role([]);
+    const m = (await createUser(app, {id:"member-alpha",name:"小林",role:"usage-readers"})).id;
+    const other = (await createUser(app, {id:"member-beta",name:"小王",role:"observer"})).id;
+    const team = (await createSpace(app, {id:"sample-team",name:"示例项目"})).id;
+    await addMember(app, team, m, "reader");
     const secret = "不公开的任务正文";
-    const seed = (id:string, day:string, user:string, space:string, kind:string, via:string, by:string, scope=[space]) => {
+    const seed = async (id:string, day:string, user:string, space:string, kind:string, via:string, by:string, scope=[space]) => {
       const at = day+"T01:00:00.000Z", end=day+"T01:05:00.000Z";
-      run(app.db, "insert into runs(id,kind,created_at,started_at,finished_at,status,space_id,user_id,beneficiary_id,trigger_by,trigger,title,input,ai,scope) values(?,?,?,?,?,'done',?,?,?,?,?,?,?,?,?)", id, kind, at, at, end, space,user,user,by,JSON.stringify({via,where:secret}),secret,JSON.stringify({question:secret}),JSON.stringify({model:"sample-model"}),JSON.stringify(scope));
+      await run(app.db, "insert into runs(id,kind,created_at,started_at,finished_at,status,space_id,user_id,beneficiary_id,trigger_by,trigger,title,input,ai,scope) values(?,?,?,?,?,'done',?,?,?,?,?,?,?,?,?)", id, kind, at, at, end, space,user,user,by,JSON.stringify({via,where:secret}),secret,JSON.stringify({question:secret}),JSON.stringify({model:"sample-model"}),JSON.stringify(scope));
     };
-    seed("alpha-private", "2026-11-01",m,personalSpaceId(m),"ask","chat","user:"+m);
-    seed("beta-private", "2026-11-01",other,personalSpaceId(other),"ask","chat","user:"+other);
-    seed("mixed-scope", "2026-11-01",other,team,"ask","chat","user:"+other,[team,personalSpaceId(other)]);
+    await seed("alpha-private", "2026-11-01",m,personalSpaceId(m),"ask","chat","user:"+m);
+    await seed("beta-private", "2026-11-01",other,personalSpaceId(other),"ask","chat","user:"+other);
+    await seed("mixed-scope", "2026-11-01",other,team,"ask","chat","user:"+other,[team,personalSpaceId(other)]);
     const actors = ["user:"+m, "lark:ou_verified_example", "lark:ou_external_example", "lark:ou_external_example", "lark:ou_external_example", "name:未确认的来访人", "bot:example"];
-    actors.forEach((key,i) => seed("team-"+i,"2026-11-0"+(1+i),i===0?m:"owner",team,i===0?"ask":"guest",i===0?"chat":"guest",key));
-    seed("passive", "2026-11-03","owner",team,"mention","mention","lark:ou_external_example");
-    seed("auto", "2026-11-03","owner",team,"ingest","schedule","user:owner");
-    linkIdentity(app,m,"lark","ou_verified_example",{verified:true});
-    addRunEvent(app,"alpha-private","usage",{input:120,output:10});
-    addRunEvent(app,"alpha-private","usage",{input:500,output:50});
-    const web = (id:string) => ({authorization:"Bearer "+createApiToken(app,id)});
-    const headers = web(m), reader = web(other);
+    await seqEach(actors, (key,i) => seed("team-"+i,"2026-11-0"+(1+i),i===0?m:"owner",team,i===0?"ask":"guest",i===0?"chat":"guest",key));
+    await seed("passive", "2026-11-03","owner",team,"mention","mention","lark:ou_external_example");
+    await seed("auto", "2026-11-03","owner",team,"ingest","schedule","user:owner");
+    await linkIdentity(app,m,"lark","ou_verified_example",{verified:true});
+    await addRunEvent(app,"alpha-private","usage",{input:120,output:10});
+    await addRunEvent(app,"alpha-private","usage",{input:500,output:50});
+    const web = async (id:string) => ({authorization:"Bearer "+await createApiToken(app,id)});
+    const headers = await web(m), reader = await web(other);
     const range = {from:"2026-11-01",to:"2026-11-07"};
     const query = (scope="self", extras:Record<string,string>={}) => "/api/insights/usage?"+new URLSearchParams({...range,scope,...extras});
     const get = (url:string,h=headers)=>server.inject({url,headers:h});
@@ -50,7 +51,7 @@ it("本人用量、全员用量及其访客去重通过网页和运行工具使�
     expect((await get(query("all"))).statusCode).toBe(403);
     expect((await get(query("all"),reader)).statusCode).toBe(403);
     expect((await post({scope:"all"})).json().isError).toBe(true);
-    role([grant]);
+    await role([grant]);
     const whole=(await get(query("all"))).json();
     expect(whole.totals.runs).toBe(12);
     expect(whole.members.find((x:{name:string})=>x.name==="小林")).toMatchObject({runs:2,totalTokens:550});
@@ -65,7 +66,7 @@ it("本人用量、全员用量及其访客去重通过网页和运行工具使�
     expect((await post({scope:"all"},toolToken("owner","guest"))).json().isError).toBe(true);
     const detailed="/api/insights/records?metric=usage:total&"+new URLSearchParams(range);
     expect((await get(detailed)).body).not.toMatch(/beta-private|mixed-scope/);
-    const owner=web("owner");
+    const owner=await web("owner");
     expect((await get(detailed,owner)).body).toContain("beta-private");
     app.config.members.ownerSeesPersonal=false;
     expect((await get(detailed,owner)).body).not.toMatch(/beta-private|mixed-scope/);
@@ -74,7 +75,7 @@ it("本人用量、全员用量及其访客去重通过网页和运行工具使�
       payload:{preset:"usage-readers",overrides:[{scope_kind:"global",scope_id:"",capability:grant,effect}]}});
     expect((await override("deny")).statusCode).toBe(200);
     expect((await get(query("all"))).statusCode).toBe(403);
-    role([]);
+    await role([]);
     expect((await override("allow")).statusCode).toBe(200);
     expect((await get(query("all"))).statusCode).toBe(200);
     expect((await override("deny")).statusCode).toBe(200);
@@ -85,17 +86,17 @@ it("本人用量、全员用量及其访客去重通过网页和运行工具使�
 });
 
 it("团队总用量授权只给全员合计，不给成员名单和按角色筛选", async () => {
-  const app = testApp(), server = await startServer(app, {port:0, host:"127.0.0.1", quiet:true});
+  const app = await testApp(), server = await startServer(app, {port:0, host:"127.0.0.1", quiet:true});
   try {
-    saveRole(app, { id:"team-totals", name:"团队合计", scope:"global", permissions:["insights.team.view"] });
-    const m = createUser(app, {id:"member-gamma",name:"小周",role:"team-totals"}).id;
-    const other = createUser(app, {id:"member-delta",name:"小吴"}).id;
-    const team = createSpace(app, {id:"sample-team-b",name:"示例项目乙"}).id;
-    addMember(app, team, m, "reader");
+    await saveRole(app, { id:"team-totals", name:"团队合计", scope:"global", permissions:["insights.team.view"] });
+    const m = (await createUser(app, {id:"member-gamma",name:"小周",role:"team-totals"})).id;
+    const other = (await createUser(app, {id:"member-delta",name:"小吴"})).id;
+    const team = (await createSpace(app, {id:"sample-team-b",name:"示例项目乙"})).id;
+    await addMember(app, team, m, "reader");
     const seed = (id:string, user:string) => run(app.db, "insert into runs(id,kind,created_at,started_at,finished_at,status,space_id,user_id,beneficiary_id,trigger_by,trigger,title,input,ai,scope) values(?,'ask','2026-11-02T01:00:00.000Z','2026-11-02T01:00:00.000Z','2026-11-02T01:02:00.000Z','done',?,?,?,?,?,'t','{}',?,?)",
       id, team, user, user, "user:"+user, JSON.stringify({via:"chat"}), JSON.stringify({model:"sample-model"}), JSON.stringify([team]));
-    seed("gamma-1", m); seed("delta-1", other); seed("delta-2", other);
-    const headers = {authorization:"Bearer "+createApiToken(app,m)};
+    await seed("gamma-1", m); await seed("delta-1", other); await seed("delta-2", other);
+    const headers = {authorization:"Bearer "+await createApiToken(app,m)};
     const url = (extras:Record<string,string>={}) => "/api/insights/usage?"+new URLSearchParams({from:"2026-11-01",to:"2026-11-07",scope:"all",...extras});
     const whole = await server.inject({url:url(),headers});
     expect(whole.statusCode, whole.body).toBe(200);

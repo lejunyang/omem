@@ -102,13 +102,13 @@ function draftsOf(m: Pick<MentionInfo, "channel">) {
  * What a draft turned down does from now on, in a sentence for the card (“记下了：…”), and whether it
  * started a rest from drafts for that kind of chat (reply-ladder.ts) — said once, with 还是继续拟.
  */
-export function dropEffect(app: App, userId: string, m: MentionInfo, reason: string | null, note: string | null): DropEffect {
+export async function dropEffect(app: App, userId: string, m: MentionInfo, reason: string | null, note: string | null): Promise<DropEffect> {
   const place = m.chatKind === "p2p" ? "私聊里找你的消息" : "群里找你的消息";
   // The owner's own words, shown as written (card Markdown's special characters as entities, as lark-send.ts cardText).
   const words = note?.trim() ? truncate(note.trim().replace(/\s+/g, " "), 60).replace(/[&<>*_~`#:[\]()|]/g, (c) => `&#${c.codePointAt(0)};`) : "";
   if (!reason || REFUSALS.includes(reason)) {
     try {
-      const r = afterRefusal(app, userId, m.channel, m.chatKind);
+      const r = await afterRefusal(app, userId, m.channel, m.chatKind);
       return { line: r.line, rested: !!r.rested };
     } catch (e) {
       console.warn(`[omem] 回复阶梯：${(e as Error).message}`);
@@ -130,12 +130,12 @@ export async function draftMentionReply(app: App, runId: string, m: MentionInfo,
   if (!moduleEnabled("mentions")) throw new HttpError(409, "有人找你已关闭，草稿已失效");
   const drafts = draftsOf(m);
   const draft = { runId, text, ...(head ? { head } : {}) };
-  const ask = createAsk(app, draftAsk(m, draft, runUser(app, runId)));
+  const ask = await createAsk(app, draftAsk(m, draft, await runUser(app, runId)));
   try {
     return await drafts.present(app, ask.id, m, draft, to);
   } catch (e) {
     // Not shown: nobody can answer it.
-    cancelAsk(app, ask.id);
+    await cancelAsk(app, ask.id);
     throw e;
   }
 }
@@ -145,19 +145,19 @@ export async function draftMentionReply(app: App, runId: string, m: MentionInfo,
  */
 async function answerDraft(app: App, ask: Ask, context: Record<string, unknown>, by: string, answer: Ask) {
   const draft = { runId: String(context.runId), text: String(context.text ?? ""), ...(context.head ? { head: context.head as DraftHead } : {}) };
-  const m = mentionOf(app, draft.runId);
+  const m = await mentionOf(app, draft.runId);
   if (!m) throw new HttpError(404, "找不到这次处理");
   const drafts = draftsOf(m);
   const a = readDraftAnswer(answer.answer);
   if (!a) throw new HttpError(400, "选发送或不发");
   // Whoever its card and the web let answer: the one it was asked of, by name on the card as before.
   const who = by === ask.userId ? "本人" : by;
-  const taken = drafts.take(app, ask.id, by);
+  const taken = await drafts.take(app, ask.id, by);
   let card: Record<string, unknown>;
   try {
     card = await decideMentionReply(app, draft, a.send, a.send ? a.words : null, who, a.reason, taken.shown, a.send ? null : a.words);
   } catch (e) {
-    drafts.giveBack(app, ask.id);
+    await drafts.giveBack(app, ask.id);
     throw new HttpError(e instanceof HttpError ? e.status : 500, `没有发出去：${(e as Error).message}`);
   }
   await drafts.keep(app, ask.id, card);
@@ -194,12 +194,12 @@ async function answerRest(app: App, ask: Ask, context: Record<string, unknown>, 
   const drafts = draftsOf(payload);
   // Before the card is taken and the rest ended: with the channel off, nothing changes and the question stays open.
   drafts.ready?.(app);
-  drafts.take(app, ask.id, by);
+  await drafts.take(app, ask.id, by);
   let card: Record<string, unknown>;
   try {
     card = await keepDrafting(app, ask.userId, payload);
   } catch (e) {
-    drafts.giveBack(app, ask.id);
+    await drafts.giveBack(app, ask.id);
     throw e;
   }
   await drafts.keep(app, ask.id, card);
@@ -211,7 +211,7 @@ registerAskAction(REST_HANDLER, () => "照常拟回复");
 export async function keepDrafting(app: App, userId: string, payload: { channel?: string; kind?: string; card?: unknown }) {
   if (!moduleEnabled("mentions")) throw new HttpError(409, "有人找你已关闭，卡片已失效");
   const kind = payload.kind === "p2p" ? "p2p" : "group";
-  const ended = endReplyRest(app, userId, payload.channel, kind);
+  const ended = await endReplyRest(app, userId, payload.channel, kind);
   return draftsOf(payload).restEnded(app, { kind, card: payload.card }, ended);
 }
 
@@ -222,32 +222,32 @@ export async function keepDrafting(app: App, userId: string, payload: { channel?
  */
 export async function decideMentionReply(app: App, payload: DraftPayload, send: boolean, edited: string | null, by: string, reason: string | null = null, shown?: { messageId: string; bot?: string | null }, note: string | null = null) {
   if (!moduleEnabled("mentions")) throw new HttpError(409, "有人找你已关闭，草稿已失效");
-  const m = mentionOf(app, payload.runId);
+  const m = await mentionOf(app, payload.runId);
   const text = (edited ?? payload.text).trim();
   const decided: Decided = { by, at: new Date().toISOString(), timeZone: app.config.timezone };
   if (!m) throw new HttpError(404, "找不到这次处理");
   const drafts = draftsOf(m);
-  const userId = runUser(app, payload.runId);
+  const userId = await runUser(app, payload.runId);
   if (!send || !text) {
     const known = reason && reason in DROP_REASONS || reason === "verbose" ? reason : null;
     const words = known && !REFUSALS.includes(known) && note?.trim() ? note.trim() : null;
-    audit(app, userId, "lark.mention-reply.drop", m.chatId, { runId: payload.runId, reason: known, ...(words ? { note: truncate(words, 300) } : {}) });
-    noteDecision(app, payload.runId, "dropped", null, known, words);
+    await audit(app, userId, "lark.mention-reply.drop", m.chatId, { runId: payload.runId, reason: known, ...(words ? { note: truncate(words, 300) } : {}) });
+    await noteDecision(app, payload.runId, "dropped", null, known, words);
     // The owner keeps this one: what the handling would have followed after the reply is not followed.
-    mentionRecords().dropProblemOf(app, payload.runId, `本人没有发这条回复${known ? `（${reasonLabel(known)}）` : ""}，不再跟`);
+    await mentionRecords().dropProblemOf(app, payload.runId, `本人没有发这条回复${known ? `（${reasonLabel(known)}）` : ""}，不再跟`);
     const why = known ? reasonLabel(known) : "";
-    const effect = dropEffect(app, userId, m, known, words);
+    const effect = await dropEffect(app, userId, m, known, words);
     return drafts.dropped(app, payload, m, { ...decided, verdict: why ? `决定不发（${why}）` : "决定不发", words }, effect, shown);
   }
   // A member who has turned this off or left since the draft was made: nothing goes out for them any more.
-  const stopped = mentionStop(app, payload.runId);
+  const stopped = await mentionStop(app, payload.runId);
   if (stopped) throw new HttpError(409, stopped);
   const unchanged = text === payload.text.trim();
-  noteDecision(app, payload.runId, unchanged ? "sent" : "edited", text, null);
+  await noteDecision(app, payload.runId, unchanged ? "sent" : "edited", text, null);
   // Enough drafts in a row sent as they were: ask (once) whether such replies may go out by themselves.
   if (unchanged) {
     try {
-      suggestReplyPromotion(app, userId, m.channel, m.chatKind);
+      await suggestReplyPromotion(app, userId, m.channel, m.chatKind);
     } catch (e) {
       console.warn(`[omem] 回复阶梯：${(e as Error).message}`);
     }
@@ -271,23 +271,23 @@ export async function settleAnsweredDrafts(app: App, chatId?: string) {
   for (const channel of mentionChannels()) {
     const drafts = channel.reply?.drafts;
     if (!drafts) continue;
-    for (const d of drafts.waiting(app, since)) {
+    for (const d of await drafts.waiting(app, since)) {
       let m: MentionInfo | null = null;
       try {
-        m = mentionOf(app, d.runId);
+        m = await mentionOf(app, d.runId);
       } catch { /* the run is gone */ }
       if (!m || (chatId && m.chatId !== chatId)) continue;
-      const userId = runUser(app, d.runId);
-      const said = ownerAnswered(app, userId, m);
+      const userId = await runUser(app, d.runId);
+      const said = await ownerAnswered(app, userId, m);
       if (!said) continue;
       // The owner's click and this may meet: whichever closes the card first decides.
-      if (!drafts.close(app, d)) continue;
+      if (!await drafts.close(app, d)) continue;
       settled++;
-      noteOwnerAnswered(app, d.runId, said, false);
-      mentionRecords().dropProblemOf(app, d.runId, "本人在那里自己回了，不再跟");
-      await drafts.answered(app, d, m, said, dropEffect(app, userId, m, "self", null));
+      await noteOwnerAnswered(app, d.runId, said, false);
+      await mentionRecords().dropProblemOf(app, d.runId, "本人在那里自己回了，不再跟");
+      await drafts.answered(app, d, m, said, await dropEffect(app, userId, m, "self", null));
       // Its question closes too: no answer from the web afterwards. The card shows what it says above.
-      lapseAsk(app, d.askId, "本人在那里自己回了", "你已经自己回了");
+      await lapseAsk(app, d.askId, "本人在那里自己回了", "你已经自己回了");
     }
   }
   return settled;

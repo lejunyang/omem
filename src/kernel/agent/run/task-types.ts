@@ -21,46 +21,46 @@ const toType = (r: Row): TaskType => ({
 });
 const norm = (s: string) => s.replace(/\s+/g, "").toLowerCase();
 
-export function listTaskTypes(app: App, opts: { all?: boolean } = {}): TaskType[] {
-  return all<Row>(app.db, `select * from task_types ${opts.all ? "" : "where status = 'active'"} order by created_at`).map(toType);
+export async function listTaskTypes(app: App, opts: { all?: boolean } = {}): Promise<TaskType[]> {
+  return (await all<Row>(app.db, `select * from task_types ${opts.all ? "" : "where status = 'active'"} order by created_at`)).map(toType);
 }
 
-export function getTaskType(app: App, id: string): TaskType | null {
-  const r = one<Row>(app.db, "select * from task_types where id = ?", id);
+export async function getTaskType(app: App, id: string): Promise<TaskType | null> {
+  const r = await one<Row>(app.db, "select * from task_types where id = ?", id);
   return r ? toType(r) : null;
 }
 
 /** The kind a name or id stands for now: merged ones lead to where they went. */
-export function resolveTaskType(app: App, nameOrId: string): TaskType | null {
-  let t = getTaskType(app, nameOrId) ?? listTaskTypes(app, { all: true }).find((x) => norm(x.name) === norm(nameOrId) && x.status !== "merged")
-    ?? listTaskTypes(app, { all: true }).find((x) => norm(x.name) === norm(nameOrId)) ?? null;
-  for (let i = 0; t?.status === "merged" && t.mergedInto && i < 10; i++) t = getTaskType(app, t.mergedInto);
+export async function resolveTaskType(app: App, nameOrId: string): Promise<TaskType | null> {
+  let t = await getTaskType(app, nameOrId) ?? (await listTaskTypes(app, { all: true })).find((x) => norm(x.name) === norm(nameOrId) && x.status !== "merged")
+    ?? (await listTaskTypes(app, { all: true })).find((x) => norm(x.name) === norm(nameOrId)) ?? null;
+  for (let i = 0; t?.status === "merged" && t.mergedInto && i < 10; i++) t = await getTaskType(app, t.mergedInto);
   return t;
 }
 
 /** A kind that applies to work in this space: everywhere, or listed for it. */
 const appliesTo = (t: TaskType, spaceId: string | null) => !t.spaces.length || (!!spaceId && t.spaces.includes(spaceId));
 
-export function defineTaskType(app: App, input: { name: string; parent?: string | null; description: string; spaces?: string[]; by: "agent" | "owner"; run?: string | null }): TaskType {
+export async function defineTaskType(app: App, input: { name: string; parent?: string | null; description: string; spaces?: string[]; by: "agent" | "owner"; run?: string | null }): Promise<TaskType> {
   const name = truncate(input.name.trim(), 40);
   if (name.length < 2) throw new HttpError(400, "类型名至少两个字");
-  return withinTx(app.db, () => {
-    const same = listTaskTypes(app, { all: true }).find((t) => norm(t.name) === norm(name) && t.status !== "merged");
+  return withinTx(app.db, async () => {
+    const same = (await listTaskTypes(app, { all: true })).find((t) => norm(t.name) === norm(name) && t.status !== "merged");
     if (same?.status === "active") throw new HttpError(409, `已有类型「${same.name}」`);
     if (same?.status === "dropped" && input.by === "agent") throw new HttpError(409, `本人删掉过「${same.name}」${same.ownerNote ? `：${same.ownerNote}` : ""}，不再建`);
     let parentId: string | null = null;
     if (input.parent?.trim()) {
-      const parent = resolveTaskType(app, input.parent.trim());
+      const parent = await resolveTaskType(app, input.parent.trim());
       if (!parent || parent.status !== "active") throw new HttpError(400, `没有类型「${input.parent}」，上一级要用现有的`);
       if (parent.parentId) throw new HttpError(400, `「${parent.name}」已经是细类，类型只有两级`);
       parentId = parent.id;
     }
     const at = now();
     const id = `tt${Date.now().toString(36)}${randomBytes(3).toString("hex")}`;
-    if (same) run(app.db, "delete from task_types where id = ?", same.id);
-    run(app.db, "insert into task_types(id, name, parent_id, description, spaces, status, defined_by, defined_run, created_at, updated_at) values(?,?,?,?,?,?,?,?,?,?)",
+    if (same) await run(app.db, "delete from task_types where id = ?", same.id);
+    await run(app.db, "insert into task_types(id, name, parent_id, description, spaces, status, defined_by, defined_run, created_at, updated_at) values(?,?,?,?,?,?,?,?,?,?)",
       same?.id ?? id, name, parentId, truncate(input.description.trim(), 200), JSON.stringify(input.spaces ?? []), "active", input.by, input.run ?? null, at, at);
-    return getTaskType(app, same?.id ?? id)!;
+    return (await getTaskType(app, same?.id ?? id))!;
   });
 }
 
@@ -69,42 +69,42 @@ export function defineTaskType(app: App, input: { name: string; parent?: string 
  * a reason, merge into another (its tasks and its sub-kinds go along). An owner's change makes the kind
  * the owner's: the sweep only uses it from then on.
  */
-export function updateTaskType(app: App, id: string, patch: { name?: string; description?: string; parent?: string | null; spaces?: string[]; status?: "active" | "dropped"; mergeInto?: string; note?: string | null }): TaskType {
-  const t = getTaskType(app, id);
+export async function updateTaskType(app: App, id: string, patch: { name?: string; description?: string; parent?: string | null; spaces?: string[]; status?: "active" | "dropped"; mergeInto?: string; note?: string | null }): Promise<TaskType> {
+  const t = await getTaskType(app, id);
   if (!t) throw new HttpError(404, "没有这个类型");
   const at = now();
   if (patch.mergeInto) {
-    const into = resolveTaskType(app, patch.mergeInto);
+    const into = await resolveTaskType(app, patch.mergeInto);
     if (!into || into.status !== "active" || into.id === t.id) throw new HttpError(400, "要合并到一个现有的、别的类型");
-    tx(app.db, () => {
-      run(app.db, "update task_types set status = 'merged', merged_into = ?, owner_note = coalesce(?, owner_note), defined_by = 'owner', updated_at = ? where id = ?", into.id, patch.note ?? null, at, t.id);
-      run(app.db, "update task_types set parent_id = ?, updated_at = ? where parent_id = ?", into.parentId ? into.parentId : into.id, at, t.id);
-      run(app.db, "update reply_tasks set type_id = ?, updated_at = ? where type_id = ?", into.id, at, t.id);
+    await tx(app.db, async () => {
+      await run(app.db, "update task_types set status = 'merged', merged_into = ?, owner_note = coalesce(?, owner_note), defined_by = 'owner', updated_at = ? where id = ?", into.id, patch.note ?? null, at, t.id);
+      await run(app.db, "update task_types set parent_id = ?, updated_at = ? where parent_id = ?", into.parentId ? into.parentId : into.id, at, t.id);
+      await run(app.db, "update reply_tasks set type_id = ?, updated_at = ? where type_id = ?", into.id, at, t.id);
     });
-    return getTaskType(app, t.id)!;
+    return (await getTaskType(app, t.id))!;
   }
   let parentId = t.parentId;
   if (patch.parent !== undefined) {
     if (!patch.parent) parentId = null;
     else {
-      const parent = resolveTaskType(app, patch.parent);
+      const parent = await resolveTaskType(app, patch.parent);
       if (!parent || parent.status !== "active" || parent.id === t.id) throw new HttpError(400, "上一级要是一个现有的、别的类型");
       if (parent.parentId) throw new HttpError(400, `「${parent.name}」已经是细类，类型只有两级`);
-      if (one(app.db, "select 1 from task_types where parent_id = ? and status = 'active'", t.id)) throw new HttpError(400, `「${t.name}」下面还有细类，不能放到别的类型下面`);
+      if (await one(app.db, "select 1 from task_types where parent_id = ? and status = 'active'", t.id)) throw new HttpError(400, `「${t.name}」下面还有细类，不能放到别的类型下面`);
       parentId = parent.id;
     }
   }
   const name = patch.name?.trim() ? truncate(patch.name.trim(), 40) : t.name;
-  if (norm(name) !== norm(t.name) && listTaskTypes(app).some((x) => x.id !== t.id && norm(x.name) === norm(name))) throw new HttpError(409, `已有类型「${name}」`);
-  run(app.db, "update task_types set name = ?, description = ?, parent_id = ?, spaces = ?, status = ?, owner_note = ?, defined_by = 'owner', updated_at = ? where id = ?",
+  if (norm(name) !== norm(t.name) && (await listTaskTypes(app)).some((x) => x.id !== t.id && norm(x.name) === norm(name))) throw new HttpError(409, `已有类型「${name}」`);
+  await run(app.db, "update task_types set name = ?, description = ?, parent_id = ?, spaces = ?, status = ?, owner_note = ?, defined_by = 'owner', updated_at = ? where id = ?",
     name, patch.description !== undefined ? truncate(patch.description.trim(), 200) : t.description, parentId, JSON.stringify(patch.spaces ?? t.spaces),
     patch.status ?? (t.status === "merged" ? "active" : t.status), patch.note !== undefined ? patch.note : t.ownerNote, at, t.id);
-  return getTaskType(app, t.id)!;
+  return (await getTaskType(app, t.id))!;
 }
 
 /** The list as the sweep reads it: the kinds that apply to these spaces, sub-kinds under theirs, and what the owner dropped and why. */
-export function taskTypesText(app: App, spaces: string[]): string {
-  const types = listTaskTypes(app, { all: true });
+export async function taskTypesText(app: App, spaces: string[]): Promise<string> {
+  const types = await listTaskTypes(app, { all: true });
   const active = types.filter((t) => t.status === "active" && (!t.spaces.length || t.spaces.some((s) => spaces.includes(s))));
   const line = (t: TaskType) => `${t.name}${t.description ? `：${t.description}` : ""}${t.definedBy === "agent" ? "（回扫自动定的）" : ""}`;
   const tops = active.filter((t) => !t.parentId || !active.some((p) => p.id === t.parentId));

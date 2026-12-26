@@ -1,4 +1,4 @@
-import type { SqlStatement, SqlParams, SqlRow, SqlColumn, SqlChanges } from "../../../core/db.ts";
+import type { SqlStatement, SqlParams, SqlRow, SqlColumn, SqlChanges } from "../sync.ts";
 import { translate, type TableShape, type Translation } from "../sql-dialect/index.ts";
 import { tokenize, isCode, word } from "../sql-dialect/lexer.ts";
 import { PostgresBridge } from "./bridge.ts";

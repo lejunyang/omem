@@ -16,10 +16,10 @@ const titleOf = (rule: Rule, e: RuleEvent) => truncate((e.message?.text ?? e.doc
 
 /** `items`：这次触发里已经建好的事项。返回写进触发记录的话。 */
 export async function runItemAction(app: App, rule: Rule, a: Extract<RuleAction, { type: "create-item" | "start-flow" }>, e: RuleEvent, items: string[]): Promise<{ ok: boolean; detail: string }> {
-  const { userId, spaceId: personal } = ruleAccount(app, rule);
+  const { userId, spaceId: personal } = await ruleAccount(app, rule);
   if (a.type === "create-item") {
-    const spaceId = rule.spaceId ?? (e.chat ? captureSpace(app, "lark", e.chat.id, userId) : e.doc?.space ?? e.object?.space ?? e.omem?.space ?? personal);
-    const item = upsertItem(app, undefined, { title: a.title || titleOf(rule, e), detail: eventSummary(e, 4000), spaceId, userId: a.owner ? ownerOf(app, a.owner) : userId, note: `规则「${rule.name}」建的` }, "agent");
+    const spaceId = rule.spaceId ?? (e.chat ? await captureSpace(app, "lark", e.chat.id, userId) : e.doc?.space ?? e.object?.space ?? e.omem?.space ?? personal);
+    const item = await upsertItem(app, undefined, { title: a.title || titleOf(rule, e), detail: eventSummary(e, 4000), spaceId, userId: a.owner ? await ownerOf(app, a.owner) : userId, note: `规则「${rule.name}」建的` }, "agent");
     items.push(item.id);
     return { ok: true, detail: `建了事项「${truncate(item.title, 60)}」（${item.id}）` };
   }

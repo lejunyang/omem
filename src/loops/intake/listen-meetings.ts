@@ -1,6 +1,6 @@
 import { intakeEnabled, requireIntake } from "./enabled.ts";
 import type { App } from "../../core/app.ts";
-import { run } from "../../core/db.ts";
+import { run, dbAfter } from "../../core/db.ts";
 import { HttpError, json, newId, now, truncate } from "../../core/util.ts";
 import { addMessage, findThread } from "../../kernel/agent/session/threads.ts";
 import type { RuleAction } from "../rules/types.ts";
@@ -38,23 +38,23 @@ const KIND_LABEL: Record<ListenContext["kind"], string> = { place: "看着几个
  * Feishu is read (lark-cli), 有人找你 is on, and its meetings knob is not off. The meeting event stream
  * runs while this holds, rules or not (lark-meetings.ts tickMeetings).
  */
-export function ownerMeetingsWanted(app: App) {
+export async function ownerMeetingsWanted(app: App) {
   if (!intakeEnabled()) return false;
   if (!meetingChannel()?.wanted(app)) return false;
-  const c = defaultContext(app);
+  const c = await defaultContext(app);
   return c.status === "active" && c.knobs.meetings !== "off";
 }
 
 /** Whether a 关注 on this group looks at meetings started there. */
-export function groupMeetingWanted(app: App, chatId: string) {
+export async function groupMeetingWanted(app: App, chatId: string) {
   if (!intakeEnabled()) return false;
-  return contextsOfChat(app, chatId).some((c) => c.knobs.meetings !== "off");
+  return (await contextsOfChat(app, chatId)).some((c) => c.knobs.meetings !== "off");
 }
 
 /** The 关注 a meeting belongs to: the most specific one that has not turned meetings off. */
-function contextFor(app: App, row: MeetingRow): ListenContext | null {
-  const mine = row.chat_id ? contextsOfChat(app, row.chat_id) : [];
-  if (row.owner_in && ownerMeetingsWanted(app)) mine.push(defaultContext(app));
+async function contextFor(app: App, row: MeetingRow): Promise<ListenContext | null> {
+  const mine = row.chat_id ? await contextsOfChat(app, row.chat_id) : [];
+  if (row.owner_in && await ownerMeetingsWanted(app)) mine.push(await defaultContext(app));
   return mine.find((c) => c.knobs.meetings !== "off") ?? null;
 }
 
@@ -66,9 +66,9 @@ export async function considerMeeting(app: App, meetingId: string): Promise<stri
   if (!intakeEnabled()) return null;
   const lm = meetingChannel();
   if (!lm) return null;
-  const row = lm.meetingRow(app, meetingId) as MeetingRow | undefined;
+  const row = await lm.meetingRow(app, meetingId) as MeetingRow | undefined;
   if (!row || row.plan || row.context_id || row.ended_at || row.status !== "seen") return null;
-  const c = contextFor(app, row);
+  const c = await contextFor(app, row);
   if (!c) return null;
   const topic = topicOf(row);
   if ((c.knobs.meetingSkip ?? []).includes(topic)) {
@@ -77,19 +77,19 @@ export async function considerMeeting(app: App, meetingId: string): Promise<stri
   }
   if (!row.meeting_no) return null;
   // One 关注 per meeting: the owner joining a group's meeting later finds it taken.
-  if (run(app.db, "update lark_meetings set context_id = ? where meeting_id = ? and context_id is null and plan is null", c.id, meetingId).changes !== 1) return null;
+  if ((await run(app.db, "update lark_meetings set context_id = ? where meeting_id = ? and context_id is null and plan is null", c.id, meetingId)).changes !== 1) return null;
   if (c.knobs.meetings === "listen") {
     const detail = await joinFor(app, c, row);
     if (detail === null) return null;
-    meetingCase(app, c, row, "auto");
-    noteInContext(app, c, `（直接进会旁听会议「${topic || "无标题"}」：${detail}）`);
+    await meetingCase(app, c, row, "auto");
+    await noteInContext(app, c, `（直接进会旁听会议「${topic || "无标题"}」：${detail}）`);
     log(`关注「${c.name}」直接进会「${topic}」（${meetingId}）：${detail}`);
     return detail;
   }
   try {
-    await postIntakeQuestion(app, listenMeetingQuestion(hostAccount(app).userId, c, row), row.chat_id);
+    await postIntakeQuestion(app, listenMeetingQuestion((await hostAccount(app)).userId, c, row), row.chat_id);
   } catch (e) {
-    run(app.db, "update lark_meetings set context_id = null where meeting_id = ? and context_id = ?", meetingId, c.id);
+    await run(app.db, "update lark_meetings set context_id = null where meeting_id = ? and context_id = ?", meetingId, c.id);
     throw e;
   }
   log(`关注「${c.name}」问你要不要进会「${topic}」（${meetingId}）`);
@@ -100,22 +100,22 @@ export async function considerMeeting(app: App, meetingId: string): Promise<stri
 export async function decideListenMeeting(app: App, p: ListenMeetingCard, act: string, by: string) {
   requireIntake();
   const lm = meetingChannel();
-  const row = lm?.findMeetingRow(app, p.meetingId) as MeetingRow | undefined;
-  const c = getContext(app, p.contextId);
+  const row = await lm?.findMeetingRow(app, p.meetingId) as MeetingRow | undefined;
+  const c = await getContext(app, p.contextId);
   if (!row || !c) return intakeCards()!.render("listen-meeting-result", { decided: { verdict: row ? "已经不关注了" : "没有这场会议的记录", by, at: now(), timeZone: app.config.timezone } });
   const shown = (verdict: string, color: string, result?: string) => intakeCards()!.render("listen-meeting-result", { c, row, color, decided: { verdict, by, at: now(), timeZone: app.config.timezone, result } });
   const topic = topicOf(row);
   const name = topic || "无标题";
   if (act === "never") {
     // Later meetings of this topic in this 关注 are left alone (contextFor still picks this 关注 first).
-    saveContext(app, { id: c.id, kind: c.kind, knobs: { meetingSkip: [...new Set([...(c.knobs.meetingSkip ?? []), topic])].slice(-50) } });
-    meetingCase(app, c, row, "dropped", "never");
-    noteInContext(app, c, `（本人说会议「${name}」以后不用问）`);
+    await saveContext(app, { id: c.id, kind: c.kind, knobs: { meetingSkip: [...new Set([...(c.knobs.meetingSkip ?? []), topic])].slice(-50) } });
+    await meetingCase(app, c, row, "dropped", "never");
+    await noteInContext(app, c, `（本人说会议「${name}」以后不用问）`);
     return shown("这个会以后不用问", "grey");
   }
   if (act !== "join") {
-    meetingCase(app, c, row, "dropped", "not-this-time");
-    noteInContext(app, c, `（本人说会议「${name}」这次不用进去听）`);
+    await meetingCase(app, c, row, "dropped", "not-this-time");
+    await noteInContext(app, c, `（本人说会议「${name}」这次不用进去听）`);
     return shown("这次不用", "grey");
   }
   if (row.status === "ended" || row.ended_at) return shown("会议已经结束", "grey");
@@ -123,8 +123,8 @@ export async function decideListenMeeting(app: App, p: ListenMeetingCard, act: s
   if (taken) return shown(`这场会议已经由${taken.contextId ? taken.ruleName : `规则「${taken.ruleName}」`}处理`, "grey");
   const detail = await joinFor(app, c, row);
   if (detail === null) return shown("这场会议已经有别的处理", "grey");
-  meetingCase(app, c, row, "sent");
-  noteInContext(app, c, `（本人让我进会旁听会议「${name}」：${detail}）`);
+  await meetingCase(app, c, row, "sent");
+  await noteInContext(app, c, `（本人让我进会旁听会议「${name}」：${detail}）`);
   return shown("进会旁听", "green", detail);
 }
 
@@ -134,7 +134,7 @@ async function joinFor(app: App, c: ListenContext, row: MeetingRow): Promise<str
   const lm = meetingChannel();
   if (!lm) return null;
   const base = actionSchema.parse({ type: "meeting-bot", bots: ["main"], confirm: false, record: true, spec: c.spec || "assistant" }) as Extract<RuleAction, { type: "meeting-bot" }>;
-  const space = c.spaceId ?? (c.conversationId ? findThread(app, c.conversationId)?.spaceId : undefined);
+  const space = c.spaceId ?? (c.conversationId ? (await findThread(app, c.conversationId))?.spaceId : undefined);
   const plan: MeetingPlan = {
     ...base,
     confirm: false,
@@ -150,10 +150,10 @@ async function joinFor(app: App, c: ListenContext, row: MeetingRow): Promise<str
 }
 
 /** A decision about a meeting, as a case of the 关注 (reply_samples, source `meeting`; settled at once, nothing to watch for). */
-function meetingCase(app: App, c: ListenContext, row: MeetingRow, decision: "sent" | "auto" | "dropped", reason: "not-this-time" | "never" | null = null) {
+async function meetingCase(app: App, c: ListenContext, row: MeetingRow, decision: "sent" | "auto" | "dropped", reason: "not-this-time" | "never" | null = null) {
   const at = now();
   const ask = `会议「${topicOf(row) || "无标题"}」${row.chat_name ? `，在群「${row.chat_name}」` : "，本人加入的"}`;
-  run(
+  await run(
     app.db,
     `insert into reply_samples(id,channel,chat_id,chat_kind,chat_name,asker_name,ask,last_ms,decision,reason,decided_at,settled_at,created_at,context_id,source,user_id)
      values(?,'lark',?,'meeting',?,?,?,?,?,?,?,?,?,?,'meeting',?)`,
@@ -162,11 +162,11 @@ function meetingCase(app: App, c: ListenContext, row: MeetingRow, decision: "sen
 }
 
 /** The 关注's part of the listening agent's task (lark-meetings.ts startAgent): its name, what the owner wants, brief, lessons and conversation. */
-export function listenMeetingHead(app: App, contextId: string, ownerAway: boolean): string[] {
-  const c = getContext(app, contextId);
+export async function listenMeetingHead(app: App, contextId: string, ownerAway: boolean): Promise<string[]> {
+  const c = await getContext(app, contextId);
   if (!c) return [];
-  const summary = c.conversationId ? (findThread(app, c.conversationId)?.summary ?? "").trim() : "";
-  const playbook = caseInputsOn() ? caseSite(app, c.userId, c.spaceId, accessibleSpaces(app, c.userId)).taskBook("meeting", () => c) : "";
+  const summary = c.conversationId ? ((await findThread(app, c.conversationId))?.summary ?? "").trim() : "";
+  const playbook = caseInputsOn() ? await (await caseSite(app, c.userId, c.spaceId, await accessibleSpaces(app, c.userId))).taskBook("meeting", () => c) : "";
   const brief = briefText(c);
   return [
     `你在替本人关注「${c.name}」（${KIND_LABEL[c.kind]}）。这场会${c.kind === "default" ? "是本人加入的" : "是在这个关注的群里开的"}${ownerAway ? "，本人不在会上" : ""}。`,
@@ -179,14 +179,14 @@ export function listenMeetingHead(app: App, contextId: string, ownerAway: boolea
 }
 
 /** What a listening run for a 关注 noted (a window that did not stay quiet, or the summary): into the 关注's conversation. */
-export function noteMeetingRun(app: App, x: ListenMeetingRun, runId: string, answer: string) {
+export async function noteMeetingRun(app: App, x: ListenMeetingRun, runId: string, answer: string) {
   if (!intakeEnabled()) return;
   const text = answer.trim();
   if (!text || text === "（没有输出）") return false;
-  const c = getContext(app, x.contextId);
-  if (!c?.conversationId || !findThread(app, c.conversationId)) return false;
+  const c = await getContext(app, x.contextId);
+  if (!c?.conversationId || !await findThread(app, c.conversationId)) return false;
   const topic = x.topic || "无标题";
-  addMessage(app, c.conversationId, "user", `${x.final ? `（会议「${topic}」结束后的纪要）` : `（旁听会议「${topic}」时记下的）`}\n${truncate(text, 6000)}`, null, {
+  await addMessage(app, c.conversationId, "user", `${x.final ? `（会议「${topic}」结束后的纪要）` : `（旁听会议「${topic}」时记下的）`}\n${truncate(text, 6000)}`, null, {
     speaker: `会议「${topic}」`,
     meeting: x.meetingId,
     meetingRun: runId,
@@ -221,8 +221,8 @@ export function registerIntakeHandler(name: string, decide: IntakeCardBehavior["
     if (!intakeCards()) throw new HttpError(503, "飞书机器人未连接：在 omem setup → 渠道 里配置飞书机器人并重启服务");
     const actions = context.actions as string[];
     const action = ask.choice === null ? actions[0] : actions[ask.choice];
-    const card = await decide(app, context.payload as Record<string, unknown>, action, ask.value, ask.answeredBy === hostAccount(app).userId ? "本人" : ask.answeredBy ? userName(app, ask.answeredBy) : "");
-    run(app.db, "update asks set result=? where id=?", JSON.stringify(card), ask.id);
+    const card = await decide(app, context.payload as Record<string, unknown>, action, ask.value, ask.answeredBy === (await hostAccount(app)).userId ? "本人" : ask.answeredBy ? await userName(app, ask.answeredBy) : "");
+    await run(app.db, "update asks set result=? where id=?", JSON.stringify(card), ask.id);
   };
   registerAskHandler(name, async (app, ask, context) => {
     // prepare receives the chosen option, but not the submitted form value. Forms run here;
@@ -230,7 +230,7 @@ export function registerIntakeHandler(name: string, decide: IntakeCardBehavior["
     if (!ask.ui?.fields?.length) return;
     try { await settle(app, ask, context); }
     catch (e) {
-      run(app.db, "update asks set status='pending', answer=null, choice=null, value=null, approved=null, answered_at=null, answered_by=null, consumed=0 where id=?", ask.id);
+      await run(app.db, "update asks set status='pending', answer=null, choice=null, value=null, approved=null, answered_at=null, answered_by=null, consumed=0 where id=?", ask.id);
       throw e;
     }
   }, undefined, async (app, context, answer) => {
@@ -238,12 +238,12 @@ export function registerIntakeHandler(name: string, decide: IntakeCardBehavior["
     const locks = answering.get(app) ?? new Map<string, Promise<unknown>>();
     answering.set(app, locks);
     const before = locks.get(key) ?? Promise.resolve();
-    const work = before.catch(() => {}).then(answer);
+    const work = before.catch(() => {}).then(() => dbAfter(() => answer()));
     locks.set(key, work);
     try { return await work; }
     finally { if (locks.get(key) === work) locks.delete(key); }
   }, undefined, async (app, _ask, context, by, answer) => {
-    requireAnswerer(app, context, by);
+    await requireAnswerer(app, context, by);
     if (!answer.ui?.fields?.length) await settle(app, answer, context);
   });
 }

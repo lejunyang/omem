@@ -1,13 +1,13 @@
 import type { Command } from "commander";
 import type { App } from "../../../../core/app.ts";
 
-export function doubaoCommands(program: Command, open: () => App) {
+export function doubaoCommands(program: Command, open: () => App | Promise<App>) {
   const doubao = program.command("doubao").description("豆包 OpenAPI 作为模型后端：检查哪个飞书应用有权限、以本人身份授权");
   doubao
     .command("status")
     .description("各飞书应用的豆包权限与本机授权状态")
     .action(async () => {
-      const app = open();
+      const app = await open();
       const { doubaoStatus } = await import("../doubao.ts");
       const s = await doubaoStatus(app);
       for (const a of s.apps) {
@@ -24,7 +24,7 @@ export function doubaoCommands(program: Command, open: () => App) {
     .description("经飞书机器人应用拿本人的用户令牌，让豆包 OpenAPI 以本人身份跑（设备码：在飞书里打开链接确认）")
     .option("--app <appId>", "经哪个机器人应用授权（默认 omem 的主机器人；只影响本人自己的令牌）")
     .action(async (o) => {
-      const app = open();
+      const app = await open();
       const { authorizeDoubao, checkDoubaoApp, doubaoApps } = await import("../doubao.ts");
       const apps = await doubaoApps(app);
       const target = o.app ? apps.find((a) => a.appId === o.app) : apps[0];
@@ -41,7 +41,7 @@ export function doubaoCommands(program: Command, open: () => App) {
     .command("send-test")
     .description("经豆包以本人身份给自己发一条测试私聊，再读私聊核对（只给自己发；“有人找你”和 /ai 选“经豆包发送”前先试）")
     .action(async () => {
-      const app = open();
+      const app = await open();
       const { doubaoSender } = await import("../send-points.ts");
       const sender = doubaoSender();
       if (!sender) {

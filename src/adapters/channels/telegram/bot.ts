@@ -1,5 +1,6 @@
 // The Telegram bot's long polling (getUpdates: no public URL needed) and what it does with an incoming
 // message: the host's receiving path (registry.ts receiveMessage) with the space and topic picked here.
+import { dbBegun, dbTurn, dbStart } from "../../../core/db.ts";
 import type { App } from "../../../core/app.ts";
 import { resolveIdentity } from "../../../core/users.ts";
 import type { ChannelInstance, InboundMessage } from "../../../kernel/channels/contract.ts";
@@ -11,7 +12,7 @@ import { topicParams, type TelegramApi, type TgCallback, type TgMessage, type Tg
  * that mention the bot, reply to it or are a command count. Topics: only a message in a forum topic (or a
  * private chat in topic mode) carries `is_topic_message`; a plain reply thread in a group is not a topic.
  */
-export function inbound(app: App, inst: ChannelInstance, m: TgMessage, botName: string): InboundMessage | null {
+export async function inbound(app: App, inst: ChannelInstance, m: TgMessage, botName: string): Promise<InboundMessage | null> {
   if (!m.text) return null;
   const group = m.chat.type !== "private";
   const sender = m.from ? String(m.from.id) : "";
@@ -25,7 +26,7 @@ export function inbound(app: App, inst: ChannelInstance, m: TgMessage, botName: 
     text: botName ? m.text.replace(`@${botName}`, "").trim() : m.text,
     addressed,
     // The owner's chats and every group start in telegram.defaultSpace; a member's private chat in theirs.
-    ...(group || (!!sender && sender === inst.owner?.()) ? { spaceId: app.config.telegram.defaultSpace } : {}),
+    ...(group || (!!sender && sender === await inst.owner?.()) ? { spaceId: app.config.telegram.defaultSpace } : {}),
   };
 }
 
@@ -43,15 +44,15 @@ export async function pollTelegram(app: App, inst: ChannelInstance, api: Telegra
         offset = u.update_id + 1;
         if (stopped()) return;
         if (u.callback_query) {
-          void onCallback(u.callback_query);
+          await dbStart(() => onCallback(u.callback_query!));
           continue;
         }
-        const m = u.message && inbound(app, inst, u.message, botName);
+        const m = u.message && await inbound(app, inst, u.message, botName);
         if (!m) continue;
-        if (m.addressed && resolveIdentity(app, inst.id, m.senderId))
+        if (m.addressed && await resolveIdentity(app, inst.id, m.senderId))
           void api("sendChatAction", { chat_id: m.address.chatId, action: "typing", ...topicParams(m.address.topicId) }).catch(() => {});
         // Not awaited: the next update is read while this turn runs.
-        void receiveMessage(app, inst, m).catch((e) => console.warn("[omem] Telegram 消息处理失败：", (e as Error).message));
+        void dbTurn(() => receiveMessage(app, inst, m)).catch((e) => console.warn("[omem] Telegram 消息处理失败：", (e as Error).message)); await dbBegun();
       }
     } catch (e) {
       if (stopped()) return;

@@ -58,41 +58,41 @@ describe("what a turn is about", () => {
     expect([setOff("flow-stage", { itemId: "i1" }).origin, setOff("ask", { itemId: "i1" }).origin]).toEqual(["item:i1", null]);
   });
 
-  it("takes them from the messages, the item and the exchange before", () => {
-    const app = testApp();
-    const t = createThread(app, { spaceId: "personal", channel: "web", title: "网关", userId: "owner" });
-    const say = (role: "user" | "assistant", text: string, at: string, meta: Record<string, unknown> = {}) => { run(app.db, "update messages set created_at = ? where id = ?", at, addMessage(app, t.id, role, text, null, meta)); };
-    say("user", "更早的问题", "2026-12-01T00:00:00.000Z");
-    say("assistant", "更早的回答", "2026-12-01T00:01:00.000Z");
-    say("user", "证书谁在管", "2026-12-01T00:02:00.000Z");
-    say("assistant", "先查一下", "2026-12-01T00:03:00.000Z", { interim: true });
-    say("assistant", "小王在管", "2026-12-01T00:04:00.000Z");
-    say("user", "那现在呢", "2026-12-01T00:05:00.000Z", { quote: { text: "今晚过期" }, context: "群里：先换证书" });
-    const last = threadMessages(app, t.id, { limit: 1 });
-    expect(turnWords(app, t, last, { item: { id: "i1", title: "网关迁移", via: "linked" } }, "owner")).toEqual({
+  it("takes them from the messages, the item and the exchange before", async () => {
+    const app = await testApp();
+    const t = await createThread(app, { spaceId: "personal", channel: "web", title: "网关", userId: "owner" });
+    const say = async (role: "user" | "assistant", text: string, at: string, meta: Record<string, unknown> = {}) => { await run(app.db, "update messages set created_at = ? where id = ?", at, await addMessage(app, t.id, role, text, null, meta)); };
+    await say("user", "更早的问题", "2026-12-01T00:00:00.000Z");
+    await say("assistant", "更早的回答", "2026-12-01T00:01:00.000Z");
+    await say("user", "证书谁在管", "2026-12-01T00:02:00.000Z");
+    await say("assistant", "先查一下", "2026-12-01T00:03:00.000Z", { interim: true });
+    await say("assistant", "小王在管", "2026-12-01T00:04:00.000Z");
+    await say("user", "那现在呢", "2026-12-01T00:05:00.000Z", { quote: { text: "今晚过期" }, context: "群里：先换证书" });
+    const last = await threadMessages(app, t.id, { limit: 1 });
+    expect(await turnWords(app, t, last, { item: { id: "i1", title: "网关迁移", via: "linked" } }, "owner")).toEqual({
       text: "那现在呢", quote: "今晚过期", titles: ["网关迁移", undefined], name: "网关", asked: "证书谁在管", answered: "小王在管", around: "群里：先换证书", before: null,
     });
     // A message on the chat's record: the talk before it is read from there. One that was given no talk around it goes without.
     const heard = (id: string, text: string, ms: number) => run(app.db, "insert into lark_messages(message_id, chat_id, thread_id, content, create_ms) values(?,'oc_team','omt_1',?,?)", id, text, ms);
-    heard("om_first", "网关今天一直连不上", 1);
-    heard("om_ask", "看一下", 2);
-    say("user", "看一下", "2026-12-01T00:06:00.000Z", { context: "群里的几行", externalId: "om_ask" });
-    expect(turnWords(app, t, threadMessages(app, t.id, { limit: 1 }), {}, "owner").before).toEqual({ chatId: "oc_team", began: "网关今天一直连不上", lately: [] });
-    say("user", "看一下", "2026-12-01T00:07:00.000Z", { externalId: "om_ask" });
-    expect(turnWords(app, t, threadMessages(app, t.id, { limit: 1 }), {}, "owner")).not.toHaveProperty("before");
+    await heard("om_first", "网关今天一直连不上", 1);
+    await heard("om_ask", "看一下", 2);
+    await say("user", "看一下", "2026-12-01T00:06:00.000Z", { context: "群里的几行", externalId: "om_ask" });
+    expect((await turnWords(app, t, await threadMessages(app, t.id, { limit: 1 }), {}, "owner")).before).toEqual({ chatId: "oc_team", began: "网关今天一直连不上", lately: [] });
+    await say("user", "看一下", "2026-12-01T00:07:00.000Z", { externalId: "om_ask" });
+    expect(await turnWords(app, t, await threadMessages(app, t.id, { limit: 1 }), {}, "owner")).not.toHaveProperty("before");
     app.db.close();
   });
 });
 
 describe("memories for a turn", () => {
   it("asks more of an old one and of one from elsewhere, and leaves the reranker out unless told otherwise", async () => {
-    const app = testApp();
+    const app = await testApp();
     app.config.embeddings.provider = "local";
     // Every memory is as near as the others.
     setEmbedderForTests({ id: "test:same", async embed(texts) { return texts.map((t) => (/问/.test(t) ? new Float32Array([1, 0]) : new Float32Array([0.66, Math.sqrt(1 - 0.66 ** 2)]))); } });
-    createSpace(app, { id: "team", name: "项目 A", kind: "project" });
-    const note = (spaceId: string, content: string, days: number) => { const m = remember(app, { spaceId, kind: "fact", content }); run(app.db, "update memories set created_at = ? where id = ?", new Date(Date.now() - days * 86_400_000).toISOString(), m.id); return m.id; };
-    const fresh = note("team", "项目 A 的网关这周换证书。", 0), week = note("team", "项目 A 的发布窗口改到周四。", 7), old = note("team", "项目 A 去年的值班表已经作废。", 300), other = note("personal", "本人的差旅报销走新流程。", 0);
+    await createSpace(app, { id: "team", name: "项目 A", kind: "project" });
+    const note = async (spaceId: string, content: string, days: number) => { const m = await remember(app, { spaceId, kind: "fact", content }); await run(app.db, "update memories set created_at = ? where id = ?", new Date(Date.now() - days * 86_400_000).toISOString(), m.id); return m.id; };
+    const fresh = await note("team", "项目 A 的网关这周换证书。", 0), week = await note("team", "项目 A 的发布窗口改到周四。", 7), old = await note("team", "项目 A 去年的值班表已经作废。", 300), other = await note("personal", "本人的差旅报销走新流程。", 0);
     await embedPendingMemories(app);
     const ids = async (home?: string) => (await passiveRecall(app, { text: "问一下网关", spaces: null, userId: "owner", home })).map((h) => h.memory.id);
     expect((await ids()).sort()).toEqual([fresh, week, old, other].sort());

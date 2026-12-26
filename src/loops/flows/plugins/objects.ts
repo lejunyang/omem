@@ -1,6 +1,7 @@
+import { seqFilter, seqMap } from "../../../core/seq.ts";
 import { itemAccess, requireItem } from "../../../context/items/access.ts";
 import type { App } from "../../../core/app.ts";
-import { all, run } from "../../../core/db.ts";
+import { all, run, dbTurn, dbStart, dbAfter } from "../../../core/db.ts";
 import { accessibleSpaces, OWNER } from "../../../core/users.ts";
 import { HttpError, json, localStamp, now } from "../../../core/util.ts";
 import { addItemEvent, getItem, isClosed, type Item } from "../../../context/items/store.ts";
@@ -21,33 +22,33 @@ const row = objectRow;
 /** The actions a kind offers for this status. */
 export const actionsFor = (def: RegisteredObject | undefined, status: string): PluginObjectAction[] => (def?.actions ?? []).filter((a) => !a.statuses || a.statuses.includes(status));
 /** `presser`: whom the buttons are for, someone who may act on the item. */
-const view = (app: App, r: Row, presser?: string): ObjectView => {
+const view = async (app: App, r: Row, presser?: string): Promise<ObjectView> => {
   const def = pluginObjectKind(r.kind);
   return {
     id: r.id, kind: r.kind, label: def?.label ?? r.kind, title: r.title, status: r.status, statusLabel: r.status ? def?.statuses[r.status] ?? r.status : "还没读到", final: def?.final.includes(r.status) ?? false, link: r.link, fields: json(r.fields, []), checkedAt: r.checked_at, readAt: r.read_at, unreadable: !!r.unreadable_at, changedAt: r.changed_at, error: r.error, disabled: !def,
-    actions: presser ? actionsFor(def, r.status).filter((a) => toolAllowed(app, presser, a.tool)).map((a) => ({ id: a.id, label: a.label, ...(a.confirm ? { confirm: a.confirm } : {}) })) : [],
+    actions: presser ? (await seqFilter(actionsFor(def, r.status), (a) => toolAllowed(app, presser, a.tool))).map((a) => ({ id: a.id, label: a.label, ...(a.confirm ? { confirm: a.confirm } : {}) })) : [],
   };
 };
-export const objectView = (app: App, id: string, presser?: string) => { const r = row(app, id); return r ? view(app, r, presser) : null; };
-export function assertObjectItem(app: App, itemId: string, userId: string, write = false) {
+export const objectView = async (app: App, id: string, presser?: string) => { const r = await row(app, id); return r ? await view(app, r, presser) : null; };
+export async function assertObjectItem(app: App, itemId: string, userId: string, write = false) {
   return requireItem(app, itemId, userId, write ? "write" : "read");
 }
 /** `follows`: the ticket it came along with, by itself; none when someone put it here. `leftOut`: how many of its related tickets are not followed, when the item has as many as it may. */
 export type ItemObjectView = ObjectView & { follows?: { id: string; label: string; title: string }; leftOut?: number };
-export function itemObjects(app: App, itemId: string, userId: string): ItemObjectView[] {
-  const item = assertObjectItem(app, itemId, userId);
-  const presser = itemAccess(app, userId, item, "write") ? userId : undefined, on = objectsOn(app, itemId), out = leftOut(app, itemId, on);
+export async function itemObjects(app: App, itemId: string, userId: string): Promise<ItemObjectView[]> {
+  const item = await assertObjectItem(app, itemId, userId);
+  const presser = await itemAccess(app, userId, item, "write") ? userId : undefined, on = await objectsOn(app, itemId), out = await leftOut(app, itemId, on);
   // 有人挂的在前，后挂的在前；自动跟上的接在后面。
-  return [...on.filter((o) => !o.via).reverse(), ...on.filter((o) => o.via)].map((o) => {
+  return seqMap([...on.filter((o) => !o.via).reverse(), ...on.filter((o) => o.via)], async (o) => {
     const from = on.find((x) => x.id === o.via), more = out.get(o.id);
-    return { ...view(app, row(app, o.id)!, presser), ...(from ? { follows: { id: from.id, label: pluginObjectKind(from.kind)?.label ?? "单子", title: from.title } } : {}), ...(more ? { leftOut: more } : {}) };
+    return { ...await view(app, (await row(app, o.id))!, presser), ...(from ? { follows: { id: from.id, label: pluginObjectKind(from.kind)?.label ?? "单子", title: from.title } } : {}), ...(more ? { leftOut: more } : {}) };
   });
 }
 /**
  * 事项上这一种单子，后挂的在前。有人挂上的（含订阅带来的、替人建的）就只看它们；都是自动跟上来的，几张要一起看（`together`）。
  */
-export function objectsOfKind(app: App, itemId: string, kind: string) {
-  const rows = all<Row & { via: string | null }>(app.db, "select o.*,m.via from item_materials m join flow_objects o on o.id=m.ref where m.item_id=? and m.kind='object' and o.kind=? order by m.id desc", itemId, kind);
+export async function objectsOfKind(app: App, itemId: string, kind: string) {
+  const rows = await all<Row & { via: string | null }>(app.db, "select o.*,m.via from item_materials m join flow_objects o on o.id=m.ref where m.item_id=? and m.kind='object' and o.kind=? order by m.id desc", itemId, kind);
   const picked = rows.filter((r) => !r.via);
   return { rows: picked.length ? picked : rows, together: !picked.length };
 }
@@ -57,9 +58,9 @@ export function objectsOfKind(app: App, itemId: string, kind: string) {
  * latest linked. Several that omem followed by itself count together: all of them have to get there (`statuses`,
  * else `goal`, else ended), except those that ended elsewhere; until then it is the one still behind.
  */
-export function findPluginObject(app: App, item: Item, kind: string, opts?: { statuses?: string[]; after?: string; updatedAfter?: string; goal?: string[] }): FlowObject | null {
+export async function findPluginObject(app: App, item: Item, kind: string, opts?: { statuses?: string[]; after?: string; updatedAfter?: string; goal?: string[] }): Promise<FlowObject | null> {
   const revised = (r: Row) => !!opts?.statuses?.includes("updated") && !!opts.updatedAfter && !!r.revised_at && r.revised_at > opts.updatedAfter;
-  const { rows, together } = objectsOfKind(app, item.id, kind);
+  const { rows, together } = await objectsOfKind(app, item.id, kind);
   let r: Row | undefined;
   if (!together) r = rows.find((r) => (!opts?.statuses || opts.statuses.includes(r.status)) && (!opts?.after || r.changed_at > opts.after) || revised(r));
   else {
@@ -68,13 +69,13 @@ export function findPluginObject(app: App, item: Item, kind: string, opts?: { st
     r = opts?.statuses ? rows.find(revised) ?? (!behind && (!opts.after || last?.changed_at > opts.after) ? last : undefined) : behind ?? last ?? rows[0];
   }
   if (!r) return null;
-  const v = view(app, r);
+  const v = await view(app, r);
   return { ref: `object:${r.id}`, title: v.title, status: v.status, statusLabel: v.statusLabel, fields: v.fields, link: v.link, done: !v.disabled && v.final, disabled: v.disabled, changedAt: v.changedAt, ...(revised(r) ? { updated: true } : {}) };
 }
-export function objectMaterialBrief(app: App, id: string) {
-  const r = row(app, id);
+export async function objectMaterialBrief(app: App, id: string) {
+  const r = await row(app, id);
   if (!r) return "对象不存在";
-  const v = view(app, r);
+  const v = await view(app, r);
   // What can be done to it now, as the tool an agent would call (the same one as the button).
   const can = v.disabled ? [] : actionsFor(pluginObjectKind(r.kind), r.status).map((a) => `${a.label}（工具 ${a.tool}，${a.arg ?? "key"}=${r.key}）`);
   const fields = v.fields.map((f) => `${f.label} ${f.value}`).join("、");
@@ -85,7 +86,7 @@ export function objectMaterialBrief(app: App, id: string) {
 const locks = new WeakMap<App, Map<string, Promise<unknown>>>();
 function serial<T>(app: App, id: string, fn: () => Promise<T>) {
   let map = locks.get(app); if (!map) locks.set(app, map = new Map());
-  const next = (map.get(id) ?? Promise.resolve()).catch(() => {}).then(fn);
+  const next = (map.get(id) ?? Promise.resolve()).catch(() => {}).then(() => dbAfter(() => fn()));
   map.set(id, next);
   void next.finally(() => { if (map!.get(id) === next) map!.delete(id); }).catch(() => {});
   return next;
@@ -98,7 +99,7 @@ async function wake(app: App, ids: string[]) {
 async function settle(app: App, r: ReadResult, extra: string[] = []) {
   await wake(app, [...r.changedItems, ...extra]);
   if (r.change) {
-    if (!r.change.updated) (await import("../requests/finish.ts")).noteShipped(app, r.id, r.change.to);
+    if (!r.change.updated) await (await import("../requests/finish.ts")).noteShipped(app, r.id, r.change.to);
     await objectRuleEvent(app, r.id, r.change);
     await (await import("../../coding/review/review-sync.ts")).refreshThreads(app, { object: r.id });
   }
@@ -110,12 +111,12 @@ async function settle(app: App, r: ReadResult, extra: string[] = []) {
  */
 async function objectRuleEvent(app: App, id: string, change: Change) {
   try {
-    const r = row(app, id), def = r ? pluginObjectKind(r.kind) : undefined;
+    const r = await row(app, id), def = r ? pluginObjectKind(r.kind) : undefined;
     if (!r || !def) return;
-    const readable = accessibleSpaces(app, OWNER);
+    const readable = await accessibleSpaces(app, OWNER);
     // 自动跟上的第一次读到，不是有新单子进来。
-    const news = change.first ? all<{ item_id: string }>(app.db, "select item_id from item_materials where kind='object' and ref=? and via is null", id).map((x) => x.item_id) : linkedItems(app, id);
-    const linked = news.map((x) => getItem(app, x)), items = linked.filter((i) => !readable || readable.includes(i.spaceId));
+    const news = change.first ? (await all<{ item_id: string }>(app.db, "select item_id from item_materials where kind='object' and ref=? and via is null", id)).map((x) => x.item_id) : await linkedItems(app, id);
+    const linked = await seqMap(news, (x) => getItem(app, x)), items = linked.filter((i) => !readable || readable.includes(i.spaceId));
     const { dispatchOwnRules, dispatchRuleEvent } = await import("../../rules/engine.ts");
     const event = (items: Item[]): Parameters<typeof dispatchRuleEvent>[1] => ({
       key: `object:${id}:${change.updated ? "updated" : change.first ? "new" : change.to}:${change.at}`,
@@ -126,7 +127,7 @@ async function objectRuleEvent(app: App, id: string, change: Change) {
     });
     if (items.length) await dispatchRuleEvent(app, event(items));
     // 每个人自己的规则另按各人看得到的事项裁（rules/members/sight.ts）。
-    if (linked.length) void dispatchOwnRules(app, [event(linked)]);
+    if (linked.length) await dbStart(() => dispatchOwnRules(app, [event(linked)]));
   } catch (e) {
     console.warn(`[omem] 对象状态变化没有交给规则：${(e as Error).message}`);
   }
@@ -134,43 +135,43 @@ async function objectRuleEvent(app: App, id: string, change: Change) {
 
 /** 提醒总按轮询会用的那件事项的事实给：别人临时读一次、另挂到一件上，不会换成凭他那件给的。 */
 async function assessNow(app: App, def: RegisteredObject, key: string) {
-  const reader = readerOf(app, def, key, linkedItems(app, objectId(def.kind, key)).map((id) => getItem(app, id)).filter((i) => !isClosed(i.status)));
+  const reader = await readerOf(app, def, key, (await seqMap(await linkedItems(app, objectId(def.kind, key)), (id) => getItem(app, id))).filter((i) => !isClosed(i.status)));
   if (reader) await assessObject(app, def, key, reader, new Date());
 }
 
 export async function attachObject(app: App, itemId: string, url: string, userId: string, by: "user" | "agent" = "user") {
-  assertObjectItem(app, itemId, userId, true);
+  await assertObjectItem(app, itemId, userId, true);
   if (typeof url !== "string" || !url.trim() || url.length > 4000) throw new HttpError(400, "请给对象的链接");
   for (const def of pluginObjectKinds()) {
     const key = await timed(() => def.match(url.trim()));
     if (!key) continue;
     if (typeof key !== "string" || key.length > 4000) throw new HttpError(400, "对象的键格式不对");
     const result = await serial(app, `${def.kind}:${key}`, async () => {
-      const reader = readerOf(app, def, key, [assertObjectItem(app, itemId, userId, true)]);
+      const reader = await readerOf(app, def, key, [await assertObjectItem(app, itemId, userId, true)]);
       if (!reader) throw new HttpError(409, "带来这件事项的来源已经暂停，现在读不了");
       const r = await readObject(app, def, key, reader, new Date());
-      assertObjectItem(app, itemId, userId, true);
-      const o = row(app, r.id)!;
+      await assertObjectItem(app, itemId, userId, true);
+      const o = (await row(app, r.id))!;
       // 本来是自动跟上的，有人自己挂了就算他挂的。
-      const added = run(app.db, "insert or ignore into item_materials(item_id,kind,ref,label,meta,added_by,created_at) values(?,'object',?,?,'{}',?,?)", itemId, r.id, o.title, by, now()).changes
-        || run(app.db, "update item_materials set via=null,added_by=? where item_id=? and kind='object' and ref=? and via is not null", by, itemId, r.id).changes;
-      if (added) followLinks(app, itemId);
-      if (added) addItemEvent(app, itemId, "updated", `关联${def.label}《${o.title}》 ${o.link}`, by);
+      const added = (await run(app.db, "insert or ignore into item_materials(item_id,kind,ref,label,meta,added_by,created_at) values(?,'object',?,?,'{}',?,?)", itemId, r.id, o.title, by, now())).changes
+        || (await run(app.db, "update item_materials set via=null,added_by=? where item_id=? and kind='object' and ref=? and via is not null", by, itemId, r.id)).changes;
+      if (added) await followLinks(app, itemId);
+      if (added) await addItemEvent(app, itemId, "updated", `关联${def.label}《${o.title}》 ${o.link}`, by);
       await assessNow(app, def, key);
       return r;
     });
     await settle(app, result, [itemId]);
-    return view(app, row(app, result.id)!, userId);
+    return view(app, (await row(app, result.id))!, userId);
   }
   throw new HttpError(400, "没有哪种对象认识这个链接；请先启用对应的插件");
 }
 /** 刚替他建好、已经挂上的单子，用他自己的登录回读一次。读不到记在对象上，以后照常轮询。 */
 export async function readMade(app: App, itemId: string, id: string) {
-  const r = row(app, id)!, def = pluginObjectKind(r.kind);
+  const r = (await row(app, id))!, def = pluginObjectKind(r.kind);
   try {
     if (!def) throw new Error("来源已停用");
     const result = await serial(app, lockOf(r), async () => {
-      const read = await readObject(app, def, r.key, readerOf(app, def, r.key, [getItem(app, itemId)])!, new Date());
+      const read = await readObject(app, def, r.key, (await readerOf(app, def, r.key, [await getItem(app, itemId)]))!, new Date());
       await assessNow(app, def, r.key);
       return read;
     });
@@ -181,12 +182,12 @@ export async function readMade(app: App, itemId: string, id: string) {
     return false;
   }
 }
-export function detachObject(app: App, itemId: string, id: string, userId: string) {
-  assertObjectItem(app, itemId, userId, true);
-  const removed = run(app.db, "delete from item_materials where item_id=? and kind='object' and ref=?", itemId, id).changes > 0;
+export async function detachObject(app: App, itemId: string, id: string, userId: string) {
+  await assertObjectItem(app, itemId, userId, true);
+  const removed = (await run(app.db, "delete from item_materials where item_id=? and kind='object' and ref=?", itemId, id)).changes > 0;
   if (removed) {
-    addItemEvent(app, itemId, "updated", `解除对象关联：${row(app, id)?.title ?? id}`, "user");
-    objectRemoved(app, itemId, id);
+    await addItemEvent(app, itemId, "updated", `解除对象关联：${(await row(app, id))?.title ?? id}`, "user");
+    await objectRemoved(app, itemId, id);
   }
   return { removed };
 }
@@ -197,11 +198,11 @@ export function detachObject(app: App, itemId: string, id: string, userId: strin
  * read failed (kept on the object as its error, the way polling keeps it).
  */
 export async function refreshObject(app: App, id: string, prefer?: string, opts?: { linkedItemOnly?: boolean }): Promise<boolean> {
-  const r = row(app, id), def = r ? pluginObjectKind(r.kind) : undefined;
+  const r = await row(app, id), def = r ? pluginObjectKind(r.kind) : undefined;
   if (!r || !def) return false;
-  const items = linkedItems(app, id).map((x) => getItem(app, x)).filter((i) => !isClosed(i.status));
+  const items = (await seqMap(await linkedItems(app, id), (x) => getItem(app, x))).filter((i) => !isClosed(i.status));
   const asked = items.filter((i) => i.id === prefer);
-  const reader = readerOf(app, def, r.key, asked) ?? (opts?.linkedItemOnly ? null : readerOf(app, def, r.key, items));
+  const reader = await readerOf(app, def, r.key, asked) ?? (opts?.linkedItemOnly ? null : await readerOf(app, def, r.key, items));
   if (!reader) return false;
   try {
     const result = await serial(app, `${r.kind}:${r.key}`, async () => {
@@ -223,10 +224,10 @@ export async function refreshObject(app: App, id: string, prefer?: string, opts?
  * A callback said this object changed (plugins/hooks.ts): read it now, if omem follows it (a row an
  * open item links to). False when it is unknown or there is no item to read it as.
  */
-export const objectKnown = (app: App, kind: string, key: string) => !!row(app, objectId(kind, key));
+export const objectKnown = async (app: App, kind: string, key: string) => !!await row(app, objectId(kind, key));
 export async function refreshObjectByKey(app: App, kind: string, key: string) {
   const id = objectId(kind, key);
-  return !!row(app, id) && refreshObject(app, id);
+  return !!await row(app, id) && refreshObject(app, id);
 }
 
 /**
@@ -254,7 +255,7 @@ async function readJobs(app: App, jobs: Job[], at: Date) {
   for (const list of batches.values()) for (let n = 0; n < list.length; n += BATCH) {
     const { def, reader, row: r } = list[n];
     // 一批读的登录是同一个，各自为哪件事项读不一样。
-    const assess = (j: Job) => asked.push(assessObject(app, def, j.row.key, j.reader, at).catch((e) => console.warn(`[omem] ${def.label}的提醒没有问成`, e)));
+    const assess = (j: Job) => asked.push(dbTurn(() => assessObject(app, def, j.row.key, j.reader, at)).catch((e) => console.warn(`[omem] ${def.label}的提醒没有问成`, e)));
     try {
       if (def.readMany) {
         const rows = list.slice(n, n + BATCH).map((j) => j.row);
@@ -265,7 +266,7 @@ async function readJobs(app: App, jobs: Job[], at: Date) {
         continue;
       }
       const result = await serial(app, lockOf(r), async () => {
-        const fresh = row(app, r.id);
+        const fresh = await row(app, r.id);
         return fresh && pluginObjectKind(r.kind) === def && due(def, fresh, at) ? readObject(app, def, r.key, reader, at) : null;
       });
       if (result) assess(list[n]), await settle(app, result);
@@ -278,14 +279,14 @@ const polling = new WeakMap<App, Promise<void>>();
 /** 读一遍到期的；`used` 是这一轮各空间已经读了几个。返回读没读。 */
 async function pollDue(app: App, at: Date, used: Map<string, number>) {
   const since = new Date(at.getTime() - AFTER_CLOSED_MS).toISOString();
-  const candidates = all<Row & { placed: number }>(app.db, `select o.*,exists(select 1 from item_materials p where p.kind='object' and p.ref=o.id and p.via is null) placed from flow_objects o where exists(select 1 from item_materials m join items i on i.id=m.item_id
+  const candidates = await all<Row & { placed: number }>(app.db, `select o.*,exists(select 1 from item_materials p where p.kind='object' and p.ref=o.id and p.via is null) placed from flow_objects o where exists(select 1 from item_materials m join items i on i.id=m.item_id
     where m.kind='object' and m.ref=o.id and (i.status not in ('done','cancelled','expired') or i.closed_at>coalesce(o.read_at,'') and i.closed_at>?)) order by coalesce(o.checked_at,''),o.id`, since);
   const spaces = new Map<string, { placed: Job[]; linked: Job[] }>();
   for (const { placed, ...r } of candidates) {
     const def = pluginObjectKind(r.kind);
-    if (!due(def, r, at) || retry(app, r.id).next > at.getTime()) continue;
-    const items = linkedItems(app, r.id).map((id) => getItem(app, id)).filter((i) => !isClosed(i.status) || !!i.closedAt && i.closedAt > since);
-    const reader = readerOf(app, def, r.key, items);
+    if (!due(def, r, at) || (await retry(app, r.id)).next > at.getTime()) continue;
+    const items = (await seqMap(await linkedItems(app, r.id), (id) => getItem(app, id))).filter((i) => !isClosed(i.status) || !!i.closedAt && i.closedAt > since);
+    const reader = await readerOf(app, def, r.key, items);
     if (!reader) continue;
     const jobs = spaces.get(reader.spaceId) ?? { placed: [], linked: [] };
     spaces.set(reader.spaceId, jobs);
@@ -297,7 +298,7 @@ async function pollDue(app: App, at: Date, used: Map<string, number>) {
     used.set(space, PER_SPACE - left + jobs.length);
     return jobs;
   });
-  await Promise.all(rounds.map((jobs) => readJobs(app, jobs, at)));
+  await Promise.all(rounds.map((jobs) => dbTurn(() => readJobs(app, jobs, at))));
   return rounds.some((jobs) => jobs.length);
 }
 /**
@@ -306,10 +307,10 @@ async function pollDue(app: App, at: Date, used: Map<string, number>) {
  */
 export function pollObjects(app: App, at = new Date()): Promise<void> {
   const active = polling.get(app); if (active) return active;
-  const p = (async () => {
+  const p = dbTurn(async () => {
     const used = new Map<string, number>();
     for (let n = 0; n <= LINK_LEVELS; n++) if (!await pollDue(app, at, used)) break;
-  })().finally(() => { if (polling.get(app) === p) polling.delete(app); });
+  }).finally(() => { if (polling.get(app) === p) polling.delete(app); });
   polling.set(app, p);
   return p;
 }

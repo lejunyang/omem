@@ -1,3 +1,4 @@
+import { seqMap } from "../../../../src/core/seq.ts";
 import { describe, expect, it, vi } from "vitest";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -60,14 +61,14 @@ it("排序只使用外层、完整且无并列的键；只回放 SELECT 与只�
   expect(readQuery("with t as(select 1) select * from t")).toBe(true);
   expect(readQuery("with t as(delete from things returning *) select * from t")).toBe(false);
 });
-it("本表同步触发器保留数据，跨表派生表和依赖视图跳过",()=>{
+it("本表同步触发器保留数据，跨表派生表和依赖视图跳过",async ()=>{
   const db=openSqliteFile(":memory:");
   try {
-    exec(db,`create table base(id integer);create table derived(id integer);
+    await exec(db,`create table base(id integer);create table derived(id integer);
       create trigger sync_base after insert on base begin update base set id=new.id where rowid=new.rowid;end;
       create trigger fill_derived after insert on base begin insert into derived values(new.id);end;
       create view derived_view as select * from derived;`);
-    expect([...derivedTables(inspectSchema(db))].sort()).toEqual(["derived","derived_view"]);
+    expect([...derivedTables(await inspectSchema(db))].sort()).toEqual(["derived","derived_view"]);
   }finally{db.close();}
 });
 it("JSON 投影识别显式别名，保留引号与大小写，联合/标量提取保守处理",()=>{
@@ -80,11 +81,11 @@ it("自建表读收到 42P01 时列范围外并保留表名，CTE 和普通执�
   const dir=mkdtempSync(join(tmpdir(),"omem-diff-scope-")),snapshot=join(dir,"snapshot.sqlite");
   const db=openSqliteFile(snapshot);
   try {
-    exec(db,"create table things(id integer primary key);insert into things values(1)");
-    const schema=inspectSchema(db);
-    exec(db,"create table tmp_adhoc(id integer primary key);insert into tmp_adhoc values(1)");
+    await exec(db,"create table things(id integer primary key);insert into things values(1)");
+    const schema=await inspectSchema(db);
+    await exec(db,"create table tmp_adhoc(id integer primary key);insert into tmp_adhoc values(1)");
     const queries=["select id from tmp_adhoc order by id","with tmp_adhoc as (select id from things) select t.id from tmp_adhoc t","select id from things"];
-    const calls:SqlInvocation[]=queries.map(sql=>({kind:"call",sql,entry:"all",method:"all",params:[],database:"fixture",frames:[],result:summarizeRows(all(db,sql))}));
+    const calls:SqlInvocation[]=await seqMap(queries, async sql=>({kind:"call",sql,entry:"all",method:"all",params:[],database:"fixture",frames:[],result:summarizeRows(await all(db,sql))}));
     db.close();
     const pg:PgInstance={dir,pid:0,connection:{host:dir,user:"postgres",database:"postgres"},useSchema:()=>"public",prepare:async()=>new Map(),psql:vi.fn(async sql=>{
       if(!sql.includes("OMEM_DIFF_BEGIN_"))return {stdout:"",stderr:""};
@@ -103,9 +104,9 @@ it("快照缺基线表时保留 SQLite 原始导入错误，整份快照的读�
   const dir=mkdtempSync(join(tmpdir(),"omem-diff-scope-")),snapshot=join(dir,"snapshot.sqlite");
   const db=openSqliteFile(snapshot);
   try {
-    exec(db,"create table things(id integer primary key);create table fixture_required(id integer primary key)");
-    const schema=inspectSchema(db);
-    exec(db,"drop table fixture_required");
+    await exec(db,"create table things(id integer primary key);create table fixture_required(id integer primary key)");
+    const schema=await inspectSchema(db);
+    await exec(db,"drop table fixture_required");
     db.close();
     const pg:PgInstance={dir,pid:0,connection:{host:dir,user:"postgres",database:"postgres"},useSchema:()=>"public",prepare:async()=>new Map(),psql:vi.fn(async()=>({stdout:"",stderr:""}))};
     const calls:SqlInvocation[]=["select id from things","select count(*) n from things"].map(sql=>({kind:"call",sql,entry:"all",method:"all",params:[],database:"fixture",frames:[],result:summarizeRows([])}));
@@ -119,8 +120,8 @@ it("多行导入错误在报告中保持单行，路径脱敏且表格分隔符�
   const dir=mkdtempSync(join(tmpdir(),"omem-diff-report-")),snapshot=join(dir,"snapshot.sqlite");
   const db=openSqliteFile(snapshot);
   try {
-    exec(db,"create table things(id integer primary key);insert into things values(1)");
-    const schema=inspectSchema(db);
+    await exec(db,"create table things(id integer primary key);insert into things values(1)");
+    const schema=await inspectSchema(db);
     db.close();
     const batchPath=join(dir,"batch-0.sql").replaceAll("\\","/");
     const error=`psql 退出 3：psql:${batchPath}:1: ERROR: invalid input syntax | integer\r\nCONTEXT: COPY things, line 1\nDETAIL: invalid value\rHINT: check input`;
@@ -148,10 +149,10 @@ describe.skipIf(!tools || process.getuid?.()===0)("实际 PostgreSQL 导入与�
   it("CSV 导入带 rowid，序列对齐，字面量实际绑定，坏语句不吞后续结果",async()=>{
     const dir=mkdtempSync(join(tmpdir(),"omem-diff-test-"));const db=openSqliteFile(":memory:");
     try {
-      exec(db,"create table things(id integer primary key, text text, data blob, n real)");
-      const value='a"b\n\r\\N';run(db,"insert into things values(?,?,?,?)",4,value,Buffer.from([0,255]),1.5);
-      run(db,"insert into things values(?,?,?,?)",5,"",null,null);
-      const schema=inspectSchema(db);
+      await exec(db,"create table things(id integer primary key, text text, data blob, n real)");
+      const value='a"b\n\r\\N';await run(db,"insert into things values(?,?,?,?)",4,value,Buffer.from([0,255]),1.5);
+      await run(db,"insert into things values(?,?,?,?)",5,"",null,null);
+      const schema=await inspectSchema(db);
       await withPostgres(tools!,async pg=>{
         await pg.psql(readFileSync(resolve("src/kernel/db/sql-dialect/compat.sql"),"utf8"),true);
         await installSchema(pg,schema.objects);

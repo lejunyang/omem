@@ -1,3 +1,4 @@
+import { dbTurn } from "../../../core/db.ts";
 import { scheduleIngest } from "../../../kernel/agent/jobs.ts";
 import type { App } from "../../../core/app.ts";
 import { materialIntake } from "../../../kernel/identity/capture/arriving.ts";
@@ -61,8 +62,8 @@ export async function startOneBot(app: App) {
       else if (kind === "private") call("send_private_msg", { user_id: Number(id), message: text });
       return null;
     },
-    direct: (userId) => {
-      const id = userId === "owner" ? cfg.ownerUserId : identitiesOf(app, userId).find((i) => i.channel === "onebot")?.external_id;
+    direct: async (userId) => {
+      const id = userId === "owner" ? cfg.ownerUserId : (await identitiesOf(app, userId)).find((i) => i.channel === "onebot")?.external_id;
       return id ? { channel: "onebot", chatId: `private:${id}`, kind: "p2p" } : null;
     },
     stop: () => {
@@ -86,10 +87,10 @@ export async function startOneBot(app: App) {
       // Left out by a plugin, or one that has to look does not answer: the message is not here to read again, so it is not kept.
       const r = await materialIntake().bringLine(app, { spaceId, uri, title: `${cfg.name} 群 ${e.group_id}` }, { id: String(e.message_id ?? e.time ?? Date.now()), sender: String(e.sender?.card || e.sender?.nickname || e.user_id), at, text })
         .catch((x) => { if (x instanceof LeftOut || x instanceof MaterialHeld) return null; throw x; });
-      if (r) scheduleIngest(app, spaceId, [r.id], "", { origin: `${cfg.name} 群新消息` });
+      if (r) await scheduleIngest(app, spaceId, [r.id], "", { origin: `${cfg.name} 群新消息` });
       const mentionsBot = Array.isArray(e.message) && e.message.some((s) => s.type === "at" && String(s.data.qq) === String(e.self_id));
       if (mentionsBot) {
-        const lines = sourceText(app, r?.id ?? findSourceByUri(app, spaceId, uri)?.id ?? "").split("\n").filter(Boolean);
+        const lines = (await sourceText(app, r?.id ?? (await findSourceByUri(app, spaceId, uri))?.id ?? "")).split("\n").filter(Boolean);
         if (r) lines.pop();
         await receiveMessage(app, inst, {
           address: { channel: "onebot", chatId: `group:${e.group_id}`, kind: "group" },
@@ -106,7 +107,7 @@ export async function startOneBot(app: App) {
       const address: ChatAddress = { channel: "onebot", chatId: `private:${senderId}`, kind: "p2p" };
       // OneBot asks even registered members to bind an owner before accepting private messages.
       if (!cfg.ownerUserId) return sendTo(app, address, inst.unboundHint!(senderId));
-      const owner = senderId === cfg.ownerUserId || identitiesOf(app, "owner").some((i) => i.channel === "onebot" && i.external_id === senderId);
+      const owner = senderId === cfg.ownerUserId || (await identitiesOf(app, "owner")).some((i) => i.channel === "onebot" && i.external_id === senderId);
       await receiveMessage(app, inst, { address, senderId, addressed: true, text, spaceId: owner ? cfg.defaultSpace : undefined });
     }
   };
@@ -117,7 +118,7 @@ export async function startOneBot(app: App) {
     ws.onmessage = (m) => {
       try {
         const e = JSON.parse(String(m.data)) as MessageEvent;
-        handle(e).catch((err) => console.warn("[omem] OneBot 消息处理失败", err));
+        dbTurn(() => handle(e)).catch((err) => console.warn("[omem] OneBot 消息处理失败", err));
       } catch {}
     };
     ws.onclose = () => { if (!stopped) reconnect = setTimeout(connect, 10_000); };

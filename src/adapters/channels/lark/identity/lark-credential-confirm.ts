@@ -35,7 +35,7 @@ export async function holderChat(app: App, holder: string, thread: Thread) {
   const chatId = thread.key?.split("#")[0];
   if (!chatId) return;
   const bot = botOfChannel(thread.channel);
-  const mainId = holder === OWNER ? larkOwnerOpenId(app, "main") : larkOpenIdOf(app, holder);
+  const mainId = holder === OWNER ? larkOwnerOpenId(app, "main") : await larkOpenIdOf(app, holder);
   const mainPerson = () => mainId ? learnBotPerson(app, larkClientFor("main"), mainId) : null;
   const target = bot === "main" ? mainId : holder === OWNER ? larkOwnerOpenId(app, bot) : (await mainPerson())?.userId;
   if (!target) return;
@@ -53,7 +53,7 @@ export const credentialChatOf = (thread: Thread | null) =>
 export async function remindHolderInGroup(app: App, ask: Ask, thread: Thread, _runId: string) {
   const where = await holderChat(app, ask.userId, thread);
   if (!where || !await inChat(where.bot, where.chatId, where.target, where.type)) return;
-  if (getAsk(app, ask.id).status === "pending") await postEphemeralAsk(app, ask, where.chatId, where.bot, where.target);
+  if ((await getAsk(app, ask.id)).status === "pending") await postEphemeralAsk(app, ask, where.chatId, where.bot, where.target);
 }
 
 /**
@@ -62,30 +62,30 @@ export async function remindHolderInGroup(app: App, ask: Ask, thread: Thread, _r
  * `credentials.confirm.inviteAsOwner`, the owner's identity adds them (the holder asked for it by pressing).
  */
 export async function joinCredentialChat(app: App, askId: string, by: string | null | undefined): Promise<string> {
-  const row = one<{ user_id: string; context: string | null; status: string }>(app.db, "select user_id,context,status from asks where id=?", askId);
+  const row = await one<{ user_id: string; context: string | null; status: string }>(app.db, "select user_id,context,status from asks where id=?", askId);
   const context = row ? JSON.parse(row.context ?? "{}") as { handler?: string; chatThread?: string; fromRun?: string } : {};
   if (!row || context.handler !== "credential-confirm" || !context.chatThread) throw new HttpError(404, "这张卡没有可进的群");
   if (by !== row.user_id) throw new HttpError(403, "只有被问到的人能用这个按钮");
   if (row.status !== "pending") throw new HttpError(409, "这次确认已结束");
-  const thread = findThread(app, context.chatThread);
+  const thread = await findThread(app, context.chatThread);
   const where = thread && await holderChat(app, row.user_id, thread);
   if (!where) throw new HttpError(404, "找不到提问的群");
   if (await inChat(where.bot, where.chatId, where.target, where.type)) return "你已经在这个群里";
   const runId = context.fromRun ?? null, holder = row.user_id;
-  const record = (by: "bot" | "owner", result: string) => {
-    audit(app, holder, "credentials.confirm.join", where.chatId, { askId, runId, holder, by, result });
-    if (runId) addRunEvent(app, runId, "status", { text: `${userName(app, holder)}点了进入群聊：${result}`, askId });
+  const record = async (by: "bot" | "owner", result: string) => {
+    await audit(app, holder, "credentials.confirm.join", where.chatId, { askId, runId, holder, by, result });
+    if (runId) await addRunEvent(app, runId, "status", { text: `${await userName(app, holder)}点了进入群聊：${result}`, askId });
   };
   let why: string;
   try {
     const r = await larkClientFor(where.bot).im.chatMembers.create({ path: { chat_id: where.chatId },
       params: { member_id_type: where.type, succeed_type: 1 }, data: { id_list: [where.target] } });
-    if (r.data?.pending_approval_id_list?.includes(where.target)) { record("bot", "等待群管理员批准"); return "已申请，等群管理员批准"; }
-    if (!r.code && r.data && !r.data.invalid_id_list?.length && !r.data.not_existed_id_list?.length) { record("bot", "已加入"); return "已把你拉进群"; }
+    if (r.data?.pending_approval_id_list?.includes(where.target)) { await record("bot", "等待群管理员批准"); return "已申请，等群管理员批准"; }
+    if (!r.code && r.data && !r.data.invalid_id_list?.length && !r.data.not_existed_id_list?.length) { await record("bot", "已加入"); return "已把你拉进群"; }
     why = `飞书拒绝了（${r.code || "成员不可用"}）`;
   } catch (error) { why = botAddFailure(error); }
   if (!app.config.credentials.confirm.inviteAsOwner) {
-    record("bot", why);
+    await record("bot", why);
     throw new HttpError(502, `没能拉你进群：${why}`);
   }
   const person = await where.mainPerson();
@@ -97,10 +97,10 @@ export async function joinCredentialChat(app: App, askId: string, by: string | n
     if (added.pending.length) result = "等待群管理员批准";
     else if (!added.invalid.length && !added.notExisted.length) result = "已加入";
   } finally {
-    record("owner", result);
-    audit(app, OWNER, "credentials.confirm.invite", where.chatId, { askId, runId, holder, result });
-    notify(app, { userId: OWNER, title: "凭据确认使用了你的身份邀请持有人",
-      body: `${userName(app, holder)} 点了进入群聊 · ${thread!.title || "来源群"}（${where.chatId}） · ${result}。机器人拉不进：${why}。确认编号 ${askId}。`, link: runId ? `#/runs/${runId}` : "#/runs" });
+    await record("owner", result);
+    await audit(app, OWNER, "credentials.confirm.invite", where.chatId, { askId, runId, holder, result });
+    await notify(app, { userId: OWNER, title: "凭据确认使用了你的身份邀请持有人",
+      body: `${await userName(app, holder)} 点了进入群聊 · ${thread!.title || "来源群"}（${where.chatId}） · ${result}。机器人拉不进：${why}。确认编号 ${askId}。`, link: runId ? `#/runs/${runId}` : "#/runs" });
   }
   if (result === "已加入") return "已把你拉进群";
   if (result === "等待群管理员批准") return "已申请，等群管理员批准";

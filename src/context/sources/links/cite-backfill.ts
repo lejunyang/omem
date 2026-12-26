@@ -1,6 +1,7 @@
+import { seqFlatMap, seqMap } from "../../../core/seq.ts";
 import { existsSync } from "node:fs";
 import type { App } from "../../../core/app.ts";
-import { all, iterate, one, run, withinTx } from "../../../core/db.ts";
+import { all, iterate, one, run, withinTx, dbTurn } from "../../../core/db.ts";
 import { git } from "../../../core/git.ts";
 import { json, now } from "../../../core/util.ts";
 import { addRepairedAnchor, backfillHolder, holderClass, type AsOf, type Backfilled, type CiteState } from "./cite-anchors.ts";
@@ -73,15 +74,15 @@ function coveredOf(st: BackfillState): Kind[] {
   return st.status === "done" ? [...FIRST_KINDS] : KINDS.slice(0, Math.min(st.kind, FIRST_KINDS.length));
 }
 
-export function citeBackfillState(app: App): BackfillState | null {
-  return json<BackfillState | null>(one<{ value: string }>(app.db, "select value from kv where key = ?", KEY)?.value, null);
+export async function citeBackfillState(app: App): Promise<BackfillState | null> {
+  return json<BackfillState | null>((await one<{ value: string }>(app.db, "select value from kv where key = ?", KEY))?.value, null);
 }
 
-function save(app: App, st: BackfillState) {
+async function save(app: App, st: BackfillState) {
   st.updatedAt = now();
   const value = JSON.stringify(st);
-  withinTx(app.db, () => {
-    if (!Number(run(app.db, "update kv set value = ? where key = ?", value, KEY).changes)) run(app.db, "insert into kv(key, value) values(?, ?)", KEY, value);
+  await withinTx(app.db, async () => {
+    if (!Number((await run(app.db, "update kv set value = ? where key = ?", value, KEY)).changes)) await run(app.db, "insert into kv(key, value) values(?, ?)", KEY, value);
   });
 }
 
@@ -95,19 +96,19 @@ type Row = {
   runs?: string[];
 };
 
-function children(app: App, ids: (string | null | undefined)[]) {
+async function children(app: App, ids: (string | null | undefined)[]) {
   const roots = [...new Set(ids.filter((x): x is string => !!x))];
-  return [...new Set([...roots, ...roots.flatMap((id) => all<{ id: string }>(app.db, "select id from runs where parent_id = ? order by created_at", id).map((r) => r.id))])];
+  return [...new Set([...roots, ...await seqFlatMap(roots, async (id) => (await all<{ id: string }>(app.db, "select id from runs where parent_id = ? order by created_at", id)).map((r) => r.id))])];
 }
 
-function nextRows(app: App, kind: Kind, after: string | null): Row[] {
+async function nextRows(app: App, kind: Kind, after: string | null): Promise<Row[]> {
   switch (kind) {
     case "finding":
-      return all<{ id: number; sync_key: string; reviewed_head: string | null; file_path: string | null; code_run_id: string; created_at: string; input: string | null; space_id: string | null }>(app.db,
+      return (await all<{ id: number; sync_key: string; reviewed_head: string | null; file_path: string | null; code_run_id: string; created_at: string; input: string | null; space_id: string | null }>(app.db,
         `select f.id, f.sync_key, f.reviewed_head, f.file_path, v.code_run_id, v.created_at, r.input, r.space_id
            from review_findings f join reviews v on v.id = f.review_id left join runs r on r.id = v.code_run_id
           where f.id > ? and f.sync_key <> '' and (f.detail like '%src:%' or f.evidence like '%src:%' or f.title like '%src:%' or f.suggestion like '%src:%')
-          order by f.id limit ?`, Number(after ?? 0), BATCH)
+          order by f.id limit ?`, Number(after ?? 0), BATCH))
         .map((r) => ({
           key: String(r.id), holder: `finding:${r.sync_key}`, at: r.created_at, head: r.reviewed_head, file: r.file_path, codeRun: r.code_run_id,
           repos: json<{ repos?: string[] }>(r.input, {}).repos ?? (r.space_id ? [r.space_id] : []),
@@ -115,36 +116,35 @@ function nextRows(app: App, kind: Kind, after: string | null): Row[] {
     case "design": {
       const at = after?.lastIndexOf("@") ?? -1;
       const id = at > 0 ? after!.slice(0, at) : "", rev = at > 0 ? Number(after!.slice(at + 1)) : -1;
-      return all<{ design_id: string; revision: number; run_id: string | null; at: string; design_run: string | null }>(app.db,
+      return (await all<{ design_id: string; revision: number; run_id: string | null; at: string; design_run: string | null }>(app.db,
         `select v.design_id, v.revision, v.run_id, v.at, d.run_id as design_run from design_revisions v left join designs d on d.id = v.design_id
           where (v.design_id > ? or (v.design_id = ? and v.revision > ?)) and v.body like '%src:%'
-          order by v.design_id, v.revision limit ?`, id, id, rev, BATCH)
+          order by v.design_id, v.revision limit ?`, id, id, rev, BATCH))
         .map((r) => ({ key: `${r.design_id}@${r.revision}`, holder: `design:${r.design_id}@${r.revision}`, at: r.at, runs: [r.run_id, r.design_run].filter((x): x is string => !!x) }));
     }
     case "mem":
-      return all<{ id: string; created_at: string }>(app.db, `select id, created_at from memories where id > ? and status = 'active' and (content like '%src:%' or source_refs like '%src:%') order by id limit ?`, after ?? "", BATCH)
+      return (await all<{ id: string; created_at: string }>(app.db, `select id, created_at from memories where id > ? and status = 'active' and (content like '%src:%' or source_refs like '%src:%') order by id limit ?`, after ?? "", BATCH))
         .map((r) => ({ key: r.id, holder: `mem:${r.id}`, at: r.created_at }));
     case "pf":
-      return all<{ id: string; created_at: string }>(app.db, `select id, created_at from profile_facts where id > ? and superseded_at is null and retracted = 0 and (text like '%src:%' or refs like '%src:%') order by id limit ?`, after ?? "", BATCH)
+      return (await all<{ id: string; created_at: string }>(app.db, `select id, created_at from profile_facts where id > ? and superseded_at is null and retracted = 0 and (text like '%src:%' or refs like '%src:%') order by id limit ?`, after ?? "", BATCH))
         .map((r) => ({ key: r.id, holder: `pf:${r.id}`, at: r.created_at }));
     case "sf":
-      return all<{ id: string; created_at: string; run_id: string | null }>(app.db, `select id, created_at, run_id from source_findings where id > ? and (summary like '%src:%' or refs like '%src:%') order by id limit ?`, after ?? "", BATCH)
+      return (await all<{ id: string; created_at: string; run_id: string | null }>(app.db, `select id, created_at, run_id from source_findings where id > ? and (summary like '%src:%' or refs like '%src:%') order by id limit ?`, after ?? "", BATCH))
         .map((r) => ({ key: r.id, holder: `sf:${r.id}`, at: r.created_at }));
     case "page":
-      return all<{ id: string; updated_at: string }>(app.db, `select id, updated_at from pages where id > ? and body like '%src:%' order by id limit ?`, after ?? "", BATCH)
+      return (await all<{ id: string; updated_at: string }>(app.db, `select id, updated_at from pages where id > ? and body like '%src:%' order by id limit ?`, after ?? "", BATCH))
         .map((r) => ({ key: r.id, holder: `page:${r.id}`, at: r.updated_at }));
     case "msg":
       // Answers: the run that wrote one (and its children, as with a delegation's reviewers) read what it cited.
-      return all<{ id: string; created_at: string; run_id: string | null }>(app.db, `select id, created_at, run_id from messages where id > ? and role = 'assistant' and text like '%src:%' order by id limit ?`, after ?? "", BATCH)
+      return (await all<{ id: string; created_at: string; run_id: string | null }>(app.db, `select id, created_at, run_id from messages where id > ? and role = 'assistant' and text like '%src:%' order by id limit ?`, after ?? "", BATCH))
         .map((r) => ({ key: r.id, holder: `msg:${r.id}`, at: r.created_at, runs: r.run_id ? [r.run_id] : [] }));
     case "item-event":
       // Timeline entries: the run that wrote one when it was recorded, else the item's runs up to then (the latest few).
-      return all<{ id: number; sync_key: string; at: string; run_id: string | null; item_id: string }>(app.db,
-        `select id, sync_key, at, run_id, item_id from item_events where id > ? and sync_key <> '' and (text like '%src:%' or source_refs like '%src:%') order by id limit ?`, Number(after ?? 0), BATCH)
-        .map((r) => ({
+      return seqMap(await all<{ id: number; sync_key: string; at: string; run_id: string | null; item_id: string }>(app.db,
+        `select id, sync_key, at, run_id, item_id from item_events where id > ? and sync_key <> '' and (text like '%src:%' or source_refs like '%src:%') order by id limit ?`, Number(after ?? 0), BATCH), async (r) => ({
           key: String(r.id), holder: `item-event:${r.sync_key}`, at: r.at,
-          runs: r.run_id ? [r.run_id] : all<{ run_id: string }>(app.db,
-            "select s.run_id from run_scope s join runs r on r.id = s.run_id where s.kind = 'item' and s.key = ? and r.created_at <= ? order by r.created_at desc limit 5", r.item_id, r.at).map((x) => x.run_id),
+          runs: r.run_id ? [r.run_id] : (await all<{ run_id: string }>(app.db,
+            "select s.run_id from run_scope s join runs r on r.id = s.run_id where s.kind = 'item' and s.key = ? and r.created_at <= ? order by r.created_at desc limit 5", r.item_id, r.at)).map((x) => x.run_id),
         }));
   }
 }
@@ -228,14 +228,14 @@ const asOfTime = (at: string): AsOf => (code) => {
 
 type Repo = { id: string; root: string | null; tip: string | null };
 
-function repos(app: App): Repo[] {
-  return all<{ id: string; root_path: string; settings: string }>(app.db, "select id, root_path, settings from spaces where root_path is not null")
+async function repos(app: App): Promise<Repo[]> {
+  return (await all<{ id: string; root_path: string; settings: string }>(app.db, "select id, root_path, settings from spaces where root_path is not null"))
     .map((s) => ({ id: s.id, root: s.root_path, tip: json<{ codeIndexState?: { commit?: string | null } }>(s.settings, {}).codeIndexState?.commit ?? null }));
 }
 
 /** The repository a space is (or was) over: a repository itself, an index's `settings.repo`, else read from its id (`wt-<run>-<repo>`, `br-<repo>-<branch>-<hash>`). */
-function repoOf(app: App, all_: Repo[], space: string): { repo: Repo; run: string | null } | null {
-  const row = one<{ kind: string; root_path: string | null; settings: string }>(app.db, "select kind, root_path, settings from spaces where id = ?", space);
+async function repoOf(app: App, all_: Repo[], space: string): Promise<{ repo: Repo; run: string | null } | null> {
+  const row = await one<{ kind: string; root_path: string | null; settings: string }>(app.db, "select kind, root_path, settings from spaces where id = ?", space);
   const byId = (id: string | undefined) => all_.find((r) => r.id === id);
   if (row?.root_path) return byId(space) ? { repo: byId(space)!, run: null } : null;
   if (row?.kind === "worktree") {
@@ -266,11 +266,11 @@ function strings(v: unknown, out: string[] = [], depth = 0): string[] {
 }
 
 /** Where the runs' tool results said each source was (read_source's heading, search hits). */
-function locatedByRun(app: App, runId: string): Map<string, Located> {
+async function locatedByRun(app: App, runId: string): Promise<Map<string, Located>> {
   const hit = cache.runs.get(runId);
   if (hit) return hit;
   const m = new Map<string, Located>();
-  for (const e of iterate<{ data: string }>(app.db, "select data from run_events where run_id = ? and type = 'tool' and data like '%材料 %'", runId)) {
+  for await (const e of iterate<{ data: string }>(app.db, "select data from run_events where run_id = ? and type = 'tool' and data like '%材料 %'", runId)) {
     let d: unknown;
     try { d = JSON.parse(e.data); } catch { continue; }
     for (const s of strings(d)) {
@@ -290,17 +290,17 @@ function locatedByRun(app: App, runId: string): Map<string, Located> {
 
 type Repair = { ok: true; via: string } | { ok: false; reason: string };
 
-function repair(app: App, ctx: { repos: Repo[] }, kind: Kind, row: Row, c: Backfilled, deadIds: number): Repair {
+async function repair(app: App, ctx: { repos: Repo[] }, kind: Kind, row: Row, c: Backfilled, deadIds: number): Promise<Repair> {
   const short = (s: string) => s.slice(0, 9);
   // Where the file was: the tombstone, what the runs printed, or the finding's own file.
   let where = "", loc: Located | null = null;
-  const tomb = one<{ space_id: string; uri: string }>(app.db, "select space_id, uri from sources where id = ?", c.sourceId);
+  const tomb = await one<{ space_id: string; uri: string }>(app.db, "select space_id, uri from sources where id = ?", c.sourceId);
   if (tomb) where = "墓碑", loc = { space: tomb.space_id, uri: tomb.uri, commit: null };
-  if (!loc) for (const r of children(app, [...(row.runs ?? []), row.codeRun])) {
-    const l = locatedByRun(app, r).get(c.sourceId);
+  if (!loc) for (const r of await children(app, [...(row.runs ?? []), row.codeRun])) {
+    const l = (await locatedByRun(app, r)).get(c.sourceId);
     if (l) { where = "运行记录", loc = l; break; }
   }
-  let repo: { repo: Repo; run: string | null } | null = loc ? repoOf(app, ctx.repos, loc.space) : null;
+  let repo: { repo: Repo; run: string | null } | null = loc ? await repoOf(app, ctx.repos, loc.space) : null;
   if (loc && !repo) return { ok: false, reason: where === "墓碑" ? `材料已删除，它所在的空间 ${loc.space} 不是仓库，内容取不回` : `认不出空间 ${loc.space} 是哪个仓库的` };
   const findingRepo = kind === "finding" ? (row.repos!.length === 1 ? row.repos![0] : row.repos!.find((r) => row.file?.startsWith(`${r}/`))) : undefined;
   if (!loc && kind === "finding" && row.file && deadIds === 1 && findingRepo) {
@@ -319,7 +319,7 @@ function repair(app: App, ctx: { repos: Repo[] }, kind: Kind, row: Row, c: Backf
   const tries: [string, string | null | undefined][] = [["分支索引的提交", loc.commit]];
   if (kind === "finding" && (!findingRepo || findingRepo === repo.repo.id)) tries.push(["reviewed_head", row.head]);
   for (const id of new Set([repo.run, row.codeRun].filter((x): x is string => !!x))) {
-    const out = json<{ reviewHeads?: Record<string, string>; lookReviewHeads?: Record<string, string> }>(one<{ output: string }>(app.db, "select output from runs where id = ?", id)?.output, {});
+    const out = json<{ reviewHeads?: Record<string, string>; lookReviewHeads?: Record<string, string> }>((await one<{ output: string }>(app.db, "select output from runs where id = ?", id))?.output, {});
     tries.push(["交办评审时的提交", out.reviewHeads?.[repo.repo.id]], ["交办评审时的提交", out.lookReviewHeads?.[repo.repo.id]]);
   }
   // The repository's own history only holds its own files (an index's copy differed from it).
@@ -335,15 +335,15 @@ function repair(app: App, ctx: { repos: Repo[] }, kind: Kind, row: Row, c: Backf
     const text = fileAt(root, commit, loc.uri);
     if (text === null) { reason = `提交 ${short(commit)} 里没有 ${loc.uri}`; continue; }
     if (c.b > text.replace(/\r\n?/g, "\n").split("\n").length) { reason = `提交 ${short(commit)} 里的 ${loc.uri} 不到第 ${c.b} 行`; continue; }
-    if (addRepairedAnchor(app, row.holder, c.sourceId, c.a, c.b, { space: repo.repo.id, root, commit, path: loc.uri, text })) return { ok: true, via: `${where}+${how}` };
+    if (await addRepairedAnchor(app, row.holder, c.sourceId, c.a, c.b, { space: repo.repo.id, root, commit, path: loc.uri, text })) return { ok: true, via: `${where}+${how}` };
   }
   return { ok: false, reason };
 }
 
 // ------------------------------------------------------------------ one material, one slice
 
-function doHolder(app: App, st: BackfillState, ctx: { repos: Repo[] }, kind: Kind, row: Row) {
-  const out = backfillHolder(app, row.holder, asOfTime(row.at));
+async function doHolder(app: App, st: BackfillState, ctx: { repos: Repo[] }, kind: Kind, row: Row) {
+  const out = await backfillHolder(app, row.holder, asOfTime(row.at));
   if (!out) return;
   const rep = (st.kinds[kind] ??= blank());
   rep.holders++;
@@ -376,7 +376,7 @@ function doHolder(app: App, st: BackfillState, ctx: { repos: Repo[] }, kind: Kin
         lost(c, `材料${c.skip === "deleted" ? "已删除" : "已不在"}；只给评审意见、方案、回答和事项时间线从 Git 补`);
         continue;
       }
-      const r = repair(app, ctx, kind, row, c, deadIds);
+      const r = await repair(app, ctx, kind, row, c, deadIds);
       if (r.ok) {
         made++;
         rep.repaired++;
@@ -393,7 +393,8 @@ function doHolder(app: App, st: BackfillState, ctx: { repos: Repo[] }, kind: Kin
  * Go on for about `budgetMs` (at least one material); keeps where it is in kv. True when everything
  * has been gone through. Each material is a transaction with its progress, so nothing is done twice.
  */
-export function backfillSlice(app: App, st: BackfillState, budgetMs: number, ctx = { repos: repos(app) }): boolean {
+export async function backfillSlice(app: App, st: BackfillState, budgetMs: number, known?: { repos: Awaited<ReturnType<typeof repos>> }): Promise<boolean> {
+  const ctx = known ?? { repos: await repos(app) };
   const start = performance.now();
   st.covered = coveredOf(st);
   for (;;) {
@@ -402,31 +403,31 @@ export function backfillSlice(app: App, st: BackfillState, budgetMs: number, ctx
     if (st.kind >= KINDS.length) {
       st.status = "done";
       st.finishedAt = now();
-      save(app, st);
+      await save(app, st);
       return true;
     }
     const kind = KINDS[st.kind];
-    const rows = nextRows(app, kind, st.after);
+    const rows = await nextRows(app, kind, st.after);
     if (!rows.length) {
       if (!st.covered.includes(kind)) st.covered.push(kind);
       st.kind++;
       st.after = null;
-      save(app, st);
+      await save(app, st);
       if (performance.now() - start >= budgetMs) return false;
       continue;
     }
     for (const row of rows) {
       try {
-        withinTx(app.db, () => {
-          doHolder(app, st, ctx, kind, row);
+        await withinTx(app.db, async () => {
+          await doHolder(app, st, ctx, kind, row);
           st.after = row.key;
-          save(app, st);
+          await save(app, st);
         });
       } catch (e) {
         // One material that cannot be done does not stop the rest.
         (st.kinds[kind] ??= blank()).errors++;
         st.after = row.key;
-        save(app, st);
+        await save(app, st);
         console.warn(`[omem] 补建 ${row.holder} 的引用锚失败：${(e as Error).message}`);
       }
       if (performance.now() - start >= budgetMs) return false;
@@ -447,10 +448,10 @@ let active: { app: App; stop: boolean; done: Promise<void> } | null = null;
 async function loop(app: App, st: BackfillState, me: { stop: boolean }) {
   // The first slice waits a turn too: the request that started it answers first ("running").
   await pause();
-  const ctx = { repos: repos(app) };
+  const ctx = { repos: await repos(app) };
   try {
     while (!me.stop) {
-      if (backfillSlice(app, st, SLICE_MS, ctx)) {
+      if (await backfillSlice(app, st, SLICE_MS, ctx)) {
         const r = report(st);
         console.log(`[omem] 引用锚补建完成：${r.totals.holders} 份材料建了 ${r.totals.anchors} 处锚，从 Git 补回 ${r.totals.repaired} 处失效引用，${r.totals.unrecoverable} 处补不回`);
         break;
@@ -460,7 +461,7 @@ async function loop(app: App, st: BackfillState, me: { stop: boolean }) {
   } catch (e) {
     st.status = "failed";
     st.error = (e as Error).message;
-    try { save(app, st); } catch { /* the database closed under it */ }
+    try { await save(app, st); } catch { /* the database closed under it */ }
     console.warn(`[omem] 引用锚补建失败：${st.error}`);
   } finally {
     clearCaches();
@@ -472,13 +473,13 @@ async function loop(app: App, st: BackfillState, me: { stop: boolean }) {
  * was unless `fresh`; a finished, failed or stopped one starts over (materials anchored since are skipped).
  * While it runs, this says so and starts nothing.
  */
-export function startCiteBackfill(app: App, opts: { fresh?: boolean } = {}): { started: boolean; state: BackfillState } {
-  if (active && active.app === app) return { started: false, state: citeBackfillState(app)! };
-  const prev = citeBackfillState(app);
+export async function startCiteBackfill(app: App, opts: { fresh?: boolean } = {}): Promise<{ started: boolean; state: BackfillState }> {
+  if (active && active.app === app) return { started: false, state: (await citeBackfillState(app))! };
+  const prev = await citeBackfillState(app);
   const st = prev && prev.status === "running" && !opts.fresh ? prev : fresh();
-  save(app, st);
+  await save(app, st);
   const me = { app, stop: false, done: Promise.resolve() };
-  me.done = loop(app, st, me).finally(() => { if (active === me) active = null; });
+  me.done = dbTurn(() => loop(app, st, me)).finally(() => { if (active === me) active = null; });
   active = me;
   return { started: true, state: st };
 }
@@ -488,9 +489,9 @@ export function startCiteBackfill(app: App, opts: { fresh?: boolean } = {}): { s
  * whose run did not have every kind there is now (kinds added since, docs/v2/context/cite-anchors.md §15) goes
  * through just those, keeping the report of the others. A failed or stopped one waits for the owner.
  */
-export function resumeCiteBackfill(app: App) {
-  const st = citeBackfillState(app);
-  if (!st || st.status === "running") return startCiteBackfill(app).started;
+export async function resumeCiteBackfill(app: App) {
+  const st = await citeBackfillState(app);
+  if (!st || st.status === "running") return (await startCiteBackfill(app)).started;
   if (st.status !== "done" || (active && active.app === app)) return false;
   const covered = coveredOf(st);
   const missing = KINDS.filter((k) => !covered.includes(k));
@@ -501,8 +502,8 @@ export function resumeCiteBackfill(app: App) {
   st.finishedAt = null;
   st.kind = KINDS.indexOf(missing[0]);
   st.after = null;
-  save(app, st);
-  return startCiteBackfill(app).started;
+  await save(app, st);
+  return (await startCiteBackfill(app)).started;
 }
 
 /** Stop after the slice in progress (`status: stopped`, or left `running` to continue at the next start when `keep`). */
@@ -511,10 +512,10 @@ export async function stopCiteBackfill(opts: { keep?: boolean } = {}) {
   if (!me) return;
   me.stop = true;
   await me.done;
-  const st = citeBackfillState(me.app);
+  const st = await citeBackfillState(me.app);
   if (st && st.status === "running" && !opts.keep) {
     st.status = "stopped";
-    save(me.app, st);
+    await save(me.app, st);
   }
 }
 
@@ -563,9 +564,9 @@ function report(st: BackfillState) {
 }
 
 /** GET /api/cite-anchors/backfill: the last (or current) run's report, and the anchors it left, by origin and state. */
-export function citeBackfillReport(app: App) {
-  const st = citeBackfillState(app);
-  const stored = all<{ origin: string; state: CiteState; n: number }>(app.db, "select origin, state, count(*) as n from cite_anchors where origin is not null group by origin, state");
+export async function citeBackfillReport(app: App) {
+  const st = await citeBackfillState(app);
+  const stored = await all<{ origin: string; state: CiteState; n: number }>(app.db, "select origin, state, count(*) as n from cite_anchors where origin is not null group by origin, state");
   const anchors: Record<string, Partial<Record<CiteState, number>>> = {};
   for (const r of stored) (anchors[r.origin] ??= {})[r.state] = r.n;
   if (!st) return { status: "never" as const, running: false, anchors };

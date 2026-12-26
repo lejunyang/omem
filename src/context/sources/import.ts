@@ -118,7 +118,7 @@ export function fileParser(app: App, parsers: FileParsers, file: string, mime?: 
 export async function parseFileBytes(app: App, parsers: FileParsers, key: string, file: string, bytes: Buffer, mimeType?: string) {
   const parsed = await parsers.parse(key, { name: basename(file), mimeType, bytes });
   return { kind: "doc" as const, title: parsed.title ?? basename(file), text: parsed.text, mime: mimeType,
-    meta: { parser: parsed.parser, fields: parsed.meta, display: parsed.display, original: keepOriginal(app, file, bytes) } };
+    meta: { parser: parsed.parser, fields: parsed.meta, display: parsed.display, original: await keepOriginal(app, file, bytes) } };
 }
 
 type FileImportOptions = {
@@ -127,8 +127,8 @@ type FileImportOptions = {
 
 /** Like automatic ingest, an attachment captured in the background belongs to its destination space. */
 export async function importCapturedFile(app: App, spaceId: string, file: string, uri: string, archive = false) {
-  const user = spaceJobUser(app, spaceId);
-  if (!user || !can(app, user, "space.read", spaceId) || !can(app, user, "sources.edit", spaceId))
+  const user = await spaceJobUser(app, spaceId);
+  if (!user || !await can(app, user, "space.read", spaceId) || !await can(app, user, "sources.edit", spaceId))
     throw new HttpError(403, "采集空间没有可导入材料的负责人");
   return importFile(app, spaceId, file, { user, uri, archive });
 }
@@ -139,7 +139,7 @@ export async function importFile(app: App, spaceId: string, file: string, option
   if (!source) return null;
   if ("user" in options) return bringIn(app, source, { userId: options.user, unseen: options.unseen });
   // In the import process: a repository's own files as they are, a folder of material by whoever may look at it.
-  return options.bring ? options.bring(source) : upsertSource(app, source);
+  return options.bring ? options.bring(source) : await upsertSource(app, source);
 }
 
 /** Convert before opening a transaction. Deferred imports check their originating
@@ -157,12 +157,12 @@ export async function prepareFileImport(app: App, spaceId: string, file: string,
     return { ...source, archive, spaceId, uri: id, meta: { ...source.meta, directoryRoot: options.directoryRoot } };
   }
   if (DOC_EXT.has(ext)) {
-    const stored = keepOriginal(app, path);
+    const stored = await keepOriginal(app, path);
     const text = await convertDocument(app, path, signal);
     return { archive, spaceId, kind: "doc", uri: id, title: basename(path, ext), text, mime: ext.slice(1), meta: { original: stored } };
   }
   if (IMAGE_EXT.has(ext)) {
-    const stored = keepOriginal(app, path);
+    const stored = await keepOriginal(app, path);
     return {
       archive, spaceId,
       kind: "image",
@@ -179,11 +179,11 @@ export async function prepareFileImport(app: App, spaceId: string, file: string,
   return { archive, spaceId, kind, uri: id, title: basename(path), text: buf.toString("utf8") };
 }
 
-export function keepOriginal(app: App, path: string, buf: Buffer = readFileSync(path)) {
+export async function keepOriginal(app: App, path: string, buf: Buffer = readFileSync(path)) {
   const name = `${sha256(buf).slice(0, 16)}${extname(path).toLowerCase()}`;
   mkdirSync(app.filesDir, { recursive: true });
   // A compressed copy (core/media.ts) stands in for the original: do not bring the large file back.
-  if (!hasStoredFile(app, name)) {
+  if (!await hasStoredFile(app, name)) {
     writeFileSync(join(app.filesDir, name), buf);
     markStoredFileAdded(name);
   }
@@ -229,18 +229,18 @@ function globToRegex(pattern: string) {
  * files are re-chunked; files that disappeared become tombstones.
  */
 export async function syncDirectorySpace(app: App, spaceId: string, onProgress: ((done: number, total: number) => void) | undefined, user: string): Promise<ImportReport> {
-  getSpace(app, spaceId);
+  await getSpace(app, spaceId);
   return directoryImport(app, { kind: "sync", spaceId, user }, onProgress);
 }
 
 /** Runs only in the import process: parsing, indexing and reference resolution may be expensive. */
 export async function syncDirectoryLocally(app: App, spaceId: string, parsers: FileParsers, onProgress?: (done: number, total: number) => Promise<void>): Promise<ImportReport> {
-  let space = getSpace(app, spaceId);
+  let space = await getSpace(app, spaceId);
   if (!space.rootPath) throw new HttpError(400, "这个空间没有关联目录");
   // A repository indexed from its baseline commit, not the working tree (code-baseline.ts, docs/v2/context/code-index.md).
   const baseline = await import("./code/code-baseline.ts");
   if (baseline.usesBaseline(space)) {
-    if (!baseline.codeIndexConfig(space).mode) space = updateSpace(app, spaceId, { settings: { ...space.settings, codeIndex: { ...baseline.codeIndexConfig(space), mode: "baseline" } } });
+    if (!baseline.codeIndexConfig(space).mode) space = await updateSpace(app, spaceId, { settings: { ...space.settings, codeIndex: { ...baseline.codeIndexConfig(space), mode: "baseline" } } });
     return baseline.syncBaselineLocally(app, spaceId, { parsers }, onProgress);
   }
   const report = emptyReport();
@@ -248,7 +248,7 @@ export async function syncDirectoryLocally(app: App, spaceId: string, parsers: F
   const exclude = ((space.settings.exclude as string[] | undefined) ?? []).map(globToRegex);
   const files = repoFiles(space.rootPath, file => !!fileParser(app, parsers, file)).filter((f) => !exclude.some((re) => re.test(f)));
   await ensureGrammars(files);
-  const interrupted = openCodeImport(app, spaceId);
+  const interrupted = await openCodeImport(app, spaceId);
   const present = new Set(files);
   const seen = new Set<string>();
   for (const [i, rel] of files.entries()) {
@@ -265,10 +265,10 @@ export async function syncDirectoryLocally(app: App, spaceId: string, parsers: F
         if (looksBinary(buf)) { report.skipped.push(rel); continue; }
         seen.add(rel);
         const kind: SourceKind = /\.(md|markdown|mdx|txt|rst|adoc)$/i.test(rel) ? "doc" : "code";
-        const result = upsertSource(app, { spaceId, kind, uri: rel, title: rel, text: buf.toString("utf8"), meta: { directoryRoot: space.rootPath } });
+        const result = await upsertSource(app, { spaceId, kind, uri: rel, title: rel, text: buf.toString("utf8"), meta: { directoryRoot: space.rootPath } });
         // Unchanged files imported before directory ownership was recorded: adopt them (once, not on every sync).
         if (result.status === "unchanged")
-          run(app.db, "update sources set meta=json_set(meta, '$.directoryRoot', ?) where id=? and json_extract(meta, '$.directoryRoot') is not ?", space.rootPath, result.id, space.rootPath);
+          await run(app.db, "update sources set meta=json_set(meta, '$.directoryRoot', ?) where id=? and json_extract(meta, '$.directoryRoot') is not ?", space.rootPath, result.id, space.rootPath);
         tally(report, result);
       }
     } catch (e) {
@@ -276,7 +276,7 @@ export async function syncDirectoryLocally(app: App, spaceId: string, parsers: F
     }
     if (onProgress && i % 50 === 0) await onProgress(i, files.length);
   }
-  for (const row of all<{ id: string; uri: string; kind: string; meta: string }>(app.db, "select id, uri, kind, meta from sources where space_id = ? and deleted_at is null and kind in ('code','doc')", spaceId)) {
+  for (const row of await all<{ id: string; uri: string; kind: string; meta: string }>(app.db, "select id, uri, kind, meta from sources where space_id = ? and deleted_at is null and kind in ('code','doc')", spaceId)) {
     // Only prune files that came from the directory; other project materials belong to the same space.
     // Code files from before ownership was recorded carry no directoryRoot: in a repo space a relative
     // path is a directory file too, otherwise files deleted from the repo would never go away.
@@ -289,20 +289,20 @@ export async function syncDirectoryLocally(app: App, spaceId: string, parsers: F
         if (!present.has(row.uri)) report.skipped.push(row.uri + "：没有能读这种格式的解析器");
         continue;
       }
-      deleteSource(app, row.id);
+      await deleteSource(app, row.id);
       report.removed++;
     }
   }
   if (report.created || report.updated || report.removed || interrupted || !space.settings.lastSync) await resolveCodeRefs(app, spaceId);
-  else closeCodeImport(app, spaceId);
-  updateSpace(app, spaceId, { settings: { ...getSpace(app, spaceId).settings, lastSync: new Date().toISOString(), commit: headCommit(space.rootPath) } });
-  baseline.recordDirectoryState(app, spaceId);
+  else await closeCodeImport(app, spaceId);
+  await updateSpace(app, spaceId, { settings: { ...(await getSpace(app, spaceId)).settings, lastSync: new Date().toISOString(), commit: headCommit(space.rootPath) } });
+  await baseline.recordDirectoryState(app, spaceId);
   return report;
 }
 
 /** Import an arbitrary directory into a non-repo space (uri = path relative to that directory). */
 export async function importDirectory(app: App, spaceId: string, dir: string, user: string): Promise<ImportReport> {
-  getSpace(app, spaceId);
+  await getSpace(app, spaceId);
   return directoryImport(app, { kind: "directory", spaceId, user, dir: resolve(dir) });
 }
 
@@ -311,7 +311,7 @@ export async function importDirectoryLocally(app: App, spaceId: string, dir: str
   const report = emptyReport();
   const files = repoFiles(root, file => !!fileParser(app, parsers, file));
   await ensureGrammars(files);
-  openCodeImport(app, spaceId);
+  await openCodeImport(app, spaceId);
   for (const [i, rel] of files.entries()) {
     try {
       const r = await importFile(app, spaceId, join(root, rel), { parsers, bring, uri: `${basename(root)}/${rel}` });
@@ -390,7 +390,7 @@ export async function importUrl(app: App, spaceId: string, url: string, opts: { 
   return bringIn(app, { archive: opts.archive, spaceId, kind: "web", uri: url, title: title || url, text: body, meta: { url } }, by);
 }
 
-export function recordImport(app: App, spaceId: string, label: string, report: ImportReport) {
-  run(app.db, "update spaces set updated_at = ? where id = ?", now(), spaceId);
+export async function recordImport(app: App, spaceId: string, label: string, report: ImportReport) {
+  await run(app.db, "update spaces set updated_at = ? where id = ?", now(), spaceId);
   return { label, ...report };
 }

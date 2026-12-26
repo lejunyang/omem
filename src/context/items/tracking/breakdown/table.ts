@@ -1,3 +1,4 @@
+import { seqEvery, seqFilter, seqFlatMap } from "../../../../core/seq.ts";
 import type { App } from "../../../../core/app.ts";
 import { all, one } from "../../../../core/db.ts";
 import { nameForOthers } from "../../../../core/users.ts";
@@ -18,8 +19,8 @@ import type { BreakdownInput, Row, Table } from "./schema.ts";
 const rowOf = ({ item, tier, due }: Piece): Row => ({ key: item.id, item: item.id, title: item.title, detail: "", owner: item.userId, tier, due, waits: [], milestone: null, basis: [] });
 
 /** 外部系统里挂在这条线的单子下面、还没挂过来的子单。 */
-function subTickets(app: App, line: Item, under: Set<string>): string[] {
-  const rows = all<{ item_id: string; parent_id: string | null; provider: string; external_key: string; snapshot: string }>(app.db, `select l.item_id,i.parent_id,l.provider,l.external_key,l.snapshot from external_item_links l
+async function subTickets(app: App, line: Item, under: Set<string>): Promise<string[]> {
+  const rows = await all<{ item_id: string; parent_id: string | null; provider: string; external_key: string; snapshot: string }>(app.db, `select l.item_id,i.parent_id,l.provider,l.external_key,l.snapshot from external_item_links l
     join item_provider_targets t on t.id=l.target_id join items i on i.id=l.item_id where t.scope='space' and i.space_id=? and l.dismissed=0 and i.kind<>'line' and i.status not in ('candidate','done','cancelled','expired') order by i.created_at,i.id`, line.spaceId);
   const keys = new Set(rows.filter(r => under.has(r.item_id)).map(r => `${r.provider} ${r.external_key}`)), found: string[] = [];
   // 子单下面还有子单的，一层一层找。
@@ -34,17 +35,17 @@ function subTickets(app: App, line: Item, under: Set<string>): string[] {
   return found;
 }
 /** 已经有的：线下面没结束的，加上外部系统里的子单。先用它们，不重复拆。 */
-export function existingRows(app: App, line: Item): Row[] {
-  const now = new Date(), board = boardOf(app, line.id, now), subs = piecesOf(app, subTickets(app, line, new Set(board.keys())), now);
+export async function existingRows(app: App, line: Item): Promise<Row[]> {
+  const now = new Date(), board = await boardOf(app, line.id, now), subs = await piecesOf(app, await subTickets(app, line, new Set(board.keys())), now);
   return [...board.values(), ...subs.values()].filter(p => !p.over).map(rowOf);
 }
 
 /** 能分给谁：进得去这个空间、能看工作线的人。 */
-export const peopleFor = (app: App, line: Item) => matchChoices(app, line.spaceId).filter(u => mayFollow(app, u.id, line));
+export const peopleFor = async (app: App, line: Item) => seqFilter(await matchChoices(app, line.spaceId), u => mayFollow(app, u.id, line));
 
 /** 助手交来的补成整张表：人的名字换成编号，没提到的已有事项也列上。 */
-export function tableFrom(app: App, line: Item, input: BreakdownInput): Table {
-  const have = existingRows(app, line), people = peopleFor(app, line), wrong: string[] = [], old = milestonesOf(app, line.id);
+export async function tableFrom(app: App, line: Item, input: BreakdownInput): Promise<Table> {
+  const have = await existingRows(app, line), people = await peopleFor(app, line), wrong: string[] = [], old = await milestonesOf(app, line.id);
   // 已有的事项在表里用它自己的编号，别的行写的先后跟着换过来。
   const keys = new Map(input.rows.map(r => [r.key, r.item ?? r.key])), waits = (r: BreakdownInput["rows"][number]) => r.waits.map(k => keys.get(k) ?? k);
   const rows = input.rows.flatMap((r): Row[] => {
@@ -83,23 +84,23 @@ function circle(rows: Row[]): string[] | null {
  * 一次列全哪里不对。`building` 是马上要建：每件新的都要有负责人。`refs` 是依据能用的那些：提出时核对过，之后材料删了或收了权限，
  * 不挡着人确认。返回照现在的样子补过的表：已有的事项，标题、负责人和日期以它自己的为准。
  */
-export function checkTable(app: App, line: Item, table: Table, o: { building: boolean; refs: (refs: string[]) => boolean }): Table {
-  const have = new Map(existingRows(app, line).map(r => [r.item!, r])), people = new Set(peopleFor(app, line).map(p => p.id)), { tiers } = tiersOf(app, line.spaceId);
-  const keys = new Set(table.rows.map(r => r.key)), stones = new Set(table.milestones.map(m => m.key)), known = new Set(milestonesOf(app, line.id).map(m => m.id)), wrong: string[] = [];
+export async function checkTable(app: App, line: Item, table: Table, o: { building: boolean; refs: (refs: string[]) => boolean | Promise<boolean> }): Promise<Table> {
+  const have = new Map((await existingRows(app, line)).map(r => [r.item!, r])), people = new Set((await peopleFor(app, line)).map(p => p.id)), { tiers } = await tiersOf(app, line.spaceId);
+  const keys = new Set(table.rows.map(r => r.key)), stones = new Set(table.milestones.map(m => m.key)), known = new Set((await milestonesOf(app, line.id)).map(m => m.id)), wrong: string[] = [];
   if (keys.size !== table.rows.length || stones.size !== table.milestones.length) wrong.push("有两行用了同一个编号");
-  const rows = table.rows.flatMap((r): Row[] => {
+  const rows = await seqFlatMap(table.rows, async (r): Promise<Row[]> => {
     const mine = r.item ? have.get(r.item) : undefined;
     if (r.item && !mine) { wrong.push(`「${r.title}」已经结束，或者不在这条线上了：把这一行去掉`); return []; }
     if (!mine) {
       if ([...have.values()].some(h => h.title === r.title)) wrong.push(`「${r.title}」已经有了，用那一件（item 写 ${[...have.values()].find(h => h.title === r.title)!.item}），不要再拆一件`);
-      if (r.owner && !people.has(r.owner)) wrong.push(`「${r.title}」不能分给${nameForOthers(app, r.owner)}：他看不到这条线`);
+      if (r.owner && !people.has(r.owner)) wrong.push(`「${r.title}」不能分给${await nameForOthers(app, r.owner)}：他看不到这条线`);
       if (!r.owner && o.building) wrong.push(`「${r.title}」还没选负责人`);
     }
     if (r.tier && r.tier !== mine?.tier && !tiers.some(t => t.id === r.tier)) wrong.push(`「${r.title}」的级别 ${r.tier} 不在清单里，可选：${tiers.map(t => `${t.id}（${t.label}）`).join("、")}`);
     if (r.milestone && !stones.has(r.milestone)) wrong.push(`「${r.title}」写的里程碑 ${r.milestone} 不在表里`);
     const lost = r.waits.filter(k => !keys.has(k));
     if (lost.length) wrong.push(`「${r.title}」要等的 ${lost.join("、")} 不在表里`);
-    if (r.basis.length && !o.refs(r.basis)) wrong.push(`「${r.title}」的依据里有找不到、读不到，或者不在这个空间里的材料`);
+    if (r.basis.length && !await o.refs(r.basis)) wrong.push(`「${r.title}」的依据里有找不到、读不到，或者不在这个空间里的材料`);
     return [mine ? { ...mine, tier: r.tier, waits: r.waits, milestone: r.milestone, basis: r.basis } : r];
   });
   const fresh = rows.filter(r => !r.item).map(r => r.title), twice = fresh.find((t, i) => fresh.indexOf(t) !== i);
@@ -114,8 +115,8 @@ export function checkTable(app: App, line: Item, table: Table, o: { building: bo
   return { rows, milestones: table.milestones };
 }
 /** 依据要在这个空间里、他读得到，没有设成“仅私下”：拆出来的事线上的人都看得到。 */
-export const readable = (app: App, line: Item, userId: string) => (refs: string[]) => {
+export const readable = (app: App, line: Item, userId: string) => async (refs: string[]) => {
   const ids = [...new Set(refs.map(r => r.slice(4).split("#")[0]))];
-  return refsVisible(app, userId, ids.map(id => `src:${id}`)) && !privatelyHeld(app, "source", ids).size
-    && ids.every(id => (entryCite(app, id)?.entry.spaceId ?? one<{ space_id: string }>(app.db, "select space_id from sources where id=?", id)?.space_id) === line.spaceId);
+  return await refsVisible(app, userId, ids.map(id => `src:${id}`)) && !(await privatelyHeld(app, "source", ids)).size
+    && await seqEvery(ids, async id => ((await entryCite(app, id))?.entry.spaceId ?? (await one<{ space_id: string }>(app.db, "select space_id from sources where id=?", id))?.space_id) === line.spaceId);
 };

@@ -10,8 +10,8 @@ import { replayFixture } from "./browser-replay-fixtures.ts";
 it("步骤文件和 JSON Schema 一致", () => {
   expect(JSON.parse(readFileSync(new URL('../../../../skills/omem/references/browser-steps.schema.json', import.meta.url), 'utf8'))).toEqual(z.toJSONSchema(browserStepsSchema, { reused: 'ref' }));
 });
-it("步骤文件覆盖全部动作和预期", () => {
-  const { data } = replayFixture();
+it("步骤文件覆盖全部动作和预期", async () => {
+  const { data } = await replayFixture();
   for (const action of browserStepsSchema.shape.steps.element.shape.action.options) {
     const s = { id: action, action, locator: { css: '#target' }, value: action === 'navigate' || action === 'open_tab' ? '/orders' : action === 'scroll' ? 'down' : 'value', extract: { field: '#target' },
       ...(action === 'drag' ? { to: { point: { x: 100, y: 200 } }, mode: 'auto' } : {}),
@@ -39,8 +39,8 @@ it.each([
   ['无提取字段', (d: any) => { d.steps[0].action = 'extract'; }],
   ['非法地址', (d: any) => { d.steps[0].action = 'navigate'; d.steps[0].value = 'javascript:alert(1)'; }],
   ['地址账号', (d: any) => { d.steps[0].action = 'navigate'; d.steps[0].value = 'https://name:pass@example.test'; }],
-])("拒绝%s", (_, mutate) => {
-  const { data } = replayFixture(); mutate(data); expect(() => validateBrowserSteps(data)).toThrow();
+])("拒绝%s", async (_, mutate) => {
+  const { data } = await replayFixture(); mutate(data); expect(() => validateBrowserSteps(data)).toThrow();
 });
 it.each([
   ['受保护定位', (d: any) => { d.steps[0].locator = {css:'input[type=password]'}; d.steps[0].value = 'literal'; }],
@@ -50,11 +50,11 @@ it.each([
   ['密钥', (d: any) => { d.steps[0].value = 'sk-1234567890abcdefghijkl'; }],
   ['敏感字段', (d: any) => { d.steps[0].value = 'token=literal'; }],
   ['说明里的密钥', (d: any) => { d.steps[0].description = 'password=literal'; }],
-])("拒绝持久保存%s", (_, mutate) => {
-  const { data } = replayFixture(); mutate(data); expect(() => validateBrowserSteps(data)).toThrow();
+])("拒绝持久保存%s", async (_, mutate) => {
+  const { data } = await replayFixture(); mutate(data); expect(() => validateBrowserSteps(data)).toThrow();
 });
 it("扩展录制草稿保留定位、输入值和响应参数线索，保护输入只留引用", async () => {
-  const { app, recording, site } = replayFixture();
+  const { app, recording, site } = await replayFixture();
   const draft = JSON.parse(await readRecording(app, recording.id, 'owner', {part:'replay',limit:100}));
   expect(draft.browser_steps).toMatchObject({site,recording:recording.id,steps:[
     {id:'step-0',sourceStep:0,action:'navigate'},
@@ -70,7 +70,7 @@ it("扩展录制草稿保留定位、输入值和响应参数线索，保护输�
   expect(page).toMatchObject({totalSteps:4,nextFrom:3,browser_steps:{steps:[{id:'step-1'}]}});
 });
 it("保存技能核对每一步和接口出处，失败保持旧技能", async () => {
-  const { app, recording, data } = replayFixture();
+  const { app, recording, data } = await replayFixture();
   const ctx: ToolContext = {userId: "owner", app,actor:'agent',role:'assistant',runId:null,spaceId:'personal',spaces:null,tools:null};
   const args = {name:'save-order',description:'保存订单',body:'填写订单号并保存',attach:false,from_recording:recording.id,browser_steps:data};
   expect((await callTool(ctx,'save_skill',args)).isError).toBe(false);
@@ -94,9 +94,9 @@ it("保存技能核对每一步和接口出处，失败保持旧技能", async (
   const otherFile = await callTool(ctx,'save_skill',{...args,browser_steps:undefined,files:{[BROWSER_STEPS_FILE]:JSON.stringify({...data,writes:[{...data.writes[0],pathRegex:'.*'}]})}});
   expect(otherFile.isError).toBe(true);
 });
-it("技能文件编辑也校验，拒绝秘密或超限文件", () => {
-  const {app,data}=replayFixture();
-  saveSkill(app,{name:'sample',description:'示例',body:'正文',files:{[BROWSER_STEPS_FILE]:JSON.stringify(data)}});
-  expect(()=>saveSkillFile(app,'sample',BROWSER_STEPS_FILE,JSON.stringify({...data,steps:[{...data.steps[0],value:'token=literal'}]}))).toThrow();
+it("技能文件编辑也校验，拒绝秘密或超限文件", async () => {
+  const {app,data}=await replayFixture();
+  await saveSkill(app,{name:'sample',description:'示例',body:'正文',files:{[BROWSER_STEPS_FILE]:JSON.stringify(data)}});
+  await expect(()=>saveSkillFile(app,'sample',BROWSER_STEPS_FILE,JSON.stringify({...data,steps:[{...data.steps[0],value:'token=literal'}]}))).rejects.toThrow();
   expect(()=>validateBrowserSteps('{')).toThrow(/JSON/);
 });

@@ -21,22 +21,22 @@ function playgroundOf(space: Pick<Space, "settings"> | null | undefined): Playgr
  * The prototype workspace for a request made in `spaceId`: the setting on that space, else on its
  * parent (a repository under a business space). `home`: the space the prototype belongs to.
  */
-export function playgroundFor(app: App, spaceId: string): { home: Space; repo: Space | null; cfg: Playground } | null {
-  const s = getSpace(app, spaceId);
-  const parent = s.parentId ? findSpace(app, s.parentId) : null;
+export async function playgroundFor(app: App, spaceId: string): Promise<{ home: Space; repo: Space | null; cfg: Playground } | null> {
+  const s = await getSpace(app, spaceId);
+  const parent = s.parentId ? await findSpace(app, s.parentId) : null;
   const own = playgroundOf(s);
   const cfg = own ?? playgroundOf(parent);
   if (!cfg) return null;
   const owner = own ? s : parent!;
   // A repository space naming itself belongs to its business space.
-  const home = owner.kind === "repo" && owner.parentId ? (findSpace(app, owner.parentId) ?? owner) : owner;
-  return { home, repo: findSpace(app, cfg.space) ?? null, cfg };
+  const home = owner.kind === "repo" && owner.parentId ? (await findSpace(app, owner.parentId) ?? owner) : owner;
+  return { home, repo: await findSpace(app, cfg.space) ?? null, cfg };
 }
 
 /** The setting a page prototype runs by: the one on its space naming its workspace, else on the workspace itself, else the defaults. */
-export function playgroundOfProto(app: App, p: { spaceId: string; repoSpaceId: string }): Playground {
+export async function playgroundOfProto(app: App, p: { spaceId: string; repoSpaceId: string }): Promise<Playground> {
   for (const id of [p.spaceId, p.repoSpaceId]) {
-    const cfg = playgroundOf(findSpace(app, id));
+    const cfg = playgroundOf(await findSpace(app, id));
     if (cfg && cfg.space === p.repoSpaceId) return cfg;
   }
   return { space: p.repoSpaceId };

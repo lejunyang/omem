@@ -33,16 +33,16 @@ it("registers only the user scopes for authoring, apart from read-only consent",
 
 it("offers one opt-in at all four write entry points and resumes only on full consent", async () => {
   vi.stubEnv("OMEM_TEST_SHEETS_SECRET", "fixture");
-  const home = testHome({ webUrl: "http://omem.test", auth: { enabled: true }, lark: { appId: "fixture", appSecretEnv: "OMEM_TEST_SHEETS_SECRET" },
+  const home = await testHome({ webUrl: "http://omem.test", auth: { enabled: true }, lark: { appId: "fixture", appSecretEnv: "OMEM_TEST_SHEETS_SECRET" },
     agents: { default: "fake", profiles: [{ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread" } }] } });
   const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
   const enabled = vi.spyOn(larkProvider, "grantedScopes").mockResolvedValue(new Set(bundle));
   try {
     const userId = "writer", spaceId = "personal-writer";
-    createUser(app, { id: userId, name: "小许" });
-    linkIdentity(app, userId, "lark", "ou_fixture");
-    const thread = createThread(app, { spaceId, channel: "lark", userId });
-    const r = createRun(app, { spaceId, userId, kind: "agent", title: "填写表格", input: { conversationId: thread.id } });
+    await createUser(app, { id: userId, name: "小许" });
+    await linkIdentity(app, userId, "lark", "ou_fixture");
+    const thread = await createThread(app, { spaceId, channel: "lark", userId });
+    const r = await createRun(app, { spaceId, userId, kind: "agent", title: "填写表格", input: { conversationId: thread.id } });
     const ctx = { app, runId: r.id, spaceId, userId, spaces: null, tools: null, actor: "agent" as const, larkChats: [] };
     const api = (path: string) => fetch(app.baseUrl + path, { redirect: "manual", headers: { "x-forwarded-for": "203.0.113.9" } });
     const grant = (scopes: string[]) => storeConnection(app, { userId, provider: "lark", accountId: "on_fixture", accountName: "小许", scopes, accessToken: "fixture", expiresIn: 7200 });
@@ -72,12 +72,12 @@ it("offers one opt-in at all four write entry points and resumes only on full co
     };
     const link = "http://omem.test/#/login?provider=lark&features=sheets-write";
     expect((await write(operations[0])).text).toContain(link + "。"); // Not connected.
-    grant(read);
+    await grant(read);
     for (const op of operations) expect((await write(op)).text).toContain(link + "。");
     denyMeta = true;
     expect((await write(operations[1])).text).toContain(link + "。");
     denyMeta = false;
-    expect(all(app.db, "select link from notifications where user_id = ?", userId)).toEqual([{ link }]);
+    expect(await all(app.db, "select link from notifications where user_id = ?", userId)).toEqual([{ link }]);
     const oauth = new URL((await api("/api/auth/lark/start?features=sheets-write")).headers.get("location")!);
     expect(oauth.searchParams.get("scope")!.split(" ").sort()).toEqual([...bundle, "contact:user.email:readonly"].sort());
     enabled.mockResolvedValue(new Set(bundle.filter(s => s !== "base:record:update")));
@@ -95,21 +95,21 @@ it("offers one opt-in at all four write entry points and resumes only on full co
       expect(decodeURIComponent(res.headers.get("location")!)).not.toContain("error=");
     };
     await callback(oauth);
-    connectionGranted(app, userId, "lark");
+    await connectionGranted(app, userId, "lark");
     const pending = () => one(app.db, "select 1 from kv where key = ?", `connect_wait:${userId}`);
     expect(grantedFeatures("lark", [...read, writes[0]])).not.toContain("sheets-write");
-    expect(pending()).toBeDefined();
+    expect(await pending()).toBeDefined();
     expect((await write(operations[1])).text).toContain(link + "。"); // Can create, cannot fill cells.
-    setFeatureOff(app, userId, "lark", "sheets-write", true);
+    await setFeatureOff(app, userId, "lark", "sheets-write", true);
     exchange.mockResolvedValue({ accessToken: "fixture", refreshToken: "fixture", expiresIn: 7200, scope: bundle.join(" ") });
     const full = new URL((await api("/api/auth/lark/start?features=sheets-write")).headers.get("location")!);
     await callback(full);
-    connectionGranted(app, userId, "lark"); // Turned off meanwhile: do not resume.
-    expect(pending()).toBeDefined();
-    setFeatureOff(app, userId, "lark", "sheets-write", false);
+    await connectionGranted(app, userId, "lark"); // Turned off meanwhile: do not resume.
+    expect(await pending()).toBeDefined();
+    await setFeatureOff(app, userId, "lark", "sheets-write", false);
     exchange.mockRestore(); identity.mockRestore();
-    connectionGranted(app, userId, "lark");
-    expect(pending()).toBeUndefined();
+    await connectionGranted(app, userId, "lark");
+    expect(await pending()).toBeUndefined();
     await expect.poll(() => one(app.db, "select 1 from messages where conversation_id = ? and text like '[授权]%'", thread.id)).toBeDefined();
     postConsent = true;
     expect((await write(operations[1])).text).toContain("已执行");
@@ -120,12 +120,12 @@ it("offers one opt-in at all four write entry points and resumes only on full co
     denyFile = false;
     postConsent = false;
     expect((await write(operations[1])).text).toContain("检查飞书里的资源访问权限");
-    setFeatureOff(app, userId, "lark", "sheets-write", true);
+    await setFeatureOff(app, userId, "lark", "sheets-write", true);
     const before = writeCalls;
     expect((await write(operations[1])).text).toContain("关掉了「让助手写表格和多维表格」");
     expect(writeCalls).toBe(before);
     expect((await callTool(ctx, "lark_read", { command: ["sheets", "+cells-get"] })).isError).toBe(false);
   } finally {
-    releaseAll(); await server.close(); vi.restoreAllMocks(); setLarkCliForTests(null); vi.unstubAllEnvs();
+    await releaseAll(); await server.close(); vi.restoreAllMocks(); setLarkCliForTests(null); vi.unstubAllEnvs();
   }
 });

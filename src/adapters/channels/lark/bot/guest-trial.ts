@@ -33,21 +33,21 @@ const TRIAL_TOOLS = ["search", "scan", "read_source", "source_outline", "list_so
   "list_skills", "read_skill", "run_protected_command"];
 const STEP_MINUTES = 25;
 
-export function startGuestTrial(app: App, t: GuestTrial) {
+export async function startGuestTrial(app: App, t: GuestTrial) {
   requireGuestSpec(app, t.spec);
   let after = 0;
   for (const [i, { until }] of t.steps.entries()) {
     const at = Date.parse(until);
     if (at <= after) throw new HttpError(400, `第 ${i + 1} 步的时间要晚于前一步`);
-    if (!messagesBetween(app, t.chatId, after, at).some(isHuman)) throw new HttpError(400, `第 ${i + 1} 步之前没有新的真人发言`);
+    if (!(await messagesBetween(app, t.chatId, after, at)).some(isHuman)) throw new HttpError(400, `第 ${i + 1} 步之前没有新的真人发言`);
     after = at;
   }
-  const { userId } = hostAccount(app);
+  const { userId } = await hostAccount(app);
   const spec = requireGuestSpec(app, t.spec);
-  const spaces = guestSpaces(app, chatSpace(app, "lark", t.chatId), spec);
-  const name = groupName(app, t.chatId);
+  const spaces = await guestSpaces(app, await chatSpace(app, "lark", t.chatId), spec);
+  const name = await groupName(app, t.chatId);
   return createRun(app, {
-    kind: "lark-guest-trial", userId, spaceId: spaces[0] ?? emptyGuestSpace(app), title: truncate(`试答 ${t.spec} · ${name ?? t.chatId}`, 80),
+    kind: "lark-guest-trial", userId, spaceId: spaces[0] ?? await emptyGuestSpace(app), title: truncate(`试答 ${t.spec} · ${name ?? t.chatId}`, 80),
     input: { role: "guest", trial: t, guestSpec: t.spec, spaces, chatId: t.chatId, chatName: name, senderId: "trial", senderName: "试答" },
   });
 }
@@ -63,14 +63,14 @@ function commandOf(input: unknown) {
 
 export async function guestTrialRun(ctx: RunContext) {
   const { app, run } = ctx;
-  const { userId } = requireHostAccount(app, runUser(app, run.id));
+  const { userId } = await requireHostAccount(app, await runUser(app, run.id));
   const q = run.input as { trial: GuestTrial; spaces: string[]; chatName?: string };
   const spec = requireGuestSpec(app, q.trial.spec);
   const spaceId = run.spaceId!, spaces = q.spaces.length ? q.spaces : [spaceId];
   const steps: Step[] = [];
   let after = 0, resume: { resumeSessionId?: string; profileId?: string; model?: string; effort?: string } = {};
   for (const { until, note } of q.trial.steps) {
-    const at = Date.parse(until), lines = messagesBetween(app, q.trial.chatId, after, at);
+    const at = Date.parse(until), lines = await messagesBetween(app, q.trial.chatId, after, at);
     const last = lines.findLast(isHuman)!;
     after = at;
     const task = [
@@ -88,7 +88,7 @@ export async function guestTrialRun(ctx: RunContext) {
     const r = await answerGuest({ ...ctx, signal: AbortSignal.any([ctx.signal, limit]) }, {
       role: "guest", userId, fullAccess: false, spaceId, spaces, readScope: spaces, task, runId: run.id,
       signal: AbortSignal.any([ctx.signal, limit]),
-      answer: guestAnswer(ctx, { senderId: last.sender_id ?? "", fromApp: false, chatId: q.trial.chatId, chatType: "group" }, userId, spec),
+      answer: await guestAnswer(ctx, { senderId: last.sender_id ?? "", fromApp: false, chatId: q.trial.chatId, chatType: "group" }, userId, spec),
       spec, guestTurn: true, persistSession: true, ...resume, lark: { chats: [] },
       replay: { view: { asOf: until, cache: new Map(), liveCommands: true }, tools: TRIAL_TOOLS },
       onEvent: e => {
@@ -106,7 +106,7 @@ export async function guestTrialRun(ctx: RunContext) {
     resume = { resumeSessionId: r.sessionId, profileId: r.ai.profile, model: r.ai.model, effort: r.ai.effort };
     steps.push({ until, answer: r.answer, ms: Date.now() - started, ...(r.facts && { facts: r.facts, factsMs }), ai: r.ai, commands: [...commands.values()] });
     // Kept as it goes: a later step that fails does not lose the earlier answers.
-    setRunOutput(app, run.id, { steps });
+    await setRunOutput(app, run.id, { steps });
   }
   return { verdict: "answer" as const, reason: "试答，没有发出去", answer: steps.at(-1)!.answer, steps };
 }

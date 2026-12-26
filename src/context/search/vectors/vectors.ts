@@ -48,7 +48,7 @@ export interface VectorIndex {
    * nothing else of that space does. `skip`: chunks left out before they take a place (a closed subclass,
    * search/context-off.ts), asked only of rows that would enter the top.
    */
-  search(app: App, q: Float32Array, spaces: string[] | undefined, limit: number, entryOriginals?: readonly string[], skip?: (chunkId: number) => boolean): { chunkId: number; score: number }[];
+  search(app: App, q: Float32Array, spaces: string[] | undefined, limit: number, entryOriginals?: readonly string[], skip?: (chunkId: number) => boolean): { chunkId: number; score: number }[] | Promise<{ chunkId: number; score: number }[]>;
   clear(): void;
   evict(spaceIds: string[]): void;
   stats(): { spaces: number; vectors: number; bytes: number };
@@ -95,9 +95,9 @@ const HEADER = 32;
 
 
 const yieldLoop = () => new Promise<void>((ok) => setImmediate(ok));
-export const modelOf = (db: Db) => one<{ value: string }>(db, "select value from kv where key = 'embedding_model'")?.value ?? "";
-export const logEnd = (db: Db) => one<{ s: number | null }>(db, "select max(seq) s from vector_log")?.s ?? 0;
-const logFloor = (db: Db) => Number(one<{ value: string }>(db, "select value from kv where key = 'vector_log_floor'")?.value ?? 0) || 0;
+export const modelOf = async (db: Db) => (await one<{ value: string }>(db, "select value from kv where key = 'embedding_model'"))?.value ?? "";
+export const logEnd = async (db: Db) => (await one<{ s: number | null }>(db, "select max(seq) s from vector_log"))?.s ?? 0;
+const logFloor = async (db: Db) => Number((await one<{ value: string }>(db, "select value from kv where key = 'vector_log_floor'"))?.value ?? 0) || 0;
 export const modelHash = (model: string) => createHash("sha256").update(model).digest().subarray(0, 8);
 
 let tmpSeq = 0;
@@ -143,9 +143,9 @@ export class MemoryIndex implements VectorIndex {
 
   private async doPrepare(db: Db, spaces?: string[]) {
     if (this.db !== db) this.reset(db);
-    this.catchUp(db);
-    this.openBuiltGraphs(db);
-    const ids = spaces ?? all<{ id: string }>(db, "select id from spaces").map((r) => r.id);
+    await this.catchUp(db);
+    await this.openBuiltGraphs(db);
+    const ids = spaces ?? (await all<{ id: string }>(db, "select id from spaces")).map((r) => r.id);
     for (const sp of ids) {
       if (!this.spaces.has(sp)) await this.load(db, sp);
       // Empty and already-loaded spaces still give IPC and cancellation a turn.
@@ -166,19 +166,19 @@ export class MemoryIndex implements VectorIndex {
   }
 
   /** Apply the log since the last look to the loaded spaces. */
-  private catchUp(db: Db) {
-    const model = modelOf(db);
+  private async catchUp(db: Db) {
+    const model = await modelOf(db);
     if (this.seq < 0 || model !== this.model) {
       // First look, or the model changed (every vector was cleared and is being made again).
       for (const e of this.spaces.values()) if (isGraph(e)) e.graph.close();
       this.spaces.clear();
       this.model = model;
-      this.seq = logEnd(db);
+      this.seq = await logEnd(db);
       return;
     }
     const changed = new Map<string, Set<number>>();
     for (;;) {
-      const rows = all<{ seq: number; space_id: string; chunk_id: number }>(db, "select seq, space_id, chunk_id from vector_log where seq > ? order by seq limit ?", this.seq, LOG_PAGE);
+      const rows = await all<{ seq: number; space_id: string; chunk_id: number }>(db, "select seq, space_id, chunk_id from vector_log where seq > ? order by seq limit ?", this.seq, LOG_PAGE);
       if (!rows.length) break;
       for (const r of rows) {
         if (!this.spaces.has(r.space_id)) continue;
@@ -189,11 +189,11 @@ export class MemoryIndex implements VectorIndex {
       this.seq = rows[rows.length - 1].seq;
       if (rows.length < LOG_PAGE) break;
     }
-    for (const [sp, ids] of changed) this.patch(db, sp, ids);
+    for (const [sp, ids] of changed) await this.patch(db, sp, ids);
   }
 
   /** Drop these ids from a loaded space and read back the ones that still have a vector there. */
-  private patch(db: Db, sp: string, ids: Set<number>) {
+  private async patch(db: Db, sp: string, ids: Set<number>) {
     const m = this.spaces.get(sp);
     if (m === undefined) return;
     if (isGraph(m)) return this.patchGraph(db, sp, m, ids);
@@ -201,9 +201,9 @@ export class MemoryIndex implements VectorIndex {
       this.spaces.delete(sp);
       return;
     }
-    let target = m;
-    if (target) removeIds(target, ids);
-    target = readInto(db, sp, ids, target);
+    const target = await readInto(db, sp, ids, m);
+    // Cleared or given another library while it was read.
+    if (this.db !== db) return;
     if (target !== m) this.spaces.set(sp, target);
     this.counters.patched += ids.size;
     if (!target) return;
@@ -213,30 +213,29 @@ export class MemoryIndex implements VectorIndex {
   }
 
   /** Mask the graph's rows of these ids and keep their current form beside it. */
-  private patchGraph(db: Db, sp: string, e: GraphSpace, ids: Set<number>) {
+  private async patchGraph(db: Db, sp: string, e: GraphSpace, ids: Set<number>) {
+    e.delta = await readInto(db, sp, ids, e.delta);
     for (const id of ids) {
       const row = e.graph.rowOf(id);
       if (row >= 0) e.masked.add(row);
     }
-    if (e.delta) removeIds(e.delta, ids);
-    e.delta = readInto(db, sp, ids, e.delta);
     this.counters.patched += ids.size;
     if (e.masked.size + (e.delta ? count(e.delta) : 0) > GRAPH_REBUILD(e.graph.n)) this.wantGraph(sp);
   }
 
   /** The space's current graph generation, brought up to date, if it is whole and agrees with the database. */
-  private openGraph(db: Db, sp: string): GraphSpace | null {
+  private async openGraph(db: Db, sp: string): Promise<GraphSpace | null> {
     if (!this.graphOpts) return null;
     const key = fileKey(sp);
-    const graph = GraphRows.open(this.snapshotDir!, key, modelHash(this.model ?? modelOf(db)));
+    const graph = GraphRows.open(this.snapshotDir!, key, modelHash(this.model ?? await modelOf(db)));
     if (!graph) return null;
     // Older than the log reaches back: changes in between are unknown.
-    if (graph.seq < logFloor(db)) { graph.close(); return null; }
+    if (graph.seq < await logFloor(db)) { graph.close(); return null; }
     const e: GraphSpace = { graph, masked: new Set(), delta: null };
-    const ids = new Set(all<{ chunk_id: number }>(db, "select chunk_id from vector_log where space_id = ? and seq > ?", sp, graph.seq).map((r) => r.chunk_id));
-    if (ids.size) this.patchGraph(db, sp, e, ids);
-    const total = one<{ n: number }>(db, "select count(*) n from chunks where space_id = ? and embedding is not null", sp)?.n ?? 0;
-    if (entryCount(e) !== total || !graphSampleMatches(db, sp, e)) { graph.close(); return null; }
+    const ids = new Set((await all<{ chunk_id: number }>(db, "select chunk_id from vector_log where space_id = ? and seq > ?", sp, graph.seq)).map((r) => r.chunk_id));
+    if (ids.size) await this.patchGraph(db, sp, e, ids);
+    const total = (await one<{ n: number }>(db, "select count(*) n from chunks where space_id = ? and embedding is not null", sp))?.n ?? 0;
+    if (entryCount(e) !== total || !await graphSampleMatches(db, sp, e)) { graph.close(); return null; }
     this.counters.graphOpens++;
     removeOtherGenerations(this.snapshotDir!, key, graph.gen);
     // Its rows now live in the graph's own file.
@@ -245,7 +244,7 @@ export class MemoryIndex implements VectorIndex {
   }
 
   /** Swap in graphs built since the last prepare, for spaces that are loaded. */
-  private openBuiltGraphs(db: Db) {
+  private async openBuiltGraphs(db: Db) {
     for (const sp of this.graphElsewhere) {
       if (buildRunning(this.snapshotDir!, fileKey(sp))) continue;
       this.graphElsewhere.delete(sp);
@@ -254,7 +253,7 @@ export class MemoryIndex implements VectorIndex {
     for (const sp of this.graphBuilt) {
       const old = this.spaces.get(sp);
       if (old === undefined) continue;
-      const next = this.openGraph(db, sp);
+      const next = await this.openGraph(db, sp);
       if (!next) continue;
       if (isGraph(old)) old.graph.close();
       this.spaces.set(sp, next);
@@ -296,9 +295,9 @@ export class MemoryIndex implements VectorIndex {
 
   private async load(db: Db, sp: string) {
     if (this.graphOpts) {
-      const total = one<{ n: number }>(db, "select count(*) n from chunks where space_id = ? and embedding is not null", sp)?.n ?? 0;
+      const total = (await one<{ n: number }>(db, "select count(*) n from chunks where space_id = ? and embedding is not null", sp))?.n ?? 0;
       if (total >= this.graphOpts.min) {
-        const g = this.openGraph(db, sp);
+        const g = await this.openGraph(db, sp);
         if (g) {
           this.spaces.set(sp, g);
           return;
@@ -308,25 +307,25 @@ export class MemoryIndex implements VectorIndex {
       }
     }
     // Position first: whatever changes while the pages are read is replayed by the next catch-up.
-    const base = logEnd(db);
+    const base = await logEnd(db);
     const snap = await this.readSnapshot(db, sp);
     if (snap) {
       this.spaces.set(sp, snap.m);
-      const ids = new Set(all<{ chunk_id: number }>(db, "select chunk_id from vector_log where space_id = ? and seq > ?", sp, snap.seq).map((r) => r.chunk_id));
-      if (ids.size) this.patch(db, sp, ids);
+      const ids = new Set((await all<{ chunk_id: number }>(db, "select chunk_id from vector_log where space_id = ? and seq > ?", sp, snap.seq)).map((r) => r.chunk_id));
+      if (ids.size) await this.patch(db, sp, ids);
       // The snapshot trusts the log; a count that disagrees, or sampled rows that differ from the
       // database (a data directory whose database was replaced), mean it is not this library's.
-      const total = one<{ n: number }>(db, "select count(*) n from chunks where space_id = ? and embedding is not null", sp)?.n ?? 0;
+      const total = (await one<{ n: number }>(db, "select count(*) n from chunks where space_id = ? and embedding is not null", sp))?.n ?? 0;
       const now = this.spaces.get(sp);
-      if (now !== undefined && !isGraph(now) && (now ? count(now) : 0) === total && (!now || sampleMatches(db, sp, now))) return;
+      if (now !== undefined && !isGraph(now) && (now ? count(now) : 0) === total && (!now || await sampleMatches(db, sp, now))) return;
       this.spaces.delete(sp);
     }
     this.counters.fullLoads++;
-    const total = one<{ n: number }>(db, "select count(*) n from chunks where space_id = ? and embedding is not null", sp)?.n ?? 0;
+    const total = (await one<{ n: number }>(db, "select count(*) n from chunks where space_id = ? and embedding is not null", sp))?.n ?? 0;
     let m: SpaceMatrix | null = null;
     let cursor = 0;
     for (;;) {
-      const rows = all<{ id: number; embedding: Uint8Array }>(db, "select id, embedding from chunks where space_id = ? and embedding is not null and id > ? order by id limit ?", sp, cursor, PAGE);
+      const rows = await all<{ id: number; embedding: Uint8Array }>(db, "select id, embedding from chunks where space_id = ? and embedding is not null and id > ? order by id limit ?", sp, cursor, PAGE);
       if (!rows.length) break;
       m ??= alloc(dimsOf(rows[0].embedding), Math.max(total, rows.length) + 64);
       for (const r of rows) push(m, r.id, r.embedding);
@@ -359,9 +358,9 @@ export class MemoryIndex implements VectorIndex {
     const n = head.getUint32(8, true);
     const seq = head.getFloat64(16, true);
     if (head.getUint32(0, true) !== MAGIC || !dims || buf.byteLength !== HEADER + n * 8 + n * dims) return bad();
-    if (!Buffer.from(buf.buffer, buf.byteOffset + 24, 8).equals(modelHash(this.model ?? modelOf(db)))) return bad();
+    if (!Buffer.from(buf.buffer, buf.byteOffset + 24, 8).equals(modelHash(this.model ?? await modelOf(db)))) return bad();
     // Older than the log reaches back: changes in between are unknown.
-    if (seq < logFloor(db)) return bad();
+    if (seq < await logFloor(db)) return bad();
     const at = buf.byteOffset;
     const m: SpaceMatrix = {
       dims,
@@ -420,7 +419,7 @@ export class MemoryIndex implements VectorIndex {
   forget() {}
   evict() {}
 
-  search(app: App, q: Float32Array, spaces: string[] | undefined, limit: number, entryOriginals?: readonly string[], skip?: (chunkId: number) => boolean) {
+  async search(app: App, q: Float32Array, spaces: string[] | undefined, limit: number, entryOriginals?: readonly string[], skip?: (chunkId: number) => boolean) {
     const ids = spaces ?? [...this.spaces.keys()];
     const top = new Top(limit);
     for (const sp of ids) {
@@ -431,7 +430,7 @@ export class MemoryIndex implements VectorIndex {
         if (m.delta) scan(m.delta, q, top, skip);
       } else scan(m, q, top, skip);
     }
-    if (entryOriginals?.length) scanOriginals(app.db, entryOriginals, new Set(ids), q, top, skip);
+    if (entryOriginals?.length) await scanOriginals(app.db, entryOriginals, new Set(ids), q, top, skip);
     return top.items;
   }
 
@@ -490,13 +489,13 @@ type OriginalChunk = { id: number; space_id: string; embedding: Uint8Array };
  * rows are streamed, not held. PostgreSQL reads the array with json_array_elements_text, as the text
  * path does: through the translated json_each its planner scans all chunks instead.
  */
-function scanOriginals(db: Db, originals: readonly string[], scanned: Set<string>, q: Float32Array, top: Top, skip?: (chunkId: number) => boolean) {
+async function scanOriginals(db: Db, originals: readonly string[], scanned: Set<string>, q: Float32Array, top: Top, skip?: (chunkId: number) => boolean) {
   const codes = new Int8Array(q.length);
   const ids = JSON.stringify(originals);
   const rows = dbBackend(db) === "postgres"
     ? iterate<OriginalChunk>(db, "select id, space_id, embedding from chunks where source_id in (select value from json_array_elements_text(cast(? as json)) as ids(value)) and embedding is not null", ids)
     : iterate<OriginalChunk>(db, "select id, space_id, embedding from chunks where source_id in (select value from json_each(?)) and embedding is not null", ids);
-  for (const r of rows) {
+  for await (const r of rows) {
     if (scanned.has(r.space_id) || dimsOf(r.embedding) !== q.length) continue;
     const scale = unpackInto(r.embedding, codes, 0);
     let s = 0;
@@ -522,29 +521,30 @@ function searchGraph(e: GraphSpace, q: Float32Array, limit: number, top: Top, sk
   }
 }
 
-/** Read these ids' current vectors in a space into `m` (made when there is none yet). */
-function readInto(db: Db, sp: string, ids: Set<number>, m: SpaceMatrix | null) {
-  const list = [...ids];
+/** Put these ids' current vectors in a space in the place of the ones in `m` (made when there is none yet); at once, so a search meanwhile sees either. */
+async function readInto(db: Db, sp: string, ids: Set<number>, m: SpaceMatrix | null) {
+  const list = [...ids], found: { id: number; embedding: Uint8Array }[] = [];
   for (let i = 0; i < list.length; i += 500) {
     const part = list.slice(i, i + 500);
-    const rows = all<{ id: number; embedding: Uint8Array }>(db, `select id, embedding from chunks where space_id = ? and embedding is not null and id in (${part.map(() => "?").join(",")})`, sp, ...part);
-    for (const r of rows) {
-      m ??= alloc(dimsOf(r.embedding), rows.length);
-      push(m, r.id, r.embedding);
-    }
+    found.push(...await all<{ id: number; embedding: Uint8Array }>(db, `select id, embedding from chunks where space_id = ? and embedding is not null and id in (${part.map(() => "?").join(",")})`, sp, ...part));
+  }
+  if (m) removeIds(m, ids);
+  for (const r of found) {
+    m ??= alloc(dimsOf(r.embedding), found.length);
+    push(m, r.id, r.embedding);
   }
   return m;
 }
 
 /** A few unmasked rows of a graph's file, compared with what the database holds for them now. */
-function graphSampleMatches(db: Db, sp: string, e: GraphSpace, samples = 16) {
+async function graphSampleMatches(db: Db, sp: string, e: GraphSpace, samples = 16) {
   const g = e.graph;
   const codes = new Int8Array(g.dims);
   let checked = 0;
   for (let k = 0; k < samples && k < g.n; k++) {
     const row = Math.floor(((k + 0.5) * g.n) / Math.min(samples, g.n));
     if (e.masked.has(row)) continue;
-    const r = one<{ embedding: Uint8Array }>(db, "select embedding from chunks where id = ? and space_id = ? and embedding is not null", g.ids[row], sp);
+    const r = await one<{ embedding: Uint8Array }>(db, "select embedding from chunks where id = ? and space_id = ? and embedding is not null", g.ids[row], sp);
     if (!r || dimsOf(r.embedding) !== g.dims) return false;
     const scale = unpackInto(r.embedding, codes, 0);
     if (Math.abs(scale - g.scales[row]) > 1e-6 * Math.max(1, scale)) return false;
@@ -593,13 +593,13 @@ function compact(m: SpaceMatrix) {
 }
 
 /** A few rows spread over the matrix, compared with what the database holds for them now. */
-function sampleMatches(db: Db, sp: string, m: SpaceMatrix, samples = 16) {
+async function sampleMatches(db: Db, sp: string, m: SpaceMatrix, samples = 16) {
   const total = count(m);
   const codes = new Int8Array(m.dims);
   for (let k = 0; k < Math.min(samples, total); k++) {
     let at = Math.floor(((k + 0.5) * total) / Math.min(samples, total));
     const g = m.segs.find((s) => (at < s.n ? true : ((at -= s.n), false)))!;
-    const row = one<{ embedding: Uint8Array }>(db, "select embedding from chunks where id = ? and space_id = ? and embedding is not null", g.ids[at], sp);
+    const row = await one<{ embedding: Uint8Array }>(db, "select embedding from chunks where id = ? and space_id = ? and embedding is not null", g.ids[at], sp);
     if (!row || dimsOf(row.embedding) !== m.dims) return false;
     const scale = unpackInto(row.embedding, codes, 0);
     if (Math.abs(scale - g.scales[at]) > 1e-6 * Math.max(1, scale)) return false;
@@ -631,16 +631,16 @@ function removeIds(m: SpaceMatrix, ids: Set<number>) {
  * removed is not trusted (`vector_log_floor`) and its space is read in full once more.
  */
 export async function pruneVectorLog(app: App, keep = 300_000) {
-  const end = logEnd(app.db);
+  const end = await logEnd(app.db);
   const cut = end - keep;
-  if (cut <= logFloor(app.db)) return 0;
+  if (cut <= await logFloor(app.db)) return 0;
   let removed = 0;
-  let from = one<{ s: number | null }>(app.db, "select min(seq) s from vector_log")?.s ?? cut;
+  let from = (await one<{ s: number | null }>(app.db, "select min(seq) s from vector_log"))?.s ?? cut;
   // Floor first: a reader that sees the floor never trusts a snapshot the deleted rows belonged to.
-  run(app.db, "insert into kv(key, value) values('vector_log_floor', ?) on conflict(key) do update set value = excluded.value", String(cut));
+  await run(app.db, "insert into kv(key, value) values('vector_log_floor', ?) on conflict(key) do update set value = excluded.value", String(cut));
   while (from <= cut) {
     const to = Math.min(cut, from + 20_000);
-    removed += Number(run(app.db, "delete from vector_log where seq >= ? and seq <= ?", from, to).changes);
+    removed += Number((await run(app.db, "delete from vector_log where seq >= ? and seq <= ?", from, to)).changes);
     from = to + 1;
     await yieldLoop();
   }

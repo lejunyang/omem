@@ -109,7 +109,7 @@ describe("the API-key relay", () => {
 
   it("passes requests on with the key, waits out short limits, stops runs on spent quota", async () => {
     const home = mkdtempSync(join(tmpdir(), "omem-relay-"));
-    const b = await boot(readyHome(home), { port: 0, quiet: true, background: false });
+    const b = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
     servers.push(b.server);
     const app = b.app;
     app.config.ai.providers = [{ id: "ark", name: "方舟", kind: "ark", baseUrl: "https://ark.example.com/api/v3", model: "ep-1", backends: ["codex", "claude"] }] as never;
@@ -145,7 +145,7 @@ describe("the API-key relay", () => {
     expect(limited.status).toBe(429);
     expect(seen.length).toBe(4);
     expect(waits).toEqual([2000, 5000, 10000]);
-    expect(downReason(app, codex)).toMatch(/限流/);
+    expect(await downReason(app, codex)).toMatch(/限流/);
     expect(relayFailure(app, codex, started)).toMatchObject({ kind: "rate-limit" });
 
     // Spent quota: once, passed on as 400 (no agent retries it), the key out until checked, the owner told.
@@ -155,7 +155,7 @@ describe("the API-key relay", () => {
     expect(spent.status).toBe(400);
     expect(spent.headers.get("x-omem-relay-status")).toBe("429");
     expect(seen.length).toBe(1);
-    expect(outOfQuotaUntil(app, codex)).toBeTruthy();
+    expect(await outOfQuotaUntil(app, codex)).toBeTruthy();
     const failure = relayFailure(app, codex, started)!;
     expect(failure).toMatchObject({ kind: "quota" });
     expect(failure.resetAt!.getTime()).toBeGreaterThan(Date.now() + 23 * 3_600_000);
@@ -170,7 +170,7 @@ describe("the API-key relay", () => {
   });
 
   async function setupLimited(limits: { rpm?: number; tpm?: number; backgroundWaitMinutes?: number }, kind = "ark") {
-    const b = await boot(readyHome(mkdtempSync(join(tmpdir(), "omem-relay-limits-"))), { port: 0, quiet: true, background: false });
+    const b = await boot(await readyHome(mkdtempSync(join(tmpdir(), "omem-relay-limits-"))), { port: 0, quiet: true, background: false });
     servers.push(b.server);
     const providers = configSchema.parse({
       ai: { providers: [{ id: "ark", kind, baseUrl: "https://ark.example.com/api/v3", models: ["ep-example"], backends: ["codex", "claude"], limits }] },
@@ -226,7 +226,7 @@ describe("the API-key relay", () => {
       const pending = call("responses", {}, "codex", client.token);
       await vi.waitFor(() => expect(stats().windows[0]).toMatchObject({ queued: 1, blockedUntil: expect.any(Number) }));
       expect(attempts).toBe(1);
-      expect(downReason(app, profile)).toBeNull();
+      expect(await downReason(app, profile)).toBeNull();
       expect(relayFailure(app, profile, start)).toBeNull();
       // Ark refills all the time: the first pause is a quarter of a minute.
       await vi.advanceTimersByTimeAsync(15_000);
@@ -238,7 +238,7 @@ describe("the API-key relay", () => {
         ["按 API key 的限额等了 15 秒", { ms: 15_000 }],
       ]);
       expect(unrelated).not.toHaveBeenCalled();
-      expect(downReason(app, profile)).toBeNull();
+      expect(await downReason(app, profile)).toBeNull();
       const view = (await server.inject({ method: "GET", url: "/api/ai" })).json();
       expect(view.providers[0]).toMatchObject({ limits: { rpm: 10 }, relay: null, rateLimit: {
         waits: { count: 1, ms: 15_000 }, windows: [{ model: "ep-example", requests: 2, tokens: 4, queued: 0 }],
@@ -421,7 +421,7 @@ describe("the API-key relay", () => {
     expect((await pending).statusCode).toBe(429);
     expect(fetchUpstream).toHaveBeenCalledTimes(7);
     expect(relayStats(app, "ark")?.last.message).toContain("排队重试过");
-    expect(downReason(app, profile)).toMatch(/限流/);
+    expect(await downReason(app, profile)).toMatch(/限流/);
     code = "ModelAccountTpdRateLimitExceeded";
     expect((await call("responses")).statusCode).toBe(400);
     expect(fetchUpstream).toHaveBeenCalledTimes(8);
@@ -429,7 +429,7 @@ describe("the API-key relay", () => {
 });
 
 it("keeps a decision model away as long as its error says", async () => {
-  const app = testApp();
+  const app = await testApp();
   try {
     app.config.ai.providers = [{ id: "cf", name: "", kind: "cloudflare", accountId: "0".repeat(32), backends: [] }, { id: "j", name: "", kind: "typesafe", backends: [] }] as never;
     app.config.ai.decision = { provider: "cf", model: "clef-flash", others: [{ provider: "j", model: "jev-latest" }], fallback: "general", gatekeeper: true } as never;
@@ -440,7 +440,7 @@ it("keeps a decision model away as long as its error says", async () => {
       : new Response(body({ answers: { q: { type: "noul", noul: 0.9 } } }))) as unknown as typeof fetch);
     expect((await decide(app, "材料", { type: "yesno", instructions: "要不要看" }, { task: "watch" }))?.by).toMatch(/jev-latest/);
     // Out until the owner's midnight, not the usual five minutes.
-    expect(decisionOrder(app).map((s) => s.provider)).toEqual(["j", "cf"]);
+    expect((await decisionOrder(app)).map((s) => s.provider)).toEqual(["j", "cf"]);
     const { relayStats } = await import("../../../../src/kernel/agent/ai/ai-relay.ts");
     expect(relayStats(app, "cf")?.last).toMatchObject({ kind: "daily", code: "3036" });
   } finally {

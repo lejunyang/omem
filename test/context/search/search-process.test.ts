@@ -13,7 +13,7 @@ import { startServer } from "../../../src/app/http/server.ts";
 import { embedPending, embedQuery, resetEmbedder } from "../../../src/context/search/vectors/embeddings.ts";
 
 it("kills a synchronous read on its deadline, keeps HTTP responsive, and restarts read-only", async () => {
-  const app = testApp();
+  const app = await testApp();
   const reader = new ReadProcess(dbBackend(app.db) === "postgres" ? JSON.stringify(databaseTarget(app)) : join(app.home, "omem.db"));
   const server = await startServer(app, { port: 0, quiet: true });
   try {
@@ -42,11 +42,11 @@ it("kills a synchronous read on its deadline, keeps HTTP responsive, and restart
 });
 
 it("serves HTTP search on another SQL worker and reports both processes", async () => {
-  const app = sqliteTestApp();
+  const app = await sqliteTestApp();
   const reader = readProcess(app);
   const server = await startServer(app, { port: 0, quiet: true });
   try {
-    const source = upsertSource(app, { spaceId: "personal", kind: "note", uri: "sample", title: "示例退款", text: "退款申请经审核后提交" });
+    const source = await upsertSource(app, { spaceId: "personal", kind: "note", uri: "sample", title: "示例退款", text: "退款申请经审核后提交" });
     await reader.request({ op: "sql", sql: "select 1", params: [] });
     const firstPid = readProcessPids(app)[0].pid;
     const slow = reader.request({ op: "sql", sql: "with recursive x(n) as (values(0) union all select n+1 from x where n < 1000000000) select sum(n) from x", params: [] }, 15_000);
@@ -76,7 +76,7 @@ it("serves HTTP search on another SQL worker and reports both processes", async 
 });
 
 it("keeps the worker's vector cache in step with additions, deletion and empty spaces", async () => {
-  const app = testApp();
+  const app = await testApp();
   const reader = readProcess(app, "vector");
   const q = new Float32Array([1, 0]);
   const job = { op: "vector" as const, query: "示例编号", spaces: ["personal"], limit: 5, config: { embeddings: app.config.embeddings }, vector: q };
@@ -84,7 +84,7 @@ it("keeps the worker's vector cache in step with additions, deletion and empty s
     await reader.request({ op: "prepare", spaces: ["personal"] });
     expect(reader.stats.spaces).toBe(1);
     expect(await reader.request(job)).toEqual([]);
-    const src = upsertSource(app, { spaceId: "personal", kind: "note", uri: "sample", title: "示例", text: "示例材料" });
+    const src = await upsertSource(app, { spaceId: "personal", kind: "note", uri: "sample", title: "示例", text: "示例材料" });
     const row = app.db.prepare("select id from chunks where source_id=?").get(src.id) as { id: number };
     app.db.prepare("update chunks set embedding=? where id=?").run(new Uint8Array(q.buffer), row.id);
     vectorIndex().add(app, [{ id: row.id, spaceId: "personal", vec: q }]);
@@ -98,10 +98,10 @@ it("keeps the worker's vector cache in step with additions, deletion and empty s
 });
 
 it("records bounded query context and per-stage timings on the calling run", async () => {
-  const app = testApp();
+  const app = await testApp();
   try {
-    upsertSource(app, { spaceId: "personal", kind: "note", uri: "sample", title: "示例退款", text: "退款申请经审核后提交" });
-    const r = createRun(app, { userId: "owner", kind: "ask", title: "示例检索" });
+    await upsertSource(app, { spaceId: "personal", kind: "note", uri: "sample", title: "示例退款", text: "退款申请经审核后提交" });
+    const r = await createRun(app, { userId: "owner", kind: "ask", title: "示例检索" });
     const hits = await searchRun.run(r.id, () => search(app, "退款", { userId: "owner", spaces: ["personal"], types: ["chunk"] }));
     expect(hits.length).toBeGreaterThan(0);
     const row = app.db.prepare("select data from run_events where run_id=? and type='search'").get(r.id) as { data: string };
@@ -111,11 +111,11 @@ it("records bounded query context and per-stage timings on the calling run", asy
 });
 
 it("keeps full-text hits when the independent vector channel times out", async () => {
-  const app = testApp();
+  const app = await testApp();
   app.config.embeddings.provider = "local";
   const timeout = vi.spyOn(readProcess(app, "vector"), "request").mockRejectedValue(new SearchTimeout());
   try {
-    const src = upsertSource(app, { spaceId: "personal", kind: "note", uri: "sample", title: "退款", text: "退款申请经审核后提交" });
+    const src = await upsertSource(app, { spaceId: "personal", kind: "note", uri: "sample", title: "退款", text: "退款申请经审核后提交" });
     const hits = await search(app, "退款", { userId: "owner", types: ["chunk"] });
     expect(hits.map((h) => h.sourceId)).toContain(src.id);
     expect(searchLatency(app).at(-1)).toMatchObject({ partial: true, stages: { vector: { status: "timeout" }, fts: { status: "ok" } } });
@@ -123,7 +123,7 @@ it("keeps full-text hits when the independent vector channel times out", async (
 });
 
 it("encodes local inputs outside the host, and preserves old vectors when loading fails", async () => {
-  const app = testApp();
+  const app = await testApp();
   app.config.embeddings.provider = "local";
   resetEmbedder();
   const rpc = vi.spyOn(readProcess(app, "embedding"), "request").mockResolvedValueOnce([]);
@@ -132,7 +132,7 @@ it("encodes local inputs outside the host, and preserves old vectors when loadin
     expect(await embedQuery(app, "示例问题")).toEqual(new Float32Array([1, 0]));
     expect(rpc.mock.calls.map(([job]) => job.op === "embed" ? job.texts : null)).toEqual([[]]);
     expect(query.mock.calls.map(([job]) => job.op === "embed" ? job.texts : null)).toEqual([["示例问题"]]);
-    const src = upsertSource(app, { spaceId: "personal", kind: "note", uri: "sample", title: "示例", text: "示例材料" });
+    const src = await upsertSource(app, { spaceId: "personal", kind: "note", uri: "sample", title: "示例", text: "示例材料" });
     app.db.prepare("update chunks set embedding=? where source_id=?").run(new Uint8Array(new Float32Array([1, 0]).buffer), src.id);
     app.db.prepare("insert into kv(key,value) values('embedding_model','old-model')").run();
     resetEmbedder(); rpc.mockRejectedValue(new SearchTimeout());
@@ -143,7 +143,7 @@ it("encodes local inputs outside the host, and preserves old vectors when loadin
 });
 
 it("a kept process stays when idle, and leaves once it is let go", async () => {
-  const app = sqliteTestApp();
+  const app = await sqliteTestApp();
   const reader = new ReadProcess(join(app.home, "omem.db"), { idleMs: 300 });
   const ask = () => reader.request({ op: "sql", sql: "select 1", params: [] }, 15_000);
   try {

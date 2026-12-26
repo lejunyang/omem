@@ -9,20 +9,20 @@ import { larkClientFor } from "../messages/lark-send.ts";
 registerWatchChannel("lark", {
   id: "lark",
   label: "飞书",
-  watch(app, userId, chatId, options) {
-    requireHostAccount(app, userId);
+  async watch(app, userId, chatId, options) {
+    await requireHostAccount(app, userId);
     return watchChat(app, chatId, options);
   },
-  unwatch(app, userId, idOrChat) {
-    requireHostAccount(app, userId);
+  async unwatch(app, userId, idOrChat) {
+    await requireHostAccount(app, userId);
     return unwatchChat(app, idOrChat);
   },
   groupName: (app, chatId) => groupName(app, chatId),
   seedContext: (app, context) => seedContext(app, context),
   defaultPrefilter: (app) => larkConfig(app).watchPrefilter !== false,
   prefilter: prefilterBatch,
-  captureNow(app, userId, chatId, name) {
-    requireHostAccount(app, userId);
+  async captureNow(app, userId, chatId, name) {
+    await requireHostAccount(app, userId);
     return captureChatNow(app, chatId, name);
   },
   capturedGroups: (app) => all<{ id: string; name: string }>(app.db, "select chat_id id, name from lark_cursors where kind in ('group','topic','') and muted = 0 order by last_time desc limit 500"),

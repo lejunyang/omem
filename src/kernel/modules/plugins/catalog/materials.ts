@@ -59,7 +59,7 @@ export function registerMaterials(manifest: PluginManifest, undo: (() => void)[]
         def: { id: def.id, label: def.label.trim().slice(0, 128), ...d, ...(def.onError ? { onError: def.onError } : {}) },
         async check(app, batch, signal) {
           const until = AbortSignal.any([lifetime, signal]);
-          const settings = pluginSettings(app, manifest.id, manifest.settings, hostAccount(app).userId);
+          const settings = await pluginSettings(app, manifest.id, manifest.settings, (await hostAccount(app)).userId);
           return checkVerdicts(batch, d.can, await untilAbort(until, async () => def.check({ signal: until, settings }, batch)));
         },
       });

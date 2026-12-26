@@ -1,3 +1,4 @@
+import { seqMap } from "../../../../src/core/seq.ts";
 import { rmSync } from "node:fs";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { startServer } from "../../../../src/app/http/server.ts";
@@ -12,39 +13,39 @@ import { testApp } from "../../../helpers.ts";
 
 // Material that must not be read any more, or by this person: each case also checks what still works.
 describe("读取越界", async () => {
-  const app = testApp();
+  const app = await testApp();
   const server = await startServer(app, { port: 0, quiet: true });
   afterAll(async () => {
     await server.close();
     app.db.close();
     rmSync(app.home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   });
-  const member = createUser(app, { id: "reader", name: "小林" }).id;
-  const admin = createUser(app, { id: "manager", name: "小王", role: "admin" }).id;
-  const team = createSpace(app, { id: "shared", name: "项目 A" }).id;
-  const tokens = new Map(["owner", admin].map((id) => [id, createApiToken(app, id)]));
+  const member = (await createUser(app, { id: "reader", name: "小林" })).id;
+  const admin = (await createUser(app, { id: "manager", name: "小王", role: "admin" })).id;
+  const team = (await createSpace(app, { id: "shared", name: "项目 A" })).id;
+  const tokens = new Map(await seqMap(["owner", admin], async (id) => [id, await createApiToken(app, id)]));
   const call = (method: "GET" | "POST", url: string, user = "owner", payload?: Record<string, unknown>) =>
     server.inject({ method, url, headers: { authorization: `Bearer ${tokens.get(user)}` }, payload });
 
   let n = 0;
   /** A captured chat filed in `space`, with one message saying `text`. */
-  function chat(space: string, text: string) {
+  async function chat(space: string, text: string) {
     const chatId = `oc_case${++n}`;
-    const source = upsertSource(app, { spaceId: space, kind: "chat", uri: `lark:${chatId}`, title: text, text: `小林：${text}` });
-    run(app.db, "insert into lark_messages(message_id,chat_id,sender_name,sender_kind,msg_type,content,create_ms,source_id,line,resources,reactions,mentions) values(?,?,?,?,?,?,?,?,1,?,?,?)",
+    const source = await upsertSource(app, { spaceId: space, kind: "chat", uri: `lark:${chatId}`, title: text, text: `小林：${text}` });
+    await run(app.db, "insert into lark_messages(message_id,chat_id,sender_name,sender_kind,msg_type,content,create_ms,source_id,line,resources,reactions,mentions) values(?,?,?,?,?,?,?,?,1,?,?,?)",
       `om_case${n}`, chatId, "小林", "user", "text", text, Date.now() - 1000, source.id, "{}", "[]", "[]");
     return source.id;
   }
-  chat("personal", "退款：本人的会话");
-  const theirs = chat(personalSpaceId(member), "退款：成员的私聊");
-  const teams = chat(team, "退款：项目群");
+  await chat("personal", "退款：本人的会话");
+  const theirs = await chat(personalSpaceId(member), "退款：成员的私聊");
+  const teams = await chat(team, "退款：项目群");
 
   beforeEach(() => { app.config.members.ownerSeesPersonal = true; });
 
   it("删掉的聊天材料，消息接口不再给任何消息", async () => {
-    const gone = chat("personal", "撤下的内容");
+    const gone = await chat("personal", "撤下的内容");
     expect((await call("GET", `/api/sources/${gone}/messages`)).json().messages).toHaveLength(1);
-    deleteSource(app, gone);
+    await deleteSource(app, gone);
     const after = await call("GET", `/api/sources/${gone}/messages`);
     expect(after.statusCode).toBe((await call("GET", `/api/sources/${gone}`)).statusCode);
     expect(after.json()).toEqual({ messages: [], quoted: {} });
@@ -75,9 +76,9 @@ describe("读取越界", async () => {
   });
 
   it("归位总览只列请求人读得到的材料，移回要两头的编辑权限", async () => {
-    const filed = chat("personal", "归过去的群"), waiting = chat("personal", "还没定归属的群");
-    moveSource(app, filed, team, "讲的是项目 A", "ai");
-    run(app.db, "insert into source_routes(source_id,origin_space,mode,reason,verdict,suggested,pending) values(?,'personal','fallback','判断不了','unsure','[]',0) on conflict(source_id) do update set mode='fallback',verdict='unsure',suggested='[]',pending=0", waiting);
+    const filed = await chat("personal", "归过去的群"), waiting = await chat("personal", "还没定归属的群");
+    await moveSource(app, filed, team, "讲的是项目 A", "ai");
+    await run(app.db, "insert into source_routes(source_id,origin_space,mode,reason,verdict,suggested,pending) values(?,'personal','fallback','判断不了','unsure','[]',0) on conflict(source_id) do update set mode='fallback',verdict='unsure',suggested='[]',pending=0", waiting);
     const listed = async (user: string) => (await call("GET", "/api/archive/homing", user)).json();
     expect((await listed("owner")).undecided.map((u: { id: string }) => u.id)).toContain(waiting);
     const theirs = await listed(admin);
@@ -85,9 +86,9 @@ describe("读取越界", async () => {
     // Filed in the team's space, it is theirs to read; taking it back into someone's personal space is not theirs to do.
     expect(theirs.moved.map((m: { sourceId: string }) => m.sourceId)).toEqual([filed]);
     expect((await call("POST", "/api/archive/homing/return", admin, { id: filed })).statusCode).toBe(403);
-    expect(getSource(app, filed).spaceId).toBe(team);
+    expect((await getSource(app, filed)).spaceId).toBe(team);
     expect((await call("POST", "/api/archive/homing/return", "owner", { id: filed })).statusCode).toBe(200);
-    expect(getSource(app, filed).spaceId).toBe("personal");
+    expect((await getSource(app, filed)).spaceId).toBe("personal");
   });
 
   it("关掉看成员个人空间后，规则试跑和回放不列成员的私聊", async () => {
@@ -97,15 +98,15 @@ describe("读取越界", async () => {
     const hits = async () => (await replayRule(app, "owner", rule as never, wider as never)).newHits;
     // A quoted parent is stored with no copy of its own: it goes by its chat. A chat filed nowhere has no space to go by.
     for (const [id, chatId, text] of [["om_quoted", "oc_case2", "退款：成员私聊里引用的"], ["om_loose", "oc_loose", "退款：没归档的会话"]])
-      run(app.db, "insert into lark_messages(message_id,chat_id,sender_name,sender_kind,msg_type,content,create_ms,resources,reactions,mentions) values(?,?,?,?,?,?,?,?,?,?)",
+      await run(app.db, "insert into lark_messages(message_id,chat_id,sender_name,sender_kind,msg_type,content,create_ms,resources,reactions,mentions) values(?,?,?,?,?,?,?,?,?,?)",
         id, chatId, "小林", "user", "text", text, Date.now() - 500, "{}", "[]", "[]");
     expect(await tried()).toEqual(["退款：成员的私聊", "退款：成员私聊里引用的", "退款：本人的会话", "退款：没归档的会话", "退款：项目群"].sort());
     expect(await hits()).toBe(5);
     // The member keeps the chat 仅私下: the owner is given none of it, whatever the instance lets them see.
-    setRange(app, member, "source", theirs, "private");
+    await setRange(app, member, "source", theirs, "private");
     expect(await tried()).toEqual(["退款：本人的会话", "退款：没归档的会话", "退款：项目群"].sort());
     expect(await hits()).toBe(3);
-    setRange(app, member, "source", theirs, "mine");
+    await setRange(app, member, "source", theirs, "mine");
     expect(await hits()).toBe(5);
     app.config.members.ownerSeesPersonal = false;
     expect(await tried()).toEqual(["退款：本人的会话", "退款：没归档的会话", "退款：项目群"].sort());

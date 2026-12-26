@@ -21,7 +21,7 @@ import type { ProtoScene, ProtoVersion, UiProto } from "./protos/index.ts";
 import type { Spec } from "./types.ts";
 
 /** Where the production pages are open: the address of a scene, and how to close what was opened for it. */
-export type ProductionPages = { address: (scene: ProtoScene) => string; stop: () => void };
+export type ProductionPages = { address: (scene: ProtoScene) => string; stop: () => unknown };
 export type OpenProduction = (app: App, p: UiProto) => Promise<ProductionPages | { error: string }>;
 
 let openForTests: OpenProduction | null = null;
@@ -39,30 +39,30 @@ const openProduction: OpenProduction = async (app, p) => {
   if (!p.promote) return { error: "没有转正交办" };
   const { getSpace } = await import("../../core/spaces.ts");
   const { repoProtoOf, sceneAddress, sceneValue } = await import("./protos/repo-proto.ts");
-  const cfg = repoProtoOf(getSpace(app, p.repoSpaceId));
+  const cfg = repoProtoOf(await getSpace(app, p.repoSpaceId));
   if (!cfg?.command) return { error: "仓库的原型约定里没有预览命令（uidesign.repoProto.command）" };
   const { previewRoute, startPreview, stopPreview } = await import("../../kernel/preview/previews.ts");
   let id: string;
   try {
-    id = startPreview(app, { run: p.promote.runId, space: p.repoSpaceId, name: cfg.command }).id;
+    id = (await startPreview(app, { run: p.promote.runId, space: p.repoSpaceId, name: cfg.command })).id;
   } catch (e) {
     return { error: `起不了转正交办工作区的预览：${(e as Error).message}` };
   }
-  const stop = () => {
+  const stop = async () => {
     try {
-      stopPreview(app, id, "转正后的自动对照做完了", "stopped");
+      await stopPreview(app, id, "转正后的自动对照做完了", "stopped");
     } catch {
       // Already gone.
     }
   };
   const until = Date.now() + waitMs;
-  let route = previewRoute(app, id);
+  let route = await previewRoute(app, id);
   while (route.state === "starting" && Date.now() < until) {
     await new Promise((r) => setTimeout(r, 1000));
-    route = previewRoute(app, id);
+    route = await previewRoute(app, id);
   }
   if (route.state !== "running") {
-    stop();
+    await stop();
     return { error: route.state === "starting" ? `转正交办工作区的预览 ${Math.round(waitMs / 60_000)} 分钟内没起来` : `转正交办工作区的预览没起来${route.state === "ended" && route.reason ? `：${route.reason}` : ""}` };
   }
   const h = route.hosts[0];
@@ -77,7 +77,7 @@ const openProduction: OpenProduction = async (app, p) => {
  */
 export async function compareMigrated(app: App, p: UiProto): Promise<string> {
   const { protoVersions, say, sceneCapture } = await import("./protos/index.ts");
-  const v: ProtoVersion | undefined = p.confirmedVersion ? protoVersions(app, p.id).find((x) => x.seq === p.confirmedVersion) : undefined;
+  const v: ProtoVersion | undefined = p.confirmedVersion ? (await protoVersions(app, p.id)).find((x) => x.seq === p.confirmedVersion) : undefined;
   const tell = async (text: string) => {
     await say(app, p, text, { uidesignProto: p.id, stage: "migrated", compare: true }).catch(() => {});
     return text;
@@ -121,7 +121,7 @@ export async function compareMigrated(app: App, p: UiProto): Promise<string> {
         const actualId = saveProbe(app, p.promote?.runId ?? null, actual, p.repoSpaceId);
         const spec = await specOf(s.path, actual.viewport?.[0]);
         const baseline = await resolveBaseline(app, { userId: OWNER, runId: p.promote?.runId ?? null, spaceId: p.repoSpaceId, canRead: () => true }, `proto:${p.id}:${v.seq}:${s.name}`);
-        const out = compareAndRecord(app, {
+        const out = await compareAndRecord(app, {
           spaceId: p.repoSpaceId, runId: p.promote?.runId ?? null, workId: p.promote?.runId ?? null, by: "host",
           target: `proto:${p.id}#scene=${s.name}@code`, actual, actualId, baseline, spec, specName: spec?.name ?? null,
         });
@@ -135,7 +135,7 @@ export async function compareMigrated(app: App, p: UiProto): Promise<string> {
       }
     }
   } finally {
-    opened.stop();
+    await opened.stop();
   }
   const total = checks.length
     ? `对照了 ${checks.length} 个场景，共 ${errors} 个错误、${warns} 个提醒。`

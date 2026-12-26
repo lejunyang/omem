@@ -1,3 +1,4 @@
+import { seqMap, seqSome } from "../../../../core/seq.ts";
 import type { App } from "../../../../core/app.ts";
 import { privatelyHeld } from "../../../../kernel/identity/visibility/private.ts";
 import { workdaysSince } from "../../../../kernel/runs/work-hours.ts";
@@ -15,15 +16,15 @@ export type CountedPost = { post: Post; tags: string[] };
  * - 发了的：`edited` 改过字，`recalled` 被撤回，`disliked` 有负面表情，`heard` 有人回应，`due` 已经看得出有没有人回应。
  * 推进的回应是 2 个工作日内他答了、有人在群里回了，或者那件需求有了新进展；另外两种只数得到有没有人在群里回它。
  */
-export function countPosts(app: App, spaceId: string, since: string, at: Date): CountedPost[] {
-  const posts = postsSince(app, spaceId, since).filter(p => p.kind !== "hello" && ["sent", "dropped", "lapsed", "failed"].includes(p.state));
-  const held = privatelyHeld(app, "item", posts.flatMap(p => p.items.map(i => i.itemId)));
-  const moved = movesSince(app, spaceId, since), answered = posts.some(p => p.kind === "nudge" && p.state === "sent") ? answersSince(app, Date.parse(since)) : new Map<string, string>();
-  return posts.filter(p => !p.items.length || p.items.some(i => !held.has(i.itemId))).map(p => {
+export async function countPosts(app: App, spaceId: string, since: string, at: Date): Promise<CountedPost[]> {
+  const posts = (await postsSince(app, spaceId, since)).filter(p => p.kind !== "hello" && ["sent", "dropped", "lapsed", "failed"].includes(p.state));
+  const held = await privatelyHeld(app, "item", posts.flatMap(p => p.items.map(i => i.itemId)));
+  const moved = await movesSince(app, spaceId, since), answered = posts.some(p => p.kind === "nudge" && p.state === "sent") ? await answersSince(app, Date.parse(since)) : new Map<string, string>();
+  return seqMap(posts.filter(p => !p.items.length || p.items.some(i => !held.has(i.itemId))), async p => {
     if (p.state !== "sent") return { post: p, tags: [p.state] };
     const { reply } = p.outcome, asks = p.kind === "nudge", sent = p.sentAt!;
-    const heard = !asks ? !!reply : answered.has(p.id) || !!reply && workdaysSince(app, sent, reply.at) <= ANSWER_DAYS || p.items.some(i => moved(i.itemId, sent, ANSWER_DAYS));
-    return { post: p, tags: ["sent", ...(p.edited ? ["edited"] : []), ...(p.outcome.recalled ? ["recalled"] : []), ...(p.outcome.disliked ? ["disliked"] : []), ...(heard ? ["heard"] : []), ...(heard || !asks || workdaysSince(app, sent, at) > ANSWER_DAYS ? ["due"] : [])] };
+    const heard = !asks ? !!reply : answered.has(p.id) || !!reply && await workdaysSince(app, sent, reply.at) <= ANSWER_DAYS || await seqSome(p.items, i => moved(i.itemId, sent, ANSWER_DAYS));
+    return { post: p, tags: ["sent", ...(p.edited ? ["edited"] : []), ...(p.outcome.recalled ? ["recalled"] : []), ...(p.outcome.disliked ? ["disliked"] : []), ...(heard ? ["heard"] : []), ...(heard || !asks || await workdaysSince(app, sent, at) > ANSWER_DAYS ? ["due"] : [])] };
   });
 }
 /** 能单独开关的三种，各自的那几条。 */

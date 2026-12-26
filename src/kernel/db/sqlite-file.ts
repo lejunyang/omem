@@ -1,4 +1,4 @@
-import { openSqliteFile, sqliteExec, sqliteOne, type Db } from "../../core/db.ts";
+import { openSqliteFile, sqliteExec, sqliteOne, type Db } from "./sync.ts";
 
 /** `pragma user_version` of a database file, without opening it for writing or migrating it. */
 export function sqliteFileVersion(path: string): number {

@@ -1,6 +1,6 @@
 import type { RunHandler } from "../../kernel/runs/handlers.ts";
 import type { App } from "../../core/app.ts";
-import { all, one, run, tx } from "../../core/db.ts";
+import { all, one, run, tx, oneAtATime } from "../../core/db.ts";
 import { json, localStamp, truncate } from "../../core/util.ts";
 import { personalSpaceId } from "../../core/users.ts";
 import { decisionReady } from "../../kernel/asks/decision.ts";
@@ -35,9 +35,9 @@ export type FocusedReconcile = {
 type Checkpoint = { through: string; transitions: string[]; seenChats?: string[]; failed?: boolean };
 const iso = (n: number) => new Date(n).toISOString();
 
-export function currentBlockers(app: App, f: ItemFlow, userId: string): Blocker[] {
-  const stages = itemStages(app, f.itemId);
-  const asks = all<{ id: string; question: string; created_at: string; stage: string | null }>(app.db, `select a.id,a.question,a.created_at,
+export async function currentBlockers(app: App, f: ItemFlow, userId: string): Promise<Blocker[]> {
+  const stages = await itemStages(app, f.itemId);
+  const asks = await all<{ id: string; question: string; created_at: string; stage: string | null }>(app.db, `select a.id,a.question,a.created_at,
     coalesce(json_extract(a.context,'$.stageId'),json_extract(r.input,'$.stageId')) stage
     from asks a left join runs r on r.id=a.run_id
     where a.user_id=? and a.status='pending' and (
@@ -58,7 +58,7 @@ export function currentBlockers(app: App, f: ItemFlow, userId: string): Blocker[
     const ownerTurn = observableOwnerTurn(d, stage);
     if (!justBlocked && !ownerDoing && !ask) continue;
     if (ask) used.add(ask.id);
-    const waiting = [stage.waitingOn ? `等${stage.waitingOn === "owner" ? "本人" : stage.waitingOn}` : "", stage.note || ask?.question || describeStage(d).done].filter(Boolean).join("。");
+    const waiting = [stage.waitingOn ? `等${stage.waitingOn === "owner" ? "本人" : stage.waitingOn}` : "", stage.note || ask?.question || (await describeStage(d)).done].filter(Boolean).join("。");
     const transition = JSON.stringify([stage.id, stage.round, stage.state, stage.since]);
     out.push({ key: JSON.stringify([transition, stage.attempt, ask?.id]), stageId: stage.id,
       ...(ask ? { askId: ask.id } : {}), name: d.name, waiting: shortFact(waiting, 200), since: stage.since,
@@ -70,16 +70,16 @@ export function currentBlockers(app: App, f: ItemFlow, userId: string): Blocker[
   })));
 }
 
-function lastReview(app: App, f: ItemFlow) {
-  const row = one<{ at: string; keys: string }>(app.db, `select at,keys from flow_signals
+async function lastReview(app: App, f: ItemFlow) {
+  const row = await one<{ at: string; keys: string }>(app.db, `select at,keys from flow_signals
     where item_id=? and stage_id='' and type='blocker-review' and json_extract(keys,'$.startedAt')=?
       and json_extract(keys,'$.round')=? order by id desc limit 1`, f.itemId, f.startedAt, f.round);
   return row && { at: row.at, ...json<Checkpoint>(row.keys, { through: row.at, transitions: [] }) };
 }
 
-function focusedHistory(app: App, id: string, at: Date) {
+async function focusedHistory(app: App, id: string, at: Date) {
   const day = (t: string | Date) => localStamp(t, app.config.timezone).slice(0, 10);
-  const rows = all<{ at: string; keys: string; started_at: string | null; status: string }>(app.db, `select s.at,s.keys,r.started_at,r.status
+  const rows = await all<{ at: string; keys: string; started_at: string | null; status: string }>(app.db, `select s.at,s.keys,r.started_at,r.status
     from flow_signals s join runs r on r.id=json_extract(s.keys,'$.runId')
     where s.item_id=? and s.stage_id='' and s.type='reconcile' and json_extract(s.keys,'$.focused')=1
       and s.at<=? and (r.status!='cancelled' or r.started_at is not null) order by s.id desc limit 16`, id, at.toISOString());
@@ -88,12 +88,12 @@ function focusedHistory(app: App, id: string, at: Date) {
   return { last, capped, day };
 }
 
-function followupWindow(app: App, item: Item, at: Date) {
+async function followupWindow(app: App, item: Item, at: Date) {
   const now = at.getTime(), through = at.toISOString();
-  const { last, capped, day } = focusedHistory(app, item.id, at);
+  const { last, capped, day } = await focusedHistory(app, item.id, at);
   if (capped) return { available: false, interval: POLICY.max };
   const dayWindow = iso(now - 26 * HOUR);
-  const ownerAction = lastBlockerOwnerAction(app, item, last && last.at < dayWindow ? last.at : dayWindow, through);
+  const ownerAction = await lastBlockerOwnerAction(app, item, last && last.at < dayWindow ? last.at : dayWindow, through);
   const due = item.dueAt ? Date.parse(item.dueAt) - now : Infinity;
   const urgent = ownerAction && day(ownerAction) === day(at) || due >= 0 && due <= POLICY.nearDue;
   const base = urgent ? POLICY.urgent : POLICY.normal;
@@ -103,13 +103,13 @@ function followupWindow(app: App, item: Item, at: Date) {
   return { available: !last || now - Date.parse(last.started_at ?? last.at) >= interval, interval, ownerAction };
 }
 
-function planReview(app: App, id: string, at: Date, exceptRun?: string) {
-  const target = reconcileTarget(app, id, exceptRun);
+async function planReview(app: App, id: string, at: Date, exceptRun?: string) {
+  const target = await reconcileTarget(app, id, exceptRun);
   if (!target) return;
   const { f, item } = target;
-  const blockers = currentBlockers(app, f, item.userId);
+  const blockers = await currentBlockers(app, f, item.userId);
   if (!blockers.length) return;
-  const last = lastReview(app, f);
+  const last = await lastReview(app, f);
   const now = at.getTime(), through = at.toISOString();
   if (last?.failed && now - Date.parse(last.at) < POLICY.errorRetry) return;
   const cursor = last?.through ?? f.roundStartedAt;
@@ -118,7 +118,7 @@ function planReview(app: App, id: string, at: Date, exceptRun?: string) {
   const sinceBounded = iso(Math.max(now - POLICY.history - POLICY.prior, since));
   // A message can be captured after a newer fact has already advanced the bookmark.
   const chatOverlap = iso(now - POLICY.chatOverlap);
-  const facts = itemFacts(app, item, sinceBounded, through, sinceBounded < chatOverlap ? sinceBounded : chatOverlap, blockers.some(b => b.ownerTurn));
+  const facts = await itemFacts(app, item, sinceBounded, through, sinceBounded < chatOverlap ? sinceBounded : chatOverlap, blockers.some(b => b.ownerTurn));
   const seenChats = new Set(last?.seenChats);
   const isFresh = (fact: ItemFact) => fact.at > cursor || !!(fact.chatKey && fact.at > f.roundStartedAt && fact.at > chatOverlap && !seenChats.has(fact.chatKey));
   const relevant = blockers.map(blocker => {
@@ -128,7 +128,7 @@ function planReview(app: App, id: string, at: Date, exceptRun?: string) {
   if (!relevant.length) return;
   const first = Math.min(...relevant.map(x => Math.max(Date.parse(x.blocker.since), Date.parse(x.facts[0].at))));
   if (now - first < POLICY.batch) return;
-  const window = followupWindow(app, item, at);
+  const window = await followupWindow(app, item, at);
   if (!window.available) return;
   const selected = new Set(relevant.flatMap(x => x.facts));
   if (last && [...selected].every(fact => fact.unlinked) && now - Date.parse(last.at) < window.interval) return;
@@ -139,28 +139,28 @@ function planReview(app: App, id: string, at: Date, exceptRun?: string) {
 }
 
 /** One bounded read pass over the persisted records. The ordinary run queue batches and serializes work. */
-export function queueBlockerReviews(app: App, at = new Date()) {
-  const ready = decisionReady(app, SCENE);
+export async function queueBlockerReviews(app: App, at = new Date()) {
+  const ready = await decisionReady(app, SCENE);
   const runs = [];
-  for (const { item_id: id } of all<{ item_id: string }>(app.db, "select item_id from item_flows where ended_at is null")) {
-    const batch = ready && planReview(app, id, at);
+  for (const { item_id: id } of await all<{ item_id: string }>(app.db, "select item_id from item_flows where ended_at is null")) {
+    const batch = ready && await planReview(app, id, at);
     if (!batch) {
-      const timed = queueTimedOwnerReconcile(app, id, at);
+      const timed = await queueTimedOwnerReconcile(app, id, at);
       if (timed) runs.push(timed);
       continue;
     }
     const { item, f } = batch;
-    const spaces = itemFlowSpaces(app, item);
+    const spaces = await itemFlowSpaces(app, item);
     if (batch.blockers.some(blocker => blocker.ownerTurn)) spaces.push(personalSpaceId(item.userId));
-    runs.push(createRun(app, { kind: KIND, spaceId: item.spaceId, userId: item.userId, lane: itemFollowLane(id),
+    runs.push(await createRun(app, { kind: KIND, spaceId: item.spaceId, userId: item.userId, lane: itemFollowLane(id),
       title: `卡点复核：${truncate(item.title, 60)}`, trigger: { via: "flow", source: { kind: "flow", id: f.id, name: f.definition.name } },
       input: { itemId: id, startedAt: f.startedAt, round: f.round, spaces: [...new Set(spaces)] } }));
   }
   return runs;
 }
 
-export function queueTimedOwnerReconcile(app: App, id: string, at: Date) {
-  const target = reconcileTarget(app, id);
+export async function queueTimedOwnerReconcile(app: App, id: string, at: Date) {
+  const target = await reconcileTarget(app, id);
   if (!target) return;
   const { f, item, stages } = target;
   const through = at.toISOString();
@@ -171,39 +171,39 @@ export function queueTimedOwnerReconcile(app: App, id: string, at: Date) {
     return plan && plan <= through && (!row.control.ownerCheckAt || row.control.ownerCheckAt <= through) ? [{ row, plan }] : [];
   });
   if (!due.length) return;
-  const window = followupWindow(app, item, at);
+  const window = await followupWindow(app, item, at);
   if (!window.available) return;
-  const lastChecks = all<{ stage: string; at: string }>(app.db, `select json_extract(r.input,'$.focus.blockers[0].stageId') stage,max(s.at) at
+  const lastChecks = await all<{ stage: string; at: string }>(app.db, `select json_extract(r.input,'$.focus.blockers[0].stageId') stage,max(s.at) at
     from flow_signals s join runs r on r.id=json_extract(s.keys,'$.runId') where s.item_id=? and s.stage_id='' and s.type='reconcile'
       and json_extract(r.input,'$.focus.scheduledAt') is not null and json_extract(r.input,'$.round')=?
       and json_extract(s.keys,'$.startedAt')=? and (r.status!='cancelled' or r.started_at is not null) group by stage`, id, f.round, f.startedAt);
   const checked = (stage: string) => lastChecks.find(check => check.stage === stage)?.at ?? "";
   const next = due.sort((a, b) => checked(a.row.id).localeCompare(checked(b.row.id)) || a.plan.localeCompare(b.plan))[0];
-  const blocker = currentBlockers(app, f, item.userId).find(b => b.stageId === next.row.id && b.ownerTurn);
+  const blocker = (await currentBlockers(app, f, item.userId)).find(b => b.stageId === next.row.id && b.ownerTurn);
   if (!blocker) return;
   return queueFocusedReconcile(app, target, at, { scheduledAt: next.plan, blockers: [blocker], facts: [], decisions: [], interval: window.interval, ownerAction: window.ownerAction });
 }
 
 export function attachBlockerReviews(app: App) {
-  const tick = () => {
-    try { queueBlockerReviews(app); }
+  const tick = async () => {
+    try { await queueBlockerReviews(app); }
     catch (e) { console.warn("[omem] 排卡点复核失败", e); }
   };
-  const timer = setInterval(tick, POLICY.scan).unref();
+  const timer = setInterval(oneAtATime(tick), POLICY.scan).unref();
   app.events.once("close", () => clearInterval(timer));
 }
 
 /** Delivery keeps its original trigger if the quick judgment cannot be used. */
-export function queueDeliveryFallback(app: App, id: string, at: Date) {
-  if (!decisionReady(app, SCENE)) return queueReconcile(app, id, at, true);
-  const target = reconcileTarget(app, id);
+export async function queueDeliveryFallback(app: App, id: string, at: Date) {
+  if (!await decisionReady(app, SCENE)) return queueReconcile(app, id, at, true);
+  const target = await reconcileTarget(app, id);
   if (!target) return;
-  const last = lastReview(app, target.f);
+  const last = await lastReview(app, target.f);
   if (last?.failed && at.getTime() - Date.parse(last.at) < POLICY.errorRetry
-    || focusedHistory(app, id, at).capped) return queueReconcile(app, id, at, true);
+    || (await focusedHistory(app, id, at)).capped) return queueReconcile(app, id, at, true);
 }
 
-async function judgeBlockers(ctx: RunContext, batch: NonNullable<ReturnType<typeof planReview>>) {
+async function judgeBlockers(ctx: RunContext, batch: NonNullable<Awaited<ReturnType<typeof planReview>>>) {
   const { app, run: review, signal } = ctx;
   const answers: { blocker: Blocker; answer: SceneResult }[] = [];
   for (let offset = 0; offset < batch.relevant.length; offset += POLICY.questions) {
@@ -227,9 +227,9 @@ async function judgeBlockers(ctx: RunContext, batch: NonNullable<ReturnType<type
 export const runFlowBlockerCheck: RunHandler = async ctx => {
   const { app, run: review, signal } = ctx;
   const id = String(review.input.itemId);
-  const batch = planReview(app, id, new Date(), review.id);
+  const batch = await planReview(app, id, new Date(), review.id);
   if (!batch || batch.f.startedAt !== review.input.startedAt || batch.f.round !== review.input.round
-    || batch.item.userId !== runUser(app, review.id)) return { quiet: true };
+    || batch.item.userId !== await runUser(app, review.id)) return { quiet: true };
   const { f, item, facts, through } = batch;
   let answers: Awaited<ReturnType<typeof judgeBlockers>> = null;
   try { answers = await judgeBlockers(ctx, batch); }
@@ -237,9 +237,9 @@ export const runFlowBlockerCheck: RunHandler = async ctx => {
   signal.throwIfAborted();
   const { flowOperation } = await import("./engine.ts");
   return flowOperation(app, id, async () => {
-    const target = reconcileTarget(app, id, review.id);
+    const target = await reconcileTarget(app, id, review.id);
     const stillActive = target?.f.startedAt === f.startedAt && target.f.round === f.round && target.item.userId === item.userId;
-    const live = new Set(stillActive ? currentBlockers(app, f, item.userId).map(b => b.key) : []);
+    const live = new Set(stillActive ? (await currentBlockers(app, f, item.userId)).map(b => b.key) : []);
     const selected = (answers ?? []).filter(({ blocker, answer }) => answer.taken === "yes" && live.has(blocker.key));
     const failed = !answers;
     const labels = { yes: "可能有变化", no: "暂不对账" };
@@ -247,35 +247,35 @@ export const runFlowBlockerCheck: RunHandler = async ctx => {
     const details = [...decisions, `新情况：${facts.map(f => f.unlinked ? "本人的其他会话有新消息" : f.summary).join("；")}`].join("\n");
     const at = new Date();
     let reconcileId: string | undefined;
-    const summary = tx(app.db, () => {
+    const summary = await tx(app.db, async () => {
       if (selected.length && target && stillActive) {
-        const window = followupWindow(app, target.item, at);
-        if (window.available) reconcileId = queueFocusedReconcile(app, target, at, {
+        const window = await followupWindow(app, target.item, at);
+        if (window.available) reconcileId = (await queueFocusedReconcile(app, target, at, {
           reviewId: review.id, blockers: selected.map(x => x.blocker),
           facts: facts.filter(fact => batch.relevant.some(x => x.facts.includes(fact) && selected.some(s => s.blocker.key === x.blocker.key))),
           decisions: selected.map(x => x.answer.id), interval: window.interval, ownerAction: window.ownerAction,
-        })?.id;
+        }))?.id;
       }
-      if (failed && stillActive) reconcileId = queueReconcile(app, id, at, true, review.id)?.id;
+      if (failed && stillActive) reconcileId = (await queueReconcile(app, id, at, true, review.id))?.id;
       const names = (selected.length ? selected.map(x => x.blocker) : batch.relevant.map(x => x.blocker)).map(b => `「${b.name}」`).join("、");
       const result = reconcileId ? "已排对账" : !stillActive ? "流程已有变化" : "暂不对账";
       const text = `卡点复核 ${names}，${failed ? "决策模型不可用，沿用巡检。 " : ""}${result}`;
-      run(app.db, "insert into flow_signals(at,type,keys,item_id,stage_id,outcome) values(?,'blocker-review',?,?,'',?)",
+      await run(app.db, "insert into flow_signals(at,type,keys,item_id,stage_id,outcome) values(?,'blocker-review',?,?,'',?)",
         at.toISOString(), JSON.stringify({ runId: review.id, startedAt: f.startedAt, round: f.round, through, failed,
           transitions: batch.blockers.flatMap(b => b.transition ?? []), seenChats: batch.seenChats, facts: facts.filter(f => !f.unlinked), decisions: answers?.map(x => ({ key: x.blocker.key, id: x.answer.id, taken: x.answer.taken })), reconcileId }), id, text);
-      if (stillActive) addChange(app, { itemId: id, type: "stage", origin: "flow", runId: review.id, summary: text, detail: details,
+      if (stillActive) await addChange(app, { itemId: id, type: "stage", origin: "flow", runId: review.id, summary: text, detail: details,
         source: `blocker-review:${review.id}`, refs: [review.id, ...(reconcileId ? [reconcileId] : [])] });
       return text;
     });
-    addRunEvent(app, review.id, "status", { text: `${summary}\n${details}`, reconcileId });
+    await addRunEvent(app, review.id, "status", { text: `${summary}\n${details}`, reconcileId });
     return { quiet: true, summary, ...(reconcileId ? { reconcileId } : {}) };
   });
 };
 
 /** Keep the result beside the decision on the work timeline. */
-export function finishBlockerReview(app: App, itemId: string, focus: FocusedReconcile, outcome: string) {
+export async function finishBlockerReview(app: App, itemId: string, focus: FocusedReconcile, outcome: string) {
   if (!focus.reviewId) return;
-  run(app.db, "update item_changes set detail=detail || ? where item_id=? and run_id=? and source_key=?",
+  await run(app.db, "update item_changes set detail=detail || ? where item_id=? and run_id=? and source_key=?",
     `\n对账结果：${truncate(outcome, 1000)}`, itemId, focus.reviewId, `blocker-review:${focus.reviewId}`);
-  app.emit({ type: "changed", entity: "item", id: itemId });
+  await app.emit({ type: "changed", entity: "item", id: itemId });
 }

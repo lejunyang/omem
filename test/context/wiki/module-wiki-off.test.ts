@@ -1,3 +1,4 @@
+import { seqMap } from "../../../src/core/seq.ts";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -8,7 +9,7 @@ import { toolList } from "../../../src/agents/tools.ts";
 import { ROLE_TOOLS, TOOL_GROUPS } from "../../../src/agents/tool-help.ts";
 import type { App } from "../../../src/core/app.ts";
 import { agentProfileSchema } from "../../../src/core/config.ts";
-import { all, one, run } from "../../../src/core/db.ts";
+import { all, one, run, dbTurn } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { loadRole } from "../../../src/kernel/agent/run/runner.ts";
 import { __testHandlers, createRun, getRun, listRuns, type Run } from "../../../src/kernel/agent/run/runs.ts";
@@ -60,7 +61,7 @@ afterEach(async () => {
 });
 
 it("全开沿用原规则、定时、角色、工具组、命令、拉取表和提议种类", async () => {
-  const app = testApp();
+  const app = await testApp();
   const http = await server(app);
   try {
     expect(wikiModule.adopts).toEqual({ roles: roles.filter(adopted), runKinds: kinds.filter(adopted), schedules: ["wiki-coverage", "wiki-resolve", "miss-scout"] });
@@ -97,7 +98,7 @@ it("全开沿用原规则、定时、角色、工具组、命令、拉取表和�
 
 it("关闭后撤下 Wiki 专用登记，保留共用角色、工具和拉取表，再开恢复", async () => {
   for (const config of [closed, {}]) {
-    const app = testApp(testHome(config));
+    const app = await testApp(await testHome(config));
     const http = await server(app);
     const off = config === closed;
     try {
@@ -147,56 +148,59 @@ it("关闭后撤下 Wiki 专用登记，保留共用角色、工具和拉取表�
 }, 120000);
 
 it("关闭时三个定时不列不跑，库里的行原样；再开沿用本人改过的值", async () => {
-  let app = testApp();
+  let app = await testApp();
   const home = app.home;
-  ensureDefaultSchedules(app);
-  run(app.db, "update schedules set enabled=1,config='{\"batchesPerDay\":2}' where id='miss-scout'");
-  run(app.db, "update schedules set cron='45 5 * * *' where id='wiki-resolve'");
+  await ensureDefaultSchedules(app);
+  await run(app.db, "update schedules set enabled=1,config='{\"batchesPerDay\":2}' where id='miss-scout'");
+  await run(app.db, "update schedules set cron='45 5 * * *' where id='wiki-resolve'");
   const stored = () => all(app.db, "select * from schedules where id in ('wiki-coverage','miss-scout','wiki-resolve') order by id");
-  const before = stored();
+  const before = await stored();
   expect(before).toHaveLength(3);
-  app.db.close(); writeHomeConfig(home, closed); app = testApp(home);
+  app.db.close(); writeHomeConfig(home, closed); app = await testApp(home);
   let http = await server(app);
   try {
-    ensureDefaultSchedules(app);
+    await ensureDefaultSchedules(app);
     const listed = (await http.inject("/api/schedules")).json().schedules.map((s: { id: string }) => s.id);
     for (const id of Object.keys(schedules)) {
       expect(listed).not.toContain(id);
       expect(defaultSchedule(id)).toBeUndefined();
-      expect(triggerSchedule(app, id)).toBe(false);
+      expect(await triggerSchedule(app, id)).toBe(false);
     }
     await new Promise<void>(r => setImmediate(r));
-    expect(all(app.db, "select id from runs where kind like 'wiki-%' or kind like '%scout'")).toEqual([]);
-    expect(stored()).toEqual(before);
+    expect(await all(app.db, "select id from runs where kind like 'wiki-%' or kind like '%scout'")).toEqual([]);
+    expect(await stored()).toEqual(before);
   } finally { await http.close(); app.db.close(); }
-  writeHomeConfig(home, {}); app = testApp(home);
+  writeHomeConfig(home, {}); app = await testApp(home);
   http = await server(app);
   try {
-    ensureDefaultSchedules(app);
-    expect(stored()).toEqual(before);
-    const s = listSchedules(app);
+    await ensureDefaultSchedules(app);
+    expect(await stored()).toEqual(before);
+    const s = await listSchedules(app);
     expect(s.find(x => x.id === "miss-scout")).toMatchObject({ enabled: true, config: { batchesPerDay: 2 } });
     expect(s.find(x => x.id === "wiki-resolve")?.cron).toBe("45 5 * * *");
-    expect(triggerSchedule(app, "wiki-coverage")).toBe(true);
+    expect(await triggerSchedule(app, "wiki-coverage")).toBe(true);
   } finally { await http.close(); app.db.close(); }
 }, 120000);
 
-it("全开、关闭和再开都能通过真实抽检运行提交材料定级结论，关闭时跳过页面", () => {
+it("全开、关闭和再开都能通过真实抽检运行提交材料定级结论，关闭时跳过页面", async () => {
   const config = {
     agents: { default: "fake", profiles: [{ id: "fake", command: process.execPath, transport: "acp", args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "wiki" } }] },
     quality: { audit: { fix: "off" } },
   };
-  const home = testHome(config);
+  const home = await testHome(config);
   for (const phase of ["on", "off", "reopened"]) {
     const off = phase === "off";
     writeHomeConfig(home, off ? { ...config, ...closed } : config);
-    let app = testApp(home);
-    const source = upsertSource(app, { spaceId: "personal", uri: `audit-${phase}.md`, kind: "doc", title: "示例材料", text: "示例材料有日常使用价值。" });
-    setAttention(app, [source.id], "reference", "agent");
+    let app = await testApp(home);
+    const source = await upsertSource(app, { spaceId: "personal", uri: `audit-${phase}.md`, kind: "doc", title: "示例材料", text: "示例材料有日常使用价值。" });
+    await setAttention(app, [source.id], "reference", "agent");
     if (phase !== "reopened") {
-      const writer = createRun(app, { userId: "owner", kind: "ingest", spaceId: "personal", title: "示例材料整理" });
-      run(app.db, "update runs set status = 'done' where id = ?", writer.id);
-      writePage(app, "personal", `audit-${phase}`, { meta: { title: "抽检示例", kind: "guide" }, body: `示例正文[材料](src:${source.id}#L1-L1)` }, { actor: "agent", runId: writer.id, commit: false });
+      const writer = await dbTurn(async () => {
+        const writer = await createRun(app, { userId: "owner", kind: "ingest", spaceId: "personal", title: "示例材料整理" });
+        await run(app.db, "update runs set status = 'done' where id = ?", writer.id);
+        return writer;
+      });
+      await writePage(app, "personal", `audit-${phase}`, { meta: { title: "抽检示例", kind: "guide" }, body: `示例正文[材料](src:${source.id}#L1-L1)` }, { actor: "agent", runId: writer.id, commit: false });
     }
     app.db.close();
 
@@ -206,14 +210,14 @@ it("全开、关闭和再开都能通过真实抽检运行提交材料定级结�
       import { startServer } from "./src/app/http/server.ts";
       import { startWorker, stopWorker, waitForRun } from "./src/kernel/agent/run/runs.ts";
       import { openHome } from "./test/helpers.ts";
-      const app = openHome(${JSON.stringify(home)});
+      const app = await openHome(${JSON.stringify(home)});
       const http = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
       try {
         const res = await http.inject({ method: "POST", url: "/api/quality/audit" });
         assert.equal(res.statusCode, 200, res.body);
         const { runId } = res.json();
         assert.ok(runId, res.body);
-        startWorker(app);
+        await startWorker(app);
         const done = await waitForRun(app, runId);
         assert.equal(done.status, "done", done.error);
         assert.equal(done.output.audited, ${off ? 0 : 1});
@@ -223,11 +227,11 @@ it("全开、关闭和再开都能通过真实抽检运行提交材料定级结�
     const worker = spawnSync(process.execPath, ["--input-type=module", "-e", script], { windowsHide: true, encoding: "utf8", timeout: 45_000 });
     expect(worker.status, `${phase}: ${worker.error?.message ?? worker.stderr + worker.stdout}`).toBe(0);
 
-    app = testApp(home);
+    app = await testApp(home);
     try {
-      expect(one(app.db, "select verdict, review_reason from quality_audits where target = ?", `level-source:${source.id}`))
+      expect(await one(app.db, "select verdict, review_reason from quality_audits where target = ?", `level-source:${source.id}`))
         .toEqual({ verdict: "ok", review_reason: "示例材料仍有日常使用价值" });
-      expect(all(app.db, "select target, verdict from quality_audits where category = 'page' order by target"))
+      expect(await all(app.db, "select target, verdict from quality_audits where category = 'page' order by target"))
         .toEqual(phase === "reopened"
           ? [{ target: "audit-off", verdict: "ok" }, { target: "audit-on", verdict: "ok" }]
           : [{ target: "audit-on", verdict: "ok" }]);
@@ -236,12 +240,15 @@ it("全开、关闭和再开都能通过真实抽检运行提交材料定级结�
 }, 150_000);
 
 /** An answer the sweep already judged (as the distill tests set it up). */
-function task(app: App, id: string, corrections = 0) {
-  const answer = createRun(app, { userId: "owner", kind: "ask", spaceId: "shop", title: "退款申请页 UV" });
-  run(app.db, "update runs set status = 'done', created_at = ? where id = ?", ago(30), answer.id);
-  run(app.db, "insert into reply_outcomes(run_id, at, due_at, label, task_id, swept_at, missing) values(?,?,?,?,?,?,?) on conflict(run_id) do update set label = excluded.label, task_id = excluded.task_id",
+async function task(app: App, id: string, corrections = 0) {
+  const answer = await dbTurn(async () => {
+    const answer = await createRun(app, { userId: "owner", kind: "ask", spaceId: "shop", title: "退款申请页 UV" });
+    await run(app.db, "update runs set status = 'done', created_at = ? where id = ?", ago(30), answer.id);
+    return answer;
+  });
+  await run(app.db, "insert into reply_outcomes(run_id, at, due_at, label, task_id, swept_at, missing) values(?,?,?,?,?,?,?) on conflict(run_id) do update set label = excluded.label, task_id = excluded.task_id",
     answer.id, ago(30), ago(24), corrections ? "corrected" : "resolved", id, ago(1), corrections ? "用错了表" : null);
-  run(app.db, `insert into reply_tasks(id, place, first_at, last_at, title, topics, outcome, rounds, corrections, run_id, created_at, updated_at)
+  await run(app.db, `insert into reply_tasks(id, place, first_at, last_at, title, topics, outcome, rounds, corrections, run_id, created_at, updated_at)
     values(?,?,?,?,?,?,?,?,?,?,?,?)`, id, `c:${id}`, ago(30), ago(30), "退款申请页 UV", JSON.stringify(["退款"]), "done", 1, corrections, null, ago(1), ago(1));
   return answer.id;
 }
@@ -257,86 +264,89 @@ function repo(app: App) {
   return root;
 }
 
-const execute = (app: App, r: Run) => __testHandlers.get(r.kind)!({ app, run: getRun(app, r.id), signal: new AbortController().signal, event() {}, output() {} });
+const execute = async (app: App, r: Run) => __testHandlers.get(r.kind)!({ app, run: await getRun(app, r.id), signal: new AbortController().signal, event() {}, output() {} });
 
 it("关闭时巡检、回扫、同步、抽检和启动不排 Wiki 的活，同步照常；再开照常排", async () => {
   for (const config of [closed, {}]) {
-    const app = testApp(testHome(config));
+    const app = await testApp(await testHome(config));
     const off = config === closed;
     try {
       app.config.agents.profiles = [agentProfileSchema.parse({ id: "strong", transport: "acp", command: process.execPath, model: "model-x" })];
       app.config.agents.default = "strong";
-      createSpace(app, { id: "shop", name: "示例商城" });
+      await createSpace(app, { id: "shop", name: "示例商城" });
       // Patrol: three nominations waiting for a writing batch.
       for (let i = 0; i < 3; i++) {
-        task(app, `rt${i}`);
-        distill.nominate(app, { userId: "owner", kind: "experience", conclusion: `第 ${i} 条做法`, taskId: `rt${i}`, origin: "backfill", space: "shop" });
+        await task(app, `rt${i}`);
+        await distill.nominate(app, { userId: "owner", kind: "experience", conclusion: `第 ${i} 条做法`, taskId: `rt${i}`, origin: "backfill", space: "shop" });
       }
       const batches = await distill.scheduleDistill(app);
       expect(batches.map(r => r.kind)).toEqual(off ? [] : ["distill"]);
       // The sweep's backfill of tasks from before nominating existed.
-      distill.startBacklog(app, ["tasks"]);
-      expect(distill.backlogStarted(app, "tasks")).toBe(!off);
-      expect(distill.backfillRun(app)?.kind).toBe(off ? undefined : "outcome-review");
-      if (off) expect(() => distill.backfillTask(app, ["rt0"])).toThrow(/模块 wiki 已关闭/);
-      else expect(distill.backfillTask(app, ["rt0"])).toContain("rt0");
+      await distill.startBacklog(app, ["tasks"]);
+      expect(await distill.backlogStarted(app, "tasks")).toBe(!off);
+      expect((await distill.backfillRun(app))?.kind).toBe(off ? undefined : "outcome-review");
+      if (off) await expect(() => distill.backfillTask(app, ["rt0"])).rejects.toThrow(/模块 wiki 已关闭/);
+      else expect(await distill.backfillTask(app, ["rt0"])).toContain("rt0");
       // What the sweep leaves behind: a corrected task whose memory goes back to review.
-      const answer = task(app, "rtc", 1);
-      const memory = remember(app, { spaceId: "shop", kind: "fact", content: "退款页 UV 用订单表算", runId: answer });
-      run(app.db, "update memories set reviewed_at = ?, created_by = 'agent' where id = ?", ago(2), memory.id);
-      const sweep = createRun(app, { userId: "owner", kind: "outcome-review", spaceId: "personal", title: "回扫" });
-      run(app.db, "update reply_tasks set run_id = ? where id = 'rtc'", sweep.id);
+      const answer = await task(app, "rtc", 1);
+      const memory = await remember(app, { spaceId: "shop", kind: "fact", content: "退款页 UV 用订单表算", runId: answer });
+      await run(app.db, "update memories set reviewed_at = ?, created_by = 'agent' where id = ?", ago(2), memory.id);
+      const sweep = await createRun(app, { userId: "owner", kind: "outcome-review", spaceId: "personal", title: "回扫" });
+      await run(app.db, "update reply_tasks set run_id = ? where id = 'rtc'", sweep.id);
       expect(await distill.afterSweep(app, sweep.id)).toMatchObject(off ? { tasks: 0, memories: 0, pages: 0 } : { tasks: 1, memories: 1 });
-      expect(one(app.db, "select nominated_at is not null done from reply_tasks where id = 'rtc'")).toEqual({ done: off ? 0 : 1 });
-      writePage(app, "personal", "notes/a", { meta: { title: "a", summary: "", kind: "howto" }, body: "关于 a 的内容。" }, { actor: "agent", runId: sweep.id, commit: false });
+      expect(await one(app.db, "select nominated_at is not null done from reply_tasks where id = 'rtc'")).toEqual({ done: off ? 0 : 1 });
+      await writePage(app, "personal", "notes/a", { meta: { title: "a", summary: "", kind: "howto" }, body: "关于 a 的内容。" }, { actor: "agent", runId: sweep.id, commit: false });
       // The nightly audit: pages an agent wrote on its own are sampled only with the module on.
-      expect(auditCandidates(app).map(c => c.slug)).toEqual(off ? [] : ["notes/a"]);
+      expect((await auditCandidates(app)).map(c => c.slug)).toEqual(off ? [] : ["notes/a"]);
       // Syncing a directory space: always done; the pages it affected are checked only with the module on.
       const root = repo(app);
-      createSpace(app, { id: "project", name: "项目 A", rootPath: root });
-      const sync = () => execute(app, createRun(app, { userId: "owner", kind: "sync", spaceId: "project", title: "同步" }));
+      await createSpace(app, { id: "project", name: "项目 A", rootPath: root });
+      const sync = async () => execute(app, await createRun(app, { userId: "owner", kind: "sync", spaceId: "project", title: "同步" }));
       await sync();
-      const doc = findSourceByUri(app, "project", "guide.md")!;
-      writePage(app, "project", "guide", { meta: { title: "说明", summary: "说明", kind: "guide" }, body: `[说明](src:${doc.id}#L1-L1)` }, { commit: false });
-      run(app.db, "insert into page_reads(space_id, slug, day, n) values('project', 'guide', ?, 1)", new Date().toISOString().slice(0, 10));
+      const doc = (await findSourceByUri(app, "project", "guide.md"))!;
+      await writePage(app, "project", "guide", { meta: { title: "说明", summary: "说明", kind: "guide" }, body: `[说明](src:${doc.id}#L1-L1)` }, { commit: false });
+      await run(app.db, "insert into page_reads(space_id, slug, day, n) values('project', 'guide', ?, 1)", new Date().toISOString().slice(0, 10));
       writeFileSync(join(root, "guide.md"), "改过的第二版\n");
       expect(await sync()).toMatchObject({ updated: 1 });
-      expect(one<{ text: string }>(app.db, "select text from sources where id = ?", doc.id)?.text).toContain("第二版");
-      expect(listRuns(app, { kind: "wiki-lint" })).toHaveLength(off ? 0 : 1);
-      if (off) expect(all(app.db, `select id from runs where kind in (${kinds.map(() => "?").join(",")})`, ...kinds)).toEqual([]);
+      expect((await one<{ text: string }>(app.db, "select text from sources where id = ?", doc.id))?.text).toContain("第二版");
+      expect(await listRuns(app, { kind: "wiki-lint" })).toHaveLength(off ? 0 : 1);
+      if (off) expect(await all(app.db, `select id from runs where kind in (${kinds.map(() => "?").join(",")})`, ...kinds)).toEqual([]);
     } finally { app.db.close(); }
   }
 }, 180000);
 
 it("关闭后重启取消排队的 Wiki 运行，保留页面、提名和生成记录，再开后可以收尾", async () => {
-  let app = testApp();
+  let app = await testApp();
   const home = app.home;
-  writePage(app, "personal", "guide", { meta: { title: "说明", summary: "说明", kind: "guide" }, body: "项目 A 的说明。" }, { commit: false });
+  await writePage(app, "personal", "guide", { meta: { title: "说明", summary: "说明", kind: "guide" }, body: "项目 A 的说明。" }, { commit: false });
   const brief = { slug: "guide", title: "说明", kind: "guide", question: "项目 A 如何开始？", outline: "说明流程", entry_points: [] };
-  const queued = kinds.map(kind => createRun(app, {
+  const queued = await seqMap(kinds, kind => createRun(app, {
     kind: kind as "wiki-plan", title: "排队的 Wiki 运行", userId: "owner", spaceId: "personal",
     input: kind === "wiki-write" ? { brief, distill: ["n1"] } : {},
   }));
   const writer = queued.find(r => r.kind === "wiki-write")!;
   const resolver = queued.find(r => r.kind === "wiki-resolve")!;
-  const generation = startGeneration(app, { spaceId: "personal", userId: "owner", writes: [{ slug: brief.slug, title: brief.title, runId: writer.id }] });
-  const written = createRun(app, { kind: "wiki-write", title: "已写好的示例页", userId: "owner", spaceId: "personal", input: { brief } });
-  run(app.db, "update runs set status = 'done' where id = ?", written.id);
-  const resolving = startGeneration(app, { spaceId: "personal", userId: "owner", writes: [{ slug: brief.slug, title: brief.title, runId: written.id }] });
-  run(app.db, "update kv set value = ? where key = ?", JSON.stringify({ ...resolving, resolveRunId: resolver.id }), `wiki-gen:${resolving.id}`);
-  run(app.db, "update runs set input = ? where id = ?", JSON.stringify({ generation: resolving.id, questionIds: ["wq2"] }), resolver.id);
+  const generation = await startGeneration(app, { spaceId: "personal", userId: "owner", writes: [{ slug: brief.slug, title: brief.title, runId: writer.id }] });
+  const written = await dbTurn(async () => {
+    const written = await createRun(app, { kind: "wiki-write", title: "已写好的示例页", userId: "owner", spaceId: "personal", input: { brief } });
+    await run(app.db, "update runs set status = 'done' where id = ?", written.id);
+    return written;
+  });
+  const resolving = await startGeneration(app, { spaceId: "personal", userId: "owner", writes: [{ slug: brief.slug, title: brief.title, runId: written.id }] });
+  await run(app.db, "update kv set value = ? where key = ?", JSON.stringify({ ...resolving, resolveRunId: resolver.id }), `wiki-gen:${resolving.id}`);
+  await run(app.db, "update runs set input = ? where id = ?", JSON.stringify({ generation: resolving.id, questionIds: ["wq2"] }), resolver.id);
   const at = new Date().toISOString();
-  run(app.db, "insert into wiki_questions(id,space_id,page,question,source,status,created_at,updated_at,run_id) values('wq1','personal','guide','项目 A 的口径是什么','write','open',?,?,?)", at, at, writer.id);
-  run(app.db, "insert into wiki_questions(id,space_id,page,question,source,status,created_at,updated_at,run_id) values('wq2','personal','guide','示例流程是什么','write','open',?,?,?)", at, at, written.id);
-  run(app.db, "insert into wiki_coverage_tries(space_id,source_id,at,generation_id) values('personal','s1',?,'g1')", at);
-  run(app.db, `insert into page_corrections(id,space_id,slug,wrong,"right","by",at,updated_at) values('pc1','personal','guide','三天','五天','owner',?,?)`, at, at);
-  run(app.db, `insert into distill_nominations(id,kind,conclusion,why,detail,target,space_id,origin_space,refs,status,created_at,updated_at,tries,write_run)
+  await run(app.db, "insert into wiki_questions(id,space_id,page,question,source,status,created_at,updated_at,run_id) values('wq1','personal','guide','项目 A 的口径是什么','write','open',?,?,?)", at, at, writer.id);
+  await run(app.db, "insert into wiki_questions(id,space_id,page,question,source,status,created_at,updated_at,run_id) values('wq2','personal','guide','示例流程是什么','write','open',?,?,?)", at, at, written.id);
+  await run(app.db, "insert into wiki_coverage_tries(space_id,source_id,at,generation_id) values('personal','s1',?,'g1')", at);
+  await run(app.db, `insert into page_corrections(id,space_id,slug,wrong,"right","by",at,updated_at) values('pc1','personal','guide','三天','五天','owner',?,?)`, at, at);
+  await run(app.db, `insert into distill_nominations(id,kind,conclusion,why,detail,target,space_id,origin_space,refs,status,created_at,updated_at,tries,write_run)
     values('n1','data','按用户去重统计','统一统计口径','先按用户去重',null,'personal','personal','[]','pending',?,?,1,?)`, at, at, writer.id);
-  run(app.db, "insert into distill_leads(id,kind,ref_id,space_id,created_at) values('l1','file','s1','personal',?)", at);
-  const rows = () => tables.map(t => all(app.db, `select * from ${t}`));
+  await run(app.db, "insert into distill_leads(id,kind,ref_id,space_id,created_at) values('l1','file','s1','personal',?)", at);
+  const rows = () => seqMap(tables, t => all(app.db, `select * from ${t}`));
   const reports = () => all(app.db, "select title from notifications where title like 'Wiki「%'");
-  const before = rows();
-  const generations = [generation.id, resolving.id].map(id => getGeneration(app, id));
+  const before = await rows();
+  const generations = await seqMap([generation.id, resolving.id], id => getGeneration(app, id));
   app.db.close();
   writeHomeConfig(home, closed);
   // The worker is process-wide and starts only once: exercise its real restart path in a child.
@@ -345,15 +355,15 @@ it("关闭后重启取消排队的 Wiki 运行，保留页面、提名和生成�
     import { openHome } from "./test/helpers.ts";
     import { createRun, startWorker, stopWorker, waitForRun } from "./src/kernel/agent/run/runs.ts";
     import "./src/kernel/agent/jobs.ts";
-    const app = openHome(${JSON.stringify(home)});
+    const app = await openHome(${JSON.stringify(home)});
     try {
-      startWorker(app);
+      await startWorker(app);
       for (const id of ${JSON.stringify(queued.map(r => r.id))}) {
         const r = await waitForRun(app, id);
         assert.equal(r.status, "cancelled");
         assert.equal(r.error, "模块 wiki 已关闭");
       }
-      const later = createRun(app, { kind: "wiki-lint", title: "关闭后的检查", userId: "owner", spaceId: "personal", input: {} });
+      const later = await createRun(app, { kind: "wiki-lint", title: "关闭后的检查", userId: "owner", spaceId: "personal", input: {} });
       assert.equal((await waitForRun(app, later.id)).error, "模块 wiki 已关闭");
       // Cancellation dispatches both settlement callbacks via dynamic imports.
       await Promise.all([import("./src/context/wiki/distill.ts"), import("./src/context/wiki/verify.ts")]);
@@ -362,69 +372,69 @@ it("关闭后重启取消排队的 Wiki 运行，保留页面、提名和生成�
   `;
   const worker = spawnSync(process.execPath, ["--input-type=module", "-e", script], { windowsHide: true, encoding: "utf8", timeout: 120000 });
   expect(worker.status, worker.error?.message ?? worker.stderr + worker.stdout).toBe(0);
-  app = testApp(home);
+  app = await testApp(home);
   try {
     // Off: the page is still read from its file, its index rebuilt at start-up; the tables stay as they were.
-    expect(readPage(app, "personal", "guide").body).toContain("项目 A 的说明");
-    expect(listRuns(app, { kind: "wiki-resolve" }).map(r => r.id)).toEqual([resolver.id]);
-    expect(reports()).toEqual([]);
-    expect(rows()).toEqual(before);
-    expect([generation.id, resolving.id].map(id => getGeneration(app, id))).toEqual(generations);
-    expect(all(app.db, "select id from runs where status='cancelled'")).toHaveLength(kinds.length + 1);
+    expect((await readPage(app, "personal", "guide")).body).toContain("项目 A 的说明");
+    expect((await listRuns(app, { kind: "wiki-resolve" })).map(r => r.id)).toEqual([resolver.id]);
+    expect(await reports()).toEqual([]);
+    expect(await rows()).toEqual(before);
+    expect(await seqMap([generation.id, resolving.id], id => getGeneration(app, id))).toEqual(generations);
+    expect(await all(app.db, "select id from runs where status='cancelled'")).toHaveLength(kinds.length + 1);
   } finally { app.db.close(); }
-  writeHomeConfig(home, {}); app = testApp(home);
+  writeHomeConfig(home, {}); app = await testApp(home);
   try {
-    expect(readPage(app, "personal", "guide").body).toContain("项目 A 的说明");
-    expect(rows()).toEqual(before);
-    expect(settleWikiRun(app, getRun(app, writer.id))).toBeNull();
-    const followup = getGeneration(app, generation.id)!.resolveRunId!;
-    expect(getRun(app, followup)).toMatchObject({ kind: "wiki-resolve", status: "queued", input: { generation: generation.id, questionIds: ["wq1"] } });
-    expect(settleWikiRun(app, getRun(app, resolver.id))).toMatchObject({ written: [{ slug: "guide", title: "说明" }], questionsLeft: 1 });
-    expect(getGeneration(app, resolving.id)?.reportedAt).toBeTruthy();
-    expect(reports()).toHaveLength(1);
+    expect((await readPage(app, "personal", "guide")).body).toContain("项目 A 的说明");
+    expect(await rows()).toEqual(before);
+    expect(await settleWikiRun(app, await getRun(app, writer.id))).toBeNull();
+    const followup = (await getGeneration(app, generation.id))!.resolveRunId!;
+    expect(await getRun(app, followup)).toMatchObject({ kind: "wiki-resolve", status: "queued", input: { generation: generation.id, questionIds: ["wq1"] } });
+    expect(await settleWikiRun(app, await getRun(app, resolver.id))).toMatchObject({ written: [{ slug: "guide", title: "说明" }], questionsLeft: 1 });
+    expect((await getGeneration(app, resolving.id))?.reportedAt).toBeTruthy();
+    expect(await reports()).toHaveLength(1);
   } finally { app.db.close(); }
 }, 120000);
 
-it("关闭 Wiki 后补写问法的命令行预览和定时只选记忆", () => {
-  const home = testHome(closed);
-  const app = testApp(home);
+it("关闭 Wiki 后补写问法的命令行预览和定时只选记忆", async () => {
+  const home = await testHome(closed);
+  const app = await testApp(home);
   try {
-    writePage(app, "personal", "guide", { meta: { title: "示例协议" }, body: "核对登记资料。" }, { commit: false });
-    const memory = remember(app, { spaceId: "personal", kind: "experience", content: "核对协议中的登记资料。", createdBy: "user" });
+    await writePage(app, "personal", "guide", { meta: { title: "示例协议" }, body: "核对登记资料。" }, { commit: false });
+    const memory = await remember(app, { spaceId: "personal", kind: "experience", content: "核对协议中的登记资料。", createdBy: "user" });
     const target = `mem:${memory.id}`;
     const preview = execFileSync(process.execPath, ["src/cli.ts", "--home", home, "wiki", "asks-backfill", "--dry-run"],
       { encoding: "utf8", timeout: 45_000 });
     expect(JSON.parse(preview).map((row: { target: string }) => row.target)).toEqual([target]);
-    expect(listRuns(app, { kind: "asks-backfill" })).toEqual([]);
-    ensureDefaultSchedules(app);
-    expect(triggerSchedule(app, "asks-backfill")).toBe(true);
-    expect(listRuns(app, { kind: "asks-backfill" })).toMatchObject([{ status: "queued", input: { targets: [target] } }]);
+    expect(await listRuns(app, { kind: "asks-backfill" })).toEqual([]);
+    await ensureDefaultSchedules(app);
+    expect(await triggerSchedule(app, "asks-backfill")).toBe(true);
+    expect(await listRuns(app, { kind: "asks-backfill" })).toMatchObject([{ status: "queued", input: { targets: [target] } }]);
   } finally { app.db.close(); }
 }, 60_000);
 
-it("重启关闭 Wiki 后旧批次跳过页面且不计次，重开后页面恢复候选", () => {
+it("重启关闭 Wiki 后旧批次跳过页面且不计次，重开后页面恢复候选", async () => {
   const config = {
     agents: { default: "fake", profiles: [{ id: "fake", command: process.execPath, transport: "acp", args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "echo" } }] },
   };
-  const home = testHome(config);
-  const app = testApp(home);
+  const home = await testHome(config);
+  const app = await testApp(home);
   const targets: string[] = [];
   let mixedId: string;
   let pagesOnlyId: string;
   let memoryTarget: string;
   try {
-    createSpace(app, { id: "team", name: "项目 A" });
+    await createSpace(app, { id: "team", name: "项目 A" });
     for (const space of ["personal", "team"]) {
-      const page = writePage(app, space, "guide", { meta: { title: "示例协议" }, body: "核对登记资料。" }, { commit: false });
+      const page = await writePage(app, space, "guide", { meta: { title: "示例协议" }, body: "核对登记资料。" }, { commit: false });
       const target = `page:${page.id}`;
       targets.push(target);
-      run(app.db, "insert into kv(key,value) values(?,?)", `asks_backfill:${target}`, JSON.stringify({ attempts: 1 }));
+      await run(app.db, "insert into kv(key,value) values(?,?)", `asks_backfill:${target}`, JSON.stringify({ attempts: 1 }));
     }
-    const memory = remember(app, { spaceId: "personal", kind: "experience", content: "核对协议中的登记资料。", createdBy: "user" });
+    const memory = await remember(app, { spaceId: "personal", kind: "experience", content: "核对协议中的登记资料。", createdBy: "user" });
     memoryTarget = `mem:${memory.id}`;
-    ensureDefaultSchedules(app);
-    expect(triggerSchedule(app, "asks-backfill")).toBe(true);
-    const jobs = listRuns(app, { kind: "asks-backfill" });
+    await ensureDefaultSchedules(app);
+    expect(await triggerSchedule(app, "asks-backfill")).toBe(true);
+    const jobs = await listRuns(app, { kind: "asks-backfill" });
     const mixed = jobs.find(job => job.spaceId === "personal")!;
     const pagesOnly = jobs.find(job => job.spaceId === "team")!;
     expect((mixed.input.targets as string[]).toSorted()).toEqual([targets[0], memoryTarget].toSorted());
@@ -440,10 +450,10 @@ it("重启关闭 Wiki 后旧批次跳过页面且不计次，重开后页面恢�
     import { startServer } from "./src/app/http/server.ts";
     import { runEvents, startWorker, stopWorker, waitForRun } from "./src/kernel/agent/run/runs.ts";
     import { openHome } from "./test/helpers.ts";
-    const app = openHome(${JSON.stringify(home)});
+    const app = await openHome(${JSON.stringify(home)});
     const http = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
     try {
-      startWorker(app);
+      await startWorker(app);
       const mixed = await waitForRun(app, ${JSON.stringify(mixedId)});
       assert.equal(mixed.status, "done", mixed.error);
       const { prompt } = JSON.parse(mixed.output.summary);
@@ -454,17 +464,17 @@ it("重启关闭 Wiki 后旧批次跳过页面且不计次，重开后页面恢�
       assert.equal(pagesOnly.status, "done", pagesOnly.error);
       assert.equal(pagesOnly.output.attempted, 0);
       assert.equal(pagesOnly.output.written, 0);
-      assert.ok(!runEvents(app, pagesOnly.id).some(event => event.type === "session"));
+      assert.ok(!(await runEvents(app, pagesOnly.id)).some(event => event.type === "session"));
     } finally { stopWorker(); await http.close(); app.db.close(); }
   `;
   const worker = spawnSync(process.execPath, ["--input-type=module", "-e", script], { windowsHide: true, encoding: "utf8", timeout: 45_000 });
   expect(worker.status, worker.error?.message ?? worker.stderr + worker.stdout).toBe(0);
 
   writeHomeConfig(home, config);
-  const reopened = testApp(home);
+  const reopened = await testApp(home);
   try {
     for (const [target, runId] of [[targets[0], mixedId], [targets[1], pagesOnlyId], [memoryTarget, mixedId]]) {
-      const row = one<{ value: string }>(reopened.db, "select value from kv where key=?", `asks_backfill:${target}`);
+      const row = await one<{ value: string }>(reopened.db, "select value from kv where key=?", `asks_backfill:${target}`);
       expect(JSON.parse(row!.value), target).toEqual({ attempts: 1, runId });
     }
   } finally { reopened.db.close(); }
@@ -473,8 +483,8 @@ it("重启关闭 Wiki 后旧批次跳过页面且不计次，重开后页面恢�
   expect(JSON.parse(preview).map((row: { target: string }) => row.target).sort()).toEqual([...targets, memoryTarget].sort());
 }, 120_000);
 
-it("命令行在模块关闭时拒绝 omem wiki（asks-backfill 除外），新文件可单独原生加载", () => {
-  const home = testHome(closed);
+it("命令行在模块关闭时拒绝 omem wiki（asks-backfill 除外），新文件可单独原生加载", async () => {
+  const home = await testHome(closed);
   const env = { ...process.env, OMEM_URL: "", OMEM_TOKEN: "", OMEM_HOME: home };
   const cli = (...args: string[]) => spawnSync(process.execPath, ["src/cli.ts", ...args], { env, windowsHide: true, encoding: "utf8", timeout: 120000 });
   for (const args of [["wiki", "show", "personal"], ["wiki", "miss-scout", "--dry-run"]]) {

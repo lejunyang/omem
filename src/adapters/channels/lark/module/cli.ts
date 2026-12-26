@@ -4,14 +4,14 @@ import type { Command } from "commander";
 import type { App } from "../../../../core/app.ts";
 import type { CliRuntime } from "../../../../app/cli/runtime.ts";
 
-export function larkCommands(program: Command, open: () => App) {
+export function larkCommands(program: Command, open: () => App | Promise<App>) {
   let runtime: CliRuntime | undefined;
   const runJob: CliRuntime["runJob"] = async (...args) => {
     runtime ??= (await import("../../../../app/cli/runtime.ts")).cliRuntime(program);
     return runtime.runJob(...args);
   };
   const lark = program.command("lark").description("飞书个人采集（只读）：文档")
-    .action(() => { open(); lark.help({ error: true }); });
+    .action(async () => { await open(); lark.help({ error: true }); });
   lark
     .command("docs-refresh")
     .description("重新读取已保存的飞书文档：下载图片、画板、视频等素材，读内嵌表格，导入链接的文档")
@@ -19,12 +19,12 @@ export function larkCommands(program: Command, open: () => App) {
     .option("--limit <n>", "最多处理几篇（最近更新的优先）")
     .action(async (o) => {
       const { scheduleIngest } = await import("../../../../kernel/agent/jobs.ts");
-      const app = open();
+      const app = await open();
       const { refreshLarkDocs } = await import("../docs/lark-docs.ts");
       const r = await refreshLarkDocs(app, { space: o.space, limit: o.limit ? Number(o.limit) : undefined, log: (s) => console.log(s) });
       console.log(`完成 ${r.done}/${r.total}，失败 ${r.failed}；有新内容或新导入 ${r.changed.reduce((n, c) => n + c.ids.length, 0)} 篇`);
       for (const c of r.changed) {
-        const done = await runJob((a) => scheduleIngest(a, c.spaceId, c.ids, "飞书文档有新内容或新链接的文档") ?? { runId: "" }, { stream: false });
+        const done = await runJob(async (a) => await scheduleIngest(a, c.spaceId, c.ids, "飞书文档有新内容或新链接的文档") ?? { runId: "" }, { stream: false });
         console.log((done.output as { summary?: string }).summary ?? "");
       }
     });
@@ -34,9 +34,9 @@ export function larkCommands(program: Command, open: () => App) {
     .option("--space <id>", "只处理这个空间")
     .option("--apply", "真的合并")
     .action(async (o) => {
-      const app = open();
+      const app = await open();
       const { mergeDuplicateDocs } = await import("../../../../context/sources/links/duplicates.ts");
-      const r = mergeDuplicateDocs(app, { space: o.space, dryRun: !o.apply });
+      const r = await mergeDuplicateDocs(app, { space: o.space, dryRun: !o.apply });
       if (r.dryRun) {
         console.log(`${r.pairs} 对重复${r.pairs ? "（加 --apply 合并）" : ""}`);
         for (const p of r.sample ?? []) console.log(`  ${p.docx.id} → ${p.wiki.id}《${p.wiki.title}》`);
@@ -50,15 +50,15 @@ export function larkCommands(program: Command, open: () => App) {
     .option("--all", "连已放弃的也列出")
     .action(async (o) => {
       const { scheduleIngest } = await import("../../../../kernel/agent/jobs.ts");
-      const app = open();
+      const app = await open();
       const m = await import("../docs/lark-docs.ts");
-      if (o.ignore) console.log(`不再重试 ${m.ignoreMissingDocs(app, o.ignore === "all" ? "all" : String(o.ignore).split(","))} 篇`);
+      if (o.ignore) console.log(`不再重试 ${await m.ignoreMissingDocs(app, o.ignore === "all" ? "all" : String(o.ignore).split(","))} 篇`);
       if (o.retry) {
         const r = await m.retryMissingDocs(app, { force: true });
         console.log(`重试 ${r.tried} 篇，读到 ${r.imported.length} 篇`);
-        for (const d of r.imported) await runJob((a) => scheduleIngest(a, d.spaceId, [d.id], "原先读不到的飞书文档") ?? { runId: "" }, { stream: false });
+        for (const d of r.imported) await runJob(async (a) => await scheduleIngest(a, d.spaceId, [d.id], "原先读不到的飞书文档") ?? { runId: "" }, { stream: false });
       }
-      for (const d of m.missingDocs(app, { all: o.all })) console.log(`${d.gaveUp ? "［已放弃］" : `［${d.tries} 次］`}${d.title || "（无标题）"}  ${d.url}  ${d.error}`);
+      for (const d of await m.missingDocs(app, { all: o.all })) console.log(`${d.gaveUp ? "［已放弃］" : `［${d.tries} 次］`}${d.title || "（无标题）"}  ${d.url}  ${d.error}`);
     });
   lark
     .command("docs-check")
@@ -66,12 +66,12 @@ export function larkCommands(program: Command, open: () => App) {
     .option("--force", "全部检查，不管是否到期")
     .action(async (o) => {
       const { scheduleIngest } = await import("../../../../kernel/agent/jobs.ts");
-      const app = open();
+      const app = await open();
       const { checkLarkDocs } = await import("../docs/lark-docs.ts");
       const r = await checkLarkDocs(app, { force: !!o.force, log: (s) => console.log(s) });
       console.log(`检查 ${r.checked} 篇，飞书里有修改 ${r.edited} 篇`);
       for (const c of r.changed) {
-        const done = await runJob((a) => scheduleIngest(a, c.spaceId, c.ids, "飞书文档有更新") ?? { runId: "" }, { stream: false });
+        const done = await runJob(async (a) => await scheduleIngest(a, c.spaceId, c.ids, "飞书文档有更新") ?? { runId: "" }, { stream: false });
         console.log((done.output as { summary?: string }).summary ?? "");
       }
     });
@@ -80,7 +80,7 @@ export function larkCommands(program: Command, open: () => App) {
     const { capturedChats } = await import("../lark-personal.ts");
     if (ids.length) return ids;
     if (!o.all && !o.name && !o.kind) throw new Error("给出会话 id，或用 --name / --kind / --all 选会话");
-    return capturedChats(app)
+    return (await capturedChats(app))
       .filter((c) => c.policy !== "skip" && (!o.name || c.name.includes(o.name)) && (!o.kind || c.kind === o.kind))
       .map((c) => c.chatId);
   }
@@ -93,10 +93,10 @@ export function larkCommands(program: Command, open: () => App) {
     .option("--days <n>", "往前多少天，0 表示全部", "0")
     .option("--ingest", "回溯完成后交给整理")
     .action(async (ids: string[], o) => {
-      const app = open();
+      const app = await open();
       const { requestBackfill } = await import("../lark-personal.ts");
       const chats = await pickChats(app, ids, o);
-      for (const id of chats) requestBackfill(app, id, Number(o.days), !!o.ingest);
+      for (const id of chats) await requestBackfill(app, id, Number(o.days), !!o.ingest);
       console.log(`已安排 ${chats.length} 个会话回溯${Number(o.days) ? `往前 ${o.days} 天` : "全部历史"}；服务在每次飞书采集时推进，进度看 omem peer call <机器> lark-captured 或网页材料页`);
     });
   lark
@@ -106,7 +106,7 @@ export function larkCommands(program: Command, open: () => App) {
     .option("--kind <kind>", "这类会话：group / p2p / topic / bot")
     .option("--all", "所有会话")
     .action(async (ids: string[], o) => {
-      const app = open();
+      const app = await open();
       const { fillResources } = await import("../messages/lark-messages.ts");
       const chats = o.all && !o.name && !o.kind && !ids.length ? undefined : await pickChats(app, ids, o);
       let last = 0;
@@ -121,7 +121,7 @@ export function larkCommands(program: Command, open: () => App) {
     .description("检查飞书机器人缺哪些权限（含 @ 人要用的 user_id、邮箱），给出一键申请的链接；--scan 扫码把权限、事件和卡片回调一起补齐")
     .option("--scan", "扫码确认，补齐全部权限、事件和卡片回调")
     .action(async (o) => {
-      const app = open();
+      const app = await open();
       const { checkLarkApp, larkAppSecret, larkScopeLink, LARK_BOT_ADDONS, registerLarkBot, saveLarkSecret } = await import("../lark-setup.ts");
       const cfg = larkConfig(app);
       const secret = larkAppSecret(app.home, cfg.appId, cfg.appSecretEnv);
@@ -153,7 +153,7 @@ export function larkCommands(program: Command, open: () => App) {
     .description("检查 lark-cli 的本人登录缺哪些权限（读知识库、以本人身份写文档）；--grant 发起授权并打印链接")
     .option("--grant", "发起授权（链接也会发到飞书私聊），确认后自动完成登录")
     .action(async (o) => {
-      const app = open();
+      const app = await open();
       const { cliUser, missingUserScopes, requestUserScopes } = await import("../identity/lark-auth.ts");
       const user = await cliUser();
       const r = await missingUserScopes(["wiki-read", "doc-write"]);
@@ -177,16 +177,16 @@ export function larkCommands(program: Command, open: () => App) {
     .option("--continue <id>", "继续暂停的爬取")
     .option("--stop <id>", "停止爬取")
     .action(async (url, o) => {
-      const app = open();
+      const app = await open();
       const w = await import("../docs/lark-wiki.ts");
       const n = (v?: string) => (v ? Number(v) : undefined);
       const show = (c: ReturnType<typeof w.crawlSummary>) => console.log(`${c.id}  ${c.status.padEnd(7)} 读了 ${c.read}，待读 ${c.queued}，失败 ${c.failed}，没读 ${c.skipped}  《${c.rootTitle ?? c.root}》`);
-      if (o.stop) return show(w.stopCrawl(app, o.stop));
+      if (o.stop) return show(await w.stopCrawl(app, o.stop));
       let id: string | undefined;
-      if (o.continue) id = w.continueCrawl(app, o.continue, { batch: n(o.batch), background: false }).id;
+      if (o.continue) id = (await w.continueCrawl(app, o.continue, { batch: n(o.batch), background: false })).id;
       else if (url) id = (await w.startCrawl(app, { spaceId: o.space ?? larkConfig(app).capture.space, url, depth: n(o.depth), maxDocs: n(o.max), batch: n(o.batch) ?? null, by: "cli" }, { background: false })).id;
       if (!id) {
-        const list = w.listCrawls(app);
+        const list = await w.listCrawls(app);
         return list.length ? list.forEach(show) : console.log("还没有知识库爬取");
       }
       // In the foreground: read this crawl (its batch, or all of it) and report.
@@ -199,9 +199,9 @@ export function larkCommands(program: Command, open: () => App) {
     .description("列出发现过的知识库：状态、建议的空间和理由、读的进度")
     .option("--status <status>", "new / proposed / later / mapped / ignored / gone / all")
     .action(async (o) => {
-      const app = open();
+      const app = await open();
       const k = await import("../docs/lark-knowledge.ts");
-      const list = k.listKnowledgeBases(app, { status: o.status });
+      const list = await k.listKnowledgeBases(app, { status: o.status });
       if (!list.length) return console.log("还没有发现过知识库：运行 omem lark kb discover");
       for (const x of list) {
         const p = x.proposal;
@@ -213,7 +213,7 @@ export function larkCommands(program: Command, open: () => App) {
     .description("立即发现：列出能看到的知识库，新出现的浅读一层目录，排队交给 kb-scout 提建议（要服务在运行才会执行）")
     .option("--walk <n>", "这次最多浅读几个知识库的目录", "100")
     .action(async (o) => {
-      const app = open();
+      const app = await open();
       const k = await import("../docs/lark-knowledge.ts");
       const r = await k.discoverKnowledgeBases(app, { walk: Number(o.walk) });
       console.log(`看到 ${r.found} 个知识库，新出现 ${r.added}，已看不到 ${r.gone}，浅读了 ${r.walked} 个的目录${r.scoutRunId ? `；已排队提建议（运行 ${r.scoutRunId}）` : ""}`);
@@ -224,7 +224,7 @@ export function larkCommands(program: Command, open: () => App) {
     .option("--limit <n>", "读多少篇")
     .option("--kb <id>", "只读这一个知识库")
     .action(async (o) => {
-      const app = open();
+      const app = await open();
       const k = await import("../docs/lark-knowledge.ts");
       const r = await k.readKnowledgeDaily(app, { limit: o.limit ? Number(o.limit) : undefined, kb: o.kb });
       if (r.skipped) return console.log(r.skipped);
@@ -236,7 +236,7 @@ export function larkCommands(program: Command, open: () => App) {
     .option("--limit <n>", "交多少篇（默认全部）")
     .option("--kb <id>", "只交这一个知识库的")
     .action(async (o) => {
-      const app = open();
+      const app = await open();
       const k = await import("../docs/lark-knowledge.ts");
       const r = await k.digestPending(app, { limit: o.limit ? Number(o.limit) : undefined, kb: o.kb });
       console.log(`交给整理 ${r.handed} 篇${r.spaces.length ? `（${r.spaces.map((s) => `${s.space} ${s.handed}`).join("、")}）` : ""}，还有 ${r.left} 篇等着`);
@@ -246,13 +246,13 @@ export function larkCommands(program: Command, open: () => App) {
     .option("--retry", "重新排队，下一批读取时再试")
     .option("--limit <n>", "列出多少条", "30")
     .action(async (id, o) => {
-      const app = open();
+      const app = await open();
       const k = await import("../docs/lark-knowledge.ts");
       if (o.retry) {
         const r = await k.retryFailures(app, { kb: id });
         return console.log(`重新排队 ${r.requeued} 个页面`);
       }
-      const r = k.listFailures(app, id, { limit: Number(o.limit) });
+      const r = await k.listFailures(app, id, { limit: Number(o.limit) });
       console.log(`没读到 ${r.total} 个页面：${r.kinds.map((x) => `${x.label} ${x.count}`).join("；") || "无"}`);
       for (const x of r.rows) console.log(`  ${x.title || x.url}  ${k.FAILURE_LABELS[x.kind]}${x.tries > 1 ? `（试过 ${x.tries} 次）` : ""}${x.queued ? "，已重新排队" : ""}${x.error ? `  ${x.error.slice(0, 120)}` : ""}`);
     });
@@ -267,7 +267,7 @@ export function larkCommands(program: Command, open: () => App) {
     .option("--level <l>", "focus / normal / reference")
     .option("--share <n>", "每晚固定读几篇（none 恢复按优先级分）")
     .action(async (id, action, o) => {
-      const app = open();
+      const app = await open();
       const k = await import("../docs/lark-knowledge.ts");
       const body: Record<string, unknown> = { action };
       if (o.space) body.space = o.space;

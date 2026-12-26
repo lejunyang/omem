@@ -7,7 +7,7 @@ import { testApp, testHome } from "../../helpers.ts";
 afterEach(() => syncModules({ modules: { disabled: [] } }));
 
 it("一轮对话按会话所属的机器人说话：主会话是主机器人，额外机器人的会话是它自己", async () => {
-  const app = testApp(testHome());
+  const app = await testApp(await testHome());
   try {
     expect(withinChannel("lark", () => currentBot())).toBe("main");
     expect(withinChannel("lark:helper", () => currentBot())).toBe("helper");
@@ -19,15 +19,15 @@ it("一轮对话按会话所属的机器人说话：主会话是主机器人，�
 });
 
 it("运行不跟着把它排进队的那个机器人说话：从额外机器人的事件里开始的运行回到主机器人", async () => {
-  const app = testApp(testHome());
+  const app = await testApp(await testHome());
   try {
     expect(withBot("helper", () => withDefaultChannels(() => currentBot()))).toBe("main");
     expect(await withBot("helper", () => withDefaultChannels(async () => { await Promise.resolve(); return currentBot(); }))).toBe("main");
   } finally { app.db.close(); }
 });
 
-it("飞书模块关着时两个入口都原样执行，不抛异常", () => {
-  const app = testApp(testHome({ modules: { disabled: ["lark"] } }));
+it("飞书模块关着时两个入口都原样执行，不抛异常", async () => {
+  const app = await testApp(await testHome({ modules: { disabled: ["lark"] } }));
   try {
     expect(withinChannel("lark:helper", () => "ran")).toBe("ran");
     expect(withDefaultChannels(() => "ran")).toBe("ran");

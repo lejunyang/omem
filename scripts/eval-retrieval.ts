@@ -37,7 +37,7 @@ const rerank = flag("--rerank");
 const read = (p: string) => readFileSync(p, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
 const fresh = !existsSync(join(home, "omem.db"));
 const app = App.open(home);
-ensurePersonalSpace(app);
+await ensurePersonalSpace(app);
 app.config.embeddings.provider = vector ? "local" : "none";
 if (opt("--model", "")) app.config.embeddings = { ...app.config.embeddings, model: opt("--model", ""), family: undefined };
 const rerankModel = opt("--rerank", "");
@@ -53,7 +53,7 @@ app.config.rerank = {
 if (fresh) {
   const t = Date.now();
   const docs = read(corpusPath) as { id: string; text: string; title?: string }[];
-  for (const d of docs) upsertSource(app, { spaceId: "personal", kind: "doc", uri: d.id, title: d.title ?? d.text.slice(0, 40), text: d.text });
+  for (const d of docs) await upsertSource(app, { spaceId: "personal", kind: "doc", uri: d.id, title: d.title ?? d.text.slice(0, 40), text: d.text });
   console.error(`indexed ${docs.length} docs in ${((Date.now() - t) / 1000).toFixed(1)}s`);
 }
 if (vector) {
@@ -67,7 +67,7 @@ if (vector) {
   }
   console.error(`embeddings ready (+${n}) in ${((Date.now() - t) / 1000).toFixed(1)}s`);
 }
-const uriOf = new Map(all<{ id: string; uri: string }>(app.db, "select id, uri from sources").map((r) => [r.id, r.uri]));
+const uriOf = new Map((await all<{ id: string; uri: string }>(app.db, "select id, uri from sources")).map((r) => [r.id, r.uri]));
 const queries = (read(queriesPath) as { id: string; text: string; rels: Record<string, number> }[]).slice(0, limitQ);
 
 const dcg = (grades: number[]) => grades.reduce((s, g, i) => s + (2 ** g - 1) / Math.log2(i + 2), 0);

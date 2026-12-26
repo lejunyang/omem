@@ -12,21 +12,21 @@ import { closedModuleRoute, syncModules } from "../../../../src/kernel/modules/h
 import { codingRouteRules } from "../../../../src/loops/coding/http/rules.ts";
 import { testApp } from "../../../helpers.ts";
 
-let app: ReturnType<typeof testApp>;
+let app: Awaited<ReturnType<typeof testApp>>;
 let server: FastifyInstance | undefined;
 afterEach(async () => {
   try { await server?.close(); } finally {
     server = undefined;
     syncModules({});
-    if (app) { app.events.emit("close"); app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
+    if (app) { await app.events.emit("close"); app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
   }
 });
 const active = () => syncModules({});
 const off = () => syncModules({ modules: { disabled: ["coding"] } });
 const start = () => startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
 
-it("逐条保留旧权限，操作随模块开关，历史和普通运行的权限不随之变化", () => {
-  app = testApp();
+it("逐条保留旧权限，操作随模块开关，历史和普通运行的权限不随之变化", async () => {
+  app = await testApp();
   // 除经验、分支索引、拆分需求、评审设置和创建分享外，操作都要交办编码，按涉及的仓库判断：
   // 一次运行的看它的仓库，仓库空间的看这个空间，要看请求内容的由处理函数核对，在宿主机上选目录的只认全局权限。
   const exceptions: Record<string, unknown> = {
@@ -63,16 +63,16 @@ it("逐条保留旧权限，操作随模块开关，历史和普通运行的权�
 });
 
 it("关闭启动不挂载编码操作；历史只允许原有成员范围；重开后恢复而不会替成员提权", async () => {
-  app = testApp();
+  app = await testApp();
   const root = join(app.home, "sample-repo");
   execFileSync("git", ["init", "--quiet", root]);
-  createSpace(app, { id: "team", name: "项目甲", kind: "repo", rootPath: root });
-  createSpace(app, { id: "other", name: "项目乙" });
-  createUser(app, { id: "reader", name: "读者", role: "observer" });
-  addMember(app, "team", "reader", "reader");
-  const headers = { authorization: `Bearer ${createApiToken(app, "reader", "test")}` };
-  const open = createRun(app, { kind: "code", spaceId: "team", input: { spaces: ["team"] }, title: "交办甲", userId: "owner" });
-  const hidden = createRun(app, { kind: "code", spaceId: "other", input: { spaces: ["other"] }, title: "交办乙", userId: "owner" });
+  await createSpace(app, { id: "team", name: "项目甲", kind: "repo", rootPath: root });
+  await createSpace(app, { id: "other", name: "项目乙" });
+  await createUser(app, { id: "reader", name: "读者", role: "observer" });
+  await addMember(app, "team", "reader", "reader");
+  const headers = { authorization: `Bearer ${await createApiToken(app, "reader", "test")}` };
+  const open = await createRun(app, { kind: "code", spaceId: "team", input: { spaces: ["team"] }, title: "交办甲", userId: "owner" });
+  const hidden = await createRun(app, { kind: "code", spaceId: "other", input: { spaces: ["other"] }, title: "交办乙", userId: "owner" });
   const req = (url: string) => server!.inject({ method: "GET", url, headers });
   const history = async () => {
     expect((await req(`/api/runs/${open.id}/reviews`)).statusCode).toBe(200);
@@ -89,7 +89,7 @@ it("关闭启动不挂载编码操作；历史只允许原有成员范围；重�
   expect((await server.inject("/api/review-options")).statusCode).toBe(404);
   expect((await server.inject({ method: "POST", url: "/api/items/missing/split-requirements" })).statusCode).toBe(404);
   expect((await server.inject({ method: "POST", url: `/api/runs/${open.id}/cancel` })).statusCode).toBe(200);
-  expect(getRun(app, open.id).status).toBe("cancelled");
+  expect((await getRun(app, open.id)).status).toBe("cancelled");
   await server.close(); server = undefined;
   active(); server = await start(); await history();
   expect((await server.inject("/api/review-options")).statusCode).toBe(200);

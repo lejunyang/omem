@@ -22,10 +22,10 @@ export async function benchSandboxData() {
   const home = mkdtempSync(join(tmpdir(), "omem-bench-sandbox-"));
   const app = App.open(home);
   try {
-    ensurePersonalSpace(app);
-    createUser(app, { id: "reader", name: "小林" });
-    for (const id of ["team", "other"]) createSpace(app, { id, name: id });
-    addMember(app, "team", "reader", "reader");
+    await ensurePersonalSpace(app);
+    await createUser(app, { id: "reader", name: "小林" });
+    for (const id of ["team", "other"]) await createSpace(app, { id, name: id });
+    await addMember(app, "team", "reader", "reader");
     const source = stmt(app.db, `insert into sources(id,space_id,kind,uri,title,hash,text,captured_at,updated_at)
       values(?,?,'doc',?,'示例','hash',?,'0','0')`);
     const ref = stmt(app.db, "insert into stored_file_refs(origin,ref,name,target) values(?,?,?,?)");
@@ -37,17 +37,17 @@ export async function benchSandboxData() {
     let refs = 0;
     const ms = (n: number) => +n.toFixed(2);
     async function measure(total: number, runs: number) {
-      tx(app.db, () => {
+      await tx(app.db, async () => {
         for (; refs < total; refs++) {
           const doc = "doc" + Math.floor(refs / 5), name = refs + ".png";
-          if (refs % 5 === 0) source.run(doc, refs < visible ? "team" : "other", doc, body);
-          ref.run(refs % 5 < 3 ? "sources" : "lark_messages", name, name, doc);
+          if (refs % 5 === 0) await source.run(doc, refs < visible ? "team" : "other", doc, body);
+          await ref.run(refs % 5 < 3 ? "sources" : "lark_messages", name, name, doc);
           if (refs < visible) files.push(name);
         }
         while (artifacts.length < runs) {
           const id = "run" + artifacts.length;
-          run.run(id);
-          artifact.run(id, id);
+          await run.run(id);
+          await artifact.run(id, id);
           artifacts.push(id);
         }
       });
@@ -63,7 +63,7 @@ export async function benchSandboxData() {
         for (let i = 0; i <= rounds; i++) {
           await sleep(10);
           const start = performance.now();
-          const plan = sandboxData(app, "reader");
+          const plan = await sandboxData(app, "reader");
           const view = "load" in plan ? await plan.load() : plan;
           times.push(performance.now() - start);
           deepStrictEqual(view.files.sort(), expectedFiles);

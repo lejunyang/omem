@@ -101,11 +101,11 @@ export function compare(searches: readonly Search[], w: Vector) {
   })) as Record<keyof Measures, { was: number; now: number; from: number; to: number }>;
 }
 
-export function readSearches(db: Db, kind: string, since: string): Search[] {
-  const kinds = new Map(all<{ id: string; kind: string; space: string }>(db, "select id, kind, space_id space from sources").map((r) => [`src:${r.id}`, r]));
-  return all<{ run_id: string; shown: number; list: string; used: string; space: string | null }>(db,
+export async function readSearches(db: Db, kind: string, since: string): Promise<Search[]> {
+  const kinds = new Map((await all<{ id: string; kind: string; space: string }>(db, "select id, kind, space_id space from sources")).map((r) => [`src:${r.id}`, r]));
+  return (await all<{ run_id: string; shown: number; list: string; used: string; space: string | null }>(db,
     `select c.run_id, c.shown, c.list, c.used, r.space_id space from search_candidates c join runs r on r.id = c.run_id
-     where c.kind = ? and c.at >= ? and c.used is not null and c.used <> '[]' order by c.at`, kind, since).map((r) => ({
+     where c.kind = ? and c.at >= ? and c.used is not null and c.used <> '[]' order by c.at`, kind, since)).map((r) => ({
     runId: r.run_id, shown: r.shown, grade: new Map(JSON.parse(r.used) as [number, number][]),
     list: unpackCandidates(r.list).map((c) => {
       const s = kinds.get(c.ref);
@@ -116,7 +116,7 @@ export function readSearches(db: Db, kind: string, since: string): Search[] {
 
 if (process.argv[1]?.replaceAll("\\", "/").endsWith("scripts/learn-ranking.ts")) {
   const args = process.argv.slice(2), opt = (name: string, fallback: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : fallback);
-  const db = openSqliteFile(args[0], { readOnly: true }), searches = readSearches(db, opt("--kind", "search"), opt("--since", ""));
+  const db = openSqliteFile(args[0], { readOnly: true }), searches = await readSearches(db, opt("--kind", "search"), opt("--since", ""));
   const runs = [...new Set(searches.map((s) => s.runId))], early = new Set(runs.slice(0, Math.floor(runs.length * 0.75)));
   const learn = searches.filter((s) => early.has(s.runId)), test = searches.filter((s) => !early.has(s.runId));
   console.log(`有结果的 ${searches.length} 次，来自 ${runs.length} 轮；学 ${learn.length} 次，量 ${test.length} 次。`);

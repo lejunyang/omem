@@ -68,8 +68,8 @@ describe("ACP agent catalog", () => {
   it.skipIf(process.platform !== "linux").each([
     ["antigravity", "XDG_CONFIG_HOME", "antigravity"],
     ["grok", "GROK_HOME", "sessions"],
-  ])("%s mounts its state without granting the entire parent", (id, variable, subdir) => {
-    const app = testApp();
+  ])("%s mounts its state without granting the entire parent", async (id, variable, subdir) => {
+    const app = await testApp();
     const root = mkdtempSync(join(tmpdir(), "backend-layout-"));
     setSandboxSupportForTests({ ok: true, bwrap: "/bin/echo" });
     try {
@@ -78,7 +78,7 @@ describe("ACP agent catalog", () => {
       mkdirSync(cwd, { recursive: true });
       const backend = builtinProfiles.find(p => p.id === id)!;
       const profile = { ...backend, env: { [variable]: root } };
-      const plan = ownRun(app, profile, cwd, true).box!.plan;
+      const plan = (await ownRun(app, profile, cwd, true)).box!.plan;
       expect(plan.rw).toContain(join(root, subdir));
       expect(plan.rw).not.toContain(root);
     } finally {

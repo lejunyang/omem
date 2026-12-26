@@ -27,13 +27,13 @@ describe("pulling a snapshot over a link that breaks", async () => {
   const homeB = mkdtempSync(join(tmpdir(), "omem-resume-laptop-"));
   writeFileSync(join(homeA, "config.json"), JSON.stringify({ node: { id: "server" } }));
   writeFileSync(join(homeB, "config.json"), JSON.stringify({ node: { id: "laptop" } }));
-  const a = await boot(readyHome(homeA), { port: 0, quiet: true, background: false });
-  const b = await boot(readyHome(homeB), { port: 0, quiet: true, background: false });
+  const a = await boot(await readyHome(homeA), { port: 0, quiet: true, background: false });
+  const b = await boot(await readyHome(homeB), { port: 0, quiet: true, background: false });
   const A = a.app;
   const B = b.app;
   A.config.token = "owner-server";
   // Enough text that the snapshot is several pieces long.
-  for (let i = 0; i < 40; i++) importText(A, "personal", { title: `报销制度 ${i}`, text: `# 报销制度 ${i}\n\n${`差旅报销在出差结束后 ${i + 1} 天内提交。`.repeat(400)}`, kind: "doc" });
+  for (let i = 0; i < 40; i++) await importText(A, "personal", { title: `报销制度 ${i}`, text: `# 报销制度 ${i}\n\n${`差旅报销在出差结束后 ${i + 1} 天内提交。`.repeat(400)}`, kind: "doc" });
 
   // What the link does to the next responses.
   const link = { cutDataAfter: -1, dataGone: 0, oldServer: false };
@@ -73,7 +73,7 @@ describe("pulling a snapshot over a link that breaks", async () => {
     await b.server.close();
     await a.server.close();
   });
-  await addPeer(B, invite(A, { userId: "owner", url: A.baseUrl! }).code);
+  await addPeer(B, (await invite(A, { userId: "owner", url: A.baseUrl! })).code);
   const peers = join(B.home, "secrets", "peers.json");
   const via = `http://127.0.0.1:${(forwarder.address() as AddressInfo).port}`;
   writeFileSync(peers, JSON.stringify((JSON.parse(readFileSync(peers, "utf8")) as object[]).map((p) => ({ ...p, url: via, urls: [via] }))));
@@ -101,7 +101,7 @@ describe("pulling a snapshot over a link that breaks", async () => {
     vi.stubEnv("TEMP", downloads).stubEnv("TMPDIR", downloads);
     try {
       expect(tmpdir()).toBe(downloads);
-      sqliteExec(A.db, "pragma user_version = 295");
+      await sqliteExec(A.db, "pragma user_version = 295");
       await expect(command.parseAsync(["peer", "pull", "server", ...options], { from: "user" }))
         .rejects.toThrow("这份库是第 295 版，比基线（296）旧；先用并基线之前的版本（dbece9793）打开一次升到 296");
       expect(existsSync(join(target, "files", file))).toBe(false);
@@ -109,7 +109,7 @@ describe("pulling a snapshot over a link that breaks", async () => {
       expect(heldOnDisk()).toEqual([]);
     } finally {
       vi.unstubAllEnvs();
-      sqliteExec(A.db, `pragma user_version = ${SCHEMA_VERSION}`);
+      await sqliteExec(A.db, `pragma user_version = ${SCHEMA_VERSION}`);
       rmSync(join(A.filesDir, file));
     }
   }, 60_000);

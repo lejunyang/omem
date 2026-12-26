@@ -6,8 +6,8 @@ import { clearContextRegistryForTests, contextInjection, contextPredicate } from
 
 let restore = () => {};
 afterEach(() => restore());
-it("关注文字和经验路径共享 200 字预算，逐字保留旧模板与缺省简介", () => {
-  const app = testApp();
+it("关注文字和经验路径共享 200 字预算，逐字保留旧模板与缺省简介", async () => {
+  const app = await testApp();
   restore = clearContextRegistryForTests();
   registerCasesFocusInjection();
   const base = { app, slot: "turn" as const, runId: null, beneficiary: "member-demo", spaceId: "project-a", readable: ["project-a"], tools: new Set<string>(), scene: ["chat"] };
@@ -20,8 +20,8 @@ it("关注文字和经验路径共享 200 字预算，逐字保留旧模板与�
     const expected = truncate([`关注《${compact(context.name, 40)}》 ${compact(note || context.valid || "", 60)}`.trim(), ...(sourceId ? [`经验文件 ${path}，要细节用 read_file 读，或 read_source(src:${sourceId})。`] : [])].join("\n"), 200);
     expect(Buffer.from(render(input) as string)).toEqual(Buffer.from(expected));
     expect((render(input) as string).length).toBeLessThanOrEqual(200);
-    expect(allow(input)).toBe(true);
+    expect(await allow(input)).toBe(true);
   }
-  expect(render({ ...base, context: null })).toBe("");
-  expect(allow({ ...base, context: null })).toBe(false);
+  expect(await render({ ...base, context: null })).toBe("");
+  expect(await allow({ ...base, context: null })).toBe(false);
 });

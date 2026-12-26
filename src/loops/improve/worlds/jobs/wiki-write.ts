@@ -1,3 +1,4 @@
+import { seqMap } from "../../../../core/seq.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { App } from "../../../../core/app.ts";
 import { relatedIds } from "../../../../core/spaces.ts";
@@ -12,21 +13,22 @@ export type WriteParams = { spaceId: string; userId: string; /** Pages of a plan
 /** Waits until a batch of pages is written; `resolved`: and the questions they left open looked into. A page that was not written is tried once more by the batch itself. */
 export async function batchWritten(app: App, id: string, signal: AbortSignal, resolved = false) {
   for (;;) {
-    const batch = getGeneration(app, id)!;
+    const batch = (await getGeneration(app, id))!;
     if (batch.reportedAt || (batch.resolveRunId && !resolved)) return batch;
     await sleep(500, undefined, { signal });
   }
 }
 
 /** How each page of a batch came out. */
-export const written = (app: App, { spaceId, pages }: Generation) => pages.map(({ slug, title, runs }) => {
-  const last = getRun(app, runs.at(-1)!), { published = false, summary } = last.output as { published?: boolean; summary?: string };
+export const written = (app: App, { spaceId, pages }: Generation) => seqMap(pages, async ({ slug, title, runs }) => {
+  const last = await getRun(app, runs.at(-1)!), { published = false, summary } = last.output as { published?: boolean; summary?: string };
   // `check.status` “open”: published with findings the writer did not resolve.
-  return { slug, title, runs, status: last.status, error: last.error, published, summary, check: pageChecks(app, spaceId, slug).find(c => runs.includes(c.runId)) ?? null };
+  return { slug, title, runs, status: last.status, error: last.error, published, summary, check: (await pageChecks(app, spaceId, slug)).find(c => runs.includes(c.runId)) ?? null };
 });
 
 /** The pages of a plan written, examined, checked and published or not, as after a planning run. The questions they leave open are not looked into. */
-export async function wikiWrite({ app, signal }: World, { spaceId, userId, pages, focus, readSpaces = [spaceId, ...relatedIds(app, spaceId)], ai }: WriteParams) {
+export async function wikiWrite({ app, signal }: World, { spaceId, userId, pages, focus, ai, ...p }: WriteParams) {
+  const readSpaces = p.readSpaces ?? [spaceId, ...await relatedIds(app, spaceId)];
   const { id } = await writePlanned(app, { spaceId, userId, pages, focus, readSpaces, ai, gate: !focus });
-  return { pages: written(app, await batchWritten(app, id, signal)) };
+  return { pages: await written(app, await batchWritten(app, id, signal)) };
 }

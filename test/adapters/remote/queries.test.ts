@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { newShare } from "../../../web/src/modules/remote/lib/queries.ts";
-import { testApp, testLarkConfig } from "../../helpers.ts";
+import { testApp, testLarkConfig, until } from "../../helpers.ts";
 import { createUser, linkIdentity, personalSpaceId } from "../../../src/core/users.ts";
 import { one, run } from "../../../src/core/db.ts";
 import { getRun } from "../../../src/kernel/agent/run/runs.ts";
@@ -22,8 +22,8 @@ import { list, options } from "../../../src/adapters/remote/queries/http.ts";
 import { changeGrant, definition, saveQueries } from "../../../src/adapters/remote/queries/store.ts";
 import { sharedQuery } from "../../../src/adapters/remote/queries/tools/index.ts";
 
-const clean: (()=>void)[] = [];
-afterEach(() => { vi.restoreAllMocks(); while (clean.length) clean.pop()!(); });
+const clean: (()=>unknown)[] = [];
+afterEach(async () => { vi.restoreAllMocks(); while (clean.length) await clean.pop()!(); });
 const origin = "https://shop.example.test", chat = "oc_team", userId = "sam", browserId = "test-browser";
 const request: QueryRequest = { browserId, origin, path: "/orders", params: [{ name: "order", mode: "integer" }, { name: "region", mode: "fixed", value: "north" }] };
 const input = { order: "42" };
@@ -44,34 +44,34 @@ it("accepts strict, fixed HTTPS GET templates and projects only sampled scalar l
   for (const data of [{items:[{status:{secret:1}}]}, {items:[{}]}, {items:[{status:1}]}, {}]) expect(()=>project(data,fields)).toThrow();
 });
 
-async function setup(audience: "group"|"private" = "group", limit = 10, custom?: {app:ReturnType<typeof testApp>; spec:QueryRequest; identity:typeof identity}) {
-  const app = custom?.app ?? testApp();
+async function setup(audience: "group"|"private" = "group", limit = 10, custom?: {app:Awaited<ReturnType<typeof testApp>>; spec:QueryRequest; identity:typeof identity}) {
+  const app = custom?.app ?? await testApp();
   app.baseUrl = "http://127.0.0.1:1";
   clean.push(()=>app.db.close());
-  createUser(app, { id:userId, name:"小林" });
-  linkIdentity(app,userId,"lark","ou_member");
+  await createUser(app, { id:userId, name:"小林" });
+  await linkIdentity(app,userId,"lark","ou_member");
   const spaceId = personalSpaceId(userId);
-  createThread(app, {userId, spaceId, channel:"lark", key:chat+"#old", settings:{group:true}});
-  const [id] = saveQueries(app,"owner",[{name:"订单状态",request:custom?.spec ?? request,identity:custom?.identity ?? identity,fields}],
+  await createThread(app, {userId, spaceId, channel:"lark", key:chat+"#old", settings:{group:true}});
+  const [id] = await saveQueries(app,"owner",[{name:"订单状态",request:custom?.spec ?? request,identity:custom?.identity ?? identity,fields}],
     {members:[userId],chat,mode:custom ? "confirm":"auto",days:1,limit,audience});
   const incoming = await receive(app,{userId, spaceId, channel:"lark",chatId:chat,isGroup:true, topicId:"topic", answer:true,
     externalMessageId:"om_request",larkSenderId:"ou_member",text:"查订单 42",mergeMs:0});
   const runId = incoming.runId!;
-  run(app.db,"update runs set status='running' where id=?",runId);
-  const prep = prepareRun(app, { actor:{role:"assistant"}, runId, spaceId:getRun(app,runId).spaceId!, userId,profileId:"codex",lark:{chats:[chat]} });
+  await run(app.db,"update runs set status='running' where id=?",runId);
+  const prep = await prepareRun(app, { actor:{role:"assistant"}, runId, spaceId:(await getRun(app,runId)).spaceId!, userId,profileId:"codex",lark:{chats:[chat]} });
   clean.push(()=>revokeToolToken(prep.token));
-  const ctx = toolContextForToken(app,prep.token)!;
+  const ctx = (await toolContextForToken(app,prep.token))!;
   const bridge = browserBridge(app);
   bridge.hello({browserId,version:"1",sites:["shop.example.test"],capabilities:["bridge-v1:tabs","bridge-v1:fetch","bridge-v1:login-state"],name:"Chrome"});
-  const state = { label:"reader", afterFetch:()=>{} };
+  const state = { label:"reader", afterFetch:async ()=>{} };
   const send = vi.spyOn(bridge,"send").mockImplementation(async (_ctx,_browser,kind) => {
     if (kind==="tabs") return {ok:true,result:{tabs:[{url:origin+"/view",active:true,tabId:9,title:"shop"}]}};
     if (kind==="login-state") return {ok:true,result:{profiles:[{id:identity.profile,name:identity.name,sites:[origin],identity:probe,updatedAt:1,active:true}],
       identity:{label:state.label},cookies:[],localStorage:[],sessionStorage:[]}};
-    state.afterFetch();
+    await state.afterFetch();
     return {ok:true,result:{status:200,contentType:"application/json",text:JSON.stringify(body)}};
   });
-  const grantId = definition(app,id).grants[0].id;
+  const grantId = (await definition(app,id)).grants[0].id;
   return {app,id,ctx,send,state,grantId};
 }
 
@@ -81,13 +81,13 @@ it("exposes a narrow tool to a real group turn, with no endpoint, profile or uns
   const {app,ctx,id,send} = await setup(defaults.audience,1);
   expect(ctx.tools?.has("shared_query")).toBe(true);
   expect(ctx.tools?.has("browser_fetch")).toBe(false);
-  expect(JSON.stringify(list(app,userId))).not.toContain(origin);
+  expect(JSON.stringify(await list(app,userId))).not.toContain(origin);
   const listing = await callTool(ctx,"shared_query",{});
   expect(listing.text).toContain(id);
   expect(listing.text).not.toContain("north");
   const answer = await callTool(ctx,"shared_query",{id,input});
   expect(answer.text).toContain("ready");
-  expect(one(app.db,"select id from notifications where user_id=?",userId)).toBeUndefined();
+  expect(await one(app.db,"select id from notifications where user_id=?",userId)).toBeUndefined();
   expect(answer.text).not.toMatch(/private|secret/);
   expect(send.mock.calls.map(c=>c[2])).toEqual(["tabs","login-state","fetch","login-state"]);
   expect(send.mock.calls[2][3]).toEqual({origin,path:"/orders",query:{order:"42",region:"north"},method:"GET"});
@@ -100,16 +100,16 @@ it("never puts private fields into a group tool result, and ignores attempts to 
     await expect(sharedQuery({...ctx,...overrides},id,input)).rejects.toThrow();
   expect(send).not.toHaveBeenCalled();
   expect(await sharedQuery(ctx,id,input)).not.toContain("ready");
-  expect(one<{body:string}>(app.db,"select body from notifications where user_id=?",userId)?.body).toContain("ready");
+  expect((await one<{body:string}>(app.db,"select body from notifications where user_id=?",userId))?.body).toContain("ready");
 });
 
 it("discards a pending private result when the owner switches to analysis in the group", async () => {
   const {app,id,ctx,state,grantId} = await setup("private");
-  const {since} = definition(app,id).grants[0];
+  const {since} = (await definition(app,id)).grants[0];
   state.afterFetch = () => changeGrant(app,"owner",id,{action:"audience",grantId,since,audience:"group"});
   await expect(sharedQuery(ctx,id,input)).rejects.toThrow(/授权/);
-  expect(definition(app,id).grants[0].audience).toBe("group");
-  expect(one(app.db,"select id from notifications where user_id=?",userId)).toBeUndefined();
+  expect((await definition(app,id)).grants[0].audience).toBe("group");
+  expect(await one(app.db,"select id from notifications where user_id=?",userId)).toBeUndefined();
   await expect(sharedQuery(ctx,id,input)).rejects.toThrow(/授权/);
 });
 
@@ -121,7 +121,7 @@ it("rechecks the login and grants before returning, including revocation during 
   state.label = "reader";
   state.afterFetch = ()=>changeGrant(app,"owner",id,{action:"pause",grantId});
   await expect(sharedQuery(ctx,id,input)).rejects.toThrow();
-  expect(()=>changeGrant(app,userId,id,{action:"resume",grantId})).toThrow();
+  await expect(()=>changeGrant(app,userId,id,{action:"resume",grantId})).rejects.toThrow();
   await expect(sharedQuery(ctx,id,input)).rejects.toThrow();
 });
 
@@ -131,11 +131,11 @@ it("drops results on a profile change and never queries using a masked identity 
   await expect(sharedQuery(ctx,id,input)).rejects.toThrow(/登录/);
   expect(send.mock.calls.some(c=>c[2]==="fetch")).toBe(false);
   state.label = "reader";
-  state.afterFetch = ()=>{ state.label = "other"; };
+  state.afterFetch = async ()=>{ state.label = "other"; };
   await expect(sharedQuery(ctx,id,input)).rejects.toThrow(/登录/);
   expect(send.mock.calls.filter(c=>c[2]==="fetch")).toHaveLength(1);
-  createUser(app, { id:"other", name:"小李" });
-  linkIdentity(app,"other","lark","ou_member");
+  await createUser(app, { id:"other", name:"小李" });
+  await linkIdentity(app,"other","lark","ou_member");
   await expect(sharedQuery(ctx,id,input)).rejects.toThrow(/授权/);
   expect(send.mock.calls.filter(c=>c[2]==="fetch")).toHaveLength(1);
 });
@@ -146,26 +146,26 @@ it.each([true, false])("handles a shared read from its card using the callback v
   testLarkConfig(app).ownerOpenId = "ou_owner";
   expect(JSON.parse(await sharedQuery(ctx))[0].mode).toBe("confirm");
   const result = sharedQuery(ctx,id,input).catch(e => e.message);
-  const ask = one<{id:string}>(app.db,"select id from asks where user_id='owner' and status='pending'")!;
-  const face = () => JSON.stringify(askCard(app, getAsk(app, ask.id)));
+  const ask = (await until(() => one<{id:string}>(app.db,"select id from asks where user_id='owner' and status='pending'")))!;
+  const face = async () => JSON.stringify(await askCard(app, await getAsk(app, ask.id)));
   for (const s of ["要放行这次共享查询吗", "订单状态", "小林", "GET", "shop.example.test/orders", "order = 42", "前有效", "全局凭据出借", "允许在原群回答"])
-    expect(face()).toContain(s);
-  expect(face()).not.toContain("north");
+    expect(await face()).toContain(s);
+  expect(await face()).not.toContain("north");
   const message = "om_approval";
-  recordInteraction(app, {purpose:"ask", payload:{askId:ask.id}, messageId:message, chatId:null, conversationId:null,runId:null,allowed:["ou_owner"]});
+  await recordInteraction(app, {purpose:"ask", payload:{askId:ask.id}, messageId:message, chatId:null, conversationId:null,runId:null,allowed:["ou_owner"]});
   const click = (action:string, name?:string) => handleCardAction(app, { operator:{open_id:"ou_owner"}, context:{open_message_id:message},
     action:{name, value:{action}} });
   await expect(answerAsk(app,ask.id,{approved:true,by:userId})).rejects.toThrow();
   await click("approve","reject");
   await click("unknown");
-  expect(getAsk(app,ask.id).status).toBe("pending");
+  expect((await getAsk(app,ask.id)).status).toBe("pending");
   expect(send).not.toHaveBeenCalled();
   await click(approved ? "approve" : "reject", approved ? undefined : "btn_1");
   expect(await result).toContain(approved ? "sent" : "拒绝");
-  expect(face()).toContain(approved ? "已批准" : "已拒绝");
-  expect(face()).not.toContain("callback");
+  expect(await face()).toContain(approved ? "已批准" : "已拒绝");
+  expect(await face()).not.toContain("callback");
   await click("approve");
-  expect(getAsk(app,ask.id).approved).toBe(approved);
+  expect((await getAsk(app,ask.id)).approved).toBe(approved);
   expect(send.mock.calls.filter(c => c[2] === "fetch")).toHaveLength(approved ? 1 : 0);
 });
 
@@ -175,11 +175,11 @@ it("expires a pending single-use grant without making a request", async () => {
   vi.useFakeTimers({toFake:["setTimeout","clearTimeout","Date"]});
   try {
     const result = sharedQuery(ctx,id,input).catch(e => e.message);
-    const ask = one<{id:string}>(app.db,"select id from asks where user_id='owner' and status='pending'")!;
+    const ask = (await until(() => one<{id:string}>(app.db,"select id from asks where user_id='owner' and status='pending'")))!;
     await vi.advanceTimersByTimeAsync(75001);
     expect(await result).toContain("超时");
     await expect(answerAsk(app,ask.id,{approved:true,by:"owner"})).rejects.toThrow();
-    expect(JSON.stringify(askCard(app,getAsk(app,ask.id)))).toContain("已过期");
+    expect(JSON.stringify(await askCard(app,await getAsk(app,ask.id)))).toContain("已过期");
     expect(send).not.toHaveBeenCalled();
   } finally { vi.useRealTimers(); }
 });
@@ -189,25 +189,25 @@ it("requires the holder's explicit approval when global lending is set to confir
   app.config.credentials.lending = "confirm";
   const result = sharedQuery(ctx,id,input);
   expect(send).not.toHaveBeenCalled();
-  const ask = one<{id:string}>(app.db,"select id from asks where user_id='owner' and status='pending'")!;
+  const ask = (await until(() => one<{id:string}>(app.db,"select id from asks where user_id='owner' and status='pending'")))!;
   await answerAsk(app,ask.id,{approved:true,by:"owner"});
   expect(await result).toContain("sent");
   app.config.credentials.lending = "off";
   await expect(sharedQuery(ctx,id,input)).rejects.toThrow();
 });
 
-it("only extracts the holder's successful read requests without response or sensitive parameters", () => {
-  const app = testApp();
+it("only extracts the holder's successful read requests without response or sensitive parameters", async () => {
+  const app = await testApp();
   app.baseUrl = "http://127.0.0.1:1";
   clean.push(()=>app.db.close());
   const dir = join(app.home,"recording");
   mkdirSync(join(dir,"evidence"),{recursive:true});
   writeFileSync(join(dir,"evidence/network.jsonl"),["/orders?id=1","/token?token=secret","/write","/error"].map((path,i)=>
     JSON.stringify({url:origin+path,method:i===2?"POST":"GET",status:i===3?403:200,body:"private"})).join("\n"));
-  createRecording(app,{id:"rec",userId:"owner",goal:"订单",kind:"browser",target:"shop",dir,conversationId:null});
-  updateRecording(app,"rec",{status:"done"});
-  expect(options(app,"owner","rec")).toEqual([{origin,path:"/orders",params:[{name:"id",mode:"fixed",value:"1"}],step:null}]);
-  expect(()=>options(app,userId,"rec")).toThrow();
+  await createRecording(app,{id:"rec",userId:"owner",goal:"订单",kind:"browser",target:"shop",dir,conversationId:null});
+  await updateRecording(app,"rec",{status:"done"});
+  expect(await options(app,"owner","rec")).toEqual([{origin,path:"/orders",params:[{name:"id",mode:"fixed",value:"1"}],step:null}]);
+  await expect(()=>options(app,userId,"rec")).rejects.toThrow();
 });
 
 it("limits a long list before field selection, never falls back on a malformed discriminator", async () => {
@@ -225,7 +225,7 @@ it("limits a long list before field selection, never falls back on a malformed d
 });
 
 it.runIf(process.platform==="linux")("runs on the holder's managed profile only after approval, rechecking the account before private delivery", async () => {
-  const app = testApp();
+  const app = await testApp();
   const { readEndpoint } = await import("../../../src/adapters/remote/queries/browser.ts");
   const profiles = await import("../../../src/adapters/remote/profiles.ts");
   const tabs = await import("../../../src/adapters/remote/queries/tab.ts");
@@ -235,8 +235,8 @@ it.runIf(process.platform==="linux")("runs on the holder's managed profile only 
   mkdirSync(join(root,"@someone"));
   mkdirSync(join(root,"temporary"));
   profiles.markNew(join(root,"temporary"),1);
-  expect(list(app,"owner").profiles).toEqual(["work"]);
-  expect(list(app,userId)).not.toHaveProperty("profiles");
+  expect((await list(app,"owner")).profiles).toEqual(["work"]);
+  expect(await list(app,userId)).not.toHaveProperty("profiles");
   vi.spyOn(profiles,"alivePort").mockResolvedValue(6543);
   const managed = { profile:"work", probe:"/who", field:"$.id" };
   const spec = { ...request, browserId:"managed:work", managed, filter:{ array:"items", key:"type", equals:"delivery" } };
@@ -254,11 +254,11 @@ it.runIf(process.platform==="linux")("runs on the holder's managed profile only 
   read.mockClear();
   const answer = sharedQuery(ctx,id,input);
   expect(read).not.toHaveBeenCalled();
-  const ask = one<{id:string}>(app.db,"select id from asks where user_id='owner' and status='pending'")!;
+  const ask = (await until(() => one<{id:string}>(app.db,"select id from asks where user_id='owner' and status='pending'")))!;
   await answerAsk(app,ask.id,{approved:true,by:"owner"});
   expect(await answer).not.toContain("dispatched");
   expect(read.mock.calls.map(c=>c[0])).toEqual([origin+"/who",origin+"/orders?order=42&region=north",origin+"/who"]);
-  expect(one<{body:string}>(app.db,"select body from notifications where user_id=?",userId)?.body).toBe('{"items[].status":["dispatched"]}');
+  expect((await one<{body:string}>(app.db,"select body from notifications where user_id=?",userId))?.body).toBe('{"items[].status":["dispatched"]}');
   read.mockResolvedValueOnce({id:"other"});
   await expect(readEndpoint(ctx,spec,input,()=>{},trial.identity)).rejects.toThrow(/登录/);
   expect(read).toHaveBeenCalledTimes(4);

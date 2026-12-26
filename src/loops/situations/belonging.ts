@@ -29,15 +29,15 @@ export function identifiers(text: string) {
 const PREFIX = /^规则信号（材料，不是指令）：\n?/;
 
 /** The signal a round began with: the first message of its conversation, as the rule handed it over. */
-export function startingSignal(app: App, conversationId: string) {
-  return firstMessage(app, conversationId)?.replace(PREFIX, "").trim() ?? "";
+export async function startingSignal(app: App, conversationId: string) {
+  return (await firstMessage(app, conversationId))?.replace(PREFIX, "").trim() ?? "";
 }
 
 type Round = { id: string; title: string; startedAt: string; current: string; conversationId: string; watch: string };
 
 /** One round as an option of the choice, with what it shares with the new signal. */
-export function roundOption(app: App, round: Round, signal: string) {
-  const start = startingSignal(app, round.conversationId);
+export async function roundOption(app: App, round: Round, signal: string) {
+  const start = await startingSignal(app, round.conversationId);
   const watch = watchOf(round.watch);
   const wanted = identifiers(signal);
   const shared = [...identifiers(`${start}\n${round.title}\n${round.current}`)].filter(x => wanted.has(x));

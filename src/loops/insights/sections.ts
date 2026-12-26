@@ -47,23 +47,23 @@ export function usageSection(c: Ctx): Section {
   if (unknown) s.metrics.push(metric(c, "usage:unknown", "不知道是谁触发的", unknown, refs(rs.filter(r => !r.trigger_by && !r.user_id)), undefined, "较早的记录没有记下是谁触发的，这里不猜。"));
   return s;
 }
-export function coverageSection(c: Ctx): Section {
+export async function coverageSection(c: Ctx): Promise<Section> {
   const s = section("coverage");
   const rs = usageRuns(c);
   if (!rs.length) return { ...s, empty: "这段时间还没有记录。" };
-  grouped(c, s, "coverage:scene", "场景", rs, sceneOf);
-  grouped(c, s, "coverage:space", "空间", rs, r => r.space_id ?? "不属于哪个空间");
-  grouped(c, s, "coverage:profile", "Agent", rs, r => r.spec ?? r.roles?.split("|").filter(Boolean)[0] ?? "没记下是哪个");
-  grouped(c, s, "coverage:chat", "触发会话（前十）", rs.filter(r => r.place), r => r.place!, 10);
+  await grouped(c, s, "coverage:scene", "场景", rs, sceneOf);
+  await grouped(c, s, "coverage:space", "空间", rs, r => r.space_id ?? "不属于哪个空间");
+  await grouped(c, s, "coverage:profile", "Agent", rs, r => r.spec ?? r.roles?.split("|").filter(Boolean)[0] ?? "没记下是哪个");
+  await grouped(c, s, "coverage:chat", "触发会话（前十）", rs.filter(r => r.place), r => r.place!, 10);
   s.notes.push("用途按任务的类型归：对话算问答，交办算编码；说不清的 Agent 任务算排查。名字相同的会话算作一个。较早的记录没有记下在哪里触发的，这里不猜。");
   return s;
 }
 export type Sample = { id: string; handle_run: string | null; created_at: string; last_ms: number; owner_reply_at: string | null; decision: string | null };
-export function samples(c: Ctx) {
-  return all<Sample>(c.app.db, "select id, handle_run, created_at, last_ms, owner_reply_at, decision from reply_samples where user_id = ? and created_at >= ? and created_at < ?", c.viewer, c.f.start, c.f.end).filter(r => c.ids.has(r.id));
+export async function samples(c: Ctx) {
+  return (await all<Sample>(c.app.db, "select id, handle_run, created_at, last_ms, owner_reply_at, decision from reply_samples where user_id = ? and created_at >= ? and created_at < ?", c.viewer, c.f.start, c.f.end)).filter(r => c.ids.has(r.id));
 }
 export function sampleRefs(c: Ctx, xs: Sample[]): RecordRef[] { return xs.map(r => ({ id: r.id, label: `回复样本 · ${r.decision ?? "未决定"}`, at: r.created_at, link: `#/runs/${r.id}` })); }
-export function shieldSection(c: Ctx): Section {
+export async function shieldSection(c: Ctx): Promise<Section> {
   const s = section("shield");
   if (!c.owner) return { ...s, empty: "这一块只有主人能看。" };
   // The owner's own: a member's 有人找你 kept nothing away from them.
@@ -71,9 +71,9 @@ export function shieldSection(c: Ctx): Section {
   if (!rs.length) return { ...s, empty: "还没有记录。打开 设置 → 代你回复 → 有人找你 以后，这里会出现。" };
   const triaged = rs.filter(r => !!r.triage), screened = rs.filter(r => r.status === "done" && r.quiet && !r.triage && !r.handled && !r.joined);
   const handled = rs.filter(r => r.handled || r.joined);
-  const ss = samples(c).filter(x => handled.some(r => r.id === x.id));
+  const ss = (await samples(c)).filter(x => handled.some(r => r.id === x.id));
   const answers = ss.filter(x => ["sent", "edited", "auto"].includes(x.decision ?? ""));
-  const notices = runNotices(c.app, { by: "notice", userId: c.viewer, start: c.f.start, end: c.f.end })
+  const notices = (await runNotices(c.app, { by: "notice", userId: c.viewer, start: c.f.start, end: c.f.end }))
     .filter(n => c.ids.has(n.run_id) && (c.runs.find(r => r.id === n.run_id)?.via === "mention" || c.runs.find(r => r.id === n.run_id)?.kind === "mention"));
   const noticeRefs = (ns: typeof notices) => ns.map(n => ({ id: n.id, at: n.at, label: `通知 · ${n.outcome ?? "待标注"}`, link: "#/notifications", value: n.outcome ?? "待标注", run: n.run_id }));
   const delivered = rs.filter(r => answers.some(a => a.id === r.id) || notices.some(n => n.run_id === r.id || n.run_id === r.handled || n.run_id === r.joined));
@@ -89,13 +89,13 @@ export function shieldSection(c: Ctx): Section {
   s.notes.push("进入：mention 首次运行批次（重试等待 waited>0 排除）；预筛：done、quiet 且无 triage/handleRun/joined；分诊：triage.action 有值；代查：handleRun 或 joined 有值；提醒或代答：关联通知或 sent/edited/auto 样本。", "同批可含多条消息。预筛、合并、额度耗尽提醒是旁支；没有独立预筛原因字段，不把未完成运行算成预筛。通知结果沿用 outcome 既有口径，排除静默、替换和捆绑容器；尚未标注的不猜测。筛选和日期均以运行批次为准，通知本身也须在所选日期内。" );
   return s;
 }
-export function othersSection(c: Ctx): Section {
+export async function othersSection(c: Ctx): Promise<Section> {
   const s = section("others");
   const rs = c.runs.filter(r => r.kind === "guest");
   if (!rs.length) return { ...s, empty: "还没有人直接问过机器人。打开访客提问以后这里会有记录。" };
   const answered = rs.filter(r => r.status === "done" && r.verdict === "answer" && r.finished_at && Date.parse(r.finished_at) >= Date.parse(r.created_at));
   const times = answered.map(r => (Date.parse(r.finished_at!) - Date.parse(r.created_at)) / 1000);
-  const own = c.owner ? samples(c).filter(r => r.owner_reply_at && Date.parse(r.owner_reply_at) >= r.last_ms) : [];
+  const own = c.owner ? (await samples(c)).filter(r => r.owner_reply_at && Date.parse(r.owner_reply_at) >= r.last_ms) : [];
   const ownTimes = own.map(r => (Date.parse(r.owner_reply_at!) - r.last_ms) / 1000);
   const enough = times.length >= 10 && ownTimes.length >= 10;
   s.metrics = [metric(c, "others:questions", "直接提问", rs.length, refs(rs)), metric(c, "others:people", "来问的人", new Set(rs.flatMap(r => r.trigger_by ? [r.trigger_by] : [])).size, refs(rs), undefined, "按提问的人去重。同一个人用不同身份可能算成两个。"),
@@ -104,27 +104,27 @@ export function othersSection(c: Ctx): Section {
     { ...metric(c, "others:owner", "你自己多久回复（中位数）", median(ownTimes), sampleRefs(c, own), "秒"), samples: ownTimes.length }];
   if (enough) s.charts.push({ title: `已完成样本的用时（机器人 n=${times.length}；本人 n=${ownTimes.length}）`, kind: "hbar", labels: ["机器人完成", "本人自行回复"], unit: "秒", series: [{ name: "中位数", values: [median(times)!, median(ownTimes)!] }], points: s.metrics.filter(m => ["others:median", "others:owner"].includes(m.key)) });
   else s.notes.push(`机器人的回答有 ${times.length} 个样本，你自己的回复有 ${ownTimes.length} 个。任何一边不到 10 个就不画对比，也不下“更快”的结论。`);
-  grouped(c, s, "others:chat", "访客提问所在会话", rs.filter(r => r.place), r => r.place!);
+  await grouped(c, s, "others:chat", "访客提问所在会话", rs.filter(r => r.place), r => r.place!);
   s.notes.push("你自己的回复时间取自“有人找你”的记录：对方的消息到你自己回复之间隔了多久，不读回复的内容。两边是不同的问题，只能当参照，不能直接算成省了多少时间。机器人的时间从任务开始算到任务结束，包含排队。");
   return s;
 }
-export function qualitySection(c: Ctx): Section {
+export async function qualitySection(c: Ctx): Promise<Section> {
   const s = section("quality");
-  const feedback = all<{ id: string; run_id: string; polarity: string; at: string }>(c.app.db, "select id, run_id, polarity, at from feedback where at >= ? and at < ? and removed_at is null and on_bot = 1 and actor_kind != 'bot'", c.f.start, c.f.end).filter(r => c.ids.has(r.run_id));
+  const feedback = (await all<{ id: string; run_id: string; polarity: string; at: string }>(c.app.db, "select id, run_id, polarity, at from feedback where at >= ? and at < ? and removed_at is null and on_bot = 1 and actor_kind != 'bot'", c.f.start, c.f.end)).filter(r => c.ids.has(r.run_id));
   const fr = (xs: typeof feedback) => xs.map(r => ({ id: r.id, label: `反馈 · ${r.polarity}`, at: r.at, link: `#/runs/${r.run_id}` }));
   const feedbackRuns = new Set(feedback.map(f => f.run_id));
   if (feedback.length) for (const [pol, label] of [["positive", "正面"], ["negative", "负面"]]) {
     const fs = feedback.filter(f => f.polarity === pol);
     s.metrics.push(metric(c, `quality:${pol}`, `${label}反馈条数`, fs.length, fr(fs)), metric(c, `quality:${pol}Rate`, `${label}反馈运行占比`, ratio(new Set(fs.map(f => f.run_id)).size, feedbackRuns.size), fr(feedback), "%", "有这类反馈的任务 ÷ 收到过任何反馈的任务。同一个任务可能两种都有。"));
   }
-  const ss = c.owner ? samples(c) : [];
+  const ss = c.owner ? await samples(c) : [];
   for (const [key, label] of [["sent", "草稿你照发了"], ["edited", "草稿你改了再发"], ["dropped", "草稿你没发"], ["auto", "自动替你答了"]]) if (ss.some(x => x.decision)) {
     const xs = ss.filter(x => x.decision === key); s.metrics.push(metric(c, `quality:draft:${key}`, label, xs.length, sampleRefs(c, xs)));
   }
   const decided = ss.filter(x => ["sent", "edited", "dropped"].includes(x.decision ?? ""));
   if (decided.length) s.metrics.push(metric(c, "quality:draft:rate", "草稿照发率", ratio(decided.filter(x => x.decision === "sent").length, decided.length), sampleRefs(c, decided), "%", "照发 ÷（照发 + 改了再发 + 没发）。自动发出的不算。"));
-  const findings = all<{ id: number; code_run_id: string; check_name: string; state: string; decision: string | null; created_at: string }>(c.app.db,
-    "select f.id, r.code_run_id, r.check_name, f.state, f.decision, r.created_at from review_findings f join reviews r on r.id = f.review_id where r.created_at >= ? and r.created_at < ?", c.f.start, c.f.end).filter(r => c.ids.has(r.code_run_id));
+  const findings = (await all<{ id: number; code_run_id: string; check_name: string; state: string; decision: string | null; created_at: string }>(c.app.db,
+    "select f.id, r.code_run_id, r.check_name, f.state, f.decision, r.created_at from review_findings f join reviews r on r.id = f.review_id where r.created_at >= ? and r.created_at < ?", c.f.start, c.f.end)).filter(r => c.ids.has(r.code_run_id));
   for (const check of new Set(findings.map(f => f.check_name))) {
     const fs = findings.filter(f => f.check_name === check);
     for (const [key, label, xs] of [
@@ -136,13 +136,13 @@ export function qualitySection(c: Ctx): Section {
     const decidedRefs = points.flatMap(m => c.records.get(m.key) ?? []);
     if (decidedRefs.length) s.metrics.push(metric(c, `quality:check:${check}:rate`, `${check} · 采纳率`, ratio(points[0].value ?? 0, decidedRefs.length), decidedRefs, "%", "采纳 ÷（采纳 + 不采纳）。没裁决的和被合并的不算。", { table: "评审意见的去向", row: check, col: "采纳率" }));
   }
-  const audits = all<{ id: string; at: string; verdict: string; audit_run: string | null; space_id: string; category: string }>(c.app.db, "select id, at, verdict, audit_run, space_id, category from quality_audits where at >= ? and at < ?", c.f.start, c.f.end).filter(r => c.ids.has(r.audit_run ?? ""));
+  const audits = (await all<{ id: string; at: string; verdict: string; audit_run: string | null; space_id: string; category: string }>(c.app.db, "select id, at, verdict, audit_run, space_id, category from quality_audits where at >= ? and at < ?", c.f.start, c.f.end)).filter(r => c.ids.has(r.audit_run ?? ""));
   for (const category of ["page", "level"]) {
     const as = audits.filter(a => a.category === category && a.verdict !== "unchecked");
     if (as.length) s.metrics.push(metric(c, `quality:audit:${category}`, category === "page" ? "写作抽检准确率" : "定级抽检准确率", ratio(as.filter(a => a.verdict !== "wrong").length, as.length), as.map(a => ({ id: a.id, at: a.at, label: `抽检 · ${a.verdict}`, link: "#/quality", ...(a.audit_run ? { run: a.audit_run } : {}) })), "%", "只算核完的。只有写法问题、事实没错的算准确。"));
   }
   // How replies went, read from what people said afterwards (agents/reply-outcomes.ts): a small table by who was answered.
-  const outcomes = replyOutcomes(c.app, c.f.start, c.f.end).filter(o => o.label && c.ids.has(o.runId));
+  const outcomes = (await replyOutcomes(c.app, c.f.start, c.f.end)).filter(o => o.label && c.ids.has(o.runId));
   if (outcomes.length) {
     const kindOf = new Map(c.runs.map(r => [r.id, r.kind]));
     const rowOf = (o: typeof outcomes[number]) => ({ guest: "别人问机器人的", "rule-fire": "规则触发的回答", agent: "交给 Agent 的" } as Record<string, string>)[kindOf.get(o.runId) ?? ""] ?? "对话里的回答";
@@ -193,11 +193,11 @@ export function qualitySection(c: Ctx): Section {
     if (byCount.length) s.judges = byCount.map(([judge]) => judge);
     if (byCount.length > 1) s.notes.push(`这一段的回答由 ${byCount.length} 个模型回扫过（${byCount.map(([judge, js]) => `${judge} ${js.length} 次`).join("、")}）。不同模型判的松紧不一样，合在一起的占比只作参考，按“回扫的判官”一表分开看；要统一，用现在的判官重判（回补时带 rejudge）。`);
   }
-  const replay = replayRows(c);
+  const replay = await replayRows(c);
   for (const [key, label] of [["win", "夜间复盘：改了更好"], ["tie", "夜间复盘：没差别"], ["loss", "夜间复盘：改了更差"]]) if (replay.length) {
     const rs = replay.filter(r => r.verdict === key); s.metrics.push(metric(c, `quality:replay:${key}`, label, rs.length, replayRefs(rs)));
   }
-  const decisions = c.owner ? all<{ id: string; at: string; scene: keyof typeof DECISION_SCENES; choice: string; taken: string; stop_choice: string | null; label: string | null; ref: string | null }>(c.app.db, 'select id, at, scene, choice, taken, stop_choice, label, ref from decisions where adopted=1 and at >= ? and at < ?', c.f.start, c.f.end).filter(d => d.ref && c.ids.has(d.ref)) : [];
+  const decisions = c.owner ? (await all<{ id: string; at: string; scene: keyof typeof DECISION_SCENES; choice: string; taken: string; stop_choice: string | null; label: string | null; ref: string | null }>(c.app.db, 'select id, at, scene, choice, taken, stop_choice, label, ref from decisions where adopted=1 and at >= ? and at < ?', c.f.start, c.f.end)).filter(d => d.ref && c.ids.has(d.ref)) : [];
   if (decisions.length) {
     const dr = (xs: typeof decisions) => xs.map(d => ({ id: d.id, at: d.at, label: `决策 · ${DECISION_SCENES[d.scene]?.label ?? d.scene}`, link: `#/runs/${d.ref}` }));
     const misses = decisions.filter(d => d.taken === (d.stop_choice ?? DECISION_SCENES[d.scene]?.risky) && d.label === "needed");
@@ -213,5 +213,5 @@ export function qualitySection(c: Ctx): Section {
   return s;
 }
 export type ReplayRow = { id: string; at: string; base_run_id: string; verdict: string | null; skill: string | null };
-export function replayRows(c: Ctx) { return all<ReplayRow>(c.app.db, "select id, at, base_run_id, verdict, json_extract(variant, '$.skillName') skill from replays where at >= ? and at < ?", c.f.start, c.f.end).filter(r => c.ids.has(r.base_run_id)); }
+export async function replayRows(c: Ctx) { return (await all<ReplayRow>(c.app.db, "select id, at, base_run_id, verdict, json_extract(variant, '$.skillName') skill from replays where at >= ? and at < ?", c.f.start, c.f.end)).filter(r => c.ids.has(r.base_run_id)); }
 export const replayRefs = (xs: ReplayRow[]) => xs.map(r => ({ id: r.id, at: r.at, label: `复盘 · ${r.verdict ?? "未裁决"}`, link: "#/agents", run: r.base_run_id }));

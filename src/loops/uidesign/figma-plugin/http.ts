@@ -10,6 +10,7 @@
  * - the account page's (`codes`, `pairings`): a logged-in person makes a pairing code, lists and revokes
  *   their own pairings. No CORS.
  */
+import { dbTurn } from "../../../core/db.ts";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
@@ -41,9 +42,9 @@ export function registerFigmaPluginRoutes(server: FastifyInstance, app: App, who
   const channel = figmaPluginChannel(app);
   // Every answer of the channel carries the CORS headers, errors too (a route-level hook runs for them).
   const cors = async (_req: FastifyRequest, reply: FastifyReply) => { reply.headers(CORS_HEADERS); };
-  const plugin = (req: FastifyRequest) => {
+  const plugin = async (req: FastifyRequest) => {
     const h = req.headers.authorization;
-    const p = h?.startsWith("Bearer ") ? pairingForToken(app, h.slice(7).trim()) : null;
+    const p = h?.startsWith("Bearer ") ? await pairingForToken(app, h.slice(7).trim()) : null;
     if (!p) throw new HttpError(401, h?.startsWith("Bearer ofp_") ? "插件的配对已作废或不存在：在 omem 的账号页重新生成配对码，在插件里重新配对" : "请先在插件里配对：在 omem 的账号页生成配对码，粘到插件里");
     return p;
   };
@@ -58,31 +59,31 @@ export function registerFigmaPluginRoutes(server: FastifyInstance, app: App, who
     while (misses.length && misses[0] < since) misses.shift();
     if (misses.length >= PAIR_MISSES_PER_MINUTE) throw new HttpError(429, "配对码试错太多：过一分钟再试");
     let r;
-    try { r = redeemPairingCode(app, code); }
+    try { r = await redeemPairingCode(app, code); }
     catch (e) { misses.push(Date.now()); throw e; }
     const { userName } = await import("../../../core/users.ts");
-    return { token: r.token, pairing: r.pairingId, user: userName(app, r.userId) };
+    return { token: r.token, pairing: r.pairingId, user: await userName(app, r.userId) };
   });
   server.post(`${BASE}/hello`, open, async (req) => {
-    const p = plugin(req);
+    const p = await plugin(req);
     const info = parse(helloSchema, req.body);
-    notePairingSeen(app, p.pairingId, { fileKey: info.fileKey ?? null, fileName: info.fileName, page: info.page.name, version: info.version });
+    await notePairingSeen(app, p.pairingId, { fileKey: info.fileKey ?? null, fileName: info.fileName, page: info.page.name, version: info.version });
     const { userName } = await import("../../../core/users.ts");
-    return { ...channel.hello(p, info), user: userName(app, p.userId) };
+    return { ...channel.hello(p, info), user: await userName(app, p.userId) };
   });
-  server.get(`${BASE}/poll`, open, async (req, reply) => {
-    const p = plugin(req);
+  server.get(`${BASE}/poll`, open, async (req, reply) => dbTurn(async () => {
+    const p = await plugin(req);
     const { session } = parse(z.object({ session: z.string().uuid() }), req.query);
-    notePairingSeen(app, p.pairingId, {});
+    await notePairingSeen(app, p.pairingId, {});
     const controller = new AbortController();
     const close = () => controller.abort();
     reply.raw.once("close", close);
     try { return await channel.poll(p, session, controller.signal); }
     finally { reply.raw.off("close", close); }
-  });
-  server.post(`${BASE}/presence`, open, async (req) => channel.presence(plugin(req), parse(presenceSchema, req.body)));
+  }));
+  server.post(`${BASE}/presence`, open, async (req) => channel.presence(await plugin(req), parse(presenceSchema, req.body)));
   server.post(`${BASE}/result`, { ...open, bodyLimit: RESULT_LIMIT }, async (req) => {
-    const p = plugin(req);
+    const p = await plugin(req);
     const { taskId, ...value } = parse(z.object({
       taskId: z.string().uuid(), ok: z.boolean(), error: z.string().max(20_000).optional(), result: z.record(z.string(), z.unknown()).optional(),
     }), req.body);
@@ -94,7 +95,7 @@ export function registerFigmaPluginRoutes(server: FastifyInstance, app: App, who
     const userId = who(req);
     const open = channel.open(userId);
     return {
-      pairings: listPairings(app, userId).map((x) => {
+      pairings: (await listPairings(app, userId)).map((x) => {
         const live = open.filter((c) => c.pairingId === x.id);
         return { ...x, open: live.map((c) => ({ fileName: c.fileName, page: c.page.name })) };
       }),
@@ -106,7 +107,7 @@ export function registerFigmaPluginRoutes(server: FastifyInstance, app: App, who
   });
   server.delete(`${BASE}/pairings/:id`, async (req) => {
     const { id } = parse(z.object({ id: z.string().min(1).max(64) }), req.params);
-    const r = revokePairing(app, who(req), id);
+    const r = await revokePairing(app, who(req), id);
     channel.forget(id);
     return r;
   });

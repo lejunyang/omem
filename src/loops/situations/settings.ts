@@ -39,26 +39,26 @@ function parseStart(rule: Partial<StartRule>): StartRule {
   return startOf({ ...r.data, trigger: { ...r.data.trigger, once: "event", waitMinutes: 0, unless: [] } });
 }
 
-export function findSituation(app: App, userId: string, id: string) {
-  const c = getContext(app, id);
+export async function findSituation(app: App, userId: string, id: string) {
+  const c = await getContext(app, id);
   return c?.kind === "situation" && c.userId === userId && userId === OWNER ? c : null;
 }
-export function requireSituation(app: App, userId: string, id: string) {
-  const c = findSituation(app, userId, id);
+export async function requireSituation(app: App, userId: string, id: string) {
+  const c = await findSituation(app, userId, id);
   if (!c) throw new HttpError(404, "没有这条持续跟进的规则");
   return c;
 }
 
-function validate(app: App, userId: string, proposed: SituationInput) {
+async function validate(app: App, userId: string, proposed: SituationInput) {
   if (userId !== OWNER) throw new HttpError(403, "只有本人可以设置持续跟进的规则");
-  const before = proposed.id ? requireSituation(app, userId, proposed.id) : null;
+  const before = proposed.id ? await requireSituation(app, userId, proposed.id) : null;
   const name = (proposed.name ?? before?.name ?? "").trim();
   const note = (proposed.note ?? before?.note ?? "").trim();
   const recognize = (proposed.recognize ?? before?.recognize ?? "").trim();
   const spaceId = (proposed.spaceId === undefined ? before?.spaceId : proposed.spaceId) ?? "personal";
-  const space = findSpace(app, spaceId);
+  const space = await findSpace(app, spaceId);
   if (!space || space.kind === "worktree") throw new HttpError(400, "持续跟进需要一个可写的空间");
-  if (!canWrite(app, userId, spaceId)) throw new HttpError(403, "不能在这个空间里设置持续跟进");
+  if (!await canWrite(app, userId, spaceId)) throw new HttpError(403, "不能在这个空间里设置持续跟进");
   if (!name || name.length > 80 || !note || note.length > 2000 || recognize.length > 1000) throw new HttpError(400, "请填写名字（80 字以内）和说明（2000 字以内）；一句话描述不超过 1000 字");
   if (proposed.expiresAt && !Number.isFinite(Date.parse(proposed.expiresAt))) throw new HttpError(400, "停用时间不正确");
   return { before, name, note, recognize, spaceId };
@@ -72,10 +72,10 @@ function validate(app: App, userId: string, proposed: SituationInput) {
  */
 export async function saveSituation(app: App, userId: string, input: SituationInput, opts: { currentChat?: string | null; confirmation?: { runId: string; conversationId: string } } = {}) {
   if (!moduleEnabled("situations")) throw new HttpError(409, "持续跟进模块已关闭");
-  const { before, name, note, recognize, spaceId } = validate(app, userId, input);
+  const { before, name, note, recognize, spaceId } = await validate(app, userId, input);
   const id = before?.id ?? newId("ctx");
   const ruleId = situationRuleId(id);
-  const oldRule = findRule(app, ruleId);
+  const oldRule = await findRule(app, ruleId);
   const wasManual = !!originOf(oldRule)?.manual;
   const given = input.rule ? parseStart(input.rule) : null;
   let compiled: StartRule;
@@ -108,14 +108,14 @@ export async function saveSituation(app: App, userId: string, input: SituationIn
   const limitsLine = limitsChange(before?.knobs, desired.knobs);
   // A setting cleared back to its default is an undefined knob, which the confirmation's JSON would drop.
   const cleared = Object.entries(desired.knobs ?? {}).filter(([, v]) => v === undefined).map(([k]) => k);
-  const c = withinTx(app.db, () => {
-    if (before && revision(requireSituation(app, userId, id)) !== revision(before)) throw new HttpError(409, "这条规则刚被改过，请重读再保存");
+  const c = await withinTx(app.db, async () => {
+    if (before && revision(await requireSituation(app, userId, id)) !== revision(before)) throw new HttpError(409, "这条规则刚被改过，请重读再保存");
     if (before && opts.confirmation) return before;
     return persist(app, userId, opts.confirmation ? { ...desired, status: "paused", knobs: { ...desired.knobs, reply: "none" } } : desired, compiled, manual);
   });
-  for (const { id: askId } of all<{ id: string }>(app.db, `select id from asks where status='pending' and json_extract(context,'$.handler')='situation-enable' and json_extract(context,'$.contextId')=?`, id)) cancelAsk(app, askId);
-  syncSituationMember(app, ruleId, c.knobs.forMember ?? null);
-  const confirmation = opts.confirmation ? createAsk(app, {
+  for (const { id: askId } of await all<{ id: string }>(app.db, `select id from asks where status='pending' and json_extract(context,'$.handler')='situation-enable' and json_extract(context,'$.contextId')=?`, id)) await cancelAsk(app, askId);
+  await syncSituationMember(app, ruleId, c.knobs.forMember ?? null);
+  const confirmation = opts.confirmation ? await createAsk(app, {
     ...opts.confirmation, userId, question: [before ? `应用持续跟进「${name}」的改动吗？` : `启用持续跟进「${name}」吗？`, FOLLOW_WHAT, replyLine, ...(limitsLine ? [limitsLine] : []), `说明：${note}`, ...(recognize ? [`什么时候开始：${recognize}`] : []), ...(before ? [`原说明：${before.note}`] : [])].join("\n\n"),
     options: before ? [{ label: "应用改动" }, { label: "保留原版" }] : [{ label: "启用" }, { label: "先不启用" }], allowText: false,
     context: { handler: "situation-enable", contextId: id, revision: revision(c), ...(before ? { change: desired, ...(cleared.length ? { cleared } : {}), compiled: startOf(compiled), manual } : { reply }), afterReply: true, spaceId },
@@ -133,9 +133,9 @@ function limitsChange(before: ListenKnobs | undefined, knobs: Partial<ListenKnob
   return named.map(([key, label, unit, base]) => `${label}：${before ? `${show(before[key], unit, base)} → ` : ""}${show(knobs![key], unit, base)}`).join("；");
 }
 
-function persist(app: App, userId: string, desired: ContextInput, compiled: StartRule, manual: boolean) {
-  const c = saveContext(app, { ...desired, userId });
-  saveRule(app, { ...compiled, id: situationRuleId(c.id), temporary: undefined, name: c.name.slice(0, 60), description: c.recognize || c.name,
+async function persist(app: App, userId: string, desired: ContextInput, compiled: StartRule, manual: boolean) {
+  const c = await saveContext(app, { ...desired, userId });
+  await saveRule(app, { ...compiled, id: situationRuleId(c.id), temporary: undefined, name: c.name.slice(0, 60), description: c.recognize || c.name,
     // Ownership and execution space belong to the follow-up, not the event's group.
     spaceId: undefined, conversationId: undefined, enabled: activeSituation(c), actions: [{ type: "context", context: c.id }],
     trigger: { ...compiled.trigger, once: "event", waitMinutes: 0, unless: [] },
@@ -149,8 +149,8 @@ function persist(app: App, userId: string, desired: ContextInput, compiled: Star
  * conditions and judging are its start rule. Actions, space and destination stay the host's.
  */
 export async function saveSituationAsRule(app: App, userId: string, contextId: string, body: Record<string, unknown>) {
-  const c = requireSituation(app, userId, contextId);
-  const rule = findRule(app, situationRuleId(c.id));
+  const c = await requireSituation(app, userId, contextId);
+  const rule = await findRule(app, situationRuleId(c.id));
   const text = (k: string) => (typeof body[k] === "string" ? (body[k] as string).trim() : undefined);
   const description = text("description");
   const start = body.trigger !== undefined || body.conditions !== undefined || body.judge !== undefined || body.judgeWith !== undefined;
@@ -161,17 +161,17 @@ export async function saveSituationAsRule(app: App, userId: string, contextId: s
     ...(description !== undefined && description !== rule?.description ? { recognize: description } : {}),
     ...(start ? { rule: { trigger: body.trigger ?? rule?.trigger, conditions: body.conditions === undefined ? rule?.conditions ?? null : body.conditions, judge: body.judge ?? rule?.judge, judgeWith: body.judgeWith ?? rule?.judgeWith } as Partial<StartRule> } : {}),
   });
-  return findRule(app, situationRuleId(c.id))!;
+  return (await findRule(app, situationRuleId(c.id)))!;
 }
 
 /**
  * The member a 持续跟进's rounds work for (knobs.forMember), once they agreed; null otherwise, and then
  * the rounds work for the owner as before. sessions.ts switches each round to them (rules/acting.ts).
  */
-export function situationMember(app: App, contextId: string): string | null {
+export async function situationMember(app: App, contextId: string): Promise<string | null> {
   if (!moduleEnabled("situations")) return null;
-  const member = getContext(app, contextId)?.knobs.forMember;
-  return member && consented(app, situationRuleId(contextId), member) ? member : null;
+  const member = (await getContext(app, contextId))?.knobs.forMember;
+  return member && await consented(app, situationRuleId(contextId), member) ? member : null;
 }
 
 // Key order independent: knobs and spec read back from the database may list their keys in another order.
@@ -179,42 +179,42 @@ const revision = (c: ListenContext) => sha256(stableJson([c.name, c.note, c.reco
 // Confirmations asked before the revision ignored key order.
 const legacyRevision = (c: ListenContext) => sha256(JSON.stringify([c.name, c.note, c.recognize, c.spaceId, c.spec, c.status, c.knobs, c.expiresAt]));
 export type SituationRule = ListenContext;
-export const situationContext = (app: App, id: string): SituationRule | null => getContext(app, id);
+export const situationContext = (app: App, id: string): Promise<SituationRule | null> => getContext(app, id);
 export const activeSituation = (c: ListenContext) => c.status === "active" && (!c.expiresAt || c.expiresAt > now());
 
-registerAskAction("situation-enable", (app, ask, ctx) => {
+registerAskAction("situation-enable", async (app, ask, ctx) => {
   if (ask.userId !== OWNER || ask.answeredBy !== OWNER) throw new HttpError(403, "只有本人可以启用持续跟进的规则");
-  const c = requireSituation(app, OWNER, String(ctx.contextId));
+  const c = await requireSituation(app, OWNER, String(ctx.contextId));
   if (revision(c) !== ctx.revision && legacyRevision(c) !== ctx.revision) throw new HttpError(409, "这条规则已经修改，请核对后再启用");
   if (ask.choice === 1) return ctx.change ? "持续跟进保留原版。" : "持续跟进保持停用。";
   if (ask.choice !== 0) throw new HttpError(400, "请选择是否启用");
   if (ctx.change) {
     const change = ctx.change as ContextInput;
     const desired: ContextInput = Array.isArray(ctx.cleared) ? { ...change, knobs: { ...change.knobs, ...Object.fromEntries((ctx.cleared as string[]).map((k) => [k, undefined])) } } : change;
-    validate(app, OWNER, desired);
-    const saved = persist(app, OWNER, desired, ctx.compiled as StartRule, !!ctx.manual);
-    syncSituationMember(app, situationRuleId(saved.id), saved.knobs.forMember ?? null);
+    await validate(app, OWNER, desired);
+    const saved = await persist(app, OWNER, desired, ctx.compiled as StartRule, !!ctx.manual);
+    await syncSituationMember(app, situationRuleId(saved.id), saved.knobs.forMember ?? null);
     return `持续跟进「${desired.name}」已更新。`;
   }
-  const rule = findRule(app, situationRuleId(c.id));
+  const rule = await findRule(app, situationRuleId(c.id));
   if (!rule?.origin) throw new HttpError(409, "这条持续跟进的规则不见了，请重新保存");
   const reply = ctx.reply === "draft" || ctx.reply === "auto" || ctx.reply === "shadow" ? ctx.reply : undefined;
-  withinTx(app.db, () => {
-    saveContext(app, { id: c.id, kind: "situation", status: "active", ...(reply && { knobs: { reply } }), ...(c.expiresAt && c.expiresAt <= now() ? { expiresAt: null } : {}) });
-    saveRule(app, { ...rule, temporary: undefined, enabled: true }, "user", OWNER, { origin: rule.origin });
+  await withinTx(app.db, async () => {
+    await saveContext(app, { id: c.id, kind: "situation", status: "active", ...(reply && { knobs: { reply } }), ...(c.expiresAt && c.expiresAt <= now() ? { expiresAt: null } : {}) });
+    await saveRule(app, { ...rule, temporary: undefined, enabled: true }, "user", OWNER, { origin: rule.origin });
   });
   return `持续跟进「${c.name}」已启用。`;
 });
 
 export async function deleteSituation(app: App, userId: string, id: string) {
-  const c = requireSituation(app, userId, id);
+  const c = await requireSituation(app, userId, id);
   const { finishSituation, listSituations } = await import("./instances.ts");
-  withinTx(app.db, () => {
-    for (const i of listSituations(app, userId, { contextId: c.id, status: "active" })) finishSituation(app, userId, i.id);
-    const rule = findRule(app, situationRuleId(id));
-    if (rule) deleteRule(app, rule.id, id);
-    removeContext(app, id);
+  await withinTx(app.db, async () => {
+    for (const i of await listSituations(app, userId, { contextId: c.id, status: "active" })) await finishSituation(app, userId, i.id);
+    const rule = await findRule(app, situationRuleId(id));
+    if (rule) await deleteRule(app, rule.id, id);
+    await removeContext(app, id);
   });
-  forgetRunAs(app, situationRuleId(id));
-  for (const { id: askId } of all<{ id: string }>(app.db, `select id from asks where status='pending' and json_extract(context,'$.handler')='situation-enable' and json_extract(context,'$.contextId')=?`, id)) cancelAsk(app, askId);
+  await forgetRunAs(app, situationRuleId(id));
+  for (const { id: askId } of await all<{ id: string }>(app.db, `select id from asks where status='pending' and json_extract(context,'$.handler')='situation-enable' and json_extract(context,'$.contextId')=?`, id)) await cancelAsk(app, askId);
 }

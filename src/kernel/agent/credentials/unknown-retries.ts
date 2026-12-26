@@ -12,11 +12,11 @@ const unknownRetries = new WeakMap<App, Map<string, UnknownRetries>>();
 export const retryKey = (entry: Entry, args: string[]) => `${entry.method.kind}\n${entry.command.name}\n${digest(args)}`;
 // Executor notices describe the environment, not the command's failure.
 export const withoutNotices = (text: string) => text.replace(/\[omem\][^\n]*/g, "");
-export function retries(app: App, runId: string) {
+export async function retries(app: App, runId: string) {
   let runs = unknownRetries.get(app);
   if (!runs) unknownRetries.set(app, runs = new Map());
   for (const id of runs.keys()) if (id !== runId) {
-    try { if (["done", "failed", "cancelled"].includes(getRun(app, id).status)) runs.delete(id); }
+    try { if (["done", "failed", "cancelled"].includes((await getRun(app, id)).status)) runs.delete(id); }
     catch { runs.delete(id); } // Run history may have been deleted since the last retry.
   }
   let state = runs.get(runId);

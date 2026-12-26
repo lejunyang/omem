@@ -10,12 +10,12 @@ const next = `insert into model_sends(day,site,task,lane,provider,model,outcome,
 const totals = `select lane, count(*) as rows, sum(sends) as sends, sum(tokens_in) as input, sum(tokens_out) as output
   from model_sends group by lane order by lane`;
 
-it("SQLite 同日同任务的空通道和指定通道分开累计", () => {
+it("SQLite 同日同任务的空通道和指定通道分开累计", async () => {
   const db = openDb(":memory:");
   try {
-    run(db, seed);
-    run(db, next);
-    expect(all(db, totals)).toEqual([
+    await run(db, seed);
+    await run(db, next);
+    expect(await all(db, totals)).toEqual([
       { lane: "", rows: 3, sends: 6, input: 42, output: 9 },
       { lane: "P2", rows: 1, sends: 1, input: 10, output: 2 },
     ]);

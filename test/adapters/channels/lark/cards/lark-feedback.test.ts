@@ -51,23 +51,23 @@ afterEach(() => {
 
 describe("reaction feedback", () => {
   it("records what the bot sends, and everyone's reactions on it, by run, profile and model", async () => {
-    const app = testApp();
+    const app = await testApp();
     testLarkConfig(app).ownerOpenId = "ou_owner";
     const sent: string[] = [];
     const bot = await setupLarkBot(app, "main", fakeClient(sent));
 
-    const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "问答", input: { conversationId: "c_1" } });
-    run(app.db, "update runs set roles = '|assistant|', ai = ? where id = ?", JSON.stringify({ profile: "codex", model: "gpt-x", effort: "low" }), r.id);
+    const r = await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "问答", input: { conversationId: "c_1" } });
+    await run(app.db, "update runs set roles = '|assistant|', ai = ? where id = ?", JSON.stringify({ profile: "codex", model: "gpt-x", effort: "low" }), r.id);
     // A progress card that later becomes the answer, a card, a notification.
     const progress = await sendLark({ chatId: "oc_team", purpose: "progress", runId: r.id }, { card: { elements: [] } });
     const card = await sendLark({ chatId: "oc_team" }, { card: { elements: [] } });
     const note = await sendLark({ userId: "ou_owner", purpose: "notification" }, { markdown: "提醒" });
-    const rows = () => Object.fromEntries(all<{ message_id: string; purpose: string; run_id: string | null; conversation_id: string | null }>(app.db, "select * from lark_sent").map((x) => [x.message_id, x]));
-    expect(rows()[progress.messageId]).toMatchObject({ purpose: "progress", run_id: r.id, conversation_id: "c_1" });
-    expect(rows()[card.messageId].purpose).toBe("card");
-    expect(rows()[note.messageId].purpose).toBe("notification");
-    markLarkSent(app, progress.messageId, { purpose: "answer", runId: r.id });
-    expect(rows()[progress.messageId].purpose).toBe("answer");
+    const rows = async () => Object.fromEntries((await all<{ message_id: string; purpose: string; run_id: string | null; conversation_id: string | null }>(app.db, "select * from lark_sent")).map((x) => [x.message_id, x]));
+    expect((await rows())[progress.messageId]).toMatchObject({ purpose: "progress", run_id: r.id, conversation_id: "c_1" });
+    expect((await rows())[card.messageId].purpose).toBe("card");
+    expect((await rows())[note.messageId].purpose).toBe("notification");
+    await markLarkSent(app, progress.messageId, { purpose: "answer", runId: r.id });
+    expect((await rows())[progress.messageId].purpose).toBe("answer");
 
     // The owner likes it, a guest does not, a member acknowledges; the bot's own OnIt is ignored.
     await bot.reaction(reaction(progress.messageId, "THUMBSUP", "ou_owner"), "created");
@@ -75,7 +75,7 @@ describe("reaction feedback", () => {
     await bot.reaction(reaction(progress.messageId, "OK", "ou_stranger"), "created");
     await bot.reaction(reaction(progress.messageId, "OnIt", "cli_app", "app"), "created");
     await bot.reaction(reaction(progress.messageId, "SomethingNew", "ou_owner"), "created");
-    const fb = all<{ emoji: string; polarity: string; actor_kind: string; run_id: string; on_bot: number }>(app.db, "select emoji, polarity, actor_kind, run_id, on_bot from feedback order by emoji");
+    const fb = await all<{ emoji: string; polarity: string; actor_kind: string; run_id: string; on_bot: number }>(app.db, "select emoji, polarity, actor_kind, run_id, on_bot from feedback order by emoji");
     expect(fb.map((f) => [f.emoji, f.polarity, f.actor_kind])).toEqual([
       ["OK", "ack", "guest"],
       ["SomethingNew", "neutral", "owner"],
@@ -84,41 +84,41 @@ describe("reaction feedback", () => {
     ]);
     expect(fb.every((f) => f.run_id === r.id && f.on_bot === 1)).toBe(true);
 
-    const stats = feedbackStats(app, 30);
+    const stats = await feedbackStats(app, 30);
     expect(stats.byProfile[0]).toMatchObject({ key: "assistant", owner: { positive: 1, negative: 0, neutral: 1 }, guests: { negative: 1, ack: 1 } });
     expect(stats.byModel[0].key).toBe("Codex (ACP) / gpt-x / low");
 
     // Removing a reaction keeps the row; adding it again brings it back.
     await bot.reaction(reaction(progress.messageId, "THUMBSUP", "ou_owner"), "deleted");
-    expect(one<{ removed_at: string | null }>(app.db, "select removed_at from feedback where emoji = 'THUMBSUP'")!.removed_at).toBeTruthy();
-    expect(feedbackStats(app, 30).byProfile[0].owner.positive).toBe(0);
+    expect((await one<{ removed_at: string | null }>(app.db, "select removed_at from feedback where emoji = 'THUMBSUP'"))!.removed_at).toBeTruthy();
+    expect((await feedbackStats(app, 30)).byProfile[0].owner.positive).toBe(0);
     await bot.reaction(reaction(progress.messageId, "THUMBSUP", "ou_owner"), "created");
-    expect(feedbackStats(app, 30).byProfile[0].owner.positive).toBe(1);
+    expect((await feedbackStats(app, 30)).byProfile[0].owner.positive).toBe(1);
 
     // Someone else's message: only the owner's reaction is kept, and the notification gate reads it without lark-cli.
     await bot.reaction(reaction("om_other", "DONE", "ou_stranger"), "created");
     await bot.reaction(reaction("om_other", "DONE", "ou_owner"), "created");
-    expect(all(app.db, "select 1 from feedback where message_id = 'om_other'")).toHaveLength(1);
+    expect(await all(app.db, "select 1 from feedback where message_id = 'om_other'")).toHaveLength(1);
     setLarkCliForTests(async () => {
       throw new Error("lark-cli should not be asked");
     });
     expect(await ownerReactions(app, "om_other")).toEqual(["DONE"]);
 
     // The first raw events are kept for checking field names on the real server.
-    const samples = JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = 'lark_reaction_samples'")!.value);
+    const samples = JSON.parse((await one<{ value: string }>(app.db, "select value from kv where key = 'lark_reaction_samples'"))!.value);
     expect(samples.created).toHaveLength(3);
     expect(samples.deleted).toHaveLength(1);
 
     // The dreamer's shortcomings and the coach's evidence see the negative reaction.
-    const gaps = shortcomings(app, {});
+    const gaps = await shortcomings(app, {});
     expect(gaps.reactions.negative[0]).toMatchObject({ runId: r.id, emoji: "thumbsdown", actorKind: "guest" });
     expect(shortcomingsText(gaps)).toMatch(/负面表情/);
-    run(app.db, "update runs set status = 'done', finished_at = ?, created_at = ? where id = ?", new Date().toISOString(), new Date().toISOString(), r.id);
-    expect(reviewTask(app, "assistant", "2000-01-01").task).toMatch(/本人 THUMBSUP（正面）/);
+    await run(app.db, "update runs set status = 'done', finished_at = ?, created_at = ? where id = ?", new Date().toISOString(), new Date().toISOString(), r.id);
+    expect((await reviewTask(app, "assistant", "2000-01-01")).task).toMatch(/本人 THUMBSUP（正面）/);
   });
 
-  it("maps emoji types case-insensitively, with acknowledgements apart", () => {
-    const app = testApp();
+  it("maps emoji types case-insensitively, with acknowledgements apart", async () => {
+    const app = await testApp();
     expect(polarityOf(app, "thumbsup")).toBe("positive");
     expect(polarityOf(app, "CROSSMARK")).toBe("negative");
     expect(polarityOf(app, "Done")).toBe("ack");
@@ -153,7 +153,7 @@ describe("reaction feedback", () => {
   });
 
   it("checks the app's permissions and event subscriptions, with a heuristic when they cannot be read", async () => {
-    const app = testApp();
+    const app = await testApp();
     const fetcher = (async (url: string) => {
       const body = url.includes("tenant_access_token")
         ? { code: 0, tenant_access_token: "t" }
@@ -165,7 +165,7 @@ describe("reaction feedback", () => {
       return { json: async () => body } as Response;
     }) as unknown as typeof fetch;
     const check = await checkLarkApp("cli_main", "secret", fetcher);
-    const s = summarizeCheck(app, "main", "cli_main", check);
+    const s = await summarizeCheck(app, "main", "cli_main", check);
     expect(s.scopes.missing).toContain("im:message.reactions:read");
     expect(s.scopes.link).toMatch(/open\.feishu\.cn\/app\/cli_main\/auth\?q=.*im:message\.reactions:read/);
     expect(s.events.missing.map((e) => e.name)).toEqual(["im.chat.member.user.added_v1", "im.chat.updated_v1", "im.chat.disbanded_v1", "im.message.recalled_v1", "im.message.reaction.deleted_v1", "vc.bot.meeting_invited_v1", "drive.file.edit_v1", "drive.file.bitable_record_changed_v1", "drive.file.bitable_field_changed_v1", "drive.notice.comment_add_v1"]);
@@ -178,29 +178,29 @@ describe("reaction feedback", () => {
     expect(s.members!.missing).toEqual(expect.arrayContaining(["offline_access", "calendar:calendar:read"]));
     expect(s.members!.link).toMatch(/\/app\/cli_main\/auth\?q=.*calendar:calendar:read.*token_type=user/);
     // Another bot is not what people connect through.
-    expect(summarizeCheck(app, "helper", "cli_helper", check).members).toBeUndefined();
+    expect((await summarizeCheck(app, "helper", "cli_helper", check)).members).toBeUndefined();
     // Doubao OpenAPI through any app: required and optional user scopes, one link for all, not authorized yet.
-    const doubao = summarizeCheck(app, "helper", "cli_helper", check).doubao!;
+    const doubao = (await summarizeCheck(app, "helper", "cli_helper", check)).doubao!;
     expect(doubao.missing).toContain("doubao:session:write");
     expect(doubao.optional).toContain("doubao:model:read");
     expect(doubao.link).toMatch(/\/app\/cli_helper\/auth\?q=.*doubao:session:write.*doubao:model:read.*token_type=user/);
     expect(doubao.authorized).toBe(false);
     saveDoubaoToken(app.home, { appId: "cli_helper", accessToken: "u", expiresAt: new Date(Date.now() + 3600_000).toISOString(), savedAt: "" });
-    expect(summarizeCheck(app, "helper", "cli_helper", check).doubao!.authorized).toBe(true);
+    expect((await summarizeCheck(app, "helper", "cli_helper", check)).doubao!.authorized).toBe(true);
 
     // Feishu does not list subscriptions: unknown, and the heuristic says whether events ever came.
-    const unknown = summarizeCheck(app, "main", "cli_main", { missingScopes: [], events: null });
+    const unknown = await summarizeCheck(app, "main", "cli_main", { missingScopes: [], events: null });
     expect(unknown.members).toBeUndefined();
     expect(unknown.events.subscribed).toBeNull();
     expect(unknown.events.missing).toEqual([]);
-    for (let i = 0; i < 25; i++) recordLarkSent(app, { messageId: `om_${i}`, purpose: "answer", bot: "main" });
-    expect(reactionEventsQuiet(app)).toMatchObject({ quiet: true, botMessages: 25, reactions: 0 });
+    for (let i = 0; i < 25; i++) await recordLarkSent(app, { messageId: `om_${i}`, purpose: "answer", bot: "main" });
+    expect(await reactionEventsQuiet(app)).toMatchObject({ quiet: true, botMessages: 25, reactions: 0 });
   });
 
-  it("reads the events of the version online when the app info does not list them; a scan update covers what members turn on", () => {
-    const app = testApp();
+  it("reads the events of the version online when the app info does not list them; a scan update covers what members turn on", async () => {
+    const app = await testApp();
     // As Feishu answers for a real app: no event list in the app info, the events in the online version.
-    const s = summarizeCheck(app, "main", "cli_main", { missingScopes: [], events: null, publishedEvents: ["im.message.receive_v1", "im.message.reaction.created_v1"] });
+    const s = await summarizeCheck(app, "main", "cli_main", { missingScopes: [], events: null, publishedEvents: ["im.message.receive_v1", "im.message.reaction.created_v1"] });
     expect(s.events.subscribed).toEqual(["im.message.receive_v1", "im.message.reaction.created_v1"]);
     expect(s.events.missing.map((e) => e.name)).toContain("im.message.reaction.deleted_v1");
     expect(s.events.unpublished).toEqual([]);

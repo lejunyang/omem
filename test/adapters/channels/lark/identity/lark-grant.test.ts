@@ -42,7 +42,7 @@ const config = (extra: Record<string, unknown> = {}) => ({
 const REMOTE = { remoteAddress: "192.0.2.7" };
 
 async function serve(extra: Record<string, unknown> = {}) {
-  const app = testApp(testHome(config(extra)));
+  const app = await testApp(await testHome(config(extra)));
   const { startServer } = await import("../../../../../src/app/http/server.ts");
   const server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
   return { app, server, close: async () => { await server.close(); app.db.close(); } };
@@ -53,7 +53,7 @@ describe("with the Feishu module on", () => {
     const { app, server, close } = await serve();
     try {
       // A link sent before this change: the ticket is the same kv row it always was.
-      run(app.db, "insert into kv(key,value) values(?,?)", "lark_grant:sentBefore", JSON.stringify({ openId: "ou_zhou", name: "小周", at: Date.now() - 10 * 60_000 }));
+      await run(app.db, "insert into kv(key,value) values(?,?)", "lark_grant:sentBefore", JSON.stringify({ openId: "ou_zhou", name: "小周", at: Date.now() - 10 * 60_000 }));
       const open = async (path: string) => {
         const r = await server.inject({ ...REMOTE, url: path });
         expect(r.statusCode).toBe(302);
@@ -65,20 +65,20 @@ describe("with the Feishu module on", () => {
       expect(first.searchParams.get("scope")!.split(" ").sort()).toEqual(["docs:permission.member:create", "offline_access"]);
       const refused = await server.inject({ ...REMOTE, url: `/api/auth/lark/callback?code=c_wang&state=${first.searchParams.get("state")}` });
       expect(decodeURIComponent(String(refused.headers.location))).toContain("发给别人");
-      expect(findConnection(app, guestUserId("ou_zhou"), "lark")).toBeNull();
-      expect(findConnection(app, "lark:ou_wang", "lark")).toBeNull();
+      expect(await findConnection(app, guestUserId("ou_zhou"), "lark")).toBeNull();
+      expect(await findConnection(app, "lark:ou_wang", "lark")).toBeNull();
       // Its own person: kept under their Feishu id, able to add the bot.
       const second = await open("/api/auth/lark/grant/sentBefore");
       const done = await server.inject({ ...REMOTE, url: `/api/auth/lark/callback?code=c_zhou&state=${second.searchParams.get("state")}` });
       expect(done.statusCode).toBe(200);
       expect(done.body).toContain("已授权");
-      expect(findConnection(app, "lark:ou_zhou", "lark")).toMatchObject({ status: "active" });
-      expect(hasGrant(app, "ou_zhou")).toBe(true);
+      expect(await findConnection(app, "lark:ou_zhou", "lark")).toMatchObject({ status: "active" });
+      expect(await hasGrant(app, "ou_zhou")).toBe(true);
       // A new link has the same address, and half an hour later it is gone.
-      const link = new URL(grantLink(app, { openId: "ou_wang", name: "小王" }));
+      const link = new URL(await grantLink(app, { openId: "ou_wang", name: "小王" }));
       expect(link.pathname).toMatch(/^\/api\/auth\/lark\/grant\/[A-Za-z0-9_-]+$/);
       expect((await server.inject({ ...REMOTE, url: link.pathname })).statusCode).toBe(302);
-      run(app.db, "insert into kv(key,value) values(?,?)", "lark_grant:old", JSON.stringify({ openId: "ou_wang", name: "小王", at: Date.now() - 31 * 60_000 }));
+      await run(app.db, "insert into kv(key,value) values(?,?)", "lark_grant:old", JSON.stringify({ openId: "ou_wang", name: "小王", at: Date.now() - 31 * 60_000 }));
       for (const t of ["old", "unknown"]) expect((await server.inject({ ...REMOTE, url: `/api/auth/lark/grant/${t}` })).body).toContain("链接已失效");
     } finally { await close(); }
   });
@@ -93,13 +93,13 @@ describe("with the Feishu module on", () => {
       expect(r.statusCode).toBe(200);
       expect(String(r.headers["set-cookie"])).toMatch(/omem_sid=/);
       const wang = r.json().userId as string;
-      expect(one<{ via: string; restricted: number }>(app.db, "select via, restricted from auth_sessions where user_id = ?", wang)).toEqual({ via: "lark", restricted: 0 });
+      expect(await one<{ via: string; restricted: number }>(app.db, "select via, restricted from auth_sessions where user_id = ?", wang)).toEqual({ via: "lark", restricted: 0 });
       // Multi-user login off: only the owner, and the session says it came from the web app.
       app.config.auth.enabled = false;
       expect((await server.inject({ ...REMOTE, method: "POST", url: "/api/auth/lark/app", payload: { code: "c_wang" } })).statusCode).toBe(403);
       const owner = await server.inject({ ...REMOTE, method: "POST", url: "/api/auth/lark/app", payload: { code: "c_owner" } });
       expect(owner.json()).toMatchObject({ ok: true, userId: "owner", restricted: false });
-      expect(one<{ via: string }>(app.db, "select via from auth_sessions where user_id = 'owner' order by created_at desc limit 1")!.via).toBe("lark-app");
+      expect((await one<{ via: string }>(app.db, "select via from auth_sessions where user_id = 'owner' order by created_at desc limit 1"))!.via).toBe("lark-app");
       // The web app turned off: not in the session, and the address refuses.
       testLarkConfig(app).webApp = false;
       expect((await server.inject({ ...REMOTE, url: "/api/auth/session" })).json().appLogin).toEqual({});
@@ -144,7 +144,7 @@ describe("with the Feishu module on", () => {
       const put = await server.inject({ method: "PUT", url: "/api/lark/doc-capture", payload: { skipLibrary: true } });
       expect(put.statusCode).toBe(200);
       expect(put.json().capture).toMatchObject({ skipLibrary: true });
-      expect(one<{ actor: string; target: string; detail: string }>(app.db, "select actor, target, detail from audit_events where action = 'connection.doc-capture'")).toEqual({ actor: "owner", target: "owner", detail: JSON.stringify({ skipLibrary: true }) });
+      expect(await one<{ actor: string; target: string; detail: string }>(app.db, "select actor, target, detail from audit_events where action = 'connection.doc-capture'")).toEqual({ actor: "owner", target: "owner", detail: JSON.stringify({ skipLibrary: true }) });
       expect((await server.inject({ method: "PUT", url: "/api/lark/doc-capture", payload: { on: "yes" } })).statusCode).toBe(400);
       expect((await server.inject({ ...REMOTE, url: "/api/lark/doc-capture" })).statusCode).toBe(401);
     } finally { await close(); }

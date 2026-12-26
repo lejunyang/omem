@@ -43,25 +43,25 @@ const ingestRow = () => runTaskLabel("ingest") ?? KIND_LABEL.ingest;
 const waited = (ms: number) => ms < 3600_000 ? `${Math.floor(ms / 60_000)} 分钟` : `${Math.floor(ms / 3600_000)} 小时`;
 type Read = SourcePassage & { run: RunRow; at: string };
 
-function visibleRuns(c: Ctx, rows: RunRow[]) {
+async function visibleRuns(c: Ctx, rows: RunRow[]) {
   if (!rows.length || c.canReadAllRuns) return rows;
-  const access = capabilityAccess(c.app, c.viewer);
+  const access = await capabilityAccess(c.app, c.viewer);
   return rows.filter(r => !r.space_id || access.source("runs.view", r.space_id, r.user_id === c.viewer));
 }
 
 const backgrounds = new WeakMap<Ctx, RunRow[]>();
-function backgroundRuns(c: Ctx) {
+async function backgroundRuns(c: Ctx) {
   const cached = backgrounds.get(c);
   if (cached) return cached;
-  const rows = visibleRuns(c, c.runs.filter(r => (r.started_at !== null || r.status === "done") && originOf(r) === "background"));
+  const rows = await visibleRuns(c, c.runs.filter(r => (r.started_at !== null || r.status === "done") && originOf(r) === "background"));
   backgrounds.set(c, rows);
   return rows;
 }
 
-function visibleMaterials(c: Ctx, ids: string[]) {
+async function visibleMaterials(c: Ctx, ids: string[]) {
   const materials = new Map<string, SourceSummary>();
-  const access = capabilityAccess(c.app, c.viewer);
-  readableSourceIds(c.app, c.viewer, ids, c.f.space, materials);
+  const access = await capabilityAccess(c.app, c.viewer);
+  await readableSourceIds(c.app, c.viewer, ids, c.f.space, materials);
   for (const s of materials.values()) {
     if (!access.source("sources.view", s.space_id) || classify("sources", s).some(k => k !== "chats")) materials.delete(s.id);
   }
@@ -70,13 +70,13 @@ function visibleMaterials(c: Ctx, ids: string[]) {
 
 // 只入库没有运行。概览和明细共用这份清单，按最后更新时间和当前档位统计。
 const storedByContext = new WeakMap<Ctx, RecordRef[]>();
-function storedSources(c: Ctx): RecordRef[] {
+async function storedSources(c: Ctx): Promise<RecordRef[]> {
   if (runFiltered(c.f)) return [];
   const cached = storedByContext.get(c);
   if (cached) return cached;
   const stored = new Map<string, string>();
   type Stored = Parameters<typeof effectiveLevel>[0] & { id: string; updated_at: string; reading_tier: string | null };
-  for (const r of iterate<Stored>(c.app.db,
+  for await (const r of iterate<Stored>(c.app.db,
     `select s.id,s.updated_at,s.reading_tier,s.attention,s.attention_by,s.node_level,s.node_level_by
      from sources s join kv k on k.key='ingest_to:' || s.id
      where s.updated_at>=? and s.updated_at<? and s.deleted_at is null
@@ -84,7 +84,7 @@ function storedSources(c: Ctx): RecordRef[] {
     if (r.reading_tier === "store" || ["reference", "ignore"].includes(effectiveLevel(r).level)) stored.set(r.id, r.updated_at);
   }
   const records: RecordRef[] = [];
-  if (stored.size) for (const { id, title } of visibleMaterials(c, [...stored.keys()]).values()) {
+  if (stored.size) for (const { id, title } of (await visibleMaterials(c, [...stored.keys()])).values()) {
     records.push({ id, at: stored.get(id)!, label: title, link: `#/sources/${encodeURIComponent(id)}` });
   }
   storedByContext.set(c, records);
@@ -94,24 +94,24 @@ function storedSources(c: Ctx): RecordRef[] {
 // 当前档位跟材料详情一致。待决定的会话要同时看得见材料和提议。
 type Pace = { demoted: RecordRef[]; temporary: RecordRef[]; fixed: RecordRef[]; adopted: number; pending: RecordRef[] };
 const paceByContext = new WeakMap<Ctx, Pace>();
-function currentPace(c: Ctx) {
+async function currentPace(c: Ctx) {
   if (runFiltered(c.f)) return;
   const cached = paceByContext.get(c);
   if (cached) return cached;
   const pace: Pace = { demoted: [], temporary: [], fixed: [], adopted: 0, pending: [] };
   const threshold = c.app.config.ingest.tiers.demoteAfterEmpty;
-  const candidates = all<{ id: string; updated_at: string; pinned: string | null }>(c.app.db,
+  const candidates = await all<{ id: string; updated_at: string; pinned: string | null }>(c.app.db,
     `select id,updated_at,case when reading_tier='store' then reading_tier_by end as pinned from sources
      where (kind='chat' and ((? > 0 and reading_empty - reading_digest_empty >= ?) or reading_tier='store'))
      or id in (select source_id from source_reading_pace where expires_at > ? and cancelled_at is null)`, threshold, threshold, now());
   const pending = new Map<string, { at: string; link: string }>();
-  for (const row of iterate<ProposalRow>(c.app.db, "select * from proposals where kind='reading-store' and state='pending'")) {
+  for await (const row of iterate<ProposalRow>(c.app.db, "select * from proposals where kind='reading-store' and state='pending'")) {
     const p = proposalFromRow(row);
-    if (!proposalVisible(c.app, c.viewer, p)) continue;
+    if (!await proposalVisible(c.app, c.viewer, p)) continue;
     const link = `#/evolution?proposal=${encodeURIComponent(`${p.ref.kind}:${p.ref.id}`)}`;
     for (const chat of (p.change as ReadingStoreChange).chats) pending.set(chat.sourceId, { at: p.createdAt, link });
   }
-  const visible = visibleMaterials(c, [...candidates.map(s => s.id), ...pending.keys()]);
+  const visible = await visibleMaterials(c, [...candidates.map(s => s.id), ...pending.keys()]);
   for (const [id, proposal] of pending) {
     const chat = visible.get(id);
     if (chat?.kind === "chat") pace.pending.push({ id, label: chat.title, ...proposal });
@@ -125,8 +125,8 @@ function currentPace(c: Ctx) {
       pace.fixed.push({ ...record, value: pinned === "proposal" ? "提议采纳" : "手动固定" });
       continue;
     }
-    const source = getSource(c.app, id);
-    const choice = readingPace(c.app, source, c.viewer);
+    const source = await getSource(c.app, id);
+    const choice = await readingPace(c.app, source, c.viewer);
     if (choice.fixed || choice.tier === "store") continue;
     if (choice.demoted.active) pace.demoted.push(record);
     if (choice.temporary) pace.temporary.push(record);
@@ -136,26 +136,26 @@ function currentPace(c: Ctx) {
 }
 
 /** 决策模型用不了、先不读的批次：值是最早那份等了多久。 */
-function heldBatches(c: Ctx) {
+async function heldBatches(c: Ctx) {
   const since = new Map<string, number>();
-  for (const r of iterate<{ id: string; input: string }>(c.app.db, "select id, input from runs where kind = 'ingest' and status = 'queued'")) {
+  for await (const r of iterate<{ id: string; input: string }>(c.app.db, "select id, input from runs where kind = 'ingest' and status = 'queued'")) {
     const waits = Object.values((JSON.parse(r.input) as IngestInput).appendWindow?.held ?? {}).map(h => h.since);
     if (waits.length) since.set(r.id, Math.min(...waits));
   }
-  const rows = visibleRuns(c, [...runsById(c, [...since.keys()]).values()].filter(r => matchesFilters(c.f, r)));
+  const rows = await visibleRuns(c, [...(await runsById(c, [...since.keys()])).values()].filter(r => matchesFilters(c.f, r)));
   return rows.sort((a, b) => since.get(a.id)! - since.get(b.id)!).map(r => ({ ...refRun(r), value: `等了 ${waited(Date.now() - since.get(r.id)!)}` }));
 }
 
 // 巡检运行属于宿主。按空间筛选时，问进度这行看的是线所在的空间。
-const lineResults = new WeakMap<Ctx, ReturnType<typeof teamLineResults>>();
-function lineAsks(c: Ctx) {
+const lineResults = new WeakMap<Ctx, Awaited<ReturnType<typeof teamLineResults>>>();
+async function lineAsks(c: Ctx) {
   if (!c.owner || c.app.config.work.teamLines.ask === "off") return;
   if (!lineResults.has(c)) {
     const filter = { ...c.f, space: undefined };
     const ids = new Set(c.base.filter(r => r.kind === "heartbeat" && matchesFilters(filter, r)).map(r => r.id));
-    const lines = c.f.space && new Set(all<{ id: string }>(c.app.db,
-      "select id from items where space_id = ? and kind = 'line'", c.f.space).map(i => i.id));
-    lineResults.set(c, teamLineResults(c.app, Date.parse(c.f.start), Date.parse(c.f.end),
+    const lines = c.f.space && new Set((await all<{ id: string }>(c.app.db,
+      "select id from items where space_id = ? and kind = 'line'", c.f.space)).map(i => i.id));
+    lineResults.set(c, await teamLineResults(c.app, Date.parse(c.f.start), Date.parse(c.f.end),
       (line, _item, run) => ids.has(run) && (!lines || lines.has(line))));
   }
   const result = lineResults.get(c)!;
@@ -164,19 +164,19 @@ function lineAsks(c: Ctx) {
 
 // 日期按台账写入时间算。成员和带筛选的查询只计入能对上可见运行的记录。
 const verdictsByContext = new WeakMap<Ctx, Section["verdicts7d"]>();
-function verdicts7d(c: Ctx) {
+async function verdicts7d(c: Ctx) {
   if (verdictsByContext.has(c)) return verdictsByContext.get(c);
   const limited = !c.canReadAllRuns || !c.owner || !!c.f.space || runFiltered(c.f);
   const at = Date.now(), start = new Date(at - 7 * 86400_000).toISOString(), end = new Date(at).toISOString();
-  const rows = all<{ actor: VerdictEntry; verdict: Verdict | null; visible_run: string | null; n: number }>(c.app.db,
+  const rows = await all<{ actor: VerdictEntry; verdict: Verdict | null; visible_run: string | null; n: number }>(c.app.db,
     `select actor, verdict, case when ? = 1 then run_id end as visible_run, count(*) n from handled_messages
      where actor in ('rule','watch','situation','mention') and channel like 'handled:%' and at >= ? and at <= ?
      group by actor, verdict, visible_run`, Number(limited), start, end);
   let ids: Set<string> | undefined;
   if (limited) {
     const missing = [...new Set(rows.flatMap(r => r.visible_run && !c.ids.has(r.visible_run) ? [r.visible_run] : []))];
-    const extra = [...runsById(c, missing).values()].filter(r => matchesFilters(c.f, r));
-    ids = new Set(visibleRuns(c, c.runs.concat(extra)).map(r => r.id));
+    const extra = [...(await runsById(c, missing)).values()].filter(r => matchesFilters(c.f, r));
+    ids = new Set((await visibleRuns(c, c.runs.concat(extra))).map(r => r.id));
   }
   const empty = { quiet: 0, notify: 0, answered: 0, owner: 0, escalate: 0, unclassified: 0 };
   let counts: Section["verdicts7d"];
@@ -194,11 +194,11 @@ function showTotals(c: Ctx) {
   return c.owner && c.canReadAllRuns && !c.f.space && !runFiltered(c.f);
 }
 
-export function hasYield(c: Ctx) {
-  if (showTotals(c) && (singleReply(c.app) || sharedLadder(c.app, c.viewer))) return true;
-  if (backgroundRuns(c).length || heldBatches(c).length || storedSources(c).length || lineAsks(c)) return true;
-  const pace = currentPace(c);
-  return !!(pace?.demoted.length || pace?.temporary.length || pace?.fixed.length || pace?.pending.length || verdicts7d(c));
+export async function hasYield(c: Ctx) {
+  if (showTotals(c) && (singleReply(c.app) || await sharedLadder(c.app, c.viewer))) return true;
+  if ((await backgroundRuns(c)).length || (await heldBatches(c)).length || (await storedSources(c)).length || await lineAsks(c)) return true;
+  const pace = await currentPace(c);
+  return !!(pace?.demoted.length || pace?.temporary.length || pace?.fixed.length || pace?.pending.length || await verdicts7d(c));
 }
 
 // 一个版本一批。聊天按行号排序，重叠的区间并在一起；只相邻的两次读取各算各的。
@@ -235,9 +235,9 @@ function repeatedReads(materials: Map<string, SourceSummary>, reads: Map<string,
 }
 
 /** 只读汇总所需的列。分开取各类产物，同一轮里的多条记忆、提问和通知不会相乘。 */
-function results(c: Ctx, runs: Map<string, RunRow>) {
+async function results(c: Ctx, runs: Map<string, RunRow>) {
   const db = c.app.db;
-  const access = capabilityAccess(c.app, c.viewer);
+  const access = await capabilityAccess(c.app, c.viewer);
   const inSpace = (id: string) => !c.f.space || c.f.space === id;
   const writes = new Set<string>();
   const counts = new Map<string, Partial<Record<Output, number>>>();
@@ -254,11 +254,11 @@ function results(c: Ctx, runs: Map<string, RunRow>) {
   const tiers = new Map<RunTier, { source: string; run: RunRow; prompted: boolean }[]>();
   const follows: (RecordRef & { value: number })[] = [];
   // 通用查询的覆盖索引里没有付费人。这里一起取，只有精读和巡检需要读正文和查提示词。
-  const owner = hostAccount(c.app).userId;
+  const owner = (await hostAccount(c.app)).userId;
   const accounts = new Map<string, MemberAccountUse>();
   const materialAgent: RecordRef[] = [], materialIngest: RecordRef[] = [];
   const watchItems = new Map<string, Set<string>>();
-  for (const r of iterate<{ id: string; payer_id: string | null; input: string | null; output: string | null; prompted: number | null }>(db,
+  for await (const r of iterate<{ id: string; payer_id: string | null; input: string | null; output: string | null; prompted: number | null }>(db,
     `select r.id, r.payer_id, case when r.kind in ('ingest','heartbeat') then r.input end input, case when r.kind in ('ingest','heartbeat') then r.output end output,
        case when r.kind in ('ingest','heartbeat') then exists(select 1 from run_events e where e.run_id = r.id and e.type = 'prompt') end prompted
      from runs r where r.created_at >= ? and r.created_at < ?`, ...range)) {
@@ -286,7 +286,7 @@ function results(c: Ctx, runs: Map<string, RunRow>) {
       tiers.get(tier)!.push({ source, run, prompted: !!r.prompted });
     }
   }
-  for (const e of iterate<{ run_id: string; data: string | null; at: string }>(db,
+  for await (const e of iterate<{ run_id: string; data: string | null; at: string }>(db,
     `select run_id, at, case when type in ('source-read','source-batch') then data end data
      from run_events where run_id in (select id from runs where created_at >= ? and created_at < ?)
        and type in ('tool-write','summary-written','source-read','source-batch')`, ...range)) {
@@ -302,7 +302,7 @@ function results(c: Ctx, runs: Map<string, RunRow>) {
       sources.add(p.source);
     }
   }
-  for (const f of iterate<{ run_id: string; source_id: string; refs: string }>(db,
+  for await (const f of iterate<{ run_id: string; source_id: string; refs: string }>(db,
     `select f.run_id, f.source_id, f.refs from runs r cross join source_findings f
      where r.created_at >= ? and r.created_at < ? and f.run_id = r.id`, ...range)) {
     if (!runs.has(f.run_id)) continue;
@@ -311,10 +311,10 @@ function results(c: Ctx, runs: Map<string, RunRow>) {
     findings.push({ run: f.run_id, sources: ids });
     for (const id of ids) sources.add(id);
   }
-  const materials = visibleMaterials(c, [...sources]);
+  const materials = await visibleMaterials(c, [...sources]);
   for (const f of findings) if (f.sources.every(id => materials.has(id))) add(f.run, "findings");
 
-  for (const m of iterate<{ run_id: string; space_id: string; user_id: string | null; supersedes: string | null }>(db,
+  for await (const m of iterate<{ run_id: string; space_id: string; user_id: string | null; supersedes: string | null }>(db,
     `select m.run_id, m.space_id, m.user_id, m.supersedes from runs r cross join memories m
      where r.created_at >= ? and r.created_at < ? and m.run_id = r.id`, ...range)) {
     if (!runs.has(m.run_id) || !inSpace(m.space_id) || !access.source("memories.view", m.space_id) || (!c.owner && m.user_id && m.user_id !== c.viewer)) continue;
@@ -322,7 +322,7 @@ function results(c: Ctx, runs: Map<string, RunRow>) {
     else add(m.run_id, "memories");
   }
   // 事项更新按每轮涉及的事项去重，精读中跟进写下的变化另按台账条数统计。
-  for (const i of iterate<{ run_id: string; space_id: string; user_id: string; kind: string; changes: number }>(db,
+  for await (const i of iterate<{ run_id: string; space_id: string; user_id: string; kind: string; changes: number }>(db,
     `with period as (select id from runs where created_at >= ? and created_at < ?), changed as (
        select run_id, item_id, 0 as followed from item_events where run_id in (select id from period)
        union all select x.run_id, x.item_id, case when x.origin = 'follow' then 1 else 0 end from period r cross join item_changes x where x.run_id = r.id
@@ -336,25 +336,25 @@ function results(c: Ctx, runs: Map<string, RunRow>) {
       if (i.changes && runs.get(i.run_id)!.kind === "ingest") add(i.run_id, "itemChanges", i.changes);
     }
   }
-  for (const p of iterate<{ run_id: string; space_id: string; slug: string; kind: string | null }>(db,
+  for await (const p of iterate<{ run_id: string; space_id: string; slug: string; kind: string | null }>(db,
     `select w.run_id, w.space_id, w.slug, p.kind from page_writes w left join pages p on p.id = w.space_id || '/' || w.slug
      where w.at >= ? and w.run_id is not null`, c.f.start)) {
     if (!runs.has(p.run_id) || !inSpace(p.space_id) || !access.source("wiki.view", p.space_id)) continue;
     if (classify("pages", p).length) writes.add(p.run_id);
     else add(p.run_id, "pages");
   }
-  for (const n of iterate<{ run_id: string; space_id: string }>(db,
+  for await (const n of iterate<{ run_id: string; space_id: string }>(db,
     `select n.run_id, n.space_id from runs r cross join distill_nominations n
      where r.created_at >= ? and r.created_at < ? and n.run_id = r.id`, ...range)) {
     if (runs.has(n.run_id) && inSpace(n.space_id) && access.source("wiki.view", n.space_id)) add(n.run_id, "nominations");
   }
-  for (const a of iterate<{ run_id: string; user_id: string; kind: string }>(db,
+  for await (const a of iterate<{ run_id: string; user_id: string; kind: string }>(db,
     `select run_id, user_id, kind from asks where run_id in (select id from runs where created_at >= ? and created_at < ?)`, ...range)) {
     if (!runs.has(a.run_id) || (!c.owner && a.user_id !== c.viewer)) continue;
     if (a.kind === "question") add(a.run_id, "asks");
     else writes.add(a.run_id);
   }
-  for (const n of runNotices(c.app, { by: "run", start: c.f.start, end: c.f.end })) {
+  for (const n of await runNotices(c.app, { by: "run", start: c.f.start, end: c.f.end })) {
     if (!runs.has(n.run_id) || (!c.owner && n.user_id !== c.viewer)) continue;
     add(n.run_id, "notifications");
     if (n.entity_id && watchItems.get(n.run_id)?.has(n.entity_id)) add(n.run_id, "watchNotices");
@@ -368,17 +368,17 @@ const REVIEWED = { fine: "没问题", changed: "改了", withdrawn: "撤了", un
 const SKIPPED: Partial<Record<SkipReason, string>> = { same: "内容和上次看过时一样", gone: "已经被取代或删掉", owner: "本人写的或改过的" };
 // 并进下一批、先判断归属的还会读，不算筛掉。
 const { judged, copy, moved } = INGEST_SKIPPED, NOT_READ: typeof SKIPPED = { judged, copy, moved };
-function itemResults(c: Ctx, s: Section) {
-  const kinds = new Map(visibleRuns(c, c.runs.filter(r => r.kind in BATCHES)).map(r => [r.id, r.kind as keyof typeof BATCHES]));
-  const rows = kinds.size ? all<{ target: string; result: BatchResult | ""; skipped: SkipReason | ""; run_id: string; at: string }>(c.app.db,
+async function itemResults(c: Ctx, s: Section) {
+  const kinds = new Map((await visibleRuns(c, c.runs.filter(r => r.kind in BATCHES))).map(r => [r.id, r.kind as keyof typeof BATCHES]));
+  const rows = kinds.size ? (await all<{ target: string; result: BatchResult | ""; skipped: SkipReason | ""; run_id: string; at: string }>(c.app.db,
     `select b.target, b.result, b.skipped, b.run_id, b.at from runs r cross join batch_results b
-     where r.created_at >= ? and r.created_at < ? and b.run_id = r.id order by b.at desc, b.target`, c.f.start, c.f.end).filter(b => kinds.has(b.run_id)) : [];
-  const access = capabilityAccess(c.app, c.viewer);
-  const waiting: Partial<Record<keyof typeof BATCHES, RecordRef[]>> = runFiltered(c.f) ? {} : (() => {
-    const notes = notesAwaitingReview(c.app);
-    const queued = all<{ at: string; input: string }>(c.app.db, "select created_at at, input from runs where kind = 'ingest' and status = 'queued'")
+     where r.created_at >= ? and r.created_at < ? and b.run_id = r.id order by b.at desc, b.target`, c.f.start, c.f.end)).filter(b => kinds.has(b.run_id)) : [];
+  const access = await capabilityAccess(c.app, c.viewer);
+  const waiting: Partial<Record<keyof typeof BATCHES, RecordRef[]>> = runFiltered(c.f) ? {} : await (async () => {
+    const notes = await notesAwaitingReview(c.app);
+    const queued = (await all<{ at: string; input: string }>(c.app.db, "select created_at at, input from runs where kind = 'ingest' and status = 'queued'"))
       .flatMap(r => ((JSON.parse(r.input) as Partial<IngestInput>).sourceIds ?? []).map(id => ({ id, source_id: id, created_at: r.at })));
-    const materials = visibleMaterials(c, [...notes, ...queued].map(n => n.source_id));
+    const materials = await visibleMaterials(c, [...notes, ...queued].map(n => n.source_id));
     const listed = (rows: { id: string; source_id: string; created_at: string }[]) => rows.flatMap(n => {
       const m = materials.get(n.source_id);
       return m ? [{ id: n.id, at: n.created_at, label: m.title, link: `#/sources/${encodeURIComponent(m.id)}` }] : [];
@@ -386,7 +386,7 @@ function itemResults(c: Ctx, s: Section) {
     return {
       "note-review": listed(notes),
       ingest: listed(queued),
-      "memory-review": awaitingReview(c.app).filter(m => (!c.f.space || m.space_id === c.f.space) && access.source("memories.view", m.space_id) && (c.owner || !m.user_id || m.user_id === c.viewer))
+      "memory-review": (await awaitingReview(c.app)).filter(m => (!c.f.space || m.space_id === c.f.space) && access.source("memories.view", m.space_id) && (c.owner || !m.user_id || m.user_id === c.viewer))
         .map(m => ({ id: m.id, at: m.created_at, label: truncate(m.content, 60), link: "#/memory" })),
     };
   })();
@@ -409,17 +409,17 @@ function itemResults(c: Ctx, s: Section) {
   }
 }
 
-export function yieldSection(c: Ctx): Section {
+export async function yieldSection(c: Ctx): Promise<Section> {
   const s = section("yield");
-  s.verdicts7d = verdicts7d(c);
+  s.verdicts7d = await verdicts7d(c);
   if (showTotals(c)) {
-    if (singleReply(c.app)) Object.assign(s, replyCounts(c.app, c.viewer));
-    if (sharedLadder(c.app, c.viewer)) s.ladderToday = ladderToday(c.app, c.viewer);
+    if (singleReply(c.app)) Object.assign(s, await replyCounts(c.app, c.viewer));
+    if (await sharedLadder(c.app, c.viewer)) s.ladderToday = await ladderToday(c.app, c.viewer);
   }
   const groups = new Map<string, RunRow[]>();
   const names = new Map<string, string>();
   const runs = new Map<string, RunRow>();
-  for (const r of backgroundRuns(c)) {
+  for (const r of await backgroundRuns(c)) {
     runs.set(r.id, r);
     if (!groups.has(r.kind)) {
       groups.set(r.kind, []);
@@ -427,8 +427,8 @@ export function yieldSection(c: Ctx): Section {
     }
     groups.get(r.kind)!.push(r);
   }
-  const stored = storedSources(c);
-  const asks = lineAsks(c);
+  const stored = await storedSources(c);
+  const asks = await lineAsks(c);
   if (asks) {
     const row = "团队线问进度";
     for (const [key, col] of [["asked", "提问"], ["answered", "已答"], ["unanswered", "没回答"], ["noChat", "没处问"]] as const) {
@@ -439,15 +439,15 @@ export function yieldSection(c: Ctx): Section {
   }
   if (stored.length) s.metrics.push(metric(c, "yield:tier:store:sources", "只入库 · 材料", stored.length, stored, "份",
     "所选日期内最后更新、当前只入库的追加材料。", { table: "按精读档位", row: "只入库", col: "材料" }));
-  itemResults(c, s);
-  const pace = currentPace(c);
-  if (pace && hasYield(c)) {
+  await itemResults(c, s);
+  const pace = await currentPace(c);
+  if (pace && await hasYield(c)) {
     s.metrics.push(metric(c, "yield:pace:demoted", "当前自动降档的会话", pace.demoted.length, pace.demoted, "个"),
       metric(c, "yield:pace:temporary", "生效中的临时设置", pace.temporary.length, pace.temporary, "个"));
   }
   // 固定以后就不再排精读。所选时段里没有精读运行时，也能查到当前设置和待决定的提议。
-  const withStoreCounts = () => {
-    const held = heldBatches(c);
+  const withStoreCounts = async () => {
+    const held = await heldBatches(c);
     if (held.length) s.metrics.push(metric(c, "yield:ingest:held", `${ingestRow()} · 等决策模型恢复`, held.length, held, "批",
       `最久的${held[0].value}。决策模型都用不了时，常规和汇总档的新消息先不读，恢复后再判，满一天照常读。`, { table: "按运行种类", row: ingestRow(), col: "等决策模型恢复" }));
     if (pace && (groups.has("ingest") || pace.fixed.length || pace.pending.length)) {
@@ -461,8 +461,8 @@ export function yieldSection(c: Ctx): Section {
     return s;
   };
   if (!runs.size) return withStoreCounts();
-  const { counts, writes, reads, materials, tiers, follows, accounts, materialAgent, materialIngest, watchItems } = results(c, runs);
-  const usage = tokenUsage(c);
+  const { counts, writes, reads, materials, tiers, follows, accounts, materialAgent, materialIngest, watchItems } = await results(c, runs);
+  const usage = await tokenUsage(c);
   for (const [kind, rows] of [...groups].sort((a, b) => b[1].length - a[1].length)) {
     const row = names.get(kind)!;
     const cell = (key: string, col: string, value: number | null, records: RecordRef[], unit: string) =>

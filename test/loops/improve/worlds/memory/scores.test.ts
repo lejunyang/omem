@@ -109,26 +109,26 @@ describe("weeks of material, a day at a time", () => {
       kinds: { updated: { right: 1, stale: 2, unknown: 0, wrong: 0 }, single: { right: 0, stale: 0, unknown: 2, wrong: 0 }, never: { right: 2, stale: 0, unknown: 0, wrong: 1 } },
       weeks: exams.map((e, i) => ({ at: e.at, of: i ? 3 : 2, right: [2, 1, 0][i] })) });
     // 新旧都说到、以新的为准的，算答对。
-    expect(markByWords(questions[0], questions[0].answers[1], [questions[0].answers[0]], "原来是周二，现在改到周四。")).toBe("right");
+    expect(await markByWords(questions[0], questions[0].answers[1], [questions[0].answers[0]], "原来是周二，现在改到周四。")).toBe("right");
   });
 
-  it("is cut out of a library: of a chat what was said that day, of a document what it had become by then", () => {
+  it("is cut out of a library: of a chat what was said that day, of a document what it had become by then", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-03-01T10:00:00Z") });
     try {
-      const app = testApp(), doc = (text: string) => upsertSource(app, { spaceId: "personal", kind: "doc", uri: "说明", title: "说明", text });
+      const app = await testApp(), doc = (text: string) => upsertSource(app, { spaceId: "personal", kind: "doc", uri: "说明", title: "说明", text });
       const said = (lines: string[]) => appendToSource(app, { spaceId: "personal", kind: "chat", uri: "群聊", title: "群聊", lines, meta: { chatKind: "group" } });
-      const old = upsertSource(app, { spaceId: "personal", kind: "note", uri: "早就有的", title: "早就有的", text: "旧" }).id;
-      run(app.db, "update sources set captured_at = '2026-02-01', updated_at = '2026-02-01' where id = ?", old);
-      upsertSource(app, { spaceId: "personal", kind: "code", uri: "a.ts", title: "a.ts", text: "x" });
-      doc("第一版");
+      const old = (await upsertSource(app, { spaceId: "personal", kind: "note", uri: "早就有的", title: "早就有的", text: "旧" })).id;
+      await run(app.db, "update sources set captured_at = '2026-02-01', updated_at = '2026-02-01' where id = ?", old);
+      await upsertSource(app, { spaceId: "personal", kind: "code", uri: "a.ts", title: "a.ts", text: "x" });
+      await doc("第一版");
       // 同一毫秒收进来的，先后由编号定，编号是随机的。
       vi.setSystemTime(new Date("2026-03-01T10:01:00Z"));
-      said(["[2026-03-01 09:00] 小王：第一天"]);
+      await said(["[2026-03-01 09:00] 小王：第一天"]);
       vi.setSystemTime(new Date("2026-03-02T10:00:00Z"));
-      said(["[2026-03-02 09:00] 小王：第二天", "接着上一句"]);
+      await said(["[2026-03-02 09:00] 小王：第二天", "接着上一句"]);
       vi.setSystemTime(new Date("2026-03-04T10:00:00Z"));
-      doc("第二版");
-      const days = materialDays(app, "personal", "2026-03-01T00:00:00.000Z", "2026-03-06T00:00:00.000Z");
+      await doc("第二版");
+      const days = await materialDays(app, "personal", "2026-03-01T00:00:00.000Z", "2026-03-06T00:00:00.000Z");
       expect(days.map(d => [d.at, d.materials.map(m => `${m.uri}：${m.text}`)])).toEqual([
         ["2026-03-01T23:59:00.000Z", ["说明：第一版", "群聊：[2026-03-01 09:00] 小王：第一天"]],
         ["2026-03-02T23:59:00.000Z", ["群聊：[2026-03-02 09:00] 小王：第二天\n接着上一句"]],

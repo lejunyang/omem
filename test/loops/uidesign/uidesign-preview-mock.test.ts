@@ -51,7 +51,7 @@ async function freePort() {
 }
 
 it("预览端口按观看者选择场景并转发其余请求", async () => {
-  const app = testApp();
+  const app = await testApp();
   let server: Awaited<ReturnType<typeof startServer>> | undefined;
   try {
     const port = await freePort();
@@ -70,30 +70,30 @@ it("预览端口按观看者选择场景并转发其余请求", async () => {
         res.writeHead(200, { "x-dev-server": "1" }).end(Buffer.concat(chunks).toString() || "dev:" + path);
       }).listen(0, "127.0.0.1");
     `);
-    const repo = createSpace(app, { id: "shop", name: "示例商城", kind: "repo" });
-    const other = createSpace(app, { id: "other", name: "另一个项目" });
+    const repo = await createSpace(app, { id: "shop", name: "示例商城", kind: "repo" });
+    const other = await createSpace(app, { id: "other", name: "另一个项目" });
     const command = process.platform === "win32" ? `"${process.execPath}" preview.mjs %OMEM_PREVIEW_BASE%` : `"${process.execPath}" preview.mjs "$OMEM_PREVIEW_BASE"`;
     const settings = { previewCommands: `商城: ${command}` };
-    updateSpace(app, repo.id, { settings });
-    const run = createRun(app, { userId: "owner", kind: "code", spaceId: repo.id, title: "退款页改版", input: { task: "退款页改版" } });
-    setRunOutput(app, run.id, { appliedTo: [{ space: repo.id, path: app.home, branch: "feat/refunds" }] });
-    createUser(app, { id: "xiaolin", name: "小林" });
-    addMember(app, repo.id, "xiaolin", "reader");
+    await updateSpace(app, repo.id, { settings });
+    const run = await createRun(app, { userId: "owner", kind: "code", spaceId: repo.id, title: "退款页改版", input: { task: "退款页改版" } });
+    await setRunOutput(app, run.id, { appliedTo: [{ space: repo.id, path: app.home, branch: "feat/refunds" }] });
+    await createUser(app, { id: "xiaolin", name: "小林" });
+    await addMember(app, repo.id, "xiaolin", "reader");
     const save = (space: string, data = snapshot(), id?: string, baseRevision = 0) =>
       saveMockSet(app, data, { space, id, baseRevision, user: OWNER, note: "测试场景" });
-    const local = save(repo.id);
-    const foreign = save(other.id);
+    const local = await save(repo.id);
+    const foreign = await save(other.id);
     server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
-    const preview = startPreview(app, { run: run.id, space: repo.id });
+    const preview = await startPreview(app, { run: run.id, space: repo.id });
     const deadline = Date.now() + 40_000;
     while (getPreview(preview.id).status !== "running") {
       if (Date.now() >= deadline) throw new Error(`预览未启动：${getPreview(preview.id).log}`);
       await sleep(200);
     }
     const url = `http://127.0.0.1:${port}${preview.base}`;
-    const cookieFor = (viewer: PreviewHookRequest["viewer"]) => previewCookie(app, preview.id, viewer, false).split(";")[0];
-    const owner = cookieFor({ userId: OWNER });
-    const member = cookieFor({ userId: "xiaolin" });
+    const cookieFor = async (viewer: PreviewHookRequest["viewer"]) => (await previewCookie(app, preview.id, viewer, false)).split(";")[0];
+    const owner = await cookieFor({ userId: OWNER });
+    const member = await cookieFor({ userId: "xiaolin" });
     const get = (path: string, cookie = owner, headers: Record<string, string> = {}, init: RequestInit = {}) =>
       fetch(url + path, { ...init, headers: { cookie, ...headers } });
     const open = (scene: string, cookie = owner) => get(`?__mock=${encodeURIComponent(scene)}`, cookie, navigation);
@@ -117,7 +117,7 @@ it("预览端口按观看者选择场景并转发其余请求", async () => {
     } finally { queries.mockRestore(); }
 
     const bind = (set: string | null) => updateSpace(app, repo.id, { settings: { ...settings, uidesign: { previewMock: set ? { set } : null } } });
-    bind(local.id);
+    await bind(local.id);
     await expectDev(await open("待审核退款"), "<!doctype html><title>示例商城</title>");
     const cached = vi.spyOn(app.db, "prepare");
     try {
@@ -126,8 +126,8 @@ it("预览端口按观看者选择场景并转发其余请求", async () => {
       expect(cached.mock.calls.filter(([sql]) => /\bfrom mock_sets\b/.test(sql))).toHaveLength(2);
     } finally { cached.mockRestore(); }
     await expectDev(await get("api/refunds", member), "dev:/api/refunds");
-    const key = createPreviewKey(app, preview.id, OWNER);
-    const keyCookie = cookieFor({ keyId: key.id });
+    const key = await createPreviewKey(app, preview.id, OWNER);
+    const keyCookie = await cookieFor({ keyId: key.id });
     await expectDev(await get("api/refunds", keyCookie), "dev:/api/refunds");
     await (await open("pending", keyCookie)).text();
     await expectPending("待审核", keyCookie);
@@ -163,8 +163,8 @@ it("预览端口按观看者选择场景并转发其余请求", async () => {
     for (const path of fallbackPaths.slice(2, -1)) await expectDev(await get(path.slice(1)), `dev:${path}`);
     await expectDev(await get("vite-ping", owner, { accept: "text/x-vite-ping" }), "dev:/vite-ping");
 
-    const changed = save(repo.id, snapshot("审核通过"), local.id, local.revision);
-    publishMockSet(app, changed.id, changed.space);
+    const changed = await save(repo.id, snapshot("审核通过"), local.id, local.revision);
+    await publishMockSet(app, changed.id, changed.space);
     await expectPending("审核通过");
     await (await open("off")).text();
     await expectDev(await get("api/refunds"), "dev:/api/refunds");
@@ -175,9 +175,9 @@ it("预览端口按观看者选择场景并转发其余请求", async () => {
 
     await expectDev(await get("?__mock=pending", owner, { accept: "text/html" }), "<!doctype html><title>示例商城</title>");
     await expectPending("审核通过");
-    deleteMockSet(app, local.id, OWNER);
+    await deleteMockSet(app, local.id, OWNER);
     await expectDev(await get("api/refunds"), "dev:/api/refunds");
-    bind(foreign.id);
+    await bind(foreign.id);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
       await (await open("pending")).text();
@@ -191,16 +191,16 @@ it("预览端口按观看者选择场景并转发其余请求", async () => {
 }, 90_000);
 
 it("场景记忆会过期，并能用自定义参数；缓存会重新核对未发事件的修订", async () => {
-  const app = testApp();
-  const repo = createSpace(app, { id: "shop", name: "示例商城", kind: "repo" });
+  const app = await testApp();
+  const repo = await createSpace(app, { id: "shop", name: "示例商城", kind: "repo" });
   const save = (state: string, id?: string, baseRevision = 0) =>
     saveMockSet(app, snapshot(state), { id, space: repo.id, baseRevision, user: OWNER, note: "测试场景" });
-  const set = save("待审核");
+  const set = await save("待审核");
   const setConfig = (config: unknown) => updateSpace(app, repo.id, { settings: { uidesign: { previewMock: config } } });
-  expect(() => setConfig({ set: "" })).toThrow("预览 Mock 设置有误");
-  expect(() => setConfig({ set: set.id, param: "k" })).toThrow("预览 Mock 设置有误");
-  setConfig({ set: set.id, param: "scenario" });
-  const stop = registerPreviewMock(app);
+  await expect(() => setConfig({ set: "" })).rejects.toThrow("预览 Mock 设置有误");
+  await expect(() => setConfig({ set: set.id, param: "k" })).rejects.toThrow("预览 Mock 设置有误");
+  await setConfig({ set: set.id, param: "scenario" });
+  const stop = await registerPreviewMock(app);
   const time = vi.spyOn(Date, "now");
   const now = Date.now();
   time.mockReturnValue(now);
@@ -213,7 +213,7 @@ it("场景记忆会过期，并能用自定义参数；缓存会重新核对未�
     expect((await request("/api/refunds"))?.body).toBe(JSON.stringify([{ state: "待审核" }]));
     expect(await request("/api/refunds", {}, "pv-other")).toBeNull();
     expect(await request("/api/refunds", {}, "pv-shop", { keyId: "viewer" })).toBeNull();
-    save("审核通过", set.id, set.revision);
+    await save("审核通过", set.id, set.revision);
     time.mockReturnValue(now + 6_000);
     expect((await request("/api/refunds"))?.body).toBe(JSON.stringify([{ state: "审核通过" }]));
     time.mockReturnValue(now + 4 * 3600_000);

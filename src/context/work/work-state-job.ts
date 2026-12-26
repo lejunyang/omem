@@ -1,3 +1,4 @@
+import { seqFilter, seqMap } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { now, truncate } from "../../core/util.ts";
@@ -23,8 +24,8 @@ const factLine = (f: ProfileFact) => `  - ${f.id} [${f.aspect}${f.topic ? `：${
  * What 整理 has on record about a person (shared profile facts, sources/profiles.ts), as lines for their
  * card: the card cites them by id and adds what only the owner should see. At most `limit`.
  */
-export function sharedFactLines(app: App, openId: string, limit = 8): string[] {
-  return profileFacts(app, hostAccount(app).userId, `person:${personKey(app, openId)}`).slice(0, limit).map(factLine);
+export async function sharedFactLines(app: App, openId: string, limit = 8): Promise<string[]> {
+  return (await profileFacts(app, (await hostAccount(app)).userId, `person:${await personKey(app, openId)}`)).slice(0, limit).map(factLine);
 }
 
 /**
@@ -42,26 +43,26 @@ const PERSON_LINES = 12;
 const localDay = (app: App, at: string | number) => new Date(at).toLocaleString("zh-CN", { hour12: false, timeZone: app.config.timezone, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
 
 /** The page, or null when there is none yet. */
-function pageOrNull(app: App, slug: string) {
-  return pageExists(app, WORK_STATE_SPACE, slug) ? readPage(app, WORK_STATE_SPACE, slug) : null;
+async function pageOrNull(app: App, slug: string) {
+  return pageExists(app, WORK_STATE_SPACE, slug) ? await readPage(app, WORK_STATE_SPACE, slug) : null;
 }
 
 // ------------------------------------------------------------------ facts
 
 /** The owner's id in captured messages (lark-cli's open_id): the one their own messages carry most. */
-function ownerSenderId(app: App): string | null {
-  return one<{ sender_id: string }>(app.db, "select sender_id from lark_messages where sender_kind = 'owner' and sender_id is not null group by sender_id order by count(*) desc limit 1")?.sender_id ?? null;
+async function ownerSenderId(app: App): Promise<string | null> {
+  return (await one<{ sender_id: string }>(app.db, "select sender_id from lark_messages where sender_kind = 'owner' and sender_id is not null group by sender_id order by count(*) desc limit 1"))?.sender_id ?? null;
 }
 
-const chatKind = (app: App, chatId: string) => one<{ kind: string }>(app.db, "select kind from lark_cursors where chat_id = ?", chatId)?.kind || "";
-function personalSource(app: App, userId: string, uri: string) {
+const chatKind = async (app: App, chatId: string) => (await one<{ kind: string }>(app.db, "select kind from lark_cursors where chat_id = ?", chatId))?.kind || "";
+async function personalSource(app: App, userId: string, uri: string) {
   return one<{ id: string; title: string; space_id: string }>(app.db,
     `select id, title, space_id from sources where uri = ? and deleted_at is null and visibility <> 'private'
        and space_id in (select id from spaces where kind <> 'personal' or owner_id = ?) limit 1`, uri, userId);
 }
-const chatSource = (app: App, chatId: string) => personalSource(app, hostAccount(app).userId, `lark:${chatId}`)?.id ?? null;
+const chatSource = async (app: App, chatId: string) => (await personalSource(app, (await hostAccount(app)).userId, `lark:${chatId}`))?.id ?? null;
 /** 近况 is told in every turn, groups' included: nothing the owner keeps 仅私下 goes into it (docs/v2/context/capture-privacy.md 2.1). */
-const privateChat = (app: App, chatId: string) => !!one(app.db, "select 1 from sources where uri = ? and deleted_at is null and visibility = 'private' and space_id = ?", `lark:${chatId}`, hostAccount(app).spaceId);
+const privateChat = async (app: App, chatId: string) => !!await one(app.db, "select 1 from sources where uri = ? and deleted_at is null and visibility = 'private' and space_id = ?", `lark:${chatId}`, (await hostAccount(app)).spaceId);
 const ref = (r: { source_id: string | null; line: number | null }) => (r.source_id && r.line ? `src:${r.source_id}#L${r.line}` : "");
 
 export type WorkFacts = {
@@ -77,46 +78,46 @@ export type WorkFacts = {
 };
 
 /** 近况每一轮都会带上，群里也带：清单里不要“仅私下”的内容。 */
-const changesSince = (app: App, since: string, kinds: readonly WorkChangeKind[], limit: number) => {
-  const { userId } = hostAccount(app);
-  return workChanges(app, { userId, spaces: personalContextSpaces(app, userId), since, kinds, limit, newest: true, alone: false }).changes;
+const changesSince = async (app: App, since: string, kinds: readonly WorkChangeKind[], limit: number) => {
+  const { userId } = await hostAccount(app);
+  return (await workChanges(app, { userId, spaces: await personalContextSpaces(app, userId), since, kinds, limit, newest: true, alone: false })).changes;
 };
 
 /** What the owner did in the window, facts only (no judging what matters: the role does that); `last`: when the page was written up before. */
-export function workFacts(app: App, opts: { since: string; last?: string | null }): WorkFacts {
-  const { userId } = hostAccount(app);
+export async function workFacts(app: App, opts: { since: string; last?: string | null }): Promise<WorkFacts> {
+  const { userId } = await hostAccount(app);
   const since = opts.since;
   const sinceMs = Date.parse(since);
-  const chats = all<{ chat_id: string; n: number; last: number }>(
+  const chats = await seqMap(await seqFilter(await all<{ chat_id: string; n: number; last: number }>(
     app.db,
     "select chat_id, count(*) n, max(create_ms) last from lark_messages where sender_kind = 'owner' and create_ms > ? group by chat_id order by n desc limit 15",
     sinceMs,
-  ).filter((c) => !privateChat(app, c.chat_id)).map((c) => ({ chatId: c.chat_id, name: chatName(app, c.chat_id), kind: chatKind(app, c.chat_id), owner: c.n, last: c.last, source: chatSource(app, c.chat_id) }));
+  ), async (c) => !await privateChat(app, c.chat_id)), async (c) => ({ chatId: c.chat_id, name: await chatName(app, c.chat_id), kind: await chatKind(app, c.chat_id), owner: c.n, last: c.last, source: await chatSource(app, c.chat_id) }));
 
   // Documents: opened (the recent-docs capture), or linked in what the owner wrote.
   const docs = new Map<string, WorkFacts["docs"][number]>();
-  const opened = all<{ key: string; value: string }>(app.db, "select key, value from kv where (key like 'lark_doc_opened:%' or key like 'lark_recent_doc:%') and value > ? order by value desc limit 60", since);
+  const opened = await all<{ key: string; value: string }>(app.db, "select key, value from kv where (key like 'lark_doc_opened:%' or key like 'lark_recent_doc:%') and value > ? order by value desc limit 60", since);
   for (const o of opened) {
     const url = o.key.slice(o.key.indexOf(":") + 1);
-    const s = personalSource(app, userId, url);
+    const s = await personalSource(app, userId, url);
     if (s && !docs.has(s.id)) docs.set(s.id, { id: s.id, title: s.title, space: s.space_id, how: "打开过", at: o.value });
   }
-  const written = all<{ content: string; msg_type: string; create_ms: number }>(app.db, "select content, msg_type, create_ms from lark_messages where sender_kind = 'owner' and create_ms > ? and content like '%http%' order by create_ms desc limit 300", sinceMs);
+  const written = await all<{ content: string; msg_type: string; create_ms: number }>(app.db, "select content, msg_type, create_ms from lark_messages where sender_kind = 'owner' and create_ms > ? and content like '%http%' order by create_ms desc limit 300", sinceMs);
   const text = chatText("lark");
   for (const m of written)
     for (const u of text({ content: m.content, msg_type: m.msg_type }).match(/https?:\/\/[^\s)"'<>）]+/g) ?? []) {
-      const s = personalSource(app, userId, u.replace(/[，。,.;；]+$/, ""));
+      const s = await personalSource(app, userId, u.replace(/[，。,.;；]+$/, ""));
       if (s && !docs.has(s.id)) docs.set(s.id, { id: s.id, title: s.title, space: s.space_id, how: "发过链接", at: new Date(m.create_ms).toISOString() });
     }
 
-  const window = changesSince(app, since, ["code", "meeting"], 300);
+  const window = await changesSince(app, since, ["code", "meeting"], 300);
   const code = window.filter((c) => c.kind === "code").reverse().slice(0, 10).map((c) => ({ id: c.about, title: c.title, text: c.text, updatedAt: c.at }));
   const meetings = changesByAbout(window.filter((c) => c.kind === "meeting")).slice(0, 15)
     .map((of) => ({ topic: of[0].title, at: of[0].at, refs: of[0].refs, summary: of.findLast((c) => c.id.startsWith("summary:"))?.text ?? "" }));
-  const moved = changesSince(app, opts.last && opts.last > since ? opts.last : since, ["item", "flow", "metric"], 300);
-  const changes = [...itemLines(moved).slice(0, 25), ...flowLines(app, moved).slice(0, 10), ...metricLines(moved).slice(0, 10)];
-  const items = listItems(app, { status: "active", userId, limit: 30 }).filter((i) => i.visibility !== "private").map((i) => ({ id: i.id, kind: i.kind, status: i.status, title: i.title, due: i.dueAt ?? null, waitingOn: i.waitingOn ?? null, updatedAt: i.updatedAt }));
-  const asks = all<{ id: string; title: string; created_at: string }>(app.db, "select id, title, created_at from runs where kind = 'ask' and coalesce(beneficiary_id,user_id,?) = ? and created_at > ? order by created_at desc limit 25", userId, userId, since).map((r) => ({ id: r.id, title: r.title, at: r.created_at }));
+  const moved = await changesSince(app, opts.last && opts.last > since ? opts.last : since, ["item", "flow", "metric"], 300);
+  const changes = [...itemLines(moved).slice(0, 25), ...(await flowLines(app, moved)).slice(0, 10), ...metricLines(moved).slice(0, 10)];
+  const items = (await listItems(app, { status: "active", userId, limit: 30 })).filter((i) => i.visibility !== "private").map((i) => ({ id: i.id, kind: i.kind, status: i.status, title: i.title, due: i.dueAt ?? null, waitingOn: i.waitingOn ?? null, updatedAt: i.updatedAt }));
+  const asks = (await all<{ id: string; title: string; created_at: string }>(app.db, "select id, title, created_at from runs where kind = 'ask' and coalesce(beneficiary_id,user_id,?) = ? and created_at > ? order by created_at desc limit 25", userId, userId, since)).map((r) => ({ id: r.id, title: r.title, at: r.created_at }));
   return { since, chats, docs: [...docs.values()].sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 15), code, items, meetings, changes, asks };
 }
 
@@ -138,13 +139,13 @@ export function workFactsText(app: App, f: WorkFacts): string {
  * shared list (changes.ts); what the owner said, asked the assistant or opened is no change of anything, so it is
  * looked up here: on a day of nothing but talk the page still gets its update.
  */
-export function workFactsChanged(app: App, last: string): boolean {
-  const { userId } = hostAccount(app);
+export async function workFactsChanged(app: App, last: string): Promise<boolean> {
+  const { userId } = await hostAccount(app);
   const lastMs = Date.parse(last);
-  return changesSince(app, last, changeKinds.work, 1).length > 0 || !!(
-    one(app.db, "select 1 from lark_messages where sender_kind = 'owner' and create_ms > ? limit 1", lastMs) ||
-    one(app.db, "select 1 from runs where kind = 'ask' and created_at > ? and coalesce(beneficiary_id,user_id,?)=? limit 1", last, userId, userId) ||
-    one(app.db, "select 1 from kv where key like 'lark_doc_opened:%' and value > ? limit 1", last)
+  return (await changesSince(app, last, changeKinds.work, 1)).length > 0 || !!(
+    await one(app.db, "select 1 from lark_messages where sender_kind = 'owner' and create_ms > ? limit 1", lastMs) ||
+    await one(app.db, "select 1 from runs where kind = 'ask' and created_at > ? and coalesce(beneficiary_id,user_id,?)=? limit 1", last, userId, userId) ||
+    await one(app.db, "select 1 from kv where key like 'lark_doc_opened:%' and value > ? limit 1", last)
   );
 }
 
@@ -192,13 +193,13 @@ function scoreContacts(me: string | null, found: { kind: ContactKind; rows: Cont
 }
 
 /** On the caller's thread, for the coverage script (sources/profile-coverage.ts). */
-export function peopleScores(app: App, sinceMs: number) {
-  const me = ownerSenderId(app);
-  return scoreContacts(me, contactQueries(me, sinceMs).map(({ kind, sql, params }) => ({ kind, rows: all<Contact>(app.db, sql, ...params) })));
+export async function peopleScores(app: App, sinceMs: number) {
+  const me = await ownerSenderId(app);
+  return scoreContacts(me, await seqMap(contactQueries(me, sinceMs), async ({ kind, sql, params }) => ({ kind, rows: await all<Contact>(app.db, sql, ...params) })));
 }
 /** Off the main thread, for the nightly run: every message of the window, forty seconds on a large library. */
 async function peopleScoresAside(app: App, sinceMs: number) {
-  const me = ownerSenderId(app);
+  const me = await ownerSenderId(app);
   const found: { kind: ContactKind; rows: Contact[] }[] = [];
   for (const { kind, sql, params } of contactQueries(me, sinceMs)) found.push({ kind, rows: await backgroundRows<Contact>(app, `work-people-${kind}`, sql, params) });
   return scoreContacts(me, found);
@@ -214,42 +215,42 @@ const seenKey = (id: string) => `work_state_person:${id}`;
 export async function peopleDue(app: App, opts: { since: string; limit: number }): Promise<PersonFacts[]> {
   if (opts.limit <= 0) return [];
   const sinceMs = Date.parse(opts.since);
-  const me = ownerSenderId(app);
+  const me = await ownerSenderId(app);
   const out: PersonFacts[] = [];
   const text = chatText("lark");
   for (const s of await peopleScoresAside(app, sinceMs)) {
     if (out.length >= opts.limit) break;
-    const seen = Number(one<{ value: string }>(app.db, "select value from kv where key = ?", seenKey(s.id))?.value ?? 0);
+    const seen = Number((await one<{ value: string }>(app.db, "select value from kv where key = ?", seenKey(s.id)))?.value ?? 0);
     if (s.last <= seen) continue;
-    const who = one<{ name: string; email: string | null }>(app.db, "select name, email from lark_people where cli_open_id = ?", s.id);
-    const name = who?.name || one<{ sender_name: string }>(app.db, "select sender_name from lark_messages where sender_id = ? and sender_name != '' order by create_ms desc limit 1", s.id)?.sender_name || s.id;
-    const slug = personSlug(app, { id: s.id, name, email: who?.email });
+    const who = await one<{ name: string; email: string | null }>(app.db, "select name, email from lark_people where cli_open_id = ?", s.id);
+    const name = who?.name || (await one<{ sender_name: string }>(app.db, "select sender_name from lark_messages where sender_id = ? and sender_name != '' order by create_ms desc limit 1", s.id))?.sender_name || s.id;
+    const slug = await personSlug(app, { id: s.id, name, email: who?.email });
     // Their messages to or around the owner since the card was last updated (or the window), and the owner's to them in private.
     const from = Math.max(sinceMs, seen);
     // With no owner id nobody can be mentioned: an empty pattern rules the mentions test out (an empty
     // LIKE alone would match the messages that mention no one), instead of a sentinel that PostgreSQL
     // cannot store.
     const mention = me ? `%${me}%` : "";
-    const rows = all<{ chat_id: string; sender_kind: string; sender_name: string; content: string; msg_type: string; create_ms: number; source_id: string | null; line: number | null }>(
+    const rows = (await all<{ chat_id: string; sender_kind: string; sender_name: string; content: string; msg_type: string; create_ms: number; source_id: string | null; line: number | null }>(
       app.db,
       `select m.chat_id, m.sender_kind, m.sender_name, m.content, m.msg_type, m.create_ms, m.source_id, m.line from lark_messages m left join lark_cursors c on c.chat_id = m.chat_id
         where m.create_ms > ? and not exists (select 1 from sources s where s.uri = 'lark:' || m.chat_id and s.space_id = ? and s.visibility = 'private' and s.deleted_at is null) and (
           (m.sender_id = ? and (c.kind = 'p2p' or (m.mentions like ? and ? <> '') or exists (select 1 from lark_messages o where o.chat_id = m.chat_id and o.sender_kind = 'owner' and o.create_ms between m.create_ms - 1800000 and m.create_ms + 1800000)))
           or (m.sender_kind = 'owner' and c.kind = 'p2p' and exists (select 1 from lark_messages x where x.chat_id = m.chat_id and x.sender_id = ?)))
         order by m.create_ms desc limit ?`,
-      from, hostAccount(app).spaceId, s.id, mention, mention, s.id, PERSON_LINES,
-    ).reverse();
+      from, (await hostAccount(app)).spaceId, s.id, mention, mention, s.id, PERSON_LINES,
+    )).reverse();
     out.push({
       id: s.id, name, email: who?.email ?? null, slug, score: s.score, p2p: s.p2p, mentions: s.mentions, near: s.near, last: s.last,
       hasCard: pageExists(app, WORK_STATE_SPACE, slug),
-      lines: rows.map((r) => `  - ${localDay(app, r.create_ms)}「${truncate(chatName(app, r.chat_id), 24)}」${r.sender_kind === "owner" ? "本人" : r.sender_name || name}：${truncate(text({ content: r.content, msg_type: r.msg_type }).replace(/\s+/g, " "), 160)}${ref(r) ? ` ${ref(r)}` : ""}`),
+      lines: await seqMap(rows, async (r) => `  - ${localDay(app, r.create_ms)}「${truncate(await chatName(app, r.chat_id), 24)}」${r.sender_kind === "owner" ? "本人" : r.sender_name || name}：${truncate(text({ content: r.content, msg_type: r.msg_type }).replace(/\s+/g, " "), 160)}${ref(r) ? ` ${ref(r)}` : ""}`),
     });
   }
   return out;
 }
 
-export function markPeopleSeen(app: App, people: Pick<PersonFacts, "id" | "last">[]) {
-  for (const p of people) run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", seenKey(p.id), String(p.last));
+export async function markPeopleSeen(app: App, people: Pick<PersonFacts, "id" | "last">[]) {
+  for (const p of people) await run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", seenKey(p.id), String(p.last));
 }
 
 // ------------------------------------------------------------------ the nightly run
@@ -257,14 +258,14 @@ export function markPeopleSeen(app: App, people: Pick<PersonFacts, "id" | "last"
 const lastKey = "work_state_at";
 
 /** The owner's open work lines and what hangs under them, so propose_lines can say which one a line already is. */
-export function linesText(app: App): string {
-  const { userId } = hostAccount(app);
-  const lines = all<{ id: string; title: string; detail: string }>(app.db, "select id, title, detail from items where kind = 'line' and user_id = ? and status not in ('done','cancelled','expired','candidate') and visibility <> 'private' order by created_at limit 20", userId);
+export async function linesText(app: App): Promise<string> {
+  const { userId } = await hostAccount(app);
+  const lines = await all<{ id: string; title: string; detail: string }>(app.db, "select id, title, detail from items where kind = 'line' and user_id = ? and status not in ('done','cancelled','expired','candidate') and visibility <> 'private' order by created_at limit 20", userId);
   if (!lines.length) return "## 已有的工作线\n（还没有）";
-  return `## 已有的工作线（${lines.length}）\n${lines.map((l) => {
-    const kids = all<{ id: string; title: string }>(app.db, "select id, title from items where parent_id = ? and user_id = ? and status not in ('done','cancelled','expired') and visibility <> 'private' order by created_at limit 12", l.id, userId);
+  return `## 已有的工作线（${lines.length}）\n${(await seqMap(lines, async (l) => {
+    const kids = await all<{ id: string; title: string }>(app.db, "select id, title from items where parent_id = ? and user_id = ? and status not in ('done','cancelled','expired') and visibility <> 'private' order by created_at limit 12", l.id, userId);
     return `- ${l.id}「${truncate(l.title, 50)}」${l.detail ? `：${truncate(l.detail.replace(/\s+/g, " "), 80)}` : ""}${kids.length ? `\n  下面：${kids.map((k) => `${k.id}「${truncate(k.title, 30)}」`).join("、")}` : ""}`;
-  }).join("\n")}`;
+  })).join("\n")}`;
 }
 
 /** Chats the nightly write-up fills in, at most this many a night (src/context/work/roles/work-state.md 群画像补缺). */
@@ -275,34 +276,34 @@ const CHATS_TO_PROFILE = 6;
  * first, then those 整理 wrote most about lately (a chat with new messages gets it from its next
  * 整理; one that went quiet only from here). Each with the last findings to judge by.
  */
-export function chatsToProfile(app: App, facts: WorkFacts, userId: string, limit = CHATS_TO_PROFILE) {
+export async function chatsToProfile(app: App, facts: WorkFacts, userId: string, limit = CHATS_TO_PROFILE) {
   const since = new Date(Date.now() - 30 * DAY).toISOString();
-  const busy = all<{ chat_id: string }>(app.db,
-    "select chat_id from source_findings where chat_id is not null and superseded_at is null and retracted = 0 and created_at > ? group by chat_id order by count(*) desc limit 60", since).map((r) => r.chat_id);
+  const busy = (await all<{ chat_id: string }>(app.db,
+    "select chat_id from source_findings where chat_id is not null and superseded_at is null and retracted = 0 and created_at > ? group by chat_id order by count(*) desc limit 60", since)).map((r) => r.chat_id);
   const out: { chatId: string; name: string; source: string | null; missing: string[]; findings: string[] }[] = [];
   for (const chatId of new Set([...facts.chats.filter((c) => c.kind !== "p2p" && c.kind !== "bot" && c.kind !== "own-bot").map((c) => c.chatId), ...busy])) {
     if (out.length >= limit) break;
-    if (/^(p2p|bot|own-bot)$/.test(chatKind(app, chatId))) continue;
-    const have = new Set<string>(chatProfile(app, chatId, userId).facts.map((f) => f.aspect));
+    if (/^(p2p|bot|own-bot)$/.test(await chatKind(app, chatId))) continue;
+    const have = new Set<string>((await chatProfile(app, chatId, userId)).facts.map((f) => f.aspect));
     const missing = ["purpose", "kind"].filter((a) => !have.has(a));
     if (!missing.length) continue;
-    const findings = all<{ kind: string; summary: string; refs: string }>(app.db,
-      "select kind, summary, refs from source_findings where chat_id = ? and superseded_at is null and retracted = 0 order by created_at desc limit 4", chatId)
+    const findings = (await all<{ kind: string; summary: string; refs: string }>(app.db,
+      "select kind, summary, refs from source_findings where chat_id = ? and superseded_at is null and retracted = 0 order by created_at desc limit 4", chatId))
       .map((f) => `  - [${f.kind}] ${truncate(f.summary, 100)} ${(JSON.parse(f.refs) as string[]).slice(0, 1).join(" ")}`);
-    out.push({ chatId, name: chatName(app, chatId), source: chatSource(app, chatId), missing, findings });
+    out.push({ chatId, name: await chatName(app, chatId), source: await chatSource(app, chatId), missing, findings });
   }
   return out;
 }
 
 const MISSING_WORDS: Record<string, string> = { purpose: "用途", kind: "类型" };
 
-export function workStateTask(app: App, facts: WorkFacts, people: PersonFacts[], owner: { id: string | null } = { id: null }): string {
-  const { userId } = hostAccount(app);
-  const page = pageOrNull(app, WORK_STATE_PAGE);
+export async function workStateTask(app: App, facts: WorkFacts, people: PersonFacts[], owner: { id: string | null } = { id: null }): Promise<string> {
+  const { userId } = await hostAccount(app);
+  const page = await pageOrNull(app, WORK_STATE_PAGE);
   const mine = page ? sectionOf(page.body, OWNER_SECTION) : null;
-  const ownerSubject = owner.id ? `person:${personKey(app, owner.id)}` : null;
-  const ownerFacts = ownerSubject ? profileFacts(app, userId, ownerSubject).map(factLine) : [];
-  const chats = chatsToProfile(app, facts, userId);
+  const ownerSubject = owner.id ? `person:${await personKey(app, owner.id)}` : null;
+  const ownerFacts = ownerSubject ? (await profileFacts(app, userId, ownerSubject)).map(factLine) : [];
+  const chats = await chatsToProfile(app, facts, userId);
   return [
     `# 整理本人的工作近况（${localDay(app, Date.now())}）`,
     "",
@@ -313,7 +314,7 @@ export function workStateTask(app: App, facts: WorkFacts, people: PersonFacts[],
     "",
     workFactsText(app, facts),
     "",
-    contextActive("lines") ? linesText(app) : "",
+    contextActive("lines") ? await linesText(app) : "",
     "",
     ownerSubject ? `# 本人的共享画像（subject ${ownerSubject}）\n${ownerFacts.length ? ownerFacts.join("\n") : "（还没有）"}` : "",
     "",
@@ -322,13 +323,12 @@ export function workStateTask(app: App, facts: WorkFacts, people: PersonFacts[],
       : "",
     "",
     people.length
-      ? `# 人物卡（今晚轮到 ${people.length} 人：他们有新消息；每晚最多 ${app.config.workState.people} 人）\n\n${people
-          .map((p) => {
-            const subject = `person:${personKey(app, p.id)}`;
-            const shared = sharedFactLines(app, p.id);
-            const wrong = profileMistakes(app, [subject], userId, null, 2).map((m) => `  - ${mistakeLine(m)}`);
+      ? `# 人物卡（今晚轮到 ${people.length} 人：他们有新消息；每晚最多 ${app.config.workState.people} 人）\n\n${(await seqMap(people, async (p) => {
+            const subject = `person:${await personKey(app, p.id)}`;
+            const shared = await sharedFactLines(app, p.id);
+            const wrong = (await profileMistakes(app, [subject], userId, null, 2)).map((m) => `  - ${mistakeLine(m)}`);
             return `## ${p.name}${p.email ? `（${p.email}）` : ""} → ${p.slug}${p.hasCard ? "（已有，先 read_page 再改）" : "（新建）"}（subject ${subject}）\n私聊 ${p.p2p} 条，@本人 ${p.mentions} 次，在本人说话的群里前后 ${p.near} 条\n${p.lines.join("\n")}\n共享画像：${shared.length ? `\n${shared.join("\n")}` : "还没有"}${wrong.length ? `\n以前记错过的（别再这样记）：\n${wrong.join("\n")}` : ""}`;
-          })
+          }))
           .join("\n\n")}`
       : "",
   ].filter((x) => x !== "").join("\n");
@@ -336,29 +336,29 @@ export function workStateTask(app: App, facts: WorkFacts, people: PersonFacts[],
 
 export async function runWorkState(ctx: RunContext) {
   const app = ctx.app;
-  const { userId, spaceId } = requireHostJob(app, ctx.run);
-  const spaces = personalContextSpaces(app, userId);
+  const { userId, spaceId } = await requireHostJob(app, ctx.run);
+  const spaces = await personalContextSpaces(app, userId);
   // One card per person: cards written under an older path rule go to the email-based path first.
   try {
-    const merged = mergePersonCards(app);
+    const merged = await mergePersonCards(app);
     if (merged.length) ctx.event("status", { text: `人物卡换到按邮箱的路径：${merged.map((m) => `${m.from.join("、")} → ${m.to}`).join("；")}` });
   } catch (e) {
     ctx.event("status", { text: `合并人物卡失败：${(e as Error).message}` });
   }
   const { at, people, fresh, facts, ownerId } = await stageResult(ctx, "work-state/input", "工作近况材料", async () => {
     const at = now();
-    const last = one<{ value: string }>(app.db, "select value from kv where key = ?", lastKey)?.value ?? null;
+    const last = (await one<{ value: string }>(app.db, "select value from kv where key = ?", lastKey))?.value ?? null;
     const since = new Date(Date.now() - app.config.workState.days * DAY).toISOString();
     return { at, people: await peopleDue(app, { since, limit: app.config.workState.people }),
-      fresh: !last || workFactsChanged(app, last) || !pageExists(app, WORK_STATE_SPACE, WORK_STATE_PAGE), facts: workFacts(app, { since, last }), ownerId: ownerSenderId(app) };
+      fresh: !last || await workFactsChanged(app, last) || !pageExists(app, WORK_STATE_SPACE, WORK_STATE_PAGE), facts: await workFacts(app, { since, last }), ownerId: await ownerSenderId(app) };
   });
   if (!fresh && !people.length) return { quiet: true, summary: "上次整理以来没有新的工作材料" };
   // The owner is a person too: their shared profile is written here, and readers find them by this id (people-work.ts ownerSubject).
-  if (ownerId) noteOwnerId(app, ownerId);
-  const r = await runRole(app, { role: "work-state", stageKey: "work-state/write", spaceId, spaces, readScope: spaces, task: workStateTask(app, facts, people, { id: ownerId }), runId: ctx.run.id, signal: ctx.signal, onEvent: (e) => ctx.event(e.type, e), userId });
-  run(app.db, "update runs set profile_id = ? where id = ?", r.profileId, ctx.run.id);
-  run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", lastKey, at);
-  markPeopleSeen(app, people);
+  if (ownerId) await noteOwnerId(app, ownerId);
+  const r = await runRole(app, { role: "work-state", stageKey: "work-state/write", spaceId, spaces, readScope: spaces, task: await workStateTask(app, facts, people, { id: ownerId }), runId: ctx.run.id, signal: ctx.signal, onEvent: (e) => ctx.event(e.type, e), userId });
+  await run(app.db, "update runs set profile_id = ? where id = ?", r.profileId, ctx.run.id);
+  await run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", lastKey, at);
+  await markPeopleSeen(app, people);
   // The lines it saw (propose_lines) were added to the lines already there or became lines the assistant
   // keeps by itself (items/lines.ts proposeLines): nothing is asked of the owner.
   return { summary: r.text.trim(), people: people.length };

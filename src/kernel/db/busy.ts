@@ -1,3 +1,5 @@
+import { dbAfter } from "./turn.ts";
+
 /**
  * Another process held the write lock for longer than the busy timeout (SQLite BUSY or LOCKED, a PostgreSQL
  * lock timeout). The statement wrote nothing, and the same one goes through once the lock is free: a reason
@@ -11,7 +13,7 @@ export function isDbBusy(error: unknown): boolean {
 }
 
 /**
- * Work a timer does on its own, with nobody to hand an error to: tried again while the database is busy, and
+ * Work a timer does on its own (dbAfter), with nobody to hand an error to: tried again while the database is busy, and
  * what fails otherwise is said and dropped. An error thrown out of a timer ends the whole service.
  */
 export function inBackground(what: string, work: () => unknown, opts: { retryMs?: number; tries?: number } = {}): void {
@@ -20,8 +22,5 @@ export function inBackground(what: string, work: () => unknown, opts: { retryMs?
     if (isDbBusy(error) && tries > 1) setTimeout(() => inBackground(what, work, { retryMs, tries: tries - 1 }), retryMs).unref();
     else console.error(`[omem] ${what}失败：`, error);
   };
-  try {
-    const result = work();
-    if (result instanceof Promise) result.catch(failed);
-  } catch (error) { failed(error); }
+  dbAfter(work).catch(failed);
 }

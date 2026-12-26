@@ -47,12 +47,12 @@ it("过期、超大、合计超限、解析不到的文件都在派任务前拒�
 });
 
 it("下载接口只认本人的扩展令牌和登记的浏览器，取一次就作废", async () => {
-  const app = testApp();
+  const app = await testApp();
   const dir = files({ "a.txt": "hello" });
   const [step] = await issueUploadFiles(ctx, "home", [{ id: "u", action: "upload", files: [{ ref: "a.txt" }] }], async () => join(dir, "a.txt"));
   const url = (step!.files![0] as unknown as { url: string }).url;
   const server = await startServer(app, { port: 0, quiet: true });
-  const owner = { authorization: "Bearer " + createApiToken(app, "owner") };
+  const owner = { authorization: "Bearer " + await createApiToken(app, "owner") };
   try {
     expect((await server.inject({ method: "GET", url: url + "?browser=home" })).statusCode).toBe(401);
     expect((await server.inject({ method: "GET", url: url + "?browser=other", headers: owner })).statusCode).toBe(404);

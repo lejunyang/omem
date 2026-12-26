@@ -35,8 +35,8 @@ const TEAM_BROWSER_ONLY = "带浏览器固定步骤的技能只能放在团队�
 const missing = (name: string) => new HttpError(404, `没有名为 ${name} 的技能`);
 
 /** Who may have skills of their own: the owner, and a member the owner gave 建自己的技能 (`skills.own`, auth/capabilities.ts). */
-export function mayOwnSkills(app: App, userId: string): boolean {
-  return userId === OWNER || capabilityAccess(app, userId, null).source(SKILLS_OWN) !== null;
+export async function mayOwnSkills(app: App, userId: string): Promise<boolean> {
+  return userId === OWNER || (await capabilityAccess(app, userId, null)).source(SKILLS_OWN) !== null;
 }
 
 function checkId(id: string, label: string) {
@@ -221,8 +221,8 @@ export function personalSkillByAgent(app: App, userId: string, name: string): bo
   return !!fileHistory(app.libraryDir, [...skillParts(userId, name), ENTRY].join("/"), 1)[0]?.message.startsWith("agent: ");
 }
 
-export function personalSkillLines(app: App, userId: string): string {
-  if (!mayOwnSkills(app, userId)) return "";
+export async function personalSkillLines(app: App, userId: string): Promise<string> {
+  if (!await mayOwnSkills(app, userId)) return "";
   return listPersonalSkills(app, userId).filter(s => !s.shadowed).map(s => `- ${s.name}：${s.description}`).join("\n");
 }
 // The run's environment asks for them synchronously (kernel/agent/run/context-inputs.ts): counted while the skills module is on.
@@ -230,9 +230,9 @@ extend("skills", "personalSkillLines", personalSkillLines);
 
 /** Moving the whole directory may carry scripts. Both the team copy and
  * the installation's private destination must be the caller's to manage. */
-export function takeBackSkill(app: App, name: string, userId: string): PersonalSkill {
-  requireHostAccount(app, userId);
-  requirePerm(app, userId, "agents.manage");
+export async function takeBackSkill(app: App, name: string, userId: string): Promise<PersonalSkill> {
+  await requireHostAccount(app, userId);
+  await requirePerm(app, userId, "agents.manage");
   checkId(name, "技能名称");
   const entry = checkedPath(app.libraryDir, ["_skills", name, ENTRY], "file");
   if (!lstatSync(entry, { throwIfNoEntry: false })) throw missing(name);
@@ -248,8 +248,8 @@ export function takeBackSkill(app: App, name: string, userId: string): PersonalS
     const { meta } = parseRoleText(roleOverrideText(app, role.name) ?? roleSourceText(role.name));
     if (applyOverlay(meta.skills, role.overlay.skills).includes(name)) mounted.push(`内置角色「${role.name}」`);
   }
-  const spaces = all<{ id: string; name: string; settings: string }>(app.db, "select id, name, settings from spaces order by id");
-  const allowed = accessibleSpaces(app, userId);
+  const spaces = await all<{ id: string; name: string; settings: string }>(app.db, "select id, name, settings from spaces order by id");
+  const allowed = await accessibleSpaces(app, userId);
   for (const s of spaces) {
     if (!spaceSkillNames(json(s.settings, {})).includes(name)) continue;
     if (allowed && !allowed.includes(s.id)) throw new HttpError(409, "还有不可见的空间在用这个技能，请先让空间主人解除挂载");

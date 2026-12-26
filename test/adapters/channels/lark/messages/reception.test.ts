@@ -7,7 +7,7 @@ import { setLarkClient } from "../../../../../src/adapters/channels/lark/message
 import { receptionPreview } from "../../../../../src/adapters/channels/lark/http/reception.ts";
 import { setLarkCliForTests } from "../../../../../src/adapters/channels/lark/lark-cli.ts";
 
-let app: ReturnType<typeof testApp>;
+let app: Awaited<ReturnType<typeof testApp>>;
 let server: Awaited<ReturnType<typeof startServer>>;
 const base = "/api/lark/reception";
 let member: string;
@@ -19,11 +19,11 @@ const create = vi.fn(async ({ data }: any) => {
 });
 const group = vi.fn(async () => ({ code: 0, data: { owner_id: ownerId, external: false } }));
 const share = vi.fn(async (_: any) => ({ code: 0, data: { share_link: "https://tenant.larkoffice.com/join" } }));
-const headers = (user: string) => ({ authorization: "Bearer " + createApiToken(app, user) });
-const configure = (user: string, enabled = true, template?: string) =>
-  server.inject({ method: "PUT", url: base, headers: headers(user), payload: { enabled, template } });
-const grant = (allow: boolean) => server.inject({
-  method: "PUT", url: `/api/members/${member}/capabilities`, headers: headers("owner"),
+const headers = async (user: string) => ({ authorization: "Bearer " + await createApiToken(app, user) });
+const configure = async (user: string, enabled = true, template?: string) =>
+  server.inject({ method: "PUT", url: base, headers: await headers(user), payload: { enabled, template } });
+const grant = async (allow: boolean) => server.inject({
+  method: "PUT", url: `/api/members/${member}/capabilities`, headers: await headers("owner"),
   payload: { preset: "member", overrides: allow ? [{ capability: "lark.reception", scope_kind: "global", effect: "allow" }] : [] },
 });
 const post = (action: string, payload: object) => server.inject({ method: "POST", url: base + "/" + action, payload, remoteAddress: "192.0.2.15" });
@@ -40,12 +40,12 @@ async function link(user: string) {
 
 beforeEach(async () => {
   vi.clearAllMocks();
-  app = testApp();
+  app = await testApp();
   app.config.webUrl = "http://192.0.2.1:4317";
   app.config.auth.enabled = true;
   Object.assign(testLarkConfig(app), { enabled: true, ownerOpenId: "ou_host", appId: "cli_test" });
-  member = createUser(app, { name: "小林", role: "member" }).id;
-  linkIdentity(app, member, "lark", "ou_member", { kind: "alias", appId: "cli_test" });
+  member = (await createUser(app, { name: "小林", role: "member" })).id;
+  await linkIdentity(app, member, "lark", "ou_member", { kind: "alias", appId: "cli_test" });
   setLarkClient({ im: { chat: { create, link: share, get: group }, chatMembers: { get: async () => ({ code: 0, data: { items: [] } }) } } }, "ou_bot");
   setLarkCliForTests(cli);
   server = await startServer(app, { port: 0, quiet: true });
@@ -91,7 +91,7 @@ it("binds each public link to its own host and template without an omem session 
   expect(create.mock.calls[1][0].params.uuid).not.toBe(create.mock.calls[0][0].params.uuid);
   expect((await submit(own, (await preview(own)).json().nonce)).statusCode).toBe(200);
   expect(create.mock.calls[2][0].data.owner_id).toBe("ou_host");
-  const events = all(app.db, "select actor,detail from audit_events where action like 'lark.%'");
+  const events = await all(app.db, "select actor,detail from audit_events where action like 'lark.%'");
   expect(JSON.stringify(events)).not.toContain(key);
   expect(JSON.stringify(events)).not.toContain("/join");
   expect(events).toContainEqual({ actor: member, detail: expect.any(String) });
@@ -147,20 +147,20 @@ it("the address in the signature opens the group page without a session; the old
 it("Feishu gets the text to show for a live link and nothing for any other address", async () => {
   const text = (url: string) => receptionPreview(app, { context: { url } });
   const key = await link("owner");
-  const state = async () => (await server.inject({ url: base, headers: headers("owner") })).json();
+  const state = async () => (await server.inject({ url: base, headers: await headers("owner") })).json();
   // An IP cannot be registered in Feishu.
   expect((await state()).linkPreview).toEqual({ rule: null, console: "https://open.feishu.cn/app/cli_test", seenAt: null, manage: true });
   app.config.webUrl = "https://omem.example.com";
   expect((await state()).linkPreview.rule).toBe("omem.example.com/lark/r");
   const byDefault = (await state()).preview;
   expect(byDefault).toMatch(/^和.+建群$/);
-  expect(text("https://omem.example.com/lark/r/" + key)).toEqual({ inline: { title: byDefault } });
+  expect(await text("https://omem.example.com/lark/r/" + key)).toEqual({ inline: { title: byDefault } });
   expect((await state()).linkPreview.seenAt).toMatch(/^\d{4}-\d\d-\d\d$/);
-  const saved = await server.inject({ method: "PUT", url: base, headers: headers("owner"), payload: { enabled: true, preview: "找我聊需求" } });
+  const saved = await server.inject({ method: "PUT", url: base, headers: await headers("owner"), payload: { enabled: true, preview: "找我聊需求" } });
   expect(saved.json()).toMatchObject({ preview: "找我聊需求", rename: true });
-  expect(text("https://omem.example.com/lark/r/" + key)).toEqual({ inline: { title: "找我聊需求" } });
-  expect(text("https://omem.example.com/lark/#/reception/" + key)).toEqual({ inline: { title: "找我聊需求" } });
-  for (const url of ["https://omem.example.com/lark/r/" + "0".repeat(48), "https://omem.example.com/#/items", "https://omem.example.com/lark/r/" + key + "ab", ""]) expect(text(url)).toEqual({});
+  expect(await text("https://omem.example.com/lark/r/" + key)).toEqual({ inline: { title: "找我聊需求" } });
+  expect(await text("https://omem.example.com/lark/#/reception/" + key)).toEqual({ inline: { title: "找我聊需求" } });
+  for (const url of ["https://omem.example.com/lark/r/" + "0".repeat(48), "https://omem.example.com/#/items", "https://omem.example.com/lark/r/" + key + "ab", ""]) expect(await text(url)).toEqual({});
   expect((await configure("owner", false)).statusCode).toBe(200);
-  expect(text("https://omem.example.com/lark/r/" + key)).toEqual({});
+  expect(await text("https://omem.example.com/lark/r/" + key)).toEqual({});
 });

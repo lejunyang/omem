@@ -12,8 +12,8 @@ export { quietReason };
  * out of the run list, and what they wrote is kept in the run, not delivered. `summary` is what it
  * wrote, else the reason it gave.
  */
-export function quietOf(ctx: RunContext, text: string) {
-  const reason = quietReason(ctx.app, ctx.run.id);
+export async function quietOf(ctx: RunContext, text: string) {
+  const reason = await quietReason(ctx.app, ctx.run.id);
   return { quiet: !!reason, summary: text.trim() || reason || "" };
 }
 
@@ -59,6 +59,6 @@ export async function agent(ctx: RunContext, role: RoleName, spaceId: string, ta
     ctx.event("status", { type: "status", text: `Agent 刚开始就断开了（${message}），重试一次` });
     r = await attempt();
   }
-  run(ctx.app.db, "update runs set profile_id = ? where id = ?", r.profileId, ctx.run.id);
+  await run(ctx.app.db, "update runs set profile_id = ? where id = ?", r.profileId, ctx.run.id);
   return r;
 }

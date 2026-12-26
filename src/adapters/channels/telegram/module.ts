@@ -1,3 +1,4 @@
+import { dbTurn, dbBegun } from "../../../kernel/db/turn.ts";
 import type { ModuleManifest } from "../../../kernel/modules/manifest.ts";
 import { channelsFields } from "../../../kernel/config/channels.ts";
 
@@ -10,6 +11,6 @@ export const telegramModule: ModuleManifest = {
   async start({ app, background }) {
     if (!background || (await import("../../../kernel/base/node-mode.ts")).backupOnly(app) || !app.config.telegram.enabled) return;
     const { startTelegram } = await import("./telegram.ts");
-    startTelegram(app).catch((e) => console.warn("[omem] Telegram 启动失败：", e.message));
+    dbTurn(() => startTelegram(app)).catch((e) => console.warn("[omem] Telegram 启动失败：", e.message)); await dbBegun();
   },
 };

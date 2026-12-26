@@ -27,8 +27,8 @@ export function storedSaid(r: StoredMessage): Said {
   return { id: r.message_id, at: r.create_ms, who: r.sender_name || "?", kind: r.sender_kind === "owner" ? "owner" : r.sender_kind === "app" ? "bot" : "user", text: r.content, parentId: r.parent_id, topicId: r.thread_id };
 }
 
-function fromStore(app: App, chatId: string, topicId: string | null, sinceMs: number, said = storedSaid): Said[] {
-  const rows = all<StoredMessage>(
+async function fromStore(app: App, chatId: string, topicId: string | null, sinceMs: number, said = storedSaid): Promise<Said[]> {
+  const rows = await all<StoredMessage>(
     app.db,
     `select message_id, create_ms, sender_name, sender_kind, sender_id, content, parent_id, thread_id from lark_messages where chat_id = ? and ${topicId ? "thread_id = ?" : "create_ms >= ?"} and sender_kind != 'system' and ${heldMessage("lark_messages")} order by create_ms desc limit 80`,
     chatId,
@@ -38,9 +38,9 @@ function fromStore(app: App, chatId: string, topicId: string | null, sinceMs: nu
 }
 
 /** What is stored of it as one person may read it: from when they joined, their own messages marked 本人. */
-function theirDiscussion(app: App, userId: string, chatId: string, topicId: string | null, sinceMs: number) {
-  const joined = readerChats(app, userId).get(chatId) ?? 0, wrote = writtenBy(app, userId);
-  return fromStore(app, chatId, topicId, sinceMs, (r) => ({ ...storedSaid(r), ...(r.sender_kind === "app" ? {} : { kind: wrote.is(r) ? "owner" as const : "user" as const }) }))
+async function theirDiscussion(app: App, userId: string, chatId: string, topicId: string | null, sinceMs: number) {
+  const joined = (await readerChats(app, userId)).get(chatId) ?? 0, wrote = await writtenBy(app, userId);
+  return (await fromStore(app, chatId, topicId, sinceMs, (r) => ({ ...storedSaid(r), ...(r.sender_kind === "app" ? {} : { kind: wrote.is(r) ? "owner" as const : "user" as const }) })))
     .filter((m) => m.at >= joined).sort((a, b) => a.at - b.at);
 }
 
@@ -52,9 +52,9 @@ export async function discussion(app: App, e: RuleEvent, opts: { sinceMs?: numbe
   const sinceMs = opts.sinceMs ?? at - 30 * 60_000;
   if (opts.userId) return theirDiscussion(app, opts.userId, e.chat.id, topicId, sinceMs);
   const byId = new Map<string, Said>();
-  for (const m of fromStore(app, e.chat.id, topicId, sinceMs)) byId.set(m.id, m);
+  for (const m of await fromStore(app, e.chat.id, topicId, sinceMs)) byId.set(m.id, m);
   try {
-    const { userId } = hostAccount(app);
+    const { userId } = await hostAccount(app);
     const identity = { userId, loginUserId: userId, decisionUserId: userId };
     const fresh = cliOverride ? await cliOverride(e.chat.id, topicId, sinceMs)
       : await ruleContext("lark")?.discussion(app, identity, e.chat.id, topicId, sinceMs) ?? [];
@@ -101,22 +101,22 @@ export function discussionText(e: RuleEvent, said: Said[], max = 30, timeZone?: 
 export type Followed = { ruleId: string; runId: string; spec: string; chatId: string; topicId: string; until: string };
 const followKey = (chatId: string, topicId: string) => `rule_follow:${chatId}#${topicId}`;
 
-export function followTopic(app: App, f: Omit<Followed, "until">) {
+export async function followTopic(app: App, f: Omit<Followed, "until">) {
   const until = new Date(Date.now() + 24 * 3600_000).toISOString();
-  run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", followKey(f.chatId, f.topicId), JSON.stringify({ ...f, until }));
+  await run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", followKey(f.chatId, f.topicId), JSON.stringify({ ...f, until }));
 }
 
-export function followedTopic(app: App, chatId: string, topicId: string | null | undefined): Followed | null {
+export async function followedTopic(app: App, chatId: string, topicId: string | null | undefined): Promise<Followed | null> {
   if (!topicId) return null;
-  const f = json<Followed | null>(one<{ value: string }>(app.db, "select value from kv where key = ?", followKey(chatId, topicId))?.value, null);
+  const f = json<Followed | null>((await one<{ value: string }>(app.db, "select value from kv where key = ?", followKey(chatId, topicId)))?.value, null);
   if (!f) return null;
   if (f.until < new Date().toISOString()) {
-    unfollowTopic(app, chatId, topicId);
+    await unfollowTopic(app, chatId, topicId);
     return null;
   }
   return f;
 }
 
-export function unfollowTopic(app: App, chatId: string, topicId: string) {
-  run(app.db, "delete from kv where key = ?", followKey(chatId, topicId));
+export async function unfollowTopic(app: App, chatId: string, topicId: string) {
+  await run(app.db, "delete from kv where key = ?", followKey(chatId, topicId));
 }

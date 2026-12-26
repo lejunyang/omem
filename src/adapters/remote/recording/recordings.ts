@@ -50,12 +50,12 @@ const toRecording = (r: Row): Recording => ({
 
 export const recordingDir = (app: App, id: string) => join(app.home, "remote", "recordings", id);
 
-export function createRecording(app: App, r: { id: string; kind: Recording["kind"]; goal: string; target: string; dir: string; conversationId: string | null; userId: string }) {
-  run(app.db, "insert into remote_recordings(id, kind, goal, target, status, dir, conversation_id, user_id, created_at) values (?, ?, ?, ?, 'recording', ?, ?, ?, ?)", r.id, r.kind, r.goal, r.target, r.dir, r.conversationId, r.userId, now());
+export async function createRecording(app: App, r: { id: string; kind: Recording["kind"]; goal: string; target: string; dir: string; conversationId: string | null; userId: string }) {
+  await run(app.db, "insert into remote_recordings(id, kind, goal, target, status, dir, conversation_id, user_id, created_at) values (?, ?, ?, ?, 'recording', ?, ?, ?, ?)", r.id, r.kind, r.goal, r.target, r.dir, r.conversationId, r.userId, now());
   return getRecording(app, r.id);
 }
 
-export function updateRecording(app: App, id: string, p: { status?: Recording["status"]; summary?: Record<string, unknown>; replay?: Record<string, unknown>; finishedAt?: string; conversationId?: string; skill?: string }) {
+export async function updateRecording(app: App, id: string, p: { status?: Recording["status"]; summary?: Record<string, unknown>; replay?: Record<string, unknown>; finishedAt?: string; conversationId?: string; skill?: string }) {
   const sets: string[] = [];
   const args: (string | null)[] = [];
   const set = (col: string, v: string | null) => (sets.push(`${col} = ?`), args.push(v));
@@ -65,23 +65,23 @@ export function updateRecording(app: App, id: string, p: { status?: Recording["s
   if (p.finishedAt) set("finished_at", p.finishedAt);
   if (p.conversationId) set("conversation_id", p.conversationId);
   if (p.skill) set("skill", p.skill);
-  if (sets.length) run(app.db, `update remote_recordings set ${sets.join(", ")} where id = ?`, ...args, id);
+  if (sets.length) await run(app.db, `update remote_recordings set ${sets.join(", ")} where id = ?`, ...args, id);
   return getRecording(app, id);
 }
 
-export function getRecording(app: App, id: string, userId?: string) {
-  const r = one<Row>(app.db, "select * from remote_recordings where id = ?", id);
+export async function getRecording(app: App, id: string, userId?: string) {
+  const r = await one<Row>(app.db, "select * from remote_recordings where id = ?", id);
   if (!r || (userId && r.user_id !== userId)) throw new HttpError(404, `没有录制 ${id}`);
   return toRecording(r);
 }
 
 /** Sessions live in memory: a recording still marked as running when omem starts was cut off by its exit. */
-export function markInterrupted(app: App) {
-  run(app.db, "update remote_recordings set status = 'failed', summary = ?, finished_at = ? where status = 'recording'", JSON.stringify({ error: "omem 退出时录制还没停，录制中断" }), now());
+export async function markInterrupted(app: App) {
+  await run(app.db, "update remote_recordings set status = 'failed', summary = ?, finished_at = ? where status = 'recording'", JSON.stringify({ error: "omem 退出时录制还没停，录制中断" }), now());
 }
 
-export function listRecordings(app: App, userId: string, limit = 30) {
-  return all<Row>(app.db, "select * from remote_recordings where user_id = ? order by created_at desc limit ?", userId, limit).map(toRecording);
+export async function listRecordings(app: App, userId: string, limit = 30) {
+  return (await all<Row>(app.db, "select * from remote_recordings where user_id = ? order by created_at desc limit ?", userId, limit)).map(toRecording);
 }
 
 // ------------------------------------------------------------------------------- reading the files
@@ -168,7 +168,7 @@ function replayLine(s: any, i: number): string {
 
 /** What read_recording shows: the summary, steps, requests, or the walkthrough aad wrote. */
 export async function readRecording(app: App, id: string, userId: string, o: { part?: "summary" | "steps" | "requests" | "replay"; from?: number; limit?: number; filter?: string; bodies?: boolean; noise?: boolean }) {
-  const r = getRecording(app, id, userId);
+  const r = await getRecording(app, id, userId);
   const part = o.part ?? "summary";
   const limit = Math.min(Math.max(o.limit ?? 30, 1), 100);
   const from = Math.max(o.from ?? 1, 1);
@@ -241,7 +241,7 @@ export async function readRecording(app: App, id: string, userId: string, o: { p
 
 /** Source checks use the bounded worker evidence, never scan a recording on the main thread. */
 export async function verifySkillBrowserSteps(app: App, id: string, userId: string, value: unknown) {
-  const r = getRecording(app, id, userId);
+  const r = await getRecording(app, id, userId);
   if (r.kind !== "browser" || r.status === "recording") throw new HttpError(400, "请用已停止的浏览器录制整理步骤");
   const data = validateBrowserSteps(value);
   const evidence = await readRecordingEvidence(r.dir, true);
@@ -374,7 +374,7 @@ function coverageText(evidence: RecordingEvidence) {
  * aad's full walkthrough stay with the recording: they hold every detour the person took.
  */
 export async function skillFilesOf(app: App, id: string, userId: string, keep?: string[]): Promise<Record<string, string>> {
-  const r = getRecording(app, id, userId);
+  const r = await getRecording(app, id, userId);
   if (r.kind !== "browser") return {};
   const evidence = await readRecordingEvidence(r.dir, r.status !== "recording");
   const list = evidence.endpoints;

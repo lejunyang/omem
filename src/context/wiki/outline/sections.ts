@@ -2,6 +2,7 @@
  * 空间的收录提纲（docs/v2/context/wiki-outline.md 第 1 节）：每个栏目一份文件，放在 library/<空间>/sections/，
  * 和 SPACE.md 并列，进 Git。文件说了算，数据库里不另存；人也可以直接改文件。
  */
+import { seqFlatMap } from "../../../core/seq.ts";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import YAML from "yaml";
@@ -63,17 +64,17 @@ export function checkedSection(spaceId: string, s: Section): Section {
 }
 
 /** 一次写几个栏目，只提交一次。 */
-export function writeSections(app: App, spaceId: string, sections: Section[], userId: string, why: string) {
+export async function writeSections(app: App, spaceId: string, sections: Section[], userId: string, why: string) {
   const dir = sectionsDir(app, spaceId), checked = sections.map(s => checkedSection(spaceId, s));
   mkdirSync(dir, { recursive: true });
   for (const s of checked) writeFileSync(join(dir, `${s.id}.md`), serializeSection(s));
-  settle(app, spaceId, userId, why, sections.map(s => s.id));
+  await settle(app, spaceId, userId, why, sections.map(s => s.id));
 }
 
-function settle(app: App, spaceId: string, userId: string, why: string, ids: string[]) {
+async function settle(app: App, spaceId: string, userId: string, why: string, ids: string[]) {
   commitLibrary(app.libraryDir, `${userId}: ${spaceId} 的收录提纲：${why}`);
-  audit(app, userId, "wiki.outline", spaceId, { sections: ids, why });
-  app.emit({ type: "changed", entity: "space", id: spaceId });
+  await audit(app, userId, "wiki.outline", spaceId, { sections: ids, why });
+  await app.emit({ type: "changed", entity: "space", id: spaceId });
 }
 
 // ---- 目录改名 ---------------------------------------------------------------------------------
@@ -95,9 +96,9 @@ function commonFolder(folder: string, moves: Moves) {
  * 移动页面时要跟着改目录的栏目：目录下的页面全部搬到了同一个新目录。`text` 是改好的栏目文件，
  * 由 movePages 和页面一起写、一起提交。`stay` 是这次不动的页面，`renamed` 是整个移动的目录。
  */
-export function sectionsToFollow(app: App, spaceId: string, moves: Moves, stay: Iterable<string>, renamed: string[]) {
+export async function sectionsToFollow(app: App, spaceId: string, moves: Moves, stay: Iterable<string>, renamed: string[]) {
   const staying = [...stay];
-  return listSections(app, spaceId).flatMap(s => {
+  return seqFlatMap(listSections(app, spaceId), async s => {
     // 人手写的文件可能带着首尾的斜杠。
     const from = s.folder.replace(/^\/+|\/+$/g, ""), leaving = moves.filter(m => inside(m.from, from));
     if (!leaving.length || staying.some(slug => inside(slug, from)) || moves.some(m => inside(m.to, from))) return [];
@@ -106,7 +107,7 @@ export function sectionsToFollow(app: App, spaceId: string, moves: Moves, stay: 
     // 一页一页分几次搬的，这是最后一批：前几批（旧路径留作别名）去了别的目录，就是搬散了。
     if (!renamed.some(dir => dir === from || inside(from, dir))) {
       const now = new Map(moves.map(m => [m.from, m.to]));
-      const left = all<{ alias: string; slug: string }>(app.db, "select alias, slug from page_aliases where space_id = ?", spaceId).filter(a => inside(a.alias, from));
+      const left = (await all<{ alias: string; slug: string }>(app.db, "select alias, slug from page_aliases where space_id = ?", spaceId)).filter(a => inside(a.alias, from));
       if (left.some(a => !inside(now.get(a.slug) ?? a.slug, to))) return [];
     }
     const parsed = sectionSchema.safeParse({ ...s, folder: to });
@@ -116,7 +117,7 @@ export function sectionsToFollow(app: App, spaceId: string, moves: Moves, stay: 
 }
 
 /** 新增或改一个栏目：只改给了的字段。 */
-export function saveSection(app: App, spaceId: string, id: string, patch: SectionPatch, userId: string): Section {
+export async function saveSection(app: App, spaceId: string, id: string, patch: SectionPatch, userId: string): Promise<Section> {
   const all = listSections(app, spaceId), before = all.find(s => s.id === id);
   if (!before && all.length >= MAX_SECTIONS) throw new HttpError(409, `一份提纲最多 ${MAX_SECTIONS} 个栏目，先合并或删掉一个再加`);
   const merged = { order: Math.max(0, ...all.map(s => s.order ?? 0)) + 1, ...before, ...patch };
@@ -124,7 +125,7 @@ export function saveSection(app: App, spaceId: string, id: string, patch: Sectio
   if (!parsed.success) throw new HttpError(400, `栏目没有保存：${issuesText(parsed.error)}`);
   const next = checkedSection(spaceId, { ...parsed.data, id: sectionId(id) });
   if (next.sample && next.sample !== before?.sample && !pageExists(app, spaceId, next.sample)) throw new HttpError(400, `样张页面不存在：${next.sample}`);
-  writeSections(app, spaceId, [next], userId, `${before ? "改" : "加"}栏目 ${id}`);
+  await writeSections(app, spaceId, [next], userId, `${before ? "改" : "加"}栏目 ${id}`);
   return next;
 }
 
@@ -135,17 +136,17 @@ function sectionId(id: string) {
 }
 
 /** 删掉的栏目，页面还在原处。文件写坏的栏目也能删。 */
-export function deleteSection(app: App, spaceId: string, id: string, userId: string) {
+export async function deleteSection(app: App, spaceId: string, id: string, userId: string) {
   const file = join(sectionsDir(app, spaceId), `${sectionId(id)}.md`);
   if (!existsSync(file)) throw new HttpError(404, `没有栏目 ${id}`);
   rmSync(file);
-  settle(app, spaceId, userId, `删栏目 ${id}`, [id]);
+  await settle(app, spaceId, userId, `删栏目 ${id}`, [id]);
 }
 
-export function orderSections(app: App, spaceId: string, ids: string[], userId: string) {
+export async function orderSections(app: App, spaceId: string, ids: string[], userId: string) {
   const all = new Map(listSections(app, spaceId).map(s => [s.id, s]));
   if (ids.length !== all.size || new Set(ids).size !== ids.length || ids.some(id => !all.has(id)))
     throw new HttpError(400, `排序要列出现有的全部栏目，各一次：${[...all.keys()].join("、")}`);
-  writeSections(app, spaceId, ids.map((id, i) => ({ ...all.get(id)!, order: i + 1 })), userId, "调整顺序");
+  await writeSections(app, spaceId, ids.map((id, i) => ({ ...all.get(id)!, order: i + 1 })), userId, "调整顺序");
   return listSections(app, spaceId);
 }

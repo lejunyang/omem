@@ -1,3 +1,4 @@
+import { seqFilter } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
 import type { Execution } from "../../../kernel/agent/execution.ts";
 import { loadRole } from "../../../kernel/agent/run/runner.ts";
@@ -52,9 +53,9 @@ export const sessionChecks = (name: string) => name.split("+");
  * same time run on different models, and on another device when the list names its backend. A task-driven
  * delegation keeps each session's model across its stages (`round` null).
  */
-export function sessionExecution(app: App, session: ReviewSession, plan: ReviewPlan, round: number | null, rotate: boolean): Execution | null {
-  if (session.at === null) return round === null ? null : rotatedExecution(app, round, plan.checks.indexOf(session.names[0]), rotate);
-  const list = (app.config.review.rotation ?? []).filter((p) => reviewPickAllowed(app, p));
+export async function sessionExecution(app: App, session: ReviewSession, plan: ReviewPlan, round: number | null, rotate: boolean): Promise<Execution | null> {
+  if (session.at === null) return round === null ? null : await rotatedExecution(app, round, plan.checks.indexOf(session.names[0]), rotate);
+  const list = await seqFilter(app.config.review.rotation ?? [], (p) => reviewPickAllowed(app, p));
   const step = (round === null ? 0 : round - 1) + session.at;
   if (!rotate || !step || !list.length) return null;
   return { ...list[(step - 1) % list.length], source: "auto", reason: session.at ? `同时评审的第 ${session.at + 1} 个会话换一个模型` : `多轮评审换模型：第 ${round} 轮` };

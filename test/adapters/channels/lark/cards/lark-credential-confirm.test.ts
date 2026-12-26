@@ -13,29 +13,29 @@ import { startServer } from "../../../../../src/app/http/server.ts";
 import { createApiToken, createUser, linkIdentity } from "../../../../../src/core/users.ts";
 import { testApp } from "../../../../helpers.ts";
 
-const app = testApp();
+const app = await testApp();
 const openId = "ou_holder";
 const dm = vi.fn(), patch = vi.fn(), ephemeral = vi.fn(), members = vi.fn(), invite = vi.fn(), cli = vi.fn();
 
 let server: Awaited<ReturnType<typeof startServer>>;
 let holderToken: string;
 beforeAll(async () => {
-  createUser(app, { id: "holder", name: "持有人甲" });
-  linkIdentity(app, "holder", "lark", openId);
-  rememberPerson(app, { botOpenId: openId, cliOpenId: "ou_cli_holder", name: "持有人甲" });
+  await createUser(app, { id: "holder", name: "持有人甲" });
+  await linkIdentity(app, "holder", "lark", openId);
+  await rememberPerson(app, { botOpenId: openId, cliOpenId: "ou_cli_holder", name: "持有人甲" });
   server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
-  holderToken = createApiToken(app, "holder");
+  holderToken = await createApiToken(app, "holder");
   registerLarkAsks(app, () => "ou_owner");
   setLarkClient({ im: { message: { create: dm, patch }, chatMembers: { get: members, create: invite } }, request: ephemeral });
   setLarkCliForTests(cli);
 });
 afterAll(async () => { await server.close(); setLarkClient(null); setLarkCliForTests(null); app.db.close(); });
 
-function start(source: string, group: boolean) {
+async function start(source: string, group: boolean) {
   const chatId = "oc_trigger";
-  const thread = createThread(app, { userId: "owner", title: source, key: chatId + "#topic", channel: source === "网页" ? "web" : "lark",
+  const thread = await createThread(app, { userId: "owner", title: source, key: chatId + "#topic", channel: source === "网页" ? "web" : "lark",
     spaceId: "personal", settings: { group } });
-  const run = createRun(app, { userId: "owner", kind: "ask", title: "核对项目", input: { conversationId: thread.id } });
+  const run = await createRun(app, { userId: "owner", kind: "ask", title: "核对项目", input: { conversationId: thread.id } });
   const controller = new AbortController();
   // Joining a chat leaves the request unanswered. Give each independent card scenario its own resource.
   const waiting = confirmCredential(app, run.id, "owner", "holder", "sample:key", `project:${source}`, `sample show 'project ${source}'`, controller.signal);
@@ -57,10 +57,10 @@ it.each([
   patch.mockResolvedValue({ code: 0 });
   members.mockResolvedValue({ data: { items: member ? [{ member_id: openId }] : [], has_more: false } });
   ephemeral.mockResolvedValue({ data: { message_id: ephemeralId } });
-  const { chatId, thread, controller, waiting } = start(source, group);
+  const { chatId, thread, controller, waiting } = await start(source, group);
   try {
-    await vi.waitFor(() => expect(listAsks(app, { userId: "holder", status: "pending" })).toHaveLength(1));
-    const ask = listAsks(app, { userId: "holder", status: "pending" })[0];
+    await vi.waitFor(async () => expect(await listAsks(app, { userId: "holder", status: "pending" })).toHaveLength(1));
+    const ask = (await listAsks(app, { userId: "holder", status: "pending" }))[0];
     expect(ask.question).toContain("所在会话（标题）：" + source);
     expect(ask.options.map(o => o.label)).toEqual(["这一次可以", "这次任务里都可以", "不行"]);
     expect(ask.ui?.actions ?? []).toEqual(group ? [{ text: "进入群聊", action: "credential:join" }] : []);
@@ -68,7 +68,7 @@ it.each([
     expect(String(dm.mock.calls[0][0].data.content).includes("进入群聊")).toBe(group);
     if (member) await vi.waitFor(() => expect(ephemeral).toHaveBeenCalledWith(expect.objectContaining({
       url: "/open-apis/ephemeral/v1/send", data: expect.objectContaining({ chat_id: chatId, open_id: openId }) })));
-    await vi.waitFor(() => expect(one(app.db, "select text from messages where conversation_id=? limit 1", thread.id))
+    await vi.waitFor(async () => expect(await one(app.db, "select text from messages where conversation_id=? limit 1", thread.id))
       .toEqual({ text: "已请 持有人甲 确认，等对方答复。" }));
     if (group) await vi.waitFor(() => expect(members).toHaveBeenCalledTimes(1));
     else expect(members).not.toHaveBeenCalled();
@@ -106,10 +106,10 @@ it.each([
     throw Object.assign(new Error("Request failed with status code 400"), { response: { data: { code: 99991672, msg: "Access denied" } } });
   });
   cli.mockResolvedValue({ data: {} });
-  const { chatId, run, controller, waiting } = start("进群-" + label, true);
+  const { chatId, run, controller, waiting } = await start("进群-" + label, true);
   try {
     await vi.waitFor(() => expect(dm).toHaveBeenCalledTimes(1));
-    const ask = listAsks(app, { userId: "holder", status: "pending" })[0];
+    const ask = (await listAsks(app, { userId: "holder", status: "pending" }))[0];
     expect((await click(privateId, "credential:join", "ou_other")).toast.type).toBe("error");
     expect(invite).not.toHaveBeenCalled();
     const reply = await click(privateId, "credential:join");
@@ -119,20 +119,20 @@ it.each([
     expect(cli).toHaveBeenCalledTimes(+byOwner);
     if (byOwner) {
       expect(cli.mock.calls[0][0]).toEqual(expect.arrayContaining([chatId, JSON.stringify({ id_list: ["ou_cli_holder"] }), "--as", "user"]));
-      expect(one(app.db, "select 1 from notifications where user_id='owner' and body like ?", "%" + ask.id + "%")).toBeTruthy();
+      expect(await one(app.db, "select 1 from notifications where user_id='owner' and body like ?", "%" + ask.id + "%")).toBeTruthy();
     }
-    expect(one(app.db, "select json_extract(detail,'$.by') by_ from audit_events where action='credentials.confirm.join' and json_extract(detail,'$.askId')=?", ask.id))
+    expect(await one(app.db, "select json_extract(detail,'$.by') by_ from audit_events where action='credentials.confirm.join' and json_extract(detail,'$.askId')=?", ask.id))
       .toEqual({ by_: byOwner ? "owner" : "bot" });
-    expect(one(app.db, "select 1 from run_events where run_id=? and data like '%点了进入群聊%'", run.id)).toBeTruthy();
+    expect(await one(app.db, "select 1 from run_events where run_id=? and data like '%点了进入群聊%'", run.id)).toBeTruthy();
     // The question stays open: joining the group is not an answer.
-    expect(listAsks(app, { userId: "holder", status: "pending" }).map(a => a.id)).toContain(ask.id);
+    expect((await listAsks(app, { userId: "holder", status: "pending" })).map(a => a.id)).toContain(ask.id);
   } finally { controller.abort(); await waiting; }
 });
 
 it.each([true, false])("群卡延迟更新只使用回调 token，有 token=%s", async hasToken => {
   vi.clearAllMocks();
   const messageId = "ephemeral-late-" + hasToken;
-  recordInteraction(app, { purpose: "ask", payload: { askId: "sample", ephemeral: true }, messageId, chatId: "oc_trigger",
+  await recordInteraction(app, { purpose: "ask", payload: { askId: "sample", ephemeral: true }, messageId, chatId: "oc_trigger",
     conversationId: null, runId: null, allowed: [openId] });
   // Hold the decision past Feishu's response deadline to exercise the delayed update transport.
   let finish!: () => void;

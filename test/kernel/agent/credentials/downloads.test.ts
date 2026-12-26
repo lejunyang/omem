@@ -24,7 +24,7 @@ vi.mock("node:dns/promises", async importOriginal => ({
   lookup: async () => ({ address: "192.0.2.1", family: 4 }),
 }));
 
-let app: ReturnType<typeof testApp>, server: Awaited<ReturnType<typeof startServer>>, drop: () => void;
+let app: Awaited<ReturnType<typeof testApp>>, server: Awaited<ReturnType<typeof startServer>>, drop: () => void;
 const tokens: string[] = [];
 const upstream = vi.fn();
 const authorize = vi.fn(async ({ userId }: { userId: string }) => "Bearer fixture-" + userId);
@@ -50,26 +50,26 @@ const packages: CredentialDownload = {
   },
   authorization: async ctx => "Basic npm-" + ctx.userId,
 };
-function prepare(userId: string, guestTurn = false) {
-  const runId = createRun(app, { kind: "ask", title: "下载", userId, input: {} }).id;
+async function prepare(userId: string, guestTurn = false) {
+  const runId = (await createRun(app, { kind: "ask", title: "下载", userId, input: {} })).id;
   const profile = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/sh" });
-  const sandbox = localAccount(app, userId, profile.id);
+  const sandbox = await localAccount(app, userId, profile.id);
   const member = { ...profile, ownAccount: sandbox };
-  const prep = prepareRun(app, { actor: { role: "assistant" }, userId, guestTurn, spaceId: personalSpaceId(userId),
+  const prep = await prepareRun(app, { actor: { role: "assistant" }, userId, guestTurn, spaceId: personalSpaceId(userId),
     cwd: "/tmp", runId, profile: member });
   tokens.push(prep.token);
   return { ...prep, sandbox, env: prep.mcp.env!, url: prep.mcp.env!.GOPROXY?.split(",")[0] };
 }
 beforeEach(async () => {
-  app = testApp();
+  app = await testApp();
   app.config.token = "server-login";
   app.config.security.egress.default = "allow";
   server = await startServer(app, { host: "127.0.0.1", port: 0, quiet: true });
-  drop = registerCredential("demo", { id: "modules", name: "示例", provides: { downloads: [modules, packages] }, login: async () => ({ user: "fixture" }) });
+  drop = await registerCredential("demo", { id: "modules", name: "示例", provides: { downloads: [modules, packages] }, login: async () => ({ user: "fixture" }) });
   for (const id of ["first", "second"]) {
-    createUser(app, { id, name: id });
-    ensureAccountHome(app, id);
-    run(app.db, "insert into credential_holds(user_id,kind,state,sharing) values(?,?,'logged-in','{}')", id, "demo:modules");
+    await createUser(app, { id, name: id });
+    await ensureAccountHome(app, id);
+    await run(app.db, "insert into credential_holds(user_id,kind,state,sharing) values(?,?,'logged-in','{}')", id, "demo:modules");
   }
   authorize.mockClear();
   upstream.mockReset().mockReturnValue(200);
@@ -85,7 +85,7 @@ beforeEach(async () => {
   }) as unknown as typeof https.get);
 });
 afterEach(async () => {
-  for (const t of tokens.splice(0)) revokeToolToken(t);
+  for (const t of tokens.splice(0)) await revokeToolToken(t);
   drop();
   vi.restoreAllMocks();
   await server.close();
@@ -94,7 +94,7 @@ afterEach(async () => {
 });
 const mod = "code.example.test/sample/@v/v1.0.0.mod";
 it("一个登录能供给两个下载源，每个票据只访问自己的源和路径", async () => {
-  const { env, url } = prepare("first");
+  const { env, url } = await prepare("first");
   const registry = env.NPM_CONFIG_REGISTRY;
   expect(registry).not.toEqual(url);
   const response = await fetch(registry + "sample");
@@ -113,7 +113,7 @@ it("一个登录能供给两个下载源，每个票据只访问自己的源和�
 });
 
 it("索引不能为未批准的路径签发链接，超出大小限制时不执行插件回调", async () => {
-  const { env } = prepare("first");
+  const { env } = await prepare("first");
   const registry = env.NPM_CONFIG_REGISTRY;
   for (const body of [JSON.stringify({ versions: { "1.0.0": { dist: { tarball: "https://registry.example.test/admin" } } } }),
     "x".repeat(8 * 1024 ** 2 + 1)]) {
@@ -130,15 +130,15 @@ it("索引不能为未批准的路径签发链接，超出大小限制时不执�
 });
 
 it("不同凭据的索引各自验证登录，保留索引类型，禁止浏览器执行页面和写 Cookie", async () => {
-  const remove = registerCredential("demo", { id: "index", name: "索引", login: async () => ({ user: "test" }),
+  const remove = await registerCredential("demo", { id: "index", name: "索引", login: async () => ({ user: "test" }),
     provides: { downloads: [{ origin: "https://index.example.test", env: { PIP_INDEX_URL: "{url}simple/" },
       accepts: path => path === "simple/sample/", authorization: async ctx => "Bearer index-" + ctx.userId }] } });
   try {
-    const { env } = prepare("first");
+    const { env } = await prepare("first");
     expect(env.PIP_INDEX_URL).toMatch(/\/simple\/$/);
     const address = env.PIP_INDEX_URL + "sample/";
     expect((await fetch(address)).status).toBe(401);
-    run(app.db, "insert into credential_holds(user_id,kind,state,sharing) values(?,?,'logged-in','{}')", "first", "demo:index");
+    await run(app.db, "insert into credential_holds(user_id,kind,state,sharing) values(?,?,'logged-in','{}')", "first", "demo:index");
     const res = await fetch(address);
     expect(res.headers.get("content-type")).toContain("text/html");
     expect(res.headers.get("content-security-policy")).toContain("sandbox");
@@ -151,22 +151,22 @@ it("不同凭据的索引各自验证登录，保留索引类型，禁止浏览�
   } finally { remove(); }
 });
 
-it("登记时拒绝变量冲突、任意环境注入和带路径或凭据的源", () => {
+it("登记时拒绝变量冲突、任意环境注入和带路径或凭据的源", async () => {
   const add = (...downloads: CredentialDownload[]) => registerCredential("other", {
     id: "extra", name: "示例", login: async () => ({ user: "test" }), provides: { downloads },
   });
   const index = { ...packages, env: { PIP_INDEX_URL: "{url}simple/" } };
-  expect(() => add(packages)).toThrow(/重复/);
-  expect(() => add(index, index)).toThrow(/重复/);
+  await expect(() => add(packages)).rejects.toThrow(/重复/);
+  await expect(() => add(index, index)).rejects.toThrow(/重复/);
   for (const origin of ["http://test.invalid", "https://example.test/path", "https://x@y.test", "bad"])
-    expect(() => add({ ...index, origin })).toThrow();
+    await expect(() => add({ ...index, origin })).rejects.toThrow();
   for (const key of ["PATH", "NODE_OPTIONS", "OMEM_TOKEN", "HTTP_PROXY", "GOAUTH"])
-    expect(() => add({ ...index, env: { ...index.env, [key]: "unsafe" } })).toThrow();
+    await expect(() => add({ ...index, env: { ...index.env, [key]: "unsafe" } })).rejects.toThrow();
 });
 
 it("按发起人下载，访客没有入口，撤销运行或注销登录后旧地址失效", async () => {
-  const a = prepare("first"), b = prepare("second");
-  expect(prepare("first", true).url).toBeUndefined();
+  const a = await prepare("first"), b = await prepare("second");
+  expect((await prepare("first", true)).url).toBeUndefined();
   expect(a.env.GOPROXY).not.toContain(a.token);
   expect(a.env.GONOPROXY).toBe("direct.example.test");
   expect(a.env.GOSUMDB).toBe("sum.golang.org");
@@ -177,15 +177,15 @@ it("按发起人下载，访客没有入口，撤销运行或注销登录后旧�
     expect(await res.text()).toContain("module code.example.test/sample");
     expect(upstream).toHaveBeenLastCalledWith("https://proxy.example.test/" + mod, { authorization: "Bearer fixture-" + id });
   }
-  revokeToolToken(a.token);
+  await revokeToolToken(a.token);
   expect((await fetch(a.url + mod)).status).toBe(403);
-  run(app.db, "update credential_holds set state='expired' where user_id='second'");
+  await run(app.db, "update credential_holds set state='expired' where user_id='second'");
   expect((await fetch(b.url + mod)).status).toBe(401);
   expect(upstream).toHaveBeenCalledTimes(2);
   expect((await fetch(b.url + "sumdb/sum.golang.org/supported")).status).toBe(401);
 });
 it("只收本轮模块请求，拒绝转发和路径穿越，不把上游错误或登录内容交给 Agent", async () => {
-  const a = prepare("first");
+  const a = await prepare("first");
   trackCommandTurns(a.token);
   expect((await fetch(a.url + mod)).status).toBe(403);
   const end = beginCommandTurn(a.token);
@@ -208,7 +208,7 @@ it("只收本轮模块请求，拒绝转发和路径穿越，不把上游错误�
 });
 
 it("拒绝出网时不取凭据，插件在取凭据时被停用则不发请求", async () => {
-  const a = prepare("first");
+  const a = await prepare("first");
   app.config.security.operationRules = [{ id: "deny", enabled: true, revision: 1, action: "deny", match: { kind: "http", host: "proxy.example.test" } }];
   expect((await fetch(a.url + mod)).status).toBe(403);
   expect(authorize).not.toHaveBeenCalled();
@@ -219,7 +219,7 @@ it("拒绝出网时不取凭据，插件在取凭据时被停用则不发请求"
 });
 
 it("撤销令牌会中断正在传输的压缩包", async () => {
-  const a = prepare("first");
+  const a = await prepare("first");
   const stream = Object.assign(new PassThrough(), { statusCode: 200 });
   vi.mocked(https.get).mockImplementationOnce(((_url: URL, opts: https.RequestOptions) => {
     const request = new EventEmitter();
@@ -229,14 +229,14 @@ it("撤销令牌会中断正在传输的压缩包", async () => {
   }) as unknown as typeof https.get);
   const res = await fetch(a.url + mod.replace(".mod", ".zip"));
   expect(res.status).toBe(200);
-  revokeToolToken(a.token);
+  await revokeToolToken(a.token);
   expect(stream.destroyed).toBe(true);
   await expect(res.arrayBuffer()).rejects.toThrow();
 });
 
 it.skipIf(!sandboxSupport().ok)("成员沙箱的 Go 缓存可写且 Git 执行器看得到，另一成员看不到", async () => {
-  const a = prepare("first"), b = prepare("second");
-  const scope = toolContextForToken(app, a.token)!.commandSandbox!;
+  const a = await prepare("first"), b = await prepare("second");
+  const scope = (await toolContextForToken(app, a.token))!.commandSandbox!;
   const script = `mkdir -p "$GOMODCACHE/cache/vcs/repo" "$GOCACHE"
     if command -v go >/dev/null; then go list -m code.example.test/sample@v1.0.0; echo ran-go; fi`;
   const child = launch("/bin/sh", ["-ec", script], { cwd: "/tmp", env: a.env, workspace: a.workspace, sandbox: a.sandbox });

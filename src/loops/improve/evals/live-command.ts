@@ -1,3 +1,4 @@
+import { dbAfter } from "../../../core/db.ts";
 import { isAbsolute, win32 } from "node:path";
 import { commandGate } from "../../../kernel/agent/commands/command-gate.ts";
 import { evaluationExecution } from "../../../kernel/agent/credentials/credential-execution.ts";
@@ -28,7 +29,7 @@ export class LiveCommandCache {
     if (prior) return prior;
     if (this.signal.aborted || this.entries.size >= MAX_CALLS || this.bytes >= MAX_BYTES || this.pending >= MAX_PENDING) return null;
     this.pending++;
-    const result = Promise.resolve().then(execute).then(value => {
+    const result = Promise.resolve().then(() => dbAfter(() => execute())).then(value => {
       if (value) this.bytes += Buffer.byteLength(JSON.stringify(value));
       return value;
     }).catch(() => null).finally(() => this.pending--);
@@ -47,11 +48,11 @@ function localArgs(args: string[]) {
   });
 }
 
-export async function liveCommand(ctx: ToolContext, call: { command: string; args: string[]; cwd: string }, active: () => boolean, onQuery: () => void) {
+export async function liveCommand(ctx: ToolContext, call: { command: string; args: string[]; cwd: string }, active: () => boolean | Promise<boolean>, onQuery: () => void) {
   const { app, view, runId } = ctx;
   const replay = view?.commandReplay;
   if (!replay || !view.tape || !view.asOf || !runId || ctx.userId !== OWNER || ctx.actor !== "agent" || !localArgs(call.args)) return null;
-  if (!active() || replay.live.signal.aborted) return null;
+  if (!await active() || replay.live.signal.aborted) return null;
   const entry = credentialCommand(call.command, call.args);
   if (!entry?.command.replay?.live?.length) return null;
   const { command, method } = entry;
@@ -67,17 +68,17 @@ export async function liveCommand(ctx: ToolContext, call: { command: string; arg
   onQuery();
   const rules = app.config.security.operationRules, legacy = app.config.security.commandRules;
   const eligible = () => !method.signal.aborted && rules === app.config.security.operationRules && legacy === app.config.security.commandRules;
-  if ((await commandGate(app, ctx, { ...call, command: command.name }, undefined, true)).decision !== "allow" || !eligible() || !active()) return null;
+  if ((await commandGate(app, ctx, { ...call, command: command.name }, undefined, true)).decision !== "allow" || !eligible() || !await active()) return null;
   const key = JSON.stringify([method.kind, command.name, call.args]);
   const result = await replay.live.get(key, async () => {
     const at = now();
     const execution = await evaluationExecution({ ...ctx, runId }, entry, call.args, eligible, replay.live.signal);
     return execution && { at, execution };
   });
-  if (!result || !eligible() || !active()) return null;
-  noteOperationFactHit(app, runId, operation);
+  if (!result || !eligible() || !await active()) return null;
+  await noteOperationFactHit(app, runId, operation);
   const used: TapeLiveCall = { name: command.name, args: call.args, at: result.at, code: result.execution.code };
   view.tape.live.push(used);
-  addRunEvent(app, runId, "status", { text: `实时查询：${command.name}（可能包含提问之后的数据）`, liveCommand: { name: used.name, at: used.at, code: used.code } });
+  await addRunEvent(app, runId, "status", { text: `实时查询：${command.name}（可能包含提问之后的数据）`, liveCommand: { name: used.name, at: used.at, code: used.code } });
   return result.execution;
 }

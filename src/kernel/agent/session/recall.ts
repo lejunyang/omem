@@ -1,3 +1,4 @@
+import { dbLater, dbTurn } from "../../../core/db.ts";
 import type { App } from "../../../core/app.ts";
 import { ABOUT_CHARS, type LessonSet } from "../run/lessons.ts";
 import type { PreparedRun, RoleRunInput } from "../run/runner.ts";
@@ -24,7 +25,7 @@ export async function skillsForTurn(app: App, runId: string, threadId: string, p
   const seen = (continuing && skillSeen.get(threadId)) || new Set<string>(prep.skillSuggest.told);
   skillSeen.set(threadId, seen);
   try {
-    const hits = await suggestSkills(app, { text, sourceSpace: prep.skillSuggest.sourceSpace, exclude: seen, outside: prep.skillSuggest.outside, trace: (t) => addRunEvent(app, runId, "skills", { about: "turn", ...t }) });
+    const hits = await suggestSkills(app, { text, sourceSpace: prep.skillSuggest.sourceSpace, exclude: seen, outside: prep.skillSuggest.outside, trace: (t) => dbLater(() => addRunEvent(app, runId, "skills", { about: "turn", ...t })) });
     for (const h of hits) seen.add(h.name);
     return hits;
   } catch (e) {
@@ -42,10 +43,10 @@ export async function skillsForTurn(app: App, runId: string, threadId: string, p
 export async function recallForTurn(app: App, runId: string, threadId: string, prep: PreparedRun,
   turn: { said: string; continuing: boolean; thread: Thread; messages: ThreadMessage[]; context: TurnContext; focus?: string }) {
   const { said, continuing } = turn;
-  const about = !said.trim() ? ABOUT_NOTHING : aboutTurn(vectorsKeptToSpaces(app) ? { text: said } : turnWords(app, turn.thread, turn.messages, turn.context, runUser(app, runId)));
+  const about = !said.trim() ? ABOUT_NOTHING : aboutTurn(vectorsKeptToSpaces(app) ? { text: said } : await turnWords(app, turn.thread, turn.messages, turn.context, await runUser(app, runId)));
   const told = [turn.focus, ...turn.messages.map((m) => m.text + JSON.stringify(m.meta))].join("\n");
   const [hits, skillHits, leads] = await Promise.all([
-    passiveForTurn(app, runId, threadId, prep, about.about, continuing),
+    dbTurn(() => passiveForTurn(app, runId, threadId, prep, about.about, continuing)),
     skillsForTurn(app, runId, threadId, prep, said, continuing),
     leadsForTurn(app, runId, threadId, prep, { ...about, told, continuing }),
   ]);
@@ -66,15 +67,15 @@ export async function recallForTask(app: App, input: Pick<RoleRunInput, "runId" 
   const recall = base.recall, runId = input.runId && !input.shadow ? input.runId : null;
   if (!recall || input.replay || recallPurpose(input.spec?.name ?? input.role) !== "answer") return { hits: [], leads: [] as TurnLead[] };
   const by = { runId, profile: base.profile.id, spec: recall.agent ?? undefined };
-  if (runId) recordRecalls(app, told.ids, { ...by, via: "lesson" });
-  const near = passiveRecall(app, { text: input.task.slice(0, ABOUT_CHARS), sourceSpaces: [recall.sourceSpace], spaces: recall.spaces, userId: recall.userId, spec: recall.own, home: recall.sourceSpace, exclude: new Set(told.ids), trace: runId ? (t) => noteRecallGate(app, runId, "task", t) : undefined })
+  if (runId) await recordRecalls(app, told.ids, { ...by, via: "lesson" });
+  const near = passiveRecall(app, { text: input.task.slice(0, ABOUT_CHARS), sourceSpaces: [recall.sourceSpace], spaces: recall.spaces, userId: recall.userId, spec: recall.own, home: recall.sourceSpace, exclude: new Set(told.ids), trace: runId ? (t) => dbLater(() => noteRecallGate(app, runId, "task", t)) : undefined })
     .catch((e) => {
       console.warn("[omem] 给任务带上相关记忆失败：", (e as Error).message);
       return [];
     });
   const task = LEAD_TASKS.has(run.kind ?? "") && typeof run.input.task === "string" && input.task.includes(run.input.task) ? run.input.task : "";
   const [hits, leads] = await Promise.all([near, leadsForTask(app, runId, base, { ...aboutTask(task, setOff(run.kind, run.input)), told: input.task, continuing: !!input.resumeSessionId })]);
-  if (runId) recordRecalls(app, hits.map((h) => h.memory.id), { ...by, via: "passive" });
+  if (runId) await recordRecalls(app, hits.map((h) => h.memory.id), { ...by, via: "passive" });
   return { hits, leads };
 }
 
@@ -86,9 +87,9 @@ export async function passiveForTurn(app: App, runId: string, threadId: string, 
   const seen = (continuing && passiveSeen.get(threadId)) || new Set<string>(prep.lessonIds);
   passiveSeen.set(threadId, seen);
   try {
-    const hits = await passiveRecall(app, { text, sourceSpaces: [prep.recall.sourceSpace], spaces: prep.recall.spaces, userId: prep.recall.userId, spec: prep.recall.own, home: prep.recall.sourceSpace, exclude: seen, trace: (t) => noteRecallGate(app, runId, "turn", t) });
+    const hits = await passiveRecall(app, { text, sourceSpaces: [prep.recall.sourceSpace], spaces: prep.recall.spaces, userId: prep.recall.userId, spec: prep.recall.own, home: prep.recall.sourceSpace, exclude: seen, trace: (t) => dbLater(() => noteRecallGate(app, runId, "turn", t)) });
     for (const h of hits) seen.add(h.memory.id);
-    recordRecalls(app, hits.map((h) => h.memory.id), { runId, profile: prep.profile.id, spec: prep.recall.agent ?? undefined, via: "passive" });
+    await recordRecalls(app, hits.map((h) => h.memory.id), { runId, profile: prep.profile.id, spec: prep.recall.agent ?? undefined, via: "passive" });
     return hits;
   } catch (e) {
     console.warn("[omem] 自动带上相关记忆失败：", (e as Error).message);
@@ -97,11 +98,11 @@ export async function passiveForTurn(app: App, runId: string, threadId: string, 
 }
 
 /** This turn's memories as the registered memory.passive injection gets them: citations read as they are now, when the message is written. */
-export function turnHits(app: App, hits: Awaited<ReturnType<typeof passiveForTurn>>) {
+export async function turnHits(app: App, hits: Awaited<ReturnType<typeof passiveForTurn>>) {
   return citedHits(app, hits);
 }
 
 /** The old wording of the two turn sections; sessions now take them from the registered injections (context-inputs.ts turnRecalled), the injection tests compare against this. */
-export function recalledForTurn(app: App, hits: Awaited<ReturnType<typeof passiveForTurn>>, skillHits: Awaited<ReturnType<typeof skillsForTurn>>, withTools: boolean, tools: ReadonlySet<string>) {
-  return [passiveBlock(hits, "这条消息", withTools, app), withTools && tools.has("read_skill") ? skillBlock(skillHits) : ""].filter(Boolean).join("\n\n");
+export async function recalledForTurn(app: App, hits: Awaited<ReturnType<typeof passiveForTurn>>, skillHits: Awaited<ReturnType<typeof skillsForTurn>>, withTools: boolean, tools: ReadonlySet<string>) {
+  return [await passiveBlock(hits, "这条消息", withTools, app), withTools && tools.has("read_skill") ? skillBlock(skillHits) : ""].filter(Boolean).join("\n\n");
 }

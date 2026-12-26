@@ -1,3 +1,4 @@
+import { seqFilter } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run, withinTx } from "../../core/db.ts";
 import { defineMetric, getMetric } from "./metrics.ts";
@@ -88,40 +89,40 @@ function localDay(tz: string, at = new Date()) {
 
 const KEY = "omem_usage_snapshot_day";
 
-function takeDay(app: App, def: Def, day: string, tz: string, at: string) {
+async function takeDay(app: App, def: Def, day: string, tz: string, at: string) {
   const from = dayStart(tz, day).toISOString();
   const to = new Date(dayStart(tz, day).getTime() + 86400_000).toISOString();
-  for (const r of all<Record<string, string | number>>(app.db, def.sql, from, to)) {
+  for (const r of await all<Record<string, string | number>>(app.db, def.sql, from, to)) {
     const dims = Object.fromEntries(def.dims.map((k) => [k, String(r[k] ?? "")]).filter(([, v]) => v !== ""));
     const key = JSON.stringify(Object.fromEntries(Object.entries(dims).sort(([a], [b]) => a.localeCompare(b))));
-    run(app.db, "insert into metric_points(metric_id,at,value,dims,note,run_id,created_at) values(?,?,?,?,null,null,?) on conflict(metric_id,at,dims) do update set value=excluded.value, created_at=excluded.created_at", def.id, day, Number(r.value) || 0, key, at);
+    await run(app.db, "insert into metric_points(metric_id,at,value,dims,note,run_id,created_at) values(?,?,?,?,null,null,?) on conflict(metric_id,at,dims) do update set value=excluded.value, created_at=excluded.created_at", def.id, day, Number(r.value) || 0, key, at);
   }
 }
 
 /** Refresh only token snapshots affected by an explicit backfill. If raw runs
  * have aged out, do not replace the longer-lived history with a partial day. */
-export function refreshTokenDays(app: App, created: Set<string>) {
+export async function refreshTokenDays(app: App, created: Set<string>) {
   const tz = app.config.timezone || "Asia/Shanghai";
   const at = new Date().toISOString();
   // A day at a time: counting them all would hold the write lock over every day.
-  for (const day of new Set([...created].map(t => localDay(tz, new Date(t))))) withinTx(app.db, () => {
-    const before = one<{ n: number }>(app.db, "select sum(value) n from metric_points where metric_id='omem.token_runs' and at=?", day);
+  for (const day of new Set([...created].map(t => localDay(tz, new Date(t))))) await withinTx(app.db, async () => {
+    const before = await one<{ n: number }>(app.db, "select sum(value) n from metric_points where metric_id='omem.token_runs' and at=?", day);
     if (!before?.n) return;
     const from = dayStart(tz, day);
-    const current = one<{ n: number }>(app.db, "select count(*) n from runs where created_at>=? and created_at<? and (ai is not null or profile_id is not null)", from.toISOString(), new Date(+from + 86400_000).toISOString());
+    const current = await one<{ n: number }>(app.db, "select count(*) n from runs where created_at>=? and created_at<? and (ai is not null or profile_id is not null)", from.toISOString(), new Date(+from + 86400_000).toISOString());
     if (!current || current.n < before.n) return;
     for (const def of DEFS.filter(d => d.id.startsWith("omem.token"))) {
-      run(app.db, "delete from metric_points where metric_id=? and at=?", def.id, day);
-      takeDay(app, def, day, tz, at);
+      await run(app.db, "delete from metric_points where metric_id=? and at=?", def.id, day);
+      await takeDay(app, def, day, tz, at);
     }
   });
 }
 
 /** Take the days not yet taken, up to yesterday (at most `maxDays` back). Returns the days taken. */
-export function snapshotOmemUsage(app: App, opts: { now?: Date; maxDays?: number } = {}) {
+export async function snapshotOmemUsage(app: App, opts: { now?: Date; maxDays?: number } = {}) {
   const tz = app.config.timezone || "Asia/Shanghai";
   const today = localDay(tz, opts.now);
-  const last = one<{ value: string }>(app.db, "select value from kv where key = ?", KEY)?.value;
+  const last = (await one<{ value: string }>(app.db, "select value from kv where key = ?", KEY))?.value;
   const days: string[] = [], before: string[] = [];
   for (let i = opts.maxDays ?? 30; i >= 1; i--) {
     const d = localDay(tz, new Date(dayStart(tz, today).getTime() - i * 86400_000 + 12 * 3600_000));
@@ -129,12 +130,12 @@ export function snapshotOmemUsage(app: App, opts: { now?: Date; maxDays?: number
   }
   if (!days.length) return [];
   // A metric added since the last snapshot (the token ones) starts with the days already taken, as far back as the others look.
-  const fresh = DEFS.filter((def) => !getMetric(app, def.id));
-  for (const def of fresh) defineMetric(app, { id: def.id, name: def.name, description: def.description, unit: def.unit, source: "omem", query: "omem 每天自己统计（宿主写入，不用取数）", schedule: "none", why: "omem 自己每天做了多少、做得怎么样，原始记录过期以后也能回看" }, { by: "omem" });
+  const fresh = await seqFilter(DEFS, async (def) => !await getMetric(app, def.id));
+  for (const def of fresh) await defineMetric(app, { id: def.id, name: def.name, description: def.description, unit: def.unit, source: "omem", query: "omem 每天自己统计（宿主写入，不用取数）", schedule: "none", why: "omem 自己每天做了多少、做得怎么样，原始记录过期以后也能回看" }, { by: "omem" });
   const at = new Date().toISOString();
   const take = (def: Def, day: string) => takeDay(app, def, day, tz, at);
-  for (const day of days) for (const def of DEFS) take(def, day);
-  if (last) for (const def of fresh) for (const day of before) take(def, day);
+  for (const day of days) for (const def of DEFS) await take(def, day);
+  if (last) for (const def of fresh) for (const day of before) await take(def, day);
   // Days already taken whose counts still move (a reply's label is read again a day or three later):
   // their points are dropped and counted afresh, so a combination that went to zero does not linger.
   if (last)
@@ -142,11 +143,11 @@ export function snapshotOmemUsage(app: App, opts: { now?: Date; maxDays?: number
       for (let i = 1; i <= def.retake!; i++) {
         const d = localDay(tz, new Date(dayStart(tz, days[0]).getTime() - i * 86400_000 + 12 * 3600_000));
         if (d > last) continue;
-        run(app.db, "delete from metric_points where metric_id = ? and at = ?", def.id, d);
-        take(def, d);
+        await run(app.db, "delete from metric_points where metric_id = ? and at = ?", def.id, d);
+        await take(def, d);
       }
     }
-  for (const def of DEFS) run(app.db, "update metrics set last_at = ? where id = ?", at, def.id);
-  run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", KEY, days.at(-1)!);
+  for (const def of DEFS) await run(app.db, "update metrics set last_at = ? where id = ?", at, def.id);
+  await run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", KEY, days.at(-1)!);
   return days;
 }

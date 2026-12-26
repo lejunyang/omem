@@ -1,3 +1,4 @@
+import { seqEvery, seqFilter } from "../../../core/seq.ts";
 import { randomUUID } from "node:crypto";
 import type { App } from "../../../core/app.ts";
 import { activeUser, listUsers, nameForOthers } from "../../../core/users.ts";
@@ -20,15 +21,15 @@ import { commandPolicy } from "./policy.ts";
 import { contextOf, createPreAsk, cwdKey, latestPre, markPre, usePreCommand, waitDecision,
   type CommandOp, type Decision, type GateContext, type PreRequest } from "./requests.ts";
 
-type Guest = ReturnType<typeof guestRun>;
+type Guest = Awaited<ReturnType<typeof guestRun>>;
 type Command = Extract<Operation, { kind: "command" }>;
 const unavailable = "访客模式下这条命令不可用";
 const queriesOnly = "这份访客档案只放行查询，这条命令是写操作，或判不出是不是只读";
 const waiting = "这次没有执行，请告诉访客要等有权限的同事处理。";
 
-function guestRun(app: App, who: OperationWho) {
+async function guestRun(app: App, who: OperationWho) {
   const runId = who.runId!, guestSpec = who.guestSpec!;
-  const { chatId, senderId, senderName, bot, trial } = getRun(app, runId).input as {
+  const { chatId, senderId, senderName, bot, trial } = (await getRun(app, runId)).input as {
     chatId: string; senderId: string; senderName: string; bot?: string; trial?: unknown;
   };
   const { guest } = requireGuestSpec(app, guestSpec);
@@ -36,12 +37,12 @@ function guestRun(app: App, who: OperationWho) {
   return { app, who, runId, guestSpec, chatId, senderId, senderName, bot: bot ?? null, guest, trial: !!trial, chain: "guest-spec:" + runId };
 }
 
-function result(g: Guest, op: Command, decision: "allow" | "deny", reason: string, holder?: string, askId?: string): Decision {
+async function result(g: Guest, op: Command, decision: "allow" | "deny", reason: string, holder?: string, askId?: string): Promise<Decision> {
   const { app, runId, guestSpec, chatId, senderId, senderName } = g;
   const command = op.executable;
   const detail = { runId, guestSpec, chatId, senderId, asker: senderName, command, argsHash: digest(op.argv ?? []), decision, reason, holder, askId };
-  audit(app, holder ?? g.who.member, "credentials.command", credentialCommand(command, op.argv)?.method.kind ?? command, detail);
-  addRunEvent(app, runId, "status", { ...detail, text: `访客档案 ${guestSpec} ${decision === "allow" ? "放行" : "拒绝"} ${command}，${reason}` });
+  await audit(app, holder ?? g.who.member, "credentials.command", credentialCommand(command, op.argv)?.method.kind ?? command, detail);
+  await addRunEvent(app, runId, "status", { ...detail, text: `访客档案 ${guestSpec} ${decision === "allow" ? "放行" : "拒绝"} ${command}，${reason}` });
   if (decision === "deny") return { decision, message: reason };
   if (holder === g.who.member) return { decision };
   return askId ? { decision, holder } : { decision, holder, guestLoan: reason };
@@ -73,7 +74,7 @@ type ReviewedPermission = "granted" | "denied" | "unknown";
 const notVerified = "没有确认该登录对这个查询目标的读取权限，没有替访客执行";
 async function readPermission(g: Guest, checked: Reviewed, holder: string): Promise<ReviewedPermission> {
   if (!checked.description?.dynamic) return "granted";
-  if (!availableLogin(g.app, holder, checked.kind)) return "unknown";
+  if (!await availableLogin(g.app, holder, checked.kind)) return "unknown";
   return dynamicReadPermission(g.app, checked.entry, checked.description, {
     requester: g.who.member, holder, runId: g.runId, args: checked.op.argv,
   });
@@ -83,19 +84,19 @@ async function readPermission(g: Guest, checked: Reviewed, holder: string): Prom
 async function openCard(g: Guest, calls: (Reviewed & { cwd: string | null })[], request?: Request) {
   const { app, guestSpec, runId, chatId, who } = g;
   const channel = commandApprovals()!;
-  const hasLogins = (id: string) => calls.every(c => availableLogin(app, id, c.kind) &&
-    (!c.description?.dynamic || !c.description.resource || knownAccess(app, c.kind, c.description.resource, id, true)?.allowed !== 0));
+  const hasLogins = (id: string) => seqEvery(calls, async c => await availableLogin(app, id, c.kind) &&
+    (!c.description?.dynamic || !c.description.resource || (await knownAccess(app, c.kind, c.description.resource, id, true))?.allowed !== 0));
   const group = g.guest.approver === "members";
   const bot = group ? g.bot : null;
   const people: PreRequest["approvers"] = [];
-  if (hasLogins(who.member)) {
+  if (await hasLogins(who.member)) {
     const open = approvalOwnerId(app);
-    const ids = bot && bot !== "main" ? channel.approverIds(app, who.member, "本人", bot)
+    const ids = bot && bot !== "main" ? await channel.approverIds(app, who.member, "本人", bot)
       : { lark: open ?? "", larkIds: open ? [open] : [] };
-    people.push({ userId: who.member, name: nameForOthers(app, who.member), ...ids });
+    people.push({ userId: who.member, name: await nameForOthers(app, who.member), ...ids });
   }
   if (group) {
-    const members = listUsers(app).filter(u => u.id !== who.member && u.kind === "person" && activeUser(u) && hasLogins(u.id));
+    const members = await seqFilter(await listUsers(app), async u => u.id !== who.member && u.kind === "person" && activeUser(u) && await hasLogins(u.id));
     people.push(...await channel.guestApprovers(app, chatId, bot, members.map(u => u.id)));
   }
   if (!people.length) return;
@@ -113,28 +114,28 @@ async function openCard(g: Guest, calls: (Reviewed & { cwd: string | null })[], 
     pre: { guestSpec, approvers: people, chatId, bot, commands, title: request?.title ?? "访客命令审批",
       summary: `访客档案 ${guestSpec} 替${g.senderName}申请运行命令。批准后用批准人的登录执行。${calls.some(c => c.description?.dynamic) ? "查询权限未得到充分核验，请确认仅本次使用你的登录。" : ""}\n${request?.summary ?? ""}`.trim() },
   };
-  const ask = createPreAsk(app, runId, who.member, context);
+  const ask = await createPreAsk(app, runId, who.member, context);
   if (group) await channel.sendPre(app, { askId: ask.id, context, runId, chatId, target: request?.target ?? { chatId }, bot,
     mentions: [], allowed: [...new Set(people.flatMap(p => p.larkIds))] });
   else await channel.send(app, ask.id, context, runId);
-  addRunEvent(app, runId, "status", { text: `访客档案 ${guestSpec} 申请运行 ${commands.map(c => c.command).join("、")}，等${names}批准`, askId: ask.id });
+  await addRunEvent(app, runId, "status", { text: `访客档案 ${guestSpec} 申请运行 ${commands.map(c => c.command).join("、")}，等${names}批准`, askId: ask.id });
   return { id: ask.id, index: 0 };
 }
 
 export async function requestGuestApproval(ctx: ToolContext, who: OperationWho, request: Request) {
-  const g = guestRun(ctx.app, who);
+  const g = await guestRun(ctx.app, who);
   const needed: (Reviewed & { cwd: string | null })[] = [];
   for (const call of request.calls) {
     const cwd = call.cwd ? cwdKey(call.cwd) : null;
     const op: CommandOp = { kind: "command", executable: call.command, argv: call.args, cwd: cwd ?? "." };
     const checked = await review(g, op);
     if (checked.denied !== undefined) {
-      result(g, op, "deny", checked.denied);
+      await result(g, op, "deny", checked.denied);
       throw new HttpError(403, checked.denied);
     }
     if (checked.read && !checked.description?.dynamic) continue;
     if (checked.description?.dynamic) {
-      const holder = selectReadLogin(g.app, who.member, checked.kind) ?? who.member;
+      const holder = await selectReadLogin(g.app, who.member, checked.kind) ?? who.member;
       const permission = await readPermission(g, checked, holder);
       if (permission === "denied") throw new HttpError(403, notVerified);
       if (permission === "granted" && checked.read) continue;
@@ -147,7 +148,7 @@ export async function requestGuestApproval(ctx: ToolContext, who: OperationWho, 
   if (!needed.length) return "这些只读命令不需要审批，直接执行即可。";
   const card = await openCard(g, needed, request);
   if (!card) {
-    for (const c of needed) result(g, c.op, "deny", waiting);
+    for (const c of needed) await result(g, c.op, "deny", waiting);
     throw new HttpError(403, waiting);
   }
   return "已发出审批卡片。请在本轮原样运行卡上的命令，宿主等待批准后用批准人的登录执行，每条只放行一次。";
@@ -155,7 +156,7 @@ export async function requestGuestApproval(ctx: ToolContext, who: OperationWho, 
 
 export async function gateGuestCommand(ctx: ToolContext, who: OperationWho, op: Command,
   req: { stage?: "before-wrapper" | "wrapper"; holderExecution?: boolean; noApproval?: boolean }): Promise<Decision> {
-  const { app } = ctx, g = guestRun(app, who);
+  const { app } = ctx, g = await guestRun(app, who);
   // An ACP request for a direct executable skips the wrapper that supplies the approved login.
   if (!req.stage) return result(g, op, "deny", unavailable);
   const checked = await review(g, op);
@@ -163,32 +164,32 @@ export async function gateGuestCommand(ctx: ToolContext, who: OperationWho, op: 
   const before = req.stage === "before-wrapper";
   if (checked.read) {
     if (before) return { decision: "allow" };
-    noteOperationFactHit(app, g.runId, checked.description);
+    await noteOperationFactHit(app, g.runId, checked.description);
     const holder = req.holderExecution && checked.description?.lendable !== false
-      ? selectReadLogin(app, who.member, checked.kind) ?? who.member : who.member;
+      ? await selectReadLogin(app, who.member, checked.kind) ?? who.member : who.member;
     const permission = await readPermission(g, checked, holder);
     if (permission === "granted") {
       if (checked.description?.dynamic && !req.holderExecution) return result(g, op, "deny", notVerified);
       const reason = holder !== who.member ? "替访客用成员开放的登录运行只读命令" : "替访客用本人的登录运行只读命令";
-      const allowed = result(g, op, "allow", reason, holder);
+      const allowed = await result(g, op, "allow", reason, holder);
       return checked.description?.dynamic ? { ...allowed, holder, guestLoan: reason } : allowed;
     }
     if (permission === "denied") return result(g, op, "deny", notVerified);
     if (g.trial || !req.holderExecution) return result(g, op, "deny", notVerified);
   }
   if (!checked.read && checked.description?.dynamic && !before) {
-    const holder = selectReadLogin(app, who.member, checked.kind) ?? who.member;
+    const holder = await selectReadLogin(app, who.member, checked.kind) ?? who.member;
     if (await readPermission(g, checked, holder) === "denied") return result(g, op, "deny", notVerified);
   }
   if (req.noApproval) return result(g, op, "deny", waiting);
-  const found = latestPre(app, g.chain, checked.op, !!checked.description?.dynamic) ?? await openCard(g, [{ ...checked, cwd: cwdKey(checked.op.cwd) }]);
+  const found = await latestPre(app, g.chain, checked.op, !!checked.description?.dynamic) ?? await openCard(g, [{ ...checked, cwd: cwdKey(checked.op.cwd) }]);
   if (!found) return result(g, op, "deny", waiting);
   const { id, index } = found;
-  const pending = getAsk(app, id);
-  const ask = pending.status === "pending" ? await waitDecision(id, Date.parse(contextOf(app, id).expiresAt) - Date.now()) : pending;
+  const pending = await getAsk(app, id);
+  const ask = pending.status === "pending" ? await waitDecision(id, Date.parse((await contextOf(app, id)).expiresAt) - Date.now()) : pending;
   if (!ask) {
-    cancelAsk(app, id, "访客命令审批超时");
-    await commandApprovals()!.close(app, getAsk(app, id), contextOf(app, id));
+    await cancelAsk(app, id, "访客命令审批超时");
+    await commandApprovals()!.close(app, await getAsk(app, id), await contextOf(app, id));
   }
   if (!ask?.approved) return result(g, op, "deny", ask?.status === "answered" ? "审批人拒绝了这条命令" : waiting, undefined, id);
   const by = ask.answeredBy!;
@@ -201,15 +202,15 @@ export async function gateGuestCommand(ctx: ToolContext, who: OperationWho, op: 
     if (digest(fresh) !== digest(checked.description)) return result(g, op, "deny", "审批期间查询判定已变化", undefined, id);
   }
   if (checked.description?.dynamic && !before &&
-      (!req.holderExecution || !availableLogin(app, by, checked.kind) || await readPermission(g, checked, by) === "denied"))
+      (!req.holderExecution || !await availableLogin(app, by, checked.kind) || await readPermission(g, checked, by) === "denied"))
     return result(g, op, "deny", notVerified, undefined, id);
-  if (!usePreCommand(app, id, index, ctx.commandTurn ?? null, before ? ctx.commandTurn : undefined))
+  if (!await usePreCommand(app, id, index, ctx.commandTurn ?? null, before ? ctx.commandTurn : undefined))
     return result(g, op, "deny", "这次批准已使用", undefined, id);
   if (before) return { decision: "allow" };
-  const reason = by === who.member ? "本人批准，用本人的登录执行" : `${nameForOthers(app, by)}批准，用这位成员的登录执行`;
-  markPre(app, id, index, reason);
-  await commandApprovals()!.close(app, ask, contextOf(app, id));
-  const approved = result(g, op, "allow", reason, by, id);
+  const reason = by === who.member ? "本人批准，用本人的登录执行" : `${await nameForOthers(app, by)}批准，用这位成员的登录执行`;
+  await markPre(app, id, index, reason);
+  await commandApprovals()!.close(app, ask, await contextOf(app, id));
+  const approved = await result(g, op, "allow", reason, by, id);
   // The exact one-shot approval is also consumed when the holder is the
   // owner. Explicitly select their isolated login, rather than a direct run.
   return checked.description?.dynamic ? { ...approved, holder: by } : approved;

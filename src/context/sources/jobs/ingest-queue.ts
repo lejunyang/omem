@@ -1,3 +1,4 @@
+import { seqMap } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run, tx } from "../../../core/db.ts";
 import { json, now } from "../../../core/util.ts";
@@ -60,12 +61,12 @@ function joinBatches(input: IngestInput, later: IngestInput) {
 }
 
 /** Folding batches cannot widen the snapshot of either one. A null scope is unrestricted. */
-function narrowQueuedBatch(app: App, id: string, limit: string[] | null) {
+async function narrowQueuedBatch(app: App, id: string, limit: string[] | null) {
   if (limit === null) return;
-  const scope = one<{ scope: string | null }>(app.db, "select scope from runs where id=?", id)?.scope;
+  const scope = (await one<{ scope: string | null }>(app.db, "select scope from runs where id=?", id))?.scope;
   const previous = scope === null ? null : json<string[]>(scope, []);
   const merged = previous ? previous.filter(s => limit.includes(s)) : limit;
-  run(app.db, "update runs set scope=? where id=? and status='queued'", JSON.stringify(merged), id);
+  await run(app.db, "update runs set scope=? where id=? and status='queued'", JSON.stringify(merged), id);
 }
 
 /** Cut off by a restart and not yet taken up again in its agent session (runs.ts markRestarted). */
@@ -78,61 +79,60 @@ const goesOn = (input: Record<string, unknown>) => {
  * Fold a restarted or delayed batch into the oldest waiting run for the same person and space. One that goes on in
  * its agent session keeps what it had, as while it ran: the agent is on that batch already and would never hear of more.
  */
-export function queuedIngest(app: App, space: string, userId: string) {
-  const rows = all<{ id: string }>(app.db,
-    "select id from runs where kind='ingest' and status='queued' and space_id=? and parent_id is null and coalesce(user_id, ?)=? order by created_at,rowid", space, spaceJobUser(app, space), userId)
-    .map(r => getRun(app, r.id)).filter(r => !goesOn(r.input));
+export async function queuedIngest(app: App, space: string, userId: string) {
+  const rows = (await seqMap(await all<{ id: string }>(app.db,
+    "select id from runs where kind='ingest' and status='queued' and space_id=? and parent_id is null and coalesce(user_id, ?)=? order by created_at,rowid", space, await spaceJobUser(app, space), userId), r => getRun(app, r.id))).filter(r => !goesOn(r.input));
   if (!rows.length) return null;
   const target = rows[0];
   if (rows.length === 1) return target;
   let input = target.input as IngestInput;
   for (const later of rows.slice(1)) {
     const { id } = later;
-    narrowQueuedBatch(app, target.id, runSpaceLimit(app, id));
+    await narrowQueuedBatch(app, target.id, await runSpaceLimit(app, id));
     input = joinBatches(input, later.input as IngestInput);
-    noteNotRead(app, later, (later.input as IngestInput).sourceIds, "merged");
-    if (run(app.db, "update runs set status='cancelled', quiet=1, finished_at=? where id=? and status='queued'", now(), id).changes) {
-      setRunOutput(app, id, { mergedInto: target.id, summary: `并入 ${target.id} 一起整理` });
-      app.emit({ type: "run", runId: id, status: "cancelled" });
+    await noteNotRead(app, later, (later.input as IngestInput).sourceIds, "merged");
+    if ((await run(app.db, "update runs set status='cancelled', quiet=1, finished_at=? where id=? and status='queued'", now(), id)).changes) {
+      await setRunOutput(app, id, { mergedInto: target.id, summary: `并入 ${target.id} 一起整理` });
+      await app.emit({ type: "run", runId: id, status: "cancelled" });
     }
   }
   // Its own time stays (a run put back to wait for its AI keeps waiting): the lane started it first anyway.
-  updateQueuedRun(app, target.id, { input, title: ingestTitle(input) });
+  await updateQueuedRun(app, target.id, { input, title: ingestTitle(input) });
   return getRun(app, target.id);
 }
 
 /** After a restart: a space whose cut-off run went back to the queue beside a waiting one keeps one, unless that run goes on in its session. */
-export function foldQueuedIngest(app: App) {
-  const keys = all<{ space_id: string; user_id: string | null }>(app.db,
+export async function foldQueuedIngest(app: App) {
+  const keys = await all<{ space_id: string; user_id: string | null }>(app.db,
     "select distinct space_id,user_id from runs where kind='ingest' and status='queued' and parent_id is null and space_id is not null");
-  for (const { space_id, user_id } of keys) tx(app.db, () => {
-    const userId = user_id ?? spaceJobUser(app, space_id);
-    if (userId) queuedIngest(app, space_id, userId);
+  for (const { space_id, user_id } of keys) await tx(app.db, async () => {
+    const userId = user_id ?? await spaceJobUser(app, space_id);
+    if (userId) await queuedIngest(app, space_id, userId);
   });
 }
 
 /** 运行开始后只读其中一部分：输入、标题和范围都改成实际读的这些。 */
-export function narrowRun(app: App, id: string, input: IngestInput) {
-  run(app.db, "update runs set input = ?, title = ? where id = ?", JSON.stringify(input), ingestTitle(input), id);
+export async function narrowRun(app: App, id: string, input: IngestInput) {
+  await run(app.db, "update runs set input = ?, title = ? where id = ?", JSON.stringify(input), ingestTitle(input), id);
   // What it works on is what it reads now (run-scope.ts).
-  run(app.db, "delete from run_scope where run_id = ? and via = 'input'", id);
-  recordRunStart(app, id);
+  await run(app.db, "delete from run_scope where run_id = ? and via = 'input'", id);
+  await recordRunStart(app, id);
 }
 
 /** 这次不读的放回这个人在这个空间等着的那一批，没有就新排一批。`now` 是等着的那批也要马上读。 */
-export function putBack(app: App, from: { id: string; spaceId: string; userId: string }, rest: IngestInput, notBefore: string, now = false) {
+export async function putBack(app: App, from: { id: string; spaceId: string; userId: string }, rest: IngestInput, notBefore: string, now = false) {
   const { spaceId, userId } = from;
   // The mark of a restart is the run's own: another batch must not go on in its session.
   delete rest.restarted;
-  const limit = runSpaceLimit(app, from.id);
-  const waiting = queuedIngest(app, spaceId, userId);
+  const limit = await runSpaceLimit(app, from.id);
+  const waiting = await queuedIngest(app, spaceId, userId);
   if (waiting) {
-    narrowQueuedBatch(app, waiting.id, limit);
+    await narrowQueuedBatch(app, waiting.id, limit);
     const input = joinBatches(rest, waiting.input as IngestInput);
-    const earlier = now || (!waiting.startedAt && notBefore < one<{ at: string }>(app.db, "select not_before as at from runs where id=?", waiting.id)!.at);
-    updateQueuedRun(app, waiting.id, { input, title: ingestTitle(input), ...(earlier && { notBefore }) });
+    const earlier = now || (!waiting.startedAt && notBefore < (await one<{ at: string }>(app.db, "select not_before as at from runs where id=?", waiting.id))!.at);
+    await updateQueuedRun(app, waiting.id, { input, title: ingestTitle(input), ...(earlier && { notBefore }) });
   } else {
     if (limit !== null) rest.spaces = limit;
-    createRun(app, { kind: "ingest", spaceId, lane: `ingest:${spaceId}`, notBefore, userId, title: ingestTitle(rest), input: rest });
+    await createRun(app, { kind: "ingest", spaceId, lane: `ingest:${spaceId}`, notBefore, userId, title: ingestTitle(rest), input: rest });
   }
 }

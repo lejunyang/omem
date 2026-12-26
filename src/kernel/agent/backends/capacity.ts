@@ -1,3 +1,4 @@
+import { seqEvery, seqFilter, seqFind, seqFindIndex, seqFlatMap, seqMap } from "../../../core/seq.ts";
 import { recordIncident } from "../../base/diagnostics/incidents.ts";
 import type { App } from "../../../core/app.ts";
 import { Cron } from "croner";
@@ -45,9 +46,9 @@ const accountScope = (p: AgentProfile) => {
 const slotKeyOf = (p: AgentProfile) => accountScope(p) + keyOf(p);
 
 /** Resolve a configured name against cached choices, before a session confirms the model ID. */
-export function queueProfileOf(app: App, p: AgentProfile, userId?: string): AgentProfile {
+export async function queueProfileOf(app: App, p: AgentProfile, userId?: string): Promise<AgentProfile> {
   if (!p.model) return p;
-  const known = probeFor(app, p, userId);
+  const known = await probeFor(app, p, userId);
   if (!known || known.error) return p;
   const names = new Map(Object.entries(known.modelNames ?? {}).map(([id, name]) => [name, id]));
   const chosen = resolveModelChoice(p.model, known.models, names);
@@ -70,19 +71,19 @@ const QUEUE_DAILY_MESSAGE = "今天排队太多，明天 0 点再用";
 type QueueTiming = { completed: number; waitMs: number; abandonedMs: number; samples: number; positions: number; measuredMs: number };
 type QueueCount = { source: string; model: string; day: string; abandonedToday: number; timing?: QueueTiming };
 type QueueSample = { started: number; first?: { position: number; at: number } };
-function queueCounts(app: App): Record<string, QueueCount> {
-  try { return JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = ?", QUEUE_KEY)?.value ?? "{}"); } catch { return {}; }
+async function queueCounts(app: App): Promise<Record<string, QueueCount>> {
+  try { return JSON.parse((await one<{ value: string }>(app.db, "select value from kv where key = ?", QUEUE_KEY))?.value ?? "{}"); } catch { return {}; }
 }
-function saveQueueCounts(app: App, counts: Record<string, QueueCount>) {
-  run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", QUEUE_KEY, JSON.stringify(counts));
+async function saveQueueCounts(app: App, counts: Record<string, QueueCount>) {
+  await run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", QUEUE_KEY, JSON.stringify(counts));
 }
 const localDay = (app: App, now: number) => new Intl.DateTimeFormat("en-CA", { timeZone: app.config.timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
 
-/** One record on leaving the queue. A timeout is not evidence of how long a successful wait takes. */
-function recordQueue(app: App, p: AgentProfile, sample: QueueSample | undefined, abandoned: boolean, now = Date.now()) {
+/** One record on leaving the queue; what the agent sends next does not wait for it. A timeout is not evidence of how long a successful wait takes. */
+async function recordQueue(app: App, p: AgentProfile, sample: QueueSample | undefined, abandoned: boolean, now = Date.now()) {
   const day = localDay(app, now);
-  const quotas = quotaState(app);
-  const counts = Object.fromEntries(Object.entries(queueCounts(app)).filter(([k, c]) => c.day === day || Date.parse(quotas[k]?.until) > now));
+  const quotas = await quotaState(app);
+  const counts = Object.fromEntries(Object.entries(await queueCounts(app)).filter(([k, c]) => c.day === day || Date.parse(quotas[k]?.until) > now));
   const key = slotKeyOf(p);
   const entry: QueueCount = counts[key]?.day === day ? counts[key] : { source: sourceOf(p), model: p.model ?? "", day, abandonedToday: 0 };
   if (abandoned) entry.abandonedToday++;
@@ -103,37 +104,40 @@ function recordQueue(app: App, p: AgentProfile, sample: QueueSample | undefined,
     }
   }
   counts[key] = entry;
-  saveQueueCounts(app, counts);
+  await saveQueueCounts(app, counts);
   if (!abandoned) return;
   const threshold = queueRulesOf(app, p).dailyAfter;
   if (threshold !== undefined && entry.abandonedToday >= threshold) {
     const midnight = new Cron("0 0 * * *", { paused: true, timezone: app.config.timezone }).nextRun(new Date(now))!;
     const model = p.model?.toLowerCase();
-    const reset = model && quotaOf(app, p)?.windows.find(w => w.windowMinutes === 1440 && w.resetsAt && Date.parse(w.resetsAt) > now &&
+    const reset = model && (await quotaOf(app, p))?.windows.find(w => w.windowMinutes === 1440 && w.resetsAt && Date.parse(w.resetsAt) > now &&
       (w.models ? w.models.includes(model) : w.model === model))?.resetsAt;
     const until = reset ? new Date(reset) : midnight;
     const message = reset ? `今天排队太多，${until.toLocaleString("zh-CN", { timeZone: app.config.timezone, hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })} 再用` : QUEUE_DAILY_MESSAGE;
-    markOutOfQuota(app, p, message, new Date(now), until, true, "queue");
+    await markOutOfQuota(app, p, message, new Date(now), until, true, "queue");
   }
 }
 
 export function noteQueueAbandoned(app: App, p: AgentProfile, now = Date.now()) {
-  recordQueue(app, p, undefined, true, now);
+  return recordQueue(app, p, undefined, true, now);
 }
 
 /** Only estimate after a real queue event. A slow history alone never disqualifies a model. */
 export function trackQueue(app: App, p: AgentProfile, started: number) {
   const sample: QueueSample = { started };
-  const old = queueCounts(app)[slotKeyOf(p)];
-  const timing = old?.day === localDay(app, started) ? old.timing : undefined;
+  const today = localDay(app, started);
+  let timing: QueueTiming | undefined;
+  const known = (async () => { const old = (await queueCounts(app))[slotKeyOf(p)]; if (old?.day === today) timing = old.timing; })();
   return {
+    /** Today's waits are read: until then there is only this one to go by. */
+    known,
     finish: (abandoned: boolean) => recordQueue(app, p, sample, abandoned),
     update(position: number, budgetMs?: number, now = Date.now()) {
       if (!(position > 0)) return;
       const first = sample.first ??= { position, at: now };
       const observed = now - first.at;
       const live = observed >= 1000 ? Math.max(0, first.position - position) / observed : 0;
-      const past = timing && timing.samples >= 2 && old.day === localDay(app, now) ? timing.positions / timing.measuredMs : 0;
+      const past = timing && timing.samples >= 2 && today === localDay(app, now) ? timing.positions / timing.measuredMs : 0;
       // Give a short queue time to clear. Prefer the faster estimate, and allow a safety margin.
       const speed = Math.max(live, past);
       if (!speed) return;
@@ -149,10 +153,10 @@ export function trackQueue(app: App, p: AgentProfile, started: number) {
 }
 
 /** Counters for this account only; other members' accounts never appear in settings or tools. */
-export function queueReport(app: App, p?: AgentProfile, now = Date.now()) {
+export async function queueReport(app: App, p?: AgentProfile, now = Date.now()) {
   const day = localDay(app, now), scope = p ? accountScope(p) : "";
-  const quotas = quotaState(app);
-  return Object.entries(queueCounts(app)).filter(([key, c]) => {
+  const quotas = await quotaState(app);
+  return Object.entries(await queueCounts(app)).filter(([key, c]) => {
     const active = quotas[key]?.reason === "queue" && Date.parse(quotas[key].until) > now;
     const own = scope ? key.startsWith(scope) : !key.startsWith("acct:");
     return (c.day === day || active) && own && (!p || (c.source === sourceOf(p) && (!p.model || c.model === p.model)));
@@ -194,11 +198,13 @@ export function backendUsedOf(app: App, p: AgentProfile) {
  * An account whose spent quota should be back: the first run to start on it goes alone, and the others
  * start once its model answered (`pauseOver`) or it ended.
  */
-const firstTry = (app: App, p: AgentProfile) => {
-  const trying = [...state(app).slots].flatMap(s => s.trying ?? []);
-  return trying.length > 0 && pauseKeys(app, p).some(k => trying.includes(k));
+const firstTry = async (app: App, p: AgentProfile) => {
+  const keys = [...state(app).slots].some(s => s.trying?.length) ? await pauseKeys(app, p) : [];
+  return beingTried(app, keys);
 };
-export const hasRoom = (app: App, p: AgentProfile) => !firstTry(app, p) && usedOf(app, p) < limitOf(app, p) && backendUsedOf(app, p) < (backendLimitOf(app, p) ?? Infinity);
+const beingTried = (app: App, keys: string[]) => keys.length > 0 && [...state(app).slots].some(s => s.trying?.some(k => keys.includes(k)));
+const placeLeft = (app: App, p: AgentProfile) => usedOf(app, p) < limitOf(app, p) && backendUsedOf(app, p) < (backendLimitOf(app, p) ?? Infinity);
+export const hasRoom = async (app: App, p: AgentProfile) => !await firstTry(app, p) && placeLeft(app, p);
 
 function take(app: App, p: AgentProfile, runId: string | null, trying?: string[]) {
   const s = state(app);
@@ -241,21 +247,21 @@ export function disabledReason(app: App, p: AgentProfile, now = Date.now()): str
   return `本人停用了 ${sourceOf(p)}${until}${e.note ? `（${e.note}）` : ""}`;
 }
 
-export const excluded = (app: App, p: AgentProfile) => !!disabledReason(app, p) || !!modelRestriction(app, queueProfileOf(app, p)) || !!networkReason(app, p) || limitOf(app, p) <= 0 || outOfQuotaUntil(app, p) !== null || !!dailyCapReached(app, p) || !!excessiveLoad(app, p);
+export const excluded = async (app: App, p: AgentProfile) => !!disabledReason(app, p) || !!await modelRestriction(app, await queueProfileOf(app, p)) || !!await networkReason(app, p) || limitOf(app, p) <= 0 || await outOfQuotaUntil(app, p) !== null || !!await dailyCapReached(app, p) || !!await excessiveLoad(app, p);
 
 /** Why the option is left out of automatic choices, in words, or null. */
-export function excludedReason(app: App, p: AgentProfile): string | null {
+export async function excludedReason(app: App, p: AgentProfile): Promise<string | null> {
   const off = disabledReason(app, p);
   if (off) return off;
-  const restricted = modelRestriction(app, queueProfileOf(app, p));
+  const restricted = await modelRestriction(app, await queueProfileOf(app, p));
   if (restricted) return restricted.message;
   // A spent quota first: it says when it is back, and an egress result that went stale meanwhile (nothing ran) is not why.
-  const quota = outOfQuotaEntry(app, p);
+  const quota = await outOfQuotaEntry(app, p);
   if (quota) return quota.reason === "queue" ? quota.message : `额度用完，${new Date(quota.until).toLocaleString("zh-CN", { hour12: false, timeZone: app.config.timezone, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })} 恢复`;
-  const network = networkReason(app, p);
+  const network = await networkReason(app, p);
   if (network) return network;
   if (limitOf(app, p) <= 0) return "并行上限设成了 0";
-  return dailyCapReached(app, p) ?? excessiveLoad(app, p);
+  return await dailyCapReached(app, p) ?? await excessiveLoad(app, p);
 }
 
 /**
@@ -268,7 +274,7 @@ export function perDayOf(app: App, p: AgentProfile): number | undefined {
   return limitsFor(app, p).find((l) => l.model && l.model === p.model && l.perDay !== undefined)?.perDay;
 }
 const dayCounts = new WeakMap<App, Map<string, { at: number; n: number }>>();
-export function usedToday(app: App, p: AgentProfile, now = Date.now()): number {
+export async function usedToday(app: App, p: AgentProfile, now = Date.now()): Promise<number> {
   let m = dayCounts.get(app);
   if (!m) { m = new Map(); dayCounts.set(app, m); }
   const k = keyOf(p);
@@ -276,20 +282,20 @@ export function usedToday(app: App, p: AgentProfile, now = Date.now()): number {
   if (hit && now - hit.at < 30_000) return hit.n;
   const since = new Date(now - msSinceMidnight(app.config.timezone, now)).toISOString();
   const ids = [...new Set([p.id, sourceOf(p), ...allProfiles(app.config).filter((q) => sourceOf(q) === sourceOf(p)).map((q) => q.id)])];
-  const n = one<{ n: number }>(
+  const n = (await one<{ n: number }>(
     app.db,
     "select count(*) n from runs where coalesce(started_at, created_at) >= ? and json_extract(ai, '$.profile') in (select value from json_each(?)) and lower(coalesce(json_extract(ai, '$.model'), '')) = lower(?)",
     since,
     JSON.stringify(ids),
     p.model ?? "",
-  )?.n ?? 0;
+  ))?.n ?? 0;
   m.set(k, { at: now, n });
   return n;
 }
-export function dailyCapReached(app: App, p: AgentProfile, now = Date.now()): string | null {
+export async function dailyCapReached(app: App, p: AgentProfile, now = Date.now()): Promise<string | null> {
   const cap = perDayOf(app, p);
   if (cap === undefined || !app.db) return null;
-  const used = usedToday(app, p, now);
+  const used = await usedToday(app, p, now);
   return used >= cap ? `今天已用 ${used} 次，达到本人设的每天 ${cap} 次` : null;
 }
 
@@ -332,9 +338,9 @@ export function markDown(app: App, p: AgentProfile, why: string, now = Date.now(
  * aside at once; `transient` (the upstream stream broke) only on the second within the window, since
  * one broken stream says little. Returns what was set aside, in words, or null.
  */
-export function noteFailure(app: App, p: AgentProfile, kind: "crash" | "transient" | "queue", why: string, now = Date.now()): string | null {
-  recordIncident(app, { area: "backend", code: kind, severity: "error", message: why, userId: accountOf(p)?.userId, detail: { backend: p.id, model: p.model } });
-  const label = aiLine({ profile: p.id, model: p.model });
+export async function noteFailure(app: App, p: AgentProfile, kind: "crash" | "transient" | "queue", why: string, now = Date.now()): Promise<string | null> {
+  await recordIncident(app, { area: "backend", code: kind, severity: "error", message: why, userId: accountOf(p)?.userId, detail: { backend: p.id, model: p.model } });
+  const label = await aiLine({ profile: p.id, model: p.model });
   if (kind === "crash") {
     markDown(app, p, why, now);
     return `${p.id} 刚出故障，15 分钟内排在其他后端之后`;
@@ -353,19 +359,19 @@ export function noteFailure(app: App, p: AgentProfile, kind: "crash" | "transien
   return `${label} ${Math.round(DOWN_MS / 60_000)} 分钟内上游出错 ${recent.length} 次，暂时排在其他模型之后`;
 }
 /** Why this backend or model is set aside for now (it broke down a few minutes ago), or null. */
-export function downReason(app: App, p: AgentProfile, now = Date.now()): string | null {
+export async function downReason(app: App, p: AgentProfile, now = Date.now()): Promise<string | null> {
   const m = downs.get(app);
   // Only a reading newer than the queue timeout overrides it. Crashes and daily queue bans are separate.
-  for (const q of [p, queueProfileOf(app, p)]) {
+  for (const q of [p, await queueProfileOf(app, p)]) {
     const key = queueDownKey(q);
     const e = m?.queue.get(key);
-    const load = e && loadOf(app, q, now);
+    const load = e && await loadOf(app, q, now);
     if (e && load?.loadPercent !== undefined && Date.parse(load.readAt) > e.at) {
-      if (!loadAvoid(app, q, now)) m!.queue.delete(key);
+      if (!await loadAvoid(app, q, now)) { if (m!.queue.get(key) === e) m!.queue.delete(key); }
       else e.until = Math.max(e.until, Date.parse(load.readAt) + DOWN_MS);
     }
   }
-  for (const e of [m?.shared.get(sourceOf(p)), m?.shared.get(keyOf(p)), m?.queue.get(queueDownKey(p)), m?.queue.get(queueDownKey(queueProfileOf(app, p)))]) {
+  for (const e of [m?.shared.get(sourceOf(p)), m?.shared.get(keyOf(p)), m?.queue.get(queueDownKey(p)), m?.queue.get(queueDownKey(await queueProfileOf(app, p)))]) {
     if (e && e.until > now) return e.why;
   }
   return null;
@@ -375,8 +381,8 @@ function clearSharedDown(app: App, p: AgentProfile) {
   downs.get(app)?.shared.delete(keyOf(p));
   strikes.get(app)?.delete(keyOf(p));
 }
-export function clearDown(app: App, p: AgentProfile, queueModel = p.model) {
-  modelAnswered(app, p);
+export async function clearDown(app: App, p: AgentProfile, queueModel = p.model) {
+  await modelAnswered(app, p);
   clearSharedDown(app, p);
   downs.get(app)?.queue.delete(queueDownKey({ ...p, model: queueModel }));
 }
@@ -389,12 +395,12 @@ export function clearDown(app: App, p: AgentProfile, queueModel = p.model) {
  */
 const QUOTA_KEY = "agent_quota_exhausted";
 type KeyPauseReason = "daily" | "quota" | "auth";
-function quotaState(app: App): Record<string, { until: string; message: string; reason?: "queue" | KeyPauseReason; markedAt?: number }> {
-  try { return JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = ?", QUOTA_KEY)?.value ?? "{}"); } catch { return {}; }
+async function quotaState(app: App): Promise<Record<string, { until: string; message: string; reason?: "queue" | KeyPauseReason; markedAt?: number }>> {
+  try { return JSON.parse((await one<{ value: string }>(app.db, "select value from kv where key = ?", QUOTA_KEY))?.value ?? "{}"); } catch { return {}; }
 }
 /** Settings show the key alone. Direct requests also check their own model. */
-export function keyPaused(app: App, provider: string, model?: string) {
-  const st = quotaState(app);
+export async function keyPaused(app: App, provider: string, model?: string) {
+  const st = await quotaState(app);
   const source = "key:" + provider;
   for (const k of model === undefined ? [source] : [source, modelKey(source, model)]) {
     const q = st[k];
@@ -407,110 +413,111 @@ export const resumeAt = (app: App, kind: KeyPauseReason, at: number) =>
   kind === "daily" ? quotaResetAt("daily limit", new Date(at), app.config.timezone) : new Date(at + 86_400_000);
 
 /** A direct API call can receive the key or request text back in an error. Store only the cause. */
-export function markKeyPaused(app: App, provider: string, model: string, reason: KeyPauseReason) {
+export async function markKeyPaused(app: App, provider: string, model: string, reason: KeyPauseReason) {
   const at = new Date();
   const message = { daily: "今天的用量到上限了", quota: "额度用完或欠费", auth: "API key 被提供方拒绝" }[reason];
   const source = "key:" + provider;
-  saveQuotaPause(app, reason === "quota" ? source : modelKey(source, model), message, at, resumeAt(app, reason, at.getTime()), reason);
+  await saveQuotaPause(app, reason === "quota" ? source : modelKey(source, model), message, at, resumeAt(app, reason, at.getTime()), reason);
 }
 /**
  * Kept per account (`source`), or per model of an account (`source|model`) when the provider said a
  * limit of one model was reached (a model's own daily limit): the account's other models stay usable.
  */
-export function outOfQuotaUntil(app: App, p: AgentProfile, at = new Date()): string | null {
-  return outOfQuotaEntry(app, p, at)?.until ?? null;
+export async function outOfQuotaUntil(app: App, p: AgentProfile, at = new Date()): Promise<string | null> {
+  return (await outOfQuotaEntry(app, p, at))?.until ?? null;
 }
 /** A daily queue hold or excessive load is binding even with no other candidate. */
-export function queueUnavailableReason(app: App, p: AgentProfile): string | null {
-  const restricted = modelRestriction(app, p);
+export async function queueUnavailableReason(app: App, p: AgentProfile): Promise<string | null> {
+  const restricted = await modelRestriction(app, p);
   if (restricted) return restricted.message;
-  const overload = excessiveLoad(app, p);
+  const overload = await excessiveLoad(app, p);
   if (overload) return overload;
-  const e = quotaState(app)[accountScope(p) + keyOf(p)];
+  const e = (await quotaState(app))[accountScope(p) + keyOf(p)];
   if (!e || e.reason !== "queue" || Date.parse(e.until) <= Date.now()) return null;
   const until = new Date(e.until).toLocaleString("zh-CN", { timeZone: app.config.timezone, hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
-  return `${label(p)}：${e.message}（${until} 恢复）`;
+  return `${await label(p)}：${e.message}（${until} 恢复）`;
 }
 export class ModelUnavailableError extends Error {
-  constructor(app: App, profiles: AgentProfile[]) {
-    super(`当前没有可用模型：${profiles.map(p => queueUnavailableReason(app, queueProfileOf(app, p))).filter(Boolean).join("；")}`);
+  constructor(reasons: string[]) {
+    super(`当前没有可用模型：${reasons.join("；")}`);
     this.name = "ModelUnavailableError";
   }
+  static async of(app: App, profiles: AgentProfile[]) { return new ModelUnavailableError((await seqMap(profiles, async p => queueUnavailableReason(app, await queueProfileOf(app, p)))).filter(r => r != null)); }
 }
 /** Where a pause of this profile is kept. The owner's account being spent says nothing about a user's own, nor the other way round. */
-const pauseKeys = (app: App, p: AgentProfile) => [sourceOf(p), keyOf(p), keyOf(queueProfileOf(app, p))].map(k => accountScope(p) + k);
+const pauseKeys = async (app: App, p: AgentProfile) => [sourceOf(p), keyOf(p), keyOf(await queueProfileOf(app, p))].map(k => accountScope(p) + k);
 /** Pauses that ran out and that no answer has ended yet. A daily queue hold is omem's own rule, not a refusal to try again. */
-function endedPauses(app: App, keys: string[]) {
-  const st = quotaState(app), at = Date.now();
+async function endedPauses(app: App, keys: string[]) {
+  const st = await quotaState(app), at = Date.now();
   return keys.filter(k => st[k] && st[k].reason !== "queue" && Date.parse(st[k].until) <= at);
 }
 export const endedKeyPauses = (app: App, provider: string, model: string) => endedPauses(app, ["key:" + provider, modelKey("key:" + provider, model)]);
 /** The provider answered: these pauses are done with, and what waited behind the first one starts. */
-export function pauseOver(app: App, keys: string[]) {
-  const ended = endedPauses(app, keys);
+export async function pauseOver(app: App, keys: string[]) {
+  const ended = await endedPauses(app, keys);
   if (!ended.length) return;
-  savePauses(app, Object.fromEntries(Object.entries(quotaState(app)).filter(([k]) => !ended.includes(k))));
+  await savePauses(app, Object.fromEntries(Object.entries(await quotaState(app)).filter(([k]) => !ended.includes(k))));
   const s = state(app);
   for (const slot of s.slots) slot.trying = slot.trying?.filter(k => !ended.includes(k));
   for (const w of [...s.wake]) w();
 }
 /** This backend's model answered (agent-send.ts, and every turn that ended well through clearDown). */
-export const modelAnswered = (app: App, p: AgentProfile) => pauseOver(app, pauseKeys(app, p));
-function outOfQuotaEntry(app: App, p: AgentProfile, at = new Date()) {
-  const st = quotaState(app);
-  for (const k of pauseKeys(app, p)) {
+export const modelAnswered = async (app: App, p: AgentProfile) => pauseOver(app, await pauseKeys(app, p));
+async function outOfQuotaEntry(app: App, p: AgentProfile, at = new Date()) {
+  const st = await quotaState(app);
+  for (const k of await pauseKeys(app, p)) {
     const e = st[k];
     if (e && Date.parse(e.until) > at.getTime()) return e;
   }
   return null;
 }
 /** `until`: when the provider's own words do not say (an API key's relay knows the kind of limit, not the time). */
-export function markOutOfQuota(app: App, p: AgentProfile, message: string, at = new Date(), until = quotaResetAt(message, at, app.config.timezone), perModel = !!p.model && isModelQuotaMessage(message, p.model), reason?: "queue") {
-  recordIncident(app, { area: "backend", code: "quota-exhausted", severity: "warn", message, userId: accountOf(p)?.userId, detail: { backend: p.id, model: p.model, until: until.toISOString() } });
-  saveQuotaPause(app, accountScope(p) + (perModel ? keyOf(p) : sourceOf(p)), message, at, until, reason);
+export async function markOutOfQuota(app: App, p: AgentProfile, message: string, at = new Date(), until = quotaResetAt(message, at, app.config.timezone), perModel = !!p.model && isModelQuotaMessage(message, p.model), reason?: "queue") {
+  await recordIncident(app, { area: "backend", code: "quota-exhausted", severity: "warn", message, userId: accountOf(p)?.userId, detail: { backend: p.id, model: p.model, until: until.toISOString() } });
+  await saveQuotaPause(app, accountScope(p) + (perModel ? keyOf(p) : sourceOf(p)), message, at, until, reason);
   return until;
 }
 /** A pause that ran out stays on record until an answer ends it (`pauseOver`), or a week of nobody using that account. */
 const KEEP_ENDED_MS = 7 * 86_400_000;
-function saveQuotaPause(app: App, source: string, message: string, at: Date, until: Date, reason?: "queue" | KeyPauseReason) {
-  const st = Object.fromEntries(Object.entries(quotaState(app)).filter(([, e]) => Date.parse(e.until) > at.getTime() - (e.reason === "queue" ? 0 : KEEP_ENDED_MS)));
+async function saveQuotaPause(app: App, source: string, message: string, at: Date, until: Date, reason?: "queue" | KeyPauseReason) {
+  const st = Object.fromEntries(Object.entries(await quotaState(app)).filter(([, e]) => Date.parse(e.until) > at.getTime() - (e.reason === "queue" ? 0 : KEEP_ENDED_MS)));
   st[source] = { markedAt: at.getTime(), until: until.toISOString(), message: message.slice(0, 300), ...(reason ? { reason } : {}) };
-  savePauses(app, st);
+  await savePauses(app, st);
 }
-function savePauses(app: App, st: ReturnType<typeof quotaState>) {
-  run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", QUOTA_KEY, JSON.stringify(st));
+async function savePauses(app: App, st: Awaited<ReturnType<typeof quotaState>>) {
+  await run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", QUOTA_KEY, JSON.stringify(st));
 }
 /** Only lift the account hold. A concurrent refusal, a model limit or a queue hold still stands. */
-export function reconcileAccountQuota(app: App, p: AgentProfile, started: number, windows: import("../accounts/quota.ts").QuotaWindow[]) {
+export async function reconcileAccountQuota(app: App, p: AgentProfile, started: number, windows: import("../accounts/quota.ts").QuotaWindow[]) {
   const general = windows.filter(w => !w.model && !w.models);
   if (!general.length || !general.every(w => w.usedPercent >= 0 && w.usedPercent < 100 && Date.parse(w.resetsAt ?? "") > Date.now())) return;
   const key = accountScope(p) + sourceOf(p);
-  withinTx(app.db, () => {
-    const st = quotaState(app), entry = st[key];
+  await withinTx(app.db, async () => {
+    const st = await quotaState(app), entry = st[key];
     if (!entry || entry.reason || (entry.markedAt ?? 0) >= started) return;
     delete st[key];
-    run(app.db, "update kv set value = ? where key = ?", JSON.stringify(st), QUOTA_KEY);
+    await run(app.db, "update kv set value = ? where key = ?", JSON.stringify(st), QUOTA_KEY);
   });
 }
 /** Owner's "it has more credits now": use the account (or the one model) again. */
-export function clearOutOfQuota(app: App, source: string, answeredModel?: string) {
-  const st = quotaState(app);
+export async function clearOutOfQuota(app: App, source: string, answeredModel?: string) {
+  const st = await quotaState(app);
   delete st[source];
   if (answeredModel !== undefined) delete st[modelKey(source, answeredModel)];
   else if (source.startsWith("key:") && !source.includes("|")) {
     for (const k of Object.keys(st)) if (k.startsWith(source + "|")) delete st[k];
   }
-  savePauses(app, st);
-  const counts = queueCounts(app);
+  await savePauses(app, st);
+  const counts = await queueCounts(app);
   delete counts[source];
-  saveQueueCounts(app, counts);
+  await saveQueueCounts(app, counts);
   downs.get(app)?.queue.delete(source);
   const [account, model] = source.split("|");
   clearSharedDown(app, { id: account, source: account, model } as AgentProfile);
 }
 /** The owner's accounts that are spent (users' own accounts are theirs, not listed here). */
-export function outOfQuotaList(app: App) {
-  return Object.entries(quotaState(app)).filter(([k, e]) => !k.startsWith("acct:") && Date.parse(e.until) > Date.now()).map(([key, { markedAt: _at, ...e }]) => {
+export async function outOfQuotaList(app: App) {
+  return Object.entries(await quotaState(app)).filter(([k, e]) => !k.startsWith("acct:") && Date.parse(e.until) > Date.now()).map(([key, { markedAt: _at, ...e }]) => {
     const [source, model] = key.split("|");
     return { source: key, ...(model ? { account: source, model } : {}), ...e };
   });
@@ -569,8 +576,8 @@ export function quotaResetAt(message: string, at = new Date(), timeZone?: string
 }
 
 /** Healthy, quota pressure, heavy load, then recent failures. */
-export function pressureRank(app: App, p: AgentProfile) {
-  return downReason(app, p) ? 3 : loadAvoid(app, p) ? 2 : quotaAvoid(app, p) ? 1 : 0;
+export async function pressureRank(app: App, p: AgentProfile) {
+  return await downReason(app, p) ? 3 : await loadAvoid(app, p) ? 2 : await quotaAvoid(app, p) ? 1 : 0;
 }
 
 /**
@@ -580,34 +587,45 @@ export function pressureRank(app: App, p: AgentProfile) {
  * runs anyway, uncounted against anything else. Daily queue avoidance still applies to this fallback.
  */
 export async function acquire(app: App, options: AgentProfile[], opts: { runId: string | null; signal?: AbortSignal; onWait?: (text: string) => void; waitUntil?: number; noWait?: boolean }) {
-  const allowed = options.filter((p) => !excluded(app, p) && (!opts.noWait || (!quotaPressure(app, p).reason && !downReason(app, p))));
-  const usable = [0, 1, 2, 3].flatMap((r) => allowed.filter((p) => pressureRank(app, p) === r));
+  const allowed = await seqFilter(options, async (p) => !await excluded(app, p) && (!opts.noWait || (!(await quotaPressure(app, p)).reason && !await downReason(app, p))));
+  const usable = await seqFlatMap([0, 1, 2, 3], (r) => seqFilter(allowed, async (p) => await pressureRank(app, p) === r));
   if (!usable.length) {
-    const index = options.findIndex(p => !queueUnavailableReason(app, queueProfileOf(app, p)));
-    if (index < 0 || opts.noWait) throw new ModelUnavailableError(app, options);
-    const reason = networkReason(app, options[index]);
+    const index = await seqFindIndex(options, async p => !await queueUnavailableReason(app, await queueProfileOf(app, p)));
+    if (index < 0 || opts.noWait) throw await ModelUnavailableError.of(app, options);
+    const reason = await networkReason(app, options[index]);
     if (reason) throw new NetworkUnavailableError(reason);
     return { index, release: take(app, options[index], opts.runId) };
   }
   const s = state(app);
   const marker: Slot = { key: slotKeyOf(usable[0]), runId: opts.runId, waiting: true };
   let told = false;
+  // A place given back while this looks: it looks again instead of sleeping.
+  let freed = false;
+  const noticed = () => { freed = true; };
+  s.wake.add(noticed);
   try {
     for (;;) {
       if (opts.signal?.aborted) throw new Error("CANCELLED");
-      const candidates = usable.filter(p => !queueUnavailableReason(app, queueProfileOf(app, p)));
-      if (!candidates.length) throw new ModelUnavailableError(app, usable);
+      freed = false;
+      const candidates = await seqFilter(usable, async p => !await queueUnavailableReason(app, await queueProfileOf(app, p)));
+      if (!candidates.length) throw await ModelUnavailableError.of(app, usable);
       // One of them may have run out of quota while this run waited: the others first.
-      const open = candidates.filter(p => !outOfQuotaUntil(app, p));
-      const free = (open.length ? open : candidates).find((p) => hasRoom(app, p));
-      if (free) return { index: options.indexOf(free), release: take(app, free, opts.runId, endedPauses(app, pauseKeys(app, free))) };
+      const open = await seqFilter(candidates, async p => !await outOfQuotaUntil(app, p));
+      const free = await seqFind(open.length ? open : candidates, (p) => hasRoom(app, p));
+      if (free) {
+        const keys = await pauseKeys(app, free), trying = await endedPauses(app, keys);
+        // Another run may have taken the last place, or gone first, while this one read that.
+        if (placeLeft(app, free) && !beingTried(app, keys)) return { index: options.indexOf(free), release: take(app, free, opts.runId, trying) };
+        continue;
+      }
       if (opts.noWait) throw new Error("模型没有空位，跳过本次运行");
       if (opts.waitUntil !== undefined && Date.now() >= opts.waitUntil) throw new Error("等待模型空位超时（排队）");
       if (!told) {
         s.slots.add(marker);
-        opts.onWait?.(usable.every(p => firstTry(app, p)) ? "额度应该已经恢复，先让一个任务试，通了再开始" : `等模型空位：${usable.map((p) => `${label(p)} ${usedOf(app, p)}/${limitOf(app, p)}${backendLimitOf(app, p) !== undefined ? `（${p.id} 共 ${backendUsedOf(app, p)}/${backendLimitOf(app, p)}）` : ""}`).join("，")}`);
+        opts.onWait?.(await seqEvery(usable, p => firstTry(app, p)) ? "额度应该已经恢复，先让一个任务试，通了再开始" : `等模型空位：${(await seqMap(usable, async (p) => `${await label(p)} ${usedOf(app, p)}/${limitOf(app, p)}${backendLimitOf(app, p) !== undefined ? `（${p.id} 共 ${backendUsedOf(app, p)}/${backendLimitOf(app, p)}）` : ""}`)).join("，")}`);
         told = true;
       }
+      if (freed || opts.signal?.aborted) continue;
       await new Promise<void>((resolve) => {
         const wake = () => { s.wake.delete(wake); clearTimeout(timer); opts.signal?.removeEventListener("abort", wake); resolve(); };
         // A periodic look as well: limits change in settings without any release.
@@ -617,6 +635,7 @@ export async function acquire(app: App, options: AgentProfile[], opts: { runId: 
       });
     }
   } finally {
+    s.wake.delete(noticed);
     s.slots.delete(marker);
   }
 }
@@ -627,8 +646,8 @@ const label = (p: { id: string; model?: string }) => aiLine({ profile: p.id, mod
  * Profiles worth offering as a choice: installed, and not a CLI fallback whose ACP agent of the
  * same source is installed (the two share one account; ACP has sessions and tools).
  */
-export function choosableProfiles(app: App, userId: string) {
-  const installed = allProfiles(app.config).filter((p) => backendAvailable(p, app.home, app, userId));
+export async function choosableProfiles(app: App, userId: string) {
+  const installed = await seqFilter(allProfiles(app.config), (p) => backendAvailable(p, app.home, app, userId));
   const acpSources = new Set(installed.filter((p) => p.transport === "acp").map(sourceOf));
   return installed.filter((p) => p.transport === "acp" || p.transport === "doubao" || !acpSources.has(sourceOf(p)));
 }
@@ -654,9 +673,9 @@ export function loadReport(app: App, userId?: string) {
 
 export type ModelStats = { profile: string; model: string; done: number; failed: number; medianMinutes: number | null };
 /** Finished runs per backend and model over the last 7 days: how often they fail and how long they take. */
-export function recentStats(app: App): ModelStats[] {
+export async function recentStats(app: App): Promise<ModelStats[]> {
   const since = new Date(Date.now() - 7 * 86_400_000).toISOString();
-  const rows = all<{ profile: string | null; model: string | null; status: string; started_at: string | null; finished_at: string | null }>(
+  const rows = await all<{ profile: string | null; model: string | null; status: string; started_at: string | null; finished_at: string | null }>(
     app.db,
     `select json_extract(ai, '$.profile') profile, json_extract(ai, '$.model') model, status, started_at, finished_at
        from runs where ai is not null and finished_at >= ? and status in ('done', 'failed')`,

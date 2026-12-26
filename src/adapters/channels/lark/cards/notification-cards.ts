@@ -1,3 +1,4 @@
+import { seqMap } from "../../../../core/seq.ts";
 import type { App } from "../../../../core/app.ts";
 import { one } from "../../../../core/db.ts";
 import { truncate, webLink } from "../../../../core/util.ts";
@@ -28,23 +29,23 @@ function linkButton(app: App, link: string | null, text = link ? linkLabel(link)
 }
 
 /** The daily item digest: per-item buttons to reopen what closed by itself or keep what closes soon. */
-export function itemDigestCard(app: App, n: Notification) {
-  const title = (id: string) => {
-    const t = one<{ title: string }>(app.db, "select title from items where id = ?", id)?.title ?? id;
+export async function itemDigestCard(app: App, n: Notification) {
+  const title = async (id: string) => {
+    const t = (await one<{ title: string }>(app.db, "select title from items where id = ?", id))?.title ?? id;
     return t.length > 14 ? t.slice(0, 13) + "…" : t;
   };
   const MAX = 8;
-  const reopen: CardButton[] = (n.digest?.closed ?? []).slice(0, MAX).map((id) => ({ text: `恢复 · ${title(id)}`, value: `item:reopen:${id}` }));
-  const keep: CardButton[] = (n.digest?.soon ?? []).slice(0, MAX).map((id) => ({ text: `保留 · ${title(id)}`, value: `item:keep:${id}` }));
+  const reopen: CardButton[] = await seqMap((n.digest?.closed ?? []).slice(0, MAX), async (id) => ({ text: `恢复 · ${await title(id)}`, value: `item:reopen:${id}` }));
+  const keep: CardButton[] = await seqMap((n.digest?.soon ?? []).slice(0, MAX), async (id) => ({ text: `保留 · ${await title(id)}`, value: `item:keep:${id}` }));
   const more = (n.digest?.closed.length ?? 0) + (n.digest?.soon.length ?? 0) - reopen.length - keep.length;
   // Candidates the assistant made on its own (items/auto.ts): one row each, 留下 or 不要.
-  const candidates = (n.digest?.candidates ?? []).slice(0, 6).map((id) => [
-    { text: `留下 · ${title(id)}`, value: `item:take:${id}`, style: "primary" as const },
+  const candidates = await seqMap((n.digest?.candidates ?? []).slice(0, 6), async (id) => [
+    { text: `留下 · ${await title(id)}`, value: `item:take:${id}`, style: "primary" as const },
     { text: "不要", value: `item:drop:${id}` },
   ] as CardButton[]);
   // Nightly replay's suggestions (agents/replay.ts): adopt or ignore each one.
-  const effect = (id: string) => {
-    const e = one<{ effect: string; target_id: string | null }>(app.db, "select effect, target_id from replay_effects where id = ?", id);
+  const effect = async (id: string) => {
+    const e = await one<{ effect: string; target_id: string | null }>(app.db, "select effect, target_id from replay_effects where id = ?", id);
     const what = e?.effect === "level" ? "降为仅检索" : e?.effect === "rule" ? "改回一般关注" : e?.effect === "import" ? "建事项导入" : "采纳";
     const target = e?.target_id ? (e.target_id.length > 10 ? e.target_id.slice(0, 9) + "…" : e.target_id) : "";
     return [
@@ -62,7 +63,7 @@ export function itemDigestCard(app: App, n: Notification) {
       ...(keep.length ? [{ buttons: keep }] : []),
       ...(more > 0 ? [{ note: `另有 ${more} 件，在网页“事项”里处理` }] : []),
       ...candidates.map((buttons) => ({ buttons })),
-      ...effects.map((id) => ({ buttons: effect(id) })),
+      ...await seqMap(effects, async (id) => ({ buttons: await effect(id) })),
       ...((n.digest?.effects?.length ?? 0) > effects.length ? [{ note: `另有 ${(n.digest?.effects?.length ?? 0) - effects.length} 条复盘建议，在网页“Agent”页处理` }] : []),
     ],
   });
@@ -74,7 +75,7 @@ const uploaded = new Map<string, string>();
 /** Upload the notification's screenshots with the bot sending it (keys are per app); one that fails is left out. */
 export async function cardImages(app: App, n: Pick<Notification, "images">): Promise<CardImage[]> {
   const out: CardImage[] = [];
-  for (const a of artifactsByIds(app, n.images ?? [])) {
+  for (const a of await artifactsByIds(app, n.images ?? [])) {
     if (a.kind !== "image") continue;
     const cacheKey = `${currentBot()}:${a.id}`;
     try {
@@ -101,11 +102,11 @@ const imageBlocks = (images: CardImage[]) => images.flatMap((i) => [{ image: i.k
  */
 const cite = (n: Pick<Notification, "runId">) => (n.runId ? { runId: n.runId } : {});
 
-export function notificationCard(app: App, n: Notification, images: CardImage[] = []) {
+export async function notificationCard(app: App, n: Notification, images: CardImage[] = []) {
   if (n.digest) return itemDigestCard(app, n);
   if (n.entity === "item" && n.entityId) return itemNotificationCard(app, n, images);
   // 有人找你: its button opens the message itself in Feishu, then what the assistant looked up (mention-card.ts).
-  const mention = mentionNotificationCard(app, n, imageBlocks(images));
+  const mention = await mentionNotificationCard(app, n, imageBlocks(images));
   if (mention) return mention;
   // A login card without a live link: the button gets one onto this card (bot/actions/kernel.ts).
   const buttons: CardButton[] = n.loginKind ? [{ text: "获取登录链接", value: "credential-login", style: "primary" }] : linkButton(app, n.link, n.linkText);
@@ -113,7 +114,7 @@ export function notificationCard(app: App, n: Notification, images: CardImage[] 
     title: n.title,
     ...(n.tone ? { color: n.tone === "warning" ? "orange" : "green" } : {}),
     blocks: [
-      { markdown: resolveCitationsSync(app, n.body, cite(n)) || " " },
+      { markdown: await resolveCitationsSync(app, n.body, cite(n)) || " " },
       ...imageBlocks(images),
       ...(buttons.length ? [{ buttons }] : []),
     ],
@@ -125,8 +126,8 @@ export function notificationCard(app: App, n: Notification, images: CardImage[] 
  * long part folded), then where the flow stands and what comes next, always open. Its only button
  * opens the flow page: 已处理 / 忽略 would close or drop the whole item, not answer this card.
  */
-export function flowProgressCard(app: App, n: Notification, images: CardImage[] = []) {
-  const { head, open, folded, tail, cut } = splitFlowProgress(resolveCitationsSync(app, n.body, cite(n)), n.title);
+export async function flowProgressCard(app: App, n: Notification, images: CardImage[] = []) {
+  const { head, open, folded, tail, cut } = splitFlowProgress(await resolveCitationsSync(app, n.body, cite(n)), n.title);
   return buildCard({
     title: n.title,
     color: n.tone === "warning" ? "orange" : n.tone === "done" ? "green" : "blue",
@@ -167,10 +168,10 @@ function askBlock(text: string, tone: "warning" | "info", head = "要你做"): C
 }
 
 /** The message the notice is about, opened in its chat (the first chat line it cites). */
-function originUrl(app: App, n: Notification): string | null {
+async function originUrl(app: App, n: Notification): Promise<string | null> {
   for (const ref of n.sourceRefs ?? []) {
-    if (!/^src:/.test(ref) || !/#L\d+/.test(ref) || !refName(app, ref, n.userId)) continue;
-    const url = citationUrl(app, ref);
+    if (!/^src:/.test(ref) || !/#L\d+/.test(ref) || !await refName(app, ref, n.userId)) continue;
+    const url = await citationUrl(app, ref);
     if (url && /applink\.feishu\.cn\/client\/chat\/open/.test(url)) return url;
   }
   return null;
@@ -183,9 +184,9 @@ function originUrl(app: App, n: Notification): string | null {
  * of links (the message itself, the item, what the assistant looked up); and a feedback list instead of
  * 已处理 / 忽略. A notice from before (no `need`) is drawn the same way, its numbered citations named.
  */
-export function itemNotificationCard(app: App, n: Notification, images: CardImage[] = [], answered?: NoticeAnswered) {
+export async function itemNotificationCard(app: App, n: Notification, images: CardImage[] = [], answered?: NoticeAnswered) {
   if (n.view === "flow") return flowProgressCard(app, n, images);
-  if (n.view === "long-task") return extensions("longTaskCards")[0]?.notice(app, n) ?? {};
+  if (n.view === "long-task") return await extensions("longTaskCards")[0]?.notice(app, n) ?? {};
   // A URL is a link once on the card: repeated, it keeps its words without the link.
   const urls = new Set<string>();
   const uniqueLinks = (markdown: string) => markdown.replace(/\[([^\]]*)\]\((https?:\/\/[^)]+)\)/g, (link, label: string, url: string) => {
@@ -193,7 +194,7 @@ export function itemNotificationCard(app: App, n: Notification, images: CardImag
     urls.add(url);
     return link;
   });
-  const resolve = (md: string) => uniqueLinks(resolveCitationsSync(app, namedCitations(app, n, md), { ...cite(n), named: true }));
+  const resolve = async (md: string) => uniqueLinks(await resolveCitationsSync(app, await namedCitations(app, n, md), { ...cite(n), named: true }));
   const need = n.need;
   const blocks: CardBlock[] = [];
   // 要你做, and the steps that answer it.
@@ -202,13 +203,13 @@ export function itemNotificationCard(app: App, n: Notification, images: CardImag
     if (!answered && n.options?.length) blocks.push({ buttons: n.options.map((o, i) => ({ text: o.label, value: `item:opt:${i}`, style: i === 0 ? "primary" as const : "default" as const })) });
   }
   // The text: what fits a phone screen open, the rest folded, never cut.
-  const ps = paragraphs(resolve(n.body));
+  const ps = paragraphs(await resolve(n.body));
   const open: string[] = [], folded: string[] = [];
   for (const p of ps) (!folded.length && (open.length === 0 || open.join("\n\n").length + p.length <= NOTICE_OPEN) ? open : folded).push(p);
   if (open.length) blocks.push({ markdown: open.join("\n\n") });
   if (folded.length) blocks.push({ fold: { title: "更多情况", markdown: folded.join("\n\n") } });
   if (n.did) {
-    const did = resolve(n.did);
+    const did = await resolve(n.did);
     blocks.push(did.length <= DID_OPEN ? { markdown: `**助手已经做了**　${did}` } : { fold: { title: "助手已经做了", markdown: did } });
   }
   blocks.push(...imageBlocks(images));
@@ -220,13 +221,13 @@ export function itemNotificationCard(app: App, n: Notification, images: CardImag
     urls.add(url);
     links.push({ text, url });
   };
-  add("打开原消息", originUrl(app, n));
+  add("打开原消息", await originUrl(app, n));
   const opened = [...urls].map((u) => u.replace(/&position=\d+$/, ""));
   for (const ref of n.sourceRefs ?? []) {
     if (!/^(src|msg):/.test(ref)) continue;
-    const url = citationUrl(app, ref);
+    const url = await citationUrl(app, ref);
     if (url && !opened.includes(url.replace(/&position=\d+$/, ""))) {
-      const name = refName(app, ref, n.userId);
+      const name = await refName(app, ref, n.userId);
       if (name) add(name, url);
     }
   }

@@ -1,3 +1,4 @@
+import { dbEvent } from "../../core/db.ts";
 import { request as httpRequest, type IncomingMessage, type Server } from "node:http";
 import { request as httpsRequest } from "node:https";
 import type { Duplex } from "node:stream";
@@ -87,9 +88,9 @@ const refuse = (socket: Duplex, status: string, text = "") =>
 
 const switched = (socket: Duplex, proto: string) => socket.write(`HTTP/1.1 101 Switching Protocols\r\nconnection: Upgrade\r\nupgrade: ${proto}\r\n\r\n`);
 
-function ownerOf(app: App, req: IncomingMessage) {
+async function ownerOf(app: App, req: IncomingMessage) {
   const h = req.headers.authorization;
-  if (h?.startsWith("Bearer ")) return userForToken(app, h.slice(7)) === OWNER;
+  if (h?.startsWith("Bearer ")) return await userForToken(app, h.slice(7)) === OWNER;
   return !app.config.token && trustedLocal(req, req.socket.remoteAddress ?? "", { refuseProxied: app.config.auth.enabled });
 }
 
@@ -243,15 +244,15 @@ function serveRelay(app: App, req: IncomingMessage, socket: Duplex, head: Buffer
 /** The upgrade paths, on this instance's server (http.ts). Returns true when it took the request. */
 export function attachPeerBack(app: App, server: Server) {
   st(app.home).server = server;
-  server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+  server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => dbEvent(async () => {
     const m = BACK_PATH.exec(req.url ?? "");
     if (!m) return;
-    if (!ownerOf(app, req)) return refuse(socket, "401 Unauthorized");
+    if (!await ownerOf(app, req)) return refuse(socket, "401 Unauthorized");
     const url = new URL(req.url ?? "/", "http://x");
     if (!m[1]) return serveControl(app, req, socket, head, url);
     if (m[1] === "/stream") return serveStream(app, socket, head, url);
     return serveRelay(app, req, socket, head, url);
-  });
+  }));
 }
 
 // ------------------------------------------------ on the device that dials (A)
@@ -287,7 +288,7 @@ function dial(app: App, id: string) {
   if (prev) stopDialer(prev);
   const d: Dialer = { id, state: "connecting", since: null, error: null, attempts: 0, socket: null, timer: null, stopped: false };
   dialers.set(id, d);
-  connect(app, d);
+  void connect(app, d);
 }
 
 function retry(app: App, d: Dialer, why: string) {
@@ -297,7 +298,7 @@ function retry(app: App, d: Dialer, why: string) {
   d.error = why;
   const wait = BACKOFF[Math.min(d.attempts, BACKOFF.length - 1)];
   d.attempts++;
-  d.timer = setTimeout(() => connect(app, d), wait);
+  d.timer = setTimeout(() => void connect(app, d), wait);
   d.timer.unref();
 }
 
@@ -385,17 +386,17 @@ async function stream(app: App, id: string, n: number) {
 }
 
 /** Turn calling back to a device on or off (on this machine, the one that dials). */
-export function setServeBack(app: App, id: string, on: boolean) {
+export async function setServeBack(app: App, id: string, on: boolean) {
   const peers = listPeers(app);
   const p = peers.find((x) => x.id === id);
   if (!p) throw new Error(`没有名为 ${id} 的设备`);
   if (p.back && !p.url && !p.via) throw new Error(`设备 ${id} 本来就是反过来连本机的，本机连不到它`);
   if (on && !p.serveBack) {
-    p.serveBack = { token: createApiToken(app, OWNER, `peer:back-${id}`), since: new Date().toISOString() };
+    p.serveBack = { token: await createApiToken(app, OWNER, `peer:back-${id}`), since: new Date().toISOString() };
     savePeers(app, peers);
   }
   if (!on && p.serveBack) {
-    revokeTokenValue(app, p.serveBack.token);
+    await revokeTokenValue(app, p.serveBack.token);
     delete p.serveBack;
     savePeers(app, peers);
     const d = st(app.home).dialers.get(id);
