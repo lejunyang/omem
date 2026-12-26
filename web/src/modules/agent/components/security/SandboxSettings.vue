@@ -69,20 +69,29 @@ async function clearLayer(identity: string, name: string) {
   }
 }
 
-/** Sends the whole setting with one part changed; the server's refusal is returned, not shown here. */
-async function send(change: Partial<SandboxSettings>): Promise<string | null> {
+// A second click can precede the first PUT. Show pending selections immediately,
+// but always build the next request from the last server-confirmed settings.
+const pending = ref<Partial<SandboxSettings>[]>([]);
+const selection = computed<Partial<SandboxSettings>>(() => Object.assign({}, status.value, ...pending.value));
+let writing = Promise.resolve<string | null>(null);
+function send(change: Partial<SandboxSettings>) {
+  pending.value.push(change);
+  writing = writing.then(() => write(change)).finally(() => { pending.value.shift(); });
+  return writing;
+}
+async function write(change: Partial<SandboxSettings>): Promise<string | null> {
   if (!status.value) return "还没读到设置";
   try {
     status.value = await put<SandboxStatus>("/api/security/sandbox", sandboxBody(status.value, change));
     return null;
   } catch (e) {
-    return (e as Error).message;
+    return e instanceof Error ? e.message : String(e);
   }
 }
 async function save(change: Partial<SandboxSettings>, note: string) {
   const refused = await send(change);
   if (refused) toast(`没有保存：${refused}`, "error");
-  else toast(note, "ok");
+  else if (!pending.value.length) toast(note, "ok");
 }
 const listSaver = (key: "writable" | "hidden") => async (next: string[]) => {
   const refused = await send({ [key]: next });
@@ -105,8 +114,11 @@ const split = computed(() => (status.value ? splitDefaults(status.value) : { com
 const off = computed(() => status.value?.mode === "off");
 /** The login files and browser profiles hidden from runs: the owner's own list when set, else the built-in one. */
 const logins = computed(() => status.value?.loginPaths ?? status.value?.defaults.loginPaths ?? []);
-const kinds = computed(() => kindOptions(runKindLabel, [...(status.value?.includeKinds ?? []), ...(status.value?.excludeKinds ?? [])]));
-const kindNames = (list: string[]) => list.map((k) => runKindLabel[k] ?? k).join("、");
+const kinds = computed(() => kindOptions(runKindLabel, [...(selection.value.includeKinds ?? []), ...(selection.value.excludeKinds ?? [])], status.value?.runKinds));
+const kindNames = (list: string[]) => {
+  const first = list.slice(0, 3).map(k => kinds.value.find(o => o.value === k)?.label ?? k).join("、");
+  return list.length > 3 ? `${first}等 ${list.length} 种` : first;
+};
 const note = computed(() => (status.value ? fullAccessNote(status.value) : ""));
 const layers = computed(() => layerRows(status.value?.layers, names.value));
 const spaceNames = computed(() => Object.fromEntries(state.spaces.map((s) => [s.id, s.name])));
@@ -114,22 +126,22 @@ const spaceNames = computed(() => Object.fromEntries(state.spaces.map((s) => [s.
 
 <template>
   <SetCard id="set-sandbox" title="运行的沙箱" :keys="KEYS">
-    <template #help>你的运行（也包括访客和借你登录的同事）在这台机器上进沙箱：写进主目录的东西落在这个人自己的一层，下一轮还在，真实主目录不变；常用登录文件和浏览器资料看不到；主目录以外只能写下面这些地方。要用登录的命令（操作规则保护的、凭据插件声明的、git 推拉、飞书命令行）在沙箱外的执行器里用这个身份的登录跑，运行拿不到登录文件本身。成员用自己的账号时另有隔离；云端和借别的设备跑的不在这里。</template>
+    <template #help>这里管本机 Agent。omem 服务本身、云端和其他设备不在内。下面两张清单只筛选你自己的任务。访客和借你登录的成员另有隔离。你的规则脚本和预查只有在选中相应任务、模式为“不能用就不启动”时才进沙箱。主目录按人隔离，默认隐藏常用登录文件和浏览器资料。受保护命令交给执行器。</template>
     <template v-if="status" #aside>
       <span class="badge" :class="status.support.ok ? 'ok' : 'warn'" :title="status.support.version ? `bubblewrap ${status.support.version}` : status.support.reason ?? ''">{{ status.support.ok ? "这台能用" : "这台用不了" }}</span>
     </template>
     <Skeleton v-if="!status && !error" :rows="3" />
     <div v-else-if="error" class="set-pad sbx-retry" role="alert"><span class="small">读不到沙箱设置：{{ error }}</span><button class="btn ghost sm" @click="load">重试</button></div>
     <template v-else-if="status">
-      <p v-if="!status.support.ok" class="set-pad small warn-text">{{ status.support.reason || "这台机器不能隔离运行" }}。这里选的模式先存着，在这台不生效。</p>
+      <p v-if="!status.support.ok" class="set-pad small warn-text">{{ status.support.reason || "这台机器不能隔离运行" }}。{{ status.mode === "require" ? "需要沙箱的本机任务不会启动。" : "设置会保留，这台机器上暂时用不了沙箱。" }}</p>
       <SetRow label="进沙箱" :hint="MODES.find((m) => m.value === status!.mode)?.hint">
         <UiSegmented :model-value="status.mode" size="sm" aria-label="本人的运行进不进沙箱" :options="MODES.map((m) => ({ value: m.value, label: m.label, title: m.hint }))" @change="(v) => save({ mode: v as SandboxMode }, `沙箱：${MODES.find((m) => m.value === v)?.label}`)" />
       </SetRow>
-      <SetRow label="只让这些运行进" hint="不选就是你所有的运行；先挑几类后台运行试，没问题再放开" block :off="off">
-        <UiSelect :model-value="status.includeKinds ?? []" multiple size="sm" width="100%" aria-label="只让这些运行进沙箱" placeholder="全部" :options="kinds" @change="(v) => save({ includeKinds: v as string[] }, (v as string[]).length ? `只让这些进：${kindNames(v as string[])}` : '你所有的运行都进')" />
+      <SetRow label="只让这些运行进" hint="留空时，你在本机的 Agent 任务只按下方的排除清单筛选" block :off="off">
+        <UiSelect :model-value="selection.includeKinds ?? []" multiple size="sm" width="100%" aria-label="只让这些运行进沙箱" placeholder="全部" :options="kinds" @change="(v) => save({ includeKinds: v as string[] }, (v as string[]).length ? `只让这些进：${kindNames(v as string[])}` : '已清空，按下方的排除清单执行')" />
       </SetRow>
-      <SetRow label="这些不进" hint="在沙箱里跑不通的类型放这里，按原来的样子跑；和上面冲突时以这里为准" block :off="off">
-        <UiSelect :model-value="status.excludeKinds ?? []" multiple size="sm" width="100%" aria-label="这些运行不进沙箱" placeholder="没有" :options="kinds" @change="(v) => save({ excludeKinds: v as string[] }, (v as string[]).length ? `这些不进：${kindNames(v as string[])}` : '不再排除哪一类')" />
+      <SetRow label="这些不进" hint="选中的类型照常在沙箱外运行，两边都选时以这里为准" block :off="off">
+        <UiSelect :model-value="selection.excludeKinds ?? []" multiple size="sm" width="100%" aria-label="这些运行不进沙箱" placeholder="没有" :options="kinds" @change="(v) => save({ excludeKinds: v as string[] }, (v as string[]).length ? `这些不进：${kindNames(v as string[])}` : '不再排除哪一类')" />
       </SetRow>
       <SetRow label="主目录的改动" :hint="status.overlay?.ok === false ? '这台机器做不了写时复制，主目录在沙箱里只读' : '每人一层，跨轮保留；清空后下一轮从真实主目录开始'" block :off="off">
         <p v-if="status.overlay?.ok === false" class="small warn-text">{{ status.overlay.reason }}</p>
@@ -183,7 +195,7 @@ const spaceNames = computed(() => Object.fromEntries(state.spaces.map((s) => [s.
       <SetRow label="你登记的命令" hint="凭据插件没有声明的命令行工具：沙箱里遮住它的登录目录，调用经执行器用你的登录跑。新起的运行才生效" block :off="off">
         <ProtectedCommands />
       </SetRow>
-      <SetRow label="你加的可写目录" hint="命令写清单以外的地方会失败；构建输出、工具缓存这类目录加在这里。命令行的登录由执行器用，不用加" block :off="off">
+      <SetRow label="你加的可写目录" hint="只让你自己的普通任务写回这些目录，例如构建输出或工具缓存。给成员的目录请单独授权。登录目录不用加" block :off="off">
         <SandboxPaths :items="status.writable" :home="home" label="你加的可写目录" placeholder="~/build-cache" :save="listSaver('writable')" />
       </SetRow>
       <SetRow label="要藏起来的目录" hint="你主目录里不想让运行读到的，比如 ~/.ssh" block :off="off">

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { agentProfileSchema } from "../../../../src/core/config.ts";
+import { agentProfileSchema, ownSandboxSchema } from "../../../../src/core/config.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { registerCredential } from "../../../../src/kernel/agent/credentials/credential-registry.ts";
 import { addGrant } from "../../../../src/kernel/agent/sandbox/sandbox-grants.ts";
@@ -165,6 +165,10 @@ it.skipIf(process.platform === "win32")("validates and returns the externally ed
     expect(saved.status).toBe(200);
     const status = await saved.json();
     const effective = { ...patch, fullAccess: "sandboxed" };
+    expect(status.runKinds).toEqual(expect.arrayContaining(["pair-second", "flow-stage", "triage"]));
+    expect(new Set(status.runKinds).size).toBe(status.runKinds.length);
+    expect(ownSandboxSchema.safeParse({ includeKinds: status.runKinds, excludeKinds: status.runKinds }).success).toBe(true);
+    expect(ownSandboxSchema.safeParse({ includeKinds: Array.from({ length: 257 }, (_, i) => "type-" + i) }).success).toBe(false);
     expect(status).toMatchObject({ ...effective, defaults: { exampleBackend: "codex", writable: expect.arrayContaining([valid]) } });
     expect(await (await fetch(url)).json()).toEqual(status);
     const agents = { profiles: [{ id: "codex", env: { CODEX_HOME: valid } }], ownSandbox: { mode: "require" }, fullAccess: "sandboxed" };

@@ -23,6 +23,7 @@ import { resolveCommand } from "../host/spawn.ts";
 import { doubaoExecutable } from "../../../adapters/backends/doubao/doubao-cli.ts";
 import { sandboxData } from "../sandbox/sandbox-data.ts";
 import { homeStore, homeLayers, homeSubmounts, layersWork, overlaySupport, splitHomeNote, throwawayStore } from "../sandbox/sandbox-home.ts";
+import { registeredRunKinds } from "./run-kinds.ts";
 import { addRunEvent, runUser } from "./runs.ts";
 import { defaultLoginPaths, canonical, normalizeSandbox, ownMounts, sandboxExclusion, shortPath, under, type OwnSandbox } from "../sandbox/own-sandbox.ts";
 import { applyGrants, grantCount } from "../sandbox/sandbox-grants.ts";
@@ -257,7 +258,7 @@ export async function sandboxStatus(app: App, config = app.config) {
       where instr(json(actions), '"fullAccess":true') > 0 order by id`),
   };
   const store = homeStore(data, home, "owner");
-  return { ...config.agents.ownSandbox, home, overlay: overlaySupport(store), layers: homeLayers(store), fullAccessGrants, fullAccess: config.agents.fullAccess, support: sandboxSupport(), backends,
+  return { ...config.agents.ownSandbox, runKinds: [...registeredRunKinds()], home, overlay: overlaySupport(store), layers: homeLayers(store), fullAccessGrants, fullAccess: config.agents.fullAccess, support: sandboxSupport(), backends,
     grants: await grantCount(app),
     defaults: { exampleBackend: example?.id, writable, hidden: [data, ...await credentialStatePaths(app)], loginPaths: defaultLoginPaths },
     visibility: "默认遮住常用登录文件和凭据插件的状态目录，其他 HOME 文件的写入由本机写时复制能力决定，额外隐藏目录可加到 hidden。成员自有账号另行隔离，云端和其他设备不在这台的沙箱里。",
