@@ -194,7 +194,7 @@ export function sandboxStartError(account: SandboxAccount | undefined, stderr: s
   if (reason) return new SandboxStartError(`这台机器不能隔离成员的运行：${reason}`);
 }
 
-export function stop(child: ChildProcess) {
+export function stop(child: ChildProcess, mode?: "immediate") {
   if (child.exitCode !== null || child.signalCode !== null) return;
   if (child instanceof HostedChild) return child.hostedStop();
   const kill = (signal: NodeJS.Signals) => {
@@ -204,6 +204,9 @@ export function stop(child: ChildProcess) {
       else child.kill(signal);
     } catch {}
   };
+  // A detached command executor whose permission has expired gets no extra time
+  // to run, even when the program ignores SIGTERM. Agent shutdown keeps its grace.
+  if (mode === "immediate") return kill("SIGKILL");
   kill("SIGTERM");
   setTimeout(() => kill("SIGKILL"), 2000).unref();
 }

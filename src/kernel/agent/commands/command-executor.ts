@@ -262,6 +262,7 @@ export async function launchExecutor(ctx: ToolContext, scope: CommandSandbox, mo
   const started = dbTurn(async () => launchRun(scope.profile, { app, ownSandbox: scope.own, runId, source: "executor", context: ctx, signal }, async (account, own) => {
     signal.throwIfAborted();
     await check?.();
+    signal.throwIfAborted();
     const network = own?.network ?? account?.network;
     if (network) ro.push(realpathSync(egressRelayPath));
     const pointers = [...(scope.workspace.pointers ?? []), ...(lent?.mounts ?? [])];
@@ -351,32 +352,36 @@ export async function executionPermit(ctx: ToolContext, token: string, call: Cal
   const timer = setTimeout(dispose, 15_000).unref();
   const unsubscribe = onToolTokenRevoked(token, dispose);
   pending.set(id, { token, async start(input, output) {
+    if (!pending.has(id)) throw new Error("本次命令授权已失效或已使用");
     dispose();
-    const live = await toolContextForToken(app, token);
-    if (!live || (user !== OWNER && !activeUser(await findUser(app, user))) || live.runId !== runId || live.commandTurn !== turn || live.commandSandbox !== scope ||
-        app.config.security.operationRules !== rules || app.config.security.commandRules !== legacy ||
-        registered !== app.config.security.protectedCommands || entry?.method.signal.aborted || (runId && actingAs(runId)) ||
-        (asRequester && !await loginOf(live))) throw new Error("运行、身份或规则已变化，请重新执行");
-    const isolatedLogin = entry && commandLoginProvider(user, entry.command);
-    const executionScope = isolatedLogin ? { ...scope, workspace: { ro: [], rw: [] } } : scope;
-    const place = desktop ? { cwd: call.cwd, shared: true } : executorCwd(executionScope, call.cwd);
-    const mounts = await executorMounts(app, user, executionScope, { ...call, cwd: place.cwd }, command, git, npm, asRequester ? entry!.method : undefined);
-    const { home, ro, rw, file, env, masked, links } = mounts;
-    const run = { ...call, cwd: place.cwd, args: memberSshArgs(call.command, call.args, home, user !== OWNER) };
-    // The relay and its runtime are read-only. Do not mount the service checkout in the executor.
+    // Cover the asynchronous mount and login preparation too. A connection may
+    // already be gone by the time the gate hands this request to the executor.
     const controller = new AbortController();
     const cancel = () => controller.abort();
     output.once("close", cancel);
     const revoke = onToolTokenRevoked(token, cancel);
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(COMMAND_TIMEOUT_SEC * 1000), ...(entry ? [entry.method.signal] : [])]);
+    const check = async () => {
+      if (output.destroyed || input.aborted) cancel();
+      signal.throwIfAborted();
+      const live = await toolContextForToken(app, token);
+      if (!live || (user !== OWNER && !activeUser(await findUser(app, user))) || live.runId !== runId || live.commandTurn !== turn || live.commandSandbox !== scope ||
+          (asRequester && !await loginOf(live)) || app.config.security.operationRules !== rules || app.config.security.commandRules !== legacy ||
+          registered !== app.config.security.protectedCommands || (runId && actingAs(runId))) throw new Error("运行、身份或规则已变化，请重新执行");
+      signal.throwIfAborted();
+    };
     try {
+      await check();
+      const isolatedLogin = entry && commandLoginProvider(user, entry.command);
+      const executionScope = isolatedLogin ? { ...scope, workspace: { ro: [], rw: [] } } : scope;
+      const place = desktop ? { cwd: call.cwd, shared: true } : executorCwd(executionScope, call.cwd);
+      const mounts = await executorMounts(app, user, executionScope, { ...call, cwd: place.cwd }, command, git, npm, asRequester ? entry!.method : undefined);
+      const { home, ro, rw, file, env, masked, links } = mounts;
+      const run = { ...call, cwd: place.cwd, args: memberSshArgs(call.command, call.args, home, user !== OWNER) };
+      signal.throwIfAborted();
       if (entry && isolatedLogin) {
         Object.assign(env, await commandLogin(app, user, entry.method, entry.command, call.args, signal));
-        signal.throwIfAborted();
-        const current = await toolContextForToken(app, token);
-        if (!current || current.runId !== runId || current.commandTurn !== turn || current.commandSandbox !== scope || (runId && actingAs(runId)) ||
-            app.config.security.operationRules !== rules || app.config.security.commandRules !== legacy || app.config.security.protectedCommands !== registered)
-          throw new Error("运行、身份或规则已变化，请重新执行");
+        await check();
       }
       const support = sandboxSupport();
       if (!support.ok || !support.bwrap) throw new Error("命令执行器需要 Linux 沙箱");
@@ -385,6 +390,7 @@ export async function executionPermit(ctx: ToolContext, token: string, call: Cal
       if (asRequester && runId && await usableCredential(app, user, entry!.method.kind)) await addRunEvent(app, runId, "status", { holder: user, command: call.command, reason: "这一轮的 AI 借用本人的登录，命令用发起人自己的登录",
         text: `这一轮的 AI 借用${await nameForOthers(app, OWNER)}的登录；${call.command} 用${await userName(app, user)}自己的${entry!.method.name}运行。` });
       if (desktop) {
+        await check();
         await runDesktop(ctx, token, { home, ro, rw, file, env, masked, links }, call, (mount, network, args, desktopPointers) => {
           const { args: argv } = bwrapArgs({ minimalRoot: true, privateDirs: [home], network, ro: mount.ro, rw: mount.rw, binds: mount.binds,
             hide: [canonical(app.home)], masked, links, cwd: "/", command: mount.file, args,
@@ -394,8 +400,8 @@ export async function executionPermit(ctx: ToolContext, token: string, call: Cal
         }, input, output, signal);
         return;
       }
-      const child = await launchExecutor(ctx, executionScope, mounts, run, user, git, signal);
-      const abort = () => stop(child);
+      const child = await launchExecutor(ctx, executionScope, mounts, run, user, git, signal, check);
+      const abort = () => stop(child, "immediate");
       signal.addEventListener("abort", abort, { once: true });
       try {
         if (signal.aborted || output.destroyed) abort();
@@ -408,15 +414,22 @@ export async function executionPermit(ctx: ToolContext, token: string, call: Cal
         let head = "";
         async function forward(stream: NodeJS.ReadableStream, fd: number) {
           for await (const chunk of stream) {
+            if (signal.aborted) return;
             if (fd === 1 && !(forGuest && ctx.role === "guest") && head.length < 200) head += Buffer.from(chunk).toString("utf8", 0, 200 - head.length);
-            if (!output.write(JSON.stringify([fd, Buffer.from(chunk).toString("base64")]) + "\n"))
-              await once(output, "drain", { signal });
+            if (!output.write(JSON.stringify([fd, Buffer.from(chunk).toString("base64")]) + "\n")) {
+              try { await once(output, "drain", { signal }); }
+              catch (error) { if (signal.aborted) return; throw error; }
+            }
           }
         }
         const [[code]] = await Promise.all([exited, forward(child.stdout, 1), forward(child.stderr, 2)]);
-        if (!place.shared) output.write(JSON.stringify([2, Buffer.from(ISOLATED_CWD_NOTICE).toString("base64")]) + "\n");
-        output.end(JSON.stringify([0, code ?? 1]) + "\n");
-        if (runId) await addRunEvent(app, runId, "status", { text: "沙箱命令执行结束：" + call.command, exitCode: code, cwd: call.cwd, ...(head && { stdoutHead: head }) });
+        const cancelled = signal.aborted;
+        if (!output.destroyed) {
+          if (!place.shared) output.write(JSON.stringify([2, Buffer.from(ISOLATED_CWD_NOTICE).toString("base64")]) + "\n");
+          output.end(JSON.stringify([0, cancelled ? 1 : code ?? 1]) + "\n");
+        }
+        if (runId) await addRunEvent(app, runId, "status", { text: (cancelled ? "沙箱命令已取消：" : "沙箱命令执行结束：") + call.command,
+          exitCode: code, cwd: call.cwd, ...(cancelled ? { cancelled } : head && { stdoutHead: head }) });
       } finally { abort(); signal.removeEventListener("abort", abort); input.unpipe(child.stdin); }
     } finally { revoke(); output.off("close", cancel); }
   } });
