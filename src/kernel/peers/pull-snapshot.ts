@@ -78,7 +78,9 @@ if (opt.strip) {
   // The vector change log belongs to this device's search process: drop it and its triggers.
   for (const t of VECTOR_TRIGGERS) snap.exec('drop trigger if exists ' + t);
   if (has('vector_log')) snap.exec('delete from vector_log');
-  for (const table of DEVICE) if (has(table)) snap.exec('delete from ' + table);
+  // A full copy can have dozens of device tables. Commit their removal together before packing.
+  const clear = DEVICE.filter(has).map(table => 'delete from ' + table);
+  snap.exec(['begin', ...clear, 'commit'].join(';'));
 }
 const manifest = { version: 1, home, parts, repositories: [], takenAt, since, own: !!opt.own };
 const seen = new Map();

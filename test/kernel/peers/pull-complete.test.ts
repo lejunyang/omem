@@ -17,7 +17,7 @@ import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { createAsk, listAsks } from "../../../src/kernel/asks/asks.ts";
 import { App } from "../../../src/core/app.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
-import { all, one, run } from "../../../src/core/db.ts";
+import { all, one, run, sqliteOne } from "../../../src/core/db.ts";
 import { git } from "../../../src/core/git.ts";
 import { cleanupFetched, fetchRemote, mergeLibrary, overwriteLocal, snapshotStream, type Fetched } from "../../../src/kernel/peers/pull.ts";
 import { pullTables } from "../../../src/kernel/peers/pull-data.ts";
@@ -185,6 +185,14 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
               (?,'ingest-precheck','global','','{"locked":["facts"]}','active','user','owner','改锁题','2026-12-20',?)`,
         `old-${n}`, `current-${n}`, `old-${n}`);
     }
+    if (!strip) {
+      const own = await snapshot(remote, { parts: ["files"], own: true });
+      const opened = await App.open(own.dbDir);
+      try {
+        expect(await all(opened.db, "select sends from model_sends")).toEqual([]);
+        expect(await all(opened.db, "select id from decision_plan_layers order by id")).toEqual([{ id: "current-2" }, { id: "old-2" }]);
+      } finally { opened.db.close(); cleanupFetched(own); }
+    }
     const copy = await snapshot(remote, { parts: ["files"], strip });
     local.db.close();
     remote.db.close();
@@ -289,6 +297,7 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
         expect(await one(restored.db, `select count(*) n from ${table}`)).toEqual({ n: 0 });
       }
       expect(await one(restored.db, "select title from items where id=?", item.id)).toEqual({ title: "外部条目" });
+      expect(await sqliteOne(restored.db, "pragma integrity_check")).toEqual({ integrity_check: "ok" });
     } finally {
       restored.db.close();
       cleanupFetched(copy);
