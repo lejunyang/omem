@@ -9,6 +9,7 @@ import { remember, supersede } from "../../../../src/context/memory/store.ts";
 import { addSourceNote } from "../../../../src/context/sources/intake/attention.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
 import { revokeEntry } from "../../../../src/context/sources/shared/access.ts";
+import { writePage } from "../../../../src/context/wiki/store.ts";
 import { FrozenPack } from "../../../../src/loops/improve/evals/frozen.ts";
 import { entriesFixture, done } from "../entries/entries-fixture.ts";
 
@@ -116,6 +117,54 @@ it("正文中的受限链接连同链接文字一起隐藏，保留可读的出�
     expect(text).not.toContain(hidden.id);
     expect(text).not.toContain("保密说明");
     expect(text).not.toContain("材料已改");
+  }
+});
+
+it("核对扫描窗口、检索摘要和记忆版本链的出处，截断时不留下半条引用", async () => {
+  const { app, visible, read, assign } = f;
+  const add = (uri: string, text: string) => upsertSource(app, { spaceId: "shop", kind: "note", uri, text, title: uri });
+  const hidden = await add("detail.md", "核对依据");
+  const link = `[内部说明](src:${hidden.id}#L1)`;
+  const open = `[公开说明](src:${visible.id}#L1)`;
+  const body = (key: string, size: number) => key.padEnd(size, "○") + link + "后文";
+  await add("long.md", body("白沙工期", 388));
+  await add("window.md", "上文".padEnd(100, "○") + "\n" + body("黑土交接", 285));
+  await add("snippet.md", body("青石进度", 348));
+  await add("short.md", "桥梁验收" + open + link);
+  await writePage(app, "shop", "guide", { meta: { title: "海角流程", summary: body("海角流程", 488) }, body: "海角流程" }, { commit: false });
+  const outdated = await add("old.md", "岩口方案");
+  const corrected = await add("new.md", body("修订说明", 188));
+  await addSourceNote(app, { sourceId: outdated.id, by: "owner", kind: "outdated", note: "已更新", ref: `src:${corrected.id}#L1` });
+  await remember(app, { spaceId: "shop", kind: "fact", content: body("紫云公告", 188) });
+  await remember(app, { spaceId: "shop", kind: "fact", content: body("北坡施工", 488) });
+  const old = await remember(app, { spaceId: "shop", kind: "fact", subject: "月度安排", content: body("东山排班", 48) });
+  await supersede(app, old.id, { subject: "月度安排", content: "新版安排" });
+  await setVisibility(app, hidden.id, "restricted");
+  const samples = async () => [
+    await read("scan", { terms: ["白沙工期"] }),
+    await read("scan", { terms: ["黑土交接"], context: 1 }),
+    await read("scan", { terms: ["紫云公告"] }),
+    await read("search", { query: "青石进度", scope: "sources" }),
+    await read("search", { query: "北坡施工", scope: "memories" }),
+    await read("search", { query: "海角流程", scope: "pages" }),
+    await read("search", { query: "岩口方案", scope: "sources" }),
+    (await read("recall", { subject: "月度安排", include_history: true })).split("\n").filter(s => s.includes("版本链")).join("\n"),
+  ];
+  const keys = ["白沙工期", "黑土交接", "紫云公告", "青石进度", "北坡施工", "海角流程", "修订说明", "东山排班"];
+  await assign(false);
+  const borrowed = await samples();
+  for (const text of borrowed) expect(text).toContain("[内部说明](src:");
+  await assign(true);
+  for (const allowed of [false, true]) {
+    if (allowed) await setVisibility(app, hidden.id, "restricted", [member]);
+    for (const [i, text] of (await samples()).entries()) {
+      expect(text).toContain(keys[i]);
+      expect(text).not.toContain("内部说明");
+      expect(text).not.toContain(hidden.id);
+    }
+    const short = await read("scan", { terms: ["桥梁验收"] });
+    expect(short).toContain(open);
+    expect(short.includes(link)).toBe(allowed);
   }
 });
 

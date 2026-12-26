@@ -1,9 +1,11 @@
+import { inlinePrefix } from "../sources/links/inline.ts";
+
 /**
  * Matching for the scan tool (app/tools/search.ts). The read process counts every matching line but
  * only sends the indexes and snippets the caller might display. A replay cuts chats by time first,
  * so rows of a kind in textKinds go back whole and the caller runs matchLines on their visible lines.
  */
-export type ScanLinesJob = { terms: string[]; context: number; limit: number; lineMax: number; textKinds: string[]; sharedLimit: boolean };
+export type ScanLinesJob = { terms: string[]; context: number; limit: number; lineMax: number; textKinds: string[]; sharedLimit: boolean; keepWholeRefs?: boolean };
 type Source = { id: string; uri: string; date: string; kind: string; captured_at: string; level: string | null; updated_at: string };
 type ScanLinesRow = Source & { text?: string; matched?: number[]; matchCount?: number; lineCount?: number; snippets?: Record<number, string> };
 export type ScanLinesResult = { rows: ScanLinesRow[]; omittedSources: number; omittedHits: number };
@@ -44,7 +46,7 @@ export function scanLines(rows: (Source & { text: string })[], job: ScanLinesJob
     const snippets: Record<number, string> = {};
     for (const i of matched)
       for (let k = Math.max(0, i - job.context); k <= Math.min(lines.length - 1, i + job.context); k++)
-        snippets[k] ??= lines[k].length > job.lineMax ? lines[k].slice(0, job.lineMax) : lines[k];
+        snippets[k] ??= inlinePrefix(lines[k], job.lineMax, job.keepWholeRefs === true);
     const { text, ...rest } = row;
     out.rows.push({ ...rest, matched, matchCount, lineCount: lines.length, snippets });
   }

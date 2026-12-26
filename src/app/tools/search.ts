@@ -27,6 +27,7 @@ import { terms } from "../../context/search/tokenize.ts";
 import { recordSearch, recordSearchOpen } from "../../context/search/search-log.ts";
 import { markCarried } from "../../kernel/base/diagnostics/injection-uses.ts";
 import { citeTranslate, citedFooter, citeText } from "../../context/sources/links/cite-anchors.ts";
+import { inlinePrefix } from "../../context/sources/links/inline.ts";
 import { LEVEL_LABELS, type Level, notesOn, sourceNotes, noteText, levelSql, LEVELS } from "../../context/sources/intake/attention.ts";
 import { truncate, HttpError, localStamp } from "../../core/util.ts";
 import { branchSpaces, runOverlays } from "../../loops/coding/tools/search.ts";
@@ -35,7 +36,7 @@ import { conversationOfRun } from "../../kernel/asks/asks.ts";
 import { one, all } from "../../core/db.ts";
 import { storedPath } from "../../kernel/db/stored-files.ts";
 import {
-  asCitedText, studyIdLabel, larkMessageSource, resolveSource, evidencePath, renderMessageSource, visibleRefs, visibleRefText,
+  asCitedText, studyIdLabel, larkMessageSource, resolveSource, evidencePath, renderMessageSource, visibleRefs, visibleRefText, visibleRefBatch,
   renderMemorySource, noteRead, fmtLines, resolveEntryRef, renderEntrySource, requireOpenSource,
 } from "../../context/sources/tools/resolve.ts";
 import { andNot, sourceColumns } from "../../context/search/context-off.ts";
@@ -47,6 +48,11 @@ import type { Capability } from "../../kernel/identity/capabilities.ts";
 import { catalogListing } from "../../context/sources/tools/catalog.ts";
 import { normalizeFolder } from "../../context/memory/folders.ts";
 import { getMemory, listMemories, memoryHistory } from "../../context/memory/store.ts";
+
+/** Check references before clipping. A permitted link that would be cut in two is left out too. */
+function clipped(text: string, limit: number, joint: boolean) {
+  return joint && text.length > limit ? inlinePrefix(text, limit - 1, true) + "…" : truncate(text, limit);
+}
 
 /** Which ref and commit the code hits come from, one line per code space (the baseline included). */
 async function codeVersionHead(ctx: ToolContext, hits: { type: string; sourceKind?: string; spaceId: string }[]) {
@@ -162,11 +168,13 @@ export function registerSourceSearchTools() {
           await recordRecalls(ctx.app, found, { runId: ctx.runId, profile: ctx.agentProfile, spec: ownProfile(ctx) ?? undefined });
         } catch { /* accounting only */ }
       // A memory's citations as they read now (sources/cite-anchors.ts), as recall gives them; a replay arm reads them as they stood.
+      const checked = readersFor(ctx).length > 1 ? await visibleRefBatch(ctx, hits.map(h => h.snippet), []) : null;
       let marked = false;
       const snippetOf = async (h: (typeof hits)[number]) => {
-        if (h.type !== "memory" || ctx.view) return h.snippet;
+        const snippet = checked?.text(h.snippet) ?? h.snippet;
+        if (h.type !== "memory" || ctx.view) return snippet;
         // An inaccessible citation must not disclose that its target changed or was deleted.
-        const t = await citeTranslate(ctx.app, `mem:${h.id}`, await visibleRefText(ctx, h.snippet));
+        const t = await citeTranslate(ctx.app, `mem:${h.id}`, snippet);
         marked ||= t.flagged && t.kept;
         return t.text;
       };
@@ -191,7 +199,7 @@ export function registerSourceSearchTools() {
           const twins = h.sameAs?.length ? `\n   （另有 ${h.sameAs.length} 份相同内容：${h.sameAs.slice(0, 5).map((s) => s.sourceId).join("、")}${h.sameAs.length > 5 ? "…" : ""}）` : "";
           const copies = h.elsewhere?.length ? `\n   （同一个聊天或文档另有 ${h.elsewhere.length} 处：${h.elsewhere.slice(0, 5).map((s) => `${s.sourceId}〔${s.spaceId}〕`).join("、")}）` : "";
           const later = h.later ? "（提问之后改过，只有最新版，可能泄题）" : "";
-          return `${i + 1}. ${elsewhere}${level}${where}${later}  [${h.via.join("+")}]${notes}${twins}${copies}\n${truncate(await snippetOf(h), 500).replace(/^/gm, "   ")}`;
+          return `${i + 1}. ${elsewhere}${level}${where}${later}  [${h.via.join("+")}]${notes}${twins}${copies}\n${clipped(await snippetOf(h), 500, !!checked).replace(/^/gm, "   ")}`;
         }))
         .join("\n\n") + (marked ? citedFooter("mem:<记忆 id>") : "");
       return visibleRefText(ctx, text);
@@ -383,7 +391,7 @@ export function registerSourceScanTools() {
           op: "scan-lines", stage: "scan",
           sql: `select id, uri, text, kind, captured_at, updated_at, ${levelSql("sources")} level, coalesce(json_extract(meta,'$.date'), captured_at) as date from sources where ${where} order by date`,
           params, terms, context: ctxLines, limit, lineMax: 400, textKinds: view?.asOf ? [...TIME_CUT_KINDS] : [],
-          sharedLimit: !checkReadability && !view,
+          sharedLimit: !checkReadability && !view, ...(readers.length > 1 ? { keepWholeRefs: true } : {}),
         }, 60_000);
       } catch (e) {
         if ((e as Error).name === "SearchTimeout") return "扫描材料超时；请缩小空间或时间范围，或换更具体的关键词后再扫。";
@@ -392,7 +400,7 @@ export function registerSourceScanTools() {
       const rows = scanned.rows.filter(r => !sourceHidden(view, r));
       const readable = checkReadability ? await readableSourceIdsFor(ctx.app, readers, rows.map(r => r.id)) : null;
       const matches = readable ? rows.filter(row => readable.has(row.id)) : rows;
-      const out: string[] = [];
+      const out: (string | { line: number; text: string })[] = [];
       let sourceCount = scanned.omittedSources;
       let hits = scanned.omittedHits;
       let shown = 0;
@@ -414,7 +422,8 @@ export function registerSourceScanTools() {
           const to = Math.min(count - 1, i + ctxLines);
           const window: string[] = [];
           for (let k = from; k <= to; k++) if (!vis || vis[k]) window.push(lineAt(k));
-          out.push(`L${i + 1}: ${truncate(window.join(" ⏎ "), 400)}`);
+          const text = window.join(" ⏎ ");
+          out.push(readers.length > 1 ? { line: i + 1, text } : `L${i + 1}: ${truncate(text, 400)}`);
           shown++;
         }
       }
@@ -437,8 +446,15 @@ export function registerSourceScanTools() {
         ...(view?.asOf ? [RETRACTION_NOTE, RETRACTION_NOTE, ...rangeArgs, ...ownMemories.params, ...terms] : [...rangeArgs, ...terms, ...ownMemories.params]),
       );
       const head = `${sourceCount} 个材料共 ${hits} 行命中${shown < hits ? `，显示前 ${shown} 行（可缩小时间范围或关键词后再扫）` : ""}；有效记忆 ${mems.length} 条。`;
-      const memText = mems.length ? `\n\n## 记忆\n${mems.map((m) => `- ${m.id} [${m.kind}] ${m.subject ? m.subject + "：" : ""}${truncate(m.content, 200)}`).join("\n")}` : "";
-      return visibleRefText(ctx, head + out.join("\n") + memText);
+      // Check each target only once across overlapping windows and matching memories.
+      const checked = readers.length > 1 ? await visibleRefBatch(ctx, [
+        ...out.map(r => typeof r === "string" ? r : r.text),
+        ...mems.flatMap(m => [m.subject, m.content]),
+      ], []) : null;
+      const lines = checked ? out.map(r => typeof r === "string" ? checked.text(r)
+        : `L${r.line}: ${clipped(checked.text(r.text), 400, true)}`) : out;
+      const memText = mems.length ? `\n\n## 记忆\n${mems.map((m) => `- ${m.id} [${m.kind}] ${m.subject ? (checked?.text(m.subject) ?? m.subject) + "：" : ""}${clipped(checked?.text(m.content) ?? m.content, 200, !!checked)}`).join("\n")}` : "";
+      return head + lines.join("\n") + memText;
     },
   });
 
@@ -540,9 +556,10 @@ export function registerRecallTool() {
         } catch {}
       return (await seqMap(mems, async (m) => {
           const chain = a.include_history && (m.supersedes || m.supersededBy) ? await memoryHistory(ctx.app, m.id, readers) : [];
+          const checked = readers.length > 1 && chain.length > 1 ? await visibleRefBatch(ctx, chain.map(c => c.content), []) : null;
           const refs = readers.length > 1 ? await visibleRefs(ctx, m.sourceRefs) : m.sourceRefs;
           const text = `- ${m.id} [${m.kind}${m.status !== "active" ? "，" + m.status : ""}${m.folder ? `，目录 ${m.folder}` : ""}${m.agent ? `，${m.agent} 专用` : ""}${m.tags?.length ? `，#${m.tags.join(" #")}` : ""}] ${m.subject ? m.subject + "：" : ""}${m.content}\n  有效：${m.validFrom?.slice(0, 10) ?? "?"} → ${m.validTo?.slice(0, 10) ?? "至今"}；来源：${refs.join(", ") || "无"}${
-          chain.length > 1 ? "\n  版本链：" + chain.map((c) => `${c.id}(${c.status}) ${truncate(c.content, 60)}`).join(" → ") : ""
+          chain.length > 1 ? "\n  版本链：" + chain.map((c) => `${c.id}(${c.status}) ${clipped(checked?.text(c.content) ?? c.content, 60, !!checked)}`).join(" → ") : ""
         }`;
           return citeText(ctx.app, `mem:${m.id}`, await visibleRefText(ctx, text));
         }))

@@ -12,6 +12,7 @@ import { retrieve, pluginHitFilter, type SharedSearchAccess, type Retrieved } fr
 import { rerankScores } from "./rerank.ts";
 import { countNoteHits, LEVEL_WEIGHT, levelSql, noteFactor, notesOf, notesOn, noteText, type Level, type SourceNote } from "../sources/intake/attention.ts";
 import { citeBoost, citeCounts } from "../sources/links/cites.ts";
+import { inlinePrefix } from "../sources/links/inline.ts";
 import { catalog, sourcesUnder } from "../sources/catalog.ts";
 import { SOURCE_KINDS } from "../sources/store.ts";
 import { queryText } from "./text-index.ts";
@@ -160,7 +161,7 @@ export async function withOverlays(app: App, spaces: string[] | undefined, allow
 }
 
 /** Pick the most query-dense window of a chunk as a readable snippet. */
-export function snippet(text: string, query: string, size = 360): string {
+export function snippet(text: string, query: string, size = 360, keepWholeRefs = false): string {
   if (text.length <= size) return text.trim();
   const lines = text.split("\n");
   let best = 0;
@@ -179,7 +180,7 @@ export function snippet(text: string, query: string, size = 360): string {
     }
   }
   const out = best > 1 ? lines.slice(best - 1).join("\n") : text;
-  return (best > 1 ? "…" : "") + out.slice(0, size).trim() + (out.length > size ? "…" : "");
+  return (best > 1 ? "…" : "") + inlinePrefix(out, size, keepWholeRefs).trim() + (out.length > size ? "…" : "");
 }
 
 /**
@@ -236,7 +237,7 @@ async function weigh(app: App, hits: Hit[], spaces?: string[], readers?: readonl
     if (drop) continue;
     h.notes = await seqMap(on, async (n) => {
       if (readers && n.ref?.includes("src:") && !await refsVisible(app, readers, [n.ref], spaces)) return noteText({ ...n, ref: null });
-      return noteText(n) + await correction(app, n, spaces);
+      return noteText(n) + await correction(app, n, spaces, (readers?.length ?? 0) > 1);
     });
     h.noteIds = on.map((n) => n.id);
     kept.push(h);
@@ -245,7 +246,7 @@ async function weigh(app: App, hits: Hit[], spaces?: string[], readers?: readonl
 }
 
 /** The first lines a wrong or outdated note points at (readable spaces only), so the reader need not look them up. */
-async function correction(app: App, n: SourceNote, spaces?: string[]) {
+async function correction(app: App, n: SourceNote, spaces: string[] | undefined, keepWholeRefs: boolean) {
   if ((n.kind !== "wrong" && n.kind !== "outdated") || !n.ref) return "";
   const m = /src:([\w-]+)(?:#L(\d+)(?:-L?(\d+))?)?/.exec(n.ref);
   if (!m) return "";
@@ -254,13 +255,13 @@ async function correction(app: App, n: SourceNote, spaces?: string[]) {
   if (!s || s.deleted_at || (spaces?.length && !spaces.includes(s.space_id)) || closedClassOf("sources", s)) return "";
   const from = m[2] ? Number(m[2]) : 1;
   const text = s.text.split("\n").slice(from - 1, m[3] ? Number(m[3]) : from + 4).join(" ").replace(/\s+/g, " ").trim();
-  return text ? ` 更正原文：“${text.slice(0, 200)}${text.length > 200 ? "…" : ""}”` : "";
+  return text ? ` 更正原文：“${inlinePrefix(text, 200, keepWholeRefs)}${text.length > 200 ? "…" : ""}”` : "";
 }
 
 type Ranked = { key: string; hit: Omit<Hit, "score" | "via">; rank: number; via: string; weight?: number };
 
 type ChunkRow = { id: number; space_id: string; title: string; path: string; source_id: string; uri: string; kind: string; line_start: number; line_end: number; text: string; stitle: string; attention: string | null; hash: string };
-function chunkHit(r: ChunkRow, query: string): Ranked["hit"] {
+function chunkHit(r: ChunkRow, query: string, keepWholeRefs: boolean): Ranked["hit"] {
   return {
     type: "chunk",
     id: String(r.id),
@@ -272,7 +273,7 @@ function chunkHit(r: ChunkRow, query: string): Ranked["hit"] {
     sourceKind: r.kind,
     lineStart: r.line_start,
     lineEnd: r.line_end,
-    snippet: snippet(r.text, query),
+    snippet: snippet(r.text, query, 360, keepWholeRefs),
     ...(r.attention ? { attention: r.attention } : {}),
     hash: r.hash,
   };
@@ -283,11 +284,11 @@ function pageRows(app: App, stage: string, ids: string[]) {
     "select id,space_id,slug,title,summary,body,kind from pages where id in (select value from json_each(?))", JSON.stringify(ids));
 }
 /** `section`: the stretch of the page nearest the question (vectors/page-vectors.ts), shown after the summary. */
-function pageHit(r: PageRow, query: string, section?: PageSection): Ranked["hit"] {
-  const said = section ? snippet(r.body.split("\n").slice(section.from - 1, section.to).join("\n"), query, 260) : "";
+function pageHit(r: PageRow, query: string, keepWholeRefs: boolean, section?: PageSection): Ranked["hit"] {
+  const said = section ? snippet(r.body.split("\n").slice(section.from - 1, section.to).join("\n"), query, 260, keepWholeRefs) : "";
   return {
     type: "page", id: r.id, spaceId: r.space_id, title: r.title, path: r.slug,
-    snippet: said ? `${r.summary ? r.summary.slice(0, 200) + "\n" : ""}${said}` : r.summary || snippet(r.body, query),
+    snippet: said ? `${r.summary ? inlinePrefix(r.summary, 200, keepWholeRefs) + "\n" : ""}${said}` : r.summary || snippet(r.body, query, 360, keepWholeRefs),
     ...(said ? { section: section!.heading } : {}), ...matchedAsk(r.asks, query),
   };
 }
@@ -298,6 +299,7 @@ function memoryHit(r: MemoryRow, query = ""): Ranked["hit"] {
 
 /** Bounded primary-key reads. Source ids reuse a ranked chunk when possible, then the source/ord index. */
 async function hydrateRoute(app: App, query: string, opts: SearchOptions, route: Retrieved, best: Map<string, string>, under: Set<string> | null, off: SearchOff) {
+  const keepWholeRefs = (opts.readers?.length ?? 0) > 1;
   const refs = route.refs.filter(r => route.kinds.includes(r.type === "source" ? "chunk" : r.type));
   const ids = (type: string) => refs.filter(r => r.type === type).map(r => r.id);
   const chunks = new Map(ids("source").flatMap(id => best.has(id) ? [[id, best.get(id)!] as const] : []));
@@ -319,13 +321,13 @@ async function hydrateRoute(app: App, query: string, opts: SearchOptions, route:
       `select c.id, c.space_id, c.title, c.path, c.source_id, s.uri, s.kind, s.title stitle, c.line_start, c.line_end, c.text, ${levelSql()} attention, s.hash
        from chunks c join sources s on s.id=c.source_id where c.id in (select value from json_each(?)) and s.deleted_at is null${closed.sql}`, JSON.stringify(chunkIds), ...closed.params);
     for (const r of rows) if ((!under || under.has(r.source_id)) && (!opts.sourceKinds || opts.sourceKinds.includes(r.kind)) &&
-      (opts.includeIgnored || r.attention !== "ignore")) add(chunkHit(r, query));
+      (opts.includeIgnored || r.attention !== "ignore")) add(chunkHit(r, query, keepWholeRefs));
   }
   const pages = ids("page");
   if (pages.length) {
     const rows = await pageRows(app, "plugin.pages", pages);
     // A plugin's refs to a page of a closed subclass are dropped here, before they are ranked (search/context-off.ts).
-    for (const r of rows) if (!off.pages.length || !closedClassOf("pages", r)) add(pageHit(r, query));
+    for (const r of rows) if (!off.pages.length || !closedClassOf("pages", r)) add(pageHit(r, query, keepWholeRefs));
   }
   const memories = ids("memory");
   if (memories.length) {
@@ -357,6 +359,7 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
   if (input.spaces?.length === 0) return [];
   const ov = await withOverlays(app, input.spaces, input.overlays);
   const opts: SearchOptions = { ...input, spaces: ov.spaces };
+  const keepWholeRefs = (opts.readers?.length ?? 0) > 1;
   const excluded = new Set(ov.exclude);
   // Share entries: the originals they open, worked out here for this person, never taken from the caller.
   // Pick the first shared entry only among readable targets. Otherwise an inaccessible
@@ -385,7 +388,7 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
   const opened = entry ? [...entry.values()].filter(s => !inUnder || inUnder.has(s.originalId)) : undefined;
   // Passages by their words take the longest: asked for while the rest is, one after the other, and put in front of it below.
   const byWords = match && types.has("chunk") && route.fts ? queryText(app, "fts", "chunk", { terms: searchTerms, spaces: opts.spaces, limit: pool, visibility: { excludeSpaces: ov.exclude, sourceKinds: opts.sourceKinds, sourceIds: underIds ?? undefined, includeIgnored: opts.includeIgnored, ...(opened?.length ? { entrySources: opened.map(s => ({ originalId: s.originalId, entryId: s.entryId })) } : {}), ...(off.sources.length ? { excludeClasses: off.sources } : {}) } }).then((rows) =>
-    rows.map(({ data: r }, i): Ranked => ({ key: `chunk:${r.id}`, rank: i, via: "全文", hit: chunkHit(r, query) }))) : null;
+    rows.map(({ data: r }, i): Ranked => ({ key: `chunk:${r.id}`, rank: i, via: "全文", hit: chunkHit(r, query, keepWholeRefs) }))) : null;
   // What goes wrong there is thrown where it is awaited.
   byWords?.catch(() => {});
 
@@ -435,7 +438,7 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
         key: `page:${r.id}`,
         rank: i,
         via: "知识页",
-        hit: pageHit(r, query),
+        hit: pageHit(r, query, keepWholeRefs),
       })),
     );
   }
@@ -448,7 +451,7 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
         key: `requirement:${r.id}`,
         rank: i,
         via: "需求点",
-        hit: { type: "requirement", id: r.id, spaceId: r.space_id, title: r.title, path: r.kind, snippet: snippet(`${r.body}\n${r.acceptance}`.trim() || r.title, query) },
+        hit: { type: "requirement", id: r.id, spaceId: r.space_id, title: r.title, path: r.kind, snippet: snippet(`${r.body}\n${r.acceptance}`.trim() || r.title, query, 360, keepWholeRefs) },
       })),
     );
   }
@@ -480,7 +483,7 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
     return ids
       .map((id) => byId.get(id))
       .filter((r): r is NonNullable<typeof r> => !!r && !r.deleted_at && (!excluded.has(r.space_id) || !!entry?.has(r.source_id)) && (!kinds || kinds.has(r.kind)) && (opts.includeIgnored || r.attention !== "ignore") && (!inUnder || inUnder.has(r.source_id)))
-      .map((r, i) => ({ key: `chunk:${r.id}`, rank: i, via, hit: chunkHit(r, query) }));
+      .map((r, i) => ({ key: `chunk:${r.id}`, rank: i, via, hit: chunkHit(r, query, keepWholeRefs) }));
   };
   if (types.has("chunk") && route.vector) {
     // Kinds not asked for are skipped in the scan: dropped afterwards they would have taken the places of the ones that were.
@@ -499,7 +502,7 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
     const owners = !route.vector ? [] : await nearOwners(app, { vector, types, spaces: near ?? undefined, limit: pool, includeHistory: opts.includeHistory, closed: off.pages });
     const pages = new Map(owners.filter(h => h.type === "page").map(h => [h.id, h])), memories = owners.filter(h => h.type === "memory").map(h => h.id);
     const byKey = new Map<string, Ranked["hit"]>();
-    if (pages.size) for (const r of await pageRows(app, "asks.pages", [...pages.keys()])) byKey.set("page:" + r.id, pageHit(r, query, pages.get(r.id)?.section));
+    if (pages.size) for (const r of await pageRows(app, "asks.pages", [...pages.keys()])) byKey.set("page:" + r.id, pageHit(r, query, keepWholeRefs, pages.get(r.id)?.section));
     if (memories.length) for (const r of await searchRows<MemoryRow>(app, "asks.memories", `select id,space_id,kind,subject,content,status from memories where id in (select value from json_each(?)) ${opts.includeHistory ? "" : "and status='active'"}`, JSON.stringify(memories))) byKey.set("memory:" + r.id, memoryHit(r));
     if (owners.length) lists.push(owners.flatMap((v, rank) => {
       const key = v.type + ":" + v.id, hit = byKey.get(key);
