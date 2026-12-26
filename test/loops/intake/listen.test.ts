@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished } from "vitest";
 import { listRuns } from "../../../src/kernel/agent/run/runs.ts";
 import { watchedNote } from "../../../src/kernel/agent/session/sessions.ts";
 import { findThread, threadMessages } from "../../../src/kernel/agent/session/threads.ts";
@@ -252,6 +252,7 @@ describe("「关注」", () => {
 describe("learning a 关注 from history", () => {
   it("一条关注积压两百多条回复，另一条已有更新的回复，下次巡检仍能接着收齐同一毫秒和后面的消息", async () => {
     const app = await testApp();
+    onTestFinished(() => app.db.close());
     const { collectOwnerReplies } = await import("../../../src/loops/intake/listen-coach.ts");
     for (const chat of ["oc_a", "oc_b"]) await saveContext(app, { userId: "owner", kind: "place", name: chat, chats: [chat], knobs: { reply: "none" } });
     const at = Date.now() - 1000;
@@ -271,6 +272,7 @@ describe("learning a 关注 from history", () => {
 
   it("编号互为前缀的问题各记一条案例，巡检也不会把后来的回复记到另一条上", async () => {
     const app = await testApp();
+    onTestFinished(() => app.db.close());
     const { collectOwnerReplies, learnFromHistory } = await import("../../../src/loops/intake/listen-coach.ts");
     const c = await saveContext(app, { userId: "owner", kind: "place", name: "项目 A", chats: ["oc_ops"], knobs: { reply: "none" } });
     const at = Date.now() - 1000;
