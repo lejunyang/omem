@@ -10,7 +10,7 @@ import { assignSources, homingOverview, returnSource } from "../../../../src/con
 import { saveArchiveRule, sourceRoute } from "../../../../src/context/sources/intake/archive.ts";
 import { memberDocs, returnMemberDocs } from "../../../../src/context/sources/intake/member-moves.ts";
 import { bringIn } from "../../../../src/context/sources/filter/intake.ts";
-import { redoState, startRedo } from "../../../../src/context/sources/filter/redo.ts";
+import { again, redoState, startRedo } from "../../../../src/context/sources/filter/redo.ts";
 import { catchUpAll, fileSource } from "../../../../src/context/sources/filter/share.ts";
 import { getSource, sourceText } from "../../../../src/context/sources/store.ts";
 import { sourceMessages } from "../../../../src/adapters/channels/lark/messages/lark-messages.ts";
@@ -55,6 +55,44 @@ it("移到团队空间：个人那份留着原文，团队那份打码；原文�
   await doc("# 方案\n再改");
   expect(await catchUpAll(app)).toEqual([]);
   expect(await all(app.db, "select 1 from sources where space_id = 'team' and deleted_at is null")).toEqual([]);
+});
+
+it.each(["skip", "mine", "private"] as const)("插件要求 %s，团队副本不接收这次文档更新", async verdict => {
+  filter.stop();
+  filter = addFilter(app, { moments: ["share"], check: ({ text }) => {
+    if (!text.includes("未公开")) return {};
+    return verdict === "skip" ? { keep: "skip" } : { scope: verdict };
+  } });
+  const { id } = await doc("已经公开的版本");
+  const copy = await fileSource(app, id, "team", "本人指定空间");
+  await doc("未公开的修订");
+  await catchUpAll(app);
+  expect(await textOf(app, id)).toBe("未公开的修订");
+  expect(await textOf(app, copy.id)).toBe("已经公开的版本");
+  expect(await catchUpAll(app)).toEqual([]);
+  await doc("新的公开版本");
+  expect(await catchUpAll(app)).toEqual([copy.id]);
+  expect(await textOf(app, copy.id)).toBe("新的公开版本");
+});
+
+it.each(["原件", "副本"])("从%s重新处理，团队副本不再保留打码前的旧版", async target => {
+  filter.stop();
+  filter = addFilter(app, { moments: ["share"], check: () => ({}) });
+  const { id } = await doc("第一稿，月薪 30000");
+  const copy = await fileSource(app, id, "team", "本人指定空间");
+  await doc("第二稿，月薪 32000");
+  await catchUpAll(app);
+  const versions = (source: string) => all(app.db, "select hash from source_versions where source_id = ?", source);
+  expect(await versions(copy.id)).toHaveLength(1);
+  expect(await textOf(app, copy.id)).toContain("32000");
+
+  filter.stop();
+  filter = addFilter(app, { moments: ["share"] });
+  await again(app, target === "原件" ? id : copy.id);
+  expect(await textOf(app, copy.id)).toBe("第二稿，月薪 ［已隐去：薪资］");
+  expect(await versions(copy.id)).toEqual([]);
+  expect(await textOf(app, id)).toContain("32000");
+  expect(await versions(id)).toHaveLength(1);
 });
 
 it("按归档规则收进来就归团队的，也是两份；清单里能看到，能移回", async () => {

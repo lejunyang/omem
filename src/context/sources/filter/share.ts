@@ -12,6 +12,7 @@ import { personalSpaceOwner } from "../../../kernel/identity/space-jobs.ts";
 import { keepPrivate } from "../intake/capture-scope.ts";
 import { movable, moveSource, sourceRoute, type Route } from "../intake/archive.ts";
 import { deleteSource, getSource, originKeyOf, sourceText, upsertSource, type Source } from "../store.ts";
+import { forgetVersions } from "../versions.ts";
 import { readLine, withoutQuote, writeLine, type ChatLine } from "./lines.ts";
 import { aboutOf, labelled, passage, SECRET_LABELS, sharing } from "./passage.ts";
 import { labelsOf } from "../../../kernel/identity/capture/labels.ts";
@@ -119,12 +120,13 @@ const GONE = "original-deleted";
 const printsKey = (copy: string) => `material_copy:${copy}`;
 
 const WITHHELD = "［这条没有共享］";
+const withheld = (f?: Screened) => f?.keep === "skip" || (f?.scope && f.scope !== "shared");
 /** What the copy says on these lines. */
 async function linesOf(app: App, target: string, seen: Seen): Promise<{ text: Map<number, string>; covers: LineCover[] }> {
   const text = new Map<number, string>(), covers: LineCover[] = [];
   for (const [i, l] of seen.lines!) {
-    const f = seen.found.get(lineId(i, l)), withheld = f?.keep === "skip" || (f?.scope && f.scope !== "shared");
-    const body = withheld ? WITHHELD : f?.text ?? l.body;
+    const f = seen.found.get(lineId(i, l));
+    const body = withheld(f) ? WITHHELD : f?.text ?? l.body;
     // A file sent in the chat is material of its own: here only as what of it is here.
     const refs = (await seqFlatMap([...l.refs.matchAll(/src:([\w-]+)/g)], async (r) => { const there = await inSpace(app, r[1], target); return there ? [` → src:${there}`] : []; })).join("");
     text.set(i, writeLine(l, body, body === l.body ? refs : ""));
@@ -197,18 +199,25 @@ export async function catchUp(app: App, copyId: string, whole = false): Promise<
   // Said since to be theirs alone: the team's stays as it was until they take it back.
   if (s.visibility === "private" || s.meta.captureScope === "private" || s.meta.captureScope === "mine") return false;
   if (!whole && !copy.deletedAt && route.decision_hash === s.hash && copy.uri === s.uri) return false;
-  if (copy.uri !== s.uri) await run(app.db, "update sources set uri = ?, origin_key = ? where id = ?", s.uri, originKeyOf(s), copyId);
   const at = passage(app, s, { moment: "share", userId: await personalSpaceOwner(app, s.spaceId), spaceId: target, team: true })!;
-  const prints = (await one<{ value: string }>(app.db, "select value from kv where key = ?", printsKey(copyId)))?.value ?? "";
-  const lines = (await sourceText(app, copyId)).split("\n"), partly = s.kind === "chat" && !whole && !copy.deletedAt && !!prints;
-  const seen = await look(app, s, at, partly ? (i, line) => prints.slice(i * 4, i * 4 + 4) !== print(line) : undefined);
-  const c = await contents(app, s, target, seen, partly ? { lines, labels: labelsOf(copy.meta) } : null);
+  const prints = s.kind === "chat" && !whole && !copy.deletedAt
+    ? (await one<{ value: string }>(app.db, "select value from kv where key = ?", printsKey(copyId)))?.value : undefined;
+  const seen = await look(app, s, at, prints ? (i, line) => prints.slice(i * 4, i * 4 + 4) !== print(line) : undefined);
+  // Leave the team's last shared version in place. Reconsider on another edit or an explicit recheck.
+  if (s.kind !== "chat" && withheld(seen.found.get(s.id))) {
+    if (!copy.deletedAt) await run(app.db, "update source_routes set decision_hash = ? where source_id = ?", s.hash, copyId);
+    return false;
+  }
+  const previousText = s.kind === "chat" ? await sourceText(app, copyId) : undefined;
+  const c = await contents(app, s, target, seen, prints ? { lines: previousText!.split("\n"), labels: labelsOf(copy.meta) } : null);
   await tx(app.db, async () => {
-    const r = await upsertSource(app, { spaceId: target, kind: s.kind, uri: s.uri, title: s.title, mime: s.mime, text: c.text, meta: c.meta, previousText: lines.join("\n") });
+    if (copy.uri !== s.uri) await run(app.db, "update sources set uri = ?, origin_key = ? where id = ?", s.uri, originKeyOf(s), copyId);
+    const r = await upsertSource(app, { spaceId: target, kind: s.kind, uri: s.uri, title: s.title, mime: s.mime, text: c.text, meta: c.meta, previousText });
     if (r.status === "unchanged") await run(app.db, "update sources set meta = ? where id = ?", JSON.stringify(c.meta), copyId);
+    else if (whole && s.kind !== "chat") await forgetVersions(app, copyId);
     await run(app.db, "update source_routes set decision_hash = ? where source_id = ?", s.hash, copyId);
     if (seen.prints !== undefined) await setKv(app.db, printsKey(copyId), seen.prints);
-    if (c.covers) await channelMaterialsOf(s.uri)?.mirror(app, s.id, copyId, c.covers, partly ? [...seen.lines!.keys()].map((i) => i + 1) : undefined);
+    if (c.covers) await channelMaterialsOf(s.uri)?.mirror(app, s.id, copyId, c.covers, prints ? [...seen.lines!.keys()].map((i) => i + 1) : undefined);
   });
   return true;
 }
