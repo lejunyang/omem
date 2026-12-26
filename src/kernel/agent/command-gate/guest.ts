@@ -61,7 +61,10 @@ async function review(g: Guest, op: Command) {
   if (description?.dynamic && (description.effect !== "read" || description.inputs || description.unread)) return { denied: queriesOnly };
   const policy = await commandPolicy(app, op, who, description);
   if (policy.action === "deny") return { denied: policy.plugin ? "凭据插件拒绝了这条命令" : "操作规则拒绝了这条命令" };
-  const { read } = await credentialReadOnly(app, entry, call, description);
+  // A matched guest rule already checked the exact leading options. Never override the plugin's grammar.
+  const lead = !entry.command.lead && allowed.length === 1 && allowed[0]!.lead;
+  const checked = lead ? { ...entry, command: { ...entry.command, lead } } : entry;
+  const { read } = await credentialReadOnly(app, checked, call, description);
   if (!read && allowed.every(a => a.readOnly)) return { denied: queriesOnly };
   const needsApproval = !read || !!description?.dynamic && policy.action === "approve";
   if (needsApproval && g.trial) return { denied: "试答里只跑查询，不发审批卡" };
