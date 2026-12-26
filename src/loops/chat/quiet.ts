@@ -20,7 +20,9 @@ export async function mayStayQuiet(app: App, run: Run): Promise<boolean> {
     // A round's result the host already put before the owner on its own card: the turn may have nothing to add.
     if (input.handoff?.kind === "code" && (await hostToldOwner(app, input.handoff as { kind: string; runId?: string; workId?: string })).length) return true;
     if (input.handoff || input.coordinate || input.fromAsk || !input.conversationId) return false;
-    const msgs = await messagesById(app, input.conversationId, input.messageIds);
+    if (!input.messageIds?.length) return false;
+    const added = Array.isArray(run.output.steered) ? run.output.steered : [];
+    const msgs = await messagesById(app, input.conversationId, [...input.messageIds, ...added]);
     // Its own wake notes, or what others said in a group it watches; never a person's message to it.
     return msgs.length > 0 && msgs.every((m) => !!m.meta.wake || typeof m.meta.speaker === "string");
   }

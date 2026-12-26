@@ -50,9 +50,8 @@ export async function injectSteering(app: App, runId: string, deliver: AcpHandle
   if (!claim) return delivered;
   try {
     await claim.recordDelivery();
-    if (await deliver(claim.text) !== "injected") return false;
-    await claim.commit();
-    return true;
+    if (await deliver(claim.text) !== "injected") return delivered;
+    return await dbTurn(claim.commit) || delivered;
   } finally {
     injecting.delete(runId);
   }
@@ -178,7 +177,9 @@ export async function mayJoinTurn(app: App, turnUser: string, sender: string, ms
  */
 async function ending(app: App, runId: string) {
   if (stopRequested(runId)) return true;
-  return !!(await one<{ r: string | null }>(app.db, "select json_extract(output, '$.replacedBy') r from runs where id = ?", runId))?.r;
+  // 插话回执可能晚于取消或静默决定。这时让补充留在下一轮，不能并给已不再回答的运行。
+  return !await one(app.db, `select 1 from runs where id = ? and status = 'running'
+    and json_extract(output, '$.replacedBy') is null and json_extract(output, '$.stayQuiet') is null`, runId);
 }
 
 /**
