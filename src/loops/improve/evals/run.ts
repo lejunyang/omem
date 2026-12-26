@@ -15,7 +15,7 @@ import { runRole } from "../../../kernel/agent/run/runner.ts";
 import { addRunEvent, createRun, type RunContext } from "../../../kernel/agent/run/runs.ts";
 import { PAIR_TOOLS } from "../../chat/pair/pair-scout.ts";
 import { quickRoleAI } from "../../../kernel/agent/backends/quick-role-ai.ts";
-import { EvalPair, EvalSlots, costEvent, latestUsage, emptyUsage, sumUsage, type PairCost, type EvalUsage } from "./pairing.ts";
+import { EvalPair, EvalSlots, costEvent, latestUsage, emptyUsage, sumUsage, type PairCost } from "./pairing.ts";
 import { replyOf, type AgentEvent } from "../../../kernel/agent/types.ts";
 import { caseHealth, getCase, loadFrozen, noteHealth, resolveSet, type EvalCase, type Health } from "./cases.ts";
 import type { FrozenPack } from "./frozen.ts";
@@ -101,7 +101,8 @@ async function runArm(app: App, ctx: RunContext, evalId: string, c: EvalCase, cf
   const started = Date.now();
   let peak = 0;
   let calls = 0;
-  const usages: EvalUsage[] = [];
+  let workerUsage = emptyUsage();
+  let usageSeq = 0;
   // Each turn restores recorded command files under its own working directory.
   const pair = cfg.pairing?.mode === "scout" && (!turn || turn === 1) ? new EvalPair(app.config.pairing.scout.maxNotes, c.spaceId) : undefined;
   let pairing: PairCost | undefined;
@@ -111,7 +112,7 @@ async function runArm(app: App, ctx: RunContext, evalId: string, c: EvalCase, cf
   const missedBefore = tape.misses.length, liveBefore = tape.live.length;
   const deadline = AbortSignal.timeout(ARM_MINUTES * 60_000);
   const signal = AbortSignal.any([deadline, ctx.signal]);
-  const done = async (answer: string, error: string | null): Promise<ArmTurn> => ({ runId: id, answer, error, ms: Date.now() - started, peak, calls, ...(pairing ? { pairing } : {}), ...(cfg.pairing ? { usage: sumUsage([...usages, ...(pairing ? [pairing.usage] : [])]) } : {}), check: await checkAnswer(app, q.asOf, pack, answer, error, view.hideMessages) });
+  const done = async (answer: string, error: string | null): Promise<ArmTurn> => ({ runId: id, answer, error, ms: Date.now() - started, peak, calls, ...(pairing ? { pairing } : {}), ...(cfg.pairing ? { usage: pairing ? sumUsage([workerUsage, pairing.usage]) : workerUsage } : {}), check: await checkAnswer(app, q.asOf, pack, answer, error, view.hideMessages) });
   try {
     const note = configNote(cfg) + (turn ? `\n\n这是第 ${turn} 轮。后续的用户原话是他们对当时原回答的反应，可能和你前面给的回答对不上。按实际情况理解；补充的时间、截图等材料照样用。` : "");
     const task = await armTask(app, q, view, null, null, undefined, note);
@@ -149,7 +150,6 @@ async function runArm(app: App, ctx: RunContext, evalId: string, c: EvalCase, cf
       return cost;
     }) : undefined;
     const answerTurn = async (task: string, delivered?: () => void) => {
-      const previous = cfg.pairing ? (await latestUsage(app, id)).seq : 0;
       try {
         return await slots.run(signal, () => {
           delivered?.();
@@ -177,7 +177,12 @@ async function runArm(app: App, ctx: RunContext, evalId: string, c: EvalCase, cf
       } finally {
         if (cfg.pairing) {
           const latest = await latestUsage(app, id);
-          usages.push(latest.seq > previous ? latest.usage : { ...emptyUsage(), cached: null, missing: 1 });
+          // 初答和补答共用一个运行，最后一次上报已包含初答。只有上报和缺报次数按轮累加。
+          if (latest.seq > usageSeq) {
+            usageSeq = latest.seq;
+            workerUsage = { ...latest.usage, reported: workerUsage.reported + 1, missing: workerUsage.missing };
+          } else workerUsage.missing++;
+          if (workerUsage.missing) workerUsage.cached = null;
         }
       }
     };
