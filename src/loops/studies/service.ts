@@ -8,7 +8,8 @@ import { HttpError, json, newId, now } from "../../core/util.ts";
 import { getItem } from "../../context/items/store.ts";
 import { describeStage } from "../flows/definitions.ts";
 import { answerAsk, getAsk, registerAskHandler } from "../../kernel/asks/asks.ts";
-import { artifactInbox, artifactsByIds, attachPath, attachText } from "../../kernel/agent/run/artifacts.ts";
+import { artifactsByIds } from "../../kernel/agent/run/artifacts.ts";
+import { collectTrialEvidence } from "./evidence.ts";
 import { getRun, setRunOutput } from "../../kernel/agent/run/runs.ts";
 import { changeStage, getStage, itemFlow, type FlowActor } from "../flows/store.ts";
 import { studyOperation } from "../flows/engine.ts";
@@ -106,19 +107,18 @@ export async function reportTrial(app: App, report: TrialReport, by: FlowActor &
   const { r, f, d } = await runStage(app, by.runId);
   const s = d && f ? await getStage(app, f.itemId, d.id) : null;
   if (r.kind !== "study-trial" || !f || f.endedAt || f.startedAt !== r.input.flowStartedAt || !s || s.state !== "doing" || s.control.runId !== by.runId || t.state !== "running") throw new HttpError(409, "这个试验已不是当前的运行");
-  const evidence: string[] = [];
-  for (const ref of report.evidence ?? []) {
-    if (ref.startsWith("src:")) { evidence.push(ref); continue; }
-    const taken = await attachPath(app, by.runId, ref, [artifactInbox(app, by.runId)], { source: "agent", by: by.actor });
-    if (!taken.made.length || taken.skipped.length) throw new HttpError(400, `证据没有收下：${taken.skipped.join("；") || ref}`);
-    evidence.push(...taken.made.map((a) => a.id));
+  const { evidence, discard } = await collectTrialEvidence(app, r.id, report, by.actor);
+  let filed = false;
+  try {
+    // Revalidate after copying artifacts: an owner action may have cancelled this run meanwhile.
+    await studyOperation(app, t.item_id, async () => {
+      if ((await trial(app, t.id)).state !== "running" || (await itemFlow(app, t.item_id))?.endedAt || (await getStage(app, t.item_id, d!.id)).control.runId !== by.runId) throw new HttpError(409, "试验已结束或被取消");
+      await run(app.db, "update study_trials set state='reported',result=?,summary=?,evidence=?,findings=?,unsure=?,updated_at=? where id=?", report.result, report.summary, JSON.stringify(evidence), JSON.stringify(report.findings ?? []), report.unsure ? 1 : 0, now(), t.id);
+      filed = true; // A later failure advancing the flow must not remove evidence already on the trial.
+    });
+  } finally {
+    if (!filed) await discard();
   }
-  // Revalidate after copying artifacts: an owner action may have cancelled this run meanwhile.
-  await studyOperation(app, t.item_id, async () => {
-    if ((await trial(app, t.id)).state !== "running" || (await itemFlow(app, t.item_id))?.endedAt || (await getStage(app, t.item_id, d!.id)).control.runId !== by.runId) throw new HttpError(409, "试验已结束或被取消");
-    if (report.evidence_text) evidence.push((await attachText(app, r.id, report.evidence_text, { source: "agent", by: by.actor, caption: "试验证据" })).id);
-    await run(app.db, "update study_trials set state='reported',result=?,summary=?,evidence=?,findings=?,unsure=?,updated_at=? where id=?", report.result, report.summary, JSON.stringify(evidence), JSON.stringify(report.findings ?? []), report.unsure ? 1 : 0, now(), t.id);
-  });
   return "已记下试验结果；候选发现由小结归并。";
 }
 /**

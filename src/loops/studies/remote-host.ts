@@ -14,7 +14,8 @@ import { remoteKey } from "../../kernel/base/repositories.ts";
 import { getSpace, listSpaces, type Space } from "../../core/spaces.ts";
 import { roleNames, type RoleName } from "../../core/config.ts";
 import { cancelRun, createRun, getRun, runUser, setRunOutput, type RunContext, type RunStatus } from "../../kernel/agent/run/runs.ts";
-import { artifactInbox, artifactPath, artifactsByIds, attachPath, attachText } from "../../kernel/agent/run/artifacts.ts";
+import { artifactPath, artifactsByIds } from "../../kernel/agent/run/artifacts.ts";
+import { collectTrialEvidence } from "./evidence.ts";
 import { validateExecution } from "../../kernel/agent/execution.ts";
 import { findAgentSpec, readSkill, skillUsable } from "../../kernel/agent/prompt/specs.ts";
 import { workDirOf } from "../coding/branch/workspaces.ts";
@@ -170,19 +171,26 @@ export async function cancelPeerTrialRun(app: App, caller: string, id: string) {
 
 /** trial_report in a trial sent here: kept with the run (files only: this device's src: ids do not open on the other one). */
 export async function reportPeerTrial(app: App, runId: string, report: TrialReport, by: string) {
-  const r = await peerRun(app, await runUser(app, runId), runId), input = r.input as Input;
-  if (r.kind !== "peer-trial" || r.status !== "running") throw new HttpError(409, "这个试验已不是进行中的运行");
-  if (report.trial !== input.request.trial.id) throw new HttpError(403, `这次运行只做试验 ${input.request.trial.id}`);
-  const evidence: string[] = [];
-  for (const ref of report.evidence ?? []) {
-    if (ref.startsWith("src:")) throw new HttpError(400, "派来的试验证据只收 $OMEM_ARTIFACTS 里的文件，不收 src: 引用");
-    const taken = await attachPath(app, runId, ref, [artifactInbox(app, runId)], { source: "agent", by });
-    if (!taken.made.length || taken.skipped.length) throw new HttpError(400, `证据没有收下：${taken.skipped.join("；") || ref}`);
-    evidence.push(...taken.made.map((a) => a.id));
+  const caller = await runUser(app, runId);
+  const check = async () => {
+    const r = await peerRun(app, caller, runId), input = r.input as Input;
+    if (r.status !== "running" || r.output.trialReport) throw new HttpError(409, "这个试验已结束或已交结果");
+    if (report.trial !== input.request.trial.id) throw new HttpError(403, `这次运行只做试验 ${input.request.trial.id}`);
+    return input;
+  };
+  const input = await check();
+  if (report.evidence?.some(ref => ref.startsWith("src:"))) throw new HttpError(400, "派来的试验证据只收 $OMEM_ARTIFACTS 里的文件，不收 src: 引用");
+  const { evidence, discard } = await collectTrialEvidence(app, runId, report, by);
+  try {
+    await withinTx(app.db, async () => {
+      await check();
+      const kept: Report = { result: resultSchema.parse(report.result), summary: report.summary, unsure: !!report.unsure, findings: report.findings ?? [], evidence };
+      await setRunOutput(app, runId, { trialReport: kept });
+    });
+  } catch (error) {
+    await discard();
+    throw error;
   }
-  if (report.evidence_text) evidence.push((await attachText(app, runId, report.evidence_text, { source: "agent", by, caption: "试验证据" })).id);
-  const kept: Report = { result: resultSchema.parse(report.result), summary: report.summary, unsure: !!report.unsure, findings: report.findings ?? [], evidence };
-  await setRunOutput(app, runId, { trialReport: kept });
   return `已记下试验结果；${input.request.from.node} 会来取结果和证据。`;
 }
 export const isPeerTrialRun = async (app: App, runId: string | null | undefined) => !!runId && !!await one(app.db, "select 1 from runs where id=? and kind='peer-trial'", runId);

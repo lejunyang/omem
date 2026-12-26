@@ -21,7 +21,7 @@ import { getItem } from "../../../src/context/items/store.ts";
 import { startTrial } from "../../../src/loops/studies/trials.ts";
 import { answerAsk } from "../../../src/kernel/asks/asks.ts";
 import { createRun, getRun, setRunOutput, __testHandlers } from "../../../src/kernel/agent/run/runs.ts";
-import { artifactInbox, artifactPath, artifactsByIds, collectInbox } from "../../../src/kernel/agent/run/artifacts.ts";
+import { artifactInbox, artifactPath, artifactsByIds, collectInbox, listArtifacts } from "../../../src/kernel/agent/run/artifacts.ts";
 import { seedBuiltinSkills } from "../../../src/kernel/agent/prompt/specs.ts";
 import * as runner from "../../../src/kernel/agent/run/runner.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
@@ -154,8 +154,18 @@ describe("把试验派给另一台设备", () => {
       // Only this trial, only files.
       expect((await callTool(f.tool(input.runId!), "trial_report", { trial: "st_other", result: "passed", summary: "别的" })).isError).toBe(true);
       expect((await callTool(f.tool(input.runId!), "trial_report", { trial: t0.id, result: "passed", summary: "引用", evidence: ["src:abcdef12"] })).isError).toBe(true);
+      const incomplete = await callTool(f.tool(input.runId!), "trial_report", {
+        trial: t0.id, result: "failed", summary: "证据不全", evidence: ["exit.log", "missing.log"],
+      });
+      expect(incomplete.isError).toBe(true);
+      expect(await listArtifacts(f.there, input.runId!)).toHaveLength(0);
       const ok = await callTool(f.tool(input.runId!), "trial_report", { trial: t0.id, result: "failed", summary: "失败时退出码仍是 0", evidence: [join(inbox, "exit.log"), join(inbox, "trace.log")], findings: [{ kind: "defect", title: "失败退出码是 0", repro: "demo run --fail; echo $?" }] });
       expect(ok.isError).toBe(false);
+      const duplicate = await callTool(f.tool(input.runId!), "trial_report", {
+        trial: t0.id, result: "passed", summary: "第二次交结果", evidence_text: "重复提交",
+      });
+      expect(duplicate.isError).toBe(true);
+      expect(await listArtifacts(f.there, input.runId!)).toHaveLength(2);
     });
     // The owner's checkout there is left as it was; the commit was fetched into its repository; the workspace is given back.
     expect(await git(f.rootThere, "rev-parse", "HEAD")).toBe(f.firstThere);
