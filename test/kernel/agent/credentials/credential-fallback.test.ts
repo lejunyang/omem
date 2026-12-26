@@ -95,6 +95,21 @@ it("垫片只让原来的成员只读兜底重查非零拒绝，仍核验实际�
   expect(executedCommands(runId, name).every(c => c.holder === "reader")).toBe(true);
 });
 
+it("两路都报拒绝但没换行时，旧只读回调仍可在核验后重查", async () => {
+  await readyUnknown();
+  readOnlyCall.mockReturnValue(true);
+  const argv = ["inspect", "--project", "sample"];
+  const stdout = '{"error":{"message":"permission denied"}}', stderr = "Error: Access denied\n";
+  const result = await server.inject({ method: "POST", url: "/api/credentials/outcome", headers: { authorization: "Bearer " + token },
+    payload: { command: name, args: argv, cwd: app.home, code: 1, output: stdout + stderr,
+      stdout: Buffer.from(stdout).toString("base64"), stderr: Buffer.from(stderr).toString("base64") } });
+  expect(result.json().retryUnknown).toBe(true);
+  expect(verify).not.toHaveBeenCalled();
+  expect((await gate(argv, { retryUnknown: true })).execution.code).toBe(0);
+  expect(verify).toHaveBeenCalledOnce();
+  expect(executedCommands(runId, name, argv).map(c => [c.holder, c.reason])).toEqual([["owner", undefined], ["reader", "denied"]]);
+});
+
 it.each(["仅有提示", "已知无权", "核验通过", "预检中撤销共享"])("只有只读回调时，报告同一次失败也要核实共享本人的本次读取权（%s）", async mode => {
   await readyUnknown();
   readOnlyCall.mockReturnValue(true);
