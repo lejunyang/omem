@@ -98,6 +98,15 @@ async function install(server: Instance, driver: MysqlDriver) {
 }
 
 async function compare(db: Db, sqlite: Db) {
+  await run(db, "begin");
+  await run(db, "insert into kv values('manual','1')");
+  expect(await one(db, "select value from kv where key='manual'")).toEqual({ value: "1" });
+  await run(db, "rollback");
+  expect(await one(db, "select value from kv where key='manual'")).toBeUndefined();
+  expect(await all(db, "select name from sqlite_master where name='kv' and name not like '%\\_fts%' escape '\\'")).toEqual([{ name: "kv" }]);
+  expect(await all(db, "select * from omem_writer")).toEqual([{ singleton: 1 }]);
+  expect(await all(db, "pragma table_info(omem_writer)")).toMatchObject([{ name: "singleton" }]);
+  await expect(one(db, "select missing_column from kv")).rejects.toMatchObject({ errno: 1054, column: "missing_column" });
   const insert = "insert into kv(key,value) values(?,?)";
   const upsert = insert + " on conflict(key) do update set value=excluded.value";
   const check = async (sql: string, ...params: SqlParams) => {

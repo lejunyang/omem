@@ -63,9 +63,9 @@ export function mysqlTranslation(sql: string, known: Map<string,TableShape>): Tr
   if (w(0)==="pragma") {
     if (w(1)!=="table_info") return fail("pragma","SQLite 专用连接设置");
     plan.columns=["cid","name","type","notnull","dflt_value","pk"];
-    const table=known.get((decode(p[3]) ?? identifier(p[3])).toLowerCase());
-    if(!table?.columnInfo || !table.columnTypes) return fail("pragma","缺少表结构");
-    result.sql = tableInfo(table);
+    const name=decode(p[3]) ?? identifier(p[3]);
+    const table=known.get(name.toLowerCase());
+    result.sql = table?.columnInfo && table.columnTypes ? tableInfo(table) : catalogue(lit(name));
     return result;
   }
   let max = 0;
@@ -146,7 +146,8 @@ export function mysqlTranslation(sql: string, known: Map<string,TableShape>): Tr
     if (name==="limit" && p[i+1]?.text==="-" && p[i+2]?.text==="1") { p[i+1].text=""; p[i+2].text="18446744073709551615"; }
     if (name==="begin") { token.text="start transaction"; if(w(i+1)==="immediate") p[i+1].text=""; }
     if (name==="sqlite_master" || name==="sqlite_schema") {
-      token.text = "(select table_name name,table_name tbl_name,if(table_type='VIEW','view','table') type from information_schema.tables where table_schema=database() and table_name<>'omem_mock_revision_keys' union all select trigger_name,event_object_table,'trigger' from information_schema.triggers where trigger_schema=database() and trigger_name not in ('mock_revision_key','cascade_runs','cascade_sources','cascade_conversations'))"+
+      // 8.0 往 UNION 内推 LIKE 时会再解析一次反斜线转义符，报 1210。和 LIMIT -1 一样保留全部行。
+      token.text = "(select table_name name,table_name tbl_name,if(table_type='VIEW','view','table') type from information_schema.tables where table_schema=database() and table_name<>'omem_mock_revision_keys' union all select trigger_name,event_object_table,'trigger' from information_schema.triggers where trigger_schema=database() and trigger_name not in ('mock_revision_key','cascade_runs','cascade_sources','cascade_conversations') limit 18446744073709551615)"+
         (!w(i+1) || boundary.test(w(i+1)) ? " as "+name : "");
     }
     if (name==="as") {

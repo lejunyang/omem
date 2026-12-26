@@ -140,15 +140,18 @@ export class MysqlDriver implements DbEngine {
   }
   write(how: How, sql: string, params: SqlParams, as: WriteMode) {
     return this.writer.ask("write", sql, async () => {
-      if (how === "exec") {
+      if (how === "exec" || how === "run") {
+        const done = how === "run" ? { changes: 0, lastInsertRowid: this.lastInsertRowid } : undefined;
         if (/^begin(?: immediate)?$/i.test(sql)) {
           await this.begin(/immediate/i.test(sql));
           this.manualTransaction = as === "alone";
-          return;
+          return done;
         }
         if (/^(?:commit|rollback)$/i.test(sql)) {
           this.manualTransaction = false;
-          return /^commit$/i.test(sql) ? this.writer.commit() : this.writer.rollback();
+          if (/^commit$/i.test(sql)) await this.writer.commit();
+          else await this.writer.rollback();
+          return done;
         }
       }
       return this.query(this.writer, how, sql, params);
