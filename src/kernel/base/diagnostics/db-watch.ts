@@ -4,11 +4,12 @@ import { sqlName } from "./loop-monitor.ts";
 
 /**
  * Where time goes at the database now that its queries run on threads (kernel/db/threads.ts): a slow one no longer
- * stops the main thread, so nothing in loop-monitor.ts tells of it. Three things can keep others waiting:
+ * stops the main thread, so nothing in loop-monitor.ts tells of it. Four things take time:
  *
  * - a query that takes long keeps its thread;
  * - with every thread busy, the next one waits for a free one;
- * - a turn (kernel/db/turn.ts) whose queries take long keeps every other writer waiting.
+ * - a turn (kernel/db/turn.ts) whose queries take long keeps every other writer waiting;
+ * - what only shows something starts over when it comes to a write (dbRead): what writes each time should have a turn of its own.
  *
  * Each is counted for diag and the hourly health figures, and said in the log when it is long.
  */
@@ -19,7 +20,7 @@ const AGAIN_MS = 10 * 60_000;
 type Slow = { n: number; totalMs: number; maxMs: number; lastAt: string };
 const fresh = () => ({ queries: 0, workMs: 0, slow: 0, waitMs: 0, maxWaitMs: 0, turns: 0, turnWaitMs: 0, maxTurnWaitMs: 0, maxTurnMs: 0 });
 let window = fresh();
-const slow = new Map<string, Slow>(), said = new Map<string, number>();
+const slow = new Map<string, Slow>(), again = new Map<string, number>(), said = new Map<string, number>();
 
 function say(name: string, text: string) {
   const now = performance.now();
@@ -61,11 +62,13 @@ function startedBy(stack = "") {
 export function startDbWatch() {
   threadWatch.spent = query;
   turnWatch.seen = turn;
+  turnWatch.again = (write) => { const name = sqlName(write); again.set(name, (again.get(name) ?? 0) + 1); if (again.size > 200) again.delete(again.keys().next().value!); };
 }
 const rounded = (w: ReturnType<typeof fresh>) => Object.fromEntries(Object.entries(w).map(([k, v]) => [k, Math.round(v)])) as ReturnType<typeof fresh>;
 /** For diag: since the last health window, and the slowest queries since start. */
-export const dbStats = () => ({ ...rounded(window), slowest: [...slow].map(([name, s]) => ({ name, ...s })).sort((a, b) => b.totalMs - a.totalMs).slice(0, 15) });
+export const dbStats = () => ({ ...rounded(window), slowest: [...slow].map(([name, s]) => ({ name, ...s })).sort((a, b) => b.totalMs - a.totalMs).slice(0, 15),
+  startedOver: [...again].map(([write, n]) => ({ write, n })).sort((a, b) => b.n - a.n).slice(0, 10) });
 /** The figures since the last call (health.ts, every few minutes). */
 export function takeDbWindow() { const w = rounded(window); window = fresh(); return w; }
 /** Tests. */
-export function resetDbStats() { window = fresh(); slow.clear(); said.clear(); }
+export function resetDbStats() { window = fresh(); slow.clear(); again.clear(); said.clear(); }

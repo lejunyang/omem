@@ -217,7 +217,8 @@ async function askFeishu(app: App, userId: string, r: Row) {
     return false;
   }
   failedAt.delete(key);
-  await run(app.db, "insert into source_access(source_id,user_id,allowed,checked_at) values(?,?,?,?) on conflict(source_id,user_id) do update set allowed = excluded.allowed, checked_at = excluded.checked_at", r.id, userId, allowed ? 1 : 0, now());
+  // A turn of its own: a page that only reads (dbRead) would otherwise start over here and ask again.
+  await dbTurn(() => run(app.db, "insert into source_access(source_id,user_id,allowed,checked_at) values(?,?,?,?) on conflict(source_id,user_id) do update set allowed = excluded.allowed, checked_at = excluded.checked_at", r.id, userId, allowed ? 1 : 0, now()));
   return allowed;
 }
 

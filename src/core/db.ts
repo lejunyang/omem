@@ -133,7 +133,7 @@ async function send(db: Db, how: How, sql: string, params: SqlParams, writes: bo
 function ask(db: Db, how: How, sql: string, params: SqlParams): Promise<unknown> {
   const writes = how === "run" || how === "exec" || WRITES.test(sql), t = currentTurn();
   if (t) return inTurn(t, sql, () => send(db, how, sql, params, writes));
-  if (writes) mayWrite();
+  if (writes) mayWrite(sql);
   return writes ? dbTurn(() => ask(db, how, sql, params)) : send(db, how, sql, params, writes);
 }
 
@@ -188,7 +188,7 @@ export async function withinTx<T>(db: Db, fn: () => T | Promise<T>): Promise<T> 
  * with the rest (`withinTx` leaves them in). Nothing but queries is waited for in here: others' writes wait for its end.
  */
 export function tx<T>(db: Db, fn: () => T | Promise<T>, options: { mode?: "deferred" | "immediate" } = {}): Promise<T> {
-  if (options.mode !== "deferred") mayWrite();
+  if (options.mode !== "deferred") mayWrite("transaction");
   return dbTurn(async () => {
     const t = currentTurn()!, c = connOf(db), outer = openTxOf(db);
     if (outer) {

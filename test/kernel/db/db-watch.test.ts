@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { all, dbThreads, dbTurn, exec, one, openDb, run, startDbThreads, stopDbThreads, type Db } from "../../../src/core/db.ts";
+import { all, dbRead, dbThreads, dbTurn, exec, one, openDb, run, startDbThreads, stopDbThreads, type Db } from "../../../src/core/db.ts";
 import { dbStats, resetDbStats, startDbWatch, takeDbWindow } from "../../../src/kernel/base/diagnostics/db-watch.ts";
 import { threadWatch } from "../../../src/kernel/db/threads.ts";
 import { turnWatch } from "../../../src/kernel/db/turn.ts";
@@ -15,7 +15,7 @@ beforeEach(async () => {
   await exec(db, "create table n(id integer primary key, v integer not null)");
   await run(db, "insert into n(id, v) values(1, 0)");
 });
-afterEach(async () => { threadWatch.spent = turnWatch.seen = undefined; vi.restoreAllMocks(); await stopDbThreads(db); db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); });
+afterEach(async () => { threadWatch.spent = turnWatch.seen = turnWatch.again = undefined; vi.restoreAllMocks(); await stopDbThreads(db); db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); });
 /** Counts for about as long as asked, whatever the machine. */
 const slowly = async (ms: number) => { const t = performance.now(); await all(db, SLOW, 200_000); const each = performance.now() - t; return Math.max(200_000, Math.round((200_000 * ms) / each)); };
 const SLOW = "with recursive c(x) as (select 1 union all select x + 1 from c where x < ?) select count(*) n from c";
@@ -51,4 +51,6 @@ it("counts queries, slow ones by name, and how long writers waited for each othe
   turnWatch.seen = (t) => from.push(t.from);
   await dbTurn(() => run(db, "update n set v = 0"));
   expect(from[0]).toContain("db-watch.test.ts");
+  await dbRead(() => run(db, "update n set v = 2"));
+  expect(dbStats().startedOver).toEqual([{ write: "sql update n set v = 2", n: 1 }]);
 }, 60_000);
