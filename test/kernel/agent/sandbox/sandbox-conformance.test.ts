@@ -433,7 +433,15 @@ it("宿主这一侧的判断：写进真实 HOME、留在真实工作目录、�
     expect(hostChecks([verdict("real-home-untouched")], scratch, home)[0]?.status).toBe("ok");
     writeFileSync(join(home, scratch.homeFile), "written");
     expect(hostChecks([verdict("real-home-untouched")], scratch, home)[0]).toMatchObject({ status: "fail" });
-    expect(hostChecks([verdict("ro-cwd-mountpoint")], scratch, home)[0]?.status).toBe("ok");
+    const prior = join(cwd, "omem-conformance-prior");
+    mkdirSync(prior);
+    const verify = () => hostChecks([verdict("ro-cwd-mountpoint")], scratch, home)[0];
+    expect(verify()).toMatchObject({ status: "fail", reason: expect.stringContaining("重建") });
+    writeFileSync(join(prior, "original"), "fixture");
+    expect(verify()?.status).toBe("ok");
+    writeFileSync(join(prior, "copy"), "written");
+    expect(verify()).toMatchObject({ status: "fail", reason: expect.stringContaining("重建") });
+    rmSync(join(prior, "copy"));
     mkdirSync(join(cwd, ".codex"));
     expect(hostChecks([verdict("ro-cwd-mountpoint")], scratch, home)[0]).toMatchObject({ status: "fail", reason: expect.stringContaining(".codex") });
     expect(hostChecks([verdict("env-clean", { detail: { env: ["HOME", "PATH", "LANG"] } })], scratch, home)[0]?.status).toBe("ok");

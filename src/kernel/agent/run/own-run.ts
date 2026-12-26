@@ -22,7 +22,7 @@ import { accountOf, egressRequested, omemInstallDir, sandboxSupport, type Worksp
 import { resolveCommand } from "../host/spawn.ts";
 import { doubaoExecutable } from "../../../adapters/backends/doubao/doubao-cli.ts";
 import { sandboxData } from "../sandbox/sandbox-data.ts";
-import { homeStore, homeLayers, homeSubmounts, layersWork, overlaySupport, splitHomeNote, throwawayStore } from "../sandbox/sandbox-home.ts";
+import { homeStore, homeLayers, homeSubmounts, overlaySupport, splitHomeNote, throwawayStore } from "../sandbox/sandbox-home.ts";
 import { registeredRunKinds } from "./run-kinds.ts";
 import { addRunEvent, runUser } from "./runs.ts";
 import { defaultLoginPaths, canonical, normalizeSandbox, ownMounts, sandboxExclusion, shortPath, under, type OwnSandbox } from "../sandbox/own-sandbox.ts";
@@ -137,11 +137,15 @@ export async function ownRun(app: App, profile: AgentProfile, cwd: string, readO
   // its mount points there (.git, .codex): a throwaway layer on the workspace alone, with or without HOME's.
   const dir = canonical(cwd), covers = (p: string) => dir === p || under(dir, p);
   const layered = box.plan.ro.some(covers) && !box.plan.rw.some(covers) && !box.plan.hide.includes(dir)
-    && !!statSync(dir, { throwIfNoEntry: false })?.isDirectory() && !homeSubmounts(dir).length && layersWork(store);
-  if (layered) box.workLayer = dir;
+    && !!statSync(dir, { throwIfNoEntry: false })?.isDirectory() && !homeSubmounts(dir).length && overlay.ok;
+  if (layered) {
+    box.workLayer = dir;
+    // An overlay's upper and work dirs must be outside its lower. Otherwise keep the in-memory layer.
+    if (overlay.privateWork && box.homeStore && !under(canonical(box.homeStore.root), dir)) box.homeStore.privateWork = true;
+  }
   const split = overlay.ok && splitHomeNote(box.home, [...box.plan.hide, ...(box.masked ?? [])]);
   return { box, note: (overlay.ok ? (passing ? "HOME 里写的东西本轮结束即丢。" : "HOME 的修改保存在本身份层。") + (split || "") : "HOME 只读：" + overlay.reason + "。") + "在 omem 沙箱里。可写：" + [...box.plan.rw.map(p => shortPath(p, box.home)), "/tmp（本轮临时目录）"].join("、") + "。"
-    + (layered ? "工作目录只读：本轮在里面写的东西不落盘、结束即丢。" : "")
+    + (layered ? "工作目录只读：临时改动不写回原目录，结束后丢弃。" : "")
     + (box.grantMissing?.length ? `本轮跳过这台机器上不存在的授权路径。${box.grantMissing.map(p => shortPath(p, box.home)).join("、")}。` : "") };
 }
 

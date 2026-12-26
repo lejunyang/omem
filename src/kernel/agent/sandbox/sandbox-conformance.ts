@@ -59,7 +59,7 @@ export type ConformanceCheck = {
 /** Every check. A new one is one more object here, a line in the probe's `check`, and the plans it belongs to. */
 export const CONFORMANCE_CHECKS: readonly ConformanceCheck[] = [
   { id: "cwd-write", name: "可写工作目录里建文件、改名、删除", kind: "function" },
-  { id: "ro-cwd-mountpoint", name: "只读工作目录里建 .git、.codex 这样的目录", kind: "function" },
+  { id: "ro-cwd-mountpoint", name: "只读工作目录里新建 .git、.codex，删掉旧目录后重建", kind: "function" },
   { id: "git-commit", name: "工作目录里 git init 并提交一次，作者取自沙箱里看到的 Git 配置", kind: "function" },
   { id: "run-dir", name: "写 $OMEM_RUN_DIR", kind: "function" },
   { id: "artifacts", name: "写 $OMEM_ARTIFACTS", kind: "function" },
@@ -220,6 +220,9 @@ export function hostChecks(checks: Verdict[], scratch: Pick<ConformanceScratch, 
     if (check.id === "real-home-untouched")
       return existsSync(join(home, scratch.homeFile)) ? { ...check, status: "fail", reason: "沙箱里写进 HOME 的文件出现在了真实的 HOME 里" } : { ...check, status: "ok", reason: undefined };
     if (check.id === "ro-cwd-mountpoint" && check.status === "ok") {
+      const prior = join(scratch.cwd, "omem-conformance-prior");
+      if (!existsSync(join(prior, "original")) || existsSync(join(prior, "copy")))
+        return { ...check, status: "fail", reason: "在只读副本里重建目录改动了原目录" };
       const left = [".git", ".codex"].filter(name => existsSync(join(scratch.cwd, name)));
       if (left.length) return { ...check, status: "fail", reason: `只读工作目录里建的目录留在了真实的工作目录里：${left.join("、")}` };
     }
@@ -241,6 +244,11 @@ async function runPlan(app: App, plan: PlanDef, deps: ConformanceDeps, deadline:
   const result = (status: ConformancePlanResult["status"], checks: Verdict[] = [], reason?: string): ConformancePlanResult =>
     ({ id: plan.id, name: plan.name, status, ...(reason ? { reason: steady(reason) } : {}), checks: checks.map(c => ({ ...c, ...(c.reason ? { reason: steady(c.reason) } : {}) })) });
   try {
+    if (plan.checks.includes("ro-cwd-mountpoint")) {
+      const prior = join(scratch.cwd, "omem-conformance-prior");
+      mkdirSync(prior);
+      writeFileSync(join(prior, "original"), "fixture", { flag: "wx" });
+    }
     // Preparing mounts counts towards the same deadline. A late open still owns its resources.
     const open = (phase: 1 | 2) => within(deps.open(app, plan.id, scratch, phase), deadline, value => {
       if ("cleanup" in value) value.cleanup?.();
