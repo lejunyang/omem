@@ -50,8 +50,9 @@ describe("学到了什么", () => {
   });
 });
 
-it("主人关闭查看成员个人空间后，早报不再列出该空间的页面、记忆和提名", async () => {
+it("主人关闭查看成员个人空间后，早报不再列出该空间的页面、记忆和提名", async ({ onTestFinished }) => {
   const app = await testApp();
+  onTestFinished(() => app.db.close());
   const member = await createUser(app, { id: "reader", name: "小林" });
   const hidden = personalSpaceId(member.id);
   const at = ago(1);
