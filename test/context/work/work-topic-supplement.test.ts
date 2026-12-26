@@ -9,7 +9,8 @@ import { receive, registerThreadSender } from "../../../src/kernel/agent/session
 import { createRun, getRun, setRunOutput, type RunContext } from "../../../src/kernel/agent/run/runs.ts";
 import { userBy } from "../../../src/kernel/runs/run-trigger.ts";
 import { createAgentWork, workContext, type AssistantScope } from "../../../src/context/work/agent-work.ts";
-import { dispatchBoard, reviewBoard, settleBoardRun } from "../../../src/context/work/work-board.ts";
+import { dispatchBoard, maintainBoards, readBoard, reviewBoard, settleBoardRun } from "../../../src/context/work/work-board.ts";
+import type { BoardDevice } from "../../../src/context/work/work-device.ts";
 import { coordinateWorkSupplement, supersededWorkReports, waitingWorkSupplements } from "../../../src/context/work/work-supplement.ts";
 import { testApp } from "../../helpers.ts";
 
@@ -17,7 +18,7 @@ const channel = "lark", chatId = "oc_fixture", topicId = "omt_original", larkSen
 const scope: AssistantScope = { userId: "owner", spaces: null, denyTools: [], lark: { chats: [chatId] } };
 const titles = ["核对付款接口", "核对退款接口", "核对消息页面"];
 
-async function openWork(app: App, rootGiven?: Awaited<ReturnType<typeof createThread>>) {
+async function openWork(app: App, rootGiven?: Awaited<ReturnType<typeof createThread>>, boardDevice?: BoardDevice) {
   const root = rootGiven === undefined ? await createThread(app, { channel, key: `${chatId}#${topicId}`, spaceId: "personal", userId: "owner" }) : rootGiven;
   const externalId = `request-${crypto.randomUUID()}`;
   const m = await addMessage(app, root.id, "user", "核对三个模块", null, { externalId, larkSenderId, topicId });
@@ -26,7 +27,9 @@ async function openWork(app: App, rootGiven?: Awaited<ReturnType<typeof createTh
   await run(app.db, "update runs set status='done' where id=?", r.id);
   await run(app.db, "update messages set run_id=? where id=?", r.id, m);
   const work = await createAgentWork(app, { askRunId: r.id, rootConversationId: root.id, spaceId: "personal", title: "项目 A", startMessage: "核对三个模块" });
-  const blocks = await dispatchBoard(app, work, titles.map(title => ({ title, goal: title, accept: "说明当前状态", scope })), r.id);
+  const blocks = await dispatchBoard(app, work, titles.map((title, i) => ({
+    title, goal: title, accept: "说明当前状态", scope, boardDevice: i === 1 ? boardDevice : undefined,
+  })), r.id);
   const attempts = await seqMap(blocks, async id => (await one<{ run_id: string }>(app.db, "select run_id from agent_work_tasks where id=?", id))!.run_id);
   for (const id of attempts) await run(app.db, "update runs set status='running' where id=?", id);
   return { root, work, blocks, attempts, externalId };
@@ -80,6 +83,34 @@ it("无引用的同话题补充只进入原工作一次；不向三个活跃块�
     await settleBoardRun(app, await getRun(app, attempts[1]));
     expect((await one<{ run_id: string }>(app.db, "select run_id from agent_work_tasks where id=?", blocks[1]))?.run_id).toBe(updated.run_id);
     expect(await seqMap(blocks.filter((_, i) => i !== 1), async id => (await one<{ run_id: string }>(app.db, "select run_id from agent_work_tasks where id=?", id))?.run_id)).toEqual([attempts[0], attempts[2]]);
+  } finally { unsub(); app.db.close(); }
+});
+
+it.each(["正常收尾", "重启恢复"])("%s时，借后端的补查沿用原只读设备，收齐后只验收一次", async mode => {
+  const app = await testApp();
+  const unsub = registerThreadSender("lark", async () => {});
+  try {
+    app.config.longTasks.auto.agentWork = false;
+    await linkIdentity(app, "owner", "lark", larkSenderId, { kind: "alias", verified: true });
+    const device = { device: "lab", mode: "borrow", backend: "fake", access: "read" } as const;
+    const { work, attempts } = await openWork(app, undefined, device);
+    await receive(app, inbound());
+    await coordinateWorkSupplement(await context(app, (await coordinators(app, work.askRunId))[0]));
+    const reports = async () => (await threadMessages(app, work.workConversationId)).filter(m => m.meta.board === work.askRunId);
+    for (const id of [attempts[0], attempts[2], attempts[1]]) {
+      await run(app.db, "update runs set status='done' where id=?", id);
+      if (id === attempts[1] && mode === "重启恢复") await maintainBoards(app, true);
+      else await settleBoardRun(app, await getRun(app, id));
+    }
+    expect(await reports()).toHaveLength(0);
+    const [first, second, third] = (await readBoard(app, work.askRunId)).tasks;
+    expect([first.attempts.length, second.attempts.length, third.attempts.length]).toEqual([1, 2, 1]);
+    const next = second.attempts[1].runId;
+    expect((await getRun(app, next)).input).toMatchObject({ boardDevice: device, task: expect.stringContaining("取消退款") });
+    await run(app.db, "update runs set status='done' where id=?", next);
+    await settleBoardRun(app, await getRun(app, next));
+    await maintainBoards(app, true);
+    expect(await reports()).toHaveLength(1);
   } finally { unsub(); app.db.close(); }
 });
 

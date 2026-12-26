@@ -143,7 +143,9 @@ export async function queueSettledBoardSupplement(app: App, worker: Run) {
     const additions = await waitingWorkSupplements(app, worker);
     if (!additions.length || (JSON.parse(t.attempts) as Attempt[]).length >= 3) return;
     try {
-      await attempt(app, t.work_id, t.id, { ...t, agent: t.agent ?? undefined, execution: JSON.parse(t.execution ?? "null") ?? undefined,
+      // A recheck inherits the worker that actually ran, including a borrowed backend's read-only scope.
+      await attempt(app, t.work_id, t.id, { ...t, agent: String(worker.input.spec ?? t.agent ?? "assistant"),
+        boardDevice: worker.input.boardDevice as BoardDevice | undefined, execution: JSON.parse(t.execution ?? "null") ?? undefined,
         scope: JSON.parse(t.scope), required: !!t.required, spaceId: t.space_id ?? undefined, deadline_minutes: t.deadline_minutes }, additions.at(-1)!.coordinatorId, undefined, workSupplementTask(worker, additions));
       await run(app.db, "update agent_work_tasks set status='rejected', verdict=null, notice=1 where id=?", t.id);
       await consumeWorkSupplements(app, worker, additions);
@@ -225,6 +227,9 @@ export async function maintainBoards(app: App, restart = false) {
       }
       const report = timeout ? "超时" : ended ? t.error || t.answer || "已结束" : "服务重启";
       await finishAttempt(app, t, ended && !timeout ? t.state! : "failed", report, t.ended ?? now());
+      // The worker may have finished just before a restart, before settleBoardRun applied the supplement.
+      if (ended && t.state !== "cancelled" && await supersededWorkReports(app, [t.run_id]))
+        await queueSettledBoardSupplement(app, await getRun(app, t.run_id));
       boards.add(t.work_id);
     }
     for (const id of boards) await coordinateIfReady(app, id);
