@@ -103,9 +103,12 @@ describe("an ACP agent of another device", () => {
       expect(res.ok).toBe(!fail);
     };
     const before = structuredClone(laptop.app.config.agents);
+    const { notify, agents: { roles } } = laptop.app.config;
     await toggle(true, true);
     expect(laptop.app.config.agents).toEqual(before);
     await toggle(true);
+    expect(laptop.app.config.notify).toBe(notify);
+    expect(laptop.app.config.agents.roles).toBe(roles);
     expect(laptop.app.config.agents.profiles.some(p => p.id === "device2-fake")).toBe(true);
     laptop.app.config.agents.default = "device2-fake";
     const enabled = structuredClone(laptop.app.config.agents);

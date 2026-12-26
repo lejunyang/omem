@@ -19,7 +19,7 @@ import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { App } from "../../../core/app.ts";
-import { saveConfig } from "../../../core/config.ts";
+import { saveConfigSections } from "../../../core/config.ts";
 import { one, run } from "../../../core/db.ts";
 import { commandLookup, entryHint, programLookup, relatedEntry, visibleCommands } from "./command-entry.ts";
 import { OWNER } from "../../../core/users.ts";
@@ -426,9 +426,7 @@ registerAskHandler(HANDLER, async (app, ask, context) => {
     const [path] = normalizeSandbox({ ...box, writable: [change.path], hidden: [] }, canonical(homedir()), canonical(app.home)).writable;
     if (!path) return;
     const writable = box.writable.includes(path) ? box.writable : [...box.writable, path];
-    const next = { ...app.config, agents: { ...app.config.agents, ownSandbox: { ...box, writable } } };
-    await saveConfig(next, app.home);
-    Object.assign(app.config, next);
+    await saveConfigSections(app, { agents: { ...app.config.agents, ownSandbox: { ...box, writable } } });
     const checked = await import("../sandbox/sandbox-check.ts").then(m => m.checkGrantChange(app, { askId: ask.id, runId: ask.runId })).catch(() => "failed");
     result = `已把 ${shortPath(path)} 加进本人沙箱的可写目录。` + (checked === "failed" ? "预检失败，请在设置 → 安全 → 运行的沙箱检查。" :
       checked === "ok" ? "沙箱预检通过，下一轮起生效。" : "下一轮运行启动时检查挂载。");

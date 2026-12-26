@@ -2,10 +2,12 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { configSchema, loadConfig, mergeConfig, saveConfig } from "../../../src/core/config.ts";
+import { configSchema, loadConfig, mergeConfig, prepareConfigSave, saveConfig } from "../../../src/core/config.ts";
 import { groupItems } from "../../../src/kernel/agent/prompt/ai-policy.ts";
 import { changedSettings, settingsPatch } from "../../../src/kernel/identity/settings-sections.ts";
-import { testLarkConfig } from "../../helpers.ts";
+import { savePluginConfig, savePluginEnabled } from "../../../src/kernel/modules/plugins/settings.ts";
+import { dropPeerAgents } from "../../../src/kernel/peers/peers.ts";
+import { testApp, testLarkConfig } from "../../helpers.ts";
 
 it("不同实例不共用默认的对象和列表，省略整段或只写部分字段都一样", () => {
   const policy = { id: "example", name: "示例", backends: ["example"], probe: { url: "https://example.com" } };
@@ -40,6 +42,58 @@ it("merges only what changed since loading", () => {
   const ours = { a: 1, b: { c: 3, d: [1] }, e: {} };
   const theirs = { a: 5, b: { c: 2, d: [1, 2] }, e: { f: 1, g: 2 }, x: true };
   expect(mergeConfig(base, ours, theirs)).toEqual({ a: 5, b: { c: 3, d: [1, 2] }, e: { g: 2 }, x: true });
+});
+
+it("保存插件设置时合并外部修改，保留未变的对象，过期的同项写入仍被拒绝", async () => {
+  const app = await testApp();
+  try {
+    const { config, home } = app;
+    await saveConfig(config, home);
+    const { agents, notify } = config;
+    const path = join(home, "config.json");
+    const disk = JSON.parse(readFileSync(path, "utf8"));
+    disk.plugins = { ...disk.plugins, icons: { other: "star" } };
+    disk.notify = { ...disk.notify, quietStart: 20 };
+    writeFileSync(path, JSON.stringify(disk));
+    const stale = prepareConfigSave({ ...config, plugins: { ...config.plugins, icons: { demo: "mail" } } }, home);
+    await savePluginConfig(app, { icons: { demo: "book" } });
+    expect(config.notify).not.toBe(notify);
+    expect(config.notify.quietStart).toBe(20);
+    expect(config.plugins.icons).toEqual({ other: "star", demo: "book" });
+    expect(config.agents).toBe(agents);
+    await expect(stale.write()).rejects.toMatchObject({ status: 409 });
+    expect(loadConfig(home).plugins).toEqual(config.plugins);
+  } finally { app.db.close(); }
+});
+
+it("同一轮停用两个不同插件，两项都能保存", async () => {
+  const app = await testApp();
+  try {
+    await Promise.all([savePluginEnabled(app, "first", false), savePluginEnabled(app, "second", false)]);
+    expect(app.config.plugins.disabled).toEqual(["first", "second"]);
+    expect(loadConfig(app.home).plugins).toEqual(app.config.plugins);
+  } finally { app.db.close(); }
+});
+
+it("取消借用设备后端时同时停用插件，两项都生效，原来的角色表不被改写", async () => {
+  const app = await testApp();
+  try {
+    const { agents, notify } = app.config;
+    agents.profiles = [{ id: "demo", transport: "acp", command: "omem", args: [], env: {}, idleTimeoutMs: 600_000, peer: { id: "desk", agent: "demo" } }];
+    agents.roles = { assistant: "demo", reviewer: "other" };
+    agents.default = "demo";
+    agents.fallback = [{ profile: "other" }, { profile: "demo" }];
+    await saveConfig(app.config, app.home);
+    await Promise.all([dropPeerAgents(app, p => p.id === "desk"), savePluginEnabled(app, "example", false)]);
+    for (const config of [app.config, loadConfig(app.home)]) {
+      expect(config.plugins.disabled).toEqual(["example"]);
+      expect(config.agents).toMatchObject({ profiles: [], roles: { reviewer: "other" }, fallback: [{ profile: "other" }] });
+      expect(config.agents.default).toBeUndefined();
+      expect(config.agents.roles.assistant).toBeUndefined();
+    }
+    expect(agents.roles.assistant).toBe("demo");
+    expect(app.config.notify).toBe(notify);
+  } finally { app.db.close(); }
 });
 
 it("preserves API key limits for older settings clients and lets the owner clear them explicitly", () => {

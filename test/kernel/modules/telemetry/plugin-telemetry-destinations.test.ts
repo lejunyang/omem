@@ -56,7 +56,7 @@ it("HTTP content confirmation uses the resolved address and settings PUT revokes
     expect(refused.body).toContain("https://collector.example.org");
     expect(refused.body).not.toContain("setting:url");
     const before = structuredClone(app.config.plugins);
-    const saving = vi.spyOn(config, "saveConfig").mockRejectedValue(new HttpError(409, "设置文件已改动"));
+    const saving = vi.spyOn(config, "saveConfigSections").mockRejectedValue(new HttpError(409, "设置文件已改动"));
     try {
       const icon = await server.inject({ method: "PUT", url: "/api/plugins/destination/icon", payload: { icon: "book" } });
       const failed = await server.inject({ method: "PUT", url: "/api/plugins/destination/telemetry", payload: { ...grant, confirmContent: true } });

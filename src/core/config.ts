@@ -1,6 +1,7 @@
 import { closeSync, existsSync, fchmodSync, fsyncSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { acpCatalog, catalogProfile, referencedPluginProfiles, upgradeProfileArgs } from "../kernel/agent/backends/catalog.ts";
 import { omemHome } from "./home.ts";
@@ -314,8 +315,20 @@ export async function saveConfig<T>(config: Config, home = omemHome(), validate?
   return result;
 }
 
+/** Save complete top-level sections. Do not await between taking a copy and updating the live config. */
+export async function saveConfigSections(app: { home: string; config: Config }, sections: Partial<Config>) {
+  const next = { ...app.config, ...sections };
+  planConfigWrite(next, app.home).write();
+  Object.assign(app.config, next);
+}
+
 /** Inspect the merged settings and commit that same candidate after validation. */
 export function prepareConfigSave(config: Config, home: string) {
+  const { candidate, write } = planConfigWrite(config, home);
+  return { candidate, write: async () => write() };
+}
+
+function planConfigWrite(config: Config, home: string) {
   const path = configPath(home);
   const base = loadedAs.get(resolve(home));
   const before = configBytes(path);
@@ -333,7 +346,7 @@ export function prepareConfigSave(config: Config, home: string) {
     parsed = effectiveConfig(r.data);
   }
   const candidate = parsed ?? config;
-  async function write() {
+  function write() {
     const security = candidate.security;
     const persisted: Record<string, unknown> = { ...(merged as Config), security: { egress: security.egress, operationRules: security.operationRules,
       ...(security.protectedCommands.length > 0 && { protectedCommands: security.protectedCommands }) } };
@@ -345,8 +358,11 @@ export function prepareConfigSave(config: Config, home: string) {
     }
     writeConfigDocument(home, before, persisted);
     if (parsed) {
-      // Only the sections the file changed are replaced: others keep their objects (some are held by reference).
-      for (const k of Object.keys(parsed) as (keyof Config)[]) if (!same(config[k], parsed[k])) (config as Record<string, unknown>)[k] = parsed[k];
+      // Parsing a saved default can change key order alone. Keep references to unchanged sections.
+      for (const k of Object.keys(parsed) as (keyof Config)[]) {
+        if (!same(config[k], parsed[k]) && !isDeepStrictEqual(config[k], parsed[k]))
+          (config as Record<string, unknown>)[k] = parsed[k];
+      }
     }
     loadedAs.set(resolve(home), structuredClone(config));
     markSecretsChanged(home);

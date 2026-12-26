@@ -67,7 +67,7 @@ async function retryRemoval(server: FastifyInstance, id: string) {
   await config.saveConfig(app.config, app.home);
   const request = () => server.inject({ method: "DELETE", url: "/api/plugins/" + id });
   const { dir, linked, trust } = getPlugin(id);
-  const saving = vi.spyOn(config, "saveConfig").mockRejectedValueOnce(new HttpError(409, "设置文件已改动"));
+  const saving = vi.spyOn(config, "saveConfigSections").mockRejectedValueOnce(new HttpError(409, "设置文件已改动"));
   try { expect((await request()).statusCode).toBe(409); }
   finally { saving.mockRestore(); }
   expect(findPlugin(id)).toMatchObject({ dir, linked, trust });

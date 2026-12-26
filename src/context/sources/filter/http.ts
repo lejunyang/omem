@@ -2,7 +2,7 @@ import { seqFlatMap, seqMap } from "../../../core/seq.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
-import { saveConfig } from "../../../core/config.ts";
+import { saveConfigSections } from "../../../core/config.ts";
 import { findSpace } from "../../../core/spaces.ts";
 import { findUser } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
@@ -53,11 +53,6 @@ export function registerMaterialFilterRoutes(server: FastifyInstance, app: App) 
       };
     }) };
   });
-  async function saveMaterials(materials: App["config"]["materials"]) {
-    const next = { ...app.config, materials };
-    await saveConfig(next, app.home);
-    Object.assign(app.config, next);
-  }
   server.put("/api/materials/filters/:key", async (req) => {
     const b = q(materialFilterPatch, req.body);
     for (const space of b.spaces ?? []) if (!await findSpace(app, space)) throw new HttpError(400, `没有空间 ${space}`);
@@ -67,13 +62,13 @@ export function registerMaterialFilterRoutes(server: FastifyInstance, app: App) 
     if (!found && b.on && b.on !== "off") throw new HttpError(409, "插件没有在运行，先在插件页看看它是不是要重新信任");
     // What it declares now is kept with it: what the owner saw when he turned it on, and what waits when it cannot be loaded.
     const next = materialFilterSetting.parse({ ...old, ...(found ? { ...declared(found.def), label: found.def.label } : {}), ...b });
-    await saveMaterials({ ...app.config.materials, filters: { ...app.config.materials.filters, [key]: next } });
+    await saveConfigSections(app, { materials: { ...app.config.materials, filters: { ...app.config.materials.filters, [key]: next } } });
     await audit(app, who(req), "materials.filter", key, { from: old ?? null, to: next });
     return { ok: true };
   });
   server.put("/api/materials/order", async (req) => {
     const { keys } = q(z.object({ keys: z.array(z.string()).max(200) }), req.body);
-    await saveMaterials({ ...app.config.materials, order: keys });
+    await saveConfigSections(app, { materials: { ...app.config.materials, order: keys } });
     return { ok: true };
   });
 

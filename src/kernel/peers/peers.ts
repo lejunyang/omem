@@ -212,17 +212,16 @@ export async function removePeer(app: App, id: string) {
  * fallback list that named them go back to choosing on their own.
  */
 export async function dropPeerAgents(app: App, which: (peer: { id: string; agent: string }) => boolean) {
-  const gone = new Set(app.config.agents.profiles.filter((x) => x.peer && which(x.peer)).map((x) => x.id));
+  const { saveConfigSections } = await import("../../core/config.ts");
+  const { agents } = app.config;
+  const gone = new Set(agents.profiles.filter((x) => x.peer && which(x.peer)).map((x) => x.id));
   if (!gone.size) return;
-  const next = structuredClone(app.config);
-  const a = next.agents;
+  const a = { ...agents, roles: { ...agents.roles } };
   a.profiles = a.profiles.filter((x) => !gone.has(x.id));
   for (const [role, profile] of Object.entries(a.roles)) if (gone.has(profile)) delete a.roles[role];
   if (a.default && gone.has(a.default)) a.default = undefined;
   a.fallback = a.fallback.filter((x) => !gone.has(x.profile));
-  const { saveConfig } = await import("../../core/config.ts");
-  await saveConfig(next, app.home);
-  Object.assign(app.config, next);
+  await saveConfigSections(app, { agents: a });
 }
 
 /**

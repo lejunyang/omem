@@ -1,5 +1,5 @@
 import type { App } from "../../core/app.ts";
-import { saveConfig } from "../../core/config.ts";
+import { saveConfigSections } from "../../core/config.ts";
 import { all, one, run } from "../../core/db.ts";
 import { notify } from "./notify.ts";
 import { OWNER } from "../../core/users.ts";
@@ -35,9 +35,7 @@ export async function setRung(app: App, tool: string, rung: Rung) {
   if (rung === "report") a.report.push(tool);
   // Negative feedback and plugin defaults must still tighten policy immediately, even on a failed save.
   if (rung === "ask" || (rung === "report" && current === "free")) app.config.approvals = a;
-  const next = { ...app.config, approvals: a };
-  await saveConfig(next, app.home);
-  Object.assign(app.config, next);
+  await saveConfigSections(app, { approvals: a });
 }
 
 /** How long a streak may reach back, and how long after asking the owner is left alone about a tool. */
