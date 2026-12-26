@@ -211,21 +211,16 @@ export async function maintainBoards(app: App, restart = false) {
   if (!restart && !await one(app.db, `select 1 from agent_work_tasks where status in ${active} and deadline_at<=? limit 1`, now())) return;
   const changed = await tx(app.db, async () => {
     // Read the current attempt under the write lock: another process may have just retried it.
-    const rows = await all<TaskRow & { board_device: string | null; state: string | null; ended: string | null; answer: string | null; error: string | null }>(app.db,
-      `select t.*, json_extract(r.input,'$.boardDevice') board_device,r.status state,r.finished_at ended,substr(json_extract(r.output,'$.answer'),1,2000) answer,r.error
+    const rows = await all<TaskRow & { state: string | null; ended: string | null; answer: string | null; error: string | null }>(app.db,
+      `select t.*,r.status state,r.finished_at ended,substr(json_extract(r.output,'$.answer'),1,2000) answer,r.error
        from agent_work_tasks t left join runs r on r.id=t.run_id where t.status in ${active}
        ${restart ? "and (r.id is null or (r.status!='queued' and json_extract(r.input,'$.boardDevice.mode') is not 'remote') or t.deadline_at<=?)" : "and t.deadline_at<=? limit 100"}`, now());
     const boards = new Set<string>();
     for (const t of rows) {
       const ended = t.state && ["done","failed","cancelled"].includes(t.state);
       const timeout = (t.ended ?? now()) >= t.deadline_at;
-      if (!ended && t.state) {
-        await stopBoardRun(app, t);
-        if (restart && t.state === "running" || t.board_device) {
-          await run(app.db, "update runs set status='failed',error='服务重启',finished_at=? where id=?", now(), t.run_id);
-        }
-      }
       const report = timeout ? "超时" : ended ? t.error || t.answer || "已结束" : "服务重启";
+      if (!ended && t.state) await stopBoardRun(app, t, { error: report, interrupted: restart && t.state === "running" });
       await finishAttempt(app, t, ended && !timeout ? t.state! : "failed", report, t.ended ?? now());
       // The worker may have finished just before a restart, before settleBoardRun applied the supplement.
       if (ended && t.state !== "cancelled" && await supersededWorkReports(app, [t.run_id]))
@@ -239,12 +234,17 @@ export async function maintainBoards(app: App, restart = false) {
 }
 
 type Poll = { run_id: string; task_id: string; device: string; remote_run: string | null; seen_at: string; deadline: string };
-async function stopBoardRun(app: App, task: TaskRow) {
+async function stopBoardRun(app: App, task: TaskRow, failure?: { error: string; interrupted: boolean }) {
   if ((JSON.parse(task.attempts) as Attempt[]).at(-1)?.mode === "remote") {
     await run(app.db, "update board_peer_polls set next_at=? where run_id=?", now(),task.run_id);
-    await run(app.db, "update runs set status='cancelled',finished_at=? where id=?", now(),task.run_id);
-    await app.emit({ type: "run", runId: task.run_id, status: "cancelled" });
-  } else await cancelRun(app, task.run_id);
+  } else {
+    await cancelRun(app, task.run_id);
+    // Local workers, including those borrowing a backend, keep their slot until they exit.
+    if (!failure?.interrupted) return;
+  }
+  const status = failure ? "failed" : "cancelled";
+  await run(app.db, "update runs set status=?,error=?,finished_at=? where id=?", status, failure?.error ?? null, now(), task.run_id);
+  await app.emit({ type: "run", runId: task.run_id, status });
 }
 
 async function current(app: App, p: Poll) {

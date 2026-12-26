@@ -304,8 +304,13 @@ it("同一尝试重发不重复起运行；先取消的键永远作废",async ()
 });
 it("期限到了失败，可换设备重派；旧结果只记迟到，整组取消传到对方",async () => {
   const f = await setup(); const t = await f.dispatch(); await f.poll(); const old = (await f.remoteRuns())[0].id;
+  const states: string[] = [];
+  f.here.events.on("event", e => { if (e.type === "run" && e.runId === t.attempts[0].runId) states.push(e.status); });
   await run(f.here.db,"update agent_work_tasks set deadline_at=? where id=?",new Date(Date.now()-1000).toISOString(),t.id);
-  await maintainBoards(f.here,true); expect((await readBoard(f.here,f.id)).tasks[0].status).toBe("failed");
+  await maintainBoards(f.here);
+  expect((await readBoard(f.here,f.id)).tasks[0]).toMatchObject({status:"failed",report:"超时"});
+  expect(await getRun(f.here,t.attempts[0].runId)).toMatchObject({status:"failed",error:"超时"});
+  expect(states).toEqual(["failed"]);
   const result = await callTool(f.ctx,"work_review",{work_id:f.id,decisions:[{task:t.id,decision:"redo",note:"补证据",device:"lab",mode:"remote"}]});
   expect(result.isError,result.text).toBe(false);
   await f.complete(old,"过期报告"); await f.poll();
@@ -350,10 +355,23 @@ it("短时失联保留尝试，恢复继续；失联超过一小时失败且不�
 });
 it("设备尝试共享任务板并发上限，远端运行跨本机重启继续，卡片列明设备",async () => {
   const f = await setup(); f.here.config.agents.workBoard.concurrency = 1;
-  await f.dispatch(); const board = await readBoard(f.here,f.id);
-  await run(f.here.db,"update runs set status='running' where id=?",board.tasks[1].attempts[0].runId);
-  await f.poll(); expect(await f.remoteRuns()).toHaveLength(0);
-  await run(f.here.db,"update runs set status='done' where id=?",board.tasks[1].attempts[0].runId);
+  const dispatch = await callTool(f.ctx, "dispatch_work", { title: "分别核对", tasks: ["remote", "borrow"].map(mode =>
+    ({ title: mode, goal: "核对材料", accept: "列出证据", device: "lab", mode })) });
+  expect(dispatch.isError, dispatch.text).toBe(false);
+  const borrowed = (await readBoard(f.here, f.id)).tasks[1];
+  const runId = borrowed.attempts[0].runId;
+  const controller = new AbortController(), release = trackAbort(runId, controller);
+  try {
+    await run(f.here.db, "update runs set status='running' where id=?", runId);
+    await f.poll(); expect(await f.remoteRuns()).toHaveLength(0);
+    await run(f.here.db, "update agent_work_tasks set deadline_at=? where id=?", "2000-01-01", borrowed.id);
+    await maintainBoards(f.here);
+    expect(controller.signal.aborted).toBe(true);
+    expect((await readBoard(f.here, f.id)).tasks[1]).toMatchObject({ status: "failed", report: "超时" });
+    // The local worker still occupies the slot until it has finished cancelling its borrowed backend.
+    await f.poll(); expect(await f.remoteRuns()).toHaveLength(0);
+  } finally { release(); }
+  await run(f.here.db,"update runs set status='cancelled' where id=?",runId);
   await f.poll(); expect(await f.remoteRuns()).toHaveLength(1);
   await maintainBoards(f.here,true); expect((await readBoard(f.here,f.id)).tasks[0].status).not.toBe("failed");
   expect((await workProgressView(f.here,(await refreshWork(f.here,f.id))!)).lines.join("\n")).toContain("lab（在对方跑）");
