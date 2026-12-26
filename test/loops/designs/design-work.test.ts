@@ -193,21 +193,44 @@ describe("designs and delegations without an agent", async () => {
     return submitRevision(app, d.id, { decisions: [{ kind: "change", title: "退款金额改由订单服务计算", concerns: [{ level: "problem", text: "对账读的是落库前的金额" }] }] });
   };
 
-  it("waits for confirmation if the designer disconnects after handing in a version", async () => {
+  it.each([
+    { action: null, disconnect: true },
+    { action: "approve", disconnect: true },
+    { action: "approve", disconnect: false },
+    { action: "comment", disconnect: true },
+    { action: "comment", disconnect: false },
+    { action: "rethink", disconnect: false },
+  ] as const)("honours a decision before the designer finishes (action=$action, disconnect=$disconnect)", async ({ action, disconnect }) => {
     const runner = await import("../../../src/kernel/agent/run/runner.ts");
     const r = await createRun(app, { userId: "owner", kind: "code", spaceId: "shop-api", title: "退款", input: { design: "always" } });
-    const agent = vi.spyOn(runner, "runRole").mockImplementationOnce(async () => {
+    await run(app.db, "update runs set status = 'running' where id = ?", r.id);
+    const agent = vi.spyOn(runner, "runRole").mockImplementation(async () => {
       const d = (await designForWork(app, r.id))!;
       await submitRevision(app, d.id, { decisions: [{ kind: "remove", title: "删除重复合计", fields: { removes: { brief: "页面合计" }, users: { brief: "退款页" }, fallback: { brief: "改用接口" }, cleanup: { brief: "不涉及" } } }] }, { runId: r.id });
-      throw new Error("交稿后连接断开");
+      if (!d.revision && action) await decideDesign(app, d.id, { action, text: "考虑对账", by: "owner" });
+      if (disconnect) throw new Error("交稿后连接断开");
+      return { text: "已交稿", ai: { profile: "fake" }, profileId: "fake", sessionId: "draft" } as Awaited<ReturnType<typeof runner.runRole>>;
     });
     try {
       const stage = await designStage(app, { run: r, task: "改退款", spaces: ["shop-api"], cwd: dir, signal: new AbortController().signal, event: () => {}, pre: null });
-      expect(stage.wait).toBe(true);
       const d = await designForWork(app, r.id);
-      expect(d).toMatchObject({ revision: 1, status: "review" });
-      expect((await getRun(app, r.id)).output).toMatchObject({ verdict: "awaiting-design", designWait: { designId: d!.id, by: "owner" } });
-      expect((await listAsks(app, { status: "pending" })).filter((a) => a.handler === "design-confirm" && a.runId === r.id)).toHaveLength(1);
+      const expected = action === "comment" || action === "rethink" ? 2 : 1;
+      expect(d).toMatchObject({ revision: expected, status: action === "approve" ? "approved" : "review" });
+      expect(agent).toHaveBeenCalledTimes(expected);
+      if (expected === 2) {
+        expect(agent.mock.calls[1][1].task).toContain("考虑对账");
+        expect(agent.mock.calls[1][1].resumeSessionId).toBe(action === "comment" && !disconnect ? "draft" : undefined);
+      }
+      expect(stage.wait).toBe(action !== "approve");
+      const asks = (await listAsks(app, { status: "pending" })).filter((a) => a.handler === "design-confirm" && a.runId === r.id);
+      expect(asks).toHaveLength(stage.wait ? 1 : 0);
+      if (stage.wait) {
+        expect(asks[0].question).toContain(`第 ${expected} 版`);
+        expect((await getRun(app, r.id)).output).toMatchObject({ verdict: "awaiting-design", designWait: { designId: d!.id, by: "owner" } });
+      } else {
+        expect(stage.design?.id).toBe(d!.id);
+        expect((await getRun(app, r.id)).output.reviewStage).toBeNull();
+      }
     } finally {
       agent.mockRestore();
     }
