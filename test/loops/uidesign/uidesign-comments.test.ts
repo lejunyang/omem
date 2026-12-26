@@ -27,7 +27,7 @@ import { overlayTag } from "../../../src/loops/uidesign/comments-preview.ts";
 import { setLintSpecForTests } from "../../../src/loops/uidesign/lint.ts";
 import { getProto, protoVersions, setProtoWaitForTests, startProto } from "../../../src/loops/uidesign/protos/index.ts";
 import { sceneAddress } from "../../../src/loops/uidesign/protos/repo-proto.ts";
-import { testApp } from "../../helpers.ts";
+import { rested, testApp } from "../../helpers.ts";
 
 // ---- the overlay's pure parts ---------------------------------------------------------------------
 
@@ -239,6 +239,7 @@ describe("原型的新批注提醒", () => {
   const tick = async (ms: number) => {
     await vi.advanceTimersByTimeAsync(ms);
     await vi.dynamicImportSettled();
+    await rested();
   };
 
   it("长列表先按状态和场景筛选，已处理的旧批注不挡住最新一条", async () => {
