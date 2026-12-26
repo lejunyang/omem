@@ -80,7 +80,7 @@ export const handoverPrompt = (times: number) => `[omem] ${why(times)}，再压�
 
 刚才被打断的那一步可能已经生效，拿不准就写明要先核对。`;
 /** Asked instead where the session is somebody's conversation, or the run has used up its new sessions. */
-export const wrapUpPrompt = (times: number) => `[omem] ${why(times)}，这一轮就做到这里。不要再调工具，按已经查到和做完的，把这一轮要交的结果写出来：确定的直接写，没查清、没做完的照实写明，并写出接着做该从哪里开始。`;
+export const wrapUpPrompt = (times: number) => `[omem] ${why(times)}，这一轮就做到这里。要说的都已经用工具发出去了、没有新的要告诉人的，只调 stay_quiet 结束，不要再写总结。否则不要再调工具，按已经查到和做完的，把这一轮要交的结果写出来：确定的直接写，没查清、没做完的照实写明，并写出接着做该从哪里开始。`;
 /** Goes in front of the task in the new session. */
 export const handoverTask = (note: string) => `前一个会话做到一半，上下文满了，由你接着做。下面是它写的交接：做完的不要重做；它写过、发过的，先核对再决定要不要补。\n\n<handover>\n${note}\n</handover>`;
 /** What it wrote, or what it last said when it wrote nothing. */
