@@ -36,9 +36,15 @@ describe("web selection and boundaries", () => {
     expect((await runEvents(app, id)).filter(e => e.type === "web")).toHaveLength(1);
   });
   it("switches on network failures without logging fetch messages", async () => {
-    const app = await appWith("anysearch", "exa");
+    const app = await appWith("anysearch", "jina", "exa");
     setWebFetchForTests(async url => { if (String(url).includes("anysearch")) throw new Error("fake-secret-key"); return Response.json(exaResult); });
     expect((await webSearch(app, { query: "docs", limit: 1 })).provider).toBe("exa");
+    setWebFetchForTests(async url => String(url).includes("jina") ? new Response(new ReadableStream({
+      start(controller) { controller.error(new Error("fake-secret-key")); },
+    })) : Response.json({ results: [{ title: "Guide", url: "https://example.com", text: "Body" }] }));
+    const read = await webRead(app, { url: "https://example.com" });
+    expect(read).toMatchObject({ provider: "exa", text: "Body", note: expect.stringContaining("Jina") });
+    expect(read.note).not.toContain("fake-secret-key");
     expect(JSON.stringify(await webSettings(app))).not.toContain("fake-secret-key");
   });
   it("explicit provider never switches; authentication errors do not switch", async () => {

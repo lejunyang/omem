@@ -558,7 +558,7 @@ curl -X PUT http://localhost:4317/api/web/settings \
 
 | 键 | 默认 | 含义 |
 | --- | --- | --- |
-| `providers[].dailyCap` / `monthlyCap` | 不限 | 每天、每月最多调用几次，到了就换下一家 |
+| `providers[].dailyCap` / `monthlyCap` | 不限 | 每天、每月最多调用几次。达到上限，未指定服务的搜索和网页读取会换下一家。深度调研只交给一家，不自动重发 |
 | `order` | 空 | 通用、代码、学术、新闻各按什么顺序找。空着按 `providers` 里的先后 |
 | `blockTerms` | 空 | 查询里出现这些词就不发出去，最多 200 个 |
 | `members` | `search` | 成员能用到哪一步：`off` 不能用、`search` 搜索和读取、`all` 还能发起深度调研 |
