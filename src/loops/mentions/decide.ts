@@ -29,12 +29,12 @@ function decisionBody(body: string, question: string, options: DecideOption[]) {
 }
 
 /** Put the decision before the owner; the caller's notification (`askId`) shows it. */
-export function askDecision(app: App, runId: string, m: MentionInfo, d: { title: string; body: string; question: string; options: DecideOption[]; links?: { text: string; url: string }[] }): Ask {
+export async function askDecision(app: App, runId: string, m: MentionInfo, d: { title: string; body: string; question: string; options: DecideOption[]; links?: { text: string; url: string }[] }): Promise<Ask> {
   const options = d.options.slice(0, 4).map((o) => ({ label: truncate(o.label.trim(), 20), ...(o.then?.trim() ? { then: o.then.trim() } : {}) }));
   return createAsk(app, {
     runId,
     conversationId: null,
-    userId: requireMentionRun(app, runId).userId,
+    userId: (await requireMentionRun(app, runId)).userId,
     kind: "question",
     question: d.question,
     options: options.map((o) => ({ label: o.label })),
@@ -50,12 +50,12 @@ registerAskHandler(MENTION_DECIDE, async (app, ask, context) => {
   const option = ask.choice !== null && ask.choice !== undefined ? c.options[ask.choice] : undefined;
   const answer = ask.answer ?? "";
   const own = option ? (answer.startsWith(`${option.label}：`) ? answer.slice(option.label.length + 1).trim() : "") : answer.trim();
-  const m = getRun(app, c.mentionRun).input.mention as MentionInfo | undefined;
+  const m = (await getRun(app, c.mentionRun)).input.mention as MentionInfo | undefined;
   if (!m) return;
   if (!option?.then && !own) {
     // Nothing for the assistant to do after it: the owner has it from here.
-    for (const id of m.messageIds) ledger(app, ask.userId).handled({ event: id, actor: "mention", decision: "handed", verdict: "owner", runId: c.mentionRun, reason: `本人定了「${option?.label ?? answer}」，不用助手再做` });
-    mentionRecords().dropProblemOf(app, c.mentionRun, `本人定了「${option?.label ?? answer}」，不再跟`);
+    for (const id of m.messageIds) await (await ledger(app, ask.userId)).handled({ event: id, actor: "mention", decision: "handed", verdict: "owner", runId: c.mentionRun, reason: `本人定了「${option?.label ?? answer}」，不用助手再做` });
+    await mentionRecords().dropProblemOf(app, c.mentionRun, `本人定了「${option?.label ?? answer}」，不再跟`);
     return;
   }
   const text = [
@@ -63,6 +63,6 @@ registerAskHandler(MENTION_DECIDE, async (app, ask, context) => {
     option ? `本人选了「${option.label}」${own ? `，并补充：${own}` : ""}。` : `本人没有选给出的选项，回答的是：${own}`,
     option?.then ? `这个选项你当时写的做法是：${option.then}` : "",
   ].filter(Boolean).join("\n");
-  const next = (await import("./mentions.ts")).continueDecided(app, c.mentionRun, text);
-  if (next) setRunOutput(app, c.mentionRun, { decidedRun: next.id });
+  const next = await (await import("./mentions.ts")).continueDecided(app, c.mentionRun, text);
+  if (next) await setRunOutput(app, c.mentionRun, { decidedRun: next.id });
 });

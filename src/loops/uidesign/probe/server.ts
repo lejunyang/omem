@@ -65,10 +65,10 @@ export async function resolveServerUrl(app: App, raw: string, userId: string | n
   const onPreviewPort = bare || (!!previewPort && portOf(u) === previewPort) || (!!origin && URL.parse(origin)?.origin === u.origin);
   if (pv && onPreviewPort) {
     const id = pv[1];
-    const space = previewSpace(app, id);
+    const space = await previewSpace(app, id);
     if (!space) throw new ProbeError("url", 404, `没有预览 ${id}`);
-    if (userId && !canViewPreview(app, userId, id)) throw new ProbeError("url", 403, `看不了预览 ${id} 所在的空间`);
-    const route = previewRoute(app, id);
+    if (userId && !await canViewPreview(app, userId, id)) throw new ProbeError("url", 403, `看不了预览 ${id} 所在的空间`);
+    const route = await previewRoute(app, id);
     if (route.state !== "running") throw new ProbeError("open", 409, route.state === "starting" ? `预览 ${id} 还在启动，等它起来再采` : `预览 ${id} 没在跑：先打开这个预览（它的链接能把停了的预览再拉起来）`);
     const rest = pv[2] ?? "/";
     const path = route.base === "/" ? rest : `${route.base.replace(/\/+$/, "")}${rest}`;
@@ -79,12 +79,12 @@ export async function resolveServerUrl(app: App, raw: string, userId: string | n
   const { directRange, previewByDirectPort } = await import("../../../kernel/preview/previews.ts");
   const range = directRange(app);
   if (range && u.protocol === "http:" && portOf(u) >= range.from && portOf(u) <= range.to) {
-    const id = previewByDirectPort(app, portOf(u));
+    const id = await previewByDirectPort(app, portOf(u));
     if (!id) throw new ProbeError("url", 404, `${u.host} 没有对应的预览`);
-    const space = previewSpace(app, id)!;
-    if (userId && !canViewPreview(app, userId, id)) throw new ProbeError("url", 403, `看不了预览 ${id} 所在的空间`);
+    const space = (await previewSpace(app, id))!;
+    if (userId && !await canViewPreview(app, userId, id)) throw new ProbeError("url", 403, `看不了预览 ${id} 所在的空间`);
     const sub = /^\/~(\d{2,5})(?=\/|$)/.exec(u.pathname);
-    const route = previewRoute(app, id, sub ? Number(sub[1]) : undefined);
+    const route = await previewRoute(app, id, sub ? Number(sub[1]) : undefined);
     if (route.state !== "running") throw new ProbeError("open", 409, route.state === "starting" ? `预览 ${id} 还在启动，等它起来再采` : `预览 ${id} 没在跑：先打开这个预览（它的链接能把停了的预览再拉起来）`);
     const path = sub ? u.pathname.slice(sub[0].length) || "/" : u.pathname;
     return { url: `http://${dialHost(route.hosts[0])}:${route.port}${path}${u.search}`, spaceId: space, previewId: id };
@@ -92,9 +92,9 @@ export async function resolveServerUrl(app: App, raw: string, userId: string | n
   if (!LOOPBACK(u.hostname)) throw new ProbeError("url", 400, `无界面快照只打开 omem 的预览地址（/pv/<预览>/…）和这台机器上的开发服务（localhost），${u.host} 不行；本人浏览器里开着的页面用 via=browser`);
   const port = portOf(u);
   if (port === app.config.port || port === previewPort) throw new ProbeError("url", 400, `${u.host} 是 omem 自己的端口，不是开发服务；预览用 /pv/<预览>/… 的地址`);
-  const p = listPreviews(app).find((v) => (v.status === "running" || v.status === "starting") && v.ports.some((q) => q.port === port));
+  const p = (await listPreviews(app)).find((v) => (v.status === "running" || v.status === "starting") && v.ports.some((q) => q.port === port));
   if (p) {
-    if (userId && !canViewPreview(app, userId, p.id)) throw new ProbeError("url", 403, `看不了预览 ${p.id} 所在的空间`);
+    if (userId && !await canViewPreview(app, userId, p.id)) throw new ProbeError("url", 403, `看不了预览 ${p.id} 所在的空间`);
     return { url: u.href, spaceId: p.space, previewId: p.id };
   }
   if (userId && userId !== OWNER) throw new ProbeError("url", 403, "成员只能对自己看得到的 omem 预览做无界面快照");
@@ -215,11 +215,11 @@ const aadBrowser: ProbeBrowser = async ({ url, viewport, expression, signal }) =
 async function sayNoProbe(app: App) {
   const { applyVerdicts } = await import("../../../kernel/base/diagnostics/health.ts");
   // Opened once; it stays until a snapshot works again, without repeating.
-  applyVerdicts(app, [{ kind: "page-probe", bad: true, title: ALERT_TITLE, body: `${NO_PROBE}。原型出版本时没有截图和页面检查，uidesign_probe 的 via=server 也用不了。` }], 1, { update: false });
+  await applyVerdicts(app, [{ kind: "page-probe", bad: true, title: ALERT_TITLE, body: `${NO_PROBE}。原型出版本时没有截图和页面检查，uidesign_probe 的 via=server 也用不了。` }], 1, { update: false });
 }
 async function sayProbeWorks(app: App) {
   const { applyVerdicts, openAlerts } = await import("../../../kernel/base/diagnostics/health.ts");
-  if (openAlerts(app)["page-probe"]) applyVerdicts(app, [{ kind: "page-probe", bad: false, title: ALERT_TITLE, body: "" }], 1);
+  if ((await openAlerts(app))["page-probe"]) await applyVerdicts(app, [{ kind: "page-probe", bad: false, title: ALERT_TITLE, body: "" }], 1);
 }
 
 // ---- capturing -----------------------------------------------------------------------------------
@@ -295,7 +295,7 @@ export function sceneCaptureFor(app: App) {
     let spec: Spec | null = null;
     try {
       const { getProto, loadProtoSpec } = await import("../protos/index.ts");
-      spec = await loadProtoSpec(app, getProto(app, opts.protoId), opts.path ? { path: opts.path, width: (opts.viewport ?? DEFAULT_VIEWPORT)[0] } : undefined);
+      spec = await loadProtoSpec(app, await getProto(app, opts.protoId), opts.path ? { path: opts.path, width: (opts.viewport ?? DEFAULT_VIEWPORT)[0] } : undefined);
     } catch {
       spec = null; // no spec, or one that does not read: the page is read all the same, without components
     }

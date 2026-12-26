@@ -1,3 +1,4 @@
+import { seqMap } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { incidentVisibility, recordIncident } from "../base/diagnostics/incidents.ts";
@@ -30,9 +31,9 @@ const DAY = 86400_000;
 const FAULT_PART = "\u001f";
 
 /** Keep the fault and hand the error back, to throw. The same role, kind of run and reason are one fault. */
-export function runSetupFault(app: App, fault: SetupFault, message: string, at: { runId?: string | null; role: string; kind: string }): RunSetupError {
+export async function runSetupFault(app: App, fault: SetupFault, message: string, at: { runId?: string | null; role: string; kind: string }): Promise<RunSetupError> {
   const signature = message.replace(/\b[a-z]{1,4}0[0-9a-z]{12,}\b/g, "<id>").replace(/\d+/g, "#").slice(0, 200);
-  recordIncident(app, { area: "run", code: CODES[fault], severity: "error", message, runId: at.runId ?? null,
+  await recordIncident(app, { area: "run", code: CODES[fault], severity: "error", message, runId: at.runId ?? null,
     fingerprint: `${at.role}${FAULT_PART}${at.kind}${FAULT_PART}${signature}`, detail: { role: at.role, kind: at.kind } });
   return new RunSetupError(fault, message);
 }
@@ -40,18 +41,18 @@ export function runSetupFault(app: App, fault: SetupFault, message: string, at: 
 export type SetupFaultGroup = { fault: SetupFault; role: string; kind: string; message: string; n: number; last: string; runId: string | null; title: string | null };
 
 /** The last day's faults, the same ones together, the latest first. */
-export function recentSetupFaults(app: App, now = Date.now()): SetupFaultGroup[] {
-  const scope = incidentVisibility(app, hostAccount(app).userId);
-  const rows = all<{ code: string; fingerprint: string; message: string; detail: string | null; n: number; last: string; run_id: string | null }>(app.db,
+export async function recentSetupFaults(app: App, now = Date.now()): Promise<SetupFaultGroup[]> {
+  const scope = await incidentVisibility(app, (await hostAccount(app)).userId);
+  const rows = await all<{ code: string; fingerprint: string; message: string; detail: string | null; n: number; last: string; run_id: string | null }>(app.db,
     `select code, fingerprint, max(message) message, max(detail) detail, sum(count) n, max(last_at) last, max(run_id) run_id
      from incidents where area = 'run' and code in ('setup-missing-tools', 'setup-no-backend', 'setup-sandbox') and last_at >= ? and ${scope.sql}
      group by code, fingerprint order by max(last_at) desc`, new Date(now - DAY).toISOString(), ...scope.params);
-  return rows.map((r) => {
+  return seqMap(rows, async (r) => {
     const detail = JSON.parse(r.detail ?? "{}") as { role?: string; kind?: string };
     return {
       fault: r.code === CODES.sandbox ? "sandbox" as const : r.code === CODES["missing-tools"] ? "missing-tools" as const : "no-backend" as const,
       role: detail.role ?? "", kind: detail.kind ?? "", message: r.message, n: r.n, last: r.last, runId: r.run_id,
-      title: r.run_id ? one<{ title: string | null }>(app.db, "select title from runs where id = ?", r.run_id)?.title ?? null : null,
+      title: r.run_id ? (await one<{ title: string | null }>(app.db, "select title from runs where id = ?", r.run_id))?.title ?? null : null,
     };
   });
 }

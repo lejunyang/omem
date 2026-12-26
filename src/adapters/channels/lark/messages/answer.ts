@@ -27,7 +27,7 @@ function rejectedCard(e: unknown) {
 }
 
 /** What an answer's card carries besides its text. `posted` hears which message it is and the text in it; an answer sent as a file or as text has no card. */
-export type AnswerExtras = { buttons?: CardButton[]; posted: (messageId: string, markdown: string) => void };
+export type AnswerExtras = { buttons?: CardButton[]; posted: (messageId: string, markdown: string) => unknown };
 
 export function cardFor(markdown: string, note?: string, buttons?: CardButton[]) {
   return buildCard({ blocks: [{ markdown }, ...(buttons ? [{ buttons }] : []), ...(note ? [{ note }] : [])] });
@@ -102,7 +102,7 @@ export function deliverAnswer(app: App, to: Target, cardId: string | null, answe
 async function deliver(app: App, to: Target, cardId: string | null, markdown: string, note?: string, extras?: AnswerExtras) {
   const show = async (body: string) => {
     const id = await post(to, cardId, body, note, extras?.buttons);
-    extras?.posted(id, body);
+    await extras?.posted(id, body);
     return id;
   };
   const bytes = Buffer.byteLength(markdown);

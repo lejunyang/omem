@@ -8,7 +8,7 @@ import { startStorageScan, storageStatus } from "../../../src/kernel/db/storage.
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { sqliteOnly, testApp } from "../../helpers.ts";
 
-const app = testApp();
+const app = await testApp();
 afterAll(() => app.db.close());
 
 const file = (name: string, bytes: number) => writeFileSync(join(app.filesDir, name), Buffer.alloc(bytes));
@@ -17,10 +17,10 @@ file("aaaaaaaaaaaaaaa2.png", 300);
 file("aaaaaaaaaaaaaaa3.png", 200);
 file("aaaaaaaaaaaaaaa4.pdf", 100);
 file("aaaaaaaaaaaaaaa5.zip", 50);
-sql(app.db, "insert into lark_messages(message_id, chat_id, create_ms, resources) values('om_1', 'oc_1', 0, ?)", JSON.stringify({ k1: { type: "media", file: "aaaaaaaaaaaaaaa1.mp4", name: "演示.mp4" } }));
-upsertSource(app, { spaceId: "personal", kind: "doc", uri: "https://tenant.larkoffice.com/docx/abc", title: "《差旅报销制度》", text: "正文".repeat(50), meta: { url: "https://tenant.larkoffice.com/docx/abc", media: { tok: "aaaaaaaaaaaaaaa2.png" } } });
-upsertSource(app, { spaceId: "personal", kind: "doc", uri: "报销.pdf", title: "报销", text: "pdf 正文", meta: { original: "aaaaaaaaaaaaaaa4.pdf" } });
-upsertSource(app, { spaceId: "personal", kind: "image", uri: "lark:oc_1/截图.png", title: "截图.png", text: "图", meta: { original: "aaaaaaaaaaaaaaa3.png" } });
+await sql(app.db, "insert into lark_messages(message_id, chat_id, create_ms, resources) values('om_1', 'oc_1', 0, ?)", JSON.stringify({ k1: { type: "media", file: "aaaaaaaaaaaaaaa1.mp4", name: "演示.mp4" } }));
+await upsertSource(app, { spaceId: "personal", kind: "doc", uri: "https://tenant.larkoffice.com/docx/abc", title: "《差旅报销制度》", text: "正文".repeat(50), meta: { url: "https://tenant.larkoffice.com/docx/abc", media: { tok: "aaaaaaaaaaaaaaa2.png" } } });
+await upsertSource(app, { spaceId: "personal", kind: "doc", uri: "报销.pdf", title: "报销", text: "pdf 正文", meta: { original: "aaaaaaaaaaaaaaa4.pdf" } });
+await upsertSource(app, { spaceId: "personal", kind: "image", uri: "lark:oc_1/截图.png", title: "截图.png", text: "图", meta: { original: "aaaaaaaaaaaaaaa3.png" } });
 
 describe.skipIf(sqliteOnly("占用扫描按 SQLite 文件统计（dbstat、空闲页）"))("storage", () => {
   it("groups files by origin and media type", () => {
@@ -69,10 +69,10 @@ describe.skipIf(sqliteOnly("占用扫描按 SQLite 文件统计（dbstat、空�
     expect(dbModule("run_events")).toBe("runs");
   });
 
-  it("reports exactly the free page count multiplied by page size", () => {
-    exec(app.db, "create table storage_spare(payload blob); insert into storage_spare values(zeroblob(65536)); drop table storage_spare;");
-    const free = sqliteOne<{ freelist_count: number }>(app.db, "pragma freelist_count")!.freelist_count;
-    const pageSize = sqliteOne<{ page_size: number }>(app.db, "pragma page_size")!.page_size;
+  it("reports exactly the free page count multiplied by page size", async () => {
+    await exec(app.db, "create table storage_spare(payload blob); insert into storage_spare values(zeroblob(65536)); drop table storage_spare;");
+    const free = (await sqliteOne<{ freelist_count: number }>(app.db, "pragma freelist_count"))!.freelist_count;
+    const pageSize = (await sqliteOne<{ page_size: number }>(app.db, "pragma page_size"))!.page_size;
     expect(free).toBeGreaterThan(0);
     expect(sqliteFreeBytes(app.db)).toBe(free * pageSize);
     expect(scanStorage(app.home).db.freeBytes).toBe(free * pageSize);
@@ -80,7 +80,7 @@ describe.skipIf(sqliteOnly("占用扫描按 SQLite 文件统计（dbstat、空�
 
   it("runs in a child process and keeps the report", async () => {
     await startStorageScan(app);
-    const s = storageStatus(app);
+    const s = await storageStatus(app);
     expect(s.error).toBeNull();
     expect(s.running).toBeNull();
     expect(s.report?.files.total.files).toBe(5);

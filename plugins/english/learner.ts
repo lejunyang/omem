@@ -1,3 +1,4 @@
+import { seqMap } from "../../src/core/seq.ts";
 import { recentMaterials, type LearnedExpression, type Material } from "./materials.ts";
 import type { PluginStore } from "../../src/kernel/modules/plugins/types.ts";
 
@@ -79,20 +80,20 @@ export type SkillState = { rating: number; attempts: number; lastAt: string };
 export type PointState = { expression?: LearnedExpression; seen: number; correct: number; streak: number; lastScore: number; lastCorrect: boolean; lastAt: string; errors: Record<string, number> };
 
 /** Fold one graded attempt into the skill rating and its knowledge points. */
-export function applyAttempt(store: PluginStore, a: Attempt) {
+export async function applyAttempt(store: PluginStore, a: Attempt) {
   if (a.score === null) return;
-  const s = store.get<SkillState>("skills", a.skill) ?? { rating: START_RATING, attempts: 0, lastAt: a.at };
-  store.put("skills", a.skill, { rating: nextRating(s.rating, a.level, a.score), attempts: s.attempts + 1, lastAt: a.at });
+  const s = await store.get<SkillState>("skills", a.skill) ?? { rating: START_RATING, attempts: 0, lastAt: a.at };
+  await store.put("skills", a.skill, { rating: nextRating(s.rating, a.level, a.score), attempts: s.attempts + 1, lastAt: a.at });
   // The question's own verdict (a dictation needs 0.9), falling back to the pass line.
-  for (const point of a.points) applyPoint(store, point, a.correct ?? a.score >= PASS, a.score, a.errorTags, a.at, point === a.points[0] ? a.expression : undefined);
+  for (const point of a.points) await applyPoint(store, point, a.correct ?? a.score >= PASS, a.score, a.errorTags, a.at, point === a.points[0] ? a.expression : undefined);
 }
 
 /** One sighting of a knowledge point: in a question, or in what the learner said in a speaking practice. */
-export function applyPoint(store: PluginStore, point: string, ok: boolean, score: number, errorTags: string[], at: string, expression?: LearnedExpression) {
-  const p = store.get<PointState>("points", point) ?? { seen: 0, correct: 0, streak: 0, lastScore: 0, lastCorrect: false, lastAt: at, errors: {} };
+export async function applyPoint(store: PluginStore, point: string, ok: boolean, score: number, errorTags: string[], at: string, expression?: LearnedExpression) {
+  const p = await store.get<PointState>("points", point) ?? { seen: 0, correct: 0, streak: 0, lastScore: 0, lastCorrect: false, lastAt: at, errors: {} };
   const errors = { ...p.errors };
   for (const t of errorTags) errors[t] = (errors[t] ?? 0) + 1;
-  store.put("points", point, { expression: expression ?? p.expression, seen: p.seen + 1, correct: p.correct + (ok ? 1 : 0), streak: ok ? p.streak + 1 : 0, lastScore: score, lastCorrect: ok, lastAt: at, errors });
+  await store.put("points", point, { expression: expression ?? p.expression, seen: p.seen + 1, correct: p.correct + (ok ? 1 : 0), streak: ok ? p.streak + 1 : 0, lastScore: score, lastCorrect: ok, lastAt: at, errors });
 }
 
 /**
@@ -100,11 +101,11 @@ export function applyPoint(store: PluginStore, point: string, ok: boolean, score
  * (the first one sets it). An estimate from one conversation is noisy, so each later one moves the
  * rating 40% of the way.
  */
-export function applySpeaking(store: PluginStore, level: Level, at: string) {
-  const s = store.get<SkillState>("skills", "speaking");
+export async function applySpeaking(store: PluginStore, level: Level, at: string) {
+  const s = await store.get<SkillState>("skills", "speaking");
   const target = DIFFICULTY[level];
   const rating = s ? Math.round((s.rating * 0.6 + target * 0.4) * 10) / 10 : target;
-  store.put("skills", "speaking", { rating, attempts: (s?.attempts ?? 0) + 1, lastAt: at });
+  await store.put("skills", "speaking", { rating, attempts: (s?.attempts ?? 0) + 1, lastAt: at });
 }
 
 /** A speaking practice as kept in the store (collection `speaking`, keyed by its block). */
@@ -128,11 +129,11 @@ const localDate = (at: string | number) => {
 const rate = (xs: Attempt[]) => (xs.length ? Math.round((xs.filter((x) => x.correct).length / xs.length) * 100) / 100 : null);
 
 /** What the tutor plans from and the page draws: levels, trend, weak and due points, recent errors. */
-export function snapshot(store: PluginStore, at = Date.now()) {
-  const attempts = store.list<Attempt>("attempts", { since: new Date(at - 30 * DAY).toISOString(), limit: 5000 }).map((r) => r.data).filter((a) => a.score !== null);
+export async function snapshot(store: PluginStore, at = Date.now()) {
+  const attempts = (await store.list<Attempt>("attempts", { since: new Date(at - 30 * DAY).toISOString(), limit: 5000 })).map((r) => r.data).filter((a) => a.score !== null);
   const week = new Date(at - 7 * DAY).toISOString();
-  const skills = PROFILE_SKILLS.map((skill) => {
-    const s = store.get<SkillState>("skills", skill);
+  const skills = await seqMap(PROFILE_SKILLS, async (skill) => {
+    const s = await store.get<SkillState>("skills", skill);
     const mine = attempts.filter((a) => a.skill === skill);
     return {
       skill,
@@ -143,7 +144,7 @@ export function snapshot(store: PluginStore, at = Date.now()) {
       before: rate(mine.filter((a) => a.at < week)),
     };
   });
-  const points = store.list<PointState>("points", { limit: 5000 });
+  const points = await store.list<PointState>("points", { limit: 5000 });
   const weak = points
     .filter((p) => (p.data.seen >= 2 && p.data.correct / p.data.seen < 0.6) || !p.data.lastCorrect)
     .map((p) => ({ point: p.key, ...(p.data.expression ? { expression: p.data.expression } : {}), seen: p.data.seen, accuracy: Math.round((p.data.correct / p.data.seen) * 100) / 100, lastScore: p.data.lastScore, lastAt: p.data.lastAt, errors: p.data.errors }))
@@ -158,11 +159,11 @@ export function snapshot(store: PluginStore, at = Date.now()) {
   const errorCount = new Map<string, number>();
   for (const a of attempts) for (const t of a.errorTags) errorCount.set(t, (errorCount.get(t) ?? 0) + 1);
   const bank = new Map<string, number>();
-  for (const e of store.list<BankEntry>("bank", { limit: 5000 })) bank.set(e.data.scene || "", (bank.get(e.data.scene || "") ?? 0) + 1);
-  const talks = store.list<SpeakingRecord>("speaking", { since: new Date(at - 30 * DAY).toISOString(), limit: 500 }).map((r) => r.data);
+  for (const e of await store.list<BankEntry>("bank", { limit: 5000 })) bank.set(e.data.scene || "", (bank.get(e.data.scene || "") ?? 0) + 1);
+  const talks = (await store.list<SpeakingRecord>("speaking", { since: new Date(at - 30 * DAY).toISOString(), limit: 500 })).map((r) => r.data);
   const lastTalk = talks.filter((t) => t.assessment).sort((a, b) => b.endedAt.localeCompare(a.endedAt))[0];
   const speaking = {
-    total: store.count("speaking"),
+    total: await store.count("speaking"),
     last7: talks.filter((t) => t.endedAt >= week).length,
     minutes7: Math.round(talks.filter((t) => t.endedAt >= week).reduce((n, t) => n + Math.max(0, Date.parse(t.endedAt) - Date.parse(t.startedAt)), 0) / 60_000),
     last: lastTalk ? { scene: lastTalk.scene, at: lastTalk.endedAt, level: lastTalk.assessment!.level, scores: lastTalk.assessment!.scores } : null,
@@ -173,8 +174,8 @@ export function snapshot(store: PluginStore, at = Date.now()) {
     return { date, count: mine.length, accuracy: rate(mine) };
   });
   return {
-    recentMaterials: recentMaterials(store),
-    total: store.count("attempts"),
+    recentMaterials: await recentMaterials(store),
+    total: await store.count("attempts"),
     today: daily[daily.length - 1].count,
     skills,
     weak,
@@ -188,13 +189,13 @@ export function snapshot(store: PluginStore, at = Date.now()) {
 
 const pct = (x: number | null) => (x === null ? "—" : `${Math.round(x * 100)}%`);
 
-const bankText = (s: ReturnType<typeof snapshot>) =>
+const bankText = (s: Awaited<ReturnType<typeof snapshot>>) =>
   `题库：${s.bank.total ? `共 ${s.bank.total} 题（${s.bank.scenes.map((x) => `${x.scene || "不限场景"} ${x.count}`).join("、")}）` : "空"}`;
 
-const speakingText = (s: ReturnType<typeof snapshot>) =>
+const speakingText = (s: Awaited<ReturnType<typeof snapshot>>) =>
   `口语练习：共 ${s.speaking.total} 次，近 7 天 ${s.speaking.last7} 次、约 ${s.speaking.minutes7} 分钟${s.speaking.last ? `；最近一次评价（${s.speaking.last.scene}）${s.speaking.last.level}，${Object.entries(s.speaking.last.scores).map(([k, v]) => `${k} ${v ?? "—"}`).join("、")}` : ""}`;
 
-export function snapshotText(s: ReturnType<typeof snapshot>) {
+export function snapshotText(s: Awaited<ReturnType<typeof snapshot>>) {
   if (!s.total) return `还没有作答记录：第一次练习。先出一组覆盖词汇、语法、听力、翻译的摸底题（A2–B2 都有），根据结果再定方向。\n${s.speaking.total ? `${speakingText(s)}\n` : ""}${bankText(s)}`;
   const lines = [
     `作答 ${s.total} 题，今天 ${s.today} 题。`,
@@ -224,7 +225,7 @@ const TYPE_ORDER = ["choice", "cloze", "dictation", "translate"];
  * one question per point where possible. Null when the bank cannot
  * make a set (too few questions, or too few for the scene: then the tutor writes it).
  */
-export function pickFromBank(entries: { key: string; data: BankEntry }[], snap: ReturnType<typeof snapshot>, opts: { size: number; scene?: string }) {
+export function pickFromBank(entries: { key: string; data: BankEntry }[], snap: Awaited<ReturnType<typeof snapshot>>, opts: { size: number; scene?: string }) {
   if (entries.length < opts.size) return null;
   const scene = opts.scene?.trim() || "";
   if (scene && entries.filter((e) => e.data.scene === scene).length < Math.ceil(opts.size / 2)) return null;

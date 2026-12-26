@@ -90,7 +90,7 @@ export default function register(api: PluginApi) {
           lines.push(`  能直接读（connect_read / connect_watch）：${pack.readers.map((r) => `${r.kind}（${r.label}；id：${r.id}${r.changes ? "；可盯着同步" : ""}）`).join("；")}`);
           if (pack.guide) lines.push(`  ${pack.guide.replace(/\n/g, "\n  ")}`);
         }
-        for (const w of ctx.watches?.list(`${api.id}-${d.id}`) ?? []) lines.push(`  正在盯着 ${w.id}：${w.kind} ${w.target}${w.title ? `（${w.title}）` : ""} → 空间 ${w.spaceId}；上次 ${w.lastRunAt ?? "还没同步"}${w.lastError ? `，出错：${w.lastError}` : ""}`);
+        for (const w of await ctx.watches?.list(`${api.id}-${d.id}`) ?? []) lines.push(`  正在盯着 ${w.id}：${w.kind} ${w.target}${w.title ? `（${w.title}）` : ""} → 空间 ${w.spaceId}；上次 ${w.lastRunAt ?? "还没同步"}${w.lastError ? `，出错：${w.lastError}` : ""}`);
       }
       return lines.length ? lines.join("\n") : `本人还没有连接${q ? `和“${a.query}”有关的` : "任何"}平台。连接在 omem 的账号页“已连接的应用”里做。`;
     },
@@ -188,11 +188,11 @@ export default function register(api: PluginApi) {
     write: true,
     handler: async (ctx, a) => {
       if (!ctx.watches) throw new Error("这里不能设置盯着");
-      if (a.remove) return ctx.watches.remove(a.remove) ? `已取消 ${a.remove}` : `没有 ${a.remove}`;
+      if (a.remove) return await ctx.watches.remove(a.remove) ? `已取消 ${a.remove}` : `没有 ${a.remove}`;
       if (!a.provider || !a.kind || !a.target) throw new Error("要给 provider、kind 和 target");
       const d = platform(a.provider);
       await connected(ctx, d);
-      const w = ctx.watches.add({ provider: `${api.id}-${d.id}`, kind: a.kind, target: a.target, title: a.title, space: a.space });
+      const w = await ctx.watches.add({ provider: `${api.id}-${d.id}`, kind: a.kind, target: a.target, title: a.title, space: a.space });
       return `已盯着 ${d.label} 的 ${w.kind} ${w.target}（${w.id}），存进空间 ${w.spaceId}；正在后台做第一次同步，之后定时更新。用 connect_list 看同步情况。`;
     },
   });

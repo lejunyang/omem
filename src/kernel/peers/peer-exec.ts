@@ -1,3 +1,4 @@
+import { seqMap } from "../../core/seq.ts";
 import { modulePeerCommands, peerDiagnostics } from "./peer-commands.ts";
 import { onModuleSync } from "../modules/sync.ts";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -6,7 +7,7 @@ import { isAbsolute, join } from "node:path";
 import { unpackWorkCommand, workCommands, type WorkCaller } from "../../context/work/peer-work.ts";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
-import { all } from "../../core/db.ts";
+import { all, dbTurn } from "../../core/db.ts";
 import { codeVersion, listPeers, nodeId } from "./peers.ts";
 import { listSchedules, nextRuns, triggerSchedule, upsertSchedule } from "../runs/scheduler.ts";
 import { roleNames } from "../../core/config.ts";
@@ -37,8 +38,8 @@ export { sh, publicNpmRegistry } from "./maintenance.ts";
 const packageRoot = async () => (await import("../../setup.ts")).packageRoot();
 
 /** origin's history was rewritten under the checkout: the owner decides on a card whether to reset (deploy-reset.ts). */
-function waitForReset(app: App, root: string, d: Rewritten, upgrade?: { restart: boolean; global: boolean }) {
-  const ask = askDeployReset(app, root, d, upgrade);
+async function waitForReset(app: App, root: string, d: Rewritten, upgrade?: { restart: boolean; global: boolean }) {
+  const ask = await askDeployReset(app, root, d, upgrade);
   return { ok: false, askId: ask.id, output: `origin/${d.branch} 的历史被改写过，这台的检出没法快进。已发卡片请本人确认是否重置到 origin/${d.branch}${upgrade ? "，确认后接着更新" : ""}。` };
 }
 
@@ -97,7 +98,7 @@ export async function diag(app: App) {
     part("事件循环", () => import("../../context/sources/catalog.ts").then((m) => ({ ...loopStats(), catalog: m.catalogStats() }))),
     part("计数", () => diagnosticCounts(app)),
     part("工具耗时", () => toolLatencyCached(app, () => readProcess(app, "diagnostics").request({ op: "tool-latency" }, PART_MS))),
-    part("定时任务", () => { const next = nextRuns(app); return listSchedules(app).map((s) => ({ id: s.id, enabled: s.enabled, cron: s.cron, lastRunAt: s.lastRunAt, next: next[s.id] })); }),
+    part("定时任务", async () => { const next = await nextRuns(app); return (await listSchedules(app)).map((s) => ({ id: s.id, enabled: s.enabled, cron: s.cron, lastRunAt: s.lastRunAt, next: next[s.id] })); }),
     part("最近失败", () => all<{ id: string; kind: string; title: string; error: string | null; finished_at: string | null }>(
       app.db,
       "select id, kind, title, error, finished_at from runs where status = 'failed' order by created_at desc limit 10",
@@ -105,11 +106,11 @@ export async function diag(app: App) {
     // Members' own AI accounts need bubblewrap on Linux (agents/sandbox.ts); without it they borrow the owner's.
     part("成员账号隔离", () => import("../agent/accounts/accounts.ts").then((m) => m.isolationStatus(app))),
     // The hourly health numbers and open alerts (core/health.ts): the same as the data page's 服务状态.
-    part("服务状态", () => import("../base/diagnostics/health.ts").then((m) => { const r = m.healthReport(app); return { status: r.status, alerts: r.alerts, lastHours: r.hours.slice(-3), sources: r.sources.slice(0, 5), searchStages: r.searchStages.slice(0, 5) }; })),
+    part("服务状态", () => import("../base/diagnostics/health.ts").then(async (m) => { const r = await m.healthReport(app); return { status: r.status, alerts: r.alerts, lastHours: r.hours.slice(-3), sources: r.sources.slice(0, 5), searchStages: r.searchStages.slice(0, 5) }; })),
     part("命令拦截", () => import("../agent/commands/command-gate-watch.ts").then(m => m.commandGateCheck(app))),
     // The sandbox conformance matrix's last result in one line (agents/sandbox-conformance.ts); each check is in `conformance` of GET /api/security/sandbox.
     part("沙箱兼容矩阵", () => import("../agent/sandbox/sandbox-conformance.ts").then(m => m.conformanceSummary(app))),
-    Promise.all([...peerDiagnostics].map(async ([name, d]) => [name, await part(d.label, () => d.run(app))] as const)),
+    Promise.all([...peerDiagnostics].map(async ([name, d]) => dbTurn(async () => [name, await part(d.label, () => d.run(app))] as const))),
   ]);
   const diagnosticParts = Object.fromEntries(diagnostics);
   return {
@@ -142,7 +143,7 @@ export async function diag(app: App) {
 
 const id = z.string().regex(/^[\w-]{1,80}$/);
 
-export type Command = { description: string; schema: z.ZodTypeAny; run: (app: App, args: any, caller?: WorkCaller) => Promise<unknown> | unknown };
+export type Command = { description: string; schema: z.ZodTypeAny; run: (app: App, args: any, caller?: WorkCaller) => Promise<unknown> | unknown | Promise<Promise<unknown> | unknown> };
 
 export const peerCommands: Record<string, Command> = {
   ...workCommands,
@@ -156,8 +157,8 @@ export const peerCommands: Record<string, Command> = {
     schema: z.object({}).strict(),
     run: async (app) => {
       const { qualityOverview, recentAudits } = await import("../../context/sources/quality/audit.ts");
-      const { pipelines, flagged, waiting } = qualityOverview(app);
-      return { pipelines, flagged, waiting, recent: recentAudits(app, 20).map(({ id, at, pipeline, spaceId, target, verdict, wrong, style, fixRun }) => ({ id, at, pipeline, space: spaceId, page: target, verdict, wrong, style, fixRun })) };
+      const { pipelines, flagged, waiting } = await qualityOverview(app);
+      return { pipelines, flagged, waiting, recent: (await recentAudits(app, 20)).map(({ id, at, pipeline, spaceId, target, verdict, wrong, style, fixRun }) => ({ id, at, pipeline, space: spaceId, page: target, verdict, wrong, style, fixRun })) };
     },
   },
   diag: { description: "健康状态：版本、计数、定时任务、最近失败、飞书采集状态", schema: z.object({}), run: (app) => diag(app) },
@@ -169,7 +170,7 @@ export const peerCommands: Record<string, Command> = {
     run: async (app, a) => {
       const { notifyHost, pushesToOwner } = await import("../asks/notify.ts");
       const pushed = pushesToOwner(app);
-      if (pushed) notifyHost(app, { title: `${a.title}（${a.from} 上的备份）`, body: a.body, tone: "warning" });
+      if (pushed) await notifyHost(app, { title: `${a.title}（${a.from} 上的备份）`, body: a.body, tone: "warning" });
       return { pushed };
     },
   },
@@ -196,23 +197,23 @@ export const peerCommands: Record<string, Command> = {
       const { accessToken, featuresOff, usableFeatures } = await import("../identity/connections/connections.ts");
       const { grantedFeatures } = await import("../identity/features.ts");
       const { loginProvider } = await import("../identity/connections/providers.ts");
-      const view = (c: NonNullable<ReturnType<typeof findConnection>>) => ({
+      const view = async (c: NonNullable<Awaited<ReturnType<typeof findConnection>>>) => ({
         user: c.userId,
         provider: c.provider,
         account: c.accountName,
         status: c.status,
         scopes: c.scopes.length,
         features: grantedFeatures(c.provider, c.scopes),
-        off: featuresOff(app, c.userId, c.provider),
-        usable: usableFeatures(app, c),
-        background: !!connectionSecrets(app, c.id)?.refreshToken,
+        off: await featuresOff(app, c.userId, c.provider),
+        usable: await usableFeatures(app, c),
+        background: !!(await connectionSecrets(app, c.id))?.refreshToken,
         expiresAt: c.expiresAt,
         refreshExpiresAt: c.refreshExpiresAt,
         lastError: c.lastError,
         updatedAt: c.updatedAt,
       });
-      if (!a.check) return { connections: listConnections(app).map(view) };
-      const before = findConnection(app, a.check, a.provider);
+      if (!a.check) return { connections: await seqMap(await listConnections(app), view) };
+      const before = await findConnection(app, a.check, a.provider);
       if (!before) throw new HttpError(404, `${a.check} 没有连接 ${a.provider}`);
       const p = loginProvider(a.provider);
       let whoami: unknown = null;
@@ -224,8 +225,8 @@ export const peerCommands: Record<string, Command> = {
       } catch (e) {
         error = (e as Error).message;
       }
-      const after = findConnection(app, a.check, a.provider)!;
-      return { refreshed: after.expiresAt !== before.expiresAt, whoami, error, before: { expiresAt: before.expiresAt, refreshExpiresAt: before.refreshExpiresAt }, after: view(after) };
+      const after = (await findConnection(app, a.check, a.provider))!;
+      return { refreshed: after.expiresAt !== before.expiresAt, whoami, error, before: { expiresAt: before.expiresAt, refreshExpiresAt: before.refreshExpiresAt }, after: await view(after) };
     },
   },
   "doubao-status": {
@@ -243,10 +244,10 @@ export const peerCommands: Record<string, Command> = {
       if (!target) throw new HttpError(400, "omem 没有这个飞书应用的 App Secret");
       return await new Promise((resolve) => {
         authorizeDoubao(app.home, target, (url, userCode, expiresIn) => resolve({ appId: target.appId, url, userCode, expiresInMinutes: Math.round(expiresIn / 60) }))
-          .then(async () => {
+          .then(async () => dbTurn(async () => {
             const { notifyHost } = await import("../asks/notify.ts");
-            notifyHost(app, { title: "豆包已授权", body: `应用 ${target.name ?? target.appId} 的豆包授权已保存，可以把后端设为 doubao` });
-          })
+            await notifyHost(app, { title: "豆包已授权", body: `应用 ${target.name ?? target.appId} 的豆包授权已保存，可以把后端设为 doubao` });
+          }))
           .catch((e) => resolve({ error: (e as Error).message }));
       });
     },
@@ -261,7 +262,7 @@ export const peerCommands: Record<string, Command> = {
     schema: z.object({ all: z.boolean().default(false) }),
     run: async (app, a, caller) => {
       const d = await import("../../context/memory/digest.ts");
-      return d.digestStatusText(app, d.digestsFor(app, caller?.user ?? hostAccount(app).userId, { all: a.all }));
+      return d.digestStatusText(app, await d.digestsFor(app, caller?.user ?? (await hostAccount(app)).userId, { all: a.all }));
     },
   },
   "source-levels": {
@@ -279,16 +280,16 @@ export const peerCommands: Record<string, Command> = {
     schema: z.object({ id, events: z.number().int().min(0).max(500).default(60) }),
     run: async (app, a) => {
       const m = await import("../agent/run/runs.ts");
-      const events = m.runEvents(app, a.id);
-      return { run: m.getRun(app, a.id), events: events.slice(-a.events) };
+      const events = await m.runEvents(app, a.id);
+      return { run: await m.getRun(app, a.id), events: events.slice(-a.events) };
     },
   },
-  "schedule-run": { description: "立即触发一个定时任务", schema: z.object({ id }), run: (app, a) => ({ ok: triggerSchedule(app, a.id) }) },
+  "schedule-run": { description: "立即触发一个定时任务", schema: z.object({ id }), run: async (app, a) => ({ ok: await triggerSchedule(app, a.id) }) },
   "schedule-set": {
     description: "打开或关闭一个已有的定时任务（只改 enabled，时间和配置不变），返回它现在的状态",
     schema: z.object({ id, enabled: z.boolean() }),
-    run: (app, a) => {
-      const s = listSchedules(app).find((x) => x.id === a.id);
+    run: async (app, a) => {
+      const s = (await listSchedules(app)).find((x) => x.id === a.id);
       if (!s) throw new Error(`没有这个定时任务：${a.id}`);
       return upsertSchedule(app, { ...s, enabled: a.enabled });
     },
@@ -411,9 +412,9 @@ export const peerCommands: Record<string, Command> = {
     run: async (app, a, caller) => {
       const { scheduleSpaceSync } = await import("../agent/jobs.ts");
       const { getSpace } = await import("../../core/spaces.ts");
-      const s = getSpace(app, a.space);
+      const s = await getSpace(app, a.space);
       if (!s.rootPath) throw new HttpError(400, "这个空间没有关联目录");
-      const run = scheduleSpaceSync(app, s.id, caller?.user ?? hostAccount(app).userId);
+      const run = await scheduleSpaceSync(app, s.id, caller?.user ?? (await hostAccount(app)).userId);
       return { runId: run.id, title: run.title };
     },
   },
@@ -439,8 +440,8 @@ onModuleSync(() => {
 export async function runPeerCommand(app: App, name: string, args: unknown, caller?: WorkCaller) {
   const c = peerCommands[name];
   if (!c) throw new HttpError(400, `没有命令 ${name}。可用：${Object.keys(peerCommands).join(", ")}`);
-  if (Object.hasOwn(workCommands, name)) ({args,caller} = unpackWorkCommand(app,name,args,caller));
+  if (Object.hasOwn(workCommands, name)) ({args,caller} = await unpackWorkCommand(app,name,args,caller));
   const parsed = c.schema.safeParse(args ?? {});
   if (!parsed.success) throw new HttpError(400, parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "));
-  return c.run(app, parsed.data, caller);
+  return await c.run(app, parsed.data, caller);
 }

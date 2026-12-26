@@ -41,7 +41,7 @@ type Query = import("../src/loops/improve/worlds/retrieval/queries.ts").Query;
 type RetrievalConfig = import("../src/loops/improve/worlds/retrieval/run.ts").RetrievalConfig;
 
 if (!o.home || !o.evals || !existsSync(join(o.home, "omem.db"))) throw new Error("--home 要给一个已有的数据目录，--evals 给评测目录");
-const world = o.world ?? basename(resolve(o.home)), app = App.open(o.home), { userId } = hostAccount(app);
+const world = o.world ?? basename(resolve(o.home)), app = App.open(o.home), { userId } = await hostAccount(app);
 
 const known = new Map(CONFIGS.map((c) => [c.key, c]));
 const configs: RetrievalConfig[] = o.configs?.endsWith(".json") ? JSON.parse(readFileSync(o.configs, "utf8")) : (o.configs ?? "now,text,vector,fused").split(",").map((k) => {
@@ -53,7 +53,7 @@ const file = o.queries ?? join(o.evals, "retrieval", world, "queries.jsonl");
 let queries: Query[];
 if (existsSync(file)) queries = readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => { const q = JSON.parse(l) as Partial<Query> & Pick<Query, "text" | "group">; return makeQuery({ spaces: null, userId, ...q }); });
 else {
-  queries = collectQueries(app, { userId });
+  queries = await collectQueries(app, { userId });
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, queries.map((q) => JSON.stringify(q)).join("\n") + "\n");
   console.error(`查询集写到 ${file}，再跑用同一份`);
@@ -61,7 +61,7 @@ else {
 
 const backend = o.judge && o.judge !== "none" ? allProfiles(app.config).find((p) => p.id === o.judge) : null;
 if (backend === undefined) throw new Error(`没有这个后端：${o.judge}`);
-if (backend && !backendAvailable(backend, app.home, app, userId)) throw new Error(`后端 ${o.judge} 现在不可用`);
+if (backend && !await backendAvailable(backend, app.home, app, userId)) throw new Error(`后端 ${o.judge} 现在不可用`);
 
 const report = { ...await measure(app, {
   world, queries, configs, judgments: openJudgments(judgmentsFile(o.evals, world)), reader: o.reader ?? "nobody", parallel: Number(o.parallel ?? 3),

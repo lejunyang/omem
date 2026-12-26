@@ -90,7 +90,7 @@ export function listRulePacks(app: App) {
   });
 }
 
-export function enableRulePack(app: App, id: string, scope: NonNullable<OperationRule["scope"]>, confirmed: string) {
+export async function enableRulePack(app: App, id: string, scope: NonNullable<OperationRule["scope"]>, confirmed: string) {
   const entry = packCatalog(app).get(id);
   if (!entry) throw new HttpError(404, "没有这个规则包");
   const { manifest, installed } = entry;
@@ -120,28 +120,28 @@ export function enableRulePack(app: App, id: string, scope: NonNullable<Operatio
   if (!installed.length) next.push(...replacements);
   const valid = operationRulesSchema.safeParse(next);
   if (!valid.success) throw new HttpError(400, valid.error.message);
-  saveOperationRules(app, next);
+  await saveOperationRules(app, next);
   commandGateDir(app);
 }
 
-export function disableRulePack(app: App, id: string) {
+export async function disableRulePack(app: App, id: string) {
   if (!packCatalog(app).has(id)) throw new HttpError(404, "没有这个规则包");
-  saveOperationRules(app, currentRules(app).filter(rule => installedPackId(rule) !== id));
+  await saveOperationRules(app, currentRules(app).filter(rule => installedPackId(rule) !== id));
   commandGateDir(app);
 }
 
 /** Bundled task rules go on the rules page, not into the security policy packs above.
  * Seed once, always off. The owner's later edit, activation or removal is theirs. */
-export function seedBundledTaskRules(app: App, root: string) {
+export async function seedBundledTaskRules(app: App, root: string) {
   const seed = extensions("taskRuleSeeds")[0];
   if (!seed) return;
   const marker = `rule_pack_seeded:${ASSIGNED_SWEEP_RULE}`;
-  if (one(app.db, "select 1 from kv where key=?", marker)) return;
-  if (!one(app.db, "select 1 from rules where id=?", ASSIGNED_SWEEP_RULE)) {
+  if (await one(app.db, "select 1 from kv where key=?", marker)) return;
+  if (!await one(app.db, "select 1 from rules where id=?", ASSIGNED_SWEEP_RULE)) {
     const file = join(root, "skills", "library", seed.skill, "task-rule.yaml");
     if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) return;
     const rule = seed.parse(YAML.parse(readFileSync(file, "utf8")));
-    saveRule(app, { ...rule, id: ASSIGNED_SWEEP_RULE, enabled: false }, "user", OWNER);
+    await saveRule(app, { ...rule, id: ASSIGNED_SWEEP_RULE, enabled: false }, "user", OWNER);
   }
-  run(app.db, "insert or ignore into kv(key,value) values(?,'1')", marker);
+  await run(app.db, "insert or ignore into kv(key,value) values(?,'1')", marker);
 }

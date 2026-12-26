@@ -1,3 +1,4 @@
+import { seqMap } from "../../core/seq.ts";
 import { z } from "zod";
 import { def } from "../../kernel/tools/registry.ts";
 import { refs } from "../../kernel/tools/refs.ts";
@@ -47,29 +48,29 @@ export function registerNotifyTool() {
     handler: async (ctx, a) => {
       // A 有人找你 handling tells the owner through its hand-in (mention_result): a notify it calls all the same
       // is taken as that, so the reminder goes out once, on the handling's card (mentions.ts notifyAsResult).
-      const handedIn = (await import("../../loops/mentions/mentions.ts")).notifyAsResult(ctx.app, ctx.runId, { title: a.title, body: a.body, later: a.urgency === "later" });
+      const handedIn = await (await import("../../loops/mentions/mentions.ts")).notifyAsResult(ctx.app, ctx.runId, { title: a.title, body: a.body, later: a.urgency === "later" });
       if (handedIn) return handedIn;
       // In a rule working for the member it switched to (runAsFor member), that member gets it (their private chat).
       const to = beneficiaryFor(ctx);
       let events: ItemEvent[] = [];
       if (a.entity_id) {
-        const item = requireItem(ctx.app, a.entity_id, to, "write");
-        inScope(ctx, item.spaceId, "事项通知");
+        const item = await requireItem(ctx.app, a.entity_id, to, "write");
+        await inScope(ctx, item.spaceId, "事项通知");
         if (item.userId !== to) throw new HttpError(403, "不能通知他人的事项");
-        events = itemEvents(ctx.app, item.id);
+        events = await itemEvents(ctx.app, item.id);
         const event = a.event_id === undefined ? events.at(-1) : events.find(e => e.id === a.event_id);
-        validateItemRefs(ctx.app, a.source_refs ?? event?.sourceRefs ?? [], to, ctx.spaces);
-      } else validateItemRefs(ctx.app, a.source_refs ?? [], to, ctx.spaces);
-      const from = ctx.runId ? getRun(ctx.app, ctx.runId) : null;
+        await validateItemRefs(ctx.app, a.source_refs ?? event?.sourceRefs ?? [], to, ctx.spaces);
+      } else await validateItemRefs(ctx.app, a.source_refs ?? [], to, ctx.spaces);
+      const from = ctx.runId ? await getRun(ctx.app, ctx.runId) : null;
       // An item notice from work nobody waits on hands in what it is; the host decides whether it pings (items/notice.ts).
-      const background = ctx.actor === "agent" && !!from && isBackgroundNotification(ctx.app, from);
+      const background = ctx.actor === "agent" && !!from && await isBackgroundNotification(ctx.app, from);
       const notice = a.entity_id ? await import("../../context/items/notice.ts") : null;
       const need = a.entity_id ? a.need : undefined;
       const watched = from?.kind === "ingest" && (from.input.watchItems as { itemId: string }[] | undefined)?.some(i => i.itemId === a.entity_id);
       if (notice && ctx.actor === "agent") {
         notice.checkItemNotice({ title: a.title, body: a.body, need, ask: a.ask, did: a.did, options: a.options }, { background, structured: background && notice.STRUCTURED_KINDS.has(from!.kind) });
         // Another path already on this matter (a 有人找你 handling, a 持续跟进 round) tells the owner: this one writes it down.
-        const busy = background && need !== "fyi" ? notice.busyElsewhere(ctx.app, to, ctx.runId, a.entity_id, a.source_refs ?? []) : null;
+        const busy = background && need !== "fyi" ? await notice.busyElsewhere(ctx.app, to, ctx.runId, a.entity_id, a.source_refs ?? []) : null;
         if (busy) throw new HttpError(409, `${busy}，由它告诉本人，这里不再提醒。你读到的新情况用 upsert_item 记到这件事项上（note，source_refs 带材料），在处理的那一路会看到；没有新情况就不用记。`);
         // 本批代巡检看的事项直接发事项通知。其余本人的事项照旧先交给“有人找你”。
         if (from?.kind === "ingest" && to === OWNER && (need === "decide" || need === "act")) {
@@ -82,30 +83,30 @@ export function registerNotifyTool() {
       // A result goes with the day's news unless it is urgent: a finished job is not a ping of its own.
       const urgencyIn = need === "result" && a.urgency !== "urgent" ? undefined : a.urgency;
       // A flow stage's own word to the owner is the next state of the flow's card, not something to handle (loops/flows/stages/notice.ts).
-      const stage = ctx.actor === "agent" && from ? stageNotice(ctx.app, from, { entityId: a.entity_id, urgency: a.urgency, tone: a.tone, replaces: a.replaces, link: a.link, userId: to }) : null;
+      const stage = ctx.actor === "agent" && from ? await stageNotice(ctx.app, from, { entityId: a.entity_id, urgency: a.urgency, tone: a.tone, replaces: a.replaces, link: a.link, userId: to }) : null;
       const urgency = stage ? stage.urgency : urgencyIn;
       const replaces = stage ? stage.replaces : a.replaces;
       const agent = ctx.actor === "agent";
       // Written for a person: an item, rule, run or watch goes by its name, not by the id the agent knows it by;
       // what an agent left of ids nobody can open is dropped.
-      const title = nameIds(ctx.app, a.title, to, { links: false });
-      const body = nameIds(ctx.app, a.body, to);
-      const forPerson = (s: string | undefined, links = true) => {
+      const title = await nameIds(ctx.app, a.title, to, { links: false });
+      const body = await nameIds(ctx.app, a.body, to);
+      const forPerson = async (s: string | undefined, links = true) => {
         if (!s?.trim()) return undefined;
-        const named = nameIds(ctx.app, s, to, links ? {} : { links: false });
-        return agent ? withoutBareIds(ctx.app, named) || named : named;
+        const named = await nameIds(ctx.app, s, to, links ? {} : { links: false });
+        return agent ? await withoutBareIds(ctx.app, named) || named : named;
       };
       const structure = need && !stage ? {
         need,
-        ...(forPerson(a.ask, false) ? { ask: forPerson(a.ask, false) } : {}),
-        ...(forPerson(a.did) ? { did: forPerson(a.did) } : {}),
-        ...(a.options?.length ? { options: a.options.map((o) => ({ label: o.label, ...(forPerson(o.then, false) ? { then: forPerson(o.then, false) } : {}) })) } : {}),
+        ...(await forPerson(a.ask, false) ? { ask: await forPerson(a.ask, false) } : {}),
+        ...(await forPerson(a.did) ? { did: await forPerson(a.did) } : {}),
+        ...(a.options?.length ? { options: await seqMap(a.options, async (o) => ({ label: o.label, ...(await forPerson(o.then, false) ? { then: await forPerson(o.then, false) } : {}) })) } : {}),
       } : {};
-      const replies = requireReply(ctx.app, ctx.runId, { sourceRefs: a.source_refs });
-      const n = notify(ctx.app, {
+      const replies = await requireReply(ctx.app, ctx.runId, { sourceRefs: a.source_refs });
+      const n = await notify(ctx.app, {
         ...structure,
-        title: agent ? withoutBareIds(ctx.app, title) || title : title,
-        body: agent ? withoutBareIds(ctx.app, body) : body,
+        title: agent ? await withoutBareIds(ctx.app, title) || title : title,
+        body: agent ? await withoutBareIds(ctx.app, body) : body,
         link: stage?.link ?? a.link ?? (ctx.runId ? `#/runs/${ctx.runId}` : null),
         entity: a.entity,
         entityId: a.entity_id,
@@ -115,24 +116,24 @@ export function registerNotifyTool() {
         runId: ctx.runId,
         ...(background ? { agentInitiated: true } : {}),
         // What they asked for in a conversation, or what a handling of someone looking for them found: outside the day's number.
-        ...(ctx.actor === "agent" && from && (from.input.mention || !mayStayQuiet(ctx.app, from)) ? { waited: true } : {}),
+        ...(ctx.actor === "agent" && from && (from.input.mention || !await mayStayQuiet(ctx.app, from)) ? { waited: true } : {}),
         replaces,
         ...(a.tone ? { tone: a.tone } : {}),
         // What the nightly tidy-up found is for the owner to know of in the morning, with the day's other news: never a push of its own.
         ...(from?.kind === "dream" && urgency !== "urgent" ? { urgency: "later" as const } : urgency ? { urgency } : {}),
         // Pushing a matter on suggests; its card must not offer to close or cancel the matter.
-        ...(stage || a.entity_id && ctx.runId && one(ctx.app.db, "select 1 from runs where id = ? and json_extract(input, '$.listenAssist') is not null", ctx.runId) ? { plain: true } : {}),
+        ...(stage || a.entity_id && ctx.runId && await one(ctx.app.db, "select 1 from runs where id = ? and json_extract(input, '$.listenAssist') is not null", ctx.runId) ? { plain: true } : {}),
         // A handling of someone looking for the owner starts only after the owner had their time with the message (mentions/mentions.ts).
-        ...(stage || ctx.runId && one(ctx.app.db, "select 1 from runs where id = ? and json_extract(input, '$.mention') is not null", ctx.runId) ? { graceDone: true } : {}),
+        ...(stage || ctx.runId && await one(ctx.app.db, "select 1 from runs where id = ? and json_extract(input, '$.mention') is not null", ctx.runId) ? { graceDone: true } : {}),
       });
-      for (const claim of replies) claim.finish();
-      if (from) noteBatchAction(ctx.app, from, "notify", replies);
+      for (const claim of replies) await claim.finish();
+      if (from) await noteBatchAction(ctx.app, from, "notify", replies);
       // record_findings 并入的进展没有 run_id，按这次提醒所引的事件或原文认同一条变化。
       if (watched && n.entityId && (need === "act" || need === "decide") &&
           !events.some(e => e.kind !== "created" && (e.id === n.eventId || n.sourceRefs?.length && n.sourceRefs.every(r => e.sourceRefs.includes(r))))) {
-        addItemEvent(ctx.app, n.entityId, "note", truncate(`${n.title}\n${n.body}`.trim(), 1200), "agent", n.sourceRefs, ctx.runId!);
+        await addItemEvent(ctx.app, n.entityId, "note", truncate(`${n.title}\n${n.body}`.trim(), 1200), "agent", n.sourceRefs, ctx.runId!);
       }
-      if (stage?.itemId) keepFlowCard(ctx.app, stage.itemId, n.id);
+      if (stage?.itemId) await keepFlowCard(ctx.app, stage.itemId, n.id);
       if (stage) return `${replaces ? `已更新这件事的卡片（新 id ${n.id}）` : `已记下（id ${n.id}）`}${urgency === "later" && !replaces ? "：阶段做完的结果不单独推，和别的进展一起在固定时点发给本人" : ""}`;
       if (n.need === "fyi") return `已记下（id ${n.id}）：不推送，本人在事项页和网页的通知列表里能看到。`;
       if (n.replaces && !a.replaces) return `这件事已经有一张本人还没处理的卡片，已把它更新成这次的内容（新 id ${n.id}），不另发。`;

@@ -1,3 +1,4 @@
+import { seqMap } from "../../../src/core/seq.ts";
 import { rmSync } from "node:fs";
 import Fastify from "fastify";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -21,8 +22,8 @@ import { testApp, testLarkConfig } from "../../helpers.ts";
 let app: App;
 let server: ReturnType<typeof Fastify>;
 const at = () => new Date().toISOString();
-beforeEach(() => {
-  app = testApp();
+beforeEach(async () => {
+  app = await testApp();
   server = Fastify();
   registerListenRoutes(server, app, () => "owner");
   setBotInChatForTests(null);
@@ -38,33 +39,33 @@ afterEach(async () => {
   rmSync(app.home, { recursive: true, force: true });
 });
 
-function cursor(id: string, name: string, kind = "group", muted = 0, lastTime = Date.now()) {
-  run(app.db, "insert into lark_cursors(chat_id,name,kind,chat_mode,muted,last_time,last_ids,updated_at) values(?,?,?,?,?,?,?,?)", id, name, kind, kind === "p2p" ? "p2p" : "group", muted, lastTime, "[]", at());
+async function cursor(id: string, name: string, kind = "group", muted = 0, lastTime = Date.now()) {
+  await run(app.db, "insert into lark_cursors(chat_id,name,kind,chat_mode,muted,last_time,last_ids,updated_at) values(?,?,?,?,?,?,?,?)", id, name, kind, kind === "p2p" ? "p2p" : "group", muted, lastTime, "[]", at());
 }
-function member() {
-  createUser(app, { id: "member", name: "小林" });
-  linkIdentity(app, "member", "lark", "ou_member");
+async function member() {
+  await createUser(app, { id: "member", name: "小林" });
+  await linkIdentity(app, "member", "lark", "ou_member");
 }
-function listed(chatId: string, userId = "member") {
-  run(app.db, "insert into lark_chat_member_sync(chat_id,checked_at,ok) values(?,?,1)", chatId, at());
-  run(app.db, "insert into lark_chat_members(chat_id,user_id,listed_at) values(?,?,?)", chatId, userId, at());
+async function listed(chatId: string, userId = "member") {
+  await run(app.db, "insert into lark_chat_member_sync(chat_id,checked_at,ok) values(?,?,1)", chatId, at());
+  await run(app.db, "insert into lark_chat_members(chat_id,user_id,listed_at) values(?,?,?)", chatId, userId, at());
 }
 
 it("关注接口经处理者取群名和背景，保留游标、材料标题和群 id 的回退顺序", async () => {
-  cursor("oc_cursor", "项目 A");
-  run(app.db, "insert into sources(id,space_id,kind,uri,title,hash,text,captured_at,updated_at) values(?,?,?,?,?,?,?,?,?)", "s_title", "personal", "chat", "lark:oc_source", "项目 B", "h", "", at(), at());
+  await cursor("oc_cursor", "项目 A");
+  await run(app.db, "insert into sources(id,space_id,kind,uri,title,hash,text,captured_at,updated_at) values(?,?,?,?,?,?,?,?,?)", "s_title", "personal", "chat", "lark:oc_source", "项目 B", "h", "", at(), at());
   const ids = ["oc_cursor", "oc_source", "oc_unknown"];
   const channel = watchChannel("lark")!;
   const name = vi.spyOn(channel, "groupName");
   const seed = vi.spyOn(channel, "seedContext");
-  run(app.db, "insert into lark_messages(message_id,chat_id,sender_name,sender_kind,content,create_ms) values(?,?,?,?,?,?)", "om_seed", "oc_cursor", "小王", "user", "退款方案已确定", Date.now() - 1000);
+  await run(app.db, "insert into lark_messages(message_id,chat_id,sender_name,sender_kind,content,create_ms) values(?,?,?,?,?,?)", "om_seed", "oc_cursor", "小王", "user", "退款方案已确定", Date.now() - 1000);
   const response = await server.inject({ method: "POST", url: "/api/listen", payload: { chats: ids, knobs: { reply: "none", backlog: "off" } } });
   expect(response.statusCode).toBe(200);
   const context = response.json();
-  expect(context.groups).toEqual(ids.map(id => ({ id, name: groupName(app, id) })));
+  expect(context.groups).toEqual(await seqMap(ids, async id => ({ id, name: await groupName(app, id) })));
   expect(name).toHaveBeenCalledWith(app, "oc_source");
   expect(seed).toHaveBeenCalledWith(app, expect.objectContaining({ id: context.id, userId: "owner", chats: ids }));
-  expect(threadMessages(app, context.conversationId).some(m => m.text.includes("退款方案已确定"))).toBe(true);
+  expect((await threadMessages(app, context.conversationId)).some(m => m.text.includes("退款方案已确定"))).toBe(true);
   expect(sessions.maybeSummarize).toHaveBeenCalledWith(app, context.conversationId, 1);
   const detail = await server.inject({ method: "GET", url: "/api/lark/chats/oc_source/detail" });
   expect(detail.json().chat).toEqual({ id: "oc_source", name: "项目 B" });
@@ -72,10 +73,10 @@ it("关注接口经处理者取群名和背景，保留游标、材料标题和�
 
 it("可选的采集群处理者保留群类型、静音过滤和空群名的回退", async () => {
   const now = Date.now();
-  cursor("oc_group", "项目 A", "group", 0, now - 1000);
-  cursor("oc_topic", "", "topic", 0, now - 2000);
-  cursor("oc_muted", "项目 B", "group", 1, now);
-  cursor("oc_private", "私聊", "p2p", 0, now - 500);
+  await cursor("oc_group", "项目 A", "group", 0, now - 1000);
+  await cursor("oc_topic", "", "topic", 0, now - 2000);
+  await cursor("oc_muted", "项目 B", "group", 1, now);
+  await cursor("oc_private", "私聊", "p2p", 0, now - 500);
   const capture = vi.spyOn(watchChannel("lark")!, "capturedGroups");
   const response = await server.inject({ method: "GET", url: "/api/listen/chats" });
   expect(response.statusCode).toBe(200);
@@ -87,14 +88,14 @@ it("可选的采集群处理者保留群类型、静音过滤和空群名的回�
 });
 
 it("成员观察保留原成员名单和采集判定，入群查询经处理者并沿用十分钟缓存", async () => {
-  member();
-  cursor("oc_capture", "项目 A");
-  cursor("oc_bot", "项目 B");
-  listed("oc_capture");
-  listed("oc_bot");
-  listed("oc_out", "owner");
-  listed("oc_absent");
-  run(app.db, "insert into kv(key,value) values(?,?)", "lark_member_cursor:member:oc_capture", "{}");
+  await member();
+  await cursor("oc_capture", "项目 A");
+  await cursor("oc_bot", "项目 B");
+  await listed("oc_capture");
+  await listed("oc_bot");
+  await listed("oc_out", "owner");
+  await listed("oc_absent");
+  await run(app.db, "insert into kv(key,value) values(?,?)", "lark_member_cursor:member:oc_capture", "{}");
   const request = vi.fn(async ({ url }: { url: string }) => ({ code: 0, data: { is_in_chat: url.includes("oc_bot") } }));
   setLarkClient({ request } as never);
   expect(await observableChats(app, "member")).toEqual([
@@ -105,8 +106,8 @@ it("成员观察保留原成员名单和采集判定，入群查询经处理者�
   expect(await cannotObserve(app, "member", "oc_bot")).toBeNull();
   expect(await cannotObserve(app, "member", "oc_out")).toBe("你不在这个群里（按飞书最近一次列出的群成员）");
   expect(await cannotObserve(app, "member", "oc_absent")).toBe("这个群你没有采集，机器人也不在里面：在 账号 里打开群聊采集，或把机器人拉进群");
-  expect(stillReads(app, "member", "oc_bot")).toBe(true);
-  expect(stillReads(app, "member", "oc_out")).toBe(false);
+  expect(await stillReads(app, "member", "oc_bot")).toBe(true);
+  expect(await stillReads(app, "member", "oc_out")).toBe(false);
   expect(request.mock.calls.map(([args]) => args.url).sort()).toEqual([
     "/open-apis/im/v1/chats/oc_absent/members/is_in_chat",
     "/open-apis/im/v1/chats/oc_bot/members/is_in_chat",
@@ -142,8 +143,8 @@ it("飞书关闭时关注接口仍可创建，空采集列表和群 id 与没配
 });
 
 it("飞书关闭时成员的可观察群和拒绝原因与没配飞书时相同", async () => {
-  member();
-  listed("oc_member");
+  await member();
+  await listed("oc_member");
   setLarkClient(null);
   const before = { chats: await observableChats(app, "member"), why: await cannotObserve(app, "member", "oc_member") };
   syncModules({ modules: { disabled: ["lark"] } });
@@ -152,29 +153,29 @@ it("飞书关闭时成员的可观察群和拒绝原因与没配飞书时相同"
 });
 
 it("飞书关闭时首次查看仍按原预筛准备消息，与没配飞书时相同且不启动 Agent", async () => {
-  const context = saveContext(app, { userId: "owner", kind: "place", chats: ["oc_look"], knobs: { reply: "none", firstLook: true } });
+  const context = await saveContext(app, { userId: "owner", kind: "place", chats: ["oc_look"], knobs: { reply: "none", firstLook: true } });
   const message = { id: "om_look", text: "退款接口报错", sender: "小王", at: at() };
-  addMessage(app, context.conversationId!, "user", message.text, null, { speaker: message.sender, externalId: message.id, chatId: "oc_look" });
-  const id = queueListenLook(app, context, { id: "oc_look", name: "项目 A" }, message)!;
-  const r = getRun(app, id);
+  await addMessage(app, context.conversationId!, "user", message.text, null, { speaker: message.sender, externalId: message.id, chatId: "oc_look" });
+  const id = (await queueListenLook(app, context, { id: "oc_look", name: "项目 A" }, message))!;
+  const r = await getRun(app, id);
   const ctx = { app, run: r, signal: new AbortController().signal, event: vi.fn(), output: vi.fn() };
   const before = await prepareListen(ctx, r.input as Parameters<typeof prepareListen>[1]);
   syncModules({ modules: { disabled: ["lark"] } });
   expect(await prepareListen(ctx, r.input as Parameters<typeof prepareListen>[1])).toEqual(before);
   expect(before).toMatchObject({ messages: [message], prefilter: "看过，要看" });
-  expect(getRun(app, id).status).toBe("queued");
+  expect((await getRun(app, id)).status).toBe("queued");
 });
 
 it("飞书关闭时群分诊仍按原批上限跳过，与没配飞书时相同且不启动 Agent", async () => {
-  const context = saveContext(app, { userId: "owner", kind: "place", chats: ["oc_triage"], knobs: { reply: "none", perDay: 1 } });
-  const handled = createRun(app, { userId: "owner", kind: "ask", lane: context.conversationId!, title: "已处理批次", input: {} });
-  run(app.db, "update runs set status='done' where id=?", handled.id);
-  const message = addMessage(app, context.conversationId!, "user", "退款接口报错", null, { speaker: "小王", externalId: "om_triage", chatId: "oc_triage" });
-  const id = queueTriage(app, { id: "oc_triage", name: "项目 A" }, [{ contextId: context.id, messageId: message }], 0, [context])!;
-  const ctx = { app, run: getRun(app, id), signal: new AbortController().signal, event: vi.fn(), output: vi.fn() };
+  const context = await saveContext(app, { userId: "owner", kind: "place", chats: ["oc_triage"], knobs: { reply: "none", perDay: 1 } });
+  const handled = await createRun(app, { userId: "owner", kind: "ask", lane: context.conversationId!, title: "已处理批次", input: {} });
+  await run(app.db, "update runs set status='done' where id=?", handled.id);
+  const message = await addMessage(app, context.conversationId!, "user", "退款接口报错", null, { speaker: "小王", externalId: "om_triage", chatId: "oc_triage" });
+  const id = (await queueTriage(app, { id: "oc_triage", name: "项目 A" }, [{ contextId: context.id, messageId: message }], 0, [context]))!;
+  const ctx = { app, run: await getRun(app, id), signal: new AbortController().signal, event: vi.fn(), output: vi.fn() };
   const before = await runListenTriage(ctx);
   syncModules({ modules: { disabled: ["lark"] } });
   expect(await runListenTriage(ctx)).toEqual(before);
   expect(before).toMatchObject({ triage: [{ handle: false, by: "host", reason: "今天已经处理了 1 批，到了这个关注每天的上限（1）" }], handed: [] });
-  expect(getRun(app, id).status).toBe("queued");
+  expect((await getRun(app, id)).status).toBe("queued");
 });

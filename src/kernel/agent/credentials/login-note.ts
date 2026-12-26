@@ -9,15 +9,15 @@ const TOKEN_NOTE = "要令牌的命令直接运行，技能里先取令牌的步
  * For a member's run with local tools: whose login the declared commands use is omem's call, so the
  * agent runs them as they are instead of switching profiles or starting a login for the member itself.
  */
-export function commandLoginNote(app: App, userId: string) {
+export async function commandLoginNote(app: App, userId: string) {
   if (userId === OWNER) {
     const startable = credentialMethods().filter(m => m.ownerLogin).flatMap(m => m.provides.commands.map(c => c.name));
     if (!startable.length) return "";
-    return `- 命令行登录：${[...new Set(startable)].join("、")} 报没登录或登录过期时，omem 自己发起官方登录、把链接发给${userName(app, OWNER)}，授权后这段对话会自动接着做（输出里以 [omem] 开头的行会说明）。不要自己发起这些命令的登录，也不要为等授权设唤醒或轮询。${TOKEN_NOTE}\n`;
+    return `- 命令行登录：${[...new Set(startable)].join("、")} 报没登录或登录过期时，omem 自己发起官方登录、把链接发给${await userName(app, OWNER)}，授权后这段对话会自动接着做（输出里以 [omem] 开头的行会说明）。不要自己发起这些命令的登录，也不要为等授权设唤醒或轮询。${TOKEN_NOTE}\n`;
   }
   const names = [...new Set(credentialMethods().flatMap(m => m.provides.commands.map(c => c.name)))];
   if (!names.length) return "";
-  const who = userName(app, userId), owner = nameForOthers(app, OWNER);
+  const who = await userName(app, userId), owner = await nameForOthers(app, OWNER);
   const fallback = app.config.credentials.ownerFallback && app.config.credentials.lending === "auto"
     ? `只读命令在${who}自己的登录查不到时，omem 会按出借设置优先用${owner}的登录接着查`
     : `${who}自己没登录或没有资源权限时，只读命令由 omem 按出借设置决定能不能借别人的`;

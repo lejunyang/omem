@@ -82,7 +82,7 @@ export const loginProposeTool = {
     const tabUrl = found.page.origin + "/";
     if (!loginOriginMatches(settings.sites, tabUrl)) return "设定的站点和这个标签页不是同一处，请在这个站点的标签页上提议";
     const body = proposalBody(settings, a.reason);
-    const ask = createAsk(ctx.app, {
+    const ask = await createAsk(ctx.app, {
       runId: ctx.runId, userId: OWNER, kind: "approval", allowText: false,
       question: [
         "保存这份登录态设定吗？",
@@ -152,14 +152,14 @@ function withinAllowedSites(allowed: string[], settings: LoginSettings) {
 async function waitApproval(ctx: ToolContext, askId: string, deadline: number) {
   const ask = await waitDecision(askId, Math.max(1, deadline - Date.now()));
   if (ask) return ask;
-  cancelAsk(ctx.app, askId, "登录态设定没等到确认");
+  await cancelAsk(ctx.app, askId, "登录态设定没等到确认");
   return null;
 }
 
 registerAskHandler("browser-login-propose", async (app, ask, context) => {
   signalDecision(ask);
   const browser = (context.browser ?? {}) as { browserId?: string; host?: string; path?: string };
-  audit(app, ask.answeredBy ?? OWNER, "browser.login.propose", String(browser.host ?? ""), {
+  await audit(app, ask.answeredBy ?? OWNER, "browser.login.propose", String(browser.host ?? ""), {
     browserId: browser.browserId, runId: ask.runId, path: browser.path, askId: ask.id, approved: ask.approved, reason: "approval",
   });
 });

@@ -6,7 +6,7 @@ import { type CatalogNode, type CatalogRow, type Catalog, ROOT, DOC_URL, desc, t
  * from one. Each knowledge base of theirs this tree shows is built again (`rebuildHead`); a node whose
  * parent is shown outside its knowledge base's folder, or a key the tree has already, is a reason to drop it.
  */
-export function addLeaves(cat: Catalog, w: WikiData, tokens: string[]): true | string {
+export async function addLeaves(cat: Catalog, w: WikiData, tokens: string[]): Promise<true | string> {
   const heads = new Set<string>();
   for (const t of tokens) {
     const n = w.wiki.get(t);
@@ -20,7 +20,7 @@ export function addLeaves(cat: Catalog, w: WikiData, tokens: string[]): true | s
     if (k !== head) return "知识库互相挂靠";
   }
   for (const head of heads) {
-    const done = rebuildHead(cat, head, w, "", null);
+    const done = await rebuildHead(cat, head, w, "", null);
     if (typeof done === "string") return done;
     if (done.length) return "知识库新节点";
   }
@@ -43,7 +43,7 @@ type Patched = "same" | { others: string[] } | { why: string };
  * order is the order they were made in, knowledge bases sharing nodes — it does not try: the tree is
  * dropped and built again.
  */
-export function patchCatalog(cat: Catalog, id: string, row: CatalogRow | null, wiki: () => WikiData): Patched {
+export async function patchCatalog(cat: Catalog, id: string, row: CatalogRow | null, wiki: () => WikiData | Promise<WikiData>): Promise<Patched> {
   const old = cat.rows.get(id);
   if (!old && !row) return "same";
   if (old && row && sameInputs(old, row)) {
@@ -71,19 +71,19 @@ export function patchCatalog(cat: Catalog, id: string, row: CatalogRow | null, w
   // Knowledge-base folders before the rest: a copy that leaves one may have been a leaf of the same key there.
   const others: string[] = [];
   // Only the title of a page changed (the common case): its node is renamed where it is.
-  const kept = oldWiki && newWiki ? retitlePage(cat, old!, row!, wiki) : false;
+  const kept = oldWiki && newWiki ? await retitlePage(cat, old!, row!, wiki) : false;
   if (typeof kept === "string") return { why: kept };
   if (!kept && (oldWiki || newWiki)) {
-    const w = wiki();
+    const w = await wiki();
     for (const head of new Set([...(oldWiki ? [wikiHead(w, old!)] : []), ...(newWiki ? [wikiHead(w, row!)] : [])])) {
-      const done = rebuildHead(cat, head, w, id, oldWiki ? old! : null);
+      const done = await rebuildHead(cat, head, w, id, oldWiki ? old! : null);
       if (typeof done === "string") return { why: done };
       others.push(...done);
     }
   }
   if (row && !newWiki) {
     const ctx: Ctx = { wiki: () => { throw new Error("not a knowledge-base page"); }, chats, from: (t) => fromOf(cat, t) };
-    const p = placeRow(row, ctx);
+    const p = await placeRow(row, ctx);
     if (p.wiki || p.parts.some((x) => x.key === "chat:other")) return { why: "其他会话" };
     const why = addPlacement(cat, p);
     if (why) return { why };
@@ -98,7 +98,7 @@ export function patchCatalog(cat: Catalog, id: string, row: CatalogRow | null, w
  * takes the title only when there is one. False when the page has no node of its own here (a second
  * copy under 位置还没读取); a reason when its new place among equal neighbours depends on the build order.
  */
-function retitlePage(cat: Catalog, old: CatalogRow, row: CatalogRow, wiki: () => WikiData): boolean | string {
+async function retitlePage(cat: Catalog, old: CatalogRow, row: CatalogRow, wiki: () => WikiData | Promise<WikiData>): Promise<boolean | string> {
   if (old.uri !== row.uri || old.url !== row.url || old.wiki_node !== row.wiki_node || old.wiki_space !== row.wiki_space) return false;
   const key = cat.nodeOf.get(row.id);
   const node = key ? cat.nodes.get(key) : undefined;
@@ -113,7 +113,7 @@ function retitlePage(cat: Catalog, old: CatalogRow, row: CatalogRow, wiki: () =>
       return rowOrder(cat.rows.get(s)!, row) < 0;
     });
     if (folder) {
-      const n = wiki().wiki.get(key.slice(3));
+      const n = (await wiki()).wiki.get(key.slice(3));
       if (!n) return false;
       title = row.title || nodeTitle(n);
       sort = node.sort;
@@ -139,7 +139,7 @@ class Tangled extends Error {}
  * folder's first page) it says why. `patched`/`was`: the source that changed and how it was before.
  * Returns the other sources whose place changed (a second copy of a page that now comes first).
  */
-function rebuildHead(cat: Catalog, head: string, w: WikiData, patched: string, was: CatalogRow | null): string[] | string {
+async function rebuildHead(cat: Catalog, head: string, w: WikiData, patched: string, was: CatalogRow | null): Promise<string[] | string> {
   const headW = head === "wiki:?" ? null : head.slice("wiki:".length);
   // In `rowOrder`, the address test done once per page (as `build` does).
   const mine = [...cat.rows.values()]
@@ -220,7 +220,7 @@ function rebuildHead(cat: Catalog, head: string, w: WikiData, patched: string, w
   };
   try {
     for (const r of mine) {
-      const p = placeRow(r, ctx);
+      const p = await placeRow(r, ctx);
       let parent = ROOT;
       for (const part of p.parts) {
         add({ ...part, parent });

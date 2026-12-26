@@ -6,15 +6,15 @@ import { decide, decideMany, decisionOrder, DecisionRefused, resetDecisionCooldo
 import { decideSceneMany, type DecisionRow } from "../../../../src/kernel/asks/decision-log.ts";
 import { testApp } from "../../../helpers.ts";
 
-const apps: ReturnType<typeof testApp>[] = [];
+const apps: Awaited<ReturnType<typeof testApp>>[] = [];
 afterEach(() => {
   setDecisionFetchForTests(null);
   resetDecisionCooldownForTests();
   for (const app of apps.splice(0)) { app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
 });
 
-function setup() {
-  const app = testApp(); apps.push(app);
+async function setup() {
+  const app = await testApp(); apps.push(app);
   app.config.ai.providers = [
     { id: "a", name: "甲", kind: "openai", backends: [] },
     { id: "b", name: "乙", kind: "typesafe", backends: [] },
@@ -45,7 +45,7 @@ const choice = { type: "choice", name: "action", probabilities: [{ value: "ignor
 const systemAnswers = { action: { type: "choice", choice: "notify", probabilities: { notify: 0.875, ignore: 0.125 } }, relevant: { type: "noul", noul: 0.75 } };
 
 it("OpenAI 一次发送具名问题，按名字而不是答案顺序匹配", async () => {
-  const app = setup(), material = { 消息: "项目 A 有更新" };
+  const app = await setup(), material = { 消息: "项目 A 有更新" };
   const calls = fake(() => ({ answers: [choice, predicate("relevant", 0.125), predicate("extra", 0.75)] }));
   expect(await decideMany(app, material, questions, { task: "decision-test" })).toEqual({
     relevant: { choice: "no", probabilities: { yes: 0.125, no: 0.875 }, confidence: null, by: "甲 · m-a" },
@@ -61,7 +61,7 @@ it("OpenAI 一次发送具名问题，按名字而不是答案顺序匹配", asy
 });
 
 it("System One 一次发送问题对象，only 选未列出的 Clef 并保留媒体，读取包装的答案", async () => {
-  const app = setup(), images = ["data:image/png;base64,AA=="];
+  const app = await setup(), images = ["data:image/png;base64,AA=="];
   const calls = fake(() => ({ success: true, result: { answers: systemAnswers } }));
   expect(await decideMany(app, "材料", questions, { task: "decision-test", only: { provider: "c", model: "clef" }, media: { images, audio: [] } })).toEqual({
     relevant: { choice: "yes", probabilities: { yes: 0.75, no: 0.25 }, confidence: null, by: "丙 · clef" },
@@ -76,7 +76,7 @@ it("System One 一次发送问题对象，only 选未列出的 Clef 并保留媒
 });
 
 it("StartLux 把每道是 / 否题改成 choice，不启本地模型服务", async () => {
-  const app = setup();
+  const app = await setup();
   app.config.guard.provider = "startlux";
   app.config.guard.url = "https://judge.example.invalid/";
   const calls = fake(() => ({ answers: { ...systemAnswers, relevant: { type: "choice", probabilities: { yes: 0.25, no: 0.75 } } } }));
@@ -91,7 +91,7 @@ it("StartLux 把每道是 / 否题改成 choice，不启本地模型服务", asy
 });
 
 it.each(["a", "b"])("%s 缺一题时整批换模型并冷却，不混用答案", async (first) => {
-  const app = setup();
+  const app = await setup();
   if (first === "b") {
     app.config.ai.decision = { ...app.config.ai.decision, provider: "b", model: "m-b", others: [{ provider: "a", model: "m-a" }] };
   }
@@ -103,13 +103,13 @@ it.each(["a", "b"])("%s 缺一题时整批换模型并冷却，不混用答案",
   expect(results.relevant).toMatchObject({ choice: first === "a" ? "yes" : "no", by });
   expect(results.action).toMatchObject({ choice: first === "a" ? "notify" : "ignore", by });
   expect(calls.map(({ body }) => body.model)).toEqual(first === "a" ? ["m-a", "m-b"] : ["m-b", "m-a"]);
-  expect(decisionOrder(app).map(({ provider }) => provider)).toEqual(first === "a" ? ["b", "a"] : ["a", "b"]);
+  expect((await decisionOrder(app)).map(({ provider }) => provider)).toEqual(first === "a" ? ["b", "a"] : ["a", "b"]);
   expect(Object.keys(calls[0].body.questions as object)).toHaveLength(2);
   expect(Object.keys(calls[1].body.questions as object)).toHaveLength(2);
 });
 
 it("多题拒答也换模型但不冷却，only 不换", async () => {
-  const app = setup();
+  const app = await setup();
   const calls = fake(({ url }) => url.endsWith("/decisions")
     ? { answers: [predicate("relevant", 0.125), { type: "refusal", name: "action" }] }
     : { answers: systemAnswers });
@@ -117,11 +117,11 @@ it("多题拒答也换模型但不冷却，only 不换", async () => {
   expect(calls).toHaveLength(1);
   expect((await decideMany(app, "材料", questions, { task: "decision-test" }))?.relevant.by).toContain("乙 · m-b");
   expect(calls.map(({ body }) => body.model)).toEqual(["m-a", "m-a", "m-b"]);
-  expect(decisionOrder(app).map(({ provider }) => provider)).toEqual(["a", "b"]);
+  expect((await decisionOrder(app)).map(({ provider }) => provider)).toEqual(["a", "b"]);
 });
 
 it("单题保留 q 和位置兼容，多题入口即使只有一题也按名字匹配", async () => {
-  const app = setup(), only = { provider: "a", model: "m-a" };
+  const app = await setup(), only = { provider: "a", model: "m-a" };
   const calls = fake(() => ({ answers: [{ type: "predicate", probability: 0.75 }] }));
   expect(await decide(app, "材料", questions.relevant, { task: "decision-test", only })).toMatchObject({ choice: "yes" });
   await expect(decideMany(app, "材料", { relevant: questions.relevant }, { task: "decision-test", only })).rejects.toThrow(/未返回问题「relevant」/);
@@ -134,7 +134,7 @@ it("单题保留 q 和位置兼容，多题入口即使只有一题也按名字�
 });
 
 it("空批不请求，超过八题在发请求前报错，没配模型返回 null", async () => {
-  const app = setup(), calls = fake(() => ({}));
+  const app = await setup(), calls = fake(() => ({}));
   expect(await decideMany(app, "材料", {}, { task: "decision-test" })).toEqual({});
   await expect(decideMany(app, "材料", Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`q${i}`, questions.relevant])), { task: "decision-test" })).rejects.toThrow(/最多问 8 个/);
   app.config.ai.decision = { provider: "", model: "", fallback: "general", gatekeeper: true };
@@ -143,7 +143,7 @@ it("空批不请求，超过八题在发请求前报错，没配模型返回 nul
 });
 
 it("各题使用自己的场景门槛并独立存材料和原题，无场景不留记录", async () => {
-  const app = setup();
+  const app = await setup();
   app.config.ai.decision.thresholds = { ...app.config.ai.decision.thresholds!, triage: 0.7 };
   const material = { 甲: '\"\n'.repeat(15000), 乙: "长文本".repeat(15000) };
   const calls = fake(() => ({ answers: [choice, predicate("relevant", 0.125), predicate("raw", 0.75)] }));
@@ -157,7 +157,7 @@ it("各题使用自己的场景门槛并独立存材料和原题，无场景不�
   expect(r.relevant).toMatchObject({ choice: "no", taken: "no", threshold: 0.6, lowered: false });
   expect(r.action).toMatchObject({ choice: "ignore", taken: "notify", threshold: 0.7, lowered: true });
   expect(r.raw).toEqual({ choice: "yes", probabilities: { yes: 0.75, no: 0.25 }, confidence: null, by: "甲 · m-a" });
-  const rows = all<DecisionRow>(app.db, "select * from decisions order by scene");
+  const rows = await all<DecisionRow>(app.db, "select * from decisions order by scene");
   expect(rows).toHaveLength(2);
   expect(rows[0]).toMatchObject({ id: r.relevant.id, scene: "heartbeat", ref: "run-other", sources: '["s1","s2"]', question: JSON.stringify(questions.relevant), taken: "no", by: r.relevant.by });
   expect(rows[1]).toMatchObject({ id: r.action.id, scene: "triage", ref: "run-demo", sources: "[]", question: JSON.stringify(questions.action), taken: "notify", probabilities: JSON.stringify(r.action.probabilities) });
@@ -168,5 +168,5 @@ it("各题使用自己的场景门槛并独立存材料和原题，无场景不�
 
   fake(() => ({ answers: [choice, predicate("relevant", 0.125)] }));
   await expect(decideSceneMany(app, material, batch, { task: "decision-test", only: { provider: "a", model: "m-a" } })).rejects.toThrow(/未返回问题「raw」/);
-  expect(all(app.db, "select id from decisions")).toHaveLength(2);
+  expect(await all(app.db, "select id from decisions")).toHaveLength(2);
 });

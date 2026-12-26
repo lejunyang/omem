@@ -2,6 +2,7 @@
 // The manifest stays thin (src/app/module-list.ts): it imports types only. Handlers load their
 // implementation when called; the three the core paths ask synchronously go through `bound`, filled
 // when the module's implementation loads (module/bind.ts, loaded with its tools).
+import { seqSome } from "../../../core/seq.ts";
 import type { ModuleManifest } from "../../../kernel/modules/manifest.ts";
 import type {} from "../../../kernel/tools/module-hooks.ts";
 import type { FixMark, TurnStart } from "../fix.ts";
@@ -36,12 +37,12 @@ export const hooks: Partial<ModuleManifest> = {
       after: async (app, rootRunId, start) => {
         const fix = await import("../fix.ts");
         const turn = start as TurnStart;
-        const outside = fix.outsidePaths(turn, fix.fixOf(app, rootRunId)!.paths);
+        const outside = fix.outsidePaths(turn, (await fix.fixOf(app, rootRunId))!.paths);
         if (!outside.length) {
-          fix.clearStrikes(app, rootRunId);
+          await fix.clearStrikes(app, rootRunId);
           return null;
         }
-        const strike = fix.strikeTurn(app, rootRunId, turn, outside);
+        const strike = await fix.strikeTurn(app, rootRunId, turn, outside);
         const status = `这一轮改了允许范围以外的文件（${outside.flatMap((o) => o.files).slice(0, 5).join("、")}），改动已回退${strike.stop ? "；连续越界，交办停下" : "，让编码 Agent 重做"}`;
         return strike.stop ? { status, stop: strike.stop } : { status, retry: strike.retry! };
       },
@@ -51,13 +52,13 @@ export const hooks: Partial<ModuleManifest> = {
       key: "change.uiSpec",
       label: "仓库有界面设计规范",
       help: "有改动的仓库里，至少一个所在的空间指定了界面设计规范（空间设置 uidesign.spec 或按目录、页面的 uidesign.specs，仓库没设时看所属空间）。",
-      compute: (app, spaces) => spaces.some((space) => need("hasSpaceSpec")(app, space)),
+      compute: (app, spaces) => seqSome(spaces, async (space) => await need("hasSpaceSpec")(app, space)),
     }],
     // A prototype being made or looked at keeps its workspace and dev server (protos.ts `holder_run_id`).
-    workspaceHolders: [(app, runId) => need("holdsWorkspace")(app, runId)],
+    workspaceHolders: [async (app, runId) => await need("holdsWorkspace")(app, runId)],
     // A reply in Feishu under a prototype version's message is a comment on that version (comments.ts).
     replyClaims: [{
-      owns: async (app, at) => !!(await import("../comments.ts")).versionOfLarkMessage(app, at.parentId, at.rootId),
+      owns: async (app, at) => !!await (await import("../comments.ts")).versionOfLarkMessage(app, at.parentId, at.rootId),
       take: async (app, reply) => {
         const images = await reply.images();
         return !!(await (await import("../comments.ts")).larkReplyComment(app, { ...reply, images }));

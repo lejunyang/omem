@@ -9,7 +9,7 @@ import { rerankStatus } from "../../../src/context/search/rerank.ts";
 import { embedPending, embedPendingMemories, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
 
 it("云端按两种协议重排、按外部分数过门槛，超时和坏响应保持原顺序", async () => {
-  const app = testApp();
+  const app = await testApp();
   let mode = "results", calls = 0;
   const service = createServer(async (req, res) => {
     let raw = "";
@@ -25,8 +25,8 @@ it("云端按两种协议重排、按外部分数过门槛，超时和坏响应�
   });
   await new Promise<void>(r => service.listen(0, "127.0.0.1", r));
   try {
-    const a = remember(app, { kind: "fact", spaceId: "personal", content: "项目资料每周更新。" }).id;
-    const b = remember(app, { kind: "fact", spaceId: "personal", content: "项目资料包括计划。" }).id;
+    const a = (await remember(app, { kind: "fact", spaceId: "personal", content: "项目资料每周更新。" })).id;
+    const b = (await remember(app, { kind: "fact", spaceId: "personal", content: "项目资料包括计划。" })).id;
     const opts = { userId: "owner", types: ["memory" as const] };
     const before = (await search(app, "项目资料", opts)).map(h => h.id);
     Object.assign(app.config.rerank, { enabled: true, provider: "api", maxTokens: 128, pluginPassiveThreshold: -2,
@@ -52,7 +52,7 @@ it("云端按两种协议重排、按外部分数过门槛，超时和坏响应�
 });
 
 it("被动记忆只发前五条给云端，超时从全部候选里按更高的相似度门槛带", async () => {
-  const app = testApp();
+  const app = await testApp();
   let timeout = true;
   const requests: string[][] = [];
   const service = createServer(async (req, res) => {
@@ -64,7 +64,7 @@ it("被动记忆只发前五条给云端，超时从全部候选里按更高的�
   });
   await new Promise<void>(resolve => service.listen(0, "127.0.0.1", resolve));
   try {
-    for (let i = 0; i < 10; i++) remember(app, { kind: "fact", spaceId: "personal", content: `项目资料第 ${i} 份。` });
+    for (let i = 0; i < 10; i++) await remember(app, { kind: "fact", spaceId: "personal", content: `项目资料第 ${i} 份。` });
     app.config.embeddings.provider = "local";
     setEmbedderForTests(fakeEmbedder());
     app.config.memory.passive.rerank = true;

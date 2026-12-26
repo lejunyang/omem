@@ -27,7 +27,7 @@ import { deleteSituation, saveSituation, situationMember, situationRuleId } from
 import { getBrief, listBriefs } from "../../../src/loops/uidesign/briefs.ts";
 import { registerUiDesignRoutes } from "../../../src/loops/uidesign/http/briefs.ts";
 
-const app = testApp();
+const app = await testApp();
 const sent: { receive_id: string; content: string }[] = [];
 let server: Awaited<ReturnType<typeof startServer>>;
 const START = { trigger: { event: "message" as const }, conditions: { field: "message.text", op: "contains" as const, value: "设计看下" }, judge: "code" as const };
@@ -41,10 +41,10 @@ beforeAll(async () => {
   // Cards go out at once whatever the hour the test runs at (no quiet hours).
   app.config.notify.quietStart = 0;
   app.config.notify.quietEnd = 0;
-  createUser(app, { id: "lin", name: "小林" });
-  linkIdentity(app, "lin", "lark", "ou_lin", { kind: "alias" });
-  createSpace(app, { id: "shop", name: "示例商城" });
-  addMember(app, "shop", "lin", "editor");
+  await createUser(app, { id: "lin", name: "小林" });
+  await linkIdentity(app, "lin", "lark", "ou_lin", { kind: "alias" });
+  await createSpace(app, { id: "shop", name: "示例商城" });
+  await addMember(app, "shop", "lin", "editor");
   setLarkClient({ im: { message: { create: async ({ data }: { data: { receive_id: string; content: string } }) => {
     sent.push(data);
     return { code: 0, data: { message_id: `om_ud_${sent.length}`, chat_id: data.receive_id } };
@@ -52,26 +52,26 @@ beforeAll(async () => {
   registerLarkAsks(app, () => "ou_owner");
   await loadPlugins(app, undefined, (m) => m.id === "uidesign");
   server = await startServer(app, { port: 0, quiet: true });
-  startWorker(app);
+  await startWorker(app);
 }, 60_000);
-afterAll(async () => { stopWorker(); releaseAll(); setLarkClient(null); await server?.close(); });
+afterAll(async () => { stopWorker(); await releaseAll(); setLarkClient(null); await server?.close(); });
 
 const call = (tool: string, args: Record<string, unknown>) => `UIDESIGN_CALL:${Buffer.from(JSON.stringify({ tool, args })).toString("base64")}`;
 const brief = (covered: "yes" | "choice" | "no", extra: Record<string, unknown> = {}) => ({
   title: `退款详情页的撤回入口（${covered}）`, askedBy: "小王", background: "退款详情页，审核前用户可以撤回申请；本周要", flow: "从订单列表进详情页，点撤回后回到详情页",
   states: ["审核中可撤回", "已审核不显示", "撤回失败提示“请稍后再试”"], covered, ...extra,
 });
-const lastRun = (lane: string) => one<{ id: string }>(app.db, "select id from runs where lane=? order by rowid desc limit 1", lane)!.id;
+const lastRun = async (lane: string) => (await one<{ id: string }>(app.db, "select id from runs where lane=? order by rowid desc limit 1", lane))!.id;
 /** A 持续跟进 that the design assistant handles; `lin`: it works for 小林 once he agreed. */
 async function situation(name: string, lin: boolean, reply: "none" | "draft" = "none") {
   const { context: c } = await saveSituation(app, "owner", { name, note: "群里有人问界面怎么做时，问清楚后交简报", recognize: "群里有人要设计看下界面", rule: START as never,
     spec: "uidesign-assistant", spaceId: "shop", knobs: { batchMinutes: 0, reply, ...(lin ? { forMember: "lin" } : {}) } });
   if (lin) {
-    const [q] = listAsks(app, { userId: "lin", status: "pending" }).filter((a) => a.handler === "rule-run-as");
+    const [q] = (await listAsks(app, { userId: "lin", status: "pending" })).filter((a) => a.handler === "rule-run-as");
     expect(q.question).toContain(name);
     await answerAsk(app, q.id, { choice: 0, by: "lin" });
-    await vi.waitFor(() => expect(consented(app, situationRuleId(c.id), "lin")).toBe(true));
-    expect(situationMember(app, c.id)).toBe("lin");
+    await vi.waitFor(async () => expect(await consented(app, situationRuleId(c.id), "lin")).toBe(true));
+    expect(await situationMember(app, c.id)).toBe("lin");
   }
   return c;
 }
@@ -88,18 +88,18 @@ describe("设计助理的简报", () => {
     const c = await situation("设计提问（本人）", false);
     const { instance, said } = await round(c.id, "uidesign_brief", brief("yes", { pattern: "详情页次要操作", answer: "用详情页次要操作的模式：标题右侧的文字按钮“撤回申请”，点后二次确认。" }));
     expect(said).toMatchObject({ tool: "uidesign_brief", isError: false, text: expect.stringContaining("可以按 answer") });
-    const [b] = listBriefs(app, "owner", { spaceId: "shop" }).filter((x) => x.conversationId === instance.conversationId);
+    const [b] = (await listBriefs(app, "owner", { spaceId: "shop" })).filter((x) => x.conversationId === instance.conversationId);
     expect(b).toMatchObject({ covered: "yes", status: "answered", designer: "owner", requester: "owner", askedBy: "小王", itemId: instance.itemId, overturned: false });
     expect(b.leadMs).toBeGreaterThanOrEqual(0);
-    const ask = getAsk(app, b.askId!);
+    const ask = await getAsk(app, b.askId!);
     expect(ask).toMatchObject({ userId: "owner", askedBy: null, options: [{ label: "不对，我来看" }] });
     // A host card: the owner's private chat, not the 持续跟进's conversation.
     await vi.waitFor(() => expect(sent.some((m) => m.receive_id === "ou_owner" && m.content.includes("不对，我来看"))).toBe(true));
     await answerAsk(app, ask.id, { choice: 0, text: "这里要和售后入口统一", by: "owner" });
-    expect(getBrief(app, b.id)).toMatchObject({ status: "overturned", overturned: true, decision: expect.stringContaining("售后入口") });
-    const next = lastRun(instance.conversationId);
+    expect(await getBrief(app, b.id)).toMatchObject({ status: "overturned", overturned: true, decision: expect.stringContaining("售后入口") });
+    const next = await lastRun(instance.conversationId);
     expect((await waitForRun(app, next)).status).toBe("done");
-    const texts = threadMessages(app, instance.conversationId, { limit: 40 }).map((m) => m.text).join("\n");
+    const texts = (await threadMessages(app, instance.conversationId, { limit: 40 })).map((m) => m.text).join("\n");
     expect(texts).toContain("[设计同学] 本人对简报");
     expect(texts).toContain("已按设计同学的结论回群");
     await deleteSituation(app, "owner", c.id);
@@ -110,22 +110,22 @@ describe("设计助理的简报", () => {
     const { instance, said } = await round(c.id, "uidesign_brief", brief("choice", { decide: "撤回放在标题右侧还是底部操作栏",
       options: [{ label: "标题右侧", note: "和详情页其他次要操作一致", proto: "https://proto.example.com/refund/a" }, { label: "底部操作栏", note: "手机上更好点" }] }));
     expect(said).toMatchObject({ isError: false, text: expect.stringContaining("交给小林") });
-    const [b] = listBriefs(app, "owner", { status: "waiting" }).filter((x) => x.conversationId === instance.conversationId);
+    const [b] = (await listBriefs(app, "owner", { status: "waiting" })).filter((x) => x.conversationId === instance.conversationId);
     expect(b).toMatchObject({ covered: "choice", designer: "lin", requester: "owner", options: [{ label: "标题右侧" }, { label: "底部操作栏" }] });
-    const ask = getAsk(app, b.askId!);
+    const ask = await getAsk(app, b.askId!);
     expect(ask).toMatchObject({ userId: "lin", askedBy: "owner", options: [{ label: "标题右侧" }, { label: "底部操作栏" }] });
     await vi.waitFor(() => expect(sent.some((m) => m.receive_id === "ou_lin" && m.content.includes("底部操作栏"))).toBe(true));
     expect(sent.some((m) => m.receive_id === "ou_owner" && m.content.includes("底部操作栏"))).toBe(false);
     await expect(answerAsk(app, ask.id, { choice: 0, by: "owner" })).rejects.toThrow(/设计同学/);
     await answerAsk(app, ask.id, { choice: 1, by: "lin" });
-    expect(getBrief(app, b.id)).toMatchObject({ status: "decided", decision: "底部操作栏", overturned: false });
-    expect((await waitForRun(app, lastRun(instance.conversationId))).status).toBe("done");
-    const texts = threadMessages(app, instance.conversationId, { limit: 40 }).map((m) => m.text).join("\n");
+    expect(await getBrief(app, b.id)).toMatchObject({ status: "decided", decision: "底部操作栏", overturned: false });
+    expect((await waitForRun(app, await lastRun(instance.conversationId))).status).toBe("done");
+    const texts = (await threadMessages(app, instance.conversationId, { limit: 40 })).map((m) => m.text).join("\n");
     expect(texts).toContain("[设计同学] 小林对简报「退款详情页的撤回入口（choice）」选了：底部操作栏");
     // 小林 sees it on the web too; someone who cannot read the space does not.
-    createUser(app, { id: "wang", name: "小王" });
-    expect(listBriefs(app, "lin").map((x) => x.id)).toContain(b.id);
-    expect(listBriefs(app, "wang")).toEqual([]);
+    await createUser(app, { id: "wang", name: "小王" });
+    expect((await listBriefs(app, "lin")).map((x) => x.id)).toContain(b.id);
+    expect(await listBriefs(app, "wang")).toEqual([]);
     await deleteSituation(app, "owner", c.id);
   }, 90_000);
 
@@ -133,21 +133,21 @@ describe("设计助理的简报", () => {
     const c = await situation("设计提问（没覆盖）", true);
     const first = await round(c.id, "uidesign_brief", brief("no", { decide: "撤回要不要做成新的悬浮按钮" }));
     expect(first.said.isError).toBe(false);
-    const [old] = listBriefs(app, "lin", { spaceId: "shop" }).filter((x) => x.conversationId === first.instance.conversationId);
+    const [old] = (await listBriefs(app, "lin", { spaceId: "shop" })).filter((x) => x.conversationId === first.instance.conversationId);
     expect(old).toMatchObject({ covered: "no", status: "waiting", designer: "lin" });
     // The same thing handed in again in the same round's conversation replaces the first.
-    const ctx: ToolContext = { app, userId: "owner", actor: "agent", runId: lastRun(first.instance.conversationId), spaceId: "shop", spaces: null, tools: null };
-    setActing(app, ctx.runId!, "lin", true);
+    const ctx: ToolContext = { app, userId: "owner", actor: "agent", runId: await lastRun(first.instance.conversationId), spaceId: "shop", spaces: null, tools: null };
+    await setActing(app, ctx.runId!, "lin", true);
     try {
       expect(await callTool(ctx, "uidesign_brief", brief("no", { decide: "要不要新做一个悬浮按钮" }))).toMatchObject({ isError: false });
     } finally { endActing(ctx.runId!); }
-    expect(getBrief(app, old.id).status).toBe("replaced");
-    expect(getAsk(app, old.askId!).status).toBe("cancelled");
-    const [b] = listBriefs(app, "lin", { status: "waiting" }).filter((x) => x.conversationId === first.instance.conversationId);
+    expect((await getBrief(app, old.id)).status).toBe("replaced");
+    expect((await getAsk(app, old.askId!)).status).toBe("cancelled");
+    const [b] = (await listBriefs(app, "lin", { status: "waiting" })).filter((x) => x.conversationId === first.instance.conversationId);
     await answerAsk(app, b.askId!, { text: "先不做悬浮按钮，用标题右侧的文字按钮", by: "lin" });
-    expect(getBrief(app, b.id)).toMatchObject({ status: "decided", decision: "先不做悬浮按钮，用标题右侧的文字按钮" });
-    expect((await waitForRun(app, lastRun(first.instance.conversationId))).status).toBe("done");
-    expect(threadMessages(app, first.instance.conversationId, { limit: 40 }).map((m) => m.text).join("\n")).toContain("的决定：先不做悬浮按钮");
+    expect(await getBrief(app, b.id)).toMatchObject({ status: "decided", decision: "先不做悬浮按钮，用标题右侧的文字按钮" });
+    expect((await waitForRun(app, await lastRun(first.instance.conversationId))).status).toBe("done");
+    expect((await threadMessages(app, first.instance.conversationId, { limit: 40 })).map((m) => m.text).join("\n")).toContain("的决定：先不做悬浮按钮");
     await deleteSituation(app, "owner", c.id);
   }, 90_000);
 
@@ -171,16 +171,16 @@ describe("为成员做的持续跟进：同意", () => {
   it("小林同意前仍为本人做；取消为成员做时收回同意卡", async () => {
     const { context: c } = await saveSituation(app, "owner", { name: "设计提问（待同意）", note: "问清楚后交简报", recognize: "群里有人要设计看下界面", rule: START as never,
       spec: "uidesign-assistant", spaceId: "shop", knobs: { batchMinutes: 0, forMember: "lin" } });
-    const [q] = listAsks(app, { userId: "lin", status: "pending" }).filter((a) => a.handler === "rule-run-as" && a.question.includes("待同意"));
+    const [q] = (await listAsks(app, { userId: "lin", status: "pending" })).filter((a) => a.handler === "rule-run-as" && a.question.includes("待同意"));
     expect(q.conversationId).toBeNull();
-    expect(situationMember(app, c.id)).toBeNull();
+    expect(await situationMember(app, c.id)).toBeNull();
     const { instance, runId } = await startSituation(app, "owner", c.id, "小王问撤回入口");
     await waitForRun(app, runId!);
-    expect(situationPrompt(app, requireInstance(app, "owner", instance.id), "新线索", false, true)).toContain("小林还没同意：这一次仍为本人做");
+    expect(await situationPrompt(app, await requireInstance(app, "owner", instance.id), "新线索", false, true)).toContain("小林还没同意：这一次仍为本人做");
     await expect(saveSituation(app, "owner", { id: c.id, knobs: { forMember: "nobody" } })).rejects.toThrow(/可用成员/);
     await saveSituation(app, "owner", { id: c.id, knobs: { forMember: undefined } });
-    expect(getAsk(app, q.id).status).toBe("cancelled");
-    expect(situationPrompt(app, requireInstance(app, "owner", instance.id), "新线索", false, true)).not.toContain("小林");
+    expect((await getAsk(app, q.id)).status).toBe("cancelled");
+    expect(await situationPrompt(app, await requireInstance(app, "owner", instance.id), "新线索", false, true)).not.toContain("小林");
     await deleteSituation(app, "owner", c.id);
   }, 90_000);
 });
@@ -197,16 +197,16 @@ describe("为成员做的持续跟进：群里回复的草稿确认", () => {
     try {
       const { instance, runId } = await startSituation(app, "owner", c.id, "小王问撤回入口");
       await waitForRun(app, runId!);
-      const ctx: ToolContext = { app, userId: "owner", actor: "agent", role: "assistant", runId: lastRun(instance.conversationId), spaceId: "shop", spaces: null, tools: null, larkChats: [], larkDraft: true };
+      const ctx: ToolContext = { app, userId: "owner", actor: "agent", role: "assistant", runId: await lastRun(instance.conversationId), spaceId: "shop", spaces: null, tools: null, larkChats: [], larkDraft: true };
       // Binding the chat checks the owner's membership with the owner's login: not while working for 小林
       // (a chat-keyed 持续跟进 binds by itself); the round's own state still can be written.
-      setActing(app, ctx.runId!, "lin", true);
+      await setActing(app, ctx.runId!, "lin", true);
       expect(await callTool(ctx, "update_situation", { chat: "oc_refund" })).toMatchObject({ isError: true, text: expect.stringContaining("act_as(null)") });
       expect(await callTool(ctx, "update_situation", { current: "等小王补充状态" })).toMatchObject({ isError: false });
       endActing(ctx.runId!);
       expect(await callTool(ctx, "update_situation", { chat: "oc_refund" })).toMatchObject({ isError: false });
-      setActing(app, ctx.runId!, "lin", true);
-      expect(situationPrompt(app, requireInstance(app, "owner", instance.id), "新线索", false, true)).toContain("这条持续跟进为小林做");
+      await setActing(app, ctx.runId!, "lin", true);
+      expect(await situationPrompt(app, await requireInstance(app, "owner", instance.id), "新线索", false, true)).toContain("这条持续跟进为小林做");
       const before = sent.length;
       const draftsBefore = (await pendingView(app, "owner")).drafts;
       expect(await callTool(ctx, "lark_send", { chat_id: "oc_refund", text: "撤回入口已交给设计同学，今天内答复" })).toMatchObject({ isError: false, text: expect.stringContaining("发给小林确认") });
@@ -214,7 +214,7 @@ describe("为成员做的持续跟进：群里回复的草稿确认", () => {
       expect(draft).toHaveLength(1);
       expect(draft[0]).toMatchObject({ receive_id: "ou_lin" });
       expect((await pendingView(app, "owner")).drafts).toBe(draftsBefore);
-      const { message_id: messageId, allowed } = one<{ message_id: string; allowed: string }>(app.db, "select message_id, allowed from card_interactions where purpose = 'draft' order by created_at desc, rowid desc limit 1")!;
+      const { message_id: messageId, allowed } = (await one<{ message_id: string; allowed: string }>(app.db, "select message_id, allowed from card_interactions where purpose = 'draft' order by created_at desc, rowid desc limit 1"))!;
       expect(JSON.parse(allowed)).toEqual(["ou_lin"]);
       expect(await handleCardAction(app, { operator: { open_id: "ou_owner" }, context: { open_message_id: messageId }, action: { value: { action: "send" } } })).toMatchObject({ toast: { type: "error" } });
       expect(await handleCardAction(app, { operator: { open_id: "ou_lin" }, context: { open_message_id: messageId }, action: { value: { action: "send" } } })).toMatchObject({ toast: { type: "success" } });
@@ -225,7 +225,7 @@ describe("为成员做的持续跟进：群里回复的草稿确认", () => {
       const beforeClick = sent.length;
       expect(await handleCardAction(app, { operator: { open_id: "ou_lin" }, context: { open_message_id: revoked }, action: { value: { action: "send" } } })).toMatchObject({ toast: { type: "error" } });
       expect(sent).toHaveLength(beforeClick);
-      expect(one(app.db, "select status from card_interactions where message_id=?", revoked)).toEqual({ status: "expired" });
+      expect(await one(app.db, "select status from card_interactions where message_id=?", revoked)).toEqual({ status: "expired" });
       // Back to the owner: the draft goes to the owner again.
       endActing(ctx.runId!);
       await callTool(ctx, "lark_send", { chat_id: "oc_refund", text: "再补一句" });

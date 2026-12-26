@@ -19,10 +19,10 @@ export function registerWikiOutlineTools() {
     write: true,
     schema: outlineSchema.omit({ space: true }),
     handler: async (ctx, a) => {
-      const me = ctx.runId ? getRun(ctx.app, ctx.runId) : null;
+      const me = ctx.runId ? await getRun(ctx.app, ctx.runId) : null;
       if (me?.kind !== "wiki-plan") throw new HttpError(400, "submit_outline 只在规划收录提纲的运行里用");
-      const p = await submitProposal(ctx.app, { userId: ctx.userId, runId: me.id }, { kind: OUTLINE_KIND, input: { ...a, space: wikiSpace(ctx, me.spaceId) } });
-      setRunOutput(ctx.app, me.id, { outline: p.ref.id });
+      const p = await submitProposal(ctx.app, { userId: ctx.userId, runId: me.id }, { kind: OUTLINE_KIND, input: { ...a, space: await wikiSpace(ctx, me.spaceId) } });
+      await setRunOutput(ctx.app, me.id, { outline: p.ref.id });
       return `已提交收录提纲的提议（${a.sections.length} 个栏目），等人决定。这次规划到这里结束，不用再写页面。`;
     },
   });
@@ -32,15 +32,15 @@ export function registerWikiOutlineTools() {
     write: false,
     description: "看空间收录提纲里的栏目：回答什么、收什么、不收什么、多少页；传 section 看一个栏目的全文，包括页面模板。改栏目之前先看。",
     schema: z.object({ space: z.string().optional(), section: z.string().optional().describe("栏目 id，看这一个的全文") }),
-    handler: (ctx, a) => {
-      const id = wikiSpace(ctx, a.space), sections = listSections(ctx.app, id);
+    handler: async (ctx, a) => {
+      const id = await wikiSpace(ctx, a.space), sections = listSections(ctx.app, id);
       if (!sections.length) return "这个空间还没有收录提纲。";
       if (a.section) {
         const s = sections.find(s => s.id === a.section);
         if (!s) throw new HttpError(404, `没有栏目 ${a.section}：现有 ${sections.map(s => s.id).join("、")}`);
         return `栏目 ${s.id}\n${serializeSection(s)}`;
       }
-      const counts = sectionCounts(ctx.app, id);
+      const counts = await sectionCounts(ctx.app, id);
       return sections.map(s => `- ${s.id}「${s.name}」（${s.folder}/，${counts.get(s.id) ?? 0} 页）\n  回答：${s.answers}${s.collect ? `\n  收：${s.collect}` : ""}${s.skip ? `\n  不收：${s.skip}` : ""}`).join("\n");
     },
   });
@@ -50,8 +50,8 @@ export function registerWikiOutlineTools() {
     description: "改收录提纲里的一个栏目，或者加一个（一份提纲最多六个）。只写要改的字段，其余保持原样；对方在对话里说要改哪个栏目、加什么规定时用。已经写好的页面不会跟着改。",
     write: true,
     schema: sectionPatch.extend({ space: z.string().optional(), id: sectionIdSchema.describe("栏目 id；没有这个 id 就是新加，要写全 name、answers、when、folder 和 body") }),
-    handler: (ctx, { space, id, ...patch }) => {
-      const spaceId = wikiSpace(ctx, space), s = saveSection(ctx.app, spaceId, id, patch, ctx.userId);
+    handler: async (ctx, { space, id, ...patch }) => {
+      const spaceId = await wikiSpace(ctx, space), s = await saveSection(ctx.app, spaceId, id, patch, ctx.userId);
       return `已保存空间 ${spaceId} 的栏目 ${s.id}「${s.name}」，之后规划和写作照新的来。`;
     },
   });
@@ -67,10 +67,10 @@ export function registerWikiOutlineTools() {
       reason: z.string().trim().max(500).describe("一两句话：违反栏目说明的哪一条，或者和哪一页重复；keep 写谁会来找它"),
       quote: z.string().trim().max(500).default("").describe("依据的原话，照抄栏目说明、要并进的那一页或这一页里的句子；keep 不用写"),
     }),
-    handler: (ctx, a) => {
-      const me = ctx.runId ? getRun(ctx.app, ctx.runId) : null;
+    handler: async (ctx, a) => {
+      const me = ctx.runId ? await getRun(ctx.app, ctx.runId) : null;
       if (me?.status !== "running" || ctx.role !== "wiki-gate") throw new HttpError(400, "submit_page_gate 只在判断一页该不该单独成页时用");
-      const gate = takeGate(ctx.app, me, a);
+      const gate = await takeGate(ctx.app, me, a);
       return gate.verdict === "keep" ? "已记下：单独成页。" : gate.verdict === "merge" ? `已记下：并进 ${gate.page}。` : "已记下：不单独成页。";
     },
   });

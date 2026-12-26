@@ -38,15 +38,15 @@ async function plugin(app: ToolContext["app"], userId: string, answer: (t: Canva
 }
 
 it("插件没开时立刻说明；开着时报文件、页面和选中", async () => {
-  const app = testApp();
-  expect(canvasStatus(ctxOf(app))).toContain("Figma 插件没开着");
+  const app = await testApp();
+  expect(await canvasStatus(ctxOf(app))).toContain("Figma 插件没开着");
   await expect(canvasSelection(ctxOf(app), {}, "personal")).rejects.toThrow("Figma 插件没开着");
   await plugin(app, "owner", () => ({}));
-  expect(canvasStatus(ctxOf(app))).toContain("文件「退款改造」（key FILEKEY1），页面「页面 1」，选中 1 个：退款详情");
+  expect(await canvasStatus(ctxOf(app))).toContain("文件「退款改造」（key FILEKEY1），页面「页面 1」，选中 1 个：退款详情");
 });
 
 it("读选中：节点树存成 Figma 来源的页面快照", async () => {
-  const app = testApp();
+  const app = await testApp();
   const p = await plugin(app, "owner", () => ({ fileKey: "FILEKEY1", fileName: "退款改造", page: { id: "0:1", name: "页面 1" }, nodes: [{ id: "1:2", json: frame }], variables: {} }));
   const text = await canvasSelection(ctxOf(app), {}, "personal");
   await p.loop;
@@ -58,7 +58,7 @@ it("读选中：节点树存成 Figma 来源的页面快照", async () => {
 });
 
 it("只画新图层不用确认；改已有图层没确认就是没有执行；都写审计", async () => {
-  const app = testApp();
+  const app = await testApp();
   let p = await plugin(app, "owner", () => ({ fileKey: "FILEKEY1", fileName: "退款改造", page: { id: "9:1", name: "AI 草稿" }, created: [{ id: "9:2", name: "卡片" }], changed: [], failed: [{ path: "卡片/图标", reason: "组件 key 不存在" }], readback: [{ id: "9:2", json: frame }] }));
   const drawn = await canvasDraw(ctxOf(app), { layers: [{ type: "frame", name: "卡片", children: [{ type: "text", text: "你好" }] }] }, "personal");
   await p.loop;
@@ -77,27 +77,27 @@ it("只画新图层不用确认；改已有图层没确认就是没有执行；�
   await expect(canvasDraw(ctxOf(app), { changes: [{ node: "1:3", set: { text: "新标题" } }] }, "personal")).rejects.toThrow("没有确认");
   await p.loop;
 
-  const rows = all<{ actor: string; action: string; target: string; detail: string }>(app.db, "select actor, action, target, detail from audit_events where action like 'figma.canvas.%' order by id");
+  const rows = await all<{ actor: string; action: string; target: string; detail: string }>(app.db, "select actor, action, target, detail from audit_events where action like 'figma.canvas.%' order by id");
   expect(rows.map((r) => [r.actor, r.action, r.target, JSON.parse(r.detail).executed])).toEqual([["owner", "figma.canvas.draw", "FILEKEY1", true], ["owner", "figma.canvas.draw", "FILEKEY1", false]]);
   expect(JSON.parse(rows[0].detail)).toMatchObject({ page: "AI 草稿", created: 1, failed: 1 });
 });
 
 it("本人不能经工具画到成员的画布上：任务只给调用者自己的插件", async () => {
-  const app = testApp();
-  createUser(app, { name: "小王", id: "wang" });
+  const app = await testApp();
+  await createUser(app, { name: "小王", id: "wang" });
   await plugin(app, "wang", () => ({ created: [] }));
   await expect(canvasDraw(ctxOf(app, "owner"), { layers: [{ type: "rect", width: 10, height: 10 }] }, "personal")).rejects.toThrow("Figma 插件没开着");
 });
 
 it("标注：给问题清单，插件优先用 Figma 的标注", async () => {
-  const app = testApp();
+  const app = await testApp();
   const p = await plugin(app, "owner", () => ({ fileKey: "FILEKEY1", page: { id: "0:1", name: "页面 1" }, annotated: 1, labeled: 1, missing: ["5:5"] }));
   const text = await canvasAnnotate(ctxOf(app), { items: [{ node: "1:3", text: "字号不在规范里" }, { node: "1:4", text: "颜色不对", level: "error" }, { node: "5:5", text: "x" }] });
   await p.loop;
   expect(p.seen[0].args).toMatchObject({ mode: "auto", clear: false });
   expect(text).toContain("标了 2 个问题");
   expect(text).toContain("1 个节点在文件里找不到");
-  expect(all(app.db, "select action from audit_events where action = 'figma.canvas.annotate'")).toHaveLength(1);
+  expect(await all(app.db, "select action from audit_events where action = 'figma.canvas.annotate'")).toHaveLength(1);
 });
 
 const node = (over: Partial<ProbeNode>): ProbeNode => ({ id: "n", sel: "n", tag: "div", box: [0, 0, 100, 40], style: {}, children: [], ...over });
@@ -139,7 +139,7 @@ it("快照转图层：组件换实例、令牌绑变量、自有块按样式画�
 });
 
 it("按原型快照生成图层：转成图层描述后交给插件画", async () => {
-  const app = testApp();
+  const app = await testApp();
   const handle = saveProbe(app, null, probe, "personal");
   const p = await plugin(app, "owner", () => ({ fileKey: "FILEKEY1", fileName: "退款改造", page: { id: "9:1", name: "AI 草稿" }, created: [{ id: "9:2", name: "页面快照" }], changed: [] }));
   const text = await canvasFromProto(ctxOf(app), { proto: handle }, "personal");

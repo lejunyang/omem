@@ -1,3 +1,4 @@
+import { seqFlatMap } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { accessibleSpaces } from "../../../core/users.ts";
@@ -150,16 +151,16 @@ const toVersion = (r: VersionRow): ProtoVersion => ({
   confirmedBy: r.confirmed_by, confirmedAt: r.confirmed_at, createdAt: r.created_at,
 });
 
-export function getProto(app: App, id: string): UiProto {
-  const r = one<Row>(app.db, "select * from uidesign_protos where id = ?", id);
+export async function getProto(app: App, id: string): Promise<UiProto> {
+  const r = await one<Row>(app.db, "select * from uidesign_protos where id = ?", id);
   if (!r) throw new HttpError(404, `没有这个原型：${id}`);
   return toProto(r);
 }
-export function protoVersions(app: App, id: string): ProtoVersion[] {
-  return all<VersionRow>(app.db, "select * from uidesign_proto_versions where proto_id = ? order by seq limit 500", id).map(toVersion);
+export async function protoVersions(app: App, id: string): Promise<ProtoVersion[]> {
+  return (await all<VersionRow>(app.db, "select * from uidesign_proto_versions where proto_id = ? order by seq limit 500", id)).map(toVersion);
 }
-export function versionOf(app: App, id: string, seq: number): ProtoVersion | null {
-  const r = one<VersionRow>(app.db, "select * from uidesign_proto_versions where proto_id = ? and seq = ?", id, seq);
+export async function versionOf(app: App, id: string, seq: number): Promise<ProtoVersion | null> {
+  const r = await one<VersionRow>(app.db, "select * from uidesign_proto_versions where proto_id = ? and seq = ?", id, seq);
   return r ? toVersion(r) : null;
 }
 type Patch = { runId?: string; holderRunId?: string; base?: string; previewId?: string; sessionId?: string; version?: number; status?: ProtoStatus; confirmedVersion?: number; handoff?: string };
@@ -170,27 +171,27 @@ export const touch = (app: App, id: string, f: Patch) =>
     updated_at = ? where id = ?`, f.runId ?? null, f.holderRunId ?? null, f.base ?? null, f.previewId ?? null, f.sessionId ?? null, f.version ?? null, f.status ?? null,
     f.confirmedVersion ?? null, f.handoff ?? null, now(), id);
 
-export const readable = (app: App, userId: string, p: Pick<UiProto, "spaceId" | "repoSpaceId">) => {
-  const spaces = accessibleSpaces(app, userId);
+export const readable = async (app: App, userId: string, p: Pick<UiProto, "spaceId" | "repoSpaceId">) => {
+  const spaces = await accessibleSpaces(app, userId);
   return !spaces || spaces.includes(p.spaceId) || spaces.includes(p.repoSpaceId);
 };
 /** A prototype the person may read; one they may not is not there for them. */
-export function readProto(app: App, userId: string, id: string): UiProto & { versions: ProtoVersion[] } {
-  const p = getProto(app, id);
-  if (!readable(app, userId, p)) throw new HttpError(404, `没有这个原型：${id}`);
-  return { ...p, versions: protoVersions(app, id) };
+export async function readProto(app: App, userId: string, id: string): Promise<UiProto & { versions: ProtoVersion[] }> {
+  const p = await getProto(app, id);
+  if (!await readable(app, userId, p)) throw new HttpError(404, `没有这个原型：${id}`);
+  return { ...p, versions: await protoVersions(app, id) };
 }
 
-export function listProtos(app: App, userId: string, opts: { spaceId?: string; status?: ProtoStatus; limit?: number } = {}): UiProto[] {
-  const spaces = accessibleSpaces(app, userId);
+export async function listProtos(app: App, userId: string, opts: { spaceId?: string; status?: ProtoStatus; limit?: number } = {}): Promise<UiProto[]> {
+  const spaces = await accessibleSpaces(app, userId);
   if (opts.spaceId && spaces && !spaces.includes(opts.spaceId)) throw new HttpError(403, "不能看这个空间");
   const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
   const status = opts.status ?? null;
   const inSpace = (s: string) => all<Row>(app.db,
     "select * from uidesign_protos where space_id = ? and (? is null or status = ?) order by updated_at desc limit ?", s, status, status, limit);
-  const rows = opts.spaceId ? inSpace(opts.spaceId)
-    : spaces ? spaces.flatMap(inSpace).sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, limit)
-    : all<Row>(app.db, "select * from uidesign_protos where (? is null or status = ?) order by updated_at desc limit ?", status, status, limit);
+  const rows = opts.spaceId ? await inSpace(opts.spaceId)
+    : spaces ? (await seqFlatMap(spaces, inSpace)).sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, limit)
+    : await all<Row>(app.db, "select * from uidesign_protos where (? is null or status = ?) order by updated_at desc limit ?", status, status, limit);
   return rows.map(toProto);
 }
 
@@ -204,8 +205,8 @@ export function versionOptions(v: Pick<ProtoVersion, "scenes">): string[] {
 }
 
 /** The prototype whose turn this run is (only its prototyper hands versions in). */
-export function protoOfRun(app: App, runId: string): UiProto {
-  const r = one<Row>(app.db, "select * from uidesign_protos where run_id = ?", runId);
+export async function protoOfRun(app: App, runId: string): Promise<UiProto> {
+  const r = await one<Row>(app.db, "select * from uidesign_protos where run_id = ?", runId);
   if (!r) throw new HttpError(400, "只有原型处理者在原型的运行里能交版本");
   const p = toProto(r);
   if (p.status === "dropped") throw new HttpError(409, "这个原型已经放弃了");

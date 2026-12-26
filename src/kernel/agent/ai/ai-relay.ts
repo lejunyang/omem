@@ -80,7 +80,7 @@ export function relayFailure(app: App, profile: AgentProfile, since: number): (E
  * key set aside by its kind; the owner told when it needs them. `profile`: the backend that got it
  * (none for omem's own calls, the decision models).
  */
-export function noteProviderError(app: App, provider: string, status: number, c: ReturnType<typeof classifyError>, profile?: AgentProfile) {
+export async function noteProviderError(app: App, provider: string, status: number, c: ReturnType<typeof classifyError>, profile?: AgentProfile) {
   const s = seenOf(app, provider);
   const now = Date.now();
   const e: RelayError = { at: now, status, ...c, backend: profile?.id ?? "" };
@@ -88,13 +88,13 @@ export function noteProviderError(app: App, provider: string, status: number, c:
   const what = `${c.code || status}${c.message ? `：${c.message}` : ""}`;
   if (profile && c.kind === "rate" && c.code !== "omem_request_tpm") markDown(app, profile, `提供方限流（${what}）`, now, "backend", 60_000);
   if (c.kind === "daily" || c.kind === "quota" || c.kind === "auth") {
-    if (profile) markOutOfQuota(app, profile, what, new Date(now), resumeAt(app, c.kind, now), false);
+    if (profile) await markOutOfQuota(app, profile, what, new Date(now), resumeAt(app, c.kind, now), false);
     // Something the owner has to do (top up, raise the limit, a new key): said once in a while, not per request.
     if (c.kind !== "daily" && (!s.told || now - s.told > 6 * HOUR)) {
       s.told = now;
       const p = app.config.ai.providers.find((x) => x.id === provider);
       try {
-        notifyHost(app, {
+        await notifyHost(app, {
           title: `API key「${p?.name || provider}」${c.kind === "auth" ? "被提供方拒绝" : "额度用完或欠费"}`,
           body: `提供方返回 ${status} ${what}。${profile ? "用这个 key 的后端先不用了，换别的后端接着做；" : "这个 key 的模型先排到后面；"}处理好以后到 设置 → 后端与模型 → API key 点“检查”恢复。`,
           link: "#/settings?tab=agents&section=keys",
@@ -242,7 +242,7 @@ export async function relayRequest(app: App, req: FastifyRequest, reply: Fastify
           ? `按 API key 的每分钟限额要排队超过 ${Math.round(answerWaitMs / 1000)} 秒，对话不等，换别的 AI`
           : `按 API key 的每分钟限额排队超过 ${Math.round(maxWaitMs / 60_000)} 分钟（后台任务的上限，API key 设置里可改）`;
         activity?.(message);
-        if (!client?.replay) noteProviderError(app, provider, 429, { kind: "rate", code: "omem_relay_wait", message }, profile);
+        if (!client?.replay) await noteProviderError(app, provider, 429, { kind: "rate", code: "omem_relay_wait", message }, profile);
         return reply.code(429).header("retry-after", "1").send({ error: { code: "omem_relay_wait", type: "rate_limit_error", message } });
       }
       return reply.code(502).send({ error: { code: "omem_relay_unreachable", message: `omem 转发：连不上 ${new URL(url).host}：${(e as Error).message}` } });
@@ -270,7 +270,7 @@ export async function relayRequest(app: App, req: FastifyRequest, reply: Fastify
       // a 400 as a successful text answer, so also fail this specific prompt.
       if (report) client?.usage?.refuse(report, agentRunError(why, "rate-limit"));
       const code = "omem_request_tpm";
-      if (!client?.replay) noteProviderError(app, provider, r.status, { kind: "rate", code, message: why }, report ? undefined : profile);
+      if (!client?.replay) await noteProviderError(app, provider, r.status, { kind: "rate", code, message: why }, report ? undefined : profile);
       return reply.code(400).header("x-omem-relay-status", String(r.status)).send({ error: { code, message: why, type: "invalid_request_error" } });
     } else if (minuteRetriesExhausted) {
       activity?.(MINUTE_LIMIT_EXHAUSTED);
@@ -280,7 +280,7 @@ export async function relayRequest(app: App, req: FastifyRequest, reply: Fastify
       if (gone.signal.aborted) return reply;
       continue;
     }
-    if (!client?.replay) noteProviderError(app, provider, r.status, c, profile);
+    if (!client?.replay) await noteProviderError(app, provider, r.status, c, profile);
     // Retrying will not help with these: say so with a status no agent retries.
     const status = c.kind === "daily" || c.kind === "quota" ? 400 : r.status;
     reply.code(status).header("content-type", r.headers.get("content-type") ?? "application/json").header("x-omem-relay-status", String(r.status));

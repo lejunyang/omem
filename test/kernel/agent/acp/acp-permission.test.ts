@@ -18,7 +18,7 @@ const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 
 async function session(rules: OperationRule[], writable = true, executeAcme = false) {
-  const app = testApp();
+  const app = await testApp();
   app.config.security.operationRules = rules;
   const token = issueToolToken({ runId: null, userId: "member", spaceId: "sample", spaces: ["sample"], tools: new Set(), actor: "agent", agentProfile: "fake" });
   let env: Record<string, string> | undefined;
@@ -38,7 +38,7 @@ async function session(rules: OperationRule[], writable = true, executeAcme = fa
   const profile = agentProfileSchema.parse({ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "permission" } });
   const handle = await openAcp(profile, { app, allowWrites: writable, cwd: app.home,
     mcp: { token, env, url: "", baseUrl: "", stdio: { command: process.execPath, args: [] } } });
-  cleanup.push(() => { handle.close(); revokeToolToken(token); app.db.close(); });
+  cleanup.push(async () => { handle.close(); await revokeToolToken(token); app.db.close(); });
   const request = async (toolCall: RequestPermissionRequest["toolCall"]) => {
     const options = [{ kind: "allow_always", optionId: "allow_session", name: "session" },
       { kind: "allow_once", optionId: "yes", name: "yes" }, { kind: "reject_once", optionId: "no", name: "no" }];
@@ -74,9 +74,9 @@ it("returns the one-shot option only after approval and rejects a timed-out requ
   ]);
   const read = { toolCallId: "read", kind: "read" as const, rawInput: { file_path: "private.txt" } };
   const decision = request(read);
-  const pending = () => listAsks(app, { status: "pending" }).find(ask => ask.handler === "command-gate");
-  await vi.waitFor(() => expect(pending()).toBeDefined());
-  await answerAsk(app, pending()!.id, { by: "owner", approved: true, choice: 0 });
+  const pending = async () => (await listAsks(app, { status: "pending" })).find(ask => ask.handler === "command-gate");
+  await vi.waitFor(async () => expect(await pending()).toBeDefined());
+  await answerAsk(app, (await pending())!.id, { by: "owner", approved: true, choice: 0 });
   expect(await decision).toBe("yes");
   expect(await request(read)).toBe("no");
 });
@@ -88,13 +88,13 @@ it.each(["waiting", "late"])("hands a %s one-shot command approval from ACP to t
   const call = { toolCallId: "cmd", kind: "execute" as const, rawInput: { command: ["acme", "write"] } };
   const first = request(call);
   if (timing === "late") expect(await first).toBe("no");
-  await vi.waitFor(() => expect(listAsks(app, { status: "pending" })).toHaveLength(1));
-  await answerAsk(app, listAsks(app)[0].id, { approved: true, by: "owner", choice: 0 });
+  await vi.waitFor(async () => expect(await listAsks(app, { status: "pending" })).toHaveLength(1));
+  await answerAsk(app, (await listAsks(app))[0].id, { approved: true, by: "owner", choice: 0 });
   expect(await (timing === "late" ? request(call) : first)).toBe("executed write");
-  expect(listAsks(app)).toHaveLength(1);
-  expect(one(app.db, "select json_extract(context,'$.used') used from asks where id=?", listAsks(app)[0].id)).toEqual({ used: 1 });
+  expect(await listAsks(app)).toHaveLength(1);
+  expect(await one(app.db, "select json_extract(context,'$.used') used from asks where id=?", (await listAsks(app))[0].id)).toEqual({ used: 1 });
   expect(await request(call)).toBe("no");
-  expect(listAsks(app)).toHaveLength(2);
+  expect(await listAsks(app)).toHaveLength(2);
 });
 
 it("keeps the read-only write restriction and the omem MCP session option", async () => {
@@ -171,7 +171,7 @@ it("judges a file change asked for by id alone with the paths its tool call repo
 });
 
 it("lets an adapter ask for a change to the run's /tmp by the tool call's id alone", async () => {
-  const app = testApp();
+  const app = await testApp();
   const profile = agentProfileSchema.parse({ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "permission" } });
   const handle = await openAcp(profile, { app, allowWrites: false, cwd: app.home, workspace: { ro: [], rw: [], privateTmp: join(app.home, "tmp") } });
   cleanup.push(() => { handle.close(); app.db.close(); });
@@ -183,7 +183,7 @@ it("lets an adapter ask for a change to the run's /tmp by the tool call's id alo
 });
 
 it("sends the turn on in the same session when the agent ends it over a refused operation", async () => {
-  const app = testApp();
+  const app = await testApp();
   const profile = agentProfileSchema.parse({ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")],
     env: { FAKE_MODE: "permission", FAKE_ABORT_ON_REJECT: "1" } });
   const handle = await openAcp(profile, { app, allowWrites: false, cwd: app.home });

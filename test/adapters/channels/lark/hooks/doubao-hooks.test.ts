@@ -1,3 +1,4 @@
+import { seqMap } from "../../../../../src/core/seq.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { App } from "../../../../../src/core/app.ts";
 import { run } from "../../../../../src/core/db.ts";
@@ -11,11 +12,11 @@ import "../../../../../src/adapters/channels/lark/hooks/doubao.ts";
 import { testApp } from "../../../../helpers.ts";
 
 let app: App;
-beforeEach(() => {
-  app = testApp();
+beforeEach(async () => {
+  app = await testApp();
   const at = new Date().toISOString();
-  run(app.db, "insert into lark_cursors(chat_id,name,chat_mode,last_time,last_ids,updated_at) values(?,?,?,?,?,?)", "oc_cursor", "项目 A 值班群", "group", 0, "[]", at);
-  run(app.db, "insert into sources(id,space_id,kind,uri,title,hash,text,meta,captured_at,updated_at) values(?,'personal','chat',?,?,'h','[10:00] 小王: 好的','{}',?,?)", "s_chat", "lark:oc_source", "示例商城 · 退款改造", at, at);
+  await run(app.db, "insert into lark_cursors(chat_id,name,chat_mode,last_time,last_ids,updated_at) values(?,?,?,?,?,?)", "oc_cursor", "项目 A 值班群", "group", 0, "[]", at);
+  await run(app.db, "insert into sources(id,space_id,kind,uri,title,hash,text,meta,captured_at,updated_at) values(?,'personal','chat',?,?,'h','[10:00] 小王: 好的','{}',?,?)", "s_chat", "lark:oc_source", "示例商城 · 退款改造", at, at);
 });
 afterEach(() => {
   setDisabledModules([]);
@@ -23,19 +24,19 @@ afterEach(() => {
   app.db.close();
 });
 
-it("演示时间线的群名经扩展点，和直接调 groupName 相同：采集记下的群名、材料标题、群 id", () => {
+it("演示时间线的群名经扩展点，和直接调 groupName 相同：采集记下的群名、材料标题、群 id", async () => {
   const ids = ["oc_cursor", "oc_source", "oc_unknown"];
-  expect(ids.map((id) => demoChatName(app, "lark", id))).toEqual(["项目 A 值班群", "示例商城 · 退款改造", "oc_unknown"]);
-  expect(ids.map((id) => demoChatName(app, "lark", id))).toEqual(ids.map((id) => groupName(app, id)));
+  expect(await seqMap(ids, (id) => demoChatName(app, "lark", id))).toEqual(["项目 A 值班群", "示例商城 · 退款改造", "oc_unknown"]);
+  expect(await seqMap(ids, (id) => demoChatName(app, "lark", id))).toEqual(await seqMap(ids, (id) => groupName(app, id)));
 });
 
-it("飞书模块关着时演示时间线的群名就是群 id，别的渠道也没有处理者", () => {
-  expect(demoChatName(app, "telegram", "oc_cursor")).toBe("oc_cursor");
+it("飞书模块关着时演示时间线的群名就是群 id，别的渠道也没有处理者", async () => {
+  expect(await demoChatName(app, "telegram", "oc_cursor")).toBe("oc_cursor");
   setDisabledModules(["lark"]);
   expect(extensions("demoChatNames")).toEqual([]);
-  expect(demoChatName(app, "lark", "oc_cursor")).toBe("oc_cursor");
+  expect(await demoChatName(app, "lark", "oc_cursor")).toBe("oc_cursor");
   setDisabledModules([]);
-  expect(demoChatName(app, "lark", "oc_cursor")).toBe("项目 A 值班群");
+  expect(await demoChatName(app, "lark", "oc_cursor")).toBe("项目 A 值班群");
 });
 
 it("豆包的试发扩展点只有 selfTest，转给飞书的 doubaoSelfTest；飞书模块关着时没有处理者", async () => {

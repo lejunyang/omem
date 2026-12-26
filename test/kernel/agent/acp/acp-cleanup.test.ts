@@ -40,7 +40,7 @@ it("deletes a session whose agent process is gone through a new connection", asy
 });
 
 it("retires a thread's replaced ACP session through a connection of its own", async () => {
-  const app = testApp();
+  const app = await testApp();
   const log = join(app.home, "retired.txt");
   const profile = agentProfileSchema.parse({ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_DELETE_LOG: log } });
   const events: string[] = [];
@@ -50,9 +50,9 @@ it("retires a thread's replaced ACP session through a connection of its own", as
   // Unsupported cleanup stays recorded and reports why; it must not look successful.
   await retireSession(app, { ...profile, env: { FAKE_MODE: "thread" } }, "other", process.cwd(), (e) => e.type === "status" && events.push(e.text));
   expect(events.some(t => t.includes("不支持自动清理"))).toBe(true);
-  expect(all(app.db, "select session_id,ready from session_cleanup")).toEqual([{ session_id: "other", ready: 1 }]);
+  expect(await all(app.db, "select session_id,ready from session_cleanup")).toEqual([{ session_id: "other", ready: 1 }]);
   // Waiting will not make the backend support it: no retries, but the row stays for a manual retry.
-  expect(all(app.db, "select attempts, failed_at is not null failed from session_cleanup")).toEqual([{ attempts: 1, failed: 1 }]);
+  expect(await all(app.db, "select attempts, failed_at is not null failed from session_cleanup")).toEqual([{ attempts: 1, failed: 1 }]);
 });
 
 it("names the omem tool server as asked, and one name per run token for the Doubao CLI", async () => {

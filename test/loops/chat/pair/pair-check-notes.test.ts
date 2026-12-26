@@ -15,10 +15,10 @@ const verdict = (severity?: "must" | "minor") => ({ items: [1, 2, 3, 4, 5].map(i
   result: item === 2 && severity ? "no" as const : "yes" as const,
   ...(item === 2 && severity ? { gap: "缺退款时间", basis: "提问第一点", severity } : {}),
 })) });
-function fixture() {
-  const app = testApp();
-  const worker = createRun(app, { userId: "owner", kind: "ask", title: "提问" });
-  const checker = createRun(app, { userId: runUser(app, worker.id), kind: "pair-check", title: "检查", parentId: worker.id });
+async function fixture() {
+  const app = await testApp();
+  const worker = await createRun(app, { userId: "owner", kind: "ask", title: "提问" });
+  const checker = await createRun(app, { userId: await runUser(app, worker.id), kind: "pair-check", title: "检查", parentId: worker.id });
   const rec = openPairRecord(app, { runId: worker.id, scoutRunId: worker.id, conversationId: "thread", userId: "owner", spaceId: "personal", spaces: ["personal"], maxNotes: 0 });
   bindPairReader(app, rec, checker.id);
   cleanup.push(() => { closePairRecord(app, rec); app.db.close(); });
@@ -31,8 +31,8 @@ it("requires all five distinct checklist items and a basis and severity for each
   expect(pairVerdictSchema.safeParse({ items: [verdict().items[0], ...verdict().items.slice(0, 4)] }).success).toBe(false);
   expect(pairVerdictSchema.safeParse({ items: verdict().items.map(i => i.item === 2 ? { item: 2, result: "no" } : i) }).success).toBe(false);
 });
-it("registers a read-only role, policy class and role-only verdict tool", () => {
-  const { app } = fixture(), role = loadRole("pair-checker", app);
+it("registers a read-only role, policy class and role-only verdict tool", async () => {
+  const { app } = await fixture(), role = loadRole("pair-checker", app);
   expect(role.writes).toBe(false); expect(role.tools).toContain("read_source"); expect(role.tools).toContain("pair_verdict");
   expect(role.tools).not.toContain("remember"); expect(role.tools).not.toContain("pair_note");
   expect(expandTools(["group:pair"])).not.toContain("pair_verdict");
@@ -41,28 +41,28 @@ it("registers a read-only role, policy class and role-only verdict tool", () => 
   expect(runClass("pair-check", "pair-checker")).toBe("pair");
 });
 it("accepts the complete verdict once and rejects other roles and identities", async () => {
-  const { app, worker, ctx } = fixture();
+  const { app, worker, ctx } = await fixture();
   expect((await callTool(ctx, "pair_verdict", verdict("must"))).isError).toBeFalsy();
-  expect(checkSummary(app, worker.id)).toMatchObject({ checked: true, gaps: 1, must: 1, checkChanged: false });
+  expect(await checkSummary(app, worker.id)).toMatchObject({ checked: true, gaps: 1, must: 1, checkChanged: false });
   expect((await callTool(ctx, "pair_verdict", verdict())).isError).toBe(true);
   expect((await callTool({ ...ctx, role: "pair-scout" }, "pair_verdict", verdict())).isError).toBe(true);
   expect(() => pairToolRecord({ ...ctx, userId: "member" })).toThrow("只有本轮");
   expect((await callTool(ctx, "pair_note", { ref: "src:unknown", why: "提醒" })).isError).toBe(true);
 });
 it("a pass retains five checklist outcomes and no gaps", async () => {
-  const { app, worker, ctx } = fixture();
+  const { app, worker, ctx } = await fixture();
   expect((await callTool(ctx, "pair_verdict", verdict())).text).toContain("通过");
-  expect(pairChecks(app, worker.id)).toHaveLength(5);
-  expect(pairChecks(app, worker.id).every(r => r.state === "passed" && r.severity === null)).toBe(true);
+  expect(await pairChecks(app, worker.id)).toHaveLength(5);
+  expect((await pairChecks(app, worker.id)).every(r => r.state === "passed" && r.severity === null)).toBe(true);
 });
-it("closed records reject results and the shared cleanup keeps ninety days", () => {
-  const { app, worker, checker, rec } = fixture();
-  addPairVerdict(app, rec, checker.id, verdict("minor"));
+it("closed records reject results and the shared cleanup keeps ninety days", async () => {
+  const { app, worker, checker, rec } = await fixture();
+  await addPairVerdict(app, rec, checker.id, verdict("minor"));
   const recent = new Date().toISOString(), old = new Date(Date.now() - 91 * 86400_000).toISOString();
   app.db.prepare("update pair_checks set at=? where item<>1").run(old);
   app.db.prepare("update pair_checks set at=? where item=1").run(recent);
-  prunePairNotes(app);
-  expect(pairChecks(app, worker.id)).toHaveLength(1);
+  await prunePairNotes(app);
+  expect(await pairChecks(app, worker.id)).toHaveLength(1);
   closePairRecord(app, rec);
-  expect(() => addPairVerdict(app, rec, "another-check", verdict())).toThrow("已结束");
+  await expect(() => addPairVerdict(app, rec, "another-check", verdict())).rejects.toThrow("已结束");
 });

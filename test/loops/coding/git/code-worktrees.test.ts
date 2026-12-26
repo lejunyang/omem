@@ -14,7 +14,7 @@ import { search } from "../../../../src/context/search/search.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
 import { testApp } from "../../../helpers.ts";
 
-const app = testApp();
+const app = await testApp();
 afterAll(() => app.db.close());
 
 const sh = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" } });
@@ -30,18 +30,18 @@ function repo(name: string, files: Record<string, string>) {
 
 const web = repo("web", { "app.ts": "export function showOrder() {\n  return 1;\n}\n" });
 const api = repo("api", { "orders.ts": "export function listOrders() {\n  return [];\n}\n" });
-createSpace(app, { id: "shop", name: "商城", kind: "project" });
-createSpace(app, { id: "shop-web", name: "商城前端", kind: "repo", rootPath: web });
-createSpace(app, { id: "shop-api", name: "订单服务", kind: "repo", rootPath: api });
+await createSpace(app, { id: "shop", name: "商城", kind: "project" });
+await createSpace(app, { id: "shop-web", name: "商城前端", kind: "repo", rootPath: web });
+await createSpace(app, { id: "shop-api", name: "订单服务", kind: "repo", rootPath: api });
 
 /** What runCodeTask leaves behind once the coder is done, without running an agent. */
-function finishedRun(changes: Record<string, Record<string, string>>) {
-  const r = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "订单页显示退款状态", input: { task: "订单页显示退款状态", repos: Object.keys(changes) } });
+async function finishedRun(changes: Record<string, Record<string, string>>) {
+  const r = await createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "订单页显示退款状态", input: { task: "订单页显示退款状态", repos: Object.keys(changes) } });
   const worktrees: WorktreeRef[] = [];
   const repos: { space: string; diffStat: string; diffBytes: number; check: null }[] = [];
   mkdirSync(join(app.runsDir, r.id, "patches"), { recursive: true });
   for (const [space, files] of Object.entries(changes)) {
-    const root = findSpace(app, space)!.rootPath!;
+    const root = (await findSpace(app, space))!.rootPath!;
     const path = join(app.runsDir, r.id, "work", space);
     const base = sh(root, "rev-parse", "HEAD").trim();
     sh(root, "worktree", "add", "-q", "-b", `omem/${r.id}`, path, base);
@@ -52,27 +52,27 @@ function finishedRun(changes: Record<string, Record<string, string>>) {
     worktrees.push({ space, path, branch: `omem/${r.id}`, base });
     repos.push({ space, diffStat: "", diffBytes: diff.length, check: null });
   }
-  setRunOutput(app, r.id, { worktrees, repos });
-  sql(app.db, "update runs set status = 'done' where id = ?", r.id);
+  await setRunOutput(app, r.id, { worktrees, repos });
+  await sql(app.db, "update runs set status = 'done' where id = ?", r.id);
   return { id: r.id, worktrees };
 }
 
 describe("delegated coding across repositories", () => {
   it("checks that every repository is a Git repository", async () => {
-    expect(codeRepos(app, "shop", ["shop-web", "shop-api"]).map((s) => s.id)).toEqual(["shop-web", "shop-api"]);
-    expect(() => codeRepos(app, "shop")).toThrow(/没有关联 Git 仓库/);
+    expect((await codeRepos(app, "shop", ["shop-web", "shop-api"])).map((s) => s.id)).toEqual(["shop-web", "shop-api"]);
+    await expect(() => codeRepos(app, "shop")).rejects.toThrow(/没有关联 Git 仓库/);
   });
 
   it("indexes only the changed files while the worktree exists; apply puts every repository's change in place and drops the index", async () => {
-    const { id, worktrees } = finishedRun({
+    const { id, worktrees } = await finishedRun({
       "shop-web": { "app.ts": "export function showOrder() {\n  return refundBadge();\n}\n", "badge.ts": "export function refundBadge() {\n  return '退款中';\n}\n" },
       "shop-api": { "orders.ts": "export function listOrders() {\n  return [{ refundStatus: 'pending' }];\n}\n" },
     });
     for (const wt of worktrees) await indexWorktree(app, id, wt);
-    const spaces = worktreeSpacesOf(app, id).map((s) => s.id).sort();
+    const spaces = (await worktreeSpacesOf(app, id)).map((s) => s.id).sort();
     expect(spaces).toEqual([worktreeSpaceId(id, "shop-api"), worktreeSpaceId(id, "shop-web")]);
     // Temporary spaces stay out of ordinary listings but are searchable.
-    expect(listSpaces(app).some((s) => s.kind === "worktree")).toBe(false);
+    expect((await listSpaces(app)).some((s) => s.kind === "worktree")).toBe(false);
     const hits = await search(app, "refundBadge", { userId: "owner", spaces });
     expect(hits.some((h) => h.spaceId === worktreeSpaceId(id, "shop-web"))).toBe(true);
     expect(await search(app, "refundBadge", { userId: "owner", spaces: ["shop-web"] })).toEqual([]);
@@ -83,12 +83,12 @@ describe("delegated coding across repositories", () => {
     expect(refused.isError).toBe(true);
     expect(refused.text).toMatch(/只能读/);
 
-    expect(codePatches(app, id).map((p) => p.space)).toEqual(["shop-web", "shop-api"]);
+    expect((await codePatches(app, id)).map((p) => p.space)).toEqual(["shop-web", "shop-api"]);
     expect((await applyCodeRun(app, id)).spaces).toEqual(["shop-web", "shop-api"]);
     expect(readFileSync(join(web, "badge.ts"), "utf8")).toContain("退款中");
     expect(readFileSync(join(api, "orders.ts"), "utf8")).toContain("refundStatus");
     expect(worktrees.every((w) => !existsSync(w.path))).toBe(true);
-    expect(worktreeSpacesOf(app, id)).toEqual([]);
+    expect(await worktreeSpacesOf(app, id)).toEqual([]);
     expect(await search(app, "refundBadge", { userId: "owner", spaces })).toEqual([]);
     await expect(applyCodeRun(app, id)).rejects.toThrow(/已经应用过/);
     sh(web, "reset", "-q", "--hard");
@@ -97,7 +97,7 @@ describe("delegated coding across repositories", () => {
   });
 
   it("applies nothing when one repository cannot take its change", async () => {
-    const { id } = finishedRun({
+    const { id } = await finishedRun({
       "shop-web": { "app.ts": "export function showOrder() {\n  return 2;\n}\n" },
       "shop-api": { "orders.ts": "export function listOrders() {\n  return [1];\n}\n" },
     });
@@ -105,23 +105,23 @@ describe("delegated coding across repositories", () => {
     await expect(applyCodeRun(app, id)).rejects.toThrow(/shop-api：无法干净应用/);
     expect(readFileSync(join(web, "app.ts"), "utf8")).toContain("return 1");
     sh(api, "reset", "-q", "--hard");
-    discardCodeRun(app, id);
+    await discardCodeRun(app, id);
   });
 
   it("applies a legacy second round to the original remote-only branch without switching the main checkout", async () => {
     const original = sh(api, "branch", "--show-current").trim();
     sh(api, "update-ref", "refs/remotes/origin/feature/refund", "HEAD");
-    const { id, worktrees } = finishedRun({
+    const { id, worktrees } = await finishedRun({
       "shop-web": { "app.ts": "export function showOrder() { return 9; }\n" },
       "shop-api": { "orders.ts": "export function listOrders() { return [9]; }\n" },
     });
-    sql(app.db, "update runs set input=json_set(input,'$.fromBranches',json(?)) where id=?", JSON.stringify({ "shop-api": "origin/feature/refund" }), id);
-    const first = getRun(app, id);
-    const next = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "第二轮", input: { continueFrom: id } });
-    setRunOutput(app, next.id, first.output);
-    sql(app.db, "update runs set status='done' where id=?", next.id);
+    await sql(app.db, "update runs set input=json_set(input,'$.fromBranches',json(?)) where id=?", JSON.stringify({ "shop-api": "origin/feature/refund" }), id);
+    const first = await getRun(app, id);
+    const next = await createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "第二轮", input: { continueFrom: id } });
+    await setRunOutput(app, next.id, first.output);
+    await sql(app.db, "update runs set status='done' where id=?", next.id);
     const before = sh(api, "status", "--porcelain");
-    const preview = codeApplyTargets(app, next.id);
+    const preview = await codeApplyTargets(app, next.id);
     const target = preview.find(t => t.space === "shop-api")!;
     expect(target.branch).toBe("feature/refund");
     expect(existsSync(target.path)).toBe(false);
@@ -135,7 +135,7 @@ describe("delegated coding across repositories", () => {
     expect(readFileSync(join(api, "orders.ts"), "utf8")).not.toContain("[9]");
     expect(worktrees.every(w => !existsSync(w.path))).toBe(true);
     // What is kept is the preview's targets, each with the commit it was applied on (flows' Git signals read it).
-    const kept = getRun(app, id).output.appliedTo as { base?: string }[];
+    const kept = (await getRun(app, id)).output.appliedTo as { base?: string }[];
     expect(kept).toMatchObject(preview);
     expect(kept.every((t) => /^[0-9a-f]{40}$/.test(t.base ?? ""))).toBe(true);
     await expect(applyCodeRun(app, id)).rejects.toThrow(/已经应用过/);
@@ -147,8 +147,8 @@ describe("delegated coding across repositories", () => {
   it("reuses the target branch's existing worktree, preserving unrelated local changes", async () => {
     const target = join(app.home, "existing-target");
     sh(web, "worktree", "add", "-b", "feature/existing", target, "HEAD");
-    const { id } = finishedRun({ "shop-web": { "app.ts": "export const changed = true;\n" } });
-    sql(app.db, "update runs set input=json_set(input,'$.fromBranches',json(?)) where id=?", JSON.stringify({ "shop-web": "feature/existing" }), id);
+    const { id } = await finishedRun({ "shop-web": { "app.ts": "export const changed = true;\n" } });
+    await sql(app.db, "update runs set input=json_set(input,'$.fromBranches',json(?)) where id=?", JSON.stringify({ "shop-web": "feature/existing" }), id);
     writeFileSync(join(target, "local-note.txt"), "keep this");
     expect((await applyCodeRun(app, id)).targets[0].path).toBe(target);
     expect(readFileSync(join(target, "app.ts"), "utf8")).toContain("changed");
@@ -165,8 +165,8 @@ describe("delegated coding across repositories", () => {
 
   it("checks out an existing local target branch in a separate receiving worktree", async () => {
     sh(web, "branch", "feature/local");
-    const { id, worktrees } = finishedRun({ "shop-web": { "app.ts": "export const local = true;\n" } });
-    setRunOutput(app, id, { worktrees: worktrees.map(w => ({ ...w, targetBranch: "feature/local" })) });
+    const { id, worktrees } = await finishedRun({ "shop-web": { "app.ts": "export const local = true;\n" } });
+    await setRunOutput(app, id, { worktrees: worktrees.map(w => ({ ...w, targetBranch: "feature/local" })) });
     const target = (await applyCodeRun(app, id)).targets[0];
     expect(sh(target.path, "branch", "--show-current").trim()).toBe("feature/local");
     sh(web, "worktree", "remove", "--force", target.path);
@@ -175,12 +175,12 @@ describe("delegated coding across repositories", () => {
 
   it("cleans newly prepared destinations when another repository fails preflight", async () => {
     sh(web, "update-ref", "refs/remotes/origin/feature/new-target", "HEAD");
-    const { id, worktrees } = finishedRun({
+    const { id, worktrees } = await finishedRun({
       "shop-web": { "app.ts": "export const changed = true;\n" },
       "shop-api": { "orders.ts": "export const changed = true;\n" },
     });
-    sql(app.db, "update runs set input=json_set(input,'$.fromBranches',json(?)) where id=?", JSON.stringify({ "shop-web": "origin/feature/new-target" }), id);
-    const target = codeApplyTargets(app, id)[0];
+    await sql(app.db, "update runs set input=json_set(input,'$.fromBranches',json(?)) where id=?", JSON.stringify({ "shop-web": "origin/feature/new-target" }), id);
+    const target = (await codeApplyTargets(app, id))[0];
     writeFileSync(join(api, "orders.ts"), "// local changes\n");
     await expect(applyCodeRun(app, id)).rejects.toThrow(/无法干净应用/);
     expect(existsSync(target.path)).toBe(false);
@@ -188,20 +188,20 @@ describe("delegated coding across repositories", () => {
     expect(worktrees.every(w => existsSync(w.path))).toBe(true);
     expect(readFileSync(join(api, "orders.ts"), "utf8")).toContain("local changes");
     sh(api, "reset", "--hard", "HEAD");
-    discardCodeRun(app, id);
+    await discardCodeRun(app, id);
   });
 
   it("drops the index when a worktree is removed by hand, and on discard", async () => {
-    const a = finishedRun({ "shop-web": { "app.ts": "export function showOrder() {\n  return 3;\n}\n" } });
+    const a = await finishedRun({ "shop-web": { "app.ts": "export function showOrder() {\n  return 3;\n}\n" } });
     await indexWorktree(app, a.id, a.worktrees[0]);
     sh(web, "worktree", "remove", "--force", a.worktrees[0].path);
     expect(await sweepWorktreeSpaces(app)).toBe(1);
-    expect(worktreeSpacesOf(app, a.id)).toEqual([]);
+    expect(await worktreeSpacesOf(app, a.id)).toEqual([]);
 
-    const b = finishedRun({ "shop-api": { "orders.ts": "export function listOrders() {\n  return [2];\n}\n" } });
+    const b = await finishedRun({ "shop-api": { "orders.ts": "export function listOrders() {\n  return [2];\n}\n" } });
     await indexWorktree(app, b.id, b.worktrees[0]);
-    discardCodeRun(app, b.id);
-    expect(worktreeSpacesOf(app, b.id)).toEqual([]);
+    await discardCodeRun(app, b.id);
+    expect(await worktreeSpacesOf(app, b.id)).toEqual([]);
     expect(existsSync(b.worktrees[0].path)).toBe(false);
     expect(sh(api, "branch", "--list", `omem/${b.id}`).trim()).toBe("");
   });
@@ -210,30 +210,30 @@ describe("delegated coding across repositories", () => {
     const files: Record<string, string> = {};
     for (let i = 0; i < 6; i++) files[`f${i}.ts`] = `export const v${i} = ${i};
 `;
-    const a = finishedRun({ "shop-web": files });
+    const a = await finishedRun({ "shop-web": files });
     const { space } = await indexWorktree(app, a.id, a.worktrees[0]);
-    const count = () => one<{ n: number }>(app.db, "select count(*) n from sources where space_id = ?", space)!.n;
-    expect(count()).toBe(6);
+    const count = async () => (await one<{ n: number }>(app.db, "select count(*) n from sources where space_id = ?", space))!.n;
+    expect(await count()).toBe(6);
     setIndexSliceForTests(0);
     try {
       const done = dropWorktreeSpace(app, space);
       // Nothing more at once: the space is no longer the run's index, its rows go later.
-      expect(findSpace(app, space)).not.toBeNull();
-      expect(worktreeSpacesOf(app, a.id)).toEqual([]);
+      expect(await findSpace(app, space)).not.toBeNull();
+      expect(await worktreeSpacesOf(app, a.id)).toEqual([]);
       expect(dropWorktreeSpace(app, space)).toBe(done);
       await done;
-      expect(findSpace(app, space)).toBeNull();
-      expect(count()).toBe(0);
+      expect(await findSpace(app, space)).toBeNull();
+      expect(await count()).toBe(0);
 
       // A drop the service did not finish (restarted halfway): the hourly look picks it up.
-      const b = finishedRun({ "shop-api": files });
+      const b = await finishedRun({ "shop-api": files });
       const wt = await indexWorktree(app, b.id, b.worktrees[0]);
-      sql(app.db, "update spaces set settings = json(?) where id = ?", JSON.stringify({ repo: "shop-api", base: "", dropping: new Date().toISOString() }), wt.space);
+      await sql(app.db, "update spaces set settings = json(?) where id = ?", JSON.stringify({ repo: "shop-api", base: "", dropping: new Date().toISOString() }), wt.space);
       expect((await expireOverlays(app)).dropped).toContain(wt.space);
       await dropWorktreeSpace(app, wt.space);
-      expect(findSpace(app, wt.space)).toBeNull();
-      discardCodeRun(app, a.id);
-      discardCodeRun(app, b.id);
+      expect(await findSpace(app, wt.space)).toBeNull();
+      await discardCodeRun(app, a.id);
+      await discardCodeRun(app, b.id);
     } finally {
       setIndexSliceForTests(null);
     }

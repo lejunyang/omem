@@ -28,7 +28,7 @@ export type Commit = {
 export type History = { /** Parents before children. */ commits: Commit[]; at: Map<string, number>; /** Every branch and tag; what HEAD is, by commit. */ refs: Map<string, string>; head: string };
 
 /** Objects by id, in batches of a size that fits in memory; `each` gets them in the order asked. */
-export function readObjects(dir: string, ids: readonly string[], each: (id: string, type: string, body: Buffer) => void) {
+export async function readObjects(dir: string, ids: readonly string[], each: (id: string, type: string, body: Buffer) => unknown) {
   const sizes = lines(gitText(dir, ["cat-file", "--batch-check"], ids.join("\n"))).map((l) => Number(l.split(" ")[2]));
   for (let i = 0; i < ids.length;) {
     let to = i, bytes = 0;
@@ -37,7 +37,7 @@ export function readObjects(dir: string, ids: readonly string[], each: (id: stri
     for (let at = 0; i < to; i++) {
       const nl = out.indexOf(10, at), [, type, size] = out.toString("latin1", at, nl).split(" ");
       if (!size) throw new Error(`知识库历史里缺一个对象：${ids[i]}`);
-      each(ids[i], type, out.subarray(nl + 1, nl + 1 + Number(size)));
+      await each(ids[i], type, out.subarray(nl + 1, nl + 1 + Number(size)));
       at = nl + 1 + Number(size) + 1;
     }
   }
@@ -51,10 +51,10 @@ function parsed(id: string, body: Buffer): Commit {
   };
 }
 
-export function readHistory(dir: string): History {
+export async function readHistory(dir: string): Promise<History> {
   const refs = new Map(lines(gitText(dir, ["for-each-ref", "--format=%(refname) %(objectname)"])).map((l) => l.split(" ") as [string, string])), head = gitText(dir, ["rev-parse", "HEAD"]);
   const ids = lines(gitText(dir, ["rev-list", "--topo-order", "--reverse", "--all", "HEAD"])), commits: Commit[] = [];
-  readObjects(dir, ids, (id, _, body) => commits.push(parsed(id, body)));
+  await readObjects(dir, ids, (id, _, body) => commits.push(parsed(id, body)));
   const at = new Map(ids.map((id, i) => [id, i]));
   // `<hash>`, then for each change a header (`:modes blobs letter`) and its path; a merge comes once for each parent.
   const tokens = gitBytes(dir, ["log", "--all", "HEAD", "-z", "-m", "--root", "--raw", "--no-renames", "--no-abbrev", "--format=%x01%H"]).toString("utf8").split("\0");

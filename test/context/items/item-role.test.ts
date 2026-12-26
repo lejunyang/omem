@@ -13,23 +13,23 @@ describe("one role for an item's background upkeep", () => {
     expect(roleGroups.flatMap((g) => g.roles).filter((r) => r === ITEM_ROLE)).toHaveLength(1);
   });
 
-  it("gives each kind of run its sections and the tool it hands in with", () => {
-    const app = testApp();
+  it("gives each kind of run its sections and the tool it hands in with", async () => {
+    const app = await testApp();
     app.baseUrl = "http://127.0.0.1:1";
     app.config.agents.profiles = [agentProfileSchema.parse({ id: "candidate", command: "test", transport: "acp" })];
-    const prep = (kind: "item-follow" | "item-settle", input = {}) => {
-      const p = prepareRun(app, { actor: { role: ITEM_ROLE }, profileId: "candidate", spaceId: "personal", runId: null, scene: { chat: false, kind }, ...itemRoleTools(kind, input) });
-      revokeToolToken(p.token);
+    const prep = async (kind: "item-follow" | "item-settle", input = {}) => {
+      const p = await prepareRun(app, { actor: { role: ITEM_ROLE }, profileId: "candidate", spaceId: "personal", runId: null, scene: { chat: false, kind }, ...itemRoleTools(kind, input) });
+      await revokeToolToken(p.token);
       return p;
     };
-    const follow = prep("item-follow");
+    const follow = await prep("item-follow");
     expect(follow.system).toContain("## 有新动静：说清这件事变了什么");
     expect(follow.system).toContain("## 怎么读材料");
     expect(follow.system).not.toContain("## 收尾");
     expect(follow.system).not.toContain("## 到期前看一眼");
     expect([...follow.tools]).toContain("note_item_change");
     expect([...follow.tools]).not.toContain("settle_items");
-    const settle = prep("item-settle");
+    const settle = await prep("item-settle");
     expect(settle.system).toContain("## 收尾：这件事办完没有");
     expect(settle.system).toContain("## 到期前看一眼");
     expect(settle.system).not.toContain("## 有新动静");
@@ -41,7 +41,7 @@ describe("one role for an item's background upkeep", () => {
     const teach = itemRoleTools("item-settle", { situationTeaching: "i_1" });
     expect(teach).toMatchObject({ addTools: ["propose_situation"], requiredTools: ["propose_situation"] });
     expect(teach.denyTools).toContain("settle_items");
-    expect([...prep("item-settle", { situationTeaching: "i_1" }).tools]).toContain("propose_situation");
+    expect([...(await prep("item-settle", { situationTeaching: "i_1" })).tools]).toContain("propose_situation");
     app.db.close();
   });
 });

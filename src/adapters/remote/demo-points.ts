@@ -6,7 +6,7 @@ import { extensions } from "../../kernel/modules/extension-points.ts";
 
 export type DemoChatNames = {
   channel: string;
-  name(app: App, chatId: string): string;
+  name(app: App, chatId: string): string | Promise<string>;
 };
 
 declare module "../../kernel/modules/extension-points.ts" {
@@ -14,7 +14,7 @@ declare module "../../kernel/modules/extension-points.ts" {
 }
 
 /** 某个渠道里一个群的名字；没有开着的处理者时就是群 id。 */
-export function demoChatName(app: App, channel: string, chatId: string): string {
+export async function demoChatName(app: App, channel: string, chatId: string): Promise<string> {
   const names = extensions("demoChatNames").find((h) => h.channel === channel);
-  return names ? names.name(app, chatId) : chatId;
+  return names ? await names.name(app, chatId) : chatId;
 }

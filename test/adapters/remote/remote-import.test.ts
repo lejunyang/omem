@@ -24,11 +24,11 @@ describe("recordings imported from the Chrome extension", async () => {
   writeFileSync(join(home, "config.json"), JSON.stringify({ auth: { enabled: true } }));
   // The organize tests verify the queued message, without starting an installed agent.
   stopWorker();
-  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
   afterAll(() => server.close());
-  const owner = createApiToken(app, "owner", "chrome");
-  createUser(app, { id: "wang", name: "小王" });
-  const member = createApiToken(app, "wang", "chrome");
+  const owner = await createApiToken(app, "owner", "chrome");
+  await createUser(app, { id: "wang", name: "小王" });
+  const member = await createApiToken(app, "wang", "chrome");
   const post = (body: unknown, token = owner) =>
     fetch(`${app.baseUrl}/api/remote/recordings/import`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}`, "x-forwarded-for": "203.0.113.9" }, body: JSON.stringify(body) });
   const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
@@ -77,7 +77,7 @@ describe("recordings imported from the Chrome extension", async () => {
   });
 
   it("keeps it in the layout read_recording reads, with secrets taken out", async () => {
-    const item = upsertItem(app, undefined, { spaceId: "personal", title: "商户 B 退款权限", kind: "todo" }, "user");
+    const item = await upsertItem(app, undefined, { spaceId: "personal", title: "商户 B 退款权限", kind: "todo" }, "user");
     const r = await post({ ...recording, itemId: item.id });
     expect(r.status).toBe(200);
     const body = (await r.json()) as { recording: { id: string; dir: string; summary: Record<string, unknown>; target: string; kind: string }; conversationId: string };
@@ -123,8 +123,8 @@ describe("recordings imported from the Chrome extension", async () => {
 
     // Handed to the assistant: a new conversation, naming the item.
     expect(body.conversationId).toBeTruthy();
-    expect(getRecording(app, rec.id).conversationId).toBe(body.conversationId);
-    const said = all<{ text: string }>(app.db, "select text from messages where conversation_id = ? and role = 'user'", body.conversationId);
+    expect((await getRecording(app, rec.id)).conversationId).toBe(body.conversationId);
+    const said = await all<{ text: string }>(app.db, "select text from messages where conversation_id = ? and role = 'user'", body.conversationId);
     expect(said[0].text).toMatch(new RegExp(`录制 ${rec.id}，在我自己的 Chrome 里[^]*给商户开通退款权限[^]*5 个动作、1 处我加的标记[^]*13 个请求[^]*事项「商户 B 退款权限」（${item.id}）[^]*skill-from-recording`));
 
     // And save_skill takes the endpoints from it as from a 远程 recording.
@@ -246,8 +246,8 @@ describe("recordings imported from the Chrome extension", async () => {
   });
 
   it("puts the organizing message in a 关注's conversation, or only keeps it", async () => {
-    const item = upsertItem(app, undefined, { spaceId: "personal", title: "退款改造", kind: "todo" }, "user");
-    const context = saveContext(app, { kind: "item", itemId: item.id, name: "退款改造" });
+    const item = await upsertItem(app, undefined, { spaceId: "personal", title: "退款改造", kind: "todo" }, "user");
+    const context = await saveContext(app, { kind: "item", itemId: item.id, name: "退款改造" });
     expect(context.conversationId).toBeTruthy();
     const into = await post({ goal: "看退款单", startUrl: "https://admin.example.test/refunds", steps: [recording.steps[0]], contextId: context.id });
     expect(into.status).toBe(200);
@@ -256,7 +256,7 @@ describe("recordings imported from the Chrome extension", async () => {
     const kept = await post({ goal: "只存着", steps: [recording.steps[0]], organize: false });
     const k = (await kept.json()) as { recording: { id: string }; conversationId: string | null };
     expect(k.conversationId).toBeNull();
-    expect(getRecording(app, k.recording.id).conversationId).toBeNull();
+    expect((await getRecording(app, k.recording.id)).conversationId).toBeNull();
     expect((await post({ steps: [], contextId: "ctx-none" })).status).toBe(404);
   });
 

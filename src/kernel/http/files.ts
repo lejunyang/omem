@@ -1,3 +1,4 @@
+import { dbTurn } from "../../core/db.ts";
 import { storedFileReadable } from "../identity/stored-files.ts";
 import { createReadStream, statSync } from "node:fs";
 import { join } from "node:path";
@@ -7,7 +8,7 @@ import { HttpError } from "../../core/util.ts";
 import { who } from "./request.ts";
 
 export function registerStoredFileRoutes(server: FastifyInstance, app: App) {
-  server.get("/api/files/:name", async (req, reply) => sendStoredFile(app, req, reply, (req.params as { name: string }).name));
+  server.get("/api/files/:name", async (req, reply) => dbTurn(async () => sendStoredFile(app, req, reply, (req.params as { name: string }).name)));
 }
 
 /** A stored original (images, PDFs, videos with Range support). */
@@ -16,7 +17,7 @@ export async function sendStoredFile(app: App, req: FastifyRequest, reply: Fasti
   if (!(await storedFileReadable(app, who(req), name))) throw new HttpError(404, "not found");
   // A compressed copy (core/media.ts) answers for the original name; its type is the copy's.
   const { storedName } = await import("../db/stored-files.ts");
-  const actual = storedName(app, name);
+  const actual = await storedName(app, name);
   if (!actual) throw new HttpError(404, "not found");
   const file = join(app.filesDir, actual);
   const ext = actual.split(".").pop()!;

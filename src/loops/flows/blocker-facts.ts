@@ -1,3 +1,4 @@
+import { seqFlatMap, seqSome } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { json, truncate } from "../../core/util.ts";
@@ -22,9 +23,9 @@ const ownerMessage = `msg.role='user' and trim(msg.text)!=''
 
 // These queries read the same records used by the work timeline, materials, conversation history,
 // and delivery checks. They never refresh an object, fetch a document, or read its body.
-export function itemFacts(app: App, item: Item, since: string, through: string, chatSince = since, ownerTurns = false): ItemFact[] {
+export async function itemFacts(app: App, item: Item, since: string, through: string, chatSince = since, ownerTurns = false): Promise<ItemFact[]> {
   const args = { item: item.id, user: item.userId, since, through };
-  const local = all(app.db, `select * from (
+  const local = await all(app.db, `select * from (
     select coalesce(json_extract(c.added,'$[#-1].at'),c.at) at, substr(c.summary,1,300) summary, c.refs, c.origin='owner' owner, null source, null space
       from item_changes c left join runs r on r.id=c.run_id
       where c.item_id=$item and c.updated_at>$since and c.updated_at<=$through
@@ -86,30 +87,30 @@ export function itemFacts(app: App, item: Item, since: string, through: string, 
         and json_extract(a.context,'$.itemId')=$item
   ) where at>$since order by at desc limit 100`, args) as FactRow[];
 
-  const coding = deliveryCodeRounds(app, item, since, through).map(r => {
+  const coding = (await deliveryCodeRounds(app, item, since, through)).map(r => {
     const outcome = r.status === "done" && r.verdict === "approved" ? "评审通过" : ({ done: "结束", cancelled: "取消" }[r.status] ?? "失败");
     return { at: r.at, summary: `编码第 ${r.round} 轮${outcome}：${r.summary}`, refs: JSON.stringify([r.id]), owner: 0, space: r.space };
   });
-  const words = ownerTurns ? all<FactRow>(app.db, `select msg.created_at at, '本人在其他会话' || case when c.title='' then '' else '「' || substr(c.title,1,45) || '」' end || '说：' || substr(msg.text,1,200) summary,
+  const words = ownerTurns ? await all<FactRow>(app.db, `select msg.created_at at, '本人在其他会话' || case when c.title='' then '' else '「' || substr(c.title,1,45) || '」' end || '说：' || substr(msg.text,1,200) summary,
     json_array('msg:' || msg.id) refs, 1 owner, c.space_id space, 1 unlinked
     from conversations c join messages msg on msg.conversation_id=c.id
     where c.user_id=? and msg.created_at>? and msg.created_at<=? and ${ownerMessage}
       and not exists(select 1 from item_materials m where m.item_id=? and m.kind='conversation' and m.ref=c.id)
     order by msg.created_at desc limit 24`, item.userId, since, through, item.id) : [];
-  return visibleFacts(app, item, [...local, ...coding, ...chatFacts(app, item, chatSince, through, ownerTurns), ...words]);
+  return visibleFacts(app, item, [...local, ...coding, ...await chatFacts(app, item, chatSince, through, ownerTurns), ...words]);
 }
 
-function chatFacts(app: App, item: Item, since: string, through: string, ownerTurns: boolean): FactRow[] {
-  const chats = itemChats(app, item.id);
+async function chatFacts(app: App, item: Item, since: string, through: string, ownerTurns: boolean): Promise<FactRow[]> {
+  const chats = await itemChats(app, item.id);
   if (!chats.length) return [];
   // The item's person by their recorded Feishu ids and by the ids the bots' settings name them by (read as stored, the
   // module on or off, whether or not they have written to a bot yet): the main bot's for the owner, each extra
   // bot's for the user it belongs to.
   const named = storedChannelSemantics("lark")?.ownerIds(app, item.userId);
-  const ownIds = identitiesOf(app, item.userId).filter(i => i.channel.startsWith("lark")).map(i => i.external_id);
+  const ownIds = (await identitiesOf(app, item.userId)).filter(i => i.channel.startsWith("lark")).map(i => i.external_id);
   if (named?.primary) ownIds.push(named.primary);
   ownIds.push(...named?.extra ?? []);
-  return chats.flatMap(chat => all<FactRow>(app.db, `with scoped as (select *, (sender_id in (select value from json_each(?)) or (?='owner' and sender_kind='owner'
+  return seqFlatMap(chats, chat => all<FactRow>(app.db, `with scoped as (select *, (sender_id in (select value from json_each(?)) or (?='owner' and sender_kind='owner'
       and not exists(select 1 from identities i where i.channel like 'lark%' and i.external_id=l.sender_id and i.user_id!='owner'))) own
     from lark_messages l where chat_id=? and create_ms>? and create_ms<=?) select
     strftime('%Y-%m-%dT%H:%M:%fZ',create_ms/1000.0,'unixepoch') at,
@@ -121,14 +122,14 @@ function chatFacts(app: App, item: Item, since: string, through: string, ownerTu
     order by create_ms desc limit 30`, JSON.stringify(ownIds), item.userId, chat, Date.parse(since), Date.parse(through), Number(ownerTurns), Number(ownerTurns), item.userId));
 }
 
-function visibleFacts(app: App, item: Item, rows: FactRow[]) {
-  const spaces = accessibleSpaces(app, item.userId);
+async function visibleFacts(app: App, item: Item, rows: FactRow[]) {
+  const spaces = await accessibleSpaces(app, item.userId);
   const seen = new Set<string>();
-  return rows.sort((a, b) => a.at.localeCompare(b.at)).flatMap((r): ItemFact[] => {
+  return seqFlatMap(rows.sort((a, b) => a.at.localeCompare(b.at)), async (r): Promise<ItemFact[]> => {
     const refs = json<string[]>(r.refs, []);
     const sources = r.source ? [r.source] : [];
     for (const ref of refs) if (ref.startsWith("src:")) sources.push(ref.slice(4).split("#")[0]);
-    if (r.space && spaces && !spaces.includes(r.space) || sources.some(id => sourceVisible(app, item.userId, id) !== true)) return [];
+    if (r.space && spaces && !spaces.includes(r.space) || await seqSome(sources, async id => await sourceVisible(app, item.userId, id) !== true)) return [];
     const summary = shortFact(r.summary);
     const key = `${r.at}:${summary}`;
     if (!summary || seen.has(key)) return [];
@@ -138,12 +139,12 @@ function visibleFacts(app: App, item: Item, rows: FactRow[]) {
 }
 
 /** Owner activity can predate the new-facts cursor and still shorten today's interval. */
-export function lastBlockerOwnerAction(app: App, item: Item, since: string, through: string) {
-  const event = one<{ at: string }>(app.db, `select max(at) at from (
+export async function lastBlockerOwnerAction(app: App, item: Item, since: string, through: string) {
+  const event = (await one<{ at: string }>(app.db, `select max(at) at from (
     select at from item_events where item_id=? and actor in ('owner','user') and at>? and at<=?
     union all select at from item_changes where item_id=? and origin='owner' and noise=0 and at>? and at<=?
-  )`, item.id, since, through, item.id, since, through)?.at;
+  )`, item.id, since, through, item.id, since, through))?.at;
   // Only used once a new batch is ready, or before applying its decision.
-  const speech = itemFacts(app, item, since, through).findLast(f => f.owner)?.at;
+  const speech = (await itemFacts(app, item, since, through)).findLast(f => f.owner)?.at;
   return [event, speech].sort().filter(Boolean).at(-1);
 }

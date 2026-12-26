@@ -1,3 +1,4 @@
+import { seqFind } from "../../../../core/seq.ts";
 import type { App } from "../../../../core/app.ts";
 import { all, one, run, setKv } from "../../../../core/db.ts";
 import { nameForOthers } from "../../../../core/users.ts";
@@ -26,35 +27,35 @@ const keysOf = (w: Which) => ({ asked: `tracking_promote:${idOf(w)}`, reset: `tr
 export type Direct = { by: string; at: string; chatName: string | null };
 
 /** 能不能确认这个空间的推送：实例主人一直能；他交给了空间管理者的，有“管理团队跟踪”的人也能。 */
-export const mayConfirm = (app: App, spaceId: string, userId: string) => isOwner(app, userId) || trackingOf(app, spaceId).push.confirm === "managers" && can(app, userId, "tracking.manage", spaceId);
+export const mayConfirm = async (app: App, spaceId: string, userId: string) => await isOwner(app, userId) || (await trackingOf(app, spaceId)).push.confirm === "managers" && await can(app, userId, "tracking.manage", spaceId);
 /** 发给谁看。交给空间管理者时名单上的人都能答，卡片发给第一位。 */
-export function confirmer(app: App, spaceId: string) {
-  const host = hostAccount(app).userId;
-  if (trackingOf(app, spaceId).push.confirm === "owner") return { userId: host };
+export async function confirmer(app: App, spaceId: string) {
+  const host = (await hostAccount(app)).userId;
+  if ((await trackingOf(app, spaceId)).push.confirm === "owner") return { userId: host };
   const decision = { action: "capability", capability: "tracking.manage", spaceId } as const;
-  return { userId: decisionMakers(app, decision).find(id => !isOwner(app, id)) ?? host, decision };
+  return { userId: await seqFind(await decisionMakers(app, decision), async id => !await isOwner(app, id)) ?? host, decision };
 }
 /** 卡片发出去以后收回来的，管理者就不能再答。 */
-export const guard = (app: App, ask: Ask, ctx: Record<string, unknown>, by: string) => {
-  if (!ask.answerers && by !== ask.userId || !mayConfirm(app, String(ctx.space), by)) throw new HttpError(403, "这几条不归你确认");
+export const guard = async (app: App, ask: Ask, ctx: Record<string, unknown>, by: string) => {
+  if (!ask.answerers && by !== ask.userId || !await mayConfirm(app, String(ctx.space), by)) throw new HttpError(403, "这几条不归你确认");
 };
 
-export const directOf = (app: App, w: Which) => json<Direct | null>(one<{ value: string }>(app.db, "select value from kv where key=?", PREFIX + idOf(w))?.value, null);
+export const directOf = async (app: App, w: Which) => json<Direct | null>((await one<{ value: string }>(app.db, "select value from kv where key=?", PREFIX + idOf(w)))?.value, null);
 /** 一个空间里直接发的几种，设置页列出来，能改回先确认。 */
-export function directsIn(app: App, spaceId: string) {
+export async function directsIn(app: App, spaceId: string) {
   const from = `${PREFIX}${spaceId}:`;
-  return all<{ key: string; value: string }>(app.db, "select key,value from kv where key>=? and key<? order by key", from, `${PREFIX}${spaceId};`).map(r => {
+  return (await all<{ key: string; value: string }>(app.db, "select key,value from kv where key>=? and key<? order by key", from, `${PREFIX}${spaceId};`)).map(r => {
     const [kind, ...chat] = r.key.slice(from.length).split(":");
     return { spaceId, kind: kind as PostKind, chatId: chat.join(":"), ...JSON.parse(r.value) as Direct };
   });
 }
 
 /** 有人原样发了一条以后：够次数就问一次。 */
-export function suggestDirect(app: App, p: Post) {
-  if (directOf(app, p)) return;
+export async function suggestDirect(app: App, p: Post) {
+  if (await directOf(app, p)) return;
   const which: Which = { spaceId: p.spaceId, kind: p.kind, chatId: p.chatId }, group = p.chatName ? `「${p.chatName}」` : "这个群";
-  askToSendDirectly(app, keysOf(p), AFTER, () => inARow(decidedPosts(app, p, countFrom(app, keysOf(p))), x => x.state === "sent" && !x.edited), () => ({
-    ...confirmer(app, p.spaceId), runId: null, conversationId: null, allowText: false,
+  await askToSendDirectly(app, keysOf(p), AFTER, async () => inARow(await decidedPosts(app, p, await countFrom(app, keysOf(p))), x => x.state === "sent" && !x.edited), async () => ({
+    ...await confirmer(app, p.spaceId), runId: null, conversationId: null, allowText: false,
     question: `最近 ${AFTER} 条发到${group}的${KIND_LABEL[p.kind]}，你都没改就发了。以后这种直接发吗？\n\n点“直接发”以后不再先给你看，发过的在“待确认的推送”里都查得到。有人回负面表情，或者撤回过一条，就改回先给你看。`,
     options: [{ label: "以后直接发" }, { label: "还是先给我看", style: "default" }],
     ui: { head: { title: "以后直接发吗", subtitle: `${KIND_LABEL[p.kind]} · ${p.chatName ?? "推送的群"}` } },
@@ -64,21 +65,21 @@ export function suggestDirect(app: App, p: Post) {
 registerAskHandler(DIRECT_ASK, async (app, ask, ctx) => {
   if (ask.choice !== 0) return;
   const which = ctx.which as Which, by = ask.answeredBy!;
-  setKv(app.db, PREFIX + idOf(which), JSON.stringify({ by, at: now(), chatName: (ctx.chatName as string | null) ?? null } satisfies Direct));
-  audit(app, by, "tracking.direct", which.chatId, { space: which.spaceId, kind: which.kind, on: true });
-  setAskResult(app, ask.id, "以后这种直接发。要改回来，在团队跟踪的设置里点“改回先确认”");
+  await setKv(app.db, PREFIX + idOf(which), JSON.stringify({ by, at: now(), chatName: (ctx.chatName as string | null) ?? null } satisfies Direct));
+  await audit(app, by, "tracking.direct", which.chatId, { space: which.spaceId, kind: which.kind, on: true });
+  await setAskResult(app, ask.id, "以后这种直接发。要改回来，在团队跟踪的设置里点“改回先确认”");
 }, guard);
 
 /** 退回先确认，重新数。`why` 给出时告诉确认的人；自己在设置里改回来的不用说。 */
-export function backToConfirm(app: App, w: Which, by: string, why?: string) {
-  startOver(app, keysOf(w));
-  const was = directOf(app, w);
+export async function backToConfirm(app: App, w: Which, by: string, why?: string) {
+  await startOver(app, keysOf(w));
+  const was = await directOf(app, w);
   if (!was) return;
-  run(app.db, "delete from kv where key=?", PREFIX + idOf(w));
-  audit(app, by, "tracking.direct", w.chatId, { space: w.spaceId, kind: w.kind, on: false, ...(why ? { why } : {}) });
-  if (why) notify(app, {
+  await run(app.db, "delete from kv where key=?", PREFIX + idOf(w));
+  await audit(app, by, "tracking.direct", w.chatId, { space: w.spaceId, kind: w.kind, on: false, ...(why ? { why } : {}) });
+  if (why) await notify(app, {
     userId: was.by, urgency: "later", title: `${KIND_LABEL[w.kind]}改回先给你确认`, link: `#/tracking/${encodeURIComponent(w.spaceId)}?tab=posts`,
     body: `发到${was.chatName ? `「${was.chatName}」` : "群里"}的一条${why}，以后这种先给你看，你点了才发。`,
   });
 }
-export const directBy = (app: App, d: Direct) => ({ id: d.by, name: nameForOthers(app, d.by) });
+export const directBy = async (app: App, d: Direct) => ({ id: d.by, name: await nameForOthers(app, d.by) });

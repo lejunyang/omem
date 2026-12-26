@@ -1,5 +1,6 @@
+import { seqFind } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
-import { one, run } from "../../core/db.ts";
+import { one, run, dbTurn } from "../../core/db.ts";
 import { notify } from "../../kernel/asks/notify.ts";
 import { findSpace } from "../../core/spaces.ts";
 import { OWNER } from "../../core/users.ts";
@@ -39,11 +40,11 @@ const ACTIONS: { label: string; action: DesignAction }[] = [{ label: "通过", a
  * Whether this delegation writes a design before coding, and why: the delegation's own `design`, a
  * repository set to always, the setting, then (auto) the check before coding's answer. No answer: no.
  */
-export function wantsDesign(app: App, root: Run, pre: PreCheck | null): { want: boolean; why: string } {
+export async function wantsDesign(app: App, root: Run, pre: PreCheck | null): Promise<{ want: boolean; why: string }> {
   const input = root.input as { design?: DesignMode; repos?: string[] };
   if (input.design === "never") return { want: false, why: "交办时说了不写方案" };
   if (input.design === "always") return { want: true, why: "交办时要求先写方案" };
-  const always = (input.repos ?? [root.spaceId ?? ""]).find((id) => findSpace(app, id)?.settings.design === "always");
+  const always = await seqFind(input.repos ?? [root.spaceId ?? ""], async (id) => (await findSpace(app, id))?.settings.design === "always");
   if (always) return { want: true, why: `仓库 ${always} 设为总是先写方案` };
   const mode = designSettings(app).mode;
   if (mode === "never") return { want: false, why: "设置为不写方案" };
@@ -62,26 +63,26 @@ export function wantsDesign(app: App, root: Run, pre: PreCheck | null): { want: 
 export async function designStage(app: App, o: {
   run: Run; task: string; spaces: string[]; cwd: string; signal: AbortSignal; event: (type: string, data: unknown) => void; pre: PreCheck | null;
 }): Promise<{ wait: true } | { wait: false; design: Design | null }> {
-  const root = getRun(app, o.run.id);
+  const root = await getRun(app, o.run.id);
   const input = root.input as { itemId?: string; repos?: string[] };
   if (root.output.designSkipped) return { wait: false, design: null };
-  let d = designForWork(app, root.id);
+  let d = await designForWork(app, root.id);
   if (!d) {
-    const want = wantsDesign(app, root, o.pre);
+    const want = await wantsDesign(app, root, o.pre);
     if (!want.want) return { wait: false, design: null };
-    d = createDesign(app, { spaceId: root.spaceId!, title: root.title, origin: "own", itemId: input.itemId ?? null, repos: input.repos ?? [], workId: root.id, userId: runUser(app, root.id) });
+    d = await createDesign(app, { spaceId: root.spaceId!, title: root.title, origin: "own", itemId: input.itemId ?? null, repos: input.repos ?? [], workId: root.id, userId: await runUser(app, root.id) });
     o.event("status", { phase: "design", text: `先写方案（${want.why}），本人确认后再编码` });
   }
   if (d.origin !== "own" || d.status === "approved") return { wait: false, design: d };
   if (d.status === "review") {
     // Found waiting (a restart while the card was out): it still waits.
-    confirm(app, root, d);
+    await confirm(app, root, d);
     return { wait: true };
   }
-  const said = designFeedback(app, d.id).at(-1);
+  const said = (await designFeedback(app, d.id)).at(-1);
   // A comment is worked in by the session that wrote the version; another approach starts afresh.
   const resume = d.revision && said?.action === "comment" ? (root.output.designSession as string | undefined) : undefined;
-  setRunOutput(app, root.id, { reviewStage: "design" });
+  await setRunOutput(app, root.id, { reviewStage: "design" });
   const { runDesigner } = await import("./designer.ts");
   const before = d.revision;
   let res: Awaited<ReturnType<typeof runDesigner>> | null = null;
@@ -91,21 +92,21 @@ export async function designStage(app: App, o: {
     if (o.signal.aborted) throw e;
     o.event("status", { phase: "design", text: `写方案没能完成（${truncate((e as Error).message, 200)}）` });
   }
-  if (res?.sessionId) setRunOutput(app, root.id, { designSession: res.sessionId });
+  if (res?.sessionId) await setRunOutput(app, root.id, { designSession: res.sessionId });
   if (res?.design) {
-    confirm(app, root, res.design);
+    await confirm(app, root, res.design);
     return { wait: true };
   }
   if (before) {
     // A rewrite that came to nothing: the last version is still there to confirm.
-    setDesignStatus(app, d.id, "review");
+    await setDesignStatus(app, d.id, "review");
     o.event("status", { phase: "design", text: `没有按意见写出新的一版，第 ${before} 版仍等确认${res?.text ? `：${truncate(res.text, 200)}` : ""}` });
-    confirm(app, root, getDesign(app, d.id), "上次的意见没能改出新的一版（写方案的角色没有交），下面还是上一版。");
+    await confirm(app, root, await getDesign(app, d.id), "上次的意见没能改出新的一版（写方案的角色没有交），下面还是上一版。");
     return { wait: true };
   }
   // No first version: coding goes on without one, and the work is not tied to an empty design.
-  setDesignWork(app, d.id, null);
-  setRunOutput(app, root.id, { reviewStage: null });
+  await setDesignWork(app, d.id, null);
+  await setRunOutput(app, root.id, { reviewStage: null });
   o.event("status", { phase: "design", text: `写方案的角色没有交方案，直接编码${res?.text ? `：${truncate(res.text, 200)}` : ""}` });
   return { wait: false, design: null };
 }
@@ -114,48 +115,48 @@ export async function designStage(app: App, o: {
  * A delegation without a design of its own gets an empty change description to hand in at the end
  * (submit_design, `derived`). Once per delegation; not when it goes by a design.
  */
-export function ensureDerived(app: App, root: Run): Design {
-  const had = designForWork(app, root.id);
+export async function ensureDerived(app: App, root: Run): Promise<Design> {
+  const had = await designForWork(app, root.id);
   if (had) return had;
   const input = root.input as { itemId?: string; repos?: string[] };
-  return createDesign(app, { spaceId: root.spaceId!, title: root.title, origin: "derived", itemId: input.itemId ?? null, repos: input.repos ?? [], workId: root.id, userId: runUser(app, root.id) });
+  return createDesign(app, { spaceId: root.spaceId!, title: root.title, origin: "derived", itemId: input.itemId ?? null, repos: input.repos ?? [], workId: root.id, userId: await runUser(app, root.id) });
 }
 
 /** The design a delegation codes from: an approved own design, or someone else's taken as the baseline. */
-export function goesBy(app: App, rootId: string): Design | null {
-  const d = designForWork(app, rootId);
+export async function goesBy(app: App, rootId: string): Promise<Design | null> {
+  const d = await designForWork(app, rootId);
   return d && d.revision > 0 && ((d.origin === "own" && d.status === "approved") || d.origin === "external") ? d : null;
 }
 
 /** The design in the coder's task: what to build from, how its tasks name the decisions, what to say when it departs. */
-export function designCoderText(app: App, d: Design): string {
+export async function designCoderText(app: App, d: Design): Promise<string> {
   const head = d.origin === "own"
     ? `## 方案（本人已确认，第 ${d.revision} 版）`
     : `## 方案（别人写的方案，评估过，第 ${d.revision} 版；照它实现，评估时的意见在各决定下面）`;
   return [
     head,
     "这次照下面的方案实现。拆修改项时每项填它属于哪个决定（plan_tasks 的 decision）；做不下去、要换做法时用 report_task 说明，不要悄悄偏离；做完一项时实际做法和方案不一样的写进 finish_task 的 deviation，做完以后看出更简单或可以统一的做法写 simpler。",
-    designMarkdown(app, d, { mode: "full" }).replace(/^# /, "### ").replace(/\n## /g, "\n#### "),
+    (await designMarkdown(app, d, { mode: "full" })).replace(/^# /, "### ").replace(/\n## /g, "\n#### "),
   ].join("\n\n");
 }
 
 /** The design in what a reviewer and review-lead read: the decisions, so findings can name the one they are about. */
-export function designReviewText(app: App, rootId: string): string {
-  const d = designForWork(app, rootId);
+export async function designReviewText(app: App, rootId: string): Promise<string> {
+  const d = await designForWork(app, rootId);
   if (!d || !d.revision) return "";
   const what = d.origin === "derived" ? "变更说明（编码或拆分时写的）" : d.origin === "own" ? "本人确认过的方案" : "别人写的方案（评估过，意见在各决定下面）";
   return [
     `## 方案：${what}`,
     "每条问题填它属于哪个决定（decision）；对不上任何决定、也对不上需求点的，是“方案之外”的改动，问题照常提，不填 decision。",
-    designMarkdown(app, d, { mode: "brief" }).replace(/^# /, "### ").replace(/\n## /g, "\n#### "),
+    (await designMarkdown(app, d, { mode: "brief" })).replace(/^# /, "### ").replace(/\n## /g, "\n#### "),
   ].join("\n\n");
 }
 
 /** The decisions in a work's closing summary: one line each, its state from its tasks, a deviation marked. */
-export function designDigest(app: App, rootId: string): string {
-  const d = designForWork(app, rootId);
+export async function designDigest(app: App, rootId: string): Promise<string> {
+  const d = await designForWork(app, rootId);
   if (!d || !d.revision) return "";
-  const tasks = listTasks(app, rootId);
+  const tasks = await listTasks(app, rootId);
   const lines = d.body.decisions.map((x) => {
     const mine = tasksOf(d, x.id, tasks).filter((t) => t.state !== "reverted");
     const done = mine.filter((t) => t.state === "done").length;
@@ -187,27 +188,27 @@ export function tasksOf(d: Design, decisionId: string, tasks: CodeTask[]): CodeT
  * and nothing in the design waits on the owner; else the owner, with a card (each open question a
  * field of its own). Once: an open card or a turn already queued is kept.
  */
-function confirm(app: App, root: Run, d: Design, note = "") {
-  const chain = (getRun(app, root.id).output.codeChain as CodeChain | undefined) ?? null;
-  const prev = getRun(app, root.id).output.designWait as DesignWait | undefined;
+async function confirm(app: App, root: Run, d: Design, note = "") {
+  const chain = ((await getRun(app, root.id)).output.codeChain as CodeChain | undefined) ?? null;
+  const prev = (await getRun(app, root.id)).output.designWait as DesignWait | undefined;
   const toAssistant = designSettings(app).confirm === "assistant" && !designCounts(d.body).questions && !!chain;
   let wait: DesignWait;
   if (toAssistant) {
-    wakeAssistant(app, root, d, chain!);
+    await wakeAssistant(app, root, d, chain!);
     wait = { designId: d.id, by: "assistant", at: now() };
   } else {
-    const open = prev?.askId && prev.designId === d.id ? one(app.db, "select 1 from asks where id = ? and status = 'pending'", prev.askId) : null;
-    const askId = open ? prev!.askId! : askOwner(app, root, d, chain, note).id;
+    const open = prev?.askId && prev.designId === d.id ? await one(app.db, "select 1 from asks where id = ? and status = 'pending'", prev.askId) : null;
+    const askId = open ? prev!.askId! : (await askOwner(app, root, d, chain, note)).id;
     wait = { designId: d.id, by: "owner", askId, at: now() };
   }
-  setRunOutput(app, root.id, { designWait: wait, verdict: "awaiting-design", reviewStage: null });
+  await setRunOutput(app, root.id, { designWait: wait, verdict: "awaiting-design", reviewStage: null });
 }
 
-function askOwner(app: App, root: Run, d: Design, chain: CodeChain | null, note: string): Ask {
-  const ask = createAsk(app, {
+async function askOwner(app: App, root: Run, d: Design, chain: CodeChain | null, note: string): Promise<Ask> {
+  const ask = await createAsk(app, {
     runId: root.id,
-    conversationId: chain ? reportConversation(app, chain) : null,
-    userId: runUser(app, root.id),
+    conversationId: chain ? await reportConversation(app, chain) : null,
+    userId: await runUser(app, root.id),
     ...designConfirmation(app, d, root.title, note),
     context: { handler: "design-confirm", designId: d.id, rootId: root.id },
   });
@@ -217,10 +218,10 @@ function askOwner(app: App, root: Run, d: Design, chain: CodeChain | null, note:
 
 /** A follow-up cannot confirm a plan: its progress card lists the plans waiting on the owner (supervisor-report.ts). */
 function refreshFollowCard(app: App, rootId: string) {
-  void (async () => {
-    const task = (await import("../supervise/supervisor-code.ts")).longTaskForRun(app, rootId);
+  void dbTurn(async () => {
+    const task = await (await import("../supervise/supervisor-code.ts")).longTaskForRun(app, rootId);
     if (task?.status === "active") await (await import("../supervise/supervisor-report.ts")).refreshSupervisorCard(app, task.id);
-  })().catch((error) => addRunEvent(app, rootId, "warning", { message: `更新跟进的进度卡失败：${String(error)}` }));
+  }).catch((error) => dbTurn(() => addRunEvent(app, rootId, "warning", { message: `更新跟进的进度卡失败：${String(error)}` })));
 }
 
 /**
@@ -271,27 +272,27 @@ export function designConfirmation(app: App, d: Pick<Design, "id" | "revision" |
 }
 
 /** The assistant that delegated confirms (settle_design), in the conversation the work reports to. */
-function wakeAssistant(app: App, root: Run, d: Design, chain: CodeChain) {
-  const busy = one(app.db, "select 1 from runs where kind = 'ask' and status in ('queued', 'running') and json_extract(input, '$.handoff.designId') = ?", d.id);
+async function wakeAssistant(app: App, root: Run, d: Design, chain: CodeChain) {
+  const busy = await one(app.db, "select 1 from runs where kind = 'ask' and status in ('queued', 'running') and json_extract(input, '$.handoff.designId') = ?", d.id);
   if (busy) return;
-  const conversationId = reportConversation(app, chain, root);
+  const conversationId = await reportConversation(app, chain, root);
   const messageId = newId("msg");
-  run(app.db, "insert into messages(id,conversation_id,role,text,run_id,meta,created_at) values(?,?,?,?,?,?,?)",
-    messageId, conversationId, "assistant", `编码交办 ${root.id} 的方案写好了（方案 ${d.id}，第 ${d.revision} 版），设置为由你确认，没有要本人定的问题。\n\n${designMarkdown(app, d, { mode: "brief" })}`, root.id, JSON.stringify({ design: d.id, record: true }), now());
-  anchorAnswer(app, messageId);
-  createRun(app, {
+  await run(app.db, "insert into messages(id,conversation_id,role,text,run_id,meta,created_at) values(?,?,?,?,?,?,?)",
+    messageId, conversationId, "assistant", `编码交办 ${root.id} 的方案写好了（方案 ${d.id}，第 ${d.revision} 版），设置为由你确认，没有要本人定的问题。\n\n${await designMarkdown(app, d, { mode: "brief" })}`, root.id, JSON.stringify({ design: d.id, record: true }), now());
+  await anchorAnswer(app, messageId);
+  await createRun(app, {
     kind: "ask",
-    spaceId: getThread(app, conversationId).spaceId,
+    spaceId: (await getThread(app, conversationId)).spaceId,
     title: `编码交办：方案等你确认`,
     input: { conversationId, messageIds: [messageId], handoff: { kind: "design", runId: root.id, workId: root.id, designId: d.id }, denyTools: CODE_HANDOFF_DENY },
     lane: conversationId,
-    parentId: chain.askRunId, userId: runUser(app, root.id),
+    parentId: chain.askRunId, userId: await runUser(app, root.id),
   });
 }
 
 registerAskHandler("design-confirm", async (app: App, ask: Ask, ctx) => {
   const { designId, rootId } = ctx as { designId: string; rootId: string };
-  const d = findDesign(app, designId);
+  const d = await findDesign(app, designId);
   if (!d || d.status !== "review") return;
   const value = (ask.value ?? {}) as Record<string, unknown>;
   const typed = (ask.answer ?? "").trim();
@@ -306,12 +307,12 @@ registerAskHandler("design-confirm", async (app: App, ask: Ask, ctx) => {
   const answers = Object.fromEntries(d.body.decisions.filter((x) => x.question && typeof value[x.id] === "string" && String(value[x.id]).trim()).map((x) => [x.id, String(value[x.id]).trim()]));
   const by = !ask.answeredBy || ask.answeredBy === OWNER ? "owner" : ask.answeredBy;
   try {
-    decideDesign(app, d.id, { action, text: text || (action === "comment" ? typed : ""), answers, by });
+    await decideDesign(app, d.id, { action, text: text || (action === "comment" ? typed : ""), answers, by });
   } catch (e) {
     // Not taken (a question left open on approval, a comment without words): asked again with why.
-    const root = getRun(app, rootId);
-    notify(app, { userId: ask.userId, title: `方案没有${picked ?? "处理"}：${truncate(root.title, 40)}`, body: (e as Error).message, link: `#/design/${d.id}` });
-    if (getDesign(app, d.id).status === "review") confirm(app, root, getDesign(app, d.id), `上次的回答没有收下：${(e as Error).message}`);
+    const root = await getRun(app, rootId);
+    await notify(app, { userId: ask.userId, title: `方案没有${picked ?? "处理"}：${truncate(root.title, 40)}`, body: (e as Error).message, link: `#/design/${d.id}` });
+    if ((await getDesign(app, d.id)).status === "review") await confirm(app, root, await getDesign(app, d.id), `上次的回答没有收下：${(e as Error).message}`);
   }
 });
 
@@ -319,18 +320,18 @@ registerAskHandler("design-confirm", async (app: App, ask: Ask, ctx) => {
  * Confirmed or sent back from anywhere: the card still out closes, and the first round, which ended
  * waiting, is queued again — it codes from the approved design, or rewrites it by what was said.
  */
-onDesignDecided((app, design, d) => {
+onDesignDecided(async (app, design, d) => {
   if (design.origin !== "own" || !design.workId) return;
-  const root = one<{ id: string }>(app.db, "select id from runs where id = ? and kind = 'code'", design.workId);
+  const root = await one<{ id: string }>(app.db, "select id from runs where id = ? and kind = 'code'", design.workId);
   if (!root) return;
-  const r = getRun(app, root.id);
+  const r = await getRun(app, root.id);
   const wait = r.output.designWait as DesignWait | undefined;
   const label = ACTIONS.find((a) => a.action === d.action)!.label;
-  if (wait?.askId) cancelAsk(app, wait.askId, `已${label}（${d.by === "owner" ? "本人" : d.by === "assistant" ? "助手" : d.by}）`);
+  if (wait?.askId) await cancelAsk(app, wait.askId, `已${label}（${d.by === "owner" ? "本人" : d.by === "assistant" ? "助手" : d.by}）`);
   if (wait?.askId) refreshFollowCard(app, root.id);
   // Discarded while it waited: confirmed for the record, nothing to code.
   if (r.status !== "done" || r.output.verdict !== "awaiting-design" || r.output.discardedAt || r.output.appliedAt) return;
-  requeueRun(app, r.id, { verdict: null, designWait: null, reviewStage: null });
+  await requeueRun(app, r.id, { verdict: null, designWait: null, reviewStage: null });
 });
 
 /**
@@ -338,16 +339,16 @@ onDesignDecided((app, design, d) => {
  * closes, the work is no longer tied to the design (it stays as it is, for reference), and the first
  * round goes on to coding; what they said reaches the coder with it.
  */
-export function skipDesign(app: App, rootId: string, by: string, text: string): Run {
-  const r = getRun(app, rootId);
+export async function skipDesign(app: App, rootId: string, by: string, text: string): Promise<Run> {
+  const r = await getRun(app, rootId);
   if (r.status !== "done" || r.output.verdict !== "awaiting-design" || r.output.discardedAt) throw new HttpError(409, "这次交办不在等方案确认");
   const wait = r.output.designWait as DesignWait | undefined;
-  if (wait?.askId && getAsk(app, wait.askId).status === "pending") cancelAsk(app, wait.askId, "本人说不等方案，直接编码");
-  if (wait?.designId) setDesignWork(app, wait.designId, null);
+  if (wait?.askId && (await getAsk(app, wait.askId)).status === "pending") await cancelAsk(app, wait.askId, "本人说不等方案，直接编码");
+  if (wait?.designId) await setDesignWork(app, wait.designId, null);
   if (text.trim()) {
     const notes = (r.output.notes as { id: string; text: string; at: string; by: string }[] | undefined) ?? [];
-    setRunOutput(app, r.id, { notes: [...notes, { id: newId("note"), text: text.trim(), at: now(), by }] });
+    await setRunOutput(app, r.id, { notes: [...notes, { id: newId("note"), text: text.trim(), at: now(), by }] });
   }
-  requeueRun(app, r.id, { verdict: null, designWait: null, reviewStage: null, designSkipped: { by, at: now(), designId: wait?.designId ?? null } });
+  await requeueRun(app, r.id, { verdict: null, designWait: null, reviewStage: null, designSkipped: { by, at: now(), designId: wait?.designId ?? null } });
   return getRun(app, r.id);
 }

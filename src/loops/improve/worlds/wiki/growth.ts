@@ -65,7 +65,7 @@ export async function runGrowth(o: GrowthInput) {
 
   const measured = await each(NAMES, async (name, n): Promise<WikiRun & { moved: number; minutes: number; tokens: number } | null> => {
     const work = mkdtempSync(join(result.dir, "work-")), sources: Record<string, string> = {}, trend: Week[] = [];
-    let home = emptyLibrary(join(work, "start"), o.space), wiki: WikiCopy | null = null;
+    let home = await emptyLibrary(join(work, "start"), o.space), wiki: WikiCopy | null = null;
     /** Goes on from the library the step before left, and drops that one. */
     const step = async (what: string, week: Day, run: (at: { home: string; at: string; keep: string; keys: Record<string, string> }) => Promise<Replayed<"wiki-zero"> | Replayed<"wiki-update"> | null>) => {
       const keep = join(work, `after-${trend.length + 1}`), r = await run({ home, at: week.at, keep, keys });

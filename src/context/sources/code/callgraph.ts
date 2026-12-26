@@ -51,11 +51,11 @@ const openKey = (spaceId: string) => `code-refs-open:${spaceId}`;
  * were resolved (the service went away): its files are stored and count as unchanged now, so only this tells
  * that they still need it. resolveCodeRefs, or closeCodeImport when nothing changed, ends it.
  */
-export function openCodeImport(app: App, spaceId: string): boolean {
-  return !setKv(app.db, openKey(spaceId), "1", false);
+export async function openCodeImport(app: App, spaceId: string): Promise<boolean> {
+  return !await setKv(app.db, openKey(spaceId), "1", false);
 }
-export function closeCodeImport(app: App, spaceId: string) {
-  run(app.db, "delete from kv where key = ?", openKey(spaceId));
+export async function closeCodeImport(app: App, spaceId: string) {
+  await run(app.db, "delete from kv where key = ?", openKey(spaceId));
 }
 
 /**
@@ -64,15 +64,15 @@ export function closeCodeImport(app: App, spaceId: string) {
  * the references whose target changed are written, in short transactions with the lock free in between.
  */
 export async function resolveCodeRefs(app: App, spaceId: string): Promise<{ resolved: number; total: number }> {
-  const files = all<{ id: string; uri: string }>(app.db, "select id, uri from sources where space_id = ? and kind = 'code' and deleted_at is null", spaceId);
+  const files = await all<{ id: string; uri: string }>(app.db, "select id, uri from sources where space_id = ? and kind = 'code' and deleted_at is null", spaceId);
   const byUri = new Map(files.map((f) => [f.uri, f.id]));
   const uriOf = new Map(files.map((f) => [f.id, f.uri]));
   const syms = new Map<string, Map<string, string>>(); // source → qname → kind
-  for (const s of all<{ source_id: string; qname: string; kind: string }>(app.db, "select source_id, qname, kind from symbols where space_id = ?", spaceId)) {
+  for (const s of await all<{ source_id: string; qname: string; kind: string }>(app.db, "select source_id, qname, kind from symbols where space_id = ?", spaceId)) {
     if (!syms.has(s.source_id)) syms.set(s.source_id, new Map());
     syms.get(s.source_id)!.set(s.qname, s.kind);
   }
-  const refs = all<RefRow>(app.db, "select rowid, source_id, from_qname, to_name, kind, qualifier, bindings, to_source_id, to_qname from code_refs where space_id = ?", spaceId);
+  const refs = await all<RefRow>(app.db, "select rowid, source_id, from_qname, to_name, kind, qualifier, bindings, to_source_id, to_qname from code_refs where space_id = ?", spaceId);
   const bySource = new Map<string, RefRow[]>();
   for (const r of refs) {
     if (!bySource.has(r.source_id)) bySource.set(r.source_id, []);
@@ -186,7 +186,7 @@ export async function resolveCodeRefs(app: App, spaceId: string): Promise<{ reso
     return null;
   };
 
-  const pkg = packageResolver(files, syms, bySource, parse, (id) => sourceText(app, id));
+  const pkg = await packageResolver(files, syms, bySource, parse, (id) => sourceText(app, id));
   const byName = nameResolver(files, syms, bySource, parse);
 
   const updates: [string | null, string | null, number, string][] = [];
@@ -232,14 +232,14 @@ export async function resolveCodeRefs(app: App, spaceId: string): Promise<{ reso
   }
   for (let i = 0; i < updates.length;) {
     if (i) await new Promise(r => setTimeout(r, YIELD_MS));
-    tx(app.db, () => {
+    await tx(app.db, async () => {
       // Between two transactions a row may have gone and its number been given to another file's.
       const st = stmt(app.db, "update code_refs set to_source_id = ?, to_qname = ? where rowid = ? and source_id = ?");
       const start = performance.now();
-      do st.run(...updates[i++]); while (i < updates.length && (i % 100 || performance.now() - start < WRITE_MS));
+      do await st.run(...updates[i++]); while (i < updates.length && (i % 100 || performance.now() - start < WRITE_MS));
     });
   }
-  closeCodeImport(app, spaceId);
+  await closeCodeImport(app, spaceId);
   return { resolved, total };
 }
 
@@ -250,19 +250,19 @@ export async function resolveCodeRefs(app: App, spaceId: string): Promise<{ reso
  * explicitly imported module or type, then the same package (directory) — for
  * Swift the whole module (all Swift files of the space).
  */
-function packageResolver(
+async function packageResolver(
   files: { id: string; uri: string }[],
   syms: Map<string, Map<string, string>>,
   bySource: Map<string, RefRow[]>,
   parse: (r: RefRow) => ImportBinding[],
-  readText: (id: string) => string,
+  readText: (id: string) => string | Promise<string>,
 ) {
   const uriOf = new Map(files.map((f) => [f.id, f.uri]));
   // Rust workspace crates: `use other_crate::x` → <crate dir>/src/lib.rs (name from Cargo.toml).
   const crates = new Map<string, string>();
   for (const f of files) {
     if (posix.basename(f.uri) !== "Cargo.toml") continue;
-    const m = /\[package\][^[]*?\bname\s*=\s*"([^"]+)"/.exec(readText(f.id));
+    const m = /\[package\][^[]*?\bname\s*=\s*"([^"]+)"/.exec(await readText(f.id));
     if (m) crates.set(m[1].replace(/-/g, "_"), posix.join(posix.dirname(f.uri), "src"));
   }
   const byDir = new Map<string, string[]>(); // `${lang}|${dir}` → files
@@ -619,20 +619,20 @@ export type SymbolRelations = {
 };
 
 /** Resolved callers and all callees of one symbol, for the source viewer. */
-export function symbolRelations(app: App, sourceId: string, qname: string): SymbolRelations {
-  const callers = all<{ sourceId: string; uri: string; fromQname: string; line: number }>(
+export async function symbolRelations(app: App, sourceId: string, qname: string): Promise<SymbolRelations> {
+  const callers = await all<{ sourceId: string; uri: string; fromQname: string; line: number }>(
     app.db,
     `select r.source_id as sourceId, s.uri, r.from_qname as fromQname, r.line from code_refs r join sources s on s.id = r.source_id
      where r.to_source_id = ? and r.to_qname = ? and r.kind = 'call' and s.deleted_at is null order by s.uri, r.line limit 200`,
     sourceId,
     qname,
   );
-  const callees = all<{ sourceId: string | null; uri: string | null; qname: string | null; name: string; qualifier: string | null; line: number }>(
+  const callees = (await all<{ sourceId: string | null; uri: string | null; qname: string | null; name: string; qualifier: string | null; line: number }>(
     app.db,
     `select r.to_source_id as sourceId, t.uri, r.to_qname as qname, r.to_name as name, r.qualifier, r.line from code_refs r left join sources t on t.id = r.to_source_id
      where r.source_id = ? and r.from_qname = ? and r.kind = 'call' order by (r.to_qname is null), r.line`,
     sourceId,
     qname,
-  ).map((c) => ({ sourceId: c.sourceId, uri: c.uri, qname: c.qname, name: c.qualifier ? `${c.qualifier}.${c.name}` : c.name, line: c.line }));
+  )).map((c) => ({ sourceId: c.sourceId, uri: c.uri, qname: c.qname, name: c.qualifier ? `${c.qualifier}.${c.name}` : c.name, line: c.line }));
   return { callers, callees };
 }

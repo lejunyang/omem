@@ -6,7 +6,7 @@ export const data: Partial<ModuleManifest> = {
     run(app) {
       return import("../learning-digest.ts").then(m => m.learningDigestDue(app)).catch(async e => {
         const { recordIncident } = await import("../../../kernel/base/diagnostics/incidents.ts");
-        recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) });
+        await recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) });
         console.warn(`[omem] 学到了什么的通知失败：${(e as Error).message}`);
       });
     },

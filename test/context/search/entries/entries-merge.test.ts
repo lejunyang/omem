@@ -15,14 +15,14 @@ import { entriesFixture, find, done, type App } from "./entries-fixture.ts";
 const apps: App[] = [];
 afterEach(() => { apps.splice(0).forEach(done); resetEmbedder(); });
 afterEach(() => new Promise<void>(r => setImmediate(r)));
-const setup = () => { const f = entriesFixture(); apps.push(f.app); return f; };
+const setup = async () => { const f = await entriesFixture(); apps.push(f.app); return f; };
 
 it("full text and vectors finding the same chunk of an entry count it once", async () => {
-  const { app, original, sibling, share } = setup();
+  const { app, original, sibling, share } = await setup();
   app.config.embeddings.provider = "local";
   setEmbedderForTests(fakeEmbedder());
   while (await embedPending(app) > 0) { /* embed every chunk */ }
-  const entry = share();
+  const entry = await share();
   const hits = await find(app, "lin");
   const ofEntry = hits.filter(h => h.sourceId === entry.id);
   expect(ofEntry.length).toBeGreaterThan(0);
@@ -33,8 +33,8 @@ it("full text and vectors finding the same chunk of an entry count it once", asy
 });
 
 it("several entries of one original, and the original readable itself, show each chunk once", async () => {
-  const { app, own, original, share } = setup();
-  const first = share("shop"), second = share("shop-ops");
+  const { app, own, original, share } = await setup();
+  const first = await share("shop"), second = await share("shop-ops");
   const both = await find(app, "lin", { spaces: ["shop", "shop-ops"] });
   const shown = both.filter(h => h.sourceId === first.id || h.sourceId === second.id);
   // The first by target space and id.
@@ -57,9 +57,9 @@ it("several entries of one original, and the original readable itself, show each
 });
 
 it("identical copies folded together name the entry, never the original", async () => {
-  const { app, original, share } = setup();
-  const entry = share();
-  const twin = upsertSource(app, { spaceId: "shop", kind: "note", uri: "shop/refund-copy.md", title: "退款流程（副本）",
+  const { app, original, share } = await setup();
+  const entry = await share();
+  const twin = await upsertSource(app, { spaceId: "shop", kind: "note", uri: "shop/refund-copy.md", title: "退款流程（副本）",
     text: "# 退款流程\n先核对订单状态\n退款审核通过后提交退款单\n## 备注\n大额退款要二次确认" });
   const hits = await find(app, "lin");
   const folded = hits.flatMap(h => [...(h.sameAs ?? []), ...(h.elsewhere ?? [])]);
@@ -70,13 +70,13 @@ it("identical copies folded together name the entry, never the original", async 
 });
 
 it("a shared chat and the reader's own capture of it fold into one hit, the other named on it without the original", async () => {
-  const { app, own, share } = setup();
+  const { app, own, share } = await setup();
   const chat = "[10:00] 小王: 退款审核今天谁值班\n[10:01] 小林: 我来";
-  const wangCopy = upsertSource(app, { spaceId: own, kind: "chat", uri: "lark:oc_shopgroup", title: "示例商城群", text: chat });
+  const wangCopy = await upsertSource(app, { spaceId: own, kind: "chat", uri: "lark:oc_shopgroup", title: "示例商城群", text: chat });
   // 小林's capture went on a little longer: another text, the same chat.
   const linOwn = personalSpaceId("lin");
-  const linCopy = upsertSource(app, { spaceId: linOwn, kind: "chat", uri: "lark:oc_shopgroup", title: "示例商城群", text: `${chat}\n[10:05] 小陈: 好的` });
-  const entry = share("shop", wangCopy.id);
+  const linCopy = await upsertSource(app, { spaceId: linOwn, kind: "chat", uri: "lark:oc_shopgroup", title: "示例商城群", text: `${chat}\n[10:05] 小陈: 好的` });
+  const entry = await share("shop", wangCopy.id);
   const hits = await find(app, "lin", { spaces: [linOwn, "shop"] });
   const ofChat = hits.filter(h => h.sourceId === entry.id || h.sourceId === linCopy.id);
   expect(ofChat).toHaveLength(1);
@@ -86,9 +86,9 @@ it("a shared chat and the reader's own capture of it fold into one hit, the othe
 });
 
 it("with entries off the results are what search returned before, hit for hit", async () => {
-  const { app, own, team, share } = setup();
-  share();
-  const base = { userId: "lin", spaces: ["shop"], types: ["chunk" as const], record: false, visible: hitFilter(app, "lin") };
+  const { app, own, team, share } = await setup();
+  await share();
+  const base = { userId: "lin", spaces: ["shop"], types: ["chunk" as const], record: false, visible: await hitFilter(app, "lin") };
   const before = await search(app, "退款审核", base);
   expect(before.map(h => h.sourceId)).toEqual([team.id]);
   expect(await search(app, "退款审核", { ...base, entries: false })).toEqual(before);

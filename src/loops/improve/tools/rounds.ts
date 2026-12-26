@@ -32,14 +32,14 @@ export function registerImprovementTools() {
     name: "improve_status",
     description: "读取一个改进目标或编码交办最新的改进目标、固定度量、最佳数字、预算、停止原因和全部轮次。",
     schema: z.object({ goal: z.string().optional(), run_id: z.string().optional() }).refine((a) => !!a.goal !== !!a.run_id, "goal 或 run_id 二选一"),
-    handler: (ctx, a) => {
-      const goal = a.goal ? improveGoal(ctx.app, a.goal) : (() => {
-        const delegation = improveDelegation(ctx, a.run_id!, false);
-        return improvementOf(ctx.app, delegation.root)?.goal;
+    handler: async (ctx, a) => {
+      const goal = a.goal ? await improveGoal(ctx.app, a.goal) : await (async () => {
+        const delegation = await improveDelegation(ctx, a.run_id!, false);
+        return (await improvementOf(ctx.app, delegation.root))?.goal;
       })();
       if (!goal) return "这次交办没有改进目标。";
-      improveDelegation(ctx, goal.run_id, false);
-      return improveText(goal, improveRounds(ctx.app, goal.id));
+      await improveDelegation(ctx, goal.run_id, false);
+      return improveText(goal, await improveRounds(ctx.app, goal.id));
     },
   });
 }

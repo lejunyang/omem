@@ -1,3 +1,4 @@
+import { dbTurn } from "../../../core/db.ts";
 import { spawn } from "node:child_process";
 import { statSync } from "node:fs";
 import { isAbsolute, join, posix } from "node:path";
@@ -40,7 +41,7 @@ export async function runProtectedCommand(ctx: ToolContext, a: Args) {
   if (!ctx.token || !ctx.runId || ctx.actor !== "agent") return "只有 omem 的运行能用这个工具。";
   const command = a.command.trim();
   if (/[\\/]/.test(command)) return "command 只写程序名（不带路径）。";
-  const guestSpec = ctx.role === "guest" && operationWho(ctx).guestSpec;
+  const guestSpec = ctx.role === "guest" && (await operationWho(ctx)).guestSpec;
   if (!protectedCall(ctx, command, a.args)) {
     if (guestSpec) return (await commandGate(app, ctx, { command, args: a.args, cwd: a.cwd ?? "" })).message!;
     const known = protectedCommandLabels(app.config.security.protectedCommands);
@@ -49,7 +50,7 @@ export async function runProtectedCommand(ctx: ToolContext, a: Args) {
   const sandboxed = !!ctx.commandSandbox;
   const gateDir = commandGateDir(app, sandboxed);
   if (!gateDir) return "这台机器上没有准备好命令入口，执行不了。";
-  const space = getSpace(app, ctx.spaceId);
+  const space = await getSpace(app, ctx.spaceId);
   const work = ctx.commandSandbox?.workspace, privateTmp = work?.privateTmp;
   // In a sandboxed run /tmp is its private folder (which also shows up at its own path, sandbox.ts privateTmpAlias),
   // except for the run's own workspace folders mounted there.
@@ -100,7 +101,7 @@ export async function runProtectedCommand(ctx: ToolContext, a: Args) {
       off();
       resolve({ code, signal, stdout, stderr, cutOut, cutErr, timedOut, ended, error });
     });
-    child.once("spawn", () => noteOperationFactHit(app, ctx.runId, operation));
+    child.once("spawn", () => dbTurn(() => noteOperationFactHit(app, ctx.runId, operation)));
     child.stdin.on("error", () => {});
     child.stdin.end(a.stdin ?? "");
   });

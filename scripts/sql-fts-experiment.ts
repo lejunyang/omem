@@ -9,15 +9,15 @@ const pgTools=findPostgres();
 if(!pgTools) { console.error('没找到 PostgreSQL；跳过'); process.exit(78); }
 const db=openSqliteFile(':memory:');
 try{
- exec(db,"create virtual table docs using fts5(title,body)");
- for(const d of docs)run(db,'insert into docs(rowid,title,body) values(?,?,?)',d.id,indexText(d.title),indexText(d.body));
+ await exec(db,"create virtual table docs using fts5(title,body)");
+ for(const d of docs)await run(db,'insert into docs(rowid,title,body) values(?,?,?)',d.id,indexText(d.title),indexText(d.body));
  await withPostgres(pgTools,async pg=>{
   await pg.psql("create table docs(id bigint primary key,title tsvector,body tsvector)",true);
   await pg.psql(docs.map(d=>"insert into docs values("+d.id+",to_tsvector('simple',"+pgLiteral(indexText(d.title))+"),to_tsvector('simple',"+pgLiteral(indexText(d.body))+"));").join('\n'),true);
   const results=[];
   for(const q of queries){
    const query=matchQuery(q);const chosen=query?.match(/"([^"]+)"/g)?.map(t=>t.slice(1,-1))??[];
-   const sq=all<{rowid:number}>(db,'select rowid from docs where docs match ? order by bm25(docs,4,1),rowid limit 10',query).map(r=>r.rowid);
+   const sq=(await all<{rowid:number}>(db,'select rowid from docs where docs match ? order by bm25(docs,4,1),rowid limit 10',query)).map(r=>r.rowid);
    // Production matchQuery uses exact OR terms; no prefix in this experiment.
    const tsq=chosen.map(t=>"'"+t.replaceAll("'","''")+"'").join(' | ');
    const out=await pg.psql("select id from docs where (title || body) @@ to_tsquery('simple',"+pgLiteral(tsq)+") order by ts_rank('{0.25,0.25,0.25,1}'::real[],setweight(title,'A') || setweight(body,'D'),to_tsquery('simple',"+pgLiteral(tsq)+")) desc,id limit 10",true);

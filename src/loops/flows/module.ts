@@ -1,4 +1,5 @@
 // N13: stage execution belongs to flows; generic item follow-up and takeover do not.
+import { dbTurn } from "../../core/db.ts";
 import type { ModuleManifest } from "../../kernel/modules/manifest.ts";
 import { cap, STAGE_HOLDER, type RouteRule } from "../../kernel/identity/routes/rule.ts";
 import { consumers } from "./context/consumers.ts";
@@ -91,7 +92,7 @@ export const flowsModule: ModuleManifest = {
       if (!(await import("../../kernel/modules/context-state.ts")).consumerActive("flows.engine")) return;
       await (await import("./plugins/objects.ts")).pollObjects(app).catch(e => console.warn("[omem] 读取外部对象失败", e));
       // 替人建的单子：有了分支的、上次断在半路的，接着建。
-      (await import("./requests/tickets.ts")).sweepTickets(app);
+      await (await import("./requests/tickets.ts")).sweepTickets(app);
       // 单子变了、绑了新群的，机器人当轮去看要不要进。
       await (await import("../../context/items/tracking/groups/join.ts")).joinRound(app).catch(e => console.warn("[omem] 需求群没有看完", e));
       // 外部单子上写着的先后、计划的日期、里程碑到了没有：提醒的事实里带着在等哪一件，所以在它前面。
@@ -99,7 +100,7 @@ export const flowsModule: ModuleManifest = {
       // 每天一遍：最近几件连着把同一处步骤改成一样的，提议模板也这样改。
       await import("./team/template-proposal.ts").then(m => m.reviewTemplates(app)).catch(e => console.warn("[omem] 流程没有复盘完", e));
       // 刚读到的加上过去的时间，各件需求现在有哪些提醒；一句话的标准要问模型，不等它。
-      void import("../../context/items/tracking/signals/round.ts").then(m => m.signalRound(app)).catch(e => console.warn("[omem] 需求的提醒没有算完", e));
+      void import("../../context/items/tracking/signals/round.ts").then(m => dbTurn(() => m.signalRound(app))).catch(e => console.warn("[omem] 需求的提醒没有算完", e));
     },
   }],
   askHandlers: ["flow-stage", "flow-auto-start", "flow-plugin-gate", "flow-save", "flow-reconcile-step", "request-accept", "request-ticket", "request-flow", "request-tell", "request-finish"],

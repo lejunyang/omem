@@ -75,32 +75,32 @@ afterEach(async () => {
 });
 
 /** 项目 A mounts one team skill, the owner and 小王 have skills of their own, 小林 manages 项目 A. */
-function fixture(app: App) {
-  createUser(app, { id: "editor", name: "小王", role: "member" });
-  createUser(app, { id: "lead", name: "小林", role: "member" });
-  createSpace(app, { id: "shop", name: "项目 A" });
-  addMember(app, "shop", "editor", "editor");
-  addMember(app, "shop", "lead", "manager");
-  setAssist(app, { defaults: { skills: true } });
-  saveSkill(app, { name: "delivery-check", description: "核对项目 A 的配送验收", body: "逐项核对。" }, "user");
-  saveSkill(app, { name: "release-notes", description: "整理项目 A 的发布说明", body: "先列变更。" }, "user");
-  updateSpace(app, "shop", { settings: { skills: ["release-notes"] } });
+async function fixture(app: App) {
+  await createUser(app, { id: "editor", name: "小王", role: "member" });
+  await createUser(app, { id: "lead", name: "小林", role: "member" });
+  await createSpace(app, { id: "shop", name: "项目 A" });
+  await addMember(app, "shop", "editor", "editor");
+  await addMember(app, "shop", "lead", "manager");
+  await setAssist(app, { defaults: { skills: true } });
+  await saveSkill(app, { name: "delivery-check", description: "核对项目 A 的配送验收", body: "逐项核对。" }, "user");
+  await saveSkill(app, { name: "release-notes", description: "整理项目 A 的发布说明", body: "先列变更。" }, "user");
+  await updateSpace(app, "shop", { settings: { skills: ["release-notes"] } });
   savePersonalSkill(app, "owner", { name: "my-weekly", description: "本人整理周报的做法", body: "先分项目。" }, "user");
   savePersonalSkill(app, "editor", { name: "weekly", description: "整理周报", body: "先列进度。" }, "user");
   savePersonalSkill(app, "editor", { name: "handover", description: "交接清单", body: "列出未完成的事。" }, "user");
-  for (let i = 0; i < 5; i++) notePersonalSkillRead(app, "editor", "weekly", `run-${i}`);
+  for (let i = 0; i < 5; i++) await notePersonalSkillRead(app, "editor", "weekly", `run-${i}`);
 }
 
-function assistant(app: App) {
+async function assistant(app: App) {
   app.baseUrl ||= "http://127.0.0.1:1";
   return prepareRun(app, { actor: { role: "assistant" }, spaceId: "shop", runId: null, userId: "owner" });
 }
 
 it("全开时技能的接口规则、角色、运行种类、工具和消费者与搬进模块前一致", async () => {
-  const app = testApp();
+  const app = await testApp();
   const http = await server(app);
   try {
-    fixture(app);
+    await fixture(app);
     expect(skillsModule.adopts).toEqual({ roles: ["skill-organizer"], runKinds: ["skill-organize"] });
     expect(skillsModule.routes!.rules).toEqual(rules);
     expect(skillsModule.routes!.legacy!.sort()).toEqual(Object.keys(rules).filter(k => !k.split(" ")[1].startsWith("/api/skills/")).sort());
@@ -119,22 +119,22 @@ it("全开时技能的接口规则、角色、运行种类、工具和消费者�
     expect(contextConsumers().filter(c => c.owner === "skills").map(c => c.consumer.id)).toEqual(consumers);
     expect(extensions("personalSkillLines")).toHaveLength(1);
 
-    const prepared = assistant(app);
+    const prepared = await assistant(app);
     for (const name of ["list_skills", "read_skill"]) expect(prepared.tools.has(name)).toBe(true);
     for (const text of [...headings, ...names]) expect(prepared.system).toContain(text);
   } finally { await http.close(); app.db.close(); }
 }, 120000);
 
 it("关闭撤下技能的工具、注入、接口、整理和晋升提示，接管设置、还原和分享审批照常；再开恢复，技能文件不变", async () => {
-  const home = testHome();
-  let app = testApp(home);
-  fixture(app);
+  const home = await testHome();
+  let app = await testApp(home);
+  await fixture(app);
   const snapshot = () => files.map(f => readFileSync(join(app.libraryDir, f), "utf8"));
   const before = snapshot();
   // Never the agents' real folders: the sweep and the status are stand-ins.
   const tick = vi.spyOn(agentSkills, "tickAgentSkills").mockResolvedValue(null);
-  vi.spyOn(agentSkills, "takeOverStatus").mockReturnValue({ takeOver: true } as unknown as ReturnType<typeof agentSkills.takeOverStatus>);
-  const queued = createRun(app, { kind: "skill-organize", userId: "owner", spaceId: "personal", title: "整理技能分组" });
+  vi.spyOn(agentSkills, "takeOverStatus").mockReturnValue({ takeOver: true } as unknown as Awaited<ReturnType<typeof agentSkills.takeOverStatus>>);
+  const queued = await createRun(app, { kind: "skill-organize", userId: "owner", spaceId: "personal", title: "整理技能分组" });
   app.db.close();
 
   writeHomeConfig(home, closed);
@@ -156,9 +156,9 @@ it("关闭撤下技能的工具、注入、接口、整理和晋升提示，接�
   for (const config of [closed, {}]) {
     const off = config === closed;
     writeHomeConfig(home, config);
-    app = testApp(home);
+    app = await testApp(home);
     // The settings file was written anew: members may have skills of their own again.
-    setAssist(app, { defaults: { skills: true } });
+    await setAssist(app, { defaults: { skills: true } });
     const http = await server(app);
     try {
       // Registrations.
@@ -176,7 +176,7 @@ it("关闭撤下技能的工具、注入、接口、整理和晋升提示，接�
       if (off) expect((await callTool(agent(app), "list_skills", {})).isError).toBe(true);
 
       // The assistant and its role text start as before; the skill sections are left out.
-      const prepared = assistant(app);
+      const prepared = await assistant(app);
       expect(prepared.system).toContain("# 角色：");
       for (const name of ["list_skills", "read_skill"]) expect(prepared.tools.has(name)).toBe(!off);
       for (const name of profileTools.filter(t => loadRole("assistant", app).tools.includes(t))) expect(prepared.tools.has(name), name).toBe(true);
@@ -206,7 +206,7 @@ it("关闭撤下技能的工具、注入、接口、整理和晋升提示，接�
       // Promotion hints: none while off, sent once back on.
       const sent = await promoteTick(app);
       expect(sent.map(h => h.kind === "alike" ? "" : h.name)).toEqual(off ? [] : expect.arrayContaining(["weekly"]));
-      expect(!!one(app.db, "select 1 from kv where key = ?", "personal-skill-asked:editor/weekly")).toBe(!off);
+      expect(!!await one(app.db, "select 1 from kv where key = ?", "personal-skill-asked:editor/weekly")).toBe(!off);
 
       if (off) {
         // The command line refuses taking skills in; putting the agents' folders back is not the module's.
@@ -218,25 +218,25 @@ it("关闭撤下技能的工具、注入、接口、整理和晋升提示，接�
         expect(restored.status).toBe(1);
         expect(restored.stderr).toContain("没有可还原的备份");
         // Sharing one's own skill and deciding it go on: only the manager of 项目 A decides.
-        const offered = await http.inject({ method: "POST", url: "/api/my/skills/handover/share", headers: { authorization: `Bearer ${createApiToken(app, "editor")}` }, payload: { to: "shop", body: "列出未完成的事和负责人。" } });
+        const offered = await http.inject({ method: "POST", url: "/api/my/skills/handover/share", headers: { authorization: `Bearer ${await createApiToken(app, "editor")}` }, payload: { to: "shop", body: "列出未完成的事和负责人。" } });
         expect(offered.statusCode, offered.body).toBe(200);
-        const card = listAsks(app, { userId: "lead", status: "pending" }).find(a => a.handler === "skill-share")!;
+        const card = (await listAsks(app, { userId: "lead", status: "pending" })).find(a => a.handler === "skill-share")!;
         expect(card).toMatchObject({ answerers: ["lead"] });
         await expect(answerAsk(app, card.id, { by: "editor", choice: 0 })).rejects.toMatchObject({ status: 403 });
         await answerAsk(app, card.id, { by: "lead", choice: 0 });
-        expect(one(app.db, "select status, resolved_by from profile_proposals where id = ?", offered.json().id)).toEqual({ status: "applied", resolved_by: "lead" });
+        expect(await one(app.db, "select status, resolved_by from profile_proposals where id = ?", offered.json().id)).toEqual({ status: "applied", resolved_by: "lead" });
         expect(findSkill(app, "handover")?.body).toContain("负责人");
         expect(findPersonalSkill(app, "editor", "handover")).toBeNull();
-        expect(spaceSkillNames(getSpace(app, "shop").settings)).toContain("handover");
+        expect(spaceSkillNames((await getSpace(app, "shop")).settings)).toContain("handover");
       }
       expect(snapshot()).toEqual(before);
-      expect(all(app.db, "select status, error from runs where id = ?", queued.id)).toEqual([{ status: "cancelled", error: "模块 skills 已关闭" }]);
+      expect(await all(app.db, "select status, error from runs where id = ?", queued.id)).toEqual([{ status: "cancelled", error: "模块 skills 已关闭" }]);
     } finally { await http.close(); app.db.close(); }
   }
 }, 180000);
 
 it("每分钟的收取只在后台服务里起：接管开着时收取，停掉后不再排", async () => {
-  const app = testApp();
+  const app = await testApp();
   const tick = vi.spyOn(agentSkills, "tickAgentSkills").mockResolvedValue(null);
   const organize = vi.spyOn(agentSkills, "scheduleSkillOrganize").mockResolvedValue(null);
   vi.useFakeTimers();
@@ -262,18 +262,18 @@ it("每分钟的收取只在后台服务里起：接管开着时收取，停掉�
 });
 
 it("关着时核心里对技能的直接调用停下，再开照常：播种、技能提议、复盘改技能、对话命令、账号目录的入口", async () => {
-  const home = testHome();
-  let app = testApp(home);
+  const home = await testHome();
+  let app = await testApp(home);
   const account = mkdtempSync(join(tmpdir(), "omem-account-"));
   mkdirSync(join(account, ".claude"));
-  saveSkill(app, { name: "handover-check", description: "交接前核对", body: "列出未完成的事。", status: "draft" }, "user");
-  const proposal = createProposal(app, { target: "researcher", kind: "skill", title: "加一个核对来源的做法", reason: "复盘里两次漏了来源",
+  await saveSkill(app, { name: "handover-check", description: "交接前核对", body: "列出未完成的事。", status: "draft" }, "user");
+  const proposal = await createProposal(app, { target: "researcher", kind: "skill", title: "加一个核对来源的做法", reason: "复盘里两次漏了来源",
     content: { name: "source-check", description: "核对来源的做法", body: "每条结论配一个来源。" }, runId: null });
   app.db.close();
   for (const config of [closed, {}]) {
     const off = config === closed;
     writeHomeConfig(home, config);
-    app = testApp(home);
+    app = await testApp(home);
     try {
       // The built-in skills: not seeded while off; the first start with the module on catches up.
       const seeded = seedBuiltinSkills(app, fileURLToPath(new URL("../../../", import.meta.url)));
@@ -281,20 +281,20 @@ it("关着时核心里对技能的直接调用停下，再开照常：播种、�
       expect(existsSync(join(app.libraryDir, "_skills", "research", "SKILL.md"))).toBe(!off);
 
       // A skill proposal waits while off (not adopted, not half adopted); adopted once on.
-      if (off) expect(() => applyProposal(app, proposal, "owner")).toThrow(/技能模块已关闭/);
-      else applyProposal(app, proposal, "owner");
-      expect(one(app.db, "select status from profile_proposals where id = ?", proposal)).toEqual({ status: off ? "pending" : "applied" });
+      if (off) await expect(() => applyProposal(app, proposal, "owner")).rejects.toThrow(/技能模块已关闭/);
+      else await applyProposal(app, proposal, "owner");
+      expect(await one(app.db, "select status from profile_proposals where id = ?", proposal)).toEqual({ status: off ? "pending" : "applied" });
       expect(!!findSkill(app, "source-check")).toBe(!off);
       expect(loadRole("researcher", app).skills.includes("source-check")).toBe(!off);
       // A review's skill change in use at once: refused while off.
       const review = () => applyReviewSkill({ app, runId: null, actor: "agent" }, { target: "researcher", title: "补一条复盘的做法", reason: "复盘",
         content: { name: "review-way", description: "复盘提的做法", body: "先看失败的轮次。" } });
       if (off) expect(review).toThrow(/技能模块已关闭/);
-      else expect(review().name).toBe("review-way");
+      else expect((await review()).name).toBe("review-way");
       expect(!!findSkill(app, "review-way")).toBe(!off);
 
       // The chat commands that list and switch on skills.
-      const thread = createThread(app, { channel: "web", spaceId: "personal", userId: "owner" });
+      const thread = await createThread(app, { channel: "web", spaceId: "personal", userId: "owner" });
       const say = (text: string) => runCommand(app, thread, text, { userId: "owner", text });
       if (off) expect(await say("/skills")).toBe("技能模块已关闭。");
       else expect(await say("/skills")).toContain("handover-check（停用）");
@@ -323,10 +323,10 @@ it("关着时核心里对技能的直接调用停下，再开照常：播种、�
 it("网页旁的上下文：网站录下的技能只在技能模块开着时列出", async () => {
   // One app, the switch flipped in the process: the search process keeps the database open, and reopening it
   // right after closing can fail on Windows.
-  const app = testApp();
+  const app = await testApp();
   try {
-    saveSkill(app, { name: "refund-guide", description: "项目 A 的退款操作", body: "先查订单。" }, "user");
-    run(app.db, "insert into remote_recordings(id,kind,target,status,dir,skill,user_id,created_at) values(?,'browser',?,'done','recordings',?,?,?)",
+    await saveSkill(app, { name: "refund-guide", description: "项目 A 的退款操作", body: "先查订单。" }, "user");
+    await run(app.db, "insert into remote_recordings(id,kind,target,status,dir,skill,user_id,created_at) values(?,'browser',?,'done','recordings',?,?,?)",
       "recording-1", "https://shop.example.com/refund", "refund-guide", "owner", "2026-11-29T00:00:00Z");
     for (const config of [closed, {}]) {
       syncModules(config);
@@ -338,27 +338,27 @@ it("网页旁的上下文：网站录下的技能只在技能模块开着时列�
 });
 
 describe("只读通路：技能模块关着时，角色或档案自己在 skills 里点名的技能", () => {
-  const roleRun = (app: App, actor: Parameters<typeof prepareRun>[1]["actor"]) => {
+  const roleRun = async (app: App, actor: Parameters<typeof prepareRun>[1]["actor"]) => {
     app.baseUrl ||= "http://127.0.0.1:1";
     return prepareRun(app, { actor, spaceId: "shop", runId: null, userId: "owner" });
   };
   const heading = "## 角色自带的技能";
 
   it("researcher 读得到 research，读不到别的技能；点名只看角色和档案自己的 skills，再开回到技能目录", async () => {
-    const home = testHome();
-    let app = testApp(home);
-    fixture(app);
-    saveSkill(app, { name: "research", description: "调研公开资料的做法", body: "先列要回答的问题，再逐条找来源。" }, "user");
-    saveSkill(app, { name: "wiki-writing", description: "写 Wiki 页面的做法", body: "先列读者的三条问法。" }, "user");
-    saveSkill(app, { name: "trial-way", description: "还在试的做法", body: "草稿里的步骤。", status: "draft" }, "user");
+    const home = await testHome();
+    let app = await testApp(home);
+    await fixture(app);
+    await saveSkill(app, { name: "research", description: "调研公开资料的做法", body: "先列要回答的问题，再逐条找来源。" }, "user");
+    await saveSkill(app, { name: "wiki-writing", description: "写 Wiki 页面的做法", body: "先列读者的三条问法。" }, "user");
+    await saveSkill(app, { name: "trial-way", description: "还在试的做法", body: "草稿里的步骤。", status: "draft" }, "user");
     saveAgentSpec(app, { name: "shop-checker", description: "核对项目 A 的交付", prompt: "按交付清单核对。", skills: ["delivery-check", "trial-way", "no-such-skill"] }, "user");
     app.db.close();
     for (const config of [closed, {}]) {
       const off = config === closed;
       writeHomeConfig(home, config);
-      app = testApp(home);
+      app = await testApp(home);
       try {
-        const researcher = roleRun(app, { role: "researcher" });
+        const researcher = await roleRun(app, { role: "researcher" });
         for (const name of ["list_skills", "read_skill"]) expect(researcher.tools.has(name), name).toBe(!off);
         // Its own skill: in full while off; with the module on it is in the directory, read with read_skill.
         expect(researcher.system.includes(heading)).toBe(off);
@@ -372,22 +372,22 @@ describe("只读通路：技能模块关着时，角色或档案自己在 skills
         if (off) expect((await callTool(agent(app), "read_skill", { name: "wiki-writing" })).isError).toBe(true);
 
         // A profile names its own: the ones in use (not a draft, not a skill that is not there).
-        const checker = roleRun(app, { spec: findAgentSpec(app, "shop-checker")! });
+        const checker = await roleRun(app, { spec: findAgentSpec(app, "shop-checker")! });
         expect(checker.system.includes("### delivery-check：核对项目 A 的配送验收\n\n逐项核对。")).toBe(off);
         for (const text of ["### trial-way", "草稿里的步骤。", "no-such-skill", "### research"]) expect(checker.system, text).not.toContain(text);
 
         // Named in the role's text but not in its `skills`: not its own (wiki-planner mentions wiki-writing).
-        const planner = roleRun(app, { role: "wiki-planner" });
+        const planner = await roleRun(app, { role: "wiki-planner" });
         expect(loadRole("wiki-planner", app).body).toContain("wiki-writing");
         expect(planner.system).not.toContain(heading);
         expect(planner.system).not.toContain("先列读者的三条问法。");
         // The main assistant names none.
-        expect(roleRun(app, { role: "assistant" }).system).not.toContain(heading);
+        expect((await roleRun(app, { role: "assistant" })).system).not.toContain(heading);
 
         if (off) {
           // The role's declaration decides, not its name: given wiki-writing instead, researcher has that one.
           updateRoleMeta(app, "researcher", m => ({ ...m, skills: ["wiki-writing"] }), "user");
-          const changed = roleRun(app, { role: "researcher" }).system;
+          const changed = (await roleRun(app, { role: "researcher" })).system;
           expect(changed).toContain("### wiki-writing：写 Wiki 页面的做法\n\n先列读者的三条问法。");
           expect(changed).not.toContain("先列要回答的问题");
           updateRoleMeta(app, "researcher", m => ({ ...m, skills: ["research"] }), "user");

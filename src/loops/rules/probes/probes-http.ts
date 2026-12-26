@@ -35,7 +35,7 @@ export function registerProbeRoutes(server: FastifyInstance, app: App, who: (req
   };
 
   server.get("/api/probes", async () =>
-    listProbes(app).map(({ code, ...p }) => ({ ...p, lines: code.split(/\r?\n/).length })),
+    (await listProbes(app)).map(({ code, ...p }) => ({ ...p, lines: code.split(/\r?\n/).length })),
   );
 
   server.get("/api/probes/:name", async (req) => {
@@ -52,14 +52,14 @@ export function registerProbeRoutes(server: FastifyInstance, app: App, who: (req
 
   server.delete("/api/probes/:name", async (req) => {
     owner(req);
-    deleteProbe(app, (req.params as { name: string }).name, who(req));
+    await deleteProbe(app, (req.params as { name: string }).name, who(req));
     return { ok: true };
   });
 
   // A saved probe on a sample event.
   server.post("/api/probes/:name/try", async (req) => {
     owner(req);
-    const p = requireProbe(app, (req.params as { name: string }).name);
+    const p = await requireProbe(app, (req.params as { name: string }).name);
     const { event, texts } = sampleEvent(parse(sampleSchema, req.body));
     return tryProbe(app, p, event, texts);
   });
@@ -81,7 +81,7 @@ export function registerProbeRoutes(server: FastifyInstance, app: App, who: (req
       { value: "dm", label: "私聊发给我" },
       { value: "ephemeral", label: "群里只有我看得到", note: "私聊、你不在群里或发不出时改私聊" },
     ],
-    probes: listProbes(app).map((p) => ({ name: p.name, description: p.description, match: p.match ?? null, direct: p.direct })),
+    probes: (await listProbes(app)).map((p) => ({ name: p.name, description: p.description, match: p.match ?? null, direct: p.direct })),
     budgetSec: 90,
     rulePerDay: app.config.firstLook.rulePerDay,
     probeTimeoutMax: PROBE_TIMEOUT_MAX,

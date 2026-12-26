@@ -11,9 +11,9 @@ import { startServer } from "../../../../src/app/http/server.ts";
 import { syncModules } from "../../../../src/kernel/modules/host.ts";
 import { testApp, testLarkConfig } from "../../../helpers.ts";
 
-let app: ReturnType<typeof testApp>;
+let app: Awaited<ReturnType<typeof testApp>>;
 let undo: (() => void)[];
-beforeEach(() => { app = testApp(); undo = []; setLarkBotClient("main", null); });
+beforeEach(async () => { app = await testApp(); undo = []; setLarkBotClient("main", null); });
 afterEach(() => {
   for (const remove of undo) remove();
   setLarkBotClient("main", null);
@@ -30,23 +30,23 @@ it.each([
   { name: "成员已绑定", connected: true, owner: false, chat: false, member: true, bound: true, outlet: true, registry: true },
   { name: "成员未绑定", connected: true, owner: false, chat: false, member: true, bound: false, outlet: false, registry: false },
 ])("compares the unchanged outlet and registry: $name", async row => {
-  const userId = row.member ? createUser(app, { id: "member-a", name: "小王" }).id : "owner";
+  const userId = row.member ? (await createUser(app, { id: "member-a", name: "小王" })).id : "owner";
   testLarkConfig(app).ownerOpenId = row.owner ? "ou_owner" : undefined;
-  if (row.chat) run(app.db, "insert into kv(key,value) values('lark_owner_chat','oc_private')");
-  if (row.bound) linkIdentity(app, userId, "lark", "ou_member");
+  if (row.chat) await run(app.db, "insert into kv(key,value) values('lark_owner_chat','oc_private')");
+  if (row.bound) await linkIdentity(app, userId, "lark", "ou_member");
   if (row.connected) {
     setLarkBotClient("main", {});
     undo.push(registerChannel(app, larkChannelInstance(app, "main")));
   }
   const outlets = await listOutlets(app, userId);
   expect(outlets.find(outlet => outlet.id === "lark")?.reachable.ok).toBe(row.outlet);
-  expect(!!reach(app, userId, "lark")).toBe(row.registry);
+  expect(!!await reach(app, userId, "lark")).toBe(row.registry);
 });
 
 it("keeps the Feishu row unreachable when reach falls back to another channel", async () => {
   undo.push(registerChannel(app, { id: "example", label: "示例渠道", provider: "example", maxLength: 2000, caps: {}, notice: false,
     direct: () => ({ channel: "example", chatId: "private", kind: "p2p" }), send: async () => null }));
-  expect(reach(app, "owner", "lark")?.channel).toBe("example");
+  expect((await reach(app, "owner", "lark"))?.channel).toBe("example");
   expect((await listOutlets(app, "owner")).find(outlet => outlet.id === "lark")?.reachable.ok).toBe(false);
 });
 
@@ -56,7 +56,7 @@ it("keeps the web notification pending when the Feishu module is disabled", asyn
   syncModules(app.config);
   const send = vi.fn();
   setLarkBotClient("main", { im: { message: { create: send } } });
-  run(app.db, "insert into kv(key,value) values('lark_owner_chat','oc_private')");
+  await run(app.db, "insert into kv(key,value) values('lark_owner_chat','oc_private')");
   const server = await startServer(app, { port: 0, quiet: true });
   try {
     const response = await server.inject("/api/notify/outlets");
@@ -65,7 +65,7 @@ it("keeps the web notification pending when the Feishu module is disabled", asyn
       { id: "web", reachable: { ok: true } },
       { id: "lark", reachable: { ok: false } },
     ]);
-    const pending = notify(app, { userId: "owner", title: "项目 A 待处理", urgency: "later" });
+    const pending = await notify(app, { userId: "owner", title: "项目 A 待处理", urgency: "later" });
     const list = (await server.inject("/api/notifications")).json().notifications;
     const saved = list.find((n: { id: string }) => n.id === pending.id);
     expect(saved).toMatchObject({ held: 1, readAt: null, unread: true });

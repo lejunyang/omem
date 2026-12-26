@@ -45,14 +45,14 @@ export function canAddLogin(app: App, source: string) {
   return !!entry?.account.login && Object.values(entry.account.env).some(v => v.includes("{home}"));
 }
 
-function save(app: App, profiles: AgentProfile[]) {
+async function save(app: App, profiles: AgentProfile[]) {
   const next = configSchema.parse({ ...app.config, agents: { ...app.config.agents, profiles } });
-  saveConfig(next, app.home);
+  await saveConfig(next, app.home);
   Object.assign(app.config, next);
 }
 
 /** Another login of this backend: a new backend with its own folder, not logged in yet. */
-export function addLogin(app: App, source: string, actor: string) {
+export async function addLogin(app: App, source: string, actor: string) {
   if (!canAddLogin(app, source)) throw new HttpError(400, `${source} 不能再加账号：它的登录不放在可指定的目录里`);
   const entry = accountEntry(app, source)!;
   const all = allProfiles(app.config);
@@ -71,8 +71,8 @@ export function addLogin(app: App, source: string, actor: string) {
     id, name: `${entry.name} · 账号 ${n}`, transport, command, args, ...(model ? { model } : {}), ...(effort ? { effort } : {}), idleTimeoutMs,
     env: { ...basis.env, ...folderEnv(entry, dir) }, source: `${source}#${n}`, loginDir: dir,
   } as AgentProfile;
-  save(app, [...app.config.agents.profiles, profile]);
-  audit(app, actor, "agents.login.add", id, { source: profile.source });
+  await save(app, [...app.config.agents.profiles, profile]);
+  await audit(app, actor, "agents.login.add", id, { source: profile.source });
   return { id, source: profile.source, name: profile.name };
 }
 
@@ -97,10 +97,10 @@ export async function removeLogin(app: App, source: string, actor: string) {
       routing: { ...a.routing, candidates: a.routing.candidates.filter(c => keep(c.profile)) },
     },
   });
-  saveConfig(next, app.home);
+  await saveConfig(next, app.home);
   Object.assign(app.config, next);
   const dir = join(loginsRoot(app), p.id);
   if (p.loginDir === dir && existsSync(dir)) rmSync(dir, { recursive: true, force: true });
-  audit(app, actor, "agents.login.remove", p.id, { source });
+  await audit(app, actor, "agents.login.remove", p.id, { source });
   return { ok: true };
 }

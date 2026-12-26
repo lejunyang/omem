@@ -70,7 +70,7 @@ export type ProposalKind = {
    * reject and withdraw return nothing unless they have a domain step. Kinds writing files leave this
    * out and use the async methods: the record follows the write and is reconciled by hand on conflict.
    */
-  commit?(app: App, proposal: Proposal, caller: ProposalCaller, action: ProposalAction, note: string): ProposalEffect | void;
+  commit?(app: App, proposal: Proposal, caller: ProposalCaller, action: ProposalAction, note: string): ProposalEffect | void | Promise<ProposalEffect | void>;
   /**
    * Kernel-table kinds whose records describe something with read limits of its own (a restricted
    * material): whether each record may be shown to this person. Asked about everyone but the proposer
@@ -78,7 +78,7 @@ export type ProposalKind = {
    * false hides the record (left out of lists, "not found" in detail). Synchronous and local: no external
    * requests. Absent: the generic rule alone.
    */
-  visibleTo?(app: App, userId: string, proposals: Proposal[]): boolean[];
+  visibleTo?(app: App, userId: string, proposals: Proposal[]): boolean[] | Promise<boolean[]>;
   /**
    * With `visibleTo`: the same rule as an SQL condition on the record's `proposals` row (alias `p`), with
    * bound parameters, so lists leave hidden records out before the LIMIT instead of reading past them.
@@ -86,7 +86,7 @@ export type ProposalKind = {
    * (never to the proposer's or decider's), and `visibleTo` still checks every record it lets through.
    * Local reads only.
    */
-  visibleWhere?(app: App, userId: string): { sql: string; params: SqlValue[] };
+  visibleWhere?(app: App, userId: string): { sql: string; params: SqlValue[] } | Promise<{ sql: string; params: SqlValue[] }>;
   /** Waits on the 提议 page and in 待处理 without telling its deciders: what the assistant learned by itself is not worth a message each. */
   quiet?: true;
   /** Whoever says no writes why, whoever says yes may add a word: the person who proposed it is told. */
@@ -103,7 +103,7 @@ export type ProposalKind = {
   create?(app: App, input: unknown, caller: ProposalCaller): Promise<Proposal>;
   list(app: App, query: ProposalQuery, caller: ProposalCaller): Promise<ProposalPage>;
   read(app: App, id: string, caller: ProposalCaller): Promise<ProposalDetail>;
-  decision(app: App, proposal: Proposal): Decision | null;
+  decision(app: App, proposal: Proposal): Decision | null | Promise<Decision | null>;
   validate(app: App, proposal: Proposal, caller: ProposalCaller): Promise<void>;
   preview(app: App, proposal: Proposal): Promise<ProposalDiff>;
   /**
@@ -111,7 +111,7 @@ export type ProposalKind = {
    * to adopt, which replaces the record's before the decision is taken. Throwing leaves the record as it was.
    * Absent: adopted as proposed or not at all.
    */
-  revise?(app: App, proposal: Proposal, change: unknown): Pick<Proposal, "title" | "change">;
+  revise?(app: App, proposal: Proposal, change: unknown): Pick<Proposal, "title" | "change"> | Promise<Pick<Proposal, "title" | "change">>;
   adopt?(app: App, proposal: Proposal, caller: ProposalCaller): Promise<Proposal>;
   reject?(app: App, proposal: Proposal, caller: ProposalCaller, note: string): Promise<Proposal>;
   withdraw?(app: App, proposal: Proposal, caller: ProposalCaller): Promise<Proposal>;

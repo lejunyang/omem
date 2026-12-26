@@ -13,9 +13,9 @@ export const daysUntil = (app: App, due: string, now: Date) => Math.round((Date.
 /** 两天之间隔几个工作日，后一天不晚于前一天时是 0。两头都写成 `YYYY-MM-DD`。 */
 export const workdaysBetween = (app: App, from: string, to: string) => workdaysSince(app, zoneMidnight(from, app.config.timezone), zoneMidnight(to, app.config.timezone));
 /** 往后数几个工作日是哪天。 */
-export function addWorkdays(app: App, day: string, n: number): string {
+export async function addWorkdays(app: App, day: string, n: number): Promise<string> {
   const shift = (d: string, by: number) => new Date(Date.parse(d) + by * 86_400_000).toISOString().slice(0, 10);
   let at = day;
-  for (let left = n; left > 0;) { const next = shift(at, 1); left -= workdaysBetween(app, at, next); at = next; }
+  for (let left = n; left > 0;) { const next = shift(at, 1); left -= await workdaysBetween(app, at, next); at = next; }
   return at;
 }

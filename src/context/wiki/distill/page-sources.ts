@@ -1,3 +1,4 @@
+import { seqFlatMap, seqMap } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
 import { all, iterate, one, setKv, tx } from "../../../core/db.ts";
 import { HttpError, json } from "../../../core/util.ts";
@@ -42,21 +43,21 @@ export const sourceKey = (s: Pick<PageSource, "kind" | "origin">) => `${s.kind}/
 const percent = (n: number, of: number) => Math.round(1000 * n / of) / 10;
 
 /** 上次算出来的结果；还没算过时没有。 */
-export const pageSources = (app: App) => json<PageSources | null>(one<{ value: string }>(app.db, "select value from kv where key=?", KEY)?.value ?? null, null);
+export const pageSources = async (app: App) => json<PageSources | null>((await one<{ value: string }>(app.db, "select value from kv where key=?", KEY))?.value ?? null, null);
 const save = (app: App, state: PageSources) => setKv(app.db, KEY, JSON.stringify(state));
 
 /** 收紧了的来源，按建页的运行种类。只有推测来的会收紧。 */
-export const tightKinds = (app: App) => new Set((pageSources(app)?.sources ?? []).flatMap(s => s.tight ? [s.kind] : []));
+export const tightKinds = async (app: App) => new Set(((await pageSources(app))?.sources ?? []).flatMap(s => s.tight ? [s.kind] : []));
 
 type Written = { from: string; to: string; found: boolean; opened: boolean };
 
 /** 现存知识页按来源分组，和写成后 30 天内有没有被回答搜到、被打开。 */
-function writtenPages(app: App, at: number) {
+async function writtenPages(app: App, at: number) {
   const cutoff = new Date(at - PERIOD).toISOString();
   // 移动页面保留建页时间，按原路径找建页记录。同一毫秒写多次，只取第一笔。
   // 阅读和检索按现存路径和有效别名归属，已被其他页面占用的路径只算在现存页面上。
   type Row = { id: string; space_id: string; slug: string; kind: string; path: string; at: string; producer: string; origin: Origin; first_at: string | null; read_day: string | null };
-  const paths = all<Row>(app.db, `with paths as (
+  const paths = await all<Row>(app.db, `with paths as (
       select space_id, slug, slug as path from pages union all select space_id, slug, alias from page_aliases
     ), created as (
       select p.id, min(w.id) as write_id from pages p join paths x on x.space_id=p.space_id and x.slug=p.slug
@@ -91,7 +92,7 @@ function writtenPages(app: App, at: number) {
   const out = [...groups.values()].map(g => ({ ...g, matured: g.pages.filter(p => p.from <= cutoff).slice(0, RECENT_PAGES) }));
   const first = out.flatMap(g => g.matured.map(p => p.from)).sort()[0];
   if (!first) return out;
-  for (const log of iterate<{ at: string; results: string; opened: string }>(app.db,
+  for await (const log of iterate<{ at: string; results: string; opened: string }>(app.db,
     "select at,results,opened from search_log where purpose='answer' and at>=? and (results like '%page:%' or opened<>'[]')", first)) {
     const within = (ref: string) => { const page = byRef.get(ref); return page && log.at >= page.from && log.at < page.to ? page : null; };
     for (const { ref } of JSON.parse(log.results) as { ref: string }[]) { const page = within(ref); if (page) page.found = true; }
@@ -101,10 +102,10 @@ function writtenPages(app: App, at: number) {
 }
 
 /** 每天算一次，收紧或放开各来源的名额。 */
-export function reviewPageSources(app: App, at = Date.now()) {
+export async function reviewPageSources(app: App, at = Date.now()) {
   const day = new Date(at).toISOString();
-  const before = new Map((pageSources(app)?.sources ?? []).map(s => [sourceKey(s), s]));
-  const counted = writtenPages(app, at).map(({ kind, origin, pages, matured }) => {
+  const before = new Map(((await pageSources(app))?.sources ?? []).map(s => [sourceKey(s), s]));
+  const counted = (await writtenPages(app, at)).map(({ kind, origin, pages, matured }) => {
     // 页数还不够时说差几页；页数够了、只是没满 30 天时，说第 20 页还要几天。
     const twentieth = pages.at(-MIN_PAGES);
     const need = matured.length >= MIN_PAGES ? null : twentieth ? { days: Math.ceil((Date.parse(twentieth.to) - at) / DAY) } : { pages: MIN_PAGES - pages.length };
@@ -116,7 +117,7 @@ export function reviewPageSources(app: App, at = Date.now()) {
   const average = enough.length ? { found: mean("found"), opened: mean("opened") } : null;
   const compared = (s: typeof counted[number]) =>
     `满 30 天的最近 ${s.pages} 页里，被搜到 ${percent(s.found, s.pages)}%、被打开 ${percent(s.opened, s.pages)}%；全部来源平均是 ${percent(average!.found, 1)}%、${percent(average!.opened, 1)}%`;
-  const sources = counted.map((s): PageSource => {
+  const sources = await seqMap(counted, async (s): Promise<PageSource> => {
     const prev = before.get(sourceKey(s));
     const keep = prev?.keep ?? false, tight = prev?.tight ?? null;
     const still = { ...s, keep, tight, turning: null };
@@ -126,24 +127,24 @@ export function reviewPageSources(app: App, at = Date.now()) {
     const turning = prev?.turning ?? day;
     if (Math.round((at - Date.parse(turning)) / DAY) < HOLD_DAYS) return { ...still, turning };
     const why = `${compared(s)}，${low ? "两样都不到一半" : "回到了一半以上"}，已经连着 ${HOLD_DAYS} 天`;
-    audit(app, "omem", low ? "wiki.source.tighten" : "wiki.source.loosen", sourceKey(s), { why });
+    await audit(app, "omem", low ? "wiki.source.tighten" : "wiki.source.loosen", sourceKey(s), { why });
     return { ...still, tight: low ? { since: day, why } : null };
   });
   const state: PageSources = { at: day, average: average && { found: percent(average.found, 1), opened: percent(average.opened, 1) }, sources };
-  save(app, state);
+  await save(app, state);
   return state;
 }
 
 /** 本人对一个来源选“不要收紧”，或者改回去。已经收紧的立刻放开；改回去以后重新看满 HOLD_DAYS 天。 */
-export function keepPageSource(app: App, actor: string, key: string, keep: boolean) {
-  return tx(app.db, () => {
-    const state = pageSources(app);
+export async function keepPageSource(app: App, actor: string, key: string, keep: boolean) {
+  return tx(app.db, async () => {
+    const state = await pageSources(app);
     const source = state?.sources.find(s => sourceKey(s) === key);
     if (!state || !source) throw new HttpError(404, "没有这个来源");
     if (source.origin !== "guess") throw new HttpError(400, "有人问过的本来就不收紧");
-    if (keep && source.tight) audit(app, actor, "wiki.source.loosen", key, { why: "你选了不要收紧" });
+    if (keep && source.tight) await audit(app, actor, "wiki.source.loosen", key, { why: "你选了不要收紧" });
     Object.assign(source, { keep, turning: null, tight: keep ? null : source.tight });
-    save(app, state);
+    await save(app, state);
     return state;
   });
 }
@@ -152,22 +153,22 @@ export function keepPageSource(app: App, actor: string, key: string, keep: boole
  * 收紧了的来源提名的新页面：`last` 排在后面；`wait` 是它今天已经占满一半批数的，先不排。
  * 改已有页面的不受影响。本人让写的、上次缺材料现在补齐了的也不受影响：这两种等写时带着一句话（note），新提名没有。
  */
-export function slowNominations(app: App, rows: NominationRow[], at: number) {
-  const tight = tightKinds(app);
+export async function slowNominations(app: App, rows: NominationRow[], at: number) {
+  const tight = await tightKinds(app);
   const last = new Set<string>(), wait = new Set<string>();
   if (!tight.size) return { last, wait };
-  const kindsOf = (id: string) => one<{ target: string | null }>(app.db, "select target from distill_nominations where id = ?", id)?.target?.startsWith("page:")
-    ? [] : guessedKinds(app, id).filter(kind => tight.has(kind));
+  const kindsOf = async (id: string) => (await one<{ target: string | null }>(app.db, "select target from distill_nominations where id = ?", id))?.target?.startsWith("page:")
+    ? [] : (await guessedKinds(app, id)).filter(kind => tight.has(kind));
   const batches = new Map<string, number>();
-  for (const { input } of all<{ input: string }>(app.db, "select input from runs where kind = 'distill' and created_at >= ?", new Date(at - DAY).toISOString())) {
+  for (const { input } of await all<{ input: string }>(app.db, "select input from runs where kind = 'distill' and created_at >= ?", new Date(at - DAY).toISOString())) {
     const { group, ids } = JSON.parse(input) as { group: string; ids: string[] };
-    if (group === "page") for (const kind of new Set(ids.flatMap(kindsOf))) batches.set(kind, (batches.get(kind) ?? 0) + 1);
+    if (group === "page") for (const kind of new Set(await seqFlatMap(ids, kindsOf))) batches.set(kind, (batches.get(kind) ?? 0) + 1);
   }
   // 向上取整：一天只写一批的，收紧以后还是有机会写。
   const half = Math.ceil(app.config.wiki.distill.writing.runsPerDay / 2);
   for (const n of rows) {
     if (n.note && !n.note.startsWith("page:")) continue;
-    const kinds = kindsOf(n.id);
+    const kinds = await kindsOf(n.id);
     if (kinds.length) last.add(n.id);
     if (kinds.some(kind => (batches.get(kind) ?? 0) >= half)) wait.add(n.id);
   }

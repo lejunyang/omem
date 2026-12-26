@@ -1,3 +1,4 @@
+import { seqMap } from "../../../../core/seq.ts";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { App } from "../../../../core/app.ts";
 import { one, run, tx } from "../../../../core/db.ts";
@@ -57,25 +58,25 @@ export const pluginHooks = (plugin: string) => [...hooks.values()].filter((h) =>
 const kvKey = (plugin: string, name: string) => `plugin-hook:${plugin}/${name}`;
 const hash = (t: string) => createHash("sha256").update(t).digest("hex");
 type Stored = { hash: string; createdAt: string; usedAt?: string };
-const stored = (app: App, plugin: string, name: string) => json<Stored | null>(one<{ value: string }>(app.db, "select value from kv where key=?", kvKey(plugin, name))?.value, null);
+const stored = async (app: App, plugin: string, name: string) => json<Stored | null>((await one<{ value: string }>(app.db, "select value from kv where key=?", kvKey(plugin, name)))?.value, null);
 
 /** A new secret (the old one stops working); shown once, kept only as its hash. */
-export function createHookSecret(app: App, plugin: string, name: string) {
+export async function createHookSecret(app: App, plugin: string, name: string) {
   if (!pluginHook(plugin, name)) throw new HttpError(404, `插件 ${plugin} 没有回调 ${name}`);
   const secret = "omk_" + randomBytes(24).toString("base64url");
-  run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value=excluded.value", kvKey(plugin, name), JSON.stringify({ hash: hash(secret), createdAt: now() }));
+  await run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value=excluded.value", kvKey(plugin, name), JSON.stringify({ hash: hash(secret), createdAt: now() }));
   return secret;
 }
-export function revokeHookSecret(app: App, plugin: string, name: string) {
-  return run(app.db, "delete from kv where key=?", kvKey(plugin, name)).changes > 0;
+export async function revokeHookSecret(app: App, plugin: string, name: string) {
+  return (await run(app.db, "delete from kv where key=?", kvKey(plugin, name))).changes > 0;
 }
 /** @apart It notes when the secret was last used, which is only shown. */
-export function checkHookSecret(app: App, plugin: string, name: string, secret: string, markUsed = true) {
-  const s = stored(app, plugin, name);
+export async function checkHookSecret(app: App, plugin: string, name: string, secret: string, markUsed = true) {
+  const s = await stored(app, plugin, name);
   const expected = typeof s?.hash === "string" && /^[0-9a-f]{64}$/.test(s.hash) ? s.hash : "00".repeat(32);
   const match = timingSafeEqual(Buffer.from(hash(secret), "hex"), Buffer.from(expected, "hex"));
   if (!match || !s || !pluginHook(plugin, name)) return false;
-  if (markUsed) run(app.db, "update kv set value=? where key=?", JSON.stringify({ ...s, usedAt: now() }), kvKey(plugin, name));
+  if (markUsed) await run(app.db, "update kv set value=? where key=?", JSON.stringify({ ...s, usedAt: now() }), kvKey(plugin, name));
   return true;
 }
 /**
@@ -95,12 +96,12 @@ export function noteHookRefused(plugin: string, name: string, status: number) {
  * delivery (repeats of an earlier one left out) and, with `webUrl` configured, the address to give the
  * platform (`url`; null: the page falls back to where it was opened from).
  */
-export function describeHooks(app: App | null, plugin: string) {
+export async function describeHooks(app: App | null, plugin: string) {
   const base = app ? webBase(app) : null;
-  return pluginHooks(plugin).map((h) => {
-    const s = app ? stored(app, plugin, h.name) : null;
+  return seqMap(pluginHooks(plugin), async (h) => {
+    const s = app ? await stored(app, plugin, h.name) : null;
     const headerPath = hookPath(plugin, h.name);
-    const last = app ? one<{ at: number; status: string; error: string | null }>(app.db, `select received_at as at,status,error from plugin_hook_deliveries
+    const last = app ? await one<{ at: number; status: string; error: string | null }>(app.db, `select received_at as at,status,error from plugin_hook_deliveries
       where plugin=? and name=? and status!='duplicate' order by received_at desc,rowid desc limit 1`, plugin, h.name) ?? null : null;
     return { name: h.name, label: h.label ?? null, path: `${headerPath}/`, headerPath, url: base ? `${base}${headerPath}` : null,
       secretHeader: hookKeyHeader(h), ack: h.ack ?? null, rateLimit: h.rateLimit ?? { perMinute: HOOK_PER_MINUTE },
@@ -108,13 +109,13 @@ export function describeHooks(app: App | null, plugin: string) {
       lastRefused: refused.get(`${plugin}/${h.name}`) ?? null };
   });
 }
-export function forgetPluginHooks(app: App, plugin: string) {
-  tx(app.db, () => {
+export async function forgetPluginHooks(app: App, plugin: string) {
+  await tx(app.db, async () => {
     const prefix = `plugin-hook:${plugin}/`;
-    run(app.db, "delete from kv where substr(key,1,length(?))=?", prefix, prefix);
-    run(app.db, `update plugin_hook_deliveries set status='failed',error='插件已移除',body=null,envelope=null,due_at=null,key_until=null
+    await run(app.db, "delete from kv where substr(key,1,length(?))=?", prefix, prefix);
+    await run(app.db, `update plugin_hook_deliveries set status='failed',error='插件已移除',body=null,envelope=null,due_at=null,key_until=null
       where plugin=? and status in ('admitting','pending','running')`, plugin);
-    run(app.db, "update plugin_hook_deliveries set key_until=null where plugin=? and key_until is not null", plugin);
+    await run(app.db, "update plugin_hook_deliveries set key_until=null where plugin=? and key_until is not null", plugin);
   });
 }
 
@@ -166,7 +167,7 @@ export async function runHook(app: App, hook: RegisteredHook, req: PluginHookReq
     const { timed, refreshObjectByKey, objectKnown } = await import("../../../../loops/flows/plugins/objects.ts");
     assertActive();
     const p = getPlugin(plugin);
-    const ctx = pluginContext(app, p.env, { userId: OWNER, spaceId: p.manifest.space?.id ?? "personal", runId: null, actor: "user" });
+    const ctx = await pluginContext(app, p.env, { userId: OWNER, spaceId: p.manifest.space?.id ?? "personal", runId: null, actor: "user" });
     const work = Promise.resolve().then(() => { assertActive(); return hook.handle(ctx, req); });
     track(work);
     const result = parseResult(await timed(() => work));
@@ -177,7 +178,7 @@ export async function runHook(app: App, hook: RegisteredHook, req: PluginHookReq
       const kind = r.kind.includes(":") ? r.kind : `${plugin}:${r.kind}`;
       if (!kind.startsWith(`${plugin}:`)) { skipped.push(`${kind} ${r.key}`); continue; }
       // One not followed yet: the subscriptions of its kind are pulled once per callback, and it is read if that brought it in.
-      if (!objectKnown(app, kind, r.key) && !asked.has(kind)) {
+      if (!await objectKnown(app, kind, r.key) && !asked.has(kind)) {
         asked.add(kind);
         for (const h of extensions("unfollowedObject")) await h(app, kind);
       }
@@ -185,11 +186,11 @@ export async function runHook(app: App, hook: RegisteredHook, req: PluginHookReq
     }
     for (const s of result.emit ?? []) { assertActive(); await ctx.emit(s); }
     const out = { ok: true, refreshed: refreshed.length, skipped: skipped.length, emitted: result.emit?.length ?? 0 };
-    audit(app, "hook", "plugin.hook", `${plugin}/${name}`, { ...out, refreshedKeys: refreshed.slice(0, 20), ms: Date.now() - started });
+    await audit(app, "hook", "plugin.hook", `${plugin}/${name}`, { ...out, refreshedKeys: refreshed.slice(0, 20), ms: Date.now() - started });
     return out;
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e);
-    audit(app, "hook", "plugin.hook", `${plugin}/${name}`, { ok: false, error, ms: Date.now() - started });
+    await audit(app, "hook", "plugin.hook", `${plugin}/${name}`, { ok: false, error, ms: Date.now() - started });
     throw new HttpError(400, `回调处理失败：${error}`);
   }
 }

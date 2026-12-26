@@ -7,6 +7,7 @@
 // (GET /api/security/sandbox), failures are told when they differ from the last run's, and
 // `conformanceFailures` answers for one plan. Nothing here changes a mount plan: a failing check is the
 // finding. The script itself is sandbox-conformance-probe.ts.
+import { seqFilter } from "../../../core/seq.ts";
 import { spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { accessSync, chmodSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
@@ -14,7 +15,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { App } from "../../../core/app.ts";
-import { one, run, withinTx } from "../../../core/db.ts";
+import { one, run, withinTx, dbTurn } from "../../../core/db.ts";
 import { recordIncident } from "../../base/diagnostics/incidents.ts";
 import { keepForGate } from "./conformance-gate.ts";
 import { notifyHostRecurring } from "../../asks/notify.ts";
@@ -82,10 +83,10 @@ type PlanDef = { id: ConformancePlanId; name: string; checks: string[] };
 const checkName = (id: string) => CONFORMANCE_CHECKS.find(c => c.id === id)?.name ?? id;
 
 /** The backends installed on this machine that run locally, one plan per backend (profiles sharing a source share a plan). */
-export function conformanceBackends(app: App): AgentProfile[] {
+export async function conformanceBackends(app: App): Promise<AgentProfile[]> {
   const seen = new Set<string>();
-  return allProfiles(app.config).filter(p => {
-    if (p.peer || backendCapabilities(p).where !== "local") return false;
+  return seqFilter(allProfiles(app.config), async p => {
+    if (p.peer || (await backendCapabilities(p)).where !== "local") return false;
     if (!resolveCommand(p.command, withAgentPath({ ...process.env, ...p.env }))) return false;
     const key = baseSource(p.source ?? p.id);
     if (seen.has(key)) return false;
@@ -95,12 +96,12 @@ export function conformanceBackends(app: App): AgentProfile[] {
 }
 
 /** The profile whose plan stands for the owner's sandbox: the default one, else the first local one. */
-function ownProfile(app: App): AgentProfile | undefined {
-  const local = allProfiles(app.config).filter(p => !p.peer && backendCapabilities(p).where === "local");
+async function ownProfile(app: App): Promise<AgentProfile | undefined> {
+  const local = await seqFilter(allProfiles(app.config), async p => !p.peer && (await backendCapabilities(p)).where === "local");
   return local.find(p => p.id === app.config.agents.default) ?? local[0];
 }
 
-export function conformancePlans(app: App): PlanDef[] {
+export async function conformancePlans(app: App): Promise<PlanDef[]> {
   return [
     { id: "own-rw", name: "本人沙箱 · 可写工作目录", checks: ["cwd-write", "git-commit", ...OWN_COMMON] },
     { id: "own-ro", name: "本人沙箱 · 只读工作目录", checks: ["ro-cwd-mountpoint", ...OWN_COMMON] },
@@ -109,7 +110,7 @@ export function conformancePlans(app: App): PlanDef[] {
     { id: "lent", name: "代跑命令 · 本人的登录", checks: ["cwd-write", "home-write-layer", "declared-commands", "login-hidden", "data-hidden", "env-clean", "real-home-untouched"] },
     { id: "lent-member", name: "代跑命令 · 成员的登录", checks: ["cwd-write", "home-write-layer", "declared-state", "login-hidden", "data-hidden", "env-clean", "other-account", "real-home-untouched"] },
     { id: "guest", name: "访客和只读调查的沙箱", checks: ["ro-cwd-mountpoint", ...OWN_COMMON] },
-    ...conformanceBackends(app).map(p => ({
+    ...(await conformanceBackends(app)).map(p => ({
       id: `backend:${baseSource(p.source ?? p.id)}` as ConformancePlanId,
       name: `后端 ${entryForProfile(p)?.name ?? p.id} 的计划`,
       checks: ["cwd-write", "run-dir", "artifacts", "backend-state", "backend-sandbox", "ro-cwd-mountpoint"],
@@ -151,7 +152,7 @@ export type ConformanceDeps = {
   /** Opens one plan's sandbox for one launch (2: the launch after the first, for /tmp across launches). `commands`: the declared ones, where no plugin is loaded. */
   open: (app: App, plan: ConformancePlanId, scratch: ConformanceScratch, phase: 1 | 2, commands?: string[]) => Promise<ConformanceOpened | { skipped: string }>;
   fingerprint?: (app: App) => Promise<string>;
-  notify?: (app: App, failures: ConformanceFailure[], key: string) => void;
+  notify?: (app: App, failures: ConformanceFailure[], key: string) => unknown;
 };
 
 export const CONFORMANCE_TOTAL_MS = 120_000;
@@ -255,9 +256,9 @@ async function runPlan(app: App, plan: PlanDef, deps: ConformanceDeps, deadline:
   }
 }
 
-const readReport = (app: App): ConformanceReport | null => {
+const readReport = async (app: App): Promise<ConformanceReport | null> => {
   try {
-    const value = one<{ value: string }>(app.db, "select value from kv where key = ?", KEY)?.value;
+    const value = (await one<{ value: string }>(app.db, "select value from kv where key = ?", KEY))?.value;
     const report = value ? JSON.parse(value) as ConformanceReport : null;
     return report?.fingerprint && Array.isArray(report.plans) ? report : null;
   } catch { return null; }
@@ -269,12 +270,12 @@ export function failuresOf(report: ConformanceReport): ConformanceFailure[] {
     : plan.status === "done" ? plan.checks.filter(c => c.status === "fail").map(c => ({ plan: plan.name, id: c.id, name: checkName(c.id), reason: c.reason ?? "" })) : []);
 }
 
-function tellOwner(app: App, failures: ConformanceFailure[], key: string) {
+async function tellOwner(app: App, failures: ConformanceFailure[], key: string) {
   for (const failure of failures)
-    recordIncident(app, { area: "sandbox", code: "conformance", severity: "error", fingerprint: `conformance:${key}:${failure.plan}:${failure.id}`,
+    await recordIncident(app, { area: "sandbox", code: "conformance", severity: "error", fingerprint: `conformance:${key}:${failure.plan}:${failure.id}`,
       message: `${failure.plan} · ${failure.name}：${failure.reason}`.slice(0, 600), detail: { plan: failure.plan, check: failure.id } });
   const errors = failures.filter(f => f.id === "plan"), checks = failures.filter(f => f.id !== "plan");
-  notifyHostRecurring(app, "sandbox-conformance:" + key, {
+  await notifyHostRecurring(app, "sandbox-conformance:" + key, {
     title: "沙箱兼容矩阵：" + (errors.length ? `${errors.length} 个计划没能跑起来` + (checks.length ? `，${checks.length} 项检查没有通过` : "") : `${checks.length} 项没有通过`),
     body: [
       ...(errors.length ? [`矩阵有 ${errors.length} 个计划没能跑起来，尚未得到这些计划的检查结果：`, ...errors.map(f => `· ${f.plan}：${f.reason}`)] : []),
@@ -285,11 +286,11 @@ function tellOwner(app: App, failures: ConformanceFailure[], key: string) {
   }, { hours: 24 });
 }
 
-function saveReport(app: App, report: ConformanceReport) {
+async function saveReport(app: App, report: ConformanceReport) {
   const value = JSON.stringify(report);
   keepForGate(app.home, failuresOf(report), declaredCommands());
-  withinTx(app.db, () => {
-    if (!run(app.db, "update kv set value = ? where key = ?", value, KEY).changes) run(app.db, "insert into kv(key, value) values(?, ?)", KEY, value);
+  await withinTx(app.db, async () => {
+    if (!(await run(app.db, "update kv set value = ? where key = ?", value, KEY)).changes) await run(app.db, "insert into kv(key, value) values(?, ?)", KEY, value);
   });
 }
 
@@ -300,10 +301,10 @@ export function runConformance(app: App, opts: { force?: boolean; deps?: Conform
   const running = inFlight.get(app);
   if (running) return running;
   const deps = opts.deps ?? realConformanceDeps;
-  const task = (async () => {
+  const task = dbTurn(async () => {
     const started = Date.now();
     const fingerprint = await (deps.fingerprint ?? conformanceFingerprint)(app);
-    const previous = readReport(app);
+    const previous = await readReport(app);
     // A plan that could not finish (a timeout, a sandbox that did not start) is tried again; results of the same fingerprint are kept.
     if (!opts.force && previous?.fingerprint === fingerprint && !previous.plans.some(p => p.status === "error")) return previous;
     const at = () => new Date().toISOString();
@@ -311,12 +312,12 @@ export function runConformance(app: App, opts: { force?: boolean; deps?: Conform
     if (!support.ok) {
       const report: ConformanceReport = { fingerprint, at: at(), durationMs: Date.now() - started, available: false,
         reason: "这台机器不支持沙箱：" + (support.reason ?? "没有 bubblewrap"), plans: [], told: previous?.told ?? [] };
-      saveReport(app, report);
+      await saveReport(app, report);
       return report;
     }
     const deadline = started + CONFORMANCE_TOTAL_MS;
     const plans: ConformancePlanResult[] = [];
-    for (const plan of conformancePlans(app)) {
+    for (const plan of await conformancePlans(app)) {
       if (Date.now() > deadline) { plans.push({ id: plan.id, name: plan.name, status: "error", reason: "整个矩阵超过了 2 分钟，这个计划没有跑", checks: [] }); continue; }
       plans.push(await runPlan(app, plan, deps, deadline));
     }
@@ -327,14 +328,14 @@ export function runConformance(app: App, opts: { force?: boolean; deps?: Conform
     const key = keyOf(failures);
     const told = previous?.told ?? [];
     if (key && key !== (previous?.available ? keyOf(failuresOf(previous)) : null)) {
-      try { (deps.notify ?? tellOwner)(app, failures, key); } catch (error) { console.warn("[omem] 沙箱兼容矩阵的结果没能告诉本人：" + (error as Error).message); }
+      try { await (deps.notify ?? tellOwner)(app, failures, key); } catch (error) { console.warn("[omem] 沙箱兼容矩阵的结果没能告诉本人：" + (error as Error).message); }
       told.push(key);
       if (told.length > 20) told.splice(0, told.length - 20);
     }
     const report: ConformanceReport = { fingerprint, at: at(), durationMs: Date.now() - started, available: true, plans, told };
-    saveReport(app, report);
+    await saveReport(app, report);
     return report;
-  })().finally(() => inFlight.delete(app));
+  }).finally(() => inFlight.delete(app));
   inFlight.set(app, task);
   return task;
 }
@@ -348,17 +349,17 @@ export function namedReport(report: ConformanceReport): NamedReport {
 }
 
 /** The stored result and whether the fingerprint has moved on since (null: not known yet). Each check carries its name. */
-export function conformanceStatus(app: App): (NamedReport & { stale: boolean | null }) | null {
-  const report = readReport(app);
+export async function conformanceStatus(app: App): Promise<(NamedReport & { stale: boolean | null }) | null> {
+  const report = await readReport(app);
   if (!report) return null;
   const cached = fingerprints.get(app);
-  if (!cached) void conformanceFingerprint(app).catch(() => {});
+  if (!cached) void dbTurn(() => conformanceFingerprint(app)).catch(() => {});
   return { ...namedReport(report), stale: cached ? cached.value !== report.fingerprint : null };
 }
 
 /** One line for `omem diag`. */
-export function conformanceSummary(app: App) {
-  const status = conformanceStatus(app);
+export async function conformanceSummary(app: App) {
+  const status = await conformanceStatus(app);
   if (!status) return { line: "沙箱兼容矩阵：还没有跑过（服务启动几分钟后在空闲时跑一次）" };
   const count = (s: ConformanceStatus) => status.plans.flatMap(p => p.checks).filter(c => c.status === s).length;
   const errors = status.plans.filter(p => p.status === "error").length, unavailable = status.plans.filter(p => p.status === "unavailable").length;
@@ -371,8 +372,8 @@ export function conformanceSummary(app: App) {
 }
 
 /** The checks a plan fails in the stored result. Empty when there is no result, the machine has no sandbox, or the result is of another fingerprint. */
-export function conformanceFailures(app: App, plan: ConformancePlanId): { id: string; reason: string }[] {
-  const status = conformanceStatus(app);
+export async function conformanceFailures(app: App, plan: ConformancePlanId): Promise<{ id: string; reason: string }[]> {
+  const status = await conformanceStatus(app);
   if (!status?.available || status.stale !== false) return [];
   const found = status.plans.find(p => p.id === plan);
   if (!found) return [];
@@ -406,10 +407,10 @@ export async function conformanceFingerprint(app: App): Promise<string> {
   const parts = {
     omem: omemVersion(),
     bwrap: support.ok ? support.version ?? "ok" : "none",
-    backends: conformanceBackends(app).map(p => [baseSource(p.source ?? p.id), backendVersion(p)]),
+    backends: (await conformanceBackends(app)).map(p => [baseSource(p.source ?? p.id), backendVersion(p)]),
     settings: { mode: settings.mode, includeKinds: settings.includeKinds ?? [], excludeKinds: settings.excludeKinds ?? [], writable: settings.writable, hidden: settings.hidden,
       loginPaths: settings.loginPaths ?? [], egress: app.config.security.egress.mode, accountIsolation: app.config.agents.accountIsolation },
-    logins: [...credentialStateRels(app)].sort(),
+    logins: [...await credentialStateRels(app)].sort(),
   };
   const value = sha256(JSON.stringify(parts));
   fingerprints.set(app, { at: Date.now(), value });
@@ -439,11 +440,11 @@ function createdDirs(dirs: string[]) {
 }
 
 /** Register fixtures before building a plan: exceptions and unavailable plans need the same cleanup. */
-function planResources<T extends object>(build: (defer: (cleanup: () => void) => void) => T): T & { cleanup: () => void } {
+async function planResources<T extends object>(build: (defer: (cleanup: () => void) => void) => T | Promise<T>): Promise<T & { cleanup: () => void }> {
   const cleanups: (() => void)[] = [];
   const cleanup = () => { for (let close; (close = cleanups.pop());) { try { close(); } catch { /* continue cleaning the other fixtures */ } } };
   try {
-    const result = build(close => { cleanups.push(close); });
+    const result = await build(close => { cleanups.push(close); });
     if ("skipped" in result) cleanup();
     return { ...result, cleanup };
   } catch (error) { cleanup(); throw error; }
@@ -463,11 +464,11 @@ async function launchOwn(app: App, profile: AgentProfile, scratch: ConformanceSc
 }
 
 /** The owner's sandbox as a run gets it (own-run.ts), for one launch of the checks. */
-function ownBox(app: App, profile: AgentProfile | undefined, scratch: ConformanceScratch, readOnly: boolean, notes: string[], restricted = false):
-  { skipped: string } | { box: OwnSandbox; inbox: string; cleanup: () => void } {
+async function ownBox(app: App, profile: AgentProfile | undefined, scratch: ConformanceScratch, readOnly: boolean, notes: string[], restricted = false):
+  Promise<{ skipped: string } | { box: OwnSandbox; inbox: string; cleanup: () => void }> {
   if (app.config.agents.ownSandbox.mode === "off") return { skipped: "本人沙箱关着（agents.ownSandbox.mode = off）" };
   if (!profile) return { skipped: "这台机器上没有在本机运行的后端档案" };
-  return planResources(defer => {
+  return planResources(async defer => {
     const inbox = canonical(join(app.home, "artifacts", "inbox", scratch.runId));
     const runRoot = canonical(join(app.runsDir, scratch.runId));
     const parents = createdDirs([inbox, runRoot]);
@@ -475,7 +476,7 @@ function ownBox(app: App, profile: AgentProfile | undefined, scratch: Conformanc
     defer(() => { rmSync(runRoot, { recursive: true, force: true }); rmSync(inbox, { recursive: true, force: true }); });
     // A run's artifact folder exists before its sandbox starts (agents/artifacts.ts).
     mkdirSync(inbox, { recursive: true, mode: 0o700 });
-    const got = ownRun(app, profile, scratch.cwd, readOnly, scratch.runId, { userId: "owner", kind: null, inbox, restricted });
+    const got = await ownRun(app, profile, scratch.cwd, readOnly, scratch.runId, { userId: "owner", kind: null, inbox, restricted });
     if (!got.box) return { skipped: got.note ?? "这台机器上没有本人沙箱的计划" };
     const box = got.box;
     // What the checks write in HOME stays in a layer of their own: nothing of it joins the owner's.
@@ -495,11 +496,11 @@ function ownBox(app: App, profile: AgentProfile | undefined, scratch: Conformanc
   });
 }
 
-function openOwn(app: App, readOnly: boolean, scratch: ConformanceScratch, phase: 1 | 2, restricted = false): ConformanceOpened | { skipped: string } {
-  return planResources(defer => {
+async function openOwn(app: App, readOnly: boolean, scratch: ConformanceScratch, phase: 1 | 2, restricted = false): Promise<ConformanceOpened | { skipped: string }> {
+  return planResources(async defer => {
     const notes: string[] = [];
-    const profile = ownProfile(app);
-    const got = ownBox(app, profile, scratch, readOnly, notes, restricted);
+    const profile = await ownProfile(app);
+    const got = await ownBox(app, profile, scratch, readOnly, notes, restricted);
     if ("skipped" in got) return got;
     defer(got.cleanup);
     const view: ConformanceView = { cwd: scratch.cwd, layered: !!got.box.workLayer, gate: true, required: ["run-dir", "artifacts"], tmp: tmpContext(scratch, phase),
@@ -525,15 +526,15 @@ function accountFixture(app: App, defer: (cleanup: () => void) => void) {
 }
 
 /** A member's account sandbox (sandbox.ts sandboxCommand) with a made-up account: never a real member's folder. */
-function openAccount(app: App, scratch: ConformanceScratch, phase: 1 | 2): ConformanceOpened | { skipped: string } {
-  return planResources(defer => {
+async function openAccount(app: App, scratch: ConformanceScratch, phase: 1 | 2): Promise<ConformanceOpened | { skipped: string }> {
+  return planResources(async defer => {
     const root = accountFixture(app, defer);
     const a = join(root, "a"), other = join(root, "b");
     // A member who set up Git in the account folder: the commit takes its author from here.
     writeFileSync(join(a, ".gitconfig"), "[user]\n\tname = Conformance\n\temail = conformance@example.test\n");
     const entry = accountEntries(app)[0];
     const user = "conformance-" + scratch.tag;
-    const local = localAccount(app, user, entry?.id ?? "conformance", a);
+    const local = await localAccount(app, user, entry?.id ?? "conformance", a);
     const account: SandboxAccount = entry
       ? { ...local, backendState: entry.account.owns, env: Object.fromEntries(Object.entries(entry.account.env).map(([k, v]) => [k, v.replaceAll("{home}", a)])),
         ro: [...local.ro, ...(entry.account.mounts ?? []).map(p => expandPath(p))] }
@@ -560,8 +561,8 @@ function openAccount(app: App, scratch: ConformanceScratch, phase: 1 | 2): Confo
 const declaredCommands = () => [...new Set(credentialMethods().flatMap(m => m.provides.commands.map(c => c.name)))].filter(name => /^[\w.+-]+$/.test(name));
 
 /** A command on someone's login that omem runs apart from the run (credentials/process.ts launchLent), for a made-up declaration. */
-function openLent(app: App, scratch: ConformanceScratch, member: boolean, commands = declaredCommands()): ConformanceOpened | { skipped: string } {
-  return planResources(defer => {
+async function openLent(app: App, scratch: ConformanceScratch, member: boolean, commands = declaredCommands()): Promise<ConformanceOpened | { skipped: string }> {
+  return planResources(async defer => {
     const rel = ".omem-conformance-state", other = ".omem-conformance-other";
     const command: CredentialCommand = { name: "omem-conformance-sample", state: member ? [rel] : [], stateFiles: [], install: [] };
     const base = { ...catalogProfile({ id: "conformance-lent", name: "conformance", command: process.execPath }) };
@@ -570,26 +571,26 @@ function openLent(app: App, scratch: ConformanceScratch, member: boolean, comman
     if (member) {
       const root = accountFixture(app, defer), a = join(root, "a");
       for (const dir of [rel, other]) { mkdirSync(join(a, dir)); writeFileSync(join(a, dir, "login"), "fixture"); }
-      profile = { ...base, ownAccount: { ...localAccount(app, "conformance-" + scratch.tag, "conformance", a), masked: [], borrowed: { state: [rel], dirs: [] } } };
+      profile = { ...base, ownAccount: { ...await localAccount(app, "conformance-" + scratch.tag, "conformance", a), masked: [], borrowed: { state: [rel], dirs: [] } } };
       Object.assign(view, { state: { dir: rel, file: "login", content: "fixture", other }, otherHome: join(root, "b"), logins: [".ssh", ".netrc", ".config/gh"].map(p => join(a, p)) });
     } else {
       if (app.config.agents.ownSandbox.mode === "off") return { skipped: "本人沙箱关着（agents.ownSandbox.mode = off）" };
-      own = ownRun(app, base, scratch.cwd, false, undefined, { kind: null, credentialState: command }).box;
+      own = (await ownRun(app, base, scratch.cwd, false, undefined, { kind: null, credentialState: command })).box;
       if (!own) return { skipped: "这台机器上没有本人沙箱的计划" };
       const path = commandEnv(true, gatePaths(app.home).guarded).PATH ?? "";
       const installed = (name: string) => path.split(":").some(dir => { try { accessSync(join(dir, name), constants.X_OK); return true; } catch { return false; } });
       Object.assign(view, { logins: logins(homedir()), commands: commands.filter(installed).slice(0, 12) });
     }
-    return { view, run: async (ids, ctx) => collect(await launchLent(probeContext(app, hostAccount(app).userId), { profile, own, command: process.execPath,
+    return { view, run: async (ids, ctx) => collect(await launchLent(probeContext(app, (await hostAccount(app)).userId), { profile, own, command: process.execPath,
       args: [conformanceProbePath, "all", JSON.stringify(ids), JSON.stringify(ctx)], cwd: scratch.cwd, owner: !member })) };
   });
 }
 
 /** The command executor (command-executor.ts) for a made-up declared command: no credential plugin is needed. */
-function openExecutor(app: App, scratch: ConformanceScratch): ConformanceOpened | { skipped: string } {
+async function openExecutor(app: App, scratch: ConformanceScratch): Promise<ConformanceOpened | { skipped: string }> {
   const support = sandboxSupport();
   if (!support.ok || !support.bwrap) return { skipped: "这台机器不能启动命令执行器" };
-  return planResources(defer => {
+  return planResources(async defer => {
     const bin = canonical(mkdtempSync(join(tmpdir(), "omem-conformance-exec-")));
     defer(() => { rmSync(bin, { recursive: true, force: true }); });
     const name = "omem-conformance-sample";
@@ -608,9 +609,9 @@ function openExecutor(app: App, scratch: ConformanceScratch): ConformanceOpened 
     mkdirSync(inbox, { recursive: true, mode: 0o700 });
     const scope: CommandSandbox = { profile: agentProfileSchema.parse({ id: "conformance-executor", transport: "acp", command: "/bin/sh" }),
       workspace: { ro: [], rw: [scratch.cwd], privateTmp: scratch.tmp, runDirs: { runDir, artifactDir: inbox } } };
-    const profile = ownProfile(app);
+    const profile = await ownProfile(app);
     if (profile && app.config.agents.ownSandbox.mode !== "off") {
-      const owner = ownBox(app, profile, scratch, false, []);
+      const owner = await ownBox(app, profile, scratch, false, []);
       if ("box" in owner) {
         defer(owner.cleanup);
         scope.profile = profile;
@@ -621,8 +622,8 @@ function openExecutor(app: App, scratch: ConformanceScratch): ConformanceOpened 
     // The executor finds a declared command on the service's PATH.
     const path = process.env.PATH;
     process.env.PATH = bin + ":" + (path ?? "");
-    let mounts: ReturnType<typeof executorMounts>;
-    try { mounts = executorMounts(app, OWNER, scope, { command: name, args: [], cwd: scratch.cwd }, command, false, false); }
+    let mounts: Awaited<ReturnType<typeof executorMounts>>;
+    try { mounts = await executorMounts(app, OWNER, scope, { command: name, args: [], cwd: scratch.cwd }, command, false, false); }
     finally { if (path === undefined) delete process.env.PATH; else process.env.PATH = path; }
     const view: ConformanceView = { cwd: scratch.cwd, layered: false, gate: false, required: ["run-dir", "artifacts"], tmp: tmpContext(scratch, 1), homeFile: scratch.homeFile,
       state: { dir: rel, file: "login", content: "fixture", other: undeclared }, logins: logins(home), data: dataFiles(app) };
@@ -637,13 +638,13 @@ function openExecutor(app: App, scratch: ConformanceScratch): ConformanceOpened 
   });
 }
 
-function openBackend(app: App, profile: AgentProfile, scratch: ConformanceScratch, phase: 1 | 2): ConformanceOpened | { skipped: string } {
-  return planResources(defer => {
+async function openBackend(app: App, profile: AgentProfile, scratch: ConformanceScratch, phase: 1 | 2): Promise<ConformanceOpened | { skipped: string }> {
+  return planResources(async defer => {
     const notes: string[] = [];
-    const rw = ownBox(app, profile, scratch, false, notes);
+    const rw = await ownBox(app, profile, scratch, false, notes);
     if ("skipped" in rw) return rw;
     defer(rw.cleanup);
-    const ro = ownBox(app, profile, scratch, true, notes);
+    const ro = await ownBox(app, profile, scratch, true, notes);
     if ("skipped" in ro) return ro;
     defer(ro.cleanup);
     const entry = entryForProfile(profile);
@@ -673,8 +674,8 @@ export const realConformanceDeps: ConformanceDeps = {
     if (plan === "executor") return openExecutor(app, scratch);
     if (plan === "lent" || plan === "lent-member") return openLent(app, scratch, plan === "lent-member", commands);
     if (plan === "guest") return openOwn(app, true, scratch, phase, true);
-    const profile = conformanceBackends(app).find(p => `backend:${baseSource(p.source ?? p.id)}` === plan);
-    return profile ? openBackend(app, profile, scratch, phase) : { skipped: "这个后端在这台机器上没有装" };
+    const profile = (await conformanceBackends(app)).find(p => `backend:${baseSource(p.source ?? p.id)}` === plan);
+    return profile ? await openBackend(app, profile, scratch, phase) : { skipped: "这个后端在这台机器上没有装" };
   },
 };
 
@@ -685,7 +686,7 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 /** Waits (at most `minutes`) for no run to be running or queued: the matrix takes no slot of its own. */
 async function whenIdle(app: App, minutes: number) {
   const end = Date.now() + minutes * 60_000;
-  while (Date.now() < end && (one<{ n: number }>(app.db, "select count(*) n from runs where status in ('running', 'queued')")?.n ?? 0) > 0) await sleep(15_000);
+  while (Date.now() < end && ((await one<{ n: number }>(app.db, "select count(*) n from runs where status in ('running', 'queued')"))?.n ?? 0) > 0) await sleep(15_000);
 }
 
 const scheduled = new WeakSet<App>();
@@ -699,11 +700,11 @@ export function scheduleConformance(app: App) {
   scheduled.add(app);
   const warn = (error: unknown) => console.warn("[omem] 沙箱兼容矩阵没有跑成：" + (error as Error).message);
   setInterval(() => {
-    void import("./sandbox-recovery.ts").then(m => m.recheckSandboxes(app)).catch(warn);
+    void import("./sandbox-recovery.ts").then(m => dbTurn(() => m.recheckSandboxes(app))).catch(warn);
   }, 60_000).unref();
-  setTimeout(() => { void whenIdle(app, 30).then(() => runConformance(app)).catch(warn); }, 3 * 60_000).unref();
+  setTimeout(() => { void whenIdle(app, 30).then(() => dbTurn(() => runConformance(app))).catch(warn); }, 3 * 60_000).unref();
   setInterval(() => {
-    void conformanceFingerprint(app).then(fingerprint => readReport(app)?.fingerprint === fingerprint ? undefined : whenIdle(app, 5).then(() => runConformance(app)))
+    void dbTurn(() => conformanceFingerprint(app)).then(fingerprint => dbTurn(async () => (await readReport(app))?.fingerprint === fingerprint ? undefined : whenIdle(app, 5).then(() => runConformance(app))))
       .catch(warn);
   }, 6 * 3600_000).unref();
 }

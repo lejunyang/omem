@@ -33,8 +33,8 @@ export function basisMarks(m: Of, points: { at: string }[], label: (at: string) 
 }
 
 /** The change, from right after the newest figure there is; none while the last change has no figure of its own yet. */
-export function changeBasis(app: App, m: Pick<Metric, "id" | "schedule" | "changedBasis" | "script">, note: string): BasisChange[] | undefined {
-  const newest = one<{ at: string | null }>(app.db, "select max(at) at from metric_points where metric_id = ?", m.id)?.at;
+export async function changeBasis(app: App, m: Pick<Metric, "id" | "schedule" | "changedBasis" | "script">, note: string): Promise<BasisChange[] | undefined> {
+  const newest = (await one<{ at: string | null }>(app.db, "select max(at) at from metric_points where metric_id = ?", m.id))?.at;
   if (!newest || !current(m, newest)) return m.changedBasis;
   const zone = app.config.timezone, day = (at: string) => localStamp(at, zone).slice(0, 10);
   const at = m.schedule === "hourly" ? new Date(Math.floor(Date.parse(newest) / HOUR) * HOUR + HOUR).toISOString() : now();

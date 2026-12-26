@@ -1,3 +1,4 @@
+import { seqFilter, seqFlatMap, seqMap, seqSome } from "../../../../core/seq.ts";
 import { all, one } from "../../../../core/db.ts";
 import type { App } from "../../../../core/app.ts";
 import { json, sha256 } from "../../../../core/util.ts";
@@ -72,10 +73,10 @@ export function reviewItems(good: Known[], seed: number): ReviewItem[] {
 }
 
 /** Good ones to start from: kept by an earlier review, citing lines of a material that is still there. That review may have been wrong: look them over before they become a fixed set. */
-export function reviewedGood(app: App, spaceId: string, limit: number, seed: number): Known[] {
-  const rows = all<{ id: string; source_refs: string }>(app.db, "select id, source_refs from memories where space_id = ? and status = 'active' and review_verdict = 'keep' and kind != 'preference' order by id", spaceId);
-  const cited = (refs: string[]) => refs.some(r => { const id = /^src:([\w-]+)#L/.exec(r)?.[1]; return !!id && !!one(app.db, "select 1 from sources where id = ? and deleted_at is null", id); });
-  return shuffled(rows.filter(r => cited(json<string[]>(r.source_refs, []))), seed).slice(0, limit).map(r => getMemory(app, r.id));
+export async function reviewedGood(app: App, spaceId: string, limit: number, seed: number): Promise<Known[]> {
+  const rows = await all<{ id: string; source_refs: string }>(app.db, "select id, source_refs from memories where space_id = ? and status = 'active' and review_verdict = 'keep' and kind != 'preference' order by id", spaceId);
+  const cited = (refs: string[]) => seqSome(refs, async r => { const id = /^src:([\w-]+)#L/.exec(r)?.[1]; return !!id && !!await one(app.db, "select 1 from sources where id = ? and deleted_at is null", id); });
+  return seqMap(shuffled(await seqFilter(rows, r => cited(json<string[]>(r.source_refs, []))), seed).slice(0, limit), r => getMemory(app, r.id));
 }
 
 /** Whether the right value is in it: a number as a whole one. */
@@ -121,8 +122,8 @@ export function scoreReview(batches: { items: ReviewItem[]; reviewed: ReviewedMe
 export async function spoilCarried(app: App, cases: RecallCase[], seed: number) {
   const ids = new Set<string>();
   for (const c of cases) for (const id of (await carried(app, c)).passive.ids) ids.add(id);
-  const items = [...ids].sort().flatMap(id => spoil(getMemory(app, id), "wrong", seed) ?? []);
-  putMemories(app, items.map(i => i.memory));
+  const items = await seqFlatMap([...ids].sort(), async id => spoil(await getMemory(app, id), "wrong", seed) ?? []);
+  await putMemories(app, items.map(i => i.memory));
   await embedMemories(app);
   return items.map(i => ({ id: i.memory.id, right: i.right! }));
 }

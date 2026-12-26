@@ -40,29 +40,30 @@ export function playbookLocation(c: BookContext, demo = false) {
 function visibleIn(spaces: readonly string[] | null, space: string) { return spaces === null || spaces.includes(space); }
 
 /** 已处于可见空间还不够：工作文件也可能被改为 restricted，先过滤再取正文/标题/ID。 */
-export function readablePlaybookRow(app: App, c: BookContext, userId: string, readable: readonly string[] | null) {
+export async function readablePlaybookRow(app: App, c: BookContext, userId: string, readable: readonly string[] | null) {
   const space = playbookLocation(c);
-  if (!visibleIn(readable, space) || !can(app, userId, "sources.view", space)) return;
-  const file = one<{ id: string }>(app.db,
+  if (!visibleIn(readable, space) || !await can(app, userId, "sources.view", space)) return;
+  const file = await one<{ id: string }>(app.db,
     "select id from sources where uri = ? and space_id = ? and deleted_at is null limit 1", `work/${playbookPath(c)}`, space);
-  if (!file || sourceVisible(app, userId, file.id) !== true) return;
+  if (!file || await sourceVisible(app, userId, file.id) !== true) return;
   return one<{ id: string; text: string; updated_at: string }>(app.db, "select id, text, updated_at from sources where id = ?", file.id);
 }
 
 /** The demonstrated lessons of a 关注 (newest first), as text; empty when there are none. */
-export function demoLessonsOf(app: App, c: BookContext, max = 3000, readable = accessibleSpaces(app, c.userId), userId = c.userId) {
+export async function demoLessonsOf(app: App, c: BookContext, max = 3000, readableGiven?: Awaited<ReturnType<typeof accessibleSpaces>>, userId = c.userId) {
+  const readable = readableGiven === undefined ? await accessibleSpaces(app, c.userId) : readableGiven;
   const space = playbookLocation(c, true);
-  if (!visibleIn(readable, space) || !can(app, userId, "sources.view", space)) return "";
+  if (!visibleIn(readable, space) || !await can(app, userId, "sources.view", space)) return "";
   const prefix = `work/${demoLessonsDir(c)}/`;
   // A range on uri, not LIKE: a 关注's name may hold `_` or `%`.
   const rows: { title: string; text: string }[] = [];
   // 只枚举这一目录的 ID；授权筛选在十条预算之前，不把整个空间的可见材料做一遍全量子查询。
   for (let offset = 0; rows.length < 10; offset += 32) {
-    const candidates = all<{ id: string }>(app.db, "select id from sources where space_id = ? and uri >= ? and uri < ? and kind = 'work' and deleted_at is null order by updated_at desc, id desc limit 32 offset ?", space, prefix, `${prefix}￿`, offset);
+    const candidates = await all<{ id: string }>(app.db, "select id from sources where space_id = ? and uri >= ? and uri < ? and kind = 'work' and deleted_at is null order by updated_at desc, id desc limit 32 offset ?", space, prefix, `${prefix}￿`, offset);
     if (!candidates.length) break;
-    const allowed = readableSourceIds(app, userId, candidates.map(r => r.id), space);
+    const allowed = await readableSourceIds(app, userId, candidates.map(r => r.id), space);
     for (const c of candidates) if (allowed.has(c.id)) {
-      const row = one<{ title: string; text: string }>(app.db, "select title, text from sources where id = ?", c.id);
+      const row = await one<{ title: string; text: string }>(app.db, "select title, text from sources where id = ?", c.id);
       if (row) rows.push(row);
       if (rows.length === 10) break;
     }
@@ -75,12 +76,12 @@ export function demoLessonsOf(app: App, c: BookContext, max = 3000, readable = a
  * The lessons listen-coach wrote for a 关注 (its work file), as text, followed by what the owner
  * demonstrated (`demos: false` leaves those out); empty when there are none yet.
  */
-export function playbookOf(app: App, c: BookContext, max = 4000, opts: { demos?: boolean; readable?: string[] | null; userId?: string } = {}) {
+export async function playbookOf(app: App, c: BookContext, max = 4000, opts: { demos?: boolean; readable?: string[] | null; userId?: string } = {}) {
   const userId = opts.userId ?? c.userId;
-  const readable = opts.readable === undefined ? accessibleSpaces(app, userId) : opts.readable;
-  const row = readablePlaybookRow(app, c, userId, readable);
+  const readable = opts.readable === undefined ? await accessibleSpaces(app, userId) : opts.readable;
+  const row = await readablePlaybookRow(app, c, userId, readable);
   const own = row ? row.text.trim() : "";
-  const shown = opts.demos === false ? "" : demoLessonsOf(app, c, Math.max(1000, Math.floor(max / 2)), readable, userId);
+  const shown = opts.demos === false ? "" : await demoLessonsOf(app, c, Math.max(1000, Math.floor(max / 2)), readable, userId);
   const text = [own, shown ? `## 本人演示过的做法\n\n${shown}` : ""].filter(Boolean).join("\n\n");
   return text ? truncate(text, max) : "";
 }
@@ -112,12 +113,12 @@ function overlap(a: Set<string>, b: Set<string>) {
  * first, then by how alike the question reads, newer ahead of older. Only cases that teach something:
  * the owner decided, replied themselves, corrected it, or the assistant stayed quiet for a reason.
  */
-export function nearCases(app: App, to: { userId: string; contextId?: string | null; askerId?: string | null; askerName?: string | null; chatId?: string | null; text: string }, limit = 6): CaseLite[] {
-  const rows = all<CaseLite>(
+export async function nearCases(app: App, to: { userId: string; contextId?: string | null; askerId?: string | null; askerName?: string | null; chatId?: string | null; text: string }, limit = 6): Promise<CaseLite[]> {
+  const rows = await all<CaseLite>(
     app.db,
     `select id, context_id, chat_id, chat_kind, chat_name, settled_at, asker_id, asker_name, ask, draft, decision, final, reason, owner_reply, verdict, note, scene, checked, created_at
      from reply_samples where (decision is not null or owner_reply is not null or verdict is not null or settled_at is not null)
-     and ${NOT_MEETING} and ${to.contextId ? "context_id = ?" : `(user_id = ?${isOwner(app, to.userId) ? " or context_id is not null" : ""})`} order by created_at desc limit 400`,
+     and ${NOT_MEETING} and ${to.contextId ? "context_id = ?" : `(user_id = ?${await isOwner(app, to.userId) ? " or context_id is not null" : ""})`} order by created_at desc limit 400`,
     to.contextId || to.userId,
   );
   const q = grams(to.text);

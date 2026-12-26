@@ -1,9 +1,10 @@
+import { seqFilter, seqMap } from "../../../core/seq.ts";
 import { existsSync, lstatSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { join, sep } from "node:path";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import type { App } from "../../../core/app.ts";
 import type { AgentProfile } from "../../../core/config.ts";
-import { all, run } from "../../../core/db.ts";
+import { all, run, dbTurn } from "../../../core/db.ts";
 import { findUser, listUsers, nameForOthers, OWNER, userName } from "../../../core/users.ts";
 import { HttpError, now } from "../../../core/util.ts";
 import { audit } from "../../identity/permissions.ts";
@@ -45,10 +46,10 @@ const REFRESH_GAP_MS = 60_000;
 /** The backend's own check (`account.status`, or a pasted token), kept. */
 async function checkNative(app: App, userId: string, entry: AccountEntry): Promise<Stored> {
   const backend = entry.id;
-  const before = stored(app, userId, backend);
+  const before = await stored(app, userId, backend);
   const spec = entry.account;
   let next: Stored;
-  if (!spec.status) next = { state: spec.tokenEnv && accountToken(app, userId, backend) ? "logged-in" : before.state };
+  if (!spec.status) next = { state: spec.tokenEnv && await accountToken(app, userId, backend) ? "logged-in" : before.state };
   else {
     const r = await runShort(app, userId, entry, spec.status.args);
     if (r.code === 0) {
@@ -58,17 +59,17 @@ async function checkNative(app: App, userId: string, entry: AccountEntry): Promi
   }
   next.method = "native";
   next.checkedAt = now();
-  save(app, userId, backend, next);
-  if (next.verifyUrl && !before.verifyUrl) void tellVerify(app, userId, entry, next);
-  if (next.state === "logged-in" && before.state !== "logged-in") afterLogin(app, userId, backend);
+  await save(app, userId, backend, next);
+  if (next.verifyUrl && !before.verifyUrl) void dbTurn(() => tellVerify(app, userId, entry, next));
+  if (next.state === "logged-in" && before.state !== "logged-in") await afterLogin(app, userId, backend);
   return next;
 }
 
 /** Ask whether this user is still logged in (检查): the backend's own check, or the plugin's refresh for a plugin login. */
 export async function checkAccount(app: App, userId: string, backend: string): Promise<Stored> {
   const entry = requireEntry(app, backend);
-  const s = stored(app, userId, backend);
-  const supplied = suppliedCredentialKind(app, userId, backend, s.state !== "none");
+  const s = await stored(app, userId, backend);
+  const supplied = await suppliedCredentialKind(app, userId, backend, s.state !== "none");
   if (supplied) {
     const method = credentialMethod(supplied);
     if (!method) return { state: "none", method: supplied };
@@ -84,10 +85,10 @@ export async function checkAccount(app: App, userId: string, backend: string): P
 }
 
 /** Just logged in: what their account offers (models, quota) is read in the background. */
-function afterLogin(app: App, userId: string, backend: string) {
-  backendLoginReady(app, userId, backend);
-  void import("../../../loops/improve/probe.ts").then((m) => m.probeAccount(app, userId, backend)).catch(() => {});
-  for (const p of accountProfiles(app, userId, backend).filter((x) => quotaKind(x)).slice(0, 1)) void refreshQuota(app, p, 0).catch(() => {});
+async function afterLogin(app: App, userId: string, backend: string) {
+  await backendLoginReady(app, userId, backend);
+  void import("../../../loops/improve/probe.ts").then((m) => dbTurn(() => m.probeAccount(app, userId, backend))).catch(() => {});
+  for (const p of (await accountProfiles(app, userId, backend)).filter((x) => quotaKind(x)).slice(0, 1)) void dbTurn(() => refreshQuota(app, p, 0)).catch(() => {});
 }
 
 // ---------------------------------------------------------------- logging in
@@ -103,11 +104,11 @@ const loginKey = (app: App, userId: string, backend: string) => `${app.home}|${u
 async function tell(app: App, userId: string, entry: AccountEntry, how: string, link: { url: string; code?: string }, minutes: number) {
   try {
     const { notify } = await import("../../asks/notify.ts");
-    notify(app, {
+    await notify(app, {
       userId,
       title: `omem 正在为你登录 ${entry.name}`,
       body: [
-        `这是 omem 为你（${userName(app, userId)}）发起的 ${entry.name} 登录（${how}）。只有你刚在 ${MY_AI_ACCOUNTS} 点了“登录”时才打开下面的链接；不是你点的就不要理会，也不要把验证码告诉别人。`,
+        `这是 omem 为你（${await userName(app, userId)}）发起的 ${entry.name} 登录（${how}）。只有你刚在 ${MY_AI_ACCOUNTS} 点了“登录”时才打开下面的链接；不是你点的就不要理会，也不要把验证码告诉别人。`,
         `链接：${link.url}`,
         ...(link.code ? [`验证码：${link.code}`] : []),
         `${minutes} 分钟内有效。`,
@@ -137,12 +138,12 @@ export function startLogin(app: App, userId: string, backend: string, method = "
   const key = loginKey(app, userId, backend);
   const already = starting.get(key);
   if (already) return already;
-  const pending = beginLogin(app, userId, backend, method, notifyPrivate).finally(() => starting.delete(key));
+  const pending = dbTurn(() => beginLogin(app, userId, backend, method, notifyPrivate)).finally(() => starting.delete(key));
   starting.set(key, pending);
   return pending;
 }
 
-function beginLogin(app: App, userId: string, backend: string, method: string, notifyPrivate: boolean): Promise<AccountLoginReply> {
+async function beginLogin(app: App, userId: string, backend: string, method: string, notifyPrivate: boolean): Promise<AccountLoginReply> {
   const entry = requireEntry(app, backend);
   const support = sandboxSupport();
   if (!support.ok) throw new HttpError(400, `这台机器不能按人登录 AI 账号：${support.reason}`);
@@ -157,10 +158,10 @@ function beginLogin(app: App, userId: string, backend: string, method: string, n
     running.stop();
   }
   let child: ChildProcessWithoutNullStreams;
-  const loginTmp = spec.qrArgs ? mkdtempSync(join(ensureAccountHome(app, userId, entry), ".login-qr-")) : undefined;
+  const loginTmp = spec.qrArgs ? mkdtempSync(join(await ensureAccountHome(app, userId, entry), ".login-qr-")) : undefined;
   const cleanTmp = () => { if (loginTmp) rmSync(loginTmp, { recursive: true, force: true }); };
   try {
-    child = start(app, userId, entry, spec.qrArgs ?? spec.args, loginTmp);
+    child = await start(app, userId, entry, spec.qrArgs ?? spec.args, loginTmp);
   } catch (e) {
     cleanTmp();
     throw new HttpError(500, `启动登录失败：${(e as Error).message}`);
@@ -189,23 +190,23 @@ function beginLogin(app: App, userId: string, backend: string, method: string, n
       Object.assign(pending, found);
       const overall = setTimeout(() => stop(child), spec.timeoutMs ?? 600_000);
       overall.unref?.();
-      child.once("close", (exit) => {
+      child.once("close", (exit) => dbTurn(async () => {
         clearTimeout(overall);
         if (!current()) return;
         logins.delete(key);
         // No status command (Copilot): the login finishing cleanly is the only word on it.
         if (!entry.account.status) {
-          const before = stored(app, userId, backend);
-          save(app, userId, backend, exit === 0 ? { state: "logged-in", method: "native", checkedAt: now() } : { ...before, error: `登录没有完成（退出码 ${exit}）`, checkedAt: now() });
-          if (exit === 0) afterLogin(app, userId, backend);
+          const before = await stored(app, userId, backend);
+          await save(app, userId, backend, exit === 0 ? { state: "logged-in", method: "native", checkedAt: now() } : { ...before, error: `登录没有完成（退出码 ${exit}）`, checkedAt: now() });
+          if (exit === 0) await afterLogin(app, userId, backend);
           return;
         }
-        void checkNative(app, userId, entry).catch(() => {});
-      });
-      if (notifyPrivate && found.url) void tell(app, userId, entry, entry.name + " 自己的登录", { url: found.url, code: found.code }, Math.round((spec.timeoutMs ?? 600_000) / 60_000));
+        void dbTurn(() => checkNative(app, userId, entry)).catch(() => {});
+      }));
+      if (notifyPrivate && found.url) void dbTurn(() => tell(app, userId, entry, entry.name + " 自己的登录", { url: found.url, code: found.code }, Math.round((spec.timeoutMs ?? 600_000) / 60_000)));
       resolve(found);
     };
-    const firstTimer = setTimeout(() => finish(new HttpError(504, "登录命令 60 秒内没有给出链接或二维码")), 60_000);
+    const firstTimer = setTimeout(() => dbTurn(() => finish(new HttpError(504, "登录命令 60 秒内没有给出链接或二维码"))), 60_000);
     let codeTimer: NodeJS.Timeout | undefined;
     const look = (d: Buffer) => {
       out = (out + d.toString()).slice(-20_000);
@@ -220,11 +221,11 @@ function beginLogin(app: App, userId: string, backend: string, method: string, n
       found = { url, ...(code ? { code } : {}), ...(asks ? { input: true } : {}) };
       if ((!codeRe || code) && (!inputRe || asks)) finish();
       // The code may come a line after the link.
-      else codeTimer ??= setTimeout(() => finish(), 3000);
+      else codeTimer ??= setTimeout(() => dbTurn(() => finish()), 3000);
     };
     child.stdout.on("data", look);
     child.stderr.on("data", look);
-    child.once("error", (e) => finish(new HttpError(500, `启动登录失败：${e.message}`)));
+    child.once("error", (e) => dbTurn(() => finish(new HttpError(500, `启动登录失败：${e.message}`))));
     child.once("close", (code) => {
       if (settled) return;
       if (code === 0 && entry.account.status && current()) {
@@ -232,11 +233,11 @@ function beginLogin(app: App, userId: string, backend: string, method: string, n
         logins.delete(key);
         clearTimeout(firstTimer);
         clearTimeout(codeTimer);
-        void checkNative(app, userId, entry).then(state => {
+        void dbTurn(() => checkNative(app, userId, entry)).then(state => dbTurn(async () => {
           if (state.state !== "logged-in") throw new HttpError(502, "登录命令已退出，账号仍未登录");
-          backendLoginReady(app, userId, backend);
+          await backendLoginReady(app, userId, backend);
           resolve({ done: true });
-        }).catch(reject);
+        })).catch(reject);
       } else finish(new HttpError(502, "登录命令没有给出链接或二维码（退出码 " + code + "）"));
     });
   });
@@ -257,7 +258,7 @@ export function sendLoginInput(app: App, userId: string, backend: string, text: 
 }
 
 /** What a plugin's method gets for one person (docs/v2/kernel/agent-accounts.md §6). */
-function pluginContext(app: App, userId: string, entry: AccountEntry, m: AgentLoginMethod, signal: AbortSignal): AgentLoginContext {
+async function pluginContext(app: App, userId: string, entry: AccountEntry, m: AgentLoginMethod, signal: AbortSignal): Promise<AgentLoginContext> {
   const provider = SECRET_PROVIDER(entry.id, m.key);
   return {
     userId,
@@ -265,20 +266,20 @@ function pluginContext(app: App, userId: string, entry: AccountEntry, m: AgentLo
     env: accountEnv(app, userId, entry),
     secret: {
       get: async () => {
-        const c = findConnection(app, userId, provider);
-        return c ? connectionSecrets(app, c.id)?.accessToken ?? null : null;
+        const c = await findConnection(app, userId, provider);
+        return c ? (await connectionSecrets(app, c.id))?.accessToken ?? null : null;
       },
       set: async (value) => {
         if (value === null) {
-          const c = findConnection(app, userId, provider);
-          if (c) deleteConnection(app, c.id);
+          const c = await findConnection(app, userId, provider);
+          if (c) await deleteConnection(app, c.id);
           return;
         }
         if (typeof value !== "string" || !value || value.length > 65_536) throw new Error("秘密要是 1–65536 个字符的字符串");
-        storeConnection(app, { userId, provider, accountId: entry.id, accountName: `${entry.name} · ${m.label}`, scopes: [], accessToken: value });
+        await storeConnection(app, { userId, provider, accountId: entry.id, accountName: `${entry.name} · ${m.label}`, scopes: [], accessToken: value });
       },
     },
-    settings: m.settings(),
+    settings: await m.settings(),
     signal,
   };
 }
@@ -288,7 +289,7 @@ const validExpiry = (v: unknown) => (typeof v === "number" && Number.isFinite(v)
 /** Ten minutes before it runs out, and never sooner than a minute from now. */
 const nextRefresh = (expiresAt: number | undefined, at = Date.now()) => (expiresAt === undefined ? undefined : Math.max(expiresAt - REFRESH_BEFORE_MS, at + REFRESH_GAP_MS));
 
-function startPluginLogin(app: App, userId: string, entry: AccountEntry, key: string, notifyPrivate: boolean): Promise<AccountLoginReply> {
+async function startPluginLogin(app: App, userId: string, entry: AccountEntry, key: string, notifyPrivate: boolean): Promise<AccountLoginReply> {
   const m = loginMethod(key);
   if (!m || m.backend !== entry.id) throw new HttpError(404, `${entry.name} 没有登录方式 ${key}（插件停用或没被信任时它的登录方式不在）`);
   const lk = loginKey(app, userId, entry.id);
@@ -298,7 +299,7 @@ function startPluginLogin(app: App, userId: string, entry: AccountEntry, key: st
     logins.delete(lk);
     running.stop();
   }
-  ensureAccountHome(app, userId, entry);
+  await ensureAccountHome(app, userId, entry);
   const ctrl = new AbortController();
   const overall = setTimeout(() => ctrl.abort(new Error("登录超时（11 分钟）")), PLUGIN_LOGIN_MS);
   overall.unref?.();
@@ -324,25 +325,25 @@ function startPluginLogin(app: App, userId: string, entry: AccountEntry, key: st
       if (pending.url === url && pending.code === code) return;
       pending.url = url;
       pending.code = code;
-      if (notifyPrivate) void tell(app, userId, entry, m.label, { url, ...(code ? { code } : {}) }, 11);
+      if (notifyPrivate) void dbTurn(() => tell(app, userId, entry, m.label, { url, ...(code ? { code } : {}) }, 11));
       answer(() => resolve({ url, ...(code ? { code } : {}) }));
     };
     Promise.resolve()
-      .then(() => m.login({ ...pluginContext(app, userId, entry, m, ctrl.signal), show }))
-      .then((r) => {
+      .then(async () => m.login({ ...await pluginContext(app, userId, entry, m, ctrl.signal), show }))
+      .then((r) => dbTurn(async () => {
         if (ctrl.signal.aborted) throw ctrl.signal.reason;
         if (!r || typeof r.user !== "string" || !r.user.trim()) throw new Error("登录方式没有说登录的是哪个账号（user）");
         const expiresAt = validExpiry(r.expiresAt);
-        save(app, userId, entry.id, { state: "logged-in", user: r.user.trim().slice(0, 200), method: key, checkedAt: now(), ...(expiresAt ? { expiresAt, refreshAt: nextRefresh(expiresAt) } : {}) });
-        afterLogin(app, userId, entry.id);
+        await save(app, userId, entry.id, { state: "logged-in", user: r.user.trim().slice(0, 200), method: key, checkedAt: now(), ...(expiresAt ? { expiresAt, refreshAt: nextRefresh(expiresAt) } : {}) });
+        await afterLogin(app, userId, entry.id);
         answer(() => resolve({ done: true }));
-      })
-      .catch((e) => {
+      }))
+      .catch((e) => dbTurn(async () => {
         const msg = errText(ctrl.signal.aborted ? ctrl.signal.reason ?? e : e);
-        const before = stored(app, userId, entry.id);
-        save(app, userId, entry.id, { ...before, error: `${m.label}没有完成：${msg}`, checkedAt: now() });
+        const before = await stored(app, userId, entry.id);
+        await save(app, userId, entry.id, { ...before, error: `${m.label}没有完成：${msg}`, checkedAt: now() });
         answer(() => reject(new HttpError(502, `${m.label}没有完成：${msg}`)));
-      })
+      }))
       .finally(() => {
         clearTimeout(overall);
         clearTimeout(first);
@@ -362,9 +363,9 @@ export function refreshPluginLogin(app: App, userId: string, backend: string): P
   const k = loginKey(app, userId, backend);
   const running = refreshing.get(k);
   if (running) return running;
-  const job = (async () => {
+  const job = dbTurn(async () => {
     const entry = requireEntry(app, backend);
-    const s = stored(app, userId, backend);
+    const s = await stored(app, userId, backend);
     if (!isPlugin(s.method) || s.state === "none") return s;
     const m = loginMethod(s.method!);
     const at = Date.now();
@@ -377,7 +378,7 @@ export function refreshPluginLogin(app: App, userId: string, backend: string): P
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(new Error("续签超时（2 分钟）")), 120_000);
       try {
-        const r = await m.refresh(pluginContext(app, userId, entry, m, ctrl.signal));
+        const r = await m.refresh(await pluginContext(app, userId, entry, m, ctrl.signal));
         if (r === null) next = expire(`${m.label}说续不了，要重新登录`);
         else {
           const expiresAt = validExpiry(r?.expiresAt);
@@ -390,12 +391,12 @@ export function refreshPluginLogin(app: App, userId: string, backend: string): P
       }
     }
     // A logout or another login meanwhile wins over what this refresh found.
-    const now2 = stored(app, userId, backend);
+    const now2 = await stored(app, userId, backend);
     if (now2.method !== s.method || now2.state === "none") return now2;
-    save(app, userId, backend, next);
+    await save(app, userId, backend, next);
     if (next.state === "expired" && s.state !== "expired") await tellExpired(app, userId, entry, next.error ?? "");
     return next;
-  })().finally(() => refreshing.delete(k));
+  }).finally(() => refreshing.delete(k));
   refreshing.set(k, job);
   return job;
 }
@@ -404,7 +405,7 @@ export function refreshPluginLogin(app: App, userId: string, backend: string): P
 async function tellVerify(app: App, userId: string, entry: AccountEntry, s: Stored) {
   try {
     const { notify } = await import("../../asks/notify.ts");
-    notify(app, {
+    await notify(app, {
       userId,
       title: `${entry.name} 要你先打开一个链接处理`,
       body: [`${entry.name} 的登录检查没通过，它给了一个要你本人打开的链接（常见的是账号提供方要求先验证账号）。用登录时的同一个账号打开，处理完到 ${MY_AI_ACCOUNTS} 点“检查”。`, `它说：${s.error ?? ""}`, `链接：${s.verifyUrl}`].join("\n\n"),
@@ -419,7 +420,7 @@ async function tellVerify(app: App, userId: string, entry: AccountEntry, s: Stor
 async function tellExpired(app: App, userId: string, entry: AccountEntry, why: string) {
   try {
     const { notify } = await import("../../asks/notify.ts");
-    notify(app, { userId, title: `你在 omem 的 ${entry.name} 登录过期了`, body: `${why}。在 ${MY_AI_ACCOUNTS} 重新登录 ${entry.name}；之前的文件都还在。重新登录前，你的运行${accountPolicy(app, entry.id) === "owner" ? `借用${nameForOthers(app, OWNER)}的登录` : accountPolicy(app, entry.id) === "own" ? "用不了这个后端" : "换别的后端"}。`, link: "#/account" });
+    await notify(app, { userId, title: `你在 omem 的 ${entry.name} 登录过期了`, body: `${why}。在 ${MY_AI_ACCOUNTS} 重新登录 ${entry.name}；之前的文件都还在。重新登录前，你的运行${accountPolicy(app, entry.id) === "owner" ? `借用${await nameForOthers(app, OWNER)}的登录` : accountPolicy(app, entry.id) === "own" ? "用不了这个后端" : "换别的后端"}。`, link: "#/account" });
   } catch (e) {
     console.warn(`[omem] 告诉 ${userId} 登录过期失败：${(e as Error).message}`);
   }
@@ -431,7 +432,7 @@ async function tellExpired(app: App, userId: string, entry: AccountEntry, why: s
  */
 export async function tickAgentLogins(app: App, at = Date.now()) {
   let n = 0;
-  for (const r of all<{ key: string; value: string }>(app.db, "select key, value from kv where key like 'agent_account:%'")) {
+  for (const r of await all<{ key: string; value: string }>(app.db, "select key, value from kv where key like 'agent_account:%'")) {
     let s: Stored;
     try {
       s = JSON.parse(r.value) as Stored;
@@ -443,7 +444,7 @@ export async function tickAgentLogins(app: App, at = Date.now()) {
     if (!due) continue;
     const [, userId, ...rest] = r.key.split(":");
     const backend = rest.join(":");
-    if (!accountEntry(app, backend) || !findUser(app, userId)) continue;
+    if (!accountEntry(app, backend) || !await findUser(app, userId)) continue;
     try {
       await refreshPluginLogin(app, userId, backend);
       n++;
@@ -460,19 +461,19 @@ export async function saveToken(app: App, userId: string, backend: string, token
   if (!entry.account.tokenEnv) throw new HttpError(400, `${entry.name} 不能用令牌登录`);
   const t = token.trim();
   if (t.length < 8 || t.length > 4096 || /\s/.test(t)) throw new HttpError(400, "令牌格式不对");
-  ensureAccountHome(app, userId, entry);
-  storeConnection(app, { userId, provider: TOKEN_PROVIDER(backend), accountId: backend, accountName: entry.name, scopes: [], accessToken: t });
+  await ensureAccountHome(app, userId, entry);
+  await storeConnection(app, { userId, provider: TOKEN_PROVIDER(backend), accountId: backend, accountName: entry.name, scopes: [], accessToken: t });
   return checkNative(app, userId, entry);
 }
 
 /** Remove only this provider's state. Other logins may own the same directory or a subtree. */
-export function clearAccountPaths(app: App, userId: string, rels: string[], except: { kind?: string; backend?: string }) {
+export async function clearAccountPaths(app: App, userId: string, rels: string[], except: { kind?: string; backend?: string }) {
   const paths = accountStatePaths(app, userId, rels);
-  const credentials = retainedCredentialPaths(app, userId, except.kind);
+  const credentials = await retainedCredentialPaths(app, userId, except.kind);
   const prefix = KV(userId, "");
-  const rows = all<{ key: string; value: string }>(app.db, "select key,value from kv where key glob ?", prefix + "*");
+  const rows = await all<{ key: string; value: string }>(app.db, "select key,value from kv where key glob ?", prefix + "*");
   const states = new Map(rows.map(row => [row.key.slice(prefix.length), row.value]));
-  const providers = new Set(listConnections(app, userId).map(c => c.provider));
+  const providers = new Set((await listConnections(app, userId)).map(c => c.provider));
   const accounts = accountCatalog(app.config.agents.profiles, "declared").filter(e => {
     if (e.id === except.backend) return false;
     const hasToken = providers.has(TOKEN_PROVIDER(e.id));
@@ -498,7 +499,7 @@ export function clearAccountPaths(app: App, userId: string, rels: string[], exce
  * folder when nothing else is left in it.
  */
 export async function removeAccount(app: App, userId: string, backend: string, actor = userId) {
-  const sources = [...heldCredentialDeclarations(app, userId)].filter(([, m]) => m.provision.backends.includes(backend));
+  const sources = [...await heldCredentialDeclarations(app, userId)].filter(([, m]) => m.provision.backends.includes(backend));
   if (sources.length) {
     const base = actor === userId ? "/api/credentials" : `/api/credentials/${userId}`;
     const details = sources.map(([kind, { name, provision }]) => {
@@ -515,13 +516,13 @@ export async function removeAccount(app: App, userId: string, backend: string, a
     pending.stop();
   }
   const home = accountHome(app, userId);
-  const s = stored(app, userId, backend);
+  const s = await stored(app, userId, backend);
   const m = isPlugin(s.method) ? loginMethod(s.method!) : null;
   if (m?.logout && existsSync(home)) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(new Error("退出超时")), 20_000);
     try {
-      await Promise.race([m.logout(pluginContext(app, userId, entry, m, ctrl.signal)), new Promise((_, no) => ctrl.signal.addEventListener("abort", () => no(ctrl.signal.reason), { once: true }))]);
+      await Promise.race([m.logout(await pluginContext(app, userId, entry, m, ctrl.signal)), new Promise((_, no) => ctrl.signal.addEventListener("abort", () => no(ctrl.signal.reason), { once: true }))]);
     } catch (e) {
       console.warn(`[omem] ${m.label}退出时出错（照样删除）：${errText(e)}`);
     } finally {
@@ -529,12 +530,12 @@ export async function removeAccount(app: App, userId: string, backend: string, a
     }
   }
   if (entry.account.logout && existsSync(home) && sandboxSupport().ok) await runShort(app, userId, entry, entry.account.logout.args, 20_000).catch(() => {});
-  for (const c of listConnections(app, userId)) if (c.provider === TOKEN_PROVIDER(backend) || c.provider.startsWith(`${TOKEN_PROVIDER(backend)}:`)) deleteConnection(app, c.id);
-  run(app.db, "delete from kv where key = ?", KV(userId, backend));
+  for (const c of await listConnections(app, userId)) if (c.provider === TOKEN_PROVIDER(backend) || c.provider.startsWith(`${TOKEN_PROVIDER(backend)}:`)) await deleteConnection(app, c.id);
+  await run(app.db, "delete from kv where key = ?", KV(userId, backend));
   try {
-    forgetQuota(app, userId, backend);
+    await forgetQuota(app, userId, backend);
   } catch {}
-  if (clearAccountPaths(app, userId, entry.account.owns, { backend }))
+  if (await clearAccountPaths(app, userId, entry.account.owns, { backend }))
     rmSync(accountRoot(app, userId), { recursive: true, force: true });
 }
 
@@ -548,7 +549,7 @@ export async function removeAllAccounts(app: App, userId: string, actor: string)
   await removeAllCredentials(app, userId);
   const backends: string[] = [];
   for (const e of accountEntries(app)) {
-    const has = stored(app, userId, e.id).state !== "none" || logins.has(loginKey(app, userId, e.id)) || listConnections(app, userId).some((c) => c.provider === TOKEN_PROVIDER(e.id) || c.provider.startsWith(`${TOKEN_PROVIDER(e.id)}:`));
+    const has = (await stored(app, userId, e.id)).state !== "none" || logins.has(loginKey(app, userId, e.id)) || (await listConnections(app, userId)).some((c) => c.provider === TOKEN_PROVIDER(e.id) || c.provider.startsWith(`${TOKEN_PROVIDER(e.id)}:`));
     if (!has) continue;
     backends.push(e.id);
     await removeAccount(app, userId, e.id).catch((err) => console.warn(`[omem] 删除 ${userId} 的 ${e.id} 账号时出错：${errText(err)}`));
@@ -558,14 +559,14 @@ export async function removeAllAccounts(app: App, userId: string, actor: string)
     logins.delete(k);
     p.stop();
   }
-  for (const c of listConnections(app, userId)) if (c.provider.startsWith("agent:")) deleteConnection(app, c.id);
+  for (const c of await listConnections(app, userId)) if (c.provider.startsWith("agent:")) await deleteConnection(app, c.id);
   const prefix = `agent_account:${userId}:`;
-  run(app.db, "delete from kv where substr(key, 1, ?) = ?", prefix.length, prefix);
+  await run(app.db, "delete from kv where substr(key, 1, ?) = ?", prefix.length, prefix);
   try {
-    forgetQuota(app, userId);
+    await forgetQuota(app, userId);
   } catch {}
   rmSync(accountRoot(app, userId), { recursive: true, force: true });
-  audit(app, actor, "agent-accounts.remove-all", userId, { backends });
+  await audit(app, actor, "agent-accounts.remove-all", userId, { backends });
   return { backends };
 }
 
@@ -594,25 +595,25 @@ export type AccountBackendView = {
   /** The login waits for the code the authorization page shows (`sendLoginInput`). */
   input?: boolean;
   qr?: string;
-  quota?: ReturnType<typeof quotaView>;
+  quota?: Awaited<ReturnType<typeof quotaView>>;
 };
 
-function viewOf(app: App, userId: string, e: AccountEntry, withQuota = false): AccountBackendView {
-  const cred = userId === OWNER ? null : credentialAccountView(app, userId, e.id);
-  const s = cred ? { ...cred, state: "logged-in" as const, method: cred.kind } : userId === OWNER ? ({ state: "none" } as Stored) : stored(app, userId, e.id);
+async function viewOf(app: App, userId: string, e: AccountEntry, withQuota = false): Promise<AccountBackendView> {
+  const cred = userId === OWNER ? null : await credentialAccountView(app, userId, e.id);
+  const s = cred ? { ...cred, state: "logged-in" as const, method: cred.kind } : userId === OWNER ? ({ state: "none" } as Stored) : await stored(app, userId, e.id);
   const pending = logins.get(loginKey(app, userId, e.id));
   const methods = loginMethods(app, e);
   const gone = s.state === "logged-in" && !existsSync(accountHome(app, userId));
   const ranOut = s.state === "logged-in" && s.expiresAt !== undefined && s.expiresAt <= Date.now();
   const state: AccountState = pending ? "logging-in" : gone ? "none" : ranOut ? "expired" : s.state;
-  const label = s.method && s.state !== "none" ? (methods.find((x) => x.id === s.method)?.label ?? (s.method === "native" ? (accountToken(app, userId, e.id) ? "令牌" : `${e.name} 自己的登录`) : s.method)) : undefined;
+  const label = s.method && s.state !== "none" ? (methods.find((x) => x.id === s.method)?.label ?? (s.method === "native" ? (await accountToken(app, userId, e.id) ? "令牌" : `${e.name} 自己的登录`) : s.method)) : undefined;
   let quota: AccountBackendView["quota"];
   if (withQuota && state === "logged-in") {
-    const p = accountProfiles(app, userId, e.id).find((x) => quotaKind(x));
+    const p = (await accountProfiles(app, userId, e.id)).find((x) => quotaKind(x));
     if (p) {
-      quota = quotaView(app, p);
+      quota = await quotaView(app, p);
       // Kept current while the page is looked at (read again when older than two hours; see 读额度 for now).
-      void refreshQuota(app, p, 2 * 3_600_000).catch(() => {});
+      void dbTurn(() => refreshQuota(app, p, 2 * 3_600_000)).catch(() => {});
     }
   }
   return {
@@ -635,10 +636,10 @@ function viewOf(app: App, userId: string, e: AccountEntry, withQuota = false): A
 }
 
 /** Account hints for a member choosing an execution; never expose another person's login details. */
-export function memberBackendAccountView(app: App, userId: string, p: AgentProfile) {
-  if (!isAiMember(app, userId)) return;
+export async function memberBackendAccountView(app: App, userId: string, p: AgentProfile) {
+  if (!await isAiMember(app, userId)) return;
   const entry = accountEntryFor(app, p);
-  const own = !!entry && loggedIn(app, userId, entry.id);
+  const own = !!entry && await loggedIn(app, userId, entry.id);
   const missing = app.config.agents.members.login === "meanwhile" ? "没登录（会先用别的）" : "没登录（等待授权）";
   return {
     loggedIn: own,
@@ -651,54 +652,50 @@ export function memberBackendAccountView(app: App, userId: string, p: AgentProfi
 }
 
 /** One person's backends and states (GET /api/me/agent-accounts), with their own plan quota where it can be read. */
-export function myAccounts(app: App, userId: string) {
+export async function myAccounts(app: App, userId: string) {
   const s = sandboxSupport();
-  const self = userId !== OWNER && member(app, userId);
+  const self = userId !== OWNER && await member(app, userId);
   return {
     isolation: isolationStatus(app),
     supported: s.ok,
     ...(s.ok ? {} : { reason: s.reason }),
     owner: !self,
-    backends: s.ok ? accountEntries(app).map((e) => viewOf(app, userId, e, self)) : [],
+    backends: s.ok ? await seqMap(accountEntries(app), (e) => viewOf(app, userId, e, self)) : [],
   };
 }
 
 /** Read this member's own plan quota of a backend now (读额度 on 我的 AI 账号). */
 export async function readMyQuota(app: App, userId: string, backend: string) {
   requireEntry(app, backend);
-  if (!loggedIn(app, userId, backend)) throw new HttpError(400, "先登录这个后端");
-  const p = accountProfiles(app, userId, backend).find((x) => quotaKind(x));
+  if (!await loggedIn(app, userId, backend)) throw new HttpError(400, "先登录这个后端");
+  const p = (await accountProfiles(app, userId, backend)).find((x) => quotaKind(x));
   if (!p) throw new HttpError(400, "这个后端读不了套餐额度");
   await refreshQuota(app, p, 0);
   return quotaView(app, p);
 }
 
 /** The owner's view: every member and the backends they logged in to (no tokens). */
-export function allAccounts(app: App) {
+export async function allAccounts(app: App) {
   const s = sandboxSupport();
   const people = s.ok
-    ? listUsers(app)
-        .filter((u) => member(app, u.id))
-        .map((u) => ({
+    ? await seqMap(await seqFilter(await listUsers(app), (u) => member(app, u.id)), async (u) => ({
           userId: u.id,
-          name: userName(app, u.id),
-          backends: accountEntries(app)
-            .map((e) => viewOf(app, u.id, e))
-            .filter((b) => b.state !== "none" || accountToken(app, u.id, b.id)),
+          name: await userName(app, u.id),
+          backends: await seqFilter(await seqMap(accountEntries(app), (e) => viewOf(app, u.id, e)), async (b) => b.state !== "none" || await accountToken(app, u.id, b.id)),
         }))
     : [];
   return { isolation: isolationStatus(app), supported: s.ok, ...(s.ok ? {} : { reason: s.reason }), bwrap: s.version ?? null, backends: s.ok ? accountEntries(app).map((e) => ({ id: e.id, name: e.name, policy: accountPolicy(app, e.id), reminder: loginReminderOn(app, e.id) })) : [], people };
 }
 
 /** Members logged in to a backend whose plan quota can be read, with the profile to read it on (quota.ts startQuotaWatch). */
-export function memberQuotaProfiles(app: App): { userId: string; profile: AgentProfile }[] {
+export async function memberQuotaProfiles(app: App): Promise<{ userId: string; profile: AgentProfile }[]> {
   if (!sandboxSupport().ok) return [];
   const out: { userId: string; profile: AgentProfile }[] = [];
-  for (const r of all<{ key: string }>(app.db, "select key from kv where key like 'agent_account:%'")) {
+  for (const r of await all<{ key: string }>(app.db, "select key from kv where key like 'agent_account:%'")) {
     const [, userId, ...rest] = r.key.split(":");
     const backend = rest.join(":");
-    if (!member(app, userId) || !loggedIn(app, userId, backend)) continue;
-    const p = accountProfiles(app, userId, backend).find((x) => quotaKind(x));
+    if (!await member(app, userId) || !await loggedIn(app, userId, backend)) continue;
+    const p = (await accountProfiles(app, userId, backend)).find((x) => quotaKind(x));
     if (p) out.push({ userId, profile: p });
   }
   return out;

@@ -19,12 +19,12 @@ const update = (dir: string) => editConfigDocument(dir, raw => {
   return { changed: true, result: raw.count };
 });
 
-it("同一路径覆盖既有文件，保留字段并遵守现有访问权限", () => {
+it("同一路径覆盖既有文件，保留字段并遵守现有访问权限", async () => {
   const dir = home(), path = configPath(dir);
   writeFileSync(path, JSON.stringify({ keep: "保留" }));
   if (process.platform !== "win32") chmodSync(path, 0o640);
   const old = statSync(path);
-  expect(update(dir)).toBe(1);
+  expect(await update(dir)).toBe(1);
   const next = statSync(path);
   if (process.platform !== "win32") {
     expect(next.mode & 0o777).toBe(old.mode & 0o777);
@@ -34,11 +34,11 @@ it("同一路径覆盖既有文件，保留字段并遵守现有访问权限", (
   expect(readdirSync(dir)).toEqual(["config.json"]);
 });
 
-it.skipIf(process.platform === "win32")("配置软链不被替换，读取和两种写路径指向同一文件", () => {
+it.skipIf(process.platform === "win32")("配置软链不被替换，读取和两种写路径指向同一文件", async () => {
   const actual = home(), link = home();
-  update(actual);
+  await update(actual);
   symlinkSync(configPath(actual), configPath(link));
-  expect(update(link)).toBe(2);
+  expect(await update(link)).toBe(2);
   expect(lstatSync(configPath(link)).isSymbolicLink()).toBe(true);
   expect(readConfigDocument(actual)).toEqual({ count: 2 });
   expect(readConfigDocument(link)).toEqual({ count: 2 });

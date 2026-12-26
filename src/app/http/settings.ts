@@ -1,3 +1,5 @@
+import { seqMap } from "../../core/seq.ts";
+import { dbTurn } from "../../core/db.ts";
 import { registerMemberModelRoutes } from "../../kernel/agent/http/member-models.ts";
 import { registerDecisionRecordRoutes } from "../../kernel/asks/http/decision-records.ts";
 import { registerDecisionPlanRoutes } from "../../kernel/asks/http/decision-plans.ts";
@@ -34,8 +36,8 @@ import { q, authOf, who } from "../../kernel/http/request.ts";
 
 export async function registerSettingsRoutes(server: FastifyInstance, app: App) {
   registerMemberModelRoutes(server,app);
-  const settingsAccess = (req: FastifyRequest) => {
-    const access = capabilityAccess(app, who(req), null);
+  const settingsAccess = async (req: FastifyRequest) => {
+    const access = await capabilityAccess(app, who(req), null);
     return {
       owner: who(req) === OWNER && access.active,
       memberCredentials: access.memberCredentials,
@@ -44,18 +46,18 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
     };
   };
   server.get("/api/settings/sections", async req => {
-    const access = settingsAccess(req);
+    const access = await settingsAccess(req);
     return { keys: sectionByPath, ownerOnly: ownerSettings, sections: Object.fromEntries(sections.map(s => [s, { view: access.view(s), edit: access.edit(s) }])) };
   });
-  server.get("/api/settings", async req => {
+  server.get("/api/settings", async req => dbTurn(async () => {
     const { section } = req.query as { section?: Section };
     if (section !== undefined && !sections.includes(section)) throw new HttpError(400, "不认识的设置区域");
-    const access = settingsAccess(req);
+    const access = await settingsAccess(req);
     const visible = (s: Section) => (!section || s === section) && access.view(s);
     const credentialPolicy = (!section || section === "security") && (access.memberCredentials || access.view("security"));
     if (!credentialPolicy && !sections.some(visible)) throw new HttpError(403, "没有查看设置的权限");
-    const profiles = visible("ai") || visible("assistant") || visible("knowledge") ? listAgentProfiles(app, who(req)) : [];
-    const readOnlyProbes = visible("ai") && access.owner ? null : cachedProbeViews(app, profiles.map(p => p.id), who(req));
+    const profiles = visible("ai") || visible("assistant") || visible("knowledge") ? await listAgentProfiles(app, who(req)) : [];
+    const readOnlyProbes = visible("ai") && access.owner ? null : await cachedProbeViews(app, profiles.map(p => p.id), who(req));
     return {
       ...((visible("ai") || visible("assistant") || visible("knowledge")) && { unavailableBackends: profiles.filter(p => p.pluginBackend?.available === false).map(({id,name,pluginBackend}) => ({id,name,pluginBackend})) }),
       config: settingsView(app.config, visible, access.owner, credentialPolicy),
@@ -71,7 +73,7 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
       ...(visible("knowledge") && access.owner && { rerank: rerankStatus(app), embeddingSource: app.config.embeddings.provider === "local" ? modelSource(app.config.embeddings.model) : null }),
       ...(visible("security") && { approvalTools: toolList().map(t => ({ name: t.name, description: t.description, always: toolAlwaysApproves(t.name) })) }),
     };
-  });
+  }));
   const { validateCommandNames } = await import("../../kernel/agent/prompt/ai-spec.ts");
   const { commandNames } = await import("../../loops/chat/commands.ts");
   server.put("/api/settings", async (req, reply) => {
@@ -84,27 +86,27 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
       return parsed.data;
     };
     let next = parseNext();
-    let access = settingsAccess(req);
+    let access = await settingsAccess(req);
     // The library space decides what every member reads: it is set by whoever manages the instance's settings
     // (`settings.manage`), not by the members section's editors; the other members.* paths keep the section rule.
-    const changesOf = (to: typeof app.config) => {
+    const changesOf = async (to: typeof app.config) => {
       const kept = app.config.members.librarySpace;
       const changes = changedSettings(app.config, { ...to, members: { ...to.members, librarySpace: kept } }, access.edit, access.owner);
       if (!isDeepStrictEqual(kept, to.members.librarySpace)) {
-        if (!can(app, who(req), "settings.manage")) throw new HttpError(403, "只有能管理设置的人可以指定全库对应的空间");
+        if (!await can(app, who(req), "settings.manage")) throw new HttpError(403, "只有能管理设置的人可以指定全库对应的空间");
         (changes.members ??= []).push("members.librarySpace");
       }
       return changes;
     };
-    const proposed = changesOf(next);
+    const proposed = await changesOf(next);
     if (proposed.assistant?.includes("studies.envs")) {
       await (await import("../../loops/studies/envs.ts")).checkEnvPeers(app, next.studies.envs);
       next = parseNext();
-      access = settingsAccess(req);
-      changesOf(next);
+      access = await settingsAccess(req);
+      await changesOf(next);
     }
     const library = proposed.members?.includes("members.librarySpace") ? next.members.librarySpace : undefined;
-    if (library) checkLibrarySpace(app, library);
+    if (library) await checkLibrarySpace(app, library);
     // The space it was before keeps its readers (nothing is taken back): the answer says how many are left.
     const former = proposed.members?.includes("members.librarySpace") ? app.config.members.librarySpace : null;
     if (proposed.security?.includes("approvals")) next.approvals.report = (next.approvals.report ?? []).filter((t) => !next.approvals.tools.includes(t) && !toolAlwaysApproves(t));
@@ -138,35 +140,35 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
       ["预览端口和直通端口", (c) => [c.preview?.port, c.preview?.ports, c.preview?.url]],
     ];
     const restart = atStartup.filter(([, pick]) => JSON.stringify(pick(app.config)) !== JSON.stringify(pick(candidate))).map(([label]) => label);
-    const changes = changesOf(candidate);
+    const changes = await changesOf(candidate);
     const checkModel = access.owner && (Object.hasOwn(req.body as object, "embeddings") || embeddingId(app.config) !== embeddingId(candidate));
-    const change = checkModel ? modelChange(app, candidate) : null;
-    const preview = change ?? (access.owner ? retainedIndexPreview(app, next, candidate) : null);
+    const change = checkModel ? await modelChange(app, candidate) : null;
+    const preview = change ?? (access.owner ? await retainedIndexPreview(app, next, candidate) : null);
     if (preview && (req.query as { confirmEmbedding?: string }).confirmEmbedding !== preview.token)
       return reply.code(409).send({ confirmation: "embedding-model", ...preview });
     const guidance = (req.body as { agents?: { routing?: { guidance?: unknown } } }).agents?.routing?.guidance;
     const guidanceHint = access.edit("ai") && typeof guidance === "string" && /禁止|不要用|别用|只用|必须用/.test(guidance)
       ? { guidanceWarning: "写在这里只当倾向，要一定做到请转成规则" } : {};
     const hasChanges = Object.keys(changes).length > 0;
-    if (hasChanges || change) save.write();
-    if (change) replaceIndex(app, change.to);
+    if (hasChanges || change) await save.write();
+    if (change) await replaceIndex(app, change.to);
     if (checkModel) resumeEmbedding(app);
     if (!hasChanges) return { config: settingsView(app.config, access.view, access.owner), restart, ...guidanceHint };
-    audit(app, who(req), "settings.update", "settings", { changes });
+    await audit(app, who(req), "settings.update", "settings", { changes });
     // A provider taken out takes its key with it.
     for (const id of Object.keys(readKeys(app.home))) if (!id.startsWith("mcp:") && !next.ai.providers.some((p) => p.id === id)) setKey(app.home, id, null);
     const zoneChanged = next.timezone !== app.config.timezone;
     Object.assign(app.config, next);
-    app.events.emit("settings.saved");
-    if (library) grantLibraryReaders(app);
+    await app.events.emit("settings.saved");
+    if (library) await grantLibraryReaders(app);
     await pollNetworkPolicies(app);
     if (zoneChanged) {
       useProcessZone(app.config.timezone);
       // The timers were made in the old zone.
-      rezoneScheduler(app);
+      await rezoneScheduler(app);
     }
-    return { config: settingsView(app.config, settingsAccess(req).view, access.owner), restart, ...guidanceHint,
-      ...(former && { formerLibrary: formerLibrary(app, former) }) };
+    return { config: settingsView(app.config, (await settingsAccess(req)).view, access.owner), restart, ...guidanceHint,
+      ...(former && { formerLibrary: await formerLibrary(app, former) }) };
   });
 
   // ----------------------------------------------- AI providers and model categories (core/ai-keys.ts)
@@ -178,17 +180,17 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
     const stale = app.config.ai.providers.filter((p) => (only ? p.id === only : true) && keys[p.id] && (only || !cache[p.id] || Date.now() - cache[p.id].at > MODEL_CACHE_MS));
     if (stale.length) await Promise.race([Promise.allSettled(stale.map((p) => refreshModels(app.home, p))), new Promise((r) => setTimeout(r, 8_000))]);
   };
-  const aiView = () => {
+  const aiView = async () => {
     const keys = readKeys(app.home);
     const cache = readModelCache(app.home);
     return {
-      providers: app.config.ai.providers.map((p) => ({
+      providers: await seqMap(app.config.ai.providers, async (p) => ({
         ...p, keyHint: keyHint(keys[p.id] ?? ""), hasKey: !!keys[p.id], offers: keyBackendsOf(p),
-        relay: relayStats(app, p.id), rateLimit: aiRateLimitStats(app, p), paused: keyPaused(app, p.id),
+        relay: relayStats(app, p.id), rateLimit: aiRateLimitStats(app, p), paused: await keyPaused(app, p.id),
         listed: cache[p.id] ? { at: cache[p.id].at, count: cache[p.id].models.length, models: cache[p.id].models, info: cache[p.id].info ?? {}, error: cache[p.id].error, endpointOnly: cache[p.id].endpointOnly, endpoints: cache[p.id].endpoints ?? {} } : null,
       })),
-      decisionModels: decisionStatuses(app.config, app.home),
-      status: Object.fromEntries((["voice", "decision", "image"] as const).map((c) => [c, categoryStatus(app.config, c, app.home)])),
+      decisionModels: await decisionStatuses(app.config, app.home),
+      status: Object.fromEntries(await seqMap(["voice", "decision", "image"] as const, async (c) => [c, await categoryStatus(app.config, c, app.home)])),
       /** Per provider and field: the listed models that fit, and the model an empty field uses. */
       choices: Object.fromEntries(app.config.ai.providers.map((p) => [p.id, Object.fromEntries(MODEL_FIELDS.map((f) => [f, modelChoices(app.home, p, f)]))])),
       kinds: CATEGORY_KINDS,
@@ -208,13 +210,13 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
     return aiView();
   });
   // Every model ID with a name (endpoints, probed names) and every backend's name: the pages' one table for showing them (kernel/agent/ai/model-names.ts).
-  server.get("/api/ai/model-names", async () => ({ names: modelNameTable(), backends: backendNameTable() }));
-  server.get("/api/ai/policy", async req => ({
-    classes: Object.fromEntries(classIds.map(id => [id, { ...runClasses[id], order: app.config.agents.policy.classes[id]?.order ?? (id === "coding" || id === "review" ? "fixed" : "choose") }])), groups: app.config.agents.groups, policy: app.config.agents.policy, usage: policyUsage(app), backends: policyBackends(app, who(req)),
-  }));
+  server.get("/api/ai/model-names", async () => ({ names: await modelNameTable(), backends: backendNameTable() }));
+  server.get("/api/ai/policy", async req => dbTurn(async () => ({
+    classes: Object.fromEntries(classIds.map(id => [id, { ...runClasses[id], order: app.config.agents.policy.classes[id]?.order ?? (id === "coding" || id === "review" ? "fixed" : "choose") }])), groups: app.config.agents.groups, policy: app.config.agents.policy, usage: await policyUsage(app), backends: await policyBackends(app, who(req)),
+  })));
   // 设置 → 系统 → 命令: every slash command in one list. Changes go through PUT /api/settings (aliases
   // on agents.profiles, shortcuts on commands), which checks the names against each other.
-  server.get("/api/commands", async (req) => {
+  server.get("/api/commands", async (req) => dbTurn(async () => {
     const { builtinCommands } = await import("../../loops/chat/commands.ts");
     const { commandConflicts } = await import("../../kernel/agent/prompt/ai-spec.ts");
     const configured = new Set(app.config.agents.profiles.map(p => p.id));
@@ -223,16 +225,16 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
     const privateChat = owner ? enabledModules().find((m) => m.channelSettings?.privateChat)?.channelSettings?.privateChat?.(app) : undefined;
     return {
       builtin: builtinCommands(),
-      backends: policyBackends(app, who(req)).map(b => ({ ...b, aliases: aliases.get(b.id) ?? [], configured: configured.has(b.id) })),
+      backends: (await policyBackends(app, who(req))).map(b => ({ ...b, aliases: aliases.get(b.id) ?? [], configured: configured.has(b.id) })),
       groups: app.config.agents.groups.map(g => ({ id: g.id, name: g.name, size: g.items.length })),
       shortcuts: app.config.commands.shortcuts,
       match: app.config.commands.match,
       prefer: app.config.commands.prefer,
-      conflicts: commandConflicts(app, who(req)),
+      conflicts: await commandConflicts(app, who(req)),
       ...(privateChat ? { privateChat } : {}),
     };
-  });
-  const putAiSettings = (field: "groups" | "policy", req: FastifyRequest) => {
+  }));
+  const putAiSettings = async (field: "groups" | "policy", req: FastifyRequest) => {
     const next = structuredClone(app.config);
     if (field === "policy") next.agents.policy = q(policySchema, req.body);
     else {
@@ -243,9 +245,9 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
     const save = prepareConfigSave(next, app.home);
     validatePolicy({ config: save.candidate }, save.candidate.agents.policy);
     if (field === "groups") validateCommandNames(save.candidate, app.home, commandNames);
-    save.write();
+    await save.write();
     Object.assign(app.config, save.candidate);
-    audit(app, who(req), "settings.update", "settings", { changes: { ai: ["agents." + field] } });
+    await audit(app, who(req), "settings.update", "settings", { changes: { ai: ["agents." + field] } });
     return { ok: true };
   };
   server.put("/api/ai/groups", async req => putAiSettings("groups", req));
@@ -274,7 +276,7 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
     const b = q(z.object({ name: z.string(), args: z.unknown().optional(), space: z.string().default("personal") }), req.body);
     return (await import("../../kernel/base/media/voice.ts")).voiceTool(app, who(req), b.space, b.name, b.args ?? {});
   });
-  server.get("/api/voice/sessions", async (req) => ({ sessions: (await import("../../kernel/base/media/voice.ts")).listVoiceSessions(app, who(req)) }));
+  server.get("/api/voice/sessions", async (req) => ({ sessions: await (await import("../../kernel/base/media/voice.ts")).listVoiceSessions(app, who(req)) }));
   server.post("/api/voice/sessions", async (req) => {
     const b = q(z.object({
       api: z.string().max(20),
@@ -295,7 +297,7 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
   server.post("/api/ai/policy/propose", async req => {
     const { startPolicyDraft, policyText } = await import("../../kernel/agent/prompt/ai-policy-proposal.ts");
     const { text } = q(z.object({ text: policyText }).strict(), req.body);
-    return { runId: startPolicyDraft(app, text, who(req)).id };
+    return { runId: (await startPolicyDraft(app, text, who(req))).id };
   });
 
   // Settings → AI → 决策: the explicitly selected trial, or a question on the configured model.
@@ -310,7 +312,7 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
       // One of the listed models tried on its own, or whichever the settings would ask.
       const only = b.provider ? { provider: b.provider, model: b.model } : undefined;
       const r = await decide(app, b.material, question, { task: "decision-test", only, probe: true });
-      if (!r) throw new HttpError(400, (only ? decisionStatus(app.config, only, app.home) : categoryStatus(app.config, "decision", app.home)).detail);
+      if (!r) throw new HttpError(400, (only ? await decisionStatus(app.config, only, app.home) : await categoryStatus(app.config, "decision", app.home)).detail);
       return { ...r, ms: Date.now() - started };
     } catch (e) {
       if (e instanceof HttpError) throw e;
@@ -331,7 +333,7 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
     const only = q(z.object({ models: z.array(z.string().min(1).max(200)).max(20).optional() }), req.body ?? {}).models;
     const r: { ok: boolean; detail: string; anthropicUrl?: string } = await testProvider(p, key);
     if (!r.ok) return r;
-    (await import("../../kernel/asks/decision.ts")).clearProviderPause(app, p.id);
+    await (await import("../../kernel/asks/decision.ts")).clearProviderPause(app, p.id);
     await freshModels(p.id);
     if (p.kind !== "openai-compatible" && p.kind !== "ark") return r;
     // A third party: find its Anthropic-shaped address (Claude Code needs one; Ark's is known) and call the backends' model once.
@@ -351,7 +353,7 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
     if (!models.length && !probeName) return r;
     const at = providerFormats(p);
     const call = (model: string) => tryBackendModel({ model, baseUrl: at.openai?.url, anthropicUrl: at.anthropic?.url ?? r.anthropicUrl }, key, fetch, p.kind, { app, provider: p });
-    const [tried, nameCheck] = await Promise.all([Promise.all(models.map(call)), probeName ? call(probeName) : Promise.resolve(null)]);
+    const [tried, nameCheck] = await Promise.all([Promise.all(models.map((a) => dbTurn(() => call(a)))), probeName ? call(probeName) : Promise.resolve(null)]);
     const names = [...models, ...(probeName ? [probeName] : [])];
     const all = [...tried, ...(nameCheck ? [nameCheck] : [])];
     // Refused names: endpoint IDs only. A listed name that answered: names work. Neither: unknown.

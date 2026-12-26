@@ -29,12 +29,12 @@ export function metricVersion(source: Source) {
     hash: source.hash, writes: (source.meta as WorkMeta).writes ?? 0, deletedAt: source.deletedAt }));
 }
 
-export function promotionSource(app: App, id: string, userId: string) {
-  const row = one<{ space_id: string }>(app.db, "select space_id from sources where id=?", id);
-  const home = row ? spaceHome(app, row.space_id) : null;
-  if (home?.level !== "personal" || home.userId !== userId || sourceVisible(app, userId, id) !== true)
+export async function promotionSource(app: App, id: string, userId: string) {
+  const row = await one<{ space_id: string }>(app.db, "select space_id from sources where id=?", id);
+  const home = row ? await spaceHome(app, row.space_id) : null;
+  if (home?.level !== "personal" || home.userId !== userId || await sourceVisible(app, userId, id) !== true)
     throw new HttpError(403, "只能提出自己个人空间里可读的口径定义");
-  const source = getSource(app, id);
+  const source = await getSource(app, id);
   if (source.deletedAt) throw new HttpError(409, "源口径已删除，请重新提出晋升");
   if (source.kind !== "work" || !isDefinitionPath(source.uri)) throw new HttpError(400, "源须为工作文件中的口径定义");
   return source;
@@ -44,15 +44,15 @@ export function promotionSource(app: App, id: string, userId: string) {
  * For space → library: a definition in a team space the proposer may read in full. A restricted one, or
  * one under the Feishu check, stays where it is: its copy in the library would be open to every member.
  */
-export function spaceSource(app: App, id: string, userId: string) {
-  const row = one<{ space_id: string }>(app.db, "select space_id from sources where id=?", id);
-  const home = row ? spaceHome(app, row.space_id) : null;
-  if (home?.level !== "space" || sourceVisible(app, userId, id) !== true)
+export async function spaceSource(app: App, id: string, userId: string) {
+  const row = await one<{ space_id: string }>(app.db, "select space_id from sources where id=?", id);
+  const home = row ? await spaceHome(app, row.space_id) : null;
+  if (home?.level !== "space" || await sourceVisible(app, userId, id) !== true)
     throw new HttpError(403, "全库只接受你能读的团队空间里的口径定义；个人的口径请先提到团队空间");
-  const source = getSource(app, id);
+  const source = await getSource(app, id);
   if (source.deletedAt) throw new HttpError(409, "源口径已删除，请重新提出晋升");
   if (source.kind !== "work" || !isDefinitionPath(source.uri)) throw new HttpError(400, "源须为工作文件中的口径定义");
-  if (keptHere(app, id)) throw new HttpError(422, "源口径受限或要按飞书权限读，不能提到全体成员都能读的全库");
+  if (await keptHere(app, id)) throw new HttpError(422, "源口径受限或要按飞书权限读，不能提到全体成员都能读的全库");
   return source;
 }
 
@@ -62,16 +62,16 @@ function names(path: string, text: string) {
 }
 
 /** Use both the source's names and the confirmed team's names, so renaming cannot bypass a merge. */
-export function promotionTarget(app: App, spaceId: string, source: Source, body: { path: string; text: string }) {
-  if (spaceHome(app, spaceId)?.level !== "space") throw new HttpError(400, "口径晋升的目标须为团队空间");
-  const targets = matchingDefinitions(app, spaceId, [...names(source.uri, sourceText(app, source.id)), ...names(body.path, body.text)]);
+export async function promotionTarget(app: App, spaceId: string, source: Source, body: { path: string; text: string }) {
+  if ((await spaceHome(app, spaceId))?.level !== "space") throw new HttpError(400, "口径晋升的目标须为团队空间");
+  const targets = await matchingDefinitions(app, spaceId, [...names(source.uri, await sourceText(app, source.id)), ...names(body.path, body.text)]);
   if (targets.length > 1) throw new HttpError(409, "对象或别名撞上多份目标口径，请先在目标空间整理成一份");
-  if (targets[0] && keptHere(app, targets[0].id)) throw new HttpError(422, "目标口径受限，请先在目标空间确认公开范围再合入");
+  if (targets[0] && await keptHere(app, targets[0].id)) throw new HttpError(422, "目标口径受限，请先在目标空间确认公开范围再合入");
   return targets[0] ?? null;
 }
 
-export function publishedExcerpt(app: App, source: Source, range: { start: number; end: number }) {
-  const content = sourceText(app, source.id);
+export async function publishedExcerpt(app: App, source: Source, range: { start: number; end: number }) {
+  const content = await sourceText(app, source.id);
   if (range.start >= range.end || range.end > content.length) throw new HttpError(400, "公开摘录范围须落在源口径正文内");
   const text = content.slice(range.start, range.end);
   if (!text.trim()) throw new HttpError(400, "公开摘录不能为空");
@@ -79,17 +79,17 @@ export function publishedExcerpt(app: App, source: Source, range: { start: numbe
 }
 
 /** Same destination evidence rule as memory promotion: space membership never widens a restricted original. */
-function checkEvidence(app: App, spaceId: string, refs: string[]) {
+async function checkEvidence(app: App, spaceId: string, refs: string[]) {
   for (const ref of new Set(refs)) {
     const match = /^(src|mem):([\w-]+)(?:#L\d+(?:-L\d+)?)?$/.exec(ref);
     if (!match) throw new HttpError(422, "团队版依据须为目标空间可读的 src: 或 mem: 引用");
     const [, kind, id] = match;
     if (kind === "src") {
-      const source = one<{ space_id: string; deleted_at: string | null }>(app.db,
+      const source = await one<{ space_id: string; deleted_at: string | null }>(app.db,
         "select space_id,deleted_at from sources where id=?", id);
-      if (source?.space_id === spaceId && !source.deleted_at && !keptHere(app, id)) continue;
+      if (source?.space_id === spaceId && !source.deleted_at && !await keptHere(app, id)) continue;
     } else {
-      const memory = one<{ space_id: string; user_id: string | null; agent: string | null }>(app.db,
+      const memory = await one<{ space_id: string; user_id: string | null; agent: string | null }>(app.db,
         "select space_id,user_id,agent from memories where id=?", id);
       if (memory?.space_id === spaceId && memory.user_id === null && memory.agent === null) continue;
     }
@@ -98,32 +98,32 @@ function checkEvidence(app: App, spaceId: string, refs: string[]) {
 }
 
 /** The record's source as it is now: personal → team space, or team space → library (the proposer must still read it). */
-function currentSource(app: App, p: Proposal, change: z.infer<typeof metricPromotionChange>) {
+async function currentSource(app: App, p: Proposal, change: z.infer<typeof metricPromotionChange>) {
   if (p.from.level === "personal" && p.to?.level === "space" && p.to.spaceId === change.targetSpaceId)
     return promotionSource(app, change.sourceId, p.from.userId);
   if (p.from.level === "space" && p.to?.level === "library") {
-    checkLibraryLanding(app, change.targetSpaceId);
+    await checkLibraryLanding(app, change.targetSpaceId);
     if (!p.origin.userId) throw new HttpError(403, "提到全库的提议要有提议人");
     return spaceSource(app, change.sourceId, p.origin.userId);
   }
   throw new HttpError(400, "口径只支持个人到团队空间、团队空间到全库的晋升");
 }
 
-export function checkedPromotion(app: App, p: Proposal) {
+export async function checkedPromotion(app: App, p: Proposal) {
   const change = metricPromotionChange.parse(p.change);
-  const source = currentSource(app, p, change);
+  const source = await currentSource(app, p, change);
   if (p.from.level === "library" || source.spaceId !== p.from.spaceId || metricVersion(source) !== change.sourceVersion)
     throw new HttpError(409, "源口径正文或位置已变化，请重新提出晋升");
   const uri = workUri(change.body.path);
   if (!isDefinitionPath(uri)) throw new HttpError(400, "团队版须写到数据/口径下");
-  const target = promotionTarget(app, change.targetSpaceId, source, change.body);
-  if (target?.id !== change.target?.id || (target && stableJson(workGuard(app, target.id)) !== stableJson({
+  const target = await promotionTarget(app, change.targetSpaceId, source, change.body);
+  if (target?.id !== change.target?.id || (target && stableJson(await workGuard(app, target.id)) !== stableJson({
     id: change.target!.id, hash: change.target!.hash, writes: change.target!.writes })))
     throw new HttpError(409, "目标同对象口径正文已变化，请重新提出晋升");
   if (target && target.path !== change.body.path) throw new HttpError(409, `这个对象已有口径：${target.path}，请提交合入那一份的完整正文`);
-  if (stableJson(p.evidence.published) !== stableJson([publishedExcerpt(app, source, change.excerpt)]))
+  if (stableJson(p.evidence.published) !== stableJson([await publishedExcerpt(app, source, change.excerpt)]))
     throw new HttpError(409, "公开摘录与源口径版本不一致，请重新提出晋升");
   const inline = [...`${change.body.path}\n${change.body.text}`.matchAll(/(?:src|mem):[\w-]+(?:#L\d+(?:-L\d+)?)?|msg:[\w-]+|\[\[[^\]]+\]\]/g)].map(m => m[0]);
-  checkEvidence(app, change.targetSpaceId, [...change.body.sourceRefs, ...inline]);
+  await checkEvidence(app, change.targetSpaceId, [...change.body.sourceRefs, ...inline]);
   return { change, source, target };
 }

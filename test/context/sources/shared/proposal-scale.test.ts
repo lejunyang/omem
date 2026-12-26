@@ -1,3 +1,4 @@
+import { seqFlatMap, seqMap } from "../../../../src/core/seq.ts";
 import { afterEach, expect, it } from "vitest";
 import { testApp } from "../../../helpers.ts";
 import { one, run, tx } from "../../../../src/core/db.ts";
@@ -16,29 +17,29 @@ import "../../../../src/app/proposal-code.ts";
  * are left out before the LIMIT, so the work for a page does not grow with the history, and the
  * kind's `visibleTo` re-check reads permissions once per batch.
  */
-const apps: ReturnType<typeof testApp>[] = [];
+const apps: Awaited<ReturnType<typeof testApp>>[] = [];
 afterEach(() => { for (const app of apps.splice(0)) app.db.close(); });
 // Each case is synchronous database work; yield once so the worker stays responsive.
 afterEach(() => new Promise<void>(r => setImmediate(r)));
 
-type App = ReturnType<typeof testApp>;
+type App = Awaited<ReturnType<typeof testApp>>;
 type Row = Record<string, unknown>;
 const caller = (userId: string) => ({ userId, runId: null });
 const at = (n: number) => new Date(Date.UTC(2026, 0, 1) + n * 60_000).toISOString();
 
-function setup() {
-  const app = testApp(); apps.push(app);
-  for (const [id, name] of [["writer", "小王"], ["lead", "小林"], ["reader", "小陈"], ["peer", "小赵"]]) createUser(app, { id, name });
-  createSpace(app, { id: "project-a", name: "项目 A" });
-  addMember(app, "project-a", "writer", "editor");
-  addMember(app, "project-a", "lead", "manager");
-  addMember(app, "project-a", "reader", "reader");
-  addMember(app, "project-a", "peer", "reader");
+async function setup() {
+  const app = await testApp(); apps.push(app);
+  for (const [id, name] of [["writer", "小王"], ["lead", "小林"], ["reader", "小陈"], ["peer", "小赵"]]) await createUser(app, { id, name });
+  await createSpace(app, { id: "project-a", name: "项目 A" });
+  await addMember(app, "project-a", "writer", "editor");
+  await addMember(app, "project-a", "lead", "manager");
+  await addMember(app, "project-a", "reader", "reader");
+  await addMember(app, "project-a", "peer", "reader");
   return { app, own: personalSpaceId("writer") };
 }
 
 async function share(app: App, uri: string, title: string): Promise<{ p: Proposal; sourceId: string }> {
-  const s = upsertSource(app, { spaceId: personalSpaceId("writer"), kind: "chat", uri, title, text: `${title}的正文` });
+  const s = await upsertSource(app, { spaceId: personalSpaceId("writer"), kind: "chat", uri, title, text: `${title}的正文` });
   const offered = await submitProposal(app, caller("writer"),
     { kind: kind.id, input: { source: `src:${s.id}`, to: { level: "space", spaceId: "project-a" }, content: { continuous: true } } });
   const p = await decideProposal(app, caller("lead"), offered.ref, { action: "adopt", version: offered.version });
@@ -52,17 +53,17 @@ const insert = (app: App, table: string, row: Row) =>
  * `count` more adopted shares cloned from one real share, each with its own restricted original
  * (viewer: peer) and live entry, created at `at(from + i)`.
  */
-function hiddenShares(app: App, template: { p: Proposal; sourceId: string }, count: number, from: number) {
-  const source = one<Row>(app.db, "select * from sources where id=?", template.sourceId)!;
-  const entry = one<Row>(app.db, "select * from source_entries where id=?", template.p.resultRefs[0].slice(4))!;
-  const proposal = one<Row>(app.db, "select * from proposals where kind=? and id=?", kind.id, template.p.ref.id)!;
-  tx(app.db, () => {
+async function hiddenShares(app: App, template: { p: Proposal; sourceId: string }, count: number, from: number) {
+  const source = (await one<Row>(app.db, "select * from sources where id=?", template.sourceId))!;
+  const entry = (await one<Row>(app.db, "select * from source_entries where id=?", template.p.resultRefs[0].slice(4)))!;
+  const proposal = (await one<Row>(app.db, "select * from proposals where kind=? and id=?", kind.id, template.p.ref.id))!;
+  await tx(app.db, async () => {
     for (let i = 0; i < count; i++) {
       const sid = `s_hidden_${from + i}`, eid = `se_hidden_${from + i}`;
-      insert(app, "sources", { ...source, id: sid, uri: `chat:hidden/${from + i}`, visibility: "restricted" });
-      insert(app, "source_viewers", { source_id: sid, user_id: "peer", evidence: "granted", at: at(0) });
-      insert(app, "source_entries", { ...entry, id: eid, source_id: sid });
-      insert(app, "proposals", { ...proposal, id: `p_hidden_${from + i}`, result_refs: JSON.stringify([`src:${eid}`]), created_at: at(from + i) });
+      await insert(app, "sources", { ...source, id: sid, uri: `chat:hidden/${from + i}`, visibility: "restricted" });
+      await insert(app, "source_viewers", { source_id: sid, user_id: "peer", evidence: "granted", at: at(0) });
+      await insert(app, "source_entries", { ...entry, id: eid, source_id: sid });
+      await insert(app, "proposals", { ...proposal, id: `p_hidden_${from + i}`, result_refs: JSON.stringify([`src:${eid}`]), created_at: at(from + i) });
     }
   });
 }
@@ -82,7 +83,7 @@ async function counted<T>(app: App, fn: () => Promise<T>): Promise<{ value: T; s
 async function batches<T>(fn: () => Promise<T>): Promise<{ value: T; sizes: number[] }> {
   const sizes: number[] = [];
   const visibleTo = kind.visibleTo!;
-  kind.visibleTo = (app, userId, proposals) => { sizes.push(proposals.length); return visibleTo(app, userId, proposals); };
+  kind.visibleTo = async (app, userId, proposals) => { sizes.push(proposals.length); return await visibleTo(app, userId, proposals); };
   try { return { value: await fn(), sizes }; } finally { kind.visibleTo = visibleTo; }
 }
 
@@ -104,17 +105,17 @@ async function pages(app: App, userId: string, limit: number, kindId?: string) {
 }
 
 it("一万条被藏起的分享：每页 50 条和 1 条都只查一次提议表，不逐条读原件和 viewer，查询数与只有 20 条时相同", async () => {
-  const small = setup(), large = setup();
+  const small = await setup(), large = await setup();
   const measure = async (app: App, hidden: number) => {
     // Two the reader may see, at both ends of the hidden history.
     const newest = await share(app, "chat:newest", "最新");
     const oldest = await share(app, "chat:oldest", "最早");
     const template = await share(app, "chat:template", "模板");
-    setVisibility(app, template.sourceId, "restricted", ["peer"]);
-    setCreated(app, newest.p, hidden + 10);
-    setCreated(app, template.p, 5);
-    setCreated(app, oldest.p, 0);
-    hiddenShares(app, template, hidden, 6);
+    await setVisibility(app, template.sourceId, "restricted", ["peer"]);
+    await setCreated(app, newest.p, hidden + 10);
+    await setCreated(app, template.p, 5);
+    await setCreated(app, oldest.p, 0);
+    await hiddenShares(app, template, hidden, 6);
     const out: Record<string, unknown> = {};
     for (const limit of [50, 1]) {
       const { value: { value: page, sql }, sizes } = await batches(() => counted(app, () =>
@@ -146,20 +147,20 @@ it("一万条被藏起的分享：每页 50 条和 1 条都只查一次提议表
 }, 120_000);
 
 it("跨种类同一时刻混排：被藏的分享夹在中间，每页 1 条一路翻完，顺序按时间、种类、id，不重不漏", async () => {
-  const { app } = setup();
+  const { app } = await setup();
   const visible = [await share(app, "chat:v1", "可见一"), await share(app, "chat:v2", "可见二")];
   const template = await share(app, "chat:template", "模板");
-  setVisibility(app, template.sourceId, "restricted", ["peer"]);
-  setCreated(app, template.p, 50);
-  hiddenShares(app, template, 300, 51);
+  await setVisibility(app, template.sourceId, "restricted", ["peer"]);
+  await setCreated(app, template.p, 50);
+  await hiddenShares(app, template, 300, 51);
   // Same moment as the first visible share: a memory record sorts before it, a wiki record after.
-  const proposal = one<Row>(app.db, "select * from proposals where kind=? and id=?", kind.id, visible[0].p.ref.id)!;
+  const proposal = (await one<Row>(app.db, "select * from proposals where kind=? and id=?", kind.id, visible[0].p.ref.id))!;
   for (const [k, id] of [["memory.promote", "p_mem"], ["wiki.promote", "p_wiki"]])
-    insert(app, "proposals", { ...proposal, kind: k, id, change: "{}", result_refs: "[]", created_at: at(1000) });
-  setCreated(app, visible[0].p, 1000);
+    await insert(app, "proposals", { ...proposal, kind: k, id, change: "{}", result_refs: "[]", created_at: at(1000) });
+  await setCreated(app, visible[0].p, 1000);
   // Hidden ones also at that moment, both sides of the visible share by id.
-  for (const id of ["p_hidden_51", "p_hidden_52"]) run(app.db, "update proposals set created_at=? where id=?", at(1000), id);
-  setCreated(app, visible[1].p, 1);
+  for (const id of ["p_hidden_51", "p_hidden_52"]) await run(app.db, "update proposals set created_at=? where id=?", at(1000), id);
+  await setCreated(app, visible[1].p, 1);
   const expected = ["memory.promote/p_mem", `${kind.id}/${visible[0].p.ref.id}`, "wiki.promote/p_wiki", `${kind.id}/${visible[1].p.ref.id}`];
   for (const limit of [1, 2, 50]) {
     const got = await pages(app, "reader", limit);
@@ -171,41 +172,41 @@ it("跨种类同一时刻混排：被藏的分享夹在中间，每页 1 条一�
   expect((await pages(app, "peer", 50)).flat()).toHaveLength(4 + 301);
 });
 
-it("一次查询的条目判断和逐条判断对每种原件、每个读者给出同样的结果", () => {
-  const { app, own } = setup();
-  createUser(app, { id: "boss", name: "小钱", role: "owner" });
-  createSpace(app, { id: "project-b", name: "项目 B" });
-  updateSpace(app, "project-b", { settings: { larkAccess: true } });
-  addMember(app, "project-b", "peer", "manager");
-  run(app.db, "insert into identities(user_id,channel,external_id,created_at) values('peer','lark','ou_peer',?)", new Date().toISOString());
-  const doc = (spaceId: string, documentId: string, meta: Record<string, unknown> = {}) => upsertSource(app,
-    { spaceId, kind: "doc", uri: `https://tenant.larkoffice.com/docx/${documentId}`, title: documentId, text: "正文", meta: { documentId, ...meta } }).id;
-  const plain = upsertSource(app, { spaceId: own, kind: "chat", uri: "chat:plain", title: "普通", text: "正文" }).id;
-  const restricted = upsertSource(app, { spaceId: own, kind: "chat", uri: "chat:restricted", title: "受限", text: "正文" }).id;
-  setVisibility(app, restricted, "restricted", ["reader"]);
-  const ownLark = doc(own, "doc_own");
-  setVisibility(app, ownLark, "lark-access");
-  const spaceLark = doc("project-b", "doc_space");
-  const restrictedB = upsertSource(app, { spaceId: "project-b", kind: "chat", uri: "chat:b", title: "B 受限", text: "正文" }).id;
-  setVisibility(app, restrictedB, "restricted", []);
-  const open = doc(own, "doc_open");
-  setVisibility(app, open, "lark-access");
-  run(app.db, "insert into lark_doc_public(token,obj_type,open,checked_at,ok) values('doc_open','docx',1,?,1)", new Date().toISOString());
-  const perReader = doc(own, "doc_reader", { perReader: true });
+it("一次查询的条目判断和逐条判断对每种原件、每个读者给出同样的结果", async () => {
+  const { app, own } = await setup();
+  await createUser(app, { id: "boss", name: "小钱", role: "owner" });
+  await createSpace(app, { id: "project-b", name: "项目 B" });
+  await updateSpace(app, "project-b", { settings: { larkAccess: true } });
+  await addMember(app, "project-b", "peer", "manager");
+  await run(app.db, "insert into identities(user_id,channel,external_id,created_at) values('peer','lark','ou_peer',?)", new Date().toISOString());
+  const doc = async (spaceId: string, documentId: string, meta: Record<string, unknown> = {}) => (await upsertSource(app,
+    { spaceId, kind: "doc", uri: `https://tenant.larkoffice.com/docx/${documentId}`, title: documentId, text: "正文", meta: { documentId, ...meta } })).id;
+  const plain = (await upsertSource(app, { spaceId: own, kind: "chat", uri: "chat:plain", title: "普通", text: "正文" })).id;
+  const restricted = (await upsertSource(app, { spaceId: own, kind: "chat", uri: "chat:restricted", title: "受限", text: "正文" })).id;
+  await setVisibility(app, restricted, "restricted", ["reader"]);
+  const ownLark = await doc(own, "doc_own");
+  await setVisibility(app, ownLark, "lark-access");
+  const spaceLark = await doc("project-b", "doc_space");
+  const restrictedB = (await upsertSource(app, { spaceId: "project-b", kind: "chat", uri: "chat:b", title: "B 受限", text: "正文" })).id;
+  await setVisibility(app, restrictedB, "restricted", []);
+  const open = await doc(own, "doc_open");
+  await setVisibility(app, open, "lark-access");
+  await run(app.db, "insert into lark_doc_public(token,obj_type,open,checked_at,ok) values('doc_open','docx',1,?,1)", new Date().toISOString());
+  const perReader = await doc(own, "doc_reader", { perReader: true });
   const fresh = new Date().toISOString(), stale = new Date(Date.now() - 2 * 86400_000).toISOString();
-  run(app.db, "insert into source_access(source_id,user_id,allowed,checked_at) values(?,?,?,?),(?,?,?,?),(?,?,?,?)",
+  await run(app.db, "insert into source_access(source_id,user_id,allowed,checked_at) values(?,?,?,?),(?,?,?,?),(?,?,?,?)",
     ownLark, "reader", 1, fresh, ownLark, "peer", 0, fresh, spaceLark, "reader", 1, stale);
   const refs = [plain, restricted, ownLark, spaceLark, restrictedB, open, perReader, "missing"]
     .flatMap(originalId => ["project-a", "project-b"].map(entrySpaceId => ({ originalId, entrySpaceId })));
-  const ids = refs.map((r, i) => {
-    insert(app, "source_entries", { id: `se_${i}`, space_id: r.entrySpaceId, source_id: r.originalId, created_by: "writer", created_at: at(i) });
+  const ids = await seqMap(refs, async (r, i) => {
+    await insert(app, "source_entries", { id: `se_${i}`, space_id: r.entrySpaceId, source_id: r.originalId, created_by: "writer", created_at: at(i) });
     return `se_${i}`;
   });
   for (const user of ["writer", "lead", "reader", "peer", "boss"]) {
-    const shown = entriesShownTo(app, user, ids);
+    const shown = await entriesShownTo(app, user, ids);
     // An entry whose original is gone is not shown, even to someone who sees every space.
-    expect(ids.map(id => shown.has(id)), user).toEqual(refs.map(r => r.originalId !== "missing" && sourceVisibleViaEntry(app, user, r.originalId, r.entrySpaceId) === true));
+    expect(ids.map(id => shown.has(id)), user).toEqual(await seqMap(refs, async r => r.originalId !== "missing" && await sourceVisibleViaEntry(app, user, r.originalId, r.entrySpaceId) === true));
   }
   // The cases above really differ: allowed, refused and unknown all occur.
-  expect(new Set(refs.flatMap(r => ["reader", "peer"].map(u => String(sourceVisibleViaEntry(app, u, r.originalId, r.entrySpaceId)))))).toEqual(new Set(["true", "false", "check"]));
+  expect(new Set(await seqFlatMap(refs, r => seqMap(["reader", "peer"], async u => String(await sourceVisibleViaEntry(app, u, r.originalId, r.entrySpaceId)))))).toEqual(new Set(["true", "false", "check"]));
 });

@@ -8,6 +8,7 @@
  */
 const evaluationStarted = performance.now();
 
+import { seqMap } from "../src/core/seq.ts";
 import { hooks, hookedModules } from "./text-index-eval-hook.ts";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -31,16 +32,16 @@ const parseLines = <T>(path: string): T[] => readFileSync(path, "utf8").split("\
 const docs = parseLines<{ id: string; text: string; title?: string }>(corpusPath);
 const queries = parseLines<{ id: string; text: string; rels: Record<string, number> }>(queriesPath).slice(0, queryLimit);
 const signature = createHash("sha256").update(readFileSync(corpusPath)).digest("hex");
-const app = App.open(home); ensurePersonalSpace(app);
+const app = App.open(home); await ensurePersonalSpace(app);
 app.config.embeddings.provider = "none"; app.config.rerank.enabled = false;
 const buildFile = join(home, "text-build.json");
 let sqliteBuildMs: number;
 if (!existsSync(buildFile)) {
-  if (all<{ n: number }>(app.db, "select count(*) n from sources")[0].n) throw new Error("评测需要独立空库或同语料的评测库");
+  if ((await all<{ n: number }>(app.db, "select count(*) n from sources"))[0].n) throw new Error("评测需要独立空库或同语料的评测库");
   const started = performance.now();
   for (let i = 0; i < docs.length; i++) {
     const d = docs[i];
-    upsertSource(app, { spaceId: "personal", kind: "doc", uri: d.id, title: d.title ?? d.text.slice(0, 40), text: d.text });
+    await upsertSource(app, { spaceId: "personal", kind: "doc", uri: d.id, title: d.title ?? d.text.slice(0, 40), text: d.text });
     if ((i + 1) % 1000 === 0) { console.error(`SQLite indexed ${i + 1}/${docs.length}`); await new Promise<void>(r => setImmediate(r)); }
   }
   sqliteBuildMs = performance.now() - started;
@@ -52,12 +53,12 @@ if (!existsSync(buildFile)) {
 }
 let selected: TextIndexBackend = new SQLiteTextIndex(app.db), budget = 240;
 // Kept in this script: no environment/config switch in the service or read process.
-const experiment = globalThis as typeof globalThis & { textIndexExperimentQuery?: (_app: AppType, _stage: string, kind: TextKind, args: TextQuery) => unknown; textIndexExperimentBudget?: () => number };
-experiment.textIndexExperimentQuery = (_app, _stage, kind, args) => selected.query(kind, args);
+const experiment = globalThis as typeof globalThis & { textIndexExperimentQuery?: (_app: AppType, _stage: string, kind: TextKind, args: TextQuery) => unknown | Promise<unknown>; textIndexExperimentBudget?: () => number };
+experiment.textIndexExperimentQuery = async (_app, _stage, kind, args) => await selected.query(kind, args);
 experiment.textIndexExperimentBudget = () => budget;
 const { search } = await import("../src/context/search/search.ts");
 if (hookedModules.size !== 2) throw new Error("评测全文适配没有加载，停止评测");
-const uriOf = new Map(all<{ id: string; uri: string }>(app.db, "select id,uri from sources").map(r => [r.id, r.uri]));
+const uriOf = new Map((await all<{ id: string; uri: string }>(app.db, "select id,uri from sources")).map(r => [r.id, r.uri]));
 const dcg = (grades: number[]) => grades.reduce((sum, grade, i) => sum + (2 ** grade - 1) / Math.log2(i + 2), 0);
 async function evaluate(mode: "raw" | "fusion", pool: number, vector = false) {
   budget = pool;
@@ -69,7 +70,7 @@ async function evaluate(mode: "raw" | "fusion", pool: number, vector = false) {
     const start = performance.now();
     let ranked: string[]; let candidateIds: string[] = [];
     if (mode === "raw") {
-      const hits = selected.query("chunk", { terms: queryTerms(q.text), limit: pool });
+      const hits = await selected.query("chunk", { terms: queryTerms(q.text), limit: pool });
       candidateIds = hits.map(h=>h.id);
       ranked = [...new Set(hits.map(hit => uriOf.get(hit.data.source_id)!).filter(Boolean))].slice(0, 50);
     } else {
@@ -96,18 +97,18 @@ const { PostgresPgTextsearchIndex } = await import("../src/context/search/postgr
 const { terms } = await import("../src/context/search/tokenize.ts");
 const records: TextRecord[] = [];
 for (let after = 0;;) {
-  const rows = all<{id:number;space_id:string;title:string;path:string;text:string;stitle:string;uri:string}>(app.db,"select c.id,c.space_id,c.title,c.path,c.text,s.title stitle,s.uri from chunks c join sources s on s.id=c.source_id where c.id>? order by c.id limit 200",after);
+  const rows = await all<{id:number;space_id:string;title:string;path:string;text:string;stitle:string;uri:string}>(app.db,"select c.id,c.space_id,c.title,c.path,c.text,s.title stitle,s.uri from chunks c join sources s on s.id=c.source_id where c.id>? order by c.id limit 200",after);
   if (!rows.length) break;
   records.push(...rows.map(r=>({id:String(r.id),spaceId:r.space_id,titleTerms:terms(`${r.stitle} ${r.title} ${r.path} ${r.uri}`),bodyTerms:terms(r.text)})));
   after=rows.at(-1)!.id;
 }
 async function rebuild(backend: TextIndexBackend) {
   const start=performance.now();
-  for (let i=0;i<records.length;i+=200) { backend.put("chunk",records.slice(i,i+200)); await new Promise<void>(r=>setImmediate(r)); }
+  for (let i=0;i<records.length;i+=200) { await backend.put("chunk",records.slice(i,i+200)); await new Promise<void>(r=>setImmediate(r)); }
   return performance.now()-start;
 }
-function size(db: typeof app.db, tables: string[]) {
-  return tables.map(table=>all(db,"select ? name,pg_table_size(cast(? as regclass)) table_bytes,pg_indexes_size(cast(? as regclass)) index_bytes,pg_total_relation_size(cast(? as regclass)) total_bytes",table,table,table,table)[0]);
+async function size(db: typeof app.db, tables: string[]) {
+  return seqMap(tables, async table=>(await all(db,"select ? name,pg_table_size(cast(? as regclass)) table_bytes,pg_indexes_size(cast(? as regclass)) index_bytes,pg_total_relation_size(cast(? as regclass)) total_bytes",table,table,table,table))[0]);
 }
 async function writes(backend: TextIndexBackend) {
   const count=Number(opt("--writes","1000")), result: Record<string,number>={count};
@@ -115,8 +116,8 @@ async function writes(backend: TextIndexBackend) {
   for(const operation of ["insert","update","delete"] as const) {
     const start=performance.now();
     for(let i=0;i<sample.length;i++) {
-      if(operation==="delete") backend.remove("chunk",[sample[i].id]);
-      else backend.put("chunk",[operation==="update" ? {...sample[i],bodyTerms:[...sample[i].bodyTerms,"changedtoken"]} : sample[i]]);
+      if(operation==="delete") await backend.remove("chunk",[sample[i].id]);
+      else await backend.put("chunk",[operation==="update" ? {...sample[i],bodyTerms:[...sample[i].bodyTerms,"changedtoken"]} : sample[i]]);
       if(i%100===0) await new Promise<void>(r=>setImmediate(r));
     }
     result[operation+"AvgMs"]=(performance.now()-start)/sample.length;
@@ -138,7 +139,7 @@ try {
       if (embedded % 512 === 0) console.error(`embedded ${embedded}/${docs.length}`);
       await new Promise<void>(r=>setImmediate(r));
     }
-    const pending = all<{n:number}>(app.db,"select count(*) n from chunks where embedding is null")[0].n;
+    const pending = (await all<{n:number}>(app.db,"select count(*) n from chunks where embedding is null"))[0].n;
     result.vectorBuild = { embedded,pending,ms:performance.now()-started,model:"bge-small-zh-v1.5",dtype:"q8",family:"bge-zh",error:pending ? stopReason ?? embeddingHealth(app).lastError ?? "向量模型未能返回完整结果，原因见标准错误" : null };
     if (!pending) result.sqliteVector = await evaluate("fusion",240,true);
     else { app.config.embeddings.provider="none"; console.error("向量构建未完成；保留全文测量"); }
@@ -146,17 +147,17 @@ try {
   save();
   if (!argv.includes("--extension-only")) await withTextPostgres(async (rank, db, pg) => {
     result.pg16Version=(await pg.psql("show server_version",true)).stdout.trim();
-    const copyStart=performance.now(); copyTextMainTables(app.db,db); result.pg16CopyMs=performance.now()-copyStart;
+    const copyStart=performance.now(); await copyTextMainTables(app.db,db); result.pg16CopyMs=performance.now()-copyStart;
     if (!argv.includes("--sql-only")) {
-    result.rankBuildMs=await rebuild(rank); exec(db,"analyze chunks_text");
+    result.rankBuildMs=await rebuild(rank); await exec(db,"analyze chunks_text");
     selected=rank; result.rank=await evaluate("raw",240); save();
     if ((result.vectorBuild as {pending:number}|undefined)?.pending===0) result.rankVector=await evaluate("fusion",240,true);
-    result.rankSize=size(db,["chunks_text"]); result.rankWrites=await writes(rank); save();
+    result.rankSize=await size(db,["chunks_text"]); result.rankWrites=await writes(rank); save();
     }
     const maintained=new PostgresBm25TextIndex(db);
-    maintained.create("chunk"); result.sqlBuildMs=await rebuild(maintained);
-    exec(db,"analyze chunks_bm25; analyze chunks_bm25_terms; analyze chunks_bm25_df;");
-    result.sqlSize=size(db,["chunks_bm25","chunks_bm25_terms","chunks_bm25_df","chunks_bm25_stats"]);
+    await maintained.create("chunk"); result.sqlBuildMs=await rebuild(maintained);
+    await exec(db,"analyze chunks_bm25; analyze chunks_bm25_terms; analyze chunks_bm25_df;");
+    result.sqlSize=await size(db,["chunks_bm25","chunks_bm25_terms","chunks_bm25_df","chunks_bm25_stats"]);
     result.sql=[];
     for(const statistics of ["maintained","computed"] as const) {
       selected=new PostgresBm25TextIndex(db,statistics);
@@ -165,21 +166,21 @@ try {
     selected=maintained;
     if ((result.vectorBuild as {pending:number}|undefined)?.pending===0) result.sqlVector=await evaluate("fusion",240,true);
     result.sqlWrites=await writes(maintained);
-    result.sqlStatsCheck=all(db,"select cast(sum(s.documents) as bigint) documents,cast(sum(s.total_length) as bigint) total_length,(select count(*) from chunks_bm25) actual_documents,(select sum(title_length+body_length) from chunks_bm25) actual_length from chunks_bm25_stats s");
-    result.sqlPlan=all(db,"explain with q as (select id from chunks_bm25_terms where term in ('退款','订单')) select id from q group by id limit 240");
+    result.sqlStatsCheck=await all(db,"select cast(sum(s.documents) as bigint) documents,cast(sum(s.total_length) as bigint) total_length,(select count(*) from chunks_bm25) actual_documents,(select sum(title_length+body_length) from chunks_bm25) actual_length from chunks_bm25_stats s");
+    result.sqlPlan=await all(db,"explain with q as (select id from chunks_bm25_terms where term in ('退款','订单')) select id from q group by id limit 240");
     save(); console.error("PG 16 ranking and SQL BM25 complete");
   });
   if (!argv.includes("--sql-only") && argv.includes("--extension-runtime")) await withPgTextsearch(opt("--extension-runtime",""), async (db,pg) => {
     result.pg17Version=(await pg.psql("show server_version",true)).stdout.trim();
-    result.extensionVersion=all(db,"select extversion from pg_extension where extname='pg_textsearch'")[0];
-    copyTextMainTables(app.db,db);
+    result.extensionVersion=(await all(db,"select extversion from pg_extension where extname='pg_textsearch'"))[0];
+    await copyTextMainTables(app.db,db);
     const extension=new PostgresPgTextsearchIndex(db);
-    const createStart=performance.now(); extension.create("chunk"); const createMs=performance.now()-createStart;
+    const createStart=performance.now(); await extension.create("chunk"); const createMs=performance.now()-createStart;
     const loadMs=await rebuild(extension);
-    exec(db,"analyze chunks_pg_textsearch; analyze chunks; analyze sources"); selected=extension;
-    result.extension=[{copies:1,loadMs,createMs,...await evaluate("raw",240),size:size(db,["chunks_pg_textsearch"])}]; save();
+    await exec(db,"analyze chunks_pg_textsearch; analyze chunks; analyze sources"); selected=extension;
+    result.extension=[{copies:1,loadMs,createMs,...await evaluate("raw",240),size:await size(db,["chunks_pg_textsearch"])}]; save();
     const plan=extension.queryPlan("chunk",{terms:["退款","订单"],limit:240});
-    result.extensionPlan=all(db,"explain (analyze,buffers) "+plan.sql,...plan.params);
+    result.extensionPlan=await all(db,"explain (analyze,buffers) "+plan.sql,...plan.params);
     result.extensionWrites=await writes(extension);
     if ((result.vectorBuild as {pending:number}|undefined)?.pending===0) result.extensionVector={copies:1,...await evaluate("fusion",240,true)};
     save(); console.error("pg_textsearch complete");

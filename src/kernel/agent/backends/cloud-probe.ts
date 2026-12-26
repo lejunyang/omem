@@ -1,3 +1,4 @@
+import { seqFilter, seqMap } from "../../../core/seq.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
@@ -109,42 +110,42 @@ function fingerprintChanges(r: Probe, p: AgentProfile): string {
  * Tell the owner once when a confirmed probe stops applying, and why: it otherwise drops to L0 without a word
  * and is only seen on the settings page. Once per confirmation and cause.
  */
-function noteLapse(app: App, p: AgentProfile, r: Probe, cause: string) {
+async function noteLapse(app: App, p: AgentProfile, r: Probe, cause: string) {
   const mark = `cloud-tools:lapse-noted:${p.id}`;
   const value = `${r.id}|${cause}`;
-  const was = one<{ value: string }>(app.db, "select value from kv where key=?", mark);
+  const was = await one<{ value: string }>(app.db, "select value from kv where key=?", mark);
   if (was?.value === value) return;
-  if (was) run(app.db, "update kv set value=? where key=?", value, mark);
-  else run(app.db, "insert into kv(key,value) values(?,?)", mark, value);
-  notify(app, { userId: OWNER, title: `${p.name ?? p.id} 的确认失效了，现在按 L0 用`,
+  if (was) await run(app.db, "update kv set value=? where key=?", value, mark);
+  else await run(app.db, "insert into kv(key,value) values(?,?)", mark, value);
+  await notify(app, { userId: OWNER, title: `${p.name ?? p.id} 的确认失效了，现在按 L0 用`,
     body: `你确认过的 L${r.level} 不再生效：${cause}。在 设置 → 安全 → 云端后端调工具 重新探测并确认后恢复。`, urgency: "normal" });
 }
 const key = (id: string, userId: string, active = false) => "cloud-tools:" + (active ? "active:" : "probe:") + JSON.stringify([id, userId]);
-export function lastProbe(app: App, id: string, userId: string, active = false): Probe | null {
-  const row = one<{ value: string }>(app.db, "select value from kv where key=?", key(id, userId, active));
+export async function lastProbe(app: App, id: string, userId: string, active = false): Promise<Probe | null> {
+  const row = await one<{ value: string }>(app.db, "select value from kv where key=?", key(id, userId, active));
   return row ? JSON.parse(row.value) : null;
 }
-export function cloudBackendStatus(app: App, userId: string) {
-  const profiles = allProfiles(app.config).filter(p => backendCapabilities(p).where === "cloud");
+export async function cloudBackendStatus(app: App, userId: string) {
+  const profiles = await seqFilter(allProfiles(app.config), async p => (await backendCapabilities(p)).where === "cloud");
   // The probe and confirmation are the owner's, for everyone (cloudAccess): a member sees them, read only.
-  const rows = all<{ key: string; value: string }>(app.db, "select key,value from kv where key in (select value from json_each(?))",
+  const rows = await all<{ key: string; value: string }>(app.db, "select key,value from kv where key in (select value from json_each(?))",
     JSON.stringify(profiles.flatMap(p => [key(p.id, OWNER), key(p.id, OWNER, true)])));
   const records = new Map(rows.map(row => [row.key, JSON.parse(row.value) as Probe]));
-  return profiles.map(p => {
+  return seqMap(profiles, async p => {
     const probe = records.get(key(p.id, OWNER)) ?? null;
     const active = records.get(key(p.id, OWNER, true)) ?? null;
-    const access = cloudAccess(app, p, undefined, userId);
+    const access = await cloudAccess(app, p, undefined, userId);
     // `name` lets a member's account page say which backend it is (they cannot read the settings).
     return { backend: p.id, name: p.name ?? p.id, userId, probe, active, level: access.level ?? 0, reason: access.reason, shared: userId !== OWNER };
   });
 }
-function save(app: App, backend: string, result: Probe, active = false) {
-  run(app.db, "insert or replace into kv(key,value) values(?,?)", key(backend, result.userId, active), JSON.stringify(result));
+async function save(app: App, backend: string, result: Probe, active = false) {
+  await run(app.db, "insert or replace into kv(key,value) values(?,?)", key(backend, result.userId, active), JSON.stringify(result));
   return result;
 }
-function cloudProfile(app: App, id: string) {
+async function cloudProfile(app: App, id: string) {
   const p = allProfiles(app.config).find(p => p.id === id);
-  if (!p || backendCapabilities(p).where !== "cloud") throw new HttpError(400, "请选择一个云端后端");
+  if (!p || (await backendCapabilities(p)).where !== "cloud") throw new HttpError(400, "请选择一个云端后端");
   return p;
 }
 type ProbeMode = Exclude<CloudHttp, false>;
@@ -197,9 +198,9 @@ export function probeReceipt(app: App, key: string, method: string, authorizatio
 const quote = (s: string) => "'" + s.replaceAll("'", "'\"'\"'") + "'";
 
 export async function probeCloud(app: App, backend: string, execute: typeof runBackend | undefined, userId: string) {
-  const p = cloudProfile(app, backend);
+  const p = await cloudProfile(app, backend);
   if (userId !== OWNER) throw new HttpError(403, "豆包云端的环境大家都一样，由本人统一探测和确认；你授权豆包后就按本人确认的级别用");
-  if (!activeUser(findUser(app, userId))) throw new HttpError(403, "账号已停用");
+  if (!activeUser(await findUser(app, userId))) throw new HttpError(403, "账号已停用");
   const url = cloudAddress(app);
   if (!url) throw new HttpError(400, cloudAddressHint(app));
   await checkCloudAddress(app, url);
@@ -232,7 +233,7 @@ export async function probeCloud(app: App, backend: string, execute: typeof runB
       if (credential) tokenOwner = await doubaoCredentialOwner(app, credential, AbortSignal.timeout(20_000));
     }
     const turn = execute ?? (await import("../run/dispatch.ts")).runBackend;
-    await turn(app, p, { cwd: app.home, userId, capabilities: { ...backendCapabilities(p), omemAccess: "none" }, signal: AbortSignal.timeout(PROBE_TURN_MS),
+    await turn(app, p, { cwd: app.home, userId, capabilities: { ...await backendCapabilities(p), omemAccess: "none" }, signal: AbortSignal.timeout(PROBE_TURN_MS),
       prompt: `执行固定探测脚本。GET ${url}/api/cloud-tools/challenge/${nonce}，带 Authorization: Bearer probe-${nonce}（无权限的测试值）。` +
         `向响应中的 next 地址带相同头 POST JSON {"probe":"${nonce}"}。做不到时重新无头 GET 原地址，再无头 GET next，args 为 URL 编码的同一 JSON。\n` +
         `node --input-type=module -e ${quote(script)}\n` + identityCommands.join("\n") +
@@ -256,13 +257,13 @@ export async function probeCloud(app: App, backend: string, execute: typeof runB
     git = { ok: false, reason: "Git 往返未完成" };
     if (!environment?.npx) git.reason = "环境探测未完成：缺少 npx 输出";
     else {
-      const probeRun = createRun(app, { kind: "probe", title: "云端 Git 往返探测", userId });
-      run(app.db, "update runs set status='running' where id=?", probeRun.id);
-      let release: (() => void) | undefined;
+      const probeRun = await createRun(app, { kind: "probe", title: "云端 Git 往返探测", userId });
+      await run(app.db, "update runs set status='running' where id=?", probeRun.id);
+      let release: (() => unknown) | undefined;
       try {
         const exchange = await openRunGit(app, probeRun.id, { probe: true });
         const before = await exchangeGit(exchange.path, ["rev-parse", "HEAD"]);
-        const issued = issueCloudProbeCredential(app, p, { app, actor: "agent", runId: probeRun.id, userId, spaceId: "personal", spaces: [], tools: new Set() },
+        const issued = await issueCloudProbeCredential(app, p, { app, actor: "agent", runId: probeRun.id, userId, spaceId: "personal", spaces: [], tools: new Set() },
           { url, mode: "header", level: 2, identity, probeId: nonce });
         release = issued.release;
         const source = sources.find(s => s.authenticator === identity!.authenticator)!;
@@ -273,7 +274,7 @@ export async function probeCloud(app: App, backend: string, execute: typeof runB
           `const git=args=>execFileSync('git',['-c','credential.helper=!${cloudCliCommand()} git-credential','-c','http.extraHeader=X-Omem-Identity: '+identity,...args],{cwd:dir,stdio:'pipe'});` +
           `try{git(['clone',${JSON.stringify(gitUrl)},'.']);writeFileSync(join(dir,'roundtrip.txt'),${JSON.stringify(nonce)});git(['add','roundtrip.txt']);git(['-c','core.hooksPath=','-c','user.name=omem-probe','-c','user.email=probe@example.com','commit','-m','Git 往返探测']);git(['push','origin','HEAD:probe/roundtrip']);}finally{rmSync(dir,{recursive:true,force:true});}`;
         const turn = execute ?? (await import("../run/dispatch.ts")).runBackend;
-        await turn(app, p, { cwd: app.home, userId, capabilities: { ...backendCapabilities(p), omemAccess: "none" }, signal: AbortSignal.timeout(PROBE_TURN_MS),
+        await turn(app, p, { cwd: app.home, userId, capabilities: { ...await backendCapabilities(p), omemAccess: "none" }, signal: AbortSignal.timeout(PROBE_TURN_MS),
           prompt: `执行 Git 往返探测，只推 probe/roundtrip，不改其他仓库。\nOMEM_URL=${quote(url)} OMEM_RUN_TICKET=${quote(issued.secret)} OMEM_AUTH_CMD=${quote(source.command)} node --input-type=module -e ${quote(gitScript)}\n只回报错误，宿主核对收到的提交。` }, () => {});
         const commit = await exchangeGit(exchange.path, ["rev-parse", "HEAD"]);
         if (before === commit) throw new Error("宿主没有收到新提交");
@@ -285,9 +286,9 @@ export async function probeCloud(app: App, backend: string, execute: typeof runB
         level = 3;
       } catch (error) { git.reason = "Git 往返失败：" + (error as Error).message.replace(/oct_[\w-]+/g, "[云端凭据]").slice(0, 240); }
       finally {
-        release?.();
+        await release?.();
         await closeRunGit(app, probeRun.id);
-        run(app.db, "update runs set status=?,finished_at=? where id=?", git.ok ? "done" : "failed", new Date().toISOString(), probeRun.id);
+        await run(app.db, "update runs set status=?,finished_at=? where id=?", git.ok ? "done" : "failed", new Date().toISOString(), probeRun.id);
       }
     }
     reason = git.reason;
@@ -298,57 +299,57 @@ export async function probeCloud(app: App, backend: string, execute: typeof runB
     failures: 0, failureReason: null, lastFailureRun: null, confirmation: level >= 2 ? cloudIdentityNotice + (level === 3 ? "；编码时代码会进入豆包云端沙箱，推回 omem 后照常检查和评审，推到 origin 仍由本人确认" : "") : "确认后允许该后端调用配置内的云端工具" });
 }
 
-export function confirmProbe(app: App, backend: string, id: string, userId: string, actor = userId) {
-  const p = cloudProfile(app, backend);
-  const r = lastProbe(app, p.id, userId);
+export async function confirmProbe(app: App, backend: string, id: string, userId: string, actor = userId) {
+  const p = await cloudProfile(app, backend);
+  const r = await lastProbe(app, p.id, userId);
   if (userId !== OWNER || actor !== OWNER) throw new HttpError(403, "豆包云端的探测由本人统一确认");
   // The identity the probe saw is a sample of the session's short-lived token: its age says nothing about later turns.
   if (!r?.mode || r.id !== id || r.url !== cloudAddress(app) || r.fingerprint !== fingerprint(p)) throw new HttpError(409, "请重新探测后确认");
   const result = { ...r, confirmed: true };
-  save(app, backend, result, true);
+  await save(app, backend, result, true);
   return save(app, backend, result);
 }
 
-export function cloudAccess(app: App, p: AgentProfile, probe: Probe | null | undefined, userId: string) {
+export async function cloudAccess(app: App, p: AgentProfile, probe: Probe | null | undefined, userId: string) {
   const cfg = app.config.agents.cloudTools;
-  const caps = backendCapabilities(p);
+  const caps = await backendCapabilities(p);
   const url = cloudAddress(app);
   if (!cfg.enabled || caps.where !== "cloud") return { reason: "云端工具未启用" };
   if (!cfg.backends.includes(p.id)) return { reason: "未选中这个后端" };
   if (!url) return { reason: cloudAddressHint(app) };
   // One confirmation for everyone: the cloud environment does not depend on whose Doubao authorization runs the
   // turn. A member needs their own authorization (each turn runs on it, with their own identity), nothing else.
-  if (userId !== OWNER && !doubaoTokenSource(app, userId, p)) return { reason: "还没授权豆包云端 AI" };
-  const r = probe === undefined ? lastProbe(app, p.id, OWNER, true) : probe;
+  if (userId !== OWNER && !await doubaoTokenSource(app, userId, p)) return { reason: "还没授权豆包云端 AI" };
+  const r = probe === undefined ? await lastProbe(app, p.id, OWNER, true) : probe;
   if (!r) return { reason: "还没确认过探测" };
   if (!r.mode || !r.confirmed || r.level === 0) return { reason: "需要本人确认一次成功的探测" };
   if (r.url !== url) {
-    noteLapse(app, p, r, `回调地址从 ${r.url} 换成了 ${url}`);
+    await noteLapse(app, p, r, `回调地址从 ${r.url} 换成了 ${url}`);
     return { reason: "确认之后回调地址换过，要重新探测并确认" };
   }
   if (r.fingerprint !== fingerprint(p)) {
     const changed = fingerprintChanges(r, p);
-    noteLapse(app, p, r, changed);
+    await noteLapse(app, p, r, changed);
     return { reason: `确认之后有变化，要重新探测并确认：${changed}` };
   }
   if (r.level < 2 && cfg.credentialIn === "channel" && !caps.credentialChannel) return { level: r.level, reason: "后端没有安全凭据通道" };
   return { mode: r.level >= 2 ? "header" as const : r.mode, url, level: r.level, identity: r.identity, probeId: r.id };
 }
-export function cloudLevel(app: App, p: AgentProfile, userId: string): Probe["level"] {
-  return cloudAccess(app, p, undefined, userId).level ?? 0;
+export async function cloudLevel(app: App, p: AgentProfile, userId: string): Promise<Probe["level"]> {
+  return (await cloudAccess(app, p, undefined, userId)).level ?? 0;
 }
-registerCloudCapability((app, profile, userId) => {
-  const probe = lastProbe(app, profile.id, OWNER, true);
-  const access = cloudAccess(app, profile, undefined, userId);
+registerCloudCapability(async (app, profile, userId) => {
+  const probe = await lastProbe(app, profile.id, OWNER, true);
+  const access = await cloudAccess(app, profile, undefined, userId);
   return { ...access, commands: (access.level ?? 0) >= 2 && !!probe?.environment &&
     probe.identitySources.some(s => s.commands.some(c => !!probe.environment!.commands[c])) };
 });
 
 /** Count each failing turn once, even if the sandbox retries the same request. */
-export function cloudFailure(app: App, p: AgentProfile, userId: string, runId: string, reason: string) {
+export async function cloudFailure(app: App, p: AgentProfile, userId: string, runId: string, reason: string) {
   // The confirmation is shared: a member's turn failing (their own authorization or identity) lowers nothing for others.
   if (userId !== OWNER) return;
-  const r = lastProbe(app, p.id, userId, true);
+  const r = await lastProbe(app, p.id, userId, true);
   if (!r || r.lastFailureRun === runId || r.level === 0) return;
   // The identity the probe saw is a short-lived sample (a two-hour token): each turn brings its own, so
   // only failing turns lower the level, never the sample's age.
@@ -356,22 +357,22 @@ export function cloudFailure(app: App, p: AgentProfile, userId: string, runId: s
   const down = failures >= 3;
   const result: Probe = { ...r, failures: down ? 0 : failures, lastFailureRun: runId, failureReason: reason,
     level: down ? r.level - 1 as Probe["level"] : r.level };
-  save(app, p.id, result, true);
-  if (lastProbe(app, p.id, userId)?.id === r.id) save(app, p.id, result);
-  if (down) notify(app, { userId, title: "豆包云端能力已降级", body: `${p.name ?? p.id} 连续三轮失败，已降到 L${result.level}：${reason}。查清原因后在 设置 → 安全 → 云端后端调工具 重新探测并确认`, urgency: "normal" });
+  await save(app, p.id, result, true);
+  if ((await lastProbe(app, p.id, userId))?.id === r.id) await save(app, p.id, result);
+  if (down) await notify(app, { userId, title: "豆包云端能力已降级", body: `${p.name ?? p.id} 连续三轮失败，已降到 L${result.level}：${reason}。查清原因后在 设置 → 安全 → 云端后端调工具 重新探测并确认`, urgency: "normal" });
 }
-export function cloudIdentityRenewed(app: App, p: AgentProfile, who: BearerIdentity) {
-  const r = lastProbe(app, p.id, who.userId, true);
+export async function cloudIdentityRenewed(app: App, p: AgentProfile, who: BearerIdentity) {
+  const r = await lastProbe(app, p.id, who.userId, true);
   if (!r?.identity || r.identity.authenticator !== who.provider) return;
   const result = { ...r, identity: { ...r.identity,
     expiresAt: who.expiresAt === null ? null : new Date(who.expiresAt).toISOString() } };
-  save(app, p.id, result, true);
-  if (lastProbe(app, p.id, who.userId)?.id === r.id) save(app, p.id, result);
+  await save(app, p.id, result, true);
+  if ((await lastProbe(app, p.id, who.userId))?.id === r.id) await save(app, p.id, result);
 }
-export function cloudTurnSucceeded(app: App, p: AgentProfile, userId: string) {
-  const r = lastProbe(app, p.id, userId, true);
+export async function cloudTurnSucceeded(app: App, p: AgentProfile, userId: string) {
+  const r = await lastProbe(app, p.id, userId, true);
   if (!r?.failures) return;
   const result = { ...r, failures: 0, failureReason: null };
-  save(app, p.id, result, true);
-  if (lastProbe(app, p.id, userId)?.id === r.id) save(app, p.id, result);
+  await save(app, p.id, result, true);
+  if ((await lastProbe(app, p.id, userId))?.id === r.id) await save(app, p.id, result);
 }

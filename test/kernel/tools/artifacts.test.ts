@@ -12,24 +12,24 @@ import { briefSchema, savePreCheck, preCheckLine, preCheckOf, preCheckText } fro
 import { __testHandlers, addRunEvent, createRun, runUser, getRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { createThread } from "../../../src/kernel/agent/session/threads.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
-import { run } from "../../../src/core/db.ts";
+import { run, dbLater } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { OWNER } from "../../../src/core/users.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { checksAsked } from "../agent/fake-acp/coding.ts";
 import { testApp } from "../../helpers.ts";
 
-async function work(app: ReturnType<typeof testApp>, id: string) {
-  run(app.db, "update runs set status = 'running' where id = ?", id);
-  const r = getRun(app, id);
+async function work(app: Awaited<ReturnType<typeof testApp>>, id: string) {
+  await run(app.db, "update runs set status = 'running' where id = ?", id);
+  const r = await getRun(app, id);
   const out = await __testHandlers.get(r.kind)!({
     app, run: r, signal: new AbortController().signal,
-    event: (type, data) => addRunEvent(app, id, type, data),
+    event: (type, data) => dbLater(() => addRunEvent(app, id, type, data)),
     output: (data) => setRunOutput(app, id, data),
   }) as Record<string, unknown>;
-  setRunOutput(app, id, out ?? {});
-  run(app.db, "update runs set status = 'done' where id = ?", id);
-  trySettleCodeChain(app, id);
+  await setRunOutput(app, id, out ?? {});
+  await run(app.db, "update runs set status = 'done' where id = ?", id);
+  await trySettleCodeChain(app, id);
   return out as { verdict: string };
 }
 
@@ -47,12 +47,12 @@ function repo() {
 
 describe("run artifacts", () => {
   it("takes an inbox by task folder, groups by folder, keeps a report folder whole and empties the inbox", async () => {
-    const app = testApp();
+    const app = await testApp();
     const { dir } = repo();
-    createSpace(app, { id: "shop-api", name: "订单服务", kind: "repo", rootPath: dir });
-    const root = createRun(app, { userId: "owner", kind: "code", spaceId: "shop-api", title: "退款", input: { task: "退款", repos: ["shop-api"], taskMode: true } });
-    addTask(app, root.id, { title: "退款只算未发货的行", kind: "build" }, "coder");
-    addTask(app, root.id, { title: "补测试", kind: "build" }, "coder");
+    await createSpace(app, { id: "shop-api", name: "订单服务", kind: "repo", rootPath: dir });
+    const root = await createRun(app, { userId: "owner", kind: "code", spaceId: "shop-api", title: "退款", input: { task: "退款", repos: ["shop-api"], taskMode: true } });
+    await addTask(app, root.id, { title: "退款只算未发货的行", kind: "build" }, "coder");
+    await addTask(app, root.id, { title: "补测试", kind: "build" }, "coder");
     const inbox = artifactInbox(app, root.id);
     mkdirSync(join(inbox, "T2"), { recursive: true });
     mkdirSync(join(inbox, "改前"), { recursive: true });
@@ -76,19 +76,19 @@ describe("run artifacts", () => {
 
     // Served by key: the page and its own files; a wrong key, another path or a way out are not.
     const [id, key] = /\/api\/artifacts\/([^/]+)\//.exec(by.report.url)![1].split(".");
-    expect(artifactFile(app, `${id}.${key}`, "data/app.js")?.mime).toContain("javascript");
-    expect(artifactFile(app, `${id}.wrong`, "index.html")).toBeNull();
-    expect(artifactFile(app, `${id}.${key}`, "../../config.json")).toBeNull();
+    expect((await artifactFile(app, `${id}.${key}`, "data/app.js"))?.mime).toContain("javascript");
+    expect(await artifactFile(app, `${id}.wrong`, "index.html")).toBeNull();
+    expect(await artifactFile(app, `${id}.${key}`, "../../config.json")).toBeNull();
     const img = /\/api\/artifacts\/([^/]+)\//.exec(by["list.png"].url)![1];
-    expect(artifactFile(app, img, "other.png")).toBeNull();
+    expect(await artifactFile(app, img, "other.png")).toBeNull();
     expect((await listArtifacts(app, root.id)).length).toBe(4);
   });
 
   it("hands in a file or report folder by path only from the delegation's workspaces and the inbox", async () => {
-    const app = testApp();
+    const app = await testApp();
     const { dir } = repo();
-    createSpace(app, { id: "shop-api", name: "订单服务", kind: "repo", rootPath: dir });
-    const root = createRun(app, { userId: "owner", kind: "code", spaceId: "shop-api", title: "退款", input: { task: "退款", repos: ["shop-api"] } });
+    await createSpace(app, { id: "shop-api", name: "订单服务", kind: "repo", rootPath: dir });
+    const root = await createRun(app, { userId: "owner", kind: "code", spaceId: "shop-api", title: "退款", input: { task: "退款", repos: ["shop-api"] } });
     mkdirSync(join(dir, "shots"), { recursive: true });
     writeFileSync(join(dir, "shots", "a.png"), PNG);
     const outside = mkdtempSync(join(tmpdir(), "omem-out-"));
@@ -103,9 +103,9 @@ describe("run artifacts", () => {
   });
 
   it("serves files by key without a login (ranges, a sandbox for pages) and lists them behind the run's permission", async () => {
-    const app = testApp();
+    const app = await testApp();
     app.config.token = "secret-token";
-    const root = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "截图", input: {} });
+    const root = await createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "截图", input: {} });
     const inbox = artifactInbox(app, root.id);
     writeFileSync(join(inbox, "page.html"), "<h1>hi</h1>");
     writeFileSync(join(inbox, "clip.mp4"), Buffer.alloc(1000, 7));
@@ -135,22 +135,22 @@ describe("run artifacts", () => {
   });
 
   it("the check before coding reaches the coder, the coder's screenshots land on their tasks, and the reviews get both", async () => {
-    const app = testApp();
+    const app = await testApp();
     app.config.agents.autoAdvance.preCheck = true;
     const prompts = join(mkdtempSync(join(tmpdir(), "omem-prompts-")), "p.log");
     app.config.agents.profiles.push({ id: "fake", name: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "tasks", FAKE_SHOTS: "1", FAKE_PROMPT_LOG: prompts }, idleTimeoutMs: 60000 });
     app.config.agents.default = "fake";
     const { dir } = repo();
-    createSpace(app, { id: "shop-api", name: "订单服务", kind: "repo", rootPath: dir });
+    await createSpace(app, { id: "shop-api", name: "订单服务", kind: "repo", rootPath: dir });
     const server = await startServer(app, { port: 0, quiet: true });
     try {
-      const t = createThread(app, { channel: "web", spaceId: "shop-api", userId: OWNER });
-      const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "shop-api", title: "交办", input: { conversationId: t.id } });
-      const r1 = createRun(app, { userId: runUser(app, ask.id), kind: "code", spaceId: "shop-api", title: "退款金额", input: { task: "退款只按未发货的行计算", repos: ["shop-api"], taskMode: true }, parentId: ask.id });
-      codeChainFor(app, r1);
+      const t = await createThread(app, { channel: "web", spaceId: "shop-api", userId: OWNER });
+      const ask = await createRun(app, { userId: "owner", kind: "ask", spaceId: "shop-api", title: "交办", input: { conversationId: t.id } });
+      const r1 = await createRun(app, { userId: await runUser(app, ask.id), kind: "code", spaceId: "shop-api", title: "退款金额", input: { task: "退款只按未发货的行计算", repos: ["shop-api"], taskMode: true }, parentId: ask.id });
+      await codeChainFor(app, r1);
       await work(app, r1.id);
 
-      const pc = preCheckOf(app, r1.id)!;
+      const pc = (await preCheckOf(app, r1.id))!;
       expect(pc.summary).toContain("对账");
       expect(pc.summary).toContain("提交记录");
       expect(pc.regressions?.map((x) => x.auto)).toEqual([true, false]);
@@ -167,7 +167,7 @@ describe("run artifacts", () => {
       expect(check).toContain("## 截图、录屏和报告");
       expect(check).toContain("调用 computeRefund");
 
-      const tasks = listTasks(app, r1.id).filter((x) => x.kind === "build");
+      const tasks = (await listTasks(app, r1.id)).filter((x) => x.kind === "build");
       const shots = await listArtifacts(app, r1.id);
       const on = (seq: number) => shots.filter((a) => a.task === seq).map((a) => a.name).sort();
       expect(on(tasks[0].seq)).toEqual([`改后/T${tasks[0].seq}-退款单.png`]);
@@ -180,16 +180,16 @@ describe("run artifacts", () => {
   }, 120_000);
 
   it("looks up what is known about files: findings raised on them, the tasks that planned them, their commits", async () => {
-    const app = testApp();
+    const app = await testApp();
     const { dir, git } = repo();
     writeFileSync(join(dir, "refund.ts"), "export const refund = 1;\n");
     git("commit", "-qam", "退款按行计算");
-    createSpace(app, { id: "shop-api", name: "订单服务", kind: "repo", rootPath: dir });
-    const root = createRun(app, { userId: "owner", kind: "code", spaceId: "shop-api", title: "退款按行计算", input: { task: "退款", repos: ["shop-api"], taskMode: true } });
-    addTask(app, root.id, { title: "改退款", kind: "build", origin: { files: ["refund.ts"] } }, "coder");
-    run(app.db, "insert into reviews(id, code_run_id, round, check_name, verdict, created_at) values('rv1', ?, 1, 'review-business', 'changes_requested', '2026-11-01T00:00:00Z')", root.id);
-    run(app.db, "insert into review_findings(review_id, severity, file_path, line, title) values('rv1', 'major', 'refund.ts', 1, '已发货的行不能退')");
-    const text = codeHistory(app, { space: "shop-api", paths: ["./refund.ts", "nope.ts"], spaces: null });
+    await createSpace(app, { id: "shop-api", name: "订单服务", kind: "repo", rootPath: dir });
+    const root = await createRun(app, { userId: "owner", kind: "code", spaceId: "shop-api", title: "退款按行计算", input: { task: "退款", repos: ["shop-api"], taskMode: true } });
+    await addTask(app, root.id, { title: "改退款", kind: "build", origin: { files: ["refund.ts"] } }, "coder");
+    await run(app.db, "insert into reviews(id, code_run_id, round, check_name, verdict, created_at) values('rv1', ?, 1, 'review-business', 'changes_requested', '2026-11-01T00:00:00Z')", root.id);
+    await run(app.db, "insert into review_findings(review_id, severity, file_path, line, title) values('rv1', 'major', 'refund.ts', 1, '已发货的行不能退')");
+    const text = await codeHistory(app, { space: "shop-api", paths: ["./refund.ts", "nope.ts"], spaces: null });
     expect(text).toContain("「退款按行计算」");
     expect(text).toContain("[严重] 已发货的行不能退");
     expect(text).toContain("退款按行计算\n");
@@ -203,13 +203,13 @@ describe("run artifacts", () => {
 
 
 describe("pre-check reuse", () => {
-  it("round-trips optional reuse and renders it for the coder, reviewers and designer", () => {
-    const app = testApp();
+  it("round-trips optional reuse and renders it for the coder, reviewers and designer", async () => {
+    const app = await testApp();
     try {
-      const r = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "退款", input: {} });
+      const r = await createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "退款", input: {} });
       const brief = briefSchema.parse({ summary: "沿用退款计算", reuse: [{ what: "金额计算", where: "refund.ts:1", how: "调用 computeRefund", gap: "增加过滤参数" }] });
-      savePreCheck(app, r.id, brief);
-      const pc = preCheckOf(app, r.id)!;
+      await savePreCheck(app, r.id, brief);
+      const pc = (await preCheckOf(app, r.id))!;
       expect(pc.reuse).toEqual(brief.reuse);
       expect(preCheckLine(pc)).toContain("已有实现 1 项");
       for (const mode of ["coder", "review", "design"] as const) {

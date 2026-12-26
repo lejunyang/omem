@@ -1,5 +1,6 @@
+import { seqMap, seqSome } from "../../core/seq.ts";
 import type { App, AppEvent } from "../../core/app.ts";
-import { all, one, run } from "../../core/db.ts";
+import { all, one, run, dbTurnAtFirstQuery } from "../../core/db.ts";
 import { json, now } from "../../core/util.ts";
 import { mentionChannel } from "./channel.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
@@ -27,20 +28,20 @@ type RuleRunInput = { ruleId?: string; key?: string; event?: { key?: string }; r
 type Aside = { message_id: string; run_id: string | null };
 
 /** The event a rule's run was for: on its input, or in the firing that started it. */
-function eventKeyOf(app: App, runId: string, ruleId: string, input: RuleRunInput, since: string) {
+async function eventKeyOf(app: App, runId: string, ruleId: string, input: RuleRunInput, since: string) {
   const own = input.key ?? input.rule?.event?.key ?? input.event?.key;
   if (own) return own;
-  return one<{ event_key: string }>(app.db,
+  return (await one<{ event_key: string }>(app.db,
     "select event_key from rule_firings where rule_id = ? and at >= ? and instr(results, ?) > 0 order by id desc limit 1",
-    ruleId, since, `"runId":"${runId}"`)?.event_key ?? null;
+    ruleId, since, `"runId":"${runId}"`))?.event_key ?? null;
 }
 
 /** Another run the same firing started is still to come or under way: the rule is not done with the event. */
-function ruleStillAtIt(app: App, runId: string, ruleId: string, key: string, since: string) {
-  const firings = all<{ results: string }>(app.db, "select results from rule_firings where rule_id = ? and event_key = ? and at >= ? order by id desc limit 5", ruleId, key, since);
+async function ruleStillAtIt(app: App, runId: string, ruleId: string, key: string, since: string) {
+  const firings = await all<{ results: string }>(app.db, "select results from rule_firings where rule_id = ? and event_key = ? and at >= ? order by id desc limit 5", ruleId, key, since);
   const siblings = firings.flatMap((f) => json<{ runId?: string }[]>(f.results, []).map((x) => x.runId)).filter((id): id is string => !!id && id !== runId);
-  if (siblings.some((id) => one(app.db, "select 1 from runs where id = ? and status in ('queued','running')", id))) return true;
-  return !!one(app.db,
+  if (await seqSome(siblings, (id) => one(app.db, "select 1 from runs where id = ? and status in ('queued','running')", id))) return true;
+  return !!await one(app.db,
     "select 1 from runs where kind = 'rule-fire' and status in ('queued','running') and id != ? and json_extract(input, '$.ruleId') = ? and json_extract(input, '$.key') = ?",
     runId, ruleId, key);
 }
@@ -49,33 +50,33 @@ function ruleStillAtIt(app: App, runId: string, ruleId: string, key: string, sin
  * A run ended. If it was a rule's and it failed or was cancelled, the messages 有人找你 left to that
  * rule go back to 有人找你, once each. Returns the runs queued for them.
  */
-export function returnFromRule(app: App, runId: string) {
-  const r = one<{ kind: string; status: string; input: string }>(app.db, "select kind, status, input from runs where id = ?", runId);
+export async function returnFromRule(app: App, runId: string) {
+  const r = await one<{ kind: string; status: string; input: string }>(app.db, "select kind, status, input from runs where id = ?", runId);
   if (!r || !RULE_RUNS.has(r.kind) || (r.status !== "failed" && r.status !== "cancelled")) return [];
   const input = json<RuleRunInput>(r.input, {});
   const ruleId = input.rule?.id ?? input.ruleId;
   // Someone's own rule took nothing from anyone: there is nothing to give back.
-  if (!ruleId || one(app.db, "select 1 from rules where id = ? and user_id is not null", ruleId)) return [];
+  if (!ruleId || await one(app.db, "select 1 from rules where id = ? and user_id is not null", ruleId)) return [];
   const since = new Date(Date.now() - RETURN_MS).toISOString();
   // single 的运行还在等。交回时释放原消息，唤醒它；同一轮 Agent 可合并多条触发消息。
   if (singleReply(app)) {
-    const claims = ruleRunClaims(app, { id: runId, input });
+    const claims = await ruleRunClaims(app, { id: runId, input });
     if (!claims.length) {
-      const key = input.event?.key ?? eventKeyOf(app, runId, ruleId, input, since)?.replace(/^follow:/, "");
-      if (key?.startsWith("lark:")) claims.push(messageClaims(app, { channel: "lark", messageId: key.slice(5), entry: "rule", userId: runBeneficiary(app, runId) }));
+      const key = input.event?.key ?? (await eventKeyOf(app, runId, ruleId, input, since))?.replace(/^follow:/, "");
+      if (key?.startsWith("lark:")) claims.push(messageClaims(app, { channel: "lark", messageId: key.slice(5), entry: "rule", userId: await runBeneficiary(app, runId) }));
     }
-    for (const claim of claims) if (!ruleStillAtIt(app, runId, ruleId, `lark:${claim.messageId}`, since)) claim.release(ruleId);
+    for (const claim of claims) if (!await ruleStillAtIt(app, runId, ruleId, `lark:${claim.messageId}`, since)) await claim.release(ruleId);
   }
   // Nothing left to a rule lately: nothing to give back (the usual case, one indexed read).
-  const asides = all<Aside>(app.db, "select message_id, run_id from handled_messages where channel = 'yield:mention' and at >= ? and rule like '规则「%'", since);
+  const asides = await all<Aside>(app.db, "select message_id, run_id from handled_messages where channel = 'yield:mention' and at >= ? and rule like '规则「%'", since);
   if (!asides.length) return [];
-  const key = eventKeyOf(app, runId, ruleId, input, since)?.replace(/^follow:/, "");
-  if (!key || ruleStillAtIt(app, runId, ruleId, key, since)) return [];
-  const rule = one<{ name: string }>(app.db, "select name from rules where id = ?", ruleId)?.name ?? ruleId;
+  const key = (await eventKeyOf(app, runId, ruleId, input, since))?.replace(/^follow:/, "");
+  if (!key || await ruleStillAtIt(app, runId, ruleId, key, since)) return [];
+  const rule = (await one<{ name: string }>(app.db, "select name from rules where id = ?", ruleId))?.name ?? ruleId;
   // By chat and topic, as the run that stepped aside knew them.
   const back = new Map<string, { chat: Pick<MentionRunInput, "chatId" | "chatName" | "chatKind" | "topicId">; channel: string | undefined; ids: string[] }>();
   for (const a of asides) {
-    const from = a.run_id ? one<{ input: string }>(app.db, "select input from runs where id = ?", a.run_id) : null;
+    const from = a.run_id ? await one<{ input: string }>(app.db, "select input from runs where id = ?", a.run_id) : null;
     const src = from ? json<MentionRunInput & { mention?: MentionRunInput }>(from.input, {} as MentionRunInput) : null;
     const chat = src?.mention ?? src;
     if (!chat?.chatId) continue;
@@ -84,14 +85,14 @@ export function returnFromRule(app: App, runId: string) {
     // The rule's event is this message, or (a rule that fires once per chat) the chat it is in.
     if (own !== key && key !== `chat:${chat.chatId}`) continue;
     // Once: a firing with several runs gives a message back when the first of them fails.
-    if (!run(app.db, "insert or ignore into handled_messages(channel,message_id,rule,run_id,at) values('returned:mention',?,?,?,?)", a.message_id, rule, runId, now()).changes) continue;
+    if (!(await run(app.db, "insert or ignore into handled_messages(channel,message_id,rule,run_id,at) values('returned:mention',?,?,?,?)", a.message_id, rule, runId, now())).changes) continue;
     const k = `${chat.channel ?? ""}|${chat.chatId}|${chat.topicId ?? ""}`;
     const g = back.get(k) ?? { chat: { chatId: chat.chatId, chatName: chat.chatName, chatKind: chat.chatKind, topicId: chat.topicId ?? null }, channel: chat.channel, ids: [] };
     g.ids.push(a.message_id);
     back.set(k, g);
   }
   const why = r.status === "failed" ? "失败了" : "被取消了";
-  return [...back.values()].map((g) => queueReturned(app, mentionChannel(g.channel), g.chat, g.ids, { rule, why })).filter((x) => !!x);
+  return (await seqMap([...back.values()], (g) => queueReturned(app, mentionChannel(g.channel), g.chat, g.ids, { rule, why }))).filter((x) => !!x);
 }
 
 const attached = new WeakSet<App>();
@@ -99,14 +100,14 @@ const attached = new WeakSet<App>();
 export function attachRuleReturns(app: App) {
   if (!moduleEnabled("mentions") || attached.has(app)) return;
   attached.add(app);
-  const listener = (e: AppEvent) => {
+  const listener = (e: AppEvent) => dbTurnAtFirstQuery(async () => {
     if (e.type !== "run" || (e.status !== "failed" && e.status !== "cancelled")) return;
     try {
-      returnFromRule(app, e.runId);
+      await returnFromRule(app, e.runId);
     } catch (err) {
       console.warn(`[omem] 规则没做完的消息没有交回“有人找你”：${(err as Error).message}`);
     }
-  };
+  });
   app.events.on("event", listener);
   app.events.once("close", () => { app.events.off("event", listener); attached.delete(app); });
 }

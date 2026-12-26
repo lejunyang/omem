@@ -24,7 +24,7 @@ import { testApp } from "../../../helpers.ts";
 afterEach(() => setVoiceFetchForTests(null));
 
 async function appWithPlugins() {
-  const app = testApp();
+  const app = await testApp();
   // A data-directory plugin with a page but no voice declared.
   const dir = join(app.home, "plugins", "quiet");
   mkdirSync(dir, { recursive: true });
@@ -33,7 +33,7 @@ async function appWithPlugins() {
   return app;
 }
 
-function withVoice(app: ReturnType<typeof testApp>) {
+function withVoice(app: Awaited<ReturnType<typeof testApp>>) {
   app.config.ai.providers = [{ id: "o", name: "", kind: "openai", backends: [] }];
   setKey(app.home, "o", "sk-1");
   app.config.ai.voice = { ...app.config.ai.voice, provider: "o", api: "realtime" };
@@ -89,17 +89,17 @@ describe("voice for plugin pages", () => {
     const { id: sessionId } = await createSession(app, { plugin: "english", agent: "english-tutor", spaceId: "english", userId: "owner", title: "口语 · 在餐厅点餐 · 2026/11/11" });
     const page = (tool: string, args: unknown) => callTool({ app, runId: null, spaceId: "english", spaces: null, tools: new Set([tool]), actor: "user", userId: "owner", plugin: "english" }, tool, args);
 
-    const id = upsertSource(app, { spaceId: "personal", kind: "note", uri: "cafe", title: "咖啡店", text: "试着请店员少放冰块。" }).id;
-    savePluginSettings(app, "english", getPlugin("english").manifest.settings, "owner", "english", { materialSpaces: ["personal"] });
+    const id = (await upsertSource(app, { spaceId: "personal", kind: "note", uri: "cafe", title: "咖啡店", text: "试着请店员少放冰块。" })).id;
+    await savePluginSettings(app, "english", getPlugin("english").manifest.settings, "owner", "english", { materialSpaces: ["personal"] });
     const material = { ref: `src:${id}#L1-L1`, title: "咖啡店", summary: "练习点单时说明偏好。" };
     const started = await page("english_speaking_start", { session_id: sessionId, material, scene: "在餐厅点餐", goal: "用 Could I… 点餐" });
     const { blockId } = JSON.parse(started.text) as { blockId: string };
-    const view = sessionView(app, env, sessionId, "owner");
+    const view = await sessionView(app, env, sessionId, "owner");
     expect(view.blocks).toEqual([expect.objectContaining({ id: blockId, kind: "speaking", status: "open", data: { material, scene: "在餐厅点餐", goal: "用 Could I… 点餐" } })]);
 
     // Some weak words from earlier questions go into the brief; the accent follows the settings.
     const store = pluginStore(app, "english", "owner", "english");
-    store.put("points", "phrase:to-go", { seen: 2, correct: 0, streak: 0, lastScore: 0, lastCorrect: false, lastAt: new Date().toISOString(), errors: {} });
+    await store.put("points", "phrase:to-go", { seen: 2, correct: 0, streak: 0, lastScore: 0, lastCorrect: false, lastAt: new Date().toISOString(), errors: {} });
     const brief = JSON.parse((await page("english_speaking_brief", { block_id: blockId })).text) as { instructions: string };
     expect(brief.instructions).toContain("Scene: 在餐厅点餐");
     expect(brief.instructions).toContain("Could I");
@@ -110,7 +110,7 @@ describe("voice for plugin pages", () => {
 
     // Nothing said: not handed in, the block stays open for another try.
     await expect(submitBlock(app, env, { blockId, userId: "owner", answers: { transcript: [{ role: "assistant", text: "Hi! Ready to order?" }], startedAt: "2026-11-11T10:00:00.000Z", endedAt: "2026-11-11T10:01:00.000Z" } })).rejects.toThrow(/还没有说话/);
-    expect(sessionView(app, env, sessionId, "owner").blocks[0].status).toBe("open");
+    expect((await sessionView(app, env, sessionId, "owner")).blocks[0].status).toBe("open");
 
     const transcript = [
       { role: "assistant", text: "Hi! Ready to order?" },
@@ -121,18 +121,18 @@ describe("voice for plugin pages", () => {
     const r = await submitBlock(app, env, { blockId, userId: "owner", answers: { transcript, startedAt: "2026-11-11T10:00:00.000Z", endedAt: "2026-11-11T10:04:00.000Z", model: "gpt-realtime-2.1" } });
     expect(r.result).toMatchObject({ scene: "在餐厅点餐", minutes: 4, assessment: null });
     expect(r.runId).toBeTruthy();
-    const msg = one<{ text: string; meta: string }>(app.db, "select text, meta from messages where conversation_id = ? and role = 'user' order by created_at desc limit 1", sessionId)!;
+    const msg = (await one<{ text: string; meta: string }>(app.db, "select text, meta from messages where conversation_id = ? and role = 'user' order by created_at desc limit 1", sessionId))!;
     expect(JSON.parse(msg.meta)).toMatchObject({ submission: blockId });
     expect(msg.text).toMatch(/^【口语练习】在餐厅点餐，约 4 分钟，学习者说了 2 段/);
     expect(msg.text).toContain("learner: I want a coffee, no ice.");
     expect(msg.text).toContain(`english_speaking_grade(block_id="${blockId}")`);
-    expect(store.get("speaking", blockId)).toMatchObject({ scene: "在餐厅点餐", material, assessment: null });
+    expect(await store.get("speaking", blockId)).toMatchObject({ scene: "在餐厅点餐", material, assessment: null });
 
     // The tutor grades it: the card shows the assessment, the profile gets a speaking level and the points.
     const spec = findAgentSpec(app, "english-tutor")!;
     expect(spec.tools).toEqual(expect.arrayContaining(["english_speaking", "english_speaking_grade"]));
-    run(app.db, "insert into runs(id,kind,space_id,status,title,input,created_at,lane) values('r_tutor','ask','english','running','t',?,?,?)", JSON.stringify({ conversationId: sessionId }), new Date().toISOString(), sessionId);
-    const tutor = toolContextForToken(app, issueToolToken({ userId: "owner", runId: "r_tutor", spaceId: "english", spaces: ["english"], tools: new Set(spec.tools), actor: "agent", spec: spec.name, plugin: "english" }))!;
+    await run(app.db, "insert into runs(id,kind,space_id,status,title,input,created_at,lane) values('r_tutor','ask','english','running','t',?,?,?)", JSON.stringify({ conversationId: sessionId }), new Date().toISOString(), sessionId);
+    const tutor = (await toolContextForToken(app, issueToolToken({ userId: "owner", runId: "r_tutor", spaceId: "english", spaces: ["english"], tools: new Set(spec.tools), actor: "agent", spec: spec.name, plugin: "english" })))!;
     const graded = await callTool(tutor, "english_speaking_grade", {
       block_id: blockId,
       level: "A2",
@@ -141,16 +141,16 @@ describe("voice for plugin pages", () => {
       points: [{ point: "phrase:light-ice", expression: { zh: "少冰", en: "light ice" }, correct: false, error_tag: "word-choice" }, { point: "phrase:to-go", correct: true }],
     });
     expect(graded.text).toMatch(/A2，口语水平和 2 个知识点已更新/);
-    const block = sessionView(app, env, sessionId, "owner").blocks[0];
+    const block = (await sessionView(app, env, sessionId, "owner")).blocks[0];
     expect(block.result.assessment).toMatchObject({ material, level: "A2", scores: { fluency: 3, grammar: 2, vocab: 2, fit: null } });
-    const snap = snapshot(store);
+    const snap = await snapshot(store);
     expect(snap.skills.find((k) => k.skill === "speaking")).toMatchObject({ level: "A2", attempts: 1 });
-    expect(store.get("points", "phrase:light-ice")).toMatchObject({ expression: { zh: "少冰", en: "light ice", material } });
+    expect(await store.get("points", "phrase:light-ice")).toMatchObject({ expression: { zh: "少冰", en: "light ice", material } });
     expect(snap.weak.map((w) => w.point)).toContain("phrase:light-ice");
     expect(snap.speaking).toMatchObject({ total: 1, last: { scene: "在餐厅点餐", level: "A2" } });
     // A correction of the same assessment does not count twice.
     await callTool(tutor, "english_speaking_grade", { block_id: blockId, level: "B1", scores: {}, review: "改一下" });
-    expect(snapshot(store).skills.find((k) => k.skill === "speaking")!.attempts).toBe(1);
+    expect((await snapshot(store)).skills.find((k) => k.skill === "speaking")!.attempts).toBe(1);
     // Done: the brief is not given out again for it.
     expect((await page("english_speaking_brief", { block_id: blockId })).isError).toBe(true);
   });

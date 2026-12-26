@@ -18,15 +18,15 @@ export type HttpWatch = { host: string | null; methods: string[] | null };
  * (`allow` rules only open a gap in a wider rule: that wider rule is what puts the request here).
  * `revision` changes whenever the answer could.
  */
-export function httpWatch(app: App, ctx: ToolContext): { revision: string; watch: HttpWatch[] } {
-  const who = operationWho(ctx);
+export async function httpWatch(app: App, ctx: ToolContext): Promise<{ revision: string; watch: HttpWatch[] }> {
+  const who = await operationWho(ctx);
   return browserRuleWatch(app, r => ruleApplies(r, who));
 }
 
 /** What the gate's GET answers: the caller's own watch, and for a run with a lent browser profile (remote/lending.ts) its owner's rules and held writes. */
 export async function httpScope(app: App, ctx: ToolContext) {
-  const own = httpWatch(app, ctx);
-  return ctx.runId ? (await import("../../../adapters/remote/lending.ts")).lendWatch(app, ctx, own) : own;
+  const own = await httpWatch(app, ctx);
+  return ctx.runId ? await (await import("../../../adapters/remote/lending.ts")).lendWatch(app, ctx, own) : own;
 }
 
 export function browserRuleWatch(app: App, applies: (r: OperationRule) => boolean) {
@@ -61,7 +61,7 @@ export async function httpGate(app: App, ctx: ToolContext, req: HttpGateRequest,
   // The browser on a profile lent to this run is judged as its owner; the run's own browsers as before, except
   // that what a lend made them pause and their own rules never named goes on at once.
   if (ctx.runId) {
-    const lent = await (await import("../../../adapters/remote/lending.ts")).lendGate(app, ctx, req, httpWatch(app, ctx).watch);
+    const lent = await (await import("../../../adapters/remote/lending.ts")).lendGate(app, ctx, req, (await httpWatch(app, ctx)).watch);
     if (lent) return lent;
   }
   const page = [req.page?.title, req.page?.url].filter(Boolean).join(" · ");

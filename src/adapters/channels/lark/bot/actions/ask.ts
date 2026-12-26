@@ -30,14 +30,14 @@ async function handleAsk(context: CardActionContext) {
       ({ name, value, formValue } = intakeCardClick(askHandler, { name, value, formValue }));
     }
   }
-  const by = operatorUser() ?? operator;
+  const by = await operatorUser() ?? operator;
   // A button beside the answer (ui.actions): it does its own thing and the question stays open, card as it is.
   const side = /^long-task:(pause|resume|end|detach|ai|wake|budget|brief):([^:]+)$/.exec(String(value?.action ?? ""));
   if (String(value?.action ?? "") === "credential:join") {
     // A credential question's 进入群聊: the holder asks to be added to the group the question came from.
     const { joinCredentialChat } = await import("../../identity/lark-credential-confirm.ts");
     try {
-      return { toast: { type: "success", content: await joinCredentialChat(app, String((inter.payload as { askId?: string }).askId ?? ""), operatorUser()) } };
+      return { toast: { type: "success", content: await joinCredentialChat(app, String((inter.payload as { askId?: string }).askId ?? ""), await operatorUser()) } };
     } catch (e) {
       return { toast: { type: "error", content: (e as Error).message.slice(0, 80) } };
     }
@@ -45,7 +45,7 @@ async function handleAsk(context: CardActionContext) {
   if (String(value?.action ?? "") === "ask:join") {
     // A question asked for someone else: the person asked wants to read the group it came from first.
     try {
-      const { content, card } = await handleAskJoin(app, inter.id, String(inter.payload.askId ?? ""), operatorUser());
+      const { content, card } = await handleAskJoin(app, inter.id, String(inter.payload.askId ?? ""), await operatorUser());
       return { toast: { type: "success", content }, card: rawCard(card) };
     } catch (e) {
       return { toast: { type: "error", content: (e as Error).message.slice(0, 80) } };
@@ -53,7 +53,7 @@ async function handleAsk(context: CardActionContext) {
   }
   if (side) {
     const { longTaskCardAction } = await loadLongTaskCard();
-    return { toast: (await longTaskCardAction(app, { taskId: side[2], op: side[1] as "pause" | "resume", askId: String((inter.payload as { askId?: string }).askId ?? ""), userId: operatorUser() })).toast };
+    return { toast: (await longTaskCardAction(app, { taskId: side[2], op: side[1] as "pause" | "resume", askId: String((inter.payload as { askId?: string }).askId ?? ""), userId: await operatorUser() })).toast };
   }
   try {
     const r = await handleAskAction(app, inter.id, String((inter.payload as { askId?: string }).askId ?? ""), { name, value, formValue }, by);

@@ -67,11 +67,11 @@ const taped = new Map<string, boolean>();
 const sizes = new Map<string, number>();
 
 /** Whether this run's calls are recorded (an owner's or member's question to the assistant). Nothing is while the module is off: no case can be collected, and no nightly collection sweeps old recordings. */
-export function isTaped(app: App, runId: string | null | undefined): runId is string {
+export async function isTaped(app: App, runId: string | null | undefined): Promise<boolean> {
   if (!runId || !moduleEnabled("improve")) return false;
   let yes = taped.get(runId);
   if (yes === undefined) {
-    yes = TAPED_KINDS.has(one<{ kind: string }>(app.db, "select kind from runs where id = ?", runId)?.kind ?? "");
+    yes = TAPED_KINDS.has((await one<{ kind: string }>(app.db, "select kind from runs where id = ?", runId))?.kind ?? "");
     if (taped.size > 2000) taped.clear();
     taped.set(runId, yes);
   }
@@ -218,11 +218,11 @@ export function plainCommand(line: string): string[] | null {
  * what was printed (the events keep 3000 characters), so each entry is `partial`; one whose output
  * was cut, or whose command line is more than a single command, cannot answer a re-run.
  */
-export function tapeFromEvents(app: App, runId: string, guarded: ReadonlySet<string>, isWrite: (tool: string) => boolean | undefined): TapeEntry[] {
+export async function tapeFromEvents(app: App, runId: string, guarded: ReadonlySet<string>, isWrite: (tool: string) => boolean | undefined): Promise<TapeEntry[]> {
   type Ev = { id?: string; title?: string; kind?: string; status?: string; input?: unknown; output?: string; ms?: number };
   const starts = new Map<string, { at: string; e: Ev }>();
   const out: TapeEntry[] = [];
-  for (const row of all<{ at: string; data: string }>(app.db, "select at, data from run_events where run_id = ? and type = 'tool' order by seq", runId)) {
+  for (const row of await all<{ at: string; data: string }>(app.db, "select at, data from run_events where run_id = ? and type = 'tool' order by seq", runId)) {
     const e = json<Ev>(row.data, {});
     if (!e.id) continue;
     if (e.status !== "completed" && e.status !== "failed") {

@@ -180,9 +180,9 @@ export function checkTouches(args: string[], target: WriteTarget) {
 }
 
 /** `written`: told the full output once the write succeeded (the record ids it made, say). */
-export async function larkWrite(app: App, args: string[], path: string[], written?: (output: string) => void) {
+export async function larkWrite(app: App, args: string[], path: string[], written?: (output: string) => unknown) {
   const r = await run(app, args, `写飞书（${path.join(" ")}）`, larkCliWrite);
   const out = show(r.value);
-  written?.(out);
+  await written?.(out);
   return truncate(out, 4000);
 }

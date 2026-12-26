@@ -35,8 +35,8 @@ it("maps device picture settings and chooses the full osdk archive for each supp
   expect(installOptions("aactl", "linux", "arm64")).toEqual([]);
 });
 
-describe("remote Android device sessions", () => {
-  const app = testApp();
+describe("remote Android device sessions", async () => {
+  const app = await testApp();
   const log = join(app.home, "aactl.jsonl");
   const member = "member-demo";
   const undo: (() => void)[] = [];
@@ -71,11 +71,11 @@ describe("remote Android device sessions", () => {
   } satisfies DeviceProvider;
   beforeAll(async () => {
     app.config.token = ownerToken;
-    createUser(app, { id: member, name: "示例成员" });
-    createSession(app, member, { via: "link" });
-    token = createApiToken(app, member);
+    await createUser(app, { id: member, name: "示例成员" });
+    await createSession(app, member, { via: "link" });
+    token = await createApiToken(app, member);
     for (const capability of ["desktop.control", "remote.view", "remote.operate"])
-      run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values(?,?,'global','','allow','','owner')", member, capability);
+      await run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values(?,?,'global','','allow','','owner')", member, capability);
     process.env.FAKE_AACTL_LOG = log;
     setToolResolverForTests(name => available && name === "aactl" ? [process.execPath, fake] : null);
     const manifest = manifestSchema.parse({ id: "demo", name: "示例", permissions: { deviceProvider: true } });
@@ -236,7 +236,7 @@ describe("remote Android device sessions", () => {
     ]);
     expect(providerCalls.at(-1)).toMatchObject({ action: "release", userId: "owner", key: "available", idempotencyKey: expect.any(String) });
     expect(providerCalls.at(-1)?.commands.at(-1)).toEqual(["devices", "disconnect", address, "--json"]);
-    expect(auditLog(app).slice(0, 2)).toMatchObject([
+    expect((await auditLog(app)).slice(0, 2)).toMatchObject([
       { action: "remote.device.release", actor: "owner", target: "demo:pool", detail: { key: "available", ok: true } },
       { action: "remote.device.acquire", actor: "owner", target: "demo:pool", detail: { key: "available" } },
     ]);
@@ -246,13 +246,13 @@ describe("remote Android device sessions", () => {
     process.env.FAKE_AACTL_ATTACHED = address;
     try {
       const before = commands().length;
-      const acquired = auditLog(app).filter(a => a.action.startsWith("remote.device.")).length;
+      const acquired = (await auditLog(app)).filter(a => a.action.startsWith("remote.device.")).length;
       const s = await (await open({ provider: "demo:pool", key: "kept" })).json();
       expect(s.device).toMatchObject({ serial: address, provider: "demo:pool" });
       expect((await api(`/sessions/${s.id}`, "DELETE")).status).toBe(200);
       expect(commands().slice(before).map(c => c.slice(0, 2))).toEqual([["devices", "list"], ["assist", "--device"]]);
       expect(providerCalls.some(c => c.action === "release" && c.key === "kept")).toBe(false);
-      expect(auditLog(app).filter(a => a.action.startsWith("remote.device.")).length).toBe(acquired);
+      expect((await auditLog(app)).filter(a => a.action.startsWith("remote.device.")).length).toBe(acquired);
     } finally { delete process.env.FAKE_AACTL_ATTACHED; }
   });
 
@@ -355,7 +355,7 @@ describe("remote Android device sessions", () => {
       expect((await trustPlugin(app, "isolateddemo", "isolated")).runMode).toBe("isolated");
       const { providers } = await (await api("/devices")).json();
       expect(providers).toContainEqual({ id: "isolateddemo:pool", label: "隔离设备池", offers: [{ key: "usb", label: "owner" }] });
-      run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values(?,'remote.devices','global','','allow','','owner')", member);
+      await run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values(?,'remote.devices','global','','allow','','owner')", member);
       expect(await (await api("/devices", "GET", undefined, token)).json()).toEqual({
         devices: [], providers: [{ id: "isolateddemo:pool", label: "隔离设备池", offers: [{ key: "usb", label: member }] }],
       });
@@ -371,10 +371,10 @@ describe("remote Android device sessions", () => {
       await setPluginEnabled(app, "isolateddemo", true);
       const reopened = await (await open({ provider: "isolateddemo:pool", key: "usb" })).json();
       expect(reopened.device?.serial).toBe("demo-usb");
-      untrustPlugin(app, "isolateddemo");
+      await untrustPlugin(app, "isolateddemo");
       expect((await api(`/sessions/${reopened.id}/view`, "POST")).status).toBe(404);
     } finally {
-      run(app.db, "delete from member_capability_overrides where user_id=? and capability='remote.devices'", member);
+      await run(app.db, "delete from member_capability_overrides where user_id=? and capability='remote.devices'", member);
       forgetPlugin("isolateddemo");
     }
   });

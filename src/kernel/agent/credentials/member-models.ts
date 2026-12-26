@@ -1,3 +1,4 @@
+import { seqMap } from "../../../core/seq.ts";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
@@ -29,26 +30,26 @@ function source(id:string) {
   const s=catalogSources().find(x=>x.id===id);
   if (!s) throw new HttpError(404,"模型来源不存在或未受信任"); return s;
 }
-function switches(app:App,id:string) {
-  const row=one<{value:string}>(app.db,"select value from kv where key=?","member-model-source:"+id);
+async function switches(app:App,id:string) {
+  const row=await one<{value:string}>(app.db,"select value from kv where key=?","member-model-source:"+id);
   return row ? sourceSwitch.parse(JSON.parse(row.value)) : {enabled:false,runtimes:{codex:false,claude:false}};
 }
-export function setSourceSwitch(app:App,id:string,body:unknown) {
+export async function setSourceSwitch(app:App,id:string,body:unknown) {
   source(id); const cfg=sourceSwitch.parse(body);
-  setKv(app.db, "member-model-source:" + id, JSON.stringify(cfg));
+  await setKv(app.db, "member-model-source:" + id, JSON.stringify(cfg));
 }
-export function sourceViews(app:App) {
-  return catalogSources().map(s=>{ const cfg=switches(app,s.id); return {id:s.id,name:s.def.name,credentialKind:s.method.kind, enabled:cfg.enabled,
+export async function sourceViews(app:App) {
+  return seqMap(catalogSources(), async s=>{ const cfg=await switches(app,s.id); return {id:s.id,name:s.def.name,credentialKind:s.method.kind, enabled:cfg.enabled,
     runtimes:{codex:{backend:s.backends.codex,enabled:cfg.runtimes.codex},claude:{backend:s.backends.claude,enabled:cfg.runtimes.claude}}};});
 }
 export function memberBackend(id:string) { return acpCatalog.find(e=>e.id===id && e.memberModelSource); }
-export function sourceBackendEnabled(app:App,id:string) {
+export async function sourceBackendEnabled(app:App,id:string) {
   const entry=memberBackend(id); if (!entry) return false;
-  const view=sourceViews(app).find(s=>s.id===entry.plugin+":"+entry.memberModelSource);
+  const view=(await sourceViews(app)).find(s=>s.id===entry.plugin+":"+entry.memberModelSource);
   return !!view?.enabled && Object.values(view.runtimes).some(r=>r.backend===id && r.enabled);
 }
 export async function ownModels(app:App,id:string,member:string,signal=AbortSignal.timeout(25_000)) {
-  const s=source(id), cfg=switches(app,id), ctx=ownModelContext(app,member,s.method,signal);
+  const s=source(id), cfg=await switches(app,id), ctx=await ownModelContext(app,member,s.method,signal);
   if (!ctx || !cfg.enabled || !modes.some(k=>cfg.runtimes[k])) return {authenticated:!!ctx,models:[]};
   let models;
   try {
@@ -68,18 +69,18 @@ const preferenceKey = (member: string, backend: string) => "member-model-default
 const preference = z.object({ model: z.string().min(1).max(512), effort: z.string().min(1).max(32).optional() }).strict();
 const defaultPatch = z.object({ runtime: z.enum(modes), defaults: preference.nullable() }).strict();
 
-function readPreference(app: App, member: string, backend: string) {
-  const row = one<{ value: string }>(app.db, "select value from kv where key=?", preferenceKey(member, backend));
+async function readPreference(app: App, member: string, backend: string) {
+  const row = await one<{ value: string }>(app.db, "select value from kv where key=?", preferenceKey(member, backend));
   return row ? preference.parse(JSON.parse(row.value)) : undefined;
 }
 
-export function personalSourceViews(app: App, member: string) {
-  return sourceViews(app).map(s => {
-    const view = (runtime: ModelRuntime) => {
+export async function personalSourceViews(app: App, member: string) {
+  return seqMap(await sourceViews(app), async s => {
+    const view = async (runtime: ModelRuntime) => {
       const r = s.runtimes[runtime];
-      return { ...r, defaults: s.enabled && r.enabled ? readPreference(app, member, r.backend) : undefined };
+      return { ...r, defaults: s.enabled && r.enabled ? await readPreference(app, member, r.backend) : undefined };
     };
-    return { ...s, runtimes: { codex: view("codex"), claude: view("claude") } };
+    return { ...s, runtimes: { codex: await view("codex"), claude: await view("claude") } };
   });
 }
 
@@ -91,24 +92,24 @@ export async function saveModelDefault(app: App, id: string, member: string, bod
   const backend = s.backends[runtime];
   const key = preferenceKey(member, backend);
   if (!defaults) {
-    run(app.db, "delete from kv where key=?", key);
+    await run(app.db, "delete from kv where key=?", key);
     return { defaults: null };
   }
-  if (!sourceBackendEnabled(app, backend)) throw new HttpError(403, "此运行方式未启用");
+  if (!await sourceBackendEnabled(app, backend)) throw new HttpError(403, "此运行方式未启用");
   const signal = AbortSignal.any([s.method.signal, modelLoginLifetime(app, member, s.method.kind)]);
   const { models } = await ownModels(app, id, member);
   const selected = models.find(m => m.id === defaults.model && m.runtimes.includes(runtime));
-  if (signal.aborted || !sourceBackendEnabled(app, backend) || !selected)
+  if (signal.aborted || !await sourceBackendEnabled(app, backend) || !selected)
     throw new HttpError(403, "当前账号无法使用这个方案和模型，请刷新模型");
   if (defaults.effort && !selected.efforts?.includes(defaults.effort))
     throw new HttpError(400, "所选模型没有这个思考强度");
-  setKv(app.db, key, JSON.stringify(defaults));
+  await setKv(app.db, key, JSON.stringify(defaults));
   return { defaults };
 }
 
-export function withModelDefault(app: App, member: string, profile: AgentProfile): AgentProfile {
+export async function withModelDefault(app: App, member: string, profile: AgentProfile): Promise<AgentProfile> {
   if (!memberBackend(profile.id)) return profile;
-  const saved = readPreference(app, member, profile.id);
+  const saved = await readPreference(app, member, profile.id);
   if (!saved || (profile.model && profile.model !== saved.model)) return profile;
   return { ...profile, model: saved.model, effort: profile.effort ?? saved.effort };
 }
@@ -117,7 +118,7 @@ type Bound = {id:string; member:string; backend:string; runtime:ModelRuntime; mo
 const sessions=new WeakMap<App,Map<string,Bound>>();
 export async function bindModelSession(app:App,backend:string,member:string,model:string|undefined) {
   const source=catalogSources().find(s=>Object.values(s.backends).includes(backend));
-  if (!source || !model || !sourceBackendEnabled(app,backend)) throw new HttpError(403,"请选择已启用来源中的具体模型");
+  if (!source || !model || !await sourceBackendEnabled(app,backend)) throw new HttpError(403,"请选择已启用来源中的具体模型");
   const runtime=modes.find(k=>source.backends[k]===backend)!;
   const registration=AbortSignal.any([source.method.signal,modelLoginLifetime(app,member,source.method.kind)]);
   const {models}=await ownModels(app,source.id,member);registration.throwIfAborted();
@@ -130,14 +131,14 @@ export async function bindModelSession(app:App,backend:string,member:string,mode
 export async function forwardBound(app:App,token:string,format:string,body:Record<string,unknown>,signal:AbortSignal) {
   const b=sessions.get(app)?.get(token);
   if (!b || b.registration.aborted) throw new HttpError(401,"无有效会话");
-  if (format!==(b.runtime==="codex"?"responses":"messages") || body.model!==b.model || !activeUser(findUser(app,b.member)) || !sourceBackendEnabled(app,b.backend))
+  if (format!==(b.runtime==="codex"?"responses":"messages") || body.model!==b.model || !activeUser(await findUser(app,b.member)) || !await sourceBackendEnabled(app,b.backend))
     throw new HttpError(403,"会话无权使用该模型");
   const s=source(b.id);
   const combined=AbortSignal.any([signal,b.lifetime.signal,b.registration,s.method.signal]);
   const result=await ownModels(app,b.id,b.member,AbortSignal.any([combined,AbortSignal.timeout(25_000)]));
   if (!result.models.some(m=>m.id===b.model && m.runtimes.includes(b.runtime))) throw new HttpError(403,"该模型已不可用");
-  const ctx=ownModelContext(app,b.member,s.method,combined);
-  if (!ctx || !sourceBackendEnabled(app,b.backend)) throw new HttpError(403,"本人的授权已失效");
+  const ctx=await ownModelContext(app,b.member,s.method,combined);
+  if (!ctx || !await sourceBackendEnabled(app,b.backend)) throw new HttpError(403,"本人的授权已失效");
   combined.throwIfAborted();
   return s.def.forward(ctx,{runtime:b.runtime,model:b.model,body,signal:combined});
 }

@@ -46,14 +46,14 @@ afterEach(() => {
 });
 
 it("指标工具、六条接口和焦点随开关恢复，工作文件和既有数据保留", async () => {
-  const home = testHome();
-  const setup = testApp(home);
-  const item = upsertItem(setup, undefined, { kind: "todo", title: "项目 A 的入口" }, "user");
-  const metric = defineMetric(setup, { name: "入口请求量", itemId: item.id, baseline: 10, query: "读取每日统计" });
+  const home = await testHome();
+  const setup = await testApp(home);
+  const item = await upsertItem(setup, undefined, { kind: "todo", title: "项目 A 的入口" }, "user");
+  const metric = await defineMetric(setup, { name: "入口请求量", itemId: item.id, baseline: 10, query: "读取每日统计" });
   const point = { value: 25, at: new Date().toISOString(), dims: { 端: "网页" } };
   await recordPoints(setup, metric.id, [point]);
-  const proposed = defineMetric(setup, { name: "入口成功率", schedule: "daily", query: "读取每日统计", why: "入口是否稳定" }, { by: "agent" });
-  const before = { metric: getMetric(setup, metric.id), points: metricPoints(setup, metric.id) };
+  const proposed = await defineMetric(setup, { name: "入口成功率", schedule: "daily", query: "读取每日统计", why: "入口是否稳定" }, { by: "agent" });
+  const before = { metric: await getMetric(setup, metric.id), points: await metricPoints(setup, metric.id) };
   setup.db.close();
 
   const detail = `/api/metrics/${metric.id}`;
@@ -69,7 +69,7 @@ it("指标工具、六条接口和焦点随开关恢复，工作文件和既有�
   for (const config of [{}, closed, {}]) {
     const off = config === closed;
     writeHomeConfig(home, config);
-    const app = testApp(home);
+    const app = await testApp(home);
     const http = await serve(app);
     try {
       expect((await http.inject("/api/me")).json().modulesOff.includes("metrics")).toBe(off);
@@ -84,11 +84,11 @@ it("指标工具、六条接口和焦点随开关恢复，工作文件和既有�
       expect(TOOL_GROUPS.find(group => group.id === "data")).toEqual(off ? undefined : {
         id: "data", capability: "metrics.edit", label: "数据：指标、采集和报表", doc: "data", tools: metricNames,
       });
-      const focus = focusBlock(app, itemFocus(app, getItem(app, item.id), "explicit"), "owner");
+      const focus = await focusBlock(app, await itemFocus(app, await getItem(app, item.id), "explicit"), "owner");
       expect(focus.text).toContain(item.title);
       expect(focus.text.includes("越过门槛 · 入口请求量")).toBe(!off);
-      expect(getMetric(app, metric.id)).toEqual(before.metric);
-      expect(metricPoints(app, metric.id)).toEqual(before.points);
+      expect(await getMetric(app, metric.id)).toEqual(before.metric);
+      expect(await metricPoints(app, metric.id)).toEqual(before.points);
       for (const { method, url, rule, body, ...options } of endpoints) {
         const key = `${method} ${url.replace(metric.id, ":id").replace(proposed.id, ":id")}`;
         expect(ROUTE_RULES[key]).toEqual(off ? undefined : rule);
@@ -109,10 +109,10 @@ it("指标工具、六条接口和焦点随开关恢复，工作文件和既有�
 }, 60000);
 
 it("关闭指标后仍可写、读、查重和晋升口径", async () => {
-  const app = testApp(testHome(closed));
+  const app = await testApp(await testHome(closed));
   const http = await serve(app);
   try {
-    createSpace(app, { id: "project-a", name: "项目 A" });
+    await createSpace(app, { id: "project-a", name: "项目 A" });
     const path = "数据/口径/示例系统/订单.md";
     const content = "# 订单\n\n- 系统：示例系统\n- 别名：database.orders\n\n订单号只统计已提交的记录。";
     const write = await callTool(tool(app), "write_file", { space: "personal", path, content });
@@ -151,70 +151,70 @@ it("关闭指标后仍可写、读、查重和晋升口径", async () => {
 });
 
 it("实际调度关闭时不采集、不清点，巡检后续步骤和宿主数据连续，再开恢复", async () => {
-  const home = testHome(closed);
+  const home = await testHome(closed);
   const afterCollect = [vi.spyOn(assist, "assistDue"), vi.spyOn(sharedLines, "sharedLinesDue"),
     vi.spyOn(today, "morningDue"), vi.spyOn(lifecycle, "lineLifecycleDue")];
   const sweepFinished = vi.spyOn(expiry, "expiringForReview");
   const judge = vi.fn(async () => Response.json({ answers: [{ type: "predicate", name: "q", probability: 0.9 }] }));
   setDecisionFetchForTests(judge);
-  const app = testApp(home);
+  const app = await testApp(home);
   const http = await serve(app);
   try {
     app.config.ai.providers = [{ id: "sample", name: "示例决策", kind: "openai", backends: [] }];
     app.config.ai.decision = { provider: "sample", model: "example", fallback: "general", gatekeeper: true };
     setKey(home, "sample", "test-key");
-    expect(decisionReady(app)).toBe(true);
+    expect(await decisionReady(app)).toBe(true);
     app.config.items.expiry = true;
-    const proposed = defineMetric(app, { name: "请求通过率", schedule: "daily", query: "示例日报", why: "请求是否正常通过" }, { by: "agent" });
-    const previous = createRun(app, { kind: "agent", userId: "owner", spaceId: "personal", title: "前日的运行" });
-    run(app.db, "update runs set status='done', created_at=? where id=?", new Date(Date.now() - 86400_000).toISOString(), previous.id);
-    ensureDefaultSchedules(app);
+    const proposed = await defineMetric(app, { name: "请求通过率", schedule: "daily", query: "示例日报", why: "请求是否正常通过" }, { by: "agent" });
+    const previous = await createRun(app, { kind: "agent", userId: "owner", spaceId: "personal", title: "前日的运行" });
+    await run(app.db, "update runs set status='done', created_at=? where id=?", new Date(Date.now() - 86400_000).toISOString(), previous.id);
+    await ensureDefaultSchedules(app);
     const listed = (await http.inject("/api/schedules")).json().schedules;
     expect(listed).toEqual(expect.arrayContaining([expect.objectContaining({ id: "heartbeat" }), expect.objectContaining({ id: "item-sweep" })]));
-    expect(triggerSchedule(app, "heartbeat")).toBe(true);
-    const [job] = listRuns(app, { kind: "heartbeat" });
+    expect(await triggerSchedule(app, "heartbeat")).toBe(true);
+    const [job] = await listRuns(app, { kind: "heartbeat" });
     expect(job.status).toBe("queued");
     // Execute the registered handler for this real scheduled run without processing the rest of the queue.
     const output = await __testHandlers.get("heartbeat")!({ app, run: job, signal: new AbortController().signal, event() {}, output() {} });
     expect(output).toMatchObject({ quiet: true });
     for (const step of afterCollect) expect(step).toHaveBeenCalledOnce();
-    expect(metricPoints(app, "omem.runs")).toEqual(expect.arrayContaining([expect.objectContaining({ value: 1, dims: expect.objectContaining({ kind: "agent" }) })]));
+    expect(await metricPoints(app, "omem.runs")).toEqual(expect.arrayContaining([expect.objectContaining({ value: 1, dims: expect.objectContaining({ kind: "agent" }) })]));
 
     let at = Date.now();
-    const stopHealth = startHealth(app, { now: () => at });
+    const stopHealth = await startHealth(app, { now: () => at });
     try {
       at += 3600_000;
-      app.events.emit("close");
-      expect(one(app.db, "select metric_id from metric_points where metric_id like 'omem.health.%' limit 1")).toBeTruthy();
+      await app.events.emit("close");
+      expect(await one(app.db, "select metric_id from metric_points where metric_id like 'omem.health.%' limit 1")).toBeTruthy();
     } finally { stopHealth(); }
 
-    expect(triggerSchedule(app, "item-sweep")).toBe(true);
+    expect(await triggerSchedule(app, "item-sweep")).toBe(true);
     await expect.poll(() => sweepFinished.mock.calls.length).toBe(1);
     expect(judge).not.toHaveBeenCalled();
-    expect(listRuns(app, { kind: "agent" }).filter(r => r.input.metricCollect)).toEqual([]);
-    expect(getMetric(app, proposed.id)).toEqual(proposed);
-    expect(one(app.db, "select value from kv where key = ?", `metric_judged:${proposed.id}`)).toBeUndefined();
+    expect((await listRuns(app, { kind: "agent" })).filter(r => r.input.metricCollect)).toEqual([]);
+    expect(await getMetric(app, proposed.id)).toEqual(proposed);
+    expect(await one(app.db, "select value from kv where key = ?", `metric_judged:${proposed.id}`)).toBeUndefined();
 
     syncModules({});
-    expect(triggerSchedule(app, "item-sweep")).toBe(true);
+    expect(await triggerSchedule(app, "item-sweep")).toBe(true);
     await expect.poll(() => sweepFinished.mock.calls.length).toBe(2);
     expect(judge).toHaveBeenCalledOnce();
-    expect(one(app.db, "select value from kv where key = ?", `metric_judged:${proposed.id}`)).toBeTruthy();
+    expect(await one(app.db, "select value from kv where key = ?", `metric_judged:${proposed.id}`)).toBeTruthy();
     await __testHandlers.get("heartbeat")!({ app, run: job, signal: new AbortController().signal, event() {}, output() {} });
-    expect(listRuns(app, { kind: "agent" }).filter(r => r.input.metricCollect).map(r => r.input.metricCollect)).toEqual([[proposed.id]]);
+    expect((await listRuns(app, { kind: "agent" })).filter(r => r.input.metricCollect).map(r => r.input.metricCollect)).toEqual([[proposed.id]]);
   } finally {
     await http.close();
     app.db.close();
   }
 });
 
-it("关闭后重启的真实 worker 取消指标采集，普通 agent 运行照常交给 handler", () => {
-  const home = testHome();
-  const app = testApp(home);
-  const metric = defineMetric(app, { name: "处理次数", query: "读取每日统计" });
+it("关闭后重启的真实 worker 取消指标采集，普通 agent 运行照常交给 handler", async () => {
+  const home = await testHome();
+  const app = await testApp(home);
+  const metric = await defineMetric(app, { name: "处理次数", query: "读取每日统计" });
   const base = { kind: "agent", userId: "owner", spaceId: "personal", title: "排队的运行" } as const;
-  const pending = createRun(app, { ...base, input: { metricCollect: [metric.id] } });
-  const ordinary = createRun(app, base);
+  const pending = await createRun(app, { ...base, input: { metricCollect: [metric.id] } });
+  const ordinary = await createRun(app, base);
   app.db.close();
   writeHomeConfig(home, closed);
   const script = `
@@ -245,15 +245,15 @@ it("关闭后重启的真实 worker 取消指标采集，普通 agent 运行照�
 });
 
 it.skipIf(sqliteOnly("设备拉取只合并 SQLite 数据目录"))("指标关闭时设备拉取仍合并指标及数据点", async () => {
-  const remote = testApp();
-  const metric = defineMetric(remote, { name: "远端请求量", query: "读取每日统计" });
+  const remote = await testApp();
+  const metric = await defineMetric(remote, { name: "远端请求量", query: "读取每日统计" });
   await recordPoints(remote, metric.id, [{ value: 42, dims: { 端: "网页" } }]);
-  const expected = { metric: getMetric(remote, metric.id), points: metricPoints(remote, metric.id) };
+  const expected = { metric: await getMetric(remote, metric.id), points: await metricPoints(remote, metric.id) };
   remote.db.close();
-  const app = testApp(testHome(closed));
+  const app = await testApp(await testHome(closed));
   try {
-    expect(mergeLibrary(app, remote.home)).toMatchObject({ metrics: { added: 1 }, metric_points: { added: 1 } });
-    expect(getMetric(app, metric.id)).toEqual(expected.metric);
-    expect(metricPoints(app, metric.id)).toEqual(expected.points);
+    expect(await mergeLibrary(app, remote.home)).toMatchObject({ metrics: { added: 1 }, metric_points: { added: 1 } });
+    expect(await getMetric(app, metric.id)).toEqual(expected.metric);
+    expect(await metricPoints(app, metric.id)).toEqual(expected.points);
   } finally { app.db.close(); }
 });

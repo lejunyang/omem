@@ -28,16 +28,16 @@ export async function expireProposals(app: App, at = Date.now()) {
     (select count(*) from replay_effects e where e.target_kind = 'skill' and e.target_id = 'proposal:' || profile_proposals.id and e.effect = 'helped' and e.status = 'applied') between 1 and ?)`;
   const keepBelow = app.config.replay.skills.adoptAfter === 0 ? 2147483647 : app.config.replay.skills.adoptAfter - 1;
   const stamp = new Date(at).toISOString();
-  const expired = withinTx(app.db, () => {
-    const count = run(app.db, `update profile_proposals set status = 'expired', resolved_at = ?, resolved_by = 'system' where status = 'pending' and created_at < ? and expiry_notice_at <= ? ${keepSkill}`, stamp, cutoff, told, keepBelow).changes;
-    if (count) for (const p of all<{ id: string }>(app.db, "select id from profile_proposals where kind='share' and status='expired' and resolved_at=?", stamp))
-      closeShareReview(app, p.id, "提议已到期");
+  const expired = await withinTx(app.db, async () => {
+    const count = (await run(app.db, `update profile_proposals set status = 'expired', resolved_at = ?, resolved_by = 'system' where status = 'pending' and created_at < ? and expiry_notice_at <= ? ${keepSkill}`, stamp, cutoff, told, keepBelow)).changes;
+    if (count) for (const p of await all<{ id: string }>(app.db, "select id from profile_proposals where kind='share' and status='expired' and resolved_at=?", stamp))
+      await closeShareReview(app, p.id, "提议已到期");
     return count;
   });
   // Announced now: two days from now at the earliest.
   const expiresOn = (created: string) => new Date(Math.max(Date.parse(proposalExpiresAt(created)), at + PROPOSAL_NOTICE_DAYS * 86400_000)).toISOString().slice(0, 10);
-  const source = visibleProposalSource(runAudience(app, hostAccount(app).userId), "profile_proposals");
-  const upcoming = all<{ id: string; target: string; kind: string; title: string; created_at: string }>(
+  const source = visibleProposalSource(await runAudience(app, (await hostAccount(app)).userId), "profile_proposals");
+  const upcoming = await all<{ id: string; target: string; kind: string; title: string; created_at: string }>(
     app.db,
     `select id, target, kind, title, created_at from profile_proposals where status = 'pending' and created_at < ? and expiry_notice_at is null ${keepSkill}
       and (kind = 'share' or ${source.sql}) order by target, created_at`,
@@ -45,7 +45,7 @@ export async function expireProposals(app: App, at = Date.now()) {
   );
   const due = upcoming.filter(p => p.kind !== "share");
   // A team's decisions never go in the instance owner's morning card.
-  for (const d of upcoming) if (d.kind === "share") remindShareReview(app, d.id, d.title, expiresOn(d.created_at));
+  for (const d of upcoming) if (d.kind === "share") await remindShareReview(app, d.id, d.title, expiresOn(d.created_at));
   const { todayOn } = await import("../../../context/items/today-time.ts");
   const label: Record<string, string> = { prompt: "提示词", skill: "技能", settings: "设置" };
   const lines = (list: typeof due) => [
@@ -56,7 +56,7 @@ export async function expireProposals(app: App, at = Date.now()) {
   // The owner's notice as before (with 今天 on, the morning card lists them); whoever else decides prompt and settings
   // changes hears about those, whatever 今天 says, with a link to the unified detail rather than the owner's Agent page.
   const decided = due.filter((d) => decidedByCapability(d.kind));
-  if (due.length) notifyProfileDeciders(app, {
+  if (due.length) await notifyProfileDeciders(app, {
     owner: !todayOn(app) ? {
       title: `${due.length} 条档案改进建议两天内过期`,
       body: [...lines(due), "", "要用的在「进化」页采纳；不处理的到期自动过期，之后的复盘还可能再提。"].join("\n"),
@@ -70,6 +70,6 @@ export async function expireProposals(app: App, at = Date.now()) {
       urgency: "later",
     } : null,
   });
-  for (const d of upcoming) run(app.db, "update profile_proposals set expiry_notice_at = ? where id = ? and status = 'pending'", stamp, d.id);
+  for (const d of upcoming) await run(app.db, "update profile_proposals set expiry_notice_at = ? where id = ? and status = 'pending'", stamp, d.id);
   return { expired, noticed: upcoming.length };
 }

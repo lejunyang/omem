@@ -16,26 +16,26 @@ afterEach(() => { setCotSdk(null); setLarkBotClient("main", null); setLarkBotCli
 const settle = () => new Promise(r => setTimeout(r, 150));
 const topic = { chatId: "oc_demo", topicId: "omt_demo", lastMessageId: "om_trigger" };
 
-function running(app: App) {
-  const job = createRun(app, { kind: "ask", userId: "owner", spaceId: "personal", title: "演示进度" });
-  run(app.db, "update runs set status='running' where id=?", job.id);
+async function running(app: App) {
+  const job = await createRun(app, { kind: "ask", userId: "owner", spaceId: "personal", title: "演示进度" });
+  await run(app.db, "update runs set status='running' where id=?", job.id);
   return job.id;
 }
 
 // jobs.ts, a separated turn in a Feishu topic: its progress before (the Feishu calls themselves) and now (the instance).
 async function before(app: App, channel: string, own: boolean) {
-  const runId = running(app);
+  const runId = await running(app);
   await withinChannel(channel, async () => {
-    const progress = startReplyProgress(app, { chatId: topic.chatId, messageId: topic.lastMessageId, inThread: true }, runId, { bubble: showThinking(app, own), fallbackCard: false });
+    const progress = await startReplyProgress(app, { chatId: topic.chatId, messageId: topic.lastMessageId, inThread: true }, runId, { bubble: showThinking(app, own), fallbackCard: false });
     await settle();
     finishCot(app, runId, true); await progress.close();
   });
   return runId;
 }
 async function now(app: App, channel: string, own: boolean) {
-  const runId = running(app);
+  const runId = await running(app);
   await withinChannel(channel, async () => {
-    const progress = channelOf(app, channel)?.progress?.({ channel, chatId: topic.chatId, kind: "group", topicId: topic.topicId, replyTo: topic.lastMessageId }, runId, { reply: { answersOwner: own } });
+    const progress = await channelOf(app, channel)?.progress?.({ channel, chatId: topic.chatId, kind: "group", topicId: topic.topicId, replyTo: topic.lastMessageId }, runId, { reply: { answersOwner: own } });
     await settle();
     await progress?.close(true);
   });
@@ -43,7 +43,7 @@ async function now(app: App, channel: string, own: boolean) {
 }
 
 it.each([["lark", true], ["lark", false], ["lark:helper", true]] as const)("分开话题的回复进度：%s、回答本人=%s 时经实例和原来直接调用的飞书请求相同", async (channel, own) => {
-  const app = testApp();
+  const app = await testApp();
   app.config.agents.progress.thinking = "own";
   testLarkConfig(app).bots.push({ id: "helper", appId: "cli_helper", enabled: true } as never);
   const requests: { bot: string; kind: string; args: unknown }[] = [];

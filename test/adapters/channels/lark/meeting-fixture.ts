@@ -7,7 +7,7 @@ import { resetMeetingAnswersForTests } from "../../../../src/loops/intake/meetin
 import type { Condition } from "../../../../src/loops/rules/types.ts";
 import { testApp, testLarkConfig } from "../../../helpers.ts";
 
-export const apps: ReturnType<typeof testApp>[] = [];
+export const apps: Awaited<ReturnType<typeof testApp>>[] = [];
 afterEach(() => {
   setLarkClient(null);
   setLarkCliForTests(null);
@@ -22,8 +22,8 @@ export const joined = (id: string, people: [string, string][]) => ({ event_id: i
 export const confirmAt30: Condition = { field: "meeting.participantCount", op: "gte", value: "30" };
 
 /** A fake Feishu: the main bot's API calls and cards, and the owner's lark-cli. */
-export function setup() {
-  const app = testApp();
+export async function setup() {
+  const app = await testApp();
   apps.push(app);
   testLarkConfig(app).appId = "cli_main";
   testLarkConfig(app).ownerOpenId = "ou_owner";

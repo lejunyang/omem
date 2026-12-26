@@ -51,7 +51,7 @@ describe("异步远程命令", () => {
   });
 
   it("升级处理器等待命令结束再判断成败，保留原返回字段", async () => {
-    const app = testApp();
+    const app = await testApp();
     try {
       expect(await runPeerCommand(app, "update", { restart: false })).toEqual({ ok: true, output: "fixture update\n", restarting: false });
       control.updateCode = 3;

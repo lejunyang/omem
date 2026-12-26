@@ -9,7 +9,7 @@ import { runEvents, createRun, getRun } from "../../../../src/kernel/agent/run/r
 import { commit, git, gitFixture, hasGit } from "./run-git-helpers.ts";
 
 it.skipIf(!hasGit)("isolates refs, enforces the hook and imports only clean fast-forwards", async () => {
-  const { app, id, workspace, base } = gitFixture();
+  const { app, id, workspace, base } = await gitFixture();
   try {
     const exchange = await openRunGit(app, id);
     expect(await openRunGit(app, id)).toBe(exchange);
@@ -23,7 +23,7 @@ it.skipIf(!hasGit)("isolates refs, enforces the hook and imports only clean fast
     push(["HEAD:feat/task"]);
     await importRunGit(app, exchange);
     expect(git(workspace, ["rev-parse", "HEAD"])).toBe(accepted);
-    expect(JSON.stringify(runEvents(app, id))).toContain("云端推回 1 个提交");
+    expect(JSON.stringify(await runEvents(app, id))).toContain("云端推回 1 个提交");
     expect(() => push(["HEAD:other"])).toThrow();
     expect(() => push(["HEAD:omem-exchange-base"])).toThrow();
     expect(() => push(["HEAD:refs/tags/new"])).toThrow();
@@ -45,13 +45,13 @@ it.skipIf(!hasGit)("isolates refs, enforces the hook and imports only clean fast
     writeFileSync(join(workspace, "feature.txt"), "本机未提交");
     await importRunGit(app, exchange);
     expect(git(workspace, ["rev-parse", "HEAD"])).toBe(accepted);
-    expect(JSON.stringify(runEvents(app, id))).toContain("未提交的改动");
+    expect(JSON.stringify(await runEvents(app, id))).toContain("未提交的改动");
     git(workspace, ["reset", "--hard", accepted]);
     commit(workspace, "本机分叉", "local.txt");
     const local = git(workspace, ["rev-parse", "HEAD"]);
     await importRunGit(app, exchange);
     expect(git(workspace, ["rev-parse", "HEAD"])).toBe(local);
-    expect(JSON.stringify(runEvents(app, id))).toContain("不能快进");
+    expect(JSON.stringify(await runEvents(app, id))).toContain("不能快进");
     git(workspace, ["checkout", "--detach", accepted]);
     await importRunGit(app, exchange);
     expect(git(workspace, ["rev-parse", "HEAD"])).toBe(later);
@@ -61,7 +61,7 @@ it.skipIf(!hasGit)("isolates refs, enforces the hook and imports only clean fast
 }, 60_000);
 
 it.skipIf(!hasGit)("applies the configured limit and cleans only exchanges older than one day", async () => {
-  const { app, id } = gitFixture();
+  const { app, id } = await gitFixture();
   try {
     app.config.agents.cloudTools.gitMaxInputMB = 1;
     const exchange = await openRunGit(app, id);
@@ -77,9 +77,9 @@ it.skipIf(!hasGit)("applies the configured limit and cleans only exchanges older
 }, 60_000);
 
 it.skipIf(!hasGit)("removes an interrupted probe exchange on startup without resuming it", async () => {
-  const { app } = gitFixture();
-  const probe = createRun(app, { userId: "owner", kind: "probe", title: "Git 往返探测" });
-  run(app.db, "update runs set status='running' where id=?", probe.id);
+  const { app } = await gitFixture();
+  const probe = await createRun(app, { userId: "owner", kind: "probe", title: "Git 往返探测" });
+  await run(app.db, "update runs set status='running' where id=?", probe.id);
   const exchange = await openRunGit(app, probe.id, { probe: true });
   const restarted = App.open(app.home);
   Object.assign(restarted.config, app.config);
@@ -87,6 +87,6 @@ it.skipIf(!hasGit)("removes an interrupted probe exchange on startup without res
     await cleanStaleRunGit(restarted);
     expect(existsSync(exchange.path)).toBe(false);
     expect(existsSync(exchange.workspace)).toBe(false);
-    expect(getRun(restarted, probe.id)).toMatchObject({ status: "failed", error: "重启中断 Git 探测，请重新探测" });
+    expect(await getRun(restarted, probe.id)).toMatchObject({ status: "failed", error: "重启中断 Git 探测，请重新探测" });
   } finally { await closeRunGit(app, probe.id); restarted.db.close(); app.db.close(); }
 }, 60000);

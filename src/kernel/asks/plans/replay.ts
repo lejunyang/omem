@@ -24,7 +24,7 @@ export async function replayDecisionPlan(app: App, task: string, base: DecisionP
     days?: number; userId: string; chatId?: string; enable?: string[]; chatPlans?: Map<string, DecisionPlan>;
   }) {
   const since = new Date(Date.now() - days * 86400_000).toISOString();
-  const viewer = runAudience(app, userId);
+  const viewer = await runAudience(app, userId);
   // 知情判断的 ref 指通知，事项跟进指事项，其余指运行。旧单题一行一组，分级只取同组的采用票。
   const notification = base.scene?.name === "notify-known", item = base.scene?.name === "follow";
   const rows = notification ? iterate<SceneVote>(app.db, `select d.id,d.group_id,d.scene,d.choice,d.probabilities,d."by",d.label,d.ref,
@@ -49,14 +49,14 @@ export async function replayDecisionPlan(app: App, task: string, base: DecisionP
     where d.task=? and d.adopted=1 and d.at>=? and r.user_id=?
     order by d.at desc,d.group_id desc`, task, since, userId);
   const groups = new Map<string, Group>();
-  for (const row of rows) {
+  for await (const row of rows) {
     const event = "data" in row ? JSON.parse(row.data) : null;
     if (event && event.group_id !== row.group_id) continue;
     const key = row.group_id ?? row.id;
     let group = groups.get(key);
     if (!group) {
-      if ("user_id" in row && row.user_id === null && runUser(app, row.ref) !== userId) continue;
-      if (viewer && !item && !canAccessRun(app, userId, notification ? JSON.parse(row.input).runId : row.ref, "runs.view", viewer)) continue;
+      if ("user_id" in row && row.user_id === null && await runUser(app, row.ref) !== userId) continue;
+      if (viewer && !item && !await canAccessRun(app, userId, notification ? JSON.parse(row.input).runId : row.ref, "runs.view", viewer)) continue;
       group = { row, read: event?.conclusion === "照常读" || !!event?.audit, missed: false, answers: Object.create(null) };
       groups.set(key, group);
     }
@@ -77,7 +77,7 @@ export async function replayDecisionPlan(app: App, task: string, base: DecisionP
     let plan = base;
     if (chatId || chatPlans?.size) {
       const chats = base.scene?.name === "triage" ? [JSON.parse(row.input).chatId]
-        : "sources" in row ? planSource(task).chatIds!(app, JSON.parse(row.sources)) : batchChats(app, task, row.input, row.ref);
+        : "sources" in row ? await planSource(task).chatIds!(app, JSON.parse(row.sources)) : await batchChats(app, task, row.input, row.ref);
       if (chatId && (chats.length !== 1 || chats[0] !== chatId)) continue;
       if (chats.length === 1) plan = chatPlans?.get(chats[0]) ?? base;
     }
@@ -102,7 +102,7 @@ export async function replayDecisionPlan(app: App, task: string, base: DecisionP
         continue;
       }
       samples++;
-      const { material } = one<{ material: string }>(app.db, "select material from decisions where id=?", row.id)!;
+      const { material } = (await one<{ material: string }>(app.db, "select material from decisions where id=?", row.id))!;
       const { questions, stop, threshold, scenes, main } = planRequest({ ...plan, questions: missing });
       // 分级投票留在这次回放里，不把补问写成新的判断记录。
       const extra = await decideMany(app, JSON.parse(material), questions, {

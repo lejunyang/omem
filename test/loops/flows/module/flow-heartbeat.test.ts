@@ -19,25 +19,25 @@ import { setItemListening } from "../../../../src/loops/intake/listen-items.ts";
 import { testApp } from "../../../helpers.ts";
 
 it("流程关着时，实际巡检仍排独立事项跟进和本地提交归属，不跑旧阶段的跟进", async () => {
-  const app = testApp();
+  const app = await testApp();
   const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("心跳夹具不连接外部服务"));
   try {
     app.config.flows.follow.maxMessages = 1;
     app.config.flows.commits.quietMinutes = 0;
     const project = (title: string) => upsertItem(app, undefined, { title, spaceId: "personal" }, "user");
-    const plain = project("普通事项");
-    const staged = project("旧流程事项");
-    saveFlow(app, "id: demo\nname: 示例流程\nstages:\n  - id: check\n    name: 核验\n    note: 等本人核验。\n    by: wait\n    gate: confirm\n", "owner");
+    const plain = await project("普通事项");
+    const staged = await project("旧流程事项");
+    await saveFlow(app, "id: demo\nname: 示例流程\nstages:\n  - id: check\n    name: 核验\n    note: 等本人核验。\n    by: wait\n    gate: confirm\n", "owner");
     await startFlow(app, staged.id, "demo", { actor: "owner", userId: "owner" });
-    const before = getStage(app, staged.id, "check");
-    setItemListening(app, plain.id, true);
+    const before = await getStage(app, staged.id, "check");
+    await setItemListening(app, plain.id, true);
     for (const item of [plain, staged]) {
       const doc = { spaceId: "personal", kind: "doc" as const, uri: "fixture:" + item.id, title: item.title };
-      const src = upsertSource(app, { ...doc, text: "已有说明" }).id;
+      const src = (await upsertSource(app, { ...doc, text: "已有说明" })).id;
       await addMaterials(app, item.id, [{ kind: "source", ref: src }], "owner");
-      initFollow(app, item.id);
-      run(app.db, "update item_follow_cursors set source_updated_at=? where item_id=? and source_id=?", "2000-01-01T00:00:00Z", item.id, src);
-      upsertSource(app, { ...doc, text: "已有说明\n新的执行依据：" + item.title });
+      await initFollow(app, item.id);
+      await run(app.db, "update item_follow_cursors set source_updated_at=? where item_id=? and source_id=?", "2000-01-01T00:00:00Z", item.id, src);
+      await upsertSource(app, { ...doc, text: "已有说明\n新的执行依据：" + item.title });
     }
 
     const repo = join(app.home, "repo");
@@ -50,28 +50,28 @@ it("流程关着时，实际巡检仍排独立事项跟进和本地提交归属�
     git("config", "user.name", "Example");
     git("config", "user.email", "example@example.test");
     git("commit", "-qm", "空仓库基线", "--allow-empty");
-    createSpace(app, { kind: "repo", id: "testrepo", name: "本地测试仓库", rootPath: repo });
+    await createSpace(app, { kind: "repo", id: "testrepo", name: "本地测试仓库", rootPath: repo });
     syncModules({ modules: { disabled: ["flows"] } });
-    ensureDefaultSchedules(app);
+    await ensureDefaultSchedules(app);
     const tick = async () => {
-      expect(triggerSchedule(app, "heartbeat")).toBe(true);
-      const job = listRuns(app, { kind: "heartbeat", status: "queued" })[0];
+      expect(await triggerSchedule(app, "heartbeat")).toBe(true);
+      const job = (await listRuns(app, { kind: "heartbeat", status: "queued" }))[0];
       expect(job).toBeDefined();
       await __testHandlers.get("heartbeat")!({ app, run: job, signal: new AbortController().signal, event() {}, output() {} });
-      run(app.db, "update runs set status='done' where id=?", job.id);
+      await run(app.db, "update runs set status='done' where id=?", job.id);
     };
     await tick();
-    expect(listRuns(app, { kind: "item-follow", status: "queued" }).map(r => r.input.itemId)).toEqual([plain.id]);
-    expect(getStage(app, staged.id, "check")).toEqual(before);
-    expect(one(app.db, "select commit_id from git_commit_cursors where space_id=? and branch='main'", "testrepo")).toEqual({ commit_id: git("rev-parse", "HEAD") });
-    expect(listRuns(app, { kind: "commit-claim", includeQuiet: true })).toHaveLength(0);
+    expect((await listRuns(app, { kind: "item-follow", status: "queued" })).map(r => r.input.itemId)).toEqual([plain.id]);
+    expect(await getStage(app, staged.id, "check")).toEqual(before);
+    expect(await one(app.db, "select commit_id from git_commit_cursors where space_id=? and branch='main'", "testrepo")).toEqual({ commit_id: git("rev-parse", "HEAD") });
+    expect(await listRuns(app, { kind: "commit-claim", includeQuiet: true })).toHaveLength(0);
 
     writeFileSync(join(repo, "fixture.txt"), "post-baseline\n");
     git("add", "fixture.txt"); git("commit", "-qm", "变更说明");
     // The production scanner checks at most twice an hour. Make the previously checked repo due again.
-    run(app.db, "update kv set value='2000-01-01T00:00:00Z' where key='flow-commits:testrepo'");
+    await run(app.db, "update kv set value='2000-01-01T00:00:00Z' where key='flow-commits:testrepo'");
     await tick();
-    const claims = listRuns(app, { kind: "commit-claim", includeQuiet: true });
+    const claims = await listRuns(app, { kind: "commit-claim", includeQuiet: true });
     expect(claims).toHaveLength(1);
     expect(claims[0].input.task).toContain("fixture.txt");
   } finally {

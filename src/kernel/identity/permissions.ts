@@ -1,3 +1,4 @@
+import { seqEvery, seqSome } from "../../core/seq.ts";
 import { emitTelemetry } from "../modules/plugins/telemetry/telemetry.ts";
 import { runPredicate, type RunAudience } from "./run-scope.ts";
 import { sourceVisible } from "./visibility.ts";
@@ -100,13 +101,13 @@ const BUILTIN = new Map(BUILTIN_ROLES.map((r) => [r.id, r]));
 type RoleRow = { id: string; name: string; scope: string; description: string; permissions: string; created_at: string; updated_at: string };
 const toRole = (r: RoleRow): Role => ({ id: r.id, name: r.name, scope: r.scope === "space" ? "space" : "global", description: r.description, permissions: json<string[]>(r.permissions, []), builtin: false });
 
-export function listRoles(app: App, scope?: RoleScope): Role[] {
-  const custom = all<RoleRow>(app.db, "select * from roles order by created_at").map(toRole);
+export async function listRoles(app: App, scope?: RoleScope): Promise<Role[]> {
+  const custom = (await all<RoleRow>(app.db, "select * from roles order by created_at")).map(toRole);
   return [...BUILTIN_ROLES, ...custom].filter((r) => !scope || r.scope === scope);
 }
-export function findRole(app: App, id: string): Role | null {
+export async function findRole(app: App, id: string): Promise<Role | null> {
   if (BUILTIN.has(id)) return BUILTIN.get(id)!;
-  const r = one<RoleRow>(app.db, "select * from roles where id = ?", id);
+  const r = await one<RoleRow>(app.db, "select * from roles where id = ?", id);
   return r ? toRole(r) : null;
 }
 
@@ -130,13 +131,13 @@ function validPermissions(scope: RoleScope, perms: string[], saved: string[]) {
   return [...unique];
 }
 
-export function saveRole(app: App, input: { id?: string; name: string; scope: RoleScope; description?: string; permissions: string[] }) {
+export async function saveRole(app: App, input: { id?: string; name: string; scope: RoleScope; description?: string; permissions: string[] }) {
   const id = input.id ?? (slugify(input.name).replace(/[^a-z0-9-]/g, "") || `role-${Date.now().toString(36)}`);
   if (BUILTIN.has(id)) throw new HttpError(400, "内置角色不能改，复制一份再改");
-  const old = one<RoleRow>(app.db, "select * from roles where id = ?", id);
+  const old = await one<RoleRow>(app.db, "select * from roles where id = ?", id);
   const perms = validPermissions(input.scope, input.permissions, old ? toRole(old).permissions : []);
   if (old && old.scope !== input.scope) throw new HttpError(400, "角色的类型不能改");
-  run(
+  await run(
     app.db,
     "insert into roles(id,name,scope,description,permissions,created_at,updated_at) values(?,?,?,?,?,?,?) on conflict(id) do update set name = excluded.name, description = excluded.description, permissions = excluded.permissions, updated_at = excluded.updated_at",
     id, input.name, input.scope, input.description ?? "", JSON.stringify(perms), now(), now(),
@@ -144,36 +145,36 @@ export function saveRole(app: App, input: { id?: string; name: string; scope: Ro
   // Recheck active remote sessions when a shared role changes, even on a silent connection.
   if (old) {
     const users = input.scope === "global"
-      ? all<{ id: string }>(app.db, "select id from users where role = ?", id)
-      : all<{ id: string }>(app.db, "select distinct user_id as id from space_members where role = ?", id);
-    for (const user of users) app.events.emit("member-access", user.id);
+      ? await all<{ id: string }>(app.db, "select id from users where role = ?", id)
+      : await all<{ id: string }>(app.db, "select distinct user_id as id from space_members where role = ?", id);
+    for (const user of users) await app.events.emit("member-access", user.id);
   }
-  return findRole(app, id)!;
+  return (await findRole(app, id))!;
 }
-export function deleteRole(app: App, id: string) {
+export async function deleteRole(app: App, id: string) {
   if (BUILTIN.has(id)) throw new HttpError(400, "内置角色不能删");
-  const used = one<{ n: number }>(app.db, "select (select count(*) from users where role = ?) + (select count(*) from space_members where role = ?) n", id, id)!.n;
+  const used = (await one<{ n: number }>(app.db, "select (select count(*) from users where role = ?) + (select count(*) from space_members where role = ?) n", id, id))!.n;
   if (used) throw new HttpError(409, `还有 ${used} 处在用这个角色，先换成别的角色`);
-  run(app.db, "delete from roles where id = ?", id);
+  await run(app.db, "delete from roles where id = ?", id);
 }
 
 // ---- checking ----------------------------------------------------------------
 
 type Who = { id: string; role: string; active: boolean };
-function who(app: App, userId: string): Who | null {
-  const r = one<{ id: string; role: string; status: string; disabled_at: string | null }>(app.db, "select id, role, status, disabled_at from users where id = ?", userId);
+async function who(app: App, userId: string): Promise<Who | null> {
+  const r = await one<{ id: string; role: string; status: string; disabled_at: string | null }>(app.db, "select id, role, status, disabled_at from users where id = ?", userId);
   return r ? { id: r.id, role: r.role, active: r.status === "active" && !r.disabled_at } : null;
 }
-const grants = (app: App, roleId: string) => new Set(findRole(app, roleId)?.permissions ?? []);
+const grants = async (app: App, roleId: string) => new Set((await findRole(app, roleId))?.permissions ?? []);
 /** Someone else's personal space: `@*` grants never reach it. */
-export const othersPersonal = (app: App, spaceId: string, userId: string) => {
-  const s = one<{ kind: string; owner_id: string }>(app.db, "select kind, owner_id from spaces where id = ?", spaceId);
+export const othersPersonal = async (app: App, spaceId: string, userId: string) => {
+  const s = await one<{ kind: string; owner_id: string }>(app.db, "select kind, owner_id from spaces where id = ?", spaceId);
   return !!s && s.kind === "personal" && s.owner_id !== userId;
 };
 
-export const isOwner = (app: App, userId: string) => who(app, userId)?.role === "owner";
-export function hasAllSpaces(app: App, userId: string) {
-  const u = who(app, userId);
+export const isOwner = async (app: App, userId: string) => (await who(app, userId))?.role === "owner";
+export async function hasAllSpaces(app: App, userId: string) {
+  const u = await who(app, userId);
   return !!u?.active && ownerSeesAllSpaces(app, u.role);
 }
 
@@ -186,95 +187,95 @@ export function spacePredicate(ids: readonly string[] | null, column: "space_id"
 /** Whether the user may do this; space permissions need the space. */
 /** Space permissions that change its content: none in another server's mirror (src/kernel/peers/federation.ts), whoever asks. */
 const WRITES = new Set<Perm>(["source.write", "memory.write", "wiki.write", "capture.route"]);
-const mirrored = (app: App, spaceId: string) => !!one<{ m: string | null }>(app.db, "select json_extract(settings, '$.mirror') m from spaces where id = ?", spaceId)?.m;
+const mirrored = async (app: App, spaceId: string) => !!(await one<{ m: string | null }>(app.db, "select json_extract(settings, '$.mirror') m from spaces where id = ?", spaceId))?.m;
 
 /** Resolve object locations through the same lookups for capability and HTTP checks. */
-export function resourceSpace(app: App, kind: "source" | "item" | "design" | "memory" | "requirement", id: string) {
+export async function resourceSpace(app: App, kind: "source" | "item" | "design" | "memory" | "requirement", id: string) {
   type Row = { space_id: string };
   switch (kind) {
-    case "source": return one<Row>(app.db, "select space_id from sources where id = ?", id)?.space_id;
-    case "item": return one<Row>(app.db, "select space_id from items where id = ?", id)?.space_id;
-    case "design": return one<Row>(app.db, "select space_id from designs where id = ?", id)?.space_id;
-    case "memory": return one<Row>(app.db, "select space_id from memories where id = ?", id)?.space_id;
-    case "requirement": return one<Row>(app.db, "select space_id from req_nodes where id = ?", id)?.space_id;
+    case "source": return (await one<Row>(app.db, "select space_id from sources where id = ?", id))?.space_id;
+    case "item": return (await one<Row>(app.db, "select space_id from items where id = ?", id))?.space_id;
+    case "design": return (await one<Row>(app.db, "select space_id from designs where id = ?", id))?.space_id;
+    case "memory": return (await one<Row>(app.db, "select space_id from memories where id = ?", id))?.space_id;
+    case "requirement": return (await one<Row>(app.db, "select space_id from req_nodes where id = ?", id))?.space_id;
   }
 }
 
 type Target = { kind: "run" | "item" | "source" | "design"; id: string } | { spaceId: string; userId: string; status?: string; visibility?: string };
-export function can(app: App, userId: string, perm: Perm | Capability, target?: string | Target | null, access?: ReturnType<typeof capabilityAccess>): boolean {
+export async function can(app: App, userId: string, perm: Perm | Capability, target?: string | Target | null, access?: Awaited<ReturnType<typeof capabilityAccess>>): Promise<boolean> {
   if (disabledModuleCapability(perm)) return false;
   if (target && typeof target === "object") {
     if (!isCapability(perm)) return false;
     if ("spaceId" in target) {
       const own = target.userId === userId;
-      if (!own && (perm !== "items.view" || target.status === "candidate") && !isOwner(app, userId)) return false;
-      if (target.visibility === "private" && !seesPrivateIn(app, userId, target.spaceId)) return false;
-      return !!(access ?? capabilityAccess(app, userId, target.spaceId)).source(perm, target.spaceId, own);
+      if (!own && (perm !== "items.view" || target.status === "candidate") && !await isOwner(app, userId)) return false;
+      if (target.visibility === "private" && !await seesPrivateIn(app, userId, target.spaceId)) return false;
+      return !!(access ?? await capabilityAccess(app, userId, target.spaceId)).source(perm, target.spaceId, own);
     }
     if (target.kind === "run") return canAccessRun(app, userId, target.id, perm);
     if (target.kind === "item") {
-      const item = one<{ spaceId: string; userId: string; status: string; visibility: string }>(app.db, "select space_id spaceId,coalesce(user_id,'owner') userId,status,visibility from items where id=?", target.id);
-      return !!item && can(app, userId, perm, item);
+      const item = await one<{ spaceId: string; userId: string; status: string; visibility: string }>(app.db, "select space_id spaceId,coalesce(user_id,'owner') userId,status,visibility from items where id=?", target.id);
+      return !!item && await can(app, userId, perm, item);
     }
-    const space = resourceSpace(app, target.kind, target.id);
-    if (!space || (target.kind === "source" && sourceVisible(app, userId, target.id) !== true)) return false;
+    const space = await resourceSpace(app, target.kind, target.id);
+    if (!space || (target.kind === "source" && await sourceVisible(app, userId, target.id) !== true)) return false;
     return can(app, userId, perm, space);
   }
   const spaceId = target;
-  if (isCapability(perm)) return !!capabilityAccess(app, userId, spaceId ?? undefined).source(perm, spaceId ?? undefined);
-  const u = who(app, userId);
+  if (isCapability(perm)) return !!(await capabilityAccess(app, userId, spaceId ?? undefined)).source(perm, spaceId ?? undefined);
+  const u = await who(app, userId);
   if (!u?.active) return false;
-  const consultation = consultationSpaces(app, userId);
+  const consultation = await consultationSpaces(app, userId);
   if (consultation) return perm === "space.read" && !!spaceId && consultation.includes(spaceId);
   if (u.role === "observer" && perm !== "space.read" && perm !== "tools.external") return false;
-  if (spaceId && WRITES.has(perm) && mirrored(app, spaceId)) return false;
-  if (u.role === "owner") return !spaceId || ownerSeesAllSpaces(app, u.role) || !othersPersonal(app, spaceId, userId);
-  const g = grants(app, u.role);
+  if (spaceId && WRITES.has(perm) && await mirrored(app, spaceId)) return false;
+  if (u.role === "owner") return !spaceId || ownerSeesAllSpaces(app, u.role) || !await othersPersonal(app, spaceId, userId);
+  const g = await grants(app, u.role);
   if (perm in GLOBAL_PERMS && !(spaceId && perm in SPACE_PERMS)) return g.has(perm);
-  if (!spaceId || othersPersonal(app, spaceId, userId)) return false;
-  if (g.has(`${perm}@*`) || (perm in GLOBAL_PERMS && g.has(perm) && can(app, userId, "space.read", spaceId))) return true;
+  if (!spaceId || await othersPersonal(app, spaceId, userId)) return false;
+  if (g.has(`${perm}@*`) || (perm in GLOBAL_PERMS && g.has(perm) && await can(app, userId, "space.read", spaceId))) return true;
   // A repository under a business space also goes by the business space's members.
-  const parent = one<{ parent_id: string | null }>(app.db, "select parent_id from spaces where id = ?", spaceId)?.parent_id ?? spaceId;
-  return all<{ role: string }>(app.db, "select role from space_members where space_id in (?, ?) and user_id = ?", spaceId, parent, userId).some((m) => grants(app, spaceRole(m.role)).has(perm));
+  const parent = (await one<{ parent_id: string | null }>(app.db, "select parent_id from spaces where id = ?", spaceId))?.parent_id ?? spaceId;
+  return seqSome(await all<{ role: string }>(app.db, "select role from space_members where space_id in (?, ?) and user_id = ?", spaceId, parent, userId), async (m) => (await grants(app, spaceRole(m.role))).has(perm));
 }
 /** Old memberships said `owner` for the space's manager. */
 const spaceRole = (role: string) => (role === "owner" ? "manager" : role);
 
 /** Spaces where the user has this permission. Null means unrestricted access. */
-export function spacesWith(app: App, userId: string, perm: SpacePerm): string[] | null {
-  const u = who(app, userId);
+export async function spacesWith(app: App, userId: string, perm: SpacePerm): Promise<string[] | null> {
+  const u = await who(app, userId);
   if (!u?.active) return [];
-  const consultation = consultationSpaces(app, userId);
+  const consultation = await consultationSpaces(app, userId);
   if (consultation) return perm === "space.read" ? consultation : [];
   if (u.role === "owner") {
     if (ownerSeesAllSpaces(app, u.role)) return null;
-    return all<{ id: string }>(app.db, "select id from spaces where kind != 'personal' or owner_id = ?", userId).map(s => s.id);
+    return (await all<{ id: string }>(app.db, "select id from spaces where kind != 'personal' or owner_id = ?", userId)).map(s => s.id);
   }
   if (u.role === "observer" && perm !== "space.read") return [];
   const out = new Set<string>();
   // A permission held globally that spaces give too (`code.delegate`): every space they can read.
-  if (perm in GLOBAL_PERMS && grants(app, u.role).has(perm)) for (const id of spacesWith(app, userId, "space.read") ?? []) out.add(id);
-  if (grants(app, u.role).has(`${perm}@*`))
-    for (const s of all<{ id: string; kind: string; owner_id: string }>(app.db, "select id, kind, owner_id from spaces")) if (s.kind !== "personal" || s.owner_id === userId) out.add(s.id);
-  for (const m of all<{ space_id: string; role: string }>(app.db, "select space_id, role from space_members where user_id = ?", userId)) if (grants(app, spaceRole(m.role)).has(perm)) out.add(m.space_id);
+  if (perm in GLOBAL_PERMS && (await grants(app, u.role)).has(perm)) for (const id of await spacesWith(app, userId, "space.read") ?? []) out.add(id);
+  if ((await grants(app, u.role)).has(`${perm}@*`))
+    for (const s of await all<{ id: string; kind: string; owner_id: string }>(app.db, "select id, kind, owner_id from spaces")) if (s.kind !== "personal" || s.owner_id === userId) out.add(s.id);
+  for (const m of await all<{ space_id: string; role: string }>(app.db, "select space_id, role from space_members where user_id = ?", userId)) if ((await grants(app, spaceRole(m.role))).has(perm)) out.add(m.space_id);
   // A business space's repositories go with it: they are not granted on their own.
-  for (const c of all<{ id: string; parent_id: string }>(app.db, "select id, parent_id from spaces where parent_id is not null")) if (out.has(c.parent_id)) out.add(c.id);
-  for (const s of all<{ id: string }>(app.db, "select id from spaces where kind='personal' and owner_id!=?", userId)) out.delete(s.id);
+  for (const c of await all<{ id: string; parent_id: string }>(app.db, "select id, parent_id from spaces where parent_id is not null")) if (out.has(c.parent_id)) out.add(c.id);
+  for (const s of await all<{ id: string }>(app.db, "select id from spaces where kind='personal' and owner_id!=?", userId)) out.delete(s.id);
   return [...out];
 }
 
 /** The global permissions the user has (the page shows what they can use). */
-export function globalPerms(app: App, userId: string): GlobalPerm[] {
-  const u = who(app, userId);
+export async function globalPerms(app: App, userId: string): Promise<GlobalPerm[]> {
+  const u = await who(app, userId);
   if (!u?.active) return [];
   const all = Object.keys(GLOBAL_PERMS) as GlobalPerm[];
   if (u.role === "owner") return all;
-  const g = grants(app, u.role);
+  const g = await grants(app, u.role);
   return all.filter((p) => g.has(p));
 }
 
-export function requirePerm(app: App, userId: string, perm: Perm | Capability, spaceId?: string | null) {
-  if (can(app, userId, perm, spaceId)) return;
+export async function requirePerm(app: App, userId: string, perm: Perm | Capability, spaceId?: string | null) {
+  if (await can(app, userId, perm, spaceId)) return;
   const [first, second]: Record<string, string>[] = spaceId ? [SPACE_PERMS, GLOBAL_PERMS] : [GLOBAL_PERMS, SPACE_PERMS];
   const label = first[perm] ?? second[perm] ?? perm;
   throw new HttpError(403, spaceId ? `在空间 ${spaceId} 没有权限：${label}` : `没有权限：${label}`);
@@ -283,20 +284,20 @@ export function requirePerm(app: App, userId: string, perm: Perm | Capability, s
 // ---- 交办编码 (docs/v2/loops/team-tracking.md 3.3) --------------------------------
 
 /** The spaces with a repository, or holding one, this person may delegate coding in. Null: every space. */
-export function delegateSpaces(app: App, userId: string): string[] | null {
-  const ids = spacesWith(app, userId, "code.delegate");
+export async function delegateSpaces(app: App, userId: string): Promise<string[] | null> {
+  const ids = await spacesWith(app, userId, "code.delegate");
   if (!ids?.length) return ids;
-  const repos = new Set(all<{ id: string }>(app.db, `select id from spaces s where s.root_path is not null
-    or exists (select 1 from spaces c where c.parent_id = s.id and c.root_path is not null)`).map((s) => s.id));
+  const repos = new Set((await all<{ id: string }>(app.db, `select id from spaces s where s.root_path is not null
+    or exists (select 1 from spaces c where c.parent_id = s.id and c.root_path is not null)`)).map((s) => s.id));
   return ids.filter((id) => repos.has(id));
 }
 /** Whether to offer delegating at all; each delegation is checked against its own repositories. */
-export const mayDelegateSomewhere = (app: App, userId: string) =>
-  can(app, userId, "code.delegate") || delegateSpaces(app, userId)?.length !== 0;
+export const mayDelegateSomewhere = async (app: App, userId: string) =>
+  await can(app, userId, "code.delegate") || (await delegateSpaces(app, userId))?.length !== 0;
 
 /** The repositories a run's delegation changes or reviews: a later round goes by the first, a review by its coding run. */
-function delegatedRepos(app: App, runId: string): string[] {
-  const row = one<{ space_id: string | null; input: string }>(app.db, "select space_id, input from runs where id = ?", runId);
+async function delegatedRepos(app: App, runId: string): Promise<string[]> {
+  const row = await one<{ space_id: string | null; input: string }>(app.db, "select space_id, input from runs where id = ?", runId);
   if (!row) return [];
   const input = json<{ continueFrom?: string; codeRunId?: string; helperOf?: string; repos?: string[] }>(row.input, {});
   const work = input.continueFrom ?? input.codeRunId ?? input.helperOf;
@@ -304,16 +305,16 @@ function delegatedRepos(app: App, runId: string): string[] {
   return input.repos?.length ? input.repos : row.space_id ? [row.space_id] : [];
 }
 /** Whether this person may delegate in every repository of the run's delegation; a run of no space takes the global permission. */
-export function canDelegateRun(app: App, userId: string, runId: string) {
-  const repos = delegatedRepos(app, runId);
-  return repos.length ? repos.every((repo) => can(app, userId, "code.delegate", repo)) : can(app, userId, "code.delegate");
+export async function canDelegateRun(app: App, userId: string, runId: string) {
+  const repos = await delegatedRepos(app, runId);
+  return repos.length ? await seqEvery(repos, (repo) => can(app, userId, "code.delegate", repo)) : await can(app, userId, "code.delegate");
 }
 /** The same as a check: a run they cannot see does not exist (the global permission never looked), and the refusal names the space that is missing. */
-export function requireDelegateRun(app: App, userId: string, runId: string) {
-  if (!can(app, userId, "code.delegate") && !canReadRun(app, userId, runId)) throw new HttpError(404, "运行不存在");
-  if (canDelegateRun(app, userId, runId)) return;
-  const repos = delegatedRepos(app, runId);
-  for (const repo of repos.length ? repos : [null]) requirePerm(app, userId, "code.delegate", repo);
+export async function requireDelegateRun(app: App, userId: string, runId: string) {
+  if (!await can(app, userId, "code.delegate") && !await canReadRun(app, userId, runId)) throw new HttpError(404, "运行不存在");
+  if (await canDelegateRun(app, userId, runId)) return;
+  const repos = await delegatedRepos(app, runId);
+  for (const repo of repos.length ? repos : [null]) await requirePerm(app, userId, "code.delegate", repo);
 }
 
 /**
@@ -321,11 +322,11 @@ export function requireDelegateRun(app: App, userId: string, runId: string) {
  * holds the global permission: on this host, as that permission says. A space role gives coding in the space,
  * not this machine: the agents, preparing dependencies and the checks all stay in the sandbox.
  */
-export const delegatesInSandbox = (app: App, userId: string) => !can(app, userId, "code.delegate");
+export const delegatesInSandbox = async (app: App, userId: string) => !await can(app, userId, "code.delegate");
 
 /** Why this person cannot start a delegation here: it may only run in the sandbox, and this machine cannot start one. Null: they can. */
-export function delegationBlocked(app: App, userId: string): string | null {
-  if (!delegatesInSandbox(app, userId)) return null;
+export async function delegationBlocked(app: App, userId: string): Promise<string | null> {
+  if (!await delegatesInSandbox(app, userId)) return null;
   const { ok, reason } = sandboxSupport();
   return ok ? null : `你的“交办编码”来自空间角色，只能在沙箱里跑，这台机器现在起不了沙箱（${reason ?? "没有可用的沙箱"}）。两种办法：请 omem 的主人在这台机器上装好沙箱，或者请他给你全局的“交办编码”`;
 }
@@ -335,8 +336,8 @@ export function delegationBlocked(app: App, userId: string): string | null {
  * (`input.executor`, supervisor-code.ts createCodeRound), and the same for its later rounds, its reviews, the
  * coding helpers and second looks beside them and the questions they ask. One from before the mark runs as it did.
  */
-export function delegationInSandbox(app: App, runId: string | null | undefined): boolean {
-  const row = runId ? one<{ input: string }>(app.db, "select input from runs where id = ?", runId) : undefined;
+export async function delegationInSandbox(app: App, runId: string | null | undefined): Promise<boolean> {
+  const row = runId ? await one<{ input: string }>(app.db, "select input from runs where id = ?", runId) : undefined;
   if (!row) return false;
   const input = json<{ executor?: string; continueFrom?: string; codeRunId?: string; helperOf?: string; secondLookOf?: string; consultOf?: string | null }>(row.input, {});
   if (input.executor) return input.executor === "sandbox";
@@ -347,39 +348,40 @@ export function delegationInSandbox(app: App, runId: string | null | undefined):
  * Who may read a run: its user; or someone with `runs.view` in every space the run could read
  * (its events may quote any of them), or `runs.read.all` (still not into other people's personal spaces).
  */
-export function canReadRun(app: App, userId: string, runId: string): boolean {
+export async function canReadRun(app: App, userId: string, runId: string): Promise<boolean> {
   return canAccessRun(app, userId, runId, "runs.view");
 }
 
-export function runAudience(app: App, userId: string, cap: Capability = "runs.view"): RunAudience | undefined {
-  if (hasAllSpaces(app, userId)) return undefined;
-  const access = capabilityAccess(app, userId);
+export async function runAudience(app: App, userId: string, cap: Capability = "runs.view"): Promise<RunAudience | undefined> {
+  if (await hasAllSpaces(app, userId)) return undefined;
+  const access = await capabilityAccess(app, userId);
   const has = (space: string, own: boolean) => access.source("runs.view", space, own) && access.source(cap, space, own);
   const range = (own: boolean) => access.spaces.filter(s => has(s.id, own)).map(s => s.id);
   const unscoped = access.active && !access.overrides.some(o => o.effect === "deny" && (o.capability === cap || o.capability === "runs.view"));
   const ownUnscoped = unscoped && (cap === "runs.view" || cap === "runs.operate" && access.preset !== "observer");
-  const empty = unscoped && can(app, userId, "runs.read.all") && (cap === "runs.view" || cap === "runs.operate");
+  const empty = unscoped && await can(app, userId, "runs.read.all") && (cap === "runs.view" || cap === "runs.operate");
   // Before the switch, a null scope allowed the owner to quote any personal space.
   // An explicit empty list is different: no space content was granted.
   return { userId, spaces: range(false), ownSpaces: range(true), empty, ownUnscoped: ownUnscoped && access.preset !== "owner", ownEmpty: ownUnscoped };
 }
 
-export function canAccessRun(app: App, userId: string, id: string, cap: Capability, viewer = runAudience(app, userId, cap)) {
+export async function canAccessRun(app: App, userId: string, id: string, cap: Capability, viewerGiven?: Awaited<ReturnType<typeof runAudience>>) {
+  const viewer = viewerGiven === undefined ? await runAudience(app, userId, cap) : viewerGiven;
   if (!viewer) return true;
   const filter = runPredicate(viewer);
-  const row = one<{ user_id: string }>(app.db, `select user_id from runs where id=? and ${filter.sql}`, id, ...filter.params);
-  return !!row && (cap !== "runs.operate" || row.user_id === userId || can(app, userId, "runs.read.all"));
+  const row = await one<{ user_id: string }>(app.db, `select user_id from runs where id=? and ${filter.sql}`, id, ...filter.params);
+  return !!row && (cap !== "runs.operate" || row.user_id === userId || await can(app, userId, "runs.read.all"));
 }
 
-export const runReadableSpaces = (app: App, userId: string) => runAudience(app, userId)?.spaces ?? null;
+export const runReadableSpaces = async (app: App, userId: string) => (await runAudience(app, userId))?.spaces ?? null;
 
 // ---- audit -------------------------------------------------------------------
 
 /** Who changed roles, members, identities, invites, connections or shares (设置 → 成员). */
-export function audit(app: App, actor: string, action: string, target: string, detail: Record<string, unknown> = {}) {
-  run(app.db, "insert into audit_events(at,actor,action,target,detail) values(?,?,?,?,?)", now(), actor, action, target, JSON.stringify(detail));
+export async function audit(app: App, actor: string, action: string, target: string, detail: Record<string, unknown> = {}) {
+  await run(app.db, "insert into audit_events(at,actor,action,target,detail) values(?,?,?,?,?)", now(), actor, action, target, JSON.stringify(detail));
   emitTelemetry(app, "audit.recorded", () => ({ userId: actor, fields: { metrics: { action }, meta: { target } } }));
 }
-export function auditLog(app: App, limit = 200) {
-  return all<{ id: number; at: string; actor: string; action: string; target: string; detail: string }>(app.db, "select * from audit_events order by id desc limit ?", limit).map((r) => ({ ...r, detail: json<Record<string, unknown>>(r.detail, {}) }));
+export async function auditLog(app: App, limit = 200) {
+  return (await all<{ id: number; at: string; actor: string; action: string; target: string; detail: string }>(app.db, "select * from audit_events order by id desc limit ?", limit)).map((r) => ({ ...r, detail: json<Record<string, unknown>>(r.detail, {}) }));
 }

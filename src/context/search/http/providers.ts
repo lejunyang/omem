@@ -11,7 +11,7 @@ import { q, who } from "../../../kernel/http/request.ts";
 
 export function registerSearchProviderRoutes(server: FastifyInstance, app: App) {
   server.get("/api/search/providers", async req => {
-    const status = searchProviderStatus(app);
+    const status = await searchProviderStatus(app);
     if (who(req) === OWNER) return status;
     const describe = ({ id, label, plugin, lastMs }: typeof status.retrievers[number]) => ({ id, label, plugin, lastMs });
     return {

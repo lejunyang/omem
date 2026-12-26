@@ -1,3 +1,4 @@
+import { seqMap } from "../../../src/core/seq.ts";
 import { expect, it } from "vitest";
 import "../../../src/kernel/agent/jobs.ts";
 import { createRun, getRun, startWorker, stopWorker, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
@@ -8,7 +9,7 @@ import { listNotifications, notificationHistory } from "../../../src/kernel/asks
 import { testApp } from "../../helpers.ts";
 
 it("reports setup failures using the saved rule destination and falls back to the owner when chat delivery fails", async () => {
-  const app = testApp();
+  const app = await testApp();
   const chats: string[] = [];
   setLarkClient({ im: { message: { create: async ({ data }: any) => {
     chats.push(data.receive_id);
@@ -23,22 +24,22 @@ it("reports setup failures using the saved rule destination and falls back to th
       { name: "群不可达", failureTo: "chat", failureChatId: "oc_unavailable" },
     ];
     const start = (rule: typeof inputs[number], i: number) => createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: rule.name, input: { spec: "missing-profile", task: "示例任务", rule: { id: `rule_demo_${i}`, ...rule } } });
-    const runs = inputs.map(start);
-    startWorker(app);
+    const runs = await seqMap(inputs, start);
+    await startWorker(app);
     await Promise.all(runs.map(r => waitForRun(app, r.id)));
-    expect(runs.map(r => getRun(app, r.id).status)).toEqual(["failed", "failed", "failed"]);
-    expect(runs.map(r => getRun(app, r.id).output.ruleFailure)).toEqual([
+    expect(await seqMap(runs, async r => (await getRun(app, r.id)).status)).toEqual(["failed", "failed", "failed"]);
+    expect(await seqMap(runs, async r => (await getRun(app, r.id)).output.ruleFailure)).toEqual([
       expect.objectContaining({ to: "owner" }), expect.objectContaining({ to: "chat" }), expect.objectContaining({ to: "owner" }),
     ]);
     expect(chats).toEqual(["oc_reports", "oc_unavailable"]);
-    expect(listNotifications(app, "owner").map(n => n.title).sort()).toEqual(["规则「通知本人」执行失败", "规则「群不可达」执行失败"].sort());
+    expect((await listNotifications(app, "owner")).map(n => n.title).sort()).toEqual(["规则「通知本人」执行失败", "规则「群不可达」执行失败"].sort());
     // The same rule fails again a moment later: the newer state of the notification already sent, not another one.
-    const again = start(inputs[0], 0);
+    const again = await start(inputs[0], 0);
     await waitForRun(app, again.id);
     // The list shows the card once, in its latest state; what it said before is folded under it.
-    const [latest, ...rest] = listNotifications(app, "owner").filter(n => n.title.includes("通知本人")) as { id: string; title: string; link: string | null; replaces?: string }[];
+    const [latest, ...rest] = (await listNotifications(app, "owner")).filter(n => n.title.includes("通知本人")) as { id: string; title: string; link: string | null; replaces?: string }[];
     expect(rest).toHaveLength(0);
-    const { earlier } = notificationHistory(app, latest.id, "owner");
+    const { earlier } = await notificationHistory(app, latest.id, "owner");
     expect(earlier).toHaveLength(1);
     expect(latest).toMatchObject({ title: "规则「通知本人」执行失败（第 2 次）", link: `#/runs/${again.id}`, replaces: earlier[0].id });
     expect(app.db.prepare("select read_at from notifications where id = ?").get(earlier[0].id)).toMatchObject({ read_at: expect.any(String) });

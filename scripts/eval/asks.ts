@@ -14,13 +14,13 @@ export async function evaluateAsks(app: App) {
   app.config.rerank.enabled = false;
   const targets = new Map<string, string>();
   for (const f of fixtures) {
-    const source = upsertSource(app, { spaceId: "personal", kind: "note", uri: `synthetic:${f.id}`, title: f.title, text: f.text });
+    const source = await upsertSource(app, { spaceId: "personal", kind: "note", uri: `synthetic:${f.id}`, title: f.title, text: f.text });
     const ref = `src:${source.id}#L1-L1`;
-    if (f.type === "page") targets.set(f.id, writePage(app, "personal", `guides/${f.id}`, { meta: { title: f.title, summary: f.text }, body: `${f.text}\n\n[依据](${ref})` }, { commit: false }).id);
-    else targets.set(f.id, remember(app, { spaceId: "personal", kind: "experience", subject: f.title, content: f.text, sourceRefs: [ref] }).id);
+    if (f.type === "page") targets.set(f.id, (await writePage(app, "personal", `guides/${f.id}`, { meta: { title: f.title, summary: f.text }, body: `${f.text}\n\n[依据](${ref})` }, { commit: false })).id);
+    else targets.set(f.id, (await remember(app, { spaceId: "personal", kind: "experience", subject: f.title, content: f.text, sourceRefs: [ref] })).id);
     // Two distractors for every topic: share query terms but provide no answer to the issue.
-    writePage(app, "personal", `records/${f.id}`, { meta: { title: `${f.queries[0]}：待办记录` }, body: "此条只记录待办，没有处理结论。" }, { commit: false });
-    remember(app, { spaceId: "personal", kind: "fact", subject: `${f.queries[1]}：进度登记`, content: "处理记录暂未给出结论。" });
+    await writePage(app, "personal", `records/${f.id}`, { meta: { title: `${f.queries[0]}：待办记录` }, body: "此条只记录待办，没有处理结论。" }, { commit: false });
+    await remember(app, { spaceId: "personal", kind: "fact", subject: `${f.queries[1]}：进度登记`, content: "处理记录暂未给出结论。" });
   }
   const cases = fixtures.flatMap(f => [...f.queries.map(q => ({ query: q, relevant: f.id, group: "paraphrase" })), { query: f.title, relevant: f.id, group: "title" }]);
   type ResultRow = typeof cases[number] & {
@@ -43,8 +43,8 @@ export async function evaluateAsks(app: App) {
   }
   const before = await evaluate();
   for (const f of fixtures) {
-    if (f.type === "page") addPageAsks(app, "personal", `guides/${f.id}`, f.asks);
-    else addMemoryAsks(app, targets.get(f.id)!, f.asks);
+    if (f.type === "page") await addPageAsks(app, "personal", `guides/${f.id}`, f.asks);
+    else await addMemoryAsks(app, targets.get(f.id)!, f.asks);
   }
   const after = await evaluate();
   return { mode: "fts; embeddings=none; rerank=false", objects: fixtures.length * 3, evidenceSources: fixtures.length, before, after };

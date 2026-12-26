@@ -42,21 +42,21 @@ export type Judged = { facts?: string; at?: string; failedAt?: string; answers: 
 type Row = { item_id: string; signals: string; judged: string };
 /** `past` 和 `judged` 存在同一列里。 */
 export type Stored = { signals: KeptSignal[]; judged: Judged; past: PastSignal[] };
-export const storedSignals = (app: App, spaceId: string) => new Map(all<Row>(app.db, "select s.item_id,s.signals,s.judged from item_signals s join items i on i.id=s.item_id where i.space_id=?", spaceId)
+export const storedSignals = async (app: App, spaceId: string) => new Map((await all<Row>(app.db, "select s.item_id,s.signals,s.judged from item_signals s join items i on i.id=s.item_id where i.space_id=?", spaceId))
   .map(r => {
     const { past = [], ...judged } = json<Judged & { past?: PastSignal[] }>(r.judged, { answers: {} });
     return [r.item_id, { signals: json<KeptSignal[]>(r.signals, []), judged, past }] as const;
   }));
 export const NOTHING: Stored = { signals: [], judged: { answers: {} }, past: [] };
-export function saveSignals(app: App, itemId: string, { signals, judged, past }: Stored, at: string) {
+export async function saveSignals(app: App, itemId: string, { signals, judged, past }: Stored, at: string) {
   const row = [JSON.stringify(signals), JSON.stringify({ ...judged, past }), at, itemId];
-  if (!run(app.db, "update item_signals set signals=?,judged=?,updated_at=? where item_id=?", ...row).changes)
-    run(app.db, "insert into item_signals(signals,judged,updated_at,item_id) values(?,?,?,?)", ...row);
+  if (!(await run(app.db, "update item_signals set signals=?,judged=?,updated_at=? where item_id=?", ...row)).changes)
+    await run(app.db, "insert into item_signals(signals,judged,updated_at,item_id) values(?,?,?,?)", ...row);
 }
 
 /** 单子现在读不到时，一条提醒是凭哪时候的数据。人挂上的读不到，这件事项的全算；自动跟上的（../linked.ts）只算它自己说的那几条。 */
-function staleSince(app: App, spaceId: string) {
-  const rows = all<{ item_id: string; ref: string; via: string | null; read_at: string | null }>(app.db, `select m.item_id,m.ref,m.via,o.read_at from flow_objects o join item_materials m on m.ref=o.id and m.kind='object' join items i on i.id=m.item_id
+async function staleSince(app: App, spaceId: string) {
+  const rows = await all<{ item_id: string; ref: string; via: string | null; read_at: string | null }>(app.db, `select m.item_id,m.ref,m.via,o.read_at from flow_objects o join item_materials m on m.ref=o.id and m.kind='object' join items i on i.id=m.item_id
     where i.space_id=? and o.unreadable_at is not null and o.read_at is not null order by o.read_at`, spaceId);
   return (itemId: string, s: Pick<Signal, "object">) => rows.find(r => r.item_id === itemId && (!r.via || r.ref === s.object))?.read_at ?? null;
 }
@@ -71,9 +71,9 @@ export type SignalView = Signal & {
  * 给这个人看的提醒。`open` 是他打不打得开这件事项：打不开的只给叫什么、谁给的、从什么时候起，说明、依据和找谁里可能有
  * 群里说的话和挂着的别的单子。
  */
-export function signalViewer(app: App, spaceId: string, reader: string | null) {
-  const stored = storedSignals(app, spaceId), stale = staleSince(app, spaceId), canDispute = isSharedSpace(app, spaceId);
-  const said = new Set(reader && canDispute ? all<{ item_id: string; signal: string; at: string }>(app.db, "select item_id,signal,max(at) at from signal_feedback where space_id=? and user_id=? group by item_id,signal", spaceId, reader)
+export async function signalViewer(app: App, spaceId: string, reader: string | null) {
+  const stored = await storedSignals(app, spaceId), stale = await staleSince(app, spaceId), canDispute = await isSharedSpace(app, spaceId);
+  const said = new Set(reader && canDispute ? (await all<{ item_id: string; signal: string; at: string }>(app.db, "select item_id,signal,max(at) at from signal_feedback where space_id=? and user_id=? group by item_id,signal", spaceId, reader))
     .flatMap(f => (stored.get(f.item_id)?.signals ?? []).filter(s => s.key === f.signal && s.since <= f.at).map(s => `${f.item_id} ${s.key}`)) : []);
   return (itemId: string, open: boolean): SignalView[] => (stored.get(itemId)?.signals ?? []).map(({ seen: _seen, rule: _rule, ...s }) => ({
     ...s, ...(open ? {} : { detail: null, people: [], evidence: [], object: null }), asOf: stale(itemId, s), canDispute, disputed: said.has(`${itemId} ${s.key}`),
@@ -81,7 +81,7 @@ export function signalViewer(app: App, spaceId: string, reader: string | null) {
 }
 
 /** 一个空间里现在有效的提醒，各找谁（`people`）。`asOf` 同上：读不到时推不推由推送定。推送从这里取（docs/v2/loops/team-tracking.md 5.2）。 */
-export function activeSignals(app: App, spaceId: string): { itemId: string; signal: Signal; asOf: string | null }[] {
-  const stale = staleSince(app, spaceId);
-  return [...storedSignals(app, spaceId)].flatMap(([itemId, { signals }]) => signals.map(signal => ({ itemId, signal, asOf: stale(itemId, signal) })));
+export async function activeSignals(app: App, spaceId: string): Promise<{ itemId: string; signal: Signal; asOf: string | null }[]> {
+  const stale = await staleSince(app, spaceId);
+  return [...await storedSignals(app, spaceId)].flatMap(([itemId, { signals }]) => signals.map(signal => ({ itemId, signal, asOf: stale(itemId, signal) })));
 }

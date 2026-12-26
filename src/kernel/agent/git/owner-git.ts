@@ -3,6 +3,8 @@
 // commits in the member's own name. The key stays with the host. The member's `git` runs in their own executor as
 // ever and only its SSH connection is made here, for reading, to hosts whose login a plugin would otherwise ask
 // them for. Pushing goes through a delegation (loops/coding/branch/delegation-remote.ts), never through this.
+import { dbTurn } from "../../../core/db.ts";
+import { seqEvery, seqFilter } from "../../../core/seq.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
@@ -24,35 +26,35 @@ import { personIdentity } from "./member-git.ts";
 const gitMethods = () => credentialMethods().filter(m => m.provides.commands.some(c => c.name === "git"));
 
 /** Whether this member's Git may go out on the owner's login: the setting, and the same limits as lending any other login of the owner's. */
-export function lendsGit(app: App, userId: string) {
-  const { ownerGit, lending } = app.config.credentials, user = findUser(app, userId);
+export async function lendsGit(app: App, userId: string) {
+  const { ownerGit, lending } = app.config.credentials, user = await findUser(app, userId);
   if (!ownerGit || lending !== "auto" || userId === OWNER || !activeUser(user) || user.kind !== "person" ||
       app.config.agents.accountIsolation === "require" || app.config.security.egress.mode === "all-sandboxed") return false;
-  return gitMethods().every(m => {
-    const { scope, members } = credentialHold(app, OWNER, m.kind).sharing;
+  return seqEvery(gitMethods(), async m => {
+    const { scope, members } = (await credentialHold(app, OWNER, m.kind)).sharing;
     return scope === "all" || scope === "members" && members.includes(userId);
   });
 }
 
 /** The hosts a member's own `git` reads from on the owner's key: the ones a plugin's Git login names, while they have none that works. */
-export function lentGitHosts(app: App, userId: string): string[] {
-  if (!lendsGit(app, userId)) return [];
-  const hosts = (own: boolean) => gitMethods().filter(m => usableCredential(app, userId, m.kind) === own)
+export async function lentGitHosts(app: App, userId: string): Promise<string[]> {
+  if (!await lendsGit(app, userId)) return [];
+  const hosts = async (own: boolean) => (await seqFilter(gitMethods(), async m => await usableCredential(app, userId, m.kind) === own))
     .flatMap(m => m.provides.commands.filter(c => c.name === "git").flatMap(c => c.hosts ?? []));
-  const own = hosts(true);
-  return [...new Set(hosts(false))].filter(host => !own.includes(host));
+  const own = await hosts(true);
+  return [...new Set(await hosts(false))].filter(host => !own.includes(host));
 }
 
 /** Whether this call would be answered on the owner's key: it reads from a remote, on such a host or one its address does not say. */
-export function readsOnOwnerGit(app: App, userId: string, args: string[]) {
+export async function readsOnOwnerGit(app: App, userId: string, args: string[]) {
   if (!remoteGit(args) || args.includes("push")) return false;
-  const hosts = lentGitHosts(app, userId);
+  const hosts = await lentGitHosts(app, userId);
   return hosts.length > 0 && reachesHost(hosts, args);
 }
 
 /** Who commits are by in what a member's run starts, whoever's HOME it has: their Git login's name, else their omem account. Empty when no email is known. */
-export function memberGitEnv(app: App, userId: string): Record<string, string> {
-  const who = userId === OWNER ? null : personIdentity(app, userId);
+export async function memberGitEnv(app: App, userId: string): Promise<Record<string, string>> {
+  const who = userId === OWNER ? null : await personIdentity(app, userId);
   return who ? { GIT_AUTHOR_NAME: who.name, GIT_AUTHOR_EMAIL: who.email, GIT_COMMITTER_NAME: who.name, GIT_COMMITTER_EMAIL: who.email } : {};
 }
 
@@ -105,18 +107,18 @@ async function serve(app: App, userId: string, runId: string | null, conn: Socke
   const to = /^(?:([a-z0-9][\w.-]*)@)?([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)$/i.exec(String(target));
   const asked = /^(git-upload-pack|git-upload-archive|git-receive-pack) '(\/?[\w.~+-][\w.~+/-]*)'$/.exec(String(command));
   // Asked again here: the setting, the member and their own login may have changed since the command started.
-  if (!to || !asked || !hostCovered(lentGitHosts(app, userId), to[2]!)) { conn.end(frame(OWN, Buffer.alloc(0))); return; }
-  const [, user, host] = to, [, service, path] = asked, owner = nameForOthers(app, OWNER);
+  if (!to || !asked || !hostCovered(await lentGitHosts(app, userId), to[2]!)) { conn.end(frame(OWN, Buffer.alloc(0))); return; }
+  const [, user, host] = to, [, service, path] = asked, owner = await nameForOthers(app, OWNER);
   if (user && user !== "git" && !sshPrefix(host!)?.includes(user + "@")) { conn.end(frame(OWN, Buffer.alloc(0))); return; }
   const repository = `${host}/${path!.replace(/^\//, "").replace(/\.git$/, "")}`;
   // Reads as the refusal of a host that does not know them, so the plugin still offers their own login.
   if (service === "git-receive-pack")
     return finish(255, `[omem] 用${owner}的 Git 只能拉取；要推送，用编码交办来改和推，或者登录你自己的 Git\n${target}: Permission denied (publickey).`);
-  audit(app, userId, "credentials.git", repository, { runId, holder: OWNER, service });
+  await audit(app, userId, "credentials.git", repository, { runId, holder: OWNER, service });
   if (runId && !told.has(runId + repository)) {
     if (told.size > 5000) told.clear();
     told.add(runId + repository);
-    addRunEvent(app, runId, "status", { holder: OWNER, repository, text: `用${owner}的 Git 拉取 ${repository}（没有自己的 Git 登录）。` });
+    await addRunEvent(app, runId, "status", { holder: OWNER, repository, text: `用${owner}的 Git 拉取 ${repository}（没有自己的 Git 登录）。` });
   }
   const [file, args] = await ownerSsh(["-T", ...["BatchMode=yes", "ForwardAgent=no", "ForwardX11=no", "ClearAllForwardings=yes", "PermitLocalCommand=no", "ConnectTimeout=30",
     ...(protocol ? ["SendEnv=GIT_PROTOCOL"] : [])].flatMap(o => ["-o", o]), target, command]);
@@ -145,13 +147,13 @@ export type LentGit = { env: Record<string, string>; mounts: { source: string; p
  * are taken to SSH as the owner's own Git takes them.
  */
 export async function lentGit(app: App, userId: string, runId: string | null): Promise<LentGit | null> {
-  const hosts = lentGitHosts(app, userId);
+  const hosts = await lentGitHosts(app, userId);
   if (!hosts.length) return null;
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "omem-git-ssh-")));
   const children = new Set<ChildProcess>();
   const server = createServer({ allowHalfOpen: true }, conn => {
     conn.on("error", () => {});
-    void serve(app, userId, runId, conn, children).catch(() => conn.destroy());
+    void dbTurn(() => serve(app, userId, runId, conn, children)).catch(() => conn.destroy());
   });
   const close = () => {
     server.close();

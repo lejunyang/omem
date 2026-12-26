@@ -11,19 +11,19 @@ import { one } from "../../core/db.ts";
  *
  * The original wins while it is still on disk (compressed but not yet deleted).
  */
-export function storedName(app: App, name: string): string | null {
+export async function storedName(app: App, name: string): Promise<string | null> {
   if (existsSync(join(app.filesDir, name))) return name;
-  const v = one<{ file: string }>(app.db, "select file from file_variants where original = ? and status = 'done'", name)?.file;
+  const v = (await one<{ file: string }>(app.db, "select file from file_variants where original = ? and status = 'done'", name))?.file;
   return v && existsSync(join(app.filesDir, v)) ? v : null;
 }
 
 /** Path of what a stored name opens to, or null when neither the original nor a compressed copy is there. */
-export function storedPath(app: App, name: string): string | null {
-  const n = storedName(app, name);
+export async function storedPath(app: App, name: string): Promise<string | null> {
+  const n = await storedName(app, name);
   return n ? join(app.filesDir, n) : null;
 }
 
-export const hasStoredFile = (app: App, name: string) => storedName(app, name) !== null;
+export const hasStoredFile = async (app: App, name: string) => await storedName(app, name) !== null;
 
 /**
  * What landed in files/ (keepOriginal) since media.ts's auto compression last looked: it looks only

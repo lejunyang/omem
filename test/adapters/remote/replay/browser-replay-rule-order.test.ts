@@ -11,11 +11,11 @@ import { startServer } from "../../../../src/app/http/server.ts";
 import { replayFixture } from "./browser-replay-fixtures.ts";
 
 async function approvedSkill() {
-  const f = replayFixture();
+  const f = await replayFixture();
   const skill = "save-order";
-  saveSkill(f.app, { name: skill, description: "保存订单", body: "填写并保存",
+  await saveSkill(f.app, { name: skill, description: "保存订单", body: "填写并保存",
     files: { [BROWSER_STEPS_FILE]: JSON.stringify(f.data) } });
-  await answerAsk(f.app, listAsks(f.app, { status: "pending" })[0]!.id, { by: "owner", choice: 0 });
+  await answerAsk(f.app, (await listAsks(f.app, { status: "pending" }))[0]!.id, { by: "owner", choice: 0 });
   const ctx: ToolContext = { userId: "owner", app: f.app, runId: null, actor: "agent", role: "assistant", spaceId: "personal", spaces: null, tools: null };
   let request = 0;
   const gate = (present: boolean) => gateOperation(f.app, ctx,
@@ -53,7 +53,7 @@ it.each([false, true])("先批准技能，再从设置末尾新增在场审批�
   await f.saveSettings([...currentRules(f.app), confirm]);
   const result = await f.gate(present);
   expect(result).toMatchObject({ decision: "pending", reason: "rule" });
-  const ask = one<{ context: string }>(f.app.db, "select context from asks where id=?", result.askId!);
+  const ask = await one<{ context: string }>(f.app.db, "select context from asks where id=?", result.askId!);
   expect(JSON.parse(ask!.context)).toMatchObject({ ruleId: confirm.id });
 });
 
@@ -69,7 +69,7 @@ it.each([
   const result = await f.gate(true);
   expect(result).toMatchObject({ decision, reason: "rule" });
   if (decision === "pending") {
-    const ask = one<{ context: string }>(f.app.db, "select context from asks where id=?", result.askId!);
+    const ask = await one<{ context: string }>(f.app.db, "select context from asks where id=?", result.askId!);
     expect(JSON.parse(ask!.context)).toMatchObject({ ruleId: firstRule.id });
   }
   expect(currentRules(f.app).map(r => r.id)).toEqual(rules.map(r => r.id));

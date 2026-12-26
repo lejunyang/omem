@@ -6,7 +6,7 @@ export { canonical, normalizeSandbox, standardCommandLogins, gitLoginPaths, defa
 import { under, ownerMountPlan as ownMounts, privateTmpEnv } from "./mount-plan.ts";
 
 export type OwnMountConfig = {
-  dataView?: ReturnType<typeof import("./sandbox-data.ts").sandboxData>;
+  dataView?: Awaited<ReturnType<typeof import("./sandbox-data.ts").sandboxData>>;
   homeStore?: import("./sandbox-home.ts").HomeStore; onSandboxStatus?: (message: string) => void;
   /** The read-only workspace that gets a throwaway layer when HOME has none (sandbox.ts SandboxPlan.workLayer). */
   workLayer?: string;

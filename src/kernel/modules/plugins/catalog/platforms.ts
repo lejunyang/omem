@@ -1,5 +1,5 @@
 import type { App } from "../../../../core/app.ts";
-import { all, one, run } from "../../../../core/db.ts";
+import { all, one, run, dbTurn } from "../../../../core/db.ts";
 import { findSpace } from "../../../../core/spaces.ts";
 import { HttpError, newId, now } from "../../../../core/util.ts";
 import { canWrite } from "../../../../core/users.ts";
@@ -54,7 +54,7 @@ export const sourceUri = (provider: string, kind: string, id: string) => `${plat
 
 /** Keep what a reader gave as a source in a space this person may write. */
 export async function savePlatformDoc(app: App, input: { userId: string; spaceId: string; provider: string; kind: string; id: string; doc: PlatformDoc }) {
-  if (!canWrite(app, input.userId, input.spaceId)) throw new HttpError(403, `无权写空间 ${input.spaceId}`);
+  if (!await canWrite(app, input.userId, input.spaceId)) throw new HttpError(403, `无权写空间 ${input.spaceId}`);
   if (!input.doc.text.trim()) throw new HttpError(400, `${input.doc.title || input.id} 没有正文`);
   const uri = sourceUri(input.provider, input.kind, input.id);
   const r = await materialIntake().bringIn(app, {
@@ -73,24 +73,24 @@ export async function savePlatformDoc(app: App, input: { userId: string; spaceId
 type Row = { id: string; user_id: string; provider: string; kind: string; target: string; title: string; space_id: string; cursor: string | null; last_run_at: string | null; last_error: string | null; created_at: string };
 const toWatch = (r: Row): PlatformWatch => ({ id: r.id, provider: r.provider, kind: r.kind, target: r.target, title: r.title, spaceId: r.space_id, lastRunAt: r.last_run_at, lastError: r.last_error });
 
-export function addWatch(app: App, userId: string, input: { provider: string; kind: string; target: string; title?: string; spaceId: string }) {
+export async function addWatch(app: App, userId: string, input: { provider: string; kind: string; target: string; title?: string; spaceId: string }) {
   const r = readerOf(input.provider, input.kind);
-  if (!findSpace(app, input.spaceId)) throw new HttpError(404, `没有空间 ${input.spaceId}`);
-  if (!canWrite(app, userId, input.spaceId)) throw new HttpError(403, `无权写空间 ${input.spaceId}`);
+  if (!await findSpace(app, input.spaceId)) throw new HttpError(404, `没有空间 ${input.spaceId}`);
+  if (!await canWrite(app, userId, input.spaceId)) throw new HttpError(403, `无权写空间 ${input.spaceId}`);
   const target = input.target.trim();
   if (!target || target.length > 500) throw new HttpError(400, `要盯的${r.label}要写它的 id：${r.id}`);
   const id = newId("pw");
-  run(
+  await run(
     app.db,
     `insert into platform_watches(id,user_id,provider,kind,target,title,space_id,created_at) values(?,?,?,?,?,?,?,?)
      on conflict(user_id, provider, kind, target) do update set title = excluded.title, space_id = excluded.space_id`,
     id, userId, input.provider, input.kind, target, (input.title ?? "").slice(0, 200), input.spaceId, now(),
   );
-  return toWatch(one<Row>(app.db, "select * from platform_watches where user_id = ? and provider = ? and kind = ? and target = ?", userId, input.provider, input.kind, target)!);
+  return toWatch((await one<Row>(app.db, "select * from platform_watches where user_id = ? and provider = ? and kind = ? and target = ?", userId, input.provider, input.kind, target))!);
 }
-export const listWatches = (app: App, userId: string | null, provider?: string) =>
-  all<Row>(app.db, `select * from platform_watches where (? is null or user_id = ?) and (? is null or provider = ?) order by created_at`, userId, userId, provider ?? null, provider ?? null).map(toWatch);
-export const removeWatch = (app: App, userId: string, id: string) => run(app.db, "delete from platform_watches where id = ? and user_id = ?", id, userId).changes > 0;
+export const listWatches = async (app: App, userId: string | null, provider?: string) =>
+  (await all<Row>(app.db, `select * from platform_watches where (? is null or user_id = ?) and (? is null or provider = ?) order by created_at`, userId, userId, provider ?? null, provider ?? null)).map(toWatch);
+export const removeWatch = async (app: App, userId: string, id: string) => (await run(app.db, "delete from platform_watches where id = ? and user_id = ?", id, userId)).changes > 0;
 
 /** At most this many things read for one watch in one pass; the rest next time (the cursor waits). */
 const PER_PASS = 50;
@@ -104,9 +104,9 @@ let syncing: Promise<SyncReport> | null = null;
  */
 export function syncWatches(app: App, opts: { id?: string; force?: boolean } = {}): Promise<SyncReport> {
   if (syncing && !opts.id) return syncing;
-  const p = (async () => {
+  const p = dbTurn(async () => {
     const report: SyncReport = { watches: 0, saved: 0, failed: 0 };
-    for (const r of all<Row>(app.db, "select * from platform_watches where (? is null or id = ?) order by last_run_at is not null, last_run_at", opts.id ?? null, opts.id ?? null)) {
+    for (const r of await all<Row>(app.db, "select * from platform_watches where (? is null or id = ?) order by last_run_at is not null, last_run_at", opts.id ?? null, opts.id ?? null)) {
       const pack = packs.get(r.provider);
       if (!pack) continue;
       const every = (pack.syncMinutes ?? 60) * 60_000;
@@ -114,14 +114,14 @@ export function syncWatches(app: App, opts: { id?: string; force?: boolean } = {
       report.watches++;
       try {
         report.saved += await syncOne(app, r);
-        run(app.db, "update platform_watches set last_run_at = ?, last_error = null where id = ?", now(), r.id);
+        await run(app.db, "update platform_watches set last_run_at = ?, last_error = null where id = ?", now(), r.id);
       } catch (e) {
         report.failed++;
-        run(app.db, "update platform_watches set last_run_at = ?, last_error = ? where id = ?", now(), String((e as Error).message).slice(0, 500), r.id);
+        await run(app.db, "update platform_watches set last_run_at = ?, last_error = ? where id = ?", now(), String((e as Error).message).slice(0, 500), r.id);
       }
     }
     return report;
-  })();
+  });
   if (!opts.id) {
     syncing = p;
     void p.finally(() => (syncing = null));
@@ -130,7 +130,7 @@ export function syncWatches(app: App, opts: { id?: string; force?: boolean } = {
 }
 
 async function syncOne(app: App, w: Row) {
-  const c = pluginConnection(app, w.user_id, w.provider);
+  const c = await pluginConnection(app, w.user_id, w.provider);
   if (!c) throw new Error(`没有可用的${label(w.provider)}连接（没连接或要重新授权）`);
   const reader = readerOf(w.provider, w.kind);
   const read = async (kind: string, id: string) => {
@@ -142,12 +142,12 @@ async function syncOne(app: App, w: Row) {
     return saved?.changed ? 1 : 0;
   };
   // What a container no longer holds: its sources here are removed, keeping a tombstone.
-  const bury = (gone: { kind: string; id: string }[] | undefined) => {
+  const bury = async (gone: { kind: string; id: string }[] | undefined) => {
     let n = 0;
     for (const g of gone ?? []) {
-      const s = findSourceByUri(app, w.space_id, sourceUri(w.provider, g.kind, g.id));
+      const s = await findSourceByUri(app, w.space_id, sourceUri(w.provider, g.kind, g.id));
       if (s && !s.deletedAt) {
-        deleteSource(app, s.id);
+        await deleteSource(app, s.id);
         n++;
       }
     }
@@ -160,7 +160,7 @@ async function syncOne(app: App, w: Row) {
     const inner = await r.changes(c, id, null);
     let n = 0;
     for (const it of inner.items) n += await read(it.kind, it.id);
-    return n + bury(inner.gone);
+    return n + await bury(inner.gone);
   };
   if (!reader.changes) return read(w.kind, w.target);
   const { items, cursor, gone } = await reader.changes(c, w.target, w.cursor);
@@ -169,7 +169,7 @@ async function syncOne(app: App, w: Row) {
   const batch = cut >= 0 ? items.slice(0, cut + 1) : items;
   let saved = 0;
   for (const it of batch) saved += await keep(it.kind, it.id);
-  saved += bury(gone);
-  run(app.db, "update platform_watches set cursor = ? where id = ?", cut >= 0 ? items[cut].cursor! : cursor, w.id);
+  saved += await bury(gone);
+  await run(app.db, "update platform_watches set cursor = ? where id = ?", cut >= 0 ? items[cut].cursor! : cursor, w.id);
   return saved;
 }
