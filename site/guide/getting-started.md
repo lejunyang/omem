@@ -13,18 +13,20 @@
 
 ### 给完整版选一个 AI
 
-问答和整理材料都要用 AI。已经在用 Codex、Claude Code 等 Agent 时，可以继续用原来的账号。下面列了几种常用的安装方式，在运行 omem 服务的机器上选一种。
+问答和整理材料都要用 AI。已经在用 Codex、Claude Code 等 Agent 时，可以继续用原来的账号。还没装 Agent，可以在第 3 步的设置向导里选一个，或按下面的说明在服务机上安装。
 
-| Agent | 安装或登录 | 配置 ID |
-| --- | --- | --- |
-| **Codex** | 安装 `npm i -g @agentclientprotocol/codex-acp`，用 Codex 登录 | `codex` |
-| **Claude Code** | 安装 `npm i -g @agentclientprotocol/claude-agent-acp`，用 Claude Code 登录 | `claude` |
-| **Gemini CLI** | `npm i -g @google/gemini-cli` | `gemini` |
-| **Antigravity CLI** | 按[官方说明](https://antigravity.google/docs/getting-started?tab=cli)安装 `agy`，再运行 `agy acp --login` | `antigravity` |
-| **GitHub Copilot CLI** | `npm i -g @github/copilot` | `copilot` |
-| **Qwen Code** | `npm i -g @qwen-code/qwen-code` | `qwen` |
-| **OpenCode** | 安装 `opencode`，也可以从 ACP 注册表下载 | `opencode` |
-| **豆包 CLI** | `npm i -g @bytedance/doubao-cli`，再运行 `doubao login` | `doubao-cli` |
+::: details 手动安装常用的 Agent（括号里是配置 ID）
+
+- **Codex**（`codex`）运行 `npm i -g @agentclientprotocol/codex-acp`，用 Codex 登录。
+- **Claude Code**（`claude`）运行 `npm i -g @agentclientprotocol/claude-agent-acp`，用 Claude Code 登录。
+- **Gemini CLI**（`gemini`）运行 `npm i -g @google/gemini-cli`。
+- **Antigravity CLI**（`antigravity`）按[官方说明](https://antigravity.google/docs/getting-started?tab=cli)安装 `agy`，再运行 `agy acp --login`。
+- **GitHub Copilot CLI**（`copilot`）运行 `npm i -g @github/copilot`。
+- **Qwen Code**（`qwen`）运行 `npm i -g @qwen-code/qwen-code`。
+- **OpenCode**（`opencode`）安装 `opencode`，也可以从 ACP 注册表下载。
+- **豆包 CLI**（`doubao-cli`）运行 `npm i -g @bytedance/doubao-cli`，再运行 `doubao login`。
+
+:::
 
 装好完整版后，运行 `omem agents --all` 看它认得哪些命令、哪些还没装。omem 会在服务的 `PATH` 里找这些命令。Codex、Claude Code 和 TraeX 除了 [ACP](https://agentclientprotocol.com) 版，还可以用原生 CLI。
 
@@ -61,7 +63,7 @@ osdk install && osdk deps --frozen
 osdk run dev              # API 端口 4317，网页端口 5173，数据在 ./.omem
 ```
 
-### 只连远程服务，安装轻量客户端 {#remote-client}
+### 安装轻量客户端 {#remote-client}
 
 把示例地址换成你的 omem 网页地址。在浏览器里确认登录，再回到终端查看能访问的空间。
 
@@ -75,7 +77,7 @@ omem tool list_spaces
 
 看到空间列表就连上了。可以用 `omem open /ask` [打开问答](#first-question)，或[把工具接给外部 Agent](#mcp)。轻量客户端没有 `setup` 和 `serve`，跳过第 3 节。
 
-## 3. 运行设置向导与启动 {#setup}
+## 3. 配置并启动服务 {#setup}
 
 在装了完整版的机器上运行一次向导。
 
@@ -89,7 +91,7 @@ omem setup
 
 `omem service status` 查看后台服务状态，`omem service logs` 看日志。以后想打开或取消自启，用 `omem service enable` 或 `omem service disable`。macOS 用 LaunchAgent，Linux 用 systemd 用户服务，Windows 用启动文件夹。
 
-## 4. 打开网页，存一条笔记再提问 {#first-question}
+## 4. 存一条笔记再提问 {#first-question}
 
 在运行服务的机器上打开 [http://127.0.0.1:4317](http://127.0.0.1:4317)。用远程服务时，打开那台机器的[网页地址](../settings/team#网页地址)。
 
@@ -130,7 +132,7 @@ omem setup
 
 磁盘占用、压缩附件和旧版材料留多久，在 **设置 → 知识 → 占用** 里看，见[占用](../settings/knowledge#占用)。
 
-### 把 omem 作为 MCP 服务给外部 Agent 用 {#mcp}
+### 外部 Agent 接入 MCP {#mcp}
 
 在 Claude Code、Codex 等客户端里添加一个 stdio MCP 服务，启动命令填 `omem`，参数填 `mcp`。只想让它查资料时，再加 `--read-only`。
 
