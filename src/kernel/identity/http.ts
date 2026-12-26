@@ -12,7 +12,7 @@ import type { App } from "../../core/app.ts";
 import { all, one, run, tx, dbTurn } from "../../core/db.ts";
 import { findSpace } from "../../core/spaces.ts";
 import { HttpError, now } from "../../core/util.ts";
-import { accessibleSpaces, addMember, createUser, emailHolder, findUser, getUser, identitiesOf, listUsers, ownTokens, OWNER, removeMember, revokeOwnToken, setUserRole, unlinkIdentity, updateUser, userForToken } from "../../core/users.ts";
+import { accessibleSpaces, addMember, createUser, emailHolder, findUser, getUser, identitiesOf, listUsers, ownTokens, OWNER, removeMember, requireAssignableRole, revokeOwnToken, setUserRole, unlinkIdentity, updateUser, userForToken } from "../../core/users.ts";
 import { AUDIT_GROUPS, auditRows } from "./audit-view.ts";
 import { audit, auditLog, can, deleteRole, findRole, GLOBAL_PERMS, listRoles, PERM_HINTS, requirePerm, saveRole, SPACE_PERMS } from "./permissions.ts";
 import { connectionsOf, connectWithCredentials, disconnect, scopesToKeep, setChatCapture, setFeatureOff } from "./connections/connections.ts";
@@ -564,8 +564,8 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
       await requireMemberSpaceGrant(app, who(req), s.space, s.role);
       if ((await findRole(app, s.role))?.scope !== "space") throw new HttpError(400, `不是空间角色：${s.role}`);
     }
-    const u = await createUser(app, { name: b.name, email: b.email, status: "active" });
-    if (b.role !== "member") await setUserRole(app, u.id, b.role);
+    const role = await requireAssignableRole(app, b.role);
+    const u = await createUser(app, { name: b.name, email: b.email, role, status: "active" });
     if (b.loginAny) await updateUser(app, u.id, { settings: { loginAny: true } });
     for (const s of b.spaces) await setMembership(req, s.space, u.id, s.role);
     await audit(app, who(req), "user.create", u.id, { email: u.email, role: b.role, spaces: b.spaces });
@@ -573,15 +573,13 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
   });
   server.patch("/api/users/:id", async (req) => {
     const { id } = req.params as { id: string };
-    const b = parse(z.object({ approve: z.boolean().optional(), role: z.string().optional(), disabled: z.boolean().optional(), loginAny: z.boolean().optional(), name: z.string().min(1).max(60).optional(), email: z.string().trim().email().max(200).nullable().optional().or(z.literal("")) }), req.body);
+    const b = parse(z.object({ approve: z.boolean().optional(), role: z.string().min(1).optional(), disabled: z.boolean().optional(), loginAny: z.boolean().optional(), name: z.string().min(1).max(60).optional(), email: z.string().trim().email().max(200).nullable().optional().or(z.literal("")) }), req.body);
     if (b.email !== undefined || b.loginAny !== undefined) ownerOnly(req, "修改登录身份");
     if (b.role) ownerOnly(req, "分配全局角色");
     if (b.disabled !== undefined || b.loginAny !== undefined || b.role) notOwner(id);
     if (b.email !== undefined) {
       const holder = b.email ? await emailHolder(app, b.email, id) : null;
       if (holder) throw new HttpError(409, `邮箱 ${b.email!.toLowerCase()} 已经在账号 ${holder.name}（${holder.id}）上`);
-      await updateUser(app, id, { email: b.email || null });
-      await audit(app, who(req), "user.email", id, { email: b.email || null });
     }
     if (b.role) {
       await setUserRole(app, id, b.role);
@@ -592,7 +590,8 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
       await approveUser(app, id);
       await audit(app, who(req), "user.approve", id);
     }
-    const u = await updateUser(app, id, { name: b.name, disabled: b.disabled, settings: b.loginAny === undefined ? undefined : { loginAny: b.loginAny } });
+    const u = await updateUser(app, id, { name: b.name, email: b.email === "" ? null : b.email, disabled: b.disabled, settings: b.loginAny === undefined ? undefined : { loginAny: b.loginAny } });
+    if (b.email !== undefined) await audit(app, who(req), "user.email", id, { email: u.email });
     if (b.disabled !== undefined) await audit(app, who(req), b.disabled ? "user.disable" : "user.enable", id);
     if (b.loginAny !== undefined) await audit(app, who(req), "user.login-any", id, { on: b.loginAny });
     if (b.disabled) await revokeUserSessions(app, id);

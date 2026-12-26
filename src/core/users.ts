@@ -158,13 +158,19 @@ export async function addMember(app: App, spaceId: string, userId: string, role 
 export async function removeMember(app: App, spaceId: string, userId: string) {
   await run(app.db, "delete from space_members where space_id = ? and user_id = ?", spaceId, userId);
 }
+/** Apply the same role check before creating an account, inviting or updating a member. */
+export async function requireAssignableRole(app: App, role: string) {
+  const r = await findRole(app, role);
+  if (!r || r.scope !== "global" || r.id === "owner") throw new HttpError(400, `不是可以分配的全局角色：${role}`);
+  return r.id;
+}
+
 /** A user's global role (admin, member, viewer or a custom one); the owner's stays. */
 export async function setUserRole(app: App, userId: string, role: string) {
   if (userId === OWNER) throw new HttpError(400, "本人的角色不能改");
-  const r = await findRole(app, role);
-  if (!r || r.scope !== "global" || r.id === "owner") throw new HttpError(400, `不是可以分配的全局角色：${role}`);
+  const id = await requireAssignableRole(app, role);
   await getUser(app, userId);
-  await run(app.db, "update users set role = ? where id = ?", r.id, userId);
+  await run(app.db, "update users set role = ? where id = ?", id, userId);
 }
 
 /** Spaces a user may read. Null means unrestricted access. */
