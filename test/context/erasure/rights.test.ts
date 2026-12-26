@@ -36,6 +36,24 @@ describe("谁能删什么", async () => {
   const audits = (action: string) => all<{ actor: string; target: string; detail: string }>(app.db, "select actor, target, detail from audit_events where action = ? order by id", action);
   const scope = (...ids: string[]) => ({ scope: { kind: "sources", sources: ids.map((id) => ({ id })) } });
 
+  it("聊天按行删除不截断长选区，范围写错不能变成整份删除", async () => {
+    const text = "第一行" + "\n".repeat(20_001) + "最后一行";
+    const { id } = await upsertSource(app, { spaceId: personalSpaceId("mei"), kind: "chat", uri: "chat:archive", title: "归档聊天", text });
+    const request = (range: { from?: number; to?: number; chat?: true }) => ({
+      scope: { kind: "sources", sources: [{ id, ...range }] },
+    });
+    const see = (range: Parameters<typeof request>[0]) => call("mei", "POST", "/api/erasures/preview", request(range));
+    expect((await see({ from: 1, to: 20_002 })).json().targets).toMatchObject([{ id, lines: 20_002 }]);
+    expect((await see({ from: 1 })).json().targets).toMatchObject([{ id, lines: 1 }]);
+    for (const range of [{ to: 2 }, { from: 3, to: 1 }, { from: 1, chat: true as const }, { from: 20_003 }]) {
+      expect((await see(range)).statusCode).toBe(400);
+      expect((await call("mei", "POST", "/api/erasures", request(range))).statusCode).toBe(400);
+    }
+    const document = await doc("mei");
+    expect((await call("mei", "POST", "/api/erasures/preview", { scope: { kind: "sources", sources: [{ id: document, from: 1 }] } })).statusCode).toBe(400);
+    expect(await one(app.db, "select deleted_at, text from sources where id = ?", id)).toEqual({ deleted_at: null, text });
+  });
+
   it("成员只能删自己采的；别人采的返回要申请，一处都没动", async () => {
     const hers = await doc("lin"), mine = await doc("mei"), bots = await doc(null);
     const p = (await call("mei", "POST", "/api/erasures/preview", scope(hers, mine, bots))).json();
