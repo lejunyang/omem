@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import type { Config } from "../../../core/config.ts";
 import type { OwnMountConfig } from "./own-sandbox.ts";
 import type { SandboxPlan, SandboxAccount, WorkspaceMounts } from "./sandbox.ts";
+import type { AppliedGrants } from "./sandbox-grants.ts";
 import type { HomeOverlay } from "./sandbox-home.ts";
 import { commandMounts } from "../commands/command-mounts.ts";
 
@@ -16,6 +17,26 @@ type Program = { file: string; prefix: string[] };
 /** Merge only already re-validated grants. Their scope/approval belongs to sandbox-grants.ts. */
 export function workspaceMountPlan(workspace?: Pick<WorkspaceMounts, "ro" | "rw">, grants?: { ro?: string[]; rw?: string[] }) {
   return { ro: [...(workspace?.ro ?? []), ...(grants?.ro ?? [])], rw: [...(workspace?.rw ?? []), ...(grants?.rw ?? [])] };
+}
+
+/** The member's Agent and its executor can have different read-only roots. Apply grants
+ * to each workspace separately, keeping their records for revalidation before launch. */
+export function memberWorkspaceWithGrants(work: WorkspaceMounts, granted?: Pick<AppliedGrants, "ro" | "rw" | "grants">): WorkspaceMounts {
+  if (!granted?.grants.length) return work;
+  const ro = [...work.ro, ...granted.ro];
+  const ignored = (work.ignored ?? []).filter(dir => !work.ro.some(root => under(root, dir)));
+  const rw = new Set(work.rw);
+  for (const path of granted.rw) {
+    if (!work.ro.some(root => under(path, root)) || ignored.some(dir => under(path, dir))) {
+      rw.add(path);
+      continue;
+    }
+    // Keep only Git-ignored directories this grant already let the review write.
+    // A deeper read-only mount still wins over the original grant.
+    for (const dir of ignored)
+      if (under(dir, path) && !ro.some(root => root !== path && under(root, path) && under(dir, root))) rw.add(dir);
+  }
+  return { ...work, ro, rw: [...rw], grants: granted.grants };
 }
 
 export type RunDirectories = { runDir?: string; artifactDir?: string };

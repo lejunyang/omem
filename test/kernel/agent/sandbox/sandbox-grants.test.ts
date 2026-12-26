@@ -1,4 +1,6 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, realpathSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,8 +9,13 @@ import { canGrantPath, addGrant, applyGrants, grantsFor, listGrants, offerSandbo
 import { ownMounts } from "../../../../src/kernel/agent/sandbox/own-sandbox.ts";
 import { ownRun } from "../../../../src/kernel/agent/run/own-run.ts";
 import { grantAt, pathAccess, sandboxView } from "../../../../src/kernel/agent/sandbox/sandbox-access.ts";
-import { setSandboxSupportForTests } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
-import { ensureAccountHome } from "../../../../src/kernel/agent/accounts/accounts.ts";
+import { sandboxSupport, setSandboxSupportForTests } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
+import { ensureAccountHome, localAccount } from "../../../../src/kernel/agent/accounts/accounts.ts";
+import { launchRun } from "../../../../src/kernel/agent/egress/egress-run.ts";
+import { launch } from "../../../../src/kernel/agent/host/spawn.ts";
+import { hostAccount } from "../../../../src/kernel/identity/space-jobs.ts";
+import { agentProfileSchema } from "../../../../src/core/config.ts";
+import { createSpace } from "../../../../src/core/spaces.ts";
 import { prepareRun } from "../../../../src/kernel/agent/run/runner.ts";
 import { all, one, run } from "../../../../src/core/db.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
@@ -308,6 +315,13 @@ describe("成员账号沙箱的挂载计划", () => {
       await check(false);
       mkdirSync(shared);
       await check(true);
+      const overlap = await prepareRun(app, { ...input, cwd: shared });
+      try {
+        expect(overlap.workspace?.rw).toContain(shared);
+        const executor = (await toolContextForToken(app, overlap.token))!.commandSandbox!;
+        expect(executor.workspace.ro).toContain(shared);
+        expect(executor.workspace.rw).not.toContain(shared);
+      } finally { await revokeToolToken(overlap.token); }
       const limited = await prepareRun(app, { ...input, worktrees: [], worktreeAccess: "read" });
       try {
         expect(limited.workspace?.rw).toEqual([shared]);
@@ -316,6 +330,46 @@ describe("成员账号沙箱的挂载计划", () => {
       await revokeGrant(app, OWNER, grant.id);
       await check(false);
     } finally { setSandboxSupportForTests(undefined); }
+  });
+
+  it.skipIf(!sandboxSupport().ok)("成员的评审和受保护命令只在已授权的忽略目录及工作区外写回", async () => {
+    const { userId: host } = await hostAccount(app);
+    const userId = (await createUser(app, { id: "reader", name: "成员 A" })).id;
+    await ensureAccountHome(app, userId);
+    const base = agentProfileSchema.parse({ id: "fixture", command: "/bin/sh", transport: "acp" });
+    const account = await localAccount(app, userId, base.id);
+    const cwd = join(outside, "repo"), nested = join(cwd, "nested"), report = join(outside, "report");
+    const cache = join(cwd, "cache"), reference = join(cwd, "reference");
+    for (const dir of [nested, cache, reference]) mkdirSync(dir, { recursive: true });
+    writeFileSync(report, "");
+    execFileSync("git", ["init", "-q"], { cwd });
+    writeFileSync(join(cwd, ".gitignore"), "cache/\nreference/\n");
+    for (const dir of [cache, reference]) writeFileSync(join(dir, "seed"), "");
+    await createSpace(app, { id: "example", name: "示例库", kind: "repo", rootPath: cwd });
+    const script = 'for path in changed nested/changed reference/changed; do (echo "$label" >> "$path") 2>/dev/null || :; done; echo "$label" >> cache/log; echo "$label" >> "$1"';
+    writeFileSync(join(outside, "sample-check"), "#!/bin/sh -e\nlabel=command\n" + script + "\n", { mode: 0o755 });
+    vi.stubEnv("PATH", outside + ":" + process.env.PATH);
+    app.config.security.protectedCommands = [{ name: "sample-check", state: [], loginEnv: [] }];
+    const spaceId = personalSpaceId(userId);
+    const runId = (await createRun(app, { userId, kind: "code", spaceId, title: "评审" })).id;
+    const input = { userId, runId, spaceId, cwd, actor: { role: "reviewer" as const }, reviewCheck: true, profile: { ...base, ownAccount: account },
+      worktreeAccess: "read" as const, worktrees: [{ space: "example", path: cwd, base: "base", branch: "topic" }] };
+    const before = await prepareRun(app, input);
+    try { expect(before.workspace?.rw).not.toContain(cache); }
+    finally { await revokeToolToken(before.token); }
+    for (const path of [cwd, nested, report]) await addGrant(app, host, { scopeKind: "user", scopeId: userId, access: "rw", path, home: account.home });
+    await addGrant(app, host, { scopeKind: "user", scopeId: userId, access: "ro", path: reference, home: account.home });
+    const prep = await prepareRun(app, input);
+    try {
+      const p = await launchRun(prep.profile, { ...prep, app, runId }, sandbox =>
+        launch("/bin/sh", ["-ec", "label=agent; " + script + '; sample-check "$1"', "sh", report], { cwd, sandbox, workspace: prep.workspace, env: prep.mcp.env }));
+      let stderr = "";
+      p.stderr.on("data", chunk => stderr += chunk);
+      expect((await once(p, "close"))[0], stderr).toBe(0);
+      for (const dir of [cwd, nested, reference]) expect(existsSync(join(dir, "changed"))).toBe(false);
+      for (const file of [report, join(cache, "log")]) expect(readFileSync(file, "utf8")).toBe("agent\ncommand\n");
+      expect((await listGrants(app)).map(g => g.hits)).toEqual([1, 1, 1, 1]);
+    } finally { await revokeToolToken(prep.token); }
   });
 });
 
