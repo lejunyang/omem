@@ -7,7 +7,7 @@ import { one } from "../../../core/db.ts";
 import { chatCopies } from "../intake/chat-copies.ts";
 import { readingPaceSchema, setReadingPace } from "../intake/reading-pace.ts";
 import { retimeIngest } from "../jobs/ingest.ts";
-import { beneficiaryFor } from "../../../kernel/identity/run-subjects.ts";
+import { beneficiaryFor, readersFor } from "../../../kernel/identity/run-subjects.ts";
 import { OWNER } from "../../../core/users.ts";
 import { truncate, HttpError } from "../../../core/util.ts";
 import { resolveSource } from "./resolve.ts";
@@ -17,7 +17,7 @@ import {
   applyAttentionRulesToExisting, saveAttentionRule,
 } from "../intake/attention.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
-import { type TreeFilter, treeChildren, nodePath, catalog } from "../catalog.ts";
+import { type TreeFilter, treeChildren, nodePath, catalog, chainOf } from "../catalog.ts";
 import { inScope, space, writeSpace } from "../../../kernel/tools/scope.ts";
 import { addRunEvent } from "../../../kernel/agent/run/runs.ts";
 import { executionSchema } from "../../../kernel/agent/execution.ts";
@@ -33,8 +33,8 @@ export function registerSourceOutlineTool() {
     schema: z.object({ source: z.string(), space: z.string().optional() }),
     handler: async (ctx, a) => {
       const id = await resolveSource(ctx, a.source, a.space);
+      await requireReadable(ctx.app, readersFor(ctx), id);
       const s = await getSource(ctx.app, id);
-      await requireReadable(ctx.app, ctx.userId, id);
       const o = await sourceOutline(ctx.app, id);
       const lines = [`材料 ${s.id} · ${s.uri}`];
       if (o.symbols.length) lines.push(...o.symbols.map((y) => `- ${y.kind} ${y.qname}  L${y.line_start}-${y.line_end}${y.exported ? " (export)" : ""}  ${truncate(y.signature, 120)}`));
@@ -57,23 +57,43 @@ export async function catalogListing(ctx: ToolContext, spaceId: string, under: s
     for (const r of (await catalog(ctx.app, spaceId)).rows.values()) if (closedClassOf("sources", r)) hidden.add(r.id);
     f = { ...given, hiddenSources: hidden };
   }
+  // A readable child can keep a hidden parent in the tree. The parent's key or title may itself
+  // identify the source, e.g. “from:<id>” for a document reached through a link in another one.
+  const hiddenNodes = new Set<string>(), hiddenNames = new Set<string>();
+  if (f.hiddenSources?.size && readersFor(ctx).length > 1) {
+    const cat = await catalog(ctx.app, spaceId);
+    for (const id of f.hiddenSources) {
+      hiddenNodes.add(`from:${id}`);
+      for (const key of chainOf(cat, id)) {
+        const node = cat.nodes.get(key);
+        if (node?.sourceId === id) hiddenNodes.add(key);
+        if (node?.unnamed || node?.kind === "chat") hiddenNames.add(key);
+      }
+    }
+  }
+  const title = (node: { key: string; title: string }) => hiddenNames.has(node.key) ? node.key : node.title;
   const out: string[] = [];
-  let total = 0;
+  let head = `${spaceId} 顶层目录`;
   const walk = async (key: string, level: number) => {
     const r = await treeChildren(ctx.app, spaceId, key, f);
-    if (level === 0 && key && !r.path.length) throw new HttpError(404, `目录里没有节点 ${key}（不带 under 先看顶层）`);
+    if (key && key === under) {
+      if (!r.path.length || hiddenNodes.has(key)) throw new HttpError(404, `目录里没有节点 ${key}（不带 under 先看顶层）`);
+      head = `${spaceId} / ${r.path.filter(n => !hiddenNodes.has(n.key)).map(title).join(" / ")}`;
+    }
     for (const n of r.nodes) {
       if (out.length >= limit) return;
-      total++;
+      if (hiddenNodes.has(n.key)) {
+        if (n.hasChildren) await walk(n.key, level);
+        continue;
+      }
       const lv = Object.entries(n.levels).filter(([k, v]) => v && k !== "normal").map(([k, v]) => `${LEVEL_LABELS[k as Level]} ${v}`).join("，");
       const set = n.level ? `〔${LEVEL_LABELS[n.level.level]}${n.level.by === "owner" ? "，本人定" : n.level.inherited ? "，随上级" : ""}${n.level.status === "rejected" ? "，本人否定过" : ""}〕` : "";
       const what = n.sourceId ? `材料 ${n.sourceId}${n.sourceKind ? ` ${n.sourceKind}` : ""}` : `${n.count} 份${lv ? `（${lv}）` : ""}`;
-      out.push(`${"  ".repeat(level)}- ${n.key}「${n.title}」${what}${n.sourceId && n.hasChildren ? `，下面 ${n.count - 1} 份` : ""}${n.notes ? `，标注 ${n.notes}` : ""}${n.uncaptured ? "（未采集）" : ""}${set}`);
+      out.push(`${"  ".repeat(level)}- ${n.key}「${title(n)}」${what}${n.sourceId && n.hasChildren ? `，下面 ${n.count - 1} 份` : ""}${n.notes ? `，标注 ${n.notes}` : ""}${n.uncaptured ? "（未采集）" : ""}${set}`);
       if (n.hasChildren && level + 1 < depth) await walk(n.key, level + 1);
     }
   };
   await walk(under, 0);
-  const head = under ? `${spaceId} / ${nodePath(await catalog(ctx.app, spaceId), under)}` : `${spaceId} 顶层目录`;
   return `${head}${out.length >= limit ? `（只列出前 ${limit} 个节点，用 under 往下看）` : ""}
 ${out.join("\n") || "（没有）"}`;
 }
