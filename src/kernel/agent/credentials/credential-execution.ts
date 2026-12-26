@@ -91,6 +91,13 @@ export async function prepareUnknownRetry(ctx: ToolContext & { runId: string }, 
   return true;
 }
 
+const UNVERIFIED = "未核实兜底账号对本次查询的读取权限，保留原始报错。";
+async function verifiedFallback(ctx: Caller, { method, command }: Entry, args: string[], holder: string, resource: string, eligible: () => Promise<boolean>) {
+  if (!await eligible()) return false;
+  const permission = await checkAccess(ctx.app, ctx.userId, ctx.runId, method, holder, holder, resource, { name: command.name, args: [...args] });
+  return permission?.allowed === true && permission.verifiedRead === true && await eligible();
+}
+
 async function unknownOwnerRun(ctx: Caller, entry: Entry, args: string[], display: string, own: UnknownFailure, live: () => boolean | Promise<boolean>, runSignal: AbortSignal) {
   const { app, runId, userId: requester } = ctx, { method, command } = entry;
   const holder = await fallbackHolder(ctx, entry, live);
@@ -107,12 +114,8 @@ async function unknownOwnerRun(ctx: Caller, entry: Entry, args: string[], displa
   if (state.tried.has(key) || state.tried.size >= UNKNOWN_FALLBACK_LIMIT) return { execution: own.execution, original: true };
   state.tried.add(key);
   // An unknown exit must not bypass the resource check a recognized refusal would need.
-  if (resource && method.precheck) {
-    if (!await eligible()) return { execution: own.execution, original: true };
-    const permission = await checkAccess(app, requester, runId, method, holder, holder, resource, { name: command.name, args: [...args] });
-    if (permission?.allowed !== true || permission.verifiedRead !== true || !await eligible())
-      return { execution: own.execution, original: true, notice: "未核实兜底账号对本次查询的读取权限，保留原始报错。" };
-  }
+  if (resource && method.precheck && !await verifiedFallback(ctx, entry, args, holder, resource, eligible))
+    return { execution: own.execution, original: true, notice: UNVERIFIED };
   const denied = original.reason === "denied";
   const why = denied ? "没有这个资源的权限" : "这条失败了，原因没认出来";
   const text = `${await userName(app, requester)}自己的登录${why}，这次用${await nameForOthers(app, holder)}的${method.name}运行 ${display}。`;
@@ -200,6 +203,10 @@ async function fallbackExecution(ctx: Caller, entry: Entry, args: string[], disp
   const resource = await lendResource(ctx, entry, args);
   if (resource && reason === "denied" && !said)
     return lendExecution(ctx, entry, args, resource, display, live, runSignal, { denied: true, last, applyUrl });
+  // A shared owner fallback cannot select other holders. Keep a known denial in
+  // force even if the plugin only has the legacy read-only hook or no precheck.
+  const fallbackResource = !said && reason === "denied" && !ctx.operation?.dynamic ? commandResource(command, args) : undefined;
+  const scope = resource ?? fallbackResource;
   const owner = await fallbackHolder(ctx, entry, eligible, said);
   const ownerReady = async () => !!owner && await ownerEligible(ctx, entry, eligible, said);
   if (ctx.operation?.dynamic && owner && await ownerReady()) {
@@ -208,7 +215,7 @@ async function fallbackExecution(ctx: Caller, entry: Entry, args: string[], disp
     if (!proof.allowed) return last ? { execution: last, notice: proof.message } : { decision: "deny" as const, message: proof.message };
     if (proof.once) ctx = { ...ctx, exactHolderApproval: owner };
   }
-  const ready = async () => await ownerReady() && (!ctx.operation?.dynamic && said || !resource || (await knownAccess(app, kind, resource, OWNER, ctx.operation?.dynamic))?.allowed !== 0);
+  const ready = async () => await ownerReady() && (!ctx.operation?.dynamic && said || !scope || (await knownAccess(app, kind, scope, OWNER, ctx.operation?.dynamic))?.allowed !== 0);
   const usable = await ready();
   if (said) {
     if (!usable || !await eligible()) return { execution: last, notice: `${await nameForOthers(app, OWNER)}说了这一轮用他的${method.name}，但他的登录在这里用不了。` };
@@ -230,8 +237,10 @@ async function fallbackExecution(ctx: Caller, entry: Entry, args: string[], disp
     return loan && (loan.execution || loan.decision || loan.notice) ? loan
       : { execution: last, notice: `${lacks}${asked ? "，" + asked : ""}。` };
   }
+  if (fallbackResource && method.precheck && (!owner || runSignal.aborted || !await verifiedFallback(ctx, entry, args, owner, fallbackResource, ready)))
+    return { execution: last, notice: UNVERIFIED };
   const text = `${lacks}；这次用${await nameForOthers(app, OWNER)}的${method.name}运行 ${display}。`;
-  return ownerRun(ctx, entry, args, display, ready, runSignal, isolated || !!resource || !!ctx.operation?.dynamic, last, reason, "发起人的登录查不到，用本人的登录兜底", text,
+  return ownerRun(ctx, entry, args, display, ready, runSignal, isolated || !!scope || !!ctx.operation?.dynamic, last, reason, "发起人的登录查不到，用本人的登录兜底", text,
     { invite, applyUrl, ...(resource && { loan: { resource, live, eligible } }) });
 }
 
