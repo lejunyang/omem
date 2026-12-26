@@ -88,7 +88,8 @@ describe("还给原来的人", () => {
     expect((await call("GET", `/api/sources/${old}`)).status).toBe(404);
     expect([...(await catalog(app, "personal-lin")).nodes.values()].filter((n) => n.sourceId === old || n.sourceId === live).map((n) => n.title).sort()).toEqual(["2026-12", "最近"]);
     expect(await sourceRoute(app, old)).toMatchObject({ mode: "manual", pending: 0, origin_space: "personal-lin" });
-    expect(await all(app.db, "select actor, detail from audit_events where action = 'source.give_back' and target = ?", `src:${old}`)).toEqual([{ actor: "owner", detail: JSON.stringify({ title: "项目 A 群", from: "personal", to: "personal-lin" }) }]);
+    const events = await all<{ actor: string; detail: string }>(app.db, "select actor, detail from audit_events where action = 'source.give_back' and target = ?", `src:${old}`);
+    expect(events.map(e => ({ ...e, detail: JSON.parse(e.detail) }))).toEqual([{ actor: "owner", detail: { title: "项目 A 群", from: "personal", to: "personal-lin" } }]);
   });
 
   it("两边都有的那一条：从哪份点进去都在，每条消息指着的位置读得到", async () => {

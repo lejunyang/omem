@@ -6,7 +6,7 @@ import { ensurePersonalSpace } from "../../../src/core/spaces.ts";
 import { importText } from "../../../src/context/sources/import.ts";
 import { purgeSource } from "../../../src/context/sources/store.ts";
 import { openHome } from "../../helpers.ts";
-import { postgresPlan, sqlitePlan, usesIndex } from "../../db-backends.ts";
+import { queryPlan, sqlitePlan } from "../../db-backends.ts";
 import { run, one } from "../../../src/core/db.ts";
 
 it("purging a source uses indexed lookups and preserves other sources", { timeout: 120_000 }, async () => {
@@ -24,8 +24,7 @@ it("purging a source uses indexed lookups and preserves other sources", { timeou
         expect(plan.some((detail) => detail.includes(`SCAN ${table}`))).toBe(false);
       } else {
         // EXPLAIN of the delete's lookup: the same condition as a read.
-        const index = `${table}_source`, pg = (await postgresPlan(app.db, `select 1 from ${table} where source_id=?`, [removed.id], [index]))!;
-        expect(usesIndex(pg, index), pg).toBe(true);
+        await queryPlan(app.db, `select 1 from ${table} where source_id=?`, [removed.id], [`${table}_source`]);
       }
     }
     expect((await one(app.db, "select count(*) as n from symbols where source_id=?", kept.id))?.n).toBeGreaterThan(0);

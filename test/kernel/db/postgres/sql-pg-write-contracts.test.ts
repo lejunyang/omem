@@ -10,7 +10,7 @@ import { translate, type TableShape } from "../../../../src/kernel/db/sql-dialec
 
 // Write contracts one and two, and REPLACE, checked as "SQLite and PostgreSQL give the same answer".
 const tools = findPostgres(), installation = process.env.OMEM_SQL_DRIVER_DIR;
-const reason = !tools ? "PATH 没找到 initdb/pg_ctl/psql" : process.platform === "win32" ? "临时实例使用 Unix socket，Windows 跳过" : process.getuid?.() === 0 ? "initdb 不能以 root 运行" : !installation || !inspectDriver(installation).ready ? "临时驱动未安装；先在临时目录安装并设置 OMEM_SQL_DRIVER_DIR" : undefined;
+const reason = !tools ? "PATH 没找到 initdb/pg_ctl/psql" : process.getuid?.() === 0 ? "initdb 不能以 root 运行" : !installation || !inspectDriver(installation).ready ? "临时驱动未安装；先在临时目录安装并设置 OMEM_SQL_DRIVER_DIR" : undefined;
 if (reason) console.log(`跳过 PostgreSQL 写契约测试：${reason}`);
 
 const shape = (name: string, columns: string[], extra: Partial<TableShape> = {}): TableShape => ({ name, columns, primaryKey: [], uniqueKeys: [], rowid: "rowid", ...extra });
@@ -50,8 +50,7 @@ create trigger wc_guarded_del after delete on wc_guarded for each row execute fu
 
 /** The connection of the temporary instance: its socket directory, or host and port where the helper listens on TCP. */
 function connection(pg: PgInstance) {
-  const tcp = pg as PgInstance & { host?: string; port?: number };
-  return { host: tcp.host ?? pg.dir, ...(tcp.port ? { port: tcp.port } : {}), database: "postgres", user: "postgres", connectionTimeoutMillis: 3000 };
+  return { ...pg.connection, connectionTimeoutMillis: 3000 };
 }
 const log = async (db: Db) => (await all<{ what: string }>(db, "select what from wc_log order by rowid")).map(r => r.what);
 
@@ -159,10 +158,18 @@ describe.skipIf(!!reason)("PostgreSQL 写契约与 SQLite 一致", () => {
     await both(() => undefined);
     const other = pg.psql(`do $$ begin for i in 1..3000 loop insert into wc_items(label) values('other'); end loop; end $$;`, true);
     const explicit: number[] = [];
-    for (let n = 0; n < 150; n++) {
+    // max 看不到另一事务尚未提交的自动编号。只有显式写入撞号时才重新取一次。
+    const insert = async (n: number) => {
       const top = Number((await driver.get("select coalesce(max(id),0) as m from wc_items"))!.m);
       const id = top + (n % 3 === 0 ? 5000 : 3);
       await driver.run("insert into wc_items(id,label) values(?,'explicit')", id); explicit.push(id);
+    };
+    for (let n = 0; n < 150; n++) {
+      try { await insert(n); }
+      catch (e) {
+        if (!(e instanceof SqlDriverError && e.category === "unique")) throw e;
+        await insert(n);
+      }
     }
     await other;
     const rows = (await driver.all("select id from wc_items order by id")).map(r => Number(r.id));

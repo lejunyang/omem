@@ -136,7 +136,7 @@ const probes: Record<string, Probe> = {
     sql: "select id,json_extract(output,'$.pairing.double') double_info from runs indexed by runs_insights where created_at>=? and created_at<? and kind='ask'", params: ["2026-12-01", "2026-12-09"] },
   runs_continue_from: { from: "src/kernel/asks/ask-expiry.ts",
     sql: "select id from runs where id = ? or (kind = 'code' and json_extract(input, '$.continueFrom') = ?)", params: ["r1", "r1"], with: ["runs_pkey"] },
-  runs_restarted_pending: { from: "src/kernel/agent/session/session-cleanup.ts",
+  runs_restarted_pending: { whole: true, from: "src/kernel/agent/session/session-cleanup.ts",
     sql: `select id, json_extract(input,'$.restarted.sessionId') sid, json_extract(input,'$.restarted.ready') ready, status from runs
        where json_extract(input,'$.restarted.sessionId') is not null and json_extract(input,'$.restarted.used') is null`, params: [] },
   sources_page_url: { from: "src/context/search/browser/browser-context-query.ts",

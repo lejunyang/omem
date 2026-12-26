@@ -5,7 +5,7 @@ import { keptFacts } from "../../../context/items/tracking/signals/facts.ts";
 import { assessedIn, type Assessed } from "../../../context/items/tracking/signals/round.ts";
 import type { App } from "../../../core/app.ts";
 import { all, run, dbTurn } from "../../../core/db.ts";
-import { json, sha256 } from "../../../core/util.ts";
+import { json, sha256, stableJson } from "../../../core/util.ts";
 import { parseSignals } from "../../../kernel/modules/plugins/catalog/object-facts.ts";
 import { pluginObjectKind, type RegisteredObject } from "../../../kernel/modules/plugins/catalog/objects.ts";
 import type { PluginAssessFacts, PluginContext, PluginObjectFacts, PluginObjectState } from "../../../kernel/modules/plugins/types.ts";
@@ -45,7 +45,7 @@ async function ask(app: App, def: RegisteredObject, r: ObjectRow, reader: Reader
   if (!kept) return null;
   const { lastProgressAt, quietDays, ...rest } = kept, state = stateOf(r), workflow = workflowOf(r), objects = await attached(app, item.id, r.id);
   const same = { ...state, key: r.key, workflow, statusSince: r.changed_at }, day = dayOf(app, at);
-  const facts = sha256(JSON.stringify([same, objects, rest, lastProgressAt.slice(0, 10)]));
+  const facts = sha256(stableJson([same, objects, rest, lastProgressAt.slice(0, 10)]));
   if (old?.facts === facts && old.day === day) return old;
   try {
     const ctx: PluginContext = await contextFor(app, def, reader);

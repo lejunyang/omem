@@ -87,7 +87,11 @@ posixIt("登录可以在账号页问人：选一项、填秘密；答案只给�
   expect((await connectionSecrets(app, c.id))?.accessToken).toBe(TOKEN);
   const tables = await all<{ name: string }>(app.db, "select name from sqlite_master where type='table' and name not like 'sqlite_%'");
   // The vault keeps it encrypted, apart from the database: no table holds it in the clear.
-  expect((await seqMap(tables, async t => JSON.stringify(await all(app.db, `select * from "${t.name}"`)))).join("\n")).not.toContain(TOKEN);
+  expect((await seqMap(tables, async t => {
+    // 外部库还含有驱动自己的表，翻译器没有这些表的 * 列清单。
+    const columns = await all<{ name: string }>(app.db, `select name from pragma_table_info('${t.name}')`);
+    return JSON.stringify(await all(app.db, `select ${columns.map(c => `"${c.name}"`).join(",")} from "${t.name}"`));
+  })).join("\n")).not.toContain(TOKEN);
   expect(JSON.stringify(await myCredentials(app, "ann"))).not.toContain(TOKEN);
 });
 

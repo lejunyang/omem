@@ -278,7 +278,9 @@ describe("流程、事实和成批读", () => {
     def.workflow = async () => flow;
     await oldChecks(); await pollObjects(app);
     expect(batches.map((b) => [...b].sort())).toEqual([["a", "b", "c", "d"]]);
-    expect(await one<{ workflow: string; facts: string }>(app.db, "select workflow,facts from flow_objects where key='a'")).toEqual({ workflow: JSON.stringify(flow), facts: JSON.stringify(facts) });
+    const stored = await one<{ workflow: string; facts: string }>(app.db, "select workflow,facts from flow_objects where key='a'");
+    expect(JSON.parse(stored!.workflow)).toEqual(flow);
+    expect(JSON.parse(stored!.facts)).toEqual(facts);
     const errors = Object.fromEntries((await all<{ key: string; error: string | null }>(app.db, "select key,error from flow_objects")).map((r) => [r.key, r.error]));
     expect(errors).toEqual({ a: null, b: "没有权限", c: expect.stringContaining("facts"), d: "插件没有给出这一个的状态" });
   });
@@ -294,7 +296,7 @@ describe("流程、事实和成批读", () => {
     await oldChecks(); await pollObjects(app);
     expect((await itemObjects(app, i.id, "owner")).map((o) => o.title).sort()).toEqual(["成批 1", "成批 2"]);
     expect(await reads("batch")).toBe(2);
-    expect((await one<{ workflow: string }>(app.db, "select workflow from flow_objects where key='1'"))?.workflow).toBe(JSON.stringify(flow));
+    expect(JSON.parse((await one<{ workflow: string }>(app.db, "select workflow from flow_objects where key='1'"))!.workflow)).toEqual(flow);
   });
   it("隔离运行的插件也能给提醒：拿到单子和同一件事项上的事实；没声明 signals 的 assess 装不上", async () => {
     const code = (signals: string) => `export default function register(api) {
