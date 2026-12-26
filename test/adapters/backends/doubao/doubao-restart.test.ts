@@ -108,7 +108,8 @@ it.each(["conversation", "conversation/recheck", "conversation/revise"])("recove
     throw new Error("unexpected request " + url);
   });
   const override = slot === "conversation" ? undefined : "重新核对这份回复";
-  vi.useFakeTimers();
+  // 只快进重连等待。查库期间拨快系统时间会让云端凭据提前过期。
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
     const interrupted = threadTurn(await context(first), thread.id, await threadMessages(first, thread.id), "owner", override, slot).catch(e => e as Error);
     expect(await moving(interrupted)).toMatchObject({ message: expect.stringContaining("连接中断") });
