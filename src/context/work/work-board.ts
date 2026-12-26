@@ -31,7 +31,7 @@ async function attempt(app: App, workId: string, id: string, plan: TaskPlan, by:
     device: destination?.device ?? nodeId(app), ...(destination ? { mode: destination.mode, access: destination.access, deadline, key: runId } : {}) };
   if (destination?.mode === "remote")
     await run(app.db, "insert into board_peer_polls(run_id,task_id,device,seen_at,next_at,deadline) values(?,?,?,?,?,?)", runId,id,destination.device,queuedAt,queuedAt,deadline);
-  await run(app.db, "update agent_work_tasks set run_id=?, attempts=json_insert(attempts,'$[#]',json(?)), deadline_at=?, updated_at=? where id=?",
+  await run(app.db, "update agent_work_tasks set run_id=?, report='', attempts=json_insert(attempts,'$[#]',json(?)), deadline_at=?, updated_at=? where id=?",
     runId, JSON.stringify(entry), deadline, queuedAt, id);
 }
 
@@ -95,7 +95,8 @@ export async function readBoard(app: App, id: string, visible?: ReadonlySet<stri
   const tasks = await snapshot(app, id, false, visible);
   if (!tasks.length) throw new HttpError(404, "找不到任务板");
   const work = (await refreshWork(app, id))!;
-  const required = tasks.filter(t => t.required || t.verdict?.decision === "redo");
+  // A second attempt means the coordinator requested a redo or the sender requested a recheck.
+  const required = tasks.filter(t => t.required || t.attempts.length > 1);
   const status = required.some(t => ["pending","running","rejected"].includes(t.status)) ? "running"
     : required.some(t => t.status === "done" || t.status === "failed") ? "review" : "summarized";
   return { workId: id, title: work.title, askRunId: id, rootConversationId: work.rootConversationId, workConversationId: work.workConversationId, status, tasks };
@@ -103,7 +104,7 @@ export async function readBoard(app: App, id: string, visible?: ReadonlySet<stri
 
 // Called inside the same write transaction as settlement. Clearing notice consumes this wave once.
 async function coordinateIfReady(app: App, workId: string) {
-  if (await one(app.db, `select 1 from agent_work_tasks where work_id=? and (required=1 or json_extract(verdict,'$.decision')='redo') and status in ${active} limit 1`, workId)) return;
+  if (await one(app.db, `select 1 from agent_work_tasks where work_id=? and (required=1 or json_extract(attempts,'$[1].runId') is not null) and status in ${active} limit 1`, workId)) return;
   if (!(await run(app.db, "update agent_work_tasks set notice=0 where work_id=? and notice=1", workId)).changes) return;
   const tasks = await snapshot(app, workId, true);
   const work = (await refreshWork(app, workId))!;
@@ -222,8 +223,8 @@ export async function maintainBoards(app: App, restart = false) {
       const report = timeout ? "超时" : ended ? t.error || t.answer || "已结束" : "服务重启";
       if (!ended && t.state) await stopBoardRun(app, t, { error: report, interrupted: restart && t.state === "running" });
       await finishAttempt(app, t, ended && !timeout ? t.state! : "failed", report, t.ended ?? now());
-      // The worker may have finished just before a restart, before settleBoardRun applied the supplement.
-      if (ended && t.state !== "cancelled" && await supersededWorkReports(app, [t.run_id]))
+      // A restart may have interrupted the worker or its settlement. Recheck marked reports before review.
+      if (t.state && t.state !== "cancelled" && await supersededWorkReports(app, [t.run_id]))
         await queueSettledBoardSupplement(app, await getRun(app, t.run_id));
       boards.add(t.work_id);
     }

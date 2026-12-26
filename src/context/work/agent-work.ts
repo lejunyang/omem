@@ -306,6 +306,7 @@ export async function queueSettledWorkSupplement(app: App, worker: Run) {
     if (!w || !scope) return;
     try {
       const id = await queueAgentRound(app, w, { agent: String(worker.input.spec ?? "assistant"), task: workSupplementTask(worker, additions),
+        denyTools: worker.input.denyTools as string[] | undefined,
         assistantScope: scope, execution: worker.input.execution as Execution | undefined, queuedBy: additions.at(-1)!.coordinatorId, spaceId: worker.spaceId ?? undefined });
       await consumeWorkSupplements(app, worker, additions);
       return id;
