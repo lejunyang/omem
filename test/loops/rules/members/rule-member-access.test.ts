@@ -3,13 +3,16 @@ import { addAskSink } from "../../../../src/kernel/asks/asks.ts";
 import { testApp } from "../../../helpers.ts";
 import { run } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
-import { addMember, createApiToken, createUser, personalSpaceId } from "../../../../src/core/users.ts";
+import { addMember, createApiToken, createUser, personalSpaceId, removeMember } from "../../../../src/core/users.ts";
 import { getRule, saveRule } from "../../../../src/loops/rules/store.ts";
 import { saveRuleWithConfirmation } from "../../../../src/loops/rules/confirmation.ts";
 import { ruleAccess } from "../../../../src/loops/rules/members/access.ts";
 import { ruleScope } from "../../../../src/loops/rules/visibility.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
 import { callTool } from "../../../../src/agents/tools.ts";
+import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
+import { createThread } from "../../../../src/kernel/agent/session/threads.ts";
+import { assignRun, releaseAssignment } from "../../../../src/kernel/identity/run-subjects.ts";
 import { can } from "../../../../src/kernel/identity/permissions.ts";
 import { scheduleWake, pendingWakes, cancelWake } from "../../../../src/loops/supervise/wakes.ts";
 
@@ -78,6 +81,69 @@ describe("空间规则和成员自己的规则", () => {
       expect(wakes.statusCode).toBe(200); expect(wakes.json()).toEqual([]);
     } finally { await server.close(); }
   });
+  it("为成员列规则按双方权限给摘要和编辑标记，只借登录仍按发起人看", async () => {
+    const app = await fixture();
+    await grant(app, "tom", "rules.space.view", "a");
+    await grant(app, "jane", "rules.space.edit", "a");
+    const thread = await createThread(app, { channel: "web", spaceId: "a", userId: "owner" });
+    const input = { ...notice, enabled: false, spaceId: "a", conditions: { ...notice.conditions, value: "仅编辑者可读的条件" },
+      actions: [{ type: "notify" as const, urgent: true }] };
+    const shared = await saveRule(app, input, "user", "owner");
+    const bound = await saveRule(app, { ...input, name: "指定会话", conversationId: thread.id }, "user", "owner");
+    const global = await saveRule(app, { ...input, name: "全局提醒", spaceId: undefined }, "user", "owner");
+    const other = await saveRule(app, { ...input, name: "另一个空间", spaceId: "b" }, "user", "owner");
+    const own = personalSpaceId("tom");
+    const personal = await saveRule(app, { ...input, name: "个人空间提醒", spaceId: own }, "user", "owner");
+    const { id } = await createRun(app, { kind: "agent", userId: "owner", spaceId: "a", title: "查规则", input: { rule: { id: global.id } } });
+    const ctx = { app, runId: id, actor: "agent" as const, userId: "owner", spaceId: "a", spaces: ["a", "b", own], tools: new Set(["list_rules"]) };
+    const list = () => callTool(ctx, "list_rules", { space: "all" });
+    try {
+      const original = await list();
+      expect(original.text).toContain(global.id);
+      expect(original.text).toContain(other.id);
+      expect(original.text).toContain(input.conditions.value);
+      expect(original.text).toContain(personal.id);
+      await assignRun(app, id, "tom");
+      expect(await list()).toEqual(original);
+
+      await assignRun(app, id, "tom", true);
+      const read = await list();
+      expect(read.isError, read.text).toBe(false);
+      expect(read.text).not.toContain(global.id);
+      expect(read.text).not.toContain(other.id);
+      expect(read.text).not.toContain(input.conditions.value);
+      expect(read.text).not.toContain(thread.id);
+      expect(JSON.parse(read.text)).toEqual(expect.arrayContaining([shared, bound].map(r => expect.objectContaining({ id: r.id, canEdit: false, actions: [{ type: "notify" }] }))));
+      const pending = callTool(ctx, "omem_call", { tool: "list_rules", args: {} });
+      releaseAssignment(id);
+      expect(await pending).toEqual(read);
+      expect(await list()).toEqual(original);
+
+      // 成员可以看全局规则和自己的空间，发起人不能看这个个人空间。
+      await grant(app, "tom", "rules.view");
+      app.config.members.ownerSeesPersonal = false;
+      await assignRun(app, id, "tom", true);
+      const both = await list();
+      expect(both.text).toContain(global.id);
+      expect(both.text).not.toContain(personal.id);
+      expect(both.text).not.toContain(input.conditions.value);
+
+      await assignRun(app, id, "jane", true);
+      const edit = await callTool(ctx, "list_rules", { space: "a" });
+      expect(edit.isError, edit.text).toBe(false);
+      expect(JSON.parse(edit.text)).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: shared.id, canEdit: true, conditions: input.conditions }),
+        expect.objectContaining({ id: bound.id, canEdit: false }),
+      ]));
+      expect(edit.text).not.toContain(thread.id);
+      expect((await callTool(ctx, "list_rules", { space: "b" })).isError).toBe(true);
+      await removeMember(app, "a", "jane");
+      expect(await list()).toMatchObject({ isError: true, deniedCapability: "rules.view" });
+    } finally {
+      releaseAssignment(id);
+    }
+  });
+
   it("只能列出或取消自己的待唤醒", async () => {
     const app=await fixture();
     const w=await scheduleWake(app,{note:"只给我",at:new Date(Date.now()+60_000).toISOString(),target:{},setBy:{userId:"tom",runId:null,agent:"assist"}});
