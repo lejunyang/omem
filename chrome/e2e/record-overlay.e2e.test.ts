@@ -33,4 +33,5 @@ test("录制时页面上的控制条：计时在走，不进步骤截图，点�
 
   expect(result.hiddenWhenOff).toEqual({ bar: true, frame: true });
   expect(result.barWhenTurnedOn).toBe(true);
+  expect(result.capturesAfterStop).toBe(0);
 });

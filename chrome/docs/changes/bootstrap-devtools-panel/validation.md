@@ -1,5 +1,11 @@
 # 验证记录
 
+## 2026-12-27 停录时取消未执行的截图和换页记录
+
+- `recording-service.test.ts` 用假时钟检查两次点击等截图配额时停录，以及点击、换页后立刻停止又接着录。已排队的截图和换页不再执行。截图失败时后台也会通知页面恢复浮层。
+- `record-overlay.e2e.test.ts` 在无头 Chromium 里等页面藏好浮层，暂缓回执。停录后才让后台收到回执，确认没有调用 `captureVisibleTab`。同一用例还核对正常录制的截图不含控制条和红框。
+- `pnpm --filter omem-chrome run check` 通过类型检查、124 个文件的 955 项单测和构建。录制、浮层两份浏览器测试共 3 项通过，浮层测试驱动另过 TypeScript 检查。
+
 ## 2026-12-27 接着录时只合并本段请求
 
 - `recording-network.test.ts` 覆盖停录后迟到的 webRequest、DevTools HAR 和页面钩子记录，以及前后两段相隔不到三秒、请求地址相同的情况。接着录的第一毫秒发起的请求也应保留。
