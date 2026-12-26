@@ -28,7 +28,8 @@ function selection(event: Record<string, unknown>, runKind: string): Selection |
   // Older releases only printed these status notes. Never infer the actual subtask,
   // a successful launch, or a backend from them. Never print a path or a raw kind.
   const t = event.text;
-  if (event.type !== "status" || typeof t !== "string") return;
+  // The query already selected status events. Older judges omit the redundant type in data.
+  if ((event.type !== undefined && event.type !== "status") || typeof t !== "string") return;
   const prior = { kind: kindOf(runKind), backend: "legacy", access: "unknown" };
   if (/^HOME (?:里写的东西本轮结束即丢。|的修改保存在本身份层。|只读：)/.test(t) && t.includes("在 omem 沙箱里。可写："))
     return { ...prior, scope: "own" };

@@ -231,7 +231,8 @@ it.skipIf(process.platform === "win32")("checks required state directories and o
 it("judges a delegation's review checks and lead as reviews for the sandbox filter, and gives them full access inside", () => {
   expect(sandboxKind({ scene: { kind: "code" } })).toBe("code");
   expect(sandboxKind({ scene: { kind: "code" }, reviewCheck: true })).toBe("review");
-  expect(sandboxKind({ scene: { kind: "code" }, reviewLead: true })).toBe("review");
+  expect(sandboxKind({ runKind: "code", scene: { kind: "code" }, reviewLead: true })).toBe("review");
+  expect(sandboxKind({ runKind: "pair-second", scene: { kind: "ask" } })).toBe("pair-second");
   expect(sandboxKind({})).toBeUndefined();
   // In the owner's sandbox a read-only review runs on the backend's full access (no approvals of its own to wait on), still not writable over ACP.
   expect(runAccess("sandboxed", { owner: true, box: { readOnly: true }, allowWrites: false })).toMatchObject({ fullAccess: true, acpWritable: false });
