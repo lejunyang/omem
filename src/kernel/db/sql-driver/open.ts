@@ -17,7 +17,7 @@ export class DatabaseStartError extends Error {
 /**
  * A facade for the data directory's PostgreSQL database, without opening a connection yet. `readOnly`:
  * every transaction starts read-only (a startup setting, so a reconnect keeps it); a step that must take
- * a row lock opens its own `set transaction read write` (see readWrite).
+ * a row lock opens its own `set transaction read write` (context/search/read-worker.ts).
  */
 export function postgresDriver(home: string, config: Pick<Config, "database">, opts: { readOnly?: boolean } = {}): PostgresDriver {
   const dir = driverDirectory(home), check = inspectDriver(dir);
@@ -30,21 +30,13 @@ export function postgresDriver(home: string, config: Pick<Config, "database">, o
 }
 
 /**
- * Run `fn` in a transaction that may write, on a connection opened read-only. PostgreSQL refuses row
- * locks (`select … for share`) and DDL in a read-only transaction; `set transaction` must come first.
- */
-export function readWrite<T>(driver: PostgresDriver, fn: () => T): T {
-  return driver.tx(() => { driver.native("set transaction read write"); return fn(); }, { mode: "deferred" });
-}
-
-/**
  * Open the selected PostgreSQL database for the service or one of its worker processes: connect once,
  * and check the structure version. Nothing is created or changed here.
  */
 export function openPostgresDb(home: string, config: Pick<Config, "database">, opts: { readOnly?: boolean } = {}): Db {
   return openPostgres(home, config, opts).db;
 }
-/** openPostgresDb, keeping the driver for native statements (readWrite, statement_timeout). */
+/** openPostgresDb, keeping the driver for native statements (`set transaction`, statement_timeout). */
 export function openPostgres(home: string, config: Pick<Config, "database">, opts: { readOnly?: boolean } = {}): { db: Db; driver: PostgresDriver } {
   const driver = postgresDriver(home, config, opts);
   try {
