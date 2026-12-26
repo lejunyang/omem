@@ -35,7 +35,7 @@ const said = (c: Check) => (c.rule ? ruled(c) : [`${c.says}${c.hits ? ` ${c.hits
 const { info, sayApplies } = useMyMaterial();
 const busy = ref(false);
 // 没开飞书时没有规则，设置还没读回来时也先不给按钮。
-const ruleOf = (c: Check) => info.value?.rules.find((r) => r.id === c.rule);
+const ruleOf = (c: Check) => info.value && [...info.value.rules, ...info.value.everyone].find((r) => r.id === c.rule);
 /** 能当场定的：规则还在，模型没判出来，或判的结果他不同意。 */
 const mayTell = (c: Check) => c.own === undefined && !!ruleOf(c);
 const drops = (c: Check) => ruleOf(c)!.collect === "skip";

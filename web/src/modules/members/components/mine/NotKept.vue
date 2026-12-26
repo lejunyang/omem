@@ -67,10 +67,11 @@ async function keep(r: NotKept, collect: Collect) {
         </div>
         <div class="acts">
           <span v-if="said[keyOf(r)]" class="badge ok">{{ said[keyOf(r)] }}</span>
-          <template v-else-if="judgedText(r) && ruleOf(r)">
+          <template v-else-if="judgedText(r) && (ruleOf(r) || everyoneRule(r))">
             <button type="button" class="btn sm" :disabled="busy" @click="say(r, false)">{{ r.waits ? "采集" : "判错了" }}</button>
             <button v-if="r.waits" type="button" class="btn sm" :disabled="busy" @click="say(r, true)">不采集</button>
-            <button type="button" class="btn ghost sm" @click="editing = draftOf(ruleOf(r)!)">改这条规则</button>
+            <button v-if="ruleOf(r)" type="button" class="btn ghost sm" @click="editing = draftOf(ruleOf(r)!)">改这条规则</button>
+            <router-link v-else-if="info!.reads.host" class="btn ghost sm" to="/settings?card=capture-rules">改这条规则</router-link>
           </template>
           <span v-else-if="kept(r)" class="badge ok">已改成{{ collectLabel(kept(r)!.collect!) }}</span>
           <template v-else>

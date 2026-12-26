@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { captureConditions, tryCondition, type CaptureCondition } from "../../../../../src/kernel/identity/capture/rules.ts";
 import {
-  because, conditionProblem, conditionRows, conditionText, draftCondition, draftName, draftOf, draftProblem, draftSentence, followOption, judgedText, moved, newDraft, newRow, onlyFiles, rowsCondition, rowText, timeRange, whoReads,
+  because, conditionProblem, conditionRows, conditionText, draftCondition, draftName, draftOf, draftProblem, draftSentence, followOption, judgedText, lookAt, moved, newDraft, newRow, onlyFiles, rowsCondition, rowText, timeRange, whoReads,
   type Condition, type Rule,
 } from "../../../../../web/src/modules/members/lib/my-material.ts";
 
@@ -106,6 +106,12 @@ it("一句话说明：来回不走样，一条规则只能写一句；套了几�
   expect(conditionText(both, "", names)).toBe("和同事的单聊，并且不是“聊工作的”");
   expect(conditionProblem(newDraft({ rows: [newRow("about")] }))).toContain("还没写完");
   expect(conditionProblem({ ...draft, rows: [...draft.rows!, { ...newRow("about"), text: "另一句" }] })).toContain("最多写一句");
+  // 全局的一句话只看文档、日程和妙记：选它时补上类型，去掉类型就不让存。
+  const all = lookAt(newDraft({ everyone: true, collect: "skip", rows: [newRow("muted"), newRow("name")] }), 1, { ...newRow("about"), text: "讲薪酬的" });
+  expect([all.rows!.map(r => r.field), all.rows![0].ids, draftProblem(all)]).toEqual([["kind", "muted", "about"], ["doc", "event", "meeting"], ""]);
+  expect(draftProblem({ ...all, rows: all.rows!.slice(1) })).toContain("只看文档、日程和妙记");
+  expect(draftProblem({ ...all, mode: "any" })).toContain("都满足才算");
+  expect(lookAt(newDraft(), 0, newRow("about")).rows!.map(r => r.field)).toEqual(["about"]);
   expect(draftSentence(draftOf({ id: "cr_1", name: "招聘", conditions: { any: [{ all: [about] }] }, collect: "skip", scope: null, enabled: true, says: "" }))).toBe("聊到招聘、薪资的");
   expect([judgedText({}), judgedText({ sure: 0.934 }), judgedText({ sure: 0.55, waits: "doubt" }), judgedText({ waits: "model" })]).toEqual(["", "模型判的，把握 93%", "模型没把握（55%），先没采集", expect.stringContaining("没有响应")]);
 });

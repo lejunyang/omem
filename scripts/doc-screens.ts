@@ -78,6 +78,7 @@ import { getSource, upsertSource } from "../src/context/sources/store.ts";
 import { addSourceNote, setAttention, setNodeLevel } from "../src/context/sources/intake/attention.ts";
 import { recordWikiNodes } from "../src/adapters/channels/lark/docs/lark-wiki.ts";
 import { writePage } from "../src/context/wiki/store.ts";
+import { changeShelf } from "../src/context/wiki/pages/shelved.ts";
 import { seedUiDesign, seedUiDesignShots } from "./doc-screens-uidesign.ts";
 import { type EraseDemo, seedErasures } from "./doc-screens-erase.ts";
 import { seedPairRewrite } from "./doc-screens-rewrite.ts";
@@ -309,6 +310,11 @@ await writePage(app, "shop", "overview", { meta: { title: "项目概览", summar
 await writePage(app, "shop", "refund/index", { meta: { title: "退款改造", summary: "规则、上线和排查案例", kind: "index" }, body: "退款改造的规则在 [[refund/amount]]，上线步骤在 [[refund/release]]，历史问题按 [[refund/cases/partial-shipment-over-refund|案例]] 查。\n" }, { actor: "wiki-writer" });
 await writePage(app, "shop", "refund/cases/partial-shipment-over-refund", { meta: { title: "部分发货多退了钱", summary: "旧算法按整单金额退款，部分发货的订单会多退", kind: "case", asks: ["用户只收到一件却退了全款", "部分发货多退款怎么排查"] }, body: "现象：部分发货的订单退款金额大于已发货金额。原因见 [[refund/amount]]（[群聊](src:" + chat + "#L1-L1)）。\n" }, { actor: "wiki-writer" });
 await writePage(app, "shop", "refund/cases/coupon-negative", { meta: { title: "满减分摊出现负数", summary: "尾差处理不当会让某一行分摊成负数", kind: "case" }, body: "满减分摊时最后一行承担尾差，优惠大于实付时会出现负数（[群聊](src:" + chat + "#L6-L6)）。\n" }, { actor: "wiki-writer" });
+// 收起的三页：两页没人用过，一页并进了别的页。
+for (const [slug, title, body] of [["refund/weekly-1102", "退款改造周报（11 月第一周）", "本周完成金额分摊的联调。"], ["refund/old-flow", "旧退款流程", "人工审批后由财务打款。"], ["ops/sale-notes", "大促值班记录", "大促当天的值班安排和问题记录。"]])
+  await writePage(app, "shop", slug, { meta: { title, kind: "guide" }, body }, { actor: "user" });
+await changeShelf(app, "owner", "shop", { slugs: ["refund/weekly-1102", "ops/sale-notes"], why: "写好以后没人用过" });
+await changeShelf(app, "owner", "shop", { slugs: ["refund/old-flow"], why: "已并进“退款改造”" });
 await writePage(app, "shop", "ops/coupon-stacking", { meta: { title: "优惠券叠加限制", summary: "同一订单最多叠加几张券", kind: "reference" }, body: "同一订单最多叠加两张券（[规则文档](src:" + coupon + "#L3-L3)）。\n" }, { actor: "wiki-writer" });
 await upsertSource(app, { spaceId: "shop", kind: "doc", uri: "docs/优惠券叠加规则.md", title: "优惠券叠加规则", text: "# 优惠券叠加规则\n\n同一订单最多叠加三张券，其中满减券最多一张。\n" });
 await upsertSource(app, { spaceId: "shop", kind: "doc", uri: "https://tenant.larkoffice.com/docx/DemoRefundPlan", title: "退款改造排期与分工（飞书文档）", meta: { wikiSpaceName: "示例商城", wikiPath: "项目文档 / 退款改造" }, text: [
@@ -3171,6 +3177,7 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   } },
   { name: "ask-citations", path: `/ask/${t.id}` },
   { name: "wiki-tree", path: "/wiki/shop/refund/cases/partial-shipment-over-refund" },
+  { name: "wiki-shelved", path: "/wiki/shop/refund/old-flow", prepare: async (p) => { await p.getByRole("button", { name: /收起的 \d+ 页/ }).click(); await p.waitForTimeout(500); } },
   { name: "wiki-tree-mobile", path: "/wiki/shop/refund/cases/partial-shipment-over-refund", width: 390, prepare: async (p) => { await p.getByRole("button", { name: "目录" }).click(); await p.waitForTimeout(400); } },
   { name: "search-hits", path: "/", prepare: async (p) => { await p.keyboard.press("Control+k"); await p.getByPlaceholder(/搜索材料/).fill("尾差 分摊"); await p.getByText("搜索中…").waitFor({ state: "hidden", timeout: 20_000 }); await p.waitForTimeout(400); } },
   { name: "wiki-citations", path: "/wiki/shop/refund/amount", prepare: async (p) => { await p.getByText("refund.js 第 10–21 行").first().click(); await p.waitForTimeout(1000); } },

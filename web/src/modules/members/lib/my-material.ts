@@ -133,7 +133,7 @@ export function conditionText(c: Condition, says: string, names: Record<string, 
 
 // ------------------------------------------------------------------ 编辑一条规则
 
-/** 正在写的规则。`rows` 是 null 时条件画不成一行一条，照 `written` 原样存。`everyone`：是全局规则，只定怎么处理，也不写一句话说明。 */
+/** 正在写的规则。`rows` 是 null 时条件画不成一行一条，照 `written` 原样存。`everyone`：是全局规则，只定怎么处理；一句话说明只看文档、日程和妙记。 */
 export type Draft = { id?: string; everyone?: boolean; name: string; mode: "all" | "any"; rows: Row[] | null; written?: Condition; says?: string; collect: Collect | null; scope: Scope | null };
 export const newDraft = (patch: Partial<Draft> = {}): Draft => ({ name: "", mode: "all", rows: [newRow()], collect: null, scope: null, ...patch });
 export const draftOf = (r: Rule, everyone = false): Draft => ({ id: r.id, everyone, name: r.name, collect: r.collect, scope: r.scope, written: r.conditions, says: r.says, ...(conditionRows(r.conditions) ?? { mode: "all", rows: null }) });
@@ -143,6 +143,7 @@ export function conditionProblem(d: Draft): string {
   if (!d.rows) return "";
   if (!d.rows.length) return "至少写一条条件";
   if (d.rows.filter(r => r.field === "about").length > 1) return "一条规则最多写一句话说明：写进同一句里，或者分成两条规则";
+  if (d.everyone && d.rows.some(r => r.field === "about") && !onlyFiles(d)) return "全局的一句话说明只看文档、日程和妙记：加一条“类型 是”这几类，并且选“都满足才算”";
   const empty = d.rows.find(r => inputOf(r.field) !== "flag" && !valuesOf(r).length);
   return empty ? `“${fieldOf(empty.field).label}”那一条还没写完` : "";
 }
@@ -159,7 +160,15 @@ const sentences = (c: Condition): Leaf[] => ("all" in c ? c.all.flatMap(sentence
 export const sentenceIn = (c: Condition): string => String(sentences(c)[0]?.value ?? "");
 export const draftSentence = (d: Draft) => (d.rows ? d.rows.find(r => r.field === "about")?.text.trim() ?? "" : sentenceIn(d.written!));
 /** 这条规则只管文档、日程或妙记：拿最近的会话试不出来。 */
-export const onlyFiles = (d: Draft) => d.mode === "all" && !!d.rows?.some(r => r.field === "kind" && r.how === "in" && r.ids.length > 0 && r.ids.every(k => ["doc", "event", "meeting"].includes(k)));
+export const FILES: Kind[] = ["doc", "event", "meeting"];
+export const onlyFiles = (d: Draft) => (d.mode === "all" || d.rows?.length === 1) && !!d.rows?.some(r => r.field === "kind" && r.how === "in" && r.ids.length > 0 && r.ids.every(k => FILES.includes(k as Kind)));
+
+/** 第 `i` 条换成 `row`。全局的一句话只看文档、日程和妙记：没限定类型的替他补上，要去掉哪类再改。 */
+export function lookAt(d: Draft, i: number, row: Row): Draft {
+  const next = { ...d, rows: d.rows!.map((r, at) => (at === i ? row : r)) };
+  if (row.field !== "about" || !d.everyone || onlyFiles(next)) return next;
+  return { ...next, mode: "all", rows: [{ ...newRow("kind"), ids: [...FILES] }, ...next.rows.filter(r => r.field !== "kind")] };
+}
 
 /** 第 `from` 条挪到第 `to` 个位置。 */
 export function moved<T>(list: T[], from: number, to: number): T[] {
