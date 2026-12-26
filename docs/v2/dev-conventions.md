@@ -62,6 +62,7 @@
   - **提示词对照**（`test/kernel/agent/context-prompt-equivalence.test.ts`）：二十个分支的 system 和每轮 message 按字节和 `context-prompt-fixtures/` 里的回执比，给之后“按 context 种类声明生成提示词”做基准。有意改了提示词的拼接、角色正文或共同说明后它会失败：用 `UPDATE_PROMPT_FIXTURES=1 npx vitest run test/kernel/agent/context-prompt-equivalence.test.ts` 重新生成，把回执的差异一起提交并在提交说明里写改了哪一段。
 - `pnpm run check`（类型、测试、构建）必须通过。单跑类型检查用 `pnpm run typecheck`。根目录的 `tsc` 要一起检查源码和测试，可能用完 Node 默认的堆，脚本已按 CI 的设置把老生代上限调到 8 GiB。
   - `test/fake-acp-agent.ts` 走真实的 ACP + MCP 桥接路径（`FAKE_MODE=thread` 测会话，`FAKE_LEGACY=1` 测旧式模型接口），改 Agent 运行时后要保持它通过。飞书相关测试用假客户端和 `setLarkCliForTests`，不连真实账号。
+  - **浏览器测试**需要 Chromium。先运行 `pnpm run build`，再设环境变量 `OMEM_TEST_BUILT_WEB=1`，运行 `pnpm exec vitest run test/web/browser`。缺省的 `pnpm run check` 会跳过渠道设置、知识开关和远程设备这三份用例，CI 另跑了远程设备。
 - 测试的耗时：CI 把 `test/` 分成八片，每台机器 4 个并发，总时长由最慢的一片决定。
   - **建库**：`testApp()`、`sqliteTestApp()`、`openHome()`、`testHome()`、`readyHome()` 都从一份模板拷贝，模板每次运行建一次。空目录上直接 `App.open` 会重建约 350 张表，慢好几倍，只在测试建库本身时用。
   - **子进程的启动**：测试的公共准备打开了 Node 的编译缓存，子进程继承 `NODE_COMPILE_CACHE` 就行；自己拼环境变量时带上它。检索进程冷启动慢过 5 秒会少一路结果。

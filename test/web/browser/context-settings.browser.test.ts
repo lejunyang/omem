@@ -31,6 +31,7 @@ async function fixture(page: Page, access: "owner" | "edit" | "view" | "none", r
     "/api/modules": ["memory", "wiki", "lines", "telegram", "onebot", "metrics"].map(id => ({ id, label: id })),
     "/api/memory-folders": { folders: [], unfiled: {} },
     "/api/wiki/personal": { nav: [], pages: [], aliases: [], stalePages: [] }, "/api/runs": { runs: [] },
+    "/api/wiki/personal/sections": { sections: [], problems: [] },
     "/api/spaces": [{ id: "personal", kind: "personal", name: "个人空间", settings: {} }],
     "/api/spaces/personal": { guide: "", content: [] }, "/api/access/roles": { roles: [] },
     "/api/auth/account": { user: { id: "demo", role: "owner", name: "小林" }, via: "local", identities: [], sessions: [],
@@ -223,7 +224,9 @@ built.each([1440, 390])("知识开关、预设确认、关闭态与直达（%i�
       await page.waitForURL(url => url.hash === "#/ask");
     }
     await page.goto(`${origin}/#/insights?tab=omem`);
-    await page.getByRole("radio", { name: "工作数据" }).waitFor();
+    const tabs = page.getByRole("radiogroup", { name: "看哪类数据" });
+    await tabs.getByRole("radio", { name: "工作指标", exact: true, checked: true }).waitFor();
+    expect(await tabs.getByRole("radio").count()).toBe(1);
     expect(await page.getByRole("radio", { name: "omem 自己" }).count()).toBe(0);
     expect(calls.filter(path => /^\/api\/(lark|mentions|listen|rules|work|flows|memories|uidesign|insights)(\/|$)/.test(path))).toEqual([]);
     expect(writes).toEqual([
