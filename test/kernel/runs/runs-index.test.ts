@@ -9,7 +9,8 @@ import { codeChainRounds } from "../../../src/loops/coding/tasks/code-chain.ts";
 import { lastRound } from "../../../src/loops/coding/tasks/code-tasks.ts";
 import { createRun, runUser } from "../../../src/kernel/agent/run/runs.ts";
 import { openHome } from "../../helpers.ts";
-import { postgresPlan, sqlitePlan, usesIndex } from "../../db-backends.ts";
+import { mysqlMode } from "../../test-database.ts";
+import { mysqlPlan, postgresPlan, sqlitePlan, usesIndex } from "../../db-backends.ts";
 
 // The shapes the coding loop uses (code-tasks.ts lastRound, code-loop.ts advanceWork and the split
 // check, code-branch.ts rounds, code-chain.ts codeChainRounds).
@@ -41,6 +42,9 @@ it("a delegation's rounds and a chain's runs are found by index", { timeout: 120
       if (plan) {
         expect(plan.some((d) => d.includes("SCAN runs") || d.includes("SCAN x")), `${sql}\n${plan.join("\n")}`).toBe(false);
         expect(plan.some((d) => d.includes("runs_continue_from") || d.includes("runs_parent")), sql).toBe(true);
+      } else if (mysqlMode) {
+        const steps = (await mysqlPlan(app.db, sql, args))?.rows;
+        expect(steps!.some(r => r.possible_keys?.match(/runs_(continue_from|parent)\b/)), sql).toBe(true);
       } else {
         const pg = (await postgresPlan(app.db, sql, args, ["runs_continue_from", "runs_parent"]))!;
         expect(pg, sql).not.toMatch(/Seq Scan on runs\b/);

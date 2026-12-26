@@ -13,7 +13,7 @@ import { interactionForMessage, setLarkClient } from "../../../src/adapters/chan
 import { confirmRule } from "../../../src/loops/rules/confirmation.ts";
 import { getRule, listRules, saveRule } from "../../../src/loops/rules/store.ts";
 import { startServer } from "../../../src/app/http/server.ts";
-import { testApp, testLarkConfig } from "../../helpers.ts";
+import { rested, testApp, testLarkConfig } from "../../helpers.ts";
 
 let registered = false;
 const apps: Awaited<ReturnType<typeof testApp>>[] = [];
@@ -264,6 +264,7 @@ it("does not show Feishu confirmations on a timer while the answer has not been 
   expect(posts).toBe(1);
   // Shown once: the late fallback finds nothing left to show.
   await vi.advanceTimersByTimeAsync(LARK_SUGGESTION_FALLBACK_MS);
+  await rested();
   expect(posts).toBe(1);
 });
 
@@ -277,6 +278,7 @@ it("still shows a Feishu confirmation when the reply itself never went out", asy
   await vi.advanceTimersByTimeAsync(LARK_SUGGESTION_FALLBACK_MS - 1000);
   expect(posts).toBe(0);
   await vi.advanceTimersByTimeAsync(2000);
+  await rested();
   expect(posts).toBe(1);
 });
 

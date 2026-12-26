@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
@@ -202,23 +202,26 @@ describe("context V0 静态契约", () => {
     execFileSync(process.execPath, ["--input-type=module", "-e", "await import('./scripts/restructure/context-contracts.ts')"], { cwd: fileURLToPath(root), timeout: 20_000, stdio: "pipe" });
   });
 
-  it("真实 CLI 空基线报错；--update-baseline 列出新增并写入，之后检查通过", () => {
+  it("真实 CLI 空基线报错；--update-baseline 列出新增并写入，之后检查通过", async () => {
     const directory = mkdtempSync(join(tmpdir(), "context-contracts-")), file = join(directory, "baseline.json");
-    const cli = (args: string[]) => spawnSync(process.execPath, ["scripts/restructure/context-contracts.ts", ...args, `--baseline=${file}`], {
-      cwd: fileURLToPath(root), encoding: "utf8", timeout: 60_000, maxBuffer: 8 * 1024 * 1024,
+    // 异步等子进程：三次加上后面的整仓扫描要一分多钟，同步等会让 vitest 以为这个进程没回应。
+    const cli = (args: string[]) => new Promise<{ status: unknown; stdout: string; stderr: string; error: Error | null }>(done => {
+      const child = execFile(process.execPath, ["scripts/restructure/context-contracts.ts", ...args, `--baseline=${file}`], {
+        cwd: fileURLToPath(root), encoding: "utf8", timeout: 60_000, maxBuffer: 8 * 1024 * 1024,
+      }, (error, stdout, stderr) => done({ status: child.exitCode, stdout, stderr, error }));
     });
     try {
       const empty = JSON.stringify({ version: 1, gaps: {}, ambiguities: 0 });
       writeFileSync(file, empty);
-      const red = cli([]);
+      const red = await cli([]);
       expect(red.status, red.error?.message).toBe(1);
       expect(red.stdout).toContain("条新增缺口");
-      const updated = cli(["--update-baseline"]);
+      const updated = await cli(["--update-baseline"]);
       expect(updated.status, updated.stderr || updated.error?.message).toBe(0);
       expect(updated.stdout).toContain("新增：");
       expect(updated.stdout).toContain("已更新");
       expect(readFileSync(file, "utf8")).toBe(readFileSync(new URL(baselineFile, root), "utf8"));
-      const green = cli([]);
+      const green = await cli([]);
       expect(green.status, green.stderr || green.error?.message).toBe(0);
     } finally { rmSync(directory, { recursive: true, force: true }); }
   }, 120_000);

@@ -8,7 +8,7 @@ import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { threadTurn } from "../../../../src/kernel/agent/session/sessions.ts";
 import { addMessage, createThread, getThread, threadMessages } from "../../../../src/kernel/agent/session/threads.ts";
 import { saveLarkSecret } from "../../../../src/adapters/channels/lark/lark-setup.ts";
-import { testApp, testLarkConfig } from "../../../helpers.ts";
+import { testApp, testLarkConfig, moving } from "../../../helpers.ts";
 
 const profile = agentProfileSchema.parse({ id: "doubao", transport: "doubao", command: "doubao-openapi", idleTimeoutMs: 5000 });
 const botApp = { appId: "cli_bot", secret: "s" };
@@ -90,8 +90,7 @@ describe("doubao backend", () => {
     vi.useFakeTimers();
     try {
       const task = runDoubao(profile, { app, cwd: app.home, prompt: "任务" }, () => {}, { home: app.home, app: botApp, project: "" });
-      await vi.advanceTimersByTimeAsync(1000);
-      expect((await task).stopReason).toBe("end_turn");
+      expect((await moving(task)).stopReason).toBe("end_turn");
       expect(readDoubaoTokens(app.home)[botApp.appId].scope).toBe(DOUBAO_SCOPES.join(" "));
     } finally { vi.useRealTimers(); }
   });

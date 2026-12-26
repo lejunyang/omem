@@ -1,7 +1,7 @@
 import { upsertSource } from "../../../../../src/context/sources/store.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../../../../../src/core/app.ts";
-import { testApp } from "../../../../helpers.ts";
+import { moving, rested, testApp } from "../../../../helpers.ts";
 import { dropFailure, failWrites } from "../../../../db-backends.ts";
 import { run, one } from "../../../../../src/core/db.ts";
 import { createThread, getThread, updateThread } from "../../../../../src/kernel/agent/session/threads.ts";
@@ -183,10 +183,11 @@ it("gives an exhausted missing card one finite retry budget per startup", async 
   reply.mockRejectedValue(new Error("offline"));
   dispose = await registerCodeProgress(app);
   await flushCodeProgress(app, ask.id);
-  await vi.advanceTimersByTimeAsync(120000);
+  for (let i = 0; i < 40; i++) { await vi.advanceTimersByTimeAsync(3000); await rested(); }
   expect(reply).toHaveBeenCalledTimes(5);
   expect((await getRun(app, ask.id)).output.codeProgress).toMatchObject({ attempts: 5, status: "failed" });
   await vi.advanceTimersByTimeAsync(60000);
+  await rested();
   expect(reply).toHaveBeenCalledTimes(5); // polling must not replenish the budget
   dispose?.();
   reply.mockResolvedValue({ code: 0, data: { message_id: "om_recovered" } });
@@ -221,8 +222,7 @@ it.each([230001, 230002, 230020])("keeps the card ID on API error %s rather than
   patch.mockResolvedValueOnce({ code, msg: "API error" });
   const retried = retryCodeProgress(app, ask.id);
   // A frequency limit (230020) is tried again after a short wait (updateLarkCard); the others fail at once.
-  await vi.advanceTimersByTimeAsync(1500);
-  await retried;
+  await moving(retried, 1500);
   expect((await getRun(app, ask.id)).output.codeChain).toMatchObject({ larkMessageId: "om_card" });
   expect(reply).toHaveBeenCalledTimes(1);
 });
@@ -257,6 +257,7 @@ it("does not interrupt later event listeners and retries failed handoff after th
     expect((await getRun(app, code.id)).output.codeResultMessageId).toBeUndefined();
     await dropFailure(app.db, "messages", handoff);
     await vi.advanceTimersByTimeAsync(3000);
+    await rested();
     expect((await getRun(app, code.id)).output.codeResultMessageId).toBeTruthy();
     expect(await getRun(app, code.id)).toMatchObject({ status: "done", error: null });
     expect(reply).toHaveBeenCalledTimes(1);

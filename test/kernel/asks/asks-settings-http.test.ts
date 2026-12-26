@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { testApp } from "../../helpers.ts";
-import { postgresPlan, sqlitePlan } from "../../db-backends.ts";
+import { mysqlMode } from "../../test-database.ts";
+import { mysqlPlan, postgresPlan, sqlitePlan } from "../../db-backends.ts";
 import { boot } from "../../../src/main.ts";
 import { stopWorker } from "../../../src/kernel/agent/run/runs.ts";
 import { one, run } from "../../../src/core/db.ts";
@@ -68,6 +69,10 @@ describe("question backfill settings status", async () => {
       if (plan) {
         expect(plan.some(p => p.includes(index))).toBe(true);
         expect((await sqlitePlan(app.db, unscopedSql))!.some(p => p.includes(index))).toBe(true);
+      } else if (mysqlMode) {
+        for (const plan of [(await mysqlPlan(app.db, scopedSql, ['["team"]']))?.rows, (await mysqlPlan(app.db, unscopedSql))?.rows]) {
+          expect(plan!.some(r => r.table === table && r.possible_keys?.split(",").includes(index))).toBe(true);
+        }
       } else {
         // PostgreSQL: the partial index (its predicate is the filter) serves both counts; the table is not read.
         const scoped = (await postgresPlan(app.db, scopedSql, ['["team"]'], [index]))!;

@@ -7,12 +7,11 @@ import { acquire, hasRoom, keyPaused, markKeyPaused, markOutOfQuota, outOfQuotaU
 import { agentSend } from "../../../../src/kernel/agent/run/agent-send.ts";
 import { decide, DecisionCooling, resetDecisionCooldownForTests, setDecisionFetchForTests } from "../../../../src/kernel/asks/decision.ts";
 import { setKey } from "../../../../src/kernel/agent/ai/ai-keys.ts";
-import { testApp, testHome } from "../../../helpers.ts";
+import { testApp, testHome, rested, until } from "../../../helpers.ts";
 
 /** A pause that ran out lets one request (or one run) go first; the rest wait for how it went. */
 let app: App;
 let home: string;
-const settle = async () => { for (let i = 0; i < 400; i++) await Promise.resolve(); };
 
 beforeEach(async () => {
   home = await testHome({
@@ -47,17 +46,17 @@ describe("API key 的暂停到期以后", () => {
 
   it("只发一个，答上了其余的才发", async () => {
     const all = [ask(), ask(), ask(), ask()];
-    await settle();
+    await until(() => calls.length === 1);
     expect(calls).toHaveLength(1);
     calls[0]!.reply(ok());
     expect((await all[0]!).response.ok).toBe(true);
-    await settle();
+    await until(() => calls.length === 4);
     expect(calls).toHaveLength(4);
     for (const c of calls) c.reply(ok());
     await Promise.all(all);
     // It is over: later ones do not wait for each other.
     const later = [ask(), ask()];
-    await settle();
+    await until(() => calls.length === 6);
     expect(calls).toHaveLength(6);
     for (const c of calls) c.reply(ok());
     await Promise.all(later);
@@ -65,7 +64,7 @@ describe("API key 的暂停到期以后", () => {
 
   it("第一个还是被拒：其余一个都不发，按新的暂停返回", async () => {
     const all = [ask(), ask(), ask()];
-    await settle();
+    await until(() => calls.length === 1);
     calls[0]!.reply(daily());
     const answers = await Promise.all(all);
     expect(calls).toHaveLength(1);
@@ -75,26 +74,30 @@ describe("API key 的暂停到期以后", () => {
 
   it("第一个连接断了说明不了什么，换下一个试，仍然一次一个", async () => {
     const all = [ask().catch(e => (e as Error).message), ask(), ask()];
-    await settle();
+    await until(() => calls.length === 1);
     calls[0]!.fail(new Error("连接断开"));
     expect(await all[0]).toBe("连接断开");
-    await settle();
+    await until(() => calls.length === 2);
     expect(calls).toHaveLength(2);
     calls[1]!.reply(Response.json({ error: { message: "参数不对" } }, { status: 400 }));
     await all[1];
-    await settle();
+    await until(() => calls.length === 3);
     expect(calls).toHaveLength(3);
     calls[2]!.reply(ok());
     await all[2];
   });
 
   it("第一个迟迟没有被拒，算放行；等的时间算在自己的时限里", async () => {
-    const all = [ask(), ask({ deadline: Date.now() + 3000 }).catch(e => e), ask()];
-    await settle();
+    const first = ask();
+    await until(() => calls.length === 1);
+    const timers = vi.getTimerCount();
+    const all = [first, ask({ deadline: Date.now() + 3000 }).catch(e => e), ask()];
+    await until(() => vi.getTimerCount() > timers);
     await vi.advanceTimersByTimeAsync(3000);
     expect(await all[1]).toBeInstanceOf(AiRateLimitWaitExpired);
     expect(calls).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(FIRST_TRY_MS - 3000);
+    await until(() => calls.length === 2);
     expect(calls).toHaveLength(2);
     for (const c of calls) c.reply(ok());
     await Promise.all(all);
@@ -104,10 +107,10 @@ describe("API key 的暂停到期以后", () => {
     const again = await testApp(home);
     try {
       const all = [ask({}, again), ask({}, again)];
-      await settle();
+      await until(() => calls.length === 1);
       expect(calls).toHaveLength(1);
       calls[0]!.reply(ok());
-      await settle();
+      await until(() => calls.length === 2);
       calls[1]!.reply(ok());
       await Promise.all(all);
     } finally { again.db.close(); }
@@ -140,17 +143,18 @@ describe("Agent 账号的额度恢复以后", () => {
 
   it("先放一个运行，它的模型开始干活后其余的才开始", async () => {
     const { got, said } = starts(3, [a]);
-    await settle();
+    await until(() => got.length === 1 && said.length > 0);
     expect(got).toHaveLength(1);
     expect(said[0]).toContain("先让一个任务试");
     const turn = agentSend(app, "agent", "ask:assistant");
     let finish!: () => void;
     const running = turn.run(a, () => new Promise(r => { finish = () => r({ text: "", stopReason: "end_turn", agent: "codex" }); }));
+    await until(() => finish);
     await turn.event({ type: "text", text: "You've hit your usage limit" });
-    await settle();
+    await rested();
     expect(got).toHaveLength(1);
     await turn.event({ type: "tool", id: "t1", title: "read" });
-    await settle();
+    await until(() => got.length === 3);
     expect(got).toHaveLength(3);
     finish();
     await running;
@@ -159,23 +163,23 @@ describe("Agent 账号的额度恢复以后", () => {
   it("试的那个还是没额度：等着的去用别的后端，不再一个个撞上去", async () => {
     const hold = [await acquire(app, [b], { runId: "x1" }), await acquire(app, [b], { runId: "x2" }), await acquire(app, [b], { runId: "x3" })];
     const { got } = starts(3, [a, b]);
-    await settle();
+    await until(() => got.length === 1);
     expect(got.map(s => s.index)).toEqual([0]);
     await markOutOfQuota(app, a, "You've hit your usage limit");
     got[0]!.release();
-    await settle();
+    await rested();
     expect(await outOfQuotaUntil(app, a)).not.toBeNull();
     for (const h of hold) h.release();
-    await settle();
+    await until(() => got.length === 3);
     expect(got.map(s => s.index)).toEqual([0, 1, 1]);
   });
 
   it("试的那个没说到额度就结束了，换下一个试", async () => {
     const { got } = starts(2, [a]);
-    await settle();
+    await until(() => got.length === 1);
     expect(await hasRoom(app, a)).toBe(false);
     got[0]!.release();
-    await settle();
+    await until(() => got.length === 2);
     expect(got).toHaveLength(2);
     expect(await hasRoom(app, a)).toBe(false);
   });

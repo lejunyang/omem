@@ -158,6 +158,7 @@ it("sends an interim message over ACP/MCP and the Feishu sender, then retries on
     const turn = await receive(app, { userId: "owner", channel: "lark", chatId: "oc_refund", topicId: "omt_refund", isGroup: true, externalMessageId: "om_question", text: "核对退款规则" });
     const runId = turn.runId!;
     await expect.poll(() => replies.length, { timeout: 12_000 }).toBe(1);
+    await expect.poll(async () => (await runEvents(app, runId)).some(e => e.type === "status" && (e.data as { text?: string }).text === `中途回复：${text.slice(0, 80)}`)).toBe(true);
     const messages = () => conversationMessages(app, turn.thread.id);
     const interim = (await messages()).find(m => (m.meta as { interim?: boolean }).interim === true)!;
     expect((await getRun(app, runId)).status).toBe("running");
@@ -183,7 +184,6 @@ it("sends an interim message over ACP/MCP and the Feishu sender, then retries on
     expect(await coldContext(app, turn.thread, { ...interim, role: "user", createdAt: later }, [], true, "owner")).toContain("助理（中途消息）");
     // The session that said it is not told its own words again when nobody else spoke.
     expect(await sinceLastTurn(app, turn.thread.id, "owner", { state: {}, lastUsedAt: stamp(Date.now() - 60_000) }, later)).toBe("");
-    await expect.poll(async () => (await runEvents(app, runId)).some(e => e.type === "status" && (e.data as { text?: string }).text === `中途回复：${text.slice(0, 80)}`)).toBe(true);
 
     const old = stamp(Date.now() - SAY_AGAIN_MS - 10_000);
     await run(app.db, "update runs set started_at = ? where id = ?", old, runId);

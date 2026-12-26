@@ -393,7 +393,7 @@ export async function doubaoArtifacts(app: App, runId: string) {
  * (threads keep it, so the conversation continues there). The reply streams from MessageStream;
  * reasoning becomes thoughts, artifacts are appended as links.
  */
-export async function runDoubao(profile: AgentProfile, req: AgentRequest, emit: (e: AgentEvent) => void, ctx: { home: string; app: DoubaoApp; credential?: DoubaoCredential; project?: string; title?: string }): Promise<AgentResult> {
+export async function runDoubao(profile: AgentProfile, req: AgentRequest, emit: (e: AgentEvent) => unknown, ctx: { home: string; app: DoubaoApp; credential?: DoubaoCredential; project?: string; title?: string }): Promise<AgentResult> {
   const until = req.doubaoTurn?.deadline ?? Date.now() + (profile.runTimeoutMs ?? 2 * 3600_000);
   const signal = req.signal;
   if (signal?.aborted) throw new Error("CANCELLED");
@@ -501,8 +501,8 @@ export async function runDoubao(profile: AgentProfile, req: AgentRequest, emit: 
       return create(again).catch(cancelled(again));
     });
     sessionId = d.id;
-    // 读取回复前交出 ID，单次运行失败后也能清理会话。
-    emit({ type: "session", sessionId, resumed: false });
+    // 等会话登记完再读回复，立即取消或失败时才能找到要清理的会话。
+    await emit({ type: "session", sessionId, resumed: false });
     queryId = d.messages[0].id;
     sessionPrompt({ resumed: false }, req, prompt(false), emit);
   }

@@ -191,6 +191,9 @@ export async function supervisorFacts(app: App, task: LongTask) {
   const row = (await one<{ active: number; rounds: number; total: number; done: number; openItems: number; pendingQuestions: number; lastProgress: string; flowChange: string }>(app.db, workers + `, study as (
       select ended_at,round_closed_at,next_round_at,updated_at from item_flows
       where item_id in (select source_id from task where source_kind='study' and status not in ('done','ended'))
+    ), pending_research as (
+      select count(*) n from web_research_tasks where run_id in (select id from workers)
+        and delivered_at is null and delivery_cancelled_at is null
     ), items as (
       select state='done' done, state not in ('done','wontdo','reverted') open, updated_at from code_tasks where work_id in (select id from workers)
       union all select status='accepted', status not in ('accepted','blocked','cancelled'), updated_at from agent_work_tasks
@@ -198,7 +201,7 @@ export async function supervisorFacts(app: App, task: LongTask) {
     )
     select (select count(*) from workers where status in ('running','queued')) +
       exists(select 1 from study where ended_at is null and (round_closed_at is null or next_round_at is not null)) +
-      (select count(*) from web_research_tasks where run_id in (select id from workers) and delivered_at is null and delivery_cancelled_at is null) active,
+      (select n from pending_research) active,
       (select count(*) from workers where charged) rounds,
       (select count(*) from asks where status='pending' and json_extract(context,'$.supervisorTaskId')=?) pendingQuestions,
       count(*) total, count(case when done then 1 end) done,

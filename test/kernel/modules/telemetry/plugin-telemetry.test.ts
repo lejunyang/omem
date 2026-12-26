@@ -5,7 +5,7 @@ import { startServer } from "../../../../src/app/http/server.ts";
 import { createApiToken, createUser } from "../../../../src/core/users.ts";
 import { storeConnection, closeVault } from "../../../../src/kernel/identity/vault.ts";
 import { recordIncident } from "../../../../src/kernel/base/diagnostics/incidents.ts";
-import { testApp } from "../../../helpers.ts";
+import { until, testApp } from "../../../helpers.ts";
 import { all, one, run, dbBegun } from "../../../../src/core/db.ts";
 import { setKey } from "../../../../src/kernel/agent/ai/ai-keys.ts";
 import { registerProcessHooks } from "../../../../src/kernel/modules/plugins/hooks/process-hooks.ts";
@@ -118,9 +118,9 @@ it("preserves persistent progress while a plugin is disabled", async () => {
 it("batches by item count and wait time without writing best effort events", async () => {
   vi.useFakeTimers(); const { seen } = subscribe("metrics", undefined, { maxItems: 2, maxWaitMs: 500 });
   const emit = () => emitTelemetry(app, "tool.called", { fields: { metrics: { ms: 1 } } });
-  emit(); await vi.advanceTimersByTimeAsync(499); expect(seen).toHaveLength(0);
-  await vi.advanceTimersByTimeAsync(1); expect(seen).toHaveLength(1);
-  emit(); emit(); await vi.advanceTimersByTimeAsync(0); expect(seen).toHaveLength(3);
+  emit(); await dbBegun(); await vi.advanceTimersByTimeAsync(499); expect(seen).toHaveLength(0);
+  await vi.advanceTimersByTimeAsync(1); await until(() => seen.length === 1); expect(seen).toHaveLength(1);
+  emit(); emit(); await dbBegun(); await vi.advanceTimersByTimeAsync(0); await until(() => seen.length === 3); expect(seen).toHaveLength(3);
   expect(await all(app.db, "select * from plugin_events")).toHaveLength(0);
 });
 it("does not overlap batches, drops oldest at capacity and reports dropped count", async () => {
@@ -128,7 +128,7 @@ it("does not overlap batches, drops oldest at capacity and reports dropped count
   let release!: () => void;
   subscribe("metrics", async (_, events) => { batches.push(events); if (batches.length === 1) await new Promise<void>(r => release = r); });
   emitTelemetry(app, "tool.called", { fields: { metrics: { n: -1 } } }); await dbBegun();
-  const first = flushTelemetry(app); await Promise.resolve(); await Promise.resolve();
+  const first = flushTelemetry(app); await until(() => batches.length === 1);
   for (let n = 0; n < 5003; n++) { emitTelemetry(app, "tool.called", { fields: { metrics: { n } } }); await dbBegun(); }
   await flushTelemetry(app); expect(batches).toHaveLength(1);
   expect(telemetryStats(app, "sample").dropped).toBe(3);
@@ -141,7 +141,7 @@ it("retains the callback lock after timeout until the callback returns", async (
   vi.useFakeTimers(); let release!: () => void; const handle = vi.fn(async () => new Promise<void>(r => release = r));
   subscribe("metrics", handle);
   emitTelemetry(app, "tool.called", { fields: { metrics: {} } }); await dbBegun();
-  const first = flushTelemetry(app); await vi.advanceTimersByTimeAsync(15_000); await first;
+  const first = flushTelemetry(app); await until(() => handle.mock.calls.length === 1); await vi.advanceTimersByTimeAsync(15_000); await first;
   emitTelemetry(app, "tool.called", { fields: { metrics: {} } }); await dbBegun();
   await flushTelemetry(app); expect(handle).toHaveBeenCalledTimes(1);
   expect(telemetryStats(app, "sample").failed).toBe(1);

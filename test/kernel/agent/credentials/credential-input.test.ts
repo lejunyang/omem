@@ -7,7 +7,7 @@ import { createApiToken, createUser } from "../../../../src/core/users.ts";
 import { createSession, SESSION_COOKIE } from "../../../../src/kernel/identity/login/sessions.ts";
 import { closeVault, connectionSecrets, listConnections } from "../../../../src/kernel/identity/vault.ts";
 import { setSandboxSupportForTests } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
-import { allCredentials, answerCredentialInput, credentialHold, logoutCredential, myCredentials, registerCredential, startCredentialLogin, stopCredentialLogins } from "../../../../src/kernel/agent/credentials/credentials.ts";
+import { allCredentials, answerCredentialInput, credentialHold, credentialLoginPending, logoutCredential, myCredentials, registerCredential, startCredentialLogin, stopCredentialLogins } from "../../../../src/kernel/agent/credentials/credentials.ts";
 import type { CredentialDef } from "../../../../packages/plugin-sdk/credential.ts";
 import { testApp } from "../../../helpers.ts";
 
@@ -97,6 +97,7 @@ posixIt("一步里有要复制的文字时也在账号页做；问题随登录�
   const pick = (await question())!;
   answerCredentialInput(app, "ann", kind, pick.id, "key");
   await until(async () => (await credentialHold(app, "ann", kind)).state === "logged-in");
+  await until(() => !credentialLoginPending(app, "ann", kind));
   expect(seen.method).toBe("key");
   // A second login, stopped while it waits: the question goes with it, and the plugin's wait ends.
   void startCredentialLogin(app, "ann", kind).catch(() => {});

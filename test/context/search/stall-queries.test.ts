@@ -12,7 +12,8 @@ import { resolveDesignSources } from "../../../src/loops/designs/assess.ts";
 import { setDocPublicityForTests, syncDocPublic, syncMemberDocAccess } from "../../../src/adapters/channels/lark/auth/lark-readers-sync.ts";
 import { storeConnection } from "../../../src/kernel/identity/vault.ts";
 import { setAuthFetchForTests } from "../../../src/kernel/identity/connections/providers.ts";
-import { postgresPlan, sqlitePlan, usesIndex } from "../../db-backends.ts";
+import { queryPlan, sqlitePlan } from "../../db-backends.ts";
+import { mysqlMode } from "../../test-database.ts";
 
 const apps: Awaited<ReturnType<typeof testApp>>[] = [];
 async function setup() {
@@ -112,9 +113,8 @@ it("resolves exact URIs through the index without a suffix request, including co
   expect((await callTool(ctx, "read_source", { source: "plan.md" })).text).toContain(exact.id);
   expect(request).not.toHaveBeenCalled();
   const sql = "select id, space_id, uri from sources where uri = ? and deleted_at is null order by length(uri) limit 5";
-  const sqlite = await sqlitePlan(app.db, sql, "plan.md");
-  if (sqlite) expect(sqlite.join("\n")).toMatch(/USING INDEX sources_uri/);
-  else expect(usesIndex((await postgresPlan(app.db, sql, ["plan.md"], ["sources_uri"]))!, "sources_uri")).toBe(true);
+  const plan = await queryPlan(app.db, sql, ["plan.md"], ["sources_uri"]);
+  if (plan.sqlite !== null) expect(plan.sqlite).toMatch(/USING INDEX sources_uri/);
 });
 
 it("resolves suffixes in the child and keeps multiple-candidate, missing and scope behavior", async () => {
@@ -179,9 +179,8 @@ it("counts space content in the child exactly like plain counts, with both chunk
   expect(request).toHaveBeenCalledWith(expect.objectContaining({ stage: "space-content", sql: expect.stringContaining("embedding is not null") }), 60_000);
   for (const [condition, index] of [["is not null", "chunks_vector_space"], ["is null", "chunks_unembedded"]]) {
     const sql = `select count(*) from chunks where space_id = ? and embedding ${condition}`;
-    const sqlite = await sqlitePlan(app.db, sql, "counts");
-    if (sqlite) expect(sqlite.join("\n")).toContain(index);
-    else expect(usesIndex((await postgresPlan(app.db, sql, ["counts"], [index]))!, index)).toBe(true);
+    const plan = await queryPlan(app.db, sql, ["counts"], [index]);
+    if (plan.sqlite !== null) expect(plan.sqlite).toContain(index);
   }
   expect(await spaceContent(app, "absent")).toEqual([]);
 });
@@ -222,9 +221,10 @@ it("syncs live document tokens through the read process and uses the document ex
   const sqlite = await sqlitePlan(app.db, job.sql, ...job.params);
   if (sqlite) expect(sqlite.join("\n")).toContain("sources_doc_token");
   const lookup = "select id from sources where kind = 'doc' and deleted_at is null and json_extract(meta, '$.documentId') = ?";
-  const lookupPlan = await sqlitePlan(app.db, lookup, "token-a");
-  if (lookupPlan) expect(lookupPlan.join("\n")).toMatch(/SEARCH sources USING INDEX sources_doc_token/);
-  else expect(usesIndex((await postgresPlan(app.db, lookup, ["token-a"], ["sources_doc_token"]))!, "sources_doc_token")).toBe(true);
+  // MySQL 的 sources_doc_lookup 有相同的表达式，单独验证按令牌查找的索引。
+  const lookupSql = mysqlMode ? lookup.replace("from sources", "from sources indexed by sources_doc_token") : lookup;
+  const lookupPlan = await queryPlan(app.db, lookupSql, ["token-a"], ["sources_doc_token"]);
+  if (lookupPlan.sqlite !== null) expect(lookupPlan.sqlite).toMatch(/SEARCH sources USING INDEX sources_doc_token/);
   expect(await syncDocPublic(app)).toBe(0);
 });
 

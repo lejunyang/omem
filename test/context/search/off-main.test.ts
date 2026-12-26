@@ -22,8 +22,8 @@ afterEach(() => {
 });
 /** The SQL this thread ran itself. */
 const here = () => { const all = vi.spyOn(db, "all"); return (part: string) => all.mock.calls.filter(([, sql]) => sql.includes(part)).length; };
-/** Never ends by itself. */
-const ENDLESS = "with recursive c(n) as (select 1 union all select n + 1 from c) select max(n) from c";
+/** A trillion combinations, within MySQL's recursion depth. */
+const ENDLESS = "with recursive x(n) as (select 1 union all select n+1 from x where n<1000) select max(a.n+b.n+c.n+d.n) from x a cross join x b cross join x c cross join x d";
 const sql = (app: Awaited<ReturnType<typeof testApp>>, query: string) => runPeerCommand(app, "sql", { query });
 
 describe("a query from another device", () => {

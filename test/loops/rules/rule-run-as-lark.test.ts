@@ -15,7 +15,7 @@ import { larkActor, larkCli, setLarkCliForTests } from "../../../src/adapters/ch
 import { clearRiskCache } from "../../../src/adapters/channels/lark/lark-cli-tools.ts";
 import { withLarkDocReader } from "../../../src/adapters/channels/lark/docs/lark-docs.ts";
 import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
-import { getCrawl, resumeCrawls, startCrawl } from "../../../src/adapters/channels/lark/docs/lark-wiki.ts";
+import { crawlBusy, getCrawl, resumeCrawls, startCrawl } from "../../../src/adapters/channels/lark/docs/lark-wiki.ts";
 import { asRuleLarkUser } from "../../../src/adapters/channels/lark/auth/lark-user.ts";
 import { all, one, run } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
@@ -23,7 +23,7 @@ import { addMember, createUser, linkIdentity, personalSpaceId, removeMember } fr
 import { assignRun } from "../../../src/kernel/identity/run-subjects.ts";
 import { decideRunAs, endActing } from "../../../src/loops/rules/run-as.ts";
 import { saveRule } from "../../../src/loops/rules/store.ts";
-import { testApp, testLarkConfig } from "../../helpers.ts";
+import { testApp, testLarkConfig, until } from "../../helpers.ts";
 
 const origin = "https://tenant.larkoffice.com";
 const doc = `${origin}/docx/MemberDoc`;
@@ -286,7 +286,9 @@ it.each([
   calls.length = 0;
   expect(larkActor.getStore()).toBeUndefined();
   await resumeCrawls(app);
-  await expect.poll(async () => (await getCrawl(app, crawl.id)).status).toBe("done");
+  // 爬取先写 done，再交给整理，最后发通知。
+  await until(() => !crawlBusy(crawl.id));
+  expect((await getCrawl(app, crawl.id)).status).toBe("done");
   expect(await all(app.db, "select user_id from notifications where title like '飞书知识库读取完成%'")).toEqual(revoked ? [] : [{ user_id: recipient }]);
   expect(remoteCalls().some(({ args }) => args.includes("+fetch"))).toBe(true);
   expect(remoteCalls().every(({ actor }) => actor === member)).toBe(true);

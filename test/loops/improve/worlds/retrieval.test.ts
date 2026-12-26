@@ -4,7 +4,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { fakeEmbedder, testApp } from "../../../helpers.ts";
+import { fakeEmbedder, sqliteOnly, testApp } from "../../../helpers.ts";
 import type { App } from "../../../../src/core/app.ts";
 import { all, one, run } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
@@ -362,7 +362,7 @@ describe("the report", () => {
 });
 
 describe("the script", () => {
-  it("asks at the moment it is given: a page ranks lower while nobody opened it in the 30 days before, whenever it is measured", async () => {
+  it.skipIf(sqliteOnly("评测脚本在冻结库的 omem.db 副本上拨动时钟"))("asks at the moment it is given: a page ranks lower while nobody opened it in the 30 days before, whenever it is measured", async () => {
     const app = await library(), { dir } = store(), home = app.home;
     const write = (slug: string, title: string, body: string) => writePage(app, "personal", slug, { meta: { title }, body }, { actor: "agent", commit: false });
     await write("guide", "差旅指南", "报销先看制度。");

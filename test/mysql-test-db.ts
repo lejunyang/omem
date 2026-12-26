@@ -68,9 +68,9 @@ async function reset(driver: MysqlDriver, shared: Shared) {
   const { nonempty, sequences } = await populated(driver);
   const tables = new Set(nonempty);
   await driver.native("set foreign_key_checks=0");
-  // 先清这两张，避免删材料时级联删 chunks，或删页时又写入 change_log。
-  // TRUNCATE 不触发删除日志，但会重建索引。其余表只删行。
-  for (const table of ["chunks", "pages"]) {
+  // 删除页会写 change_log，逐条删除材料和消息还会查附件。整库复用时直接清空这些表，
+  // 免得上一个用例的几万条材料和消息都在下一个用例的建库阶段执行删除触发器。
+  for (const table of ["chunks", "pages", "sources", "lark_messages"]) {
     if (!tables.delete(table)) continue;
     await driver.native(`truncate table "${table}"`);
     delete sequences[table];
@@ -107,8 +107,9 @@ async function prepared() {
   const database = { backend: "mysql", mysql: { ...shared.address, database: name } };
   if (!fresh) {
     // 上一进程退出时，它启动的检索进程可能还连着。
-    for (const { pid } of await driver.native("select id as pid from information_schema.processlist where db=?", [name]))
-      await driver.native(`kill connection ${pid}`).catch(error => { if (error.errno !== 1094) throw error; }); // 自己先断开了
+    // 不查 information_schema.processlist：别的连接正在变化时，它会读到写了一半的文字，报 3854。
+    for (const { Id } of (await driver.native("show processlist", [])).filter(row => row.db === name))
+      await driver.native(`kill connection ${Id}`).catch(error => { if (error.errno !== 1094) throw error; }); // 自己先断开了
     const old = driverFor(shared.address, name);
     try {
       if (await reset(old, shared)) return { name, database };

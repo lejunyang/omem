@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, expect, it, vi } from "vitest";
 import { pgMode, testApp } from "../../helpers.ts";
-import { postgresPlan } from "../../db-backends.ts";
+import { mysqlPlan, postgresPlan, sqlitePlan } from "../../db-backends.ts";
 import { setKey } from "../../../src/kernel/agent/ai/ai-keys.ts";
 import { createApiToken, createUser } from "../../../src/core/users.ts";
 import { startServer } from "../../../src/app/http/server.ts";
@@ -14,6 +14,7 @@ import { configSchema, loadConfig, saveConfig } from "../../../src/core/config.t
 import { remember } from "../../../src/context/memory/store.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { all, run } from "../../../src/core/db.ts";
+import * as db from "../../../src/core/db.ts";
 
 import { registerProcessHooks } from "../../../src/kernel/modules/plugins/hooks/process-hooks.ts";
 import { manifestSchema } from "../../../src/kernel/modules/plugins/registry.ts";
@@ -72,9 +73,9 @@ it("状态显示积压和错误，HTTP 和坏 JSON 摘要、日志、配置都�
   f.app.config.embeddings = configSchema.shape.embeddings.parse({ provider: "api", keyRef: "remote", model: "embed" });
   f.failure("status");
   expect(await embedPending(f.app)).toBe(0);
-  const queries = vi.spyOn(f.app.db, "prepare");
+  const queries = vi.spyOn(db, "one");
   const state = (await f.server.inject("/api/search/providers")).json();
-  expect(queries.mock.calls.filter(([sql]) => /count\(\*\).*from (chunks|memories) indexed by/i.test(sql))).toHaveLength(4);
+  expect(queries.mock.calls.filter(([,sql]) => /count\(\*\).*from (chunks|memories) indexed by/i.test(sql))).toHaveLength(4);
   expect(state.embeddings).toMatchObject({ provider: "api", kind: "api", pending: 1, state: "paused" });
   expect(state.embeddings.lastError).toContain("[已隐藏]");
   expect(JSON.stringify(state)).not.toContain("example-private-key");
@@ -95,26 +96,28 @@ it("向量状态统计已有分块和有效记忆，停用仍显示，计数走�
   await upsertSource(app,{spaceId:"wt-demo",kind:"note",uri:"worktree",title:"工作区",text:"工作区材料"});
   const vector=Buffer.from(new Float32Array([1,2]).buffer);
   await run(app.db,"update chunks set embedding=?",vector);await run(app.db,"update memories set embedding=? where id=?",vector,memory.id);
-  const plans: string[]=[];
-  const prepare=app.db.prepare.bind(app.db);
-  vi.spyOn(app.db,"prepare").mockImplementation(sql => {
-    // PostgreSQL: the statements themselves; they are planned below, outside this spy.
-    if(/count\(\*\).*from (chunks|memories)/i.test(sql) && !/^explain /.test(sql)) plans.push(...(pgMode ? [sql] : prepare("explain query plan " + sql).all().map(r=>String(r.detail))));
-    return prepare(sql);
-  });
+  const queries = vi.spyOn(db, "one");
   const state=(await server.inject("/api/search/providers")).json().embeddings;
   expect(state).toMatchObject({state:"off",embedded:{chunks:1,memories:1,total:2},pending:0});
+  const plans = queries.mock.calls.map(([,sql]) => sql).filter(sql => /count\(\*\).*from (chunks|memories)/i.test(sql));
+  queries.mockRestore();
+  const indexes = ["chunks_vector_space", "memories_embedded"];
   if (pgMode) {
-    vi.mocked(app.db.prepare).mockRestore();
-    const indexes = ["chunks_vector_space", "memories_embedded"];
     // No count reads a table whole; each of these partial indexes serves one of the counts.
     const pg = (await seqMap(plans, async sql => (await postgresPlan(app.db, sql, [], indexes, { dropOthers: false }))!)).join("\n");
     expect(pg, pg).not.toMatch(/Seq Scan on (chunks|memories)\b/);
     for (const index of indexes) expect(await seqSome(plans, async sql => (await postgresPlan(app.db, sql, [], [index]))!.includes(index)), index).toBe(true);
     return;
   }
-  expect(plans.filter(p=>/^SCAN (chunks|memories)\b/.test(p) && !p.includes("INDEX"))).toEqual([]);
-  for(const index of ["chunks_vector_space","memories_embedded"]) expect(plans.some(p=>p.includes(index))).toBe(true);
+  if (db.dbBackend(app.db) === "mysql") {
+    const steps = (await seqMap(plans, async sql => (await mysqlPlan(app.db, sql))!.rows)).flat();
+    expect(steps.filter(step => step.type === "ALL")).toEqual([]);
+    for (const index of indexes) expect(steps.map(step => step.key)).toContain(index);
+    return;
+  }
+  const details = (await seqMap(plans, async sql => (await sqlitePlan(app.db, sql))!)).flat();
+  expect(details.filter(p=>/^SCAN (chunks|memories)\b/.test(p) && !p.includes("INDEX"))).toEqual([]);
+  for(const index of indexes) expect(details.some(p=>p.includes(index))).toBe(true);
 });
 
 it("本地和插件重排可直接检测，无需填写云端模型", async () => {

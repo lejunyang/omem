@@ -22,7 +22,8 @@ import * as reranking from "../../../../src/context/search/rerank.ts";
 import * as jobs from "../../../../src/kernel/agent/jobs.ts";
 import { clipSchema, saveClip } from "../../../../src/context/sources/intake/clips.ts";
 import { pgMode, testHome } from "../../../helpers.ts";
-import { postgresPlan, sqlitePlan, usesIndex } from "../../../db-backends.ts";
+import { mysqlMode } from "../../../test-database.ts";
+import { queryPlan, postgresPlan, sqlitePlan, usesIndex } from "../../../db-backends.ts";
 
 describe("browser URL comparison", () => {
   it.each([
@@ -289,6 +290,12 @@ describe("POST /api/browser/context", async () => {
     const query = browserSourceQuery("https://shop.example.com/refund", { sources: ["project-a"], pages: ["project-a"], manages: [], userId: "member-a", privateOf: "member-a" });
     const cited = browserCitedQuery(["src-a", "src-b"], { sources: ["project-a"], pages: ["project-a"], manages: [], userId: "member-a", privateOf: "member-a" });
     const skills = browserSkillQuery("https://skills.example.com/page", "member-a");
+    if (mysqlMode) {
+      await queryPlan(app.db, query.sql, query.params, ["sources_uri", "sources_uri_browser", "sources_page_url"]);
+      await queryPlan(app.db, cited.sql, cited.params, ["page_cites_source"]);
+      await queryPlan(app.db, skills.sql, skills.params, ["remote_recordings_target"]);
+      return;
+    }
     if (pgMode) {
       // PostgreSQL: with only these indexes on the table, each lookup has an index condition and nothing is read whole.
       const source = (await postgresPlan(app.db, query.sql, query.params, ["sources_uri", "sources_uri_browser", "sources_page_url"]))!;
