@@ -14,6 +14,8 @@ import OutlineEntry from "../components/outline/OutlineEntry.vue";
 import OutlineHome from "../components/outline/OutlineHome.vue";
 import OutlineSheet from "../components/outline/OutlineSheet.vue";
 import GateSheet from "../components/gate/GateSheet.vue";
+import ShelfEntry from "../components/shelf/ShelfEntry.vue";
+import ShelfNote from "../components/shelf/ShelfNote.vue";
 import { useWikiOutline } from "../lib/outline-state";
 import { confirmDialog, promptDialog } from "../../../lib/dialog";
 import Markdown from "../../../ui/Markdown.vue";
@@ -28,7 +30,7 @@ import { useWikiPage } from "../lib/wiki-page";
 const {
   router, space, slug, canRead, canWrite, canReview, viewer, nav, pages, stalePageList, upkeep, page, notFound, personCard, toc, filter, runs, editing,
   draft, rewriteOpen, rewriteNote, planOpen, newOpen, newPage, planFocus, navOpen, version, questionCount,
-  lapsedCount, questionsOpen, openQuestionPage, closeQuestions, correctPage, spaceLoading, pageLoading, loadSpace,
+  lapsedCount, questionsOpen, openQuestionPage, closeQuestions, correctPage, shelve, restored, spaceLoading, pageLoading, loadSpace,
   loadPage, onRendered, jump, slugs, currentSlug, hasHome, staleSources, titles, pageStale, folders, crumbs,
   topFolders, topPages, tree, showFolder, kinds, kindOf, kindLabel, kindOptions, draftTemplate, useTemplate,
 } = useWikiPage();
@@ -175,6 +177,7 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
         <WikiTree v-if="nav.length" ref="tree" :nodes="nav" :space="space" :current="currentSlug" :filter="filter" :total="pages.length" @navigate="navOpen = false" />
         <Skeleton v-if="spaceLoading && !pages.length" :rows="8" variant="lines" />
         <div v-else-if="!pages.length" class="muted small pad">还没有页面</div>
+        <ShelfEntry v-if="canRead" :key="space" :space="space" :editable="canWrite" />
       </div>
       <div v-if="runs.length" class="running">
         <div class="section-title">进行中</div>
@@ -251,8 +254,9 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
         </div>
         <h1 class="title">{{ page.meta.title }}</h1>
         <p v-if="page.meta.summary" class="lead">{{ page.meta.summary }}</p>
-        <AsksEditor :key="page.slug" class="page-asks" :asks="page.meta.asks ?? []" :title="page.meta.title" :limit="ASK_LIMIT.page" :editable="canWrite" :save="saveAsks" />
-        <RangeChoice class="page-asks" kind="page" :id="page.id" :space-id="page.spaceId" :visibility="page.meta.visibility" @changed="page.meta.visibility = $event ? 'private' : undefined" />
+        <ShelfNote v-if="page.shelved" :space="space" :slug="page.slug" :shelved="page.shelved" :editable="canWrite" @restored="restored" />
+        <AsksEditor :key="page.slug" class="page-asks" :asks="page.meta.asks ?? []" :title="page.meta.title" :limit="ASK_LIMIT.page" :editable="canWrite && !page.shelved" :save="saveAsks" />
+        <RangeChoice v-if="!page.shelved" class="page-asks" kind="page" :id="page.id" :space-id="page.spaceId" :visibility="page.meta.visibility" @changed="page.meta.visibility = $event ? 'private' : undefined" />
         <div class="meta row wrap">
           <span v-if="page.meta.kind" class="badge kind-badge" :title="kindOf(page.meta.kind)?.describe ?? `类型 ${page.meta.kind}（提供它的插件停用了）`">{{ kindLabel(page.meta.kind) }}</span>
           <span class="muted small">更新于 {{ page.meta.updated ?? fmtTime(page.updatedAt, false) }}</span>
@@ -268,7 +272,7 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
             <Icon name="alert" :size="12" />{{ staleSources.length }} 份材料已变化<template v-if="pageStale && canWrite"> · 检查这页</template>
           </button>
           <span class="spacer" />
-          <div v-if="canWrite" class="page-actions row">
+          <div v-if="canWrite && !page.shelved" class="page-actions row">
             <button class="btn ghost sm" @click="startEdit"><Icon name="edit" :size="14" />编辑</button>
             <button class="btn ghost sm" @click="rewriteOpen = true"><Icon name="sparkles" :size="14" />让助理改写</button>
             <div ref="moreBox" class="more-wrap">
@@ -277,6 +281,7 @@ const spaceName = computed(() => state.spaces.find((s) => s.id === space.value)?
                 <button v-if="canWrite" role="menuitem" type="button" @click="fromMore(correctPage)">这页有错<span class="muted small">指出错误，助理修改并排查同类</span></button>
                 <button v-if="page.slug !== 'index'" role="menuitem" type="button" @click="fromMore(movePage)">移动<span class="muted small">换个目录或路径</span></button>
                 <button role="menuitem" type="button" @click="fromMore(() => (gateOpen = true))">找出不必单独成页的<span class="muted small">把这个空间看一遍，列出清单</span></button>
+                <button v-if="page.slug !== 'index'" role="menuitem" type="button" @click="fromMore(shelve)">收起<span class="muted small">不再出现在目录和搜索里，随时能恢复</span></button>
                 <button role="menuitem" type="button" class="danger" @click="fromMore(remove)">删除页面</button>
               </div>
             </div>

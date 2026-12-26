@@ -6,6 +6,7 @@ import WikiTree from "../components/WikiTree.vue";
 import type { CheckRecord } from "../components/WikiChecks.vue";
 import type { WikiQuestion } from "../components/WikiQuestions.vue";
 import { promptDialog } from "../../../lib/dialog";
+import { shelvePage, type Shelved } from "./shelf";
 import type { NavNode } from "./wikiTree";
 import { accessKey, capIn, featureOn } from "../../../lib/caps";
 import { state, toast } from "../../../store";
@@ -27,6 +28,8 @@ export function useWikiPage() {
     };
     checks?: CheckRecord[];
     audit?: { at: string; verdict: string };
+    /** 收起了：原来的链接还能打开，要改先恢复。 */
+    shelved?: Shelved;
     /** Only for those who may review this space. */
     questions?: WikiQuestion[];
   };
@@ -114,6 +117,12 @@ export function useWikiPage() {
     await post(`/api/wiki/${selected}/corrections`, { slug: target.slug, ...answer });
     toast("已安排修改和同类排查");
   }
+  async function shelve() {
+    const selected = space.value, target = page.value;
+    if (!target || !(await shelvePage(selected, target.slug, target.meta.title)) || disposed || page.value !== target) return;
+    await Promise.all([loadSpace(), loadPage()]);
+  }
+  const restored = () => Promise.all([loadSpace(), loadPage()]);
 
   if (!route.params.space) router.replace(`/wiki/${state.space}`);
   else if (route.params.space !== state.space && state.spaces.some((x) => x.id === route.params.space)) state.space = route.params.space as string;
@@ -289,7 +298,7 @@ export function useWikiPage() {
   return {
     router, space, slug, canRead, canWrite, canReview, viewer, nav, pages, stalePageList, upkeep, page, notFound, personCard, toc, filter, runs, editing,
     draft, rewriteOpen, rewriteNote, planOpen, newOpen, newPage, planFocus, navOpen, version, questionCount,
-    lapsedCount, questionsOpen, openQuestionPage, closeQuestions, correctPage, spaceLoading, pageLoading, loadSpace,
+    lapsedCount, questionsOpen, openQuestionPage, closeQuestions, correctPage, shelve, restored, spaceLoading, pageLoading, loadSpace,
     loadPage, onRendered, jump, slugs, currentSlug, hasHome, staleSources, titles, pageStale, folders, crumbs,
     topFolders, topPages, tree, showFolder, kinds, kindOf, kindLabel, kindOptions, draftTemplate, useTemplate,
   };
