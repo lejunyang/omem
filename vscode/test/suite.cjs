@@ -56,8 +56,9 @@ exports.run = async function run() {
   await config.update("port", port, G);
   assert.equal(api.conn.web("/runs/x"), null, "经转发时网页链接改成提示 omem peer open");
   // That machine's files are not this window's without an SSH host: no delegation here.
-  await current.detect();
+  await vscode.commands.executeCommand("omem.refresh");
   assert.equal(current.run, null);
+  assert.deepEqual(await runs.getChildren(), [], "没认出仓库时不列全部交办");
   await config.update("sshHost", "box-host", G);
   assert.equal(api.conn.uri("/srv/work/a.ts").toString(), "vscode-remote://ssh-remote%2Bbox-host/srv/work/a.ts");
   assert.equal(api.conn.path(api.conn.uri("E:\\work\\a.ts")), "E:/work/a.ts");
@@ -86,9 +87,33 @@ exports.run = async function run() {
   }
 
   step("打开的文件夹认出是哪次交办");
-  await current.detect();
+  await vscode.commands.executeCommand("omem.refresh");
   assert.equal(current.run?.id, process.env.OMEM_TEST_RUN);
   assert.equal(current.folders.length, 1);
+
+  step("交办按仓库隔离，外部交办和打开失败都不能覆盖当前评审");
+  assert.equal(current.project.space.id, "shop-web");
+  const items = await runs.getChildren();
+  assert.equal(items.length, 3);
+  assert.ok(items.every(item => item.work.spaceId === "shop-web"));
+  assert.match(items.find(item => item.work.rootId === current.run.id).description, /当前/);
+  const { enclosingSpace, belongs } = require("../out/project.js");
+  const spaces = await api.get("/api/spaces");
+  const repo = spaces.find(s => s.id === "shop-web");
+  assert.equal(enclosingSpace(spaces, repo.rootPath + "/src").id, repo.id);
+  assert.equal(enclosingSpace(spaces, repo.rootPath + "-other"), undefined);
+  assert.equal(belongs({ spaceId: "other", repos: [{ space: repo.id }] }, repo.id), true);
+  const initial = current.run, folders = current.folders;
+  await assert.rejects(current.select(process.env.OMEM_TEST_OTHER_RUN), /不属于当前项目/);
+  const originalGet = api.get;
+  try {
+    api.get = (path) => path.endsWith("/folders") ? Promise.reject(new Error("目录不可读")) : originalGet.call(api, path);
+    await assert.rejects(current.select(process.env.OMEM_TEST_TASK_RUN), /目录不可读/);
+  } finally {
+    api.get = originalGet;
+  }
+  assert.equal(current.run, initial);
+  assert.equal(current.folders, folders);
 
   step("评审问题挂在代码行上");
   await wait("评审问题", () => bench.findings.length === 2);
@@ -184,7 +209,9 @@ exports.run = async function run() {
   assert.equal(row.command.command, "vscode.diff");
   // The tip checked out nowhere (a confirmed work's repository is back on main): both sides from omem.
   const taskFolder = current.folders.find((f) => f.space === "shop-web").path;
-  require("node:child_process").execFileSync("git", ["-C", taskFolder, "checkout", "-q", "--detach", "HEAD~1"]);
+  // Electron may omit empty GIT_CONFIG_VALUE_n variables inherited from the test process.
+  const checkout = (...args) => require("node:child_process").execFileSync("git", ["-C", taskFolder, "checkout", "-q", ...args], { env: { ...process.env, GIT_CONFIG_COUNT: "0" } });
+  checkout("--detach", "HEAD~1");
   try {
     await tasks.showChanges("和 main 比较", "base=main", true);
     const [away] = changed.files;
@@ -201,7 +228,7 @@ exports.run = async function run() {
       bench.deleteThread(t);
     }
   } finally {
-    require("node:child_process").execFileSync("git", ["-C", taskFolder, "checkout", "-q", "-"]);
+    checkout("-");
   }
   await changed.clear();
   assert.equal(changed.files.length, 0);

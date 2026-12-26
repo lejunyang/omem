@@ -77,11 +77,14 @@
     },
     "viewsWelcome": [
       { "view": "omem.runs", "when": "!omem.connected", "contents": "还没连上 omem。\n[连接 omem](command:omem.connect)\n可以连这台机器上的 omem、另一台机器的 omem（粘贴配对码或链接），或本机 omem peer add 配好的设备。" },
+      { "view": "omem.runs", "when": "omem.connected && !omem.hasProject", "contents": "当前文件夹还没有对应的仓库空间。\n[选择项目](command:omem.project)" },
+      { "view": "omem.runs", "when": "omem.connected && omem.hasProject", "contents": "这个项目还没有交办。\n[发起交办](command:omem.delegate)" },
       { "view": "omem.review", "when": "!omem.connected", "contents": "连上 omem 后，这里是当前交办的评审问题和修改点。" },
       { "view": "omem.review", "when": "omem.connected", "contents": "当前文件夹不是 omem 交办的工作区。\n在“交办”里选一个运行看评审，或打开它的工作区。\n[发起交办](command:omem.delegate)" }
     ],
     "commands": [
       { "command": "omem.connect", "title": "连接 omem…", "category": "omem", "icon": "$(plug)" },
+      { "command": "omem.project", "title": "选择当前项目…", "category": "omem", "icon": "$(repo)" },
       { "command": "omem.refresh", "title": "刷新", "category": "omem", "icon": "$(refresh)" },
       { "command": "omem.delegate", "title": "交办编码", "category": "omem", "icon": "$(add)" },
       { "command": "omem.submitTask", "title": "提交交办", "category": "omem" },
@@ -176,6 +179,7 @@
       ],
       "view/title": [
         { "command": "omem.delegate", "when": "view == omem.runs", "group": "navigation@1" },
+        { "command": "omem.project", "when": "view == omem.runs", "group": "navigation@7" },
         { "command": "omem.connect", "when": "view == omem.runs", "group": "navigation@8" },
         { "command": "omem.refresh", "when": "view == omem.runs || view == omem.review", "group": "navigation@9" },
         { "command": "omem.startFix", "when": "view == omem.review && omem.hasRun", "group": "navigation@1" },

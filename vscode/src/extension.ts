@@ -2,6 +2,7 @@ import * as vscode from "vscode";
 import { Api, type Folder, type Run } from "./api";
 import { askSshHost, connect, Status } from "./connect";
 import { Connection } from "./connection";
+import { activeFolder } from "./project";
 import { Current } from "./current";
 import { ChangedFiles } from "./changes";
 import { Delegate } from "./delegate";
@@ -21,7 +22,7 @@ export async function activate(context: vscode.ExtensionContext) {
   const api = new Api(new Connection(context.secrets));
   const status = new Status(api);
   const fail = (e: unknown) => void vscode.window.showErrorMessage(`omem：${(e as Error).message}`);
-  const current = new Current(api);
+  const current = new Current(api, context.workspaceState);
   const bench = new Workbench(api, current);
   const runs = new Runs(api, current);
   const changed = new ChangedFiles();
@@ -34,7 +35,14 @@ export async function activate(context: vscode.ExtensionContext) {
     void tasks.load().catch(fail);
     void design.load().catch(fail);
   });
-  current.onDidChange(() => void bench.load().catch(fail));
+  let root: string | undefined;
+  current.onDidChange(() => {
+    if (root !== current.run?.rounds[0]) {
+      root = current.run?.rounds[0];
+      void changed.clear();
+    }
+    void bench.load().catch(fail);
+  });
 
   const cmd = (id: string, fn: (...args: any[]) => unknown) =>
     context.subscriptions.push(vscode.commands.registerCommand(id, async (...args) => {
@@ -44,7 +52,7 @@ export async function activate(context: vscode.ExtensionContext) {
         fail(e);
       }
     }));
-  const runOf = (arg: unknown) => (arg instanceof RunItem ? arg.run?.id : typeof arg === "string" ? arg : current.run?.id);
+  const runOf = (arg: unknown) => (arg instanceof RunItem ? arg.work?.latestId : typeof arg === "string" ? arg : current.run?.id);
   const openWeb = (runId: string) => {
     const uri = api.conn.web(`/runs/${runId}`);
     if (uri) void vscode.env.openExternal(uri);
@@ -67,27 +75,35 @@ export async function activate(context: vscode.ExtensionContext) {
     vscode.window.createTreeView("omem.changes", { treeDataProvider: changed, showCollapseAll: true }),
     vscode.workspace.registerTextDocumentContentProvider("omem-rev", tasks),
     vscode.languages.registerCodeLensProvider({ language: "markdown" }, delegate),
-    vscode.workspace.onDidChangeWorkspaceFolders(() => void current.detect().catch(() => {})),
+    vscode.workspace.onDidChangeWorkspaceFolders(() => void reconnect()),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (["connection", "url", "port", "peer", "home", "sshHost"].some((k) => e.affectsConfiguration(`omem.${k}`))) void reconnect();
     }),
   );
 
   // A changed connection: check it, then everything shown comes from the new omem.
-  const reconnect = async () => {
-    if (await status.check()) await current.detect().catch(() => current.set(null));
-    else await current.set(null).catch(() => {});
-    runs.refresh();
+  let connecting = 0;
+  const reconnect = async (refresh = false) => {
+    const id = ++connecting;
+    if (!refresh) await current.reset();
+    if (id !== connecting) return;
+    const ok = await status.check();
+    if (id !== connecting) return;
+    if (!ok) return current.reset();
+    try {
+      await current.detect(refresh ? current.project?.folder : activeFolder(), refresh);
+    } catch (e) {
+      if (id !== connecting) return;
+      if (!refresh || !current.project) await current.reset();
+      fail(e);
+    }
   };
-  cmd("omem.connect", () => connect(api, status));
-  cmd("omem.refresh", async () => {
-    await status.check();
-    runs.refresh();
-    if (current.run) await current.select(current.run.id);
-    else await current.detect();
-    await tasks.load();
-    await design.load();
+  cmd("omem.connect", async () => {
+    await connect(api, status);
+    await reconnect();
   });
+  cmd("omem.project", () => current.choose());
+  cmd("omem.refresh", () => reconnect(true));
   cmd("omem.setToken", async () => {
     const token = await vscode.window.showInputBox({ title: `${api.conn.describe()} 的访问令牌`, prompt: "omem 所在机器上运行 omem user token 得到；留空则删除", password: true, ignoreFocusOut: true });
     if (token === undefined) return;
@@ -103,6 +119,7 @@ export async function activate(context: vscode.ExtensionContext) {
   cmd("omem.openRunFolder", async (arg) => {
     const id = runOf(arg);
     if (!id) return;
+    await current.work(id);
     const { folders } = await api.get<{ folders: Folder[] }>(`/api/runs/${id}/folders`);
     if (!folders.length) return void vscode.window.showWarningMessage("这次交办的工作区已经释放了");
     const f = folders.length === 1 ? folders[0] : (await vscode.window.showQuickPick(folders.map((x) => ({ label: x.space, description: x.path, f: x })), { title: "打开哪个仓库" }))?.f;
@@ -112,9 +129,9 @@ export async function activate(context: vscode.ExtensionContext) {
     if (!uri) return void vscode.window.showWarningMessage(`工作区在 omem 那台机器上（${f.path}），要填 SSH 主机名才能用 Remote-SSH 打开`);
     await vscode.commands.executeCommand("vscode.openFolder", uri, { forceNewWindow: !!vscode.workspace.workspaceFolders?.length });
   });
-  cmd("omem.openWeb", (arg) => {
+  cmd("omem.openWeb", async (arg) => {
     const id = runOf(arg);
-    if (id) openWeb(id);
+    if (id) { await current.work(id); openWeb(id); }
   });
   cmd("omem.showProgress", () => progress.output.show(true));
   cmd("omem.reveal", async (uri: vscode.Uri, line: number, thread?: vscode.CommentThread) => {
@@ -175,7 +192,7 @@ export async function activate(context: vscode.ExtensionContext) {
   // Everything a work changed as it stands, uncommitted edits too: for any delegation, also one an
   // outside Agent codes and has not handed in, and a branch review.
   cmd("omem.work.changes", async (arg) => {
-    const id = arg instanceof RunItem ? arg.run?.id : undefined;
+    const id = arg instanceof RunItem ? arg.work?.latestId : undefined;
     if (id && !current.run?.rounds.includes(id)) await current.select(id);
     if (!current.run) return void vscode.window.showInformationMessage("先在“交办”里选一个交办");
     await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: "正在读这次交办的改动…" }, () => tasks.showChanges(`${current.run!.title} 的全部改动`, "work=1", true));
@@ -221,8 +238,7 @@ export async function activate(context: vscode.ExtensionContext) {
     await started(run, "已交办");
   });
 
-  if (await status.check()) await current.detect().catch(() => current.set(null));
-  else await current.set(null).catch(() => {});
+  await reconnect();
   return { api, status, current, bench, runs, delegate, tasks, changed, design };
 }
 
