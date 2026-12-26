@@ -121,9 +121,18 @@ export async function assessAll(home: string, matrix?: Matrix): Promise<GateResu
 }
 
 async function runMatrix(home: string, live: string, { commands, logins, lookupOnlyNames }: Kept, requireAll: boolean) {
-  const [{ App }, m] = await Promise.all([import("../../../core/app.ts"), import("./sandbox-conformance.ts")]);
-  const app = await App.open(home);
+  const [{ App }, { loadConfig }, { openDb }, { disableGitFsmonitor }, m] = await Promise.all([
+    import("../../../core/app.ts"), import("../../../core/config.ts"), import("../../../core/db.ts"),
+    import("../../../core/git.ts"), import("./sandbox-conformance.ts"),
+  ]);
+  // App.open would honor the service's database environment again when opening the connection.
+  // Both the report and the fixture's account data must stay in this temporary directory.
+  disableGitFsmonitor();
+  const config = loadConfig(home);
+  config.database = { backend: "sqlite" };
+  const db = openDb(join(home, "omem.db"));
   try {
+    const app = new App(home, config, db);
     // The data dir in a plan is the fixture. Keep the real one hidden too. Restore the
     // plugin masks without running plugin code or opening a real account.
     const box = app.config.agents.ownSandbox;
@@ -139,5 +148,5 @@ async function runMatrix(home: string, live: string, { commands, logins, lookupO
       return opened;
     }, notify: () => {} } });
     return { report, failures: m.failuresOf(report) };
-  } finally { app.db.close(); }
+  } finally { db.close(); }
 }
