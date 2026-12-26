@@ -4,9 +4,9 @@ import { applyPreset, previewPresetApplication } from "../../../../src/app/prese
 import { presetScheduleDefinition } from "../../../../src/app/presets.ts";
 import { one, run, setKv } from "../../../../src/core/db.ts";
 import { stopWorker } from "../../../../src/kernel/agent/run/runs.ts";
-import { catchUpSchedules, listSchedules, registerScheduleKind } from "../../../../src/kernel/runs/scheduler.ts";
+import { catchUpSchedules, deleteSchedule, listSchedules, registerScheduleKind, upsertSchedule } from "../../../../src/kernel/runs/scheduler.ts";
 import { boot } from "../../../../src/main.ts";
-import { testApp, testHome } from "../../../helpers.ts";
+import { rested, testApp, testHome } from "../../../helpers.ts";
 
 const bootOptions = { host: "127.0.0.1", port: 0, quiet: true, background: false };
 
@@ -34,6 +34,19 @@ it("旧配置和回执内容损坏也能启动，播种保留预设和手动设�
       const settings = await server.inject({ url: "/api/settings?section=system" });
       expect(settings.statusCode, settings.body).toBe(200);
       expect(settings.body).not.toContain("_presetScheduleIntent");
+
+      // serve --no-background 下增删定时，不能顺带开始跑后台任务。
+      const fire = vi.fn();
+      registerScheduleKind("test-no-background", fire);
+      vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval", "setTimeout", "clearTimeout"], now: new Date("2026-05-01T10:00:10Z") });
+      try {
+        await upsertSchedule(app, { id: "demo", kind: "test-no-background", cron: "* * * * * *", enabled: true });
+        await vi.advanceTimersByTimeAsync(1000);
+        await deleteSchedule(app, "item-sweep");
+        await vi.advanceTimersByTimeAsync(1000);
+        await rested();
+        expect(fire).not.toHaveBeenCalled();
+      } finally { vi.useRealTimers(); }
     } finally { stopWorker(); await server.close(); app.db.close(); }
   } finally { rmSync(home, { recursive: true, force: true }); }
 }, 30_000);
