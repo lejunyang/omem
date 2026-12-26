@@ -7,7 +7,7 @@ import { shelvedSlugs } from "../../../core/spaces.ts";
 import { HttpError, now } from "../../../core/util.ts";
 import { audit, can } from "../../../kernel/identity/permissions.ts";
 import { seesPrivateIn } from "../../../kernel/identity/visibility/private.ts";
-import { isWikiKnowledgePage } from "./kind.ts";
+import { canShelve } from "./kind.ts";
 import { checkSlug, indexPage, openPage, pageBacklinks, pageFile, parsePage, readShelved, removeIndex, resolveSlug, shelvedFile, type Page, type Stamp } from "./storage.ts";
 
 // 在原文上插入三行。手写的注释、空行、引号和换行符都随文件保留。
@@ -88,7 +88,7 @@ export async function changeShelf(app: App, user: string, space: string, input: 
         raw = readFileSync(active, "utf8");
         const { meta } = parsePage(raw);
         if (meta.visibility === "private" && !await seesPrivateIn(app, user, space)) { results.push({ slug, ok: false, error: "页面不存在" }); continue; }
-        if (!isWikiKnowledgePage(space, slug, meta.kind)) { results.push({ slug, ok: false, error: "只能收起 Wiki 知识页" }); continue; }
+        if (!canShelve(space, slug, meta.kind)) { results.push({ slug, ok: false, error: "目录页、工作近况和插件的页面不能收起" }); continue; }
       } else {
         const page = await readShelved(app, user, space, slug);
         if (!page) { results.push({ slug, ok: false, error: "找不到收起的页面" }); continue; }
