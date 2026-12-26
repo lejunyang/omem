@@ -14,6 +14,8 @@ export type Table = { name: string; key: string[]; newer?: string; integer?: boo
  * not with the row's own time: pull.ts merges these on their own. A page's is in its file.
  */
 export const RANGE_COLUMNS = ["visibility", "visibility_by", "visibility_at"];
+/** What is set on a source apart from its content (仅私下, how much it counts), under the time each keeps of its own: setting it leaves the source's time alone, and the later setting stands. */
+export const SET_APART: Record<string, string[]> = { visibility_at: RANGE_COLUMNS, attention_at: ["attention", "attention_by", "attention_at", "attention_reason", "attention_run"] };
 /** Every business table belongs here. Search projections, credentials and capture/process state do not. */
 const corePullTables: Table[] = [
   { name: "users", key: ["id"] },
@@ -391,9 +393,9 @@ export async function prepareData(local: DatabaseSync, databasePath: string, pat
         const remoteId = s.id;
         const merged = joinChat(have.text, s.text);
         prepared.lines.set(s.id, merged.lines);
-        // Its range stays theirs here: which of the two is later is settled in the merge (pull.ts).
-        const range = Object.fromEntries(RANGE_COLUMNS.map((c) => [c, s[c]]));
-        if (have.updated_at >= s.updated_at) Object.assign(s, have, range, { id: remoteId });
+        // What is set apart stays theirs here: which of the two is later is settled in the merge (pull.ts).
+        const apart = Object.fromEntries(Object.values(SET_APART).flat().map((c) => [c, s[c]]));
+        if (have.updated_at >= s.updated_at) Object.assign(s, have, apart, { id: remoteId });
         s.text = merged.text;
         s.hash = sha256(s.text);
         if (s.text !== have.text) s.updated_at = [s.updated_at, have.updated_at, now()].sort().at(-1)!;

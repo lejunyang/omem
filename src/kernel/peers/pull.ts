@@ -25,7 +25,7 @@ import { all, one, openDb, run, SCHEMA_VERSION, tx, sqliteRun, sqliteExec, requi
 import { sqliteFileVersion } from "../db/sqlite-file.ts";
 import { commitLibrary, git } from "../../core/git.ts";
 import { listSpaces } from "../../core/spaces.ts";
-import { columns, copyForMerge, dropSyncTriggers, mergeEntryRevocations, pauseImportedLongTasks, prepareData, pullTables, RANGE_COLUMNS, rewriteLibrary, type Row } from "./pull-data.ts";
+import { columns, copyForMerge, dropSyncTriggers, mergeEntryRevocations, pauseImportedLongTasks, prepareData, pullTables, rewriteLibrary, SET_APART, type Row } from "./pull-data.ts";
 import { historiesApart, learnRewritings, type Apart } from "./library-history.ts";
 import { takeOwnFiles, takeOwnTables } from "./pull-own.ts";
 import { installRepositories, readManifest, registerPulledRepositories, relocate } from "./pull-repos.ts";
@@ -372,16 +372,16 @@ export async function mergeLibrary(app: App, fetched: Fetched | string, opts: { 
         const id = prepared.ids.get(s.id)!;
         // Deleted here on purpose (identity/capture/blocks.ts): their copy does not bring it back.
         if (!s.deleted_at && await materialBlock(app, { spaceId: String(s.space_id) }, { uri: String(s.uri), originKey: s.origin_key as string | null })) { tally("sources").kept++; continue; }
-        const have = await one(db, "select text, updated_at, deleted_at, visibility_at from sources where id = ?", id) as { text: string; updated_at: string; deleted_at: string | null; visibility_at: string | null } | undefined;
-        if (have && s.visibility_at) await run(db, "update sources set visibility = ?, visibility_by = ?, visibility_at = ? where id = ? and coalesce(visibility_at, '') < ?", s.visibility, s.visibility_by, s.visibility_at, id, s.visibility_at);
+        const have = await one(db, "select text, updated_at, deleted_at, visibility_at, attention_at from sources where id = ?", id) as { text: string; updated_at: string; deleted_at: string | null } & Record<string, string | null> | undefined;
+        for (const [at, set] of Object.entries(SET_APART)) if (have && s[at]) await run(db, `update sources set ${set.map((c) => `${c} = ?`).join(",")} where id = ? and coalesce(${at}, '') < ?`, ...set.map((c) => s[c]), id, s[at]);
         const growing = (s.kind === "chat" || s.kind === "conversation") && !s.deleted_at && !have?.deleted_at;
         const wins = !have || (growing ? s.text !== have.text || s.updated_at > have.updated_at : s.updated_at > have.updated_at);
         if (!wins) { tally("sources").kept++; continue; }
         // One source at an address in a space. Another one of this side's is there (it could not follow
         // a move, or was captured here on its own after theirs left): theirs is left out, not the whole pull.
         if (await one(db, "select 1 from sources where space_id = ? and uri = ? and id != ?", s.space_id, s.uri, id)) { blocked++; continue; }
-        const later = have?.visibility_at && !(String(s.visibility_at ?? "") > have.visibility_at);
-        const cols = (await columns(db, "sources")).filter((c) => c !== "id" && !(later && RANGE_COLUMNS.includes(c)));
+        const later = Object.entries(SET_APART).flatMap(([at, set]) => have?.[at] && !(String(s[at] ?? "") > have[at]) ? set : []);
+        const cols = (await columns(db, "sources")).filter((c) => c !== "id" && !later.includes(c));
         const vals = cols.map((c) => s[c]);
         if (have) await run(db, `update sources set ${cols.map((c) => `${c} = ?`).join(",")} where id = ?`, ...vals, id);
         else await run(db, `insert into sources(id,${cols.join(",")}) values(?,${cols.map(() => "?").join(",")})`, id, ...vals);
