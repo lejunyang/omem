@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-26
 ---
 
+## 2026-12-26　MySQL 检索和从 SQLite 搬入
+
+- 片段、页面、记忆和需求先按空间和可见范围筛选，再取全文前 200 条按 BM25 重排。公开 T2 的 400 问测得 nDCG@10 为 68.76，SQLite 为 69.01。
+- 只读检索进程按原字节读取向量，查询超时后还能继续查。
+- `omem setup database --backend mysql --import-sqlite` 先检查列值，再搬数据，按行数、样本和外键核对。搬数据和建全文索引都能中断后续跑。
+
 ## 2026-12-26　MySQL 异步查询和安装升级
 
 - `omem setup database` 可选 MySQL 8.0.31 及以上版本，按独立锁文件安装 mysql2。检查命令报告版本、缺表、缺函数和安装权限。

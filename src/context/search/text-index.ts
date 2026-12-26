@@ -1,5 +1,5 @@
 import type { App } from "../../core/app.ts";
-import { HttpError } from "../../core/util.ts";
+import { MysqlTextIndex } from "./mysql/mysql-text-index.ts";
 import { dbBackend } from "../../core/db.ts";
 import { SQLiteTextIndex } from "./sqlite-text-index.ts";
 import { postgresTextSwitch } from "./postgres/postgres-text-switch.ts";
@@ -60,16 +60,13 @@ export interface TextIndex {
 
 const indexes = new WeakMap<App, TextIndex>();
 export async function textIndex(app: App): Promise<TextIndex> {
-  if (dbBackend(app.db) === "mysql") {
-    const unavailable = (): never => { throw new HttpError(409, "MySQL 还没接上全文检索"); };
-    // 普通写入只保存原文。显式查询和重建都要把原因告诉调用方。
-    return { create() {}, put() {}, remove() {}, query: unavailable, reindex: unavailable, rebuild: unavailable };
-  }
   let index = indexes.get(app);
   if (!index) {
     // PostgreSQL: the coordinator writes the active and the building ranking, and queries the active one
     // (search/postgres-text.ts selects the ranking at start and rebuilds in the background).
-    const storage: TextIndexBackend = dbBackend(app.db) === "postgres" ? await postgresTextSwitch(app) : new SQLiteTextIndex(app.db);
+    const backend = dbBackend(app.db);
+    const storage: TextIndexBackend = backend === "postgres" ? await postgresTextSwitch(app)
+      : backend === "mysql" ? new MysqlTextIndex(app.db) : new SQLiteTextIndex(app.db);
     index = {
       create: async kind => await storage.create(kind),
       put: async (kind, records) => await storage.put(kind, records),

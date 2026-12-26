@@ -1,0 +1,114 @@
+import { mysqlRows, withinTx, type Db } from "../../../core/db.ts";
+import { native } from "../../../kernel/db/sql-dialect/mysql/json.ts";
+import { mysqlTextTables } from "../../../kernel/db/sql-driver/mysql-text.ts";
+import type { TextKind, TextRecord, TextQuery, TextData, TextMatch, TextIndexBackend } from "../text-index.ts";
+import { textEmpty, textMatches, textOwners, textRead } from "../sql/text-read.ts";
+
+const ID_SET = `(select v from ${native.json_table}(?, '$[*]' columns(v varchar(191) path '$')) ids)`;
+type Fields = { heading: string; body: string };
+type Frequency = { term: string; documents: number; total_length: number };
+
+// 下划线也是转义字符，连同标点一起编码。两侧截取的是同一串 InnoDB 词字符。
+function token(word: string) {
+  return "zz" + word.toLowerCase().replace(/[^a-z0-9一-鿿]/gu, c => "_" + c.codePointAt(0)!.toString(16) + "_").slice(0, 82);
+}
+
+function score(row: Fields, weights: number[], idf: Map<string, number>, avg: number) {
+  const tf = new Map<string, number>();
+  let length = 0;
+  for (const [i, field] of [row.heading, row.body].entries()) {
+    if (!field) continue;
+    const terms = field.split(" ");
+    length += terms.length;
+    for (const term of terms) if (idf.has(term)) tf.set(term, (tf.get(term) ?? 0) + weights[i]);
+  }
+  const norm = 1.2 * (0.25 + 0.75 * length / avg);
+  let sum = 0;
+  for (const [term, f] of tf) sum += idf.get(term)! * f * 2.2 / (f + norm);
+  return sum;
+}
+
+export class MysqlTextIndex implements TextIndexBackend {
+  readonly db: Db;
+  constructor(db: Db) { this.db = db; }
+  create() { /* --init 建表，运行中执行 DDL 会提交调用方的事务。 */ }
+  owners(kind: TextKind, after: string, limit: number, mapped: boolean) {
+    return textOwners(this.db, mysqlTextTables[kind], kind, after, limit, mapped);
+  }
+  async put(kind: TextKind, records: TextRecord[]) {
+    const rows = new Map(records.map(r => [r.id, { heading: r.titleTerms.map(token).join(" "), body: r.bodyTerms.map(token).join(" ") }]));
+    await this.replace(kind, [...rows.keys()], rows);
+  }
+  async remove(kind: TextKind, ids: string[]) {
+    await this.replace(kind, ids, new Map());
+  }
+
+  // 只保存每个词的文档数。覆盖、删除先扣掉旧文档，一批的净变化随索引一起提交。
+  private async replace(kind: TextKind, ids: string[], rows: Map<string, Fields>) {
+    if (!ids.length) return;
+    const table = mysqlTextTables[kind];
+    await withinTx(this.db, async () => {
+      for (let start = 0; start < ids.length; start += 500) {
+        const batch = ids.slice(start, start + 500);
+        const keys = kind === "chunk" ? batch.map(Number) : batch;
+        const where = `id in (${keys.map(() => "?").join(",")})`;
+        const delta = new Map<string, number>();
+        let length = 0;
+        const add = (row: Fields, sign: number) => {
+          const words = [row.heading, row.body].filter(Boolean).join(" ").split(" ").filter(Boolean);
+          length += sign * words.length;
+          for (const t of new Set(words)) delta.set(t, (delta.get(t) ?? 0) + sign);
+        };
+        const old = await mysqlRows<Fields>(this.db, `select heading,body from ${table} where ${where}`, keys);
+        for (const row of old) add(row, -1);
+        if (old.length) await mysqlRows(this.db, `delete from ${table} where ${where}`, keys);
+        if (rows.size) {
+          const values = batch.flatMap((id, i) => {
+            const row = rows.get(id)!;
+            add(row, 1);
+            return [keys[i], row.heading, row.body];
+          });
+          await mysqlRows(this.db, `insert into ${table}(id,heading,body) values ${batch.map(() => "(?,?,?)").join(",")}`, values);
+        }
+        const count = (rows.size ? batch.length : 0) - old.length;
+        if (count || length) await mysqlRows(this.db, `insert into text_df values (?,'',?,?) as v
+          on duplicate key update documents=text_df.documents+v.documents,total_length=text_df.total_length+v.total_length`, [kind, count, length]);
+        const changes = [...delta].filter(([, n]) => n);
+        for (let i = 0; i < changes.length; i += 10000) {
+          const part = changes.slice(i, i + 10000);
+          await mysqlRows(this.db, `insert into text_df values ${part.map(() => "(?,?,?,0)").join(",")} as v
+            on duplicate key update documents=text_df.documents+v.documents`, part.flatMap(([t, n]) => [kind, t, n]));
+          const removed = part.filter(([, n]) => n < 0).map(([t]) => t);
+          if (removed.length) await mysqlRows(this.db, `delete from text_df where kind=? and documents=0 and term in ${ID_SET}`, [kind, JSON.stringify(removed)]);
+        }
+      }
+    });
+  }
+
+  async query<K extends TextKind>(kind: K, args: TextQuery): Promise<TextMatch<K>[]> {
+    if (textEmpty(kind, args, ID_SET)) return [];
+    const { columns, join, filter, params, weights } = textRead(kind, args, ID_SET);
+    const table = mysqlTextTables[kind], words = [...new Set(args.terms.map(token))], q = words.join(" ");
+    // 两路各走单列 FULLTEXT。先过滤再截取，只有候选需要读回原文和词串。
+    // 权重在 UNION ALL 后乘。删除最后一条又回滚时，InnoDB 在 MATCH 上直接乘会报 1690。
+    const field = (name: string) => {
+      const match = `match(${name}) against (? in boolean mode)`;
+      return `select id, ? weight, ${match} points from ${table} where ${match}`;
+    };
+    const rows = await mysqlRows<TextData[K] & { ft_title: string; ft_body: string }>(this.db,
+      `select ${columns},d.heading ft_title,d.body ft_body from (
+         select f.id,sum(f.points*f.weight) points from (${field("heading")} union all ${field("body")}) f
+         ${join} where 1=1 ${filter} group by f.id order by points desc,f.id limit 200
+       ) f join ${table} d on d.id=f.id ${join} order by f.id`,
+      [weights[0], q, q, weights[1], q, q, ...params]);
+    if (!rows.length) return [];
+    const stats = await mysqlRows<Frequency>(this.db,
+      `select term,documents,total_length from text_df where kind=? and term in ('',${words.map(() => "?").join(",")})`, [kind, ...words]);
+    const { documents: n, total_length } = stats.find(r => !r.term)!;
+    const idf = new Map(stats.map(({ term, documents: df }) => [term, n > 2 * df ? Math.log((n - df + 0.5) / (df + 0.5)) : 1e-6]));
+    const ranked = rows.map(({ ft_title, ft_body, ...data }) => ({
+      ...data as unknown as TextData[K], text_score: score({ heading: ft_title, body: ft_body }, weights, idf, total_length / n),
+    }));
+    return textMatches<K>(ranked.sort((a, b) => b.text_score - a.text_score).slice(0, args.limit));
+  }
+}

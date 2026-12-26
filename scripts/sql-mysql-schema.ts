@@ -217,7 +217,8 @@ async function generate() {
     const updateOf = Object.fromEntries(schema.deferred.filter(t=>t.table===table.name && updateEvents.has(t.name))
       .map(t=>[t.name,/after update of (.+?) on /i.exec(t.sql)![1].split(/,\s*/)]));
     const defaults = Object.fromEntries(table.columnInfo.filter(c=>c.dflt_value!==null).map(c=>[c.name,c.dflt_value]));
-    extra.set(table.name, {...metadata,...(Object.keys(updateOf).length ? {updateOf} : {}),...(Object.keys(defaults).length ? {defaults} : {})});
+    const jsonColumns = schema.jsonColumns.filter(c => c.table === table.name).map(c => c.column);
+    extra.set(table.name, {...metadata,...(jsonColumns.length ? {jsonColumns} : {}),...(Object.keys(updateOf).length ? {updateOf} : {}),...(Object.keys(defaults).length ? {defaults} : {})});
   }
   for (const table of tables.values()) add(table);
   // 版本裁剪通过父键级联删除，避免在触发器里直接写 mock_set_revisions。
