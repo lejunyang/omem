@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { testApp, readyHome, readyTextSearch } from "../../helpers.ts";
+import { testApp, readyHome, readyTextSearch, rested } from "../../helpers.ts";
 import { dropFailure, failWrites } from "../../db-backends.ts";
 import { all, one, run, dbTurn } from "../../../src/core/db.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
@@ -21,7 +21,7 @@ import { boot } from "../../../src/main.ts";
 
 const apps: Awaited<ReturnType<typeof testApp>>[] = [];
 async function setup() { const app = await testApp(); apps.push(app); return app; }
-afterEach(() => { vi.restoreAllMocks(); for (const app of apps.splice(0)) app.db.close(); });
+afterEach(async () => { await rested(); vi.restoreAllMocks(); for (const app of apps.splice(0)) app.db.close(); });
 const hit = (type: Hit["type"], id: string, extra: Partial<Hit> = {}): Hit => ({ type, id, spaceId: "personal", title: id, path: id, snippet: "线索", score: 1, via: ["全文"], ...extra });
 async function begin(app: Awaited<ReturnType<typeof setup>>, id = "turn", kind = "ask", input = {}) {
   if (!await one(app.db, "select id from runs where id = ?", id)) {
@@ -46,8 +46,6 @@ describe("search log", () => {
   });
 
   it("downranks only after ten answer results in thirty days and restores the page on open", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    onTestFinished(() => { vi.useRealTimers(); });
     const app = await setup();
     await begin(app);
     for (const slug of ["first", "other"]) await writePage(app, "personal", slug,
@@ -56,6 +54,9 @@ describe("search log", () => {
     const answer = (limit = 2) => searchRun.run("turn", () => find(limit));
     const show = (hits: Hit[]) => searchRun.run("turn", () => recordSearch(app, "报销流程", ["personal"], hits));
     await readyTextSearch(app);
+    // 读取进程用真实时间判断期限，启动完再固定查询时间。
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => { vi.useRealTimers(); });
     const baseline = await find();
     expect(baseline).toHaveLength(2);
     const [first, other] = baseline;
@@ -80,8 +81,6 @@ describe("search log", () => {
   });
 
   it("spares exact titles and aliases, applies the weight to reranking and restores cited pages", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    onTestFinished(() => { vi.useRealTimers(); setRerankerForTests(null); });
     const app = await setup();
     await begin(app);
     await writePage(app, "personal", "guide", { meta: { title: "差旅指南", aliases: ["报销规定"] }, body: "报销规定和住宿凭证" }, { actor: "agent", commit: false });
@@ -91,6 +90,8 @@ describe("search log", () => {
     const guide = hit("page", "personal/guide", { path: "guide" });
     for (let i = 0; i < 10; i++) await searchRun.run("turn", () => recordSearch(app, "住宿凭证", ["personal"], [guide]));
     await readyTextSearch(app);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => { vi.useRealTimers(); setRerankerForTests(null); });
     for (const q of ["差旅指南", "报销规定"]) {
       const baseline = await find(q);
       expect(baseline.some(h => h.id === guide.id)).toBe(true);
@@ -113,8 +114,6 @@ describe("search log", () => {
   });
 
   it("leaves directories, other page classes, memories and sources at their original scores", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    onTestFinished(() => { vi.useRealTimers(); });
     const app = await setup();
     await begin(app);
     for (const [slug, kind] of [["guide/index", "index"], ["cases/example", "page"], ["state/work", "page"], ["card", "person"]])
@@ -123,6 +122,8 @@ describe("search log", () => {
     await upsertSource(app, { spaceId: "personal", kind: "doc", uri: "policy", title: "制度", text: "住宿凭证" });
     const find = () => search(app, "住宿凭证", { userId: "owner" });
     await readyTextSearch(app);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => { vi.useRealTimers(); });
     const baseline = await find();
     expect(baseline.map(h => h.type).sort()).toEqual(["chunk", "memory", "page", "page", "page", "page"]);
     for (let i = 0; i < 10; i++) await searchRun.run("turn", () => recordSearch(app, "住宿凭证", ["personal"], baseline));
@@ -154,6 +155,7 @@ describe("search log", () => {
 
   it("leaves upkeep, background and searches without a run out", async () => {
     const app = await setup();
+    await readyTextSearch(app);
     for (const kind of ["ingest", "dream", "wiki-write", "outcome-review", "mention", "code", "agent", "replay-arm"]) {
       await begin(app, kind, kind);
       await searchRun.run(kind, () => callTool({ app, runId: kind, spaceId: "personal", userId: "owner", actor: "agent", spaces: null, tools: null }, "search", { query: "空查询" }));
@@ -242,6 +244,6 @@ describe("search log", () => {
       await vi.waitFor(async () => expect(JSON.parse((await log(app)).cited)).toEqual(["page:personal/guide"]));
       expect(JSON.parse((await log(app)).opened)).toEqual(["page:personal/guide"]);
       expect(await all(app.db, "select * from search_log")).toHaveLength(1);
-    } finally { stopWorker(); await releaseAll(); await server.close(); app.db.close(); }
+    } finally { stopWorker(); await releaseAll(); await server.close(); await rested(); app.db.close(); }
   }, 60000);
 });

@@ -19,7 +19,6 @@ export function nodeChild(args: string[], options: { cwd?: string; env?: NodeJS.
 
 /** 等全文读取进程启动完，再计检索本身的时间。 */
 export async function readyTextSearch(app: App) {
-  if (testBackend === "sqlite") return;
   const { readProcess } = await import("../src/context/search/read-process.ts");
   await Promise.all((["chunk", "page", "memory", "requirement"] as const).map(kind =>
     readProcess(app).request({ op: "text-query", kind,
