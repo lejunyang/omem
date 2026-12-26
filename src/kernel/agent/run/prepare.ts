@@ -61,6 +61,8 @@ import { accountOf, egressRequested, egressSupport, type WorkspaceMounts } from 
 import { currentRules } from "../commands/operation-policy.ts";
 import { extensions } from "../../modules/extension-points.ts";
 import { moduleEnabled } from "../../modules/switch.ts";
+import { modules } from "../../modules/sync.ts";
+import { runKinds } from "./run-kinds.ts";
 import type { RoleRunInput } from "./runner.ts";
 import type { AnswerStyle } from "../answer/choose.ts";
 import { type LessonSet, ABOUT_CHARS, formatLessons, ownNames, standingLessons, type ReplayArm } from "./lessons.ts";
@@ -136,6 +138,7 @@ export type LarkAccess = { chats: string[] | null; draft?: boolean; urgent?: boo
 export type PreparedRun = {
   acpWritable: boolean;
   isolation: Awaited<ReturnType<typeof ownRun>>;
+  sandboxPlan: ReturnType<typeof sandboxPlan>;
   workspace?: WorkspaceMounts;
   profile: AgentProfile;
   capabilities: BackendCapabilities;
@@ -212,6 +215,27 @@ export function protectedCommandsNote(names: string[], tools: ReadonlySet<string
  */
 export function sandboxKind(input: { scene?: { kind?: string }; reviewCheck?: boolean; reviewLead?: boolean }) {
   return input.reviewCheck || input.reviewLead ? "review" : input.scene?.kind;
+}
+
+/** Only registry keys and transport categories belong in the observation. A plan precedes launch. */
+export function sandboxPlan(kind: string | undefined, profile: AgentProfile, where: BackendCapabilities["where"],
+  isolation: Awaited<ReturnType<typeof ownRun>>, readOnly: boolean) {
+  const known = kind && (runKinds.some(k => k === kind) || modules().some(m => Object.hasOwn(m.runKinds ?? {}, kind)));
+  const scope = profile.peer || where !== "local" ? "remote" : isolation.box ? "own" : accountOf(profile) ? "account" : "host";
+  const reason = scope === "host" ? isolation.reason ?? "disabled" : undefined;
+  return { kind: known ? kind : "unknown", backend: profile.transport, scope, readOnly,
+    ...(reason && { reason }), ...(reason === "unavailable" && { degraded: true }) };
+}
+
+/** Annotate just the first existing status of this attempt, even when there is no isolation note. */
+export function withSandboxPlan<T>(prep: Pick<PreparedRun, "sandboxPlan">, emit: (event: AgentEvent) => T) {
+  let noted = false;
+  return (event: AgentEvent) => {
+    if (noted || event.type !== "status") return emit(event);
+    noted = true;
+    const status = { ...event, sandboxPlan: prep.sandboxPlan };
+    return emit(status);
+  };
 }
 
 /** To a review session on another device's AI: the task and the roles speak of a working directory it does not have. */
@@ -362,8 +386,9 @@ export async function prepareRun(
       input.worktreeAccess === "commit" ? input.runId ?? undefined : undefined,
       input.worktreeAccess === "read" || readOnly ? "read" : "write", await delegationInSandbox(app, input.runId)) : undefined;
   };
-  const isolation = await ownRun(app, profile, cwd, guestTurn || !allowWrites || !!input.shadow, input.runId,
-    { workspace: mounts, userId, spaceId: space.id, restricted: guestTurn || !!input.shadow || !!input.boardAccess || !!input.investigationTools || !!input.itemTakeoverRead, kind: userId === OWNER && !guestTurn && !input.shadow ? sandboxKind(input) : null, inbox: input.inbox, env: agentToolEnv(app.home, toolBase, "", commandGateDir(app)) });
+  const kind = sandboxKind(input), sandboxReadOnly = guestTurn || !allowWrites || !!input.shadow;
+  const isolation = await ownRun(app, profile, cwd, sandboxReadOnly, input.runId,
+    { workspace: mounts, userId, spaceId: space.id, restricted: guestTurn || !!input.shadow || !!input.boardAccess || !!input.investigationTools || !!input.itemTakeoverRead, kind: userId === OWNER && !guestTurn && !input.shadow ? kind : null, inbox: input.inbox, env: agentToolEnv(app.home, toolBase, "", commandGateDir(app)) });
   if (isolation.box?.isolatedNetwork) { base.hostname = "127.0.0.1"; toolBase = base.origin; }
   // Someone else's browser opens only in a desktop executor, which mounts that person's own profiles and nothing
   // else (desktop-executor.ts). A member's run outside any sandbox runs here as omem's own system user, where a
@@ -537,6 +562,7 @@ export async function prepareRun(
   }
   return {
     isolation,
+    sandboxPlan: sandboxPlan(kind, profile, capabilities.where, isolation, sandboxReadOnly),
     workspace,
     ...accessMode,
     fullAccess: accessMode.fullAccess || backendFull,

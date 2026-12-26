@@ -27,7 +27,7 @@ import { turnSpaceFor, userName } from "../../../core/users.ts";
 import { openAcp } from "../acp/acp.ts";
 import { retireSession, runBackend } from "../run/dispatch.ts";
 import { hasHostTools, prefersProtectedCommands, protectedCommandsMissing, protectedFirst, runsProtectedCommands } from "../backends/capabilities.ts";
-import { actorScope, distinctProfiles, failoverProfiles, isBackendDown, isRetryableAgentError, noteBreakdown, noteQuota, prepareRun, turnHeader, quietAfterAll, quietSet, recordIsolation, recordRunAI, resolveRunProfile } from "../run/runner.ts";
+import { actorScope, distinctProfiles, failoverProfiles, isBackendDown, isRetryableAgentError, noteBreakdown, noteQuota, prepareRun, turnHeader, quietAfterAll, quietSet, recordIsolation, recordRunAI, resolveRunProfile, withSandboxPlan } from "../run/runner.ts";
 import { allProfiles, type AgentProfile } from "../../../core/config.ts";
 import { focusBlock } from "./turn-focus.ts";
 import { contextForTurn, explicitItemFocus } from "./turn-context.ts";
@@ -425,10 +425,10 @@ ${WAKE_NOTE}`
   const retireReplaced = async (sessionId: string | undefined) => {
     if (stored?.session && stored.session !== sessionId) await retireEntry(stored);
   };
-
-  const checkAccount = async (selected: typeof prep) => {
+  const beginAttempt = async (selected: typeof prep) => {
     try { await recordIsolation(app, ctx.run.id, userId, selected.profile); }
     catch (e) { await revokeToolToken(selected.token); throw e; }
+    return withSandboxPlan(selected, emit);
   };
   const writeCount = async () => (await one<{ n: number }>(app.db, "select count(*) n from run_events where run_id = ? and type = 'tool-write'", ctx.run.id))!.n;
   const memberRetry = async (p: AgentProfile) => selectMemberRunAccount(app, await resolveRunProfile(app, {
@@ -467,8 +467,8 @@ ${WAKE_NOTE}`
   if (prep.profile.transport !== "acp" && !avoidPrimary && !await queueUnavailableReason(app, await queueProfileOf(app, prep.profile, userId))) {
     // CLI agents and Doubao: no live process, but their own sessions (files / the Doubao session) can be resumed.
     try {
-      await checkAccount(prep);
-      if (prep.isolation.note) await emit({ type: "status", text: prep.isolation.note });
+      const emitAttempt = await beginAttempt(prep);
+      if (prep.isolation.note) await emitAttempt({ type: "status", text: prep.isolation.note });
       await noteCommands(prep.profile);
       const run = async (resume: boolean) => {
         await beginPrompt();
@@ -497,7 +497,7 @@ ${WAKE_NOTE}`
             callerRebuildsOnResumeFailure: true,
             resumeSessionId: resume ? mine!.session! : undefined,
           },
-          (a) => dbLater(() => emit(a)),
+          (a) => dbLater(() => emitAttempt(a)),
         );
       };
       let r;
@@ -587,8 +587,8 @@ ${WAKE_NOTE}`
       const used = curPrep.profile;
       await noteCommands(used);
       const strictSelection = memberOrder || memberFallback && (step > 0 || selectedMemberAccount(used)?.use) ? { model: !!used.model, effort: !!used.effort && (step === 0 && used.effort === choice.effort || "near" as const) } : specified && used.id === raw.id ? { model: !!choice.model, effort: !!choice.effort } : undefined;
-      await checkAccount(curPrep);
-      if (curPrep.isolation.note) await emit({ type: "status", text: curPrep.isolation.note });
+      const emitAttempt = await beginAttempt(curPrep);
+      if (curPrep.isolation.note) await emitAttempt({ type: "status", text: curPrep.isolation.note });
       if (used.transport !== "acp") {
         await beginPrompt();
         await rememberTurn(true, curPrep);
@@ -614,7 +614,7 @@ ${WAKE_NOTE}`
             queueTimeoutMs: app.config.agents.queueTimeoutMinutes * 60_000,
             relay: answerRelay(() => answeringNow(ctx.run.id)),
           },
-          (a) => dbLater(() => emit(a)),
+          (a) => dbLater(() => emitAttempt(a)),
         );
         if (r.model) await recordRunAI(app, ctx.run.id, { ...curPrep.profile, model: r.model }, true);
         answer = replyOf(r); fallbackAnswer = { id: curPrep.profile.id, model: r.model ?? curPrep.profile.model };
@@ -627,7 +627,7 @@ ${WAKE_NOTE}`
       }
       networkAttempt = await beginNetworkAttempt(app, used, { signal: ctx.signal, runId: ctx.run.id, stop: async () => { networkStopped = live.get(threadId)?.handle.stopped; await release(threadId); } });
       curPrep.profile = networkAttempt.profile;
-      const openSession = async (selected: typeof prep, signal: AbortSignal, resumeSessionId?: string): Promise<Live> => {
+      const openSession = async (selected: typeof prep, signal: AbortSignal, setup: typeof emit, resumeSessionId?: string): Promise<Live> => {
         // The process outlives this turn: each request asks which turn it is on (a wake-up later is no answer).
         const turn = { runId: ctx.run.id };
         try {
@@ -640,7 +640,7 @@ ${WAKE_NOTE}`
             allowWrites: selected.allowWrites, modes: selected.modes, fullAccess: selected.fullAccess, backendFull: selected.backendFull,
             acpWritable: selected.acpWritable, system: selected.system, queueTimeoutMs: app.config.agents.queueTimeoutMinutes * 60_000,
             relay: answerRelay(() => answeringNow(turn.runId)),
-          }, (a) => dbLater(() => emit(a)));
+          }, (a) => dbLater(() => setup(a)));
           const session = { threadId, person, key, handle, token: selected.token, lastUsed: Date.now(), busy: true, turn };
           live.set(threadId, session);
           return session;
@@ -658,9 +658,9 @@ ${WAKE_NOTE}`
         retargetToolToken(l.token, ctx.run.id, curPrep.token);
         await revokeToolToken(curPrep.token);
         mode = "live";
-        await emit({ type: "status", text: `继续会话中的 ${l.handle.agent}` });
+        await emitAttempt({ type: "status", text: `继续会话中的 ${l.handle.agent}` });
       } else {
-        l = await openSession(curPrep, networkAttempt.signal, step === 0 && canResume ? mine!.session! : undefined);
+        l = await openSession(curPrep, networkAttempt.signal, emitAttempt, step === 0 && canResume ? mine!.session! : undefined);
         mode = l.handle.resumed ? "resumed" : "fresh";
       }
       l.busy = true;
@@ -697,8 +697,8 @@ ${WAKE_NOTE}`
           curPrep = await prepareRun(app, { actor, answer: answerStyle, scene, browser, spaceId: space, runId: ctx.run.id, profile: renewed, profileId: used.id, userId, lark, model: t.settings.model ?? used.model ?? undefined, effort: t.settings.effort ?? used.effort ?? undefined, denyTools, addTools, fullAccess, guestTurn, guestSenderId: guestSenderId ?? undefined });
           curPrep.profile = await networkProfile(app, curPrep.profile);
           limitFor.profile = curPrep.profile;
-          await checkAccount(curPrep);
-          l = await openSession(curPrep, networkAttempt.signal);
+          const setup = await beginAttempt(curPrep);
+          l = await openSession(curPrep, networkAttempt.signal, setup);
           mode = "fresh";
           const turn = await turnMessage(curPrep, true);
           await rememberTurn(true, curPrep);

@@ -48,7 +48,7 @@ import { SandboxStartError, sandboxRetry } from "../sandbox/sandbox.ts";
 import type { WorktreeRef } from "../../../loops/coding/branch/worktree-index.ts";
 import { type LessonSet, lessonsOfTask, type ReplayArm } from "./lessons.ts";
 import { planSpaceWork, remoteCompletionUnknown, skipFailedBackend, type Actor, resolveRunProfile, readableSpaces, recordRunAI, accountProfile, recordIsolation, requireIsolation, distinctProfiles, isBackendDown, noteBreakdown, quietSet, quietAfterAll, actorScope, failoverProfiles, isRetryableAgentError, noteQuota, handInTools, takeRestart, restartNote } from "./profiles.ts";
-import { type LarkAccess, turnHeader, prepareRun, taskSkillHints, reportAiUsage } from "./prepare.ts";
+import { type LarkAccess, turnHeader, prepareRun, taskSkillHints, reportAiUsage, withSandboxPlan } from "./prepare.ts";
 import { injectionBase, taskBlocks } from "./context-inputs.ts";
 import { backendLabel, modelLabel } from "../ai/model-names.ts";
 
@@ -56,7 +56,7 @@ export { loadRole, roleFromText, type Role } from "../load-role.ts";
 export { toolSections } from "../prompt/instruction-sections.ts";
 export { type LessonSet, lessonIdsForTask, lessonsForTask, type ReplayArm } from "./lessons.ts";
 export { profileFor, type Actor, resolveRunProfile, readableSpaces, recordRunAI, recordIsolation, distinctProfiles, isBackendDown, isTransientUpstream, breakdownKind, noteBreakdown, quietSet, quietAfterAll, actorScope, failoverProfiles, isRetryableAgentError, noteQuota, fallbackProfiles, handInTools } from "./profiles.ts";
-export { commonGuide, listAgentProfiles, mcpBridge, type LarkAccess, type PreparedRun, turnHeader, cloudCommandsNote, protectedCommandsNote, sandboxKind, prepareRun } from "./prepare.ts";
+export { commonGuide, listAgentProfiles, mcpBridge, type LarkAccess, type PreparedRun, turnHeader, cloudCommandsNote, protectedCommandsNote, sandboxKind, prepareRun, withSandboxPlan } from "./prepare.ts";
 
 export type RoleRunInput = {
   /** Use the initiating conversation scene for an independent answer with the same role. */
@@ -640,7 +640,8 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
       try {
         await recordIsolation(app, input.runId, input.userId, prep.profile, spaceWork);
         await requireIsolation(app, input, prep.profile, !!prep.isolation.box);
-        if (prep.isolation.note) emit({ type: "status", text: prep.isolation.note });
+        const emitAttempt = withSandboxPlan(prep, emit);
+        if (prep.isolation.note) emitAttempt({ type: "status", text: prep.isolation.note });
         const task = [input.task, ...await taskBlocks(injectionBase(app, prep), { task: input.task, hits: await citedHits(app, hits), canRecall: prep.tools.has("recall"),
           suggest: !!base.skillSuggest, replay: !!input.replay, skillHits, leads, ingestItems: input.ingestItems, answer: input.answer })].filter(Boolean).join("\n\n");
         const workspace = prep.workspace;
@@ -692,7 +693,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
           if (shared && !input.onEvent) await say(`${why}，改用 ${to}`);
           emit({ type: "status", text: `${why}，改用 ${profile.name ?? backendLabel(profile.id)}${profile.model ? ` · ${await modelLabel(profile.model, profile.id)}` : ""}（${ORDER_LABEL[orderBy]}）`, failover: { inScope: !await policyReason(scope, profile), from: await aiLabel({ profile: chain[0].id, model: chain[0].model, effort: chain[0].effort }), to, why, orderBy: ORDER_LABEL[orderBy], ...(orderReason ? { orderReason } : {}), ...(pinned ? { pinned: true } : {}), ...(own ? { chosen: true } : {}), ...(i >= belowFrom ? { belowFloor: belowWhy } : {}) } });
         }
-        await reportAiUsage(profile, prep, req.selection, emit);
+        await reportAiUsage(profile, prep, req.selection, emitAttempt);
         // Whether this attempt did anything (a tool call of its own, or a write through omem's tools).
         const quietBefore = await quietSet(app, input.runId);
         const ai = { profile: prep.profile.id, model: prep.profile.model, effort: prep.profile.effort };
@@ -703,7 +704,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
             attemptSession = e.sessionId;
             await coding.onSession({ sessionId: e.sessionId, ai });
           }
-          emit(e);
+          emitAttempt(e);
         };
         let result: AgentResult, quietRestriction = false;
         try {

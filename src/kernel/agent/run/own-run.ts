@@ -99,7 +99,7 @@ export function ownCommandWorkspace(box: OwnSandbox): WorkspaceMounts {
   return { ...work, ro: [...work.ro, ...(box.grantRo ?? [])], rw: [...work.rw, ...(box.grantRw ?? [])], grants: box.grants };
 }
 
-export async function ownRun(app: App, profile: AgentProfile, cwd: string, readOnly: boolean, runId?: string | null, context: MountContext = {}): Promise<{ box?: OwnSandbox; note?: string }> {
+export async function ownRun(app: App, profile: AgentProfile, cwd: string, readOnly: boolean, runId?: string | null, context: MountContext = {}): Promise<{ box?: OwnSandbox; note?: string; reason?: "excluded" | "unavailable" }> {
   const settings = app.config.agents.ownSandbox;
   const local = !profile.peer && (await backendCapabilities(profile)).where === "local";
   // A delegation that stays in the sandbox gets a box whatever the owner chose for his own runs.
@@ -108,7 +108,7 @@ export async function ownRun(app: App, profile: AgentProfile, cwd: string, readO
   if (!local) return { note: "云端或其他设备上的运行不在这台的沙箱里" };
   // null keeps guest and lending isolation independent of the owner’s rollout filter.
   const note = sandboxExclusion(settings, context.kind);
-  if (note) return { note };
+  if (note) return { note, reason: "excluded" };
   // A lent command has its own declaration even if its credential kind is also a backend id.
   const state = backendState(context.credentialState === undefined ? profile : undefined, app.config.agents.profiles);
   if (process.platform === "linux")
@@ -117,7 +117,7 @@ export async function ownRun(app: App, profile: AgentProfile, cwd: string, readO
   if (!support.ok || stays && !support.bwrap) {
     const note = "这台机器不能隔离本次运行：" + (support.reason ?? "没有 bubblewrap");
     if (settings.mode === "require") throw new Error(note);
-    return { note };
+    return { note, reason: "unavailable" };
   }
   const box = await planRun(app, profile, cwd, readOnly, runId, context, settings, state);
   const store = homeStore(box.data, box.home, context.userId ?? await runUser(app, runId ?? null));
