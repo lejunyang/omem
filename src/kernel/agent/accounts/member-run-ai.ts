@@ -29,7 +29,7 @@ export function memberRunOrder(app: App, scope?: PolicyScope, accepts: (p: Agent
     if (!base) return [];
     const profile = { ...base, model: item.model ?? base.model,
       effort: item.effort ?? (!item.model || item.model === base.model ? base.effort : undefined) };
-    return !policyReason(scope, profile) && accepts(profile) ? [{ profile, use: item.use }] : [];
+    return !policyReason(scope, profile, item.use) && accepts(profile) ? [{ profile, use: item.use }] : [];
   });
 }
 

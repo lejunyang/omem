@@ -13,7 +13,9 @@ import { automaticNames, backendProgram, commonBackendAliases, defaultModelFamil
 import { pairedIn } from "../../peers/peers.ts";
 import { userProbe } from "../../../loops/improve/probe.ts";
 import { modelFamily } from "../backends/families.ts";
+import { selectedMemberAccount, type MemberAccountUse } from "../accounts/member.ts";
 import { quotaPressure, quotaView } from "../accounts/quota.ts";
+import { accountEntryFor } from "../accounts/state.ts";
 import { runClass, runClasses, type RunClass } from "../run/run-classes.ts";
 import type { AgentSpec } from "./specs.ts";
 
@@ -39,6 +41,8 @@ export function matchesSelector(selector: string, p: PolicyAI): boolean {
       const wanted = normalizeProgram(value);
       return program === wanted || program === commonBackendAliases[wanted];
     }
+    // The login on this machine only: an API key's backends and another device's are other accounts.
+    case "login": return !p.keyRef && !p.peer && matchesSelector("backend:" + value, p);
     case "model": {
       const family = p.model ? modelFamily({ model: p.model }) : defaultModelFamilies[backendProgram(p)];
       return family === (modelFamily({ model: value }) ?? value);
@@ -154,10 +158,14 @@ export function policyScope(app: Pick<App, "config">, kind?: string, role?: stri
     ],
   };
 }
-export function policyReason(scope: PolicyScope | undefined, p: PolicyAI): string | undefined {
+/**
+ * `use`: whose account the run would take here, once that is known. `login:` leaves out the owner's own login,
+ * so a member's login of the same backend passes; while it is not known whose it is, the backend counts as left out.
+ */
+export function policyReason(scope: PolicyScope | undefined, p: PolicyAI, use: MemberAccountUse | undefined = selectedMemberAccount(p as AgentProfile)?.use): string | undefined {
   if (!scope || scope.named && sameAI(scope.named, p)) return;
   const served = p.keyRef && p.model ? modelDisplayName(p.model) : p.model;
-  const blocked = scope.deny.find(d => matchesSelector(d.selector, p) || (served !== p.model && d.selector.startsWith("model:") && matchesSelector(d.selector, { ...p, model: served })));
+  const blocked = scope.deny.find(d => !(use === "own" && d.selector.startsWith("login:")) && (matchesSelector(d.selector, p) || served !== p.model && d.selector.startsWith("model:") && matchesSelector(d.selector, { ...p, model: served })));
   if (blocked) return blocked.rule + " 不用 " + blocked.selector;
   if (scope.use.length && !scope.members.some(m => sameAI(m, p))) return runClasses[scope.classId].name + " 只用 " + scope.use.join("、");
 }
@@ -193,13 +201,13 @@ export function validatePolicy(app: Pick<App, "config">, policy: Policy, groups 
     const val = parts.join(":").trim();
     if (type === "ai" && val) { checkAI(parseAI(val)); continue; }
     if (type === "model" && (modelFamily({ model: val }) || ["anthropic", "openai", "google", "zhipu", "moonshot", "xai", "meta"].includes(val))) continue;
-    if (["key", "backend"].includes(type) && profiles.some(p => matchesSelector(sel, p))) continue;
+    if (["key", "backend", "login"].includes(type) && profiles.some(p => matchesSelector(sel, p))) continue;
     throw new HttpError(400, "不认识的排除规则：" + sel);
   }
 }
 /**
  * The backends as the settings page and the profile form name them in rules: the program a `backend:`
- * rule matches, the key a `key:` rule matches, the models known without asking the backend (its default,
+ * rule matches (`login`: and a `login:` rule too), the key a `key:` rule matches, the models known without asking the backend (its default,
  * a key's models, the last detection), and the command words it answers to besides its own aliases.
  */
 export function policyBackends(app: App, userId: string) {
@@ -212,6 +220,7 @@ export function policyBackends(app: App, userId: string) {
       allowClasses: backendAllowedClasses(p, app, userId), allowClassesDefault: p.transport === "doubao" && p.allowClasses === undefined,
       quota: quotaView(app, p),
       ...(p.keyRef ? { key: { id: p.keyRef, name: keys.get(p.keyRef) ?? p.keyRef } } : {}),
+      ...(accountEntryFor(app, p) ? { login: true } : {}),
       models: [...new Set([p.model, ...(p.keyModels ?? []), ...(probe?.models ?? [])].filter((m): m is string => !!m))],
       ...(probe?.modelNames ? { modelNames: probe.modelNames } : {}),
       names: automaticNames(p, p.peer && devices.get(p.peer.id)),
