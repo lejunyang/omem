@@ -89,6 +89,9 @@ export type CommandDescription = {
 export type CommandQueries = { subcommand: string; label?: string; count?: number };
 export type CommandJudgeCall = {
   command: string; argv: readonly string[]; cwd: string; member: string; runId: string | null;
+  /** Only on the final describe before running on a different member's login.
+   * The host consumed this holder's one-shot approval for this exact call. Never set for automatic loans. */
+  approvedBy?: string;
   /** The host's current reading of the operation, including any owner fact. */
   described?: Pick<CommandDescription, "op" | "effect" | "dynamic"> & { source: "owner" | "plugin" };
   /** The files the command's `inputs` named, as the run sees them. One that is missing here could not be read. */
