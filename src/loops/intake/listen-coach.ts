@@ -254,21 +254,26 @@ export async function collectOwnerReplies(app: App) {
   const key = "listen_owner_replies_ms";
   const from = Number((await one<{ value: string }>(app.db, "select value from kv where key = ?", key))?.value ?? Date.now() - 3600_000);
   let latest = from;
+  let through = Infinity;
   let n = 0;
   // The owner's replies teach the owner's 关注 only.
   for (const c of await listContexts(app, { activeOnly: true, userId: (await hostAccount(app)).userId })) {
     if (!c.chats.length) continue;
-    const mine = await all<{ message_id: string; chat_id: string; parent_id: string | null; content: string; create_ms: number }>(
-      app.db,
-      `select message_id, chat_id, parent_id, content, create_ms from lark_messages where sender_kind = 'owner' and parent_id is not null and create_ms > ?
-       and chat_id in (${c.chats.map(() => "?").join(",")}) order by create_ms limit 200`,
-      from, ...c.chats,
-    );
+    type Reply = { message_id: string; chat_id: string; parent_id: string; content: string; create_ms: number };
+    const query = `select message_id, chat_id, parent_id, content, create_ms from lark_messages
+      where sender_kind = 'owner' and parent_id is not null and chat_id in (${c.chats.map(() => "?").join(",")})`;
+    const mine = await all<Reply>(app.db, `${query} and create_ms > ? order by create_ms, message_id limit 200`, ...c.chats, from);
+    // 各关注共用时间游标。满一页时收齐最后一毫秒，游标不能越过任何一个关注的页尾。
+    if (mine.length === 200) {
+      const last = mine.at(-1)!;
+      through = Math.min(through, last.create_ms);
+      mine.push(...await all<Reply>(app.db, `${query} and create_ms = ? and message_id > ? order by message_id`, ...c.chats, last.create_ms, last.message_id));
+    }
     for (const m of mine) {
       latest = Math.max(latest, m.create_ms);
-      const asked = await one<{ sender_name: string; sender_kind: string; content: string }>(app.db, "select sender_name, sender_kind, content from lark_messages where message_id = ?", m.parent_id!);
+      const asked = await one<{ sender_name: string; sender_kind: string; content: string }>(app.db, "select sender_name, sender_kind, content from lark_messages where message_id = ?", m.parent_id);
       if (!asked || asked.sender_kind === "owner" || asked.sender_kind === "app") continue;
-      const [existing] = await casesForMessage(app, c.id, m.parent_id!);
+      const [existing] = await casesForMessage(app, c.id, m.parent_id);
       if (existing) {
         await run(app.db, "update reply_samples set owner_reply = coalesce(owner_reply, ?), owner_reply_at = coalesce(owner_reply_at, ?) where id = ?", truncate(m.content, 800), new Date(m.create_ms).toISOString(), existing.id);
         continue;
@@ -285,6 +290,6 @@ export async function collectOwnerReplies(app: App) {
       n++;
     }
   }
-  await run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", key, String(latest));
+  await run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", key, String(Math.min(latest, through)));
   return n;
 }

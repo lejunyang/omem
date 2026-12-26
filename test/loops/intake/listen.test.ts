@@ -250,6 +250,25 @@ describe("「关注」", () => {
 
 
 describe("learning a 关注 from history", () => {
+  it("一条关注积压两百多条回复，另一条已有更新的回复，下次巡检仍能接着收齐同一毫秒和后面的消息", async () => {
+    const app = await testApp();
+    const { collectOwnerReplies } = await import("../../../src/loops/intake/listen-coach.ts");
+    for (const chat of ["oc_a", "oc_b"]) await saveContext(app, { userId: "owner", kind: "place", name: chat, chats: [chat], knobs: { reply: "none" } });
+    const at = Date.now() - 1000;
+    const prior = Array.from({ length: 199 }, (_, i) => `before_${i}`);
+    await run(app.db, `insert into lark_messages(message_id,chat_id,sender_kind,parent_id,create_ms) values
+      ${prior.map(() => "(?,'oc_a','owner','old',?)").join(",")}`, ...prior.flatMap(id => [id, at]));
+    for (const [i, offset] of [1, 1, 2, 3].entries()) {
+      const chat = i === 3 ? "oc_b" : "oc_a";
+      await run(app.db, "insert into lark_messages(message_id,chat_id,sender_kind,content,create_ms) values(?,?,'user',?,?)", `om_q${i}`, chat, `问题 ${i}`, at);
+      await run(app.db, "insert into lark_messages(message_id,chat_id,sender_kind,content,create_ms,parent_id) values(?,?,'owner',?,?,?)", `om_a${i}`, chat, `答复 ${i}`, at + offset, `om_q${i}`);
+    }
+    const added = await collectOwnerReplies(app);
+    expect(added + await collectOwnerReplies(app)).toBe(4);
+    expect(await collectOwnerReplies(app)).toBe(0);
+    expect(await all(app.db, "select ask from reply_samples order by ask")).toEqual([0, 1, 2, 3].map(i => ({ ask: `问题 ${i}` })));
+  });
+
   it("编号互为前缀的问题各记一条案例，巡检也不会把后来的回复记到另一条上", async () => {
     const app = await testApp();
     const { collectOwnerReplies, learnFromHistory } = await import("../../../src/loops/intake/listen-coach.ts");
