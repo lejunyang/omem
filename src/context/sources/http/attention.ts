@@ -20,7 +20,7 @@ import { q, who, ownerOnly } from "../../../kernel/http/request.ts";
 export function registerSourceAttentionRoutes(server: FastifyInstance, app: App) {
   // ------------------------------------------------------------------ sources
   server.get("/api/sources", async (req) => {
-    const o = q(z.object({ space: z.string().optional(), kind: z.string().optional(), q: z.string().optional(), limit: z.coerce.number().optional(), offset: z.coerce.number().optional(), level: z.enum(LEVELS).optional(), label: z.string().max(40).optional() }), req.query);
+    const o = q(z.object({ space: z.string().optional(), kind: z.string().optional(), q: z.string().optional(), limit: z.coerce.number().int().min(0).optional(), offset: z.coerce.number().int().min(0).optional(), level: z.enum(LEVELS).optional(), label: z.string().max(40).optional() }), req.query);
     const rows = await listSources(app, { userId: who(req), spaceId: o.space, kind: o.kind, q: o.q, limit: o.limit, offset: o.offset, level: o.level, label: o.label });
     // Restricted ones only for those who may see them (src/kernel/identity/visibility.ts); Feishu-checked ones stay listed by title.
     if (who(req) === OWNER) return rows;

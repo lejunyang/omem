@@ -115,6 +115,9 @@ it("重新处理：自己的个人空间和自己管的空间才行", async () =
 it("按标签找得到，助手的 list_sources 也一样", async () => {
   await bringText(app, "team", { text: "登录密码：Zx9!kkQ2", title: "环境说明" }, { userId: "lin" });
   await bringText(app, "team", { text: "周会纪要", title: "周会" }, { userId: "lin" });
+  for (const invalid of ["limit=-1", "offset=-1", "limit=0.5", "offset=0.5"])
+    expect((await ask("lin", "GET", `/api/sources?space=team&${invalid}`)).status).toBe(400);
+  expect((await ask("lin", "GET", "/api/sources?space=team&limit=0")).body).toMatchObject({ total: 2, sources: [] });
   const label = encodeURIComponent("含账号或密钥");
   expect((await ask("lin", "GET", `/api/sources?space=team&label=${label}`)).body.sources.map((s: { title: string }) => s.title)).toEqual(["环境说明"]);
   const listed = await callTool({ app, userId: "lin", spaceId: "team", runId: null, spaces: null, tools: null, actor: "agent" }, "list_sources", { space: "team", label: "含账号或密钥" });
