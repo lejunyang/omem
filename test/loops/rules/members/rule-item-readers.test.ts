@@ -1,11 +1,12 @@
 import { resolve } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { callTool, type ToolContext } from "../../../../src/agents/tools.ts";
 import { run, withinTx } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createUser, personalSpaceId, removeMember } from "../../../../src/core/users.ts";
 import { addPerson } from "../../../../src/context/items/members/people.ts";
 import { addItemEvent, upsertItem } from "../../../../src/context/items/store.ts";
+import * as duplicates from "../../../../src/context/sources/links/duplicates.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
 import { addScope } from "../../../../src/kernel/agent/run/run-scope.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
@@ -161,8 +162,17 @@ it("可共享的事项只列双方都能读的引用，子项数不计私下事�
   await run(app.db, "update items set visibility='private' where id=?", privateChild.id);
   await run(app.db, "update items set parent_id=? where id=?", parent.id, readable.id);
   await addItemEvent(app, readable.id, "updated", `安排已确定，依据 ${refs[0]}`, "user", refs);
+  await item(`补充[内部说明](${refs[0]})`);
   await assignRun(app, ctx.runId!, member, true);
-  const listed = await list();
+  // The same source occurs in two items, a timeline entry and its references.
+  const lookups = vi.spyOn(duplicates, "canonicalSourceId");
+  let listed: Awaited<ReturnType<typeof list>>;
+  try {
+    listed = await list();
+    expect(lookups.mock.calls.filter(([, id]) => id === hidden.id)).toHaveLength(1);
+  } finally {
+    lookups.mockRestore();
+  }
   expect(listed.text).toContain("下面 1 件在办");
   expect((await callTool(ctx, "list_items", { parent: parent.id })).text).not.toContain("核对安排");
   for (const result of [await read(readable.id), listed]) {
@@ -173,7 +183,10 @@ it("可共享的事项只列双方都能读的引用，子项数不计私下事�
     expect.soft(result.text).not.toContain(parent.id);
   }
   await setVisibility(app, hidden.id, "restricted", [member]);
-  expect((await read(readable.id)).text).toContain(hidden.id);
+  for (const result of [await read(readable.id), await list()]) {
+    expect(result.text).toContain(hidden.id);
+    expect(result.text).toContain("内部说明");
+  }
 });
 
 it("为成员查长任务也不能借助成员读发起人看不到的私下事项", async () => {

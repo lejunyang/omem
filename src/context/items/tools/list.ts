@@ -3,7 +3,7 @@ import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
 import { ITEM_KINDS, listItems, itemEvents, itemAudienceFilter } from "../store.ts";
 import { itemToolScope } from "../access.ts";
-import { visibleRefs, visibleRefText } from "../../sources/tools/resolve.ts";
+import { visibleRefBatch } from "../../sources/tools/resolve.ts";
 import { canWrite } from "../../../core/users.ts";
 import { all } from "../../../core/db.ts";
 import { truncate, localStamp } from "../../../core/util.ts";
@@ -47,14 +47,20 @@ export function registerListItemsTool() {
       }
       if (a.parent && parents && !parents.has(a.parent)) return "没有符合条件的事项。";
       const tree = (i: { parentId: string | null; id: string }) => `${i.parentId && (!parents || parents.has(i.parentId)) ? ` 上层 ${i.parentId}` : ""}${under.get(i.id) ? ` 下面 ${under.get(i.id)} 件在办` : ""}`;
-      return (await seqMap(items, async (i) => {
-          const title = await visibleRefText(ctx, i.title), detail = await visibleRefText(ctx, i.detail);
-          const head = `- ${i.id} [${i.kind}/${i.status}] ${title}${tree(i)}${i.dueAt ? ` 截止 ${i.dueAt}` : ""}${i.remindAt ? ` 提醒 ${i.remindAt}` : ""}${i.waitingOn ? ` 等待 ${i.waitingOn}` : ""}（空间 ${i.spaceId}；${(!ctx.writable || ctx.writable.includes(i.spaceId)) && await canWrite(ctx.app, ctx.userId, i.spaceId) ? "可写" : `只读：用 ${ctx.tools?.has("record_findings") ? "record_findings 带 item_id" : "propose_item_update"} 路由，勿挂到其他事项`}）${detail ? "\n  " + truncate(detail, 200) : ""}`;
-          if (!a.with_timeline) return head;
-          const events = (await itemEvents(ctx.app, i.id)).filter(e => !asOf || e.at <= asOf).slice(-6);
-          return head + "\n" + (await seqMap(events, async e => `    · ${localStamp(e.at, ctx.app.config.timezone)} ${e.actor}: ${truncate(await visibleRefText(ctx, e.text), 160)} [事件 ${e.id}] ${(await visibleRefs(ctx, e.sourceRefs)).join(" ")}`)).join("\n");
-        }))
-        .join("\n");
+      const entries = await seqMap(items, async item => ({
+        item,
+        events: a.with_timeline ? (await itemEvents(ctx.app, item.id)).filter(e => !asOf || e.at <= asOf).slice(-6) : [],
+      }));
+      // A single source often occurs in several items and their progress. Check each reference once per call.
+      const visible = await visibleRefBatch(ctx,
+        entries.flatMap(({ item, events }) => [item.title, item.detail, item.waitingOn ?? "", ...events.map(e => e.text)]),
+        entries.flatMap(({ events }) => events.flatMap(e => e.sourceRefs)));
+      return (await seqMap(entries, async ({ item: i, events }) => {
+        const title = visible.text(i.title), detail = visible.text(i.detail);
+        const head = `- ${i.id} [${i.kind}/${i.status}] ${title}${tree(i)}${i.dueAt ? ` 截止 ${i.dueAt}` : ""}${i.remindAt ? ` 提醒 ${i.remindAt}` : ""}${i.waitingOn ? ` 等待 ${visible.text(i.waitingOn)}` : ""}（空间 ${i.spaceId}；${(!ctx.writable || ctx.writable.includes(i.spaceId)) && await canWrite(ctx.app, ctx.userId, i.spaceId) ? "可写" : `只读：用 ${ctx.tools?.has("record_findings") ? "record_findings 带 item_id" : "propose_item_update"} 路由，勿挂到其他事项`}）${detail ? "\n  " + truncate(detail, 200) : ""}`;
+        if (!a.with_timeline) return head;
+        return head + "\n" + events.map(e => `    · ${localStamp(e.at, ctx.app.config.timezone)} ${e.actor}: ${truncate(visible.text(e.text), 160)} [事件 ${e.id}] ${visible.refs(e.sourceRefs).join(" ")}`).join("\n");
+      })).join("\n");
     },
   });
 }

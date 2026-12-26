@@ -7,7 +7,7 @@ import { runThread, space, inScope, writeSpace } from "../../../kernel/tools/sco
 import { getLongTask, longTaskInThread, startLongTaskSchema, startLongTask, changeLongTask } from "../long-tasks.ts";
 import { canWrite } from "../../../core/users.ts";
 import { readersFor } from "../../../kernel/identity/run-subjects.ts";
-import { findItem } from "../../../context/items/store.ts";
+import { can } from "../../../kernel/identity/permissions.ts";
 import { itemAccess } from "../../../context/items/access.ts";
 import { findThread } from "../../../kernel/agent/session/threads.ts";
 import { longTaskText } from "../supervisor-command.ts";
@@ -35,10 +35,10 @@ async function supervisorTask(ctx: ToolContext, id: string | undefined, write: b
   if (!task || !await itemAccess(ctx.app, user, task, "read")) throw missing();
   const member = readersFor(ctx)[1];
   if (!write && member) {
-    // A task row carries the goal, but only the linked item carries its private flag.
-    const item = await findItem(ctx.app, task.itemId);
-    if (!item || !await itemAccess(ctx.app, member, task, "read") ||
-        !await itemAccess(ctx.app, user, item, "read") || !await itemAccess(ctx.app, member, item, "read")) throw missing();
+    // Check the linked item's own visibility without loading its contents.
+    const target = { kind: "item", id: task.itemId } as const;
+    if (!await itemAccess(ctx.app, member, task, "read") ||
+        !await can(ctx.app, user, "items.view", target) || !await can(ctx.app, member, "items.view", target)) throw missing();
   }
   await space(ctx, task.spaceId);
   if (write) {
