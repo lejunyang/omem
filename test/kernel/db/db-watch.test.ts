@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { all, dbRead, dbThreads, dbTurn, exec, one, openDb, run, startDbThreads, stopDbThreads, type Db } from "../../../src/core/db.ts";
+import { all, dbRead, dbThreads, dbTurn, oneAtATime, exec, one, openDb, run, startDbThreads, stopDbThreads, type Db } from "../../../src/core/db.ts";
 import { dbStats, resetDbStats, startDbWatch, takeDbWindow } from "../../../src/kernel/base/diagnostics/db-watch.ts";
 import { threadWatch } from "../../../src/kernel/db/threads.ts";
 import { turnWatch } from "../../../src/kernel/db/turn.ts";
@@ -50,6 +50,11 @@ it("counts queries, slow ones by name, and how long writers waited for each othe
   const from: (string | undefined)[] = [];
   turnWatch.seen = (t) => from.push(t.from);
   await dbTurn(() => run(db, "update n set v = 0"));
+  expect(from[0]).toContain("db-watch.test.ts");
+  // A timer's stack has none of our code in it: where it was set up.
+  from.length = 0;
+  setTimeout(oneAtATime(() => run(db, "update n set v = 1")), 1);
+  await new Promise((r) => setTimeout(r, 50));
   expect(from[0]).toContain("db-watch.test.ts");
   await dbRead(() => run(db, "update n set v = 2"));
   expect(dbStats().startedOver).toEqual([{ write: "sql update n set v = 2", n: 1 }]);
