@@ -100,7 +100,7 @@ export async function runDeadlineCheck(ctx: RunContext) {
 }
 
 async function cardOf(app: App, runId: string) {
-  return one<{ id: string }>(app.db, "select id from asks where run_id=? and json_extract(context,'$.handler')=? limit 1", runId, KIND);
+  return one<{ id: string; created_at: string }>(app.db, "select id, created_at from asks where run_id=? and json_extract(context,'$.handler')=? limit 1", runId, KIND);
 }
 
 /** Only successful, still relevant conclusions turn into a card. A plain reminder already sent wins. */
@@ -143,7 +143,12 @@ export async function deadlineReminder(app: App, item: Item, at: Date): Promise<
   if (!due) return "plain";
   const check = await checkOf(app, item);
   if (!check || check.due !== due) return "plain";
-  if (await cardOf(app, check.id)) return "covered";
+  const card = await cardOf(app, check.id);
+  if (card) {
+    // Only the reminder already scheduled when the card went out was covered by it.
+    const later = await one(app.db, "select 1 from item_events where item_id = ? and kind = 'reminder-scheduled' and at >= ? and text = ? limit 1", item.id, card.created_at, `提醒：${item.remindAt}`);
+    return later ? "plain" : "covered";
+  }
   if (!await valid(app, item, check.due)) return "plain";
   if (!await inQuietHours(app, at) && (check.status === "queued" || check.status === "running") && check.due > at.toISOString()
     && at.getTime() - Date.parse(item.remindAt ?? "") < REMINDER_GRACE_MS && !await activity(app, item, check.created_at, check.id)) return "hold";

@@ -9,7 +9,7 @@ import { createUser, addMember } from "../../../src/core/users.ts";
 import { one, run } from "../../../src/core/db.ts";
 import { listNotifications, notify } from "../../../src/kernel/asks/notify.ts";
 import { deliverDueReminders } from "../../../src/context/items/reminders.ts";
-import { getItem, itemEvents, upsertItem, reminderSourceRefs } from "../../../src/context/items/store.ts";
+import { addItemEvent, getItem, itemEvents, upsertItem, reminderSourceRefs } from "../../../src/context/items/store.ts";
 import { upsertSource, deleteSource } from "../../../src/context/sources/store.ts";
 import { notificationOrigins } from "../../../src/kernel/channels/common.ts";
 import { itemDigestCard, itemNotificationCard } from "../../../src/adapters/channels/lark/cards/notification-cards.ts";
@@ -90,6 +90,9 @@ describe("item evidence and notification scope", () => {
     await upsertItem(app, item.id, { remindAt: "2030-01-02T09:00:00Z", sourceRefs: [fresh] });
     expect(await reminderSourceRefs(app, await getItem(app, item.id))).toEqual([fresh]);
     await upsertItem(app, item.id, { title: "提醒：保留回滚方案", sourceRefs: refs });
+    expect(await reminderSourceRefs(app, await getItem(app, item.id))).toEqual([fresh]);
+    // Another device appends an older schedule, even though the item keeps the newer time.
+    await addItemEvent(app, item.id, "reminder-scheduled", "提醒：2030-01-01T09:00:00Z", "agent", refs);
     expect(await reminderSourceRefs(app, await getItem(app, item.id))).toEqual([fresh]);
     // An older library only has the field change on the timeline.
     await run(app.db, "delete from item_events where item_id = ? and kind = 'reminder-scheduled'", item.id);

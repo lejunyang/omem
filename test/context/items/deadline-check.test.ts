@@ -117,6 +117,20 @@ describe("临期预查", () => {
     expect(continuation.text).toContain("需要确认的外部动作照常确认");
   });
 
+  it("预查卡送达后新设的提醒到点照发，不重复预查", async () => {
+    const item = await make({ remindAt: at(1) });
+    await finish((await queueDeadlineCheck(app, now))!.id);
+    await deliverDueReminders(app, new Date(at(1)));
+    const [card] = await cards();
+    await answerAsk(app, card.id, { by: "owner", choice: 1 });
+    await upsertItem(app, item.id, { remindAt: at(2) }, "user");
+    expect(await deliverDueReminders(app, new Date(at(1)))).toEqual([]);
+    await deliverDueReminders(app, new Date(at(2)));
+    expect(await deliverDueReminders(app, new Date(at(2)))).toEqual([]);
+    expect(await cards()).toHaveLength(1);
+    expect((await listNotifications(app, "owner")).filter(n => n.entityId === item.id && n.title.startsWith("提醒："))).toHaveLength(1);
+  });
+
   it("提醒等不及预查时仍照常发，迟到的结果不再发第二条", async () => {
     const item = await make({ remindAt: at(1) });
     const job = (await queueDeadlineCheck(app, now))!;

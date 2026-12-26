@@ -358,9 +358,10 @@ export async function dueReminders(app: App, at = now()) {
 
 /** Reminder evidence belongs to the scheduling event, not the item's later progress. */
 export async function reminderSourceRefs(app: App, item: Item) {
-  const events = await itemEvents(app, item.id);
+  // A device merge can append an older schedule after the current one.
+  const events = (await itemEvents(app, item.id)).sort((a, b) => a.at.localeCompare(b.at) || a.id - b.id);
   // Before reminder-scheduled, only the field change on the final line identified a reschedule.
-  const event = events.findLast(e => e.kind === "reminder-scheduled") ?? events.findLast(e =>
+  const event = events.findLast(e => e.kind === "reminder-scheduled" && e.text === `提醒：${item.remindAt}`) ?? events.findLast(e =>
     e.kind === "created" || (e.kind === "updated" && e.text.split("\n").at(-1)?.split("；")
       .some(field => field.startsWith("提醒：") && field.endsWith(` → ${item.remindAt}`))));
   return event?.sourceRefs.filter(r => item.sourceRefs.includes(r)) ?? [];
