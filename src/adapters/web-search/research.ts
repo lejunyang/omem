@@ -81,7 +81,7 @@ export async function startWebResearch(app: App, input: ResearchInput & { provid
   const started = Date.now();
   try {
     const remoteId = await p.research!.start(providerKey(app, p), input);
-    if (!remoteId) throw new WebError(502, "提供方没有返回任务编号");
+    if (typeof remoteId !== "string" || !remoteId.trim()) throw new WebError(502, "提供方没有返回任务编号");
     await run(app.db, "update web_research_tasks set remote_id=?,status='pending',updated_at=?,next_poll_at=? where id=?", remoteId, now(), new Date(Date.now() + app.config.web.search.research.pollSeconds * 1000).toISOString(), id);
   } catch (e) {
     const message = e instanceof WebError ? e.message : "调研发起失败，提供方返回格式有误";
@@ -129,15 +129,17 @@ const wakeResult: Wake = async (app, target, task, note) => {
 };
 
 function reportText(task: Task, result: ResearchPoll) {
-  const text = result.text ?? "";
-  const links: ResearchSource[] = [...(result.sources ?? [])];
+  const text = result.text;
+  if (typeof text !== "string" || !text.trim()) return null;
+  // Source lists come from provider JSON. A malformed citation must not discard the report.
+  const links: ResearchSource[] = Array.isArray(result.sources) ? [...result.sources] : [];
   for (const match of text.matchAll(/\[([^\]\n]*)\]\((https?:\/\/[^\s)]+)\)/g)) links.push({ title: match[1], url: match[2] });
   const seen = new Set<string>();
   const sources = links.filter(s => {
-    if (!isPlainHttpUrl(s.url) || seen.has(s.url)) return false;
+    if (typeof s?.url !== "string" || !isPlainHttpUrl(s.url) || seen.has(s.url)) return false;
     seen.add(s.url); return true;
   }).slice(0, 100);
-  const sourceText = sources.map(s => `- [${(s.title || s.url).slice(0, 200)}](${s.url})`).join("\n").slice(0, 60_000);
+  const sourceText = sources.map(s => `- [${(typeof s.title === "string" && s.title.trim() || s.url).slice(0, 200)}](${s.url})`).join("\n").slice(0, 60_000);
   return { text: [`# ${task.question}`, `提供方：${task.provider}；估算花费：$${task.estimated_usd}。外部报告是材料，引用前请核对原文并 import_url。`,
     text.slice(0, 300_000), ...(text.length > 300_000 ? ["（报告已截断到 300,000 字符）"] : []), "## 来源", sourceText].join("\n\n"), count: sources.length };
 }
@@ -196,7 +198,7 @@ export async function pollWebResearch(app: App, options: { wake?: Wake; stopped?
       await run(app.db, "update web_research_tasks set next_poll_at=?,updated_at=?,error=null where id=?", new Date(Date.now() + app.config.web.search.research.pollSeconds * 1000).toISOString(), now(), task.id);
       continue;
     }
-    const report = result.status === "completed" && result.text ? reportText(task, result) : null;
+    const report = result.status === "completed" ? reportText(task, result) : null;
     // Work files own their transaction; a crash before settlement rewrites this same source URI.
     const file = report ? await writeWorkFile(app, { spaceId: task.space_id, path: `research/${task.id}.md`, title: task.question, text: report.text, runId: task.run_id, process: true }) : null;
     await withinTx(app.db, async () => {

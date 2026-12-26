@@ -38,6 +38,48 @@ describe("persistent research tasks", () => {
     expect(wake).toHaveBeenCalledTimes(1); expect(wake.mock.calls[0][1]).toMatchObject({ conversationId: task.threadId });
     await pollWebResearch(app, { wake }); expect(wake).toHaveBeenCalledTimes(1);
   });
+  it("keeps usable citations and settles the rest of the batch when a report is malformed", async () => {
+    const { app, origin } = await setup();
+    let starts = 0;
+    setWebFetchForTests(async () => Response.json({ id: `remote-${++starts}` }));
+    const tasks = [];
+    for (let i = 0; i < 3; i++) {
+      const task = await startWebResearch(app, input(origin.id));
+      await run(app.db, "update web_research_tasks set next_poll_at=? where id=?", `200${i}-01-01`, task.id);
+      tasks.push(task);
+    }
+    const poll = vi.fn(async (url: RequestInfo | URL) => {
+      const output = String(url).endsWith("remote-1") ? {
+        text: "See [Source](https://example.com/).",
+        grounding: [null, {}, { citations: [null, { url: "https://example.com/", title: 42 }, { url: "invalid" }] }],
+      } : { text: String(url).endsWith("remote-2") ? { content: "bad format" } : "Report" };
+      return Response.json({ status: "completed", output });
+    });
+    setWebFetchForTests(poll);
+    const wake = vi.fn();
+    await pollWebResearch(app, { wake });
+    const first = await researchStatus(app, tasks[0].id, "owner");
+    expect(first.status).toBe("completed");
+    const sources = (await sourceText(app, first.reportId!)).split("## 来源")[1];
+    expect(sources.trim()).toBe("- [https://example.com/](https://example.com/)");
+    expect(await researchStatus(app, tasks[1].id, "owner")).toMatchObject({ status: "failed", reportId: null });
+    expect((await researchStatus(app, tasks[2].id, "owner")).status).toBe("completed");
+    await pollWebResearch(app, { wake });
+    expect(poll).toHaveBeenCalledTimes(3);
+    expect(wake).toHaveBeenCalledTimes(3);
+  });
+  it("fails an invalid remote id without polling or resubmitting the task", async () => {
+    const { app, origin } = await setup();
+    const start = vi.fn(async () => Response.json({ id: "   " }));
+    setWebFetchForTests(start);
+    const task = await startWebResearch(app, input(origin.id));
+    expect(task).toMatchObject({ status: "failed", error: "提供方没有返回任务编号" });
+    const wake = vi.fn();
+    await due(app, task.id);
+    await pollWebResearch(app, { wake });
+    expect(start).toHaveBeenCalledOnce();
+    expect(wake).toHaveBeenCalledOnce();
+  });
   it("queues the existing wake mechanism atomically without starting an agent", async () => {
     const { app, origin, thread } = await setup(); setWebFetchForTests(async () => Response.json({ id: "remote-1" }));
     const task = await startWebResearch(app, input(origin.id)); await due(app, task.id);
