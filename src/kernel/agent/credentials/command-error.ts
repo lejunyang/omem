@@ -7,7 +7,7 @@ import { applicationUrl } from "./credential-access.ts";
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
 const parse = (s: string): unknown => { try { return JSON.parse(s); } catch { return undefined; } };
-export type CommandError = { reason: "failed" | "denied"; applyUrl: string | null; definitive: boolean; limited?: boolean; authentication?: boolean };
+export type CommandError = { reason: "failed" | "denied"; applyUrl: string | null; definitive: boolean; limited?: boolean; authentication?: boolean; network?: boolean };
 const failed = (definitive = false): CommandError => ({ reason: "failed", applyUrl: null, definitive });
 
 // Read complete, top-level JSON frames between the CLI's progress lines; never promote a
@@ -76,6 +76,11 @@ const typed = /(?:^|[,;\s])(?:type|code)\s*[:=]\s*(AccessForbidden|NoPermission|
 const localFailure = /\b(?:EACCES|EPERM|EROFS|read-only file system|operation not permitted)\b|\[Errno (?:1|13|30)\]|(?:^|\s)(?:open|mkdir|stat|exec|unlink|write|read|chmod|chown|scandir)\s+['"]?(?:\.?\.?\/|[a-z]:\\)|(?:^|\s)(?:\.?\.?\/|[a-z]:\\)\S+:\s*permission denied|permission denied\s*[:(]\s*['"]?(?:\.?\.?\/|[a-z]:\\|publickey)|只读文件系统/i;
 const authText = /\b(?:HTTP(?:\/\d(?:\.\d)?)?\s+401|auth(?:entication)?[ _-]required|unauthori[sz]ed|unauthenticated|not (?:authenticated|logged in)|(?:jwt|token|session|credentials?|login) (?:has |is )?expired|invalid (?:access )?token)\b|(?:登录|令牌|凭证|会话).{0,8}(?:过期|失效)|未登录|尚未登录/i;
 const limitedText = /\b(?:rate[ _-]?limit(?:ed|[ _-]exceeded)|too many requests)\b|请求过于频繁|触发限流|已被限流/i;
+// A second login may succeed moments later on the same connection. That is not evidence of a denial.
+const networkCode = /\b(?:ECONNREFUSED|ECONNRESET|ECONNABORTED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH|UND_ERR_CONNECT_TIMEOUT)\b/i;
+const networkText = /\b(?:(?:connect(?:ion)?|request|network|gateway|i\/o|read) timed? ?out|connection (?:refused|reset by peer)|socket hang up|could not resolve host|temporary failure in name resolution|network is unreachable|bad gateway)\b|(?:连接|网络|请求)超时|域名解析失败|网络不可达/i;
+const serviceUnavailable = /(?:\b(?:backend|server|service|upstream) (?:is )?(?:temporarily )?unavailable|服务暂不可用)\s*[.!。！]?$/i;
+const connectionFailure = (text: string) => networkCode.test(text) || networkText.test(text) || serviceUnavailable.test(text);
 const remoteDenial = /\b(?:not authori[sz]ed to (?:perform|access)|access forbidden|insufficient privileges?)\b|缺少(?:调用|读取|访问)权限|无权(?:访问|读取|调用)|没有(?:读取|调用)权限/i;
 const httpStatus = /\bHTTP(?:\/\d(?:\.\d)?)?(?:\s+(?:error|status)(?:\s+code)?)?\s*[:=]?\s*([45]\d\d)\b/i;
 const applyText = /(?:apply\s+for\s+(?:permission|access)|(?:permission|access)\s+application\s+(?:url|link)|权限申请(?:链接|地址)?|申请权限(?:链接|地址)?)[ \t]*[:：][ \t]*(https?:\/\/[^\s<>"'()（）\[\]，。；]+)/i;
@@ -102,6 +107,14 @@ function statusOf(n: number): CommandError {
 // A known transport wrapper may quote the *server error object* inside its message. Never
 // parse arbitrary JSON described by message prose, and never recurse into an RPC's Result / data.
 const wrapped = /\b(?:HTTP(?:\/\d(?:\.\d)?)?(?:\s+(?:error|status))?|(?:API\s+)?returned\s+(?:error\s+)?status)\s+([45]\d\d)\s*:\s*(\{[\s\S]*\})\s*$/i;
+function wrappedError(status: number, payload: string, depth: number): CommandError {
+  if (depth < 2 && (status === 400 || status === 403)) {
+    const nested = parse(payload);
+    const inner = obj(nested) ? envelope(nested, depth + 1, true) : undefined;
+    if (inner?.definitive) return inner;
+  }
+  return statusOf(status);
+}
 function errorFields(e: Obj, depth: number): CommandError {
   const codes = codeKeys.map(k => e[k]).filter((v): v is string => typeof v === "string" && v.length <= 80);
   const texts = msgKeys.map(k => e[k]).filter((v): v is string => typeof v === "string" && v.length <= 12000)
@@ -113,19 +126,12 @@ function errorFields(e: Obj, depth: number): CommandError {
   if (status !== undefined && status !== 400 && status !== 403) return statusOf(status);
   if (codes.some(c => limitedText.test(c)) || texts.some(t => limitedText.test(t))) return statusOf(429);
   if (texts.some(t => authText.test(t))) return authentication();
+  if (codes.some(c => networkCode.test(c)) || texts.some(connectionFailure)) return { ...failed(true), network: true };
   // Explicit access errors can be carried by an HTTP 400 wrapper.
   if (codes.some(c => denialCode.test(c)) || status === 403) return {reason:"denied", applyUrl:link(e,texts), definitive:true};
   for (const m of texts) {
     const w = wrapped.exec(m);
-    if (w) {
-      const n = Number(w[1]), nested = depth < 2 && parse(w[2]!);
-      if (n !== 400 && n !== 403) return statusOf(n);
-      if (obj(nested)) {
-        const inner = envelope(nested, depth + 1, true);
-        if (inner?.definitive) return inner;
-      }
-      return statusOf(n);
-    }
+    if (w) return wrappedError(Number(w[1]), w[2]!, depth);
   }
   for (const m of texts) {
     const n = httpStatus.exec(m);
@@ -174,13 +180,18 @@ function terminalError(output: string) {
   const line = lines.length <= 6 && header.test(lines[0]!) ? lines[0]! : lines.at(-1)!;
   if (line.length > 2000) return;
   const msg = line.replace(/^(?:\[[^\]\r\n]{1,64}\]\s*(?=(?:error|fatal)\s*[:：]))?(?:[✗✘×❌]\s*)?/i, "");
-  if (localFailure.test(msg)) return failed(true);
   const marked = /^(?:(?:[\w.-]+\s+){0,4}(?:api|rpc|http|request|server)\s+)?(?:error|failed|fatal|错误|失败)\s*[:：]\s*/i;
   const body = msg.replace(marked, "");
   const http = /^(?:HTTP(?:\/\d(?:\.\d)?)?(?:\s+(?:error|status)(?:\s+code)?)?[\s:=]+|(?:status(?:_code)?|code)\s*[:=]\s*|(?=40[13]\s+(?:unauthorized|forbidden)))([45]\d\d)\b/i.exec(body);
   // A service may use 403 for throttling or a stale token. Honor the specific
   // diagnostic before triggering a resource check on a different login.
   if (http && http[1] !== "403") return statusOf(Number(http[1]));
+  if (http) {
+    const payload = /^\s*(?:Forbidden\s*)?:\s*(\{.*\})$/i.exec(body.slice(http[0].length));
+    if (payload) return wrappedError(403, payload[1]!, 0);
+  }
+  if (localFailure.test(msg)) return failed(true);
+  if (connectionFailure(msg)) return { ...failed(true), network: true };
   if (limitedText.test(body)) return statusOf(429);
   if (http) return authText.test(body) ? authentication() : statusOf(403);
   if (header.test(line) && typed.test(body)) return errorFields({message: body}, 0);

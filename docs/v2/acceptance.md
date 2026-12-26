@@ -6634,11 +6634,12 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 只读命令失败原因认不出 | 成员的只读命令非零退出，插件 `outcome`、声明的 `outcomes`、学到的例子都没认出：用本人的登录原样重跑。成功就交回本人这次的输出并写明用了谁的登录，记运行事件和 `credentials.command` 审计；运行事件的 `failed` 是成员那次输出的末尾（不超过 600 字），审计里没有 | `test/kernel/agent/credentials/credential-execution.test.ts` |
 | 本人也失败 | 交回成员原来的输出和退出码；两边输出不同时只补一行“本人的登录也没查到”。不学习，不把成员登录标成过期 | 同上 |
 | 不重跑的情况 | 输出像用法错误（unknown option、usage:、缺少参数等）、退出码零、写操作、换了身份的规则运行、访客轮次、插件明确说 failed 或 ok；同一次运行同一组参数试过一次、已试满五条 | 同上 |
-| 重跑成功后学习 | 插件有 `check` 时核查成员登录：有效记 denied，过期记 expired，缺失记 unauthenticated，之后同形状的输出直接认出；本人删掉的例子不恢复 | `test/loops/improve/command-learning.test.ts` |
+| 重跑成功后学习 | 插件有 `check` 时核查成员登录：登录有效且失败有对应证据时才学成 denied，过期记 expired，缺失记 unauthenticated，之后同形状的输出直接认出；本人删掉的例子不恢复 | `test/loops/improve/command-learning.test.ts` |
 | 成员这次是沙箱报错 | 成员的输出里有沙箱报错（`bwrap:`、只读文件系统）时，本人重跑成功也不学例子、不记没有访问权、不让成员重新登录；Agent 的报告不留，学过的例子不拿来认这类输出 | `test/loops/improve/command-learning.test.ts` |
 | PATH 上的程序是链接 | 链接目标经过链接目录（HOME 经 `/home/<名>` 链接到达）时，成员和本人的执行器里都补上同样的链接，程序能启动 | `test/kernel/agent/commands/channel/command-mounts.test.ts` |
 | 执行器里的命令垫片 | 上报结果后收到 `retryUnknown`，回闸门重查；成功替换成本人的结果，失败保留成员原结果 | `test/kernel/agent/credentials/credential-execution.test.ts` |
 | 不再提议改插件 | 一个插件攒够例子也不发提议、不发起编码交办；启动时取消还挂着的旧提议，例子的查看和删除接口保留 | `test/loops/improve/command-learning.test.ts` |
+| 借用未发生的原因 | 分别让只读、资源、预检缺失，核对提示与去掉参数的诊断。覆盖本人专属登录缺失和恢复、403 包着失效或限流、重查期间原账号成功、插件停用和非零退出但确认成功。 |
 | 失败后的重查时机 | 让预检等到新结果、旧编号失效或本轮令牌撤销，确认不会再用另一份登录执行。代跑失败保留原错误，不覆盖后来成功的结果。覆盖限流、令牌过期和本机文件拒绝访问。 |
 | 命令入口和工具范围 | 使宿主、沙箱工作目录、保护垫片分别提供不同的命令。只推荐执行器信任且规则可见的唯一入口。拒绝、回放和只读调查不会重新得到已去掉的命令工具。 |
 | 借本人登录代跑一条命令 | 用临时 HOME 和测试程序核对目录、单文件登录都能更新。同级 AI 配置、另一份登录、关联仓库和批准过的日常目录不可见，移除登录声明后不能沿用。 |

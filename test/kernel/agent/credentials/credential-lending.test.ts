@@ -10,7 +10,7 @@ import { commandGate } from "../../../../src/kernel/agent/commands/command-gate.
 import { ownerLendLine } from "../../../../src/kernel/agent/credentials/credential-execution.ts";
 import { noteOwnerLent, takeOwnerLent } from "../../../../src/kernel/agent/credentials/credential-outcome.ts";
 import { digest } from "../../../../src/kernel/agent/commands/operation-policy.ts";
-import { knownAccess } from "../../../../src/kernel/agent/credentials/credential-access.ts";
+import { knownAccess, recordAccess } from "../../../../src/kernel/agent/credentials/credential-access.ts";
 import { credentialHold, inviteCredential, registerCredential, setCredentialSharing, startCredentialLogin } from "../../../../src/kernel/agent/credentials/credentials.ts";
 import { credentialWaits } from "../../../../src/kernel/agent/credentials/credential-wait.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
@@ -71,6 +71,45 @@ it("只读查询按出借范围用本机的短期登录，成员回调和写操�
     await gate(["edit"], {}, own);
     expect(machine).toHaveBeenCalledTimes(3);
   } finally { await revokeToolToken(own); }
+});
+
+it.each([false, true])("本人短期凭据先复核旧拒绝，缺登录时按设置借用，不能直接交给垫片（动态查询 %s）", async dynamic => {
+  drop();
+  const scope = dynamic ? "query:sample" : resource;
+  const machine = vi.fn(async () => ({ FIXTURE_TOKEN: "fixture-machine-access" }));
+  const member = vi.fn(async () => ({ FIXTURE_TOKEN: "fixture-reader-access" }));
+  setDrop(await registerCredential("fixture", { id: "account", name: "示例账号", login, precheck: verify,
+    provides: { commands: [{ name, readOnly: [{ subcommand: ["show"] }], loginEnv: ["FIXTURE_TOKEN"],
+      resource: [{ key: "project:{option.project}", match: {} }], memberCommandEnv: member, ownerCommandEnv: machine,
+      describe: dynamic ? () => ({ op: "inspect", effect: "read", dynamic: true, resource: scope }) : undefined }] },
+  }, () => ({}), app));
+  const id = (await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "查询", input: {} })).id;
+  const owner = issueToolToken({ actor: "agent", userId: "owner", commandHomeUser: "owner", runId: id, spaceId: "personal", spaces: [], tools: new Set() });
+  try {
+    await recordAccess(app, kind, scope, "owner", false, id);
+    await run(app.db, "update credential_access set observed_at=? where user_id=? and kind=?", new Date(Date.now() - 360_000).toISOString(), "owner", kind);
+    verify.mockResolvedValue({ allowed: true, verifiedRead: true });
+    const fresh = await gate(args, {}, owner);
+    expect(verify).toHaveBeenCalledWith(expect.objectContaining({ userId: "owner" }),
+      { resource: scope, user: "owner", command: dynamic ? { name, args } : undefined });
+    expect(fresh.execution?.code, JSON.stringify(fresh)).toBe(0);
+    expect(JSON.parse(Buffer.from(fresh.execution.stdout, "base64").toString()).machineLogin).toBe(true);
+    await run(app.db, "update credential_holds set state='missing' where user_id=? and kind=?", "owner", kind);
+    const missing = await gate(args, {}, owner);
+    expect(missing).toMatchObject({ decision: "deny", message: expect.stringContaining("没有可用的示例账号登录") });
+    expect(machine).toHaveBeenCalledOnce();
+    expect(member).not.toHaveBeenCalled();
+    if (!linuxSandbox) return;
+    await hold("reader", "all");
+    verify.mockClear();
+    const lent = await gate(args, {}, owner);
+    expect(lent.execution?.code, JSON.stringify(lent)).toBe(0);
+    expect(JSON.parse(Buffer.from(lent.execution.stdout, "base64").toString()).ownCommandLogin).toBe(true);
+    expect(verify.mock.calls.map(([ctx, req]) => [ctx.userId, req.user, req.resource, req.command])).toEqual(
+      (dynamic ? ["owner", "reader"] : ["owner"]).map(target => ["reader", target, scope, { name, args }]));
+    expect(machine).toHaveBeenCalledOnce();
+    expect(member).toHaveBeenCalledOnce();
+  } finally { await revokeToolToken(owner); }
 });
 
 it("本人在会话里说这一轮用他的登录：成员的只读命令不先试自己的登录，兜底关着也直接用本人的；写命令不受影响", async () => {

@@ -83,10 +83,12 @@ it("认证拒绝、令牌过期、限流和文件系统错误不能触发权限�
     '错误: {"role":"x"} (errno=401, id=2)', '{"ok":false,"error":{"code":"TOKEN_EXPIRED","message":"forbidden"}}',
     '{"status":401,"error":{"message":"access denied"}}', '{"error":{"message":"Unauthorized: permission denied"}}',
     "HTTP 403: token expired", "Error: 403 Forbidden: authentication required", "HTTP 403 登录已失效",
+    'Error: HTTP 403: {"error":{"code":"TOKEN_EXPIRED"}}', 'HTTP/1.1 403 Forbidden: {"code":"TOKEN_EXPIRED"}',
     '{"ok":false,"status":403,"error":"Invalid access token"}'])
     expect(commandError(s, 1), s).toMatchObject({ reason: "failed", authentication: true });
   for (const s of ["Error: HTTP 429: permission denied", '{"status":429,"error":{"message":"permission denied"}}',
     "HTTP 403: rate limit exceeded", "HTTP/1.1 403 Forbidden: too many requests",
+    '[example] ERROR: HTTP 403: {"error":{"code":429}}', '✗ Sample API error: HTTP 403: {"status":429}',
     '{"ok":false,"status":403,"error":{"code":"RATE_LIMITED","message":"permission denied"}}'])
     expect(commandError(s, 1), s).toMatchObject({ reason: "failed", limited: true });
   for (const s of ['{"error":"open /tmp/a: permission denied"}', "EPERM: operation not permitted",
@@ -94,4 +96,13 @@ it("认证拒绝、令牌过期、限流和文件系统错误不能触发权限�
     '{"ok":false,"error":{"message":"[Errno 13] Permission denied: settings.json"}}',
     '{"ok":false,"status":500,"error":{"code":"AccessDenied"}}'])
     expect(commandError(s, 1), s).toMatchObject({ reason: "failed", definitive: true });
+});
+
+it("只按终端实际报错解读包装内的错误码，不从正文或日志示例取证", () => {
+  const line = 'Error: HTTP 403: {"error":{"code":"TOKEN_EXPIRED"}}';
+  for (const text of ["log: " + line, line + "\ncompleted", "### 示例\n" + line])
+    expect(commandError(text, 1), text).toBeUndefined();
+  expect(commandError(line, 0)).toBeUndefined();
+  expect(commandError('Error: HTTP 403: {"data":{"message":"token expired"}}', 1)).toMatchObject({ reason: "denied" });
+  expect(commandError('{"ok":true,"data":{"error":"connect ETIMEDOUT"}}', 0)).toBeUndefined();
 });

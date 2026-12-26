@@ -126,7 +126,8 @@ it("folds the same problem across runs into one notification, once per run", asy
 it("认证、帮助文档和查询数据不报无权，不能自动重查的拒绝只留去掉参数和输出的诊断", async () => {
   const app = await testApp();
   const drop = await registerCredential("fixture", { id: "login", name: "示例凭据",
-    provides: { commands: [{ name: "sample-cli", outcomes: { denied: [{ json: "$.status", equals: 403 }] } }] },
+    provides: { commands: [{ name: "sample-cli", readOnly: [{ subcommand: ["show"] }], resource: [{ match: {}, key: "example" }],
+      outcomes: { denied: [{ json: "$.status", equals: 403 }] } }] },
     async login() { return { user: "sample" }; } }, () => ({}), app);
   try {
     const runId = (await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "示例", input: {} })).id;
@@ -139,6 +140,7 @@ it("认证、帮助文档和查询数据不报无权，不能自动重查的拒�
     expect(await all(app.db, "select id from incidents where code='access'")).toEqual([]);
     const refused = await call("ERROR: HTTP 403: private-body");
     expect(refused.notice).toContain("不满足自动换登录");
+    expect(refused.notice).toContain("没有提供读取权限预检");
     await flushTroubles(app);
     expect(await all(app.db, "select title from notifications")).toEqual([]);
     const records = await all(app.db, "select severity, message, detail, fingerprint from incidents where code='access'");

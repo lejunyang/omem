@@ -6,9 +6,10 @@ import { activeUser, findUser, nameForOthers, OWNER, userName } from "../../../c
 import { commandGate, commandLine } from "../commands/command-gate.ts";
 import { actingAs } from "../../identity/run-subjects.ts";
 import { confirmCredential, confirmOwnerWrite } from "./credential-confirm.ts";
+import { commandError } from "./command-error.ts";
 import { authorizeDynamicRead } from "./dynamic-loan.ts";
 import { dynamicReadPermission, holderCanRead, recheckDenied, recentApplicationUrl, applicationUrl, checkAccess, knownAccess, lendingHolders, recordAccess } from "./credential-access.ts";
-import { baseName } from "../commands/command-record.ts";
+import { baseName, executedCommands } from "../commands/command-record.ts";
 import { commandRateLimited, learnOwnerFallback, normalizeOutput, outputApplyUrl } from "../../../loops/improve/command-learning.ts";
 import { applyHostAllowed, borrowedAiLogin, clearDeniedWrite, callResource, readResource, commandResource, commandWords, credentialCommand, credentialOutcome, deniedWrite, reportable, takeOwnerLent, troubleLogin, type CommandTrouble } from "./credential-outcome.ts";
 import { routeCredentialCall, type CredentialCallFacts } from "./credential-route.ts";
@@ -67,8 +68,10 @@ async function ownerEligible(ctx: Caller, entry: Entry, live: () => boolean | Pr
 async function retryUnrecognized(ctx: Caller, entry: Entry, args: string[], own: UnknownFailure, live: () => boolean | Promise<boolean>) {
   if (!own.executionId || own.execution.code === 0 || actingAs(ctx.runId) || ctx.role === "guest" || (await getRun(ctx.app, ctx.runId)).kind === "guest" ||
       (await findUser(ctx.app, ctx.userId))?.kind !== "person" || !await ownerEligible(ctx, entry, live)) return false;
-  const text = Buffer.from(own.execution.stderr, "base64").toString().slice(-8000) + "\n" + own.output.slice(-8000);
-  if (commandRateLimited(text)) return false;
+  const stderr = withoutNotices(Buffer.from(own.execution.stderr, "base64").toString().slice(-8000));
+  const text = stderr + "\n" + own.output.slice(-8000);
+  // A partial JSON result on stdout can hide the final transport diagnostic in the combined output.
+  if (commandRateLimited(text) || commandError(stderr, own.execution.code)?.network) return false;
   if (/unknown\s+(?:option|command|flag)|usage\s*:|missing\s+required|required\s+option|invalid\s+argument|未知命令|未知选项|缺少参数/i.test(text)) return false;
   const resource = commandResource(entry.command, args);
   // Read-only by the static declaration can still be a call the plugin says must not run on someone else's login.
@@ -119,7 +122,7 @@ async function unknownOwnerRun(ctx: Caller, entry: Entry, args: string[], displa
   if (!ran || ran === "unavailable" || !ran.aborted && !await eligible()) return { execution: own.execution, original: true };
   const outcome = await readLoanOutcome(ctx, entry, args, holder, ran, "unknown", original.executionId);
   if (ran.aborted) return { execution: own.execution, original: true };
-  if (ran.execution.code !== 0 || outcome.reason) {
+  if (outcome.reason) {
     return { execution: own.execution, original: true,
       ...(normalizeOutput(withoutNotices(ran.output)) !== normalizeOutput(withoutNotices(own.output)) && { notice: `${await nameForOthers(app, holder)}的登录也没查到。` }) };
   }
@@ -130,15 +133,19 @@ async function unknownOwnerRun(ctx: Caller, entry: Entry, args: string[], displa
     let checked: "missing" | "expired" | "logged-in" | undefined;
     try { await checkCredential(app, requester, method.kind, { remind: false, timeoutMs: 3000, onChecked: state => { checked = state; } }); }
     catch { checked = undefined; } // An unavailable check must not hide the owner's successful result.
-    if (checked && !method.signal.aborted && await live() && !runSignal.aborted) {
+    // The owner's successful attempt is now in the history. Only the requester's latest
+    // result can still establish what failed on their own login while the check was pending.
+    const stillFailed = () => !original.reported && executedCommands(runId, command.name, args).find(c => c.holder === requester) === original;
+    if (checked && !method.signal.aborted && await live() && !runSignal.aborted && stillFailed()) {
       const kind = checked === "missing" ? "unauthenticated" : checked === "expired" ? "expired" : "denied";
       const link = outputApplyUrl(own.output);
       const applyUrl = link && applyHostAllowed(command, link) ? link : null;
       const stderr = withoutNotices(Buffer.from(own.execution.stderr, "base64").toString());
-      await learnOwnerFallback(app, { plugin: method.kind, program: baseName(command.name), words: commandWords(args).join(" "), kind, argsHash: digest(args), holder: requester,
+      const learned = await learnOwnerFallback(app, { plugin: method.kind, program: baseName(command.name), words: commandWords(args).join(" "), kind, argsHash: digest(args), holder: requester,
         runId, output: own.output, stderr, why: "", applyUrl });
-      if (kind === "denied" && resource) await recordAccess(app, method.kind, resource, requester, false, runId, applyUrl ?? undefined);
-      if (kind !== "denied") await expireCommandCredential(app, requester, method, false);
+      // A working login and a successful retry alone cannot prove why the first command failed.
+      if (kind === "denied" && learned && resource && stillFailed()) await recordAccess(app, method.kind, resource, requester, false, runId, applyUrl ?? undefined);
+      if (kind !== "denied" && stillFailed()) await expireCommandCredential(app, requester, method, false);
     }
   }
   return { execution: ran.execution, notice: text };
@@ -344,10 +351,10 @@ export async function approvedExecution(ctx: ToolContext, entry: Entry, args: st
   if (!ran) return { decision: "deny" as const, message: `无法用${name}的${method.name}运行这条命令，没有执行` };
   if (ran.aborted) return { decision: "allow" as const, execution: ran.execution, notice: reason, failure: "命令中断，结果未确认" };
   const result: { reason?: string; applyUrl?: string | null; notice?: string } =
-    await credentialOutcome(app, holder, runId, { command: command.name, args, cwd, code: ran.execution.code, output: ran.output }, false);
+    await credentialOutcome(app, holder, runId, { command: command.name, args, cwd, code: ran.execution.code, output: ran.output, expectedMethod: method }, false);
   const failed = result.reason && OUTCOME_TEXT[result.reason];
   // The card is public to the chat. Never copy command output, login links or plugin diagnostics to it.
-  const failure = failed || (ran.execution.code !== 0 ? `退出码 ${ran.execution.code}` : result.reason ? "命令返回了错误" : undefined);
+  const failure = !result.reason ? undefined : failed || (ran.execution.code !== 0 ? `退出码 ${ran.execution.code}` : "命令返回了错误");
   return { decision: "allow" as const, execution: ran.execution, failure, notice: reason + (failed ? `；${name}的登录${failed}${result.applyUrl ? "，可前往 " + result.applyUrl : ""}` : "") +
     (result.reason === "failed" && result.notice ? "；" + result.notice : "") };
 }
@@ -511,30 +518,30 @@ export async function credentialExecution(ctx: ToolContext, entry: Entry, args: 
   const facts = await collectCredentialFacts(caller, entry, args, checked, executor, retryDenied, retryUnknown);
   const fullDisplay = [command.name, ...commandWords(args)].join(" ");
   const display = checked.read && checked.declared ? [command.name, ...checked.declared.subcommand ?? []].join(" ") : fullDisplay;
-  // A wrapper without an executor cannot receive credentials. Collect this read in the host
-  // instead, using the same isolated directory and output handoff as a loan.
-  if (facts.caller === "owner" && command.ownerCommandEnv && checked.read && facts.lendable && !executor && !ctx.commandSandbox &&
-      !retryDenied && !retryUnknown && reportable(ctx) && ctx.commandHomeUser === requester && !actingAs(runId) &&
-      (!facts.resource || facts.lending === "off" || (await knownAccess(app, kind, facts.resource, requester, checked.operation?.dynamic))?.allowed !== 0)) {
-    let message = "无法用当前账号在隔离目录执行这条查询";
-    const ran = await runWith({ ...caller, onOwnerSetupFailure: () => { message = OWNER_COMMAND_SETUP_FAILED; } }, entry, args, requester, live, runSignal);
-    if (!ran || ran === "unavailable") return { decision: "deny" as const, message };
-    if (ran.aborted) return { execution: ran.execution };
-    const result = await credentialOutcome(app, requester, runId, { command: command.name, args, cwd, code: ran.execution.code, output: ran.output });
-    const resource = readResource(entry, args, checked);
-    if (resource && result.reason === "denied" && facts.lending !== "off") {
-      if (facts.lending === "auto")
-        return lendExecution(caller, entry, args, resource, display, live, runSignal, { denied: true, sharedOnly: true, last: ran.execution, applyUrl: result.applyUrl });
-      return { execution: ran.execution, notice: AGAIN };
-    }
-    return { execution: ran.execution, notice: result.notice };
-  }
+  // A wrapper without an executor cannot receive credentials. Decide where to run an owner's read
+  // only after checking their login and refreshing any previous denial, just as for an executor.
+  const hostLogin = facts.caller === "owner" && command.ownerCommandEnv && checked.read && facts.lendable && !executor && !ctx.commandSandbox &&
+    !retryDenied && !retryUnknown && reportable(ctx) && ctx.commandHomeUser === requester && !actingAs(runId);
   let applyUrl: string | null | undefined;
   for (;;) {
     const route = routeCredentialCall(facts);
     switch (route.kind) {
-      case "unhandled":
-        return;
+      case "unhandled": {
+        if (!hostLogin) return;
+        if (facts.ownLogin === "missing") return { decision: "deny" as const, message: await askForLogin(caller, entry, display) };
+        let message = "无法用当前账号在隔离目录执行这条查询";
+        const ran = await runWith({ ...caller, onOwnerSetupFailure: () => { message = OWNER_COMMAND_SETUP_FAILED; } }, entry, args, requester, live, runSignal);
+        if (!ran || ran === "unavailable") return { decision: "deny" as const, message };
+        if (ran.aborted) return { execution: ran.execution };
+        const result = await credentialOutcome(app, requester, runId, { command: command.name, args, cwd, code: ran.execution.code, output: ran.output });
+        const resource = readResource(entry, args, checked);
+        if (resource && result.reason === "denied" && facts.lending !== "off") {
+          if (facts.lending === "auto")
+            return lendExecution(caller, entry, args, resource, display, live, runSignal, { denied: true, sharedOnly: true, last: ran.execution, applyUrl: result.applyUrl });
+          return { execution: ran.execution, notice: AGAIN };
+        }
+        return { execution: ran.execution, notice: result.notice };
+      }
       case "retry-unknown": {
         const state = await retries(app, runId), key = retryKey(entry, args), prior = state.pending.get(key);
         state.pending.delete(key);
@@ -583,7 +590,7 @@ export async function credentialExecution(ctx: ToolContext, entry: Entry, args: 
         const { loan, loginNotice } = await lendMissing(caller, entry, args, route.resource, display, live, runSignal, { denied: false });
         if (loan.decision || loan.execution) return loan;
         const notice = [loan.notice, loginNotice].filter(Boolean).join("；");
-        return facts.borrowedAi ? { decision: "deny" as const, message: notice } : { ...loan, notice };
+        return facts.borrowedAi || hostLogin ? { decision: "deny" as const, message: notice } : { ...loan, notice };
       }
       case "ask-for-login":
         return { decision: "deny" as const, message: await askForLogin(caller, entry, display) };
@@ -735,7 +742,7 @@ async function lendOnce(ctx: Caller, entry: Entry, args: string[], resource: str
     if (!ran || ran === "unavailable") continue;
     const outcome = await readLoanOutcome(ctx, entry, args, holder.id, ran, "resource");
     if (ran.aborted) return { execution: ran.execution, notice: text };
-    if (attempt.sharedOnly && (outcome.reason === "failed" || !outcome.reason && ran.execution.code !== 0)) {
+    if (attempt.sharedOnly && outcome.reason === "failed") {
       const message = "共享登录重查也失败了，保留原始报错。";
       return last ? { execution: last, notice: message } : { decision: "deny", message };
     }
