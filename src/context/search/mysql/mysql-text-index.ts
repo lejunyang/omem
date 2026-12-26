@@ -7,6 +7,8 @@ import { textEmpty, textMatches, textOwners, textRead } from "../sql/text-read.t
 const ID_SET = `(select v from ${native.json_table}(?, '$[*]' columns(v varchar(191) path '$')) ids)`;
 // MySQL 自带的排序不准，先按它取这么多条，再用 BM25 重排。
 const CANDIDATES = 200;
+// 同一段聊天分词后可能超过 MySQL 默认的 64 MiB 报文上限。按词串的 UTF-8 字节数拆批。
+const BATCH_BYTES = 8 * 1024 * 1024;
 type Fields = { heading: string; body: string };
 type Frequency = { term: string; documents: number; total_length: number };
 
@@ -50,8 +52,19 @@ export class MysqlTextIndex implements TextIndexBackend {
     if (!ids.length) return;
     const table = mysqlTextTables[kind];
     await withinTx(this.db, async () => {
-      for (let start = 0; start < ids.length; start += 500) {
-        const batch = ids.slice(start, start + 500);
+      for (let start = 0; start < ids.length;) {
+        const batch: string[] = [];
+        let bytes = 0;
+        while (start < ids.length && batch.length < 500) {
+          const id = ids[start];
+          if (rows.size) {
+            const row = rows.get(id)!;
+            bytes += Buffer.byteLength(row.heading) + Buffer.byteLength(row.body);
+            if (batch.length && bytes > BATCH_BYTES) break;
+          }
+          batch.push(id);
+          start++;
+        }
         const keys = kind === "chunk" ? batch.map(Number) : batch;
         const where = `id in (${keys.map(() => "?").join(",")})`;
         const delta = new Map<string, number>();
