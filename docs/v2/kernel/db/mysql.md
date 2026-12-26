@@ -272,6 +272,7 @@ OMEM_TEST_DATABASE=mysql pnpm exec vitest run test/kernel/db/db-entry-transactio
 
 ### 应用测试里的差异
 
+- MySQL 的预编译协议拒绝部分事务语句。显式开始、提交和回滚使用驱动的事务操作。系统目录查询保留联合结果再按转义模式过滤。
 - MySQL 8.0 在触发器里按行号查联合视图，批量导入时会反复扫描材料表。新建库的触发器直接从当前行提取附件和原文件。
 - JSON 构造结果和普通文本合并时，MySQL 用文本列的 utf8mb4_0900_bin 排序规则。数组或对象嵌进另一层 JSON 时保留原类型。
 - 长聊天分词后可能超过 MySQL 默认的 64 MiB 报文上限。全文索引写入按 500 行和词串 8 MiB 拆批，单行独立写入时仍受服务器上限约束。

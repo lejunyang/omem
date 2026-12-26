@@ -19,7 +19,7 @@ const joinWords = new Set("join left right full inner outer cross natural on usi
  * changed PRAGMA modes and VALUES-only derived output are rejected, not guessed.
  * This pass uses source offsets before any dialect rewrite changes expressions.
  */
-export function outputShape(sql: string, tables: TableShape[], distinctFrom = false) {
+export function outputShape(sql: string, tables: TableShape[], mysql = false) {
   const ts = tokenize(sql).tokens.filter(isCode), edits: Edit[] = [], rules = new Set<string>();
   const unsupported: Array<{ code: string; message: string; offset?: number }> = [];
   const pairs = new Map<number, number>(), stack: number[] = [];
@@ -74,7 +74,7 @@ export function outputShape(sql: string, tables: TableShape[], distinctFrom = fa
       if (pairs.has(i)) { i = pairs.get(i)!; continue; }
       const w = word(ts[i]);
       if (w === "select" && select < 0) select = i;
-      if (w === "from" && from < 0 && !(distinctFrom && word(ts[i-1]) === "distinct")) from = i;
+      if (w === "from" && from < 0 && !(mysql && word(ts[i-1]) === "distinct")) from = i;
       if (w === "returning") returning = i;
       if (["union", "intersect", "except"].includes(w)) { compound = i; break; }
     }
@@ -155,6 +155,8 @@ export function outputShape(sql: string, tables: TableShape[], distinctFrom = fa
     for (const [s, e] of chunks(pstart, pend)) {
       if (e === s + 1 && ts[s].text === "*" || e === s + 3 && ts[s + 1].text === "." && ts[s + 2].text === "*") {
         const selected = e === s + 1 ? outputRelations : outputRelations.filter(r => key(r.name) === key(identifier(ts[s])));
+        // MySQL 安装和全文索引的附表没有 SQLite 隐藏列。单表整行读取直接沿用驱动返回的列名。
+        if (mysql && !derived && s === pstart && e === pend && selected.length === 1 && selected[0].name && !selected[0].columns) continue;
         if (!selected.length || selected.some(r => !r.columns || !r.name)) { fail("星号来源的列清单未知；需要表、视图或子查询元数据", s); return; }
         const expanded = selected.flatMap(r => r.columns!.filter(c => e !== s + 1 || !r.hidden.has(key(c))).map(c => {
           let output = c, serial = 0;
