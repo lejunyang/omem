@@ -651,7 +651,7 @@ B2 的“搜标记词”测试要留在仓库里，以后新加的表忘了清�
 
 账号密码的处理是设置 `materials.secrets`，用 `PUT /api/settings` 改。
 
-标签在材料的 `meta.labels` 里：`GET /api/sources?label=`、`GET /api/lark/my-capture/kept?label=` 和助手的 `list_sources(label)` 能按它筛，规则用 `message.labels` 判断。材料页上点标签，列出同一个空间里别的。
+标签在材料的 `meta.labels` 里：`GET /api/sources?label=`、`GET /api/lark/my-capture/kept?label=` 和助手的 `list_sources(label)` 能按它筛，规则用 `message.labels` 判断。在材料页点标签，能看到同一空间里带这个标签的其他材料。重新处理只改了标签时，进度里会记下这次变化，原件的旧版照常保留。
 
 ### 12.7 还没做的
 
