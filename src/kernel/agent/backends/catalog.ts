@@ -2,7 +2,7 @@ import type { QuotaCommand } from "../accounts/quota-command.ts";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { basename, join, resolve } from "node:path";
+import { basename, isAbsolute, join, resolve } from "node:path";
 import type { AgentProfile } from "../../../core/config.ts";
 import { commandExists } from "../host/spawn.ts";
 
@@ -357,11 +357,22 @@ export function extraWritableArgs(profile: Pick<AgentProfile, "source" | "id" | 
     "-c", `permissions.omem.filesystem={${paths.map(p => `${JSON.stringify(p)}="write"`).join(",")}}`];
 }
 
+/** The fixed path of a CLI installed as a Node script. Never forward an arbitrary
+ * configured command line to the unattended check (it may start a real session). */
+export function cliScript(profile: AgentProfile) {
+  const [file] = profile.args;
+  if (profile.transport === "codex-cli" && /^(?:node|nodejs)$/.test(basename(profile.command)) &&
+    profile.args.length === 1 && file && isAbsolute(file) && /\.[cm]?js$/i.test(file)) return file;
+}
+
 /** Mirror exec's workspace-write and --add-dir. The CLI's sandbox subcommand accepts config, not exec flags. */
 export function commandSandboxArgs(profile: AgentProfile, dirs: (string | undefined)[]) {
   const entry = entryForProfile(profile);
-  if (profile.transport === "codex-cli" && entry?.cliSandbox)
-    return [...entry.cliSandbox, "-c", 'sandbox_mode="workspace-write"', "-c", "sandbox_workspace_write.writable_roots=" + JSON.stringify(writableRoots(dirs))];
+  if (profile.transport === "codex-cli" && entry?.cliSandbox) {
+    const script = cliScript(profile);
+    if (!script && (profile.args.length || /^(?:node|nodejs)$/.test(basename(profile.command)))) return;
+    return [...(script ? [script] : []), ...entry.cliSandbox, "-c", 'sandbox_mode="workspace-write"', "-c", "sandbox_workspace_write.writable_roots=" + JSON.stringify(writableRoots(dirs))];
+  }
   if (profile.transport === "acp" && entry?.commandSandbox) return [...entry.commandSandbox, ...extraWritableArgs(profile, dirs)];
 }
 

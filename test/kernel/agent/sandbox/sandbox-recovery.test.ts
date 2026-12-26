@@ -8,6 +8,7 @@ import { createUser, personalSpaceId } from "../../../../src/core/users.ts";
 import { spaceDir } from "../../../../src/core/spaces.ts";
 import { all, run } from "../../../../src/core/db.ts";
 import { ensureAccountHome } from "../../../../src/kernel/agent/accounts/accounts.ts";
+import { codexArgs, runCli } from "../../../../src/kernel/agent/backends/cli.ts";
 import { launchRun } from "../../../../src/kernel/agent/egress/egress-run.ts";
 import { launch, SandboxStartError } from "../../../../src/kernel/agent/host/spawn.ts";
 import { createRun, runEvents } from "../../../../src/kernel/agent/run/runs.ts";
@@ -25,14 +26,34 @@ const userId = "reader", spaceId = personalSpaceId(userId), profileId = "codex";
 let app: Awaited<ReturnType<typeof testApp>>, root: string, optional: string, calls: string, fault: string;
 const log = () => existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : [];
 const tokens: string[] = [];
-async function prepare(cwd?: string) {
+async function prepare(cwd?: string, role: "assistant" | "coder" = "assistant") {
   const runId = (await createRun(app, { userId, spaceId, kind: "ask", title: "测试", input: {} })).id;
-  const prep = await prepareRun(app, { userId, spaceId, runId, cwd, profileId, actor: { role: "assistant" } });
+  const prep = await prepareRun(app, { userId, spaceId, runId, cwd, profileId, actor: { role } });
   tokens.push(prep.token);
   return { ...prep, app, runId, ownSandbox: prep.isolation.box };
 }
 async function grant() {
   return addGrant(app, "owner", { scopeKind: "user", scopeId: userId, access: "rw", path: optional, home: root });
+}
+
+async function launchTestCli(req: Awaited<ReturnType<typeof prepareRun>>, runId: string, marker: string, write: string) {
+  const script = [
+    'const fs = require("node:fs")',
+    'if (fs.existsSync(process.argv[1])) process.exit(1)',
+    write,
+    'const dirs = process.argv.filter((_, i, a) => a[i - 1] === "--add-dir")',
+    'console.log(JSON.stringify({type:"item.completed", item:{type:"agent_message", text:JSON.stringify(dirs)}}))',
+  ].join(";");
+  const profile = { ...req.profile, source: "codex", transport: "codex-cli" as const, args: ["-e", script, "--", marker] };
+  const input = { app, runId, cwd: req.cwd, mcp: req.mcp, prompt: "test", allowWrites: req.allowWrites, workspace: req.workspace, ownSandbox: req.isolation.box };
+  expect(codexArgs(profile, input).includes(optional)).toBe(req.allowWrites);
+  rmSync(optional, { recursive: true });
+  const result = await runCli(profile, input, () => {});
+  const dirs = JSON.parse(result.text);
+  expect(dirs).not.toContain(optional);
+  if (req.allowWrites) expect(dirs).toContain(req.isolation.box?.runDir ?? req.mcp.env?.OMEM_RUN_DIR);
+  else expect(dirs).toEqual([]);
+  if (req.isolation.box) expect(dirs).not.toContain(req.isolation.box.artifactDir);
 }
 
 describe.skipIf(process.platform !== "linux")("启动前探测与恢复", () => {
@@ -255,17 +276,10 @@ describe.skipIf(process.platform !== "linux")("启动前探测与恢复", () => 
     const marker = join(app.home, "private-marker");
     writeFileSync(marker, "hidden");
     await grant();
-    const req = await prepare();
+    const req = await prepare(undefined, "coder");
+    expect(req.allowWrites).toBe(true);
     expect(req.workspace!.rw).toContain(optional);
-    rmSync(optional, { recursive: true });
-    const child = await launchRun(req.profile, req, sandbox => launch(process.execPath, ["-e", [
-      'const fs = require("node:fs")',
-      'if (fs.existsSync(process.argv[1])) process.exit(1)',
-      'fs.appendFileSync("output", "once")',
-    ].join(";"), marker], { cwd: req.cwd, env: req.mcp.env, sandbox, workspace: req.workspace }));
-    let stderr = "";
-    child.stderr.on("data", bytes => { stderr += bytes; });
-    expect((await once(child, "close"))[0], stderr).toBe(0);
+    await launchTestCli(req, req.runId, marker, 'fs.appendFileSync("output", "once")');
     expect(readFileSync(join(req.cwd, "output"), "utf8")).toBe("once");
     expect(req.workspace!.rw).toEqual([req.cwd]);
     expect((await toolContextForToken(app, req.token))!.commandSandbox!.workspace.rw).not.toContain(optional);
@@ -273,7 +287,7 @@ describe.skipIf(process.platform !== "linux")("启动前探测与恢复", () => 
     expect((await runEvents(app, req.runId)).some(e => (e.data as { sandboxRecovery?: string }).sandboxRecovery === "minimal")).toBe(true);
   });
 
-  it.skipIf(!support.ok)("本人真实沙箱降级后仍隐藏指定目录，工作区写入不落盘", async () => {
+  it.skipIf(!support.ok).each(["assistant", "coder"] as const)("本人真实沙箱降级后仍隐藏指定目录，按角色保留工作区写权限（%s）", async role => {
     setSandboxSupportForTests(support);
     const home = join(root, "home"), cwd = join(root, "work"), hidden = join(root, "private");
     for (const dir of [home, cwd, hidden]) mkdirSync(dir);
@@ -282,19 +296,11 @@ describe.skipIf(process.platform !== "linux")("启动前探测与恢复", () => 
     writeFileSync(marker, "hidden");
     app.config.agents.ownSandbox = { mode: "require", writable: [optional], hidden: [hidden] };
     const runId = (await createRun(app, { userId: "owner", spaceId: "personal", kind: "ask", title: "测试", input: {} })).id;
-    const req = await prepareRun(app, { userId: "owner", spaceId: "personal", runId, cwd, profileId, actor: { role: "assistant" } });
+    const req = await prepareRun(app, { userId: "owner", spaceId: "personal", runId, cwd, profileId, actor: { role } });
+    expect(req.allowWrites).toBe(role === "coder");
     tokens.push(req.token);
-    rmSync(optional, { recursive: true });
-    const child = await launchRun(req.profile, { ...req, app, runId, ownSandbox: req.isolation.box }, (_member, ownSandbox) =>
-      launch(process.execPath, ["-e", [
-        'const fs = require("node:fs")',
-        'if (fs.existsSync(process.argv[1])) process.exit(1)',
-        'try { fs.writeFileSync("discard", "test") } catch (error) { if (!["EACCES", "EROFS"].includes(error.code)) throw error }',
-      ].join(";"), marker], { cwd, env: req.mcp.env, ownSandbox, workspace: req.workspace }));
-    let stderr = "";
-    child.stderr.on("data", bytes => { stderr += bytes; });
-    expect((await once(child, "close"))[0], stderr).toBe(0);
-    expect(existsSync(join(cwd, "discard"))).toBe(false);
+    await launchTestCli(req, runId, marker, 'try { fs.writeFileSync("discard", "test") } catch (error) { if (!["EACCES", "EROFS"].includes(error.code)) throw error }');
+    expect(existsSync(join(cwd, "discard"))).toBe(req.allowWrites);
     expect(req.isolation.box!.plan.rw).not.toContain(optional);
     expect((await runEvents(app, runId)).some(e => (e.data as { sandboxRecovery?: string }).sandboxRecovery === "minimal")).toBe(true);
   }, 15_000);

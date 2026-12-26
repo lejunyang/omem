@@ -84,7 +84,9 @@
 
 自带沙箱的后端（基于 Codex 的那些）给它启动的命令再套一层，默认只让写工作目录和 `/tmp`，omem 告诉 Agent 可写的草稿目录（`$OMEM_RUN_DIR`）、产物目录和别的工作区在里面仍是只读（`Read-only file system`）。目录条目用 `extraWritable` 声明怎么告诉它：`codex-permissions` 是启动时加一个继承 `:workspace` 的权限档案并设为默认（`-c default_permissions="omem"`、`permissions.omem.filesystem={…="write"}`，`catalog.ts` 的 `extraWritableArgs`），目录取本人沙箱计划的 `work.rw`（不含后端自己的状态目录），或成员沙箱的工作区，加上 `$OMEM_ARTIFACTS`、`$OMEM_RUN_DIR`；不在沙箱的本人运行也加后两个。之后再切会话模式会换掉这个档案，omem 只在当前模式不是想要的时才切。TraeX 0.219 实测：新建和 `session/load` 恢复的会话都按新进程的默认档案。
 
-支持 `cliSandbox` 的原生 CLI 在本人或成员沙箱里用 `exec --sandbox workspace-write` 时，通过 `--add-dir` 接收本轮工作区、草稿、产物和分层缓存目录。只读运行不加，后端登录和状态目录也不在名单里。检查时用 `sandbox` 子命令的配置参数传同一组目录。
+支持 `cliSandbox` 的原生 CLI 在本人或成员沙箱里用 `exec --sandbox workspace-write` 时，通过 `--add-dir` 接收本轮工作区、草稿、产物和分层缓存目录。只读运行不加，后端登录和状态目录也不在名单里。ACP 和 CLI 都在启动预检完成后读取最终挂载计划。预检撤回的临时授权、没有挂载的产物目录不传给后端。
+
+检查时用 `sandbox` 子命令的配置参数传同一组目录。以 Node 加单个脚本绝对路径启动的 CLI 会带上脚本路径。无法确认用途的启动参数留给真实会话验证。
 
 #### 沙箱兼容矩阵
 
