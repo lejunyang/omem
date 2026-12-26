@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { applyCodeRun, codeApplyTargets, codePatches, codeRepos, discardCodeRun } from "../../../../src/loops/coding/code.ts";
+import { applyCodeRun, codeApplyTargets, codePatches, codeRepos, discardCodeRun, runCodeTask, worktreesOf } from "../../../../src/loops/coding/code.ts";
 import { createRun, getRun, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
 import { callTool, type ToolContext } from "../../../../src/agents/tools.ts";
 import { dropWorktreeSpace, indexWorktree, setIndexSliceForTests, sweepWorktreeSpaces, worktreeSpaceId, worktreeSpacesOf, type WorktreeRef } from "../../../../src/loops/coding/branch/worktree-index.ts";
@@ -58,6 +58,25 @@ async function finishedRun(changes: Record<string, Record<string, string>>) {
 }
 
 describe("delegated coding across repositories", () => {
+  it("resumes the first workspace when preparing the second repository failed", async () => {
+    const r = await createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "同步分支", taken: true,
+      input: { task: "同步分支", repos: ["shop-web", "shop-api"], fromBranches: { "shop-api": "later" }, syncOnly: true } });
+    const start = async () => runCodeTask({ app, run: await getRun(app, r.id), signal: new AbortController().signal,
+      event() {}, output: (data) => setRunOutput(app, r.id, data) });
+    await expect(start()).rejects.toThrow(/没有分支 later/);
+    const [first] = await worktreesOf(app, r.id);
+    expect(first).toMatchObject({ space: "shop-web", branch: `omem/${r.id}` });
+    sh(api, "branch", "later");
+    await expect(start()).resolves.toMatchObject({ verdict: "synced" });
+    const trees = await worktreesOf(app, r.id);
+    expect(trees.map(t => t.space)).toEqual(["shop-web", "shop-api"]);
+    expect(trees[0].path).toBe(first.path);
+    await sql(app.db, "update runs set status='done' where id=?", r.id);
+    await discardCodeRun(app, r.id);
+    expect(trees.every(t => !existsSync(t.path))).toBe(true);
+    sh(api, "branch", "-D", "later");
+  });
+
   it("checks that every repository is a Git repository", async () => {
     expect((await codeRepos(app, "shop", ["shop-web", "shop-api"])).map((s) => s.id)).toEqual(["shop-web", "shop-api"]);
     await expect(() => codeRepos(app, "shop")).rejects.toThrow(/没有关联 Git 仓库/);

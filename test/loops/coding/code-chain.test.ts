@@ -3,6 +3,7 @@ import { codeChainFor, codeChainRounds, finishCodeAssistantTurn, followOwner, qu
 import { answerAsk, createAsk, getAsk, listAsks, waitForAnswer } from "../../../src/kernel/asks/asks.ts";
 import { codeQuestionAnswers } from "../../../src/loops/coding/code-questions.ts";
 import { createThread } from "../../../src/kernel/agent/session/threads.ts";
+import { retryRun } from "../../../src/kernel/agent/run/retry.ts";
 import { createRun, getRun, listRuns, runUser, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { createUser } from "../../../src/core/users.ts";
 import { pendingView } from "../../../src/context/items/pending.ts";
@@ -28,6 +29,17 @@ async function fixture() {
 }
 
 describe("delegated coding chains", () => {
+  it.each([
+    { fromBranches: { api: "feature/refund" }, branchNames: { web: "fix/refund" } },
+    { branches: { api: { branch: "feature/refund" }, web: { branch: "fix/refund" } }, fetch: false, othersWork: true },
+  ])("uses the original checkout targets on retry after partial preparation", async targets => {
+    const { app, code } = await fixture();
+    await run(app.db, "update runs set status='failed', input=? where id=?", JSON.stringify({ task: "退款", repos: ["web", "api"], ...targets }), code.id);
+    await codeChainFor(app, await getRun(app, code.id));
+    await setRunOutput(app, code.id, { worktrees: [{ space: "web", path: "work/web", branch: "fix/refund", base: "h" }] });
+    expect((await retryRun(app, code.id)).input).toMatchObject({ continueFrom: code.id, ...targets });
+  });
+
   it("builds the first round from the parent ask and remembers the lark topic", async () => {
     const { app, ask, code } = await fixture();
     const chain = (await codeChainFor(app, await getRun(app, code.id)))!;

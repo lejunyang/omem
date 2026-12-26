@@ -89,8 +89,9 @@ export async function runCodeTask(ctx: RunContext) {
     // Recreated review trees can have a new tip even at the same path.
     const recordTree = async (wt: WorktreeRef) => {
       worktrees.push(wt);
-      if (was && (!wt.commits || was.slot !== wt.slot || was.path !== wt.path)) {
-        known[known.indexOf(was)] = wt;
+      if (was ? !wt.commits || was.slot !== wt.slot || was.path !== wt.path : multi) {
+        if (was) known[known.indexOf(was)] = wt;
+        else known.push(wt);
         await setRunOutput(app, rootRunId, { worktrees: known });
       }
     };

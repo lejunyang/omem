@@ -189,6 +189,12 @@ export async function queueNextCodeRound(
         ...(input.taskMode ? { taskMode: true, ...(roundNotes ? { roundNotes } : {}) } : {}),
         // review-lead named the checks the fixes touch; the others are not re-run this round.
         ...(opts.reviewOnly?.length ? { reviewOnly: opts.reviewOnly } : {}),
+        // A checkout may have stopped partway through a multi-repository job. Its retry still
+        // needs the exact targets for the remaining repositories, including review-only branches.
+        ...(opts.extraInput?.retryOf ? {
+          fromBranches: current.input.fromBranches, branchNames: current.input.branchNames, startCommits: current.input.startCommits,
+          branches: current.input.branches, fetch: current.input.fetch, othersWork: current.input.othersWork,
+        } : {}),
         // A round of Git work (finishing a stopped sync, moving onto the latest target) says so here.
         ...(opts.extraInput ?? {}),
         continueFrom: chain.rounds[0],
