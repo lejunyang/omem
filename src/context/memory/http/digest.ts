@@ -1,3 +1,5 @@
+import { dbTurn } from "../../../core/db.ts";
+import { seqMap } from "../../../core/seq.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
@@ -5,15 +7,15 @@ import { HttpError } from "../../../core/util.ts";
 import { q, who } from "../../../kernel/http/request.ts";
 
 export function registerDigestJobRoutes(server: FastifyInstance, app: App) {
-  server.get("/api/digest-jobs", async (req) => {
+  server.get("/api/digest-jobs", async (req) => dbTurn(async () => {
     const o = q(z.object({ all: z.coerce.boolean().optional() }), req.query);
     const d = await import("../digest.ts");
-    return d.digestsFor(app, who(req), { all: o.all, oversee: true }).map((j) => ({ ...j, mine: d.digestUser(app, j) === who(req), ...d.countDigest(app, j), inflight: d.inflightCount(app, j.id), label: j.body.title ?? d.describeJob(j) }));
-  });
+    return seqMap(await d.digestsFor(app, who(req), { all: o.all, oversee: true }), async (j) => ({ ...j, mine: await d.digestUser(app, j) === who(req), ...await d.countDigest(app, j), inflight: await d.inflightCount(app, j.id), label: j.body.title ?? d.describeJob(j) }));
+  }));
   server.get("/api/digest-jobs/options", async req => {
     const { space } = q(z.object({ space: z.string().min(1) }), req.query);
     const { mayDigest } = await import("../digest.ts");
-    return { canDigest: mayDigest(app, who(req), space, "digest"), canTriage: mayDigest(app, who(req), space, "triage") };
+    return { canDigest: await mayDigest(app, who(req), space, "digest"), canTriage: await mayDigest(app, who(req), space, "triage") };
   });
   server.post("/api/digest-jobs/preview", async req => {
     const d = await import("../digest.ts");

@@ -149,7 +149,7 @@ const freePort = () =>
 const gitIn = (dir: string, ...args: string[]) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
 const script = (steps: unknown[]) => `PROTO_SCRIPT:${Buffer.from(JSON.stringify(steps)).toString("base64")}`;
 
-const app = testApp();
+const app = await testApp();
 let server: Awaited<ReturnType<typeof startServer>>;
 let pv = "";
 const node = process.execPath;
@@ -178,23 +178,23 @@ beforeAll(async () => {
   gitIn(repoDir, "init", "-q", "-b", "main");
   gitIn(repoDir, "-c", "user.name=t", "-c", "user.email=t@example.com", "add", "-A");
   gitIn(repoDir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "init");
-  createSpace(app, { id: "shop", name: "示例商城" });
-  createSpace(app, { id: "shop-web", name: "示例商城前端", kind: "repo", rootPath: repoDir, parentId: "shop" });
+  await createSpace(app, { id: "shop", name: "示例商城" });
+  await createSpace(app, { id: "shop-web", name: "示例商城前端", kind: "repo", rootPath: repoDir, parentId: "shop" });
   const command = process.platform === "win32" ? `"${node}" server.mjs %OMEM_PREVIEW_BASE%` : `"${node}" server.mjs "$OMEM_PREVIEW_BASE"`;
-  updateSpace(app, "shop-web", { settings: { previewCommands: `原型: ${command}`, setupCommand: "none", uidesign: { repoProto: { command: "原型", sceneParam: "__mock=preset:{scene}", paths: ["src/**"] } } } });
+  await updateSpace(app, "shop-web", { settings: { previewCommands: `原型: ${command}`, setupCommand: "none", uidesign: { repoProto: { command: "原型", sceneParam: "__mock=preset:{scene}", paths: ["src/**"] } } } });
   setLintSpecForTests(() => null);
   setProtoWaitForTests(60_000);
-  createUser(app, { id: "lin", name: "小林" });
-  addMember(app, "shop", "lin", "editor");
-  addMember(app, "shop-web", "lin", "editor");
-  createUser(app, { id: "wang", name: "小王" });
+  await createUser(app, { id: "lin", name: "小林" });
+  await addMember(app, "shop", "lin", "editor");
+  await addMember(app, "shop-web", "lin", "editor");
+  await createUser(app, { id: "wang", name: "小王" });
   await loadPlugins(app, undefined, (m) => m.id === "uidesign");
   server = await startServer(app, { port: 0, quiet: true });
-  startWorker(app);
+  await startWorker(app);
 }, 60_000);
 afterAll(async () => {
   stopWorker();
-  releaseAll();
+  await releaseAll();
   setLintSpecForTests(null);
   setProtoWaitForTests(null);
   await server?.close();
@@ -211,18 +211,18 @@ describe("原型的新批注提醒", () => {
   const windowMs = 2_000;
   const proto = "udp-refund";
   const at = "2026-01-01T00:00:00Z";
-  let store: ReturnType<typeof testApp>;
+  let store: Awaited<ReturnType<typeof testApp>>;
   let threadId: string;
 
-  beforeEach(() => {
-    store = testApp();
-    createSpace(store, { id: "shop", name: "示例商城" });
-    createUser(store, { id: "lin", name: "小林" });
-    addMember(store, "shop", "lin", "editor");
-    threadId = createThread(store, { spaceId: "shop", channel: "web", userId: "owner" }).id;
-    run(store.db, `insert into uidesign_protos(id, space_id, repo_space_id, title, request, created_by, conversation_id, carrier, branch, status, version, preview_id, created_at, updated_at)
+  beforeEach(async () => {
+    store = await testApp();
+    await createSpace(store, { id: "shop", name: "示例商城" });
+    await createUser(store, { id: "lin", name: "小林" });
+    await addMember(store, "shop", "lin", "editor");
+    threadId = (await createThread(store, { spaceId: "shop", channel: "web", userId: "owner" })).id;
+    await run(store.db, `insert into uidesign_protos(id, space_id, repo_space_id, title, request, created_by, conversation_id, carrier, branch, status, version, preview_id, created_at, updated_at)
       values(?, 'shop', 'shop', '退款撤回', '退款详情页加撤回', 'owner', ?, 'repo', 'proto/refund', 'review', 1, 'pv-refund', ?, ?)`, proto, threadId, at, at);
-    run(store.db, `insert into uidesign_proto_versions(id, proto_id, seq, commit_sha, note, scenes, checks, files, created_at, updated_at)
+    await run(store.db, `insert into uidesign_proto_versions(id, proto_id, seq, commit_sha, note, scenes, checks, files, created_at, updated_at)
       values('udv-refund', ?, 1, 'example', '第一版', ?, '{}', '[]', ?, ?)`, proto, JSON.stringify(scenes), at, at);
     setCommentNoticeWindowForTests(windowMs);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -234,74 +234,74 @@ describe("原型的新批注提醒", () => {
     setCommentNoticeWindowForTests(null);
   });
 
-  const messages = () => threadMessages(store, threadId).map((m) => m.text);
+  const messages = async () => (await threadMessages(store, threadId)).map((m) => m.text);
   const tick = async (ms: number) => {
     await vi.advanceTimersByTimeAsync(ms);
     await vi.dynamicImportSettled();
   };
 
   it("窗口结束后在发起会话发一条，摘要最多一百字，待改取发送时的总数", async () => {
-    addComment(store, { userId: "owner" }, proto, { body: "已有一条", source: "web" });
+    await addComment(store, { userId: "owner" }, proto, { body: "已有一条", source: "web" });
     const body = "撤回按钮往上挪。".repeat(20);
-    addComment(store, { userId: "lin" }, proto, { body, scene: "pending", source: "preview" });
+    await addComment(store, { userId: "lin" }, proto, { body, scene: "pending", source: "preview" });
     await tick(windowMs - 1);
-    expect(messages()).toEqual([]);
+    expect(await messages()).toEqual([]);
     await tick(1);
-    expect(messages()).toHaveLength(1);
-    expect(messages()[0]).toContain("小林提了 1 条批注");
-    expect(messages()[0]).toContain(`小林 · 第 1 版 · 场景 审核中（pending）：“${body.slice(0, 99)}…”`);
-    expect(messages()[0]).toContain("现在有 2 条批注待改。可以在这里说“按批注改”。");
+    expect(await messages()).toHaveLength(1);
+    expect((await messages())[0]).toContain("小林提了 1 条批注");
+    expect((await messages())[0]).toContain(`小林 · 第 1 版 · 场景 审核中（pending）：“${body.slice(0, 99)}…”`);
+    expect((await messages())[0]).toContain("现在有 2 条批注待改。可以在这里说“按批注改”。");
   });
 
   it("不同来源的三条合成一条，按作者去重，窗口从第一条开始", async () => {
-    addComment(store, { userId: "lin" }, proto, { body: "撤回按钮往上挪", source: "web" });
+    await addComment(store, { userId: "lin" }, proto, { body: "撤回按钮往上挪", source: "web" });
     await tick(windowMs / 2);
-    addComment(store, { userId: "lin" }, proto, { body: "按钮之间留点空", source: "extension" });
-    addComment(store, { larkName: "小周" }, proto, { body: "提示文案再短一点", source: "lark" });
-    expect(messages()).toEqual([]);
+    await addComment(store, { userId: "lin" }, proto, { body: "按钮之间留点空", source: "extension" });
+    await addComment(store, { larkName: "小周" }, proto, { body: "提示文案再短一点", source: "lark" });
+    expect(await messages()).toEqual([]);
     await tick(windowMs / 2);
-    expect(messages()).toHaveLength(1);
-    expect(messages()[0]).toContain("小林等 2 人提了 3 条批注");
-    expect(messages()[0].match(/^- /gm)).toHaveLength(3);
-    expect(messages()[0]).toContain("未指定场景");
-    expect(messages()[0]).toContain("现在有 3 条批注待改");
+    expect(await messages()).toHaveLength(1);
+    expect((await messages())[0]).toContain("小林等 2 人提了 3 条批注");
+    expect((await messages())[0].match(/^- /gm)).toHaveLength(3);
+    expect((await messages())[0]).toContain("未指定场景");
+    expect((await messages())[0]).toContain("现在有 3 条批注待改");
     await tick(windowMs);
-    expect(messages()).toHaveLength(1);
+    expect(await messages()).toHaveLength(1);
   });
 
   it("发起人自己提的不提醒", async () => {
-    addComment(store, { userId: "owner" }, proto, { body: "留白多一点", source: "web" });
+    await addComment(store, { userId: "owner" }, proto, { body: "留白多一点", source: "web" });
     await tick(windowMs);
-    expect(messages()).toEqual([]);
+    expect(await messages()).toEqual([]);
   });
 
   it("处理者在改时不提醒，交新版时只把批次外待改数并进版本消息", async () => {
-    const first = addComment(store, { userId: "lin" }, proto, { body: "先改按钮", source: "web" });
+    const first = await addComment(store, { userId: "lin" }, proto, { body: "先改按钮", source: "web" });
     // Link a running turn without launching an Agent or a preview for this test.
-    run(store.db, "insert into runs(id, kind, status, created_at) values('r-refund', 'agent', 'running', ?)", at);
-    run(store.db, "update uidesign_protos set run_id = 'r-refund' where id = ?", proto);
-    run(store.db, "update uidesign_comments set status = 'doing', batch_run = 'r-refund' where id = ?", first.id);
-    addComment(store, { userId: "lin" }, proto, { body: "再改标题", source: "web" });
+    await run(store.db, "insert into runs(id, kind, status, created_at) values('r-refund', 'agent', 'running', ?)", at);
+    await run(store.db, "update uidesign_protos set run_id = 'r-refund' where id = ?", proto);
+    await run(store.db, "update uidesign_comments set status = 'doing', batch_run = 'r-refund' where id = ?", first.id);
+    await addComment(store, { userId: "lin" }, proto, { body: "再改标题", source: "web" });
     await tick(windowMs);
-    expect(messages()).toEqual([]);
-    run(store.db, "update uidesign_protos set version = 2 where id = ?", proto);
-    expect(settleCommentBatch(store, proto, "r-refund", 2)).toContain("本轮批次之外还有 1 条批注待改");
-    run(store.db, "update runs set status = 'done' where id = 'r-refund'");
+    expect(await messages()).toEqual([]);
+    await run(store.db, "update uidesign_protos set version = 2 where id = ?", proto);
+    expect(await settleCommentBatch(store, proto, "r-refund", 2)).toContain("本轮批次之外还有 1 条批注待改");
+    await run(store.db, "update runs set status = 'done' where id = 'r-refund'");
     await tick(windowMs * 2);
-    expect(messages()).toEqual([]);
+    expect(await messages()).toEqual([]);
   });
 
   it("钥匙访客显示自己填写的名字，超过三条只列前三条摘要", async () => {
-    addComment(store, { keyId: "key-refund", name: "小周" }, proto, { body: "颜色淡一点", preview: "pv-refund", source: "preview" });
+    await addComment(store, { keyId: "key-refund", name: "小周" }, proto, { body: "颜色淡一点", preview: "pv-refund", source: "preview" });
     for (const body of ["再看标题", "补一个空态", "第四条不列摘要"]) {
-      addComment(store, { userId: "lin" }, proto, { body, source: "web" });
+      await addComment(store, { userId: "lin" }, proto, { body, source: "web" });
     }
     await tick(windowMs);
-    expect(messages()).toHaveLength(1);
-    expect(messages()[0]).toContain("小周（访客）等 2 人提了 4 条批注");
-    expect(messages()[0]).toContain("小周（访客） · 第 1 版 · 未指定场景：“颜色淡一点”");
-    expect(messages()[0].match(/^- /gm)).toHaveLength(3);
-    expect(messages()[0]).not.toContain("第四条不列摘要");
+    expect(await messages()).toHaveLength(1);
+    expect((await messages())[0]).toContain("小周（访客）等 2 人提了 4 条批注");
+    expect((await messages())[0]).toContain("小周（访客） · 第 1 版 · 未指定场景：“颜色淡一点”");
+    expect((await messages())[0].match(/^- /gm)).toHaveLength(3);
+    expect((await messages())[0]).not.toContain("第四条不列摘要");
   });
 });
 
@@ -311,25 +311,25 @@ describe("原型的批注", () => {
   let conv = "";
 
   it("第一版，预览页插批注脚本；登录的人和钥匙访客在预览页上看、提、改", async () => {
-    conv = createThread(app, { spaceId: "shop", channel: "web", userId: "owner" }).id;
+    conv = (await createThread(app, { spaceId: "shop", channel: "web", userId: "owner" })).id;
     const { proto, runId } = await startProto(app, { userId: "owner", repoSpace: "shop-web", title: "退款撤回", conversationId: conv,
       brief: `退款详情页加撤回。${script([{ write: "src/refund.css", text: ".a{}\n" }, { call: "uidesign_proto_snapshot", args: { note: "第一版", scenes } }])}` });
     const first = await done(runId);
     expect(first.results[0].isError, first.results[0].text).toBe(false);
     protoId = proto.id;
-    previewId = getProto(app, proto.id).previewId!;
+    previewId = (await getProto(app, proto.id)).previewId!;
     expect(previewId).toBeTruthy();
     // The version's message says where people comment.
-    expect(threadMessages(app, conv, { limit: 20 }).map((m) => m.text).join("\n")).toContain("点页面右下角的“批注”");
+    expect((await threadMessages(app, conv, { limit: 20 })).map((m) => m.text).join("\n")).toContain("点页面右下角的“批注”");
 
     // Only a prototype's preview gets the script; its own answers do not.
-    expect(overlayTag(app, previewId, "/refund/1")).toBe(`<script src="/pv/${previewId}/__omem/comments.js" defer data-omem-comments></script>`);
-    expect(overlayTag(app, previewId, "/__omem/comments.js")).toBeNull();
-    expect(overlayTag(app, "pvnotaproto", "/")).toBeNull();
+    expect(await overlayTag(app, previewId, "/refund/1")).toBe(`<script src="/pv/${previewId}/__omem/comments.js" defer data-omem-comments></script>`);
+    expect(await overlayTag(app, previewId, "/__omem/comments.js")).toBeNull();
+    expect(await overlayTag(app, "pvnotaproto", "/")).toBeNull();
 
     // A member opens it with a ticket: the page carries the script, and the script comes from omem, not the dev server.
     const cookieOf = async (url: string) => (await fetch(url, { redirect: "manual" })).headers.get("set-cookie")!.split(";")[0];
-    const lin = await cookieOf(`${pv}/pv/${previewId}/refund/1?__mock=preset:pending&t=${issueTicket(app, previewId, "lin")}`);
+    const lin = await cookieOf(`${pv}/pv/${previewId}/refund/1?__mock=preset:pending&t=${await issueTicket(app, previewId, "lin")}`);
     const page = await (await fetch(`${pv}/pv/${previewId}/refund/1?__mock=preset:pending`, { headers: { cookie: lin, accept: "text/html" } })).text();
     expect(page).toContain(`<script src="/pv/${previewId}/__omem/comments.js" defer data-omem-comments></script>`);
     const js = await fetch(`${pv}/pv/${previewId}/__omem/comments.js`, { headers: { cookie: lin } });
@@ -351,7 +351,7 @@ describe("原型的批注", () => {
     expect(c1).toMatchObject({ seq: 1, version: 1, scene: "pending", selector: "#app > button", source: "preview", status: "open", author: { userId: "lin", name: "小林" }, mine: true, canManage: true });
 
     // A key link's holder: reads, gives a name the first time, may not close anyone's, may rewrite their own.
-    const key = createPreviewKey(app, previewId, "owner", { label: "给设计看" });
+    const key = await createPreviewKey(app, previewId, "owner", { label: "给设计看" });
     const guest = await cookieOf(`${pv}/pv/${previewId}/?k=${key.key}`);
     expect((await (await apiAs(guest, "api/state")).json()).viewer).toEqual({ kind: "guest", name: null });
     const noName = await apiAs(guest, "api/comments", { body: "颜色淡一点" });
@@ -368,8 +368,8 @@ describe("原型的批注", () => {
     expect(await (await apiAs(lin, `api/comments/${c1.id}`, { status: "dropped" })).json()).toMatchObject({ status: "dropped" });
     expect(await (await apiAs(lin, `api/comments/${c1.id}`, { status: "open" })).json()).toMatchObject({ status: "open" });
     // Someone else's preview cannot see these comments: the key is this preview's only.
-    expect(listComments(app, { keyId: key.id, name: "x" }, protoId, { preview: previewId }).map((c) => c.seq)).toEqual([1, 2]);
-    expect(() => listComments(app, { keyId: key.id, name: "x" }, protoId, { preview: "pvother" })).toThrow(/没有这个原型/);
+    expect((await listComments(app, { keyId: key.id, name: "x" }, protoId, { preview: previewId })).map((c) => c.seq)).toEqual([1, 2]);
+    await expect(() => listComments(app, { keyId: key.id, name: "x" }, protoId, { preview: "pvother" })).rejects.toThrow(/没有这个原型/);
   }, 180_000);
 
   it("网页和扩展的接口按空间限定；改状态要是提的人、发起人或本人", async () => {
@@ -394,7 +394,7 @@ describe("原型的批注", () => {
     expect(c4.images[0].url).toMatch(/^\/api\/artifacts\//);
     expect(c4.shotId).toBeTruthy();
     // lin wrote 3: may close it; wang may not see it; lin may not close the owner's; the owner (who started it) may close lin's.
-    const ownerC = addComment(app, { userId: "owner" }, protoId, { body: "整体留白再多一点", source: "web" });
+    const ownerC = await addComment(app, { userId: "owner" }, protoId, { body: "整体留白再多一点", source: "web" });
     expect((await as("lin", "POST", `/api/uidesign/comments/${ownerC.id}`, { status: "dropped" })).statusCode).toBe(403);
     expect((await as("wang", "POST", `/api/uidesign/comments/${c3.id}`, { status: "dropped" })).statusCode).toBe(404);
     expect((await as("owner", "POST", `/api/uidesign/comments/${c3.id}`, { status: "dropped" })).json()).toMatchObject({ status: "dropped" });
@@ -405,16 +405,16 @@ describe("原型的批注", () => {
 
   it("飞书里回复版本消息记成批注，同一条只记一次", async () => {
     // The channel noted what the version's message became in Feishu.
-    addMessage(app, conv, "assistant", "原型「退款撤回」第 1 版", null, { uidesignProto: protoId, version: 1, larkMessageId: "om_version1" });
-    noteVersionMessage(app, getProto(app, protoId), 1);
-    expect(versionOfLarkMessage(app, "om_other", "om_version1")).toEqual({ proto: protoId, version: 1 });
+    await addMessage(app, conv, "assistant", "原型「退款撤回」第 1 版", null, { uidesignProto: protoId, version: 1, larkMessageId: "om_version1" });
+    await noteVersionMessage(app, await getProto(app, protoId), 1);
+    expect(await versionOfLarkMessage(app, "om_other", "om_version1")).toEqual({ proto: protoId, version: 1 });
     const c = await larkReplyComment(app, { messageId: "om_reply1", parentId: "om_version1", userId: null, senderName: "产品小林", text: "标题字号大一号" });
     expect(c).toMatchObject({ source: "lark", version: 1, author: { userId: null, keyId: null, name: "产品小林" }, selector: null });
     expect(await larkReplyComment(app, { messageId: "om_reply1", parentId: "om_version1", userId: null, senderName: "产品小林", text: "标题字号大一号" })).toBeNull();
     expect(await larkReplyComment(app, { messageId: "om_reply2", parentId: "om_unrelated", userId: "lin", senderName: "小林", text: "x" })).toBeNull();
     // Closed so the batch below is the five before it.
-    getComment(app, c!.id);
-    addComment(app, { userId: "owner" }, protoId, { body: "占位", source: "web" });
+    await getComment(app, c!.id);
+    await addComment(app, { userId: "owner" }, protoId, { body: "占位", source: "web" });
   });
 
   it("按批注改：待改的一批交给处理者 → 在改 → 新版本里改好的记上、没改的退回待改", async () => {
@@ -422,7 +422,7 @@ describe("原型的批注", () => {
     const before = (await callTool(ctx, "uidesign_proto_comments", { proto: protoId, status: "open" })).text;
     expect(before).toContain("#4［待改］小林（浏览器扩展，第 1 版）：场景 failed，元素 `button.withdraw`");
     expect(before).toContain("#6［待改］产品小林（飞书回复");
-    const openSeqs = listComments(app, { userId: "owner" }, protoId, { status: "open" }).map((c) => c.seq);
+    const openSeqs = (await listComments(app, { userId: "owner" }, protoId, { status: "open" })).map((c) => c.seq);
     expect(openSeqs).toEqual([1, 2, 3, 4, 5, 6, 7]);
     const steps = script([
       { call: "uidesign_proto_comments", args: { proto: protoId } },
@@ -430,35 +430,35 @@ describe("原型的批注", () => {
       { write: "src/refund.css", text: ".a{margin-top:8px}\n" },
       { call: "uidesign_proto_snapshot", args: { note: "按批注改了第一批", scenes } },
     ]);
-    const r = handOffComments(app, "owner", protoId, steps);
+    const r = await handOffComments(app, "owner", protoId, steps);
     expect(r.comments.map((c) => c.seq)).toEqual(openSeqs);
     // Marked at once: someone looking now sees them being changed; a second hand-off finds nothing open.
-    expect(listComments(app, { userId: "owner" }, protoId, { status: "doing" }).map((c) => c.seq)).toEqual(openSeqs);
-    expect(() => handOffComments(app, "owner", protoId)).toThrow(/没有待改的批注/);
+    expect((await listComments(app, { userId: "owner" }, protoId, { status: "doing" })).map((c) => c.seq)).toEqual(openSeqs);
+    await expect(() => handOffComments(app, "owner", protoId)).rejects.toThrow(/没有待改的批注/);
     const said = await done(r.runId);
     expect(said.results.map((x) => x.isError)).toEqual([false, false, false]);
     expect(said.results[0].text).toContain("这一批在改");
     expect(said.results[1].text).toContain("#99：没有这条批注");
     expect(said.results[2].text).toContain("已存为第 2 版");
     expect(said.results[2].text).toContain("改了 1 条");
-    const after = listComments(app, { userId: "owner" }, protoId);
+    const after = await listComments(app, { userId: "owner" }, protoId);
     expect(after.find((c) => c.seq === 1)).toMatchObject({ status: "done", fixedIn: 2, reply: "按钮上移到标题下面" });
     expect(after.find((c) => c.seq === 2)).toMatchObject({ status: "open", fixedIn: null, reply: "淡到什么程度？给个色值" });
     expect(after.filter((c) => c.status === "open").map((c) => c.seq)).toEqual([2, 3, 4, 5, 6, 7]);
     // The version's message lists what was changed and what was not.
-    const message = threadMessages(app, conv, { limit: 30 }).map((m) => m.text).join("\n");
+    const message = (await threadMessages(app, conv, { limit: 30 })).map((m) => m.text).join("\n");
     expect(message).toContain("改了 1 条：\n- #1（小林）撤回按钮太靠下 → 按钮上移到标题下面");
     expect(message).toContain("- #2（设计小周）失败提示的颜色淡一点：淡到什么程度？给个色值");
     expect(message).toContain("- #3（小林）空态文案改成“暂无退款”：处理者没说原因");
     // Version 2's list: what it fixed and what is still open from before.
-    expect(listComments(app, { userId: "owner" }, protoId, { version: 2 }).map((c) => c.seq)).toEqual([1, 2, 3, 4, 5, 6, 7]);
-    expect(listComments(app, { userId: "owner" }, protoId, { version: 1 }).map((c) => c.seq)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect((await listComments(app, { userId: "owner" }, protoId, { version: 2 })).map((c) => c.seq)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect((await listComments(app, { userId: "owner" }, protoId, { version: 1 })).map((c) => c.seq)).toEqual([1, 2, 3, 4, 5, 6, 7]);
     // Through the tool for the main assistant.
     const handed = (await callTool(ctx, "uidesign_proto_continue", { proto: protoId, comments: true, request: script([]) })).text;
     expect(handed).toMatch(/已把 6 条批注（#2、#3、#4、#5、#6、#7）作为一批交给原型「退款撤回」的处理者/);
-    await waitForRun(app, getProto(app, protoId).runId!);
+    await waitForRun(app, (await getProto(app, protoId)).runId!);
     // That turn handed in nothing: the next hand-off takes the batch back as open.
-    const again = handOffComments(app, "owner", protoId, script([]));
+    const again = await handOffComments(app, "owner", protoId, script([]));
     expect(again.comments.map((c) => c.seq)).toEqual([2, 3, 4, 5, 6, 7]);
     await waitForRun(app, again.runId);
     // Outside a prototyper's run the update is refused.

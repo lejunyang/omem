@@ -18,9 +18,9 @@ export const WHY_PREFIX = "为什么建：";
 export const FOLLOW_PREFIX = "要跟的：";
 
 /** Who made an auto item: the run kind, `mention` for 有人找你, `rule` for a rule's agent. */
-export function creatorOf(app: App, runId: string | null): string {
+export async function creatorOf(app: App, runId: string | null): Promise<string> {
   if (!runId) return "assistant";
-  const r = one<{ kind: string; input: string }>(app.db, "select kind, input from runs where id = ?", runId);
+  const r = await one<{ kind: string; input: string }>(app.db, "select kind, input from runs where id = ?", runId);
   if (!r) return "unknown";
   const input = json<{ mention?: unknown; spec?: string; ruleId?: string }>(r.input, {});
   if (input.mention) return "mention";
@@ -36,12 +36,12 @@ export const creatorLabel = (c: string) => CREATORS[c] ?? (c.startsWith("agent:"
 export type AutoInfo = { why: string; follow?: string; runId: string | null; creator: string; at: string };
 
 /** Why an auto item was made and by whom; null for items the owner asked for (or made before this existed). */
-export function autoInfo(app: App, itemId: string): AutoInfo | null {
-  const e = one<{ text: string; run_id: string | null; at: string }>(app.db, "select text, run_id, at from item_events where item_id = ? and kind = ? order by id limit 1", itemId, AUTO_EVENT);
+export async function autoInfo(app: App, itemId: string): Promise<AutoInfo | null> {
+  const e = await one<{ text: string; run_id: string | null; at: string }>(app.db, "select text, run_id, at from item_events where item_id = ? and kind = ? order by id limit 1", itemId, AUTO_EVENT);
   if (!e) return null;
   const why = (e.text.startsWith(WHY_PREFIX) ? e.text.slice(WHY_PREFIX.length) : e.text).split("\n")[0].trim();
   const follow = e.text.split("\n").find((l) => l.startsWith(FOLLOW_PREFIX))?.slice(FOLLOW_PREFIX.length).trim();
-  return { why, ...(follow ? { follow } : {}), runId: e.run_id, creator: creatorOf(app, e.run_id), at: e.at };
+  return { why, ...(follow ? { follow } : {}), runId: e.run_id, creator: await creatorOf(app, e.run_id), at: e.at };
 }
 
 /** How the owner kept or dropped an auto item. */
@@ -56,10 +56,10 @@ export const CASE_REASONS = {
 export type CaseReason = keyof typeof CASE_REASONS;
 
 /** One case per item and reason: the same thing happening twice to an item teaches nothing new. */
-export function noteItemCase(app: App, item: { id: string; title: string; spaceId: string }, info: AutoInfo, decision: "sent" | "dropped", reason: CaseReason) {
-  if (one(app.db, "select 1 from reply_samples where source = 'item' and final = ? and reason = ?", item.id, reason)) return;
+export async function noteItemCase(app: App, item: { id: string; title: string; spaceId: string }, info: AutoInfo, decision: "sent" | "dropped", reason: CaseReason) {
+  if (await one(app.db, "select 1 from reply_samples where source = 'item' and final = ? and reason = ?", item.id, reason)) return;
   const at = now();
-  run(
+  await run(
     app.db,
     `insert into reply_samples(id, handle_run, channel, chat_id, chat_kind, chat_name, asker_name, ask, last_ms, decision, final, reason, decided_at, settled_at, created_at, source, user_id)
      values(?,?,'omem',?,'item','',?,?,?,?,?,?,?,?,?,'item',(select user_id from items where id = ?))`,
@@ -72,9 +72,9 @@ export function noteItemCase(app: App, item: { id: string; title: string; spaceI
  * a candidate, cancelling (忽略) or finishing one, the sweep putting down an unanswered candidate,
  * or one expiring that the owner never touched.
  */
-export function noteAutoOutcome(app: App, old: { id: string; title: string; spaceId: string; status: string }, status: string, actor: "agent" | "user") {
+export async function noteAutoOutcome(app: App, old: { id: string; title: string; spaceId: string; status: string }, status: string, actor: "agent" | "user") {
   if (old.status === status) return;
-  const info = autoInfo(app, old.id);
+  const info = await autoInfo(app, old.id);
   if (!info) return;
   const drop = status === "cancelled" || status === "expired";
   let c: ["sent" | "dropped", CaseReason] | null = null;
@@ -84,8 +84,8 @@ export function noteAutoOutcome(app: App, old: { id: string; title: string; spac
   } else if (actor === "user") {
     if (drop) c = ["dropped", "ignored"];
     else if (status === "done") c = ["sent", "done"];
-  } else if (status === "expired" && !one(app.db, "select 1 from item_events where item_id = ? and actor = 'user' limit 1", old.id)) c = ["dropped", "expired"];
-  if (c) noteItemCase(app, old, info, c[0], c[1]);
+  } else if (status === "expired" && !await one(app.db, "select 1 from item_events where item_id = ? and actor = 'user' limit 1", old.id)) c = ["dropped", "expired"];
+  if (c) await noteItemCase(app, old, info, c[0], c[1]);
 }
 
 export type ItemCase = { id: string; ask: string; decision: string; reason: CaseReason | null; creator: string; at: string; itemId: string };
@@ -94,9 +94,9 @@ export type ItemCase = { id: string; ask: string; decision: string; reason: Case
 /** A case about one person's items (an item no longer there counts as the owner's, as items did before they had people). */
 export const ITEM_OF = "and coalesce((select user_id from items where items.id = reply_samples.final), 'owner') = ?";
 
-export function itemCases(app: App, opts: { creator?: string; limit?: number; days?: number; userId?: string } = {}): ItemCase[] {
+export async function itemCases(app: App, opts: { creator?: string; limit?: number; days?: number; userId?: string } = {}): Promise<ItemCase[]> {
   const since = new Date(Date.now() - (opts.days ?? 60) * 86400_000).toISOString();
-  const rows = all<{ id: string; ask: string; decision: string; reason: string | null; asker_name: string; decided_at: string; final: string }>(
+  const rows = await all<{ id: string; ask: string; decision: string; reason: string | null; asker_name: string; decided_at: string; final: string }>(
     app.db,
     `select id, ask, decision, reason, asker_name, decided_at, final from reply_samples where source = 'item' and decided_at > ? ${opts.userId ? ITEM_OF : ""} order by decided_at desc limit 200`,
     since, ...(opts.userId ? [opts.userId] : []),

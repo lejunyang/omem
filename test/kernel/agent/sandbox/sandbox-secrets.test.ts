@@ -112,8 +112,8 @@ it("模块密钥从原始段读字符串：关着的模块也算，不解析 sch
   } finally { setModulesForTests(null); }
 });
 
-it.skipIf(process.platform !== "linux")("本人和成员的运行在本人沙箱里拿同一份屏蔽清单，渠道模块关着也一样", () => {
-  const app = testApp();
+it.skipIf(process.platform !== "linux")("本人和成员的运行在本人沙箱里拿同一份屏蔽清单，渠道模块关着也一样", async () => {
+  const app = await testApp();
   const home = mkdtempSync(join(tmpdir(), "sandbox-secrets-"));
   vi.stubEnv("HOME", home);
   setSandboxSupportForTests({ ok: true, bwrap: "/bin/echo" });
@@ -121,15 +121,15 @@ it.skipIf(process.platform !== "linux")("本人和成员的运行在本人沙箱
     Object.assign(testLarkConfig(app), custom.lark);
     Object.assign(app.config.telegram, custom.telegram);
     Object.assign(app.config.onebot, custom.onebot);
-    const member = createUser(app, { id: "member-a", name: "小王" });
+    const member = await createUser(app, { id: "member-a", name: "小王" });
     app.config.agents.ownSandbox = { mode: "require", hidden: [], writable: [] };
     const profile = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/true" });
-    const listed = (userId: string) => ownRun(app, profile, join(home, "work"), false, null, { userId, kind: null }).box!.secretEnv;
+    const listed = async (userId: string) => (await ownRun(app, profile, join(home, "work"), false, null, { userId, kind: null })).box!.secretEnv;
     for (const disabled of [[], ["lark"], ["telegram"], ["onebot"]]) {
       syncModules({ modules: { disabled } });
-      expect(set(listed("owner"))).toEqual(set(before(app.config)));
-      expect(listed(member.id)).toEqual(listed("owner"));
-      expect(listed(member.id)).toEqual(expect.arrayContaining(["DEMO_LARK_APPKEY", "DEMO_TG_BOTKEY", "DEMO_QQ_BOTKEY", "LARKSUITE_CLI_APP_SECRET"]));
+      expect(set(await listed("owner"))).toEqual(set(before(app.config)));
+      expect(await listed(member.id)).toEqual(await listed("owner"));
+      expect(await listed(member.id)).toEqual(expect.arrayContaining(["DEMO_LARK_APPKEY", "DEMO_TG_BOTKEY", "DEMO_QQ_BOTKEY", "LARKSUITE_CLI_APP_SECRET"]));
     }
   } finally { app.db.close(); rmSync(app.home, { recursive: true, force: true }); rmSync(home, { recursive: true, force: true }); }
 });

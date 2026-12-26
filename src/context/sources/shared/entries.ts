@@ -18,31 +18,31 @@ type Row = { id: string; space_id: string; source_id: string; proposal_id: strin
 const toEntry = (r: Row): SourceEntry => ({ id: r.id, spaceId: r.space_id, sourceId: r.source_id, proposalId: r.proposal_id,
   createdBy: r.created_by, createdAt: r.created_at, revokedAt: r.revoked_at, revokedBy: r.revoked_by, revokeReason: r.revoke_reason });
 
-export function getEntry(app: App, id: string): SourceEntry | null {
-  const r = one<Row>(app.db, "select id,space_id,source_id,proposal_id,created_by,created_at,revoked_at,revoked_by,revoke_reason from source_entries where id=?", id);
+export async function getEntry(app: App, id: string): Promise<SourceEntry | null> {
+  const r = await one<Row>(app.db, "select id,space_id,source_id,proposal_id,created_by,created_at,revoked_at,revoked_by,revoke_reason from source_entries where id=?", id);
   return r ? toEntry(r) : null;
 }
 
 /** The live entry of an original in a space, if any (the partial unique index keeps it to one). */
-export function liveEntry(app: App, sourceId: string, spaceId: string): SourceEntry | null {
-  const r = one<Row>(app.db, "select id,space_id,source_id,proposal_id,created_by,created_at,revoked_at,revoked_by,revoke_reason from source_entries where source_id=? and space_id=? and revoked_at is null limit 1", sourceId, spaceId);
+export async function liveEntry(app: App, sourceId: string, spaceId: string): Promise<SourceEntry | null> {
+  const r = await one<Row>(app.db, "select id,space_id,source_id,proposal_id,created_by,created_at,revoked_at,revoked_by,revoke_reason from source_entries where source_id=? and space_id=? and revoked_at is null limit 1", sourceId, spaceId);
   return r ? toEntry(r) : null;
 }
 
 /** Add an entry; an original already shared to that space keeps its live entry, which is returned. */
-export function insertEntry(app: App, input: { spaceId: string; sourceId: string; proposalId: string | null; createdBy: string }): SourceEntry {
-  const existing = liveEntry(app, input.sourceId, input.spaceId);
+export async function insertEntry(app: App, input: { spaceId: string; sourceId: string; proposalId: string | null; createdBy: string }): Promise<SourceEntry> {
+  const existing = await liveEntry(app, input.sourceId, input.spaceId);
   if (existing) return existing;
   const id = newId("se");
-  run(app.db, "insert into source_entries(id,space_id,source_id,proposal_id,created_by,created_at) values(?,?,?,?,?,?)",
+  await run(app.db, "insert into source_entries(id,space_id,source_id,proposal_id,created_by,created_at) values(?,?,?,?,?,?)",
     id, input.spaceId, input.sourceId, input.proposalId, input.createdBy, now());
-  return getEntry(app, id)!;
+  return (await getEntry(app, id))!;
 }
 
 /** Close one entry; false when it was already closed. The original and other entries are untouched. */
-export function markRevoked(app: App, id: string, by: string, reason: string): boolean {
-  return run(app.db, "update source_entries set revoked_at=?, revoked_by=?, revoke_reason=? where id=? and revoked_at is null",
-    now(), by, reason, id).changes > 0;
+export async function markRevoked(app: App, id: string, by: string, reason: string): Promise<boolean> {
+  return (await run(app.db, "update source_entries set revoked_at=?, revoked_by=?, revoke_reason=? where id=? and revoked_at is null",
+    now(), by, reason, id)).changes > 0;
 }
 
 /**
@@ -50,9 +50,9 @@ export function markRevoked(app: App, id: string, by: string, reason: string): b
  * rows some path left); `sourceId` and `canonicalId` are the entry's stored id and where it resolves
  * now. Other spaces' entries are untouched; the count closed.
  */
-export function revokeLive(app: App, sourceId: string, canonicalId: string, spaceId: string, by: string, reason: string): number {
-  return Number(run(app.db, "update source_entries set revoked_at=?, revoked_by=?, revoke_reason=? where source_id in (?,?) and space_id=? and revoked_at is null",
-    now(), by, reason, sourceId, canonicalId, spaceId).changes);
+export async function revokeLive(app: App, sourceId: string, canonicalId: string, spaceId: string, by: string, reason: string): Promise<number> {
+  return Number((await run(app.db, "update source_entries set revoked_at=?, revoked_by=?, revoke_reason=? where source_id in (?,?) and space_id=? and revoked_at is null",
+    now(), by, reason, sourceId, canonicalId, spaceId)).changes);
 }
 
 /**
@@ -60,15 +60,15 @@ export function revokeLive(app: App, sourceId: string, canonicalId: string, spac
  * shared to the same space, the earlier entry stays and the other is closed with a reason naming the
  * one it went into, so the move to the kept copy leaves one live entry per space. Rows are not deleted.
  */
-export function convergeEntriesOnMerge(app: App, dropId: string, keepId: string): { revoked: string; into: string }[] {
-  const live = all<{ id: string; space_id: string }>(app.db,
+export async function convergeEntriesOnMerge(app: App, dropId: string, keepId: string): Promise<{ revoked: string; into: string }[]> {
+  const live = await all<{ id: string; space_id: string }>(app.db,
     "select id,space_id from source_entries where source_id in (?,?) and revoked_at is null order by created_at, id", dropId, keepId);
   const kept = new Map<string, string>();
   const out: { revoked: string; into: string }[] = [];
   for (const e of live) {
     const into = kept.get(e.space_id);
     if (!into) { kept.set(e.space_id, e.id); continue; }
-    run(app.db, "update source_entries set revoked_at=?, revoked_by=null, revoke_reason=? where id=?",
+    await run(app.db, "update source_entries set revoked_at=?, revoked_by=null, revoke_reason=? where id=?",
       now(), `因材料合并撤销：同一份原件在这个空间已有条目 ${into}，授权并到那一条`, e.id);
     out.push({ revoked: e.id, into });
   }
@@ -76,7 +76,7 @@ export function convergeEntriesOnMerge(app: App, dropId: string, keepId: string)
 }
 
 /** Live entries of a space, newest first, bounded. */
-export function liveEntriesIn(app: App, spaceId: string, limit: number): SourceEntry[] {
-  return all<Row>(app.db, `select id,space_id,source_id,proposal_id,created_by,created_at,revoked_at,revoked_by,revoke_reason from source_entries
-    where space_id=? and revoked_at is null order by created_at desc, id desc limit ?`, spaceId, limit).map(toEntry);
+export async function liveEntriesIn(app: App, spaceId: string, limit: number): Promise<SourceEntry[]> {
+  return (await all<Row>(app.db, `select id,space_id,source_id,proposal_id,created_by,created_at,revoked_at,revoked_by,revoke_reason from source_entries
+    where space_id=? and revoked_at is null order by created_at desc, id desc limit ?`, spaceId, limit)).map(toEntry);
 }

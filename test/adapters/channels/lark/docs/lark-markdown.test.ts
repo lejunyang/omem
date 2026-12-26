@@ -1,3 +1,4 @@
+import { seqMap } from "../../../../../src/core/seq.ts";
 import { describe, expect, it } from "vitest";
 import { marked } from "marked";
 import { larkCardMarkdown, larkMarkdown } from "../../../../../src/adapters/channels/lark/cards/lark-markdown.ts";
@@ -86,12 +87,12 @@ describe("bold that Feishu renders", () => {
 });
 
 describe("citation marks", () => {
-  it("are the same plain digits for every number, past ⑩ and ⑳ too", () => {
-    const app = testApp();
+  it("are the same plain digits for every number, past ⑩ and ⑳ too", async () => {
+    const app = await testApp();
     try {
-      const docs = Array.from({ length: 22 }, (_, i) => upsertSource(app, { spaceId: "personal", kind: "doc", uri: `https://tenant.larkoffice.com/docx/Doc${i + 1}`, title: `文档 ${i + 1}`, text: "内容" }));
+      const docs = await seqMap(Array.from({ length: 22 }), (_, i) => upsertSource(app, { spaceId: "personal", kind: "doc", uri: `https://tenant.larkoffice.com/docx/Doc${i + 1}`, title: `文档 ${i + 1}`, text: "内容" }));
       const md = docs.map((d, i) => `第 ${i + 1} 条。[依据](src:${d.id}#L1)`).join("\n");
-      const out = resolveCitationsNow(app, [md])[0].split("\n");
+      const out = (await resolveCitationsNow(app, [md]))[0].split("\n");
       out.forEach((line, i) => expect(line).toBe(`第 ${i + 1} 条。[(${i + 1})](https://tenant.larkoffice.com/docx/Doc${i + 1})`));
       expect(out.join("")).not.toMatch(/[①-⑳]/);
     } finally {

@@ -15,10 +15,10 @@ export const disabledAskModule = (handler: string | null) => handler ? disabledH
 
 /** The host acts on these answers instead of sending them to an agent as a message. */
 type AskHandler = (app: App, ask: Ask, context: Record<string, unknown>) => Promise<void>;
-type AskGuard = (app: App, ask: Ask, context: Record<string, unknown>, by: string, answer: Ask, viaCommandCard?: boolean) => void;
+type AskGuard = (app: App, ask: Ask, context: Record<string, unknown>, by: string, answer: Ask, viaCommandCard?: boolean) => unknown;
 type AnswerScope = (app: App, context: Record<string, unknown>, answer: () => Promise<Ask>) => Promise<Ask>;
 /** A small receipt or state change that must commit with the answer. The handler still delivers it. */
-type AnswerCommit = (app: App, ask: Ask, context: Record<string, unknown>) => string | undefined;
+type AnswerCommit = (app: App, ask: Ask, context: Record<string, unknown>) => string | undefined | Promise<string | undefined>;
 /**
  * An awaitable check (a domain validation) before the answer is written. Throwing leaves the ask pending
  * and its card open; after it resolves the answer transaction still re-checks that the ask is pending and
@@ -27,12 +27,12 @@ type AnswerCommit = (app: App, ask: Ask, context: Record<string, unknown>) => st
 type AnswerPrepare = (app: App, ask: Ask, context: Record<string, unknown>, by: string, answer: Ask) => Promise<void>;
 export const askHandlers = new Map<string, { handle: AskHandler; guard?: AskGuard; scope?: AnswerScope; commit?: AnswerCommit; prepare?: AnswerPrepare }>();
 /** Small deterministic actions commit with the answer, before acknowledging the click. */
-export const askActions = new Map<string, (app: App, ask: Ask, context: Record<string, unknown>) => string>();
-export function registerAskAction(name: string, action: (app: App, ask: Ask, context: Record<string, unknown>) => string) {
+export const askActions = new Map<string, (app: App, ask: Ask, context: Record<string, unknown>) => string | Promise<string>>();
+export function registerAskAction(name: string, action: (app: App, ask: Ask, context: Record<string, unknown>) => string | Promise<string>) {
   askActions.set(name, action);
 }
 /** 卡片没等到回答就收起时，发卡的模块跟着更新自己那条记录。 */
-type AskLapse = (app: App, ask: Ask, context: Record<string, unknown>, reason: string) => void;
+type AskLapse = (app: App, ask: Ask, context: Record<string, unknown>, reason: string) => unknown;
 export const askLapses = new Map<string, AskLapse>();
 export function registerAskLapse(name: string, lapse: AskLapse) {
   askLapses.set(name, lapse);

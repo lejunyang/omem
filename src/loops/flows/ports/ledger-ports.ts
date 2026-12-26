@@ -36,20 +36,20 @@ declare module "../../../kernel/modules/extension-points.ts" {
        */
       start: { note: string; round: boolean };
       /** Before it starts: why there is nothing for it to do (it is then done with this note), or null. */
-      idle?(app: App, itemId: string): string | null;
+      idle?(app: App, itemId: string): string | null | Promise<string | null>;
       /** One step while the stage is doing; true when it changed the stage. A step that throws blocks the stage with `failed` and the reason. */
       tick(app: App, item: Item, f: ItemFlow, d: FlowStage, s: StageRow, at: Date, chooseAI: StageAIChooser): Promise<boolean>;
       failed: string;
       /** Stops what it runs or has queued for the item: the stage is done, skipped, reopened or stopped, or the flow ends. */
       cancel(app: App, itemId: string): Promise<void>;
       /** The minutes the stage has used, when it counts them its own way. */
-      usedMinutes?(app: App, s: StageRow, at: Date): number;
+      usedMinutes?(app: App, s: StageRow, at: Date): number | Promise<number>;
       /** For one of its runs (run kind `study-trial`): the stage whose model and AI the run goes by, from the run's input. */
-      runStage(app: App, f: ItemFlow, d: FlowStage, input: Record<string, unknown>): FlowStage;
+      runStage(app: App, f: ItemFlow, d: FlowStage, input: Record<string, unknown>): FlowStage | Promise<FlowStage>;
       /** One of its runs that has to wait after all goes back into its queue. */
-      requeue(app: App, input: Record<string, unknown>, runId: string): void;
+      requeue(app: App, input: Record<string, unknown>, runId: string): unknown;
       /** Whether one of its runs may push the change it makes. */
-      canPush(app: App, itemId: string): boolean;
+      canPush(app: App, itemId: string): boolean | Promise<boolean>;
     };
     /**
      * A module that keeps its own ledger of some flows (studies: directions, trials, findings): one today.
@@ -58,29 +58,29 @@ declare module "../../../kernel/modules/extension-points.ts" {
     flowLedgers: {
       keeps(f: Pick<ItemFlow, "definition">): boolean;
       /** Rounds in a row that added nothing to the ledger (`includeCurrent`: the current round too, as ended at `at`). */
-      idleRounds(app: App, itemId: string, includeCurrent?: boolean, at?: string): number;
+      idleRounds(app: App, itemId: string, includeCurrent?: boolean, at?: string): number | Promise<number>;
       /** A stage whose note sums up the round: `roundSummary` is added to it when it is done, and it is kept when the flow ends. */
       wrapsUp(d: FlowStage): boolean;
-      roundSummary(app: App, f: ItemFlow): string;
+      roundSummary(app: App, f: ItemFlow): string | Promise<string>;
       /** What is left of an earlier choice: a planning stage (tool `propose_directions`) is skipped while there is. */
-      continuing(app: App, itemId: string): { goal: string; remaining: number } | null;
+      continuing(app: App, itemId: string): { goal: string; remaining: number } | null | Promise<{ goal: string; remaining: number } | null>;
       /** What a planning stage's task carries: the ledger so far, and where its work can run. */
       planning(app: App, item: Item): Promise<string>;
-      environments(app: App, itemId: string): string;
+      environments(app: App, itemId: string): string | Promise<string>;
       /** Where a stage with the skill `study-map` writes its feature list. */
       featureList(itemId: string): string;
       /** A follow-up for a flow it keeps, started with the flow or a new round. */
-      followRound(app: App, f: ItemFlow, runId?: string, note?: string): void;
+      followRound(app: App, f: ItemFlow, runId?: string, note?: string): unknown;
       /** The owner hands the item's running flow to a follow-up. */
-      followNow(app: App, itemId: string, userId: string): void;
+      followNow(app: App, itemId: string, userId: string): unknown;
       /** Who follows the item's flow now; what the flow view shows of it. */
-      follower(app: App, itemId: string): FlowFollower | null;
-      followView(app: App, itemId: string): { id: string; status: string; ai: string } | null;
+      follower(app: App, itemId: string): FlowFollower | null | Promise<FlowFollower | null>;
+      followView(app: App, itemId: string): { id: string; status: string; ai: string } | null | Promise<{ id: string; status: string; ai: string } | null>;
       /** A card put to the follower instead of the owner: whether to start the next round, or one of the flow's own. */
-      askNextRound(app: App, f: ItemFlow, follow: FlowFollower, idle: number): void;
-      gate(app: App, follow: FlowFollower, input: Parameters<typeof createAsk>[1]): Ask;
+      askNextRound(app: App, f: ItemFlow, follow: FlowFollower, idle: number): unknown;
+      gate(app: App, follow: FlowFollower, input: Parameters<typeof createAsk>[1]): Ask | Promise<Ask>;
       /** Who may answer such a card and whether it still stands; the item's flow when it does. */
-      checkGate(app: App, ask: Ask, ctx: Record<string, unknown>, by: string, choice: number | null, startsWork: boolean): ItemFlow;
+      checkGate(app: App, ask: Ask, ctx: Record<string, unknown>, by: string, choice: number | null, startsWork: boolean): ItemFlow | Promise<ItemFlow>;
       /** What it listens to while flows run, attached once per app with them. */
       attach?(app: App): void;
     };

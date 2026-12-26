@@ -24,14 +24,14 @@ export const INCIDENT_LIMIT = 20_000;
 export const BUSY_STEP = "db-busy";
 
 /** Logging must never replace the failure the caller is handling. */
-export function recordIncident(app: App, input: IncidentInput): Incident | undefined {
+export async function recordIncident(app: App, input: IncidentInput): Promise<Incident | undefined> {
   try {
-    const scope = input.runId ? telemetryRunScope(app, input.runId) : {};
+    const scope = input.runId ? await telemetryRunScope(app, input.runId) : {};
     input = { ...scope, ...input };
-    const incident = withinTx(app.db, () => {
+    const incident = await withinTx(app.db, async () => {
       const at = new Date().toISOString();
       const fingerprint = input.fingerprint ?? createHash("sha256").update(troubleSignature(input.message)).digest("hex");
-      const previous = one<{ id: string; count: number; first_at: string }>(app.db,
+      const previous = await one<{ id: string; count: number; first_at: string }>(app.db,
         `select id,count,first_at from incidents where area=? and code=? and fingerprint=? and last_at>=?
          and coalesce(run_id,'')=? and coalesce(space_id,'')=? and coalesce(user_id,'')=?
          order by last_at desc limit 1`,
@@ -39,13 +39,13 @@ export function recordIncident(app: App, input: IncidentInput): Incident | undef
         input.runId ?? "", input.spaceId ?? "", input.userId ?? "");
       const incident: Incident = { ...input, fingerprint, id: previous?.id ?? newId("inc"), count: (previous?.count ?? 0) + 1,
         firstAt: previous?.first_at ?? at, lastAt: at };
-      if (previous) run(app.db, "update incidents set count=?,last_at=? where id=?", incident.count, at, incident.id);
+      if (previous) await run(app.db, "update incidents set count=?,last_at=? where id=?", incident.count, at, incident.id);
       else {
-        run(app.db, `insert into incidents(id,area,code,severity,message,fingerprint,run_id,space_id,user_id,detail,first_at,last_at)
+        await run(app.db, `insert into incidents(id,area,code,severity,message,fingerprint,run_id,space_id,user_id,detail,first_at,last_at)
           values(?,?,?,?,?,?,?,?,?,?,?,?)`, incident.id, input.area, input.code, input.severity, input.message, fingerprint,
           input.runId ?? null, input.spaceId ?? null, input.userId ?? null, input.detail === undefined ? null : JSON.stringify(input.detail), at, at);
         // The table is capped: this covering-index lookup visits at most 20,001 entries.
-        run(app.db, "delete from incidents where id in (select id from incidents order by last_at desc,id limit 1 offset ?)", INCIDENT_LIMIT);
+        await run(app.db, "delete from incidents where id in (select id from incidents order by last_at desc,id limit 1 offset ?)", INCIDENT_LIMIT);
       }
       return incident;
     });
@@ -56,8 +56,8 @@ export function recordIncident(app: App, input: IncidentInput): Incident | undef
   } catch (error) { console.error("[omem] 记录错误失败", error); }
 }
 
-export function cleanupIncidents(app: App, at = Date.now()) {
-  run(app.db, "delete from incidents where last_at<?", runDataSince(at));
+export async function cleanupIncidents(app: App, at = Date.now()) {
+  await run(app.db, "delete from incidents where last_at<?", runDataSince(at));
 }
 
 export const incidentQuery = z.object({
@@ -65,10 +65,10 @@ export const incidentQuery = z.object({
   limit: z.coerce.number().int().min(1).max(500).default(100),
 });
 /** Filter before grouping and pagination. Legacy host summaries may contain titles from several runs. */
-export function incidentVisibility(app: App, userId: string) {
-  const viewer = runAudience(app, userId);
+export async function incidentVisibility(app: App, userId: string) {
+  const viewer = await runAudience(app, userId);
   if (!viewer) return { sql: "1=1", params: [] };
-  const spaces = spacePredicate(spacesWith(app, userId, "space.read"));
+  const spaces = spacePredicate(await spacesWith(app, userId, "space.read"));
   const runs = runPredicate(viewer, "r");
   return {
     sql: `(space_id is null or ${spaces.sql})
@@ -79,8 +79,8 @@ export function incidentVisibility(app: App, userId: string) {
   };
 }
 
-export function listIncidents(app: App, query: z.infer<typeof incidentQuery>, userId: string) {
-  const scope = incidentVisibility(app, userId);
+export async function listIncidents(app: App, query: z.infer<typeof incidentQuery>, userId: string) {
+  const scope = await incidentVisibility(app, userId);
   const where = [scope.sql], params = [...scope.params];
   if (query.area) { where.push("area=?"); params.push(query.area); }
   if (query.since) { where.push("last_at>=?"); params.push(new Date(query.since).toISOString()); }
@@ -97,13 +97,13 @@ export function listIncidents(app: App, query: z.infer<typeof incidentQuery>, us
 export function installIncidentHandlers(app: App) {
   if (process.env.VITEST || process.env.NODE_ENV === "test") return;
   const survivable = (error: unknown) => { try { return isDbBusy(error) && !inTx(app.db); } catch { return false; } };
-  const handler = (error: Error, origin: string) => {
+  const handler = async (error: Error, origin: string) => {
     if (survivable(error)) {
       console.error("[omem] 数据库忙，有一步没有做成，服务继续：", error);
-      recordIncident(app, { area: "host", code: BUSY_STEP, severity: "error", message: error.message, detail: error.stack });
+      await recordIncident(app, { area: "host", code: BUSY_STEP, severity: "error", message: error.message, detail: error.stack });
       return;
     }
-    recordIncident(app, { area: "host", code: origin === "unhandledRejection" ? "unhandled-rejection" : "uncaught",
+    await recordIncident(app, { area: "host", code: origin === "unhandledRejection" ? "unhandled-rejection" : "uncaught",
       severity: origin === "unhandledRejection" ? "error" : "fatal", message: error?.message ?? String(error), detail: error?.stack });
     console.error(error);
     process.exit(1);

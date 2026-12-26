@@ -1,3 +1,4 @@
+import { seqFlatMap } from "../../../../core/seq.ts";
 import type { App } from "../../../../core/app.ts";
 import { one } from "../../../../core/db.ts";
 import { nameForOthers, OWNER } from "../../../../core/users.ts";
@@ -26,24 +27,24 @@ import { larkConfig } from "../module/config.ts";
 // takes an approver named lark:<owner> for the owner and offers him the wider grants.
 registerApprovalOwner((app) => larkOwnerOpenId(app, "main"));
 
-function cardIds(app: App, userId: string, bot: string | null) {
-  const openId = userId === OWNER ? larkOwnerOpenId(app, "main") : larkOpenIdOf(app, userId);
+async function cardIds(app: App, userId: string, bot: string | null) {
+  const openId = userId === OWNER ? larkOwnerOpenId(app, "main") : await larkOpenIdOf(app, userId);
   if (!openId) return;
-  const larkUser = one<{ id: string }>(app.db, "select user_id id from lark_people where bot_open_id = ? and user_id is not null limit 1", openId)?.id;
+  const larkUser = (await one<{ id: string }>(app.db, "select user_id id from lark_people where bot_open_id = ? and user_id is not null limit 1", openId))?.id;
   return { lark: !bot || bot === "main" ? openId : larkUser, larkIds: [openId, ...(larkUser ? [larkUser] : [])] };
 }
 
 extend("lark", "commandApprovals", {
-  approverIds(app, userId, name, bot) {
-    const ids = cardIds(app, userId, bot);
+  async approverIds(app, userId, name, bot) {
+    const ids = await cardIds(app, userId, bot);
     if (!ids) throw new HttpError(400, `${name} 在 omem 里没有关联飞书账号，没法在卡片上批准`);
     if (!ids.lark) throw new HttpError(400, `机器人 ${bot} 认不出 ${name}：这张审批卡片改用主机器人发`);
     return { lark: ids.lark, larkIds: ids.larkIds };
   },
   async guestApprovers(app, chatId, bot, users) {
-    const people = users.flatMap(userId => {
-      const ids = cardIds(app, userId, bot);
-      return ids?.lark ? [{ userId, name: nameForOthers(app, userId), lark: ids.lark, larkIds: ids.larkIds }] : [];
+    const people = await seqFlatMap(users, async userId => {
+      const ids = await cardIds(app, userId, bot);
+      return ids?.lark ? [{ userId, name: await nameForOthers(app, userId), lark: ids.lark, larkIds: ids.larkIds }] : [];
     });
     if (!people.length) return [];
     // 主机器人的 open_id 只在自己的应用里有效，其他机器人按租户内的 user_id 查群成员。
@@ -62,31 +63,31 @@ extend("lark", "commandApprovals", {
   },
   async send(app, askId, c, runId) {
     if (!larkConfig(app).enabled || !c.lark) return;
-    const sent = await sendLark({ userId: c.lark.id, userIdType: c.lark.idType, bot: "main" }, { card: buildCard(commandCard(app, c, runId) as never) });
+    const sent = await sendLark({ userId: c.lark.id, userIdType: c.lark.idType, bot: "main" }, { card: buildCard(await commandCard(app, c, runId) as never) });
     // The approver, and the owner, may press it.
-    markAskSent(app, askId);
-    recordInteraction(app, { messageId: sent.messageId, chatId: null, conversationId: null, runId, purpose: "command-gate", allowed: [c.lark.id, ...(c.ownerLark && c.ownerLark !== c.lark.id ? [c.ownerLark] : [])], payload: { askId }, bot: "main" });
+    await markAskSent(app, askId);
+    await recordInteraction(app, { messageId: sent.messageId, chatId: null, conversationId: null, runId, purpose: "command-gate", allowed: [c.lark.id, ...(c.ownerLark && c.ownerLark !== c.lark.id ? [c.ownerLark] : [])], payload: { askId }, bot: "main" });
   },
   async sendPre(app, a) {
-    let card = buildCard(commandCard(app, a.context, a.runId) as never) as Record<string, unknown>;
-    if (!larkPrivateChat(app, a.chatId)) card = applyCardMentions(card, a.mentions.map((p) => ({ userId: p.lark, name: p.name, email: null })));
+    let card = buildCard(await commandCard(app, a.context, a.runId) as never) as Record<string, unknown>;
+    if (!await larkPrivateChat(app, a.chatId)) card = applyCardMentions(card, a.mentions.map((p) => ({ userId: p.lark, name: p.name, email: null })));
     let sent: { messageId: string };
     try {
       sent = await sendLark({ ...a.target, bot: a.bot }, { card });
     } catch (e) {
-      cancelAsk(app, a.askId, "审批卡片没发出去");
+      await cancelAsk(app, a.askId, "审批卡片没发出去");
       throw new HttpError(502, `审批卡片没发出去：${truncate((e as Error).message, 200)}`);
     }
-    markAskSent(app, a.askId);
-    recordInteraction(app, { messageId: sent.messageId, chatId: a.chatId, conversationId: null, runId: a.runId, purpose: "command-gate",
+    await markAskSent(app, a.askId);
+    await recordInteraction(app, { messageId: sent.messageId, chatId: a.chatId, conversationId: null, runId: a.runId, purpose: "command-gate",
       allowed: a.allowed, payload: { askId: a.askId }, bot: a.bot ?? "main" });
     return sent;
   },
   async close(app, ask, c) {
-    const row = one<{ id: string; message_id: string | null }>(app.db, "select id, message_id from card_interactions where purpose = 'command-gate' and json_extract(payload, '$.askId') = ? and message_id is not null order by created_at desc limit 1", ask.id);
+    const row = await one<{ id: string; message_id: string | null }>(app.db, "select id, message_id from card_interactions where purpose = 'command-gate' and json_extract(payload, '$.askId') = ? and message_id is not null order by created_at desc limit 1", ask.id);
     if (!row?.message_id) return;
-    closeInteraction(app, row.id, ask.answeredBy ?? "");
-    await updateLarkCard(row.message_id, buildCard(commandCard(app, c, ask.runId, settled(app, ask)) as never), c.pre?.bot ?? "main").catch(() => {});
+    await closeInteraction(app, row.id, ask.answeredBy ?? "");
+    await updateLarkCard(row.message_id, buildCard(await commandCard(app, c, ask.runId, await settled(app, ask)) as never), c.pre?.bot ?? "main").catch(() => {});
   },
   // A rule's lark:<name> approver, asked with the module off too (approverByName): by the people omem keeps, as
   // the tool rules' approver (hooks/tools.ts). With the module off its bots are not connected, so a person known
@@ -102,8 +103,8 @@ extend("lark", "credentialConfirm", {
 
 // A member's AI login card and the notes about it, where the run came from (identity/lark-ai-login.ts).
 extend("lark", "aiLoginCards", {
-  reachable(app, where) {
-    const { chatId, recipient } = loginDestination(app, where);
+  async reachable(app, where) {
+    const { chatId, recipient } = await loginDestination(app, where);
     return !!(chatId || recipient);
   },
   status: (app, where, text) => sendAiLoginStatus(app, where, text),

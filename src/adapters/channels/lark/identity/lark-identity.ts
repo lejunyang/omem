@@ -26,16 +26,16 @@ const MISS_TTL_MS = 24 * 3600_000;
  * the owner is told. A sender nothing matched is looked at again when the accounts change, or a day later.
  */
 export async function claimLarkSender(app: App, client: any, sender: { openId: string; userId?: string | null; name?: string; message?: { id: string; chatId: string } }): Promise<string | null> {
-  const known = resolveIdentity(app, "lark", sender.openId);
+  const known = await resolveIdentity(app, "lark", sender.openId);
   if (known) return known;
   // A real guest writes again and again: look again only when the accounts have changed.
-  const accounts = one<{ v: string }>(app.db, "select count(*) || ':' || coalesce(max(created_at), '') || ':' || coalesce(max(email), '') as v from users")!.v;
+  const accounts = (await one<{ v: string }>(app.db, "select count(*) || ':' || coalesce(max(created_at), '') || ':' || coalesce(max(email), '') as v from users"))!.v;
   const missKey = `lark_claim_miss:${sender.openId}`;
-  const missed = one<{ value: string }>(app.db, "select value from kv where key = ?", missKey)?.value?.split("|");
+  const missed = (await one<{ value: string }>(app.db, "select value from kv where key = ?", missKey))?.value?.split("|");
   if (missed?.[0] === accounts && Date.now() - Number(missed[1]) < MISS_TTL_MS) return null;
-  const miss = () => { run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", missKey, `${accounts}|${Date.now()}`); return null; };
+  const miss = async () => { await run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", missKey, `${accounts}|${Date.now()}`); return null; };
 
-  if (sender.userId || sender.name) rememberPerson(app, { botOpenId: sender.openId, userId: sender.userId || null, name: sender.name ?? "" });
+  if (sender.userId || sender.name) await rememberPerson(app, { botOpenId: sender.openId, userId: sender.userId || null, name: sender.name ?? "" });
   const person = await learnBotPerson(app, client, sender.openId);
   const userId = person?.userId ?? sender.userId ?? null;
   const name = person?.name || sender.name || "";
@@ -43,7 +43,7 @@ export async function claimLarkSender(app: App, client: any, sender: { openId: s
   const email = normalEmail(person?.email ?? viaMessage);
 
   const appId = larkConfig(app).appId ?? null;
-  const open = all<{ id: string; name: string; email: string | null }>(
+  const open = await all<{ id: string; name: string; email: string | null }>(
     app.db,
     `select id, name, email from users u where kind = 'person' and status = 'active' and disabled_at is null and id != 'owner'
        and not exists (select 1 from identities i where i.user_id = u.id and i.channel = 'lark' and i.kind = 'alias' and (i.app_id is null or i.app_id = ?))`,
@@ -64,15 +64,15 @@ export async function claimLarkSender(app: App, client: any, sender: { openId: s
   }
   if (!hits.length) return miss();
   if (hits.length > 1) {
-    notifyHost(app, { title: "飞书上的人对应了多个账号", body: `${name || sender.openId} 找机器人了，${hits.map((u) => `${u.name}（${u.id}）`).join("、")} 都可能是他，没有自动对应：设置 → 成员 里改掉重复的名字或邮箱。`, link: "#/settings?tab=members", urgency: "normal" });
+    await notifyHost(app, { title: "飞书上的人对应了多个账号", body: `${name || sender.openId} 找机器人了，${hits.map((u) => `${u.name}（${u.id}）`).join("、")} 都可能是他，没有自动对应：设置 → 成员 里改掉重复的名字或邮箱。`, link: "#/settings?tab=members", urgency: "normal" });
     return miss();
   }
   const u = hits[0];
-  linkIdentity(app, u.id, "lark", sender.openId, { kind: "alias", appId, display: name, verified: by !== "name" });
-  if (!u.email && email && !emailHolder(app, email, u.id)) updateUser(app, u.id, { email });
-  audit(app, "system", "lark.identity.claim", u.id, { openId: sender.openId, by, email, name });
+  await linkIdentity(app, u.id, "lark", sender.openId, { kind: "alias", appId, display: name, verified: by !== "name" });
+  if (!u.email && email && !await emailHolder(app, email, u.id)) await updateUser(app, u.id, { email });
+  await audit(app, "system", "lark.identity.claim", u.id, { openId: sender.openId, by, email, name });
   const how = by === "email" ? `飞书通讯录的邮箱 ${email}` : by === "message" ? `你的飞书读到的同一条消息的发送人（邮箱 ${email}）` : by === "user_id" ? `账号邮箱 ${u.email} 在飞书上就是他` : `名字「${name}」（账号没有邮箱，按名字对应的）`;
-  notifyHost(app, { title: "预建的账号已对应到飞书", body: `${name || u.name} 第一次找机器人，按${how}对应到账号 ${userName(app, u.id)}（${u.id}），之后按他的空间权限回答，不再当访客。不对的话在 设置 → 成员 解除。`, link: "#/settings?tab=members", urgency: "later" });
+  await notifyHost(app, { title: "预建的账号已对应到飞书", body: `${name || u.name} 第一次找机器人，按${how}对应到账号 ${await userName(app, u.id)}（${u.id}），之后按他的空间权限回答，不再当访客。不对的话在 设置 → 成员 解除。`, link: "#/settings?tab=members", urgency: "later" });
   return u.id;
 }
 
@@ -90,8 +90,8 @@ async function emailFromMessage(app: App, botOpenId: string, message: { id: stri
     const cliOpenId = m?.sender?.sender_type === "user" && m.sender.id_type === "open_id" && m.sender.id?.startsWith("ou_") ? m.sender.id : null;
     if (!cliOpenId) return null;
     await learnCliPeople(app, [cliOpenId]);
-    const email = one<{ email: string | null }>(app.db, "select email from lark_people where cli_open_id = ?", cliOpenId)?.email ?? null;
-    if (email) rememberPerson(app, { botOpenId, cliOpenId, email, name: known.name, userId: known.userId });
+    const email = (await one<{ email: string | null }>(app.db, "select email from lark_people where cli_open_id = ?", cliOpenId))?.email ?? null;
+    if (email) await rememberPerson(app, { botOpenId, cliOpenId, email, name: known.name, userId: known.userId });
     return email;
   } catch {
     return null;
@@ -103,7 +103,7 @@ export async function userIdsOf(app: App, client: any, emails: string[]): Promis
   const out = new Map<string, string>();
   const todo: string[] = [];
   for (const e of emails) {
-    const id = one<{ user_id: string | null }>(app.db, "select user_id from lark_people where lower(email) = ? and user_id is not null", e)?.user_id;
+    const id = (await one<{ user_id: string | null }>(app.db, "select user_id from lark_people where lower(email) = ? and user_id is not null", e))?.user_id;
     if (id) out.set(e, id);
     else todo.push(e);
   }
@@ -115,7 +115,7 @@ export async function userIdsOf(app: App, client: any, emails: string[]): Promis
         const e = normalEmail(x.email);
         if (!e || !x.user_id) continue;
         out.set(e, x.user_id);
-        rememberPerson(app, { email: e, userId: x.user_id });
+        await rememberPerson(app, { email: e, userId: x.user_id });
       }
     } catch {
       break;

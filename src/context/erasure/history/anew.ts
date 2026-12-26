@@ -81,8 +81,8 @@ function wentFrom(dir: string, pairs: Iterable<string>): Map<string, Set<string>
  * the search that found the deleted texts finds none any more. Throws on the first thing that is not so. Returns the
  * deletions another device's part of the history still has something of (it has not heard of them, or cleaned them).
  */
-export function check(app: App, libraryDir: string, plan: Plan, made: Anew): Set<string> {
-  const h = plan.history, fresh = readHistory(made.dir), now = (id: string) => fresh.commits[fresh.at.get(made.became.get(id)!) ?? -1];
+export async function check(app: App, libraryDir: string, plan: Plan, made: Anew): Promise<Set<string>> {
+  const h = plan.history, fresh = await readHistory(made.dir), now = (id: string) => fresh.commits[fresh.at.get(made.became.get(id)!) ?? -1];
   const wrong = (what: string) => { throw new Error(`改写出来的历史不对：${what}`); };
   if (new Set(made.became.values()).size !== fresh.commits.length || h.commits.length < fresh.commits.length) wrong("提交的数量对不上");
   const trees = new Map<number, string>();
@@ -112,7 +112,7 @@ export function check(app: App, libraryDir: string, plan: Plan, made: Anew): Set
   const led = new Set(gitText(made.dir, ["rev-list", "--objects", "--no-object-names", "--all", "HEAD"]).split("\n"));
   if (made.objects.length !== led.size || made.objects.some((o) => !led.has(o))) wrong("里面有哪个提交都用不到的内容");
   const prints = new Map<string, Passages>(plan.deletions.map((d) => [d.id, d.prints]));
-  const again = findErased(app, made.dir, { prints, known: new Map([...plan.known.values()].map((id) => [id, id])) });
+  const again = await findErased(app, made.dir, { prints, known: new Map([...plan.known.values()].map((id) => [id, id])) });
   if (again.found.length) wrong(`还找得到擦掉的内容（${again.found[0].path}）`);
   if (again.messages.size) wrong("提交说明里还有擦掉的内容");
   return again.elsewhere;

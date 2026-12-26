@@ -29,8 +29,8 @@ describe("插件聊天渠道", async () => {
       send: async (to, text) => { if (state.fail) throw new Error("示例发送失败"); state.sent.push({ to, text }); } });
     state.receive = channel.receive;
   }`);
-  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
-  afterAll(async () => { forgetPlugin("chatfixture"); releaseAll(); await server.close(); });
+  const { app, server } = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
+  afterAll(async () => { forgetPlugin("chatfixture"); await releaseAll(); await server.close(); });
   const message = (senderId: string, extra = {}) => ({ chatId: senderId, senderId, isGroup: false, text: "项目 A 进展", messageId: `m-${Math.random()}`, ...extra });
   const bind = (id: string) => savePluginSettings(app, "chatfixture", getPlugin("chatfixture").manifest.settings, "owner", "personal", { ownerId: id });
 
@@ -39,18 +39,18 @@ describe("插件聊天渠道", async () => {
     await expect(trustPlugin(app, "chatfixture", "isolated")).rejects.toThrow(/聊天渠道/);
     expect(getPlugin("chatfixture").trust).toBe("required");
     await trustPlugin(app, "chatfixture", "inprocess");
-    expect(describePlugin(getPlugin("chatfixture")).channels[0]).toMatchObject({ id: "chatfixture-matrix", running: true });
+    expect((await describePlugin(getPlugin("chatfixture"))).channels[0]).toMatchObject({ id: "chatfixture-matrix", running: true });
   });
 
   it("未设本人时私聊提示绑定，群里和未绑定用户不启动运行", async () => {
     await fixture().receive(message("unknown"));
     expect(fixture().sent).toHaveLength(1); expect(fixture().sent[0].text).toContain("unknown");
     await fixture().receive(message("unknown", { isGroup: true, addressed: true }));
-    bind("owner-platform");
+    await bind("owner-platform");
     await fixture().receive(message("unknown"));
     await fixture().receive(message("owner-platform", { isGroup: true, addressed: false }));
     expect(fixture().sent).toHaveLength(1);
-    expect(one(app.db, "select count(*) n from runs where kind='ask'")).toEqual({ n: 0 });
+    expect(await one(app.db, "select count(*) n from runs where kind='ask'")).toEqual({ n: 0 });
   });
 
   it("绑定本人经真实 ACP/MCP 桥开一轮，回复和后续投递经过 send", async () => {
@@ -58,24 +58,24 @@ describe("插件聊天渠道", async () => {
     const sent = fixture().sent.at(-1)!;
     expect(sent.to).toEqual({ chatId: "room", topicId: "topic" });
     expect(JSON.parse(sent.text).msgs).toEqual(["项目 A 进展"]);
-    const thread = one<{ id: string }>(app.db, "select id from conversations where channel='chatfixture-matrix'")!;
-    const run = one<{ id: string }>(app.db, "select id from runs where kind='ask' order by created_at desc limit 1")!;
-    expect(getRun(app, run.id)).toMatchObject({ status: "done" });
-    expect(one(app.db, "select user_id from conversations where id=?", thread.id)).toEqual({ user_id: "owner" });
+    const thread = (await one<{ id: string }>(app.db, "select id from conversations where channel='chatfixture-matrix'"))!;
+    const run = (await one<{ id: string }>(app.db, "select id from runs where kind='ask' order by created_at desc limit 1"))!;
+    expect(await getRun(app, run.id)).toMatchObject({ status: "done" });
+    expect(await one(app.db, "select user_id from conversations where id=?", thread.id)).toEqual({ user_id: "owner" });
     expect(await deliverToThread(app, thread.id, "后续结果")).toBe(true);
     expect(fixture().sent.at(-1)).toMatchObject({ to: { chatId: "room", topicId: "topic" }, text: "后续结果" });
   }, 60000);
 
   it("通知给本人或成员的私聊，长消息分段；send 出错只记录", async () => {
     const before = fixture().sent.length;
-    notify(app, { userId: "owner", title: "提醒", body: "项目 A", urgency: "urgent" });
+    await notify(app, { userId: "owner", title: "提醒", body: "项目 A", urgency: "urgent" });
     await new Promise((r) => setTimeout(r, 30));
     expect(fixture().sent.at(-1)).toMatchObject({ to: { chatId: "owner-platform" }, text: "提醒\n项目 A" });
-    const user = createUser(app, { name: "小王" }); linkIdentity(app, user.id, "chatfixture-matrix", "member-platform");
-    notify(app, { title: "成员提醒", body: "项目 A", userId: user.id, urgency: "urgent" });
+    const user = await createUser(app, { name: "小王" }); await linkIdentity(app, user.id, "chatfixture-matrix", "member-platform");
+    await notify(app, { title: "成员提醒", body: "项目 A", userId: user.id, urgency: "urgent" });
     await new Promise((r) => setTimeout(r, 30));
     expect(fixture().sent.at(-1)?.to.chatId).toBe("member-platform");
-    const thread = one<{ id: string }>(app.db, "select id from conversations where channel='chatfixture-matrix'")!;
+    const thread = (await one<{ id: string }>(app.db, "select id from conversations where channel='chatfixture-matrix'"))!;
     await deliverToThread(app, thread.id, "字".repeat(9000));
     expect(fixture().sent.slice(before).every((s) => s.text.length <= 4000)).toBe(true);
     fixture().fail = true;
@@ -86,22 +86,22 @@ describe("插件聊天渠道", async () => {
 
   it("停用立即注销 sender、sink 和身份解析，旧 receive 失效；重启只注册一次", async () => {
     const old = fixture(), before = old.sent.length;
-    const thread = one<{ id: string }>(app.db, "select id from conversations where channel='chatfixture-matrix'")!;
+    const thread = (await one<{ id: string }>(app.db, "select id from conversations where channel='chatfixture-matrix'"))!;
     await setPluginEnabled(app, "chatfixture", false);
     expect(await deliverToThread(app, thread.id, "停止后不发")).toBe(false);
-    notify(app, { userId: "owner", title: "停止后通知", urgency: "urgent" });
+    await notify(app, { userId: "owner", title: "停止后通知", urgency: "urgent" });
     await old.receive(message("owner-platform"));
     await new Promise((r) => setTimeout(r, 30));
     expect(old.sent).toHaveLength(before);
     // The plugin was told once to close what it opened itself.
     expect(old.closed).toBe(1);
-    expect(resolveIdentity(app, "chatfixture-matrix", "owner-platform")).toBeNull();
+    expect(await resolveIdentity(app, "chatfixture-matrix", "owner-platform")).toBeNull();
     expect(getPlugin("chatfixture").channels[0].running).toBe(false);
     await setPluginEnabled(app, "chatfixture", true);
-    notify(app, { userId: "owner", title: "重新启用", urgency: "urgent" });
+    await notify(app, { userId: "owner", title: "重新启用", urgency: "urgent" });
     await new Promise((r) => setTimeout(r, 30));
     expect(fixture().sent).toHaveLength(1);
-    untrustPlugin(app, "chatfixture");
+    await untrustPlugin(app, "chatfixture");
     expect(getPlugin("chatfixture").channels[0].running).toBe(false);
   });
 });

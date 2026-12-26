@@ -1,3 +1,4 @@
+import { dbTurn } from "../../../../core/db.ts";
 import type { App } from "../../../../core/app.ts";
 import { emitChannelEvents, type ChannelEvent } from "../../../../kernel/channels/events.ts";
 import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
@@ -35,15 +36,15 @@ type Bot = {
   asksBot: boolean;
   reviewCommand: boolean;
   botOpenId: string | null;
-  who: (m: Inbound) => string | null;
+  who: (m: Inbound) => string | null | Promise<string | null>;
   groupName: (chatId: string) => string;
-  capture: (m: Inbound) => void;
+  capture: (m: Inbound) => unknown;
   situation: () => Promise<void>;
   groupAnswer: () => Promise<boolean>;
   situationQuestion: () => Promise<boolean>;
-  supervisorTopic: (m: Inbound) => string | undefined;
+  supervisorTopic: (m: Inbound) => string | undefined | Promise<string | undefined>;
   answersHumanGroupAsk: (app: App, userId: string | null) => boolean;
-  markAddressed: (app: App, key: string) => void;
+  markAddressed: (app: App, key: string) => unknown;
   rules: (event?: ChannelEvent) => Promise<void>;
 };
 
@@ -76,31 +77,31 @@ function inOrder<K extends Step[0]>(order: readonly (readonly [K, Step[1]])[], s
   return next();
 }
 
-export function dispatchLarkMessages(app: App, d: Bot | Personal | Member | Search) {
-  const single = app.config && singleReply(app) && (d.route === "bot" || (d.route !== "member" && d.userId === hostAccount(app).userId));
+export async function dispatchLarkMessages(app: App, d: Bot | Personal | Member | Search) {
+  const single = app.config && singleReply(app) && (d.route === "bot" || (d.route !== "member" && d.userId === (await hostAccount(app)).userId));
   if (d.route === "bot") {
     const { message: m, keeps, asksBot, reviewCommand, result } = d;
     const watched = { id: m.messageId, time: m.createTime, sender: m.senderName, senderId: m.senderId,
       text: m.text, topicId: m.topicId, mentions: m.mentions };
-    const userId = single ? hostAccount(app).userId : null;
+    const userId = single ? (await hostAccount(app)).userId : null;
     let event: ChannelEvent | undefined;
     let claimed = false;
     let answered = false;
     const order = single ? LARK_DISPATCH_ORDER.bot.map(([step, mode]) => [step, step === "direct" ? "await" : mode] as const) : LARK_DISPATCH_ORDER.bot;
     return inOrder(order, {
-      mention() {
+      async mention() {
         // 入库成功后先排“有人找你”，再安排整理。机器人自己的发言也要先入库。
-        if (keeps) d.capture(m);
+        if (keeps) await d.capture(m);
         if (postedByOmem(m.messageId)) return false;
       },
       situation() {
         if (!m.fromApp) return d.situation();
       },
-      groupAnswer() {
+      async groupAnswer() {
         if (userId) {
-          const lease = messageClaims(app, { channel: "lark", userId, messageId: m.messageId, entry: "direct" }).lease();
+          const lease = await messageClaims(app, { channel: "lark", userId, messageId: m.messageId, entry: "direct" }).lease();
           if (lease?.status === "done" && lease.actor !== "direct") {
-            const user = d.who(m);
+            const user = await d.who(m);
             answered = !user || user === userId;
             if (answered) return;
           }
@@ -112,30 +113,30 @@ export function dispatchLarkMessages(app: App, d: Bot | Personal | Member | Sear
         if (!answered && !claimed && asksBot && !reviewCommand && !m.fromApp)
           return d.situationQuestion().then(taken => { claimed = taken; });
       },
-      direct() {
+      async direct() {
         if (!claimed && !answered) {
-          result.supervisorThreadId = d.supervisorTopic(m);
+          result.supervisorThreadId = await d.supervisorTopic(m);
           result.addressed = asksBot || !!result.supervisorThreadId || (reviewCommand && keeps && !m.quote?.messageId && !m.mentions.length);
         }
-        if (claimed || (result.addressed && !m.fromApp && d.answersHumanGroupAsk(app, d.who(m)))) {
-          if (userId) claimMessage(app, userId, m.messageId, { direct: true });
-          d.markAddressed(app, `lark:${m.messageId}`);
-          if (keeps) answeredDirectly(app, m.chatId, m.messageId);
+        if (claimed || (result.addressed && !m.fromApp && d.answersHumanGroupAsk(app, await d.who(m)))) {
+          if (userId) await claimMessage(app, userId, m.messageId, { direct: true });
+          await d.markAddressed(app, `lark:${m.messageId}`);
+          if (keeps) await answeredDirectly(app, m.chatId, m.messageId);
           return false;
         }
         if (!keeps) return false;
         if (userId && m.senderId !== d.botOpenId) {
           const bot = currentBot(), owner = larkOwnerOpenId(app, bot);
-          const e = botRuleMessage(app, bot, m, d.groupName(m.chatId), owner);
+          const e = await botRuleMessage(app, bot, m, d.groupName(m.chatId), owner);
           event = e;
-          const mention = !m.mentionsBot && mentionCandidate(app, "group", {
+          const mention = !m.mentionsBot && await mentionCandidate(app, "group", {
             message_id: m.messageId, msg_type: m.type ?? "text", create_time: m.createTime, content: m.text,
             sender: { id: m.senderId, sender_type: m.fromApp ? "app" : "user" }, mentions: m.mentions.map(id => ({ id })),
           }, owner);
           // 规则模块关着时没有规则候选，认领按其余入口定。
-          return Promise.resolve(extensions("replyCandidates")[0]?.(app, e) ?? {}).then(facts => {
-            claimMessage(app, userId, m.messageId, { ...facts, direct: e.message?.botWillAnswer, mention,
-              watchMs: watchReplyWindow(app, userId, m.chatId, watched, { botOpenId: d.botOpenId }) });
+          return Promise.resolve(dbTurn(() => extensions("replyCandidates")[0]?.(app, e)) ?? {}).then(async facts => {
+            await claimMessage(app, userId, m.messageId, { ...facts, direct: e.message?.botWillAnswer, mention,
+              watchMs: await watchReplyWindow(app, userId, m.chatId, watched, { botOpenId: d.botOpenId }) });
           });
         }
       },
@@ -149,11 +150,11 @@ export function dispatchLarkMessages(app: App, d: Bot | Personal | Member | Sear
 
   const { chatId, name, messages } = d;
   if (d.route === "search") return inOrder(LARK_DISPATCH_ORDER.search, {
-    mention() {
+    async mention() {
       if (single) for (const m of messages) {
-        if (mentionCandidate(app, "group", m, d.owner)) claimMessage(app, d.userId, m.message_id, { mention: true });
+        if (await mentionCandidate(app, "group", m, d.owner)) await claimMessage(app, d.userId, m.message_id, { mention: true });
       }
-      queueMention(app, { id: chatId, name, kind: "group" }, messages, d.owner, { ahead: true });
+      await queueMention(app, { id: chatId, name, kind: "group" }, messages, d.owner, { ahead: true });
     },
   });
 
@@ -175,21 +176,21 @@ export function dispatchLarkMessages(app: App, d: Bot | Personal | Member | Sear
       if (!single) return;
       const byId = new Map(batch?.map(e => [e.message?.id, e]));
       const choose = extensions("replyCandidates")[0];
-      return Promise.all(messages.map(async (m, i) => {
+      return Promise.all(messages.map(async (m, i) => dbTurn(async () => {
         const e = byId.get(m.message_id);
         const direct = e?.message?.botWillAnswer;
         const facts = e && !direct && choose ? await choose(app, e) : {};
-        claimMessage(app, d.userId, m.message_id, { ...facts, direct,
-          watchMs: watchReplyWindow(app, d.userId, chatId, watched[i], { ownerId: d.owner }),
-          mention: mentionCandidate(app, d.kind, m, d.owner) });
-      }));
+        await claimMessage(app, d.userId, m.message_id, { ...facts, direct,
+          watchMs: await watchReplyWindow(app, d.userId, chatId, watched[i], { ownerId: d.owner }),
+          mention: await mentionCandidate(app, d.kind, m, d.owner) });
+      })));
     }),
     // 发出整批事件时规则同步登记正在判断的消息，随后才唤醒提前找到的“有人找你”。
     rules() { if (events) return emitChannelEvents(app, events).catch(() => {}); },
-    mention() {
+    async mention() {
       const { kind } = d;
       if (kind === "p2p" || kind === "group" || kind === "topic")
-        queueMention(app, { id: chatId, name, kind: kind === "p2p" ? "p2p" : "group" }, messages, d.owner);
+        await queueMention(app, { id: chatId, name, kind: kind === "p2p" ? "p2p" : "group" }, messages, d.owner);
     },
   });
 }

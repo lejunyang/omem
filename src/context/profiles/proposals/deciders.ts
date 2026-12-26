@@ -1,3 +1,4 @@
+import { seqFilter } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
 import { activeUser, findUser, listUsers, type User } from "../../../core/users.ts";
 import { notify, type NotifyInput } from "../../../kernel/asks/notify.ts";
@@ -21,16 +22,16 @@ export const profileDecision = { action: "capability", capability: PROFILE_PROPO
 function eligible(user: User | null): user is User {
   return activeUser(user) && user.kind === "person" && user.role !== "observer" && user.role !== "viewer";
 }
-export function decidesProfileChanges(app: App, userId: string) {
-  return eligible(findUser(app, userId)) && can(app, userId, PROFILE_PROPOSALS_DECIDE);
+export async function decidesProfileChanges(app: App, userId: string) {
+  return eligible(await findUser(app, userId)) && await can(app, userId, PROFILE_PROPOSALS_DECIDE);
 }
 /** Whether this person decides a proposal of this kind: the capability for prompt and settings, `agents.manage` otherwise. */
-export function decidesProfileKind(app: App, userId: string, kind: string) {
-  return decidedByCapability(kind) ? decidesProfileChanges(app, userId) : can(app, userId, "agents.manage");
+export async function decidesProfileKind(app: App, userId: string, kind: string) {
+  return decidedByCapability(kind) ? await decidesProfileChanges(app, userId) : await can(app, userId, "agents.manage");
 }
 /** Everyone who decides prompt and settings proposals now, the owner included. */
-export function profileDeciders(app: App): string[] {
-  return listUsers(app).filter(u => eligible(u) && can(app, u.id, PROFILE_PROPOSALS_DECIDE)).map(u => u.id);
+export async function profileDeciders(app: App): Promise<string[]> {
+  return (await seqFilter(await listUsers(app), async u => eligible(u) && await can(app, u.id, PROFILE_PROPOSALS_DECIDE))).map(u => u.id);
 }
 
 type Notice = Omit<NotifyInput, "userId">;
@@ -39,12 +40,12 @@ type Notice = Omit<NotifyInput, "userId">;
  * point at the Agent page (null: nothing for the owner this time, e.g. the morning card lists them); everyone else
  * gets `others`, which names only the proposals and opens the unified detail (null: none of them is theirs to decide).
  */
-export function notifyProfileDeciders(app: App, notices: { owner: Notice | null; others: Notice | null }) {
+export async function notifyProfileDeciders(app: App, notices: { owner: Notice | null; others: Notice | null }) {
   const sent: string[] = [];
-  for (const userId of profileDeciders(app)) {
+  for (const userId of await profileDeciders(app)) {
     const notice = canReadProfileDetails(userId) ? notices.owner : notices.others;
     if (!notice) continue;
-    notify(app, { ...notice, userId });
+    await notify(app, { ...notice, userId });
     sent.push(userId);
   }
   return sent;

@@ -1,3 +1,4 @@
+import { seqMap } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
 import { run } from "../../../core/db.ts";
 import { git } from "../../../core/git.ts";
@@ -23,16 +24,16 @@ const ARBITRATE_BRIEF = [
 
 /** The disputes of this round, ruled by review-lead; one it did not rule on goes to the owner. */
 export async function arbitrate(app: App, run: Run, tasks: CodeTask[], rc: RoundContext) {
-  const rootId = workRootOf(app, run.id);
+  const rootId = await workRootOf(app, run.id);
   const ctx = await reviewContext(app, run.id);
   rc.event("status", { text: `评审负责人裁决异议：${tasks.map((t) => taskLabel(t.seq)).join("、")}` });
-  const parts = tasks.map((t) => {
+  const parts = await seqMap(tasks, async (t) => {
     const history = t.notes.map((n) => `- ${n.by === "coder" ? "编码 Agent" : n.by}：${truncate(n.text, 1500)}`).join("\n");
     const diff = ctx.worktrees.map((wt) => {
       const shas = t.commits[wt.space] ?? [];
       return shas.length ? git(workDirOf(wt), ["diff", "--no-color", `${shas[0]}^`, shas.at(-1)!]).stdout : "";
     }).filter((d) => d.trim()).join("\n");
-    return [taskText(app, t), `#### 双方的说法（按时间）\n\n${history}`, diff ? `#### 这一项现在的改动\n\n\`\`\`diff\n${truncate(diff, 20000)}\n\`\`\`` : ""].filter(Boolean).join("\n\n");
+    return [await taskText(app, t), `#### 双方的说法（按时间）\n\n${history}`, diff ? `#### 这一项现在的改动\n\n\`\`\`diff\n${truncate(diff, 20000)}\n\`\`\`` : ""].filter(Boolean).join("\n\n");
   });
   try {
     await runRole(app, {
@@ -55,22 +56,22 @@ export async function arbitrate(app: App, run: Run, tasks: CodeTask[], rc: Round
     rc.event("status", { text: `评审负责人没能裁决：${(e as Error).message}` });
   }
   for (const t of tasks) {
-    if (getTask(app, rootId, t.seq).state !== "disputed") continue;
-    toAssistant(app, rootId, t.seq, "编码 Agent 和评审项有分歧，评审负责人没有给出裁决（双方的说法在“之前的情况”里）。", { by: "host", kind: "host", text: "评审负责人没有裁决" });
+    if ((await getTask(app, rootId, t.seq)).state !== "disputed") continue;
+    await toAssistant(app, rootId, t.seq, "编码 Agent 和评审项有分歧，评审负责人没有给出裁决（双方的说法在“之前的情况”里）。", { by: "host", kind: "host", text: "评审负责人没有裁决" });
   }
 }
 
 /** review-lead's ruling on one dispute (rule_dispute). */
-export function ruleDispute(app: App, rootId: string, seq: number, a: { decision: "coder" | "reviewer" | "owner"; note: string; question?: string; options?: string[] }) {
-  const t = getTask(app, rootId, seq);
+export async function ruleDispute(app: App, rootId: string, seq: number, a: { decision: "coder" | "reviewer" | "owner"; note: string; question?: string; options?: string[] }) {
+  const t = await getTask(app, rootId, seq);
   if (t.state !== "disputed") throw new HttpError(400, `${taskLabel(seq)} 现在是「${TASK_STATE_LABEL[t.state]}」，没有要裁决的异议`);
   const note = { by: "review-lead", kind: "lead" as const, text: `裁决：${{ coder: "异议成立，不做", reviewer: "照评审的意见改", owner: "交给本人" }[a.decision]}：${a.note.trim()}` };
   if (a.decision === "coder") {
-    requireLessonReason(app, `${taskLabel(seq)} `, t.origin.findings ?? [], a.note);
-    updateTask(app, rootId, seq, { state: "wontdo" }, note);
-    for (const id of t.origin.findings ?? []) run(app.db, "update review_findings set state = 'rejected', triage_note = ? where id = ?", `评审负责人裁决异议成立：${truncate(a.note, 900)}`, id);
-  } else if (a.decision === "reviewer") updateTask(app, rootId, seq, { state: "todo" }, note);
-  else toDecide(app, rootId, seq, { question: a.question!.trim(), options: a.options ?? [], why: a.note.trim(), from: "评审负责人" }, note);
+    await requireLessonReason(app, `${taskLabel(seq)} `, t.origin.findings ?? [], a.note);
+    await updateTask(app, rootId, seq, { state: "wontdo" }, note);
+    for (const id of t.origin.findings ?? []) await run(app.db, "update review_findings set state = 'rejected', triage_note = ? where id = ?", `评审负责人裁决异议成立：${truncate(a.note, 900)}`, id);
+  } else if (a.decision === "reviewer") await updateTask(app, rootId, seq, { state: "todo" }, note);
+  else await toDecide(app, rootId, seq, { question: a.question!.trim(), options: a.options ?? [], why: a.note.trim(), from: "评审负责人" }, note);
   return `已裁决 ${taskLabel(seq)}：${note.text.slice(3, 40)}。`;
 }
 
@@ -83,39 +84,39 @@ export function ruleDispute(app: App, rootId: string, seq: number, a: { decision
  * consultation underneath (consult.ts); only the target and the session are this work's.
  */
 export async function askReviewer(app: App, codeRunId: string, actorRunId: string, seq: number, question: string, userId?: string): Promise<string> {
-  const run = getRun(app, codeRunId);
-  const rootId = workRootOf(app, run.id);
-  const t = getTask(app, rootId, seq);
+  const run = await getRun(app, codeRunId);
+  const rootId = await workRootOf(app, run.id);
+  const t = await getTask(app, rootId, seq);
   if (!t.verifier) throw new HttpError(400, `${taskLabel(seq)} 不是评审问题，没有提出它的评审项可以问；对需求有疑问用 report_task 交给本人`);
   const ctx = await checkScope(app, run);
   const verifier = t.verifier;
-  const { role, spec, ...args } = checkArgs(app, rootId, verifier, run);
-  updateTask(app, rootId, seq, {}, { by: "coder", kind: "consult", text: `问${ctx.label(verifier)}：${truncate(question.trim(), 1500)}` });
+  const { role, spec, ...args } = await checkArgs(app, rootId, verifier, run);
+  await updateTask(app, rootId, seq, {}, { by: "coder", kind: "consult", text: `问${ctx.label(verifier)}：${truncate(question.trim(), 1500)}` });
   const { consultAgent } = await import("../consult.ts");
   let answer = "";
   // Its session takes one turn at a time: an answer waits for a verification it is doing.
-  const reply = await withCheck(app, rootId, verifier, () => consultAgent(app, {
+  const reply = await withCheck(app, rootId, verifier, async () => consultAgent(app, {
     role,
     ...(spec ? { spec } : {}),
     label: `${ctx.label(verifier)}评审`,
-    question: `编码 Agent 在改 ${taskLabel(seq)}（来自你提的问题）时有疑问。回答它的问题：问题在哪、为什么、改到什么程度算解决；只回答，不提交评审结论。\n\n${taskText(app, t)}\n\n## 它的问题\n\n${question.trim()}`,
+    question: `编码 Agent 在改 ${taskLabel(seq)}（来自你提的问题）时有疑问。回答它的问题：问题在哪、为什么、改到什么程度算解决；只回答，不提交评审结论。\n\n${await taskText(app, t)}\n\n## 它的问题\n\n${question.trim()}`,
     askedBy: "编码 Agent",
     parentRunId: actorRunId,
     spaceId: run.spaceId!,
-    userId: userId ?? runUser(app, run.id),
+    userId: userId ?? await runUser(app, run.id),
     extra: {
       ...args,
       // Fresh at the call: a verification just before may have moved the session on.
-      resumeSessionId: sessionOf(app, rootId, verifier),
+      resumeSessionId: await sessionOf(app, rootId, verifier),
       spaces: ctx.spaces,
       alsoRead: ctx.indexed,
       ...ctx.workspace,
     },
-    onDone: (res) => {
-      keepSession(app, rootId, verifier, res.sessionId, res.contextUsage?.used);
+    onDone: async (res) => {
+      await keepSession(app, rootId, verifier, res.sessionId, res.contextUsage?.used);
       answer = res.reply ?? res.text;
     },
   }));
-  if (answer.trim()) updateTask(app, rootId, seq, {}, { by: verifier, kind: "consult", text: `回答：${truncate(answer.trim(), 1500)}` });
+  if (answer.trim()) await updateTask(app, rootId, seq, {}, { by: verifier, kind: "consult", text: `回答：${truncate(answer.trim(), 1500)}` });
   return reply;
 }

@@ -1,3 +1,4 @@
+import { seqEvery, seqFlatMap, seqMap, seqSome } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { json, newId, now, truncate } from "../../../core/util.ts";
@@ -68,7 +69,7 @@ export type ChangeLite = {
   sourceKey?: string;
   /** Who added to it after it was first noted. */
   added?: ChangeAddition[];
-  steps?: ReturnType<typeof stepViews>;
+  steps?: Awaited<ReturnType<typeof stepViews>>;
 };
 type Row = { id: string; item_id: string; at: string; type: string; summary: string; detail: string | null; risk: string | null; next: string | null; refs: string; status: string; origin: string; noise: number; title: string; item_user?: string; run_id?: string; source_key?: string | null; added?: string | null };
 
@@ -81,21 +82,21 @@ type Row = { id: string; item_id: string; at: string; type: string; summary: str
 export type RefTarget = { kind: "item" | "run"; id: string; title: string };
 const ITEM_REF = /^(?:item:([\w-]+)|(i[0-9a-z]{15,30}))$/;
 const RUN_REF = /^(?:(?:run|code-work):([\w-]+)|(r[0-9a-z]{15,30}))$/;
-export function refTargets(app: App, refs: string[], userId: string): Record<string, RefTarget> | undefined {
+export async function refTargets(app: App, refs: string[], userId: string): Promise<Record<string, RefTarget> | undefined> {
   const out: Record<string, RefTarget> = {};
   for (const ref of refs) {
     const r = ref.trim();
     const item = ITEM_REF.exec(r);
     if (item) {
       const id = item[1] ?? item[2];
-      const row = one<{ title: string; u: string }>(app.db, "select title, coalesce(user_id,'owner') u from items where id = ?", id);
+      const row = await one<{ title: string; u: string }>(app.db, "select title, coalesce(user_id,'owner') u from items where id = ?", id);
       if (row && row.u === userId) out[ref] = { kind: "item", id, title: row.title };
       continue;
     }
     const runRef = RUN_REF.exec(r);
     if (runRef) {
       const id = runRef[1] ?? runRef[2];
-      const row = one<{ title: string; kind: string; u: string }>(app.db, "select title, kind, coalesce(user_id,'owner') u from runs where id = ?", id);
+      const row = await one<{ title: string; kind: string; u: string }>(app.db, "select title, kind, coalesce(user_id,'owner') u from runs where id = ?", id);
       if (row && row.u === userId) out[ref] = { kind: "run", id, title: row.title || row.kind };
     }
   }
@@ -107,24 +108,24 @@ const TEXT_ID = /(?<![0-9A-Za-z_])[ir]0m[0-9a-z]{12,}(?![0-9A-Za-z_])/g;
  * The items and runs named by a bare id inside text an agent wrote (a goal, a line's state, a reason):
  * the page shows the title and a link instead of the id (web/src/modules/work/lib/work.ts readableIds).
  */
-export function textTargets(app: App, texts: (string | null | undefined)[], userId: string) {
+export async function textTargets(app: App, texts: (string | null | undefined)[], userId: string) {
   const ids = new Set<string>();
   for (const t of texts) for (const m of (t ?? "").matchAll(TEXT_ID)) if (ids.size < 80) ids.add(m[0]);
-  return ids.size ? refTargets(app, [...ids], userId) : undefined;
+  return ids.size ? await refTargets(app, [...ids], userId) : undefined;
 }
 
-const titleOf = (app: App, id: string) => one<{ title: string }>(app.db, "select title from items where id = ?", id)?.title ?? id;
-export function changeLite(app: App, r: Row, lines = new Map<string, { id: string; title: string }>()): ChangeLite {
+const titleOf = async (app: App, id: string) => (await one<{ title: string }>(app.db, "select title from items where id = ?", id))?.title ?? id;
+export async function changeLite(app: App, r: Row, lines = new Map<string, { id: string; title: string }>()): Promise<ChangeLite> {
   let line = lines.get(r.item_id);
   if (!line) {
-    const id = rootOf(app, r.item_id);
-    line = { id, title: id === r.item_id ? r.title : titleOf(app, id) };
+    const id = await rootOf(app, r.item_id);
+    line = { id, title: id === r.item_id ? r.title : await titleOf(app, id) };
     lines.set(r.item_id, line);
   }
   const refs = json<string[]>(r.refs, []);
-  const targets = refTargets(app, refs, r.item_user ?? "owner");
+  const targets = await refTargets(app, refs, r.item_user ?? "owner");
   const added = r.added ? json<ChangeAddition[]>(r.added, []) : [];
-  const steps = stepViews(app, r.id), detail = steps.length ? [r.detail, stepBrief(steps)].filter(Boolean).join("\n\n") : r.detail;
+  const steps = await stepViews(app, r.id), detail = steps.length ? [r.detail, stepBrief(steps)].filter(Boolean).join("\n\n") : r.detail;
   return {
     id: r.id, at: r.at, type: r.type, summary: r.summary, detail, risk: r.risk, next: r.next, refs,
     status: r.status, origin: r.origin ?? "follow", noise: !!r.noise, itemId: r.item_id, itemTitle: r.title, lineId: line.id, lineTitle: line.title,
@@ -156,7 +157,7 @@ function textHash(text: string) {
  * line stays as it is; event keys (`meeting:…`, `metric:…`) are kept. Memories, items and words are no
  * source and are left out. Indexed lookups only.
  */
-export function sourceKeys(app: App, refs: readonly string[] = []): string[] {
+export async function sourceKeys(app: App, refs: readonly string[] = []): Promise<string[]> {
   const out = new Set<string>();
   for (const raw of refs.slice(0, 12)) {
     if (out.size >= 8) break;
@@ -165,16 +166,16 @@ export function sourceKeys(app: App, refs: readonly string[] = []): string[] {
     const m = SRC_REF.exec(ref);
     if (!m) continue;
     const id = m[1], from = m[2] ? Number(m[2]) : null, to = m[3] ? Number(m[3]) : from;
-    const s = one<{ kind: string }>(app.db, "select kind from sources where id = ?", id);
+    const s = await one<{ kind: string }>(app.db, "select kind from sources where id = ?", id);
     if (!s || from === null) { out.add(`src:${id}${from === null ? "" : `#L${from}`}`); continue; }
     if (s.kind === "chat") {
-      const msg = one<{ message_id: string }>(app.db, "select message_id from lark_message_lines where source_id = ? and line = ?", id, from)
-        ?? one<{ message_id: string }>(app.db, "select message_id from lark_messages where source_id = ? and line = ?", id, from);
+      const msg = await one<{ message_id: string }>(app.db, "select message_id from lark_message_lines where source_id = ? and line = ?", id, from)
+        ?? await one<{ message_id: string }>(app.db, "select message_id from lark_messages where source_id = ? and line = ?", id, from);
       out.add(msg ? `lark:${msg.message_id}` : `src:${id}#L${from}`);
       continue;
     }
     if (s.kind !== "conversation" && to !== null && to >= from && to - from < 80) {
-      const text = one<{ t: string }>(app.db, "select substr(text,1,?) t from sources where id = ?", KEY_DOC_CHARS, id)?.t ?? "";
+      const text = (await one<{ t: string }>(app.db, "select substr(text,1,?) t from sources where id = ?", KEY_DOC_CHARS, id))?.t ?? "";
       const lines = text.split("\n").slice(from - 1, to).map((l) => l.trim()).filter(Boolean);
       if (lines.length) { out.add(`src:${id}#h${textHash(lines.join("\n"))}`); continue; }
     }
@@ -197,7 +198,7 @@ const SETTLED = new Set(["dismissed", "merged", "split", "elsewhere"]);
 const clean = (s: string, n: number) => truncate(s.replace(/\s+/g, " ").trim(), n);
 
 /** The changes already in the ledger for one of these keys, on this item and of this type, oldest first. */
-function keyedChanges(app: App, itemId: string, type: string, keys: string[]): LedgerRow[] {
+async function keyedChanges(app: App, itemId: string, type: string, keys: string[]): Promise<LedgerRow[]> {
   if (!keys.length) return [];
   const marks = keys.map(() => "?").join(",");
   return all<LedgerRow>(app.db, `select * from item_changes where item_id = ? and type = ? and source_key is not null
@@ -205,13 +206,13 @@ function keyedChanges(app: App, itemId: string, type: string, keys: string[]): L
     order by at limit 10`, itemId, type, ...keys, ...keys);
 }
 /** 这几处出处是不是全都已经记在这件事的变化里了（跟进记的、本人让记的、会议记的）。聊天逐行看，有一行没记过就不算。 */
-export function allNoted(app: App, itemId: string, refs: readonly string[]) {
-  const lines = refs.flatMap((ref) => {
+export async function allNoted(app: App, itemId: string, refs: readonly string[]) {
+  const lines = await seqFlatMap(refs, async (ref) => {
     const m = SRC_REF.exec(ref);
-    if (!m?.[2] || !m[3] || one<{ kind: string }>(app.db, "select kind from sources where id = ?", m[1])?.kind !== "chat") return [ref];
+    if (!m?.[2] || !m[3] || (await one<{ kind: string }>(app.db, "select kind from sources where id = ?", m[1]))?.kind !== "chat") return [ref];
     return Array.from({ length: Number(m[3]) - Number(m[2]) + 1 }, (_, i) => `src:${m[1]}#L${Number(m[2]) + i}`);
   });
-  return lines.length > 0 && lines.every((ref) => sourceKeys(app, [ref]).some((key) => one(app.db,
+  return lines.length > 0 && await seqEvery(lines, async (ref) => seqSome(await sourceKeys(app, [ref]), (key) => one(app.db,
     "select 1 from item_changes where item_id = ? and origin in ('follow','owner','meeting') and (source_key = ? or sources like ?) limit 1", itemId, key, `%"${key}"%`)));
 }
 /**
@@ -229,15 +230,15 @@ function sameChange(rows: LedgerRow[], c: ChangeInput, summary: string): LedgerR
  * A change the owner settled keeps its words. With no source to key it by, it is a row of its own (the
  * line's own life, and rows from before the ledger had keys). Returns null when the item is gone.
  */
-export function recordChange(app: App, c: ChangeInput): Recorded | null {
-  if (!one(app.db, "select 1 from items where id = ?", c.itemId)) return null;
-  const cited = c.origin === "context" ? [] : sourceKeys(app, c.refs ?? []).sort();
+export async function recordChange(app: App, c: ChangeInput): Promise<Recorded | null> {
+  if (!await one(app.db, "select 1 from items where id = ?", c.itemId)) return null;
+  const cited = c.origin === "context" ? [] : (await sourceKeys(app, c.refs ?? [])).sort();
   // A host event names itself: only that key finds the row (its evidence lines are kept, not matched on).
   const keys = [...new Set([...(c.source ? [c.source] : []), ...cited])];
   const match = c.source ? [c.source] : cited;
   const summary = clean(c.summary, 300), detail = c.detail?.trim() ? truncate(c.detail.trim(), 4000) : null;
   const at = now();
-  const merge = (old: LedgerRow): Recorded => {
+  const merge = async (old: LedgerRow): Promise<Recorded> => {
     const fields: string[] = [];
     const set: Record<string, string | null> = {};
     const take = (col: "detail" | "risk" | "next" | "due" | "req", v: string | null | undefined) => { if (v && !old[col]) { set[col] = v; fields.push(col); } };
@@ -254,46 +255,46 @@ export function recordChange(app: App, c: ChangeInput): Recorded | null {
     if (!fields.length) fields.push("refs");
     const added = [...json<ChangeAddition[]>(old.added ?? "[]", []), { origin: c.origin, runId: c.runId ?? null, at, fields }].slice(-20);
     const cols = Object.keys(set);
-    run(app.db, `update item_changes set ${cols.map((k) => `${k} = ?,`).join(" ")} refs = ?, sources = ?, added = ?, updated_at = ? where id = ?`,
+    await run(app.db, `update item_changes set ${cols.map((k) => `${k} = ?,`).join(" ")} refs = ?, sources = ?, added = ?, updated_at = ? where id = ?`,
       ...cols.map((k) => set[k]), JSON.stringify(refs), JSON.stringify(sources), JSON.stringify(added), at, old.id);
-    app.emit({ type: "changed", entity: "item", id: c.itemId });
-    noteHandled(app, c, keys, old.id);
+    await app.emit({ type: "changed", entity: "item", id: c.itemId });
+    await noteHandled(app, c, keys, old.id);
     return { id: old.id, created: false, updated: true, origin: old.origin, status: old.status };
   };
-  const near = keyedChanges(app, c.itemId, c.type, match);
+  const near = await keyedChanges(app, c.itemId, c.type, match);
   const found = sameChange(near, c, summary);
   if (found) return merge(found);
   const id = newId("ic");
   // A second change of its own from the same source keeps the source among its keys and a numbered key of its own.
   const own = keys[0] && near.length ? `${keys[0]}~${near.length + 1}` : keys[0] ?? null;
   try {
-    run(app.db, `insert into item_changes(id,item_id,at,type,summary,detail,req,stages,refs,run_id,status,updated_at,due,risk,next,origin,source_key,sources)
+    await run(app.db, `insert into item_changes(id,item_id,at,type,summary,detail,req,stages,refs,run_id,status,updated_at,due,risk,next,origin,source_key,sources)
       values(?,?,?,?,?,?,?,?,?,?,'noted',?,?,?,?,?,?,?)`,
       id, c.itemId, at, c.type, summary, detail, c.req ?? null, JSON.stringify(c.stages ?? []), JSON.stringify(c.refs ?? []), c.runId ?? "", at,
       c.due ?? null, c.risk || null, c.next || null, c.origin, own, keys.length ? JSON.stringify(keys) : null);
   } catch (e) {
     // Another writer noted it between the look and the insert (the unique key): add to theirs.
-    const again = sameChange(keyedChanges(app, c.itemId, c.type, match.length ? match : keys), c, summary);
+    const again = sameChange(await keyedChanges(app, c.itemId, c.type, match.length ? match : keys), c, summary);
     if (again) return merge(again);
     throw e;
   }
-  app.emit({ type: "changed", entity: "item", id: c.itemId });
-  noteHandled(app, c, keys, id);
+  await app.emit({ type: "changed", entity: "item", id: c.itemId });
+  await noteHandled(app, c, keys, id);
   return { id, created: true, updated: false, origin: c.origin, status: "noted" };
 }
 /** The messages and meetings a change came from now say what they became (core/handling.ts). */
-function noteHandled(app: App, c: ChangeInput, keys: string[], changeId: string) {
+async function noteHandled(app: App, c: ChangeInput, keys: string[], changeId: string) {
   const actor = handlerOfOrigin(c.origin);
   if (!actor) return;
   for (const k of keys) {
     const event = k.startsWith("lark:") ? k.slice(5) : k.startsWith("meeting:") ? k.split("#")[0] : null;
-    if (event) noteHandling(app, { event, actor, decision: "noted", verdict: actor === "watch" ? "quiet" : null, runId: c.runId ?? null, changeId });
+    if (event) await noteHandling(app, { event, actor, decision: "noted", verdict: actor === "watch" ? "quiet" : null, runId: c.runId ?? null, changeId });
   }
 }
 
 /** A change one of the host's writers saw (never `follow`): noted, no card, on the item's timeline. Returns its id. */
-export function addChange(app: App, c: Omit<ChangeInput, "origin"> & { origin: Exclude<ChangeOrigin, "follow"> }) {
-  return recordChange(app, c)?.id ?? null;
+export async function addChange(app: App, c: Omit<ChangeInput, "origin"> & { origin: Exclude<ChangeOrigin, "follow"> }) {
+  return (await recordChange(app, c))?.id ?? null;
 }
 
 /**
@@ -301,12 +302,12 @@ export function addChange(app: App, c: Omit<ChangeInput, "origin"> & { origin: E
  * paging), with the title of the item each belongs to. Changes the owner marked as of no use are left
  * out unless `noise` is asked for.
  */
-export function lineTimeline(app: App, itemId: string, opts: { limit?: number; before?: string; noise?: boolean; spaces?: string[] } = {}): ChangeLite[] {
+export async function lineTimeline(app: App, itemId: string, opts: { limit?: number; before?: string; noise?: boolean; spaces?: string[] } = {}): Promise<ChangeLite[]> {
   // `spaces`: only the items kept there (a shared line's look reads its own space, items/people.ts).
-  const ids = [itemId, ...descendantIds(app, itemId, opts.spaces)];
-  const rows = all<Row>(app.db, `select ${CHANGE_COLS} from item_changes c join items i on i.id = c.item_id
+  const ids = [itemId, ...await descendantIds(app, itemId, opts.spaces)];
+  const rows = await all<Row>(app.db, `select ${CHANGE_COLS} from item_changes c join items i on i.id = c.item_id
     where c.item_id in (${ids.map(() => "?").join(",")}) ${opts.before ? "and c.at < ?" : ""} ${opts.noise ? "" : "and c.noise = 0"}
     order by c.at desc, c.id desc limit ?`, ...ids, ...(opts.before ? [opts.before] : []), opts.limit ?? 50);
   const lines = new Map<string, { id: string; title: string }>();
-  return rows.map((r) => changeLite(app, r, lines));
+  return seqMap(rows, (r) => changeLite(app, r, lines));
 }

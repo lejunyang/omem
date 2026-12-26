@@ -1,5 +1,6 @@
 // What the wiki module adds to the core paths: its commands for another of the owner's devices, and the
 // upkeep that checks pages whose originals changed and sorts loose pages into folders (upkeep.ts).
+import { seqFlatMap } from "../../../core/seq.ts";
 import { z } from "zod";
 import type { ModuleManifest } from "../../../kernel/modules/manifest.ts";
 import type {} from "../../../kernel/peers/peer-commands.ts";
@@ -19,10 +20,10 @@ export const hooks: Partial<ModuleManifest> = {
           const [coverage, spaces, jobs] = await Promise.all([
             import("../coverage.ts"), import("../../../core/spaces.ts"), import("../../../kernel/identity/space-jobs.ts"),
           ]);
-          const userId = caller?.user ?? jobs.hostAccount(app).userId;
-          return spaces.listSpaces(app).flatMap(s => {
-            const reader = coverage.coverageFor(app, s.id, userId);
-            return reader ? [{ spaceId: s.id, name: s.name, ...reader.totals() }] : [];
+          const userId = caller?.user ?? (await jobs.hostAccount(app)).userId;
+          return seqFlatMap(await spaces.listSpaces(app), async s => {
+            const reader = await coverage.coverageFor(app, s.id, userId);
+            return reader ? [{ spaceId: s.id, name: s.name, ...await reader.totals() }] : [];
           });
         },
       },

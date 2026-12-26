@@ -23,11 +23,11 @@ const ITEM_KINDS = new Set(["ingest", "heartbeat", "item-follow", "item-settle",
 export type ItemPushInput = { userId: string; runId?: string | null; entity?: string; digest?: unknown; scheduled?: boolean; askId?: string };
 
 /** One of the notices the setting is about. */
-export function assistantItemNotice(app: App, n: Omit<ItemPushInput, "userId">): boolean {
+export async function assistantItemNotice(app: App, n: Omit<ItemPushInput, "userId">): Promise<boolean> {
   if (n.askId || n.scheduled) return false;
   if (n.digest) return true;
   if (n.runId) {
-    const r = one<{ kind: string; lane: string | null; input: string | null }>(app.db, "select kind, lane, input from runs where id = ?", n.runId);
+    const r = await one<{ kind: string; lane: string | null; input: string | null }>(app.db, "select kind, lane, input from runs where id = ?", n.runId);
     if (r?.lane?.startsWith("line-next:")) return true;
     if (r?.input && routineInput(r.input)) return true;
     if (r?.kind) return ITEM_KINDS.has(r.kind);
@@ -44,10 +44,10 @@ function routineInput(input: string) {
 }
 
 /** The person gets these pushed (the owner unless turned off; a member only when the owner gives it and they keep it). */
-export const itemPushOn = (app: App, userId: string): boolean => assistOn(app, userId, "push");
+export const itemPushOn = (app: App, userId: string): Promise<boolean> => assistOn(app, userId, "push");
 
 /** Why this notification is kept off the person's Feishu, or null when it goes out as usual. */
-export function itemPushMuted(app: App, n: ItemPushInput): string | null {
-  if (itemPushOn(app, n.userId) || !assistantItemNotice(app, n)) return null;
+export async function itemPushMuted(app: App, n: ItemPushInput): Promise<string | null> {
+  if (await itemPushOn(app, n.userId) || !await assistantItemNotice(app, n)) return null;
   return "助手自己发起的事项提醒没有设为推到飞书，只记在这里";
 }

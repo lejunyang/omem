@@ -15,13 +15,13 @@ export function registerAgentProfileTools() {
     write: false,
     description: "列出 Agent 档案（可交办的专门 Agent：用途、后端、工具、技能），以及可以教的内置角色（如独立评审 reviewer、编码 coder）。",
     schema: z.object({ include_drafts: z.boolean().optional() }),
-    handler: (ctx, a) => {
+    handler: async (ctx, a) => {
       const list = listAgentSpecs(ctx.app, { includeDrafts: a.include_drafts });
       const roles = listRoleStates(ctx.app).map((r) => `- ${r.name}：${r.description}${r.customized ? "（本人自定义过）" : ""}`).join("\n");
       const specs = list.length
         ? list.map((x) => `- ${x.name}${x.status === "draft" ? "（草稿）" : ""}：${x.description}\n  后端 ${x.agent ?? "默认"}${x.model ? `/${x.model}` : ""} · 工具 ${x.tools.length ? x.tools.join(",") : "默认只读"}${x.writes ? " · 可改文件" : ""}${x.skills.length ? ` · 技能 ${x.skills.join(",")}` : ""}${Object.keys(x.mcp).length ? ` · MCP ${Object.keys(x.mcp).join(",")}` : ""}${x.cwd ? ` · 目录 ${x.cwd}` : ""}`).join("\n")
         : "还没有 Agent 档案。";
-      const others = isOwner(ctx.app, ctx.userId) ? meshAgents(ctx.app) : "";
+      const others = await isOwner(ctx.app, ctx.userId) ? await meshAgents(ctx.app) : "";
       return `${specs}\n\n内置角色（assistant 可用 run_agent 临时交办，Wiki 生成用 generate_wiki，其他由 omem 调用；可以教：remember(agent="角色名")、save_skill(agent="角色名")）：\n${roles}${others ? `\n\n别的 omem 的 Agent（用 ask_agent 请教，name 写「档案@节点」）：\n${others}` : ""}`;
     },
   });
@@ -57,14 +57,14 @@ export function registerAgentProfileTools() {
       instructions: z.string().optional().describe("像 AGENTS.md 那样的长期约定"),
       draft: z.boolean().optional(),
     }),
-    handler: (ctx, a) => {
+    handler: async (ctx, a) => {
       const { draft, change_effect, change_reason, owner_request, ...rest } = a;
-      if ((a.guest?.allow || a.guest?.approver) && !isOwner(ctx.app, ctx.userId))
+      if ((a.guest?.allow || a.guest?.approver) && !await isOwner(ctx.app, ctx.userId))
         throw new HttpError(403, "只有本人能设置访客命令名单和审批人");
       const target = { kind: "agent", id: a.name } as const;
-      const before = beforeBehavior(ctx, target);
+      const before = await beforeBehavior(ctx, target);
       const spec = saveAgentSpec(ctx.app, { ...rest, status: draft ? "draft" : (findAgentSpec(ctx.app, a.name)?.status ?? "active") } as never, ctx.actor);
-      noteBehavior(ctx, target, spec.name, before, { change_effect, change_reason, owner_request });
+      await noteBehavior(ctx, target, spec.name, before, { change_effect, change_reason, owner_request });
       return `已保存 Agent 档案 ${spec.name}${spec.status === "draft" ? "（草稿，本人 /approve agent " + spec.name + " 后启用）" : ""}。`;
     },
   });

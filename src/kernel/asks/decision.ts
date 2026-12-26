@@ -1,3 +1,4 @@
+import { seqMap, seqSome } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { modelTask } from "../modules/model-tasks.ts";
 import { notifyHostRecurring } from "./notify.ts";
@@ -47,12 +48,12 @@ export function setDecisionFetchForTests(f: Fetch | null) {
 }
 
 /** Whether a decision model is configured and usable now. */
-export function decisionReady(app: App, task?: string, pick?: DecisionChoice) {
-  if (pick) return decisionStatus(app.config, pick, app.home, true).ready;
+export async function decisionReady(app: App, task?: string, pick?: DecisionChoice) {
+  if (pick) return (await decisionStatus(app.config, pick, app.home, true)).ready;
   const { tiers, routes } = app.config.ai.decision;
   const route = task && routes?.[task];
-  if (route) return route.some(name => tiers![name].models.some(c => decisionStatus(app.config, c, app.home, true).ready));
-  return categoryStatus(app.config, "decision", app.home).ready;
+  if (route) return seqSome(route, name => seqSome(tiers![name].models, async c => (await decisionStatus(app.config, c, app.home, true)).ready));
+  return (await categoryStatus(app.config, "decision", app.home)).ready;
 }
 
 const MEDIA_LABEL: Record<DecisionMedia, string> = { images: "图片", audio: "音频", videos: "视频" };
@@ -91,8 +92,8 @@ export class DecisionCooling extends Error {
 /** The lane this task is in reached its daily cap (ai/lane-admission.ts): no model is asked until then. */
 export class DecisionBudgetHeld extends DecisionCooling {}
 /** A successful key check clears the shared pause and the recent failures kept in this process. */
-export function clearProviderPause(app: App, provider: string) {
-  clearOutOfQuota(app, `key:${provider}`);
+export async function clearProviderPause(app: App, provider: string) {
+  await clearOutOfQuota(app, `key:${provider}`);
   forgetRelayErrors(app, provider);
   for (const k of down.keys()) if (k.startsWith(`${provider}\n`)) down.delete(k);
 }
@@ -108,16 +109,16 @@ export function resetDecisionCooldownForTests() {
  * (`ai.decision`): `fixed` keeps their order, `random` puts any one of them first. One that failed
  * in the last few minutes goes to the back whichever way.
  */
-export function decisionOrder(app: App, rand: () => number = Math.random, only?: DecisionChoice, tier = false) {
-  const ready = (only ? [decisionStatus(app.config, only, app.home, tier)] : decisionStatuses(app.config, app.home)).filter((s) => s.ready);
+export async function decisionOrder(app: App, rand: () => number = Math.random, only?: DecisionChoice, tier = false) {
+  const ready = (only ? [await decisionStatus(app.config, only, app.home, tier)] : await decisionStatuses(app.config, app.home)).filter((s) => s.ready);
   let order = ready;
   if (app.config.ai.decision.pick === "random" && ready.length > 1) {
     const first = ready[Math.min(ready.length - 1, Math.floor(rand() * ready.length))];
     order = [first, ...ready.filter((s) => s !== first)];
   }
   const t = Date.now();
-  const choices = order.map(s => {
-    const pause = (!only || tier) && keyPaused(app, s.provider, s.model);
+  const choices = await seqMap(order, async s => {
+    const pause = (!only || tier) && await keyPaused(app, s.provider, s.model);
     return { ...s, pausedUntil: pause ? Date.parse(pause.until) : 0 };
   });
   const isDown = (s: typeof choices[number]) => s.pausedUntil > t || (down.get(choiceKey(s)) ?? 0) > t;
@@ -163,7 +164,7 @@ function unanswered(app: App, e: unknown) {
 
 async function decideQuestions(app: App, material: Material, questions: Questions, opts: DecisionOptions, single: boolean,
   tierModel?: { model: DecisionChoice; tier: number; shadow: boolean }): Promise<Record<string, DecisionResult> | null> {
-  const order = decisionOrder(app, Math.random, tierModel?.model ?? opts.only ?? opts.pick, !!(tierModel ?? opts.pick));
+  const order = await decisionOrder(app, Math.random, tierModel?.model ?? opts.only ?? opts.pick, !!(tierModel ?? opts.pick));
   if (!order.length) return null;
   const media = Object.fromEntries(Object.entries(opts.media ?? {}).filter(([, v]) => v?.length)) as DecisionMediaInput;
   // Judging without the picture would answer a different question: only the ones that read it are asked.
@@ -192,7 +193,7 @@ async function decideQuestions(app: App, material: Material, questions: Question
       const { answers, by } = await ask(app, s, material, questions, AbortSignal.any([AbortSignal.timeout(each), ...(opts.signal ? [opts.signal] : [])]), media, single, deadline, opts, trial);
       if (counted) outages.delete(app);
       if (!replay && !opts.probe) down.delete(choiceKey(s));
-      if (!replay && keyPaused(app, s.provider, s.model)) clearOutOfQuota(app, `key:${s.provider}`, s.model);
+      if (!replay && await keyPaused(app, s.provider, s.model)) await clearOutOfQuota(app, `key:${s.provider}`, s.model);
       const via = passed.length ? `${by}；${passed.join("、")}没答上，换了一个` : by;
       // 场景门槛只看选中项的概率。把是非题当单选题回答的模型还会给独立的 confidence。
       if (opts.planVotes && opts.scenes) for (const answer of Object.values(answers)) answer.confidence = null;
@@ -208,9 +209,9 @@ async function decideQuestions(app: App, material: Material, questions: Question
       if (e instanceof AiRateLimitWaitExpired) continue;
       last = e;
       if (!replay && !opts.probe && !(e instanceof DecisionRefused)) {
-        const until = pauseAfter(app, s, e);
+        const until = await pauseAfter(app, s, e);
         if (until !== null) down.set(choiceKey(s), until);
-        tellFailure(app, s, e, asked.length > 1);
+        await tellFailure(app, s, e, asked.length > 1);
       }
     }
   }
@@ -233,7 +234,7 @@ const HOUR = 3_600_000;
  * a count, no ping), and not edited more than hourly. A per-minute limit passes by itself; a spent balance or
  * a refused key is said by the key's own notice (ai-relay.ts noteProviderError).
  */
-function tellFailure(app: App, s: Usable, e: unknown, others: boolean) {
+async function tellFailure(app: App, s: Usable, e: unknown, others: boolean) {
   const { status, body } = e as { status?: number; body?: string };
   const p = app.config.ai.providers.find((x) => x.id === s.provider);
   const kind = status && p ? classifyError(p.kind, status, body ?? "").kind : "other";
@@ -247,7 +248,7 @@ function tellFailure(app: App, s: Usable, e: unknown, others: boolean) {
   const meanwhile = others ? "先换下一个决策模型；都答不上时" : "这期间";
   const fallback = app.config.ai.decision.fallback === "general" ? "改用通用模型判断（慢一些，花的是通用模型的额度）" : "按各处设置的兜底处理（不再用模型判断）";
   try {
-    notifyHostRecurring(app, `decision-model:${key}`, {
+    await notifyHostRecurring(app, `decision-model:${key}`, {
       title: `决策模型「${s.detail}」${kind === "daily" ? "今天的额度用完了" : "接连出错"}`,
       body: [`${(e as Error).message.slice(0, 200)}`, `${back ? `${back} 恢复。` : ""}${meanwhile}${fallback}。要换一个或加一个备用，到 设置 → 后端与模型 → 决策。`].join("\n\n"),
       link: "#/settings?tab=agents&section=decision", urgency: "normal",
@@ -257,16 +258,16 @@ function tellFailure(app: App, s: Usable, e: unknown, others: boolean) {
   }
 }
 
-function pauseAfter(app: App, s: Usable, e: unknown) {
+async function pauseAfter(app: App, s: Usable, e: unknown) {
   const now = Date.now();
   const { status, body, minuteRetriesExhausted } = e as { status?: number; body?: string; minuteRetriesExhausted?: boolean };
   const p = app.config.ai.providers.find((x) => x.id === s.provider);
   if (!status || !p) return now + COOL_MS;
   const c = classifyError(p.kind, status, body ?? "");
   if (minuteRetriesExhausted) c.message = `${c.message} ${MINUTE_LIMIT_EXHAUSTED}`.trim();
-  noteProviderError(app, p.id, status, p.kind === "ark" ? { ...c, code: /^[A-Za-z0-9_.-]{1,80}$/.test(c.code ?? "") ? c.code : "", message: "方舟决策请求未成功" } : c);
+  await noteProviderError(app, p.id, status, p.kind === "ark" ? { ...c, code: /^[A-Za-z0-9_.-]{1,80}$/.test(c.code ?? "") ? c.code : "", message: "方舟决策请求未成功" } : c);
   if (c.kind === "daily" || c.kind === "quota" || c.kind === "auth") {
-    markKeyPaused(app, s.provider, s.model, c.kind);
+    await markKeyPaused(app, s.provider, s.model, c.kind);
     return null;
   }
   return pauseFor(c.kind, now, (at) => resumeAt(app, "daily", at).getTime()) ?? now + COOL_MS;
@@ -277,7 +278,7 @@ async function ask(app: App, s: Usable, material: Material, questions: Questions
   if (s.provider === "startlux") return startlux({ ...request, provider: s.provider, model: s.model }, material, questions, signal, single);
   const p = app.config.ai.providers.find((x) => x.id === s.provider)!;
   const key = keyOf(p.id, app.home);
-  const by = `${p.name || p.id} · ${modelLabel(s.model)}`;
+  const by = `${p.name || p.id} · ${await modelLabel(s.model)}`;
   const model = p.kind === "cloudflare" ? clefModel(s.model) : s.model;
   const rate = { ...request, provider: p, model };
   if (p.kind === "openai" || p.kind === "openai-compatible") return { answers: await openaiDecide(baseOf(p), key, model, material, questions, signal, single, rate), by };
@@ -433,7 +434,7 @@ export async function judgeYesNo(
     return v ? { ...v, reason: prefix + v.reason, by: "general" as const } : null;
   };
   const replayOf = modelTask(o.task)?.replayOf;
-  if (!o.preferDecision || !decisionReady(app, replayOf ?? o.task)) return viaGeneral();
+  if (!o.preferDecision || !await decisionReady(app, replayOf ?? o.task)) return viaGeneral();
   try {
     // 回放只在内存中收集分级投票，原任务的判断记录保持原样。
     const r = await decide(app, o.material, { type: "yesno", instructions: o.instructions, yes: o.yes, no: o.no },

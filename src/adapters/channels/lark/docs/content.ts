@@ -1,3 +1,4 @@
+import { dbTurn } from "../../../../core/db.ts";
 import type { App } from "../../../../core/app.ts";
 import { larkCli } from "../lark-cli.ts";
 import type { CaptureScope } from "../../../../kernel/identity/capture/rules.ts";
@@ -134,12 +135,12 @@ async function prefetchMedia(ctx: Ctx, text: string) {
   const todo = [...new Map(jobs.filter(([t]) => !ctx.media[t]).map((j) => [j[0], j])).values()];
   let next = 0;
   await Promise.all(
-    Array.from({ length: Math.min(PARALLEL_DOWNLOADS, todo.length) }, async () => {
+    Array.from({ length: Math.min(PARALLEL_DOWNLOADS, todo.length) }, async () => dbTurn(async () => {
       while (next < todo.length) {
         const [token, type] = todo[next++];
         await media(ctx, token, type);
       }
-    }),
+    })),
   );
 }
 

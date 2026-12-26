@@ -1,3 +1,4 @@
+import { seqMap } from "../../../../core/seq.ts";
 import { randomBytes } from "node:crypto";
 import type { App } from "../../../../core/app.ts";
 import type { AgentProfile } from "../../../../core/config.ts";
@@ -16,11 +17,11 @@ import type { InPage } from "./points.ts";
 export const AT_ONCE = 4;
 
 /** One task answered with a JSON object, by an agent with no tools. null: no answer that can be read, or the time was up. */
-export type Ask = <T>(title: string, prompt: () => string) => Promise<T | null>;
+export type Ask = <T>(title: string, prompt: () => string | Promise<string>) => Promise<T | null>;
 
 /** The evaluation's judge asked something else than its usual two questions; the task says what, its instructions leave that to the task's end. */
-export function asker(app: App, profile: AgentProfile, spaceId: string, signal: AbortSignal): Ask {
-  const slots = new EvalSlots(AT_ONCE), { userId } = hostAccount(app);
+export async function asker(app: App, profile: AgentProfile, spaceId: string, signal: AbortSignal): Promise<Ask> {
+  const slots = new EvalSlots(AT_ONCE), { userId } = await hostAccount(app);
   return async <T>(title: string, prompt: () => string) => {
     try {
       const { text } = await slots.run(signal, () => judgeCall(app, { signal, userId }, { kind: "eval-judge", role: "eval-judge", title, spaceId, input: { mode: "wiki" }, profile, prompt: prompt() }));
@@ -43,8 +44,8 @@ export function fence() {
 export const task = (...what: string[]) => ["# 这次做哪一种", "不判评分要点，也不比较两份回答。只做下面这一件：", ...what, "只输出一个 JSON 对象，不要别的文字。"].join("\n\n");
 
 export const modelMarker = (app: App, ask: Ask): Marker => async (q, answer) => {
-  const told = await ask<{ mark?: Mark; why?: string }>(`判考题：${q.question}`, () => {
-    const { note, put } = fence(), quotes = q.cites.map(c => citedText(app, c)).filter(t => t !== null);
+  const told = await ask<{ mark?: Mark; why?: string }>(`判考题：${q.question}`, async () => {
+    const { note, put } = fence(), quotes = (await seqMap(q.cites, c => citedText(app, c))).filter(t => t !== null);
     return [note, put("考题", q.question),
       q.from === "none" ? "" : put("标准答案", q.answer), quotes.length ? put("标准答案依据的原文", quotes.join("\n……\n")) : "",
       put("要判的回答", answer),

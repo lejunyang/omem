@@ -26,16 +26,16 @@ function adapt(row: SpecProposalRow): Proposal {
   };
 }
 
-function readRow(app: App, id: string, caller: ProposalCaller) {
-  const row = one<SpecProposalRow>(app.db, "select * from uidesign_spec_proposals where id=?", id);
+async function readRow(app: App, id: string, caller: ProposalCaller) {
+  const row = await one<SpecProposalRow>(app.db, "select * from uidesign_spec_proposals where id=?", id);
   if (!row) throw new HttpError(404, "提议不存在");
-  authorizeSpecProposal(app, { spec: row.spec, space: row.space_id }, caller.userId);
+  await authorizeSpecProposal(app, { spec: row.spec, space: row.space_id }, caller.userId);
   return row;
 }
 
 async function list(app: App, query: ProposalQuery, caller: ProposalCaller) {
   if (query.kind !== undefined && query.kind !== kindId) return { entries: [], next: null };
-  const spaces = accessibleSpaces(app, caller.userId), specs = visibleSpecs(app, caller.userId);
+  const spaces = await accessibleSpaces(app, caller.userId), specs = await visibleSpecs(app, caller.userId);
   const where: string[] = [], params: SqlParams = [];
   if (spaces) {
     if (!spaces.length) return { entries: [], next: null };
@@ -52,15 +52,15 @@ async function list(app: App, query: ProposalQuery, caller: ProposalCaller) {
     where.push("(created_at < ? or (created_at = ? and (? < ? or (? = ? and id > ?))))");
     params.push(cursor.createdAt, cursor.createdAt, cursor.kind, kindId, cursor.kind, kindId, cursor.id);
   }
-  const rows = all<SpecProposalRow>(app.db, `select * from uidesign_spec_proposals ${where.length ? `where ${where.join(" and ")}` : ""}
+  const rows = await all<SpecProposalRow>(app.db, `select * from uidesign_spec_proposals ${where.length ? `where ${where.join(" and ")}` : ""}
     order by created_at desc,id limit ?`, ...params, query.limit + 1);
   const entries = rows.map(adapt).sort(compareProposals);
   return { entries: entries.slice(0, query.limit), next: entries.length > query.limit ? encodeProposalCursor(entries[query.limit - 1]) : null };
 }
 
 async function validate(app: App, proposal: Proposal, caller: ProposalCaller) {
-  const row = readRow(app, proposal.ref.id, caller);
-  authorizeSpecProposal(app, { spec: row.spec, space: row.space_id }, caller.userId, true);
+  const row = await readRow(app, proposal.ref.id, caller);
+  await authorizeSpecProposal(app, { spec: row.spec, space: row.space_id }, caller.userId, true);
   if (adapt(row).version !== proposal.version) throw new ProposalConflictError(proposal.ref);
   if (row.status !== "pending") throw new HttpError(409, "提议已处理");
 }
@@ -69,14 +69,14 @@ async function validate(app: App, proposal: Proposal, caller: ProposalCaller) {
 export const uiDesignSpecProposalKind: ProposalKind = {
   id: kindId, label: "设计规范改动", list,
   async read(app, id, caller) {
-    const row = readRow(app, id, caller), proposal = adapt(row);
+    const row = await readRow(app, id, caller), proposal = adapt(row);
     return { proposal, diff: await this.preview(app, proposal),
-      actions: row.status === "pending" && can(app, caller.userId, "uidesign.spec.edit") ? ["adopt", "reject"] : [],
+      actions: row.status === "pending" && await can(app, caller.userId, "uidesign.spec.edit") ? ["adopt", "reject"] : [],
       originView: specProposalFromRow(row) };
   },
   decision: () => null, validate,
   async preview(app, proposal) {
-    const row = one<SpecProposalRow>(app.db, "select * from uidesign_spec_proposals where id=?", proposal.ref.id);
+    const row = await one<SpecProposalRow>(app.db, "select * from uidesign_spec_proposals where id=?", proposal.ref.id);
     if (!row) throw new HttpError(404, "提议不存在");
     // The original table has no file snapshot. Replaying an accepted append would show a second copy.
     if (row.status !== "pending") return [];
@@ -85,13 +85,13 @@ export const uiDesignSpecProposalKind: ProposalKind = {
   },
   async adopt(app, proposal, caller) {
     await validate(app, proposal, caller);
-    decideSpecProposal(app, proposal.ref.id, caller.userId, true);
-    return adapt(readRow(app, proposal.ref.id, caller));
+    await decideSpecProposal(app, proposal.ref.id, caller.userId, true);
+    return adapt(await readRow(app, proposal.ref.id, caller));
   },
   async reject(app, proposal, caller, note) {
     await validate(app, proposal, caller);
-    decideSpecProposal(app, proposal.ref.id, caller.userId, false, note);
-    return adapt(readRow(app, proposal.ref.id, caller));
+    await decideSpecProposal(app, proposal.ref.id, caller.userId, false, note);
+    return adapt(await readRow(app, proposal.ref.id, caller));
   },
   summary: proposal => ({ text: proposal.title,
     link: `#/uidesign/specs/${encodeURIComponent((proposal.change as Change).spec)}` }),

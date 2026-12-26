@@ -6,7 +6,7 @@ import { judged, outputNow, tryHeadline, withOutput } from "../../../../web/src/
 import { testApp } from "../../../helpers.ts";
 
 let app: App;
-beforeEach(() => { app = testApp(); });
+beforeEach(async () => { app = await testApp(); });
 afterEach(() => app.db.close());
 
 it("从正文里取出改写前后：带问题的、不带的、写成几行的都认，没配成一对的不算", () => {

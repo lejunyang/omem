@@ -1,3 +1,4 @@
+import { seqSome } from "../../core/seq.ts";
 import { intakeEnabled, requireIntake } from "./enabled.ts";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
@@ -59,18 +60,18 @@ export const problemSchema = z.object({
   recheck_after: z.string().trim().optional(),
 });
 
-export function getProblem(app: App, id: string): Problem | null {
-  const r = one<Row>(app.db, "select * from listen_problems where id = ?", id);
+export async function getProblem(app: App, id: string): Promise<Problem | null> {
+  const r = await one<Row>(app.db, "select * from listen_problems where id = ?", id);
   return r ? toProblem(r) : null;
 }
 
 /** A context's problems in these groups (all its groups when none given), the open ones first, then the latest. */
-export function problemsOf(app: App, contextId: string, opts: { chats?: string[]; open?: boolean; limit?: number } = {}): Problem[] {
+export async function problemsOf(app: App, contextId: string, opts: { chats?: string[]; open?: boolean; limit?: number } = {}): Promise<Problem[]> {
   const chats = opts.chats?.length ? opts.chats : null;
-  return all<Row>(app.db,
+  return (await all<Row>(app.db,
     `select * from listen_problems where context_id = ? ${chats ? `and chat_id in (${chats.map(() => "?").join(",")})` : ""} ${opts.open ? "and state != 'closed'" : ""}
       order by state = 'closed', updated_at desc limit ?`,
-    contextId, ...(chats ?? []), opts.limit ?? 20).map(toProblem);
+    contextId, ...(chats ?? []), opts.limit ?? 20)).map(toProblem);
 }
 
 /** One problem as the handler and the screening read it. */
@@ -87,26 +88,26 @@ export function problemLine(app: App, p: Problem, withChat = false) {
 }
 
 /** A 关注's problems in these groups: the open ones, and the ones closed in the last two days (so a question already answered is not looked into again). */
-export function problemsText(app: App, contextId: string, chats: string[], anchor?: string) {
+export async function problemsText(app: App, contextId: string, chats: string[], anchor?: string) {
   const recent = Date.now() - 2 * 86400_000;
-  const list = problemsOf(app, contextId, { chats, limit: 12 }).filter((p) => p.state !== "closed" || Date.parse(p.updatedAt) > recent);
-  if (anchor && list.length) recordWatchMaterial(app, anchor, list.reduce<Origins>((spaces, p) => mergeOrigins(spaces, p.sourceSpaces), []));
+  const list = (await problemsOf(app, contextId, { chats, limit: 12 })).filter((p) => p.state !== "closed" || Date.parse(p.updatedAt) > recent);
+  if (anchor && list.length) await recordWatchMaterial(app, anchor, list.reduce<Origins>((spaces, p) => mergeOrigins(spaces, p.sourceSpaces), []));
   return list.length ? list.map((p) => problemLine(app, p, true)).join("\n") : "";
 }
 
 /** What a run may track: a 关注's handling turn (its groups), or a 有人找你 handling (its chat and topic). */
-function scopeOf(app: App, runId: string): { context: ListenContext; chats: string[]; chatId?: string; topicId?: string } {
-  const r = getRun(app, runId);
+async function scopeOf(app: App, runId: string): Promise<{ context: ListenContext; chats: string[]; chatId?: string; topicId?: string }> {
+  const r = await getRun(app, runId);
   const m = r.input.mention as { chatId: string; topicId?: string | null } | undefined;
   if (m) {
-    const { userId } = requireHostRun(app, runId);
-    const context = defaultContext(app);
+    const { userId } = await requireHostRun(app, runId);
+    const context = await defaultContext(app);
     if (context.userId !== userId) throw new HttpError(403, "运行与收件人不一致");
     return { context, chats: [m.chatId], chatId: m.chatId, topicId: m.topicId ?? "" };
   }
-  const c = contextOfConversation(app, (r.input.conversationId as string | undefined) ?? r.lane);
+  const c = await contextOfConversation(app, (r.input.conversationId as string | undefined) ?? r.lane);
   if (c && c.kind !== "default") {
-    if (c.userId !== runUser(app, runId) || (!ownWatchRun(app, c.userId, runId) && c.userId !== hostAccount(app).userId))
+    if (c.userId !== await runUser(app, runId) || (!await ownWatchRun(app, c.userId, runId) && c.userId !== (await hostAccount(app)).userId))
       throw new HttpError(403, "运行与关注的创建者不一致，或已无权处理");
     return { context: c, chats: c.chats };
   }
@@ -127,7 +128,7 @@ export async function trackProblem(app: App, runId: string | null | undefined, i
   requireIntake();
   if (!runId) throw new HttpError(403, "只有关注的处理和“有人找你”的处理能记在跟的问题");
   const a = problemSchema.parse(input);
-  const s = scopeOf(app, runId);
+  const s = await scopeOf(app, runId);
   const chatId = a.chat_id ?? s.chatId ?? (s.chats.length === 1 ? s.chats[0] : undefined);
   if (!chatId) throw new HttpError(400, "这个关注有几个群：chat_id 写问题在哪个群");
   if (!s.chats.includes(chatId)) throw new HttpError(400, `chat_id 不是这次处理的群：${chatId}`);
@@ -135,10 +136,10 @@ export async function trackProblem(app: App, runId: string | null | undefined, i
   // Collect the actual input spaces even when embeddings are off or a different plugin is selected.
   const origins = s.context.kind === "default" ? null : (await readWatchOrigins(app, runId)) ?? null;
   if (s.context.kind !== "default") {
-    const current = scopeOf(app, runId);
+    const current = await scopeOf(app, runId);
     if (current.context.id !== s.context.id || !current.chats.includes(chatId)) throw new HttpError(403, "关注的范围已变化");
   }
-  const prev = one<Row>(app.db, "select * from listen_problems where context_id = ? and chat_id = ? and topic_id = ? order by state = 'closed', updated_at desc limit 1", s.context.id, chatId, topicId);
+  const prev = await one<Row>(app.db, "select * from listen_problems where context_id = ? and chat_id = ? and topic_id = ? order by state = 'closed', updated_at desc limit 1", s.context.id, chatId, topicId);
   if (a.state === "waiting" && !a.awaiting) throw new HttpError(400, "waiting 要写 awaiting：在等谁、等什么");
   if (a.state === "closed" && !a.conclusion) throw new HttpError(400, "closed 要写 conclusion：结论是什么、依据在哪（问题不用管了也写一句为什么）");
   // A closed problem there and a different one now: a new problem in the same place (the closed one stays, listen-coach learns from it).
@@ -151,12 +152,12 @@ export async function trackProblem(app: App, runId: string | null | undefined, i
   const spaces = fresh ? origins : mergeOrigins(json<Origins>(prev!.source_spaces, null), origins);
   const fields = [a.title, a.state, a.known ?? (fresh ? "" : prev!.known), a.state === "closed" ? "" : a.awaiting ?? "", doneWhen, a.conclusion ?? (fresh ? "" : prev!.conclusion), recheckAt, runId, spaces && JSON.stringify(spaces)] as const;
   if (fresh) {
-    run(app.db,
+    await run(app.db,
       `insert into listen_problems(id,context_id,chat_id,topic_id,title,state,known,awaiting,done_when,conclusion,recheck_at,run_id,source_spaces,rounds,created_at,updated_at,closed_at)
          values(?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,?)`,
       problemId, s.context.id, chatId, topicId, ...fields, at, at, a.state === "closed" ? at : null);
   } else {
-    run(app.db,
+    await run(app.db,
       `update listen_problems set title=?, state=?, known=?, awaiting=?, done_when=?, conclusion=?, recheck_at=?, run_id=?, source_spaces=?, rounds=?, updated_at=?, closed_at=? where id = ?`,
       ...fields, prev!.rounds + (prev!.run_id === runId ? 0 : 1), at, a.state === "closed" ? at : null, prev!.id);
   }
@@ -164,7 +165,7 @@ export async function trackProblem(app: App, runId: string | null | undefined, i
   const concluded = a.state === "closed" && (fresh || prev!.state !== "closed");
   if (concluded && s.context.kind === "item" && s.context.itemId) {
     try {
-      addChange(app, {
+      await addChange(app, {
         itemId: s.context.itemId, origin: "problem", runId, source: `problem:${problemId}`, type: fresh || prev!.state === "open" ? "info" : "resolved",
         summary: `「${truncate(a.title, 60)}」有了结论：${truncate(a.conclusion ?? "", 120)}`, detail: [a.known ? `已查清：${a.known}` : "", a.conclusion ? `结论：${a.conclusion}` : ""].filter(Boolean).join("\n") || null,
       });
@@ -179,8 +180,8 @@ export async function trackProblem(app: App, runId: string | null | undefined, i
 }
 
 /** The owner decided not to send the reply a 有人找你 problem hung on: it is not followed any more. */
-export function dropProblemOf(app: App, runId: string, why: string) {
-  run(app.db, "update listen_problems set state='closed', conclusion=?, recheck_at=null, closed_at=?, updated_at=? where run_id = ? and context_id = ? and state != 'closed'",
+export async function dropProblemOf(app: App, runId: string, why: string) {
+  await run(app.db, "update listen_problems set state='closed', conclusion=?, recheck_at=null, closed_at=?, updated_at=? where run_id = ? and context_id = ? and state != 'closed'",
     why, now(), now(), runId, DEFAULT_CONTEXT_ID);
 }
 
@@ -189,25 +190,25 @@ const msOf = (t: string | undefined) => !t ? Date.now() : /^\d+$/.test(t) ? (Num
 
 /** Only the default inbox uses problem-follow. Member watches go through their own conversation
  * in problemsDue, with the member's current permissions and quota. */
-function problemAccount(app: App, p: Problem) {
+async function problemAccount(app: App, p: Problem) {
   if (p.contextId !== DEFAULT_CONTEXT_ID || !p.runId) return null;
-  const c = getContext(app, p.contextId);
+  const c = await getContext(app, p.contextId);
   if (!c || c.kind !== "default" || c.status !== "active") return null;
-  const host = hostAccount(app);
+  const host = await hostAccount(app);
   if (c.userId !== host.userId) return null;
-  const source = one<{ space_id: string | null }>(app.db, "select space_id from runs where id=?", p.runId);
-  if (!source || runUser(app, p.runId) !== c.userId) return null;
+  const source = await one<{ space_id: string | null }>(app.db, "select space_id from runs where id=?", p.runId);
+  if (!source || await runUser(app, p.runId) !== c.userId) return null;
   const spaceId = source.space_id ?? host.spaceId;
-  if (!runReadScope(app, p.runId, [spaceId]).length) return null;
+  if (!(await runReadScope(app, p.runId, [spaceId])).length) return null;
   return { userId: c.userId, spaceId };
 }
 
-function queueProblem(app: App, p: Problem, recheck: boolean) {
-  const account = problemAccount(app, p);
+async function queueProblem(app: App, p: Problem, recheck: boolean) {
+  const account = await problemAccount(app, p);
   if (!account) return null;
   const { userId, spaceId } = account;
   const lane = `problem:${p.id}`;
-  if (!recheck && runsInLane(app, lane).some(r => r.kind === "problem-follow" && runUser(app, r.id) === userId && (!r.spaceId || r.spaceId === spaceId))) return null;
+  if (!recheck && await seqSome(await runsInLane(app, lane), async r => r.kind === "problem-follow" && await runUser(app, r.id) === userId && (!r.spaceId || r.spaceId === spaceId))) return null;
   return createRun(app, {
     kind: "problem-follow", userId, spaceId, lane,
     notBefore: recheck ? null : new Date(Date.now() + FOLLOW_BATCH_MS).toISOString(),
@@ -220,22 +221,22 @@ function queueProblem(app: App, p: Problem, recheck: boolean) {
  * New messages of a group where a 有人找你 problem is open: its follow-up is queued, once per problem, a
  * while later (more may come). Our own posts do not count. Returns how many follow-ups were queued.
  */
-export function followProblemMessages(app: App, chatId: string, messages: ChatMessage[], who: { botOpenId?: string | null }) {
+export async function followProblemMessages(app: App, chatId: string, messages: ChatMessage[], who: { botOpenId?: string | null }) {
   if (!intakeEnabled()) return 0;
   const channel = channelOf(app, "lark");
-  const open = all<Row>(app.db, "select * from listen_problems where chat_id = ? and context_id = ? and state != 'closed'", chatId, DEFAULT_CONTEXT_ID).map(toProblem);
+  const open = (await all<Row>(app.db, "select * from listen_problems where chat_id = ? and context_id = ? and state != 'closed'", chatId, DEFAULT_CONTEXT_ID)).map(toProblem);
   let n = 0;
   for (const p of open) {
     const hit = messages.some((m) => (!p.topicId || m.topicId === p.topicId) && msOf(m.time) > sinceMs(p) && !(m.senderId && (m.senderId === who.botOpenId || channel?.isOwnApp?.(m.senderId))));
     if (!hit) continue;
-    if (queueProblem(app, p, false)) n++;
+    if (await queueProblem(app, p, false)) n++;
   }
   return n;
 }
 
 type NewLine = { message_id: string; sender_name: string; sender_kind: string; content: string; create_ms: number };
 /** People's messages there since the problem was last looked at, the ones 有人找你 already took left out. */
-export function newLines(app: App, p: Problem): NewLine[] {
+export async function newLines(app: App, p: Problem): Promise<NewLine[]> {
   return all<NewLine>(app.db,
     `select m.message_id, m.sender_name, m.sender_kind, m.content, m.create_ms from lark_messages m
       where m.chat_id = ? and m.create_ms > ? and m.sender_kind in ('user','owner') ${p.topicId ? "and m.thread_id = ?" : ""}
@@ -251,7 +252,7 @@ export function newLines(app: App, p: Problem): NewLine[] {
  */
 export async function worthLooking(app: App, p: Problem, lines: string, opts: { userId: string; signal?: AbortSignal; ref?: string }): Promise<{ look: boolean; why: string }> {
   const { decisionReady } = await import("../../kernel/asks/decision.ts");
-  if (!decisionReady(app, "watch")) return { look: true, why: "没有决策模型，直接看" };
+  if (!await decisionReady(app, "watch")) return { look: true, why: "没有决策模型，直接看" };
   const { decideScene, describeScene } = await import("../../kernel/asks/decision-log.ts");
   try {
     const r = await decideScene(app, "watch", {
@@ -272,34 +273,34 @@ export async function worthLooking(app: App, p: Problem, lines: string, opts: { 
 
 export async function runProblemFollow(ctx: RunContext) {
   const { app } = ctx;
-  const p = getProblem(app, String(ctx.run.input.problemId));
+  const p = await getProblem(app, String(ctx.run.input.problemId));
   if (!p || p.state === "closed") return { quiet: true, summary: "问题已经结了" };
-  const { userId, runSpace } = requireHostRun(app, ctx.run.id);
-  const account = problemAccount(app, p);
+  const { userId, runSpace } = await requireHostRun(app, ctx.run.id);
+  const account = await problemAccount(app, p);
   if (!account || userId !== account.userId || (runSpace && runSpace !== account.spaceId))
     return { quiet: true, summary: "问题的处理人或空间已变化" };
   // A reply may have closed or reassigned the problem during screening.
-  const stillCurrent = () => {
-    const current = getProblem(app, p.id);
+  const stillCurrent = async () => {
+    const current = await getProblem(app, p.id);
     if (!current || current.state === "closed" || current.runId !== p.runId || current.rounds !== p.rounds || current.updatedAt !== p.updatedAt) return false;
-    const source = problemAccount(app, current);
+    const source = await problemAccount(app, current);
     return source?.spaceId === account.spaceId && source.userId === account.userId;
   };
-  const rows = newLines(app, p);
+  const rows = await newLines(app, p);
   if (!rows.length && !ctx.run.input.recheck) return { quiet: true, summary: "没有新消息（找本人的已由“有人找你”处理）" };
   const lines = rows.map((r) => `${r.sender_name || "?"}${r.sender_kind === "owner" ? "（本人）" : ""}：${r.content.replace(/\s+/g, " ").slice(0, 600)}`).join("\n");
   if (rows.length && !ctx.run.input.recheck) {
     const w = await worthLooking(app, p, lines, { userId: account.userId, signal: ctx.signal, ref: ctx.run.id });
     ctx.event("status", { text: `预筛：${w.look ? "要看" : "不用看"}${w.why ? `（${w.why}）` : ""}` });
     if (!w.look) {
-      if (!stillCurrent()) return { quiet: true, summary: "问题已更新" };
-      run(app.db, "update listen_problems set seen_ms = ? where id = ?", rows.at(-1)!.create_ms, p.id);
+      if (!await stillCurrent()) return { quiet: true, summary: "问题已更新" };
+      await run(app.db, "update listen_problems set seen_ms = ? where id = ?", rows.at(-1)!.create_ms, p.id);
       return { quiet: true, summary: `新消息没有给这个问题带来要做的：${w.why || "预筛判断不用看"}` };
     }
   }
   const { continueProblem } = await import("../mentions/mentions.ts");
-  if (!stillCurrent()) return { quiet: true, summary: "问题已更新" };
-  const r = continueProblem(app, p, rows.map((x) => x.message_id), ctx.run, ctx.run.input.recheck ? "到了定的回查时间" : "有新消息");
+  if (!await stillCurrent()) return { quiet: true, summary: "问题已更新" };
+  const r = await continueProblem(app, p, rows.map((x) => x.message_id), ctx.run, ctx.run.input.recheck ? "到了定的回查时间" : "有新消息");
   return r ? { summary: "交回给接着处理的那次运行（在下面的“后续任务”里）", handleRun: r.id } : { quiet: true, summary: "没能接着处理：原来的处理找不到了" };
 }
 
@@ -308,22 +309,22 @@ export async function runProblemFollow(ctx: RunContext) {
  * as a note for the handler; a 有人找你 one comes back to its handling. Each recheck once.
  */
 export async function problemsDue(app: App, at = now()) {
-  const due = all<Row>(app.db, "select * from listen_problems where recheck_at is not null and recheck_at <= ? and state != 'closed' limit 20", at).map(toProblem);
+  const due = (await all<Row>(app.db, "select * from listen_problems where recheck_at is not null and recheck_at <= ? and state != 'closed' limit 20", at)).map(toProblem);
   for (const p of due) {
-    run(app.db, "update listen_problems set recheck_at = null where id = ?", p.id);
-    const c = getContext(app, p.contextId);
+    await run(app.db, "update listen_problems set recheck_at = null where id = ?", p.id);
+    const c = await getContext(app, p.contextId);
     if (!c || c.status !== "active") continue;
     if (c.kind === "default") {
-      queueProblem(app, p, true);
+      await queueProblem(app, p, true);
       continue;
     }
     if (!c.conversationId) continue;
     const { receive } = await import("../../kernel/agent/session/inbox.ts");
     // The 关注's person looks again: a member's own 关注 runs as him, within what he may run now (listen-member.ts).
     const { listenRunInput, memberRunBlock, noteSkip } = await import("./listen-member.ts");
-    const block = memberRunBlock(app, c, { joining: false });
+    const block = await memberRunBlock(app, c, { joining: false });
     if (block) {
-      noteSkip(app, c.userId, `关注「${c.name}」的回查：${block}`);
+      await noteSkip(app, c.userId, `关注「${c.name}」的回查：${block}`);
       continue;
     }
     await receive(app, {

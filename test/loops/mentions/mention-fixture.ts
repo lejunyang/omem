@@ -50,12 +50,12 @@ export async function mentionFixture() {
       sessions: { mergeMs: 0 },
     }),
   );
-  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
-  afterAll(() => {
+  const { app, server } = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
+  afterAll(async () => {
     setLarkCliForTests(null);
     setLarkClient(null);
     setDecisionFetchForTests(null);
-    releaseAll();
+    await releaseAll();
     server.close();
   });
 
@@ -135,33 +135,33 @@ export async function mentionFixture() {
   });
   const store = (messages: LarkMessage[], chatId = "oc_team") => persistChatMessages(app, { chatId, spaceId: "personal", name: chatId === "oc_team" ? "项目 A 讨论群" : "小王", messages, owner: "ou_owner" });
   const group = { id: "oc_team", name: "项目 A 讨论群", kind: "group" as const };
-  const handlingOf = (mentionRun: string) => getRun(app, String(getRun(app, mentionRun).output.handleRun));
-  const notBefore = (id: string) => Date.parse(one<{ not_before: string }>(app.db, "select not_before from runs where id = ?", id)!.not_before);
-  const waitingOn = (id: string, kind: string, minutes: number) => vi.waitFor(() => {
-    const r = getRun(app, id);
+  const handlingOf = async (mentionRun: string) => getRun(app, String((await getRun(app, mentionRun)).output.handleRun));
+  const notBefore = async (id: string) => Date.parse((await one<{ not_before: string }>(app.db, "select not_before from runs where id = ?", id))!.not_before);
+  const waitingOn = (id: string, kind: string, minutes: number) => vi.waitFor(async () => {
+    const r = await getRun(app, id);
     expect(r.status).toBe("queued");
     expect(r.input.wait).toMatchObject({ kind });
-    expect(notBefore(id)).toBe(Number(r.input.waitStartedAt) + minutes * 60_000);
+    expect(await notBefore(id)).toBe(Number(r.input.waitStartedAt) + minutes * 60_000);
     return notBefore(id);
   }, { timeout: 5000 });
-  const mentionIdsFor = (messageId: string) => all<{ id: string }>(app.db, `select runs.id from runs, json_each(runs.input, '$.messageIds') m
-    where kind = 'mention' and m.value = ?`, messageId).map((row) => row.id);
+  const mentionIdsFor = async (messageId: string) => (await all<{ id: string }>(app.db, `select runs.id from runs, json_each(runs.input, '$.messageIds') m
+    where kind = 'mention' and m.value = ?`, messageId)).map((row) => row.id);
   const futureIngest = (source: string) => createRun(app, { userId: "owner", kind: "ingest", title: "整理新材料", notBefore: new Date(Date.now() + 10 * 86400_000).toISOString(), input: { sourceIds: [source] } });
   const notifiedBy = (runId: string) => one<{ title: string; body: string; context: string }>(app.db, "select title, body, context from notifications where json_extract(context, '$.runId') = ?", runId);
   /** A short reminder held until the owner has had time to answer (mentions.ts holdReminder): its time comes now; the run as it ended. */
   const nudgeOf = async (mentionRun: string) => {
-    const id = String(getRun(app, mentionRun).output.nudgeRun);
-    updateQueuedRun(app, id, { notBefore: new Date().toISOString() });
+    const id = String((await getRun(app, mentionRun)).output.nudgeRun);
+    await updateQueuedRun(app, id, { notBefore: new Date().toISOString() });
     return waitForRun(app, id);
   };
   /** What the held short reminder of a triage told the owner when its time came. */
   const reminded = async (mentionRun: string) => notifiedBy((await nudgeOf(mentionRun)).id);
   /** A handling that never starts, to try replies on. */
-  const handling = (over: Partial<MentionInfo> = {}) => {
+  const handling = async (over: Partial<MentionInfo> = {}) => {
     const m = msg("@勒 这周能上线吗？", over.chatKind === "p2p" ? { chat_id: over.chatId, mentions: [] } : {});
-    store([m], over.chatId ?? "oc_team");
+    await store([m], over.chatId ?? "oc_team");
     const mention: MentionInfo = { from: "r_x", chatId: "oc_team", chatName: "项目 A 讨论群", chatKind: "group", topicId: null, messageIds: [m.message_id], lastMessageId: m.message_id, senderId: "ou_wang", senderName: "小王", refs: [], reply: "auto", urgency: "normal", what: "问上线时间", ...over };
-    return createRun(app, { userId: "owner", kind: "agent", title: "试回复", notBefore: new Date(Date.now() + 10 * 86400_000).toISOString(), input: { spec: "assistant", task: "", mention } }).id;
+    return (await createRun(app, { userId: "owner", kind: "agent", title: "试回复", notBefore: new Date(Date.now() + 10 * 86400_000).toISOString(), input: { spec: "assistant", task: "", mention } })).id;
   };
 
   const ruleEvent = (m: LarkMessage): RuleEvent => ({

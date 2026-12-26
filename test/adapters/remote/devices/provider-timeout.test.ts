@@ -7,7 +7,7 @@ import { forgetPlugin, loadPlugins, trustPlugin } from "../../../../src/kernel/m
 import { testApp } from "../../../helpers.ts";
 
 it("returns only a newly acquired device when an isolated provider reports success after timeout", async () => {
-  const app = testApp();
+  const app = await testApp();
   const root = join(app.home, "plugins");
   const dir = join(root, "latepool");
   mkdirSync(dir, { recursive: true });
@@ -45,7 +45,7 @@ it("returns only a newly acquired device when an isolated provider reports succe
       } finally { clock.mockRestore(); }
     }
     await expect.poll(() => checked.length, { timeout: 5_000 }).toBe(3);
-    await expect.poll(() => auditLog(app).filter(e => e.action === "remote.device.release"), { timeout: 5_000 }).toMatchObject([
+    await expect.poll(async () => (await auditLog(app)).filter(e => e.action === "remote.device.release"), { timeout: 5_000 }).toMatchObject([
       { target: "latepool:pool", detail: { key: "new", ok: true } },
     ]);
     const providers = await listDeviceProviders(app, "owner");

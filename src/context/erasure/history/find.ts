@@ -1,3 +1,4 @@
+import { seqMap, seqSome } from "../../../core/seq.ts";
 import { relative, sep } from "node:path";
 import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
@@ -49,17 +50,17 @@ const pathOf = (app: App, id: string) => { const { spaceId, slug } = split(id); 
 export const pageName = (path: string) => path.replace(/^([^/]+)\/wiki\/(.+)\.md$/, "$1/$2");
 const spaceOf = (path: string) => path.slice(0, Math.max(0, path.indexOf("/")));
 
-export function wipedDeletions(app: App): Deletion[] {
-  return all<Row>(app.db, "select * from erasures where status = 'erased' order by erased_at, id").map((e) => {
-    const items = itemsOf(app, e.id), targets: Deletion["targets"] = new Map();
+export async function wipedDeletions(app: App): Promise<Deletion[]> {
+  return seqMap(await all<Row>(app.db, "select * from erasures where status = 'erased' order by erased_at, id"), async (e) => {
+    const items = await itemsOf(app, e.id), targets: Deletion["targets"] = new Map();
     for (const i of items) if (i.kind === "source" && i.class === "target") {
       targets.set(i.ref, detailOf(i).lines ?? null);
-      for (const a of all<{ alias_id: string }>(app.db, "select alias_id from source_aliases where source_id = ?", i.ref)) targets.set(a.alias_id, null);
+      for (const a of await all<{ alias_id: string }>(app.db, "select alias_id from source_aliases where source_id = ?", i.ref)) targets.set(a.alias_id, null);
     }
     const pages = items.filter((i) => i.kind === "page" && !["left", "restored"].includes(i.state))
       .map((i) => ({ path: pathOf(app, i.ref), spaceId: i.space_id!, only: i.class === "only", hiddenAt: Date.parse(e.hidden_at), until: Date.parse(i.updated_at) }));
     const spaces = new Set([personalSpaceId(e.user_id), ...items.flatMap((i) => (i.space_id && (i.kind === "page" || i.kind === "source" && i.class === "target") ? [i.space_id] : []))]);
-    return { id: e.id, userId: e.user_id, erasedAt: e.erased_at!, spaces, targets, pages, prints: printsOf(app, e.id).all };
+    return { id: e.id, userId: e.user_id, erasedAt: e.erased_at!, spaces, targets, pages, prints: (await printsOf(app, e.id)).all };
   });
 }
 
@@ -100,18 +101,18 @@ function takenOut(h: History, versions: (string | null)[], { by, past }: Covered
 
 const overlaps = (lines: [number, number][] | null, from: number | null, to: number | null) => !lines || from === null || lines.some(([a, b]) => a <= (to ?? from) && b >= from);
 /** Whether a text, in a file no deletion went over, says something that was deleted and that nothing it cites says. */
-function says(app: App, d: Deletion, spaceId: string, raw: string, cited: ReadonlySet<string>, known: boolean): boolean {
+async function says(app: App, d: Deletion, spaceId: string, raw: string, cited: ReadonlySet<string>, known: boolean): Promise<boolean> {
   const cites = [...cited].some((id) => d.targets.has(id)), words = known && d.prints.find(raw, false).length > 0;
-  return (cites || words) && parts(raw).some((p) => cites && extractCites(p).some((c) => d.targets.has(c.ref) && overlaps(d.targets.get(c.ref)!, c.lineStart, c.lineEnd))
-    || words && d.prints.find(p, false).length > 0 && repeats(app, d.prints, spaceId, p, refsOf(p)));
+  return (cites || words) && await seqSome(parts(raw), async (p) => cites && extractCites(p).some((c) => d.targets.has(c.ref) && overlaps(d.targets.get(c.ref)!, c.lineStart, c.lineEnd))
+    || words && d.prints.find(p, false).length > 0 && await repeats(app, d.prints, spaceId, p, refsOf(p)));
 }
 
 /** `known`: what another device made of commits both have (others.ts). `prints`: found out before, on the history as it was (anew.ts). */
-export function findErased(app: App, dir: string, opts: { known?: Map<string, string>; prints?: Map<string, Passages> } = {}): Plan {
-  const h = readHistory(dir), deletions = wipedDeletions(app), tip = h.at.get(h.head)!;
-  const personal = new Set(all<{ id: string }>(app.db, "select id from spaces where kind = 'personal'").map((s) => s.id));
+export async function findErased(app: App, dir: string, opts: { known?: Map<string, string>; prints?: Map<string, Passages> } = {}): Promise<Plan> {
+  const h = await readHistory(dir), deletions = await wipedDeletions(app), tip = h.at.get(h.head)!;
+  const personal = new Set((await all<{ id: string }>(app.db, "select id from spaces where kind = 'personal'")).map((s) => s.id));
   const texts = new Map<string, string>(), blobs = (paths: Iterable<string>) => { const on = new Set(paths), out = new Set<string>(); for (const c of h.commits) for (const [p, b] of c.changes) if (b && on.has(p)) out.add(b); return [...out]; };
-  readObjects(dir, blobs(deletions.flatMap((d) => d.pages.map((p) => p.path))), (id, _, body) => texts.set(id, body.toString("utf8")));
+  await readObjects(dir, blobs(deletions.flatMap((d) => d.pages.map((p) => p.path))), (id, _, body) => texts.set(id, body.toString("utf8")));
 
   const plan: Plan = { history: h, deletions, found: [], left: [], drop: new Map(), messages: new Map(), known: opts.known ?? new Map(), touched: new Set(), elsewhere: new Set() };
   const rows = new Map<string, { d: Deletion; path: string; versions: (string | null)[]; at: Set<number> }>();
@@ -141,11 +142,11 @@ export function findErased(app: App, dir: string, opts: { known?: Map<string, st
   // The same words anywhere else in the spaces: a page's former path, a copy a merge put aside, a page that cited it once.
   const spaces = new Set(deletions.flatMap((d) => [...d.spaces])), any = Passages.join(deletions.map((d) => d.prints)), where = new Map<string, Set<string>>(), hits = new Map<string, Map<Deletion, Set<string>>>();
   for (const c of h.commits) for (const [p, b] of c.changes) if (b && spaces.has(spaceOf(p))) (where.get(b) ?? where.set(b, new Set()).get(b)!).add(p);
-  if (deletions.length) readObjects(dir, [...where.keys()], (id, type, body) => {
+  if (deletions.length) await readObjects(dir, [...where.keys()], async (id, type, body) => {
     if (type !== "blob" || body.length > MAX_FILE || body.includes(0)) return;
     const raw = body.toString("utf8"), cited = new Set([...raw.matchAll(/\bsrc:([A-Za-z0-9_-]+)/g)].map((m) => m[1])), known = !any.empty && any.find(raw, false).length > 0;
     if (!cited.size && !known) return;
-    for (const d of deletions) for (const p of where.get(id)!) if (d.spaces.has(spaceOf(p)) && says(app, d, spaceOf(p), raw, cited, known)) {
+    for (const d of deletions) for (const p of where.get(id)!) if (d.spaces.has(spaceOf(p)) && await says(app, d, spaceOf(p), raw, cited, known)) {
       const of = hits.get(p) ?? hits.set(p, new Map()).get(p)!;
       (of.get(d) ?? of.set(d, new Set()).get(d)!).add(id);
     }
@@ -186,4 +187,4 @@ function messages(plan: Plan) {
 }
 
 /** Deletions that can still be taken back: nothing of them is cleaned yet. */
-export const stillOpen = (app: App) => one<{ n: number }>(app.db, "select count(*) n from erasures where status = 'hidden'")!.n;
+export const stillOpen = async (app: App) => (await one<{ n: number }>(app.db, "select count(*) n from erasures where status = 'hidden'"))!.n;

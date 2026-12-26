@@ -20,8 +20,8 @@ const create = vi.fn(async (_req: unknown) => ({ code: 0, data: { message_id: "o
 const receipts: unknown[] = [];
 beforeEach(() => {
   vi.spyOn(inbox, "receive").mockImplementation(async (app, input) => ({
-    thread: getThread(app, input.conversationId!), messageId: null, merged: false, reply: null, started: "new",
-    runId: createRun(app, { kind: "ask", userId: input.userId, title: "测试处理", lane: input.conversationId, input: { conversationId: input.conversationId } }).id,
+    thread: await getThread(app, input.conversationId!), messageId: null, merged: false, reply: null, started: "new",
+    runId: (await createRun(app, { kind: "ask", userId: input.userId, title: "测试处理", lane: input.conversationId, input: { conversationId: input.conversationId } })).id,
   }));
   setLarkClient({ im: { message: { create }, chatMembers: { create: async () => ({ code: 0, data: {} }) } } } as never);
   onLarkSent(r => { receipts.push(r); });
@@ -37,16 +37,16 @@ afterEach(() => {
 });
 
 async function setup(step: Escalation["steps"][number], instance = true) {
-  app = testApp();
+  app = await testApp();
   if (instance) stops.push(registerChannel(app, larkChannelInstance(app, "main")));
-  const context = saveContext(app, { userId: "owner", kind: "situation", name: "项目 A", note: "调查问题",
+  const context = await saveContext(app, { userId: "owner", kind: "situation", name: "项目 A", note: "调查问题",
     knobs: { instanceKey: "chat", batchMinutes: 0, escalations: [{ id: "manual", scene: "要判断", reason: "manual", role: "产品", waitMinutes: 2, steps: [step] }] } });
   await routeSituation(app, context, { key: "start", kind: "message", at: new Date().toISOString(), via: "test",
     chat: { id: "oc_demo", name: "项目 A", kind: "group" },
     message: { id: "om_start", text: "问题", type: "text", mentionsBot: false, mentionsOwner: false } }, "rule");
-  rememberPerson(app, { name: "小王", botOpenId: "ou_demo" });
-  const instanceRow = listSituations(app, "owner", { contextId: context.id })[0];
-  const runId = one<{ id: string }>(app.db, "select id from runs where lane=?", instanceRow.conversationId)!.id;
+  await rememberPerson(app, { name: "小王", botOpenId: "ou_demo" });
+  const instanceRow = (await listSituations(app, "owner", { contextId: context.id }))[0];
+  const runId = (await one<{ id: string }>(app.db, "select id from runs where lane=?", instanceRow.conversationId))!.id;
   return { i: instanceRow, runId };
 }
 const note = "请核对 [记录](src:s_demo#L1-L2)，@小王 看一下";
@@ -76,6 +76,6 @@ it("机器人没有实例时，这一步记下的错误和原来 sendLark 没连
   const before = await sendLark({ chatId: "oc_demo", runId, bot: "main" }, { text: "/demo-product" }).then(() => "", (e: Error) => e.message);
   await escalateSituation(app, i, "manual", note, runId);
   expect(create).not.toHaveBeenCalled();
-  expect(JSON.parse(one<{ steps: string }>(app.db, "select steps from situation_escalations")!.steps)).toEqual([expect.objectContaining({ error: before })]);
+  expect(JSON.parse((await one<{ steps: string }>(app.db, "select steps from situation_escalations"))!.steps)).toEqual([expect.objectContaining({ error: before })]);
   expect(before).toBe("飞书机器人未连接：在 omem setup → 渠道 里配置飞书机器人并重启服务");
 });

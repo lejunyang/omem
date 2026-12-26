@@ -47,29 +47,29 @@ function registerMetricTools() {
       const { saveMetric } = await import("../../../context/metrics/script-take.ts");
       const { thresholdTrialText, trialThreshold } = await import("../../../context/metrics/trial.ts");
       if (a.item) {
-        const item = requireItem(ctx.app, a.item, ctx.userId, "write");
-        inScope(ctx, item.spaceId, "指标关联的事项", "items.edit");
+        const item = await requireItem(ctx.app, a.item, ctx.userId, "write");
+        await inScope(ctx, item.spaceId, "指标关联的事项", "items.edit");
       }
       if (a.context) {
         if (ctx.userId !== OWNER) throw new HttpError(403, "只有本人的指标能关联关注");
-        (await import("../listen.ts")).requireContext(ctx.app, a.context);
+        await (await import("../listen.ts")).requireContext(ctx.app, a.context);
       }
       // The owner's own turn (or their tools, the web) defines it; anything else proposes it.
-      const by = ownTurn(ctx) ? ("owner" as const) : ("agent" as const);
-      const prev = getMetric(ctx.app, a.id ?? a.name);
-      if (prev) inScope(ctx, prev.spaceId, "指标", "metrics.edit");
-      const spaceId = writeSpace(ctx, a.space ?? prev?.spaceId, "metrics.edit");
+      const by = await ownTurn(ctx) ? ("owner" as const) : ("agent" as const);
+      const prev = await getMetric(ctx.app, a.id ?? a.name);
+      if (prev) await inScope(ctx, prev.spaceId, "指标", "metrics.edit");
+      const spaceId = await writeSpace(ctx, a.space ?? prev?.spaceId, "metrics.edit");
       // A new proposal is held against the bar before it is made (data/metrics.ts METRIC_BAR).
       if (!prev && by === "agent" && ((a.schedule && a.schedule !== "none") || a.plan_ref)) {
         const { judgeMetricProposal, METRIC_BAR } = await import("../../../context/metrics/metrics.ts");
         const v = await judgeMetricProposal(ctx.app, { name: a.name, why: a.why ?? "", unit: a.unit ?? "", query: a.query ?? (a.script ? `预查库的脚本「${a.script.name}」` : ""), schedule: a.schedule ?? "none（观测计划里的，等上线后再定）", itemId: a.item ?? null });
-        if (getMetric(ctx.app, a.id ?? a.name)) throw new HttpError(409, "这个指标刚刚有了变化，请重新读取后再决定");
-        writeSpace(ctx, spaceId, "metrics.edit");
-        if (a.item) requireItem(ctx.app, a.item, ctx.userId, "write");
+        if (await getMetric(ctx.app, a.id ?? a.name)) throw new HttpError(409, "这个指标刚刚有了变化，请重新读取后再决定");
+        await writeSpace(ctx, spaceId, "metrics.edit");
+        if (a.item) await requireItem(ctx.app, a.item, ctx.userId, "write");
         if (v && !v.ok) throw new HttpError(409, `没有建这个指标（${v.why}）。${METRIC_BAR}这个数值得留的话记到事项的进展或工作文件里；本人让你做数据、报表时再按他要的定义。`);
       }
       const by30 = prev && !a.basis_changed && ((a.threshold !== undefined && a.threshold !== prev.threshold) || (a.baseline !== undefined && a.baseline !== prev.baseline))
-        ? thresholdTrialText(prev, trialThreshold(ctx.app, prev, { threshold: a.threshold ?? prev.threshold, baseline: a.baseline ?? prev.baseline })) : "";
+        ? thresholdTrialText(prev, await trialThreshold(ctx.app, prev, { threshold: a.threshold ?? prev.threshold, baseline: a.baseline ?? prev.baseline })) : "";
       const { metric: m, note } = await saveMetric(ctx.app, {
         id: a.id, name: a.name, why: a.why, planRef: a.plan_ref, description: a.description, unit: a.unit, source: a.source, query: a.query,
         providerId: a.providerId, providerQuery: a.providerQuery, script: a.script, acceptDiff: a.accept_diff, basisChanged: a.basis_changed,
@@ -78,7 +78,7 @@ function registerMetricTools() {
       }, { by, runId: ctx.runId, userId: ctx.userId });
       const taking = by30 + (note || `采集：${m.schedule}${m.schedule === "none" ? "" : m.script ? "，后台到时间跑脚本取数" : "，后台到时间按查法取数"}。${m.script ? "" : "现在就有数的用 metric_record 记下。"}`);
       if (m.status !== "proposed") return `已${a.id ? "更新" : "保存"}指标「${m.name}」（${m.id}）：${m.status === "active" ? "在看" : m.status === "paused" ? "暂停" : "本人不要了，不再取数"}。${m.status === "dropped" ? "" : taking}`;
-      const lessons = can(ctx.app, ctx.userId, "metrics.view", m.spaceId) ? metricLessons(ctx.app, { spaces: [m.spaceId] }) : "";
+      const lessons = await can(ctx.app, ctx.userId, "metrics.view", m.spaceId) ? await metricLessons(ctx.app, { spaces: [m.spaceId] }) : "";
       return `已${a.id ? "更新" : "提议"}指标「${m.name}」（${m.id}）：放在数据页，本人想看时留下、改或不要，不会去问他；照样取数，变化不通知本人。${taking}${lessons ? `\n\n${lessons}` : ""}`;
     },
   });
@@ -93,9 +93,9 @@ function registerMetricTools() {
     }),
     handler: async (ctx, a) => {
       const { recordPoints, requireMetric, describeChange, dimsText } = await import("../../../context/metrics/metrics.ts");
-      const m = requireMetric(ctx.app, a.metric);
-      writeSpace(ctx, m.spaceId, "metrics.edit");
-      const changes = await recordPoints(ctx.app, m.id, a.points, ctx.runId, { defaultItemId: !m.itemId && ownTurn(ctx) ? turnLine(ctx, "items.operate")?.id : undefined });
+      const m = await requireMetric(ctx.app, a.metric);
+      await writeSpace(ctx, m.spaceId, "metrics.edit");
+      const changes = await recordPoints(ctx.app, m.id, a.points, ctx.runId, { defaultItemId: !m.itemId && await ownTurn(ctx) ? (await turnLine(ctx, "items.operate"))?.id : undefined });
       const told = (c: typeof changes[number]) => m.status === "active" ? c.ruled ? "（超过门槛，已由本人的规则处理，没有另外提醒）" : c.fresh ? "（超过门槛，已告诉本人）" : "（还在门槛以外，越过那次已经告诉过本人）" : m.status === "proposed" ? "（超过门槛；指标还待本人确认，没有通知）" : "（超过门槛；指标暂停中，没有通知）";
       const lines = changes.map((c) => `${dimsText(c.dims)}${describeChange(m, c.change)}${c.change.flagged ? told(c) : ""}`);
       return `已记 ${a.points.length} 个点。${lines.length ? `\n${lines.join("\n")}` : ""}`;
@@ -117,15 +117,15 @@ function registerMetricTools() {
     handler: async (ctx, a) => {
       const M = await import("../../../context/metrics/metrics.ts");
       if (a.metric) {
-        const m = M.requireMetric(ctx.app, a.metric);
-        space(ctx, m.spaceId);
+        const m = await M.requireMetric(ctx.app, a.metric);
+        await space(ctx, m.spaceId);
         return M.metricText(ctx.app, m.id, { days: a.days, dims: a.dims, chart: a.chart });
       }
-      const list = M.listMetrics(ctx.app, { itemId: a.item, contextId: a.context, spaces: ctx.spaces });
-      const lessons = M.metricLessons(ctx.app, { spaces: ctx.spaces });
+      const list = await M.listMetrics(ctx.app, { itemId: a.item, contextId: a.context, spaces: ctx.spaces });
+      const lessons = await M.metricLessons(ctx.app, { spaces: ctx.spaces });
       if (!list.length) return `还没有指标。要看的数据先用 metric_define 定义（why 和查法写清），参考数据源目录和技能 observation-plan。${lessons ? `\n\n${lessons}` : ""}`;
       const state = (m: (typeof list)[number]) => (m.status === "paused" ? " · 暂停" : m.status === "proposed" ? " · 待本人确认" : "");
-      return list.map((m) => `- ${m.id}「${m.name}」${m.unit ? `（${m.unit}）` : ""} · ${m.source || "来源没写"} · ${m.schedule}${m.itemId ? ` · 事项 ${m.itemId}` : ""}${state(m)}${m.why ? `\n  回答：${truncate(m.why, 120)}` : ""}`).join("\n") + `\n\n${M.metricsSummary(ctx.app, list.slice(0, 30))}${lessons ? `\n\n${lessons}` : ""}`;
+      return list.map((m) => `- ${m.id}「${m.name}」${m.unit ? `（${m.unit}）` : ""} · ${m.source || "来源没写"} · ${m.schedule}${m.itemId ? ` · 事项 ${m.itemId}` : ""}${state(m)}${m.why ? `\n  回答：${truncate(m.why, 120)}` : ""}`).join("\n") + `\n\n${await M.metricsSummary(ctx.app, list.slice(0, 30))}${lessons ? `\n\n${lessons}` : ""}`;
     },
   });
 }

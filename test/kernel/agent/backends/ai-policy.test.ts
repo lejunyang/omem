@@ -1,3 +1,4 @@
+import { seqMap } from "../../../../src/core/seq.ts";
 import { expect, it } from "vitest";
 import { testApp } from "../../../helpers.ts";
 import { runKinds } from "../../../../src/kernel/agent/run/run-kinds.ts";
@@ -26,47 +27,47 @@ it("跨午夜的时段和各选择器按后端、模型族、具体配置或密�
   expect(matchesSelector("model:claude", p)).toBe(false);
 });
 it("起步、故障接手和交办保存共用同一条排除规则，strict 限定组", async () => {
-  const app = testApp();
+  const app = await testApp();
   const blocked = profile("large", "gemini-neon"), allowed = profile("small", "gpt-sol"), outside = profile("other", "gpt-astra");
   app.config.agents.profiles.push(blocked, allowed, outside);
   app.config.agents.groups.find(g => g.id === "cheap")!.items = [{ profile: "large" }, { profile: "small" }];
   app.config.agents.policy = policySchema.parse({ classes: { routine: { use: ["cheap"], deny: ["model:gemini"], order: "fixed", strict: true } } });
   app.config.agents.fallback = [{ profile: "other" }];
   const scope = policyScope(app, "ingest");
-  expect(groupPick(app, "cheap", "owner", scope)?.profile).toBe("small");
+  expect((await groupPick(app, "cheap", "owner", scope))?.profile).toBe("small");
   const result = await chooseAI(app, { userId: "owner", scope, scene: "tasks", who: "ingest", task: "整理", current: blocked });
   expect(result?.pick?.profile).toBe("small");
-  expect(failoverProfiles(app, { role: "ingest" }, blocked, undefined, "owner").map(p => p.id)).toEqual(["small"]);
-  expect(policyReason(scope, outside)).toContain("只用 cheap");
-  expect(() => validateExecution(app, { profile: "large", source: "user", reason: "规则指定" }, "owner", false, scope)).toThrow("日常整理 不用 model:gemini");
+  expect((await failoverProfiles(app, { role: "ingest" }, blocked, undefined, "owner")).map(p => p.id)).toEqual(["small"]);
+  expect(await policyReason(scope, outside)).toContain("只用 cheap");
+  await expect(() => validateExecution(app, { profile: "large", source: "user", reason: "规则指定" }, "owner", false, scope)).rejects.toThrow("日常整理 不用 model:gemini");
   app.db.close();
 });
 
 it("角色自己绑的后端没额度，这类任务的规则用别的：不算被挡住", async () => {
   const { startingAccount } = await import("../../../../src/kernel/agent/run/profiles.ts");
   const { markOutOfQuota } = await import("../../../../src/kernel/agent/backends/capacity.ts");
-  const app = testApp();
+  const app = await testApp();
   const own = profile("own", "gpt-sol"), first = profile("first", "gpt-astra"), second = profile("second", "flash"), spare = profile("spare", "flash");
   app.config.agents.profiles.push(own, first, second, spare);
   app.config.agents.roles["wiki-writer"] = own.id;
   app.config.agents.fallback = [{ profile: spare.id }];
   const spend = (p: AgentProfile) => markOutOfQuota(app, p, "usage limit reached", new Date(), new Date(Date.now() + 3600_000));
   const writer = () => startingAccount(app, "wiki-writer", "owner");
-  expect(writer()).toEqual({ payer: "owner" });
-  spend(own);
+  expect(await writer()).toEqual({ payer: "owner" });
+  await spend(own);
   // 没有规则时只看角色自己的，不算备用的。
-  expect(writer()).toEqual({ problem: expect.stringContaining("额度用完") });
+  expect(await writer()).toEqual({ problem: expect.stringContaining("额度用完") });
   app.config.agents.policy = policySchema.parse({ classes: { writing: { use: ["ai:first", "ai:second"], order: "fixed", strict: true } } });
-  expect(writer()).toEqual({ payer: "owner" });
-  spend(first);
-  expect(writer()).toEqual({ payer: "owner" });
-  spend(second);
-  expect(writer()).toHaveProperty("problem");
+  expect(await writer()).toEqual({ payer: "owner" });
+  await spend(first);
+  expect(await writer()).toEqual({ payer: "owner" });
+  await spend(second);
+  expect(await writer()).toHaveProperty("problem");
   app.db.close();
 });
 
-it("档案直接列出的 AI 按写的先后用，不再问决策模型；列了组的仍按类别的规则", () => {
-  const app = testApp();
+it("档案直接列出的 AI 按写的先后用，不再问决策模型；列了组的仍按类别的规则", async () => {
+  const app = await testApp();
   app.config.agents.profiles.push(profile("first", "flash"), profile("second", "flash-economy"));
   const spec = { ai: { use: ["ai:first · flash · high", "ai:second · flash-economy · high"], strict: true } };
   expect(policyScope(app, "guest", undefined, spec)).toMatchObject({ order: "fixed", strict: true, members: [{ profile: "first" }, { profile: "second" }] });
@@ -75,8 +76,8 @@ it("档案直接列出的 AI 按写的先后用，不再问决策模型；列了
   app.db.close();
 });
 
-it("规则只限制明确选定的后端、模型和强度，原生模型名称忽略大小写", () => {
-  const app = testApp();
+it("规则只限制明确选定的后端、模型和强度，原生模型名称忽略大小写", async () => {
+  const app = await testApp();
   try {
     const native = { ...profile("native", "gpt-6.1-sol"), effort: "high" };
     app.config.agents.profiles.push(native);
@@ -90,26 +91,26 @@ it("规则只限制明确选定的后端、模型和强度，原生模型名称�
     const otherEffort = { ...actual, effort: "medium" };
     for (const use of [["ai:native"], ["native-group"]]) {
       const scope = scopeFor(use);
-      expect(policyReason(scope, actual)).toBeUndefined();
-      expect(policyReason(scope, otherModel)).toBeUndefined();
-      expect(policyReason(scope, otherEffort)).toBeUndefined();
-      expect(policyReason(scope, { ...actual, id: "different" })).toContain("只用");
+      expect(await policyReason(scope, actual)).toBeUndefined();
+      expect(await policyReason(scope, otherModel)).toBeUndefined();
+      expect(await policyReason(scope, otherEffort)).toBeUndefined();
+      expect(await policyReason(scope, { ...actual, id: "different" })).toContain("只用");
     }
     const modelOnly = scopeFor(["ai:native · gpt-6.1-sol"]);
-    expect(policyReason(modelOnly, actual)).toBeUndefined();
-    expect(policyReason(modelOnly, otherEffort)).toBeUndefined();
-    expect(policyReason(modelOnly, otherModel)).toContain("只用");
+    expect(await policyReason(modelOnly, actual)).toBeUndefined();
+    expect(await policyReason(modelOnly, otherEffort)).toBeUndefined();
+    expect(await policyReason(modelOnly, otherModel)).toContain("只用");
     // The rules never conflate distinct model IDs merely because they look alike.
-    expect(policyReason(modelOnly, { ...actual, model: "GPT-6.1-Sol-Preview" })).toContain("只用");
-    expect(policyReason(modelOnly, { ...actual, model: "GPT-6.1_Sol" })).toContain("只用");
+    expect(await policyReason(modelOnly, { ...actual, model: "GPT-6.1-Sol-Preview" })).toContain("只用");
+    expect(await policyReason(modelOnly, { ...actual, model: "GPT-6.1_Sol" })).toContain("只用");
     const exact = scopeFor(["ai:native · gpt-6.1-sol · high"]);
-    expect(policyReason(exact, actual)).toBeUndefined();
-    expect(policyReason(exact, otherEffort)).toContain("只用");
-    expect(policyReason(scopeFor(["ai:native"], ["ai:native · gpt-6.1-sol"]), actual)).toContain("不用");
-    expect(policyReason(scopeFor(["ai:native"], ["backend:native"]), actual)).toContain("不用");
+    expect(await policyReason(exact, actual)).toBeUndefined();
+    expect(await policyReason(exact, otherEffort)).toContain("只用");
+    expect(await policyReason(scopeFor(["ai:native"], ["ai:native · gpt-6.1-sol"]), actual)).toContain("不用");
+    expect(await policyReason(scopeFor(["ai:native"], ["backend:native"]), actual)).toContain("不用");
     // A key-backed endpoint or a delegated remote ID may be opaque: exact values only.
-    expect(policyReason(exact, { ...actual, keyRef: "fixture" })).toContain("只用");
-    expect(policyReason(exact, { ...actual, peer: { id: "fixture", agent: "native" } })).toContain("只用");
+    expect(await policyReason(exact, { ...actual, keyRef: "fixture" })).toContain("只用");
+    expect(await policyReason(exact, { ...actual, peer: { id: "fixture", agent: "native" } })).toContain("只用");
   } finally { app.db.close(); }
 });
 
@@ -125,32 +126,32 @@ it("成员计费方案的模型 ID 不因大小写折叠", () => {
 });
 
 it("严格等待重排同一运行，到原定期限失败并通知本人", async () => {
-  const app = testApp();
+  const app = await testApp();
   const { createRun, getRun, setRunOutput, ResumeRunAt } = await import("../../../../src/kernel/agent/run/runs.ts");
   const { waitForPolicy } = await import("../../../../src/kernel/agent/prompt/ai-policy.ts");
   const { one } = await import("../../../../src/core/db.ts");
-  const run = createRun(app, { userId: "owner", kind: "ingest", title: "严格范围" });
+  const run = await createRun(app, { userId: "owner", kind: "ingest", title: "严格范围" });
   app.config.agents.policy = policySchema.parse({ classes: { routine: { use: ["cheap"], strict: true } } });
   const scope = policyScope(app, "ingest")!;
   await expect(waitForPolicy(app, scope, run.id)).rejects.toBeInstanceOf(ResumeRunAt);
-  const deadline = getRun(app, run.id).output.aiPolicyWaitUntil;
+  const deadline = (await getRun(app, run.id)).output.aiPolicyWaitUntil;
   await expect(waitForPolicy(app, scope, run.id)).rejects.toBeInstanceOf(ResumeRunAt);
-  expect(getRun(app, run.id).output.aiPolicyWaitUntil).toEqual(deadline);
-  setRunOutput(app, run.id, { aiPolicyWaitUntil: Date.now() - 1 });
+  expect((await getRun(app, run.id)).output.aiPolicyWaitUntil).toEqual(deadline);
+  await setRunOutput(app, run.id, { aiPolicyWaitUntil: Date.now() - 1 });
   await expect(waitForPolicy(app, scope, run.id)).rejects.toThrow("等待 AI 超时");
-  expect(one(app.db, "select 1 from notifications where user_id='owner' and title like '等不到 AI：%'")).toBeTruthy();
+  expect(await one(app.db, "select 1 from notifications where user_id='owner' and title like '等不到 AI：%'")).toBeTruthy();
   app.db.close();
 });
 
 it("近七天的选择计入类别，包括升级前只有运行类型的记录", async () => {
-  const app = testApp();
+  const app = await testApp();
   const { createRun, addRunEvent } = await import("../../../../src/kernel/agent/run/runs.ts");
   const { policyUsage } = await import("../../../../src/kernel/agent/prompt/ai-policy.ts");
   const { run: sql } = await import("../../../../src/core/db.ts");
-  const ids = ["ingest", "archive", "ask"].map(kind => createRun(app, { userId: "owner", kind: kind as "ingest" | "archive" | "ask", title: kind }).id);
-  for (const id of ids) addRunEvent(app, id, "status", { choice: { current: "first · gemini-neon", picked: "second · gpt-sol · low" } });
+  const ids = await seqMap(["ingest", "archive", "ask"], async kind => (await createRun(app, { userId: "owner", kind: kind as "ingest" | "archive" | "ask", title: kind })).id);
+  for (const id of ids) await addRunEvent(app, id, "status", { choice: { current: "first · gemini-neon", picked: "second · gpt-sol · low" } });
   sql(app.db, "update run_events set at='2000-01-01' where run_id=?", ids[2]);
-  expect(policyUsage(app)).toEqual([{ class: "routine", profile: "second", model: "gpt-sol", effort: "low", count: 2 }]);
+  expect(await policyUsage(app)).toEqual([{ class: "routine", profile: "second", model: "gpt-sol", effort: "low", count: 2 }]);
   app.db.close();
 });
 
@@ -168,7 +169,7 @@ it("后端按 Agent 程序认，没指定模型时只用已知的默认模型族
   expect(matchesSelector("model:gemini", { id: "antigravity-acp", model: "custom-model" })).toBe(false);
 });
 it("角色用一个 AI 组：额度明确充足才用标了 quota 的项，同档的几个挑空位多的，其余排在换后端的前面", async () => {
-  const app = testApp();
+  const app = await testApp();
   const strong = { ...profile("strongcli", "big"), source: "claude" }, a = profile("alpha", "sol"), b = profile("beta", "sol"), c = profile("gamma", "astra");
   app.config.agents.profiles.push(strong, a, b, c);
   app.config.agents.groups.push({ id: "lead", name: "评审主力", spread: true, items: [{ profile: "strongcli", model: "big", quota: "ok" }, { profile: "alpha" }, { profile: "beta" }] });
@@ -177,9 +178,9 @@ it("角色用一个 AI 组：额度明确充足才用标了 quota 的项，同�
   app.config.agents.capacity.limits = [{ profile: "alpha", model: "sol", max: 2 }, { profile: "beta", model: "sol", max: 4 }];
   const { resolveRunProfile } = await import("../../../../src/kernel/agent/run/runner.ts");
   // The quota of the strong one is unknown: not used; beta has more free room than alpha.
-  expect(resolveRunProfile(app, { userId: "owner", actor: { role: "review-lead" } }).id).toBe("beta");
+  expect((await resolveRunProfile(app, { userId: "owner", actor: { role: "review-lead" } })).id).toBe("beta");
   // A run's own named backend still wins.
-  expect(resolveRunProfile(app, { userId: "owner", actor: { role: "review-lead" }, profileId: "gamma" }).id).toBe("gamma");
+  expect((await resolveRunProfile(app, { userId: "owner", actor: { role: "review-lead" }, profileId: "gamma" })).id).toBe("gamma");
   // Known and ample: the strong one first; nearly spent: not used at all.
   const { run } = await import("../../../../src/core/db.ts");
   const later = new Date(Date.now() + 86400000).toISOString();
@@ -187,12 +188,12 @@ it("角色用一个 AI 组：额度明确充足才用标了 quota 的项，同�
     JSON.stringify({ claude: { at: new Date().toISOString(), via: "event", windows: [{ name: "7d", usedPercent: used, windowMinutes: 10080, resetsAt: later }] } }));
   const { catalogEntry } = await import("../../../../src/kernel/agent/backends/catalog.ts");
   if (catalogEntry("claude")?.quota) {
-    setQuota(20);
-    expect(resolveRunProfile(app, { userId: "owner", actor: { role: "review-lead" } })).toMatchObject({ id: "strongcli", model: "big" });
-    setQuota(97);
-    expect(resolveRunProfile(app, { userId: "owner", actor: { role: "review-lead" } }).id).toBe("beta");
+    await setQuota(20);
+    expect(await resolveRunProfile(app, { userId: "owner", actor: { role: "review-lead" } })).toMatchObject({ id: "strongcli", model: "big" });
+    await setQuota(97);
+    expect((await resolveRunProfile(app, { userId: "owner", actor: { role: "review-lead" } })).id).toBe("beta");
   }
   // Moving on: the group's other usable items before the role's own backend.
-  const order = failoverProfiles(app, { role: "review-lead" }, resolveRunProfile(app, { userId: "owner", actor: { role: "review-lead" } }), undefined, "owner").map(p => p.id);
+  const order = (await failoverProfiles(app, { role: "review-lead" }, await resolveRunProfile(app, { userId: "owner", actor: { role: "review-lead" } }), undefined, "owner")).map(p => p.id);
   expect(order.slice(0, 2)).toEqual(["beta", "alpha"]);
 });

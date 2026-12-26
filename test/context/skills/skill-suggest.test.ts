@@ -8,29 +8,29 @@ import { revokeToolToken } from "../../../src/agents/tools.ts";
 import { setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
 import { fakeEmbedder, testApp } from "../../helpers.ts";
 
-type TestApp = ReturnType<typeof testApp>;
+type TestApp = Awaited<ReturnType<typeof testApp>>;
 const apps: TestApp[] = [];
-function setup() {
-  const app = testApp();
+async function setup() {
+  const app = await testApp();
   apps.push(app);
   app.baseUrl = "http://127.0.0.1:1";
-  saveSkill(app, { name: "refund-checklist", description: "改退款金额之前逐项核对满减分摊和部分退款的清单", body: "1. 核对分摊。" }, "user");
-  saveSkill(app, { name: "weekly-report", description: "按本周的事项和提交写周报初稿", body: "1. 列事项。" }, "user");
-  saveSkill(app, { name: "birthday-card", description: "给同事写生日祝福卡片", body: "1. 写祝福。" }, "user");
+  await saveSkill(app, { name: "refund-checklist", description: "改退款金额之前逐项核对满减分摊和部分退款的清单", body: "1. 核对分摊。" }, "user");
+  await saveSkill(app, { name: "weekly-report", description: "按本周的事项和提交写周报初稿", body: "1. 列事项。" }, "user");
+  await saveSkill(app, { name: "birthday-card", description: "给同事写生日祝福卡片", body: "1. 写祝福。" }, "user");
   return app;
 }
-const system = (app: TestApp, role: "assistant" | "summarizer") => {
-  const prep = prepareRun(app, { actor: { role }, spaceId: "personal", runId: null });
-  revokeToolToken(prep.token);
+const system = async (app: TestApp, role: "assistant" | "summarizer") => {
+  const prep = await prepareRun(app, { actor: { role }, spaceId: "personal", runId: null });
+  await revokeToolToken(prep.token);
   return prep;
 };
 afterEach(() => { for (const app of apps.splice(0)) app.db.close(); setEmbedderForTests(null); });
 
 describe("skills in a run's instructions", () => {
-  it("describes every skill to the main assistant without vectors, with the way to read one said once", () => {
-    const app = setup();
-    expect(skillSuggestReady(app)).toBe(false);
-    const prep = system(app, "assistant");
+  it("describes every skill to the main assistant without vectors, with the way to read one said once", async () => {
+    const app = await setup();
+    expect(await skillSuggestReady(app)).toBe(false);
+    const prep = await system(app, "assistant");
     expect(prep.skillSuggest).toBeNull();
     expect(prep.system).toContain("- refund-checklist：改退款金额之前逐项核对满减分摊和部分退款的清单\n");
     expect(prep.system).toContain("- birthday-card：给同事写生日祝福卡片");
@@ -40,14 +40,14 @@ describe("skills in a run's instructions", () => {
   }, 30000);
 
   it("lists skills by name once every skill has a vector, and suggests the close ones per message", async () => {
-    const app = setup();
+    const app = await setup();
     app.config.embeddings.provider = "local";
     setEmbedderForTests(fakeEmbedder());
     expect(await prepareSkillVectors(app)).toBe(true);
     expect(existsSync(join(app.home, "cache", "skill-vectors.json"))).toBe(true);
-    expect(skillSuggestReady(app)).toBe(true);
+    expect(await skillSuggestReady(app)).toBe(true);
 
-    const prep = system(app, "assistant");
+    const prep = await system(app, "assistant");
     expect(prep.skillSuggest).toMatchObject({ sourceSpace: "personal", told: [] });
     expect(prep.system).toMatch(/- 其他技能：.*birthday-card.*refund-checklist.*weekly-report/);
     expect(prep.system).not.toContain("给同事写生日祝福卡片");
@@ -62,16 +62,16 @@ describe("skills in a run's instructions", () => {
     expect(skillBlock([])).toBe("");
 
     // A new skill has no vector yet: runs get descriptions again until it does.
-    saveSkill(app, { name: "oncall-notes", description: "值班时记录报警和处理经过", body: "1. 记时间。" }, "user");
-    expect(skillSuggestReady(app)).toBe(false);
+    await saveSkill(app, { name: "oncall-notes", description: "值班时记录报警和处理经过", body: "1. 记时间。" }, "user");
+    expect(await skillSuggestReady(app)).toBe(false);
     expect(await prepareSkillVectors(app)).toBe(true);
-    expect(skillSuggestReady(app)).toBe(true);
+    expect(await skillSuggestReady(app)).toBe(true);
 
     // A long description is cut in the suggestion: the whole text is one read_skill away.
     expect(skillBlock([{ name: "long-one", description: "很".repeat(200), score: 0.9 }])).toContain(`- long-one：${"很".repeat(120)}…`);
 
     // With dozens of skills one is always the least far: a suggestion must also stand out from the rest.
-    for (let i = 10; i < 45; i++) saveSkill(app, { name: `filing-${i}`, description: `整理资料归档的通用做法 ${i}`, body: "1. 归档。" }, "user");
+    for (let i = 10; i < 45; i++) await saveSkill(app, { name: `filing-${i}`, description: `整理资料归档的通用做法 ${i}`, body: "1. 归档。" }, "user");
     expect(await prepareSkillVectors(app)).toBe(true);
     app.config.agents.skillSuggest.threshold = 0.3;
     let trace: { n: number; top: { name: string; z: number; suggested: boolean }[] } | undefined;
@@ -85,7 +85,7 @@ describe("skills in a run's instructions", () => {
     app.config.agents.skillSuggest.threshold = 0.55;
 
     app.config.agents.skillSuggest.enabled = false;
-    expect(skillSuggestReady(app)).toBe(false);
+    expect(await skillSuggestReady(app)).toBe(false);
     expect(await suggestSkills(app, { text: "改退款金额之前要核对满减分摊吗", sourceSpace: "personal" })).toEqual([]);
   }, 30000);
 });

@@ -1,3 +1,4 @@
+import { dbTurn } from "../../../core/db.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
 import type { AgentEvent } from "../types.ts";
 import { replyOf } from "../types.ts";
@@ -42,7 +43,7 @@ async function within(ctx: RunContext, input: Input, ms: number, writeMs: number
   } catch (e) {
     if (!late.signal.aborted || ctx.signal.aborted) throw e;
     input.onEvent?.({ type: "status", text: `到了 ${Math.round(ms / 60_000)} 分钟，停下来按已经查到的写` });
-    const ai = input.aside ? undefined : getRun(ctx.app, ctx.run.id).ai;
+    const ai = input.aside ? undefined : (await getRun(ctx.app, ctx.run.id)).ai;
     const limit = AbortSignal.timeout(writeMs);
     try {
       return await runRole(ctx.app, { ...input, task: finish(), resumeSessionId: sessionId, signal: AbortSignal.any([ctx.signal, limit]),
@@ -110,13 +111,13 @@ export async function answerGuest(ctx: RunContext, input: Input, onFacts?: (fact
   const tell = (text: string, got = () => {}) => { if (!answered) waiting.push(queueRunSteering(app, id, text, got)); };
   const nudge = setTimeout(() => tell(NUDGE), Math.max(minutes(limit) - NUDGE_MS, minutes(limit) / 2));
   const stop = new AbortController();
-  const looking = g && lookUp({ ...ctx, signal: AbortSignal.any([ctx.signal, stop.signal]) }, input, g).then(async (found) => {
+  const looking = g && lookUp({ ...ctx, signal: AbortSignal.any([ctx.signal, stop.signal]) }, input, g).then(async (found) => dbTurn(async () => {
     facts = found;
     if (answered) return;
     if (!found) return tell("[omem] 同时在查数的助手没有查到可用的数据，需要的你自己查。");
     tell(handed(found), () => { seen = true; });
     try { await onFacts?.(found); } catch (e) { ctx.event("status", { text: `查到的数据没有先发出去：${(e as Error).message}` }); }
-  }, (e: Error) => {
+  }), (e: Error) => {
     if (ctx.signal.aborted || stop.signal.aborted) return;
     ctx.event("status", { text: `查数的助手没有查成：${truncate(e.message, 200)}` });
     tell("[omem] 同时在查数的助手没有查成，需要的数据你自己查。");
@@ -154,7 +155,7 @@ export async function answerGuest(ctx: RunContext, input: Input, onFacts?: (fact
     let answer = replyOf(r).trim();
     if (r.unfinished || !answer) throw new HttpError(502, "AI 没有写出答复就停了");
     // 发出去之前按档案选的模板查一遍（docs/v2/kernel/output-check.md）。
-    const picked = answerPick(ctx);
+    const picked = await answerPick(ctx);
     if (picked && keep) answer = await checkAnswer(ctx, picked, answer, async (prompt, signal) => replyOf(await more(prompt, signal)));
     return { ...r, answer, ...(facts ? { facts } : {}) };
   } finally {

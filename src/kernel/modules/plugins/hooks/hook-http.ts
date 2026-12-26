@@ -1,3 +1,4 @@
+import { dbTurn } from "../../../../core/db.ts";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { App } from "../../../../core/app.ts";
 import { hookBodyHash, hookInbox } from "./hook-inbox.ts";
@@ -23,7 +24,7 @@ function credential(req: FastifyRequest, params: Params) {
 export async function registerHookRoutes(server: FastifyInstance, app: App) {
   const inbox = hookInbox(app);
   await server.register(async (scope) => {
-    scope.addHook("onReady", async () => inbox.start());
+    scope.addHook("onReady", async () => dbTurn(async () => inbox.start()));
     scope.addHook("preClose", async () => inbox.pause());
     scope.addHook("onClose", async () => inbox.stop());
     scope.removeAllContentTypeParsers();
@@ -37,7 +38,7 @@ export async function registerHookRoutes(server: FastifyInstance, app: App) {
           return reply.status(431).send({ error: "回调请求头过多或过大" });
         const hook = pluginHook(params.plugin, params.name);
         try {
-          if (!checkHookSecret(app, params.plugin, params.name, credential(req, params), false)) return unauthorized(reply, hook);
+          if (!await checkHookSecret(app, params.plugin, params.name, credential(req, params), false)) return unauthorized(reply, hook);
         } catch { return unavailable(reply, hook); }
         const queryAt = req.url.indexOf("?");
         if (queryAt >= 0 && Buffer.byteLength(req.url.slice(queryAt + 1)) > HOOK_QUERY_BYTES)
@@ -52,7 +53,7 @@ export async function registerHookRoutes(server: FastifyInstance, app: App) {
         const params = req.params as Params;
         const hook = pluginHook(params.plugin, params.name);
         try {
-          if (!checkHookSecret(app, params.plugin, params.name, credential(req, params)) || !hook) return unauthorized(reply, hook);
+          if (!await checkHookSecret(app, params.plugin, params.name, credential(req, params)) || !hook) return unauthorized(reply, hook);
         } catch { return unavailable(reply, hook); }
         const retry = hook.respond ? hookRetryAfter(app, hook) : 0;
         if (retry) return rateLimited(reply, hook, retry);
@@ -64,8 +65,8 @@ export async function registerHookRoutes(server: FastifyInstance, app: App) {
         const parsed = parseHookEvent(body, hook.format);
         const key = hookDeliveryKey(hook, headers, parsed.raw);
         if (key === undefined) return reply.status(400).send({ error: { code: "IDEMPOTENCY_MISMATCH", message: "回调幂等标识必须在请求头和正文中一致" } });
-        let receipt: ReturnType<typeof inbox.admit>;
-        try { receipt = inbox.admit(hook, envelope, body, parsed.format, key, key === null ? null : hookBodyHash(bytes)); }
+        let receipt: Awaited<ReturnType<typeof inbox.admit>>;
+        try { receipt = await inbox.admit(hook, envelope, body, parsed.format, key, key === null ? null : hookBodyHash(bytes)); }
         catch { return unavailable(reply, hook); }
         if ("status" in receipt) return receipt.status === 429 ? rateLimited(reply, hook, receipt.retry) : unavailable(reply, hook, receipt.retry);
         const { duplicate, conflict, deliveryId } = receipt;
@@ -75,7 +76,7 @@ export async function registerHookRoutes(server: FastifyInstance, app: App) {
           try { response = await hook.respond(request, { duplicate, conflict, deliveryId }); }
           catch { response = undefined; }
           if (receipt.staged) {
-            try { inbox.finishAdmission(deliveryId, response?.status ?? 500); }
+            try { await inbox.finishAdmission(deliveryId, response?.status ?? 500); }
             catch { if (response) return unavailable(reply, hook); }
           }
           if (!response) return reply.status(500).send({ error: "回调受理失败" });

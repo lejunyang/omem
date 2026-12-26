@@ -1,3 +1,4 @@
+import { dbTurn } from "../../../core/db.ts";
 import type { App } from "../../../core/app.ts";
 import type { ModuleManifest } from "../../../kernel/modules/manifest.ts";
 
@@ -6,7 +7,7 @@ const interrupted = (what: string) => async () => { throw new Error(`${what}在�
 
 async function failed(app: App, e: unknown, what: string) {
   const { recordIncident } = await import("../../../kernel/base/diagnostics/incidents.ts");
-  recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) });
+  await recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) });
   console.warn(`[omem] ${what}：${(e as Error).message}`);
 }
 
@@ -25,15 +26,15 @@ export const data: Partial<ModuleManifest> = {
       // After the profile reviews (context/profiles/profile-jobs.ts); nothing runs until replay-judge has an AI.
       run(app) {
         void Promise.all([import("../replay.ts"), import("../../../kernel/identity/space-jobs.ts")])
-          .then(([m, jobs]) => m.scheduleReplays(app, {}, jobs.hostAccount(app).userId))
-          .catch(e => failed(app, e, "夜间复盘排队失败"));
+          .then(([m, jobs]) => dbTurn(async () => m.scheduleReplays(app, {}, (await jobs.hostAccount(app)).userId)))
+          .catch(e => dbTurn(() => failed(app, e, "夜间复盘排队失败")));
       },
     },
     {
       id: "eval-collect", kind: "eval-collect", cron: "50 4 * * *", enabled: true, label: "评测集收题：每晚把最近被本人纠正过、得到负面表情的问答收进评测集，标“助手挑的”，冻结当时引用的证据和外部查询的返回（每晚最多 3 题，不调模型）；顺手清掉过期的工具录像",
       // No model: the questions the owner corrected or reacted badly to (evals/cases.ts).
       run(app) {
-        void import("../evals/cases.ts").then(m => m.collectNightly(app)).catch(e => failed(app, e, "评测集收题失败"));
+        void import("../evals/cases.ts").then(m => dbTurn(() => m.collectNightly(app))).catch(e => dbTurn(() => failed(app, e, "评测集收题失败")));
       },
     },
   ],

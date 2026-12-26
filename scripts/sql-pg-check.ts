@@ -424,7 +424,7 @@ export async function fullCheck(tools: PgTools, root: string, jsonbExperiment = 
   const start = performance.now(), inventory = collectInventory(root);
   return withPostgres(tools, async pg => {
     const db = openDb(join(pg.dir, "fresh.sqlite")); let schema: CheckSchema;
-    try { schema = inspectSchema(db); } finally { db.close(); }
+    try { schema = await inspectSchema(db); } finally { db.close(); }
     await pg.psql(readFileSync(join(root, "src/kernel/db/sql-dialect/compat.sql"), "utf8"), true);
     const schemaResults = await installSchema(pg, schema.objects);
     // Missing base tables would invalidate the type experiment; don't hide that failure.

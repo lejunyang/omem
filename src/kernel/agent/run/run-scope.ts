@@ -1,3 +1,4 @@
+import { seqMap } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { json, now, truncate } from "../../../core/util.ts";
@@ -22,15 +23,15 @@ const IGNORED_KINDS = ["front", "thread-summary", "wake", "note-review", "memory
 type RunRow = { id: string; kind: string; input: string; lane: string | null; parent_id: string | null; user_id: string | null; created_at: string };
 
 /** The chat (and topic) a conversation lives in, when it is a Feishu one (`oc_…` or `oc_…#omt_…`). */
-export function chatOfConversation(app: App, conversationId: string): { chatId: string; topic: string } | null {
-  const c = one<{ channel: string; external_id: string | null }>(app.db, "select channel, external_id from conversations where id = ?", conversationId);
+export async function chatOfConversation(app: App, conversationId: string): Promise<{ chatId: string; topic: string } | null> {
+  const c = await one<{ channel: string; external_id: string | null }>(app.db, "select channel, external_id from conversations where id = ?", conversationId);
   if (!c?.external_id || !c.channel.startsWith("lark") || !c.external_id.startsWith("oc_")) return null;
   const [chatId, topic] = c.external_id.split("#");
   return { chatId, topic: topic ?? "" };
 }
 
 /** The keys a run's input names (see the module comment); nothing the model wrote. */
-export function deriveScope(app: App, r: RunRow): ScopeKey[] {
+export async function deriveScope(app: App, r: RunRow): Promise<ScopeKey[]> {
   if (IGNORED_KINDS.includes(r.kind)) return [];
   const inp = json<Record<string, any>>(r.input, {});
   const out: ScopeKey[] = [];
@@ -39,10 +40,10 @@ export function deriveScope(app: App, r: RunRow): ScopeKey[] {
     const t = typeof topic === "string" ? topic : "";
     if (!out.some((k) => k.kind === kind && k.key === key && k.topic === t)) out.push({ kind, key, topic: t });
   };
-  const conversation = (id: unknown) => {
+  const conversation = async (id: unknown) => {
     if (typeof id !== "string" || !id) return;
     add("conversation", id);
-    const chat = chatOfConversation(app, id);
+    const chat = await chatOfConversation(app, id);
     if (chat) add("chat", chat.chatId, chat.topic);
   };
   // Someone looking for the owner: the chat they wrote in, not the owner's own chat the reminder goes to.
@@ -50,10 +51,10 @@ export function deriveScope(app: App, r: RunRow): ScopeKey[] {
   if (mention) {
     add("chat", mention.chatId, mention.topicId ?? "");
     for (const m of mention.messageIds ?? []) add("message", m);
-  } else if (r.kind === "ask" || r.kind === "agent") conversation(inp.conversationId);
-  conversation(inp.threadId);
+  } else if (r.kind === "ask" || r.kind === "agent") await conversation(inp.conversationId);
+  await conversation(inp.threadId);
   if (r.kind === "problem-follow" && typeof inp.problemId === "string") {
-    const p = one<{ chat_id: string; topic_id: string }>(app.db, "select chat_id, topic_id from listen_problems where id = ?", inp.problemId);
+    const p = await one<{ chat_id: string; topic_id: string }>(app.db, "select chat_id, topic_id from listen_problems where id = ?", inp.problemId);
     if (p) add("chat", p.chat_id, p.topic_id);
   }
   if (r.kind === "mention") {
@@ -76,40 +77,40 @@ export function deriveScope(app: App, r: RunRow): ScopeKey[] {
   // A conversation turn: the Feishu messages it answers (a reply to one of them is about this turn).
   const ids = (inp.messageIds as string[] | undefined) ?? [];
   if (r.kind === "ask" && ids.length) {
-    for (const m of all<{ ext: string | null }>(app.db, `select json_extract(meta, '$.externalId') ext from messages where id in (${ids.map(() => "?").join(",")})`, ...ids)) add("message", m.ext ?? undefined);
+    for (const m of await all<{ ext: string | null }>(app.db, `select json_extract(meta, '$.externalId') ext from messages where id in (${ids.map(() => "?").join(",")})`, ...ids)) add("message", m.ext ?? undefined);
   }
   // New material from chats (the ingest role writes items and notifies from them).
   const sources = (inp.sourceIds as string[] | undefined) ?? [];
   if (sources.length && sources.length <= 20) {
-    for (const s of all<{ uri: string }>(app.db, `select uri from sources where id in (${sources.map(() => "?").join(",")}) and kind = 'chat' and uri like 'lark:oc_%'`, ...sources)) add("chat", chatOfUri(s.uri)!);
+    for (const s of await all<{ uri: string }>(app.db, `select uri from sources where id in (${sources.map(() => "?").join(",")}) and kind = 'chat' and uri like 'lark:oc_%'`, ...sources)) add("chat", chatOfUri(s.uri)!);
   }
   return out;
 }
 
 /** Record a run's keys when it starts (runs.ts kick). Never fails the run. */
-export function recordRunStart(app: App, runId: string) {
+export async function recordRunStart(app: App, runId: string) {
   try {
-    const r = one<RunRow>(app.db, "select id, kind, input, lane, parent_id, user_id, created_at from runs where id = ?", runId);
+    const r = await one<RunRow>(app.db, "select id, kind, input, lane, parent_id, user_id, created_at from runs where id = ?", runId);
     if (!r) return;
-    for (const k of deriveScope(app, r)) addScope(app, runId, k.kind, k.key, k.topic, "input");
-    run(app.db, "insert or ignore into run_scope(run_id, kind, key, topic, via, at) values(?, 'run', ?, '', 'input', ?)", runId, runId, now());
+    for (const k of await deriveScope(app, r)) await addScope(app, runId, k.kind, k.key, k.topic, "input");
+    await run(app.db, "insert or ignore into run_scope(run_id, kind, key, topic, via, at) values(?, 'run', ?, '', 'input', ?)", runId, runId, now());
   } catch (e) {
     console.warn(`[omem] 记录运行 ${runId} 的范围失败：${(e as Error).message}`);
   }
 }
 
 /** Keys of a run started before this table existed (or created by a test without the queue): derived once on first use. */
-function ensureScope(app: App, runId: string) {
-  if (!one(app.db, "select 1 from run_scope where run_id = ? limit 1", runId)) recordRunStart(app, runId);
+async function ensureScope(app: App, runId: string) {
+  if (!await one(app.db, "select 1 from run_scope where run_id = ? limit 1", runId)) await recordRunStart(app, runId);
 }
 
-export function addScope(app: App, runId: string, kind: ScopeKind, key: string, topic = "", via: "input" | "tool" = "tool") {
+export async function addScope(app: App, runId: string, kind: ScopeKind, key: string, topic = "", via: "input" | "tool" = "tool") {
   if (!key) return;
-  run(app.db, "insert or ignore into run_scope(run_id, kind, key, topic, via, at) values(?,?,?,?,?,?)", runId, kind, key, topic, via, now());
+  await run(app.db, "insert or ignore into run_scope(run_id, kind, key, topic, via, at) values(?,?,?,?,?,?)", runId, kind, key, topic, via, now());
 }
 
-export function scopeOf(app: App, runId: string): ScopeKey[] {
-  ensureScope(app, runId);
+export async function scopeOf(app: App, runId: string): Promise<ScopeKey[]> {
+  await ensureScope(app, runId);
   return all<ScopeKey>(app.db, "select kind, key, topic from run_scope where run_id = ? and kind != 'run'", runId);
 }
 
@@ -145,20 +146,20 @@ function whoOf(kind: string, input: Record<string, unknown>, roles: string | nul
 }
 
 /** A chat by name (the captured chat's title, else the capture cursor's name). */
-export function chatName(app: App, chatId: string) {
-  return one<{ title: string }>(app.db, "select title from sources where uri = ? and deleted_at is null order by updated_at desc limit 1", `lark:${chatId}`)?.title
-    ?? one<{ name: string }>(app.db, "select name from lark_cursors where chat_id = ?", chatId)?.name
+export async function chatName(app: App, chatId: string) {
+  return (await one<{ title: string }>(app.db, "select title from sources where uri = ? and deleted_at is null order by updated_at desc limit 1", `lark:${chatId}`))?.title
+    ?? (await one<{ name: string }>(app.db, "select name from lark_cursors where chat_id = ?", chatId))?.name
     ?? chatId;
 }
 
-function whereOf(app: App, keys: ScopeKey[]) {
+async function whereOf(app: App, keys: ScopeKey[]) {
   const conv = keys.find((k) => k.kind === "conversation");
   if (conv) {
-    const c = one<{ title: string; channel: string }>(app.db, "select title, channel from conversations where id = ?", conv.key);
+    const c = await one<{ title: string; channel: string }>(app.db, "select title, channel from conversations where id = ?", conv.key);
     if (c) return `会话「${truncate(c.title || conv.key, 40)}」（${conv.key}）`;
   }
   const chat = keys.find((k) => k.kind === "chat");
-  if (chat) return `飞书「${truncate(chatName(app, chat.key), 40)}」${chat.topic ? `的话题 ${chat.topic}` : ""}`;
+  if (chat) return `飞书「${truncate(await chatName(app, chat.key), 40)}」${chat.topic ? `的话题 ${chat.topic}` : ""}`;
   const item = keys.find((k) => k.kind === "item");
   if (item) return `事项 ${item.key}`;
   return "";
@@ -187,12 +188,12 @@ const SAME_SCOPE = "a.kind = b.kind and a.key = b.key and (a.topic = '' or b.top
  * earlier turns (same lane: its history has them), not the runs this one started, not someone else's,
  * not a background role's pass that found nothing (quiet ingest, heartbeat).
  */
-export function relatedRuns(app: App, runId: string, limit = 6): RelatedRun[] {
-  const self = one<RunRow>(app.db, "select id, kind, input, lane, parent_id, user_id, created_at from runs where id = ?", runId);
+export async function relatedRuns(app: App, runId: string, limit = 6): Promise<RelatedRun[]> {
+  const self = await one<RunRow>(app.db, "select id, kind, input, lane, parent_id, user_id, created_at from runs where id = ?", runId);
   if (!self) return [];
-  ensureScope(app, runId);
+  await ensureScope(app, runId);
   const cutoff = new Date(Date.now() - RECENT_MINUTES * 60_000).toISOString();
-  const rows = all<{ id: string; kind: string; title: string; status: string; input: string; output: string; error: string | null; roles: string | null; started_at: string | null; finished_at: string | null; kinds: string }>(
+  const rows = await all<{ id: string; kind: string; title: string; status: string; input: string; output: string; error: string | null; roles: string | null; started_at: string | null; finished_at: string | null; kinds: string }>(
     app.db,
     `select r.id, r.kind, r.title, r.status, r.input, r.output, r.error, r.roles, r.started_at, r.finished_at, group_concat(distinct b.kind) kinds
        from run_scope a join run_scope b on ${SAME_SCOPE}
@@ -209,16 +210,16 @@ export function relatedRuns(app: App, runId: string, limit = 6): RelatedRun[] {
       limit ?`,
     runId, runId, cutoff, self.lane, runId, self.user_id ?? "owner", ...IGNORED_KINDS, limit,
   );
-  return rows.map((r) => {
+  return seqMap(rows, async (r) => {
     const input = json<Record<string, unknown>>(r.input, {});
-    const keys = all<ScopeKey>(app.db, "select kind, key, topic from run_scope where run_id = ? and kind != 'run'", r.id);
+    const keys = await all<ScopeKey>(app.db, "select kind, key, topic from run_scope where run_id = ? and kind != 'run'", r.id);
     return {
       id: r.id,
       kind: r.kind,
       title: r.title,
       status: r.status,
       who: whoOf(r.kind, input, r.roles),
-      where: whereOf(app, keys),
+      where: await whereOf(app, keys),
       startedAt: r.started_at,
       finishedAt: r.finished_at,
       conclusion: conclusionOf(json(r.output, {}), r.status === "failed" ? r.error : null),
@@ -228,9 +229,9 @@ export function relatedRuns(app: App, runId: string, limit = 6): RelatedRun[] {
 }
 
 /** For an unfinished issue, a child doing the work counts too. The same key and topic rules apply. */
-export function hasRunningInScope(app: App, runId: string) {
-  ensureScope(app, runId);
-  return !!one(app.db, `select 1 from run_scope a
+export async function hasRunningInScope(app: App, runId: string) {
+  await ensureScope(app, runId);
+  return !!await one(app.db, `select 1 from run_scope a
     join run_scope b on ${SAME_SCOPE}
     join runs r on r.id = b.run_id join runs self on self.id = a.run_id
     where a.run_id = ? and a.kind != 'run' and b.run_id != a.run_id and r.status = 'running'
@@ -241,8 +242,8 @@ export function hasRunningInScope(app: App, runId: string) {
 const hm = (iso: string | null, tz: string) => (iso ? new Date(iso).toLocaleTimeString("zh-CN", { hour12: false, timeZone: tz, hour: "2-digit", minute: "2-digit" }) : "");
 
 /** The section “同时在办的相关工作”, or "" when nothing shares this run's scope. */
-export function relatedNote(app: App, runId: string): string {
-  const list = relatedRuns(app, runId);
+export async function relatedNote(app: App, runId: string): Promise<string> {
+  const list = await relatedRuns(app, runId);
   if (!list.length) return "";
   const tz = app.config.timezone;
   return [

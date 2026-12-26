@@ -1,3 +1,4 @@
+import { dbTurn } from "../../core/db.ts";
 import type { Server } from "node:http";
 import type { App } from "../../core/app.ts";
 import { parsePortRange } from "../../core/config.ts";
@@ -34,7 +35,7 @@ export async function startPreviewDirect(app: App, host: string, ownPorts: numbe
 
   const reconcile = async () => {
     if (stopped) return;
-    const want = new Map(directListeners(app).map((x) => [x.port, x.id]));
+    const want = new Map((await directListeners(app)).map((x) => [x.port, x.id]));
     for (const [port, l] of [...open]) {
       if (want.get(port) === l.id) continue;
       open.delete(port);
@@ -59,7 +60,7 @@ export async function startPreviewDirect(app: App, host: string, ownPorts: numbe
     }
   };
   const sync = () => {
-    chain = chain.then(reconcile).catch((e) => console.error(`[omem] 直通端口出错：${(e as Error).message}`));
+    chain = chain.then(() => dbTurn(() => reconcile())).catch((e) => console.error(`[omem] 直通端口出错：${(e as Error).message}`));
     return chain;
   };
   const off = onPreviewsChanged((a) => {

@@ -18,9 +18,9 @@ const parse = (ref: string): { kind: PrivateKind; id: string } | null => {
 /** What the proposal itself is made from, before what that was written from. */
 const direct = (p: Proposal) => [...new Set([...(p.evidence.published ?? []).map(e => e.ref), ...p.evidence.refs, ...findProposalKind(p.ref.kind)?.madeFrom?.(p) ?? []])];
 
-const saidInPrivate = (app: App, s: { kind: string; uri: string; meta: string }) => {
+const saidInPrivate = async (app: App, s: { kind: string; uri: string; meta: string }) => {
   if (s.kind !== "chat") return false;
-  const chat = chatOfUri(s.uri), group = chat ? storedChannelSemantics("lark")?.capturedGroup(app, chat) : undefined;
+  const chat = chatOfUri(s.uri), group = chat ? await storedChannelSemantics("lark")?.capturedGroup(app, chat) : undefined;
   if (group !== undefined) return !group;
   const meta = json<{ chatKind?: string; chatMode?: string }>(s.meta, {});
   return (meta.chatKind ?? meta.chatMode) === "p2p";
@@ -30,40 +30,40 @@ const saidInPrivate = (app: App, s: { kind: string; uri: string; meta: string })
  * What a proposal out of a personal space rests on there (docs/v2/context/capture-privacy.md 2.1): the content itself,
  * and one step back, the materials it was written from.
  */
-export function proposalOrigins(app: App, p: Proposal): ProposalOrigin[] {
+export async function proposalOrigins(app: App, p: Proposal): Promise<ProposalOrigin[]> {
   if (p.from.level !== "personal") return [];
   const space = p.from.spaceId, out = new Map<string, ProposalOrigin>();
-  const add = (ref: string, further: boolean) => {
+  const add = async (ref: string, further: boolean) => {
     const at = parse(ref);
     if (!at) return;
     if (at.kind === "source") {
-      const s = one<{ title: string; kind: string; uri: string; meta: string; visibility: string }>(app.db, "select title, kind, uri, meta, visibility from sources where id = ? and space_id = ?", at.id, space);
-      if (s) out.set(`src:${at.id}`, { ref: `src:${at.id}`, title: s.title, private: s.visibility === "private", chat: saidInPrivate(app, s), ...(json<{ scopeBy?: string }>(s.meta, {}).scopeBy === "unjudged" ? { unjudged: true } : {}) });
+      const s = await one<{ title: string; kind: string; uri: string; meta: string; visibility: string }>(app.db, "select title, kind, uri, meta, visibility from sources where id = ? and space_id = ?", at.id, space);
+      if (s) out.set(`src:${at.id}`, { ref: `src:${at.id}`, title: s.title, private: s.visibility === "private", chat: await saidInPrivate(app, s), ...(json<{ scopeBy?: string }>(s.meta, {}).scopeBy === "unjudged" ? { unjudged: true } : {}) });
       return;
     }
     const row = at.kind === "memory"
-      ? one<{ title: string; refs: string; visibility: string }>(app.db, "select case when subject <> '' then subject else substr(content, 1, 40) end title, source_refs refs, visibility from memories where id = ? and space_id = ?", at.id, space)
-      : one<{ title: string; refs: string; visibility: string }>(app.db, "select title, '[]' refs, visibility from pages where id = ? and space_id = ?", at.id, space);
+      ? await one<{ title: string; refs: string; visibility: string }>(app.db, "select case when subject <> '' then subject else substr(content, 1, 40) end title, source_refs refs, visibility from memories where id = ? and space_id = ?", at.id, space)
+      : await one<{ title: string; refs: string; visibility: string }>(app.db, "select title, '[]' refs, visibility from pages where id = ? and space_id = ?", at.id, space);
     if (!row) return;
     out.set(`${at.kind === "memory" ? "mem" : "page"}:${at.id}`, { ref, title: row.title, private: row.visibility === "private", chat: false });
     if (!further) return;
     const { sources, memories } = namedIn(json<string[]>(row.refs, []));
-    const cited = at.kind === "page" ? all<{ id: string }>(app.db, "select distinct source_id id from page_cites where page_id = ? and entry_id is null", at.id).map(r => r.id) : [];
-    for (const id of [...sources, ...cited]) add(`src:${id}`, false);
-    for (const id of memories) add(`mem:${id}`, false);
+    const cited = at.kind === "page" ? (await all<{ id: string }>(app.db, "select distinct source_id id from page_cites where page_id = ? and entry_id is null", at.id)).map(r => r.id) : [];
+    for (const id of [...sources, ...cited]) await add(`src:${id}`, false);
+    for (const id of memories) await add(`mem:${id}`, false);
   };
-  for (const ref of direct(p)) add(ref, true);
+  for (const ref of direct(p)) await add(ref, true);
   return [...out.values()];
 }
 
 /** Only what the proposer may use now: an answer others hear cannot propose what is kept 仅私下 from it either. */
-export function requireOwnOrigins(app: App, userId: string, p: Proposal) {
+export async function requireOwnOrigins(app: App, userId: string, p: Proposal) {
   if (p.from.level !== "personal") return;
   for (const ref of direct(p)) {
     const at = parse(ref);
-    if (at && isHiddenPrivate(app, userId, at.kind, at.id)) throw new HttpError(404, `来源不存在：${ref}`);
+    if (at && await isHiddenPrivate(app, userId, at.kind, at.id)) throw new HttpError(404, `来源不存在：${ref}`);
   }
   if (p.to?.level === "personal") return;
-  const open = proposalOrigins(app, p).find(o => o.unjudged);
+  const open = (await proposalOrigins(app, p)).find(o => o.unjudged);
   if (open) throw new HttpError(409, `「${open.title}」里有内容还没按他的采集规则判过，判过以后才能提给团队；他可以到“采集设置 → 记录”里先说采不采集`);
 }

@@ -1,3 +1,4 @@
+import { seqMap } from "../../core/seq.ts";
 import type { SQLInputValue } from "node:sqlite";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
@@ -58,9 +59,9 @@ export function* parts<T>(list: readonly T[], size = 400) { for (let i = 0; i < 
 
 type Touch = "all" | "part" | "none";
 /** What a reference has to do with the materials: all it names is going, some of it, or nothing. */
-function touches(app: App, targets: Targets) {
+async function touches(app: App, targets: Targets) {
   const alias = new Map<string, string>();
-  for (const part of parts([...targets.keys()])) for (const a of all<{ alias_id: string; source_id: string }>(app.db, `select alias_id, source_id from source_aliases where source_id in (${places(part.length)})`, ...part)) alias.set(a.alias_id, a.source_id);
+  for (const part of parts([...targets.keys()])) for (const a of await all<{ alias_id: string; source_id: string }>(app.db, `select alias_id, source_id from source_aliases where source_id in (${places(part.length)})`, ...part)) alias.set(a.alias_id, a.source_id);
   const lines = (id: string, from: number | null, to: number | null): Touch => {
     const at = targets.get(alias.get(id) ?? id);
     if (at === undefined) return "none";
@@ -78,11 +79,11 @@ const refsIn = (...texts: SQLInputValue[]) => texts.flatMap((t) => (typeof t ===
   .map((m) => ({ kind: m[1], id: m[2], from: m[3] ? Number(m[3]) : null, to: m[4] ? Number(m[4]) : null }));
 
 /** Runs that were handed nothing but materials deleted whole: what they wrote without a reference comes from those. */
-export function runsOnlyAbout(app: App, targets: Targets): Set<string> {
+export async function runsOnlyAbout(app: App, targets: Targets): Promise<Set<string>> {
   const whole = [...targets].flatMap(([id, l]) => (l === null ? [id] : []));
   if (!whole.length) return new Set();
-  const since = [...parts(whole)].map((p) => one<{ at: string }>(app.db, `select min(captured_at) at from sources where id in (${places(p.length)})`, ...p)!.at).sort()[0];
-  const rows = all<{ id: string; input: string }>(app.db, "select id, input from runs where created_at >= ? and kind in ('ingest', 'archive')", since);
+  const since = (await seqMap([...parts(whole)], async (p) => (await one<{ at: string }>(app.db, `select min(captured_at) at from sources where id in (${places(p.length)})`, ...p))!.at)).sort()[0];
+  const rows = await all<{ id: string; input: string }>(app.db, "select id, input from runs where created_at >= ? and kind in ('ingest', 'archive')", since);
   return new Set(rows.filter((r) => onlyAbout(r.input, (id) => targets.get(id) === null)).map((r) => r.id));
 }
 export function onlyAbout(input: string, whole: (id: string) => boolean) {
@@ -91,8 +92,9 @@ export function onlyAbout(input: string, whole: (id: string) => boolean) {
   return about.length > 0 && about.every(whole);
 }
 
-export function citedFrom(app: App, targets: Targets, runs = runsOnlyAbout(app, targets)): Cited[] {
-  const t = touches(app, targets);
+export async function citedFrom(app: App, targets: Targets, runsGiven?: Awaited<ReturnType<typeof runsOnlyAbout>>): Promise<Cited[]> {
+  const runs = runsGiven === undefined ? await runsOnlyAbout(app, targets) : runsGiven;
+  const t = await touches(app, targets);
   const out: Cited[] = [];
   /** What is deleted along, for what cites it in turn. */
   const gone = { mem: new Set<string>(), msg: new Set<string>() };
@@ -114,8 +116,8 @@ export function citedFrom(app: App, targets: Targets, runs = runsOnlyAbout(app, 
   };
 
   for (const part of parts(t.ids())) {
-    const refs = all<{ ref: string }>(app.db, `select distinct ref from source_cites where kind = 'answer' and source_id in (${places(part.length)})`, ...part).map((r) => r.ref.replace(/^msg:/, ""));
-    for (const ids of parts(refs)) for (const m of all<{ id: string; text: string; run_id: string | null; space_id: string }>(app.db,
+    const refs = (await all<{ ref: string }>(app.db, `select distinct ref from source_cites where kind = 'answer' and source_id in (${places(part.length)})`, ...part)).map((r) => r.ref.replace(/^msg:/, ""));
+    for (const ids of parts(refs)) for (const m of await all<{ id: string; text: string; run_id: string | null; space_id: string }>(app.db,
       `select m.id, m.text, m.run_id, c.space_id from messages m join conversations c on c.id = m.conversation_id where m.id in (${places(ids.length)})`, ...ids)) {
       const verdict = judge(refsIn(m.text));
       if (!verdict) continue;
@@ -130,9 +132,9 @@ export function citedFrom(app: App, targets: Targets, runs = runsOnlyAbout(app, 
     const cited = (r: Row, only: boolean): Cited => ({ kind, id: String(r.id), title: String(r.title_ ?? "").replace(/\s+/g, " "), spaceId: r.space_ as string | null, runId: (r.run_ ?? null) as string | null, ...(c.item ? { itemId: r.item_ as string | null } : {}), only });
     return { select, cited };
   };
-  const read = (kind: Kind) => {
+  const read = async (kind: Kind) => {
     const c = CARRIERS[kind], { select, cited } = of(kind);
-    const rows = all<Row>(app.db, `${select} where ${c.refs.map((r) => `cast(t.${r} as text) like '%:%'`).join(" or ")}`);
+    const rows = await all<Row>(app.db, `${select} where ${c.refs.map((r) => `cast(t.${r} as text) like '%:%'`).join(" or ")}`);
     // A memory can rest on a memory: again until nothing more goes.
     for (let more = true; more;) {
       more = false;
@@ -143,45 +145,45 @@ export function citedFrom(app: App, targets: Targets, runs = runsOnlyAbout(app, 
         if (kind === "memory" && verdict === "only" && !gone.mem.has(String(r.id))) { gone.mem.add(String(r.id)); more = true; }
       }
     }
-    if (c.run && runs.size) for (const part of parts([...runs])) for (const r of all<Row>(app.db, `${select} where t.${c.run} in (${places(part.length)})`, ...part)) {
+    if (c.run && runs.size) for (const part of parts([...runs])) for (const r of await all<Row>(app.db, `${select} where t.${c.run} in (${places(part.length)})`, ...part)) {
       if (refsIn(...c.refs.map((x) => r[x])).length) continue;
       put(cited(r, true));
       if (kind === "memory") gone.mem.add(String(r.id));
     }
   };
-  read("memory");
-  for (const kind of Object.keys(CARRIERS) as (keyof typeof CARRIERS)[]) if (kind !== "memory") read(kind);
-  itemsStand(app, out, (id) => t.lines(id, null, null) === "all");
+  await read("memory");
+  for (const kind of Object.keys(CARRIERS) as (keyof typeof CARRIERS)[]) if (kind !== "memory") await read(kind);
+  await itemsStand(app, out, (id) => t.lines(id, null, null) === "all");
   // All there is on an item that goes, whether it says from what or not.
   const items = out.flatMap((c) => (c.kind === "item" && c.only ? [c.id] : []));
   for (const kind of ["item-event", "item-change", "item-next", "item-note"] as const) for (const part of parts(items)) {
     const { select, cited } = of(kind);
-    for (const r of all<Row>(app.db, `${select} where t.item_id in (${places(part.length)})`, ...part)) put(cited(r, true));
+    for (const r of await all<Row>(app.db, `${select} where t.item_id in (${places(part.length)})`, ...part)) put(cited(r, true));
   }
-  out.push(...pagesFrom(app, t.lines, t.ids(), gone.mem));
+  out.push(...await pagesFrom(app, t.lines, t.ids(), gone.mem));
   return out;
 }
 
 /** An item goes along only when all there is on it does: another timeline line with a source, a material, a task under it keep it. */
-function itemsStand(app: App, cited: Cited[], gone: (source: string) => boolean) {
+async function itemsStand(app: App, cited: Cited[], gone: (source: string) => boolean) {
   const events = new Set(cited.filter((c) => c.kind === "item-event" && c.only).map((c) => c.id));
   for (const c of cited) {
     if (c.kind !== "item" || !c.only) continue;
-    const others = all<{ id: number }>(app.db, "select id from item_events where item_id = ? and source_refs <> '[]'", c.id).some((e) => !events.has(String(e.id)));
-    const kept = all<{ kind: string; ref: string }>(app.db, "select kind, ref from item_materials where item_id = ?", c.id).some((m) => m.kind !== "source" || !gone(m.ref));
-    if (others || kept || one(app.db, "select 1 from items where parent_id = ? limit 1", c.id)) c.only = false;
+    const others = (await all<{ id: number }>(app.db, "select id from item_events where item_id = ? and source_refs <> '[]'", c.id)).some((e) => !events.has(String(e.id)));
+    const kept = (await all<{ kind: string; ref: string }>(app.db, "select kind, ref from item_materials where item_id = ?", c.id)).some((m) => m.kind !== "source" || !gone(m.ref));
+    if (others || kept || await one(app.db, "select 1 from items where parent_id = ? limit 1", c.id)) c.only = false;
   }
 }
 
-function pagesFrom(app: App, lines: (id: string, from: number | null, to: number | null) => Touch, ids: string[], memories: ReadonlySet<string>): Cited[] {
+async function pagesFrom(app: App, lines: (id: string, from: number | null, to: number | null) => Touch, ids: string[], memories: ReadonlySet<string>): Promise<Cited[]> {
   const pages = new Set<string>();
-  for (const part of parts(ids)) for (const p of all<{ page_id: string }>(app.db, `select distinct page_id from page_cites where source_id in (${places(part.length)})`, ...part)) pages.add(p.page_id);
-  if (memories.size) for (const p of all<{ id: string; body: string }>(app.db, "select id, body from pages where body like '%mem:%'")) if (pageRefs(p.body).some((r) => r.startsWith("mem:") && memories.has(r.slice(4)))) pages.add(p.id);
+  for (const part of parts(ids)) for (const p of await all<{ page_id: string }>(app.db, `select distinct page_id from page_cites where source_id in (${places(part.length)})`, ...part)) pages.add(p.page_id);
+  if (memories.size) for (const p of await all<{ id: string; body: string }>(app.db, "select id, body from pages where body like '%mem:%'")) if (pageRefs(p.body).some((r) => r.startsWith("mem:") && memories.has(r.slice(4)))) pages.add(p.id);
   const out: Cited[] = [];
   for (const id of pages) {
-    const p = one<{ title: string; space_id: string; body: string }>(app.db, "select title, space_id, body from pages where id = ?", id);
+    const p = await one<{ title: string; space_id: string; body: string }>(app.db, "select title, space_id, body from pages where id = ?", id);
     if (!p) continue;
-    const cites = all<{ source_id: string; line_start: number | null; line_end: number | null }>(app.db, "select source_id, line_start, line_end from page_cites where page_id = ?", id).map((c) => lines(c.source_id, c.line_start, c.line_end));
+    const cites = (await all<{ source_id: string; line_start: number | null; line_end: number | null }>(app.db, "select source_id, line_start, line_end from page_cites where page_id = ?", id)).map((c) => lines(c.source_id, c.line_start, c.line_end));
     for (const r of pageRefs(p.body)) if (r.startsWith("mem:")) cites.push(memories.has(r.slice(4)) ? "all" : "none");
     if (cites.some((c) => c !== "none")) out.push({ kind: "page", id, title: p.title, spaceId: p.space_id, runId: null, only: cites.every((c) => c === "all") });
   }

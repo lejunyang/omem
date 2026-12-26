@@ -1,5 +1,6 @@
+import { seqFilter } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
-import { all, one, run } from "../../../core/db.ts";
+import { all, one, run, dbTurn } from "../../../core/db.ts";
 import { git } from "../../../core/git.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
 import { ignoredText, worktreesOf, type IgnoredFiles } from "../code.ts";
@@ -21,13 +22,13 @@ const checkFailure = (broken: RepoOut[]) => broken.map((r) => `${r.space}：\`${
  * forced into the commits, and — when nothing else is left to do — a check that fails, so the work
  * is not approved red. Each is added once; one the coder handed to the owner or set aside stays so.
  */
-export function hostFindings(app: App, rootId: string, run: Run) {
-  const tasks = listTasks(app, rootId);
+export async function hostFindings(app: App, rootId: string, run: Run) {
+  const tasks = await listTasks(app, rootId);
   const open = (title: string) => tasks.some((t) => t.title === title && !["done", "reverted"].includes(t.state));
   const ignored = ignoredText(repoResults(run));
-  if (ignored && !open(IGNORED_TASK)) addTask(app, rootId, { title: IGNORED_TASK, doneWhen: `仓库的 .gitignore 忽略这些文件，提交里却有它们（多半是 \`git add -f\`）：\n\n${ignored}\n\n用 \`git rm -r --cached <路径>\` 撤回（文件留在工作区），提交生成它们的输入（IDL、生成配置）而不是产物；确实要入库的，用 report_task 交给本人说明理由。`, kind: "fix" }, "host");
+  if (ignored && !open(IGNORED_TASK)) await addTask(app, rootId, { title: IGNORED_TASK, doneWhen: `仓库的 .gitignore 忽略这些文件，提交里却有它们（多半是 \`git add -f\`）：\n\n${ignored}\n\n用 \`git rm -r --cached <路径>\` 撤回（文件留在工作区），提交生成它们的输入（IDL、生成配置）而不是产物；确实要入库的，用 report_task 交给本人说明理由。`, kind: "fix" }, "host");
   const broken = brokenChecks(run);
-  if (broken.length && !tasks.some((t) => t.state === "todo") && !open(CHECK_TASK)) addTask(app, rootId, { title: CHECK_TASK, doneWhen: `${checkFailure(broken)}\n\n修到检查通过；失败和这次的改动无关（环境、外部服务）或检查命令本身要改的，用 report_task 交给本人说明。`, kind: "fix" }, "host");
+  if (broken.length && !tasks.some((t) => t.state === "todo") && !open(CHECK_TASK)) await addTask(app, rootId, { title: CHECK_TASK, doneWhen: `${checkFailure(broken)}\n\n修到检查通过；失败和这次的改动无关（环境、外部服务）或检查命令本身要改的，用 report_task 交给本人说明。`, kind: "fix" }, "host");
 }
 const IGNORED_TASK = "撤回提交了的被忽略文件";
 const CHECK_TASK = "检查没通过";
@@ -40,31 +41,31 @@ export async function verifyTasks(app: App, run: Run, tasks: CodeTask[], rc: Rou
   for (const t of tasks) groups.set(t.verifier!, [...(groups.get(t.verifier!) ?? []), t]);
   const { infos } = await checkScope(app, run);
   rc.event("status", { text: `逐项验证：${[...groups].map(([c, l]) => `${checkLabel(infos, c)} 验证 ${l.map((t) => taskLabel(t.seq)).join("、")}`).join("；")}` });
-  await Promise.allSettled([...groups].map(([check, list]) => verifyGroup(app, { run, check, tasks: list, runId: rc.runId, signal: rc.signal, event: rc.event })));
+  await Promise.allSettled([...groups].map(([check, list]) => dbTurn(() => verifyGroup(app, { run, check, tasks: list, runId: rc.runId, signal: rc.signal, event: rc.event }))));
   if (rc.signal.aborted) throw new Error("CANCELLED");
 }
 
 export type VerifyVerdict = "fixed" | "not_fixed" | "regressed" | "withdrawn";
 
 /** A check's verdicts on the tasks it verifies (verify_tasks). A broken task is reverted and redone once, else fixed going on. */
-export function recordVerification(app: App, codeRunId: string, check: string, results: { task: number; verdict: VerifyVerdict; note?: string }[]) {
-  const rootId = workRootOf(app, codeRunId);
-  const worktrees = worktreesOf(app, rootId);
+export async function recordVerification(app: App, codeRunId: string, check: string, results: { task: number; verdict: VerifyVerdict; note?: string }[]) {
+  const rootId = await workRootOf(app, codeRunId);
+  const worktrees = await worktreesOf(app, rootId);
   const out: string[] = [];
   for (const r of results) {
-    const t = getTask(app, rootId, r.task);
+    const t = await getTask(app, rootId, r.task);
     if (t.state !== "verify") throw new HttpError(400, `${taskLabel(t.seq)} 现在是「${TASK_STATE_LABEL[t.state]}」，不在待验证`);
     if (t.verifier && t.verifier !== check) throw new HttpError(400, `${taskLabel(t.seq)} 由 ${t.verifier} 验证，不是 ${check}`);
     if (r.verdict !== "fixed" && !r.note?.trim()) throw new HttpError(400, `${taskLabel(t.seq)}：${r.verdict} 要写 note`);
     const note = { by: check, kind: "verify" as const, text: `${{ fixed: "验证通过", not_fixed: "没改好", regressed: "改出了新问题", withdrawn: "问题撤回" }[r.verdict]}${r.note?.trim() ? `：${r.note.trim()}` : ""}` };
-    if (r.verdict === "fixed") updateTask(app, rootId, t.seq, { state: "done" }, note);
+    if (r.verdict === "fixed") await updateTask(app, rootId, t.seq, { state: "done" }, note);
     else if (r.verdict === "withdrawn") {
-      updateTask(app, rootId, t.seq, { state: "wontdo" }, note);
-      for (const id of t.origin.findings ?? []) run(app.db, "update review_findings set state = 'rejected', triage_note = ? where id = ?", `验证时撤回：${truncate(r.note ?? "", 900)}`, id);
-    } else if (r.verdict === "regressed" && t.reverts < 1 && revertsCleanly(app, rootId, worktrees, t.seq)) {
-      updateTask(app, rootId, t.seq, {}, note);
-      scheduleRevert(app, rootId, t.seq, r.note!.trim(), check);
-    } else retryTask(app, rootId, t.seq, note);
+      await updateTask(app, rootId, t.seq, { state: "wontdo" }, note);
+      for (const id of t.origin.findings ?? []) await run(app.db, "update review_findings set state = 'rejected', triage_note = ? where id = ?", `验证时撤回：${truncate(r.note ?? "", 900)}`, id);
+    } else if (r.verdict === "regressed" && t.reverts < 1 && await revertsCleanly(app, rootId, worktrees, t.seq)) {
+      await updateTask(app, rootId, t.seq, {}, note);
+      await scheduleRevert(app, rootId, t.seq, r.note!.trim(), check);
+    } else await retryTask(app, rootId, t.seq, note);
     out.push(`${taskLabel(t.seq)}：${r.verdict}`);
   }
   return out;
@@ -97,11 +98,11 @@ export function changeFacts(dir: string, from: string): string {
 }
 
 /** How each check did on this work so far: what it raised and what became of it. */
-export function checkHistory(app: App, rootId: string, repositorySpaces?: string[]) {
+export async function checkHistory(app: App, rootId: string, repositorySpaces?: string[]) {
   const fields = "r.check_name as check_name, f.state as state, f.task_id as task_id";
   const rows = repositorySpaces
-    ? repositorySpaces.length ? all(app.db, `select ${fields} from runs x join reviews r on r.code_run_id = x.id join review_findings f on f.review_id = r.id where x.kind = 'code' and x.space_id in (${repositorySpaces.map(() => "?").join(",")}) and x.created_at >= ? and x.id != ? and coalesce(json_extract(x.input, '$.continueFrom'), '') != ?`, ...repositorySpaces, new Date(Date.now() - 30 * 86400_000).toISOString(), rootId, rootId) : []
-    : all(app.db, `select ${fields} from runs x join reviews r on r.code_run_id = x.id join review_findings f on f.review_id = r.id where x.id = ? or json_extract(x.input, '$.continueFrom') = ?`, rootId, rootId);
+    ? repositorySpaces.length ? await all(app.db, `select ${fields} from runs x join reviews r on r.code_run_id = x.id join review_findings f on f.review_id = r.id where x.kind = 'code' and x.space_id in (${repositorySpaces.map(() => "?").join(",")}) and x.created_at >= ? and x.id != ? and coalesce(json_extract(x.input, '$.continueFrom'), '') != ?`, ...repositorySpaces, new Date(Date.now() - 30 * 86400_000).toISOString(), rootId, rootId) : []
+    : await all(app.db, `select ${fields} from runs x join reviews r on r.code_run_id = x.id join review_findings f on f.review_id = r.id where x.id = ? or json_extract(x.input, '$.continueFrom') = ?`, rootId, rootId);
   const by = new Map<string, { raised: number; accepted: number; rejected: number }>();
   for (const r of rows as { check_name: string; state: string; task_id: number | null }[]) {
     const c = by.get(r.check_name) ?? { raised: 0, accepted: 0, rejected: 0 };
@@ -117,8 +118,8 @@ export function checkHistory(app: App, rootId: string, repositorySpaces?: string
  * Fix tasks made on a fix since the simplify check last looked at this work: a fact review-lead weighs
  * when it decides what a stage needs (a spot patched over and over may want a simpler shape), or null.
  */
-export function patchedAgain(app: App, rootId: string): string | null {
-  const last = one(app.db, "select max(r.created_at) as at from reviews r join runs x on x.id = r.code_run_id where (x.id = ? or json_extract(x.input, '$.continueFrom') = ?) and r.check_name = 'review-simplify'", rootId, rootId) as { at: string | null } | undefined;
-  const deep = listTasks(app, rootId).filter((t) => t.kind === "fix" && (!last?.at || t.createdAt > last.at) && followDepth(app, rootId, t.seq) >= 2);
+export async function patchedAgain(app: App, rootId: string): Promise<string | null> {
+  const last = await one(app.db, "select max(r.created_at) as at from reviews r join runs x on x.id = r.code_run_id where (x.id = ? or json_extract(x.input, '$.continueFrom') = ?) and r.check_name = 'review-simplify'", rootId, rootId) as { at: string | null } | undefined;
+  const deep = await seqFilter(await listTasks(app, rootId), async (t) => t.kind === "fix" && (!last?.at || t.createdAt > last.at) && await followDepth(app, rootId, t.seq) >= 2);
   return deep.length ? `${deep.map((t) => taskLabel(t.seq)).join("、")} 是在修过的地方又修${last?.at ? "（精简评审项上次看过以后）" : "（精简评审项还没看过这次交办）"}` : null;
 }

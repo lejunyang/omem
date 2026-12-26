@@ -12,7 +12,7 @@ import { noteQuota } from "../../../../src/kernel/agent/run/profiles.ts";
 import { decide, DecisionCooling, resetDecisionCooldownForTests, setDecisionFetchForTests } from "../../../../src/kernel/asks/decision.ts";
 import { testApp, testHome } from "../../../helpers.ts";
 
-let app: ReturnType<typeof testApp>;
+let app: Awaited<ReturnType<typeof testApp>>;
 const first = { provider: "demo", model: "small" };
 const question = { type: "yesno", instructions: "要跟进吗？" } as const;
 const ask = () => decide(app, "项目 A", question, { task: "watch" });
@@ -20,8 +20,8 @@ const yes = async () => Response.json({ answers: [{ name: "q", type: "predicate"
 const oneoff = (send: () => Promise<Response>, model = "image") => requestModelText(app, app.config.ai.providers[0], model, () => 0,
   { site: "oneoff", task: model }, send);
 
-beforeEach(() => {
-  app = testApp(testHome({
+beforeEach(async () => {
+  app = await testApp(await testHome({
     timezone: "Asia/Tokyo",
     ai: { providers: [{ id: "demo", kind: "openai", backends: ["codex"] }, { id: "other", kind: "openai" }], decision: first },
   }));
@@ -50,16 +50,16 @@ it("决策耗尽额度后，跳过同一提供方的备选模型、一次性请�
     await expect(ask()).rejects.toThrow("429");
     expect(decision).toHaveBeenCalledTimes(1);
     const until = "2026-12-20T10:00:00.000Z";
-    expect(keyPaused(app, "demo")).toMatchObject({ reason: "quota", until });
+    expect(await keyPaused(app, "demo")).toMatchObject({ reason: "quota", until });
     const profile = keyedProfiles(app.config).find(p => p.id === "codex@demo")!;
-    expect(outOfQuotaUntil(app, profile)).toBe(until);
+    expect(await outOfQuotaUntil(app, profile)).toBe(until);
     const send = vi.fn(yes);
     const refused = await oneoff(send);
     expect(refused.response.ok).toBe(false);
     expect(JSON.parse(refused.text)).toEqual(refused.payload);
     expect(refused.payload.error.message).toContain(until);
     expect(send).not.toHaveBeenCalled();
-    expect(all(app.db, "select site, outcome, sends, tokens_in, tokens_out from model_sends order by site")).toEqual([
+    expect(await all(app.db, "select site, outcome, sends, tokens_in, tokens_out from model_sends order by site")).toEqual([
       { site: "decision", outcome: "refused", sends: 1, tokens_in: 0, tokens_out: 0 },
       { site: "oneoff", outcome: "refused", sends: 1, tokens_in: 0, tokens_out: 0 },
     ]);
@@ -93,7 +93,7 @@ it("决策耗尽额度后，跳过同一提供方的备选模型、一次性请�
     await oneoff(auth);
     setRelayFetchForTests(async () => Response.json({ error: { code: "invalid_api_key", message: "上一次请求的内容" } }, { status: 401 }));
     expect((await relay()).statusCode).toBe(401);
-    expect(noteQuota(app, profile, relayFailure(app, profile, Date.now()), vi.fn())).toBe(true);
+    expect(await noteQuota(app, profile, relayFailure(app, profile, Date.now()), vi.fn())).toBe(true);
     expect(await load()).toContainEqual(expect.objectContaining({ source: "key:demo", until: "2026-12-20T10:00:05.000Z" }));
     const local = await oneoff(send);
     expect(local.response.ok).toBe(false);
@@ -113,8 +113,8 @@ it("向量达到每日上限，重开主库后只停向量，实例午夜恢复"
   await oneoff(daily, "vector");
   const until = "2026-12-19T15:00:00.000Z";
   app.db.close();
-  app = testApp(app.home);
-  expect(outOfQuotaList(app)).toMatchObject([{ source: "key:demo|vector", reason: "daily", until }]);
+  app = await testApp(app.home);
+  expect(await outOfQuotaList(app)).toMatchObject([{ source: "key:demo|vector", reason: "daily", until }]);
   const send = vi.fn(yes);
   setDecisionFetchForTests(send);
   expect((await ask())?.choice).toBe("yes");
@@ -128,7 +128,7 @@ it("向量达到每日上限，重开主库后只停向量，实例午夜恢复"
 
 it("图片鉴权失败只停图片，决策答上后图片仍暂停", async () => {
   await oneoff(auth);
-  const pause = keyPaused(app, "demo", "image");
+  const pause = await keyPaused(app, "demo", "image");
   expect(pause).toMatchObject({ reason: "auth", until: "2026-12-20T10:00:00.000Z" });
   expect(pause?.message).not.toContain("demo-key");
   setDecisionFetchForTests(yes);
@@ -149,14 +149,14 @@ it("决策只跳过当天额度用完的模型，only 单独试答清掉该模�
   expect((await ask())?.by).toContain("large");
   await oneoff(async () => Response.json({ error: { code: "insufficient_quota" } }, { status: 429 }), "vector");
   await expect(ask()).rejects.toBeInstanceOf(DecisionCooling);
-  expect(outOfQuotaList(app)).toHaveLength(3);
+  expect(await outOfQuotaList(app)).toHaveLength(3);
   const trial = { task: "decision-test", only: first };
   setDecisionFetchForTests(auth);
   await expect(decide(app, "项目 A", question, { ...trial, probe: true })).rejects.toThrow("403");
-  expect(outOfQuotaList(app)).toHaveLength(3);
+  expect(await outOfQuotaList(app)).toHaveLength(3);
   setDecisionFetchForTests(yes);
   expect((await decide(app, "项目 A", question, trial))?.choice).toBe("yes");
-  expect(outOfQuotaList(app)).toMatchObject([{ source: "key:demo|image" }]);
+  expect(await outOfQuotaList(app)).toMatchObject([{ source: "key:demo|image" }]);
 });
 
 it("内置决策提供方连续失败只在进程内退避", async () => {
@@ -168,7 +168,7 @@ it("内置决策提供方连续失败只在进程内退避", async () => {
     await expect(decide(app, "项目 A", question, { task: "watch", only: { provider: "startlux", model: "" } })).rejects.toThrow("403");
   }
   expect(send).toHaveBeenCalledTimes(3);
-  expect(outOfQuotaList(app)).toEqual([]);
+  expect(await outOfQuotaList(app)).toEqual([]);
 });
 
 it("分钟限速的 429 只做短暂退避，不写入持久暂停", async () => {
@@ -178,8 +178,8 @@ it("分钟限速的 429 只做短暂退避，不写入持久暂停", async () =>
   const send = vi.fn(rate);
   await oneoff(send);
   expect(send).toHaveBeenCalledTimes(1);
-  expect(outOfQuotaList(app)).toEqual([]);
-  expect(all(app.db, "select value from kv where key = 'agent_quota_exhausted'")).toEqual([]);
+  expect(await outOfQuotaList(app)).toEqual([]);
+  expect(await all(app.db, "select value from kv where key = 'agent_quota_exhausted'")).toEqual([]);
 });
 
 it("一次性调用排队时，同一提供方的决策模型用完额度，出队后也停发", async () => {
@@ -197,5 +197,5 @@ it("一次性调用排队时，同一提供方的决策模型用完额度，出�
   await vi.advanceTimersByTimeAsync(AI_MINUTE);
   expect((await pending).response.ok).toBe(false);
   expect(send).not.toHaveBeenCalled();
-  expect(keyPaused(app, "demo")?.until).toBe("2026-12-20T10:00:00.000Z");
+  expect((await keyPaused(app, "demo"))?.until).toBe("2026-12-20T10:00:00.000Z");
 });

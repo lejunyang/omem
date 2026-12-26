@@ -37,8 +37,8 @@ export function ownerAssist(app: App, userId: string): MemberAssist {
 }
 
 /** The member's own choices for what they may switch themselves. */
-export function selfAssist(app: App, userId: string): SelfAssist {
-  const s = findUser(app, userId)?.settings.assist ?? {};
+export async function selfAssist(app: App, userId: string): Promise<SelfAssist> {
+  const s = (await findUser(app, userId))?.settings.assist ?? {};
   return Object.fromEntries([
     ...SELF_KEYS.filter(k => typeof s[k] === "boolean").map(k => [k, s[k]]),
     ...ownKeys.filter(k => s[k] !== undefined).map(k => [k, s[k]]),
@@ -53,10 +53,10 @@ export const ownerSaysOff = (app: App, userId: string, key: SelfKey) => app.conf
  * `notify.today.enabled`. A member's: their own choice, else what the owner gives them; off whatever
  * they chose when the owner's override for them is off.
  */
-export function assistOn(app: App, userId: string, key: SelfKey): boolean {
+export async function assistOn(app: App, userId: string, key: SelfKey): Promise<boolean> {
   if (userId === OWNER) return key === "push" ? app.config.notify.itemPush.owner : app.config.notify.today?.enabled !== false;
   if (ownerSaysOff(app, userId, key)) return false;
-  return resolveSetting(`members.assist.${key}`, ownerAssist(app, userId)[key], { personal: selfAssist(app, userId)[key] }).value;
+  return resolveSetting(`members.assist.${key}`, ownerAssist(app, userId)[key], { personal: (await selfAssist(app, userId))[key] }).value;
 }
 
 /** When the person's morning card goes: HH:mm in the owner's time zone. */
@@ -68,10 +68,10 @@ export function todayAtFor(app: App, userId: string) {
 /** Whether a member's flow reviews reach them (the owner's own are kept as before, without a notice). */
 export const flowReviewOn = (app: App, userId: string) => userId !== OWNER && ownerAssist(app, userId).flowReview;
 
-function save(app: App, change: (assist: { defaults: MemberAssist; people: Record<string, MemberAssistOverride> }) => void) {
+async function save(app: App, change: (assist: { defaults: MemberAssist; people: Record<string, MemberAssistOverride> }) => void) {
   const next = configSchema.parse(structuredClone(app.config));
   change(next.members.assist);
-  const saved = saveConfig(configSchema.parse(next), app.home, (candidate) => candidate);
+  const saved = await saveConfig(configSchema.parse(next), app.home, (candidate) => candidate);
   Object.assign(app.config, saved);
   return app.config.members.assist;
 }
@@ -82,12 +82,12 @@ export type AssistPatch = { defaults?: Partial<Record<keyof MemberAssist, unknow
  * The owner changes the defaults or the overrides of some members. A key set to null in an override
  * goes back to the default; a person set to null loses their override.
  */
-export function setAssist(app: App, patch: AssistPatch) {
+export async function setAssist(app: App, patch: AssistPatch) {
   const defaults = patch.defaults ? memberAssistValues.partial().safeParse(patch.defaults) : null;
   if (defaults && !defaults.success) throw new HttpError(400, `成员的助手设置格式有误：${defaults.error.issues.map((i) => i.message).join("；")}`);
   const people: [string, MemberAssistOverride | null, string[]][] = [];
   for (const [id, raw] of Object.entries(patch.people ?? {})) {
-    const u = findUser(app, id);
+    const u = await findUser(app, id);
     if (!u || u.role === "owner") throw new HttpError(404, `没有这个成员：${id}`);
     if (raw === null) { people.push([id, null, []]); continue; }
     const clear = Object.entries(raw).filter(([, v]) => v === null).map(([k]) => k);
@@ -108,12 +108,12 @@ export function setAssist(app: App, patch: AssistPatch) {
 }
 
 /** 成员设置自己的推送、每日事项卡，团队线问进度的时段、能不能在群里 @ 他，能不能用他的身份拉机器人进需求群，每天最多直接提醒几条。null 恢复默认。 */
-export function setSelfAssist(app: App, userId: string, patch: { [K in keyof SelfAssist]?: SelfAssist[K] | null }) {
+export async function setSelfAssist(app: App, userId: string, patch: { [K in keyof SelfAssist]?: SelfAssist[K] | null }) {
   if (userId === OWNER) throw new HttpError(400, "本人的推送和“今天”在 设置 → 通知与打扰 里改");
-  const u = findUser(app, userId);
+  const u = await findUser(app, userId);
   if (!u) throw new HttpError(404, "没有这个人");
   if (!selfAssistSchema.safeParse(patch).success) throw new HttpError(400, "只可设置自己的推送、每日事项卡，团队线问进度的时段、能不能在群里 @，能不能用自己的身份拉机器人进需求群，和每天最多直接提醒几条");
-  const next: SelfAssist = { ...selfAssist(app, userId) };
+  const next: SelfAssist = { ...await selfAssist(app, userId) };
   for (const k of SELF_KEYS) {
     const v = patch[k];
     if (v === undefined) continue;
@@ -125,6 +125,6 @@ export function setSelfAssist(app: App, userId: string, patch: { [K in keyof Sel
     if (patch[k] === null) delete next[k];
     else if (patch[k] !== undefined) Object.assign(next, { [k]: patch[k] });
   }
-  updateUser(app, userId, { settings: { assist: Object.keys(next).length ? next : undefined } });
+  await updateUser(app, userId, { settings: { assist: Object.keys(next).length ? next : undefined } });
   return selfAssist(app, userId);
 }

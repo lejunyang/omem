@@ -1,3 +1,4 @@
+import { seqMap } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { json, localStamp, truncate } from "../../core/util.ts";
@@ -30,7 +31,7 @@ export function knobsLine(c: ListenContext) {
 type CaseRow = CaseLite & { decided_at: string | null; owner_reply_at: string | null };
 
 /** Cases of a 关注 that came in, or were decided, after `since` (meetings and auto items aside). */
-function freshCases(app: App, contextId: string, since: string) {
+async function freshCases(app: App, contextId: string, since: string) {
   return all<CaseRow>(
     app.db,
     `select id, context_id, chat_id, chat_kind, chat_name, settled_at, asker_id, asker_name, ask, draft, decision, final, reason, owner_reply, verdict, note, scene, checked, created_at, decided_at, owner_reply_at
@@ -55,9 +56,9 @@ function caseCounts(rows: CaseRow[]) {
 }
 
 /** The conversation summary of a 关注, and whether it changed after `since`. */
-function summaryOf(app: App, c: ListenContext, since: string) {
+async function summaryOf(app: App, c: ListenContext, since: string) {
   if (!c.conversationId) return null;
-  const r = one<{ summary: string; summary_at: string | null }>(app.db, "select summary, summary_at from conversations where id = ?", c.conversationId);
+  const r = await one<{ summary: string; summary_at: string | null }>(app.db, "select summary, summary_at from conversations where id = ?", c.conversationId);
   if (!r?.summary.trim()) return null;
   return { text: r.summary.trim(), fresh: !!r.summary_at && r.summary_at > since };
 }
@@ -67,14 +68,14 @@ function summaryOf(app: App, c: ListenContext, since: string) {
  * two or three examples, corrections first) and whether its lessons were rewritten. The rest are named
  * on one line. `fresh`: how many 关注 had anything new.
  */
-export function listenDigest(app: App, since: string, opts: { examples?: number; summaryChars?: number; knobs?: boolean; when?: string } = {}) {
+export async function listenDigest(app: App, since: string, opts: { examples?: number; summaryChars?: number; knobs?: boolean; when?: string } = {}) {
   // The owner's own 关注: a member's are his (channels/listen-member.ts).
-  const live = listContexts(app, { activeOnly: true, userId: OWNER });
+  const live = await listContexts(app, { activeOnly: true, userId: OWNER });
   const blocks: string[] = [];
   const quiet: string[] = [];
   for (const c of live) {
-    const rows = freshCases(app, c.id, since);
-    const summary = summaryOf(app, c, since);
+    const rows = await freshCases(app, c.id, since);
+    const summary = await summaryOf(app, c, since);
     const lessons = !!c.playbookAt && c.playbookAt > since;
     if (!rows.length && !summary?.fresh && !lessons) {
       quiet.push(`「${c.name}」`);
@@ -102,8 +103,8 @@ export function listenDigest(app: App, since: string, opts: { examples?: number;
 }
 
 /** Items the assistant made on its own and what the owner did with them after `since`: counts per creator, a few examples. */
-export function autoItemDigest(app: App, since: string, examples = 3) {
-  const rows = all<{ id: string; ask: string; decision: string; reason: string | null; asker_name: string; final: string }>(
+export async function autoItemDigest(app: App, since: string, examples = 3) {
+  const rows = await all<{ id: string; ask: string; decision: string; reason: string | null; asker_name: string; final: string }>(
     app.db,
     "select id, ask, decision, reason, asker_name, final from reply_samples where source = 'item' and decided_at > ? order by decided_at desc limit 200",
     since,
@@ -136,12 +137,12 @@ export function autoItemDigest(app: App, since: string, examples = 3) {
  * Rules that fired after `since`: how often, how many acted (an action other than a skip), were skipped,
  * failed (an action not ok), with the latest failure. `failed`: firings with a failure in all.
  */
-export function ruleDigest(app: App, since: string) {
+export async function ruleDigest(app: App, since: string) {
   const lines: string[] = [];
   let failed = 0;
-  for (const rule of listRules(app)) {
+  for (const rule of await listRules(app)) {
     // The index is (rule_id, at): one rule at a time stays on it.
-    const rows = all<{ results: string; at: string }>(app.db, "select results, at from rule_firings where rule_id = ? and at > ? order by id desc limit 500", rule.id, since);
+    const rows = await all<{ results: string; at: string }>(app.db, "select results, at from rule_firings where rule_id = ? and at > ? order by id desc limit 500", rule.id, since);
     if (!rows.length) continue;
     let acted = 0, skipped = 0, bad = 0;
     let lastBad = "";
@@ -161,22 +162,22 @@ export function ruleDigest(app: App, since: string) {
 }
 
 /** What the owner works on, and which items already have a 关注 or metrics: for proposing either where one is missing. */
-export function coverageText(app: App, workState: string) {
+export async function coverageText(app: App, workState: string) {
   if (!workState) return "";
-  const items = listContexts(app, { kind: "item", activeOnly: true, userId: OWNER }).filter((c) => c.itemId);
+  const items = (await listContexts(app, { kind: "item", activeOnly: true, userId: OWNER })).filter((c) => c.itemId);
   const metricItems = new Map<string, number>();
-  for (const m of listMetrics(app, { activeOnly: true })) if (m.itemId) metricItems.set(m.itemId, (metricItems.get(m.itemId) ?? 0) + 1);
-  const title = (id: string) => one<{ title: string }>(app.db, "select title from items where id = ?", id)?.title ?? "";
+  for (const m of await listMetrics(app, { activeOnly: true })) if (m.itemId) metricItems.set(m.itemId, (metricItems.get(m.itemId) ?? 0) + 1);
+  const title = async (id: string) => (await one<{ title: string }>(app.db, "select title from items where id = ?", id))?.title ?? "";
   return [
     "### 本人近况，以及已经有关注、指标的事项",
     `本人近况（work-state 每晚整理）：\n${workState}`,
-    `有事情型关注的事项：${items.map((c) => `${c.itemId}「${truncate(title(c.itemId!), 30)}」`).join("、") || "（没有）"}`,
-    `有指标的事项：${[...metricItems].map(([id, n]) => `${id}「${truncate(title(id), 30)}」${n} 个`).join("、") || "（没有）"}`,
+    `有事情型关注的事项：${(await seqMap(items, async (c) => `${c.itemId}「${truncate(await title(c.itemId!), 30)}」`)).join("、") || "（没有）"}`,
+    `有指标的事项：${(await seqMap([...metricItems], async ([id, n]) => `${id}「${truncate(await title(id), 30)}」${n} 个`)).join("、") || "（没有）"}`,
   ].join("\n");
 }
 
 /** Proposals the nightly dream already sent (its notifications) in the last week: not to be sent again as they were. */
-export function recentDreamProposals(app: App, days = 7) {
+export async function recentDreamProposals(app: App, days = 7) {
   const since = new Date(Date.now() - days * 86400_000).toISOString();
   return all<{ at: string; title: string; body: string }>(
     app.db,
@@ -190,13 +191,13 @@ export function recentDreamProposals(app: App, days = 7) {
  * The dream's section on 关注, auto items, rules and metrics. `has`: anything new enough that the night
  * should look even when no memory or item changed.
  */
-export function dreamMaterial(app: App, since: string, workState: string) {
-  const listen = listenDigest(app, since);
-  const autos = autoItemDigest(app, since);
-  const rules = ruleDigest(app, since);
-  const metrics = flaggedMetrics(app, since);
-  const coverage = coverageText(app, workState);
-  const sent = recentDreamProposals(app);
+export async function dreamMaterial(app: App, since: string, workState: string) {
+  const listen = await listenDigest(app, since);
+  const autos = await autoItemDigest(app, since);
+  const rules = await ruleDigest(app, since);
+  const metrics = await flaggedMetrics(app, since);
+  const coverage = await coverageText(app, workState);
+  const sent = await recentDreamProposals(app);
   const has = listen.fresh > 0 || autos.n > 0 || rules.failed > 0 || metrics.length > 0;
   const parts = [
     listen.text,

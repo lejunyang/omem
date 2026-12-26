@@ -13,8 +13,8 @@ async function handleCommandGate(context: CardActionContext) {
   const act = String(value?.action ?? "");
   const approve = ["approve", "run", "always", "effect-read", "effect-write"].includes(act);
   try {
-    const card = commandDecisionCard(app, await decideCommandCard(app, inter.payload as { askId?: string }, approve, operatorUser() ?? `lark:${operator}`, approve ? act : undefined));
-    closeInteraction(app, inter.id, operator);
+    const card = await commandDecisionCard(app, await decideCommandCard(app, inter.payload as { askId?: string }, approve, await operatorUser() ?? `lark:${operator}`, approve ? act : undefined));
+    await closeInteraction(app, inter.id, operator);
     return { toast: { type: "success", content: approve ? "已批准" : "已拒绝" }, card: rawCard(buildCard(card as never)) };
   } catch (e) {
     return { toast: { type: "error", content: (e as Error).message.slice(0, 80) } };

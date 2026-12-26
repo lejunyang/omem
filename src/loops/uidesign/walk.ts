@@ -17,6 +17,7 @@
  * The probe comes from a page and from a browser: it is checked as untrusted input (its shape, at
  * most the channel's 3 MB, a bounded tree) before anything reads it.
  */
+import { seqMap } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { findSpace, getSpace, listSpaces, type Space } from "../../core/spaces.ts";
 import { accessibleSpaces } from "../../core/users.ts";
@@ -110,53 +111,53 @@ function sceneIn(repo: Space | null, path: string): string | null {
 }
 
 /** Spaces the person reads that have a spec, for them to pick one when the page names none (at most 50 of the first 500 spaces). */
-function specSpaces(app: App, readable: string[] | null): WalkSpace[] {
-  const ids = (readable ?? listSpaces(app).map((s) => s.id)).slice(0, 500);
+async function specSpaces(app: App, readable: string[] | null): Promise<WalkSpace[]> {
+  const ids = (readable ?? (await listSpaces(app)).map((s) => s.id)).slice(0, 500);
   const out: WalkSpace[] = [];
   for (const id of ids) {
     if (out.length >= 50) break;
-    const s = findSpace(app, id);
-    if (s && s.kind !== "worktree" && hasSpaceSpec(app, id)) out.push(spaceOf(s));
+    const s = await findSpace(app, id);
+    if (s && s.kind !== "worktree" && await hasSpaceSpec(app, id)) out.push(spaceOf(s));
   }
   return out;
 }
 
 /** Which space a page is walked in, as the person may read it. */
 async function locate(app: App, userId: string, url: string, given: string | undefined): Promise<Where> {
-  const readable = accessibleSpaces(app, userId);
+  const readable = await accessibleSpaces(app, userId);
   const canRead = (id: string) => !readable || readable.includes(id);
   const u = pageUrl(url);
   const preview = previewOfUrl(u.pathname + u.search);
-  const proto = preview ? protoByPreview(app, preview.preview) : null;
+  const proto = preview ? await protoByPreview(app, preview.preview) : null;
   if (given) {
     if (!canRead(given)) throw new HttpError(403, "不能看这个空间");
-    const space = getSpace(app, given);
-    const repo = proto ? findSpace(app, proto.repoSpaceId) : space.kind === "repo" ? space : null;
-    return { space, ...(proto && canReadProto(app, userId, proto) ? { proto } : {}), scene: sceneIn(repo, preview ? preview.path : u.pathname + u.search) };
+    const space = await getSpace(app, given);
+    const repo = proto ? await findSpace(app, proto.repoSpaceId) : space.kind === "repo" ? space : null;
+    return { space, ...(proto && await canReadProto(app, userId, proto) ? { proto } : {}), scene: sceneIn(repo, preview ? preview.path : u.pathname + u.search) };
   }
   if (proto && preview) {
     // A prototype's preview: its repository (whose spec it is built to), else its business space.
-    if (!canReadProto(app, userId, proto)) throw new HttpError(404, "这个预览不是你能看的原型");
+    if (!await canReadProto(app, userId, proto)) throw new HttpError(404, "这个预览不是你能看的原型");
     const id = canRead(proto.repoSpaceId) ? proto.repoSpaceId : proto.spaceId;
-    return { space: getSpace(app, id), proto, scene: sceneIn(findSpace(app, proto.repoSpaceId), preview.path) };
+    return { space: await getSpace(app, id), proto, scene: sceneIn(await findSpace(app, proto.repoSpaceId), preview.path) };
   }
-  const matches = resolveBrowserSite(app, userId, u.href);
+  const matches = await resolveBrowserSite(app, userId, u.href);
   const places = [...new Map(matches.map((m) => [m.repo ?? m.space, m])).values()];
   if (places.length === 1) {
     const m = places[0];
-    const repo = m.repo ? findSpace(app, m.repo) : null;
-    return { space: getSpace(app, m.repo ?? m.space), scene: sceneIn(repo, u.pathname + u.search) };
+    const repo = m.repo ? await findSpace(app, m.repo) : null;
+    return { space: await getSpace(app, m.repo ?? m.space), scene: sceneIn(repo, u.pathname + u.search) };
   }
   if (places.length > 1) {
-    const spaces = places.map((m) => findSpace(app, m.repo ?? m.space)).filter((s): s is Space => !!s).map(spaceOf);
+    const spaces = (await seqMap(places, (m) => findSpace(app, m.repo ?? m.space))).filter((s): s is Space => !!s).map(spaceOf);
     return { choose: "many", spaces };
   }
-  return { choose: "none", spaces: specSpaces(app, readable) };
+  return { choose: "none", spaces: await specSpaces(app, readable) };
 }
 
-function canReadProto(app: App, userId: string, p: UiProto): boolean {
+async function canReadProto(app: App, userId: string, p: UiProto): Promise<boolean> {
   try {
-    readProto(app, userId, p.id);
+    await readProto(app, userId, p.id);
     return true;
   } catch {
     return false;
@@ -164,8 +165,8 @@ function canReadProto(app: App, userId: string, p: UiProto): boolean {
 }
 
 /** A preview page's prototype: whether its confirmed version has a snapshot of this scene to compare with. */
-function protoOffer(app: App, userId: string, p: UiProto, scene: string | null): WalkProto {
-  const full = readProto(app, userId, p.id);
+async function protoOffer(app: App, userId: string, p: UiProto, scene: string | null): Promise<WalkProto> {
+  const full = await readProto(app, userId, p.id);
   const base = { id: p.id, title: p.title, version: p.version, confirmedVersion: p.confirmedVersion ?? null, scene };
   if (!p.confirmedVersion) return { ...base, baseline: null, why: "这个原型还没有确认过版本" };
   if (!scene) return { ...base, baseline: null, why: "从地址里认不出是哪个场景" };
@@ -252,7 +253,7 @@ export async function walkPage(app: App, userId: string, input: WalkInput): Prom
     };
   }
   const space = spaceOf(where.space);
-  const all = spaceSpecs(app, where.space.id);
+  const all = await spaceSpecs(app, where.space.id);
   const specs: WalkSpec[] = all.map(({ from: _f, ...x }) => x);
   // The spec: the one asked for, else by the page (a preview's page inside it) and the viewport. The
   // probe's viewport is read first only when a spec goes by width.
@@ -260,8 +261,8 @@ export async function walkPage(app: App, userId: string, input: WalkInput): Prom
   if (input.probe !== undefined && !input.spec?.trim() && all.some((s) => s.maxWidth)) probe = parseWalkProbe(input.probe, pageUrl(input.url).href, where.scene);
   const preview = previewOfUrl(pageUrl(input.url).href);
   const which = input.spec?.trim()
-    ? { name: pickSpaceSpec(app, where.space.id, input.spec).name }
-    : specNameFor(app, where.space.id, pageWhere(preview ? preview.path : input.url, probe?.viewport[0] ?? input.width));
+    ? { name: (await pickSpaceSpec(app, where.space.id, input.spec)).name }
+    : await specNameFor(app, where.space.id, pageWhere(preview ? preview.path : input.url, probe?.viewport[0] ?? input.width));
   let spec: Spec | null;
   try {
     spec = which ? loadSpecNamed(app, which.name) : null;
@@ -274,7 +275,7 @@ export async function walkPage(app: App, userId: string, input: WalkInput): Prom
     return { state: "no-spec", space, specs, message: `空间「${space.name}」还没有设计规范${why}` };
   }
   const target = walkTarget(input.url, where.scene);
-  const proto = where.proto ? protoOffer(app, userId, where.proto, where.scene) : undefined;
+  const proto = where.proto ? await protoOffer(app, userId, where.proto, where.scene) : undefined;
   if (input.probe === undefined) {
     return { state: "ready", space, spec: which.name, specs, scene: where.scene, target, collect: { components: compMatchers(spec) }, ...(proto ? { proto } : {}) };
   }
@@ -283,25 +284,25 @@ export async function walkPage(app: App, userId: string, input: WalkInput): Prom
   const probeId = saveProbe(app, null, probe, space.id);
   const base = { spaceId: space.id, runId: null, target, scene: where.scene, probeId, spec: which.name, by: userId };
   const r = checkProbe(probe, spec);
-  const findings = carryStatus(app, target, "page", r.findings);
+  const findings = await carryStatus(app, target, "page", r.findings);
   const open = findings.filter((f) => f.status === "open");
   const more = Object.values(r.more).reduce((n, x) => n + x, 0);
-  const page = recordCheck(app, {
+  const page = await recordCheck(app, {
     ...base, kind: "page", findings, outcome: open.some((f) => f.level === "error") ? "errors" : open.length ? "warned" : "clean",
     summary: { nodes: r.nodes, ...(more ? { note: `另有 ${more} 处同类问题没有逐条列出` } : {}) },
   });
   const nodes = nodesBySel(probe.root);
-  const list = checkFindings(app, page.id).map((f) => shown(f, "page", nodes));
+  const list = (await checkFindings(app, page.id)).map((f) => shown(f, "page", nodes));
   let compare: Extract<WalkAnswer, { state: "done" }>["compare"];
   let compareError: string | undefined;
   if (input.baseline?.trim()) {
     try {
-      const readable = accessibleSpaces(app, userId);
+      const readable = await accessibleSpaces(app, userId);
       const baseline = await resolveBaseline(app, { userId, runId: null, spaceId: space.id, canRead: (s) => !readable || readable.includes(s) }, input.baseline.trim());
-      const out = compareAndRecord(app, { ...base, target: `${target} 对照 ${baseline.key}`, actual: probe, actualId: probeId, baseline, spec, specName: which.name });
+      const out = await compareAndRecord(app, { ...base, target: `${target} 对照 ${baseline.key}`, actual: probe, actualId: probeId, baseline, spec, specName: which.name });
       const notes = out.text.split("\n").filter((l) => l.startsWith("- ")).map((l) => l.slice(2));
       compare = { ...checkOf(out.check), baseline: baseline.key, label: baseline.label, notes };
-      list.push(...checkFindings(app, out.check.id).map((f) => shown(f, "compare", nodes)));
+      list.push(...(await checkFindings(app, out.check.id)).map((f) => shown(f, "compare", nodes)));
     } catch (e) {
       if (!(e instanceof HttpError)) throw e;
       compareError = e.message;

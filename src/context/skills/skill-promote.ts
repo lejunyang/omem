@@ -1,3 +1,4 @@
+import { seqMap, seqReduce } from "../../core/seq.ts";
 import { createHash } from "node:crypto";
 import type { App } from "../../core/app.ts";
 import { one, run } from "../../core/db.ts";
@@ -20,19 +21,19 @@ const identity = (userId: string, name: string) => `${userId}/${name}`;
 const useKey = (userId: string, name: string) => `personal-skill-use:${identity(userId, name)}`;
 const kv = (app: App, key: string) => one<{ value: string }>(app.db, "select value from kv where key = ?", key);
 // Update first, insert when there was nothing to update: plain SQL on both databases.
-const setKv = (app: App, key: string, value: string) => {
-  if (!run(app.db, "update kv set value = ? where key = ?", value, key).changes) run(app.db, "insert into kv(key,value) values(?,?)", key, value);
+const setKv = async (app: App, key: string, value: string) => {
+  if (!(await run(app.db, "update kv set value = ? where key = ?", value, key)).changes) await run(app.db, "insert into kv(key,value) values(?,?)", key, value);
 };
-const readUsage = (app: App, key: string) => json<Usage>(kv(app, key)?.value, { days: {}, runs: [], last: null });
+const readUsage = async (app: App, key: string) => json<Usage>((await kv(app, key))?.value, { days: {}, runs: [], last: null });
 const dayOf = (app: App, at: Date) => zonedParts(at, app.config.timezone).date;
 // Shift a calendar date, not an instant in the configured zone (whose days can span 23 or 25 hours).
 const firstDay = (day: string, days: number) => new Date(Date.parse(day) - (days - 1) * DAY_MS).toISOString().slice(0, 10);
 
 /** Count a read of one personal skill once per recent run. The caller has already resolved the skill. */
-export function notePersonalSkillRead(app: App, userId: string, name: string, runId: string | null | undefined): void {
+export async function notePersonalSkillRead(app: App, userId: string, name: string, runId: string | null | undefined): Promise<void> {
   if (!runId) return;
   const key = useKey(userId, name);
-  const usage = readUsage(app, key);
+  const usage = await readUsage(app, key);
   if (usage.runs.includes(runId)) return;
   const at = new Date();
   const today = dayOf(app, at), first = firstDay(today, KEEP_DAYS);
@@ -40,11 +41,11 @@ export function notePersonalSkillRead(app: App, userId: string, name: string, ru
   for (const day of Object.keys(usage.days)) if (day < first) delete usage.days[day];
   usage.runs = [...usage.runs, runId].slice(-RECENT_RUNS);
   usage.last = at.toISOString();
-  setKv(app, key, JSON.stringify(usage));
+  await setKv(app, key, JSON.stringify(usage));
 }
 
-function useInWindow(app: App, userId: string, name: string, today: string, days: number) {
-  const usage = readUsage(app, useKey(userId, name));
+async function useInWindow(app: App, userId: string, name: string, today: string, days: number) {
+  const usage = await readUsage(app, useKey(userId, name));
   const first = firstDay(today, days);
   let runs = 0;
   for (const [day, count] of Object.entries(usage.days)) if (day >= first && day <= today) runs += count;
@@ -52,7 +53,7 @@ function useInWindow(app: App, userId: string, name: string, today: string, days
 }
 
 /** Count runs in a window of calendar days ending today in the configured time zone. */
-export function personalSkillUse(app: App, userId: string, name: string, days = app.config.agents.skillPromote.usedDays): { runs: number; lastAt: string | null } {
+export async function personalSkillUse(app: App, userId: string, name: string, days = app.config.agents.skillPromote.usedDays): Promise<{ runs: number; lastAt: string | null }> {
   return useInWindow(app, userId, name, dayOf(app, new Date()), days);
 }
 
@@ -62,19 +63,19 @@ export type PromoteHint =
   | { kind: "alike"; skills: PersonalEntry[]; score: number }
   | { kind: "team-alike"; userId: string; name: string; team: string; score: number };
 
-function personalCatalog(app: App) {
-  return listUsers(app).filter(user => user.kind === "person" && activeUser(user)).map(user => ({
+async function personalCatalog(app: App) {
+  return (await listUsers(app)).filter(user => user.kind === "person" && activeUser(user)).map(user => ({
     user,
     skills: GROUP_ID.test(user.id) ? listPersonalSkills(app, user.id).filter(s => !s.shadowed) : [],
   }));
 }
 
 /** Statistics cover only the currently available personal skills. */
-export function personalSkillStats(app: App): { userId: string; name: string; skills: number; runs30: number }[] {
+export async function personalSkillStats(app: App): Promise<{ userId: string; name: string; skills: number; runs30: number }[]> {
   const today = dayOf(app, new Date());
-  return personalCatalog(app).map(({ user, skills }) => ({
+  return seqMap(await personalCatalog(app), async ({ user, skills }) => ({
     userId: user.id, name: user.name, skills: skills.length,
-    runs30: skills.reduce((sum, { name }) => sum + useInWindow(app, user.id, name, today, 30).runs, 0),
+    runs30: await seqReduce(skills, async (sum, { name }) => sum + (await useInWindow(app, user.id, name, today, 30)).runs, 0),
   }));
 }
 
@@ -124,13 +125,13 @@ function alikeSkills(skills: PersonalEntry[], score: (i: number, j: number) => n
 /** Current hints whether or not the nightly task has already sent them. */
 export async function promoteHints(app: App): Promise<PromoteHint[]> {
   const { usedDays, usedRuns, alike } = app.config.agents.skillPromote;
-  const personal = personalCatalog(app).flatMap(({ skills }) => skills.map(({ userId, name, description }) => ({ userId, name, description })));
+  const personal = (await personalCatalog(app)).flatMap(({ skills }) => skills.map(({ userId, name, description }) => ({ userId, name, description })));
   if (!personal.length) return [];
   const used: PromoteHint[] = [];
   const today = dayOf(app, new Date());
   for (const { userId, name } of personal) {
     if (userId === OWNER) continue;
-    const { runs, lastAt } = useInWindow(app, userId, name, today, usedDays);
+    const { runs, lastAt } = await useInWindow(app, userId, name, today, usedDays);
     if (runs >= usedRuns && lastAt) used.push({ kind: "used", userId, name, runs, lastAt });
   }
 
@@ -147,7 +148,7 @@ export async function promoteHints(app: App): Promise<PromoteHint[]> {
   if (team.length) for (const [i, { userId, name }] of personal.entries()) {
     let hidden = outside.get(userId);
     if (!hidden) {
-      hidden = skillsOutsideScope(app, undefined, accessibleSpaces(app, userId));
+      hidden = await skillsOutsideScope(app, undefined, await accessibleSpaces(app, userId));
       outside.set(userId, hidden);
     }
     let closest: { name: string; score: number } | undefined;
@@ -161,10 +162,10 @@ export async function promoteHints(app: App): Promise<PromoteHint[]> {
   return [...alikeHints, ...used, ...teamHints];
 }
 
-function noticeOf(app: App, hint: PromoteHint) {
+async function noticeOf(app: App, hint: PromoteHint) {
   if (hint.kind === "alike") {
     const ids = hint.skills.map(s => identity(s.userId, s.name)).sort();
-    const members = new Map([...new Set(hint.skills.map(s => s.userId))].sort().map(id => [id, userName(app, id)]));
+    const members = new Map(await seqMap([...new Set(hint.skills.map(s => s.userId))].sort(), async id => [id, await userName(app, id)]));
     const [first, second] = members.values();
     const title = members.size === 2 ? `${first}和${second}各有一个相近的个人技能` : `${first}、${second}等 ${members.size} 人有相近的个人技能`;
     const lines = hint.skills.map(s => `- ${members.get(s.userId)}的「${s.name}」：${s.description}`);
@@ -178,13 +179,13 @@ function noticeOf(app: App, hint: PromoteHint) {
   if (hint.kind === "used") return {
     key: `personal-skill-asked:${id}`, userId,
     title: `你的技能「${name}」最近 ${app.config.agents.skillPromote.usedDays} 天用了 ${hint.runs} 次，要不要提给团队？`,
-    body: `${nameForOthers(app, OWNER)}或管理员采纳后，它就会变成团队技能。你可以在技能页的“我的”里点“提给团队”，也可以直接对助手说。`,
+    body: `${await nameForOthers(app, OWNER)}或管理员采纳后，它就会变成团队技能。你可以在技能页的“我的”里点“提给团队”，也可以直接对助手说。`,
     link: `#/agents?tab=skills&mine=${name}`,
   };
   return {
     key: `personal-skill-team:${id}/${hint.team}`, userId,
     title: `团队里已经有和你的技能「${name}」相近的「${hint.team}」`,
-    body: `你可以直接用团队的技能。想改它的做法就对助手说，助手会留一条提议给${nameForOthers(app, OWNER)}看。`,
+    body: `你可以直接用团队的技能。想改它的做法就对助手说，助手会留一条提议给${await nameForOthers(app, OWNER)}看。`,
     link: `#/agents?tab=skills&mine=${name}`,
   };
 }
@@ -197,14 +198,14 @@ export async function promoteTick(app: App): Promise<PromoteHint[]> {
   if (!app.config.agents.skillPromote.enabled) return [];
   const sent: PromoteHint[] = [];
   for (const hint of hints) {
-    const { key, ...notice } = noticeOf(app, hint);
-    if (kv(app, key)) continue;
-    if (hint.kind === "used" && mayOwnSkills(app, hint.userId)) {
+    const { key, ...notice } = await noticeOf(app, hint);
+    if (await kv(app, key)) continue;
+    if (hint.kind === "used" && await mayOwnSkills(app, hint.userId)) {
       await recordDiscovery(app, { kind: "skill.hint", ownerId: hint.userId,
         input: { name: hint.name, runs: hint.runs, days: app.config.agents.skillPromote.usedDays } });
     }
-    const n = notify(app, { ...notice, urgency: "later" });
-    setKv(app, key, n.at);
+    const n = await notify(app, { ...notice, urgency: "later" });
+    await setKv(app, key, n.at);
     sent.push(hint);
     if (sent.length >= NOTICES_PER_TICK) break;
   }

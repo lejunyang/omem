@@ -61,7 +61,7 @@ async function readWikiMetadata(app: App, url: string, previous: Partial<LarkDoc
     const location = await wiki.wikiLocation(app, url);
     const node = location.node;
     // The node and every ancestor read on the way go into the tree (sources/catalog.ts).
-    if (node) wiki.recordWikiNodes(app, [node, ...(location.ancestors ?? [])], { spaceName: location.spaceName, error: location.errors.find((e) => /上级|层级|权限|permission/i.test(e)) ?? null });
+    if (node) await wiki.recordWikiNodes(app, [node, ...(location.ancestors ?? [])], { spaceName: location.spaceName, error: location.errors.find((e) => /上级|层级|权限|permission/i.test(e)) ?? null });
     return { node, meta: { ...empty, wikiSpaceId: node?.spaceId || undefined, wikiNodeToken: node?.nodeToken || undefined, wikiParentNodeToken: node?.parentNodeToken || undefined,
       wikiSpaceName: location.spaceName, wikiParentTitle: location.parentTitle, wikiPath: location.path, wikiMetadataError: location.errors.join("；") || undefined } };
   } catch (e) {
@@ -72,25 +72,25 @@ async function readWikiMetadata(app: App, url: string, previous: Partial<LarkDoc
 }
 
 /** The omem copy of a knowledge-base node (a /wiki/ copy is preferred over a /docx/ one of the same doc). */
-function linkWikiSource(app: App, token: string, id: string) {
+async function linkWikiSource(app: App, token: string, id: string) {
   if (!token) return;
-  run(app.db, `update wiki_nodes set source_id = ? where token = ? and (source_id is null or source_id = ? or not exists (select 1 from sources where id = wiki_nodes.source_id and deleted_at is null)
+  await run(app.db, `update wiki_nodes set source_id = ? where token = ? and (source_id is null or source_id = ? or not exists (select 1 from sources where id = wiki_nodes.source_id and deleted_at is null)
     or (select uri from sources where id = ?) like '%/wiki/%')`, id, token, id, id);
 }
 
 /** Refresh directory names only: never download media, follow linked documents or rewrite evidence. */
 export async function refreshLarkWikiLocation(app: App, id: string) {
-  const row = one<{ uri: string; meta: string }>(app.db, "select uri,meta from sources where id=? and kind='doc' and deleted_at is null", id);
+  const row = await one<{ uri: string; meta: string }>(app.db, "select uri,meta from sources where id=? and kind='doc' and deleted_at is null", id);
   if (!row) throw new Error("文档不存在");
   const previous = json<Partial<LarkDocMeta>>(row.meta, {});
   const { url } = normalizeDocUrl(previous.url ?? row.uri);
   const { meta, node } = await readWikiMetadata(app, url, previous);
-  const current = one<{ meta: string }>(app.db, "select meta from sources where id=? and uri=? and deleted_at is null", id, row.uri);
+  const current = await one<{ meta: string }>(app.db, "select meta from sources where id=? and uri=? and deleted_at is null", id, row.uri);
   if (!current) throw new Error("文档已变化，请重新读取目录");
-  run(app.db, "update sources set meta=? where id=?", JSON.stringify({ ...json(current.meta, {}), ...meta }), id);
+  await run(app.db, "update sources set meta=? where id=?", JSON.stringify({ ...json(current.meta, {}), ...meta }), id);
   // Its place in the knowledge base is in meta, written without an event: the trees take it (sources/catalog.ts).
-  catalogSourceChanged(app, id);
-  if (node) linkWikiSource(app, node.nodeToken, id);
+  await catalogSourceChanged(app, id);
+  if (node) await linkWikiSource(app, node.nodeToken, id);
   if (meta.wikiMetadataError) throw new Error(meta.wikiMetadataError);
   return meta;
 }
@@ -99,7 +99,7 @@ export async function importLarkDocument(app: App, spaceId: string, input: strin
   const cfg = larkConfig(app).capture;
   const given = opts.depth ?? cfg.docLinkDepth;
   const { url, origin, token, type } = normalizeDocUrl(input);
-  const chain = new Set(opts.chain ?? []).add(url), reader = larkActing()?.userId ?? hostAccount(app).userId;
+  const chain = new Set(opts.chain ?? []).add(url), reader = larkActing()?.userId ?? (await hostAccount(app)).userId;
   const unreadable = opts.unreadable ?? [];
   const budget = opts.budget ?? { left: cfg.docMaxPerImport };
   let existing = await findLarkDoc(app, spaceId, url, !!opts.archive);
@@ -117,13 +117,13 @@ export async function importLarkDocument(app: App, spaceId: string, input: strin
   // space asked for it — a link followed from a document of another space, a link in a chat
   // (sources/kb-home.ts). A copy the owner moved by hand stays where they put it.
   const asked = spaceId;
-  const home = kbHomeFor(app, wikiMeta, spaceId, larkActing()?.userId);
+  const home = await kbHomeFor(app, wikiMeta, spaceId, larkActing()?.userId);
   let redirected: KbHome | null = null;
   // Unless whoever it is captured for said it stays with them.
   if (home && home.space !== spaceId && said !== "mine" && said !== "private") {
     const here = existing ?? (wikiUrl ? await findLarkDoc(app, spaceId, wikiUrl, !!opts.archive) : undefined);
-    const hereSpace = here ? one<{ space_id: string }>(app.db, "select space_id from sources where id = ?", here.id)?.space_id : null;
-    if (!(here && hereSpace !== home.space && pinned(sourceRoute(app, here.id)))) {
+    const hereSpace = here ? (await one<{ space_id: string }>(app.db, "select space_id from sources where id = ?", here.id))?.space_id : null;
+    if (!(here && hereSpace !== home.space && pinned(await sourceRoute(app, here.id)))) {
       const there = hereSpace === home.space ? here
         : await findLarkDoc(app, home.space, url)
           ?? (wikiUrl ? await findLarkDoc(app, home.space, wikiUrl) : undefined)
@@ -143,9 +143,9 @@ export async function importLarkDocument(app: App, spaceId: string, input: strin
   }
   // Reached by several routes (given directly and as someone's link): the deepest reach wins.
   const depth = Math.max(given, prev.depth ?? -1);
-  let uri = existing ? (one<{ uri: string }>(app.db, "select uri from sources where id = ?", existing.id)?.uri ?? url) : (wikiUrl ?? url);
-  if (existing && wikiUrl && uri.includes("/docx/") && !one(app.db, "select 1 from sources where space_id = (select space_id from sources where id = ?) and uri = ?", existing.id, wikiUrl)) {
-    run(app.db, "update sources set uri = ? where id = ?", wikiUrl, existing.id);
+  let uri = existing ? ((await one<{ uri: string }>(app.db, "select uri from sources where id = ?", existing.id))?.uri ?? url) : (wikiUrl ?? url);
+  if (existing && wikiUrl && uri.includes("/docx/") && !await one(app.db, "select 1 from sources where space_id = (select space_id from sources where id = ?) and uri = ?", existing.id, wikiUrl)) {
+    await run(app.db, "update sources set uri = ? where id = ?", wikiUrl, existing.id);
     uri = wikiUrl;
   }
   const fetchedAt = new Date().toISOString();
@@ -153,12 +153,12 @@ export async function importLarkDocument(app: App, spaceId: string, input: strin
   const deeper = given > (prev.depth ?? -1);
   if (existing && !opts.force && !deeper && prev.revision && prev.revision === doc.revision && prev.media && !Object.keys(prev.missing ?? {}).length) {
     const meta = { ...prev, ...wikiMeta, fetchedAt, depth, ...(uri === wikiUrl ? { url: wikiUrl } : {}) };
-    if (opts.archive) await materialIntake().bringIn(app, { archive: true, spaceId, kind: "doc", uri, title: existing.title, text: sourceText(app, existing.id), meta }, { userId: reader });
-    run(app.db, "update sources set meta = ? where id = ?", JSON.stringify(meta), existing.id);
+    if (opts.archive) await materialIntake().bringIn(app, { archive: true, spaceId, kind: "doc", uri, title: existing.title, text: await sourceText(app, existing.id), meta }, { userId: reader });
+    await run(app.db, "update sources set meta = ? where id = ?", JSON.stringify(meta), existing.id);
     // The address and the knowledge-base place may have changed without an event: the trees take them.
-    catalogSourceChanged(app, existing.id);
-    if (wiki) linkWikiSource(app, wiki.nodeToken, existing.id);
-    if (redirected) noteKbRoute(app, existing.id, asked, uri, redirected);
+    await catalogSourceChanged(app, existing.id);
+    if (wiki) await linkWikiSource(app, wiki.nodeToken, existing.id);
+    if (redirected) await noteKbRoute(app, existing.id, asked, uri, redirected);
     return { id: existing.id, status: "unchanged", related: [], missing: [] };
   }
 
@@ -195,7 +195,7 @@ export async function importLarkDocument(app: App, spaceId: string, input: strin
     budget.left--;
     try {
       const r = await importLarkDocument(app, spaceId, link.url, { depth: depth - 1, chain, unreadable, budget, archive: opts.archive, skip: opts.skip, scope: opts.scope, judge: opts.judge });
-      const row = one<{ title: string }>(app.db, "select title from sources where id = ?", r.id);
+      const row = await one<{ title: string }>(app.db, "select title from sources where id = ?", r.id);
       local.set(link.url, { id: r.id, title: row?.title ?? link.title });
       if (r.status !== "unchanged") related.push(r.id);
       related.push(...r.related);
@@ -211,7 +211,7 @@ export async function importLarkDocument(app: App, spaceId: string, input: strin
   const keptMedia = Object.fromEntries(Object.entries(ctx.media).filter(([t]) => ctx.used.has(t)));
   const acting = larkActing();
   // Said by rules when it first comes in; afterwards it changes on the document itself.
-  const captureScope = existing ? (prev.scopeBy ? undefined : prev.captureScope) : said && personalSpaceOwner(app, spaceId) === (acting?.userId ?? hostAccount(app).userId) ? said : undefined;
+  const captureScope = existing ? (prev.scopeBy ? undefined : prev.captureScope) : said && await personalSpaceOwner(app, spaceId) === (acting?.userId ?? (await hostAccount(app)).userId) ? said : undefined;
   const meta: LarkDocMeta = {
     ...wikiMeta,
     url: uri === wikiUrl ? wikiUrl : url,
@@ -236,30 +236,30 @@ export async function importLarkDocument(app: App, spaceId: string, input: strin
   };
   // Someone else's capture of a document already kept in a shared space they read: one copy, and a note
   // that they can see it (docs/v2/kernel/multi-user.md, “采集前先查”). The same revision reads the same for everyone.
-  if (acting && doc.documentId && !one(app.db, "select 1 from sources where space_id = ? and uri = ?", spaceId, uri)) {
-    const readable = accessibleSpaces(app, acting.userId) ?? [];
+  if (acting && doc.documentId && !await one(app.db, "select 1 from sources where space_id = ? and uri = ?", spaceId, uri)) {
+    const readable = await accessibleSpaces(app, acting.userId) ?? [];
     // A copy carrying other files as its reader saw them (perReader) has its own key: not reused here.
-    const copy = all<{ id: string; space_id: string }>(app.db, "select id, space_id from sources where origin_key = ? and deleted_at is null and not exists (select 1 from source_routes r where r.source_id = sources.id and r.copy_of is not null)", `lark:doc:${doc.documentId}`).find((c) => c.space_id !== spaceId && readable.includes(c.space_id) && !c.space_id.startsWith("personal"));
+    const copy = (await all<{ id: string; space_id: string }>(app.db, "select id, space_id from sources where origin_key = ? and deleted_at is null and not exists (select 1 from source_routes r where r.source_id = sources.id and r.copy_of is not null)", `lark:doc:${doc.documentId}`)).find((c) => c.space_id !== spaceId && readable.includes(c.space_id) && !c.space_id.startsWith("personal"));
     if (copy) {
-      run(app.db, "insert into source_viewers(source_id,user_id,evidence,at) values(?,?,?,?) on conflict(source_id,user_id) do update set at = excluded.at", copy.id, acting.userId, "doc-import", now());
+      await run(app.db, "insert into source_viewers(source_id,user_id,evidence,at) values(?,?,?,?) on conflict(source_id,user_id) do update set at = excluded.at", copy.id, acting.userId, "doc-import", now());
       return { id: copy.id, status: "unchanged" as const, related: [...new Set(related)], missing: [] };
     }
   }
   const r = await materialIntake().bringIn(app, { archive: opts.archive, spaceId, kind: "doc", uri, title: doc.title, text, meta }, { userId: reader, ...(opts.judge ? { judge: (seen, to) => opts.judge!(uri, seen, to) } : {}) });
   if (r.status === "unchanged") {
-    run(app.db, "update sources set meta = ? where id = ?", JSON.stringify({ ...meta, ...materialIntake().keptMarks(one<{ meta: string }>(app.db, "select meta from sources where id = ?", r.id)?.meta ?? "") }), r.id);
-    catalogSourceChanged(app, r.id);
+    await run(app.db, "update sources set meta = ? where id = ?", JSON.stringify({ ...meta, ...materialIntake().keptMarks((await one<{ meta: string }>(app.db, "select meta from sources where id = ?", r.id))?.meta ?? "") }), r.id);
+    await catalogSourceChanged(app, r.id);
   }
-  if (wiki) linkWikiSource(app, wiki.nodeToken, r.id);
+  if (wiki) await linkWikiSource(app, wiki.nodeToken, r.id);
   // A sentence of theirs may have kept it with them instead.
-  if (redirected && one(app.db, "select 1 from sources where id = ? and space_id = ?", r.id, redirected.space)) noteKbRoute(app, r.id, asked, uri, redirected);
+  if (redirected && await one(app.db, "select 1 from sources where id = ? and space_id = ?", r.id, redirected.space)) await noteKbRoute(app, r.id, asked, uri, redirected);
   if (missing.length && !acting?.ruleId) {
-    const fresh = recordMissing(app, acting?.userId ?? OWNER, spaceId, r.id, doc.title, missing);
+    const fresh = await recordMissing(app, acting?.userId ?? OWNER, spaceId, r.id, doc.title, missing);
     if (!acting) unreadable.push(...fresh);
   }
   // Linked docs that link back were saved before this one existed.
-  if (r.status === "created") for (const id of related) relinkParent(app, id, url, r.id, doc.title);
-  if (!opts.unreadable && unreadable.length) tellUnreadable(app, `《${doc.title}》`, url, unreadable);
+  if (r.status === "created") for (const id of related) await relinkParent(app, id, url, r.id, doc.title);
+  if (!opts.unreadable && unreadable.length) await tellUnreadable(app, `《${doc.title}》`, url, unreadable);
   const every = [...missing, ...nestedMissing].filter((m, i, list) => list.findIndex((x) => x.url === m.url) === i);
   return { ...r, related: [...new Set(related)], missing: every };
 }
@@ -287,32 +287,32 @@ export function isPermanent(error: string) {
   return /\b338000[23]\b|deleted|not found|Unsupported document type|unsupported --doc input/i.test(error);
 }
 
-export function missingList(app: App, key: string): Missing[] {
-  return json(one<{ value: string }>(app.db, "select value from kv where key = ?", key)?.value, []);
+export async function missingList(app: App, key: string): Promise<Missing[]> {
+  return json((await one<{ value: string }>(app.db, "select value from kv where key = ?", key))?.value, []);
 }
-export function saveMissing(app: App, key: string, list: Missing[]) {
-  if (!list.length) run(app.db, "delete from kv where key = ?", key);
-  else run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", key, JSON.stringify(list));
+export async function saveMissing(app: App, key: string, list: Missing[]) {
+  if (!list.length) await run(app.db, "delete from kv where key = ?", key);
+  else await run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", key, JSON.stringify(list));
 }
 
-export function missingQueues(app: App) {
+export async function missingQueues(app: App) {
   return all<{ key: string; value: string }>(app.db, "select key,value from kv where key glob ? or key = ?", MISSING_PREFIX + "*", UNATTRIBUTED_MISSING_KEY);
 }
 
-export function missingDocs(app: App, opts: { all?: boolean } = {}) {
-  return missingQueues(app).flatMap((q) => json<Missing[]>(q.value, [])).filter((m) => opts.all || !m.gaveUp);
+export async function missingDocs(app: App, opts: { all?: boolean } = {}) {
+  return (await missingQueues(app)).flatMap((q) => json<Missing[]>(q.value, [])).filter((m) => opts.all || !m.gaveUp);
 }
 
 /** Stop retrying some (or all) unreadable docs; they stay Feishu links and are not reported again. */
-export function ignoreMissingDocs(app: App, urls: string[] | "all") {
-  return withinTx(app.db, () => {
+export async function ignoreMissingDocs(app: App, urls: string[] | "all") {
+  return withinTx(app.db, async () => {
     let n = 0;
-    for (const q of missingQueues(app)) {
+    for (const q of await missingQueues(app)) {
       const list = json<Missing[]>(q.value, []);
       const matches = list.filter((m) => !m.gaveUp && (urls === "all" || urls.includes(m.url)));
       if (!matches.length) continue;
       for (const m of matches) m.gaveUp = "owner";
-      saveMissing(app, q.key, list);
+      await saveMissing(app, q.key, list);
       n += matches.length;
     }
     return n;
@@ -320,10 +320,10 @@ export function ignoreMissingDocs(app: App, urls: string[] | "all") {
 }
 
 /** Remember unreadable linked docs; returns the ones not known before (only those are reported). */
-function recordMissing(app: App, reader: string, spaceId: string, parentId: string, parentTitle: string, found: LarkDocResult["missing"]) {
-  return withinTx(app.db, () => {
+async function recordMissing(app: App, reader: string, spaceId: string, parentId: string, parentTitle: string, found: LarkDocResult["missing"]) {
+  return withinTx(app.db, async () => {
     const key = MISSING_PREFIX + reader;
-    const list = missingList(app, key);
+    const list = await missingList(app, key);
     const fresh: Missing[] = [];
     for (const f of found) {
       const m = list.find((x) => x.url === f.url && x.spaceId === spaceId);
@@ -337,7 +337,7 @@ function recordMissing(app: App, reader: string, spaceId: string, parentId: stri
       list.push(added);
       if (!gone) fresh.push(added);
     }
-    saveMissing(app, key, list);
+    await saveMissing(app, key, list);
     return fresh;
   });
 }
@@ -365,7 +365,7 @@ const DENIED = "没有权限";
  * and both are retried. Docs he has no permission for are the one kind he can act on (ask for access
  * in Feishu): those are told, all of a day's in one notification (tellDenied).
  */
-export function tellUnreadable(app: App, title: string, url: string | null, docs: Missing[]) {
+export async function tellUnreadable(app: App, title: string, url: string | null, docs: Missing[]) {
   const shown = docs.slice(0, 30);
   // Grouped by reason, each doc one short line: a link and where it was linked from.
   const groups = new Map<string, Missing[]>();
@@ -376,14 +376,14 @@ export function tellUnreadable(app: App, title: string, url: string | null, docs
   const line = (f: Missing) => `- ${docLine(f, title)}`;
   const body = [...groups].map(([why, list]) => `${groups.size > 1 ? `**${why}**（${list.length} 篇）：` : `${why}：`}\n${list.map(line).join("\n")}`).join("\n\n");
   const apply = groups.has(DENIED) ? "如需阅读，可打开对应的飞书链接申请权限。" : "";
-  notifyHost(app, {
+  await notifyHost(app, {
     title: `${title}：链接的飞书文档中有 ${docs.length} 篇读不到`,
     body: `${body}${docs.length > shown.length ? `\n- ……另有 ${docs.length - shown.length} 篇` : ""}\n\n${apply}${retryNote(app)}`,
     link: url,
     urgency: "silent",
   });
   const denied = docs.filter((f) => unreadableReason(f.error) === DENIED);
-  if (denied.length) tellDenied(app, denied);
+  if (denied.length) await tellDenied(app, denied);
 }
 
 const docLine = (f: Missing, under = "") => `[${(f.title || "无标题").replace(/[[\]]/g, "")}](${f.url})${f.parentTitle && !under.includes(f.parentTitle) ? `（在《${f.parentTitle}》里）` : ""}`;
@@ -397,10 +397,10 @@ const DENIED_LISTED = 20;
  * time of day (`later`), and more found within 24 hours become the newer state of that same
  * notification (notifyRecurring) with the whole list so far, instead of one message per parent document.
  */
-function tellDenied(app: App, fresh: Missing[]) {
-  const since = recurringOf(app, DENIED_CAUSE, OWNER, 24)?.since ?? fresh.map((f) => f.since).sort()[0];
+async function tellDenied(app: App, fresh: Missing[]) {
+  const since = (await recurringOf(app, DENIED_CAUSE, OWNER, 24))?.since ?? fresh.map((f) => f.since).sort()[0];
   // Everything still unread since the day's first: read from the queue, so one that was read meanwhile drops out.
-  const waiting = missingList(app, MISSING_PREFIX + OWNER).filter((m) => !m.gaveUp && m.since >= since && unreadableReason(m.error) === DENIED);
+  const waiting = (await missingList(app, MISSING_PREFIX + OWNER)).filter((m) => !m.gaveUp && m.since >= since && unreadableReason(m.error) === DENIED);
   const list = [...waiting, ...fresh.filter((f) => !waiting.some((w) => w.url === f.url && w.spaceId === f.spaceId))];
   const { docRetryHours, docRetryMax } = larkConfig(app).capture;
   const text = {
@@ -412,15 +412,15 @@ function tellDenied(app: App, fresh: Missing[]) {
       ...(list.length > DENIED_LISTED ? [`- ……另有 ${list.length - DENIED_LISTED} 篇`] : []),
     ].join("\n"),
   };
-  notifyHostRecurring(app, DENIED_CAUSE, { ...text, urgency: "later", since }, { hours: 24, again: () => text });
+  await notifyHostRecurring(app, DENIED_CAUSE, { ...text, urgency: "later", since }, { hours: 24, again: () => text });
 }
 
-export function canReadAs(app: App, reader: string, spaceId: string) {
-  if (accessibleSpaces(app, reader)?.includes(spaceId) === false) return false;
+export async function canReadAs(app: App, reader: string, spaceId: string) {
+  if ((await accessibleSpaces(app, reader))?.includes(spaceId) === false) return false;
   if (reader === OWNER) return true;
-  if (!activeUser(findUser(app, reader))) return false;
-  const connection = findConnection(app, reader, "lark");
-  return connection?.status === "active" && usableFeatures(app, connection).includes("docs");
+  if (!activeUser(await findUser(app, reader))) return false;
+  const connection = await findConnection(app, reader, "lark");
+  return connection?.status === "active" && (await usableFeatures(app, connection)).includes("docs");
 }
 
 export function readAs<T>(app: App, reader: string, read: () => Promise<T>) {
@@ -428,15 +428,15 @@ export function readAs<T>(app: App, reader: string, read: () => Promise<T>) {
   return reader === OWNER && !larkActing() ? read() : asLarkUser(app, reader, read);
 }
 
-export function withLarkDocReader<T>(app: App, spaceId: string, meta: Pick<LarkDocMeta, "capturedBy" | "ruleCapture">, read: () => Promise<T>) {
+export async function withLarkDocReader<T>(app: App, spaceId: string, meta: Pick<LarkDocMeta, "capturedBy" | "ruleCapture">, read: () => Promise<T>) {
   if (meta.ruleCapture) return null;
   const reader = meta.capturedBy ?? OWNER;
-  if (canReadAs(app, reader, spaceId)) return readAs(app, reader, read);
+  if (await canReadAs(app, reader, spaceId)) return readAs(app, reader, read);
   return null;
 }
 
-export function relinkParent(app: App, parentId: string, url: string, id: string, title: string) {
-  const p = one<{ space_id: string; uri: string; title: string; kind: string; text: string; meta: string; deleted_at: string | null }>(
+export async function relinkParent(app: App, parentId: string, url: string, id: string, title: string) {
+  const p = await one<{ space_id: string; uri: string; title: string; kind: string; text: string; meta: string; deleted_at: string | null }>(
     app.db,
     "select space_id, uri, title, kind, text, meta, deleted_at from sources where id = ?",
     parentId,
@@ -450,5 +450,5 @@ export function relinkParent(app: App, parentId: string, url: string, id: string
   if (linked === p.text) return;
   const meta = json<LarkDocMeta>(p.meta, {} as LarkDocMeta);
   if (meta.missing) delete meta.missing[url];
-  upsertSource(app, { spaceId: p.space_id, kind: p.kind as "doc", uri: p.uri, title: p.title, text: linked, meta });
+  await upsertSource(app, { spaceId: p.space_id, kind: p.kind as "doc", uri: p.uri, title: p.title, text: linked, meta });
 }

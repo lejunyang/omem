@@ -21,9 +21,9 @@ const NO_RETRY: FailureKind[] = ["unsupported", "gone"];
 type FailureRow = { space_id: string; url: string; part: string; kb_id: string | null; token: string | null; title: string; kind: string; error: string; tries: number; at: string; retry_at: string | null };
 
 /** Per knowledge base: how many pages are still unread after a failure, by reason; how many of them are queued again, and how many a retry could still queue. */
-export function failureCounts(app: App) {
+export async function failureCounts(app: App) {
   const out = new Map<string, { total: number; queued: number; retryable: number; kinds: Partial<Record<FailureKind, number>> }>();
-  for (const r of all<{ kb: string; kind: string; n: number; q: number }>(app.db,
+  for (const r of await all<{ kb: string; kind: string; n: number; q: number }>(app.db,
     "select f.kb_id kb, f.kind, count(*) n, sum(f.retry_at is not null) q from lark_kb_failures f join wiki_spaces w on w.id = f.kb_id and w.target_space = f.space_id where f.part = 'page' group by 1, 2")) {
     const c = out.get(r.kb) ?? { total: 0, queued: 0, retryable: 0, kinds: {} };
     c.total += r.n;
@@ -36,13 +36,13 @@ export function failureCounts(app: App) {
 }
 
 /** The pages of a knowledge base that could not be read: counts by reason, and the latest `limit` with what Feishu said. */
-export function listFailures(app: App, id: string, opts: { limit?: number } = {}) {
-  const kb = mustKb(app, id);
+export async function listFailures(app: App, id: string, opts: { limit?: number } = {}) {
+  const kb = await mustKb(app, id);
   const where = "kb_id = ? and space_id = ? and part = 'page'";
   const args = [id, kb.targetSpace ?? ""];
-  const kinds = all<{ kind: string; n: number }>(app.db, `select kind, count(*) n from lark_kb_failures where ${where} group by 1 order by n desc`, ...args)
+  const kinds = (await all<{ kind: string; n: number }>(app.db, `select kind, count(*) n from lark_kb_failures where ${where} group by 1 order by n desc`, ...args))
     .map((r) => ({ kind: r.kind as FailureKind, label: FAILURE_LABELS[r.kind as FailureKind] ?? r.kind, count: r.n, retry: !NO_RETRY.includes(r.kind as FailureKind) }));
-  const rows = all<FailureRow>(app.db, `select * from lark_kb_failures where ${where} order by at desc limit ?`, ...args, Math.max(1, Math.min(1000, opts.limit ?? 200)))
+  const rows = (await all<FailureRow>(app.db, `select * from lark_kb_failures where ${where} order by at desc limit ?`, ...args, Math.max(1, Math.min(1000, opts.limit ?? 200))))
     .map((r) => ({ url: r.url, title: r.title, kind: r.kind as FailureKind, error: r.error, tries: r.tries, at: r.at, queued: !!r.retry_at }));
   return { kb: id, total: kinds.reduce((n, k) => n + k.count, 0), kinds, rows };
 }
@@ -55,18 +55,18 @@ export function listFailures(app: App, id: string, opts: { limit?: number } = {}
 export async function retryFailures(app: App, opts: { kb?: string; kinds?: FailureKind[] } = {}) {
   const kinds = opts.kinds?.length ? opts.kinds : FAILURE_KINDS.filter((k) => !NO_RETRY.includes(k));
   const out = { requeued: 0, kbs: [] as { kb: string; name: string; requeued: number }[], busy: [] as string[], errors: [] as string[] };
-  const targets = readable(app).filter((k) => (opts.kb ? k.id === opts.kb : true));
+  const targets = (await readable(app)).filter((k) => (opts.kb ? k.id === opts.kb : true));
   if (opts.kb && !targets.length) throw new HttpError(409, "这个知识库还没有归入空间");
   for (const kb of targets) {
-    const rows = all<FailureRow>(app.db,
+    const rows = await all<FailureRow>(app.db,
       `select * from lark_kb_failures where kb_id = ? and space_id = ? and retry_at is null and kind in (${kinds.map(() => "?").join(",")}) order by at`, kb.id, kb.targetSpace!, ...kinds);
     if (!rows.length) continue;
     try {
       const c = await ensureCrawl(app, kb);
-      const nodes = new Map(all<{ token: string; wiki_space_id: string | null; parent_token: string | null; title: string; obj_token: string | null; obj_type: string | null; node_type: string | null; has_child: number | null }>(app.db,
-        "select token, wiki_space_id, parent_token, title, obj_token, obj_type, node_type, has_child from wiki_nodes where wiki_space_id = ?", kb.id).map((n) => [n.token, n]));
+      const nodes = new Map((await all<{ token: string; wiki_space_id: string | null; parent_token: string | null; title: string; obj_token: string | null; obj_type: string | null; node_type: string | null; has_child: number | null }>(app.db,
+        "select token, wiki_space_id, parent_token, title, obj_token, obj_type, node_type, has_child from wiki_nodes where wiki_space_id = ?", kb.id)).map((n) => [n.token, n]));
       const urls = [...new Set(rows.map((r) => r.url))];
-      const n = requeueCrawl(app, c.id, urls.map((url) => {
+      const n = await requeueCrawl(app, c.id, urls.map((url) => {
         const row = rows.find((r) => r.url === url)!;
         const node = row.token ? nodes.get(row.token) : undefined;
         return {
@@ -78,7 +78,7 @@ export async function retryFailures(app: App, opts: { kb?: string; kinds?: Failu
       }));
       const at = now();
       const mark = stmt(app.db, "update lark_kb_failures set retry_at = ? where space_id = ? and url = ? and part = ?");
-      for (const r of rows) mark.run(at, r.space_id, r.url, r.part);
+      for (const r of rows) await mark.run(at, r.space_id, r.url, r.part);
       out.requeued += rows.length;
       out.kbs.push({ kb: kb.id, name: kb.name, requeued: Math.max(n, urls.length) });
     } catch (e) {
@@ -96,13 +96,13 @@ export async function retryFailures(app: App, opts: { kb?: string; kinds?: Failu
  * the reason when the crawl's own error list still names the page — so they can be seen and tried
  * again. Once per crawl (`tracked`).
  */
-export function backfillFailures(app: App) {
+export async function backfillFailures(app: App) {
   let added = 0;
-  for (const kb of readable(app)) {
+  for (const kb of await readable(app)) {
     if (!kb.crawlId) continue;
     let c: WikiCrawl;
     try {
-      c = getCrawl(app, kb.crawlId);
+      c = await getCrawl(app, kb.crawlId);
     } catch {
       continue;
     }
@@ -123,14 +123,14 @@ export function backfillFailures(app: App) {
         if (i > 0 && !/^飞书 CLI/.test(e)) said.set(e.slice(0, i), e.slice(i + 1));
       }
       const ins = stmt(app.db, "insert or ignore into lark_kb_failures(space_id, url, part, kb_id, crawl_id, token, title, kind, error, tries, at) values(?,?,'page',?,?,?,?,?,?,1,?)");
-      for (const n of all<{ token: string; title: string }>(app.db, "select token, title from wiki_nodes where wiki_space_id = ? and source_id is null and obj_type in ('docx', 'doc')", kb.id)) {
+      for (const n of await all<{ token: string; title: string }>(app.db, "select token, title from wiki_nodes where wiki_space_id = ? and source_id is null and obj_type in ('docx', 'doc')", kb.id)) {
         const url = `${origin}/wiki/${n.token}`;
         if (!seen.has(url) || queued.has(url)) continue;
         const error = said.get(n.title) ?? "";
-        added += Number(ins.run(c.spaceId, url, kb.id, c.id, n.token, n.title, error ? failureKind(error) : "unknown", error, c.updatedAt).changes);
+        added += Number((await ins.run(c.spaceId, url, kb.id, c.id, n.token, n.title, error ? failureKind(error) : "unknown", error, c.updatedAt)).changes);
       }
     }
-    markCrawlTracked(app, c.id);
+    await markCrawlTracked(app, c.id);
   }
   return added;
 }

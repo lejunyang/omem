@@ -21,16 +21,16 @@ const ask = async (user: string, method: "GET" | "POST" | "PUT", url: string, pa
   const r = await server.inject({ method, url, remoteAddress: "10.0.0.9", headers: { authorization: `Bearer ${tokens[user]}` }, ...(payload ? { payload } : {}) });
   return { status: r.statusCode, body: r.json() };
 };
-const redone = async () => { while (!redoState(app)?.finishedAt) await new Promise((r) => setTimeout(r, 10)); return redoState(app)!; };
+const redone = async () => { while (!(await redoState(app))?.finishedAt) await new Promise((r) => setTimeout(r, 10)); return (await redoState(app))!; };
 
 beforeEach(async () => {
-  app = testApp();
-  for (const [id, name] of [["wang", "小王"], ["lin", "小林"], ["zhou", "小周"]]) createUser(app, { id, name });
-  createSpace(app, { id: "team", name: "项目 A", kind: "project" });
-  addMember(app, "team", "wang", "editor");
-  addMember(app, "team", "lin", "manager");
-  addMember(app, "team", "zhou", "reader");
-  for (const id of ["owner", "wang", "lin", "zhou"]) tokens[id] = createApiToken(app, id, "测试");
+  app = await testApp();
+  for (const [id, name] of [["wang", "小王"], ["lin", "小林"], ["zhou", "小周"]]) await createUser(app, { id, name });
+  await createSpace(app, { id: "team", name: "项目 A", kind: "project" });
+  await addMember(app, "team", "wang", "editor");
+  await addMember(app, "team", "lin", "manager");
+  await addMember(app, "team", "zhou", "reader");
+  for (const id of ["owner", "wang", "lin", "zhou"]) tokens[id] = await createApiToken(app, id, "测试");
   server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
 });
 afterEach(async () => { filter?.stop(); filter = undefined; await server.close(); app.db.close(); });

@@ -28,25 +28,25 @@ it("keeps all seven design pull entries and their local fields when disabled and
   expect(pullTables.some(t => t.name === "omem_module_versions")).toBe(false);
 });
 
-it.skipIf(sqliteOnly("设备拉取使用 SQLite 文件"))("merges disabled module data through the real pull entry and preserves this database's versions and device data", () => {
+it.skipIf(sqliteOnly("设备拉取使用 SQLite 文件"))("merges disabled module data through the real pull entry and preserves this database's versions and device data", async () => {
   const fixture: ModuleManifest = { id: "fixture", label: "测试模块", migrations: [
     "create table fixture_records (id text primary key, value text not null, updated_at text not null); create table fixture_device (id text primary key);",
   ], pull: { tables: [{ name: "fixture_records", key: ["id"], newer: "updated_at" }], device: ["fixture_device"] } };
   setModulesForTests([...modules(), fixture]);
-  const local = testApp(), remote = testApp();
+  const local = await testApp(), remote = await testApp();
   const library = mkdtempSync(join(tmpdir(), "omem-module-library-"));
   try {
     syncModules({ modules: { disabled: ["fixture"] } });
-    run(local.db, "insert into fixture_records values ('a', 'local', '2026-01-01')");
-    run(remote.db, "insert into fixture_records values ('a', 'remote', '2026-02-01'), ('b', 'added', '2026-02-01')");
-    run(remote.db, "insert into fixture_device values ('remote')");
-    const versions = all(local.db, "select * from omem_module_versions");
+    await run(local.db, "insert into fixture_records values ('a', 'local', '2026-01-01')");
+    await run(remote.db, "insert into fixture_records values ('a', 'remote', '2026-02-01'), ('b', 'added', '2026-02-01')");
+    await run(remote.db, "insert into fixture_device values ('remote')");
+    const versions = await all(local.db, "select * from omem_module_versions");
     // The snapshot's structure record is never allowed to overwrite this database's own version.
-    run(remote.db, "update omem_module_versions set updated_at = 'remote' where module = 'fixture'");
+    await run(remote.db, "update omem_module_versions set updated_at = 'remote' where module = 'fixture'");
     const fetched: Fetched = { dbDir: remote.home, libraryDir: library, filesDir: remote.filesDir, fetchedFiles: [] };
-    mergeLibrary(local, fetched);
-    expect(all(local.db, "select id, value from fixture_records order by id")).toEqual([{ id: "a", value: "remote" }, { id: "b", value: "added" }]);
-    expect(all(local.db, "select * from fixture_device")).toEqual([]);
-    expect(all(local.db, "select * from omem_module_versions")).toEqual(versions);
+    await mergeLibrary(local, fetched);
+    expect(await all(local.db, "select id, value from fixture_records order by id")).toEqual([{ id: "a", value: "remote" }, { id: "b", value: "added" }]);
+    expect(await all(local.db, "select * from fixture_device")).toEqual([]);
+    expect(await all(local.db, "select * from omem_module_versions")).toEqual(versions);
   } finally { local.db.close(); remote.db.close(); rmSync(library, { recursive: true, force: true }); }
 });

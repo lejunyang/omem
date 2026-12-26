@@ -29,36 +29,36 @@ export const VERDICTS = { kept: "留下", reverted: "回退", broken: "回退（
 export const CHANGE_APPROACH = "连着两轮没有变好：下一轮换一个结构上不同的做法，不要在同一个做法上调参数";
 const verdictText = (r: ImproveRound) => !["kept", "nothing"].includes(r.verdict) && !r.revert_commit ? "回退失败" : VERDICTS[r.verdict];
 
-export function improveGoal(app: App, id: string): ImproveGoal {
-  const row = one<GoalRow>(app.db, "select * from improve_goals where id = ?", id);
+export async function improveGoal(app: App, id: string): Promise<ImproveGoal> {
+  const row = await one<GoalRow>(app.db, "select * from improve_goals where id = ?", id);
   if (!row) throw new HttpError(404, "改进目标不存在");
   return { ...row, protect: JSON.parse(row.protect) };
 }
 export const improveRounds = (app: App, goal: string) => all<ImproveRound>(app.db, "select * from improve_rounds where goal_id = ? order by seq", goal);
 
 /** Read-only view for the already permission-checked delegation page. */
-export function improvementOf(app: App, runId: string) {
-  const seed = getRun(app, runId);
+export async function improvementOf(app: App, runId: string) {
+  const seed = await getRun(app, runId);
   const root = String(seed.input.continueFrom ?? seed.id);
-  const row = one<{ id: string }>(app.db, "select id from improve_goals where run_id = ? order by created_at desc, rowid desc limit 1", root);
-  return row ? { goal: improveGoal(app, row.id), rounds: improveRounds(app, row.id) } : null;
+  const row = await one<{ id: string }>(app.db, "select id from improve_goals where run_id = ? order by created_at desc, rowid desc limit 1", root);
+  return row ? { goal: await improveGoal(app, row.id), rounds: await improveRounds(app, row.id) } : null;
 }
 
 /** Same delegation and conversation-owner checks as continue_code_run, plus this call's space scope. */
-export function improveDelegation(ctx: ToolContext, id: string, write = true) {
-  const app = ctx.app, user = ctx.userId, seed = getRun(app, id);
-  let rounds = codeChainRounds(app, seed.kind === "code" ? seed.parentId ?? id : id).filter((r) => r.kind === "code");
+export async function improveDelegation(ctx: ToolContext, id: string, write = true) {
+  const app = ctx.app, user = ctx.userId, seed = await getRun(app, id);
+  let rounds = (await codeChainRounds(app, seed.kind === "code" ? seed.parentId ?? id : id)).filter((r) => r.kind === "code");
   if (seed.kind === "code") rounds = rounds.filter((r) => String(r.input.continueFrom ?? r.id) === String(seed.input.continueFrom ?? seed.id));
   const last = rounds.at(-1);
   if (!last || last.input.branches) throw new HttpError(400, "这不是可改进的编码交办");
-  const chain = codeChainFor(app, last);
-  if (!chain || findThread(app, chain.conversationId)?.userId !== user) throw new HttpError(403, "只能操作本人发起的编码交办");
+  const chain = await codeChainFor(app, last);
+  if (!chain || (await findThread(app, chain.conversationId))?.userId !== user) throw new HttpError(403, "只能操作本人发起的编码交办");
   const root = String(last.input.continueFrom ?? rounds[0].id);
-  const wts = worktreesOf(app, root);
-  requireDelegateRun(app, user, last.id);
+  const wts = await worktreesOf(app, root);
+  await requireDelegateRun(app, user, last.id);
   for (const space of new Set([last.spaceId!, ...((last.input.repos as string[] | undefined) ?? []), ...wts.map((w) => w.space)])) {
-    const allowed = scopeFor(app, user, ctx.spaces);
-    if (allowed && !allowed.includes(space) || write && (!canWrite(app, user, space) || ctx.writable && !ctx.writable.includes(space)))
+    const allowed = await scopeFor(app, user, ctx.spaces);
+    if (allowed && !allowed.includes(space) || write && (!await canWrite(app, user, space) || ctx.writable && !ctx.writable.includes(space)))
       throw new HttpError(403, `本次不能${write ? "修改" : "读取"}空间 ${space}`);
   }
   return { root, last, rounds, wts };
@@ -90,10 +90,10 @@ export function metricValue(output: string): number | null {
 }
 
 export async function measure(app: App, goal: Pick<ImproveGoal, "run_id" | "space_id" | "metric_command">, timeoutMs?: number) {
-  const wt = worktreesOf(app, goal.run_id).find((w) => w.space === goal.space_id);
+  const wt = (await worktreesOf(app, goal.run_id)).find((w) => w.space === goal.space_id);
   if (!wt) throw new HttpError(409, "找不到交办的仓库工作区");
-  const rounds = all<{ id: string }>(app.db, "select id from runs where kind = 'code' and (id = ? or json_extract(input, '$.continueFrom') = ?) order by created_at desc, rowid desc limit 1", goal.run_id, goal.run_id);
-  const result = await repositoryCommand(app, getRun(app, rounds[0].id), wt, goal.metric_command, new AbortController().signal, timeoutMs);
+  const rounds = await all<{ id: string }>(app.db, "select id from runs where kind = 'code' and (id = ? or json_extract(input, '$.continueFrom') = ?) order by created_at desc, rowid desc limit 1", goal.run_id, goal.run_id);
+  const result = await repositoryCommand(app, await getRun(app, rounds[0].id), wt, goal.metric_command, new AbortController().signal, timeoutMs);
   const value = result.code === 0 ? metricValue(result.output) : null;
   return { value, why: value === null ? `度量失败（退出码 ${result.code}，超时也算失败；末行必须有数字）：\n${result.output.slice(-2000)}` : "", result };
 }
@@ -110,21 +110,21 @@ export function improveUntil(time: string | undefined, timezone: string, at = Da
 /** Serialize independent tool calls, including CLI processes. A crashed command lease expires. */
 async function locked<T>(app: App, root: string, fn: () => Promise<T>): Promise<T> {
   const key = `improve-lock:${root}`, value = String(Date.now());
-  tx(app.db, () => {
-    run(app.db, "delete from kv where key = :key and case when key = :key then cast(value as integer) end < :cutoff", { key, cutoff: Date.now() - 45 * 60000 });
-    if (one(app.db, "select key from kv where key = ?", key)) throw new HttpError(409, "宿主正在度量或回退这次交办");
-    run(app.db, "insert into kv(key,value) values(?,?)", key, value);
+  await tx(app.db, async () => {
+    await run(app.db, "delete from kv where key = :key and case when key = :key then cast(value as integer) end < :cutoff", { key, cutoff: Date.now() - 45 * 60000 });
+    if (await one(app.db, "select key from kv where key = ?", key)) throw new HttpError(409, "宿主正在度量或回退这次交办");
+    await run(app.db, "insert into kv(key,value) values(?,?)", key, value);
   });
   try { return await fn(); }
-  finally { run(app.db, "delete from kv where key = ? and value = ?", key, value); }
+  finally { await run(app.db, "delete from kv where key = ? and value = ?", key, value); }
 }
 
 type Start = { run_id: string; repo_space?: string; name: string; metric_command: string; direction: "down" | "up"; target?: number; max_rounds?: number; until?: string; protect?: string[]; min_gain?: number };
 export async function startImprove(ctx: ToolContext, input: Start) {
-  const { app } = ctx, delegation = improveDelegation(ctx, input.run_id);
+  const { app } = ctx, delegation = await improveDelegation(ctx, input.run_id);
   return locked(app, delegation.root, async () => {
-    idle(improveDelegation(ctx, input.run_id).rounds);
-    if (one(app.db, "select id from improve_goals where run_id = ? and state = 'running'", delegation.root)) throw new HttpError(409, "这次交办已有正在进行的改进目标");
+    idle((await improveDelegation(ctx, input.run_id)).rounds);
+    if (await one(app.db, "select id from improve_goals where run_id = ? and state = 'running'", delegation.root)) throw new HttpError(409, "这次交办已有正在进行的改进目标");
     if (!input.repo_space && delegation.wts.length !== 1) throw new HttpError(400, "多个仓库时必须指定 repo_space");
     const wt = delegation.wts.find((w) => w.space === (input.repo_space ?? delegation.wts[0]?.space));
     if (!wt) throw new HttpError(400, "repo_space 不在这次交办中");
@@ -134,28 +134,28 @@ export async function startImprove(ctx: ToolContext, input: Start) {
     if (result.value === null) throw new HttpError(400, result.why);
     if (clean(wt) !== head) throw new HttpError(409, "度量命令改了提交，不能建立基线");
     const at = now(), id = newId("ig");
-    run(app.db, `insert into improve_goals(id,run_id,space_id,name,metric_command,direction,target,min_gain,max_rounds,until,protect,baseline,best,head,state,created_by,created_at,updated_at)
+    await run(app.db, `insert into improve_goals(id,run_id,space_id,name,metric_command,direction,target,min_gain,max_rounds,until,protect,baseline,best,head,state,created_by,created_at,updated_at)
       values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'running',?,?,?)`, id, delegation.root, wt.space, input.name, input.metric_command, input.direction, input.target ?? null, input.min_gain ?? 0.01, input.max_rounds ?? 6, until, JSON.stringify(input.protect ?? []), result.value, result.value, head, ctx.userId, at, at);
-    const goal = improveGoal(app, id);
-    if (targetReached(goal)) finish(app, goal, "done", "达到目标");
-    app.emit({ type: "changed", entity: "code-task", id: delegation.root });
+    const goal = await improveGoal(app, id);
+    if (targetReached(goal)) await finish(app, goal, "done", "达到目标");
+    await app.emit({ type: "changed", entity: "code-task", id: delegation.root });
     return improveGoal(app, id);
   });
 }
 
 function targetReached(g: ImproveGoal) { return g.target !== null && (g.direction === "down" ? g.best <= g.target : g.best >= g.target); }
-function finish(app: App, g: ImproveGoal, state: "done" | "stopped", reason: string) {
-  run(app.db, "update improve_goals set state = ?, stop_reason = ?, updated_at = ? where id = ?", state, reason, now(), g.id);
-  const rounds = improveRounds(app, g.id);
+async function finish(app: App, g: ImproveGoal, state: "done" | "stopped", reason: string) {
+  await run(app.db, "update improve_goals set state = ?, stop_reason = ?, updated_at = ? where id = ?", state, reason, now(), g.id);
+  const rounds = await improveRounds(app, g.id);
   const lines = rounds.map((r) => `- 第 ${r.seq} 轮：${r.note}；${r.before} → ${r.after ?? "未量出"}；${verdictText(r)}：${r.why}`);
-  notify(app, { title: `改进目标${state === "done" ? "完成" : "停止"}：${g.name}`, body: `${reason}\n基线 → 最佳：${g.baseline} → ${g.best}\n\n留下的轮次：\n${lines.filter((_, i) => rounds[i].verdict === "kept").join("\n") || "无"}\n\n未留下的轮次：\n${lines.filter((_, i) => rounds[i].verdict !== "kept").join("\n") || "无"}\n\n本循环没有合并或推送分支。`, urgency: "later", userId: g.created_by, link: `#/runs/${g.run_id}`, runId: g.run_id });
+  await notify(app, { title: `改进目标${state === "done" ? "完成" : "停止"}：${g.name}`, body: `${reason}\n基线 → 最佳：${g.baseline} → ${g.best}\n\n留下的轮次：\n${lines.filter((_, i) => rounds[i].verdict === "kept").join("\n") || "无"}\n\n未留下的轮次：\n${lines.filter((_, i) => rounds[i].verdict !== "kept").join("\n") || "无"}\n\n本循环没有合并或推送分支。`, urgency: "later", userId: g.created_by, link: `#/runs/${g.run_id}`, runId: g.run_id });
 }
 
 export async function roundImprove(ctx: ToolContext, id: string, note: string, expect?: string): Promise<{ goal: ImproveGoal; round: ImproveRound | null; next?: string; stop?: string }> {
-  const { app } = ctx, original = improveGoal(app, id), delegation = improveDelegation(ctx, original.run_id);
+  const { app } = ctx, original = await improveGoal(app, id), delegation = await improveDelegation(ctx, original.run_id);
   return locked(app, delegation.root, async () => {
-    const g = improveGoal(app, id);
-    idle(improveDelegation(ctx, g.run_id).rounds);
+    const g = await improveGoal(app, id);
+    idle((await improveDelegation(ctx, g.run_id)).rounds);
     if (g.state !== "running") throw new HttpError(409, `目标已结束：${g.stop_reason}`);
     const wt = delegation.wts.find((w) => w.space === g.space_id);
     if (!wt) throw new HttpError(409, "找不到交办工作区");
@@ -172,13 +172,13 @@ export async function roundImprove(ctx: ToolContext, id: string, note: string, e
       row.verdict = "protected";
       row.why = `改了受保护路径：${[...protectedPaths].join("、")}`;
       if (!protectedPaths.size) {
-        const cmd = checkCommandOf(app, delegation.last, g.space_id);
+        const cmd = await checkCommandOf(app, delegation.last, g.space_id);
         let check: Check | null = null;
         if (cmd) {
           check = await repositoryCommand(app, delegation.last, wt, cmd, new AbortController().signal);
-          const previous = getRun(app, delegation.last.id).output.improveChecks as { space: string; check: Check }[] | undefined;
-          setRunOutput(app, delegation.last.id, { improveChecks: [...(previous ?? []), { space: g.space_id, check }] });
-          addRunEvent(app, delegation.last.id, "check", { ...check, space: g.space_id, goal: id, round: seq });
+          const previous = (await getRun(app, delegation.last.id)).output.improveChecks as { space: string; check: Check }[] | undefined;
+          await setRunOutput(app, delegation.last.id, { improveChecks: [...(previous ?? []), { space: g.space_id, check }] });
+          await addRunEvent(app, delegation.last.id, "check", { ...check, space: g.space_id, goal: id, round: seq });
         }
         row.verdict = "broken";
         row.why = check && check.code !== 0 ? `检查失败（退出码 ${check.code}）：\n${check.output.slice(-2000)}` : "";
@@ -215,30 +215,30 @@ export async function roundImprove(ctx: ToolContext, id: string, note: string, e
             command(wt.path, ["update-ref", `refs/heads/${wt.branch}`, row.revert_commit, branchTip]);
             delete wt.pending;
           } else wt.pending = row.revert_commit;
-          setRunOutput(app, g.run_id, { worktrees: delegation.wts });
-          if (delegation.last.id !== g.run_id) setRunOutput(app, delegation.last.id, { worktrees: delegation.wts });
+          await setRunOutput(app, g.run_id, { worktrees: delegation.wts });
+          if (delegation.last.id !== g.run_id) await setRunOutput(app, delegation.last.id, { worktrees: delegation.wts });
         } catch (e) {
           row.why += `；自动回退失败，需处理工作区：${(e as Error).message}`;
-          saveRound(app, g, row, g.head);
-          finish(app, improveGoal(app, id), "stopped", row.why);
-          app.emit({ type: "changed", entity: "code-task", id: g.run_id });
-          return { goal: improveGoal(app, id), round: row, stop: row.why };
+          await saveRound(app, g, row, g.head);
+          await finish(app, await improveGoal(app, id), "stopped", row.why);
+          await app.emit({ type: "changed", entity: "code-task", id: g.run_id });
+          return { goal: await improveGoal(app, id), round: row, stop: row.why };
         }
       }
     }
-    saveRound(app, g, row, command(wt.path, ["rev-parse", "HEAD"]));
-    const updated = improveGoal(app, id);
+    await saveRound(app, g, row, command(wt.path, ["rev-parse", "HEAD"]));
+    const updated = await improveGoal(app, id);
     const stop = targetReached(updated) ? "达到目标" : updated.rounds >= updated.max_rounds ? "预算用完" : updated.stale >= 4 ? "连着四轮没有变好" : updated.until && Date.now() > Date.parse(updated.until) ? "到点了" : null;
-    if (stop) finish(app, updated, stop === "达到目标" ? "done" : "stopped", stop);
-    app.emit({ type: "changed", entity: "code-task", id: g.run_id });
-    return { goal: improveGoal(app, id), round: row, ...(stop ? { stop } : updated.stale === 2 ? { next: CHANGE_APPROACH } : {}) };
+    if (stop) await finish(app, updated, stop === "达到目标" ? "done" : "stopped", stop);
+    await app.emit({ type: "changed", entity: "code-task", id: g.run_id });
+    return { goal: await improveGoal(app, id), round: row, ...(stop ? { stop } : updated.stale === 2 ? { next: CHANGE_APPROACH } : {}) };
   });
 }
 
-function saveRound(app: App, g: ImproveGoal, r: ImproveRound, head: string) {
-  tx(app.db, () => {
-    run(app.db, `insert into improve_rounds(goal_id,seq,at,note,expect,from_commit,to_commit,before,after,verdict,why,revert_commit) values(?,?,?,?,?,?,?,?,?,?,?,?)`, r.goal_id, r.seq, r.at, r.note, r.expect, r.from_commit, r.to_commit, r.before, r.after, r.verdict, r.why, r.revert_commit);
-    run(app.db, "update improve_goals set head = ?, best = ?, rounds = rounds + 1, stale = ?, updated_at = ? where id = ?", head, r.verdict === "kept" ? r.after! : g.best, r.verdict === "kept" ? 0 : g.stale + 1, now(), g.id);
+async function saveRound(app: App, g: ImproveGoal, r: ImproveRound, head: string) {
+  await tx(app.db, async () => {
+    await run(app.db, `insert into improve_rounds(goal_id,seq,at,note,expect,from_commit,to_commit,before,after,verdict,why,revert_commit) values(?,?,?,?,?,?,?,?,?,?,?,?)`, r.goal_id, r.seq, r.at, r.note, r.expect, r.from_commit, r.to_commit, r.before, r.after, r.verdict, r.why, r.revert_commit);
+    await run(app.db, "update improve_goals set head = ?, best = ?, rounds = rounds + 1, stale = ?, updated_at = ? where id = ?", head, r.verdict === "kept" ? r.after! : g.best, r.verdict === "kept" ? 0 : g.stale + 1, now(), g.id);
   });
 }
 

@@ -9,7 +9,7 @@ import { __testHandlers, addRunEvent, getRun, setRunOutput } from "../../../src/
 import { releaseAll } from "../../../src/kernel/agent/session/sessions.ts";
 import { createThread, threadMessages } from "../../../src/kernel/agent/session/threads.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
-import { run } from "../../../src/core/db.ts";
+import { run, dbLater } from "../../../src/core/db.ts";
 import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../src/core/users.ts";
 import { now } from "../../../src/core/util.ts";
@@ -22,7 +22,7 @@ import { startServer } from "../../../src/app/http/server.ts";
 import type { ProtoStageRecord } from "../../../src/loops/uidesign/protos/index.ts";
 import { testApp } from "../../helpers.ts";
 
-const app = testApp();
+const app = await testApp();
 let repoDir = "";
 let server: Awaited<ReturnType<typeof startServer>>;
 const node = process.execPath;
@@ -32,7 +32,7 @@ const owner: ToolContext = { app, userId: "owner", actor: "user", runId: null, s
 const heard: ProtoStageRecord[] = [];
 
 /** A prototype the prototyper handed one version of (its branch proto/<id> with one commit), waiting to be confirmed. */
-function seedProto(id: string, itemId: string | null, conversationId: string | null) {
+async function seedProto(id: string, itemId: string | null, conversationId: string | null) {
   gitIn("checkout", "-q", "-b", `proto/${id}`);
   mkdirSync(join(repoDir, "src", "refund"), { recursive: true });
   writeFileSync(join(repoDir, "src", "refund", "Withdraw.vue"), "<template><button>撤回</button></template>\n");
@@ -41,11 +41,11 @@ function seedProto(id: string, itemId: string | null, conversationId: string | n
   const sha = gitIn("rev-parse", "HEAD");
   gitIn("checkout", "-q", "main");
   const at = now();
-  run(app.db, `insert into uidesign_protos(id,space_id,repo_space_id,title,request,created_by,conversation_id,item_id,brief_id,designer,carrier,branch,base,status,version,confirmed_version,preview_id,holder_run_id,run_id,session_id,handoff,created_at,updated_at)
+  await run(app.db, `insert into uidesign_protos(id,space_id,repo_space_id,title,request,created_by,conversation_id,item_id,brief_id,designer,carrier,branch,base,status,version,confirmed_version,preview_id,holder_run_id,run_id,session_id,handoff,created_at,updated_at)
     values(?,?,?,?,?,?,?,?,null,null,'repo',?,?,'review',1,null,null,null,null,null,?,?,?)`,
     id, "shop", "shop-web", "退款撤回弹窗", "退款详情页加撤回入口和确认弹窗", "owner", conversationId, itemId, `proto/${id}`, gitIn("rev-parse", "main"),
     JSON.stringify({ done: "撤回按钮和确认弹窗", apis: [{ method: "post", path: "/api/refund/withdraw", request: "{ refundId }", response: "{ ok: true }" }], deviations: ["失败提示用 Alert"], version: 1, at }), at, at);
-  run(app.db, `insert into uidesign_proto_versions(id,proto_id,seq,commit_sha,run_id,note,scenes,checks,files,failing,ask_ids,confirmed_by,confirmed_at,created_at,updated_at)
+  await run(app.db, `insert into uidesign_proto_versions(id,proto_id,seq,commit_sha,run_id,note,scenes,checks,files,failing,ask_ids,confirmed_by,confirmed_at,created_at,updated_at)
     values(?,?,1,?,null,?,?,?,?,0,null,null,null,?,?)`, `udv-${id}`, id, sha, "撤回按钮和确认弹窗",
     JSON.stringify([{ name: "pending", title: "审核中可撤回", path: "/refund/1", url: null, opened: true }, { name: "failed", title: "撤回失败", path: "/refund/1", url: null, opened: true }]),
     JSON.stringify({ quick: null, lint: { skipped: "没有规范" }, pages: { captured: 0, errors: 0, warns: 0 }, scenes: { total: 2, opened: 2, failed: 0, unchecked: 0 } }),
@@ -66,9 +66,9 @@ beforeAll(async () => {
   gitIn("init", "-q", "-b", "main");
   gitIn("add", "-A");
   gitIn("commit", "-q", "-m", "init");
-  createSpace(app, { id: "shop", name: "示例商城" });
-  createSpace(app, { id: "shop-web", name: "示例商城前端", kind: "repo", rootPath: repoDir, parentId: "shop" });
-  updateSpace(app, "shop-web", { settings: { setupCommand: "none", checkCommand: `"${node}" check.mjs`, previewCommands: `原型: "${node}" -e 0`, uidesign: { repoProto: {
+  await createSpace(app, { id: "shop", name: "示例商城" });
+  await createSpace(app, { id: "shop-web", name: "示例商城前端", kind: "repo", rootPath: repoDir, parentId: "shop" });
+  await updateSpace(app, "shop-web", { settings: { setupCommand: "none", checkCommand: `"${node}" check.mjs`, previewCommands: `原型: "${node}" -e 0`, uidesign: { repoProto: {
     command: "原型", paths: ["src/**"], promote: { skill: "shop-promote", check: `"${node}" no-mock.mjs` },
   } } } });
   await loadPlugins(app, undefined, (m) => m.id === "uidesign");
@@ -77,36 +77,36 @@ beforeAll(async () => {
   onProtoStage((_app, _p, r) => void heard.push(r));
 }, 60_000);
 afterAll(async () => {
-  releaseAll();
+  await releaseAll();
   await server?.close();
 });
 
 describe("原型转正", () => {
   it("四档：没确认不能转正、不跳档、Agent 不能宣布、没有交办权被拒；交办评审通过进 migrated；后两档由人确认", async () => {
-    const conv = createThread(app, { spaceId: "shop", channel: "web", userId: "owner" });
-    const item = upsertItem(app, undefined, { spaceId: "shop", title: "退款详情页加撤回入口" }, "user");
-    seedProto("udptest1", item.id, conv.id);
+    const conv = await createThread(app, { spaceId: "shop", channel: "web", userId: "owner" });
+    const item = await upsertItem(app, undefined, { spaceId: "shop", title: "退款详情页加撤回入口" }, "user");
+    await seedProto("udptest1", item.id, conv.id);
 
     // Not confirmed yet: no promotion, no later stage.
     await expect(promoteProto(app, { userId: "owner", id: "udptest1" })).rejects.toThrow(/还没确认|还没有确认/);
-    expect(() => recordStage(app, "udptest1", "migrated", { kind: "person", userId: "owner" }, { note: "迁好了" })).toThrow(/不能跳档/);
+    await expect(() => recordStage(app, "udptest1", "migrated", { kind: "person", userId: "owner" }, { note: "迁好了" })).rejects.toThrow(/不能跳档/);
 
     // Confirming the version is the first stage.
     await confirmProto(app, "owner", "udptest1", 1);
-    let p = getProto(app, "udptest1");
+    let p = await getProto(app, "udptest1");
     expect(p).toMatchObject({ status: "confirmed", stage: "confirmed", stages: [{ stage: "confirmed", by: "owner", via: "person", version: 1 }] });
 
     // An Agent declares none of them; a person does not skip, and says on what grounds.
-    expect(() => recordStage(app, "udptest1", "integrated", { kind: "agent" })).toThrow(/不能由 Agent 自己宣布/);
-    expect(() => recordStage(app, "udptest1", "gated", { kind: "agent" })).toThrow(/不能由 Agent 自己宣布/);
-    expect(() => recordStage(app, "udptest1", "integrated", { kind: "person", userId: "owner" }, { note: "联调过了" })).toThrow(/不能跳档/);
-    expect(() => recordStage(app, "udptest1", "migrated", { kind: "person", userId: "owner" })).toThrow(/说明/);
-    expect(() => recordStage(app, "udptest1", "gated", { kind: "host" }, { check: { command: "x", ok: true } })).toThrow();
+    await expect(() => recordStage(app, "udptest1", "integrated", { kind: "agent" })).rejects.toThrow(/不能由 Agent 自己宣布/);
+    await expect(() => recordStage(app, "udptest1", "gated", { kind: "agent" })).rejects.toThrow(/不能由 Agent 自己宣布/);
+    await expect(() => recordStage(app, "udptest1", "integrated", { kind: "person", userId: "owner" }, { note: "联调过了" })).rejects.toThrow(/不能跳档/);
+    await expect(() => recordStage(app, "udptest1", "migrated", { kind: "person", userId: "owner" })).rejects.toThrow(/说明/);
+    await expect(() => recordStage(app, "udptest1", "gated", { kind: "host" }, { check: { command: "x", ok: true } })).rejects.toThrow();
 
     // A member without the right to delegate coding is refused.
-    createUser(app, { id: "lin", name: "小林" });
-    addMember(app, "shop", "lin", "contributor");
-    addMember(app, "shop-web", "lin", "contributor");
+    await createUser(app, { id: "lin", name: "小林" });
+    await addMember(app, "shop", "lin", "contributor");
+    await addMember(app, "shop-web", "lin", "contributor");
     const lin: ToolContext = { ...owner, userId: "lin" };
     const refused = await callTool(lin, "uidesign_proto_promote", { proto: "udptest1" });
     expect(refused.isError).toBe(true);
@@ -120,10 +120,10 @@ describe("原型转正", () => {
     const res = await callTool(owner, "uidesign_proto_promote", { proto: "udptest1", note: "撤回接口已经有了，权限接口还没定" })
       .finally(() => renameSync(checklist + ".bak", checklist));
     expect(res.isError, res.text).toBe(false);
-    p = getProto(app, "udptest1");
+    p = await getProto(app, "udptest1");
     const runId = p.promote!.runId;
     expect(res.text).toContain(runId);
-    const r = getRun(app, runId);
+    const r = await getRun(app, runId);
     const task = String(r.input.task);
     for (const part of ["# 原型转正：退款撤回弹窗", "原型 udptest1 第 1 版", "proto/udptest1", "审核中可撤回（pending）", "从最新主干", "演示依赖", "未接入", "视觉和各状态以确认的版本为准", "Mock 和演示代码不进线上产物",
       "技能 shop-promote", "原型转正检查表（技能 uidesign-promote", "切换时重新挂载", "上线门禁", "POST /api/refund/withdraw", "失败提示用 Alert", "撤回接口已经有了，权限接口还没定"])
@@ -135,29 +135,29 @@ describe("原型转正", () => {
     await expect(promoteProto(app, { userId: "owner", id: "udptest1" })).rejects.toThrow(/已经有一个转正交办/);
 
     // The fake coder codes, the checks run, the one review check approves: the prototype is migrated.
-    run(app.db, "update runs set status = 'running' where id = ?", runId);
-    const out = await __testHandlers.get("code")!({ app, run: getRun(app, runId), signal: new AbortController().signal,
-      event: (type, data) => addRunEvent(app, runId, type, data), output: (data) => setRunOutput(app, runId, data) }) as { verdict: string };
+    await run(app.db, "update runs set status = 'running' where id = ?", runId);
+    const out = await __testHandlers.get("code")!({ app, run: await getRun(app, runId), signal: new AbortController().signal,
+      event: (type, data) => dbLater(() => addRunEvent(app, runId, type, data)), output: (data) => setRunOutput(app, runId, data) }) as { verdict: string };
     expect(out.verdict).toBe("approved");
-    setRunOutput(app, runId, { verdict: out.verdict });
-    run(app.db, "update runs set status = 'done', finished_at = ? where id = ?", now(), runId);
-    app.emit({ type: "run", runId, status: "done" });
-    await vi.waitFor(() => expect(getProto(app, "udptest1").stage).toBe("migrated"), { timeout: 10_000 });
-    p = getProto(app, "udptest1");
+    await setRunOutput(app, runId, { verdict: out.verdict });
+    await run(app.db, "update runs set status = 'done', finished_at = ? where id = ?", now(), runId);
+    await app.emit({ type: "run", runId, status: "done" });
+    await vi.waitFor(async () => expect((await getProto(app, "udptest1")).stage).toBe("migrated"), { timeout: 10_000 });
+    p = await getProto(app, "udptest1");
     const migrated = p.stages.find((s) => s.stage === "migrated")!;
     expect(migrated).toMatchObject({ by: "host", via: "host", runId, version: 1 });
     expect(migrated.note).toContain("评审通过");
     expect(p.promote!.gateCheck).toMatchObject({ command: `"${node}" no-mock.mjs`, ok: true });
     expect(migrated.check).toMatchObject({ ok: true });
     expect(heard.map((h) => h.stage)).toEqual(["confirmed", "migrated"]);
-    expect(threadMessages(app, conv.id, { limit: 30 }).map((m) => m.text).join("\n")).toContain("前端迁移完成");
+    expect((await threadMessages(app, conv.id, { limit: 30 })).map((m) => m.text).join("\n")).toContain("前端迁移完成");
 
     // The last two by a person, each with a note; never back.
-    recordStage(app, "udptest1", "integrated", { kind: "person", userId: "owner" }, { note: "撤回和权限接口都联调过" });
-    expect(() => recordStage(app, "udptest1", "migrated", { kind: "person", userId: "owner" }, { note: "再记一次" })).toThrow(/往回/);
+    await recordStage(app, "udptest1", "integrated", { kind: "person", userId: "owner" }, { note: "撤回和权限接口都联调过" });
+    await expect(() => recordStage(app, "udptest1", "migrated", { kind: "person", userId: "owner" }, { note: "再记一次" })).rejects.toThrow(/往回/);
 
     // Over HTTP: the four stages in the answer; a person confirms the last one; someone who cannot read it gets 404.
-    createUser(app, { id: "wang", name: "小王" });
+    await createUser(app, { id: "wang", name: "小王" });
     const web = Fastify();
     registerUiDesignProtoRoutes(web, app, (req) => String(req.headers["x-user"]));
     const as = (user: string, method: "GET" | "POST", url: string, payload?: object) => web.inject({ method, url, headers: { "x-user": user }, ...(payload ? { payload } : {}) });
@@ -170,7 +170,7 @@ describe("原型转正", () => {
     await web.close();
 
     // Each stage is on the item's timeline.
-    const timeline = itemEvents(app, item.id).map((e) => e.text).join("\n");
+    const timeline = (await itemEvents(app, item.id)).map((e) => e.text).join("\n");
     for (const s of ["原型确认", "前端迁移完成", "真实接口接入完成", "上线检查通过", "开始转成正式代码"]) expect(timeline).toContain(s);
     const status = (await callTool(owner, "uidesign_proto_status", { proto: "udptest1" })).text;
     expect(status).toContain("## 完成度：上线检查通过");

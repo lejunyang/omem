@@ -66,7 +66,7 @@ describe("answers in groups and where thinking bubbles go", async () => {
       sessions: { mergeMs: 0, contentWaitMs: 0 },
     }),
   );
-  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
   vi.spyOn(console, "info").mockImplementation(() => {});
   const replies: Reply[] = [];
   // The bubble API: records what each bubble was created with; message lookups say which ids sit in a topic.
@@ -89,11 +89,11 @@ describe("answers in groups and where thinking bubbles go", async () => {
   });
   const deleted: string[] = [];
   const bot = await setupLarkBot(app, "main", fakeClient(replies, deleted));
-  afterAll(() => {
+  afterAll(async () => {
     vi.restoreAllMocks();
     setCotSdk(null);
     setLarkBotClient("main", null);
-    releaseAll();
+    await releaseAll();
     server.close();
   });
   const send = async (e: ReturnType<typeof event>) => {
@@ -121,32 +121,32 @@ describe("answers in groups and where thinking bubbles go", async () => {
       const settled = bot.settled();
       await ready;
       const later = new Date(Date.now()+600_000).toISOString();
-      const child = createRun(app, { kind: "agent", userId: "owner", title: "有关的任务", parentId: runId, notBefore: later });
-      const other = createRun(app, { kind: "ask", userId: "owner", title: "同话题的另一轮", lane: getRun(app, runId).lane, notBefore: later });
-      const askCard = createAsk(app, { runId, userId: "owner", question: "等确认", context: { noCard:true } });
+      const child = await createRun(app, { kind: "agent", userId: "owner", title: "有关的任务", parentId: runId, notBefore: later });
+      const other = await createRun(app, { kind: "ask", userId: "owner", title: "同话题的另一轮", lane: (await getRun(app, runId)).lane, notBefore: later });
+      const askCard = await createAsk(app, { runId, userId: "owner", question: "等确认", context: { noCard:true } });
       const post = await sendLark({chatId: chat, runId}, {text:"正在处理"});
       const sibling = await sendLark({chatId: chat, runId:other.id}, {text:"另一轮还在处理"});
       await bot.recalled({ chat_id: chat, message_id: id, app_id:"cli_other" });
       await bot.recalled({ chat_id: chat, message_id: id, tenant_key:"tenant_other" });
       await recall(id, "oc_another_chat");
       await recall("om_another_message");
-      expect(getRun(app, runId).status).toBe("running");
+      expect((await getRun(app, runId)).status).toBe("running");
       await recall(id);
       await settled;
-      expect(getRun(app, runId).status).toBe("cancelled");
-      expect(getRun(app, child.id).status).toBe("cancelled");
-      expect(getAsk(app, askCard.id).status).toBe("cancelled");
+      expect((await getRun(app, runId)).status).toBe("cancelled");
+      expect((await getRun(app, child.id)).status).toBe("cancelled");
+      expect((await getAsk(app, askCard.id)).status).toBe("cancelled");
       await recall(id);
       expect(deleted.filter(x => x === post.messageId)).toHaveLength(1);
-      expect(getRun(app, other.id).status).toBe("queued");
-      expect(createRun(app, { kind:"agent", userId:"owner", title:"迟到的子任务", parentId:child.id, notBefore:later }).status).toBe("cancelled");
+      expect((await getRun(app, other.id)).status).toBe("queued");
+      expect((await createRun(app, { kind:"agent", userId:"owner", title:"迟到的子任务", parentId:child.id, notBefore:later })).status).toBe("cancelled");
       expect(deleted).toContain(post.messageId);
       expect(deleted).not.toContain(sibling.messageId);
       expect(deleted).not.toContain(id);
       expect(replies.filter(r => r.to === id && /不应补发|已停止/.test(r.content))).toEqual([]);
       await recall("om_recall_first");
       await send(event({ id:"om_recall_first", chat, sender, text:"先收到撤回，不应启动" }));
-      expect(one(app.db,"select 1 from runs where title like '%先收到撤回，不应启动%'")).toBeUndefined();
+      expect(await one(app.db,"select 1 from runs where title like '%先收到撤回，不应启动%'")).toBeUndefined();
     } finally {
       __testHandlers.set("ask", ask);
     }
@@ -155,12 +155,12 @@ describe("answers in groups and where thinking bubbles go", async () => {
   it("does not retract a completed answer when the triggering mention is later withdrawn", async () => {
     const chat = "oc_recall_late", id = "om_done_recall";
     await send(event({ id, chat, text:"已经完成的提问", sender:"ou_owner" }));
-    const row = one<{ id:string; status:string }>(app.db, "select r.id,r.status from messages m join runs r on r.id=m.run_id where json_extract(m.meta,'$.externalId')=?", id)!;
+    const row = (await one<{ id:string; status:string }>(app.db, "select r.id,r.status from messages m join runs r on r.id=m.run_id where json_extract(m.meta,'$.externalId')=?", id))!;
     expect(row.status).toBe("done");
     const before = deleted.length;
     await bot.recalled({message_id:id, chat_id:chat});
     expect(deleted.length).toBe(before);
-    expect(getRun(app, row.id).output.larkRecall).toBeUndefined();
+    expect((await getRun(app, row.id)).output.larkRecall).toBeUndefined();
   }, 30_000);
 
   it("@s whoever asked in a group, a colleague in guest mode too, but not the owner in the private chat", async () => {
@@ -189,7 +189,7 @@ describe("answers in groups and where thinking bubbles go", async () => {
   }, 60_000);
 
   it("the owner's own name written as @ becomes the one @ to them (their omem name is “本人”)", async () => {
-    run(app.db, "insert or replace into kv(key, value) values('owner_lark_name', '小林')");
+    await run(app.db, "insert or replace into kv(key, value) values('owner_lark_name', '小林')");
     await send(event({ id: "om_owner_named", chat: "oc_team", text: "回复时写上 @小林 已改好", sender: "ou_owner" }));
     const content = answerTo("om_owner_named")!.content;
     expect(content.split("<at id=ou_owner></at>")).toHaveLength(2);
@@ -202,7 +202,7 @@ describe("answers in groups and where thinking bubbles go", async () => {
     const toLi = event({ id: "om_to_li", chat: "oc_team", text: "@_user_2 你要的是只看那几个账号吗", sender: "ou_owner", atBot: false });
     toLi.message.mentions.push({ key: "@_user_2", name: "小李", id: { open_id: "ou_li" } });
     await send(toLi);
-    const text = one<{ text: string }>(app.db, "select text from sources where uri = 'lark:oc_team' and deleted_at is null")?.text ?? "";
+    const text = (await one<{ text: string }>(app.db, "select text from sources where uri = 'lark:oc_team' and deleted_at is null"))?.text ?? "";
     expect(text).toContain("@小李 你要的是只看那几个账号吗");
     expect(text).not.toContain("@_user_2");
   }, 60_000);
@@ -215,9 +215,9 @@ describe("answers in groups and where thinking bubbles go", async () => {
     };
     await send(event({ id: "om_ask_pic", chat: "oc_pics", text: "看下这个报错", sender: "ou_owner" }));
     await send(attachment({ id: "om_pic", chat: "oc_pics", sender: "ou_owner" }));
-    const said = (id: string) => one<{ text: string }>(app.db, "select text from messages where json_extract(meta, '$.externalId') = ?", id)?.text ?? "";
+    const said = async (id: string) => (await one<{ text: string }>(app.db, "select text from messages where json_extract(meta, '$.externalId') = ?", id))?.text ?? "";
     expect(answerTo("om_pic")?.content).toContain("[图片]");
-    expect(said("om_pic")).toContain("message_id=om_pic，file_key=img_v3_err");
+    expect(await said("om_pic")).toContain("message_id=om_pic，file_key=img_v3_err");
     // Someone who did not ask, or no recent request: only kept in the chat's record.
     await send(attachment({ id: "om_pic_other", chat: "oc_pics", sender: "ou_colleague" }));
     await send(attachment({ id: "om_pic_elsewhere", chat: "oc_quiet", sender: "ou_owner" }));
@@ -225,16 +225,16 @@ describe("answers in groups and where thinking bubbles go", async () => {
     expect(answerTo("om_pic_elsewhere")).toBeUndefined();
     // A second attachment is still part of the request, even if someone else posted in between.
     await send(attachment({ id: "om_more", chat: "oc_pics", sender: "ou_owner", file: true }));
-    expect(said("om_more")).toContain("订单.csv");
+    expect(await said("om_more")).toContain("订单.csv");
     const other = event({ id: "om_switch", chat: "oc_pics", sender: "ou_owner", text: "@_user_2 你在用哪个版本", atBot: false });
     other.message.mentions.push({ key: "@_user_2", name: "小李", id: { open_id: "ou_li" } });
     await send(other);
     await send(attachment({ id: "om_unrelated", chat: "oc_pics", sender: "ou_owner" }));
-    expect(said("om_unrelated")).toBe("");
+    expect(await said("om_unrelated")).toBe("");
     expect(answerTo("om_unrelated")).toBeUndefined();
     await send(attachment({ id: "om_dm_csv", chat: "oc_dm", type: "p2p", sender: "ou_owner", file: true }));
     expect(answerTo("om_dm_csv")?.content).toContain("订单.csv");
-    expect(said("om_dm_csv")).toContain("file_key=file_v3_csv");
+    expect(await said("om_dm_csv")).toContain("file_key=file_v3_csv");
   }, 60_000);
 
   it("an image pasted into a rich-text message is kept when it arrives, where reading it later finds it", async () => {
@@ -243,9 +243,9 @@ describe("answers in groups and where thinking bubbles go", async () => {
     await send(e);
     const uri = "lark:oc_team/om_post_pic/img_v3_ref/img_v3_ref";
     await expect.poll(() => one<{ id: string }>(app.db, "select id from sources where uri = ? and deleted_at is null", uri), { timeout: 10_000 }).toBeTruthy();
-    const s = one<{ id: string; kind: string; space_id: string }>(app.db, "select id, kind, space_id from sources where uri = ?", uri)!;
+    const s = (await one<{ id: string; kind: string; space_id: string }>(app.db, "select id, kind, space_id from sources where uri = ?", uri))!;
     expect(s.kind).toBe("image");
-    const refs = JSON.parse(one<{ resources: string }>(app.db, "select resources from lark_messages where message_id = 'om_post_pic'")!.resources);
+    const refs = JSON.parse((await one<{ resources: string }>(app.db, "select resources from lark_messages where message_id = 'om_post_pic'"))!.resources);
     expect(refs.img_v3_ref).toMatchObject({ type: "image", sourceId: s.id });
   }, 60_000);
 
@@ -253,34 +253,34 @@ describe("answers in groups and where thinking bubbles go", async () => {
     const { unwatchChat, watchChat, watchPurpose } = await import("../../../../src/adapters/channels/lark/messages/lark-watch.ts");
     const { saveContext } = await import("../../../../src/loops/intake/listen.ts");
     const watched = await watchChat(app, "oc_watched", { spec: "assistant", on: "all", reply: "auto" });
-    saveContext(app, { id: watched.id, kind: "place", note: "有人要查审核单号就帮着查" });
+    await saveContext(app, { id: watched.id, kind: "place", note: "有人要查审核单号就帮着查" });
     await send(event({ id: "om_watched_at", chat: "oc_watched", text: "查一下这个账号", sender: "ou_owner" }));
     // Answered where it was asked, knowing what the owner wants from this chat…
     expect(answerTo("om_watched_at")?.content).toContain("<at id=ou_owner></at>");
-    expect(watchPurpose(app, "oc_watched")).toContain("有人要查审核单号就帮着查");
+    expect(await watchPurpose(app, "oc_watched")).toContain("有人要查审核单号就帮着查");
     // …and not handed to the watch as well.
-    expect(one<{ rule: string }>(app.db, "select rule from handled_messages where channel = 'lark' and message_id = 'om_watched_at'")?.rule).toBe("direct");
-    expect(one<{ n: number }>(app.db, "select count(*) n from messages where conversation_id = ?", watched.conversationId)?.n).toBe(0);
+    expect((await one<{ rule: string }>(app.db, "select rule from handled_messages where channel = 'lark' and message_id = 'om_watched_at'"))?.rule).toBe("direct");
+    expect((await one<{ n: number }>(app.db, "select count(*) n from messages where conversation_id = ?", watched.conversationId))?.n).toBe(0);
     await unwatchChat(app, "oc_watched");
   }, 60_000);
 
   it("a meeting's conclusion goes to the private chat itself, not the topic the owner last wrote in", async () => {
     const { deliverToThread } = await import("../../../../src/kernel/agent/session/inbox.ts");
     const { getThread } = await import("../../../../src/kernel/agent/session/threads.ts");
-    const t = createThread(app, { channel: "lark", key: "oc_owner_dm", spaceId: "personal", userId: "owner" });
-    updateThread(app, t.id, { settings: { lastMessageId: "om_in_other_task", lastTopicId: "omt_other_task" } });
+    const t = await createThread(app, { channel: "lark", key: "oc_owner_dm", spaceId: "personal", userId: "owner" });
+    await updateThread(app, t.id, { settings: { lastMessageId: "om_in_other_task", lastTopicId: "omt_other_task" } });
     await deliverToThread(app, t.id, "会议结论：下周二上线", { topLevel: true });
     await expect.poll(() => replies.find((r) => r.content.includes("下周二上线")), { timeout: 5_000 }).toBeTruthy();
     expect(replies.find((r) => r.content.includes("下周二上线"))).toMatchObject({ to: "oc_owner_dm", inThread: false });
-    expect(getThread(app, t.id).settings).toMatchObject({ lastTopicId: null, lastMessageId: expect.stringMatching(/^om_new_/) });
+    expect((await getThread(app, t.id)).settings).toMatchObject({ lastTopicId: null, lastMessageId: expect.stringMatching(/^om_new_/) });
   }, 30_000);
 
   it("a meeting run (it carries the rule that brought the bot in) posts its conclusion in the private chat itself", async () => {
     const { waitForRun } = await import("../../../../src/kernel/agent/run/runs.ts");
-    const t = createThread(app, { channel: "lark", key: "oc_owner_dm2", spaceId: "personal", userId: "owner" });
+    const t = await createThread(app, { channel: "lark", key: "oc_owner_dm2", spaceId: "personal", userId: "owner" });
     // The main stream last replied to a message that is now another task's topic root.
-    updateThread(app, t.id, { settings: { lastMessageId: "om_old_root", lastTopicId: null } });
-    const r = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "assistant（会议「周会」，会后）", input: { spec: "assistant", assistantScope: { spaces: ["personal"], userId: "owner", denyTools: [], lark: { chats: [], draft: false } }, task: "# 会议结束\n\n周会结论", threadId: t.id, topLevel: true, rule: { id: "rule_meet", name: "入会拉机器人" } } });
+    await updateThread(app, t.id, { settings: { lastMessageId: "om_old_root", lastTopicId: null } });
+    const r = await createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "assistant（会议「周会」，会后）", input: { spec: "assistant", assistantScope: { spaces: ["personal"], userId: "owner", denyTools: [], lark: { chats: [], draft: false } }, task: "# 会议结束\n\n周会结论", threadId: t.id, topLevel: true, rule: { id: "rule_meet", name: "入会拉机器人" } } });
     const done = await waitForRun(app, r.id);
     expect(done.error).toBeNull();
     await expect.poll(() => replies.find((x) => x.to === "oc_owner_dm2"), { timeout: 10_000 }).toBeTruthy();
@@ -298,15 +298,15 @@ describe("answers in groups and where thinking bubbles go", async () => {
     // Background turns have bubbles only with settings → 思考气泡 = all (the default shows the owner's own turns).
     app.config.agents.progress = { ...app.config.agents.progress, thinking: "all" };
     const turn = async (anchor: string) => {
-      const t = createThread(app, { channel: "lark", key: `oc_chat_${anchor}`, spaceId: "personal", userId: "owner" });
-      updateThread(app, t.id, { settings: { lastMessageId: "om_unrelated_meeting", lastTopicId: null } });
+      const t = await createThread(app, { channel: "lark", key: `oc_chat_${anchor}`, spaceId: "personal", userId: "owner" });
+      await updateThread(app, t.id, { settings: { lastMessageId: "om_unrelated_meeting", lastTopicId: null } });
       // A delegation's result handed to the assistant (no worker picks it: it is already running).
       const id = newId("r");
       // The work's own latest message in this chat is the anchor (agents/home.ts), not whatever the chat said last.
-      run(app.db, "insert into runs(id,kind,space_id,status,title,input,output,created_at) values(?,?,?,?,?,?,?,?)", id, "ask", "personal", "running", "编码交办的结果", JSON.stringify({ conversationId: t.id, messageIds: [], handoff: { kind: "code", workId: "r_work" } }), JSON.stringify({ home: { conversationId: t.id, anchor } }), new Date().toISOString());
-      app.emit({ type: "run", runId: id, status: "running" });
+      await run(app.db, "insert into runs(id,kind,space_id,status,title,input,output,created_at) values(?,?,?,?,?,?,?,?)", id, "ask", "personal", "running", "编码交办的结果", JSON.stringify({ conversationId: t.id, messageIds: [], handoff: { kind: "code", workId: "r_work" } }), JSON.stringify({ home: { conversationId: t.id, anchor } }), new Date().toISOString());
+      await app.emit({ type: "run", runId: id, status: "running" });
       await expect.poll(() => cots.find((c) => c.origin === anchor), { timeout: 5_000 }).toBeTruthy();
-      app.emit({ type: "run", runId: id, status: "done" });
+      await app.emit({ type: "run", runId: id, status: "done" });
       return cots.find((c) => c.origin === anchor)!;
     };
     // A coding progress card opened a topic under the request: the answer lands there, so does the bubble.
@@ -318,7 +318,7 @@ describe("answers in groups and where thinking bubbles go", async () => {
 
   it("a rule's agent that stays quiet posts nothing, and its bubble does not stay", async () => {
     saveAgentSpec(app, { name: "alert-checker", description: "看告警", agent: "quiet", prompt: "看告警是不是新的" }, "user");
-    const r = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "看告警", input: { spec: "alert-checker", task: "看这条告警", rule: { id: "rule_alert", name: "告警" }, replyAt: { chatId: "oc_team", messageId: "om_alert" }, lark: { chats: ["oc_team"] } } });
+    const r = await createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "看告警", input: { spec: "alert-checker", task: "看这条告警", rule: { id: "rule_alert", name: "告警" }, replyAt: { chatId: "oc_team", messageId: "om_alert" }, lark: { chats: ["oc_team"] } } });
     const { waitForRun } = await import("../../../../src/kernel/agent/run/runs.ts");
     const done = await waitForRun(app, r.id);
     expect(done.output).toMatchObject({ quiet: true, stayQuiet: "同一个告警已经在处理" });
@@ -329,9 +329,9 @@ describe("answers in groups and where thinking bubbles go", async () => {
     if (created()) expect(recalled).toContain(`om_cot_${cots.findIndex((c) => c.origin === "om_alert") + 1}`);
   }, 60_000);
 
-  const guestRunId = (message: string) => one<{ id: string }>(app.db,
-    "select id from runs where kind='guest' and json_extract(input,'$.messageId')=?", message)?.id;
-  const guestRun = (message: string) => getRun(app, guestRunId(message)!);
+  const guestRunId = async (message: string) => (await one<{ id: string }>(app.db,
+    "select id from runs where kind='guest' and json_extract(input,'$.messageId')=?", message))?.id;
+  const guestRun = async (message: string) => getRun(app, (await guestRunId(message))!);
   const duty = { name: "help-desk", description: "值班答疑", tools: ["search", "read_source"], prompt: "请查阅值班手册。" };
 
   it("访客按群和档案续聊，声明只加在首次回答，空闲续开后重发", async () => {
@@ -340,10 +340,10 @@ describe("answers in groups and where thinking bubbles go", async () => {
     const guests = testLarkConfig(app).guests;
     setOwnerInChatForTests(chat, true);
     testLarkConfig(app).guests = { ...guests, ownerPresent: "free", fullAccess: true, spaces: ["personal"] };
-    createSpace(app, { id: "duty", name: "值班资料" });
-    createSpace(app, { id: "project", name: "项目 A" });
+    await createSpace(app, { id: "duty", name: "值班资料" });
+    await createSpace(app, { id: "project", name: "项目 A" });
     saveAgentSpec(app, { ...duty, space: "duty", guest: { notice } }, "user");
-    setChatSettings(app, "lark", chat, { idleHours: 1, spaceId: "project" });
+    await setChatSettings(app, "lark", chat, { idleHours: 1, spaceId: "project" });
     const ask = (id: string, text: string, sender = "ou_visitor") => send(event({ id, chat, text, sender }));
     try {
       await ask("om_bind", "/guest help-desk", "ou_owner");
@@ -357,9 +357,9 @@ describe("answers in groups and where thinking bubbles go", async () => {
         await ask(id, cmd);
         expect(answerTo(id)?.content).toContain("访客模式下不能使用这条指令");
       }
-      expect(one(app.db, "select id from runs where kind='guest' and json_extract(input,'$.chatId')=?", chat)).toBeUndefined();
+      expect(await one(app.db, "select id from runs where kind='guest' and json_extract(input,'$.chatId')=?", chat)).toBeUndefined();
       await ask("om_first", "值班手册写了什么？");
-      const first = guestRun("om_first");
+      const first = await guestRun("om_first");
       expect(first).toMatchObject({ status: "done", input: { guestSpec: duty.name, spaces: ["duty", "project"], fullAccess: false } });
       expect(first.title).toContain("访客档案 help-desk 的回答");
       expect(first.lane).toBe(first.input.threadId);
@@ -367,27 +367,27 @@ describe("answers in groups and where thinking bubbles go", async () => {
       expect(first.output.answer).toMatch(/^访客模式，仅查值班资料。\n\n/);
       const initial = JSON.parse(String(first.output.answer).slice(notice.length + 2));
       expect(initial).toMatchObject({ role: duty.description, resumed: false });
-      const audit = one<{ target: string; detail: string }>(app.db, "select target,detail from audit_events where action='lark.guest-answer' and target=?", chat)!;
+      const audit = (await one<{ target: string; detail: string }>(app.db, "select target,detail from audit_events where action='lark.guest-answer' and target=?", chat))!;
       expect(audit.target).toBe(chat);
       expect(JSON.parse(audit.detail)).toEqual({ senderId: "ou_visitor", guestSpec: duty.name, runId: first.id });
       await ask("om_second", "再说说第二条。");
-      const next = guestRun("om_second");
+      const next = await guestRun("om_second");
       expect(next.lane).toBe(first.lane);
       expect(answerTo("om_second")?.content).not.toContain(notice);
       expect(JSON.parse(String(next.output.answer))).toMatchObject({ session: initial.session, resumed: true });
       await ask("om_another", "周末谁值班？", "ou_other");
-      expect(JSON.parse(String(guestRun("om_another").output.answer))).toMatchObject({ resumed: false });
-      linkIdentity(app, createUser(app, { id: "duty-member", name: "小林" }).id, "lark", "ou_member");
+      expect(JSON.parse(String((await guestRun("om_another")).output.answer))).toMatchObject({ resumed: false });
+      await linkIdentity(app, (await createUser(app, { id: "duty-member", name: "小林" })).id, "lark", "ou_member");
       for (const sender of ["ou_owner", "ou_member"]) {
         const id = "om_duty_" + sender;
         await ask(id, "今天有何安排？", sender);
-        expect(guestRunId(id)).toBeUndefined();
+        expect(await guestRunId(id)).toBeUndefined();
         expect(answerTo(id)?.content).toContain("<at id=" + sender + ">");
         expect(answerTo(id)?.content).not.toContain(duty.description);
       }
-      run(app.db, "update conversations set updated_at=? where id=?", new Date(Date.now() - 7200_000).toISOString(), first.lane);
+      await run(app.db, "update conversations set updated_at=? where id=?", new Date(Date.now() - 7200_000).toISOString(), first.lane);
       await ask("om_again", "继续问个问题。");
-      expect(guestRun("om_again").lane).not.toBe(first.lane);
+      expect((await guestRun("om_again")).lane).not.toBe(first.lane);
       expect(answerTo("om_again")?.content).toContain(notice);
     } finally {
       testLarkConfig(app).guests = guests;
@@ -398,7 +398,7 @@ describe("answers in groups and where thinking bubbles go", async () => {
     const chat = "oc_limits";
     const name = "duty-limits";
     saveAgentSpec(app, { ...duty, name, guest: { perDay: 1, perChatDay: 2, commands: ["help"] } }, "user");
-    setChatSettings(app, "lark", chat, { guestSpec: name });
+    await setChatSettings(app, "lark", chat, { guestSpec: name });
     const ask = (id: string, sender: string, text = "今天怎么值班？") => send(event({ id, chat, sender, text }));
     await ask("om_no_stop", "ou_a", "/stop");
     expect(answerTo("om_no_stop")?.content).toContain("访客模式下不能使用这条指令");
@@ -406,30 +406,30 @@ describe("answers in groups and where thinking bubbles go", async () => {
     await ask("om_a_more", "ou_a");
     await ask("om_b", "ou_b");
     await ask("om_c", "ou_c");
-    for (const id of ["om_a", "om_b"]) expect(guestRun(id).output.verdict).toBe("answer");
+    for (const id of ["om_a", "om_b"]) expect((await guestRun(id)).output.verdict).toBe("answer");
     for (const id of ["om_a_more", "om_c"]) {
-      expect(guestRunId(id)).toBeUndefined();
+      expect(await guestRunId(id)).toBeUndefined();
       expect(answerTo(id)?.content).toContain("访客提问次数已达上限");
     }
-    run(app.db, "update runs set created_at=? where id=?", new Date(Date.now() - 2 * 86400_000).toISOString(), guestRun("om_a").id);
+    await run(app.db, "update runs set created_at=? where id=?", new Date(Date.now() - 2 * 86400_000).toISOString(), (await guestRun("om_a")).id);
     await ask("om_new_day", "ou_a");
-    expect(guestRun("om_new_day").output.verdict).toBe("answer");
+    expect((await guestRun("om_new_day")).output.verdict).toBe("answer");
   }, 90_000);
 
   it("话题群里声明默认整个群只带一次，noticeEvery 设为 topic 时每个话题的第一次回答都带", async () => {
     const notice = "访客模式，仅查值班资料。";
     const guests = testLarkConfig(app).guests;
     testLarkConfig(app).guests = { ...guests, ownerPresent: "free", fullAccess: true, spaces: ["personal"] };
-    createSpace(app, { id: "duty-topics", name: "值班资料（话题群）" });
+    await createSpace(app, { id: "duty-topics", name: "值班资料（话题群）" });
     const ask = (id: string, chat: string, topic: string) => send(event({ id, chat, text: "值班手册写了什么？", sender: "ou_visitor", topic }));
     try {
       for (const [chat, name, every, repeated] of [["oc_topics_once", "help-desk-once", undefined, false], ["oc_topics_each", "help-desk-each", "topic", true]] as const) {
         saveAgentSpec(app, { ...duty, name, space: "duty-topics", guest: { notice, ...(every && { noticeEvery: every }) } }, "user");
-        setChatSettings(app, "lark", chat, { guestSpec: name });
+        await setChatSettings(app, "lark", chat, { guestSpec: name });
         await ask(`om_${name}_a`, chat, "omt_a");
         expect(answerTo(`om_${name}_a`)?.content).toContain(notice);
         await ask(`om_${name}_b`, chat, "omt_b");
-        expect(guestRun(`om_${name}_b`).lane).not.toBe(guestRun(`om_${name}_a`).lane);
+        expect((await guestRun(`om_${name}_b`)).lane).not.toBe((await guestRun(`om_${name}_a`)).lane);
         expect(!!answerTo(`om_${name}_b`)?.content.includes(notice)).toBe(repeated);
       }
     } finally {
@@ -440,10 +440,10 @@ describe("answers in groups and where thinking bubbles go", async () => {
   it("生成回答时档案收回了空间，旧范围里的回答不发出，也不消耗首次声明", async () => {
     const chat = "oc_revoke";
     const name = "duty-revoked";
-    createSpace(app, { id: "manual", name: "项目 A 手册" });
+    await createSpace(app, { id: "manual", name: "项目 A 手册" });
     app.config.agents.profiles.push({ ...app.config.agents.profiles[0], id: "hold", env: { FAKE_MODE: "thread", FAKE_FRONT_GATE: home } });
     saveAgentSpec(app, { ...duty, name, agent: "hold", spaces: ["manual"], guest: { notice: "仅供访客查阅" } }, "user");
-    setChatSettings(app, "lark", chat, { guestSpec: name, spaceId: "personal" });
+    await setChatSettings(app, "lark", chat, { guestSpec: name, spaceId: "personal" });
     const pending = send(event({ chat, text: "查一下手册 @hold revoke", sender: "ou_reader", id: "om_revoke" }));
     try {
       await expect.poll(() => existsSync(join(home, "revoke.ready")), { timeout: 30_000 }).toBe(true);
@@ -452,10 +452,10 @@ describe("answers in groups and where thinking bubbles go", async () => {
       writeFileSync(join(home, "revoke.go"), "");
       await pending;
     }
-    expect(guestRun("om_revoke")).toMatchObject({ input: { spaces: ["manual"] }, output: { verdict: "ignore" } });
+    expect(await guestRun("om_revoke")).toMatchObject({ input: { spaces: ["manual"] }, output: { verdict: "ignore" } });
     expect(answerTo("om_revoke")).toBeUndefined();
     await send(event({ chat, text: "现在可以查什么？", sender: "ou_reader", id: "om_after" }));
-    expect(guestRun("om_after").input.spaces).toEqual([]);
+    expect((await guestRun("om_after")).input.spaces).toEqual([]);
     expect(answerTo("om_after")?.content).toContain("仅供访客查阅");
   }, 90_000);
 });

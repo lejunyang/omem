@@ -25,9 +25,9 @@ export function settled(text: string, runId: string, home: string) {
  * compared with those in the prompt log, paragraph by paragraph. Nothing back: word for word the same.
  */
 export async function taskDifferences(from: App, runId: string, world: Pick<WorldJob, "home" | "out" | "timeoutMs" | "config">): Promise<TaskDifference[]> {
-  const run = getRun(from, runId), was = firstPrompt(from, runId);
+  const run = await getRun(from, runId), was = await firstPrompt(from, runId);
   if (!was) throw new Error(`运行 ${runId} 没有留下提示词原文`);
-  const { status, error, output } = await runInWorld({ ...world, at: run.startedAt!, name: "task-text", params: taskOf(from, run) });
+  const { status, error, output } = await runInWorld({ ...world, at: run.startedAt!, name: "task-text", params: await taskOf(from, run) });
   if (status !== "done") throw new Error(`没能重建运行 ${runId} 的任务文字：${error}`);
   const copy = join(resolve(world.out), "home");
   return (["system", "message"] as const).flatMap(part =>

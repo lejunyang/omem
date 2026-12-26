@@ -11,7 +11,7 @@ import * as notifications from "../../../../src/kernel/asks/notify.ts";
 import { testApp, testHome } from "../../../helpers.ts";
 
 it("回放的通用模型中转遇到 401 只记 P3 用量，不通知、不暂停密钥", async () => {
-  const app = testApp(testHome({ ai: { providers: [{ id: "demo", kind: "openai", backends: ["codex"] }] } }));
+  const app = await testApp(await testHome({ ai: { providers: [{ id: "demo", kind: "openai", backends: ["codex"] }] } }));
   const server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
   try {
     setKey(app.home, "demo", "demo-key");
@@ -34,9 +34,9 @@ it("回放的通用模型中转遇到 401 只记 P3 用量，不通知、不暂�
     expect(upstream).toHaveBeenCalledTimes(1);
     expect(statuses).toEqual([401]);
     expect(notify).not.toHaveBeenCalled();
-    expect(keyPaused(app, "demo")).toBeNull();
+    expect(await keyPaused(app, "demo")).toBeNull();
     expect(relayStats(app, "demo")).toBeNull();
-    expect(all(app.db, "select site, task, lane, sends from model_sends")).toEqual([
+    expect(await all(app.db, "select site, task, lane, sends from model_sends")).toEqual([
       { site: "oneoff", task: "rule-judge-replay", lane: "P3", sends: 1 },
     ]);
   } finally {

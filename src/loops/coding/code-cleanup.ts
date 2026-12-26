@@ -38,8 +38,8 @@ const changedFiles = (path: string) => (existsSync(path) ? git(path, ["status", 
 type Chain = { first: Run; rounds: Run[] };
 
 /** Each delegation (first round) with its rounds, newest delegation first. */
-function chains(app: App): Chain[] {
-  const runs = listRuns(app, { kind: "code", limit: 500, includeQuiet: true });
+async function chains(app: App): Promise<Chain[]> {
+  const runs = await listRuns(app, { kind: "code", limit: 500, includeQuiet: true });
   const byFirst = new Map<string, Chain>();
   for (const r of [...runs].reverse()) {
     const first = String(r.input.continueFrom ?? r.id);
@@ -55,14 +55,14 @@ function chains(app: App): Chain[] {
  * What can be cleaned for `userId` (null: everyone's), limited to `spaces` (null: all) and to the
  * delegations in `runIds` (any round's id) when given. Running delegations are left out.
  */
-export function cleanupCandidates(app: App, opts: { userId: string | null; spaces: Set<string> | null; runIds?: string[]; receivers?: boolean }): { items: CleanupItem[]; running: { run: string; title: string }[] } {
+export async function cleanupCandidates(app: App, opts: { userId: string | null; spaces: Set<string> | null; runIds?: string[]; receivers?: boolean }): Promise<{ items: CleanupItem[]; running: { run: string; title: string }[] }> {
   const items: CleanupItem[] = [];
   const running: { run: string; title: string }[] = [];
   const wanted = opts.runIds?.length ? new Set(opts.runIds) : null;
   const visible = (space: string) => !opts.spaces || opts.spaces.has(space);
-  const every = chains(app);
+  const every = await chains(app);
   for (const c of every) {
-    if (opts.userId && runUser(app, c.first.id) !== opts.userId) continue;
+    if (opts.userId && await runUser(app, c.first.id) !== opts.userId) continue;
     if (wanted && !c.rounds.some((r) => wanted.has(r.id))) continue;
     const latest = c.rounds.at(-1)!;
     const applied = c.rounds.find((r) => r.output.appliedAt);
@@ -74,9 +74,9 @@ export function cleanupCandidates(app: App, opts: { userId: string | null; space
       continue;
     }
     if (!applied && !discarded) {
-      for (const wt of worktreesOf(app, latest.id).filter((w) => repos.includes(w.space) && (existsSync(w.path) || w.commits))) {
+      for (const wt of (await worktreesOf(app, latest.id)).filter((w) => repos.includes(w.space) && (existsSync(w.path) || w.commits))) {
         // A work branch's change is its commits; discarding deletes the branch when this delegation made it and never pushed it.
-        const root = wt.commits ? findSpace(app, wt.space)?.rootPath : null;
+        const root = wt.commits ? (await findSpace(app, wt.space))?.rootPath : null;
         const changed = root ? git(root, ["diff", "--name-only", changeBase(root, wt, `refs/heads/${wt.branch}`), `refs/heads/${wt.branch}`]).stdout.split("\n").filter(Boolean).length : changedFiles(wt.path);
         items.push({ kind: "discard", run: latest.id, title: latest.title, space: wt.space, path: existsSync(wt.path) ? workDirOf(wt) : root ?? wt.path, changed, branch: wt.inPlace ? wt.targetBranch : wt.branch || null });
       }
@@ -88,30 +88,30 @@ export function cleanupCandidates(app: App, opts: { userId: string | null; space
     }
   }
   // Worktrees under the runs directory that no live delegation holds.
-  for (const s of repoSpaces(app).filter((s) => visible(s.id))) {
+  for (const s of (await repoSpaces(app)).filter((s) => visible(s.id))) {
     const listed = git(s.rootPath, ["worktree", "list", "--porcelain", "-z"]);
     if (!listed.ok) continue;
     for (const block of listed.stdout.split("\0\0")) {
       const path = block.split("\0").find((f) => f.startsWith("worktree "))?.slice(9);
       if (!path || !inside(app.runsDir, path)) continue;
       const [run, where] = relative(realOr(app.runsDir), realOr(path)).split(/[\\/]/);
-      if (all(app.db, "select 1 from study_directions where workspace_run_id=?", run).length) continue;
+      if ((await all(app.db, "select 1 from study_directions where workspace_run_id=?", run)).length) continue;
       // A trial another device sent here gives its workspace back when its run ends (studies/remote-host.ts).
-      if (all(app.db, "select 1 from runs where id=? and kind='peer-trial' and status in ('queued','running')", run).length) continue;
+      if ((await all(app.db, "select 1 from runs where id=? and kind='peer-trial' and status in ('queued','running')", run)).length) continue;
       if (wanted && !wanted.has(run)) continue;
       if (items.some((i) => realOr(i.path) === realOr(path))) continue;
       const c = every.find((x) => x.first.id === run);
       const live = c && !c.rounds.some((r) => r.output.discardedAt) && (where === "applied" || !c.rounds.some((r) => r.output.appliedAt));
       if (live) continue;
-      if (c && opts.userId && runUser(app, c.first.id) !== opts.userId) continue;
+      if (c && opts.userId && await runUser(app, c.first.id) !== opts.userId) continue;
       items.push({ kind: "stray", run, title: c?.first.title ?? "（交办记录已不在）", space: s.id, path: resolve(path), changed: changedFiles(path) });
     }
   }
   return { items, running };
 }
 
-function repoSpaces(app: App) {
-  return all<{ id: string; root_path: string }>(app.db, "select id, root_path from spaces where kind = 'repo' and root_path is not null")
+async function repoSpaces(app: App) {
+  return (await all<{ id: string; root_path: string }>(app.db, "select id, root_path from spaces where kind = 'repo' and root_path is not null"))
     .filter((s) => existsSync(s.root_path))
     .map((s) => ({ id: s.id, rootPath: s.root_path }));
 }
@@ -129,13 +129,13 @@ export async function cleanItems(app: App, items: CleanupItem[]) {
     }
   }
   for (const i of items.filter((i) => i.kind !== "discard")) {
-    const root = findSpace(app, i.space)?.rootPath;
+    const root = (await findSpace(app, i.space))?.rootPath;
     if (!root) continue;
     const r = await gitAsync(root, ["worktree", "remove", "--force", i.path]);
     (r.ok || !existsSync(i.path) ? done : failed).push(r.ok || !existsSync(i.path) ? `删掉${i.kind === "receiver" ? "接收工作区" : "遗留工作区"} ${i.path}` : `${i.path}：${r.stderr.trim().slice(0, 300)}`);
   }
   for (const s of new Set(items.map((i) => i.space))) {
-    const root = findSpace(app, s)?.rootPath;
+    const root = (await findSpace(app, s))?.rootPath;
     if (root) await gitAsync(root, ["worktree", "prune"]);
   }
   return { done, failed };

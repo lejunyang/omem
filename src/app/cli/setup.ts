@@ -33,11 +33,11 @@ export function setupCommand(program: Command, { home, open }: CliRuntime) {
         // Without opening the service's database: it may be the PostgreSQL database this sets up.
         const dir = home(), config = loadConfig(dir);
         const ready = await setup.setupDatabaseSection(config, dir, o);
-        if (!o.check || o.installDriver || o.backend) saveConfig(config, dir);
+        if (!o.check || o.installDriver || o.backend) await saveConfig(config, dir);
         if (o.check && !ready) process.exitCode = 1;
         return;
       }
-      const app = open();
+      const app = await open();
       if (!component) {
         try {
           await setup.setupInteractive(app);
@@ -54,10 +54,10 @@ export function setupCommand(program: Command, { home, open }: CliRuntime) {
         if (named) model = o.osdk !== false && setup.osdkAvailable() ? setup.osdkEmbedding(named) : named.repo;
         const embeddings = { ...app.config.embeddings, provider: "local" as const, model, family: named?.id === "bge-m3" ? "bge-m3" as const : named ? "bge-zh" as const : undefined };
         const { modelChange, replaceIndex } = await import("../../context/search/vectors/embedding-index.ts");
-        const change = modelChange(app, { ...app.config, embeddings });
+        const change = await modelChange(app, { ...app.config, embeddings });
         if (change && o.confirmRebuild !== change.token)
           return console.log(`将清除 ${change.clear} 个向量、重算 ${change.rebuild} 条。确认后用相同参数加 --confirm-rebuild ${change.token} 再运行。`);
-        if (change) replaceIndex(app, change.to);
+        if (change) await replaceIndex(app, change.to);
         app.config.embeddings = embeddings;
         let n = 0;
         for (let k = await embedPending(app, 64); k; k = await embedPending(app, 64)) {
@@ -69,7 +69,7 @@ export function setupCommand(program: Command, { home, open }: CliRuntime) {
         while (await embedPendingPages(app)) {}
         while (await embedPendingUses(app, 64)) {}
         while (await embedPendingFindings(app, 64)) {}
-        saveConfig(app.config, app.home);
+        await saveConfig(app.config, app.home);
         // model-id-ok: 向量模型名，不是 Agent 的模型
         console.log(`\n向量检索已开启（${model}）。之后新增的材料由服务在后台补齐向量。`);
         return;
@@ -78,7 +78,7 @@ export function setupCommand(program: Command, { home, open }: CliRuntime) {
         // Non-interactive: --off turns it off; otherwise the model comes from osdk (or --model / the hub) and reranking is on.
         if (o.off) {
           app.config.rerank.enabled = false;
-          saveConfig(app.config, app.home);
+          await saveConfig(app.config, app.home);
           return console.log("重排已关闭。");
         }
         const model = o.model ?? (o.osdk !== false && setup.osdkAvailable() ? setup.osdkReranker() : setup.RERANKER.repo);
@@ -88,7 +88,7 @@ export function setupCommand(program: Command, { home, open }: CliRuntime) {
           app.config.rerank.threads = n;
         }
         app.config.rerank = { ...app.config.rerank, enabled: true, model };
-        saveConfig(app.config, app.home);
+        await saveConfig(app.config, app.home);
         // model-id-ok: 重排模型名，不是 Agent 的模型
         console.log(`重排已开启（${model}${app.config.rerank.threads ? `，${app.config.rerank.threads} 线程` : ""}）。下一次检索生效，不用重启服务。`);
         return;
@@ -97,7 +97,7 @@ export function setupCommand(program: Command, { home, open }: CliRuntime) {
         if (!setup.osdkAvailable()) throw new Error("需要 osdk 来下载 Docling 模型；或运行 omem setup 选择 pdftotext / pandoc。");
         app.config.documents.doclingArtifacts = setup.prepareDoclingModels(app.home);
         app.config.documents.engines = ["docling", "pdftotext", "pandoc"];
-        saveConfig(app.config, app.home);
+        await saveConfig(app.config, app.home);
         console.log(`Docling 模型已就绪：${app.config.documents.doclingArtifacts}`);
         return;
       }
@@ -143,7 +143,7 @@ export function setupCommand(program: Command, { home, open }: CliRuntime) {
           media.auto.enabled = o.auto !== "off";
           if (o.auto !== "off") media.auto.mode = o.auto;
         }
-        if (o.concurrency || o.auto) saveConfig(app.config, app.home);
+        if (o.concurrency || o.auto) await saveConfig(app.config, app.home);
         console.log(`同时压缩 ${media.concurrency} 个；新下载的附件${media.auto.enabled ? `自动${media.auto.mode === "lossy" ? "有损" : "无损"}压缩（${media.auto.deleteOriginals ? "删除" : "保留"}原文件）` : "不自动压缩"}`);
         return;
       }

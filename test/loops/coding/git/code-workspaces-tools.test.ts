@@ -11,7 +11,7 @@ import { run as sql } from "../../../../src/core/db.ts";
 import { getSpace, listSpaces } from "../../../../src/core/spaces.ts";
 import { testApp } from "../../../helpers.ts";
 
-const app = testApp();
+const app = await testApp();
 afterAll(() => app.db.close());
 const ctx: ToolContext = { app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", userId: "owner" };
 const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" };
@@ -45,30 +45,30 @@ describe("delegation workspaces from the assistant", () => {
 
   it("finds the space of another checkout of the same repository instead of making a new one", async () => {
     await call("connect_repository", { repository: first, id: "shop", name: "商城" });
-    const spaces = listSpaces(app).length;
+    const spaces = (await listSpaces(app)).length;
     const text = await call("connect_repository", { repository: second });
     expect(text).toContain("已经有空间 shop");
     expect(text).toContain("relink: true");
-    expect(listSpaces(app).length).toBe(spaces);
-    expect(getSpace(app, "shop").rootPath).toBe(realpathSync(first));
+    expect((await listSpaces(app)).length).toBe(spaces);
+    expect((await getSpace(app, "shop")).rootPath).toBe(realpathSync(first));
   });
 
   it("sets the setup command; the workspaces themselves need no settings", async () => {
     const text = await call("set_code_workspaces", { space: "shop", setup_command: "pnpm install" });
     expect(text).toContain("准备命令：pnpm install");
-    expect(getSpace(app, "shop").settings).toMatchObject({ setupCommand: "pnpm install" });
+    expect((await getSpace(app, "shop")).settings).toMatchObject({ setupCommand: "pnpm install" });
     expect(await call("set_code_workspaces", { space: "shop", setup_command: "" })).toContain("准备命令：不准备（自动）");
-    expect(getSpace(app, "shop").settings.setupCommand).toBeUndefined();
+    expect((await getSpace(app, "shop")).settings.setupCommand).toBeUndefined();
   });
 
   it("lists what delegations left behind, cleans only what the owner agreed to, then lets the space move", async () => {
     // A finished, unapplied delegation with a change in its worktree.
-    const r = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "改按钮", input: { task: "改按钮", repos: ["shop"] } });
+    const r = await createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "改按钮", input: { task: "改按钮", repos: ["shop"] } });
     const work = join(app.runsDir, r.id, "work", "shop");
     git(first, "worktree", "add", "-q", "-b", `omem/${r.id}`, work, "HEAD");
     writeFileSync(join(work, "app.ts"), "export const a = 2;\n");
-    setRunOutput(app, r.id, { worktrees: [{ space: "shop", path: work, branch: `omem/${r.id}`, base: git(first, "rev-parse", "HEAD").trim() }] });
-    sql(app.db, "update runs set status = 'done' where id = ?", r.id);
+    await setRunOutput(app, r.id, { worktrees: [{ space: "shop", path: work, branch: `omem/${r.id}`, base: git(first, "rev-parse", "HEAD").trim() }] });
+    await sql(app.db, "update runs set status = 'done' where id = ?", r.id);
     // A worktree under the runs directory whose delegation is gone.
     const stray = join(app.runsDir, "r-gone", "work", "shop");
     git(first, "worktree", "add", "-q", "--detach", stray, "HEAD");
@@ -85,7 +85,7 @@ describe("delegation workspaces from the assistant", () => {
     // Only the delegation the owner agreed to.
     await call("clean_code_runs", { confirm: true, run_ids: [r.id] });
     expect(existsSync(work)).toBe(false);
-    expect(getRun(app, r.id).output.discardedAt).toBeTruthy();
+    expect((await getRun(app, r.id)).output.discardedAt).toBeTruthy();
     expect(git(first, "branch", "--list", `omem/${r.id}`).trim()).toBe("");
     expect(existsSync(stray)).toBe(true);
     await call("clean_code_runs", { confirm: true, run_ids: ["r-gone"] });
@@ -94,23 +94,23 @@ describe("delegation workspaces from the assistant", () => {
 
     const moved = await call("connect_repository", { repository: second, space: "shop", relink: true });
     expect(moved).toContain("改为关联");
-    expect(getSpace(app, "shop").rootPath).toBe(realpathSync(second));
+    expect((await getSpace(app, "shop")).rootPath).toBe(realpathSync(second));
   });
 
   it("moves the space to another clone once unapplied work is let go, and only to the same repository", async () => {
-    const r = createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "改标题", input: { task: "改标题", repos: ["shop"] } });
+    const r = await createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "改标题", input: { task: "改标题", repos: ["shop"] } });
     const work = join(app.runsDir, r.id, "work", "shop");
     git(second, "worktree", "add", "-q", "-b", `omem/${r.id}`, work, "HEAD");
-    setRunOutput(app, r.id, { worktrees: [{ space: "shop", path: work, branch: `omem/${r.id}`, base: git(second, "rev-parse", "HEAD").trim() }] });
-    sql(app.db, "update runs set status = 'done' where id = ?", r.id);
+    await setRunOutput(app, r.id, { worktrees: [{ space: "shop", path: work, branch: `omem/${r.id}`, base: git(second, "rev-parse", "HEAD").trim() }] });
+    await sql(app.db, "update runs set status = 'done' where id = ?", r.id);
 
     const asked = await relinkRepoSpace(app, "shop", first);
     expect(asked).toEqual({ done: false, pending: [{ run: r.id, title: "改标题" }] });
-    expect(getSpace(app, "shop").rootPath).toBe(realpathSync(second));
+    expect((await getSpace(app, "shop")).rootPath).toBe(realpathSync(second));
 
     const done = await relinkRepoSpace(app, "shop", first, { discard: true });
     expect(done).toMatchObject({ done: true, root: realpathSync(first), discarded: [r.id] });
-    expect(getRun(app, r.id).output.discardedAt).toBeTruthy();
+    expect((await getRun(app, r.id)).output.discardedAt).toBeTruthy();
     expect(existsSync(work)).toBe(false);
 
     const other = join(base, "other");

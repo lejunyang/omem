@@ -8,18 +8,18 @@ import { testApp } from "../../helpers.ts";
 afterEach(() => setLarkCliForTests(null));
 
 describe("run list filters", () => {
-  it("takes several kinds and one agent spec's runs at once", () => {
-    const app = testApp();
-    createRun(app, { userId: "owner", kind: "heartbeat", title: "巡检" });
-    createRun(app, { userId: "owner", kind: "ingest", title: "整理" });
-    createRun(app, { userId: "owner", kind: "agent", title: "分析报警", input: { spec: "alert-analyst" } });
-    createRun(app, { userId: "owner", kind: "agent", title: "写周报", input: { spec: "writer" } });
-    const titles = (kind: string) => listRuns(app, { kind }).map((r) => r.title).sort();
-    expect(titles("heartbeat,ingest")).toEqual(["巡检", "整理"]);
-    expect(titles("agent:alert-analyst")).toEqual(["分析报警"]);
-    expect(titles("agent:alert-analyst,heartbeat")).toEqual(["分析报警", "巡检"]);
-    expect(titles("agent")).toEqual(["写周报", "分析报警"]);
-    expect(countRuns(app, { kind: "agent:writer,ingest" })).toBe(2);
+  it("takes several kinds and one agent spec's runs at once", async () => {
+    const app = await testApp();
+    await createRun(app, { userId: "owner", kind: "heartbeat", title: "巡检" });
+    await createRun(app, { userId: "owner", kind: "ingest", title: "整理" });
+    await createRun(app, { userId: "owner", kind: "agent", title: "分析报警", input: { spec: "alert-analyst" } });
+    await createRun(app, { userId: "owner", kind: "agent", title: "写周报", input: { spec: "writer" } });
+    const titles = async (kind: string) => (await listRuns(app, { kind })).map((r) => r.title).sort();
+    expect(await titles("heartbeat,ingest")).toEqual(["巡检", "整理"]);
+    expect(await titles("agent:alert-analyst")).toEqual(["分析报警"]);
+    expect(await titles("agent:alert-analyst,heartbeat")).toEqual(["分析报警", "巡检"]);
+    expect(await titles("agent")).toEqual(["写周报", "分析报警"]);
+    expect(await countRuns(app, { kind: "agent:writer,ingest" })).toBe(2);
     app.db.close();
   });
 
@@ -27,7 +27,7 @@ describe("run list filters", () => {
 
 describe("docs the owner opened lately", () => {
   it("reads each one once", async () => {
-    const app = testApp();
+    const app = await testApp();
     const ORIGIN = "https://tenant.larkoffice.com";
     const searches: string[][] = [];
     setLarkCliForTests(async (args) => {
@@ -49,11 +49,11 @@ describe("docs the owner opened lately", () => {
     const touched = new Map<string, Set<string>>();
     expect(await captureRecentDocs(app, touched)).toBe(2);
     expect(searches[0]).toEqual(expect.arrayContaining(["--opened-since", "7d", "--sort", "open_time"]));
-    expect(all<{ title: string }>(app.db, "select title from sources where kind != 'chat' order by title").map((s) => s.title)).toEqual(expect.arrayContaining(["差旅报销制度"]));
+    expect((await all<{ title: string }>(app.db, "select title from sources where kind != 'chat' order by title")).map((s) => s.title)).toEqual(expect.arrayContaining(["差旅报销制度"]));
     expect(touched.get("personal")?.size).toBeGreaterThan(0);
     // Opened again later: not read again (the docs check keeps saved docs current).
     expect(await captureRecentDocs(app, new Map())).toBe(0);
-    run(app.db, "delete from kv where key like 'lark_recent_doc:%'");
+    await run(app.db, "delete from kv where key like 'lark_recent_doc:%'");
     app.db.close();
   });
 });

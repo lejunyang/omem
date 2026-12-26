@@ -8,11 +8,11 @@ import { writePage } from "../../../src/context/wiki/store.ts";
 import { pgMode, testApp } from "../../helpers.ts";
 import { postgresPlan, sqlitePlan, usesIndex } from "../../db-backends.ts";
 
-it("preserves the backlinks index without reading links in scoped or unscoped backfill queries", { timeout: 120_000 }, () => {
+it("preserves the backlinks index without reading links in scoped or unscoped backfill queries", { timeout: 120_000 }, async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-backlinks-index-"));
   const path = join(home, "omem.db");
-  const app = testApp(home);
-  run(app.db, `insert into page_links(from_id,to_id) values
+  const app = await testApp(home);
+  await run(app.db, `insert into page_links(from_id,to_id) values
     ('personal/a','personal/target'), ('personal/b','personal/target'), ('personal/a','personal/other')`);
   const prepare = app.db.prepare.bind(app.db);
   const plans: string[][] = [];
@@ -29,22 +29,22 @@ it("preserves the backlinks index without reading links in scoped or unscoped ba
   });
   try {
     for (const [i, slug] of ["target", "other", "uncited"].entries()) {
-      const page = writePage(app, "personal", slug, { meta: { title: slug }, body: "协议说明" }, { commit: false });
+      const page = await writePage(app, "personal", slug, { meta: { title: slug }, body: "协议说明" }, { commit: false });
       prepare("update pages set updated_at=? where id=?").run(`2026-01-0${i + 1}`, page.id);
     }
-    const scoped = askCandidates(app, "personal");
+    const scoped = await askCandidates(app, "personal");
     expect(scoped.map(c => [c.target, c.cited])).toEqual([
       ["page:personal/uncited", 0], ["page:personal/other", 0], ["page:personal/target", 0],
     ]);
-    expect(askCandidates(app)).toEqual(scoped);
+    expect(await askCandidates(app)).toEqual(scoped);
     expect(plans).toEqual([]);
     spy.mockRestore();
-    const plan = sqlitePlan(app.db, "select count(*) from page_links where to_id=?", "personal/target");
+    const plan = await sqlitePlan(app.db, "select count(*) from page_links where to_id=?", "personal/target");
     if (plan) {
       expect(plan.some(detail => detail.includes("SEARCH page_links USING COVERING INDEX page_links_to (to_id=?)"))).toBe(true);
       expect(plan.some(detail => detail.includes("SCAN page_links"))).toBe(false);
     } else {
-      const pg = postgresPlan(app.db, "select count(*) from page_links where to_id=?", ["personal/target"], ["page_links_to"])!;
+      const pg = (await postgresPlan(app.db, "select count(*) from page_links where to_id=?", ["personal/target"], ["page_links_to"]))!;
       expect(usesIndex(pg, "page_links_to"), pg).toBe(true);
     }
   } finally {

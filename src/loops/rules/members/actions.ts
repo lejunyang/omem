@@ -23,12 +23,12 @@ import type { Rule, RuleAction, RuleEvent } from "../types.ts";
 const MINUTE = 1 / 60;
 
 /** 通知自己: a rule pings at most once a minute; what comes in that minute joins the notification already there. */
-export function notifySelf(app: App, rule: Rule, a: Extract<RuleAction, { type: "notify" }>, e: RuleEvent, reason: string): ActionResult {
+export async function notifySelf(app: App, rule: Rule, a: Extract<RuleAction, { type: "notify" }>, e: RuleEvent, reason: string): Promise<ActionResult> {
   const userId = rule.userId!, cause = `own-rule:${rule.id}`;
   const body = `${eventSummary(e)}${reason ? `\n\n判断：${reason}` : ""}`;
-  const earlier = recurringOf(app, cause, userId, MINUTE);
-  const before = earlier ? one<{ body: string }>(app.db, "select body from notifications where id = ?", earlier.id)!.body : "";
-  notifyRecurring(app, cause, {
+  const earlier = await recurringOf(app, cause, userId, MINUTE);
+  const before = earlier ? (await one<{ body: string }>(app.db, "select body from notifications where id = ?", earlier.id))!.body : "";
+  await notifyRecurring(app, cause, {
     userId, personal: true, title: `规则「${rule.name}」`, body, ...(a.quiet ? { urgency: "silent" as const } : {}),
     link: e.omem?.runId ? `#/runs/${e.omem.runId}` : `#/rules?id=${rule.id}`,
   }, { hours: MINUTE, again: ({ times }) => ({ title: `规则「${rule.name}」（${times} 条）`, body: truncate(`${body}\n\n${before}`, 3000) }) });
@@ -36,9 +36,9 @@ export function notifySelf(app: App, rule: Rule, a: Extract<RuleAction, { type: 
 }
 
 /** Why no AI may start for them now: today's number of background runs is used up, or no account can take one. */
-export function ownAiStop(app: App, userId: string): string | null {
-  const { perDay } = ownerAssist(app, userId), today = routineToday(app, userId);
-  return today >= perDay ? `今天替你在后台做的已经有 ${today} 次，到了每天 ${perDay} 次的上限` : accountProblem(app, userId);
+export async function ownAiStop(app: App, userId: string): Promise<string | null> {
+  const { perDay } = ownerAssist(app, userId), today = await routineToday(app, userId);
+  return today >= perDay ? `今天替你在后台做的已经有 ${today} 次，到了每天 ${perDay} 次的上限` : await accountProblem(app, userId);
 }
 
 /**
@@ -46,13 +46,13 @@ export function ownAiStop(app: App, userId: string): string | null {
  * the group, the bot posts the answer under the triggering message or drafts it for them to send; when somebody else is
  * on that message already, the answer comes to them only. Replies stand on their own, the rest may join one run.
  */
-export function ownAgent(app: App, rule: Rule, a: AgentAction, e: RuleEvent, reason: string, discussion = ""): ActionResult {
+export async function ownAgent(app: App, rule: Rule, a: AgentAction, e: RuleEvent, reason: string, discussion = ""): Promise<ActionResult> {
   const userId = rule.userId!, spaceId = a.space ?? personalSpaceId(userId), m = e.message;
-  const stop = ownAiStop(app, userId);
+  const stop = await ownAiStop(app, userId);
   const at = a.reply !== "none" && m && e.chat ? { messageId: m.id, chatId: e.chat.id } : null;
-  const held = at && !stop ? groupReplyStop(app, { ...at, userId, ruleId: rule.id }) : null;
+  const held = at && !stop ? await groupReplyStop(app, { ...at, userId, ruleId: rule.id }) : null;
   const reply = at && !stop && !held ? a.reply : "none";
-  const slot = reply === "none" ? joinLane(app, rule, a, e, `own-rule:${rule.id}:${e.chat?.id ?? "-"}`, userId, spaceId) : { triggers: [triggerOf(app, e, userId)] };
+  const slot = reply === "none" ? await joinLane(app, rule, a, e, `own-rule:${rule.id}:${e.chat?.id ?? "-"}`, userId, spaceId) : { triggers: [await triggerOf(app, e, userId)] };
   if ("joined" in slot) return slot.joined;
   if (stop) return { action: "agent", ok: false, detail: stop };
   const task = [
@@ -65,7 +65,7 @@ export function ownAgent(app: App, rule: Rule, a: AgentAction, e: RuleEvent, rea
     m ? `\n（飞书消息 ${m.id}${m.topicId ? `，话题 ${m.topicId}` : ""}；需要更多上下文用 read_source 读这个群的聊天材料）` : "",
     discussion ? `\n# 它所在的讨论（→ 是触发的那条，最新的在最后）\n\n${discussion}` : "",
     a.task ? `\n# 要你做的\n\n${a.task}` : "",
-    ruleFiles(app, rule),
+    await ruleFiles(app, rule),
     "",
     reply === "auto"
       ? "最后的回答由机器人发在触发的那条消息下面，群里的人都看得到：只写能公开说的结论，不写只有本人能看的内容。"
@@ -75,7 +75,7 @@ export function ownAgent(app: App, rule: Rule, a: AgentAction, e: RuleEvent, rea
     "没有要说的就调用 stay_quiet。做不成时调用 report_rule_failure(summary)，只告诉本人，然后调用 stay_quiet 结束。",
   ].filter((x) => x !== "").join("\n");
   const lark = { chats: reply === "draft" ? [at!.chatId] : [], ...(reply === "draft" ? { draft: true } : {}), ...(e.bot && e.bot !== "main" ? { bot: e.bot } : {}) };
-  const run = createRun(app, {
+  const run = await createRun(app, {
     kind: "agent", spaceId, userId, lane: "lane" in slot ? slot.lane ?? null : null,
     title: truncate(`规则「${rule.name}」：${m?.text.replace(/\s+/g, " ") ?? e.doc?.title ?? e.object?.title ?? e.omem?.title ?? "定时"}`, 80),
     input: {
@@ -92,9 +92,9 @@ export function ownAgent(app: App, rule: Rule, a: AgentAction, e: RuleEvent, rea
 }
 
 /** The tools of the host's own runs that a run of someone's own rule also needs: to end, and to draft its one reply. */
-extend(RULES_MODULE, "runToolGrants", (app, userId, runId, tool) => {
+extend(RULES_MODULE, "runToolGrants", async (app, userId, runId, tool) => {
   if (!runId || !["stay_quiet", "report_rule_failure", "lark_send"].includes(tool)) return false;
-  const job = getRun(app, runId), { rule, ownReply, lark } = job.input as { rule?: { own?: true }; ownReply?: object; lark?: { draft?: boolean } };
-  if (!rule?.own || runUser(app, runId) !== userId) return false;
-  return tool !== "lark_send" || !!ownReply && !!lark?.draft && !ownReplyStop(app, job);
+  const job = await getRun(app, runId), { rule, ownReply, lark } = job.input as { rule?: { own?: true }; ownReply?: object; lark?: { draft?: boolean } };
+  if (!rule?.own || await runUser(app, runId) !== userId) return false;
+  return tool !== "lark_send" || !!ownReply && !!lark?.draft && !await ownReplyStop(app, job);
 });

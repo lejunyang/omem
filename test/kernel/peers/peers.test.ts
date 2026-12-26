@@ -23,7 +23,7 @@ afterAll(async () => {
 
 async function node(id: string) {
   const home = mkdtempSync(join(tmpdir(), `omem-peer-${id}-`));
-  const b = await boot(readyHome(home), { port: 0, quiet: true, background: false });
+  const b = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
   b.app.config.node = { id };
   // A token makes the API refuse anyone without one, like a server listening on the LAN.
   b.app.config.token = `owner-${id}`;
@@ -36,15 +36,15 @@ describe("peers", () => {
     const server = await node("server");
     const relay = await node("relay");
     const laptop = await node("laptop");
-    remember(server, { spaceId: "personal", kind: "fact", content: "服务器上的一条记忆。", createdBy: "user" });
+    await remember(server, { spaceId: "personal", kind: "fact", content: "服务器上的一条记忆。", createdBy: "user" });
     writeFileSync(join(server.filesDir, "abcdef0123456789.png"), "embedded media");
     writeFileSync(join(laptop.filesDir, "abcdef0123456789.png"), "embedded media");
     writeFileSync(join(server.filesDir, "fedcba9876543210.pdf"), "remote original");
 
     // relay can reach server; laptop can only reach relay.
-    await addPeer(relay, invite(server, { userId: "owner", url: server.baseUrl! }).code);
-    await addPeer(laptop, invite(relay, { userId: "owner", url: relay.baseUrl! }).code);
-    await addPeer(laptop, invite(server, { userId: "owner", url: "http://unreachable.invalid" }).code, { via: "relay" });
+    await addPeer(relay, (await invite(server, { userId: "owner", url: server.baseUrl! })).code);
+    await addPeer(laptop, (await invite(relay, { userId: "owner", url: relay.baseUrl! })).code);
+    await addPeer(laptop, (await invite(server, { userId: "owner", url: "http://unreachable.invalid" })).code, { via: "relay" });
 
     // The address in use stops answering: the other known addresses are tried and the
     // working one is remembered, without pairing again.
@@ -82,25 +82,25 @@ describe("peers", () => {
     // Without the paired token the server refuses.
     const anon = await fetch(`${server.baseUrl}/api/diag`);
     expect(anon.status).toBe(401);
-    const member = createUser(server, { id: "demo-member", name: "示例成员" });
-    const memberToken = createApiToken(server, member.id);
+    const member = await createUser(server, { id: "demo-member", name: "示例成员" });
+    const memberToken = await createApiToken(server, member.id);
     const snapshotDenied = await fetch(`${server.baseUrl}/api/peer/snapshot`, { headers: { authorization: `Bearer ${memberToken}` } });
     expect(snapshotDenied.status).toBe(403);
 
     if (sqliteOnly("设备间拉取按 SQLite 文件打包、合并")) return;
     const fetched = await fetchPeer(laptop, "server");
     try {
-      mergeLibrary(laptop, fetched);
+      await mergeLibrary(laptop, fetched);
     } finally {
       cleanupFetched(fetched);
     }
-    expect(listMemories(laptop, { status: "active" }).map((m) => m.content)).toContain("服务器上的一条记忆。");
+    expect((await listMemories(laptop, { status: "active" })).map((m) => m.content)).toContain("服务器上的一条记忆。");
     expect(readFileSync(join(laptop.filesDir, "fedcba9876543210.pdf"), "utf8")).toBe("remote original");
     expect(readFileSync(join(laptop.filesDir, "abcdef0123456789.png"), "utf8")).toBe("embedded media");
 
     // A chosen part only, through the middle node: no library, no search index, and only the
     // attachments this machine lacks.
-    upsertSource(server, { spaceId: "personal", kind: "doc", uri: "差旅.md", title: "《差旅报销制度》", text: "出差住宿按城市分档报销。" });
+    await upsertSource(server, { spaceId: "personal", kind: "doc", uri: "差旅.md", title: "《差旅报销制度》", text: "出差住宿按城市分档报销。" });
     writeFileSync(join(server.filesDir, "0123456789abcdef.jpg"), "new photo");
     const logs: string[] = [];
     const some = await fetchPeer(laptop, "server", { selection: { parts: ["files"], strip: true }, haveFile: (n) => existsSync(join(laptop.filesDir, n)), log: (s) => logs.push(s) });
@@ -110,17 +110,17 @@ describe("peers", () => {
       expect(existsSync(some.libraryDir)).toBe(false);
       const snap = openDb(join(some.dbDir, "omem.db"));
       try {
-        expect(all(snap, "select count(*) n from chunks")).toEqual([{ n: 0 }]);
-        expect(all(snap, "select count(*) n from sources where title = '《差旅报销制度》'")).toEqual([{ n: 1 }]);
+        expect(await all(snap, "select count(*) n from chunks")).toEqual([{ n: 0 }]);
+        expect(await all(snap, "select count(*) n from sources where title = '《差旅报销制度》'")).toEqual([{ n: 1 }]);
       } finally { snap.close(); }
-      mergeLibrary(laptop, some);
+      await mergeLibrary(laptop, some);
     } finally {
       cleanupFetched(some);
     }
     expect(logs.join(" ")).toMatch(/本机缺 1 个/);
     expect(readFileSync(join(laptop.filesDir, "0123456789abcdef.jpg"), "utf8")).toBe("new photo");
     // The merge rebuilt the index from the source.
-    expect(all<{ n: number }>(laptop.db, "select count(*) n from chunks c join sources s on s.id = c.source_id where s.title = '《差旅报销制度》'")[0].n).toBeGreaterThan(0);
+    expect((await all<{ n: number }>(laptop.db, "select count(*) n from chunks c join sources s on s.id = c.source_id where s.title = '《差旅报销制度》'"))[0].n).toBeGreaterThan(0);
   }, 60000);
 });
 
@@ -129,9 +129,9 @@ describe("uploads through a middle node", () => {
     const server = await node("upserver");
     const relay = await node("uprelay");
     const laptop = await node("uplaptop");
-    await addPeer(relay, invite(server, { userId: "owner", url: server.baseUrl! }).code);
-    await addPeer(laptop, invite(relay, { userId: "owner", url: relay.baseUrl! }).code);
-    await addPeer(laptop, invite(server, { userId: "owner", url: "http://unreachable.invalid" }).code, { via: "uprelay" });
+    await addPeer(relay, (await invite(server, { userId: "owner", url: server.baseUrl! })).code);
+    await addPeer(laptop, (await invite(relay, { userId: "owner", url: relay.baseUrl! })).code);
+    await addPeer(laptop, (await invite(server, { userId: "owner", url: "http://unreachable.invalid" })).code, { via: "uprelay" });
     const { peerFetch } = await import("../../../src/kernel/peers/peers.ts");
 
     // Every byte value, and a file name that is not ASCII: the middle node sent "{}" as JSON instead
@@ -172,7 +172,7 @@ describe("uploads through a middle node", () => {
 describe("api auth without a configured token", () => {
   it("trusts only this machine", async () => {
     const home = mkdtempSync(join(tmpdir(), "omem-auth-"));
-    const b = await boot(readyHome(home), { port: 0, quiet: true, background: false });
+    const b = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
     servers.push(b.server);
     const s = b.server as unknown as { inject(o: object): Promise<{ statusCode: number }> };
     expect((await s.inject({ method: "GET", url: "/api/me", remoteAddress: "127.0.0.1" })).statusCode).toBe(200);
@@ -183,13 +183,13 @@ describe("api auth without a configured token", () => {
 describe("invite addresses", () => {
   it("lists this machine's addresses when listening on all interfaces, none on loopback", async () => {
     const home = mkdtempSync(join(tmpdir(), "omem-inv-"));
-    const b = await boot(readyHome(home), { port: 0, quiet: true, background: false });
+    const b = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
     servers.push(b.server);
     b.app.config.host = "127.0.0.1";
     expect(localUrls(b.app)).toEqual([]);
     b.app.config.host = "0.0.0.0";
     b.app.config.port = 4999;
-    const urls = decodeInvite(invite(b.app, { userId: "owner" }).code).urls;
+    const urls = decodeInvite((await invite(b.app, { userId: "owner" })).code).urls;
     expect(urls.length).toBeGreaterThan(0);
     expect(urls.every((u) => u.endsWith(":4999"))).toBe(true);
   });

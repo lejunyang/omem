@@ -51,7 +51,7 @@ it.each(["from=plus_menu_p2p", "from=plus_menu_group", "required_launch_ability=
 );
 
 describe("Feishu sidebar and group operations", () => {
-  let app: ReturnType<typeof testApp>;
+  let app: Awaited<ReturnType<typeof testApp>>;
   let writes: { action: string; data: any }[];
   let inGroup: boolean;
   let joined: boolean;
@@ -61,8 +61,8 @@ describe("Feishu sidebar and group operations", () => {
     writes.push({ action, data });
     return { code: 0, data: {} };
   };
-  beforeEach(() => {
-    app = testApp();
+  beforeEach(async () => {
+    app = await testApp();
     app.config.approvals.waitSeconds = 0;
     Object.assign(testLarkConfig(app), { enabled: true, webApp: true, appId: "cli_test", ownerOpenId: "ou_me" });
     inGroup = true;
@@ -112,11 +112,11 @@ describe("Feishu sidebar and group operations", () => {
   const groupTurn = () => handleChatAction(app, "owner", { action: "here", chatId: "oc_group", instruction: "总结今天的进展" });
 
   it("only accepts authenticated shortcut targets and checks the sender on the server", async () => {
-    const member = createUser(app, { name: "小林", role: "member" });
+    const member = await createUser(app, { name: "小林", role: "member" });
     const server = await startServer(app, { port: 0, quiet: true });
     try {
-      const post = (user: string, path: string, payload: object) => server.inject({
-        method: "POST", url: "/api/lark/" + path, headers: { authorization: "Bearer " + createApiToken(app, user) }, payload,
+      const post = async (user: string, path: string, payload: object) => server.inject({
+        method: "POST", url: "/api/lark/" + path, headers: { authorization: "Bearer " + await createApiToken(app, user) }, payload,
       });
       const group = { chatId: "oc_group" };
       const target = { ...group, selected: "om_reply", messageId: "om_bot" };
@@ -134,13 +134,13 @@ describe("Feishu sidebar and group operations", () => {
   });
 
   it("hands the request to the private assistant, then includes the verified peer and an additional contact in one bot call", async () => {
-    rememberPerson(app, { name: "本人", botOpenId: "ou_me", userId: "u_me" });
-    rememberPerson(app, { name: "小林", cliOpenId: "ou_peer", userId: "u_peer" });
-    rememberPerson(app, { name: "小王", cliOpenId: "ou_wang", userId: "u_wang" });
+    await rememberPerson(app, { name: "本人", botOpenId: "ou_me", userId: "u_me" });
+    await rememberPerson(app, { name: "小林", cliOpenId: "ou_peer", userId: "u_peer" });
+    await rememberPerson(app, { name: "小王", cliOpenId: "ou_wang", userId: "u_wang" });
     const r = await handleChatAction(app, "owner", { action: "create", chatId: "oc_dm", instruction: "再拉 xiaowang 讨论退款超时" });
     expect(r.chatId).toBe("oc_bot");
     expect(writes.map(w => w.action)).toEqual(["send"]);
-    const message = threadMessages(app, r.conversationId).find(m => m.role === "user")!;
+    const message = (await threadMessages(app, r.conversationId)).find(m => m.role === "user")!;
     expect(message.text).toMatch(/lark_chat_create.*\n.*自动加入.*\n.*contact \+search-user.*先在这里问我.*\n再拉 xiaowang/);
     const result = await callTool(ctx(r.runId!), "lark_chat_create", { name: "退款超时排查", people: ["ou_wang"], reason: "讨论退款超时" });
     expect(result.isError).toBe(false);
@@ -148,7 +148,7 @@ describe("Feishu sidebar and group operations", () => {
     const manage = await callTool(ctx(r.runId!), "lark_chat_manage", { chat_id: "oc_new", action: "rename", name: "退款超时跟进", reason: "补上进度" });
     expect(manage.isError).toBe(false);
     expect(writes[2]).toEqual({ action: "rename", data: { path: { chat_id: "oc_new" }, data: { name: "退款超时跟进" } } });
-    expect(listAsks(app)).toHaveLength(0);
+    expect(await listAsks(app)).toHaveLength(0);
   });
 
   it("never guesses a private peer, keeps separate requests apart and refuses ambiguous people before creating a group", async () => {
@@ -166,10 +166,10 @@ describe("Feishu sidebar and group operations", () => {
   });
 
   it("uses a member's connection and the main app's ids, never the personal CLI mapping for a member", async () => {
-    const member = createUser(app, { name: "小周", role: "member" });
-    linkIdentity(app, member.id, "lark", "ou_member", { kind: "alias" });
-    storeConnection(app, { userId: member.id, provider: "lark", accountId: "member_lark", accountName: "小周", scopes: scopesFor("lark", ["messages"]), accessToken: "test-token" });
-    rememberPerson(app, { cliOpenId: "ou_peer", botOpenId: "ou_unrelated", name: "小王" });
+    const member = await createUser(app, { name: "小周", role: "member" });
+    await linkIdentity(app, member.id, "lark", "ou_member", { kind: "alias" });
+    await storeConnection(app, { userId: member.id, provider: "lark", accountId: "member_lark", accountName: "小周", scopes: scopesFor("lark", ["messages"]), accessToken: "test-token" });
+    await rememberPerson(app, { cliOpenId: "ou_peer", botOpenId: "ou_unrelated", name: "小王" });
     const actors: (string | undefined)[] = [];
     setLarkCliForTests(async (args, _cwd, actor) => {
       actors.push(actor);
@@ -192,11 +192,11 @@ describe("Feishu sidebar and group operations", () => {
     const r = await groupTurn();
     expect(writes.map(w => w.action)).toEqual(["invite"]);
     expect(writes[0].data).toContain(JSON.stringify({ id_list: ["cli_test"] }));
-    expect(getRun(app, r.runId!).input.postAnswer).toBe(true);
-    expect(findThread(app, r.conversationId)?.settings.group).toBe(true);
-    expect(threadMessages(app, r.conversationId)[0].meta.externalId).toBeUndefined();
-    expect(JSON.stringify(runEvents(app, r.runId!))).toContain("拉进当前群");
-    expect(all(app.db, "select actor from audit_events where action = 'lark.invite-own-bot'")).toEqual([{ actor: "owner" }]);
+    expect((await getRun(app, r.runId!)).input.postAnswer).toBe(true);
+    expect((await findThread(app, r.conversationId))?.settings.group).toBe(true);
+    expect((await threadMessages(app, r.conversationId))[0].meta.externalId).toBeUndefined();
+    expect(JSON.stringify(await runEvents(app, r.runId!))).toContain("拉进当前群");
+    expect(await all(app.db, "select actor from audit_events where action = 'lark.invite-own-bot'")).toEqual([{ actor: "owner" }]);
     await expect(handleChatAction(app, "owner", { action: "here", chatId: "oc_dm", instruction: "讨论退款" })).rejects.toThrow("单聊");
     expect(writes).toHaveLength(1);
   });
@@ -210,11 +210,11 @@ describe("Feishu sidebar and group operations", () => {
     });
     await expect(groupTurn()).rejects.toThrow("等群管理员批准");
     expect(writes).toHaveLength(0);
-    expect(all(app.db, "select id from runs where kind = 'ask'")).toHaveLength(0);
+    expect(await all(app.db, "select id from runs where kind = 'ask'")).toHaveLength(0);
   });
 
   it("does not silently drop the private peer when the bot cannot address everyone in one call", async () => {
-    rememberPerson(app, { name: "小林", cliOpenId: "ou_peer", userId: "u_peer" });
+    await rememberPerson(app, { name: "小林", cliOpenId: "ou_peer", userId: "u_peer" });
     const r = await handleChatAction(app, "owner", { action: "create", chatId: "oc_dm", instruction: "讨论退款" });
     const result = await callTool(ctx(r.runId!), "lark_chat_create", { name: "退款讨论", people: [], reason: "新建群" });
     expect(result.text).toContain("一次加齐");
@@ -225,8 +225,8 @@ describe("Feishu sidebar and group operations", () => {
     const ids = ["om_user", "om_reply", "om_other", "om_deleted"];
     expect(await recallTargets(app, "owner", "oc_group", ids)).toEqual([{ selected: "om_reply", messageId: "om_bot" }]);
     expect(await recallTargets(app, "owner", "oc_group", ["om_bot"])).toEqual([{ selected: "om_bot", messageId: "om_bot" }]);
-    const member = createUser(app, { name: "小王" });
-    linkIdentity(app, member.id, "lark", "ou_wang");
+    const member = await createUser(app, { name: "小王" });
+    await linkIdentity(app, member.id, "lark", "ou_wang");
     expect(await recallTargets(app, member.id, "oc_group", ids)).toEqual([]);
     await expect(recallBotMessage(app, member.id, "oc_group", "om_bot", "om_bot")).rejects.toThrow("没有撤回");
     sender = "cli_else";
@@ -238,12 +238,12 @@ describe("Feishu sidebar and group operations", () => {
   });
 
   async function grantsTest(run: (user: string, grant: (...keys: string[]) => Promise<void>, server: Awaited<ReturnType<typeof startServer>>) => Promise<void>) {
-    const member = createUser(app, { name: "小林", role: "member" });
-    linkIdentity(app, member.id, "lark", "ou_member", { kind: "alias", appId: "cli_test" });
+    const member = await createUser(app, { name: "小林", role: "member" });
+    await linkIdentity(app, member.id, "lark", "ou_member", { kind: "alias", appId: "cli_test" });
     const server = await startServer(app, { port: 0, quiet: true });
     const grant = async (...keys: string[]) => {
       const response = await server.inject({ method: "PUT", url: `/api/members/${member.id}/capabilities`,
-        headers: { authorization: "Bearer " + createApiToken(app, "owner") },
+        headers: { authorization: "Bearer " + await createApiToken(app, "owner") },
         payload: { preset: "member", overrides: keys.map(capability => ({ capability, scope_kind: "global", effect: "allow" })) },
       });
       expect(response.statusCode, response.body).toBe(200);
@@ -252,22 +252,22 @@ describe("Feishu sidebar and group operations", () => {
   }
 
   it("allows only the owner to grant recall, rechecking membership, sender and permission on submit", () => grantsTest(async (user, grant, server) => {
-    const admin = createUser(app, { name: "小王", role: "admin" });
+    const admin = await createUser(app, { name: "小王", role: "admin" });
     const target = { chatId: "oc_group", selected: "om_reply", messageId: "om_bot" };
-    const request = (id: string, action: string, payload: object) => server.inject({ method: "POST", url: "/api/lark/message-action/" + action,
-      headers: { authorization: "Bearer " + createApiToken(app, id) }, payload });
+    const request = async (id: string, action: string, payload: object) => server.inject({ method: "POST", url: "/api/lark/message-action/" + action,
+      headers: { authorization: "Bearer " + await createApiToken(app, id) }, payload });
     const options = () => request(user, "source", { chatId: target.chatId, messageIds: [target.selected] });
     const submit = () => request(user, "recall", target);
     expect((await options()).json().recalls).toEqual([]);
     expect((await request(admin.id, "recall", target)).statusCode).toBe(403);
     const res = await server.inject({ method: "PUT", url: `/api/members/${user}/capabilities`,
-      headers: { authorization: "Bearer " + createApiToken(app, admin.id) },
+      headers: { authorization: "Bearer " + await createApiToken(app, admin.id) },
       payload: { preset: "member", overrides: [{ capability: "lark.recall", scope_kind: "global", effect: "allow" }] },
     });
     expect(res.statusCode).toBe(403);
     expect(res.body).toContain("只有主人");
     await grant("lark.recall");
-    expect(toolAllowed(app, user, "lark_chat_manage")).toBe(false);
+    expect(await toolAllowed(app, user, "lark_chat_manage")).toBe(false);
     expect((await options()).json().recalls).toEqual([{ selected: "om_reply", messageId: "om_bot" }]);
     joined = false;
     expect((await submit()).statusCode).toBe(403);
@@ -284,7 +284,7 @@ describe("Feishu sidebar and group operations", () => {
 
   it("requires the member’s own private chat and never falls back to another person’s connection", () => grantsTest(async (user, grant) => {
     await grant("lark.recall");
-    storeConnection(app, { userId: user, provider: "lark", accountId: "member_lark", accountName: "小林", scopes: scopesFor("lark", ["messages"]), accessToken: "test-token" });
+    await storeConnection(app, { userId: user, provider: "lark", accountId: "member_lark", accountName: "小林", scopes: scopesFor("lark", ["messages"]), accessToken: "test-token" });
     setLarkCliForTests(async (_args, _cwd, actor) => {
       expect(actor).toBe(user);
       return { data: { chats: inPrivate ? [{ chat_id: "oc_dm", chat_mode: "p2p", p2p_target_type: "bot", p2p_target_id: "ou_bot" }] : [] } };
@@ -302,13 +302,13 @@ describe("Feishu sidebar and group operations", () => {
       action, reason: "保留排查结论", ...(action === "rename" ? { name: "项目 A 进度" } : { message_id: "om_user" }),
     });
     const approve = async () => {
-      const [ask] = listAsks(app, { status: "pending", userId: user });
+      const [ask] = await listAsks(app, { status: "pending", userId: user });
       expect(ask.userId).toBe(user);
       await answerAsk(app, ask.id, { by: user, approved: true });
     };
-    expect(toolAllowed(app, user, "lark_chat_manage")).toBe(false);
+    expect(await toolAllowed(app, user, "lark_chat_manage")).toBe(false);
     await grant("lark.pin");
-    expect(toolAllowed(app, user, "lark_chat_manage")).toBe(true);
+    expect(await toolAllowed(app, user, "lark_chat_manage")).toBe(true);
     expect((await manage("rename")).isError).toBe(true);
     expect((await manage("pin")).text).toContain("批准");
     expect(writes).toEqual([]);
@@ -322,7 +322,7 @@ describe("Feishu sidebar and group operations", () => {
     joined = false;
     await approve();
     expect(writes.map(w => w.action)).toEqual(["pin"]);
-    audit(app, "owner", "lark.chat-create", "oc_group", { appId: "cli_test", result: { added: [], failed: [] } });
+    await audit(app, "owner", "lark.chat-create", "oc_group", { appId: "cli_test", result: { added: [], failed: [] } });
     expect((await manage("rename")).isError).toBe(true);
     joined = true;
     expect((await manage("rename")).text).toContain("已在");
@@ -334,34 +334,34 @@ describe("Feishu sidebar and group operations", () => {
   it("pins only after approval and rechecks the group, message and run scope", async () => {
     const c = ctx((await groupTurn()).runId!);
     const pin = { action: "pin", message_id: "om_user", reason: "保留排查结论" };
-    audit(app, "owner", "lark.chat-create", "oc_group", { appId: "cli_else", result: {} });
-    audit(app, "owner", "lark.chat-create", "oc_group", { appId: "cli_test", error: "失败" });
+    await audit(app, "owner", "lark.chat-create", "oc_group", { appId: "cli_else", result: {} });
+    await audit(app, "owner", "lark.chat-create", "oc_group", { appId: "cli_test", error: "失败" });
     expect((await callTool({ ...c, larkChats: [] }, "lark_chat_manage", pin)).isError).toBe(true);
     expect((await callTool(c, "lark_chat_manage", { ...pin, message_id: "om_other" })).isError).toBe(true);
     expect((await callTool(c, "lark_chat_manage", { ...pin, chat_id: "oc_dm" })).isError).toBe(true);
     expect((await callTool(c, "lark_chat_manage", pin)).text).toContain("批准");
     expect(writes).toHaveLength(0);
-    const [ask] = listAsks(app, { status: "pending" });
+    const [ask] = await listAsks(app, { status: "pending" });
     expect(ask.args).toMatchObject({ chat_id: "oc_group", message_id: "om_user" });
     await answerAsk(app, ask.id, { approved: true, by: "owner" });
     expect(writes).toEqual([{ action: "pin", data: { data: { message_id: "om_user" } } }]);
-    audit(app, "owner", "lark.chat-create", "oc_group", { appId: "cli_test", result: { added: [], failed: [] } });
+    await audit(app, "owner", "lark.chat-create", "oc_group", { appId: "cli_test", result: { added: [], failed: [] } });
     await callTool(c, "lark_chat_manage", { ...pin, action: "unpin" });
     expect(writes[1].action).toBe("unpin");
     await callTool({ ...c, larkDraft: true }, "lark_chat_manage", pin);
     expect(writes).toHaveLength(2);
-    expect(listAsks(app, { status: "pending" })).toHaveLength(1);
+    expect(await listAsks(app, { status: "pending" })).toHaveLength(1);
   });
 
   it("requires approval for legacy groups, and neither refusal nor a different app may apply a requested name", async () => {
     const c = ctx((await groupTurn()).runId!);
-    audit(app, "owner", "lark.chat-create", "oc_group", { result: { added: [], failed: [] } });
+    await audit(app, "owner", "lark.chat-create", "oc_group", { result: { added: [], failed: [] } });
     const rename = { action: "rename", name: "项目 A 进度", reason: "说明群用途" };
     await callTool(c, "lark_chat_manage", rename);
-    const [first] = listAsks(app, { status: "pending" });
+    const [first] = await listAsks(app, { status: "pending" });
     await answerAsk(app, first.id, { approved: false, by: "owner" });
     await callTool(c, "lark_chat_manage", rename);
-    const [second] = listAsks(app, { status: "pending" });
+    const [second] = await listAsks(app, { status: "pending" });
     testLarkConfig(app).appId = "cli_else";
     await answerAsk(app, second.id, { approved: true, by: "owner" });
     expect(writes).toHaveLength(0);

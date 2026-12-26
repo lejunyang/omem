@@ -24,57 +24,57 @@ const handles = new Map<Db, SqlSegment | undefined>();
 let serial = 0, takingSnapshot = false;
 mkdirSync(directory, { recursive:true, mode:0o700 });
 /** Copy visible state through reads. VACUUM changes last_insert_rowid(), and cannot run in a transaction. */
-function snapshot(db: Db): string {
-  return withoutSqlRecording(()=>{
+async function snapshot(db: Db): Promise<string> {
+  return withoutSqlRecording(async ()=>{
     const path = join(directory,`${process.pid}-${serial++}.sqlite`);
     takingSnapshot = true;
     try {
       const copy = openSqliteFile(path);
       try {
-        exec(copy,'pragma foreign_keys=off;begin');
-        const objects=all<{type:string;name:string;tbl_name:string;sql:string}>(db,"select type,name,tbl_name,sql from sqlite_schema where sql is not null and name not like 'sqlite_%' order by type,name");
-        const kinds=all<{name:string;type:string;wr:number}>(db,"pragma table_list");
+        await exec(copy,'pragma foreign_keys=off;begin');
+        const objects=await all<{type:string;name:string;tbl_name:string;sql:string}>(db,"select type,name,tbl_name,sql from sqlite_schema where sql is not null and name not like 'sqlite_%' order by type,name");
+        const kinds=await all<{name:string;type:string;wr:number}>(db,"pragma table_list");
         const tables=objects.filter(o=>o.type==='table'&&kinds.find(k=>k.name===o.name)?.type!=='shadow');
-        for(const table of tables)exec(copy,table.sql);
+        for(const table of tables)await exec(copy,table.sql);
         for(const table of tables) {
           if(kinds.find(k=>k.name===table.name)?.type==='virtual')continue;
-          const cols=all<{name:string;hidden:number}>(db,`pragma table_xinfo(${quoteName(table.name)})`).filter(c=>!c.hidden).map(c=>c.name);
+          const cols=(await all<{name:string;hidden:number}>(db,`pragma table_xinfo(${quoteName(table.name)})`)).filter(c=>!c.hidden).map(c=>c.name);
           if(!kinds.find(k=>k.name===table.name)?.wr&&!cols.some(c=>['rowid','_rowid_','oid'].includes(c.toLowerCase())))cols.unshift('rowid');
-          for(const row of all<Record<string,unknown>>(db,`select ${cols.map(c=>quoteName(c)+' as '+quoteName(c)).join(',')} from ${quoteName(table.name)}`))run(copy,`insert into ${quoteName(table.name)} (${cols.map(quoteName).join(',')}) values (${cols.map(()=>'?').join(',')})`,...cols.map(c=>row[c]) as SqlParams);
+          for(const row of await all<Record<string,unknown>>(db,`select ${cols.map(c=>quoteName(c)+' as '+quoteName(c)).join(',')} from ${quoteName(table.name)}`))await run(copy,`insert into ${quoteName(table.name)} (${cols.map(quoteName).join(',')}) values (${cols.map(()=>'?').join(',')})`,...cols.map(c=>row[c]) as SqlParams);
         }
-        if(one(db,"select 1 from sqlite_schema where name='sqlite_sequence'")) {
-          exec(copy,"delete from sqlite_sequence");
-          for(const row of all<{name:string;seq:number}>(db,"select name,seq from sqlite_sequence"))run(copy,"insert into sqlite_sequence(name,seq) values(?,?)",row.name,row.seq);
+        if(await one(db,"select 1 from sqlite_schema where name='sqlite_sequence'")) {
+          await exec(copy,"delete from sqlite_sequence");
+          for(const row of await all<{name:string;seq:number}>(db,"select name,seq from sqlite_sequence"))await run(copy,"insert into sqlite_sequence(name,seq) values(?,?)",row.name,row.seq);
         }
-        for(const object of objects.filter(o=>o.type!=='table'&&!kinds.some(k=>k.type==='shadow'&&o.tbl_name===k.name)))exec(copy,object.sql);
-        exec(copy,`pragma user_version=${one<{user_version:number}>(db,'pragma user_version')!.user_version};commit`);
+        for(const object of objects.filter(o=>o.type!=='table'&&!kinds.some(k=>k.type==='shadow'&&o.tbl_name===k.name)))await exec(copy,object.sql);
+        await exec(copy,`pragma user_version=${(await one<{user_version:number}>(db,'pragma user_version'))!.user_version};commit`);
       } finally { copy.close(); }
       return path;
     } finally { takingSnapshot = false; }
   });
 }
-function finish(db:Db):void {
+async function finish(db:Db):Promise<void> {
   const segment=handles.get(db);
   if(segment) {
-    segment.endSnapshot=snapshot(db);
+    segment.endSnapshot=await snapshot(db);
     appendFileSync(join(directory,"snapshots.jsonl"),JSON.stringify(segment)+"\n",{mode:0o600});
     handles.set(db,undefined);
   }
 }
-observeSqlResults((db,call)=>{ if(!takingSnapshot)handles.get(db)?.calls.push(call); }, db=>{
+observeSqlResults((db,call)=>{ if(!takingSnapshot)handles.get(db)?.calls.push(call); }, async db=>{
   if(takingSnapshot||opening.depth)return;
   if(!handles.has(db)) {
     handles.set(db,undefined);
     const close=db.close.bind(db), rawExec=db.exec.bind(db);
-    db.close=()=>{try{finish(db);}finally{handles.delete(db);close();}};
+    db.close=async ()=>{try{await finish(db);}finally{handles.delete(db);close();}};
     // tx() deliberately uses the native handle; record those boundaries through the same recorder.
     db.exec=sql=>takingSnapshot?rawExec(sql):recordCall(db,"exec","exec",sql,[],()=>rawExec(sql));
   }
   if(!handles.get(db)) {
-    const foreignKeys=!!one<{foreign_keys:number}>(db,'pragma foreign_keys')!.foreign_keys;
-    const lastInsertRowid=encodeValue(one<{id:number|bigint}>(db,'select last_insert_rowid() id')!.id);
-    handles.set(db,{snapshot:snapshot(db),phase:"before",calls:[],transaction:db.isTransaction,foreignKeys,lastInsertRowid,test:expect.getState().currentTestName??"测试初始化"});
+    const foreignKeys=!!(await one<{foreign_keys:number}>(db,'pragma foreign_keys'))!.foreign_keys;
+    const lastInsertRowid=encodeValue((await one<{id:number|bigint}>(db,'select last_insert_rowid() id'))!.id);
+    handles.set(db,{snapshot:await snapshot(db),phase:"before",calls:[],transaction:db.isTransaction,foreignKeys,lastInsertRowid,test:expect.getState().currentTestName??"测试初始化"});
   }
 });
-beforeEach(()=>{for(const db of handles.keys())finish(db);});
-afterEach(async()=>{for(const db of handles.keys())finish(db);await new Promise<void>(resolve=>setImmediate(resolve));});
+beforeEach(async ()=>{for(const db of handles.keys())await finish(db);});
+afterEach(async()=>{for(const db of handles.keys())await finish(db);await new Promise<void>(resolve=>setImmediate(resolve));});

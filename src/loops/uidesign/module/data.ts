@@ -25,7 +25,7 @@ export const data: Partial<ModuleManifest> = {
       .option("--max-warnings <n>", "提醒超过 n 条时退出码为 1")
       .exitOverride((err) => { if (err.exitCode !== 0) process.exit(2); })
       .action(async (paths: string[], opts) => {
-        const app = open();
+        const app = await open();
         const home = app.home;
         app.db.close();
         const { runLintCli } = await import("../lint-cli.ts");

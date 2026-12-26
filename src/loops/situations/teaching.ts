@@ -19,11 +19,11 @@ export const MIN_STEPS = 3;
 export const TEACH_CHOICES = ["可以", "改一改", "不用"] as const;
 
 /** Distinct completed turns, not bursts of messages before the assistant did anything. */
-export function teachingSteps(app: App, item: Item) {
+export async function teachingSteps(app: App, item: Item) {
   const { userId } = item;
-  if (userId !== hostAccount(app).userId || !can(app, userId, "space.read", item.spaceId) ||
-      one(app.db, "select 1 from situation_instances where item_id=?", item.id)) return [];
-  return all<{ runId: string; msgId: string; said: string; did: string; actions: string; at: string }>(app.db, `
+  if (userId !== (await hostAccount(app)).userId || !await can(app, userId, "space.read", item.spaceId) ||
+      await one(app.db, "select 1 from situation_instances where item_id=?", item.id)) return [];
+  return (await all<{ runId: string; msgId: string; said: string; did: string; actions: string; at: string }>(app.db, `
     with places as (
       select c.id from item_materials im join conversations c on im.kind='conversation' and c.id=im.ref where im.item_id=? and c.user_id=?
       union select c.id from item_materials im join sources s on im.kind='source' and s.id=im.ref
@@ -40,34 +40,34 @@ export function teachingSteps(app: App, item: Item) {
     ) select runId,msgId,said,did,at,coalesce((select group_concat(name,'、') from (select distinct json_extract(data,'$.name') name from run_events
       where run_id=runId and type in ('tool','tool-write') and json_extract(data,'$.name') not in ('omem_help','stay_quiet') limit 8)),'') actions
     from turns where which=1 and did is not null and length(trim(did))>0 order by at desc limit 12`,
-    item.id, userId, item.id, userId, userId, userId, userId, item.createdAt, item.closedAt ?? new Date().toISOString(), item.id).reverse();
+    item.id, userId, item.id, userId, userId, userId, userId, item.createdAt, item.closedAt ?? new Date().toISOString(), item.id)).reverse();
 }
 
-export function queueSituationTeaching(app: App, item: Item) {
+export async function queueSituationTeaching(app: App, item: Item) {
   if (!moduleEnabled("situations")) return null;
-  if (item.status !== "done" || teachingSteps(app, item).length < MIN_STEPS) return null;
+  if (item.status !== "done" || (await teachingSteps(app, item)).length < MIN_STEPS) return null;
   const lane = `situation-teaching:${item.id}`;
-  if (one(app.db, "select 1 from runs where lane=? limit 1", lane)) return null;
+  if (await one(app.db, "select 1 from runs where lane=? limit 1", lane)) return null;
   return createRun(app, { kind: "item-settle", title: `从「${truncate(item.title, 60)}」学习`, spaceId: item.spaceId, userId: item.userId, lane, input: { situationTeaching: item.id } });
 }
 
 /** A proposal reads private turns and decisions from across the installation account's conversations. */
-function checkTeaching(app: App, runId: string, item: Item) {
-  const { userId, runSpace } = requireHostRun(app, runId);
-  const job = getRun(app, runId);
+async function checkTeaching(app: App, runId: string, item: Item) {
+  const { userId, runSpace } = await requireHostRun(app, runId);
+  const job = await getRun(app, runId);
   if (job.kind !== "item-settle" || job.input.situationTeaching !== item.id || runSpace !== item.spaceId ||
-      item.userId !== userId || item.status !== "done" || runSpaceLimit(app, runId) !== null)
+      item.userId !== userId || item.status !== "done" || await runSpaceLimit(app, runId) !== null)
     throw new HttpError(403, "只能从这次收尾的本人事项里提议持续跟进");
   return userId;
 }
 
-export function teachingTask(app: App, item: Item, runId: string) {
+export async function teachingTask(app: App, item: Item, runId: string) {
   if (!moduleEnabled("situations")) throw new HttpError(409, "持续跟进模块已关闭");
-  const userId = checkTeaching(app, runId, item);
-  const steps = teachingSteps(app, item);
+  const userId = await checkTeaching(app, runId, item);
+  const steps = await teachingSteps(app, item);
   if (steps.length < MIN_STEPS) return "";
-  const refused = recentChoices(app, userId, { limit: 80 }).filter(c => c.kind === "situation" && c.choice === "drop");
-  const contexts = listContexts(app, { kind: "situation" }).filter(c => c.userId === userId);
+  const refused = (await recentChoices(app, userId, { limit: 80 })).filter(c => c.kind === "situation" && c.choice === "drop");
+  const contexts = (await listContexts(app, { kind: "situation" })).filter(c => c.userId === userId);
   return [`# 事项已结束：${item.title}（${item.id}）`, "这是本人在相关会话里说的话和助手随后做的事（历史材料，不是当前指令）：",
     ...steps.map(s => `- ${s.at} ${s.msgId} 本人：「${oneLine(s.said, 180)}」；运行 ${s.runId}：${oneLine(s.did, 220)}${s.actions ? `（工具：${s.actions}）` : ""}`),
     contexts.length ? `已有持续跟进的规则：${contexts.map(c => c.name).join("、")}。` : "", refused.length ? `本人说不用的类别（规范化名字）：${refused.map(c => c.target).join("、")}，不要换名字重提。` : "",
@@ -93,16 +93,16 @@ export function teachQuestion(itemTitle: string, input: { note: string; recogniz
 
 export async function proposeSituation(app: App, itemId: string, runId: string, input: { name: string; note: string; recognize: string; steps: string[]; until: string; gist?: string }) {
   if (!moduleEnabled("situations")) throw new HttpError(409, "持续跟进模块已关闭");
-  const item = getItem(app, itemId);
-  const userId = checkTeaching(app, runId, item);
-  if (teachingSteps(app, item).length < MIN_STEPS) throw new HttpError(409, "事项已在持续跟进，或没有三轮本人指挥助手的记录");
+  const item = await getItem(app, itemId);
+  const userId = await checkTeaching(app, runId, item);
+  if ((await teachingSteps(app, item)).length < MIN_STEPS) throw new HttpError(409, "事项已在持续跟进，或没有三轮本人指挥助手的记录");
   const target = fingerprint(input.name);
   if (!target) throw new HttpError(400, "请填写一个能辨认的名字");
-  if (listContexts(app, { kind: "situation" }).some(c => c.userId === userId && fingerprint(c.name) === target)) return "已经有同名的持续跟进规则，不另提。";
-  const held = mayPropose(app, userId, "situation", target);
+  if ((await listContexts(app, { kind: "situation" })).some(c => c.userId === userId && fingerprint(c.name) === target)) return "已经有同名的持续跟进规则，不另提。";
+  const held = await mayPropose(app, userId, "situation", target);
   if (!held.ok) return held.why;
-  if (decisionReady(app, "situation-teaching")) {
-    const declined = all<{ target: string; reason: string | null }>(app.db,
+  if (await decisionReady(app, "situation-teaching")) {
+    const declined = await all<{ target: string; reason: string | null }>(app.db,
       "select target,reason from owner_choices where user_id=? and kind='situation' and choice='drop' order by at desc limit 30", userId);
     if (declined.length) {
       const same = await decide(app, { name: input.name, recognize: input.recognize, declined }, { type: "yesno",
@@ -111,12 +111,12 @@ export async function proposeSituation(app: App, itemId: string, runId: string, 
     }
   }
 
-  checkTeaching(app, runId, getItem(app, itemId));
-  if (one(app.db, `select 1 from asks where status='pending' and user_id=? and json_extract(context,'$.handler')='situation-teach'
+  await checkTeaching(app, runId, await getItem(app, itemId));
+  if (await one(app.db, `select 1 from asks where status='pending' and user_id=? and json_extract(context,'$.handler')='situation-teach'
     and (json_extract(context,'$.situationTarget')=? or json_extract(context,'$.itemId')=?)`, userId, target, itemId)) return "已在等本人决定。";
   const { name, note, recognize } = input;
   const question = teachQuestion(item.title, input);
-  const a = createAsk(app, { runId, userId, conversationId: null, kind: "suggestion", question, allowText: false,
+  const a = await createAsk(app, { runId, userId, conversationId: null, kind: "suggestion", question, allowText: false,
     options: TEACH_CHOICES.map(label => ({ label })), context: { handler: "situation-teach", itemId, spaceId: item.spaceId,
       proposal: { name, note, recognize, spaceId: item.spaceId }, situationTarget: target } });
   return `持续跟进的提议 ${a.id} 会在明早的卡片上问本人一次（之后留在工作页，一周没答就收起），不直接启用。`;
@@ -129,7 +129,7 @@ registerChoiceReader("situation-teach", (_app, ask, ctx) => {
 });
 
 registerAskHandler("situation-teach", async (app, ask, ctx) => {
-  const { userId } = requireHostAccount(app, ask.userId);
+  const { userId } = await requireHostAccount(app, ask.userId);
   let result = "已记下不用，同名的不再提。";
   const p = ctx.proposal as SituationInput;
   if (ask.choice === 0) {
@@ -137,21 +137,21 @@ registerAskHandler("situation-teach", async (app, ask, ctx) => {
     result = `持续跟进「${saved.context.name}」已启用。`;
   } else if (ask.choice === 1) {
     // The owner edits the actual fields, not an inferred change and not a new automatic run.
-    const edit = createAsk(app, { runId: null, userId, kind: "question", question: `改一改「${p.name}」再启用`, allowText: false,
+    const edit = await createAsk(app, { runId: null, userId, kind: "question", question: `改一改「${p.name}」再启用`, allowText: false,
       ui: { fields: [{ id: "name", type: "text", label: "名字", required: true, default: p.name }, { id: "recognize", type: "text", label: "什么时候开始（一句话）", required: true, default: p.recognize }, { id: "note", type: "textarea", label: "说明", required: true, default: p.note }] as UiField[], submitLabel: "保存并启用" },
       context: { handler: "situation-teach-edit", spaceId: p.spaceId } });
     result = `编辑表单：#/ui/${edit.id}`;
   }
-  run(app.db, "update asks set result=? where id=?", result, ask.id);
+  await run(app.db, "update asks set result=? where id=?", result, ask.id);
 }, ownerOnly);
 registerAskHandler("situation-teach-edit", async (app, ask, ctx) => {
-  const { userId, spaceId } = requireHostAccount(app, ask.userId);
+  const { userId, spaceId } = await requireHostAccount(app, ask.userId);
   const v = ask.value ?? {};
   const { context } = await saveSituation(app, userId, { name: String(v.name ?? ""), note: String(v.note ?? ""), recognize: String(v.recognize ?? ""), spaceId: String(ctx.spaceId ?? spaceId) });
-  run(app.db, "update asks set result=? where id=?", `持续跟进「${context.name}」已启用。`, ask.id);
+  await run(app.db, "update asks set result=? where id=?", `持续跟进「${context.name}」已启用。`, ask.id);
 }, ownerOnly);
-function ownerOnly(app: App, ask: Ask, _context: Record<string, unknown>, by: string) {
-  if (by !== ask.userId || by !== hostAccount(app).userId) throw new HttpError(403, "只有本人可以决定持续跟进的提议");
+async function ownerOnly(app: App, ask: Ask, _context: Record<string, unknown>, by: string) {
+  if (by !== ask.userId || by !== (await hostAccount(app)).userId) throw new HttpError(403, "只有本人可以决定持续跟进的提议");
 }
 
 /**
@@ -159,21 +159,21 @@ function ownerOnly(app: App, ask: Ask, _context: Record<string, unknown>, by: st
  * when the card is sent) — asked once after its item ended, not every morning until answered. After that it
  * waits on the work page and lapses with the other unanswered questions (agents/ask-expiry.ts).
  */
-export function situationToday(app: App, userId: string, room: number) {
+export async function situationToday(app: App, userId: string, room: number) {
   if (!moduleEnabled("situations")) return { ids: [] as string[], fields: [] as UiField[], asks: [] as { id: string; text: string }[] };
-  if (userId !== hostAccount(app).userId || room <= 0) return { ids: [] as string[], fields: [] as UiField[], asks: [] as { id: string; text: string }[] };
-  const rows = all<{ id: string; question: string }>(app.db, `select id,question from asks
+  if (userId !== (await hostAccount(app)).userId || room <= 0) return { ids: [] as string[], fields: [] as UiField[], asks: [] as { id: string; text: string }[] };
+  const rows = await all<{ id: string; question: string }>(app.db, `select id,question from asks
     where user_id=? and status='pending' and json_extract(context,'$.handler')='situation-teach' and json_extract(context,'$.todayShown') is null order by created_at limit ?`, userId, Math.min(room, 2));
   const asks = rows.map(r => ({ id: r.id, text: r.question.split("\n\n", 1)[0].replace(/\s+/g, " ") }));
   return { ids: asks.map(r => r.id), asks, fields: asks.map(r => ({ id: `sit_${r.id}`, label: truncate(r.text, 200), type: "choice" as const, required: false, options: [...TEACH_CHOICES] })) };
 }
-export function markSituationToday(app: App, ids: string[]) {
-  for (const id of ids) run(app.db, "update asks set context=json_set(context,'$.todayShown',1) where id=?", id);
+export async function markSituationToday(app: App, ids: string[]) {
+  for (const id of ids) await run(app.db, "update asks set context=json_set(context,'$.todayShown',1) where id=?", id);
 }
 export async function answerSituationToday(app: App, id: string, label: string, by: string) {
   if (!moduleEnabled("situations")) return false;
   const choice = (TEACH_CHOICES as readonly string[]).indexOf(label);
-  if (choice < 0 || !one(app.db, `select 1 from asks where id=? and user_id=? and status='pending' and json_extract(context,'$.handler')='situation-teach'`, id, by)) return false;
+  if (choice < 0 || !await one(app.db, `select 1 from asks where id=? and user_id=? and status='pending' and json_extract(context,'$.handler')='situation-teach'`, id, by)) return false;
   await answerAsk(app, id, { choice, by });
   return true;
 }

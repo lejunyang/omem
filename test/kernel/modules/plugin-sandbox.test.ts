@@ -15,16 +15,16 @@ import { testApp } from "../../helpers.ts";
  * work through omem, as the person of the call; it cannot read omem's secrets or start programs.
  */
 describe("isolated plugins", async () => {
-  const app = testApp();
+  const app = await testApp();
   const seen: { url: string; auth: string | null }[] = [];
   setAuthFetchForTests((async (url: string | URL | Request, init?: RequestInit) => {
     seen.push({ url: String(url), auth: new Headers(init?.headers).get("authorization") });
     if (String(url).includes("/v1/files/")) return new Response(JSON.stringify({ name: "设计稿", lastModified: "2026-11-07T00:00:00Z", document: { id: "0", name: "d", type: "DOCUMENT", children: [] } }));
     return new Response(JSON.stringify({ name: "小安在示例平台" }));
   }) as typeof fetch);
-  afterAll(() => {
+  afterAll(async () => {
     setAuthFetchForTests(null);
-    untrustPlugin(app, "probe2");
+    await untrustPlugin(app, "probe2");
   });
   await loadPlugins(app);
   const dir = join(app.home, "plugins", "probe2");
@@ -78,11 +78,11 @@ export default function register(api) {
 `,
   );
   await loadPlugins(app, [{ dir: join(app.home, "plugins"), source: "data" }]);
-  createUser(app, { name: "小安", id: "ann" });
-  const ctx = (user: string) => toolContextForToken(app, issueToolToken({ runId: null, spaceId: `personal-${user}`, spaces: null, tools: null, actor: "agent", userId: user }))!;
+  await createUser(app, { name: "小安", id: "ann" });
+  const ctx = async (user: string) => (await toolContextForToken(app, issueToolToken({ runId: null, spaceId: `personal-${user}`, spaces: null, tools: null, actor: "agent", userId: user })))!;
   // Exercise the IPC broker directly; external plugin tools are owner-only at the entry point.
   const call = async (user: string, name: string, args: Record<string, unknown>) => {
-    try { return await toolList().find(t => t.name === name)!.handler(ctx(user), args); }
+    try { return await toolList().find(t => t.name === name)!.handler(await ctx(user), args); }
     catch (e) { return String(e); }
   };
 
@@ -90,14 +90,14 @@ export default function register(api) {
     const d = await trustPlugin(app, "probe2");
     expect(d.runMode).toBe("isolated");
     expect(toolList().find((t) => t.name === "probe2_me")).toBeTruthy();
-    expect(describePlugin(getPlugin("probe2")).permissions.platforms).toEqual(["connect-probe"]);
+    expect((await describePlugin(getPlugin("probe2"))).permissions.platforms).toEqual(["connect-probe"]);
   });
 
   it("delivers facts to an isolated subscription with a narrow context", async () => {
     const { subscriptions } = await import("../../../src/kernel/modules/plugins/hooks/process-hooks.ts");
     const entry = subscriptions.get("probe2:updates")!;
-    storeConnection(app, { userId: "owner", provider: "connect-github", accountId: "sample", accountName: "示例", scopes: [], accessToken: "sample-owner", expiresIn: 3600 });
-    const ctx = entry.context(app, "owner", "example", AbortSignal.timeout(15000));
+    await storeConnection(app, { userId: "owner", provider: "connect-github", accountId: "sample", accountName: "示例", scopes: [], accessToken: "sample-owner", expiresIn: 3600 });
+    const ctx = await entry.context(app, "owner", "example", AbortSignal.timeout(15000));
     await entry.def.handle(ctx, { v: 1, id: "e1", type: "item.status", at: new Date().toISOString(), entity: { kind: "item", id: "i1" },
       actor: { kind: "user" }, spaceId: "example", data: { title: "事项" } });
     expect(seen.at(-1)).toEqual({ url: "https://api.github.com/user", auth: "Bearer sample-owner" });
@@ -106,7 +106,7 @@ export default function register(api) {
   it("隔离进程代理召回与重排", async () => {
     const { retrievers, rerankers } = await import("../../../src/kernel/modules/plugins/hooks/process-hooks.ts");
     const lookup = retrievers.get("probe2:lookup")!;
-    const ctx = lookup.context(app, "ann", "example", AbortSignal.timeout(500));
+    const ctx = await lookup.context(app, "ann", "example", AbortSignal.timeout(500));
     expect(await lookup.def.search(ctx, { query: "Q", spaces: ["example"], kinds: ["memory"], limit: 1 })).toEqual([{ type: "memory", id: "annQ" }]);
     expect(await rerankers.get("probe2:rank")!.def.score(ctx, { query: "Q", candidates: [{ id: "a", text: "abc" }] })).toEqual([3]);
   });
@@ -114,8 +114,8 @@ export default function register(api) {
   it("代理评审的读写上下文、平台引用和锚点错误", async () => {
     const { reviewProviders } = await import("../../../src/kernel/modules/plugins/hooks/process-hooks.ts");
     const entry = reviewProviders.get("probe2:reviews")!;
-    storeConnection(app, { userId: "owner", provider: "connect-github", accountId: "sample", accountName: "示例", scopes: [], accessToken: "test-owner", expiresIn: 3600 });
-    const ctx = entry.context(app,"owner","example",AbortSignal.timeout(15000));
+    await storeConnection(app, { userId: "owner", provider: "connect-github", accountId: "sample", accountName: "示例", scopes: [], accessToken: "test-owner", expiresIn: 3600 });
+    const ctx = await entry.context(app,"owner","example",AbortSignal.timeout(15000));
     const write = { ...ctx, idempotencyKey:"test-key" };
     const req = { objectKey:"pr", findingId:1, body:"说明", anchor:{path:"code.ts",line:1,side:"RIGHT" as const,head:"a".repeat(40)} };
     const ref = await entry.def.publish(write,req);
@@ -134,41 +134,41 @@ export default function register(api) {
   });
 
   it("外部成员调用插件工具仍然由入口拒绝", async () => {
-    expect((await callTool(ctx("ann"),"probe2_me",{n:1})).text).toContain("仅限主人");
+    expect((await callTool(await ctx("ann"),"probe2_me",{n:1})).text).toContain("仅限主人");
   });
 
   it("asks omem for the person's records, connection and sources, as the person of the call", async () => {
     expect(await call("ann", "probe2_me", { n: 1 })).toBe('ann | {"n":1} | 未连接 | true');
-    storeConnection(app, { userId: "ann", provider: "connect-github", accountId: "a", accountName: "小安", scopes: [], accessToken: "tok-ann", expiresIn: 3600 });
+    await storeConnection(app, { userId: "ann", provider: "connect-github", accountId: "a", accountName: "小安", scopes: [], accessToken: "tok-ann", expiresIn: 3600 });
     expect(await call("ann", "probe2_me", { n: 2 })).toBe('ann | {"n":2} | 小安在示例平台 | true');
     // The token was added by omem; the plugin never had it.
     expect(seen.at(-1)).toEqual({ url: "https://api.github.com/user", auth: "Bearer tok-ann" });
-    expect(one<{ space_id: string }>(app.db, "select space_id from sources where uri = 'probe:note/2'")?.space_id).toBe("personal-ann");
+    expect((await one<{ space_id: string }>(app.db, "select space_id from sources where uri = 'probe:note/2'"))?.space_id).toBe("personal-ann");
   });
 
   it("saves its own settings through omem, for the person of the call, checked against the manifest", async () => {
     // ctx.settings() is the snapshot taken when the call started; the saved values come back from saveSettings.
     expect(await call("owner", "probe2_block", { v: "Shop.UpdateOrder" })).toMatch(/^Shop\.UpdateOrder \| .*\| .*没有设置项 nope/);
-    expect(getPlugin("probe2").env.settings(app, "owner")).toEqual({ blocked: "Shop.UpdateOrder" });
-    expect(getPlugin("probe2").env.settings(app, "ann")).toEqual({ blocked: "" });
+    expect(await getPlugin("probe2").env.settings(app, "owner")).toEqual({ blocked: "Shop.UpdateOrder" });
+    expect(await getPlugin("probe2").env.settings(app, "ann")).toEqual({ blocked: "" });
   });
 
   it("serves its platform readers to watches", async () => {
-    storeConnection(app, { userId: "ann", provider: "connect-probe", accountId: "a", accountName: "小安", scopes: [], accessToken: "tok-probe", expiresIn: 3600 });
+    await storeConnection(app, { userId: "ann", provider: "connect-probe", accountId: "a", accountName: "小安", scopes: [], accessToken: "tok-probe", expiresIn: 3600 });
     // connect-probe is not a real connector: register the provider the reader builds on.
     const { registerLoginProvider } = await import("../../../src/kernel/identity/connections/providers.ts");
     const undo = registerLoginProvider({ id: "connect-probe", label: "探针平台", channel: "probe", identity: false, unavailable: () => null, apiBase: "https://api.probe.test" });
     const { addWatch } = await import("../../../src/kernel/modules/plugins/catalog/platforms.ts");
-    addWatch(app, "ann", { provider: "connect-probe", kind: "file", target: "K9", spaceId: "personal-ann" });
+    await addWatch(app, "ann", { provider: "connect-probe", kind: "file", target: "K9", spaceId: "personal-ann" });
     const r = await syncWatches(app, { force: true });
     expect(r.failed).toBe(0);
-    expect(one<{ text: string }>(app.db, "select text from sources where uri = 'probe:file/K9'")?.text).toBe("读到了 K9");
+    expect((await one<{ text: string }>(app.db, "select text from sources where uri = 'probe:file/K9'"))?.text).toBe("读到了 K9");
     undo();
   });
 
   it("stops the process when trust is withdrawn", async () => {
-    untrustPlugin(app, "probe2");
+    await untrustPlugin(app, "probe2");
     expect(toolList().find((t) => t.name === "probe2_me")).toBeUndefined();
-    expect((await callTool(ctx("ann"), "probe2_me", { n: 3 })).isError).toBe(true);
+    expect((await callTool(await ctx("ann"), "probe2_me", { n: 3 })).isError).toBe(true);
   });
 });

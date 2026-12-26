@@ -1,3 +1,4 @@
+import { seqMap } from "../../../src/core/seq.ts";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -73,7 +74,7 @@ afterEach(async () => {
 });
 
 it("全开保持记忆的接口规则、角色、工具、定时、拉取表与多设备命令", async () => {
-  const app = testApp();
+  const app = await testApp();
   const http = await server(app);
   try {
     expect(memoryModule.routes!.rules).toEqual(rules);
@@ -112,10 +113,10 @@ it("全开保持记忆的接口规则、角色、工具、定时、拉取表与�
 }, 120000);
 
 it("关闭撤下记忆入口而保留材料复核，再开恢复", async () => {
-  const home = testHome();
+  const home = await testHome();
   for (const config of [{}, closed, {}]) {
     writeHomeConfig(home, config);
-    const app = testApp(home);
+    const app = await testApp(home);
     const http = await server(app);
     const off = config === closed;
     try {
@@ -154,31 +155,31 @@ it("关闭撤下记忆入口而保留材料复核，再开恢复", async () => {
 }, 120000);
 
 it("关闭后三个定时不列不跑，库里改过的值在重开后保留，dream 原样排队", async () => {
-  let app = testApp();
+  let app = await testApp();
   const home = app.home;
-  ensureDefaultSchedules(app);
-  run(app.db, "update schedules set cron='5 2 * * *',enabled=0,config='{}',last_run_at='2026-12-01T00:00:00.000Z' where id in ('memory-review','memory-organize','dream')");
+  await ensureDefaultSchedules(app);
+  await run(app.db, "update schedules set cron='5 2 * * *',enabled=0,config='{}',last_run_at='2026-12-01T00:00:00.000Z' where id in ('memory-review','memory-organize','dream')");
   const stored = () => all(app.db, "select * from schedules where id in ('memory-review','memory-organize','dream') order by id");
-  const before = stored();
+  const before = await stored();
   app.db.close();
   for (const config of [closed, {}]) {
-    writeHomeConfig(home, config); app = testApp(home);
+    writeHomeConfig(home, config); app = await testApp(home);
     const http = await server(app);
     try {
-      ensureDefaultSchedules(app);
-      expect(stored()).toEqual(before);
+      await ensureDefaultSchedules(app);
+      expect(await stored()).toEqual(before);
       const listed = (await http.inject("/api/schedules")).json().schedules.map((s: { id: string }) => s.id);
       for (const id of kinds) {
         expect(listed.includes(id)).toBe(config !== closed);
         if (config === closed) {
           expect(defaultSchedule(id)).toBeUndefined();
-          expect(triggerSchedule(app, id)).toBe(false);
+          expect(await triggerSchedule(app, id)).toBe(false);
           expect((await http.inject({ method: "POST", url: `/api/schedules/${id}/run` })).json()).toEqual({ ok: false });
           expect((await http.inject({ method: "PUT", url: `/api/schedules/${id}`, payload: { enabled: true } })).statusCode).toBe(404);
         }
       }
       if (config !== closed) {
-        expect(triggerSchedule(app, "dream")).toBe(true);
+        expect(await triggerSchedule(app, "dream")).toBe(true);
         await expect.poll(() => all(app.db, "select kind,title,status,user_id,space_id from runs where kind='dream'")).toEqual([
           { kind: "dream", title: "整理记忆与页面", status: "queued", user_id: "owner", space_id: "personal" },
         ]);
@@ -188,29 +189,29 @@ it("关闭后三个定时不列不跑，库里改过的值在重开后保留，d
 }, 120000);
 
 it("关闭保留等待决定的晋升和提问，再开后由原空间管理者处理", async () => {
-  let app = testApp();
+  let app = await testApp();
   const home = app.home;
-  createUser(app, { id: "writer", name: "小王" }); createUser(app, { id: "lead", name: "小林" });
-  createSpace(app, { id: "project-a", name: "项目 A" });
-  addMember(app, "project-a", "writer", "editor"); addMember(app, "project-a", "lead", "manager");
-  const source = remember(app, { spaceId: personalSpaceId("writer"), userId: "writer", kind: "preference", content: "答复先写结论，再列依据。", createdBy: "user" });
+  await createUser(app, { id: "writer", name: "小王" }); await createUser(app, { id: "lead", name: "小林" });
+  await createSpace(app, { id: "project-a", name: "项目 A" });
+  await addMember(app, "project-a", "writer", "editor"); await addMember(app, "project-a", "lead", "manager");
+  const source = await remember(app, { spaceId: personalSpaceId("writer"), userId: "writer", kind: "preference", content: "答复先写结论，再列依据。", createdBy: "user" });
   const p = await submitProposal(app, { userId: "writer", runId: null }, { kind: "memory.promote", input: {
     source: `mem:${source.id}`, to: { level: "space", spaceId: "project-a" },
     content: { kind: "agreement", subject: "评审答复", content: "团队评审答复先写结论，再列依据。", sourceRefs: [], excerpt: { start: 0, end: source.content.length } },
   } });
-  expect(openProposalAsk(app, p.ref)).toBeTruthy();
-  const records = () => ({ proposals: all(app.db, "select * from proposals"), asks: all(app.db, "select * from asks") });
-  const before = records();
-  app.db.close(); writeHomeConfig(home, closed); app = testApp(home);
+  expect(await openProposalAsk(app, p.ref)).toBeTruthy();
+  const records = async () => ({ proposals: await all(app.db, "select * from proposals"), asks: await all(app.db, "select * from asks") });
+  const before = await records();
+  app.db.close(); writeHomeConfig(home, closed); app = await testApp(home);
   try {
     expect((await listVisibleProposals(app, { userId: "writer", runId: null }, { limit: 10 })).entries).toEqual([]);
     await expect(decideProposal(app, { userId: "lead", runId: null }, p.ref, { action: "adopt", version: p.version })).rejects.toThrow(/已停用/);
-    expect(sweepProposals(app, Date.now() + 30 * 86400_000)).toEqual({ rerouted: 0, reminded: 0, expired: 0, folded: 0 });
-    expect(records()).toEqual(before);
+    expect(await sweepProposals(app, Date.now() + 30 * 86400_000)).toEqual({ rerouted: 0, reminded: 0, expired: 0, folded: 0 });
+    expect(await records()).toEqual(before);
   } finally { app.db.close(); }
-  writeHomeConfig(home, {}); app = testApp(home);
+  writeHomeConfig(home, {}); app = await testApp(home);
   try {
-    expect(records()).toEqual(before);
+    expect(await records()).toEqual(before);
     const detail = await readProposalDetail(app, { userId: "lead", runId: null }, p.ref);
     expect(detail.proposal.decision).toEqual({ action: "space.manage", spaceId: "project-a" });
     const adopted = await decideProposal(app, { userId: "lead", runId: null }, p.ref, { action: "adopt", version: p.version });
@@ -227,25 +228,25 @@ it("记忆清单及部件可分别原生加载", () => {
 }, 120000);
 
 it("prepareRun 和假 ACP 的真实运行入口在关闭时没有经验和被动记忆，取数与记账停止，再开恢复召回与版本链", async () => {
-  let app = testApp();
+  let app = await testApp();
   const home = app.home;
-  const preference = remember(app, { spaceId: "personal", kind: "preference", content: "项目 A 的答复先写发布时间。", createdBy: "user", userId: "owner" });
-  const experience = remember(app, { spaceId: "personal", kind: "experience", content: "项目 A 发布前应核对验收。", createdBy: "user", agent: "assistant" });
-  ensureFolder(app, "personal", "项目 A", "项目 A 的发布约定", "user");
-  logRejection(app, "personal", { tool: "remember", kind: "fact", content: "重复的发布约定" }, [{ code: "duplicate", message: "已有发布约定" }], {});
-  const old = remember(app, { spaceId: "personal", kind: "fact", content: "项目 A 每周一发布。", createdBy: "user", folder: "项目 A" });
-  const current = supersede(app, old.id, { content: "项目 A 每周二发布。", createdBy: "user" });
+  const preference = await remember(app, { spaceId: "personal", kind: "preference", content: "项目 A 的答复先写发布时间。", createdBy: "user", userId: "owner" });
+  const experience = await remember(app, { spaceId: "personal", kind: "experience", content: "项目 A 发布前应核对验收。", createdBy: "user", agent: "assistant" });
+  await ensureFolder(app, "personal", "项目 A", "项目 A 的发布约定", "user");
+  await logRejection(app, "personal", { tool: "remember", kind: "fact", content: "重复的发布约定" }, [{ code: "duplicate", message: "已有发布约定" }], {});
+  const old = await remember(app, { spaceId: "personal", kind: "fact", content: "项目 A 每周一发布。", createdBy: "user", folder: "项目 A" });
+  const current = await supersede(app, old.id, { content: "项目 A 每周二发布。", createdBy: "user" });
   setEmbedderForTests(fakeEmbedder());
   app.config.embeddings.provider = "local";
   await embedPendingMemories(app);
-  recordRecalls(app, [current.id], { runId: "old-run" });
-  const stored = () => ({ memories: all(app.db, "select * from memories order by id"), recalls: all(app.db, "select * from memory_recalls order by id"),
-    folders: all(app.db, "select * from memory_folders order by path"), rejections: all(app.db, "select * from memory_rejections order by id") });
-  const before = stored();
+  await recordRecalls(app, [current.id], { runId: "old-run" });
+  const stored = async () => ({ memories: await all(app.db, "select * from memories order by id"), recalls: await all(app.db, "select * from memory_recalls order by id"),
+    folders: await all(app.db, "select * from memory_folders order by path"), rejections: await all(app.db, "select * from memory_rejections order by id") });
+  const before = await stored();
   app.db.close();
   const task = "项目 A 每周二发布前要做什么？";
   for (const config of [{}, closed, {}]) {
-    writeHomeConfig(home, config); app = testApp(home);
+    writeHomeConfig(home, config); app = await testApp(home);
     const off = config === closed;
     const promptFile = join(home, `prompt-${off ? "off" : "on"}.jsonl`);
     app.config.embeddings.provider = "local";
@@ -258,26 +259,26 @@ it("prepareRun 和假 ACP 的真实运行入口在关闭时没有经验和被动
     app.config.agents.profiles = [profile];
     const http = await server(app);
     try {
-      expect(stored()).toEqual(before);
-      const job = createRun(app, { kind: "agent", userId: "owner", spaceId: "personal", title: task, input: {} });
+      expect(await stored()).toEqual(before);
+      const job = await createRun(app, { kind: "agent", userId: "owner", spaceId: "personal", title: task, input: {} });
       // Give prepareRun already-selected experience, as runner does; the provider must suppress it even then.
-      const prep = prepareRun(app, { actor: { role: "assistant" }, userId: "owner", spaceId: "personal", runId: job.id, profile,
+      const prep = await prepareRun(app, { actor: { role: "assistant" }, userId: "owner", spaceId: "personal", runId: job.id, profile,
         lessons: experience.content, lessonIds: [experience.id] });
       try {
         expect(prep.system.includes(experience.content)).toBe(!off);
         expect(prep.system.includes("本人的偏好与以往经验")).toBe(!off);
         expect((await passiveForTurn(app, job.id, `thread-${off}`, prep, task, false)).length > 0).toBe(!off);
-      } finally { revokeToolToken(prep.token); }
+      } finally { await revokeToolToken(prep.token); }
       const input = { text: task, spaces: ["personal"], userId: "owner", threshold: 0.1, limit: 5 };
       if (off) {
         expect(await nearMemories(app, input)).toEqual([]);
         expect(await passiveRecall(app, input)).toEqual([]);
         expect(await memoriesNearWrite(app, { spaceId: "personal", content: current.content, subject: "项目 A" })).toEqual([]);
-        recordRecalls(app, [current.id], { runId: job.id });
-        markUsed(app, "old-run", [current.id]);
-        expect(stored()).toEqual(before);
-        expect(scheduleMemoryReview(app)).toEqual([]);
-        expect(scheduleMemoryOrganize(app)).toEqual([]);
+        await recordRecalls(app, [current.id], { runId: job.id });
+        await markUsed(app, "old-run", [current.id]);
+        expect(await stored()).toEqual(before);
+        expect(await scheduleMemoryReview(app)).toEqual([]);
+        expect(await scheduleMemoryOrganize(app)).toEqual([]);
         const ctx = { app, run: job, signal: new AbortController().signal, event: () => {}, output: () => {} };
         expect(await organizeMemories(ctx)).toEqual({ quiet: true, summary: "模块 memory 已关闭" });
         expect(await reviewMemories(ctx, () => new Map())).toEqual({ quiet: true, summary: "模块 memory 已关闭" });
@@ -294,31 +295,31 @@ it("prepareRun 和假 ACP 的真实运行入口在关闭时没有经验和被动
       for (const text of [preference.content, experience.content, current.content, "本人的偏好与以往经验", "可能相关的记忆"]) {
         expect(received.includes(text), text).toBe(!off);
       }
-      if (off) expect(stored()).toEqual(before);
+      if (off) expect(await stored()).toEqual(before);
       // Keep the accounting baseline fixed across the three startups.
-      else run(app.db, "delete from memory_recalls where run_id is null or run_id<>?", "old-run");
-      expect(stored()).toEqual(before);
+      else await run(app.db, "delete from memory_recalls where run_id is null or run_id<>?", "old-run");
+      expect(await stored()).toEqual(before);
     } finally { await http.close(); await closeReadProcess(app); app.db.close(); }
   }
 }, 120000);
 
 it("聊天 /remember 在关闭时拒绝写入，再开后直接记住", async () => {
-  const home = testHome();
+  const home = await testHome();
   for (const config of [closed, {}]) {
     writeHomeConfig(home, config);
-    const app = testApp(home);
+    const app = await testApp(home);
     try {
       const result = await receive(app, { userId: "owner", channel: "web", chatId: "memory-switch", text: "/remember 项目 A 每周二发布。" });
       expect(result.reply).toContain(config === closed ? "模块 memory 已关闭" : "已记住");
-      expect(all(app.db, "select id from memories")).toHaveLength(config === closed ? 0 : 1);
+      expect(await all(app.db, "select id from memories")).toHaveLength(config === closed ? 0 : 1);
     } finally { app.db.close(); }
   }
 }, 120000);
 
 it("关闭后重启同一数据目录的 worker 取消三种排队运行并写明原因", async () => {
-  const app = testApp();
+  const app = await testApp();
   const home = app.home;
-  const queued = kinds.map(kind => createRun(app, { kind: kind as "dream", title: "排队的记忆维护", userId: "owner", spaceId: "personal", input: {} }).id);
+  const queued = await seqMap(kinds, async kind => (await createRun(app, { kind: kind as "dream", title: "排队的记忆维护", userId: "owner", spaceId: "personal", input: {} })).id);
   app.db.close(); writeHomeConfig(home, closed);
   const script = `
     import assert from "node:assert/strict";
@@ -339,8 +340,8 @@ it("关闭后重启同一数据目录的 worker 取消三种排队运行并写�
   expect(worker.status, worker.error?.message ?? worker.stderr + worker.stdout).toBe(0);
 }, 120000);
 
-it("命令行 omem memories 在关闭时拒绝所有子命令，再开恢复", () => {
-  const home = testHome(closed);
+it("命令行 omem memories 在关闭时拒绝所有子命令，再开恢复", async () => {
+  const home = await testHome(closed);
   const env = { ...process.env, OMEM_URL: "", OMEM_TOKEN: "", OMEM_HOME: home };
   const cli = (...args: string[]) => spawnSync(process.execPath, ["src/cli.ts", "memories", ...args], { env, windowsHide: true, encoding: "utf8", timeout: 120000 });
   for (const command of ["stats", "check", "prune", "rejections"]) {

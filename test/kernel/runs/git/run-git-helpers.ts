@@ -16,8 +16,8 @@ export function commit(cwd: string, message = "更新功能", name = "feature.tx
     { cwd, encoding: "utf8", input: message, windowsHide: true });
   return git(cwd, ["rev-parse", "HEAD"]);
 }
-export function gitFixture() {
-  const app = testApp();
+export async function gitFixture() {
+  const app = await testApp();
   const workspace = join(app.home, "workspace");
   mkdirSync(workspace);
   git(workspace, ["init", "-q", "-b", "main"]);
@@ -26,10 +26,10 @@ export function gitFixture() {
   git(workspace, ["branch", "private-branch"]);
   git(workspace, ["update-ref", "refs/remotes/origin/private", base]);
   git(workspace, ["tag", "private-tag"]);
-  createSpace(app, { id: "repo", name: "项目 A", kind: "repo", rootPath: workspace });
-  const id = createRun(app, { userId: "owner", kind: "code", title: "编码", spaceId: "repo" }).id;
-  run(app.db, "update runs set status='running' where id=?", id);
-  setRunOutput(app, id, { worktrees: [{ space: "repo", path: workspace, branch: "feat/task", base, commits: true }] });
+  await createSpace(app, { id: "repo", name: "项目 A", kind: "repo", rootPath: workspace });
+  const id = (await createRun(app, { userId: "owner", kind: "code", title: "编码", spaceId: "repo" })).id;
+  await run(app.db, "update runs set status='running' where id=?", id);
+  await setRunOutput(app, id, { worktrees: [{ space: "repo", path: workspace, branch: "feat/task", base, commits: true }] });
   app.config.agents.cloudTools.git = true;
   return { app, workspace, id, base };
 }

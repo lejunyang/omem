@@ -57,7 +57,7 @@ describe("channel events", () => {
     const { testHome } = await import("../../helpers.ts");
     const { emitChannelEvents } = await import("../../../src/kernel/channels/events.ts");
     for (let i = 0; i < 2; i++) {
-      const home = testHome({ lark: { enabled: false } });
+      const home = await testHome({ lark: { enabled: false } });
       const { app, server } = await boot(home, { port: 0, host: "127.0.0.1", quiet: true, background: false });
       let finish!: () => void;
       let pending: Promise<void> | undefined;
@@ -90,7 +90,7 @@ describe("channel events", () => {
     const { testHome } = await import("../../helpers.ts");
     const { emitChannelEvents } = await import("../../../src/kernel/channels/events.ts");
     for (let i = 0; i < 2; i++) {
-      const home = testHome({ lark: { enabled: false } });
+      const home = await testHome({ lark: { enabled: false } });
       const app = App.open(home);
       try {
         const events = [{ ...event, key: `message:open-${i}` }];
@@ -117,7 +117,7 @@ describe("channel events", () => {
     await emitChannelEvents(app, events);
     expect(dispatchRuleEvents.mock.calls[1]).toStrictEqual(direct);
     expect(dispatchRuleEvents.mock.calls[1][1]).toBe(events);
-    app.events.emit("close");
+    await app.events.emit("close");
   });
 
   it("resolves without a subscriber", async () => {
@@ -126,7 +126,7 @@ describe("channel events", () => {
     await expect(emitChannelEvents(app, [event])).resolves.toBeUndefined();
     expect(dispatchRuleEvents).not.toHaveBeenCalled();
     expect(app.events.listenerCount("channel-events")).toBe(0);
-    app.events.emit("close");
+    await app.events.emit("close");
   });
 
   it("subscribes only once after loading the subscription file again", async () => {
@@ -139,7 +139,7 @@ describe("channel events", () => {
     await emitChannelEvents(app, [event]);
     expect(dispatchRuleEvents).toHaveBeenCalledExactlyOnceWith(app, [event]);
     expect(app.events.listenerCount("channel-events")).toBe(1);
-    app.events.emit("close");
+    await app.events.emit("close");
     expect(app.events.listenerCount("channel-events")).toBe(0);
   });
 
@@ -157,7 +157,7 @@ describe("channel events", () => {
     finish();
     await pending;
     expect(done).toHaveBeenCalledOnce();
-    app.events.emit("close");
+    await app.events.emit("close");
   });
 
   it("returns a rule entry failure to the waiting sender", async () => {
@@ -166,7 +166,7 @@ describe("channel events", () => {
     const app = appForBus();
     dispatchRuleEvents.mockRejectedValue(new Error("处理失败"));
     await expect(emitChannelEvents(app, [event])).rejects.toThrow("处理失败");
-    app.events.emit("close");
+    await app.events.emit("close");
   });
 
   it("keeps subscriptions local to each App and off the web event stream", async () => {
@@ -180,7 +180,7 @@ describe("channel events", () => {
     expect(first.events.listenerCount("channel-events")).toBe(1);
     expect(second.events.listenerCount("channel-events")).toBe(1);
     expect(webEvent).not.toHaveBeenCalled();
-    first.events.emit("close");
-    second.events.emit("close");
+    await first.events.emit("close");
+    await second.events.emit("close");
   });
 });

@@ -54,16 +54,16 @@ describe.skipIf(!linux)("给成员用的浏览器访问不了本机", () => {
   });
 });
 
-describe("用自己的远程浏览器：默认关，只开浏览器，不能连桌面", () => {
-  const app = testApp();
+describe("用自己的远程浏览器：默认关，只开浏览器，不能连桌面", async () => {
+  const app = await testApp();
   app.config.token = "test-owner";
   let server: Awaited<ReturnType<typeof startServer>>;
   let token: string;
   beforeAll(async () => {
     process.env.FAKE_AAD_TARGET_DIR = app.home;
-    createUser(app, { id: "ann", name: "小安" });
-    createSession(app, "ann", { via: "link" });
-    token = createApiToken(app, "ann");
+    await createUser(app, { id: "ann", name: "小安" });
+    await createSession(app, "ann", { via: "link" });
+    token = await createApiToken(app, "ann");
     setToolResolverForTests((name) => (name === "aad" ? [process.execPath, join(import.meta.dirname, "../../fake-aad.ts")] : null));
     server = await startServer(app, { port: 0, quiet: true });
   });
@@ -73,7 +73,7 @@ describe("用自己的远程浏览器：默认关，只开浏览器，不能连�
 
   it("没有权限时开不了；有了只开得了浏览器，桌面、本机浏览器登录和桌面窗口都不行，打不开本机地址", async () => {
     expect((await api("/sessions", "POST", { kind: "browser" })).status).toBe(403);
-    run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values('ann','remote.browser','global','','allow','','owner')");
+    await run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values('ann','remote.browser','global','','allow','','owner')");
     expect((await api("/sessions", "POST", { kind: "desktop" })).status).toBe(403);
     expect((await api("/screens")).status).toBe(403);
     expect((await api("/sessions", "POST", { kind: "browser", copyFrom: { browser: "chrome", id: "Default" } })).status).toBe(403);
@@ -89,14 +89,14 @@ describe("用自己的远程浏览器：默认关，只开浏览器，不能连�
     expect((await api(`/sessions/${s.id}`, "DELETE")).status).toBe(200);
   });
 
-  it("自定义角色可以直接带细分能力，和成员“能做什么”里的一样生效", () => {
-    createUser(app, { id: "bo", name: "小波" });
-    saveRole(app, { id: "remote-user", name: "远程使用者", scope: "global", permissions: ["remote.browser", "items.edit", "spaces.create"] });
-    setUserRole(app, "bo", "remote-user");
-    const access = capabilityAccess(app, "bo", null);
+  it("自定义角色可以直接带细分能力，和成员“能做什么”里的一样生效", async () => {
+    await createUser(app, { id: "bo", name: "小波" });
+    await saveRole(app, { id: "remote-user", name: "远程使用者", scope: "global", permissions: ["remote.browser", "items.edit", "spaces.create"] });
+    await setUserRole(app, "bo", "remote-user");
+    const access = await capabilityAccess(app, "bo", null);
     expect(access.source("remote.browser")).toBe("preset");
     expect(access.source("remote.operate")).toBeNull();
-    expect(() => saveRole(app, { id: "bad", name: "坏的", scope: "space", permissions: ["remote.browser"] })).toThrow(/不认识/);
-    expect(saveRole(app, { id: "space-editor", name: "空间里改事项", scope: "space", permissions: ["space.read", "items.edit"] }).permissions).toContain("items.edit");
+    await expect(() => saveRole(app, { id: "bad", name: "坏的", scope: "space", permissions: ["remote.browser"] })).rejects.toThrow(/不认识/);
+    expect((await saveRole(app, { id: "space-editor", name: "空间里改事项", scope: "space", permissions: ["space.read", "items.edit"] })).permissions).toContain("items.edit");
   });
 });

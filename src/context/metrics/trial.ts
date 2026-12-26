@@ -13,9 +13,9 @@ export type ThresholdTrial = { now: string[]; next: string[]; days: number };
  * how often the present one: the figures kept go through the steps of recordPoints one time after another. Figures of
  * the same time are told together. Only those of what it measures now.
  */
-export function trialThreshold(app: App, m: Metric, next: Pick<Metric, "threshold" | "baseline">, at = Date.now()): ThresholdTrial {
+export async function trialThreshold(app: App, m: Metric, next: Pick<Metric, "threshold" | "baseline">, at = Date.now()): Promise<ThresholdTrial> {
   const since = new Date(at - DAYS * 86400_000).toISOString(), series = new Map<string, MetricPoint[]>(), days = new Set<string>();
-  for (const p of ofBasis(m, metricPoints(app, m.id, { limit: POINTS }))) {
+  for (const p of ofBasis(m, await metricPoints(app, m.id, { limit: POINTS }))) {
     const key = dimsKey(p.dims), list = series.get(key);
     if (list) list.push(p); else series.set(key, [p]);
     if (p.at >= since) days.add(p.at.slice(0, 10));

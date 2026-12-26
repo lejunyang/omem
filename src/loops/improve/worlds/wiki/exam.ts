@@ -1,3 +1,4 @@
+import { dbTurn } from "../../../../core/db.ts";
 import { z } from "zod";
 import { isIndex } from "../../../../context/wiki/pages/kind.ts";
 import { overlaps, parseCite, type WikiCopy } from "./copy.ts";
@@ -56,10 +57,10 @@ export async function findPages(wiki: WikiCopy, questions: readonly Question[], 
   const asked = questions.filter(q => q.from !== "none").map(q => ({ q, right: rightPages(wiki, q) }));
   // A question no page has the answer to says something about what was written, not about the directory.
   const some = asked.filter(a => a.right.length).map(a => a.q);
-  const picked = new Map((await Promise.all(Array.from({ length: Math.ceil(some.length / AT_ONCE) }, async (_, i) => {
+  const picked = new Map((await Promise.all(Array.from({ length: Math.ceil(some.length / AT_ONCE) }, async (_, i) => dbTurn(async () => {
     const batch = some.slice(i * AT_ONCE, (i + 1) * AT_ONCE), told = await finder(batch);
     return batch.map((q, k) => [q.id, told[k]] as const);
-  }))).flat());
+  })))).flat());
   return asked.map(({ q, right }) => ({ id: q.id, picked: picked.get(q.id) ?? null, right }));
 }
 

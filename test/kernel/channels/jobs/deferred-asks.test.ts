@@ -15,7 +15,7 @@ import { channelList, clearChannels, registerChannel } from "../../../../src/ker
 import { syncModules } from "../../../../src/kernel/modules/host.ts";
 import { testApp, testHome, testLarkConfig } from "../../../helpers.ts";
 
-type App = ReturnType<typeof testApp>;
+type App = Awaited<ReturnType<typeof testApp>>;
 const apps: App[] = [];
 const stops: (() => void)[] = [];
 afterEach(() => {
@@ -30,13 +30,13 @@ afterEach(() => new Promise<void>(resolve => setImmediate(resolve)));
 const fixture = new URL("./fixtures/deferred-asks.json", import.meta.url);
 
 async function patrol(app: App) {
-  const job = createRun(app, { userId: "owner", kind: "heartbeat", spaceId: "personal", title: "巡检" });
+  const job = await createRun(app, { userId: "owner", kind: "heartbeat", spaceId: "personal", title: "巡检" });
   vi.spyOn(runner, "runRole").mockResolvedValue({ text: "巡检完成。", profileId: "fake", ai: { profile: "fake" } } as Awaited<ReturnType<typeof runner.runRole>>);
-  return __testHandlers.get("heartbeat")!({ app, run: getRun(app, job.id), signal: new AbortController().signal, event() {}, output() {} });
+  return __testHandlers.get("heartbeat")!({ app, run: await getRun(app, job.id), signal: new AbortController().signal, event() {}, output() {} });
 }
 
 it.each(["single", "multiple", "disconnected", "disabled"])("%s：心跳补发的卡、目标和机器人与改前一致", async mode => {
-  const app = testApp(testHome({ modules: { disabled: mode === "disabled" ? ["lark"] : [] } })); apps.push(app);
+  const app = await testApp(await testHome({ modules: { disabled: mode === "disabled" ? ["lark"] : [] } })); apps.push(app);
   app.config.timezone = "Asia/Shanghai";
   testLarkConfig(app).ownerOpenId = "ou_primary";
   testLarkConfig(app).bots = [{ id: "helper", enabled: true, appId: "app-helper", ownerOpenId: "ou_helper", agent: "assistant", userId: "owner" }];
@@ -67,29 +67,29 @@ it.each(["single", "multiple", "disconnected", "disabled"])("%s：心跳补发�
       const helper = await setupLarkBot(app, "helper", client("helper")); stops.push(helper.stop);
     }
   }
-  const thread = createThread(app, { userId: "owner", channel: mode === "multiple" ? "lark:helper" : "lark", key: "oc_example", spaceId: "personal" });
+  const thread = await createThread(app, { userId: "owner", channel: mode === "multiple" ? "lark:helper" : "lark", key: "oc_example", spaceId: "personal" });
   // A scheduled run makes this a background question even inside a Feishu conversation.
-  const background = createRun(app, { userId: "owner", kind: "ask", title: "后台整理", trigger: { via: "schedule" } });
-  run(app.db, "update runs set status='running' where id=?", background.id);
-  const ask = createAsk(app, { userId: "owner", runId: background.id, conversationId: thread.id, question: "采用哪个方案？", options: [{ label: "方案 A" }, { label: "方案 B" }] });
+  const background = await createRun(app, { userId: "owner", kind: "ask", title: "后台整理", trigger: { via: "schedule" } });
+  await run(app.db, "update runs set status='running' where id=?", background.id);
+  const ask = await createAsk(app, { userId: "owner", runId: background.id, conversationId: thread.id, question: "采用哪个方案？", options: [{ label: "方案 A" }, { label: "方案 B" }] });
   await new Promise<void>(resolve => setImmediate(resolve));
-  const deferred = () => one<{ later: string | null }>(app.db, "select json_extract(context,'$.deferredUntil') later from asks where id=?", ask.id)?.later;
-  if (connected) expect(deferred()).toBe("2026-04-01T01:00:00.000Z");
-  else run(app.db, "update asks set context=json_set(coalesce(context,'{}'),'$.deferredUntil',?) where id=?", "2026-04-01T01:00:00.000Z", ask.id);
-  expect(deferred()).toBe("2026-04-01T01:00:00.000Z");
+  const deferred = async () => (await one<{ later: string | null }>(app.db, "select json_extract(context,'$.deferredUntil') later from asks where id=?", ask.id))?.later;
+  if (connected) expect(await deferred()).toBe("2026-04-01T01:00:00.000Z");
+  else await run(app.db, "update asks set context=json_set(coalesce(context,'{}'),'$.deferredUntil',?) where id=?", "2026-04-01T01:00:00.000Z", ask.id);
+  expect(await deferred()).toBe("2026-04-01T01:00:00.000Z");
   expect(requests).toEqual([]);
   vi.setSystemTime(new Date("2026-04-01T09:00:00+08:00"));
   await Promise.all([patrol(app), patrol(app)]);
   await patrol(app);
-  const actual = { requests, later: deferred(), sent: one<{ sent: string | null }>(app.db, "select json_extract(context,'$.sentAt') sent from asks where id=?", ask.id)?.sent ?? null,
-    interactions: all(app.db, "select bot,allowed,status,message_id from card_interactions where purpose='ask' order by id") };
+  const actual = { requests, later: await deferred(), sent: (await one<{ sent: string | null }>(app.db, "select json_extract(context,'$.sentAt') sent from asks where id=?", ask.id))?.sent ?? null,
+    interactions: await all(app.db, "select bot,allowed,status,message_id from card_interactions where purpose='ask' order by id") };
   expect(actual).toEqual(JSON.parse(readFileSync(fixture, "utf8")).cases[mode]);
   expect(requests).toHaveLength(connected ? 1 : 0);
   if (mode === "multiple") expect(channelList(app).find(inst => inst.id === "lark:helper")?.asks).toBeUndefined();
 });
 
 it("心跳按登记顺序等待各渠道，缺少可选补发方法的实例照常通过", async () => {
-  const app = testApp(testHome({ modules: { disabled: ["lark"] } })); apps.push(app);
+  const app = await testApp(await testHome({ modules: { disabled: ["lark"] } })); apps.push(app);
   const order: string[] = [];
   const instance = (id: string) => ({ id, provider: "fake", label: "示例", maxLength: 18000, caps: {}, notice: false as const,
     direct: () => null, send: async () => ({ channel: id, chatId: "room", messageId: "message" }), asks: { show: async () => false } });

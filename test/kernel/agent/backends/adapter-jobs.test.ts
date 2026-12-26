@@ -6,14 +6,14 @@ import * as adapter from "../../../../src/kernel/agent/backends/adapter.ts";
 import { forgetAvailability } from "../../../../src/kernel/agent/backends/availability.ts";
 import { testApp } from "../../../helpers.ts";
 
-const app = testApp();
+const app = await testApp();
 afterAll(() => app.db.close());
 
 describe("installing and upgrading a backend's npm package from settings", () => {
   it("only for catalog backends with an npm package", async () => {
     await expect(adapter.installAdapter(app, "cursor")).rejects.toThrow(/不是目录里带 npm 包的后端/);
     await expect(adapter.installAdapter(app, "nothing-like-this")).rejects.toThrow(/不是目录里带 npm 包的后端/);
-    expect(adapter.canInstall(app, "cursor")).toBe(false);
+    expect(await adapter.canInstall(app, "cursor")).toBe(false);
     expect(adapter.adapterJob("gemini")).toBeNull();
   });
 
@@ -77,7 +77,7 @@ describe("installing and upgrading a backend's npm package from settings", () =>
     });
 
     it("returns at once, refuses a second start, and ends with the command found", async () => {
-      expect(adapter.canInstall(app, "gemini")).toBe(true);
+      expect(await adapter.canInstall(app, "gemini")).toBe(true);
       const job = await adapter.installAdapter(app, "gemini");
       expect(job).toMatchObject({ id: "gemini", action: "install", via: "npm", running: true, before: null });
       expect(job.command).toMatch(/^npm i -g @google\/gemini-cli@latest/);
@@ -86,8 +86,8 @@ describe("installing and upgrading a backend's npm package from settings", () =>
       expect(end).toMatchObject({ running: false, ok: true, after: "9.9.9" });
       expect(end!.output).toMatch(/added 1 package/);
       expect(existsSync(join(prefix, "bin", "gemini"))).toBe(true);
-      expect(adapter.canInstall(app, "gemini")).toBe(false);
-      expect(adapter.hasAdapter(app, "gemini")).toBe(true);
+      expect(await adapter.canInstall(app, "gemini")).toBe(false);
+      expect(await adapter.hasAdapter(app, "gemini")).toBe(true);
     }, 30_000);
 
     it("falls back to npm in the same job when osdk refuses to install", async () => {

@@ -1,3 +1,4 @@
+import { seqMap } from "../../../../src/core/seq.ts";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { App } from "../../../../src/core/app.ts";
@@ -21,12 +22,12 @@ import { testApp } from "../../../helpers.ts";
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 let app: App, server: FastifyInstance;
 beforeEach(async () => {
-  app = testApp();
+  app = await testApp();
   await installDemo(app);
-  createSpace(app, { id: "team", name: "项目 A", kind: "project" });
-  createUser(app, { id: "lead", name: "小周" }); addMember(app, "team", "lead", "manager");
-  createUser(app, { id: "lin", name: "小林", email: "lin@example.com" }); addMember(app, "team", "lin", "editor");
-  createUser(app, { id: "outsider", name: "成员甲" });
+  await createSpace(app, { id: "team", name: "项目 A", kind: "project" });
+  await createUser(app, { id: "lead", name: "小周" }); await addMember(app, "team", "lead", "manager");
+  await createUser(app, { id: "lin", name: "小林", email: "lin@example.com" }); await addMember(app, "team", "lin", "editor");
+  await createUser(app, { id: "outsider", name: "成员甲" });
   server = await startServer(app, { port: 0, quiet: true });
 });
 afterEach(async () => {
@@ -36,11 +37,11 @@ afterEach(async () => {
   app.db.close();
   closeVault(app.home);
 });
-const as = (user: string) => ({ authorization: `Bearer ${createApiToken(app, user, "test")}` });
-const call = (user: string, method: "GET" | "PUT" | "POST", url: string, payload?: object) => server.inject({ method, url: `/api/tracking/team${url}`, headers: as(user), ...(payload ? { payload } : {}) });
+const as = async (user: string) => ({ authorization: `Bearer ${await createApiToken(app, user, "test")}` });
+const call = async (user: string, method: "GET" | "PUT" | "POST", url: string, payload?: object) => server.inject({ method, url: `/api/tracking/team${url}`, headers: await as(user), ...(payload ? { payload } : {}) });
 
 it("空间管理者设来源、分列和人的对应；编辑和空间外的人改不了、看不到设置", async () => {
-  signIn(app, "lead");
+  await signIn(app, "lead");
   setStory(app, "S-1", { title: "列表页导出", assignee: { id: "xiaolin", name: "小林" }, stages: [{ id: "fe" }] });
   const source = { provider: STORIES, target: "shop", readBy: "lead" };
   for (const user of ["lin", "outsider"]) {
@@ -60,15 +61,15 @@ it("空间管理者设来源、分列和人的对应；编辑和空间外的人�
   });
   const saved = await call("lead", "PUT", "", { people: { demoflow: { xiaolin: "lin" } }, columns: [{ name: "在做", stages: ["研发"] }] });
   expect(saved.json()).toMatchObject({ people: { demoflow: { xiaolin: "lin" } }, unmatched: [] });
-  expect(one(app.db, "select user_id from items where space_id='team'")).toEqual({ user_id: "lin" });
+  expect(await one(app.db, "select user_id from items where space_id='team'")).toEqual({ user_id: "lin" });
   expect((await call("lead", "PUT", "", { columns: [{ name: "other", stages: [] }] })).statusCode).toBe(400);
   // 本人在空间页保存别的设置，不会把这一块带回旧的。
   await server.inject({ method: "PATCH", url: "/api/spaces/team", payload: { settings: { tracking: { columns: [], people: {} }, autoLint: false } } });
-  expect(getSpace(app, "team").settings).toMatchObject({ autoLint: false, tracking: { columns: [{ name: "在做" }] } });
+  expect((await getSpace(app, "team")).settings).toMatchObject({ autoLint: false, tracking: { columns: [{ name: "在做" }] } });
 });
 
 it("总览：空间管理者和普通成员都看得到全部团队单子，打不开的标明；空间外的人 403", async () => {
-  signIn(app, "lead");
+  await signIn(app, "lead");
   expect((await call("lin", "GET", "/overview")).json()).toMatchObject({ rows: [], hasSources: false });
   setStory(app, "S-1", { title: "甲", assignee: { id: "xiaolin", email: "lin@example.com" } }); setStory(app, "S-2", { title: "乙" });
   const { id } = (await call("lead", "PUT", "/sources", { provider: STORIES, target: "shop", readBy: "lead" })).json();
@@ -81,27 +82,27 @@ it("总览：空间管理者和普通成员都看得到全部团队单子，打�
   expect(whole.hasSources).toBe(true);
   expect(whole.rows).toHaveLength(2);
   // 别的页面的入口：设了来源、他又进得去的空间。
-  const tracked = async (user: string) => (await server.inject({ url: "/api/tracking/-/spaces", headers: as(user) })).json();
+  const tracked = async (user: string) => (await server.inject({ url: "/api/tracking/-/spaces", headers: await as(user) })).json();
   expect(await tracked("lin")).toEqual([{ id: "team", name: "项目 A" }]);
   expect(await tracked("outsider")).toEqual([]);
 });
 
-it("tracking.manage 默认给空间管理者，自定义角色里也能勾", () => {
-  saveRole(app, { id: "pm", name: "项目经理", scope: "space", permissions: ["space.read", "tracking.manage"] });
-  addMember(app, "team", "outsider", "pm");
-  expect(["lead", "lin", "outsider", "owner"].map(u => can(app, u, "tracking.manage", "team"))).toEqual([true, false, true, true]);
+it("tracking.manage 默认给空间管理者，自定义角色里也能勾", async () => {
+  await saveRole(app, { id: "pm", name: "项目经理", scope: "space", permissions: ["space.read", "tracking.manage"] });
+  await addMember(app, "team", "outsider", "pm");
+  expect(await seqMap(["lead", "lin", "outsider", "owner"], u => can(app, u, "tracking.manage", "team"))).toEqual([true, false, true, true]);
 });
 
 it("回调带来还没跟的单子：在订阅范围里的进来并马上读到，不在的不收", async () => {
-  signIn(app, "lead");
+  await signIn(app, "lead");
   await call("lead", "PUT", "/sources", { provider: STORIES, target: "shop", readBy: "lead" });
   setStory(app, "S-9", { title: "新单子", stages: [{ id: "ui" }] });
   setStory(app, "X-1", { title: "别的项目", project: "other" });
-  const secret = createHookSecret(app, "demoflow", "changed");
+  const secret = await createHookSecret(app, "demoflow", "changed");
   const told = (key: string) => server.inject({ method: "POST", url: `/api/hooks/demoflow/changed/${secret}`, payload: { kind: "story", key } });
   expect((await told("S-9")).statusCode).toBe(200);
   expect((await told("X-1")).statusCode).toBe(200);
-  expect(all(app.db, "select i.title, o.status from items i join item_materials m on m.item_id=i.id join flow_objects o on o.id=m.ref")).toEqual([{ title: "新单子", status: "active" }]);
+  expect(await all(app.db, "select i.title, o.status from items i join item_materials m on m.item_id=i.id join flow_objects o on o.id=m.ref")).toEqual([{ title: "新单子", status: "active" }]);
   expect(reads(app).filter(r => Array.isArray(r.what)).map(r => r.what)).toEqual([["S-9"]]);
 });
 
@@ -117,9 +118,9 @@ it("推送到哪个群：主人能选机器人在的全部群；管理者只能�
   expect((await call("lead", "GET", "/chats")).json()).toBeNull();
   const groups = [{ id: "oc_mine", name: "项目 A 开发群" }, { id: "oc_space", name: "项目 A 需求群" }, { id: "oc_other", name: "别组的群" }];
   fakeLark(groups);
-  linkIdentity(app, "lead", "lark", "ou_lead");
-  run(app.db, "insert into lark_chat_members(chat_id,user_id,listed_at) values('oc_mine','lead',?)", now());
-  setChatSettings(app, "lark", "oc_space", { spaceId: "team" });
+  await linkIdentity(app, "lead", "lark", "ou_lead");
+  await run(app.db, "insert into lark_chat_members(chat_id,user_id,listed_at) values('oc_mine','lead',?)", now());
+  await setChatSettings(app, "lark", "oc_space", { spaceId: "team" });
   expect((await call("lin", "GET", "/chats")).statusCode).toBe(403);
   const options = async (user: string) => (await call(user, "GET", "/chats")).json();
   expect((await options("lead")).choices.map((c: { id: string }) => c.id).sort()).toEqual(["oc_mine", "oc_space"]);
@@ -138,7 +139,7 @@ it("推送到哪个群：主人能选机器人在的全部群；管理者只能�
 });
 
 it("最近的修改带前后的样子；没再改过的能撤回，写回去设置就回到之前", async () => {
-  signIn(app, "lead");
+  await signIn(app, "lead");
   const source = { provider: STORIES, target: "shop", readBy: "lead" };
   await call("lead", "PUT", "/sources", source);
   await call("lead", "PUT", "", { columns: [{ name: "在做", stages: ["fe"] }] });
@@ -167,9 +168,9 @@ it("推送和推进：管理者能打开、能看发过什么；谁来确认只�
   // 只改一项，别的不动。
   expect((await call("lead", "PUT", "", { push: { nudge: { signals: [] } } })).json().push.nudge).toEqual({ on: true, signals: [] });
 
-  const { id } = addPost(app, { spaceId: "team", kind: "change", chatId: "oc_far", chatName: "别处的群", day: "2026-12-23", why: "有变化", text: "《导出》：已上线" });
-  setPost(app, id, { state: "sent", decidedBy: "owner", askId: null, sentAt: now() });
-  setKv(app.db, "tracking_direct:team:change:oc_far", JSON.stringify({ by: "owner", at: now(), chatName: "别处的群" }));
+  const { id } = await addPost(app, { spaceId: "team", kind: "change", chatId: "oc_far", chatName: "别处的群", day: "2026-12-23", why: "有变化", text: "《导出》：已上线" });
+  await setPost(app, id, { state: "sent", decidedBy: "owner", askId: null, sentAt: now() });
+  await setKv(app.db, "tracking_direct:team:change:oc_far", JSON.stringify({ by: "owner", at: now(), chatName: "别处的群" }));
   const seen = (await call("lead", "GET", "/posts")).json();
   expect(seen).toMatchObject({ asks: [], waiting: 0, recent: [{ kind: "change", chat: null, text: null, state: "sent", direct: true, by: "主人", reply: null }], stuck: [] });
   expect((await call("lead", "GET", "")).json().pushing.direct).toMatchObject([{ kind: "change", chat: null, by: "主人" }]);
@@ -178,7 +179,7 @@ it("推送和推进：管理者能打开、能看发过什么；谁来确认只�
 });
 
 it("提醒的标准：管理者能看能改、试一下、关掉插件的一种，改完马上按新的算；组员改不了，看得到的能说不对", async () => {
-  signIn(app, "lead");
+  await signIn(app, "lead");
   setStory(app, "S-1", { title: "列表页导出", assignee: { id: "xiaolin", email: "lin@example.com" }, stages: [{ id: "fe", since: "2020-01-01", due: "2020-02-01" }] });
   setStory(app, "S-2", { title: "改版", stages: [{ id: "ui" }] });
   await call("lead", "PUT", "/sources", { provider: STORIES, target: "shop", readBy: "lead" });
@@ -203,9 +204,9 @@ it("提醒的标准：管理者能看能改、试一下、关掉插件的一种�
   expect((await call("outsider", "POST", "/signals/dispute", { itemId, signal: "team:stuck" })).statusCode).toBe(403);
   expect((await call("lin", "POST", "/signals/dispute", { itemId, signal: "demoflow:late" })).statusCode).toBe(404);
   expect((await call("lin", "POST", "/signals/dispute", { itemId, signal: "team:stuck" })).json()).toEqual({ ok: true });
-  expect(one(app.db, "select user_id,signal,label from signal_feedback")).toEqual({ user_id: "lin", signal: "team:stuck", label: "停太久" });
+  expect(await one(app.db, "select user_id,signal,label from signal_feedback")).toEqual({ user_id: "lin", signal: "team:stuck", label: "停太久" });
   // 事项页：打得开这件事项的人才有。
-  const page = (user: string) => server.inject({ url: `/api/tracking/-/items/${itemId}/signals`, headers: as(user) });
+  const page = async (user: string) => server.inject({ url: `/api/tracking/-/items/${itemId}/signals`, headers: await as(user) });
   expect((await page("lin")).json()).toMatchObject([{ label: "停太久", disputed: true, evidence: [{ text: expect.stringContaining("前端开发") }] }]);
   expect((await page("lead")).statusCode).toBe(404);
   // 撤回就是把改之前的写回去。
@@ -214,14 +215,14 @@ it("提醒的标准：管理者能看能改、试一下、关掉插件的一种�
 });
 
 it("效果：只有管团队跟踪的人看得到，时间段只有三档；看不到的群只有数", async () => {
-  const post = addPost(app, { spaceId: "team", kind: "change", chatId: "oc_team", chatName: "产研群", day: "2026-12-21", text: "上线了", why: "有变化" });
-  setPost(app, post.id, { state: "sent", decidedBy: "owner", decidedAt: now(), sentAt: now(), messageId: "om_1" });
+  const post = await addPost(app, { spaceId: "team", kind: "change", chatId: "oc_team", chatName: "产研群", day: "2026-12-21", text: "上线了", why: "有变化" });
+  await setPost(app, post.id, { state: "sent", decidedBy: "owner", decidedAt: now(), sentAt: now(), messageId: "om_1" });
   for (const user of ["lin", "outsider"]) expect((await call(user, "GET", "/effects?days=28")).statusCode).toBe(403);
   expect((await call("lead", "GET", "/effects?days=7")).statusCode).toBe(400);
   const seen = (await call("lead", "GET", "/effects?days=28")).json();
   expect(seen).toMatchObject({ few: 5, answerDays: 2, actDays: 5, flows: [], signals: [], tiers: { rows: [], changes: [] } });
   expect(seen.pushes[1]).toEqual({ kind: "change", rows: [{ tags: ["sent", "due"], line: null }] });
   // 群归到这个空间以后，管的人就看得到了。
-  setChatSettings(app, "lark", "oc_team", { spaceId: "team" });
+  await setChatSettings(app, "lark", "oc_team", { spaceId: "team" });
   expect((await call("lead", "GET", "/effects?days=182")).json().pushes[1].rows[0].line).toMatchObject({ title: "产研群", note: "上线了" });
 });

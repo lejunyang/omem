@@ -14,21 +14,21 @@ import { run } from "../../../src/core/db.ts";
 import { addMessage, createThread } from "../../../src/kernel/agent/session/threads.ts";
 import { testApp } from "../../helpers.ts";
 
-const ctxFor = (app: ReturnType<typeof testApp>, extra: Record<string, unknown> = {}) =>
-  toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", ...extra }))!;
+const ctxFor = async (app: Awaited<ReturnType<typeof testApp>>, extra: Record<string, unknown> = {}) =>
+  (await toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", ...extra })))!;
 
 /** Pretend the package's role source changed after the owner customized it. */
-function changeBase(app: ReturnType<typeof testApp>, name: string, edit: (s: string) => string) {
+function changeBase(app: Awaited<ReturnType<typeof testApp>>, name: string, edit: (s: string) => string) {
   const base = join(app.libraryDir, "_roles", ".base", `${name}.md`);
   writeFileSync(base, edit(readFileSync(base, "utf8")));
 }
 
 describe("task routing in view", () => {
-  it("shows the owner's candidates to runs that delegate, only while automatic choice is on", () => {
-    const app = testApp();
+  it("shows the owner's candidates to runs that delegate, only while automatic choice is on", async () => {
+    const app = await testApp();
     app.baseUrl = "http://127.0.0.1:1";
     app.config.agents.routing = { automatic: true, guidance: "评审用不同于编码的模型", candidates: [{ profile: "codex", model: "fast-1", when: "简单判断" }], choose: { conversation: "decision", rules: "decision", tasks: "off" }, pinnedFallback: "unavailable" };
-    const main = prepareRun(app, { actor: { role: "assistant" }, spaceId: "personal", runId: null });
+    const main = await prepareRun(app, { actor: { role: "assistant" }, spaceId: "personal", runId: null });
     expect(main.system).toContain("## 任务选型");
     expect(main.system).toContain("- codex / fast-1：简单判断");
     expect(main.system).toContain("评审用不同于编码的模型");
@@ -38,16 +38,16 @@ describe("task routing in view", () => {
     expect(main.system).toContain("交办前用 list_ai_backends 看各模型现在的占用");
     expect(main.system).not.toMatch(/正在用 \d+\/\d+/);
     // A background role hands nothing on.
-    expect(prepareRun(app, { actor: { role: "ingest" }, spaceId: "personal", runId: null }).system).not.toContain("## 任务选型");
+    expect((await prepareRun(app, { actor: { role: "ingest" }, spaceId: "personal", runId: null })).system).not.toContain("## 任务选型");
     app.config.agents.routing.automatic = false;
-    expect(prepareRun(app, { actor: { role: "assistant" }, spaceId: "personal", runId: null }).system).not.toContain("## 任务选型");
+    expect((await prepareRun(app, { actor: { role: "assistant" }, spaceId: "personal", runId: null })).system).not.toContain("## 任务选型");
     app.db.close();
   });
 });
 
 describe("built-in roles as profiles", () => {
-  it("customizes into the library, runs use the copy, reset goes back to the source", () => {
-    const app = testApp();
+  it("customizes into the library, runs use the copy, reset goes back to the source", async () => {
+    const app = await testApp();
     expect(listRoleStates(app).find((r) => r.name === "reviewer")).toMatchObject({ customized: false, sourceChanged: false });
     customizeRole(app, "reviewer");
     const own = roleOverrideText(app, "reviewer")!;
@@ -63,8 +63,8 @@ describe("built-in roles as profiles", () => {
     app.db.close();
   });
 
-  it("merges source changes into the owner's copy, and returns conflicts instead of writing them", () => {
-    const app = testApp();
+  it("merges source changes into the owner's copy, and returns conflicts instead of writing them", async () => {
+    const app = await testApp();
     customizeRole(app, "reviewer");
     const source = roleSourceText("reviewer");
     // The owner changed the last paragraph; the copy was taken from an older source whose first
@@ -92,8 +92,8 @@ describe("built-in roles as profiles", () => {
     app.db.close();
   });
 
-  it("merges the frontmatter by field, so a copy with a skill and spelled-out tools does not conflict when the source changes its tools", () => {
-    const app = testApp();
+  it("merges the frontmatter by field, so a copy with a skill and spelled-out tools does not conflict when the source changes its tools", async () => {
+    const app = await testApp();
     customizeRole(app, "reviewer");
     const copy = roleOverrideText(app, "reviewer")!;
     const tools = /^tools: \[(.*)\]$/m.exec(copy)![1].split(", ");
@@ -118,13 +118,13 @@ describe("built-in roles as profiles", () => {
   });
 
   it("teaches a built-in role: its own memories reach its runs, skills attach without copying it", async () => {
-    const app = testApp();
-    const main = ctxFor(app);
+    const app = await testApp();
+    const main = await ctxFor(app);
     const r = await callTool(main, "remember", { kind: "preference", content: "评审 TypeScript 改动时先看类型是否被 any 绕过。", agent: "reviewer" });
     expect(r.isError).toBe(false);
     // Runs are only told memories the reviewer kept (or the owner wrote).
-    run(app.db, "update memories set review_verdict = 'keep', reviewed_at = datetime('now')");
-    saveSkill(app, { name: "ts-review", description: "TypeScript 评审清单", body: "1. 看 any。" }, "user");
+    await run(app.db, "update memories set review_verdict = 'keep', reviewed_at = datetime('now')");
+    await saveSkill(app, { name: "ts-review", description: "TypeScript 评审清单", body: "1. 看 any。" }, "user");
     const s = await callTool(main, "save_skill", { name: "ts-review", description: "TypeScript 评审清单", body: "1. 看 any。\n2. 看 as。", agent: "reviewer" });
     expect(s.text).toMatch(/挂到 reviewer/);
     expect(loadRole("reviewer", app).skills).toEqual(["ts-review"]);
@@ -133,24 +133,24 @@ describe("built-in roles as profiles", () => {
     expect(roleState(app, "reviewer")).toMatchObject({ customized: false, overlay: { skills: { add: ["ts-review"], remove: [] } } });
     // A reviewer run is told its own preference and lists its skill first; another role is not.
     app.baseUrl = "http://127.0.0.1:1";
-    const rev = prepareRun(app, { actor: { role: "reviewer" }, spaceId: "personal", runId: null });
+    const rev = await prepareRun(app, { actor: { role: "reviewer" }, spaceId: "personal", runId: null });
     expect(rev.system).toContain("先看类型是否被 any 绕过");
     expect(rev.system).toMatch(/- ts-review：TypeScript 评审清单/);
-    const other = prepareRun(app, { actor: { role: "tutor" }, spaceId: "personal", runId: null });
+    const other = await prepareRun(app, { actor: { role: "tutor" }, spaceId: "personal", runId: null });
     expect(other.system).not.toContain("先看类型是否被 any 绕过");
     // Another role knows the skill by name only.
     expect(other.system).toMatch(/其他技能（用到时 read_skill 读全文）：.*ts-review/);
     expect(other.system).not.toContain("TypeScript 评审清单");
     // Inside a reviewer run, recall sees shared + its own.
-    expect((await callTool(ctxFor(app, { role: "reviewer" }), "recall", {})).text).toMatch(/reviewer 专用/);
-    expect((await callTool(ctxFor(app, { role: "tutor" }), "recall", {})).text).toBe("没有相关记忆。");
+    expect((await callTool(await ctxFor(app, { role: "reviewer" }), "recall", {})).text).toMatch(/reviewer 专用/);
+    expect((await callTool(await ctxFor(app, { role: "tutor" }), "recall", {})).text).toBe("没有相关记忆。");
     // A spec cannot take a role's name.
     expect(() => saveAgentSpec(app, { name: "reviewer", description: "x", prompt: "y" }, "user")).toThrow(/内置角色/);
     app.db.close();
   });
 
-  it("turns a copy made only to attach a skill into an overlay, so the role follows the source again", () => {
-    const app = testApp();
+  it("turns a copy made only to attach a skill into an overlay, so the role follows the source again", async () => {
+    const app = await testApp();
     customizeRole(app, "reviewer");
     const copy = roleOverrideText(app, "reviewer")!;
     // What attaching a skill used to do: the whole role copied with one more frontmatter line.
@@ -168,40 +168,40 @@ describe("built-in roles as profiles", () => {
     app.db.close();
   });
 
-  it("applies or rejects proposed changes; nothing changes before the owner says so", () => {
-    const app = testApp();
+  it("applies or rejects proposed changes; nothing changes before the owner says so", async () => {
+    const app = await testApp();
     saveAgentSpec(app, { name: "code-review", description: "评审代码", prompt: "按约定评审。" }, "user");
-    const p1 = createProposal(app, { target: "code-review", kind: "prompt", title: "先报阻塞问题", reason: "本人两次纠正 msg:m1", content: { prompt: "按约定评审。阻塞问题放在最前面，风格建议放最后。" }, runId: null });
+    const p1 = await createProposal(app, { target: "code-review", kind: "prompt", title: "先报阻塞问题", reason: "本人两次纠正 msg:m1", content: { prompt: "按约定评审。阻塞问题放在最前面，风格建议放最后。" }, runId: null });
     // The same title refines the pending proposal instead of adding another.
-    expect(createProposal(app, { target: "code-review", kind: "prompt", title: "先报阻塞问题", reason: "又一次", content: { prompt: "按约定评审。阻塞问题放最前，风格建议放最后。" }, runId: null })).toBe(p1);
+    expect(await createProposal(app, { target: "code-review", kind: "prompt", title: "先报阻塞问题", reason: "又一次", content: { prompt: "按约定评审。阻塞问题放最前，风格建议放最后。" }, runId: null })).toBe(p1);
     expect(readAgentSpec(app, "code-review").prompt).toBe("按约定评审。");
-    applyProposal(app, p1, "owner");
+    await applyProposal(app, p1, "owner");
     expect(readAgentSpec(app, "code-review").prompt).toBe("按约定评审。阻塞问题放最前，风格建议放最后。");
-    expect(() => applyProposal(app, p1, "owner")).toThrow(/处理过/);
+    await expect(() => applyProposal(app, p1, "owner")).rejects.toThrow(/处理过/);
 
-    const p2 = createProposal(app, { target: "reviewer", kind: "skill", title: "Go 评审清单", reason: "评审 Go 改动反复漏 err 检查", content: { name: "go-review", description: "评审 Go 改动", body: "1. 每个 err 都处理了吗。" }, runId: null });
-    applyProposal(app, p2, "owner");
+    const p2 = await createProposal(app, { target: "reviewer", kind: "skill", title: "Go 评审清单", reason: "评审 Go 改动反复漏 err 检查", content: { name: "go-review", description: "评审 Go 改动", body: "1. 每个 err 都处理了吗。" }, runId: null });
+    await applyProposal(app, p2, "owner");
     expect(findSkill(app, "go-review")?.status).toBe("active");
     expect(loadRole("reviewer", app).skills).toContain("go-review");
 
-    const p3 = createProposal(app, { target: "code-review", kind: "settings", title: "加读会话", reason: "需要读本人原话", content: { add_tools: ["read_conversation"] }, runId: null });
-    rejectProposal(app, p3, "owner");
+    const p3 = await createProposal(app, { target: "code-review", kind: "settings", title: "加读会话", reason: "需要读本人原话", content: { add_tools: ["read_conversation"] }, runId: null });
+    await rejectProposal(app, p3, "owner");
     expect(readAgentSpec(app, "code-review").tools).not.toContain("read_conversation");
-    expect(profileDetail(app, "code-review").proposals.map((p) => p.status).sort()).toEqual(["applied", "rejected"]);
-    expect(() => createProposal(app, { target: "ghost", kind: "prompt", title: "x", reason: "", content: { prompt: "x".repeat(30) }, runId: null })).toThrow(/没有/);
+    expect((await profileDetail(app, "code-review")).proposals.map((p) => p.status).sort()).toEqual(["applied", "rejected"]);
+    await expect(() => createProposal(app, { target: "ghost", kind: "prompt", title: "x", reason: "", content: { prompt: "x".repeat(30) }, runId: null })).rejects.toThrow(/没有/);
     app.db.close();
   });
 
-  it("gives the coach the profile's runs and what the owner said after each", () => {
-    const app = testApp();
+  it("gives the coach the profile's runs and what the owner said after each", async () => {
+    const app = await testApp();
     saveAgentSpec(app, { name: "code-review", description: "评审代码", prompt: "按约定评审。" }, "user");
-    const t = createThread(app, { userId: "owner", spaceId: "personal", channel: "web" });
-    const r = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "code-review：评审改动", input: { spec: "code-review", task: "评审", threadId: t.id } });
+    const t = await createThread(app, { userId: "owner", spaceId: "personal", channel: "web" });
+    const r = await createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "code-review：评审改动", input: { spec: "code-review", task: "评审", threadId: t.id } });
     const done = new Date().toISOString();
-    run(app.db, "update runs set status = 'done', finished_at = ?, output = ? where id = ?", done, JSON.stringify({ answer: "没有问题。" }), r.id);
+    await run(app.db, "update runs set status = 'done', finished_at = ?, output = ? where id = ?", done, JSON.stringify({ answer: "没有问题。" }), r.id);
     // The owner corrects it right after.
-    addMessage(app, t.id, "user", "漏了：错误码没有处理，以后评审先看错误处理。", null, {});
-    const { runs, task } = reviewTask(app, "code-review", new Date(Date.now() - 3600_000).toISOString());
+    await addMessage(app, t.id, "user", "漏了：错误码没有处理，以后评审先看错误处理。", null, {});
+    const { runs, task } = await reviewTask(app, "code-review", new Date(Date.now() - 3600_000).toISOString());
     expect(runs).toBe(1);
     expect(task).toContain(r.id);
     expect(task).toContain("以后评审先看错误处理");

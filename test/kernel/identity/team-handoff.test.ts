@@ -1,3 +1,4 @@
+import { seqFilter } from "../../../src/core/seq.ts";
 import { expect, it, vi } from "vitest";
 import { testApp, testHome } from "../../helpers.ts";
 import { createSpace, getSpace } from "../../../src/core/spaces.ts";
@@ -25,64 +26,64 @@ vi.mock("../../../src/kernel/agent/accounts/quota.ts", async orig => ({
 }));
 
 it("管理员离线时由空间管理者采纳技能，成员自己审批、用自己的账号运行并独自收到结果", async () => {
-  const app = testApp(testHome({ agents: { default: "codex", profiles: [{ id: "codex", transport: "acp", command: process.execPath, args: ["--version"] }] } }));
+  const app = await testApp(await testHome({ agents: { default: "codex", profiles: [{ id: "codex", transport: "acp", command: process.execPath, args: ["--version"] }] } }));
   const backend = vi.spyOn(dispatch, "runBackend").mockResolvedValue({ agent: "fixture", text: "样例核对已结束", stopReason: "end_turn" });
   setSandboxSupportForTests({ ok: true, bwrap: "bwrap" });
   try {
     app.baseUrl = "http://127.0.0.1:1";
     app.config.members.ownerSeesPersonal = false;
-    createUser(app, { id: "editor", name: "提议人", role: "member" });
-    createUser(app, { id: "lead", name: "管理者", role: "member" });
-    createSpace(app, { id: "shop", name: "项目 A" });
-    addMember(app, "shop", "editor", "editor");
-    addMember(app, "shop", "lead", "manager");
+    await createUser(app, { id: "editor", name: "提议人", role: "member" });
+    await createUser(app, { id: "lead", name: "管理者", role: "member" });
+    await createSpace(app, { id: "shop", name: "项目 A" });
+    await addMember(app, "shop", "editor", "editor");
+    await addMember(app, "shop", "lead", "manager");
     const pending = (userId: string) => listAsks(app, { userId, status: "pending" });
 
-    setAssist(app, { defaults: { skills: true } });
+    await setAssist(app, { defaults: { skills: true } });
     savePersonalSkill(app, "editor", { name: "weekly", description: "整理周报", body: "只保留我的工作" }, "user");
-    proposeShare(app, "editor", { to: "shop", source: "weekly", body: "先列进度，再列风险。" }, null);
-    const offer = pending("lead").find(a => a.handler === "skill-share")!;
+    await proposeShare(app, "editor", { to: "shop", source: "weekly", body: "先列进度，再列风险。" }, null);
+    const offer = (await pending("lead")).find(a => a.handler === "skill-share")!;
     expect(offer.answerers).toEqual(["lead"]);
     await answerAsk(app, offer.id, { by: "lead", choice: 0 });
-    expect(spaceSkillNames(getSpace(app, "shop").settings)).toContain("weekly");
+    expect(spaceSkillNames((await getSpace(app, "shop")).settings)).toContain("weekly");
 
     app.config.agents.members.order = [{ profile: "codex", use: "own" }];
-    ensureAccountHome(app, "editor");
-    run(app.db, "insert into kv(key,value) values(?,?)", "agent_account:editor:codex", JSON.stringify({ state: "logged-in" }));
+    await ensureAccountHome(app, "editor");
+    await run(app.db, "insert into kv(key,value) values(?,?)", "agent_account:editor:codex", JSON.stringify({ state: "logged-in" }));
     saveAgentSpec(app, { name: "check-x", description: "核对", prompt: "核对", status: "active", space: "shop" }, "user");
     app.config.approvals.tools = ["run_agent"];
     app.config.approvals.waitSeconds = 0;
-    const parent = createRun(app, {
+    const parent = await createRun(app, {
       kind: "agent", spaceId: "shop", title: "规则运行", userId: "owner",
       input: { rule: { id: "rule_x", name: "核对", runAs: ["editor"], runAsFor: "member" }, spec: "assistant", task: "核对" },
     });
     const ctx: ToolContext = { app, actor: "agent", userId: "owner", runId: parent.id, spaceId: "shop", spaces: ["shop", "personal"], tools: null };
     const children = () => all<{ id: string }>(app.db, "select id from runs where parent_id=?", parent.id);
-    setActing(app, parent.id, "editor", true);
+    await setActing(app, parent.id, "editor", true);
     try {
       const held = await callTool(ctx, "run_agent", { name: "check-x", task: "查一下进度" });
       expect(held.isError, held.text).toBe(false);
-      const mine = pending("editor").find(a => a.runId === parent.id)!;
+      const mine = (await pending("editor")).find(a => a.runId === parent.id)!;
       expect(mine.answerers).toEqual(["editor"]);
       for (const by of ["owner", "lead"]) {
-        expect(pending(by).some(a => a.id === mine.id)).toBe(false);
+        expect((await pending(by)).some(a => a.id === mine.id)).toBe(false);
         await expect(answerAsk(app, mine.id, { by, approved: true })).rejects.toMatchObject({ status: 403 });
       }
-      expect(children()).toHaveLength(0);
+      expect(await children()).toHaveLength(0);
       await answerAsk(app, mine.id, { by: "editor", approved: true });
     } finally { endActing(parent.id); }
 
     // 原规则已经退出代办，子任务仍归成员。
-    const jobs = children();
+    const jobs = await children();
     expect(jobs).toHaveLength(1);
-    const child = getRun(app, jobs[0].id);
+    const child = await getRun(app, jobs[0].id);
     expect(child.input.assistantScope).toMatchObject({ userId: "editor", readScope: ["shop"] });
     await __testHandlers.get("agent")!({ app, run: child, signal: new AbortController().signal, event() {}, output() {} });
     expect(backend).toHaveBeenCalledTimes(1);
-    expect(getRun(app, child.id).ai?.account?.holder).toBe("editor");
-    expect(runSubjects(app, child.id)).toEqual({ beneficiaryId: "editor", identityId: "editor", payerId: "editor" });
-    const received = (id: string) => listNotifications(app, id, 30).some(n => n.body.includes("样例核对已结束"));
-    expect(["owner", "lead", "editor"].filter(received)).toEqual(["editor"]);
+    expect((await getRun(app, child.id)).ai?.account?.holder).toBe("editor");
+    expect(await runSubjects(app, child.id)).toEqual({ beneficiaryId: "editor", identityId: "editor", payerId: "editor" });
+    const received = async (id: string) => (await listNotifications(app, id, 30)).some(n => n.body.includes("样例核对已结束"));
+    expect(await seqFilter(["owner", "lead", "editor"], received)).toEqual(["editor"]);
   } finally {
     backend.mockRestore();
     setSandboxSupportForTests(undefined);

@@ -37,7 +37,7 @@ function showRecord(d: RecordRow) {
 export function registerDecisionRecordRoutes(server: FastifyInstance, app: App) {
   server.get("/api/ai/decision/records", async req => {
     const f = q(filters, req.query);
-    const viewer = runAudience(app, who(req));
+    const viewer = await runAudience(app, who(req));
     const rows = iterate<RecordRow>(app.db, `with filters as (select ? task, ? scene, ? model, ? run_id, ? label, ? until_at)
       select d.id,d.at,d.task,d.scene,d.question,d."by",d.tier,d.shadow,d.adopted,
       d.probabilities,d.choice,d.taken,d.threshold,d.label,d.label_why,d.ref,d.group_id,r.id run_id
@@ -56,8 +56,8 @@ export function registerDecisionRecordRoutes(server: FastifyInstance, app: App) 
     // 权限裁剪后再分页。多读一条可见记录即可确定还有下一页。
     const records = [];
     let skip = f.offset;
-    for (const d of rows) {
-      if (viewer && (!d.run_id || !canAccessRun(app, viewer.userId, d.run_id, "runs.view", viewer))) continue;
+    for await (const d of rows) {
+      if (viewer && (!d.run_id || !await canAccessRun(app, viewer.userId, d.run_id, "runs.view", viewer))) continue;
       const record = showRecord(d);
       if (f.scene && f.scene !== record.scene && f.scene !== record.questionId) continue;
       if (skip-- > 0) continue;
@@ -67,10 +67,10 @@ export function registerDecisionRecordRoutes(server: FastifyInstance, app: App) 
     return { records, hasMore: false };
   });
   server.get<{ Params: { id: string } }>("/api/ai/decision/records/:id", async req => {
-    const viewer = runAudience(app, who(req));
-    const d = one<RecordRow & { material: string }>(app.db,
+    const viewer = await runAudience(app, who(req));
+    const d = await one<RecordRow & { material: string }>(app.db,
       "select d.*,r.id run_id from decisions d left join runs r on r.id=d.ref where d.id=?", req.params.id);
-    if (!d || viewer && (!d.run_id || !canAccessRun(app, viewer.userId, d.run_id, "runs.view", viewer)))
+    if (!d || viewer && (!d.run_id || !await canAccessRun(app, viewer.userId, d.run_id, "runs.view", viewer)))
       throw new HttpError(404, "判断记录不存在");
     return { ...showRecord(d), material: JSON.parse(d.material) };
   });

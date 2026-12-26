@@ -76,18 +76,18 @@ describe("插件回调收件箱", () => {
       expect(responses.map(response => response.statusCode).sort()).toEqual([200, 200, 202]);
       const { id } = responses[0].json();
       expect(responses.map(response => response.json().id)).toEqual([id, id, id]);
-      expect(delivery(id)).toMatchObject({ body: JSON.stringify(payload) });
+      expect(await delivery(id)).toMatchObject({ body: JSON.stringify(payload) });
       await vi.waitFor(() => expect(replies).toHaveLength(1));
       expect(replies[0]).toEqual({ method: "POST", query: { source: "demo" }, headers: { "content-type": "application/json", "x-event-id": "delivery-1", "x-signature": "sig" }, body: JSON.stringify(payload),
         event: { format: "webhook", data: payload, trust: "untrusted" }, deliveryId: id, deliveryKey: "delivery-1" });
-      expect(JSON.stringify(all(app.db, "select * from plugin_hook_deliveries"))).not.toMatch(new RegExp(`${auth.secret}|session=never-save|x-drop`));
+      expect(JSON.stringify(await all(app.db, "select * from plugin_hook_deliveries"))).not.toMatch(new RegExp(`${auth.secret}|session=never-save|x-drop`));
       expect((await history(instance)).json()).toEqual(expect.arrayContaining([
         expect.objectContaining({ status: "running", id, duplicates: 2 }),
         expect.objectContaining({ status: "duplicate", duplicateOf: id, deliveryKey: "delivery-1", durationMs: 0 }),
       ]));
       expect((await send(instance, auth.path, {}, { "x-event-id": "other-id" })).statusCode).toBe(429);
       gate.resolve();
-      await vi.waitFor(() => expect(delivery(id)).toMatchObject({ status: "done", body: null, attempts: 1 }));
+      await vi.waitFor(async () => expect(await delivery(id)).toMatchObject({ status: "done", body: null, attempts: 1 }));
       const output = (await history(instance)).json().find((entry: { id: string }) => entry.id === id);
       expect(output).toMatchObject({ status: "done", receivedAt: expect.any(Number), durationMs: expect.any(Number), error: null });
       expect(JSON.stringify(output)).not.toContain(JSON.stringify(payload));
@@ -108,26 +108,26 @@ describe("插件回调收件箱", () => {
         ids.push(response.json().id);
       }
       await vi.waitFor(() => expect(handled).toHaveLength(HOOK_CONCURRENCY));
-      expect(delivery(ids[HOOK_CONCURRENCY])?.status).toBe("pending");
+      expect((await delivery(ids[HOOK_CONCURRENCY]))?.status).toBe("pending");
       const closing = instance.close();
       await new Promise(resolve => setImmediate(resolve));
       const interrupted = ids[HOOK_CONCURRENCY + 1];
-      run(app.db, "update plugin_hook_deliveries set status='running',attempts=1,due_at=null where id=?", interrupted);
-      run(app.db, `insert into plugin_hook_deliveries(id,plugin,name,key,key_until,received_at,status,format,body,envelope)
+      await run(app.db, "update plugin_hook_deliveries set status='running',attempts=1,due_at=null where id=?", interrupted);
+      await run(app.db, `insert into plugin_hook_deliveries(id,plugin,name,key,key_until,received_at,status,format,body,envelope)
         values('unaccepted','hookprobe','inbox','unaccepted',?,?,'admitting','webhook','{}','{}')`, Date.now() + 60_000, Date.now());
       gate.resolve();
       await closing;
       servers.splice(servers.indexOf(instance), 1);
       const home = app.home;
       app.db.close();
-      app = testApp(home);
+      app = await testApp(home);
       const reopened = await server();
       const retry = await send(reopened, auth.path, { index: HOOK_CONCURRENCY }, { "idempotency-key": `demo-${HOOK_CONCURRENCY}` });
       expect(retry.json()).toEqual({ ok: true, id: ids[HOOK_CONCURRENCY], duplicate: true });
       await vi.waitFor(() => expect(handled).toHaveLength(HOOK_CONCURRENCY + 2));
       expect(handled.toSorted()).toEqual(ids.toSorted());
-      await vi.waitFor(() => expect(delivery(interrupted)).toMatchObject({ status: "done", attempts: 1 }));
-      expect(delivery("unaccepted")).toMatchObject({ status: "failed", attempts: 0, body: null });
+      await vi.waitFor(async () => expect(await delivery(interrupted)).toMatchObject({ status: "done", attempts: 1 }));
+      expect(await delivery("unaccepted")).toMatchObject({ status: "failed", attempts: 0, body: null });
     } finally { gate.resolve(); }
   });
 
@@ -140,19 +140,19 @@ describe("插件回调收件箱", () => {
     const { id } = (await send(instance, auth.path, payload)).json();
     for (const [index, delay] of HOOK_RETRY_MS.entries()) {
       const attempt = index + 1;
-      await vi.waitFor(() => expect(delivery(id)).toMatchObject({ status: "pending", attempts: attempt }));
-      expect(delivery(id)!.due_at! - Date.now()).toBeGreaterThan(delay - 2_000);
-      run(app.db, "update plugin_hook_deliveries set due_at=0 where id=?", id);
+      await vi.waitFor(async () => expect(await delivery(id)).toMatchObject({ status: "pending", attempts: attempt }));
+      expect((await delivery(id))!.due_at! - Date.now()).toBeGreaterThan(delay - 2_000);
+      await run(app.db, "update plugin_hook_deliveries set due_at=0 where id=?", id);
       expect((await send(instance, auth.path, payload)).json()).toMatchObject({ id, duplicate: true });
     }
-    await vi.waitFor(() => expect(delivery(id)).toMatchObject({ status: "failed", attempts: 3, body: null }));
+    await vi.waitFor(async () => expect(await delivery(id)).toMatchObject({ status: "failed", attempts: 3, body: null }));
     expect(handle).toHaveBeenCalledTimes(3);
     expect((await history(instance)).json()).toEqual(expect.arrayContaining([
       expect.objectContaining({ id, status: "failed", deliveryKey: "42", attempts: 3, error: expect.stringContaining("示例处理失败") }),
     ]));
-    const window = one<{ ttl: number }>(app.db, "select key_until-received_at as ttl from plugin_hook_deliveries where id=?", id);
+    const window = await one<{ ttl: number }>(app.db, "select key_until-received_at as ttl from plugin_hook_deliveries where id=?", id);
     expect(window?.ttl).toBe(3_600_000);
-    run(app.db, "update plugin_hook_deliveries set key_until=0 where id=?", id);
+    await run(app.db, "update plugin_hook_deliveries set key_until=0 where id=?", id);
     const next = (await send(instance, auth.path, payload)).json();
     expect(next).toMatchObject({ duplicate: false });
     expect(next.id).not.toBe(id);
@@ -207,7 +207,7 @@ describe("插件回调收件箱", () => {
 
   it.each(["inprocess", "isolated"] as const)("示例事件平台自定受理、重投、冲突和拒绝格式（%s）", async mode => {
     if (mode === "isolated") {
-      untrustPlugin(app, "hookprobe");
+      await untrustPlugin(app, "hookprobe");
       await trustPlugin(app, "hookprobe", mode);
     }
     const instance = await server();
@@ -221,7 +221,7 @@ describe("插件回调收件箱", () => {
     expect(accepted.json()).toEqual({ execution_id: "demo-1", accepted: true, duplicate: false });
     const deliveries = await history(instance, "events");
     const [{ id }] = deliveries.json();
-    await vi.waitFor(() => expect(delivery(id)).toMatchObject({ status: "done", attempts: 1, body: null }));
+    await vi.waitFor(async () => expect(await delivery(id)).toMatchObject({ status: "done", attempts: 1, body: null }));
     const duplicate = await receive();
     expect(duplicate.statusCode).toBe(202);
     expect(duplicate.json()).toEqual({ execution_id: "demo-1", accepted: true, duplicate: true });
@@ -247,13 +247,13 @@ describe("插件回调收件箱", () => {
       { status: "duplicate", attempts: 0, duplicateOf: id },
       { status: "done", attempts: 1, id },
     ]);
-    expect(pluginStore(app, "hookprobe", "owner", "personal").get("events", "last")).toEqual(payload);
+    expect(await pluginStore(app, "hookprobe", "owner", "personal").get("events", "last")).toEqual(payload);
   });
 
   it("自定应答在提交后拿到判定状态；默认冲突返回 409，哈希比较原始正文", async () => {
-    const accept = vi.fn<NonNullable<PluginHook["accept"]>>((_req, state) => {
+    const accept = vi.fn<NonNullable<PluginHook["accept"]>>(async (_req, state) => {
       expect(app.db.isTransaction).toBe(false);
-      expect(delivery(state.deliveryId)).toBeDefined();
+      expect(await delivery(state.deliveryId)).toBeDefined();
       return state.conflict ? { status: 422, body: "不同的正文" } : { status: 202, body: state };
     });
     const handle = vi.fn();
@@ -269,7 +269,7 @@ describe("插件回调收件箱", () => {
     const conflict = await send(instance, auth.path, { demo: false }, headers);
     expect([conflict.statusCode, conflict.body]).toEqual([422, "不同的正文"]);
     expect(accept).toHaveBeenLastCalledWith(expect.objectContaining({ deliveryId, deliveryKey: "same" }), { deliveryId, conflict: true, duplicate: false });
-    await vi.waitFor(() => expect(delivery(deliveryId)?.status).toBe("done"));
+    await vi.waitFor(async () => expect((await delivery(deliveryId))?.status).toBe("done"));
     expect(handle).toHaveBeenCalledTimes(1);
     const fallback = await secret(instance, "default-ack");
     expect((await send(instance, fallback.path, { demo: true }, headers)).statusCode).toBe(202);
@@ -285,13 +285,13 @@ describe("插件回调收件箱", () => {
     probe({ ack: "first", accept, handle, unavailableBody });
     const instance = await server();
     const auth = await secret(instance, "inbox");
-    const insert = failWrites(app.db, "plugin_hook_deliveries", "insert", "示例写入失败");
+    const insert = await failWrites(app.db, "plugin_hook_deliveries", "insert", "示例写入失败");
     const failed = await send(instance, auth.path);
     expect(failed.statusCode).toBe(503);
     expect(failed.json()).toEqual(unavailableBody);
     expect(accept).not.toHaveBeenCalled();
-    dropFailure(app.db, "plugin_hook_deliveries", insert);
-    failWrites(app.db, "plugin_hook_deliveries", "update", "示例提交失败", "new.status='pending'");
+    await dropFailure(app.db, "plugin_hook_deliveries", insert);
+    await failWrites(app.db, "plugin_hook_deliveries", "update", "示例提交失败", "new.status='pending'");
     const notQueued = await send(instance, auth.path);
     expect(notQueued.statusCode).toBe(503);
     expect(notQueued.json()).toEqual(unavailableBody);
@@ -327,23 +327,23 @@ describe("插件回调收件箱", () => {
   it("收件箱不丢未完成的投递，清理过期历史且限制条数", async () => {
     probe({ ack: "first", handle: () => ({}) });
     const at = Date.now();
-    run(app.db, `insert into plugin_hook_deliveries(id,plugin,name,received_at,status,format)
+    await run(app.db, `insert into plugin_hook_deliveries(id,plugin,name,received_at,status,format)
       values('old','hookprobe','inbox',?,'done','webhook')`, at - HOOK_HISTORY_MS - 1000);
     const instance = await server();
-    expect(delivery("old")).toBeUndefined();
+    expect(await delivery("old")).toBeUndefined();
     const auth = await secret(instance, "inbox");
-    run(app.db, `with recursive numbers(num) as (select 1 union all select num+1 from numbers where num<?)
+    await run(app.db, `with recursive numbers(num) as (select 1 union all select num+1 from numbers where num<?)
       insert into plugin_hook_deliveries(id,plugin,name,received_at,status,format,body,envelope,due_at)
       select 'pending-'||num,'hookprobe','inbox',?,'pending','webhook','{}','{}',? from numbers`, HOOK_PENDING_MAX, at, at + 60_000);
     expect((await send(instance, auth.path)).statusCode).toBe(503);
-    expect(delivery("pending-1")?.status).toBe("pending");
-    run(app.db, "delete from plugin_hook_deliveries where status='pending'");
-    run(app.db, `with recursive numbers(num) as (select 1 union all select num+1 from numbers where num<?)
+    expect((await delivery("pending-1"))?.status).toBe("pending");
+    await run(app.db, "delete from plugin_hook_deliveries where status='pending'");
+    await run(app.db, `with recursive numbers(num) as (select 1 union all select num+1 from numbers where num<?)
       insert into plugin_hook_deliveries(id,plugin,name,received_at,status,format)
       select 'recent-'||num,'hookprobe','inbox',cast(? as bigint)+num,'done','webhook' from numbers`, HOOK_HISTORY_MAX, at - HOOK_HISTORY_MAX - 1000);
     expect((await send(instance, auth.path)).statusCode).toBe(202);
-    expect(delivery("recent-1")).toBeUndefined();
-    expect(one<{ count: number }>(app.db, "select count(*) as count from plugin_hook_deliveries")?.count).toBe(HOOK_HISTORY_MAX);
+    expect(await delivery("recent-1")).toBeUndefined();
+    expect((await one<{ count: number }>(app.db, "select count(*) as count from plugin_hook_deliveries"))?.count).toBe(HOOK_HISTORY_MAX);
   });
 });
 
@@ -380,7 +380,7 @@ const PROBE = `export default function register(api) {
 }`;
 
 beforeEach(async () => {
-  app = testApp();
+  app = await testApp();
   const dir = join(app.home, "plugins", "hookprobe");
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "plugin.yaml"), "id: hookprobe\nname: 示例回调\n");
@@ -399,11 +399,11 @@ afterEach(async () => {
 });
 
 describe("插件回调", () => {
-  it("注册校验名字；插件详情列出回调和有没有地址；SDK 类型可以声明回调", () => {
+  it("注册校验名字；插件详情列出回调和有没有地址；SDK 类型可以声明回调", async () => {
     expect(pluginHook("hookprobe", "change")).toBeTruthy();
     expect(() => registerHook("hookprobe", { name: "change", handle: () => ({}) })).toThrow("重复");
     expect(() => registerHook("hookprobe", { name: "Bad Name", handle: () => ({}) })).toThrow("不合法");
-    expect(describePlugin(getPlugin("hookprobe")).hooks.find(hook => hook.name === "change")).toEqual({ name: "change", label: "合并请求有变化", path: "/api/hooks/hookprobe/change/", headerPath: "/api/hooks/hookprobe/change", url: null, secret: null, secretHeader: "authorization", ack: null, rateLimit: { perMinute: 60 }, lastDelivery: null, lastRefused: expect.toSatisfy((v: unknown) => v === null || typeof v === "object") });
+    expect((await describePlugin(getPlugin("hookprobe"))).hooks.find(hook => hook.name === "change")).toEqual({ name: "change", label: "合并请求有变化", path: "/api/hooks/hookprobe/change/", headerPath: "/api/hooks/hookprobe/change", url: null, secret: null, secretHeader: "authorization", ack: null, rateLimit: { perMinute: 60 }, lastDelivery: null, lastRefused: expect.toSatisfy((v: unknown) => v === null || typeof v === "object") });
     const sdk: SdkHook = { name: "mr", handle: () => ({ refresh: [{ kind: "change", key: "1" }] }) };
     expect(sdk.name).toBe("mr");
     expect(ROUTE_RULES["POST /api/hooks/:plugin/:name/:secret"]).toBe("public");
@@ -420,29 +420,29 @@ describe("插件回调", () => {
     expect(listed.find(p => p.id === "hookprobe")!.hooks.find(h => h.name === "change")).toMatchObject({ url: "https://omem.example.test/api/hooks/hookprobe/change", lastDelivery: null });
     const insert = (id: string, at: number, status: string, error: string | null) => run(app.db,
       "insert into plugin_hook_deliveries(id,plugin,name,received_at,status,format,error) values(?,?,?,?,?,?,?)", id, "hookprobe", "change", at, status, "webhook", error);
-    insert("d1", 1_000, "done", null);
-    insert("d2", 2_000, "failed", "签名不对");
-    insert("d3", 3_000, "duplicate", null);
-    expect(describePlugin(getPlugin("hookprobe")).hooks.find(h => h.name === "change")!.lastDelivery).toEqual({ at: 2_000, status: "failed", error: "签名不对" });
+    await insert("d1", 1_000, "done", null);
+    await insert("d2", 2_000, "failed", "签名不对");
+    await insert("d3", 3_000, "duplicate", null);
+    expect((await describePlugin(getPlugin("hookprobe"))).hooks.find(h => h.name === "change")!.lastDelivery).toEqual({ at: 2_000, status: "failed", error: "签名不对" });
   });
 
   it("回调叫醒重读：修订变了记 updated，规则按 objectChanges 命中；不认识的对象跳过；写审计", async () => {
-    const r = saveRule(app, { name: "有更新", description: "合并请求有更新告诉我", enabled: true, trigger: { event: "object", objectKind: kind, objectChanges: ["updated"] }, judge: "code", actions: [{ type: "notify" }] }, "user", "owner");
-    const i = item(); set("1", { revision: "c1" }); await attachObject(app, i.id, url(), "owner");
+    const r = await saveRule(app, { name: "有更新", description: "合并请求有更新告诉我", enabled: true, trigger: { event: "object", objectKind: kind, objectChanges: ["updated"] }, judge: "code", actions: [{ type: "notify" }] }, "user", "owner");
+    const i = await item(); await set("1", { revision: "c1" }); await attachObject(app, i.id, url(), "owner");
     const s = await server(), { path } = await secret(s);
-    set("1", { revision: "c2", note: "新提交 1 个" });
+    await set("1", { revision: "c2", note: "新提交 1 个" });
     const res = await s.inject({ method: "POST", url: `${path}?event=push`, headers: { "content-type": "application/json", "x-platform": "demo" }, payload: JSON.stringify({ key: "1", sig: "ok", emit: true }) });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ ok: true, refreshed: 1, skipped: 1, emitted: 1 });
-    expect(pluginStore(app, "hookprobe", "owner", "personal").get("hooks", "last")).toEqual({ query: { event: "push" }, size: JSON.stringify({ key: "1", sig: "ok", emit: true }).length, user: "owner" });
-    expect(all<{ type: string }>(app.db, "select type from flow_signals order by id").map((x) => x.type)).toEqual([`object.${kind}.updated`, "plugin.hookprobe.pushed"]);
-    expect(listFirings(app, r.id)).toHaveLength(1);
-    expect(auditLog(app).find((a) => a.action === "plugin.hook")).toMatchObject({ actor: "hook", target: "hookprobe/change", detail: { ok: true, refreshed: 1, skipped: 1, emitted: 1 } });
+    expect(await pluginStore(app, "hookprobe", "owner", "personal").get("hooks", "last")).toEqual({ query: { event: "push" }, size: JSON.stringify({ key: "1", sig: "ok", emit: true }).length, user: "owner" });
+    expect((await all<{ type: string }>(app.db, "select type from flow_signals order by id")).map((x) => x.type)).toEqual([`object.${kind}.updated`, "plugin.hookprobe.pushed"]);
+    expect(await listFirings(app, r.id)).toHaveLength(1);
+    expect((await auditLog(app)).find((a) => a.action === "plugin.hook")).toMatchObject({ actor: "hook", target: "hookprobe/change", detail: { ok: true, refreshed: 1, skipped: 1, emitted: 1 } });
     // A body the plugin refuses: 400, audited, nothing read.
     const bad = await s.inject({ method: "POST", url: path, headers: { "content-type": "text/plain" }, payload: "{\"key\":\"1\",\"sig\":\"no\"}" });
     expect(bad.statusCode).toBe(400);
     expect(bad.json().error).toContain("签名不对");
-    expect(auditLog(app).filter((a) => a.action === "plugin.hook").map((a) => a.detail.ok)).toEqual([false, true]);
+    expect((await auditLog(app)).filter((a) => a.action === "plugin.hook").map((a) => a.detail.ok)).toEqual([false, true]);
   });
 
   it("错的密钥、插件或名字一样 401；撤销后失效；重新生成后旧的失效；只有主人能管理密钥", async () => {
@@ -456,13 +456,13 @@ describe("插件回调", () => {
     const refused = (await s.inject({ method: "GET", url: "/api/plugins/hookprobe/hooks/change/refused" })).json() as { lastRefused: { status: number; count: number; at: number } | null };
     expect(refused.lastRefused).toMatchObject({ status: 401, count: expect.any(Number), at: expect.any(Number) });
     expect((await s.inject({ method: "GET", url: "/api/plugins/hookprobe/hooks/other/refused" })).json()).toEqual({ lastRefused: null });
-    expect(one<{ value: string }>(app.db, "select value from kv where key='plugin-hook:hookprobe/change'")!.value).not.toContain(first);
-    expect(describePlugin(getPlugin("hookprobe")).hooks[0].secret).toMatchObject({ createdAt: expect.any(String), usedAt: expect.any(String) });
+    expect((await one<{ value: string }>(app.db, "select value from kv where key='plugin-hook:hookprobe/change'"))!.value).not.toContain(first);
+    expect((await describePlugin(getPlugin("hookprobe"))).hooks[0].secret).toMatchObject({ createdAt: expect.any(String), usedAt: expect.any(String) });
     const { path: second } = await secret(s);
     expect((await call(path)).statusCode).toBe(401);
     expect((await call(second)).statusCode).toBe(200);
-    createUser(app, { id: "member", name: "成员甲" });
-    const headers = { authorization: `Bearer ${createApiToken(app, "member", "test")}` };
+    await createUser(app, { id: "member", name: "成员甲" });
+    const headers = { authorization: `Bearer ${await createApiToken(app, "member", "test")}` };
     expect((await s.inject({ method: "POST", url: "/api/plugins/hookprobe/hooks/change/secret", headers })).statusCode).toBe(403);
     expect((await s.inject({ method: "GET", url: "/api/plugins/hookprobe/hooks/change/deliveries", headers })).statusCode).toBe(403);
     expect((await s.inject({ method: "GET", url: "/api/plugins/hookprobe/hooks/change/deliveries", remoteAddress: "192.0.2.7" })).statusCode).toBe(401);
@@ -483,20 +483,20 @@ describe("插件回调", () => {
   });
 
   it("隔离运行的插件也能声明回调，撤销信任后回调没有了", async () => {
-    untrustPlugin(app, "hookprobe"); await trustPlugin(app, "hookprobe", "isolated");
-    const i = item(); set("1", { revision: "c1" }); await attachObject(app, i.id, url(), "owner");
+    await untrustPlugin(app, "hookprobe"); await trustPlugin(app, "hookprobe", "isolated");
+    const i = await item(); await set("1", { revision: "c1" }); await attachObject(app, i.id, url(), "owner");
     const s = await server(), { path } = await secret(s);
-    set("1", { revision: "c2" });
+    await set("1", { revision: "c2" });
     const res = await s.inject({ method: "POST", url: path, headers: { "content-type": "application/json", "x-platform": "demo" }, payload: JSON.stringify({ key: "1", sig: "ok" }) });
     expect(res.json()).toMatchObject({ ok: true, refreshed: 1 });
-    expect(one<{ type: string }>(app.db, "select type from flow_signals")?.type).toBe(`object.${kind}.updated`);
-    untrustPlugin(app, "hookprobe");
+    expect((await one<{ type: string }>(app.db, "select type from flow_signals"))?.type).toBe(`object.${kind}.updated`);
+    await untrustPlugin(app, "hookprobe");
     expect(pluginHook("hookprobe", "change")).toBeUndefined();
     expect((await s.inject({ method: "POST", url: path, payload: "{}" })).statusCode).toBe(401);
   });
 
   it("隔离运行保留先应答、协议和头白名单声明", async () => {
-    untrustPlugin(app, "hookprobe");
+    await untrustPlugin(app, "hookprobe");
     writeFileSync(join(app.home, "plugins", "hookprobe", "server.mjs"), PROBE.replace('name: "change", label:', 'name: "change", ack: "first", format: "webhook", headers: ["x-platform"], label:'));
     await trustPlugin(app, "hookprobe", "isolated");
     expect(pluginHook("hookprobe", "change")).toMatchObject({ ack: "first", format: "webhook", headers: ["x-platform"] });
@@ -506,7 +506,7 @@ describe("插件回调", () => {
       authorization: `Bearer ${auth.secret}`, "x-platform": "demo",
     });
     expect(response.statusCode).toBe(202);
-    await vi.waitFor(() => expect(delivery(response.json().id)?.status).toBe("done"));
-    expect(one<{ type: string }>(app.db, "select type from flow_signals")?.type).toBe("plugin.hookprobe.pushed");
+    await vi.waitFor(async () => expect((await delivery(response.json().id))?.status).toBe("done"));
+    expect((await one<{ type: string }>(app.db, "select type from flow_signals"))?.type).toBe("plugin.hookprobe.pushed");
   });
 });

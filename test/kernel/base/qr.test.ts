@@ -335,11 +335,11 @@ describe("qrPng and qrSvg", () => {
 });
 
 describe("make_qr", () => {
-  const ctx = (app: ReturnType<typeof testApp>, runId: string | null, userId = "owner") => ({ app, runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" as const, userId });
+  const ctx = (app: Awaited<ReturnType<typeof testApp>>, runId: string | null, userId = "owner") => ({ app, runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" as const, userId });
 
   it("keeps the PNG on the run and says how to send and show it", async () => {
-    const app = testApp();
-    const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "发链接" });
+    const app = await testApp();
+    const r = await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "发链接" });
     const out = await callTool(ctx(app, r.id), "make_qr", { text: "https://shop.example.test/refund/detail?id=42", caption: "退款详情页" });
     expect(out.isError).toBe(false);
     const [art] = await listArtifacts(app, r.id);
@@ -350,15 +350,15 @@ describe("make_qr", () => {
     expect(out.text).toContain(`![退款详情页](${art.url})`);
     expect(out.text).not.toContain("很密");
     const [token, ...rest] = art.url.replace("/api/artifacts/", "").split("/");
-    const file = artifactFile(app, token, rest.join("/"))!.file;
+    const file = (await artifactFile(app, token, rest.join("/")))!.file;
     const png = readFileSync(file);
     expect([...png.subarray(1, 4)]).toEqual([0x50, 0x4e, 0x47]);
     expect(png.readUInt32BE(16)).toBeGreaterThanOrEqual(340);
   });
 
   it("warns on long text, refuses what does not fit, and needs a run", async () => {
-    const app = testApp();
-    const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "长链接" });
+    const app = await testApp();
+    const r = await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "长链接" });
     const long = await callTool(ctx(app, r.id), "make_qr", { text: `https://shop.example.test/?q=${"汉".repeat(400)}` });
     expect(long.isError).toBe(false);
     expect(long.text).toContain("内容较长，二维码很密");
@@ -383,17 +383,17 @@ describe("make_qr", () => {
     // A member's run keeps make_qr and loses generate_image.
     const { trimTools } = await import("../../../src/kernel/identity/tools.ts");
     const { createUser } = await import("../../../src/core/users.ts");
-    const app = testApp();
-    createUser(app, { id: "lin", name: "小林", role: "observer" });
+    const app = await testApp();
+    await createUser(app, { id: "lin", name: "小林", role: "observer" });
     const names = new Set(["make_qr", "generate_image"]);
-    trimTools(app, "lin", names);
+    await trimTools(app, "lin", names);
     expect([...names]).toEqual(["make_qr"]);
   });
 
   it("lets lark_send_file and show take this run's artifact address, and nobody else's", async () => {
-    const app = testApp();
-    const mine = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "我的" });
-    const other = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "别人的" });
+    const app = await testApp();
+    const mine = await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "我的" });
+    const other = await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "别人的" });
     await callTool(ctx(app, other.id), "make_qr", { text: "https://shop.example.test/other" });
     const [theirs] = await listArtifacts(app, other.id);
     const { runSendFile } = await import("../../../src/agents/tools.ts");

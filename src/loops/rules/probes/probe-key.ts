@@ -8,6 +8,6 @@ import { one } from "../../../core/db.ts";
  */
 export const PROBE_KEY = "rule-probe:";
 
-export function probeExists(app: App, name: string) {
-  return !!one(app.db, "select 1 from kv where key = ?", PROBE_KEY + name);
+export async function probeExists(app: App, name: string) {
+  return !!await one(app.db, "select 1 from kv where key = ?", PROBE_KEY + name);
 }
