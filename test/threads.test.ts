@@ -1,9 +1,10 @@
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { deliverToThread, receive, registerThreadSender } from "../src/kernel/agent/session/inbox.ts";
 import { getRun, runEvents, waitForRun } from "../src/kernel/agent/run/runs.ts";
+import { live } from "../src/kernel/agent/session/live.ts";
 import { releaseAll, releaseThreadSession } from "../src/kernel/agent/session/sessions.ts";
 import { saveAgentSpec, saveSkill, skillIndex } from "../src/kernel/agent/prompt/specs.ts";
 import { chatSettings, createThread, getThread, resolveThread, setChatSettings, threadMessages, updateThread } from "../src/kernel/agent/session/threads.ts";
@@ -25,7 +26,7 @@ describe("threads: continuity, merging, lanes, commands", async () => {
   writeFileSync(
     join(home, "config.json"),
     JSON.stringify({
-      agents: { default: "fake", profiles: [{ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_DELAY: "300", FAKE_PROMPT_LOG: prompts } }] },
+      agents: { default: "fake", profiles: [{ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_DELAY: "300", FAKE_FRONT_GATE: home, FAKE_PROMPT_LOG: prompts } }] },
       sessions: { mergeMs: 400, liveMinutes: 5, maxLive: 2, maxTurns: 40, idleHours: 12 },
     }),
   );
@@ -111,6 +112,41 @@ describe("threads: continuity, merging, lanes, commands", async () => {
     expect(fourth).toMatchObject({ cold: true, resumed: false, summary: "在讨论第一、二、三句" });
     expect(fourth.session).not.toBe(first.session);
   }, 60000);
+
+  it("续聊时已排队的空闲回收不打断新一轮", async () => {
+    const send = (text: string) => receive(app, { userId: "owner", conversationId: "c_idle", text });
+    const a = await send("核对退款");
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    const { first, expire } = await answer(a.runId).then(first => {
+      const timer = live.get(a.thread.id)!.timer;
+      return { first, expire: timers.mock.calls.find((_, i) => timers.mock.results[i].value === timer)![0] };
+    }).finally(() => timers.mockRestore());
+    const b = await send("再核对渠道 @hold idle");
+    try {
+      await vi.waitFor(() => expect(existsSync(join(home, "idle.ready"))).toBe(true), { timeout: 5000 });
+      // 上一轮的定时器已经触发，等到本轮进行中才轮到它执行。
+      expire();
+    } finally { writeFileSync(join(home, "idle.go"), ""); }
+    expect(await answer(b.runId)).toMatchObject({ session: first.session, turn: 2 });
+    expect(live.get(a.thread.id)?.timer).toBeDefined();
+  }, 30_000);
+
+  it("停止后马上续聊，旧轮迟到的回复不混入新答案", async () => {
+    const send = (text: string) => receive(app, { userId: "owner", conversationId: "c_cancelled", text });
+    const first = await answer((await send("核对账单")).runId);
+    const old = await send("继续核对旧账单 @hold stopped");
+    await vi.waitFor(() => expect(existsSync(join(home, "stopped.ready"))).toBe(true), { timeout: 5000 });
+    await send("/stop");
+    expect((await waitForRun(app, old.runId!)).status).toBe("cancelled");
+    const next = await send("只看新账单 @hold fresh");
+    try {
+      await vi.waitFor(() => expect(existsSync(join(home, "fresh.ready"))).toBe(true), { timeout: 5000 });
+    } finally {
+      writeFileSync(join(home, "stopped.go"), "");
+      writeFileSync(join(home, "fresh.go"), "");
+    }
+    expect(await answer(next.runId)).toMatchObject({ session: first.session, resumed: true, msgs: ["只看新账单 @hold fresh"] });
+  }, 30_000);
 
   it("关联会话的可见范围变化时，在线和可恢复的助手都重建上下文", async () => {
     const userId = (await createUser(app, { id: "link-member", name: "用户 A" })).id;
