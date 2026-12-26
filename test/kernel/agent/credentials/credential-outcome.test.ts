@@ -4,11 +4,12 @@ import { delimiter, join } from "node:path";
 import type { CredentialDef } from "../../../../packages/plugin-sdk/credential.ts";
 import { expect, it, vi } from "vitest";
 import { commandGateDir, gatePaths, withGatePath } from "../../../../src/kernel/agent/commands/command-gate.ts";
+import { reportCommandTrouble } from "../../../../src/kernel/agent/commands/command-trouble.ts";
 import { checkCredential, credentialHold, inviteCredential, registerCredential } from "../../../../src/kernel/agent/credentials/credentials.ts";
 import { requireCredential } from "../../../../src/kernel/agent/credentials/credential-registry.ts";
 import { applyHostAllowed, classifyFailure, commandResource, commandWords, credentialOutcome, executedCommands, troubleLogin } from "../../../../src/kernel/agent/credentials/credential-outcome.ts";
 import { credentialWaits } from "../../../../src/kernel/agent/credentials/credential-wait.ts";
-import { whoCan } from "../../../../src/kernel/agent/credentials/credential-access.ts";
+import { knownAccess, whoCan } from "../../../../src/kernel/agent/credentials/credential-access.ts";
 import { issueToolToken, revokeToolToken } from "../../../../src/agents/tools.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { COMMAND_OUTPUT_LIMIT } from "../../../../src/core/util.ts";
@@ -312,6 +313,72 @@ it("未声明资源的成员查询返回新式拒绝时展示原因，不用另�
   } finally { drop(); app.db.close(); rmSync(app.home,{recursive:true,force:true}); }
 });
 
+
+it("同一命令按结果到达顺序处理，慢插件不能把早先的失败变成最新执行或覆盖较新的权限", async () => {
+  const app = await testApp();
+  app.config.credentials.lending = "off";
+  const runId = (await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "示例", input: {} })).id;
+  const ctx = { app, actor: "agent" as const, userId: "owner", runId, commandHomeUser: "owner", spaceId: "personal", spaces: null, tools: null };
+  const args = (project: string) => ["show", "--project", project];
+  const access = (project: string) => knownAccess(app, kind, "project:" + project, "owner");
+  const submit = (project: string, code: number) => credentialOutcome(app, "owner", runId, { command: name, args: args(project), code,
+    output: code === 7 ? "Error: Access denied" : code ? "request rejected" : '{"ok":true}' });
+  const report = (project: string) => reportCommandTrouble(ctx, { command: name, args: args(project), kind: "denied", why: "无权查看" });
+  let pause: (() => Promise<void>) | undefined;
+  const duringHook = async <T>(start: () => Promise<T>, meanwhile: () => Promise<unknown>) => {
+    let release!: () => void;
+    const entered = new Promise<void>(ready => {
+      pause = () => new Promise<void>(resume => { pause = undefined; release = resume; ready(); });
+    });
+    const first = start();
+    await Promise.race([entered, first.then(() => { throw new Error("尚未进入插件就结束了"); })]);
+    try { await meanwhile(); } finally { release(); }
+    return first;
+  };
+  const holdFirst = (project: string, code: number, meanwhile: () => Promise<unknown>) => duringHook(() => submit(project, code), meanwhile);
+  const drop = await registerCredential("fixture", { id: "login", name: "示例", login: async () => ({ user: "sample" }),
+    precheck: async () => ({ allowed: true, verifiedRead: true as const }),
+    provides: { commands: [{ ...command,
+      describe: async ({ argv }) => {
+        if (argv.at(-1) === "review") await pause?.();
+        return argv.at(-1) === "dynamic" ? { op: "sample.show", dynamic: true, effect: "read" as const, resource: "project:dynamic" } : null;
+      },
+      outcome: async call => {
+        await pause?.();
+        return call.reported || call.code === 9 ? { reason: "denied" as const } : call.code === 0 ? { reason: "ok" as const } : null;
+      },
+    }] } }, () => ({}), app);
+  try {
+    for (const [project, code] of [["dynamic", 7], ["unknown", 4], ["refusal", 9]] as const) {
+      const old = await holdFirst(project, code, () => submit(project, 0));
+      expect.soft(old.notice ?? "").not.toContain("execution_id=");
+      expect.soft(old.executionId).toBeUndefined();
+      expect.soft(old.reason).not.toBe("denied");
+      expect.soft(executedCommands(runId, name, args(project))[0]?.code).toBe(0);
+      await expect.soft(report(project)).rejects.toThrow("成功");
+      expect.soft((await access(project))?.allowed).toBe(project === "dynamic" ? undefined : 1);
+    }
+    // The report was accepted and the plugin gave its verdict. A fresh result arrives during the final description.
+    await submit("review", 4);
+    const last = executedCommands(runId, name, args("review"))[0]!;
+    last.reported = true;
+    const reviewed = await duringHook(() => credentialOutcome(app, "owner", runId, last, true, false,
+      { reason: "denied", reportOf: last.executionId, applyUrl: null }, last.at), () => submit("review", 0));
+    expect(reviewed.reason).toBe("failed");
+    expect(reviewed).not.toHaveProperty("reportOf");
+    expect((await access("review"))?.allowed).toBe(1);
+    await holdFirst("reversed", 0, () => submit("reversed", 9));
+    expect.soft((await access("reversed"))?.allowed).toBe(0);
+    const independent = await holdFirst("first", 9, () => submit("other", 0));
+    expect(independent.reason).toBe("denied");
+    expect((await access("first"))?.allowed).toBe(0);
+    expect((await access("other"))?.allowed).toBe(1);
+    const evicted = await holdFirst("old", 4, async () => { for (let i = 0; i < 8; i++) await submit("other-" + i, 0); });
+    expect.soft(evicted.notice ?? "").not.toContain("execution_id=");
+    expect.soft(executedCommands(runId, name, args("old"))).toEqual([]);
+    expect(executedCommands(runId)).toHaveLength(8);
+  } finally { drop(); app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
+});
 
 it("未识别的错误 envelope 不算成功，仍保留上报和学习入口", async () => {
   const app = await testApp();

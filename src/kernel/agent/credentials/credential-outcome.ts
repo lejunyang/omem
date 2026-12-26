@@ -268,6 +268,8 @@ export function writeLoanKey(runId: string, member: string, kind: string, comman
 
 /** Why a credential command failed, as the plugin (its outcome hook or declared outcomes) or the agent's report (report_command_trouble) say. */
 export type CommandTrouble = { reason: "denied" | "expired" | "unauthenticated"; applyUrl: string | null; resource?: string; credential?: string;
+  /** Host-only identity of the original execution while the plugin reviews the report. */
+  reportOf?: string;
   dynamicDenial?: ExecutedCommand["dynamicDenial"];
   /** Only the agent read it that way; the plugin had no opinion. */
   unconfirmed?: true };
@@ -320,10 +322,24 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
   if (req.expectedMethod && entry?.method !== req.expectedMethod) return { reason: "failed" };
   if (!entry) return {};
   const { method, command } = entry;
-  // A failed internal retry is audited separately. The agent sees the requester's
-  // original error, so it keeps its place in the history, even across parallel calls.
-  const record = (reason?: OutcomeReason) => req.retryOf && reason ? undefined : rememberExecuted(runId, { holder: user, command: req.command, args: req.args, cwd: req.cwd ?? "",
-    code: req.code, output: req.output, plugin: method.kind, sandbox: false, reason, remind, onBehalf });
+  // Reserve the original result's place in the bounded history before any plugin can yield.
+  // It cannot be reported or retried until classified. A late verdict never re-inserts an evicted result.
+  const execution = { holder: user, command: req.command, args: req.args, cwd: req.cwd ?? "",
+    code: req.code, output: req.output, plugin: method.kind, sandbox: false, remind, onBehalf };
+  const pending = verdict || req.retryOf ? undefined : rememberExecuted(runId, { ...execution, reason: "failed", loginBlocked: true });
+  const seen = { plugin: method.kind, program: baseName(req.command), argsHash: pending?.key ?? digest(req.args), holder: user, runId };
+  const current = () => {
+    const latest = executedCommands(runId, req.command).find(e => e.key === seen.argsHash);
+    return !!latest && latest.executionId === (pending?.executionId ?? req.retryOf ?? verdict?.reportOf) && !(req.retryOf && latest.reported);
+  };
+  const superseded = { reason: "failed" as const, notice: "执行结果已变化或已过期，请以最新结果为准。" };
+  const record = (reason?: OutcomeReason) => {
+    // Only a successful internal retry replaces the requester's original error.
+    if (!pending) return req.retryOf && !reason ? rememberExecuted(runId, execution) : undefined;
+    pending.reason = reason;
+    delete pending.loginBlocked;
+    return pending;
+  };
   const memberFallback = user !== OWNER && app.config.credentials.ownerFallback;
   const canAskOwner = remind && memberFallback;
   const member = command.describe ? await runBeneficiary(app, runId) : user;
@@ -334,14 +350,15 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
   // The plugin's code first; without an answer from it, the declared JSON fields.
   const hook = verdict ? null : await pluginOutcome(app, entry, { holder: user, runId, command: req.command, args: req.args, cwd: req.cwd, code: req.code, output: req.output }, undefined, described);
   if (method.signal.aborted) return { reason: "failed" };
-  const seen = { plugin: method.kind, program: baseName(req.command), argsHash: digest(req.args), holder: user, runId };
-  if (hook && hook.reason !== "ok" && hook.reason !== "failed") await pluginRecognized(app, seen.plugin, seen.program, req.output);
   const frame = !verdict && (!hook || hook.reason === "denied" && !hook.applyUrl) ? resultFrame(req.output, req.code) : undefined;
   const declared = !hook && !verdict && (req.code !== 0 || settled(req.output)) ? declaredFailure(command, req.output, frame) : undefined;
   const common = !verdict && (!hook || hook.reason === "denied" && !hook.applyUrl) ? executionError(req, frame) : undefined;
   // The exit status may come from the last program in a pipe. A genuine error envelope is
   // not success; conversely, a value in a successful row may not invalidate a login.
   const declaredResult = declared && (req.code !== 0 || declared.reason === "denied" || common) ? declared : undefined;
+  const succeeded = !verdict && (hook ? hook.reason === "ok" : req.code === 0 && !declaredResult && !common);
+  if (!current()) return succeeded && pending ? {} : superseded;
+  if (hook && hook.reason !== "ok" && hook.reason !== "failed") await pluginRecognized(app, seen.plugin, seen.program, req.output);
   if (!verdict && !hook && !declaredResult && (common?.limited || (req.code !== 0 && !common?.definitive && commandRateLimited(req.output)))) {
     const recorded = record("failed");
     if (recorded) recorded.loginBlocked = true;
@@ -365,13 +382,9 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
   // a matching, previously confirmed login example can ask the credential to check itself.
   const learned = described?.dynamic || verdict || hook || declaredResult || (common?.definitive && !common.authentication) ? null :
     await learnedTrouble(app, { ...seen, code: req.code, output: req.output }, common?.authentication ? ["expired", "unauthenticated"] : undefined);
-  const succeeded = !verdict && (hook ? hook.reason === "ok" : req.code === 0 && !declaredResult && !common);
   if (method.signal.aborted) return { reason: "failed" };
+  if (!current()) return succeeded && pending ? {} : superseded;
   const resource = (verdict ?? hook)?.resource ?? callResource(command, req.args, described);
-  if (req.retryOf) {
-    const latest = executedCommands(runId, req.command, req.args)[0];
-    if (latest?.executionId !== req.retryOf || latest.reported) return { reason: "failed" };
-  }
   if (succeeded) {
     record();
     if (resource && !described?.dynamic && !declared && (hook || (frame ? !ambiguousStatus(req.output, frame) : !discardedFailure(command, req.output))))
@@ -401,6 +414,7 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
     recorded.failedEnvelope = req.code === 0 && !!common && !recorded.loginBlocked;
   }
   if (!verdict) await commandFailedElsewhere(app, seen, req.output);
+  if (!current()) return superseded;
   if (result.reason === "failed") {
     if (diagnosticDenial) {
       const url = user === await runBeneficiary(app, runId) ? result.applyUrl : null;
@@ -409,6 +423,7 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
       if (recorded && sharedReadRetry) recorded.sharedReadRetry = true;
       await recordIncident(app, { area: "command", code: "access", severity: "warn", runId, message,
         fingerprint: `access:${method.kind}:${command.name}:${diagnosticDenial}`, detail: { command: command.name, blocked: diagnosticDenial } });
+      if (!current()) return superseded;
       return { reason: "failed", applyUrl: url, ...(sharedReadRetry && { executionId: recorded?.executionId }),
         notice: message + (recorded?.dynamicDenial ? failureHint(runId, recorded) : "") + (url ? `可以前往 ${new URL(url).host} 申请：${url}` : "") };
     }
@@ -428,7 +443,7 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
   }
   let notice: string | undefined;
   const login = troubleLogin(method, result);
-  const { credential: _, unconfirmed, dynamicDenial: _review, ...shown } = result as CommandTrouble & typeof result;
+  const { credential: _, unconfirmed, dynamicDenial: _review, reportOf: _original, ...shown } = result as CommandTrouble & typeof result;
   if (result.reason === "expired" || result.reason === "unauthenticated") {
     const method = login;
     // A conversation is stuck on it: omem starts the login now (the card carries the official link)
@@ -442,6 +457,7 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
       return stop("插件指定的独立登录没有登记。本次命令失败，没有改动其他账号，也不自动重跑。");
     if (await alreadyResumed(app, user, method.kind, runId, requester))
       return stop(`${method.name}恢复后，命令仍报未认证。这项请求已停止自动续跑；请核对命令实际使用的登录环境。`);
+    if (!current()) return superseded;
     let waits = false, renews = false;
     const status = await expireCommandCredential(app, user, method, async (renewable) => {
       renews = renewable;
@@ -463,12 +479,15 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
     }
   }
   if (result.reason === "denied") {
-    for (const scope of new Set([resource, described?.dynamic ? described.resource : undefined]))
+    for (const scope of new Set([resource, described?.dynamic ? described.resource : undefined])) {
+      if (!current()) return superseded;
       if (scope) await recordAccess(app, method.kind, scope, user, false, runId, result.applyUrl ?? undefined);
+    }
   }
   if (result.reason === "denied" && canAskOwner) {
     const description = described;
     const { read } = await credentialReadOnly(app, entry, call, description, false);
+    if (!current()) return superseded;
     if (!read && !description && gitRemoteRead(command.name, req.args)) {
       notice = "远端仓库拒绝了读取。请核对仓库地址和读取权限。";
     } else if (!read && description?.lendable !== false) {
@@ -478,6 +497,7 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
       notice = (notice ? notice + " " : "") + `${effect}可以先让${await userName(app, user)}自己申请权限；要请${await nameForOthers(app, OWNER)}用他的${method.name}执行这一次，就原样再运行同一条命令，omem 会发卡片请他批准（只对这一次有效）。`;
     }
   }
+  if (!current()) return superseded;
   const said = [learned?.notice, notice].filter(Boolean).join(" ");
   const out = { ...shown, ...(login !== method && { login }) };
   return said ? { ...out, notice: said } : out;
