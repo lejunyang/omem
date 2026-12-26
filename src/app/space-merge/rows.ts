@@ -7,7 +7,7 @@ import { mergeSources } from "../../context/sources/links/duplicates.ts";
 export type Pair = { from: string; into: string; dir: string };
 type Source = { id: string; uri: string; origin_key: string | null; deleted_at: string | null };
 
-async function sourceConflicts(app: App, { from, into }: Pair) {
+export async function sourceConflicts(app: App, { from, into }: Pair) {
   const rows = (space: string) => all<Source>(app.db, "select id,uri,origin_key,deleted_at from sources where space_id = ? order by id", space);
   const target = await rows(into);
   const uris = new Map(target.map(s => [s.uri, s]));
