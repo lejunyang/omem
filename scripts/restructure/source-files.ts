@@ -57,6 +57,7 @@ export const sourceFiles: Record<string, [string, string][]> = {
     ...group("search", "context/search/asks", "ask-vectors.ts", "asks-backfill.ts"),
     ...group("search", "context/search/browser",
       "browser-context-query.ts", "browser-context-worker.ts", "browser-context.ts", "browser-url.ts"),
+    ...group("search", "context/search/sql", "text-read.ts"),
     ...group("search", "context/search/postgres",
       "postgres-bm25-schema.ts", "postgres-bm25-text-index.ts", "postgres-pg-textsearch-index.ts",
       "postgres-pg-textsearch-schema.ts", "postgres-text-index.ts", "postgres-text-ranking.ts",
