@@ -1,13 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { run, tx } from "../../../src/core/db.ts";
+import * as db from "../../../src/core/db.ts";
+import { all, one, run, tx } from "../../../src/core/db.ts";
 import { MemoryIndex, pruneVectorLog, vectorIndex, type GraphOptions } from "../../../src/context/search/vectors/vectors.ts";
 import { buildGraph } from "../../../src/context/search/vectors/vector-graph-build.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { testApp } from "../../helpers.ts";
-import { postgresPlan, queryPlan, sqlitePlan } from "../../db-backends.ts";
+import { mysqlPlan, postgresPlan, queryPlan, sqlitePlan } from "../../db-backends.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 
 const vec = (i: number) => {
@@ -27,14 +28,18 @@ const blob = (v: Float32Array) => new Uint8Array(v.buffer.slice(0));
 async function fill(app: Awaited<ReturnType<typeof testApp>>, spaceId: string, n: number, make = vec) {
   const src = (await upsertSource(app, { spaceId, kind: "note", uri: `v-${spaceId}`, title: "向量", text: "x" })).id;
   await run(app.db, "delete from chunks where source_id = ?", src);
-  await run(app.db, "begin");
-  const ins = app.db.prepare("insert into chunks(source_id, space_id, ord, kind, line_start, line_end, text, embedding) values(?,?,?,?,?,?,?,?)");
-  for (let i = 0; i < n; i++) ins.run(src, spaceId, i, "window", 1, 1, `c${i}`, blob(make(i)));
-  await run(app.db, "commit");
+  await tx(app.db, async () => {
+    for (let start = 0; start < n; start += 100) {
+      const batch = Array.from({ length: Math.min(n - start, 100) }, (_, offset) => start + offset);
+      await run(app.db, "insert into chunks(source_id, space_id, ord, kind, line_start, line_end, text, embedding) values " +
+        batch.map(() => "(?,?,?,'window',1,1,?,?)").join(","), ...batch.flatMap(i => [src, spaceId, i, `c${i}`, blob(make(i))]));
+    }
+  });
   return src;
 }
 
-const ids = (app: Awaited<ReturnType<typeof testApp>>, space: string) => (app.db.prepare("select id from chunks where space_id = ? order by id").all(space) as { id: number }[]).map((r) => r.id);
+const ids = async (app: Awaited<ReturnType<typeof testApp>>, space: string) =>
+  (await all<{ id: number }>(app.db, "select id from chunks where space_id = ? order by id", space)).map((r) => r.id);
 
 /** What a fresh index, reading everything from the database, returns. */
 async function fresh(app: Awaited<ReturnType<typeof testApp>>, q: Float32Array, spaces: string[], limit = 10) {
@@ -51,7 +56,9 @@ describe("vector index loading", () => {
     try {
       await fill(app, "personal", 100);
       const empty = Array.from({ length: 30 }, (_, i) => `empty-${i}`);
-      for (const id of empty) await createSpace(app, { id, name: id, kind: "topic" });
+      const at = new Date().toISOString();
+      await run(app.db, "insert into spaces(id,name,kind,description,root_path,settings,created_at,updated_at) values " +
+        empty.map(() => "(?,?,'topic','',null,'{}',?,?)").join(","), ...empty.flatMap(id => [id, id, at, at]));
       for (const sql of [
         "select count(*) from chunks where space_id = ? and embedding is not null",
         "select id, embedding from chunks where space_id = ? and embedding is not null and id > 0 order by id limit 4000",
@@ -64,18 +71,18 @@ describe("vector index loading", () => {
       setImmediate(pulse);
       await idx.prepare(app, empty);
       expect(ticks).toBeGreaterThan(1);
-      const prepare = app.db.prepare.bind(app.db);
-      let loads = 0;
-      app.db.prepare = (sql) => { if (/from chunks/.test(sql)) loads++; return prepare(sql); };
-      await idx.prepare(app, empty);
-      expect(loads).toBe(0);
-      app.db.prepare = prepare;
+      const counts = vi.spyOn(db, "one"), pages = vi.spyOn(db, "all");
+      try {
+        await idx.prepare(app, empty);
+        const loads = [...counts.mock.calls, ...pages.mock.calls].filter(([, sql]) => /from chunks/.test(sql)).length;
+        expect(loads).toBe(0);
+      } finally { counts.mockRestore(); pages.mockRestore(); }
       // The first vector of an empty, loaded space arrives through the log.
       const src = await fill(app, empty[0], 1, () => vec(3));
       expect(src).toBeTruthy();
       await idx.prepare(app, [empty[0]]);
       const hit = (await idx.search(app, vec(3), [empty[0]], 1))[0];
-      expect(hit.chunkId).toBe(ids(app, empty[0])[0]);
+      expect(hit.chunkId).toBe((await ids(app, empty[0]))[0]);
       expect(hit.score).toBeCloseTo(1);
     } finally { idx.clear(); app.db.close(); }
   });
@@ -104,15 +111,15 @@ describe("vector index loading", () => {
     try {
       await createSpace(app, { id: "project-a", name: "项目 A", kind: "topic" });
       await fill(app, "personal", 3);
-      const [a, b, c] = ids(app, "personal");
-      const log = () => app.db.prepare("select space_id s, chunk_id id from vector_log order by seq").all() as { s: string; id: number }[];
-      expect(log().map((r) => r.id)).toEqual([a, b, c]);
+      const [a, b, c] = await ids(app, "personal");
+      const log = () => all<{ s: string; id: number }>(app.db, "select space_id s, chunk_id id from vector_log order by seq");
+      expect((await log()).map((r) => r.id)).toEqual([a, b, c]);
       await run(app.db, "delete from vector_log");
       await run(app.db, "update chunks set embedding = ? where id = ?", blob(vec(5)), a);
       await run(app.db, "update chunks set space_id = 'project-a' where id = ?", b);
       await run(app.db, "delete from chunks where id = ?", c);
       await run(app.db, "update chunks set text = 'y' where id = ?", a); // not a vector change
-      expect(log()).toEqual([{ s: "personal", id: a }, { s: "personal", id: b }, { s: "project-a", id: b }, { s: "personal", id: c }]);
+      expect(await log()).toEqual([{ s: "personal", id: a }, { s: "personal", id: b }, { s: "project-a", id: b }, { s: "personal", id: c }]);
     } finally { app.db.close(); }
   });
 
@@ -125,14 +132,14 @@ describe("vector index loading", () => {
       await fill(app, "project-a", 200, (i) => spread(i + 1000));
       await idx.prepare(app, ["personal", "project-a"]);
       expect(idx.counters.fullLoads).toBe(2);
-      const p = ids(app, "personal");
+      const p = await ids(app, "personal");
       // Changed vector, moved chunk, deleted chunk, a new chunk, a chunk that lost its vector.
       await run(app.db, "update chunks set embedding = ? where id = ?", blob(spread(9001)), p[10]);
       await run(app.db, "update chunks set space_id = 'project-a' where id = ?", p[20]);
       await run(app.db, "delete from chunks where id = ?", p[30]);
       await run(app.db, "update chunks set embedding = null where id = ?", p[40]);
       const src = await upsertSource(app, { spaceId: "personal", kind: "note", uri: "extra", title: "补充", text: "补充材料" });
-      const extra = (app.db.prepare("select id from chunks where source_id = ?").get(src.id) as { id: number }).id;
+      const extra = (await one<{ id: number }>(app.db, "select id from chunks where source_id = ?", src.id))!.id;
       await run(app.db, "update chunks set embedding = ? where id = ?", blob(spread(9002)), extra);
       await idx.prepare(app, ["personal", "project-a"]);
       expect(idx.counters.fullLoads).toBe(2);
@@ -150,7 +157,7 @@ describe("vector index loading", () => {
     const idx = new MemoryIndex();
     try {
       await fill(app, "personal", 9500);
-      const rows = ids(app, "personal");
+      const rows = await ids(app, "personal");
       const changed = [rows[1], rows.at(-1)!];
       for (const id of changed) await run(app.db, "update chunks set embedding = null where id = ?", id);
       const loading = idx.prepare(app, ["personal"]);
@@ -174,7 +181,7 @@ describe("vector index loading", () => {
       expect(first.counters.snapshotWrites).toBe(1);
       expect(readdirSync(dir)).toHaveLength(1);
       // Changes after the snapshot: the next process replays them.
-      const p = ids(app, "personal");
+      const p = await ids(app, "personal");
       await run(app.db, "update chunks set embedding = ? where id = ?", blob(spread(5000)), p[0]);
       await run(app.db, "delete from chunks where id = ?", p[1]);
       const second = new MemoryIndex({ snapshotDir: dir, snapshotMin: 1000 });
@@ -268,9 +275,9 @@ describe("vectors stored packed", () => {
     await createSpace(app, { id: "floats", name: "浮点" });
     await fill(app, "floats", 300, spread);
     await fill(app, "mixed", 300, spread);
-    const mixed = ids(app, "mixed");
+    const mixed = await ids(app, "mixed");
     for (let i = 0; i < mixed.length; i += 2) await run(app.db, "update chunks set embedding = ? where id = ?", pack(spread(i)), mixed[i]);
-    const floats = ids(app, "floats");
+    const floats = await ids(app, "floats");
     const rank = (hits: { chunkId: number; score: number }[], all: number[]) => hits.map((h) => [all.indexOf(h.chunkId), Number(h.score.toFixed(6))]);
     expect(rank(await fresh(app, spread(7), ["mixed"]), mixed)).toEqual(rank(await fresh(app, spread(7), ["floats"]), floats));
   });
@@ -291,7 +298,7 @@ describe("vectors stored packed", () => {
       const bytes = () => (app.db.prepare("select sum(length(embedding)) n from chunks").get() as { n: number }).n;
       const was = bytes();
       await tx(app.db, async () => {
-        for (const [i, id] of ids(app, "personal").entries()) await run(app.db, "update chunks set embedding = ? where id = ?", pack(spread(i)), id);
+        for (const [i, id] of (await ids(app, "personal")).entries()) await run(app.db, "update chunks set embedding = ? where id = ?", pack(spread(i)), id);
       });
 
       const rows = app.db.prepare("select embedding from chunks where embedding is not null").all() as { embedding: Uint8Array }[];
@@ -307,7 +314,7 @@ describe("vectors stored packed", () => {
       expect(again.counters).toMatchObject({ snapshotReads: 1, fullLoads: 0 });
       expect(await again.search(app, spread(3), ["personal"], 10)).toEqual(before);
       // A real change to a packed row is still logged.
-      const first = ids(app, "personal")[0];
+      const first = (await ids(app, "personal"))[0];
       await run(app.db, "update chunks set embedding = null where id = ?", first);
       expect((app.db.prepare("select count(*) n from vector_log").get() as { n: number }).n).toBe(logged + 1);
     } finally {
@@ -321,9 +328,18 @@ describe("vectors stored packed", () => {
     await fill(app, "personal", 300, spread);
     await createSpace(app, { id: "wt-review", name: "评审用的工作区" });
     await fill(app, "wt-review", 5, spread);
-    await run(app.db, "update chunks set embedding = null where space_id = 'wt-review' or id in (select id from chunks where space_id = 'personal' order by id limit 3)");
-    const plan = await sqlitePlan(app.db, "select id, space_id, title, path, text from chunks indexed by chunks_unembedded where embedding is null and space_id not like 'wt-%' limit ?", 32);
+    await tx(app.db, async () => {
+      const rows = await all<{ id: number }>(app.db, "select id from chunks where space_id = 'personal' order by id limit 3");
+      await run(app.db, "update chunks set embedding = null where space_id = 'wt-review' or id in (?,?,?)", ...rows.map(row => row.id));
+    });
+    const sql = "select id, space_id, title, path, text from chunks indexed by chunks_unembedded where embedding is null and space_id not like 'wt-%' limit ?";
+    const plan = await sqlitePlan(app.db, sql, 32);
     if (plan) expect(plan.join(" ")).toMatch(/USING INDEX chunks_unembedded/);
+    else if (db.dbBackend(app.db) === "mysql") {
+      const mysql = (await mysqlPlan(app.db, sql, [32]))!;
+      expect(mysql[0].key).toBe("chunks_unembedded");
+      expect(mysql[0].type).not.toBe("ALL");
+    }
     else {
       // `not like` cannot be an index condition: the partial index (embedding is null) is walked, the table is not.
       const pg = (await postgresPlan(app.db, "select id, space_id, title, path, text from chunks where embedding is null and space_id not like 'wt-%' limit ?", [32], ["chunks_unembedded"]))!;
@@ -335,7 +351,7 @@ describe("vectors stored packed", () => {
       expect(await embedPending(app)).toBe(3);
       expect(await embedPending(app)).toBe(0);
       // A review's worktree index stays without vectors.
-      expect((app.db.prepare("select count(*) n from chunks where embedding is null").get() as { n: number }).n).toBe(5);
+      expect((await one<{ n: number }>(app.db, "select count(*) n from chunks where embedding is null"))!.n).toBe(5);
     } finally {
       setEmbedderForTests(null);
     }
@@ -378,7 +394,7 @@ describe("graph spaces", () => {
       for (const q of [spread(3), spread(400), spread(799), spread(2050)]) expect(await idx.search(app, q, both, 10)).toEqual(await fresh(app, q, both));
 
       // Changes after the build: masked in the graph, current rows beside it.
-      const p = ids(app, "personal");
+      const p = await ids(app, "personal");
       await run(app.db, "update chunks set embedding = ? where id = ?", blob(spread(9001)), p[10]);
       await run(app.db, "update chunks set space_id = 'project-a' where id = ?", p[20]);
       await run(app.db, "delete from chunks where id = ?", p[30]);
@@ -427,7 +443,7 @@ describe("graph spaces", () => {
       other.clear();
 
       // Rows that differ from the database without the log saying so (a replaced database).
-      const p = ids(app, "personal");
+      const p = await ids(app, "personal");
       for (const id of p) await run(app.db, "update chunks set embedding = ? where id = ?", blob(spread(id + 7777)), id);
       await run(app.db, "delete from vector_log");
       const replaced = new MemoryIndex({ snapshotDir: dir, graph: inProcess(app, dir) });
