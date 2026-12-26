@@ -140,6 +140,7 @@ async function valuesAndPlans(driver: MysqlDriver, db: Db, sqlite: Db) {
   await expect(one(db, "select cast(9007199254740992 as integer) as n")).rejects.toMatchObject({ category: "range" });
   expect(await one(db, "select json_extract(?1,'$.a') as a,json_extract(?1,'$.b') as b,json_array(1,2) as c", '{"a":true,"b":[2,3]}'))
     .toEqual({ a: 1, b: "[2,3]", c: "[1,2]" });
+  expect(await one(db, "select json(?) j", '{"n": 1, "a": "x, y"}')).toEqual({ j: '{"n":1,"a":"x, y"}' });
   const twice = "with ids as (select value from json_each(?)) select value from ids union all select value from ids";
   expect(await all(db, twice, '["a"]')).toEqual([{ value: "a" }, { value: "a" }]);
   const { schema } = await runtime.inspectSchema(sqlite);

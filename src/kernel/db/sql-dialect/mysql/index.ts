@@ -85,12 +85,14 @@ export function mysqlTranslation(sql: string, known: Map<string,TableShape>): Tr
   const refs = (i: number) => src(p[i],p[i-1]?.text==="." ? p[i-2] : undefined);
   const type = (i: number) => refs(i)[0]?.table?.columnTypes?.[identifier(p[i]).toLowerCase()];
   const namesAt = new Map<Part,string>();
-  let depth = 0;
+  const parents: string[] = [], nested = new Set<Part>();
   // 写入语句里的查询直接进表，要的是取出来的值；只有返回给调用方的行才留着 JSON 类型，读回时再还原。
   let writes: boolean | undefined;
   for (let i=0;i<p.length;i++) {
-    if (p[i].text==="(") depth++;
-    if (p[i].text===")") depth--;
+    if (p[i].text==="(") parents.push(w(i-1));
+    if (p[i].text===")") parents.pop();
+    const depth=parents.length;
+    if (w(i).startsWith("json") && parents.at(-1)?.startsWith("json_")) nested.add(p[i]);
     if (depth===0 && /^(select|insert|update|delete|replace)$/.test(w(i))) writes ??= w(i)!=="select";
     if (depth===0 && (w(i)==="returning" || w(i)==="select" && !writes)) {
       let j=i+1;
@@ -106,6 +108,7 @@ export function mysqlTranslation(sql: string, known: Map<string,TableShape>): Tr
           col.pop(); if (word(col.at(-1))==="as") col.pop();
         }
         if (col[1]?.text==="(" && closing(col,1)===col.length-1) namesAt.set(col[0],identifier(alias));
+        if (col.at(-2)?.text==="->>" && atomStart(col,col.length-3)===0) namesAt.set(col.at(-2)!,identifier(alias));
         if (col[0]?.text==="(" && word(col[1])==="select" && word(col[2])==="json_extract"
           && ["as","from"].includes(word(col[closing(col,3)+1]))) namesAt.set(col[2],identifier(alias));
         const field=identifier(col.at(-1)).toLowerCase();
@@ -171,7 +174,7 @@ export function mysqlTranslation(sql: string, known: Map<string,TableShape>): Tr
       const start=atomStart(p,i-1); let raw=`${native.json_extract}(${render(p.slice(start,i))},${p[i+1].text})`;
       const path=decode(p[i+1]);
       if (path && !path.startsWith("$")) raw=raw.replace(p[i+1].text,lit("$."+path));
-      const alias=p[i+2]?.kind==="quoted" ? identifier(p[i+2]) : undefined;
+      const alias=namesAt.get(p[i]);
       if (alias) { plan.json.push(alias); replace(start,i+1,`cast(${raw} as char)`); }
       else json.set(replace(start,i+1,scalar(raw)),{raw});
       i=start; continue;
@@ -216,9 +219,9 @@ export function mysqlTranslation(sql: string, known: Map<string,TableShape>): Tr
       replace(i,stop,fn==="total"?`coalesce(sum(${filtered})+0e0,0e0)`:`${fn}(${filtered})`); continue;
     }
     if (alias && /^(json|json_object|json_array|json_set|json_insert|json_patch|json_remove|json_group_array|json_group_object)$/.test(fn)) plan.compact.push(alias);
-    if (fn==="json" && (alias || w(i-2)==="instr")) {
+    if (fn==="json" && !nested.has(p[i])) {
       // json() 作为文本用时保留原有键序。作为另一层 JSON 函数的参数时仍传 JSON 值。
-      replace(i,end,compactJsonText(`if(${native.json_type}(${x}) is null,null,${x})`));
+      replace(i,end,compactJsonText(`if(${native.json_type}(${x}) is null,null,cast(${x} as char))`));
       continue;
     }
     if (alias && (fn==="coalesce" || fn==="ifnull") && a.length===2 && args[0].length===1 && args[1][0].kind==="number") {
@@ -229,12 +232,15 @@ export function mysqlTranslation(sql: string, known: Map<string,TableShape>): Tr
         continue;
       }
     }
-    if (fn==="json_array") {
+    if (fn==="json_array" || fn==="json_object") {
       const fields=args.map((arg,n)=>{
-        const extract=arg.length===1 && json.get(arg[0]);
+        const extract=(fn==="json_array" || n%2===1) && arg.length===1 && json.get(arg[0]);
         return extract ? jsonOperand(extract.raw) : a[n];
       });
-      replace(i,end,`${native.json_array}(${fields})`); continue;
+      // JSON 参与 UNION 时按文本列的排序规则合并。嵌套构造时保留数组、对象和数字的类型。
+      const value=`${native[fn]}(${fields})`;
+      const text=`cast(${value} as char) collate utf8mb4_0900_bin`;
+      replace(i,end,nested.has(p[i]) ? value : writes ? compactJsonText(text) : text); continue;
     }
     if (fn==="typeof") {
       const kind = args[0][0].kind;

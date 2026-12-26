@@ -272,6 +272,7 @@ OMEM_TEST_DATABASE=mysql pnpm exec vitest run test/kernel/db/db-entry-transactio
 
 ### 应用测试里的差异
 
+- JSON 构造结果和普通文本合并时，MySQL 用文本列的 utf8mb4_0900_bin 排序规则。数组或对象嵌进另一层 JSON 时保留原类型。
 - 长聊天分词后可能超过 MySQL 默认的 64 MiB 报文上限。全文索引写入按 500 行和词串 8 MiB 拆批，单行独立写入时仍受服务器上限约束。
 
 - MySQL 序列化 JSON 会重排键，在分隔符旁加空格，算出的整数也可能带 `.0`。更新文本列时去掉分隔符旁的空白，保留字符串里的空白。读取带默认值的字段时区分数字、字符串和布尔值。
