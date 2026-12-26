@@ -1,0 +1,441 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "hash": "70661694e5d7ec2c7664d32299b99ea0a2a01a63890927592241ee9197bafa89",
+      "mode": "generated",
+      "columns": [
+        "sync_key",
+        "sync_updated_at"
+      ],
+      "evidence": [
+        "src/loops/rules/store.ts:472"
+      ],
+      "why": "同步触发器在两库分别生成键和更新时间。删除后重新插入的整数主键也可能跳号。",
+      "excludedTables": []
+    },
+    {
+      "hash": "ae13dc3b715f2b7494271c102dfc8f4fc442a839b4b23ccfe405b8969cdee535",
+      "mode": "generated",
+      "columns": [
+        "sync_key",
+        "sync_updated_at"
+      ],
+      "evidence": [
+        "src/context/items/pending.ts:56"
+      ],
+      "why": "同步触发器在两库分别生成键和更新时间。删除后重新插入的整数主键也可能跳号。",
+      "excludedTables": []
+    },
+    {
+      "hash": "becfbaf94deb5deeb2ac0f4cbe737541311a85fd696b2e2c97077ea220827b3d",
+      "mode": "json-set",
+      "columns": [
+        "eligibleIds"
+      ],
+      "evidence": [
+        "src/kernel/db/turn.ts:237"
+      ],
+      "why": "聚合没有排序，调用方用集合判断成员。",
+      "excludedTables": []
+    },
+    {
+      "hash": "b49b92efcf27e34d4b7f3fdab85884a0da7413e140ad92fb396d20b28572ff3d",
+      "mode": "generated",
+      "columns": [
+        "sync_key"
+      ],
+      "evidence": [
+        "src/kernel/db/turn.ts:237"
+      ],
+      "why": "同步触发器在两库分别生成键和更新时间。删除后重新插入的整数主键也可能跳号。",
+      "excludedTables": []
+    },
+    {
+      "hash": "7054f0ee171dea78e8be0f49ee0e72e60492d469e1d7d5e0c810d2a4386b5542",
+      "mode": "sequence",
+      "columns": [
+        "id"
+      ],
+      "evidence": [
+        "src/kernel/db/turn.ts:237"
+      ],
+      "why": "重建分块后 SQLite 复用已删除行的编号，InnoDB 继续递增。",
+      "excludedTables": []
+    },
+    {
+      "hash": "c470976d715da1f4aecc1d3f42f6fdc6e78c370a9e074eae2c47212451eab120",
+      "mode": "generated",
+      "columns": [
+        "sync_key",
+        "sync_updated_at",
+        "id"
+      ],
+      "evidence": [
+        "src/kernel/db/turn.ts:237"
+      ],
+      "why": "同步触发器在两库分别生成键和更新时间。删除后重新插入的整数主键也可能跳号。",
+      "excludedTables": []
+    },
+    {
+      "hash": "cdbb7e79f9c34f9d5606cb6cc9cd2b54ea8018ec1366acc0844c83ed85db8a06",
+      "mode": "generated",
+      "columns": [
+        "sync_key"
+      ],
+      "evidence": [
+        "src/kernel/db/turn.ts:237"
+      ],
+      "why": "同步触发器在两库分别生成键和更新时间。删除后重新插入的整数主键也可能跳号。",
+      "excludedTables": []
+    },
+    {
+      "hash": "c1d724661d07f8ffcbe1540903d261d7c3c322cddb228871f2ed9955f881559a",
+      "mode": "generated",
+      "columns": [
+        "sync_key",
+        "sync_updated_at"
+      ],
+      "evidence": [
+        "src/kernel/db/turn.ts:237"
+      ],
+      "why": "同步触发器在两库分别生成键和更新时间。删除后重新插入的整数主键也可能跳号。",
+      "excludedTables": []
+    },
+    {
+      "hash": "5268374446c721b5703a43ce2a621697681faf412f2826fa0295f7b16a7f0740",
+      "mode": "generated",
+      "columns": [
+        "sync_key",
+        "sync_updated_at"
+      ],
+      "evidence": [
+        "src/kernel/asks/asks.ts:384"
+      ],
+      "why": "同步触发器在两库分别生成键和更新时间。删除后重新插入的整数主键也可能跳号。",
+      "excludedTables": []
+    },
+    {
+      "hash": "99bb3c9c988290008ff042bd3cbeacab027fd1216d0c65614fe3438d39311e0f",
+      "mode": "generated",
+      "columns": [
+        "sync_key",
+        "sync_updated_at"
+      ],
+      "evidence": [
+        "src/kernel/asks/asks.ts:164"
+      ],
+      "why": "同步触发器在两库分别生成键和更新时间。删除后重新插入的整数主键也可能跳号。",
+      "excludedTables": []
+    },
+    {
+      "hash": "c9a79c1cdf4c5280ba7b1a47298879377363472962054ceaf7dfe0ed1390a535",
+      "mode": "generated",
+      "columns": [
+        "sync_key",
+        "sync_updated_at"
+      ],
+      "evidence": [
+        "src/kernel/asks/asks.ts:164"
+      ],
+      "why": "同步触发器在两库分别生成键和更新时间。删除后重新插入的整数主键也可能跳号。",
+      "excludedTables": []
+    },
+    {
+      "hash": "9d3bb6d3d15fa3ff772f028844017a6c712814f8124d1123a0aa10218a30c9f3",
+      "mode": "generated",
+      "columns": [
+        "sync_key",
+        "sync_updated_at"
+      ],
+      "evidence": [
+        "src/context/items/store.ts:141"
+      ],
+      "why": "同步触发器在两库分别生成键和更新时间。删除后重新插入的整数主键也可能跳号。",
+      "excludedTables": []
+    },
+    {
+      "hash": "e61a1f0fc40799b202f3d2326bb4b922d9b44d0c542f1cf4186f1cf7ebc54405",
+      "mode": "catalogue",
+      "columns": [
+        "name"
+      ],
+      "evidence": [
+        "src/kernel/peers/pull-data.ts:338"
+      ],
+      "why": "拉取期间删除和重建 SQLite 同步触发器，MySQL 保留已安装的触发器。",
+      "excludedTables": []
+    },
+    {
+      "hash": "84022647dfa2fd0c0e62ad72e88dffa0d6b3527c84686d65fd65620c696f6ff8",
+      "mode": "pull",
+      "columns": [],
+      "evidence": [
+        "src/loops/supervise/long-tasks.ts:87"
+      ],
+      "why": "跨文件拉取在另一个 SQLite 连接执行，当前段只有拉取后的读取。",
+      "excludedTables": []
+    },
+    {
+      "hash": "ac8fee17bc09f7f1bc202fc2b5bfdf2a23bf920c3e3c67c98e2947087b018175",
+      "mode": "pull",
+      "columns": [],
+      "evidence": [
+        "scripts/sql-pg-diff-capture.ts"
+      ],
+      "why": "跨文件拉取在另一个 SQLite 连接执行，当前段只有拉取后的读取。",
+      "excludedTables": []
+    },
+    {
+      "hash": "05f2a26dc3f7789b5fb75b8f8d9a3739a9704252379e652e7d32f40dbbb58453",
+      "mode": "pull",
+      "columns": [],
+      "evidence": [
+        "scripts/sql-pg-diff-capture.ts"
+      ],
+      "why": "跨文件拉取在另一个 SQLite 连接执行，当前段只有拉取后的读取。",
+      "excludedTables": []
+    },
+    {
+      "hash": "738573b6c7cba191061554a34bf0ca1b8f255ef25ee1c190e81984385ffcb724",
+      "mode": "pull",
+      "columns": [],
+      "evidence": [
+        "src/context/items/store.ts:119"
+      ],
+      "why": "跨文件拉取在另一个 SQLite 连接执行，当前段只有拉取后的读取。",
+      "excludedTables": []
+    },
+    {
+      "hash": "0d96ff1091964389830a9d503131d565d31d94aef93d3ebc17c8b37b6323887f",
+      "mode": "review",
+      "columns": [
+        "reviewed_at"
+      ],
+      "evidence": [
+        "src/context/memory/store.ts:311"
+      ],
+      "why": "后台复核的时间戳由另一个写入端生成。",
+      "excludedTables": []
+    },
+    {
+      "hash": "d49b1699e97d61724e70a24051ada9801f281e81f946a6afa48f6563576cd044",
+      "mode": "workspace",
+      "columns": [],
+      "evidence": [
+        "src/kernel/db/turn.ts:237"
+      ],
+      "why": "空间导入在工作进程修改设置并写入材料，当前段只记录主连接的查询。",
+      "excludedTables": []
+    },
+    {
+      "hash": "c729f119997d2993f32ad1621fd6fe65a61bb699eb227c40e2f72ffa107aacee",
+      "mode": "workspace",
+      "columns": [
+        "settings",
+        "updated_at"
+      ],
+      "evidence": [
+        "src/kernel/db/turn.ts:237"
+      ],
+      "why": "空间导入在工作进程修改设置并写入材料，当前段只记录主连接的查询。",
+      "excludedTables": []
+    },
+    {
+      "hash": "95973e15eac0baaca6f505f452c4f8a53506b63de651c3bfd6d6d1b0e0597468",
+      "mode": "workspace",
+      "columns": [
+        "settings",
+        "updated_at"
+      ],
+      "evidence": [
+        "src/kernel/db/turn.ts:237"
+      ],
+      "why": "空间导入在工作进程修改设置并写入材料，当前段只记录主连接的查询。",
+      "excludedTables": []
+    },
+    {
+      "hash": "6009c076ab281fd77fb3bbc31d70ab15201bd02dc9165dfe77e6b8641f0467fb",
+      "mode": "workspace",
+      "columns": [],
+      "evidence": [
+        "src/context/sources/store.ts:483"
+      ],
+      "why": "空间导入在工作进程修改设置并写入材料，当前段只记录主连接的查询。",
+      "excludedTables": []
+    },
+    {
+      "hash": "7a71f4afe46008c29bc7bc3940eebb02311fdb9492c2c6b1e4ed1b6351f31ccf",
+      "mode": "workspace",
+      "columns": [],
+      "evidence": [
+        "src/context/sources/store.ts:484"
+      ],
+      "why": "空间导入在工作进程修改设置并写入材料，当前段只记录主连接的查询。",
+      "excludedTables": []
+    },
+    {
+      "hash": "9803d7da4bc35012795e59df5064664944d2fbd06e1a21586a5b2cf9d036c448",
+      "mode": "catalogue",
+      "columns": [
+        "name"
+      ],
+      "evidence": [
+        "src/core/spaces.ts:327"
+      ],
+      "why": "SQLite 的全文影子表、序列表和模块表只存在于原库。",
+      "excludedTables": []
+    },
+    {
+      "hash": "f75f084a258d28ed64acbb2d392487c59e7f6116d6c72777bf8ec4f063ef26e9",
+      "mode": "generated",
+      "columns": [
+        "sync_key",
+        "sync_updated_at"
+      ],
+      "evidence": [
+        "src/loops/coding/tasks/store.ts:112"
+      ],
+      "why": "同步触发器在两库分别生成键和更新时间。删除后重新插入的整数主键也可能跳号。",
+      "excludedTables": []
+    },
+    {
+      "hash": "ec0b3c4ea7d7a517415129158c781685c6b9dc6e387888659ea317448de686c8",
+      "mode": "generated",
+      "columns": [
+        "sync_key",
+        "sync_updated_at"
+      ],
+      "evidence": [
+        "src/loops/coding/tasks/store.ts:109"
+      ],
+      "why": "同步触发器在两库分别生成键和更新时间。删除后重新插入的整数主键也可能跳号。",
+      "excludedTables": []
+    },
+    {
+      "hash": "f10efe1ba20bf4348ec72ee7d859df8be87574b7063de23912264b543b2ed6b3",
+      "mode": "generated",
+      "columns": [
+        "sync_key",
+        "sync_updated_at"
+      ],
+      "evidence": [
+        "src/loops/coding/review/review.ts:389"
+      ],
+      "why": "同步触发器在两库分别生成键和更新时间。删除后重新插入的整数主键也可能跳号。",
+      "excludedTables": []
+    },
+    {
+      "hash": "9df254ab157d93c67012c0bdf90aa94a8476026b4214775a37f98663203a48de",
+      "mode": "generated",
+      "columns": [
+        "sync_key",
+        "sync_updated_at"
+      ],
+      "evidence": [
+        "src/loops/coding/review/review.ts:391"
+      ],
+      "why": "同步触发器在两库分别生成键和更新时间。删除后重新插入的整数主键也可能跳号。",
+      "excludedTables": []
+    },
+    {
+      "hash": "a2e74ffc0e9b58a5c0dd413e289d81c49c6f9a7926fd5436cfa7bc0ca2fa3007",
+      "mode": "generated",
+      "columns": [
+        "sync_key"
+      ],
+      "evidence": [
+        "src/kernel/db/turn.ts:237"
+      ],
+      "why": "同步触发器在两库分别生成键和更新时间。删除后重新插入的整数主键也可能跳号。",
+      "excludedTables": []
+    },
+    {
+      "hash": "82b7fa488480a4ecc924a2082b912ac7f0a6f5e871b372a6247b841149640363",
+      "mode": "generated-ref",
+      "columns": [],
+      "evidence": [
+        "src/kernel/db/turn.ts:237"
+      ],
+      "why": "后续查询携带 SQLite 生成的同步键，无法命中 MySQL 生成的键。",
+      "excludedTables": []
+    },
+    {
+      "hash": "a22967024e9aa33179ddefbcc7f413a47edc7111f14dcbf683aa3dc4b7f90916",
+      "mode": "generated",
+      "columns": [
+        "sync_key",
+        "sync_updated_at"
+      ],
+      "evidence": [
+        "src/loops/coding/review/review.ts:389"
+      ],
+      "why": "同步触发器在两库分别生成键和更新时间。删除后重新插入的整数主键也可能跳号。",
+      "excludedTables": []
+    },
+    {
+      "hash": "10bc22df524afc680deb01ad13929fbc3657ccb7f47b67272c41cd3f12d54110",
+      "mode": "generated",
+      "columns": [
+        "sync_key",
+        "sync_updated_at"
+      ],
+      "evidence": [
+        "src/loops/coding/review/review.ts:391"
+      ],
+      "why": "同步触发器在两库分别生成键和更新时间。删除后重新插入的整数主键也可能跳号。",
+      "excludedTables": []
+    },
+    {
+      "hash": "0ae578ae60899c34ec62c4fb388d5752b36df314b83771167f070c18a1dabe76",
+      "mode": "generated",
+      "columns": [
+        "sync_key",
+        "sync_updated_at"
+      ],
+      "evidence": [
+        "src/kernel/db/turn.ts:237"
+      ],
+      "why": "同步触发器在两库分别生成键和更新时间。删除后重新插入的整数主键也可能跳号。",
+      "excludedTables": []
+    },
+    {
+      "hash": "f5f2c356d4e1a3d8832f12bed2251fb9269e30e1bf2e88fe9600f6179011747d",
+      "mode": "sequence",
+      "columns": [
+        "id"
+      ],
+      "evidence": [
+        "src/kernel/db/turn.ts:237"
+      ],
+      "why": "重建分块后 SQLite 复用已删除行的编号，InnoDB 继续递增。",
+      "excludedTables": []
+    },
+    {
+      "hash": "b147e8c23746531dce194fd257dc3c80a3d3e2e9152599fa672e8e04dba41b0a",
+      "mode": "generated",
+      "columns": [
+        "sync_key",
+        "sync_updated_at"
+      ],
+      "evidence": [
+        "src/context/sources/intake/attention.ts:527"
+      ],
+      "why": "同步触发器在两库分别生成键和更新时间。删除后重新插入的整数主键也可能跳号。",
+      "excludedTables": []
+    },
+    {
+      "hash": "92334441bc9bfc5fa1d15aabb3045e7fd451e3f9da608b0eb1089b0f2207202b",
+      "mode": "generated",
+      "columns": [
+        "sync_key",
+        "sync_updated_at"
+      ],
+      "evidence": [
+        "src/context/sources/intake/attention.ts:535"
+      ],
+      "why": "同步触发器在两库分别生成键和更新时间。删除后重新插入的整数主键也可能跳号。",
+      "excludedTables": []
+    }
+  ]
+}

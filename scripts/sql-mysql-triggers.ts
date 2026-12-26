@@ -50,6 +50,9 @@ function cascades(schema: CheckSchema) {
   return deletes;
 }
 
+// 这些触发器会追加日志或收回授权，显式写回同值也要执行。
+export const updateEvents = new Set(["change_memory_update","change_page_update","change_source_update","vector_log_update","credential_grant_end"]);
+
 export function generateTriggers(schema: CheckSchema, order: string[]) {
   const lines = ["-- 由 node scripts/sql-mysql-schema.ts 生成，请先安装 compat.sql 和 baseline.sql。\ndelimiter //"];
   const previous = new Map<string, string>();
@@ -67,7 +70,11 @@ export function generateTriggers(schema: CheckSchema, order: string[]) {
     const timing = name.includes("_sync_") || ["pages_created_at","sources_attention_timestamp"].includes(name) ? "before" : "after";
     const conditions = [];
     // MySQL 没有 UPDATE OF，按 OLD / NEW 的空值安全比较确定变化列。
-    if (fields) conditions.push(fields.split(/,\s*/).map(c => `not (old.${c} <=> new.${c})`).join(" or "));
+    if (fields) {
+      const changed=fields.split(/,\s*/).map(c => `not (old.${c} <=> new.${c})`);
+      if (updateEvents.has(name)) changed.push(`find_in_set('${name}',@omem_update_of)`);
+      conditions.push(changed.join(" or "));
+    }
     if (predicate) conditions.push(predicate.replace(/(\w+\.\w+) is (not )?(\w+\.\w+)/gi,
       (_, a, not, b) => `${not ? "not " : ""}(${a} <=> ${b})`));
     let sql = body(t, source);

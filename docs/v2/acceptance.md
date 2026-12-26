@@ -234,7 +234,7 @@ Wiki 收录提纲（`test/context/wiki/outline/`）：
 ## 数据库通用化第 2 步第一轮：词法翻译与 PostgreSQL 预编译（2026-12-05）
 
 1. `npx vitest run test/kernel/db/dialect/sql-dialect.test.ts --maxWorkers=2`：每项规则同时断言完整目标 SQL 的记号序列，保留字面量内容、仅忽略排版空白；indexed-by 还断言提示和索引名已消失。字符串、引号标识符和注释保留；参数包含位置、编号位置和三种命名格式，重复槽位映射为同一 PostgreSQL 参数。
-2. `translate(sql, "postgres", context)` 返回 SQL、参数映射、规则、语义提醒与结构化拒绝；MySQL 明确返回未实现。整数主键的 rowid 读别名依表元数据改写，普通表的检查结构补同名 identity 列；规则表和报告的说明与实现一致。
+2. `translate(sql, "postgres", context)` 返回 SQL、参数映射、规则、语义提醒与结构化拒绝；MySQL 的参数按译文中的出现顺序绑定。整数主键的 rowid 读别名依表元数据改写，普通表的检查结构补同名 identity 列；规则表和报告的说明与实现一致。
 3. 翻译层未导入 `db.ts` 执行路径；服务仍按原 SQLite SQL 执行。
 4. `npx vitest run test/kernel/db/postgres/sql-pg-check.test.ts --maxWorkers=2`：找到 PostgreSQL 时起独立实例，元数据导出、兼容函数、代表性 PREPARE、分类和普通字段名都通过，包含 unixepoch、date、json_insert、json_object、json_group_object 的通过样例；SQL 含多条语句时逐句 PREPARE，不执行其中 DDL/DML。callback 异常和 SIGTERM 后，原 pid 与目录消失。
 5. PATH 无 PostgreSQL 时检查文件跳过并说明原因；脚本用退出码 78 报“没找到 PostgreSQL”。Windows 的 Unix socket 实验跳过，不连其他数据库。
@@ -248,7 +248,7 @@ Wiki 收录提纲（`test/context/wiki/outline/`）：
 1. `npm run typecheck`；`npx vitest run test/kernel/db/dialect/sql-dialect.test.ts test/kernel/db/postgres/sql-pg-check.test.ts test/kernel/db/dialect/sql-inventory.test.ts test/kernel/db/db-entry.test.ts test/kernel/db/db-entry-transactions.test.ts test/kernel/db/coverage/sql-record-check.test.ts test/kernel/db/dialect/sql-source-equivalence.test.ts test/esm.test.ts test/kernel/tools/tool-help.test.ts test/kernel/agent/role-tools.test.ts test/kernel/identity/permissions.test.ts test/kernel/peers/pull-complete.test.ts test/kernel/config/config-merge.test.ts --maxWorkers=2`，另跑受影响的模块测试；不跑全量测试。
 2. `node scripts/sql-inventory.ts --check`；`node scripts/sql-pg-check.ts --record <录制文件> --json <临时逐条输出>`，报告静态、历史、运行脚本和动态的分母分别明确。合并后基线 690/690 安装，静态 4,525 条通过/1 条失败，动态新增范围内 302/322 通过；371 个动态点及 3 个片段仍待补。
 3. 检查后 `pgrep -u "$USER" -a postgres` 应无本次实例；临时 omem-pg-*、omem-pg-schema-* 目录消失。录制文件和逐条结果交成产物，根目录不留临时探测文件。
-4. 差分执行器、启动核对、升级脚本和 MySQL 仍是设计；按 kernel/db/external-services.md 的种子、参数及比较契约继续实施。
+4. 差分执行按 kernel/db/external-services.md 的种子、参数及比较方法核对，MySQL 的读写验收见 [M2](kernel/db/mysql.md#3-翻译)。
 
 ## 数据库通用化第二轮：动态 SQL 录制（2026-12-06）
 
@@ -416,6 +416,8 @@ Wiki 收录提纲（`test/context/wiki/outline/`）：
 1. 运行 `node scripts/sql-mysql-schema.ts --check`，核对普通表、视图、触发器和列清单的生成文件。
 2. 运行 `npx vitest run test/kernel/db/mysql`。有 MySQL 时在空库核对表、列、索引、外键和检查约束，逐个验证条件唯一键，和 SQLite 比较写入、回滚与级联删除后的表内容。找不到工具时显示跳过原因。
 3. 同一实例核对列长度、排序规则和前缀索引清单，三档超长写入均报 1406。各写入 2,000 行运行、材料和事件，按时间或事件序号倒序取 20 行，执行计划走索引，无 Sort 或 Table scan。
+
+4. MySQL M2 在同一个实例预编译读写步骤，对比 SQLite 的列、值、类型和写入行数，验证错键报错和返回行。16 张大表各放 400 行，检查时间倒序和 JSON 函数索引。用 `node scripts/sql-mysql-diff.ts` 分别核对段末读查询和按序重放的结果。
 
 ## 数据库通用化第 3 步：PostgreSQL 基线（2026-12-06）
 
