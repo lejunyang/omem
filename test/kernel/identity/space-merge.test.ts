@@ -162,6 +162,9 @@ it("resumes after the last committed batch without repeating moves", async () =>
   await expect(go()).rejects.toThrow("中断");
   fail.mockRestore();
   expect(await one(db, "select count(*) n from sources where space_id='batch'")).toEqual({ n: 1 });
+  // Collected into both spaces while it was interrupted, and one gone: neither stops it nor is left behind.
+  for (const s of ["batch", "target"]) await importText(app, s, { kind: "doc", uri: "late", text: "后来的" });
+  await run(db, "delete from sources where space_id='batch' and uri='zzz'");
   expect(await go()).toMatchObject({ phase: "done", done: 101, total: 101 });
   expect(await one(db, "select count(*) n from source_moves where from_space='batch'")).toEqual({ n: 101 });
 });

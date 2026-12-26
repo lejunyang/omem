@@ -9,7 +9,7 @@ import { audit } from "../../kernel/identity/permissions.ts";
 import { catalogChanged } from "../../context/sources/catalog.ts";
 import { vectorIndex } from "../../context/search/vectors/vectors.ts";
 import { checkSlug, fileChanges, spaceGuide } from "../../context/wiki/store.ts";
-import { mergeRows, moveBatch, planRows, type Pair } from "./rows.ts";
+import { mergeRows, moveBatch, planRows, sourceConflicts, type Pair } from "./rows.ts";
 import { moveWiki, pageConflicts } from "./pages.ts";
 import { changeConfig, settings } from "./settings.ts";
 
@@ -53,13 +53,14 @@ export async function mergeProgress(app: App, from: string, into: string) {
 
 async function execute(app: App, state: Progress, actor: string) {
   const { from, into } = state;
-  const conflicts = new Map(state.duplicates.map(c => [c.id, c]));
+  // Read again: something may have been collected into either space since the preview or the last attempt.
+  const conflicts = new Map((await sourceConflicts(app, state)).map(c => [c.id, c]));
   while (state.phase === "sources") {
     await setImmediate();
     await tx(app.db, async () => {
       const n = await moveBatch(app, state, conflicts);
-      const done = state.done + n;
-      state = { ...state, done, phase: done >= state.total ? "content" : "sources" };
+      // Until none is left, not until the previewed number: more may have arrived, or some may be gone.
+      state = { ...state, done: state.done + n, phase: n ? "sources" : "content" };
       await save(app, state);
     });
     vectorIndex().evict([from, into]);
@@ -100,7 +101,8 @@ export async function mergeSpace(app: App, from: string, input: { into: string; 
     if (previous?.running || previous?.phase === "done") return previous;
     const plan = previous ?? await preview(app, pair, false);
     if (plan.blockers.length) throw new HttpError(409, [...plan.blockers, ...plan.collisions].join("，"));
-    const state: Progress = previous ? { ...previous, error: undefined } :
+    // Every phase can be done again; from the start it also takes along what arrived in between.
+    const state: Progress = previous ? { ...previous, phase: "sources", error: undefined } :
       { ...plan, phase: "sources", done: 0, total: plan.counts.sources, startedAt: now() };
     await save(app, state);
     const id = key(from, into);
