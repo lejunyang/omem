@@ -87,7 +87,8 @@ type RootRow = {
   /** A branch review of someone else's change (code.ts isOthersReview): its findings are the author's to fix. */
   others: number | null;
 };
-type RoundRow = { id: string; root: string; status: string; title: string; round: number | null; verdict: string | null; applied_at: string | null; discarded_at: string | null; stopped: string | null; stage: string | null; design_by: string | null; plan_checks: number | null; created_at: string; finished_at: string | null;
+export type RoundRow = { id: string; root: string; status: string; title: string; round: number | null; verdict: string | null; applied_at: string | null; discarded_at: string | null; stopped: string | null; stage: string | null; design_by: string | null; plan_checks: number | null; created_at: string; finished_at: string | null;
+  space_id: string | null; repos: string | null; superseded: string | null;
   /** Queued again until a spent quota resets (code-stops.ts quotaPlan): when it tries next. */
   quota_until: string | null };
 
@@ -203,20 +204,25 @@ export async function codeWork(app: App, runId: string, visibleTo?: WorkFilter["
   return { ...work, task: root.task ?? "", roundList, points: await featurePoints(app, work.reqs.map((n) => n.id)), artifacts, preCheck: await preCheckOf(app, root.id), design };
 }
 
-async function roundsOf(app: App, roots: string[]): Promise<RoundRow[]> {
+/** Cleanup needs every delegation, including roots older than the run list's first page. */
+export async function roundsOf(app: App, roots: string[] | null): Promise<RoundRow[]> {
   const query = roundsQuery(roots);
   return query ? await all<RoundRow>(app.db, query.sql, ...query.params) : [];
 }
 
-function roundsQuery(roots: string[]): Query | null {
-  if (!roots.length) return null;
-  const marks = roots.map(() => "?").join(",");
-  return { sql: `select id, coalesce(json_extract(input, '$.continueFrom'), id) root, status, title, json_extract(input, '$.round') round,
+function roundsQuery(roots: string[] | null): Query | null {
+  if (roots && !roots.length) return null;
+  const marks = roots?.map(() => "?").join(",");
+  const scope = roots ? `where rounds.root in (${marks})` : "";
+  return { sql: `select * from (
+    select id, coalesce(json_extract(input, '$.continueFrom'), id) root, status, title, json_extract(input, '$.round') round,
+      space_id, json_extract(input, '$.repos') repos, json_extract(output, '$.supersededBy') superseded,
       json_extract(output, '$.verdict') verdict, json_extract(output, '$.appliedAt') applied_at, json_extract(output, '$.discardedAt') discarded_at,
       coalesce(json_extract(output, '$.stoppedByOwner'),json_extract(output, '$.stoppedBySupervisor')) stopped, json_extract(output, '$.reviewStage') stage, json_extract(output, '$.designWait.by') design_by,
       json_array_length(json_extract(output, '$.reviewPlan.checks')) plan_checks, created_at, finished_at,
       case when status = 'queued' and not_before > ? then json_extract(output, '$.quotaWait.until') end quota_until
-    from runs where kind = 'code' and (id in (${marks}) or json_extract(input, '$.continueFrom') in (${marks})) order by created_at`, params: [now(), ...roots, ...roots] };
+    from runs where kind = 'code'
+  ) rounds ${scope} order by created_at`, params: [now(), ...(roots ?? [])] };
 }
 
 async function buildWorks(app: App, roots: RootRow[], roundRows: RoundRow[]): Promise<CodeWork[]> {

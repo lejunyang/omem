@@ -5,7 +5,9 @@ import { all } from "../../core/db.ts";
 import { git, gitAsync } from "../../core/git.ts";
 import { findSpace } from "../../core/spaces.ts";
 import { discardCodeRunAsync, worktreesOf } from "./code.ts";
-import { listRuns, runUser, type Run } from "../../kernel/agent/run/runs.ts";
+import { getRun, runUser } from "../../kernel/agent/run/runs.ts";
+import { json } from "../../core/util.ts";
+import { roundsOf, type RoundRow } from "./tasks/code-works.ts";
 import { workDirOf } from "./branch/workspaces.ts";
 import { changeBase } from "./branch/code-branch.ts";
 
@@ -35,20 +37,21 @@ const inside = (dir: string, p: string) => {
 };
 const changedFiles = (path: string) => (existsSync(path) ? git(path, ["status", "--porcelain"]).stdout.split("\n").filter(Boolean).length : 0);
 
-type Chain = { first: Run; rounds: Run[] };
+type Chain = { first: RoundRow; rounds: RoundRow[]; busy: boolean };
 
-/** Each delegation (first round) with its rounds, newest delegation first. */
-async function chains(app: App): Promise<Chain[]> {
-  const runs = await listRuns(app, { kind: "code", limit: 500, includeQuiet: true });
+/** All rounds by delegation, including any review still using its checkout. */
+async function chains(app: App): Promise<Map<string, Chain>> {
+  const reviews = await all<{ input: string; parent_id: string | null }>(app.db, "select input, parent_id from runs where kind = 'review' and status in ('queued','running')");
+  const reviewing = new Set(reviews.map(r => json<{ codeRunId?: string }>(r.input, {}).codeRunId ?? r.parent_id));
   const byFirst = new Map<string, Chain>();
-  for (const r of [...runs].reverse()) {
-    const first = String(r.input.continueFrom ?? r.id);
-    const c = byFirst.get(first) ?? { first: r, rounds: [] };
-    if (r.id === first) c.first = r;
+  for (const r of await roundsOf(app, null)) {
+    const c: Chain = byFirst.get(r.root) ?? { first: r, rounds: [], busy: false };
+    if (r.id === r.root) c.first = r;
+    if (r.status === "running" || r.status === "queued" || reviewing.has(r.id)) c.busy = true;
     c.rounds.push(r);
-    byFirst.set(first, c);
+    byFirst.set(r.root, c);
   }
-  return [...byFirst.values()].reverse();
+  return byFirst;
 }
 
 /**
@@ -61,20 +64,20 @@ export async function cleanupCandidates(app: App, opts: { userId: string | null;
   const wanted = opts.runIds?.length ? new Set(opts.runIds) : null;
   const visible = (space: string) => !opts.spaces || opts.spaces.has(space);
   const every = await chains(app);
-  for (const c of every) {
-    if (opts.userId && await runUser(app, c.first.id) !== opts.userId) continue;
+  for (const c of [...every.values()].reverse()) {
     if (wanted && !c.rounds.some((r) => wanted.has(r.id))) continue;
     const latest = c.rounds.at(-1)!;
-    const applied = c.rounds.find((r) => r.output.appliedAt);
-    const discarded = c.rounds.some((r) => r.output.discardedAt);
-    const repos = ((c.first.input.repos as string[] | undefined) ?? (c.first.spaceId ? [c.first.spaceId] : [])).filter(visible);
+    const applied = c.rounds.find((r) => r.applied_at);
+    const discarded = c.rounds.some((r) => r.discarded_at);
+    const repos = json<string[]>(c.first.repos, c.first.space_id ? [c.first.space_id] : []).filter(visible);
     if (!repos.length) continue;
-    if (c.rounds.some((r) => r.status === "running" || r.status === "queued")) {
+    if (opts.userId && await runUser(app, c.first.id) !== opts.userId) continue;
+    if (c.busy) {
       running.push({ run: latest.id, title: latest.title });
       continue;
     }
-    if (!applied && !discarded) {
-      for (const wt of (await worktreesOf(app, latest.id)).filter((w) => repos.includes(w.space) && (existsSync(w.path) || w.commits))) {
+    if (!applied && !discarded && !c.first.superseded) {
+      for (const wt of (await worktreesOf(app, c.first.id)).filter((w) => repos.includes(w.space) && (existsSync(w.path) || w.commits))) {
         // A work branch's change is its commits; discarding deletes the branch when this delegation made it and never pushed it.
         const root = wt.commits ? (await findSpace(app, wt.space))?.rootPath : null;
         const changed = root ? git(root, ["diff", "--name-only", changeBase(root, wt, `refs/heads/${wt.branch}`), `refs/heads/${wt.branch}`]).stdout.split("\n").filter(Boolean).length : changedFiles(wt.path);
@@ -82,7 +85,7 @@ export async function cleanupCandidates(app: App, opts: { userId: string | null;
       }
     }
     if (applied && opts.receivers) {
-      const targets = (applied.output.appliedTo ?? c.first.output.appliedTo ?? []) as { space: string; path: string; branch: string | null }[];
+      const targets = ((await getRun(app, applied.id)).output.appliedTo ?? (await getRun(app, c.first.id)).output.appliedTo ?? []) as { space: string; path: string; branch: string | null }[];
       for (const t of targets.filter((t) => repos.includes(t.space) && existsSync(t.path) && inside(join(app.runsDir, c.first.id, "applied"), t.path)))
         items.push({ kind: "receiver", run: c.first.id, title: c.first.title, space: t.space, path: t.path, changed: changedFiles(t.path), branch: t.branch });
     }
@@ -100,8 +103,8 @@ export async function cleanupCandidates(app: App, opts: { userId: string | null;
       if ((await all(app.db, "select 1 from runs where id=? and kind='peer-trial' and status in ('queued','running')", run)).length) continue;
       if (wanted && !wanted.has(run)) continue;
       if (items.some((i) => realOr(i.path) === realOr(path))) continue;
-      const c = every.find((x) => x.first.id === run);
-      const live = c && !c.rounds.some((r) => r.output.discardedAt) && (where === "applied" || !c.rounds.some((r) => r.output.appliedAt));
+      const c = every.get(run);
+      const live = c && (c.busy || !c.rounds.some((r) => r.discarded_at) && (where === "applied" || !c.rounds.some((r) => r.applied_at)));
       if (live) continue;
       if (c && opts.userId && await runUser(app, c.first.id) !== opts.userId) continue;
       items.push({ kind: "stray", run, title: c?.first.title ?? "（交办记录已不在）", space: s.id, path: resolve(path), changed: changedFiles(path) });
@@ -122,6 +125,13 @@ export async function cleanItems(app: App, items: CleanupItem[]) {
   const failed: string[] = [];
   for (const run of new Set(items.filter((i) => i.kind === "discard").map((i) => i.run))) {
     try {
+      const root = String((await getRun(app, run)).input.continueFrom ?? run);
+      const listed = new Set(items.filter(i => i.kind === "discard" && i.run === run).map(i => i.space));
+      // A discard returns every workspace, even when the preview was filtered by repository.
+      if ((await worktreesOf(app, root)).some(w => !listed.has(w.space))) {
+        failed.push(`${run}：清单只列出了部分仓库，不能丢弃整次交办。请列出全部仓库后再确认`);
+        continue;
+      }
       await discardCodeRunAsync(app, run);
       done.push(`丢弃交办 ${run}`);
     } catch (e) {

@@ -7,8 +7,9 @@ import { createRun, getRun, setRunOutput } from "../../../../src/kernel/agent/ru
 import { callTool, type ToolContext } from "../../../../src/agents/tools.ts";
 import { remoteKey } from "../../../../src/kernel/base/repositories.ts";
 import { relinkRepoSpace } from "../../../../src/loops/coding/branch/repo-relink.ts";
+import { cleanupCandidates } from "../../../../src/loops/coding/code-cleanup.ts";
 import { run as sql } from "../../../../src/core/db.ts";
-import { getSpace, listSpaces } from "../../../../src/core/spaces.ts";
+import { createSpace, getSpace, listSpaces } from "../../../../src/core/spaces.ts";
 import { testApp } from "../../../helpers.ts";
 
 const app = await testApp();
@@ -36,6 +37,32 @@ const call = async (name: string, args: Record<string, unknown>) => {
 };
 
 describe("delegation workspaces from the assistant", () => {
+  it("protects a checkout during review and when 500 newer runs precede its record", async () => {
+    const root = join(base, "another");
+    git(base, "clone", "-q", first, root);
+    await createSpace(app, { id: "another", kind: "repo", name: "示例仓库", rootPath: root });
+    const r = await createRun(app, { userId: "owner", kind: "code", spaceId: "another", title: "改按钮", input: { repos: ["another"] } });
+    const path = join(app.runsDir, r.id, "work", "another");
+    git(root, "worktree", "add", "-q", "--detach", path, "HEAD");
+    await setRunOutput(app, r.id, { worktrees: [{ space: "another", path, branch: "", base: git(root, "rev-parse", "HEAD").trim() }] });
+    await sql(app.db, "update runs set status='done' where id=?", r.id);
+    const scan = () => cleanupCandidates(app, { spaces: new Set(["another"]), userId: null, runIds: [r.id] });
+    const review = await createRun(app, { userId: "owner", kind: "review", spaceId: "another", title: "再审", input: { codeRunId: r.id } });
+    const busy = await scan();
+    expect.soft(busy.items).toEqual([]);
+    expect.soft(busy.running.map(x => x.run)).toEqual([r.id]);
+    await sql(app.db, "update runs set status='done' where id=?", review.id);
+    const newer = Array.from({ length: 500 }, (_, i) => `later-${i}`);
+    await sql(app.db, `insert into runs(id,kind,status,created_at,user_id) values ${newer.map(() => "(?, 'code', 'done', '2099-01-01', 'owner')").join(",")}`, ...newer);
+    expect((await scan()).items).toMatchObject([{ run: r.id, kind: "discard" }]);
+    await sql(app.db, "update runs set status='running' where id=?", r.id);
+    expect((await scan()).items).toEqual([]);
+    await sql(app.db, "update runs set status='done' where id=?", r.id);
+    await call("clean_code_runs", { run_ids: [r.id], confirm: true });
+    expect(existsSync(path)).toBe(false);
+    await sql(app.db, `delete from runs where id in (${newer.map(() => "?").join(",")})`, ...newer);
+  });
+
   it("treats one repository's https and ssh remotes as the same", () => {
     expect(remoteKey("git@example.com:Team/shop.git")).toBe("example.com/team/shop");
     expect(remoteKey("https://example.com/team/shop")).toBe("example.com/team/shop");

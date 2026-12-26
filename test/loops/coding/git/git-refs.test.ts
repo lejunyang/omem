@@ -4,12 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { repoRefsAsync, resolveRef, resolveRefAsync } from "../../../../src/core/git.ts";
-import { createSpace } from "../../../../src/core/spaces.ts";
+import { createSpace, findSpace } from "../../../../src/core/spaces.ts";
 import { all } from "../../../../src/core/db.ts";
 import { dropWorktreeSpace, indexBranch, refreshBranchIndexes, sweepWorktreeSpaces } from "../../../../src/loops/coding/branch/worktree-index.ts";
 import { cleanItems } from "../../../../src/loops/coding/code-cleanup.ts";
 import { createRun, getRun, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
-import { testApp } from "../../../helpers.ts";
+import { testApp, until } from "../../../helpers.ts";
 import { setSpawnerDirectForTests } from "../../../../src/kernel/runs/spawner.ts";
 // The execFile mock below lives in this process; git commands must start here, not in the spawner helper.
 setSpawnerDirectForTests(true);
@@ -91,7 +91,7 @@ describe("批量 Git ref", () => {
       ]));
       expect(calls.filter((args) => args.includes("--batch-check"))).toHaveLength(1);
       expect(calls.filter((args) => args.includes("--batch"))).toHaveLength(1);
-      await indexBranch(app, "sub", "second", { base: "main" });
+      const sub = await indexBranch(app, "sub", "second", { base: "main" });
       calls.length = 0;
       await refreshBranchIndexes(app);
       expect(calls.filter((args) => args[0] === "for-each-ref")).toHaveLength(1);
@@ -102,6 +102,7 @@ describe("批量 Git ref", () => {
       git(root, "checkout", "-q", "main");
       git(root, "branch", "-D", "feature", "second");
       expect(await sweepWorktreeSpaces(app)).toBe(2);
+      expect(await until(async () => !await findSpace(app, index.space) && !await findSpace(app, sub.space))).toBe(true);
     } finally { app.db.close(); }
   });
 

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { applyCodeRun, codeApplyTargets, codePatches, codeRepos, discardCodeRun, runCodeTask, worktreesOf } from "../../../../src/loops/coding/code.ts";
+import { cleanItems, cleanupCandidates } from "../../../../src/loops/coding/code-cleanup.ts";
 import { createRun, getRun, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
 import { callTool, type ToolContext } from "../../../../src/agents/tools.ts";
 import { dropWorktreeSpace, indexWorktree, setIndexSliceForTests, sweepWorktreeSpaces, worktreeSpaceId, worktreeSpacesOf, type WorktreeRef } from "../../../../src/loops/coding/branch/worktree-index.ts";
@@ -75,6 +76,16 @@ describe("delegated coding across repositories", () => {
     await discardCodeRun(app, r.id);
     expect(trees.every(t => !existsSync(t.path))).toBe(true);
     sh(api, "branch", "-D", "later");
+  });
+
+  it("does not discard the rest of a delegation when only one repository was listed", async () => {
+    const { id, worktrees } = await finishedRun({ "shop-web": { "new.ts": "new\n" }, "shop-api": { "extra.ts": "extra\n" } });
+    const partial = await cleanupCandidates(app, { spaces: new Set(["shop-web"]), userId: null, runIds: [id] });
+    expect(await cleanItems(app, partial.items)).toMatchObject({ done: [], failed: [expect.stringContaining("清单只列出了部分仓库")] });
+    expect(worktrees.every(t => existsSync(t.path))).toBe(true);
+    const full = await cleanupCandidates(app, { spaces: null, userId: null, runIds: [id] });
+    expect((await cleanItems(app, full.items)).failed).toEqual([]);
+    expect(worktrees.every(t => !existsSync(t.path))).toBe(true);
   });
 
   it("checks that every repository is a Git repository", async () => {
