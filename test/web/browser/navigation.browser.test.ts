@@ -19,7 +19,7 @@ describe.skipIf(process.env.OMEM_TEST_BUILT_WEB !== "1")("网页切换与返回"
   });
   afterEach(async () => { await page.close(); });
 
-  async function notifications(body = "") {
+  async function notifications(body = "", path = "/notifications") {
     const replies: Record<string, unknown> = {
       "/api/me": { id: "demo", role: "owner", perms: [], spaces: null },
       "/api/modules": [], "/api/modules/context": { activeContextIds: ["sources", "requirements"] },
@@ -32,7 +32,7 @@ describe.skipIf(process.env.OMEM_TEST_BUILT_WEB !== "1")("网页切换与返回"
       if (pathname === "/api/events") return route.fulfill({ status: 204 });
       return pathname in replies ? route.fulfill({ json: replies[pathname] }) : route.fallback();
     });
-    await page.goto(origin + "/#/notifications");
+    await page.goto(origin + "/#" + path);
     await page.getByText("项目 A", { exact: true }).waitFor();
   }
 
@@ -269,5 +269,61 @@ describe.skipIf(process.env.OMEM_TEST_BUILT_WEB !== "1")("网页切换与返回"
     const active = page.locator(".palette .row-item.on");
     expect(await active.innerText()).toContain("规则 14");
     expect(await active.evaluate(el => el.getBoundingClientRect().bottom <= el.parentElement!.getBoundingClientRect().bottom + 1)).toBe(true);
+  });
+
+  const session = { login: { enabled: false, providers: [] }, restricted: false };
+  it("从登录页返回时加载原页面，正在选字的回车和 Esc 都不操作搜索", async () => {
+    await page.route("**/api/auth/session?*", r => r.fulfill({ json: { ...session, user: { status: "active" } } }));
+    await notifications("", "/login?return=/notifications");
+    await page.keyboard.press("Control+k");
+    const input = page.locator(".palette input");
+    await input.fill("问题");
+    await input.dispatchEvent("compositionstart");
+    await input.press("Enter");
+    await input.press("Escape");
+    expect(await input.count()).toBe(1);
+    await input.dispatchEvent("compositionend");
+    await input.press("Escape");
+    expect(await input.count()).toBe(0);
+  });
+
+  it("登录页能弹出输入令牌对话框", async () => {
+    await page.route("**/api/auth/session?*", r => r.fulfill({ json: session }));
+    await page.goto(origin + "/#/login");
+    await page.getByRole("button", { name: "输入令牌" }).click();
+    const dialog = page.getByRole("alertdialog", { name: "使用访问令牌" });
+    expect(await dialog.count()).toBe(1);
+    await page.keyboard.press("Escape");
+    expect(await dialog.count()).toBe(0);
+  });
+
+  it("命令行登录的确认码换了就重新读取，不能再对着旧信息确认", async () => {
+    const calls: string[] = [];
+    page.on("request", r => { if (r.url().includes("/api/")) calls.push(new URL(r.url()).pathname); });
+    const info = { client: "示例设备", code: "first", user: { name: "测试成员" }, may: true };
+    await page.route("**/api/auth/cli/info?*", r => r.fulfill({ json: info }));
+    await page.goto(origin + "/#/cli-login?code=first");
+    await page.getByText("first", { exact: true }).waitFor();
+    const next = await hold("/api/auth/cli/info?code=second");
+    await page.goto(origin + "/#/cli-login?code=second");
+    await page.getByText("first", { exact: true }).waitFor({ state: "hidden" });
+    expect(await page.getByRole("button", { name: "允许" }).count()).toBe(0);
+    await next.reply({ ...info, code: "second" });
+    await page.getByText("second", { exact: true }).waitFor();
+    expect(calls).toEqual(["/api/auth/cli/info", "/api/auth/cli/info"]);
+  });
+
+  it("有本机令牌时打开只读分享也只读副本，之后能在同一标签页进入应用", async () => {
+    await page.addInitScript(() => localStorage.setItem("omem-token", "demo"));
+    const calls: string[] = [];
+    page.on("request", r => { if (r.url().includes("/api/")) calls.push(new URL(r.url()).pathname); });
+    await page.route("**/api/share/demo", r => r.fulfill({ json: share("只读") }));
+    const opened = page.waitForRequest("**/api/share/demo");
+    await page.goto(origin + "/#/share/demo");
+    await page.getByRole("heading", { name: "只读" }).waitFor();
+    expect((await opened).headers().authorization).toBeUndefined();
+    expect(calls).toEqual(["/api/share/demo"]);
+    await notifications();
+    expect(calls.filter(p => p === "/api/me")).toHaveLength(1);
   });
 });
