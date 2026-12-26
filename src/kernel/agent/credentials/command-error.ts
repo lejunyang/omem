@@ -175,6 +175,10 @@ function terminalError(output: string, afterFrame = false) {
   if (output.length > COMMAND_OUTPUT_LIMIT || commandDocumentation(output)) return;
   const lines = stripVTControlCharacters(output).split(/\r?\n/).map(l => l.trim()).filter(l => l && !l.startsWith("[omem]"));
   if (!lines.length || (afterFrame ? lines.length < 2 : lines.some(l => /^(?:\{|\[\s*[{["\]])/.test(l)))) return;
+  // A final machine-readable reason can veto a retry even when a generic refusal came first.
+  const reason = /^reason[ _-]?code\s*[:=]\s*(?:[\w.-]{1,64}\/){0,4}([\w.-]{1,64})$/i.exec(lines.at(-1)!)?.[1];
+  if (reason && authCode.test(reason)) return authentication();
+  if (reason && limitedText.test(reason)) return statusOf(429);
   // Some CLIs follow a single API error with instructions. Read only the header, not the instructions.
   const header = /^(?:[✗✘×❌]\s*)?(?:[\w.-]+\s+){0,4}(?:api|rpc|http|server)\s+error\s*[:：]/i;
   const line = !afterFrame && lines.length <= 6 && header.test(lines[0]!) ? lines[0]! : lines.at(-1)!;
@@ -197,7 +201,10 @@ function terminalError(output: string, afterFrame = false) {
   if (connectionFailure(msg)) return { ...failed(true), network: true };
   if (limitedText.test(body)) return statusOf(429);
   if (http) return authText.test(body) ? authentication() : statusOf(403);
-  if (header.test(line) && typed.test(body)) return errorFields({message: body}, 0);
+  if (header.test(line)) {
+    if (typed.test(body)) return errorFields({message: body}, 0);
+    if (/^(?:read|view|list|get)[ _-]permission[ _-]denied[.!]?$/i.test(body)) return statusOf(403);
+  }
   if (/^(?:unauthori[sz]ed|unauthenticated|not authenticated|未登录|登录已过期)/i.test(body) ||
       marked.test(msg) && (authText.test(body) || /\berrno\s*[:=]\s*401\b/i.test(body))) return authentication();
   if (/^(?:permission denied|access denied|forbidden|no permission|(?:you are )?not authori[sz]ed|insufficient permissions?)\b|^(?:没有权限|无权限|权限不足|无访问权限|没有访问权限|无权访问)/i.test(body)) {
@@ -228,4 +235,23 @@ export function commandError(output: string, exit: number, frame = resultFrame(o
       return errorFields(frame, 0);
   }
   if (exit !== 0) return terminalError(output);
+}
+
+/** Read at most the diagnostic tail, not an entire base64-encoded capture. A UTF-16
+ * code unit needs at most three UTF-8 bytes (four base64 characters). */
+export function stderrTail(encoded: string) {
+  return Buffer.from(encoded.slice(-4 * (COMMAND_OUTPUT_LIMIT + 1)), "base64").toString().slice(-COMMAND_OUTPUT_LIMIT);
+}
+
+/** The streams may interleave or join without a newline. Independent stderr can
+ * veto a loan or a report, never establish a new resource denial by itself. */
+export function executionError(call: { output: string; code: number; stderr?: string }, frame?: Obj) {
+  const combined = commandError(call.output, call.code, frame);
+  if (!call.code || !call.stderr || combined?.definitive && combined.reason === "failed") return combined;
+  const stderr = stderrTail(call.stderr);
+  if (stderr === call.output) return combined;
+  const diagnostic = commandError(stderr, call.code);
+  if (!diagnostic?.definitive) return combined;
+  if (diagnostic.reason === "failed") return diagnostic;
+  return combined?.reason === "denied" ? combined : failed(true);
 }

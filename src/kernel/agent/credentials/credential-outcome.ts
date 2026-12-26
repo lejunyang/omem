@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { run, dbBegun, dbTurn } from "../../../core/db.ts";
 import { COMMAND_FULL_OUTPUT_LIMIT, COMMAND_OUTPUT_LIMIT, now } from "../../../core/util.ts";
-import { commandDocumentation, commandError, priorMessageDenial, resultFrame, settled } from "./command-error.ts";
+import { commandDocumentation, commandError, executionError, priorMessageDenial, resultFrame, settled } from "./command-error.ts";
 import { applicationUrl, recordAccess } from "./credential-access.ts";
 import { credentialMethods, type CredentialCommand, type CredentialOutcome } from "./credential-registry.ts";
 import { credentialOutcomeCall } from "./credential-hooks.ts";
@@ -317,7 +317,7 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
   if (hook && hook.reason !== "ok" && hook.reason !== "failed") await pluginRecognized(app, seen.plugin, seen.program, req.output);
   const frame = !verdict && (!hook || hook.reason === "denied" && !hook.applyUrl) ? resultFrame(req.output, req.code) : undefined;
   const declared = !hook && !verdict && (req.code !== 0 || settled(req.output)) ? declaredFailure(command, req.output, frame) : undefined;
-  const common = !verdict && (!hook || hook.reason === "denied" && !hook.applyUrl) ? commandError(req.output, req.code, frame) : undefined;
+  const common = !verdict && (!hook || hook.reason === "denied" && !hook.applyUrl) ? executionError(req, frame) : undefined;
   // The exit status may come from the last program in a pipe. A genuine error envelope is
   // not success; conversely, a value in a successful row may not invalidate a login.
   const declaredResult = declared && (req.code !== 0 || declared.reason === "denied" || common) ? declared : undefined;

@@ -6,7 +6,7 @@ import { activeUser, findUser, nameForOthers, OWNER, userName } from "../../../c
 import { commandGate, commandLine, type Decision } from "../commands/command-gate.ts";
 import { actingAs } from "../../identity/run-subjects.ts";
 import { confirmCredential, confirmOwnerWrite } from "./credential-confirm.ts";
-import { commandError } from "./command-error.ts";
+import { stderrTail } from "./command-error.ts";
 import { authorizeDynamicRead } from "./dynamic-loan.ts";
 import { dynamicReadPermission, holderCanRead, recheckDenied, recentApplicationUrl, applicationUrl, checkAccess, knownAccess, lendingHolders, recordAccess } from "./credential-access.ts";
 import { baseName, executedCommands } from "../commands/command-record.ts";
@@ -68,10 +68,9 @@ async function ownerEligible(ctx: Caller, entry: Entry, live: () => boolean | Pr
 async function retryUnrecognized(ctx: Caller, entry: Entry, args: string[], own: UnknownFailure, live: () => boolean | Promise<boolean>) {
   if (!own.executionId || own.execution.code === 0 || actingAs(ctx.runId) || ctx.role === "guest" || (await getRun(ctx.app, ctx.runId)).kind === "guest" ||
       (await findUser(ctx.app, ctx.userId))?.kind !== "person" || !await ownerEligible(ctx, entry, live)) return false;
-  const stderr = withoutNotices(Buffer.from(own.execution.stderr, "base64").toString().slice(-8000));
+  const stderr = withoutNotices(stderrTail(own.execution.stderr).slice(-8000));
   const text = stderr + "\n" + own.output.slice(-8000);
-  // A partial JSON result on stdout can hide the final transport diagnostic in the combined output.
-  if (commandRateLimited(text) || commandError(stderr, own.execution.code)?.definitive) return false;
+  if (commandRateLimited(text)) return false;
   if (/unknown\s+(?:option|command|flag)|usage\s*:|missing\s+required|required\s+option|invalid\s+argument|未知命令|未知选项|缺少参数/i.test(text)) return false;
   const resource = commandResource(entry.command, args);
   // Read-only by the static declaration can still be a call the plugin says must not run on someone else's login.
@@ -174,7 +173,7 @@ async function fallbackExecution(ctx: Caller, entry: Entry, args: string[], disp
     if (own && own !== "unavailable") {
       last = own.execution;
       if (own.aborted || !await eligible()) return { execution: last };
-      const result = await credentialOutcome(app, requester, runId, { command: command.name, args, cwd: ctx.commandCwd, code: last.code, output: own.output }, false);
+      const result = await credentialOutcome(app, requester, runId, { command: command.name, args, cwd: ctx.commandCwd, ...last, output: own.output }, false);
       if (!result.reason || result.reason === "failed") {
         const failure = { execution: last, output: own.output, executionId: result.executionId };
         if (await retryUnrecognized(ctx, entry, args, failure, eligible)) {
@@ -313,7 +312,7 @@ async function ownerWriteExecution(ctx: Caller, entry: Entry, args: string[], di
   }
   const ran = await runWith(ctx, entry, args, OWNER, eligible, runSignal, { reason, text, audited: "credentials.owner-write", ownerApproved: true });
   if (!ran || ran === "unavailable") return { decision: "deny" as const, message: `无法在${owner}的环境中执行这条命令` };
-  const outcome = ran.aborted ? {} : await credentialOutcome(app, OWNER, runId, { command: command.name, args, cwd: ctx.commandCwd, code: ran.execution.code, output: ran.output }, false);
+  const outcome = ran.aborted ? {} : await credentialOutcome(app, OWNER, runId, { command: command.name, args, cwd: ctx.commandCwd, ...ran.execution, output: ran.output }, false);
   return { execution: ran.execution, notice: [text, outcome.notice].filter(Boolean).join(" ") };
 }
 
@@ -352,7 +351,7 @@ export async function approvedExecution(ctx: ToolContext, entry: Entry, args: st
   if (!ran) return { decision: "deny" as const, message: `无法用${name}的${method.name}运行这条命令，没有执行` };
   if (ran.aborted) return { decision: "allow" as const, execution: ran.execution, notice: reason, failure: "命令中断，结果未确认" };
   const result: { reason?: string; applyUrl?: string | null; notice?: string } =
-    await credentialOutcome(app, holder, runId, { command: command.name, args, cwd, code: ran.execution.code, output: ran.output, expectedMethod: method }, false);
+    await credentialOutcome(app, holder, runId, { command: command.name, args, cwd, ...ran.execution, output: ran.output, expectedMethod: method }, false);
   const failed = result.reason && OUTCOME_TEXT[result.reason];
   // The card is public to the chat. Never copy command output, login links or plugin diagnostics to it.
   const failure = !result.reason ? undefined : failed || (ran.execution.code !== 0 ? `退出码 ${ran.execution.code}` : "命令返回了错误");
@@ -372,7 +371,7 @@ async function requesterExecution(ctx: Caller, entry: Entry, args: string[], dis
   if (ran === "unavailable") return { decision: "deny" as const, message: `这台机器不能在${name}的账号环境里运行命令（需要沙箱），这条命令没有执行` };
   if (!ran) return { decision: "deny" as const, message: `无法用${name}自己的${method.name}运行这条命令` };
   if (ran.aborted) return { execution: ran.execution };
-  const result = await credentialOutcome(app, requester, runId, { command: command.name, args, cwd: ctx.commandCwd, code: ran.execution.code, output: ran.output });
+  const result = await credentialOutcome(app, requester, runId, { command: command.name, args, cwd: ctx.commandCwd, ...ran.execution, output: ran.output });
   const resource = await lendResource(ctx, entry, args);
   if (resource && result.reason === "denied" && app.config.credentials.lending !== "off")
     return lendExecution(ctx, entry, args, resource, display, live, runSignal, { denied: true, last: ran.execution, applyUrl: result.applyUrl });
@@ -424,7 +423,7 @@ export async function memberExecution(ctx: RunCaller, entry: Entry, args: string
   if (!ran || ran === "unavailable") return { decision: "deny" as const, message: `无法在${name}的环境中执行这条命令` };
   let notice: string | undefined;
   if (!ran.aborted) {
-    const result = await credentialOutcome(app, member, runId, { command: command.name, args, cwd: ctx.commandCwd, code: ran.execution.code, output: ran.output }, true, true);
+    const result = await credentialOutcome(app, member, runId, { command: command.name, args, cwd: ctx.commandCwd, ...ran.execution, output: ran.output }, true, true);
     notice = result.notice;
   }
   await audit(app, member, "rule.run-as.command", ruleId, { runId, command: command.name, argsHash: digest(args) });
@@ -541,7 +540,7 @@ export async function credentialExecution(ctx: ToolContext, entry: Entry, args: 
         const ran = await runWith({ ...caller, onOwnerSetupFailure: () => { message = OWNER_COMMAND_SETUP_FAILED; } }, entry, args, requester, live, runSignal);
         if (!ran || ran === "unavailable") return { decision: "deny" as const, message };
         if (ran.aborted) return { execution: ran.execution };
-        const result = await credentialOutcome(app, requester, runId, { command: command.name, args, cwd, code: ran.execution.code, output: ran.output });
+        const result = await credentialOutcome(app, requester, runId, { command: command.name, args, cwd, ...ran.execution, output: ran.output });
         const resource = readResource(entry, args, checked);
         if (resource && result.reason === "denied" && facts.lending !== "off") {
           if (facts.lending === "auto")
