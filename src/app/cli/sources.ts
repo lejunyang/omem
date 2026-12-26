@@ -10,6 +10,7 @@ import { initRepository } from "../../kernel/base/repositories.ts";
 import { search } from "../../context/search/search.ts";
 import { importDirectory, importFile, bringText, importUrl, syncDirectorySpace } from "../../context/sources/import.ts";
 import type { CliRuntime } from "./runtime.ts";
+import { mergeSpace } from "../space-merge/index.ts";
 
 export function sourceCommands(program: Command, { open, runJob, loadImportFormats }: CliRuntime) {
   const space = program.command("space").description("管理空间（领域隔离：个人 / 项目 / 代码仓库 / 学习 / 通用）");
@@ -22,6 +23,16 @@ export function sourceCommands(program: Command, { open, runJob, loadImportForma
         const rel = (await relatedSpaces(app, s.id)).filter((r) => !r.via).map((r) => r.space);
         console.log(`${s.id.padEnd(20)} ${kindLabel(s.kind).padEnd(6)} ${s.name}${s.parentId ? `  属于 ${s.parentId}` : ""}${s.rootPath ? `  ${s.rootPath}` : ""}${rel.length ? `  相关：${rel.join(", ")}` : ""}`);
       }
+    });
+  space
+    .command("merge <from> <into>")
+    .description("预览把前一个空间并入后一个，执行后删除原空间")
+    .option("--dir <目录>", "把原空间的 Wiki 页放进这个目录")
+    .option("--go", "执行合并或继续中断的合并")
+    .action(async (from, into, o) => {
+      const app = await open();
+      const result = await mergeSpace(app, from, { into, dir: o.dir, dryRun: !o.go }, (await hostAccount(app)).userId, false);
+      console.log(JSON.stringify(result, null, 2));
     });
   space
     .command("relate <a> <b>")
