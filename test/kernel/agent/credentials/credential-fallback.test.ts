@@ -1,4 +1,4 @@
-import { name, kind, args, resource, app, server, token, runId, ownerHome, drop, linuxSandbox, check, verify, hold, gate, wrapper, setDrop, registerFixture } from "./execution-fixture.ts";
+import { name, kind, args, resource, app, server, token, runId, ownerHome, drop, linuxSandbox, check, verify, hold, gate, wrapper, setDrop, registerFixture, readOnlyCall } from "./execution-fixture.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -31,6 +31,49 @@ async function readyUnknown() {
   app.config.credentials.ownerFallback = true;
   await hold("reader", "self");
 }
+
+it.skipIf(!linuxSandbox).each(["缺资源", "缺预检", "只读回调", "插件未定性但明确声明只读"])("识别出普通拒绝后仍保留成员原有的只读兜底（%s）", async mode => {
+  await readyUnknown();
+  const argv = mode === "缺资源" ? ["show"] : mode === "只读回调" ? ["inspect", "--project", "sample"] : args;
+  if (mode === "缺预检") credentialCommand(name, argv)!.method.precheck = undefined;
+  if (mode === "只读回调") readOnlyCall.mockReturnValue(true);
+  if (mode === "插件未定性但明确声明只读") {
+    drop();
+    await registerFixture(undefined, () => ({ op: "sample.inspect", effect: "unknown" }));
+  }
+  const dir = join(accountHome(app, "reader"), ".sample");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "fixture-unknown"), "Error: Access denied");
+  const out = await gate(argv);
+  expect(out.execution.code).toBe(0);
+  expect(executedCommands(runId, name, argv).map(c => [c.holder, c.reason])).toEqual([["owner", undefined], ["reader", "denied"]]);
+  expect(out.notice).not.toContain("原因没认出来");
+  expect(await examples()).toEqual([]);
+  expect(verify).toHaveBeenCalledTimes(mode === "缺资源" || mode === "缺预检" ? 0 : 1);
+});
+
+it("垫片只让原来的成员只读兜底重查非零拒绝，仍核验实际调用、授权和次数", async () => {
+  await readyUnknown();
+  const legacy = ["inspect", "--project", "sample"], denied = "Error: HTTP 403 Forbidden";
+  expect((await unknownOutcome(denied, legacy)).retryUnknown).toBeUndefined();
+  readOnlyCall.mockReturnValue(true);
+  expect((await unknownOutcome(denied, legacy, 0)).retryUnknown).toBeUndefined();
+  const hit = await unknownOutcome(denied, legacy);
+  expect(hit.retryUnknown).toBe(true);
+  expect(hit.unrecognized || hit.retryDenied || hit.executionId).toBeFalsy();
+  verify.mockResolvedValue({ allowed: true });
+  const noProof = await gate(legacy, { retryUnknown: true });
+  expect(noProof.execution.code).toBe(9);
+  expect(noProof.notice).toContain("未核实");
+  expect((await unknownOutcome(denied, legacy)).retryUnknown).toBeUndefined();
+  expect(await fallbackAudits()).toEqual([]);
+  const noTarget = ["show"];
+  expect((await unknownOutcome(denied, noTarget)).retryUnknown).toBe(true);
+  await setCredentialSharing(app, "owner", kind, { scope: "self" });
+  expect((await gate(noTarget, { retryUnknown: true })).execution.code).toBe(9);
+  expect((await unknownOutcome(denied, noTarget)).retryUnknown).toBeUndefined();
+  expect(executedCommands(runId, name).every(c => c.holder === "reader")).toBe(true);
+});
 
 it.skipIf(!linuxSandbox)("直接执行的认不出失败：本人成功后交回本人结果并学到；下次已认出，只执行本人那一次", async () => {
   await readyUnknown();
