@@ -376,4 +376,81 @@ describe.skipIf(process.env.OMEM_TEST_BUILT_WEB !== "1")("网页切换与返回"
     await notifications();
     expect(await page.getByRole("alertdialog").count()).toBe(0);
   });
+
+  async function account() {
+    const user = { id: "demo", name: "测试成员", role: "member", status: "active" };
+    const data: Record<string, unknown> = {
+      "/api/me": { ...user, perms: [], caps: [], spaceCaps: {}, spaces: ["personal"] },
+      "/api/modules": [], "/api/modules/context": { activeContextIds: [] },
+      "/api/spaces": [{ id: "personal", name: "个人空间", kind: "personal" }],
+      "/api/plugins": [], "/api/notifications": { unread: 0 },
+      "/api/auth/account": { user, via: "token", identities: [], sessions: [], providers: [] },
+      "/api/auth/connections": { available: [], connections: [], may: false },
+      "/api/auth/tokens": { tokens: [] }, "/api/me/sessions/settings": null, "/api/notify/outlets": { outlets: [] },
+      "/api/credentials": { credentials: [] }, "/api/me/agent-accounts": { supported: false, backends: [] },
+      "/api/ai/member-sources": { sources: [] }, "/api/ai/decision/thresholds/mine": { scenes: [] },
+    };
+    const calls: string[] = [];
+    page.on("request", request => {
+      const url = new URL(request.url());
+      if (/^\/api\/(shares|settings)/.test(url.pathname)) calls.push(`${request.method()} ${url.pathname}${url.search}`);
+    });
+    await page.route(origin + "/api/**", route => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === "/api/events") return route.fulfill({ status: 204 });
+      return path in data ? route.fulfill({ json: data[path] }) : route.fallback();
+    });
+    await page.goto(origin + "/#/account");
+    await page.getByRole("heading", { name: "我的分享链接" }).waitFor();
+    expect(calls).toEqual([]);
+    return calls;
+  }
+
+  const link = { id: "one", title: "第一份", createdAt: "2026-12-21T10:00:00Z", origin: "评审", labels: [], views: 2 };
+  it.each([1440, 390])("账号只能管理自己的分享，空筛选能继续往前翻，失败可重试（%i）", async width => {
+    await page.setViewportSize({ width, height: 844 });
+    const calls = await account();
+    const next = "page-2";
+    await page.route("**/api/shares", r => r.fulfill({ json: { shares: [{ ...link, expired: true }], hasMore: true, nextCursor: next, webUrl: false, expiryDays: 7 } }));
+    await page.route("**/api/shares/two", r => r.fulfill({ json: { ok: true } }));
+    await page.getByRole("button", { name: "查看和撤销" }).click();
+    const more = page.getByRole("button", { name: "加载更早的分享" });
+    await more.waitFor();
+    expect(await page.getByText("没有有效的分享。", { exact: false }).count()).toBe(0);
+    expect(await page.getByText(/去设备页填|新分享的有效期/).count()).toBe(0);
+    await page.getByLabel("筛选分享").fill("旧分享");
+    const older = await hold("/api/shares?cursor=" + next);
+    await more.click();
+    await older.reply({}, 503);
+    const retry = await hold("/api/shares?cursor=" + next);
+    await page.getByRole("alert").filter({ hasText: "读不到分享" }).getByRole("button", { name: "重试" }).click();
+    await retry.reply({ shares: [{ ...link, id: "two", title: "旧分享" }], hasMore: false, nextCursor: null });
+    const revoke = page.getByRole("button", { name: "撤销 旧分享" });
+    await revoke.click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "取消" }).click();
+    expect(calls.some(c => c.startsWith("DELETE"))).toBe(false);
+    await revoke.click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "撤销" }).click();
+    await revoke.waitFor({ state: "hidden" });
+    await page.getByRole("radio", { name: "全部", exact: true }).click();
+    await page.locator(".share .sh-status", { hasText: "已撤销" }).waitFor();
+    await page.getByLabel("筛选分享").fill("");
+    expect(await page.locator(".share.dead").count()).toBe(2);
+    expect(calls).toEqual(["GET /api/shares", "GET /api/shares?cursor=page-2", "GET /api/shares?cursor=page-2", "DELETE /api/shares/two"]);
+  });
+
+  it("重新展开我的分享时忽略上一次的答复，兼容没有游标的服务", async () => {
+    await account();
+    const first = await hold("/api/shares");
+    const button = page.locator(".row", { has: page.getByRole("heading", { name: "我的分享链接" }) }).getByRole("button");
+    await button.click();
+    await first.pending;
+    await button.click();
+    const current = await hold("/api/shares");
+    await button.click();
+    await current.reply({ shares: [link], webUrl: true, expiryDays: 0 });
+    await first.reply({ shares: [{ ...link, title: "过时副本" }], hasMore: true, nextCursor: "old" });
+    expect(await page.locator(".share .sh-title").allTextContents()).toEqual(["第一份"]);
+    expect(await page.getByRole("button", { name: "加载更早的分享" }).count()).toBe(0);
+  });
 });
