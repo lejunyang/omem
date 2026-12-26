@@ -56,6 +56,8 @@ import { readSpecs, seedSkills } from "./profiles.ts";
 export { manifestSchema, type PluginManifest, type LoadedPlugin, PLUGIN_TOOLS } from "./manifest.ts";
 
 const plugins = new Map<string, LoadedPlugin>();
+const toggling = new WeakSet<LoadedPlugin>();
+let host: App | null = null;
 
 const here = dirname(fileURLToPath(import.meta.url));
 /** Standalone builtins live in the package’s plugins/ for both source and compiled runs. */
@@ -434,8 +436,7 @@ async function actionRungs(app: App, p: LoadedPlugin) {
   await (await import("../../../loops/flows/object-actions.ts")).seedActionRungs(app, p.manifest.id, p.tools.filter((t) => t.rung).map((t) => ({ name: t.name, rung: t.rung! })));
 }
 
-/** The owner confirms a data plugin's code (as it is now): it runs from here on, no restart. */
-/** `permanent`: trust it for good (later code changes load without asking); undefined keeps the earlier choice. */
+/** 确认后立即加载代码。permanent 留空时沿用原来的永久信任设置。 */
 export async function trustPlugin(app: App, id: string, mode: RunMode = "isolated", permanent?: boolean) {
   const p = getPlugin(id);
   if (p.source !== "data" || !hasCode(p.dir, p.manifest)) throw new HttpError(400, `插件 ${id} 不需要信任`);
@@ -502,6 +503,14 @@ export const codeRuns = (p: LoadedPlugin) => p.enabled && (p.trust === "builtin"
 /** Turn a plugin on or off (config plugins.disabled): its code loads or unloads at once, no restart. */
 export async function setPluginEnabled(app: App, id: string, on: boolean) {
   const p = getPlugin(id);
+  if (toggling.has(p)) throw new HttpError(409, `插件 ${id} 正在切换启用状态，请稍后再试`);
+  toggling.add(p);
+  try { return await changeEnabled(app, p, on); }
+  finally { toggling.delete(p); }
+}
+
+async function changeEnabled(app: App, p: LoadedPlugin, on: boolean) {
+  const id = p.manifest.id;
   await savePluginEnabled(app, id, on);
   if (p.enabled !== on) {
     if (!on) {
@@ -566,12 +575,6 @@ onModuleSync(() => {
 });
 
 setPluginSpecSource(pluginSpecSource(plugins));
-
-/**
- * Load (once per process) and set up for this library: space, skills. Built-in plugins first; a
- * plugin in the data directory with the same id is skipped. A broken plugin is skipped with a warning.
- */
-let host: App | null = null;
 
 /** The icon the nav shows: the owner's choice (settings → 插件), else the manifest's; an .svg becomes its URL. */
 export function pluginIcon(p: LoadedPlugin) {

@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { loadConfig } from "../../../src/core/config.ts";
 import type { App } from "../../../src/core/app.ts";
 import { acceptCredentialDeclarations, setTrust, setTrustPermanent, trustPermanent, trustState } from "../../../src/kernel/modules/plugins/trust.ts";
 import { forgetPlugin, getPlugin, loadPlugins, setPluginEnabled, trustPlugin } from "../../../src/kernel/modules/plugins/registry.ts";
@@ -104,7 +105,21 @@ it("设置文件不可写或归还设备失败时，停止操作可重试，插�
     expect(app.config.plugins.disabled).not.toContain(id);
     expect(entry).not.toHaveProperty("stopping");
     expect(deviceProviders.get("devicekit:demo")).toBe(entry);
-    expect(await setPluginEnabled(app, id, false)).toMatchObject({ enabled: false });
+    let release!: () => void;
+    const stopping = new Promise<void>(started => {
+      entry.closeSessions = () => new Promise<void>(resume => {
+        attempts++;
+        release = resume;
+        started();
+      });
+    });
+    const off = setPluginEnabled(app, id, false);
+    await stopping;
+    try { await expect(setPluginEnabled(app, id, true)).rejects.toMatchObject({ status: 409 }); }
+    finally { release(); }
+    expect(await off).toMatchObject({ enabled: false });
+    expect(app.config.plugins.disabled).toContain(id);
+    expect(loadConfig(app.home).plugins.disabled).toContain(id);
     expect(attempts).toBe(2);
     expect(deviceProviders.has("devicekit:demo")).toBe(false);
   } finally { forgetPlugin(id); }
