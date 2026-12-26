@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { failWrites, queryPlan } from "../../../db-backends.ts";
+import { failWrites, mysqlPlan, queryPlan } from "../../../db-backends.ts";
 import { all, one, run } from "../../../../src/core/db.ts";
 import { createApiToken, createUser } from "../../../../src/core/users.ts";
 import { connectionSecrets, listConnections } from "../../../../src/kernel/identity/vault.ts";
@@ -151,8 +151,13 @@ it("凭据声明拒绝错误 readOnly/resource/outcomes，保存声明且查询�
   const def = await add();
   expect((await one<{declaration:string}>(app.db, "select declaration from credential_kinds"))?.declaration).toContain("db:{option.instance}");
   await expect(() => registerCredential("invalid", { ...def, provides: { commands: [{ name: "x", readOnly: [{ subcommand: 1 } as never] }] } })).rejects.toThrow();
-  const plan = await queryPlan(app.db, "select * from credential_holds where kind=? and state='logged-in' order by last_used_at desc limit 32", ["sample:sso"], ["credential_lenders"]);
-  if (plan.sqlite !== null) expect(plan.sqlite).toContain("credential_lenders");
+  const sql = "select * from credential_holds where kind=? and state='logged-in' order by last_used_at desc limit 32";
+  const mysql = await mysqlPlan(app.db, sql, ["sample:sso"]);
+  if (mysql) expect(mysql.possible, JSON.stringify(mysql.rows)).toContain("credential_lenders");
+  else {
+    const plan = await queryPlan(app.db, sql, ["sample:sso"], ["credential_lenders"]);
+    if (plan.sqlite !== null) expect(plan.sqlite).toContain("credential_lenders");
+  }
 });
 it("插件必须声明权限并信任进程内运行；隔离方式解释原因", async () => {
   const make = (id: string, permission: boolean) => {
