@@ -1,3 +1,4 @@
+import type { ChunkSkip } from "../context-off.ts";
 import type { App } from "../../../core/app.ts";
 import type { Db } from "../../../core/db.ts";
 import { all, dbBackend, iterate, one, run } from "../../../core/db.ts";
@@ -48,7 +49,7 @@ export interface VectorIndex {
    * nothing else of that space does. `skip`: chunks left out before they take a place (a closed subclass,
    * search/context-off.ts), asked only of rows that would enter the top.
    */
-  search(app: App, q: Float32Array, spaces: string[] | undefined, limit: number, entryOriginals?: readonly string[], skip?: (chunkId: number) => boolean): { chunkId: number; score: number }[] | Promise<{ chunkId: number; score: number }[]>;
+  search(app: App, q: Float32Array, spaces: string[] | undefined, limit: number, entryOriginals?: readonly string[], skip?: ChunkSkip): { chunkId: number; score: number }[] | Promise<{ chunkId: number; score: number }[]>;
   clear(): void;
   evict(spaceIds: string[]): void;
   stats(): { spaces: number; vectors: number; bytes: number };
@@ -76,7 +77,12 @@ class Top {
   floor = -Infinity;
   private limit: number;
   constructor(limit: number) { this.limit = limit; }
-  push(chunkId: number, score: number) {
+  consider(chunkId: number, score: number, skip?: ChunkSkip) {
+    const excluded = skip?.(chunkId);
+    if (excluded instanceof Promise) return excluded.then(no => { if (!no) this.push(chunkId, score); });
+    if (!excluded) this.push(chunkId, score);
+  }
+  private push(chunkId: number, score: number) {
     const top = this.items;
     let j = top.length;
     while (j > 0 && top[j - 1].score < score) j--;
@@ -419,16 +425,16 @@ export class MemoryIndex implements VectorIndex {
   forget() {}
   evict() {}
 
-  async search(app: App, q: Float32Array, spaces: string[] | undefined, limit: number, entryOriginals?: readonly string[], skip?: (chunkId: number) => boolean) {
+  async search(app: App, q: Float32Array, spaces: string[] | undefined, limit: number, entryOriginals?: readonly string[], skip?: ChunkSkip) {
     const ids = spaces ?? [...this.spaces.keys()];
     const top = new Top(limit);
     for (const sp of ids) {
       const m = this.spaces.get(sp);
       if (!m) continue;
       if (isGraph(m)) {
-        searchGraph(m, q, limit, top, skip);
-        if (m.delta) scan(m.delta, q, top, skip);
-      } else scan(m, q, top, skip);
+        await searchGraph(m, q, limit, top, skip);
+        if (m.delta) await scan(m.delta, q, top, skip);
+      } else await scan(m, q, top, skip);
     }
     if (entryOriginals?.length) await scanOriginals(app.db, entryOriginals, new Set(ids), q, top, skip);
     return top.items;
@@ -465,7 +471,7 @@ const snapshotSeq = new WeakMap<SpaceMatrix, number>();
 const fileKey = (sp: string) => createHash("sha256").update(sp).digest("hex").slice(0, 24);
 
 /** Score every row of a matrix into `top`. */
-function scan(m: SpaceMatrix, q: Float32Array, top: Top, skip?: (chunkId: number) => boolean) {
+async function scan(m: SpaceMatrix, q: Float32Array, top: Top, skip?: ChunkSkip) {
   if (m.dims !== q.length) return;
   const dims = m.dims;
   for (const g of m.segs) {
@@ -475,7 +481,10 @@ function scan(m: SpaceMatrix, q: Float32Array, top: Top, skip?: (chunkId: number
       const off = i * dims;
       for (let k = 0; k < dims; k++) s += codes[off + k] * q[k];
       s *= scales[i];
-      if (s > top.floor && !skip?.(g.ids[i])) top.push(g.ids[i], s);
+      if (s > top.floor) {
+        const pending = top.consider(g.ids[i], s, skip);
+        if (pending) await pending;
+      }
     }
   }
 }
@@ -489,7 +498,7 @@ type OriginalChunk = { id: number; space_id: string; embedding: Uint8Array };
  * rows are streamed, not held. PostgreSQL reads the array with json_array_elements_text, as the text
  * path does: through the translated json_each its planner scans all chunks instead.
  */
-async function scanOriginals(db: Db, originals: readonly string[], scanned: Set<string>, q: Float32Array, top: Top, skip?: (chunkId: number) => boolean) {
+async function scanOriginals(db: Db, originals: readonly string[], scanned: Set<string>, q: Float32Array, top: Top, skip?: ChunkSkip) {
   const codes = new Int8Array(q.length);
   const ids = JSON.stringify(originals);
   const rows = dbBackend(db) === "postgres"
@@ -501,12 +510,15 @@ async function scanOriginals(db: Db, originals: readonly string[], scanned: Set<
     let s = 0;
     for (let k = 0; k < q.length; k++) s += codes[k] * q[k];
     s *= scale;
-    if (s > top.floor && !skip?.(r.id)) top.push(r.id, s);
+    if (s > top.floor) {
+      const pending = top.consider(r.id, s, skip);
+      if (pending) await pending;
+    }
   }
 }
 
 /** Candidates from the graph, read back and scored like a matrix row. */
-function searchGraph(e: GraphSpace, q: Float32Array, limit: number, top: Top, skip?: (chunkId: number) => boolean) {
+async function searchGraph(e: GraphSpace, q: Float32Array, limit: number, top: Top, skip?: ChunkSkip) {
   const g = e.graph;
   if (g.dims !== q.length) return;
   const k = Math.max(GRAPH_CANDIDATES, limit * 2) + Math.min(e.masked.size, GRAPH_CANDIDATES);
@@ -517,7 +529,10 @@ function searchGraph(e: GraphSpace, q: Float32Array, limit: number, top: Top, sk
     let s = 0;
     for (let d = 0; d < g.dims; d++) s += codes[d] * q[d];
     s *= g.scales[row];
-    if (s > top.floor && !skip?.(g.ids[row])) top.push(g.ids[row], s);
+    if (s > top.floor) {
+      const pending = top.consider(g.ids[row], s, skip);
+      if (pending) await pending;
+    }
   }
 }
 

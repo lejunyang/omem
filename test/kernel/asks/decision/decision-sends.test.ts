@@ -2,7 +2,7 @@ import { rmSync } from "node:fs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { all } from "../../../../src/core/db.ts";
 import { setKey } from "../../../../src/kernel/agent/ai/ai-keys.ts";
-import { AI_MINUTE, AiRateLimitWaitExpired } from "../../../../src/kernel/agent/ai/ai-rate-limit.ts";
+import { AI_MINUTE, AiRateLimitWaitExpired, aiRateLimitStats } from "../../../../src/kernel/agent/ai/ai-rate-limit.ts";
 import { decideScene } from "../../../../src/kernel/asks/decision-log.ts";
 import { decide, decideMany, resetDecisionCooldownForTests, setDecisionFetchForTests } from "../../../../src/kernel/asks/decision.ts";
 import { testApp } from "../../../helpers.ts";
@@ -64,6 +64,7 @@ it("上游每次重试都记账，本机排队超时零发送", async () => {
     ? Response.json({ error: { message: "Requests per minute" } }, { status: 429 })
     : Response.json({ answers: [answer("q")] }));
   const pending = decide(app, "项目 A", question, { task: "triage", timeoutMs: AI_MINUTE * 2 });
+  await vi.waitUntil(() => aiRateLimitStats(app, app.config.ai.providers[0])?.windows[0]?.queued === 1, { interval: 0 });
   await vi.advanceTimersByTimeAsync(AI_MINUTE);
   expect((await pending)?.choice).toBe("yes");
   await expect(decide(app, "项目 A", question, { task: "triage", timeoutMs: 100 })).rejects.toBeInstanceOf(AiRateLimitWaitExpired);

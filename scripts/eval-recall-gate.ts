@@ -38,7 +38,7 @@ const rerank = args.includes("--rerank");
 
 const read = (p: string) => readFileSync(p, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
 const fresh = !existsSync(join(home, "omem.db"));
-const app = App.open(home);
+const app = await App.open(home);
 await ensurePersonalSpace(app);
 app.config.embeddings.provider = "local";
 // The gate depends on the embedding model's score distribution: calibrate with the one in use.

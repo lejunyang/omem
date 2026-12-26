@@ -32,7 +32,7 @@ const parseLines = <T>(path: string): T[] => readFileSync(path, "utf8").split("\
 const docs = parseLines<{ id: string; text: string; title?: string }>(corpusPath);
 const queries = parseLines<{ id: string; text: string; rels: Record<string, number> }>(queriesPath).slice(0, queryLimit);
 const signature = createHash("sha256").update(readFileSync(corpusPath)).digest("hex");
-const app = App.open(home); await ensurePersonalSpace(app);
+const app = await App.open(home); await ensurePersonalSpace(app);
 app.config.embeddings.provider = "none"; app.config.rerank.enabled = false;
 const buildFile = join(home, "text-build.json");
 let sqliteBuildMs: number;

@@ -81,7 +81,7 @@ it.skipIf(!hasGit)("removes an interrupted probe exchange on startup without res
   const probe = await createRun(app, { userId: "owner", kind: "probe", title: "Git 往返探测" });
   await run(app.db, "update runs set status='running' where id=?", probe.id);
   const exchange = await openRunGit(app, probe.id, { probe: true });
-  const restarted = App.open(app.home);
+  const restarted = await App.open(app.home);
   Object.assign(restarted.config, app.config);
   try {
     await cleanStaleRunGit(restarted);

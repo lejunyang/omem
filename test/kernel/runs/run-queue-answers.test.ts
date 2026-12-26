@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { createRun, getRun, queueReason, registerHandler, startWorker, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
 import { testApp } from "../../helpers.ts";
 
@@ -24,7 +24,7 @@ it("classes runs by whether someone waits on them: a wake-up and a 持续跟进 
     expect(await queueReason(app, await getRun(app, ingest.id))).toMatch(/前面还排着 1 个/);
     // The owner's message takes the conversation slot at once.
     const owner = await createRun(app, { userId: "owner", kind: "ask", title: "本人的问题", lane: "c-owner", input: { answer: true, block: true } });
-    await settle();
+    await vi.waitUntil(() => gates.has(owner.id));
     expect((await getRun(app, owner.id)).status).toBe("running");
     // The per-person slots count answers only: a second answer of the owner's waits for the first.
     const second = await createRun(app, { userId: "owner", kind: "ask", title: "本人的第二个问题", lane: "c-owner-2", input: { answer: true } });
@@ -36,7 +36,7 @@ it("classes runs by whether someone waits on them: a wake-up and a 持续跟进 
     // In the background the turn a person may have been waiting on goes before the ingest.
     gates.get(wake.id)!();
     await waitForRun(app, wake.id);
-    await settle();
+    await vi.waitUntil(() => gates.has(signal.id));
     expect((await getRun(app, signal.id)).status).toBe("running");
     expect((await getRun(app, ingest.id)).status).toBe("queued");
     gates.get(signal.id)!();

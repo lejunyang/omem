@@ -1,3 +1,4 @@
+import { all } from "../../../../src/core/db.ts";
 import { afterEach, expect, it } from "vitest";
 import { fakeEmbedder } from "../../../helpers.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
@@ -44,7 +45,7 @@ it("several entries of one original, and the original readable itself, show each
   // 小王 searching his own space and the team's: the original he may read itself is still shown as the entry, once per chunk.
   const mine = await find(app, "wang", { spaces: [own, "shop", "shop-ops"] });
   const ofOriginal = mine.filter(h => [original.id, first.id, second.id].includes(h.sourceId!));
-  const chunks = app.db.prepare("select id, line_start, line_end from chunks where source_id=? order by id").all(original.id) as { id: number; line_start: number; line_end: number }[];
+  const chunks = await all<{ id: number; line_start: number; line_end: number }>(app.db, "select id, line_start, line_end from chunks where source_id=? order by id", original.id);
   expect(ofOriginal.map(h => h.id).sort()).toEqual(chunks.map(c => String(c.id)).sort());
   for (const h of ofOriginal) {
     const c = chunks.find(c => String(c.id) === h.id)!;

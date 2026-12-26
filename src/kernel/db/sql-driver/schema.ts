@@ -64,20 +64,20 @@ export type SchemaState =
   | { kind: "importing" }
   | { kind: "versioned"; version: number; baselineVersion: number; dialect: string; moduleVersions: Record<string, number> };
 /** Catalog reads only; works on a read-only connection. */
-export function readSchemaState(driver: PostgresDriver): SchemaState {
-  const present = driver.native(`select to_regclass('${SCHEMA_TABLE}') is not null as present`)[0].present;
+export async function readSchemaState(driver: PostgresDriver): Promise<SchemaState> {
+  const present = (await driver.native(`select to_regclass('${SCHEMA_TABLE}') is not null as present`))[0].present;
   if (present) {
-    const row = driver.native(`select version, baseline_version, dialect from ${SCHEMA_TABLE} where singleton = 1`)[0];
+    const row = (await driver.native(`select version, baseline_version, dialect from ${SCHEMA_TABLE} where singleton = 1`))[0];
     if (row) {
-      const hasModules = driver.native(`select to_regclass('${MODULE_VERSIONS_TABLE}') is not null as present`)[0].present;
-      const moduleVersions = Object.fromEntries(hasModules ? driver.native(`select module, version from ${MODULE_VERSIONS_TABLE}`).map(r => [String(r.module), Number(r.version)]) : []);
+      const hasModules = (await driver.native(`select to_regclass('${MODULE_VERSIONS_TABLE}') is not null as present`))[0].present;
+      const moduleVersions = Object.fromEntries(hasModules ? (await driver.native(`select module, version from ${MODULE_VERSIONS_TABLE}`)).map(r => [String(r.module), Number(r.version)]) : []);
       return { kind: "versioned", version: Number(row.version), baselineVersion: Number(row.baseline_version), dialect: String(row.dialect), moduleVersions };
     }
-    if (driver.native(`select to_regclass('${IMPORT_PROGRESS_TABLE}') is not null as present`)[0].present) return { kind: "importing" };
+    if ((await driver.native(`select to_regclass('${IMPORT_PROGRESS_TABLE}') is not null as present`))[0].present) return { kind: "importing" };
   }
-  const tables = Number(driver.native(`select count(*) as n from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
-    where c.relkind in ('r','v','p') and (n.nspname = current_schema() or n.nspname = 'omem_compat')`)[0].n);
-  const compat = driver.native("select count(*) as n from pg_catalog.pg_namespace where nspname = 'omem_compat'")[0].n;
+  const tables = Number((await driver.native(`select count(*) as n from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+    where c.relkind in ('r','v','p') and (n.nspname = current_schema() or n.nspname = 'omem_compat')`))[0].n);
+  const compat = (await driver.native("select count(*) as n from pg_catalog.pg_namespace where nspname = 'omem_compat'"))[0].n;
   return tables || Number(compat) ? { kind: "foreign", tables } : { kind: "empty" };
 }
 
@@ -117,7 +117,7 @@ insert into kv(key, value) values ('item_expiry_since', omem_compat.now_ms());
 `;
 
 /** Install the current baseline into an empty database, in one transaction. Refuses anything else. */
-export function initSchema(driver: PostgresDriver, ranking: TextRanking, dir = schemaDir()): { version: number } {
+export async function initSchema(driver: PostgresDriver, ranking: TextRanking, dir = schemaDir()): Promise<{ version: number }> {
   const version = baselineVersion(dir), required = requiredVersion();
   if (version !== required) throw new DatabaseVersionError(`schema/postgres/baseline.sql 是第 ${version} 版，这一版 omem 需要 ${required}；安装包不完整，或开发时没有重新生成（node scripts/sql-pg-schema.ts）`);
   const moduleVersions = baselineModuleVersions(dir);
@@ -126,19 +126,19 @@ export function initSchema(driver: PostgresDriver, ranking: TextRanking, dir = s
   const files = ["compat.sql", "baseline.sql", "triggers.sql", "text-index-state.sql", ...textDdl[ranking]];
   const texts = files.map(file => readFileSync(join(dir, file), "utf8"));
   const baseline = texts[1];
-  driver.nativeScript("begin");
+  await driver.nativeScript("begin");
   try {
     // Two installers at once: the second waits here, then sees a non-empty database.
-    driver.native(`select pg_advisory_xact_lock(${WRITER_LOCK_KEY})`);
-    const state = readSchemaState(driver);
+    await driver.native(`select pg_advisory_xact_lock(${WRITER_LOCK_KEY})`);
+    const state = await readSchemaState(driver);
     if (state.kind !== "empty") throw new DatabaseVersionError(state.kind === "versioned"
       ? `PostgreSQL 库已经初始化过（结构版本 ${state.version}）；要升级用 ${MIGRATE_COMMAND}` : state.kind === "importing" ? `PostgreSQL 库里有一次没搬完的 SQLite 导入；接着搬用 ${IMPORT_COMMAND}`
       : `PostgreSQL 库不是空的（已有 ${state.tables} 张表）；初始化只在空库上做`);
-    if (ranking === "pg_textsearch") driver.nativeScript("create extension if not exists pg_textsearch");
-    driver.nativeScript(texts.map(body).join("\n;\n"));
-    driver.nativeScript(POSTGRES_SEED);
-    driver.native("insert into text_index_state(singleton, active, building, kind, cursor) values (1, $1, null, 'chunk', '')", [ranking]);
-    driver.nativeScript(`create table ${SCHEMA_TABLE} (
+    if (ranking === "pg_textsearch") await driver.nativeScript("create extension if not exists pg_textsearch");
+    await driver.nativeScript(texts.map(body).join("\n;\n"));
+    await driver.nativeScript(POSTGRES_SEED);
+    await driver.native("insert into text_index_state(singleton, active, building, kind, cursor) values (1, $1, null, 'chunk', '')", [ranking]);
+    await driver.nativeScript(`create table ${SCHEMA_TABLE} (
       singleton integer primary key check (singleton = 1),
       dialect text not null,
       version integer not null,
@@ -149,12 +149,12 @@ export function initSchema(driver: PostgresDriver, ranking: TextRanking, dir = s
     );
     create table ${SCHEMA_MIGRATIONS_TABLE} (version integer primary key, sha256 text not null, applied_at text not null);
     create table ${MODULE_VERSIONS_TABLE} (module text primary key, version integer not null, updated_at text not null);`);
-    driver.native(`insert into ${SCHEMA_TABLE} values (1, 'postgres', $1, $1, $2, omem_compat.now_ms(), omem_compat.now_ms())`, [version, sha256(baseline)]);
+    await driver.native(`insert into ${SCHEMA_TABLE} values (1, 'postgres', $1, $1, $2, omem_compat.now_ms(), omem_compat.now_ms())`, [version, sha256(baseline)]);
     for (const [id, version] of Object.entries(moduleVersions)) if (version > 0)
-      driver.native(`insert into ${MODULE_VERSIONS_TABLE} values ($1, $2, omem_compat.now_ms())`, [id, version]);
-    driver.nativeScript("commit");
+      await driver.native(`insert into ${MODULE_VERSIONS_TABLE} values ($1, $2, omem_compat.now_ms())`, [id, version]);
+    await driver.nativeScript("commit");
   } catch (error) {
-    if (driver.inTx) try { driver.nativeScript("rollback"); } catch { /* The connection is retired. */ }
+    if (driver.inTx) try { await driver.nativeScript("rollback"); } catch { /* The connection is retired. */ }
     throw error;
   }
   return { version };
@@ -172,77 +172,77 @@ export function initSchema(driver: PostgresDriver, ranking: TextRanking, dir = s
  * rebuilt in the same transaction. Every one, not only those naming the changed function: a SQL function's
  * body calls others (json_extract calls json_scalar and json_path) and PostgreSQL does not record that.
  */
-export function refreshCompat(driver: PostgresDriver, dir = schemaDir()): { changed: string[]; reindexed: string[] } {
+export async function refreshCompat(driver: PostgresDriver, dir = schemaDir()): Promise<{ changed: string[]; reindexed: string[] }> {
   const script = body(readFileSync(join(dir, "compat.sql"), "utf8"))
     .replace(/^create schema omem_compat;/m, "create schema if not exists omem_compat;")
     .replace(/^create function /gm, "create or replace function ");
   const compat = "select p.oid from pg_catalog.pg_proc p join pg_catalog.pg_namespace n on n.oid = p.pronamespace where n.nspname = 'omem_compat'";
   // `create or replace` keeps a function's oid; aggregates have no definition text and no index uses them.
-  const definitions = () => new Map(driver.native(`select p.oid::text as oid, p.oid::regprocedure::text as name, md5(pg_catalog.pg_get_functiondef(p.oid)) as def
-    from pg_catalog.pg_proc p where p.oid in (${compat}) and p.prokind in ('f', 'p')`).map(row => [String(row.oid), { name: String(row.name), def: String(row.def) }]));
-  driver.nativeScript("begin");
+  const definitions = async () => new Map((await driver.native(`select p.oid::text as oid, p.oid::regprocedure::text as name, md5(pg_catalog.pg_get_functiondef(p.oid)) as def
+    from pg_catalog.pg_proc p where p.oid in (${compat}) and p.prokind in ('f', 'p')`)).map(row => [String(row.oid), { name: String(row.name), def: String(row.def) }]));
+  await driver.nativeScript("begin");
   try {
-    driver.native(`select pg_advisory_xact_lock(${WRITER_LOCK_KEY})`);
-    const before = definitions();
-    driver.nativeScript(script);
-    const after = definitions();
+    await driver.native(`select pg_advisory_xact_lock(${WRITER_LOCK_KEY})`);
+    const before = await definitions();
+    await driver.nativeScript(script);
+    const after = await definitions();
     const changed = [...before].filter(([oid, { def }]) => after.has(oid) && after.get(oid)!.def !== def).map(([, { name }]) => name).sort();
-    const reindexed = changed.length ? driver.native(`select distinct c.oid::regclass::text as name from pg_catalog.pg_depend d
+    const reindexed = changed.length ? (await driver.native(`select distinct c.oid::regclass::text as name from pg_catalog.pg_depend d
         join pg_catalog.pg_class c on c.oid = d.objid and c.relkind = 'i'
       where d.classid = 'pg_catalog.pg_class'::regclass and d.refclassid = 'pg_catalog.pg_proc'::regclass and d.refobjid in (${compat})
-      order by 1`).map(row => String(row.name)) : [];
-    for (const name of reindexed) driver.nativeScript(`reindex index ${name}`);
-    driver.nativeScript("commit");
+      order by 1`)).map(row => String(row.name)) : [];
+    for (const name of reindexed) await driver.nativeScript(`reindex index ${name}`);
+    await driver.nativeScript("commit");
     return { changed, reindexed };
   } catch (error) {
-    if (driver.inTx) try { driver.nativeScript("rollback"); } catch { /* The connection is retired. */ }
+    if (driver.inTx) try { await driver.nativeScript("rollback"); } catch { /* The connection is retired. */ }
     throw error;
   }
 }
 
 /** Refresh the compat functions, then run the scripts after the database's version, each in its own transaction with the version update. */
-export function migrateSchema(driver: PostgresDriver, options: { dir?: string; required?: number } = {}): { from: number; to: number; applied: number[] } {
+export async function migrateSchema(driver: PostgresDriver, options: { dir?: string; required?: number } = {}): Promise<{ from: number; to: number; applied: number[] }> {
   const dir = options.dir ?? schemaDir(), required = options.required ?? requiredVersion();
-  const state = readSchemaState(driver);
+  const state = await readSchemaState(driver);
   if (state.kind !== "versioned") checkSchemaVersion(state, required);
   const from = (state as Extract<SchemaState, { kind: "versioned" }>).version;
   if (from > required) checkSchemaVersion(state, required);
   checkModuleVersions((state as Extract<SchemaState, { kind: "versioned" }>).moduleVersions, true);
   // Before the scripts, which may call a compat function this release added.
-  refreshCompat(driver, dir);
+  await refreshCompat(driver, dir);
   const applied: number[] = [];
   for (let version = from + 1; version <= required; version++) {
     const file = migrationPath(version, dir);
     if (!existsSync(file)) throw new DatabaseVersionError(`缺少 PostgreSQL 升级脚本 schema/postgres/migrations/${migrationName(version)}；这份 omem 不完整`);
     const text = readFileSync(file, "utf8");
-    driver.nativeScript("begin");
+    await driver.nativeScript("begin");
     try {
-      driver.native(`select pg_advisory_xact_lock(${WRITER_LOCK_KEY})`);
-      const current = Number(driver.native(`select version from ${SCHEMA_TABLE} where singleton = 1 for update`)[0].version);
-      if (current >= version) { driver.nativeScript("rollback"); continue; }
+      await driver.native(`select pg_advisory_xact_lock(${WRITER_LOCK_KEY})`);
+      const current = Number((await driver.native(`select version from ${SCHEMA_TABLE} where singleton = 1 for update`))[0].version);
+      if (current >= version) { await driver.nativeScript("rollback"); continue; }
       if (current !== version - 1) throw new DatabaseVersionError(`升级到第 ${version} 版前库的结构版本应为 ${version - 1}，实际是 ${current}`);
-      driver.nativeScript(body(text));
-      driver.native(`insert into ${SCHEMA_MIGRATIONS_TABLE}(version, sha256, applied_at) values ($1, $2, omem_compat.now_ms())`, [version, sha256(text)]);
-      driver.native(`update ${SCHEMA_TABLE} set version = $1, updated_at = omem_compat.now_ms() where singleton = 1`, [version]);
-      driver.nativeScript("commit");
+      await driver.nativeScript(body(text));
+      await driver.native(`insert into ${SCHEMA_MIGRATIONS_TABLE}(version, sha256, applied_at) values ($1, $2, omem_compat.now_ms())`, [version, sha256(text)]);
+      await driver.native(`update ${SCHEMA_TABLE} set version = $1, updated_at = omem_compat.now_ms() where singleton = 1`, [version]);
+      await driver.nativeScript("commit");
       applied.push(version);
     } catch (error) {
-      if (driver.inTx) try { driver.nativeScript("rollback"); } catch { /* The connection is retired. */ }
+      if (driver.inTx) try { await driver.nativeScript("rollback"); } catch { /* The connection is retired. */ }
       throw error;
     }
   }
-  driver.tx(() => driver.nativeScript(`create table if not exists ${MODULE_VERSIONS_TABLE} (module text primary key, version integer not null, updated_at text not null)`));
+  await driver.tx(() => driver.nativeScript(`create table if not exists ${MODULE_VERSIONS_TABLE} (module text primary key, version integer not null, updated_at text not null)`));
   for (const m of modules()) {
     const chain = m.migrations ?? [];
-    const from = Number(driver.native(`select version from ${MODULE_VERSIONS_TABLE} where module = $1`, [m.id])[0]?.version ?? 0);
-    for (let version = from + 1; version <= chain.length; version++) driver.tx(() => {
-      const current = Number(driver.native(`select version from ${MODULE_VERSIONS_TABLE} where module = $1 for update`, [m.id])[0]?.version ?? 0);
+    const from = Number((await driver.native(`select version from ${MODULE_VERSIONS_TABLE} where module = $1`, [m.id]))[0]?.version ?? 0);
+    for (let version = from + 1; version <= chain.length; version++) await driver.tx(async () => {
+      const current = Number((await driver.native(`select version from ${MODULE_VERSIONS_TABLE} where module = $1 for update`, [m.id]))[0]?.version ?? 0);
       if (current >= version) return;
       if (current !== version - 1) throw new DatabaseVersionError(`模块 ${m.id} 升级到第 ${version} 版前应为 ${version - 1}，实际是 ${current}`);
       const file = join(dir, "modules", m.id, migrationName(version));
       if (!existsSync(file)) throw new DatabaseVersionError(`缺少 PostgreSQL 模块升级脚本 schema/postgres/modules/${m.id}/${migrationName(version)}；这份 omem 不完整`);
-      driver.nativeScript(body(readFileSync(file, "utf8")));
-      driver.native(`insert into ${MODULE_VERSIONS_TABLE}(module, version, updated_at) values ($1, $2, omem_compat.now_ms())
+      await driver.nativeScript(body(readFileSync(file, "utf8")));
+      await driver.native(`insert into ${MODULE_VERSIONS_TABLE}(module, version, updated_at) values ($1, $2, omem_compat.now_ms())
         on conflict(module) do update set version = excluded.version, updated_at = excluded.updated_at`, [m.id, version]);
     });
   }

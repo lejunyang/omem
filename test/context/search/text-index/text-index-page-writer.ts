@@ -15,10 +15,10 @@ try {
     const deadline = Date.now() + 10000;
     while (!(await one<{ blocked: number }>(observer, "select exists(select 1 from pg_stat_activity where pid=? and wait_event_type='Lock') blocked", parentPid))!.blocked) {
       if (Date.now() > deadline) throw new Error("rebuild never waited for the page row");
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+      await new Promise(resolve => setTimeout(resolve, 10));
     }
     await index.put("page", [record]);
   });
   parentPort!.postMessage("done");
 } catch (error) { parentPort!.postMessage({ error: String(error) }); }
-finally { writer.close(); monitor.close(); parentPort!.close(); }
+finally { await writer.close(); await monitor.close(); parentPort!.close(); }

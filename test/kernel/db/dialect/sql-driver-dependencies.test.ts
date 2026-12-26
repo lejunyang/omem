@@ -15,7 +15,7 @@ describe("optional driver dependencies", () => {
   it("accepts the locked installation without network access", () => { expect(checkDriver(postgresManifest, snapshot()).ready).toBe(true); });
   it("reports every missing direct dependency and an install command", () => {
     const check = checkDriver(postgresManifest, { versions: {} });
-    for (const name of ["pg", "synckit", "pg-cursor"]) expect(check.message).toContain(`缺少 ${name}@`);
+    for (const name of ["pg", "pg-cursor"]) expect(check.message).toContain(`缺少 ${name}@`);
     expect(check.command).toBe("omem setup database --install-driver --check");
   });
   it("rejects mismatched direct and transitive versions", () => {
@@ -29,8 +29,8 @@ describe("optional driver dependencies", () => {
   it("reads a missing installation offline", () => { expect(inspectDriver(temp()).ready).toBe(false); });
   it("keeps these packages out of the app and its workspace lock", () => {
     const root = JSON.parse(readFileSync("package.json", "utf8"));
-    for (const group of ["dependencies", "optionalDependencies", "devDependencies"]) for (const name of ["pg", "synckit", "pg-cursor"]) expect(root[group]?.[name]).toBeUndefined();
-    expect(readFileSync("pnpm-lock.yaml", "utf8")).not.toMatch(/^\s+(?:pg|synckit|pg-cursor)(?:@|:)/m);
+    for (const group of ["dependencies", "optionalDependencies", "devDependencies"]) for (const name of ["pg", "pg-cursor"]) expect(root[group]?.[name]).toBeUndefined();
+    expect(readFileSync("pnpm-lock.yaml", "utf8")).not.toMatch(/^\s+(?:pg|pg-cursor)(?:@|:)/m);
     for (const entry of Object.values(JSON.parse(postgresManifest.lock).packages) as { resolved?: string }[]) if (entry.resolved) expect(entry.resolved).toMatch(/^https:\/\/registry\.npmjs\.org\//);
   });
   it.each(["linux", "win32"] as const)("uses osdk/npm fixed argv on %s", platform => {

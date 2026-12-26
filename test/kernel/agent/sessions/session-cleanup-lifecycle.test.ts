@@ -169,7 +169,7 @@ it("sweeps replaced chat sessions after restart while retaining current and arch
   await done(next.id, "cancelled");
   // A new App has no in-memory retirement callback or list of live sessions.
   const { App: AppClass } = await import("../../../../src/core/app.ts");
-  const reopened = AppClass.open(app.home); opened.push(reopened);
+  const reopened = await AppClass.open(app.home); opened.push(reopened);
   reopened.config.agents.profiles = app.config.agents.profiles;
   await recoverSessionCleanup(reopened, () => {});
   expect(deleted()).toEqual(["old"]);

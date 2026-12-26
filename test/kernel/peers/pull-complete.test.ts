@@ -152,7 +152,7 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
     local.db.close();
     remote.db.close();
     try {
-      const opened = App.open(copy.dbDir);
+      const opened = await App.open(copy.dbDir);
       try {
         expect(await all(opened.db, "select sends from model_sends")).toEqual([]);
         expect(await all(opened.db, "select blocks from injection_renders")).toEqual([]);
@@ -160,7 +160,7 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
       }
       finally { opened.db.close(); }
       await overwriteLocal(local.home, copy);
-      const restored = App.open(local.home);
+      const restored = await App.open(local.home);
       try {
         expect(await all(restored.db, "select sends from model_sends")).toEqual([{ sends: 1 }]);
         expect(await all(restored.db, "select blocks from injection_renders")).toEqual([{ blocks: 1 }]);
@@ -182,7 +182,7 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
     const f = await snapshot(remote, { parts: ["files"], strip });
     let closed = false;
     try {
-      const copied = App.open(f.dbDir);
+      const copied = await App.open(f.dbDir);
       for (const table of ["situation_guest_asks", "situation_marks", "situation_escalations"]) expect(await all(copied.db, `select * from ${table}`)).toEqual([]);
       copied.db.close();
       await mergeLibrary(local, f);
@@ -192,7 +192,7 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
       local.db.close();
       closed = true;
       await overwriteLocal(local.home, f);
-      const reopened = App.open(local.home);
+      const reopened = await App.open(local.home);
       for (const table of ["situation_guest_asks", "situation_marks", "situation_escalations"]) expect(await all(reopened.db, `select * from ${table}`)).toEqual([]);
       reopened.db.close();
     } finally {
@@ -223,7 +223,7 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
     }
     const copy = await snapshot(remote, { parts: ["files"], strip });
     try {
-      const opened = App.open(copy.dbDir);
+      const opened = await App.open(copy.dbDir);
       try { expect(await all(opened.db, "select * from holiday_days")).toEqual([]); expect(await all(opened.db, "select * from holiday_fetches")).toEqual([]); }
       finally { opened.db.close(); }
       await mergeLibrary(local, copy);
@@ -246,7 +246,7 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
     await run(app.db, "insert into plugin_deliveries(subscriber,seq,entity) values('sample:work',1,?)", item.id);
     if (legacy) app.db.exec("alter table external_item_links rename to item_provider_links");
     const copy = await snapshot(app, { parts: ["files"], strip });
-    const restored = App.open(copy.dbDir);
+    const restored = await App.open(copy.dbDir);
     try {
       for (const table of ["item_provider_targets", legacy ? "item_provider_links" : "external_item_links", "item_provider_writes", "plugin_events", "plugin_deliveries", "plugin_subscriptions"]) {
         expect(await one(restored.db, `select count(*) n from ${table}`)).toEqual({ n: 0 });
@@ -281,7 +281,7 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
     const f = await snapshot(remote);
     let localClosed = false;
     try {
-      const copied = App.open(f.dbDir);
+      const copied = await App.open(f.dbDir);
       expect(await all(copied.db, "select * from pulled_repositories")).toEqual([]);
       expect(await listOperationFacts(copied, "owner")).toEqual([]);
       // Even a snapshot containing another device's checkout registrations confers no local grant.
@@ -300,7 +300,7 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
       expect(await all(local.db, "select commit_id from git_commit_cursors")).toEqual([{ commit_id: "local_commit" }]);
       local.db.close(); localClosed = true;
       await overwriteLocal(local.home, f);
-      const after = App.open(local.home);
+      const after = await App.open(local.home);
       expect((await listOperationFacts(after, "owner")).map(fact => fact.op)).toEqual(["local"]);
       expect(await all(after.db, "select * from pulled_repositories")).toEqual([]);
       expect(await all(after.db, "select id,status from plugin_hook_deliveries")).toEqual([{ id: "local", status: "pending" }]);
@@ -471,7 +471,7 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
     local.db.close();
     try {
       await expect(() => overwriteLocal(local.home, f)).rejects.toThrow(/标识不合法/);
-      const recovered = App.open(local.home);
+      const recovered = await App.open(local.home);
       try { expect(await one(recovered.db, "select content from memories")).toMatchObject({ content: "原来的记忆" }); }
       finally { recovered.db.close(); }
       expect(readFileSync(join(local.filesDir, "original.txt"), "utf8")).toBe("keep");
@@ -700,7 +700,7 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
     const home = local.home;
     local.db.close();
     try {
-      const copied = App.open(f.dbDir);
+      const copied = await App.open(f.dbDir);
       try {
         expect(await all(copied.db, "select * from session_cleanup")).toEqual([]);
         expect(await all(copied.db, "select * from cloud_tool_usage")).toEqual([]);
@@ -710,7 +710,7 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
       expect(readFileSync(join(home, "files/0123456789abcdef.pdf"), "utf8")).toBe("document");
       expect(readFileSync(join(home, "files/abcdef0123456789.png"), "utf8")).toBe("image");
       expect(readFileSync(join(backup, "files/0123456789abcdef.pdf"), "utf8")).toBe("document");
-      const after = App.open(home);
+      const after = await App.open(home);
       try {
         expect(await all(after.db, "select token_hash from api_tokens")).toEqual([{ token_hash: "local_hash" }]);
         expect(await one(after.db, "select value from kv where key='capture_demo'")).toMatchObject({ value: "local cursor" });

@@ -9,7 +9,7 @@ import { getRun, listRuns, stopWorker } from "../../../../src/kernel/agent/run/r
 import { setSandboxSupportForTests } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
 import { saveContext } from "../../../../src/loops/intake/listen.ts";
 import { assistDue } from "../../../../src/loops/intake/listen-assist.ts";
-import { run as sqlRun } from "../../../../src/core/db.ts";
+import { one, run as sqlRun } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../../../../src/core/users.ts";
 import { addChange } from "../../../../src/context/items/changes/changes.ts";
@@ -280,7 +280,7 @@ describe("members' work lines", async () => {
     const ids = await assistDue(app);
     const look = (await seqMap(ids, (id) => getRun(app, id))).find((r) => r.input.lineState === line.id)!;
     expect(look).toBeTruthy();
-    expect((app.db.prepare("select user_id u from runs where id = ?").get(look.id) as { u: string }).u).toBe("xw");
+    expect((await one<{ u: string }>(app.db, "select user_id u from runs where id = ?", look.id))!.u).toBe("xw");
     expect(look.input).toMatchObject({ routine: true, accountUses: ["own"] });
     // Someone else may not switch it for them; the owner may.
     expect((await call("yl", "/api/work/routine", { method: "PUT", json: { on: false, user: "xw" } })).status).toBe(403);

@@ -1,3 +1,4 @@
+import * as queries from "../../../src/core/db.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../../../src/main.ts";
 import { all, run } from "../../../src/core/db.ts";
@@ -110,14 +111,14 @@ describe("重点文档覆盖", () => {
 
   it("uses a fixed number of set queries without reading candidate text, runs or chunks", async () => {
     for (let i = 0; i < 50; i++) await doc(`doc-${i}`, 'personal', { meta: JSON.stringify({ documentId: `TokenNumber${i}` }) });
-    const prepare = vi.spyOn(app.db, 'prepare');
+    const many = vi.spyOn(queries, "all"), other = vi.spyOn(queries, "one");
     await personal.totals();
     await personal.uncovered(20);
-    const sql = prepare.mock.calls.map(([query]) => String(query));
+    const sql = [...many.mock.calls, ...other.mock.calls].filter(([db]) => db === app.db).map(([, sql]) => sql);
     expect(sql).toHaveLength(6);
     expect(sql.join('\n')).not.toMatch(/\b(?:text|runs|chunks)\b/);
     const linkQuery = sql.find((q) => q.includes('join lark_doc_links'))!;
-    prepare.mockRestore();
+    many.mockRestore(); other.mockRestore();
     const plan = await queryPlan(app.db, linkQuery, [JSON.stringify([{ id: 'doc-0', token: 'TokenNumber0' }])]);
     if (plan.sqlite !== null) {
       expect(plan.sqlite).toMatch(/SEARCH l USING.*INDEX/);

@@ -92,7 +92,7 @@ describe("channel events", () => {
     const { emitChannelEvents } = await import("../../../src/kernel/channels/events.ts");
     for (let i = 0; i < 2; i++) {
       const home = await testHome({ lark: { enabled: false } });
-      const app = App.open(home);
+      const app = await App.open(home);
       try {
         const events = [{ ...event, key: `message:open-${i}` }];
         for (let j = 0; j < 2; j++) {

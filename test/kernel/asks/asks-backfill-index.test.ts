@@ -1,3 +1,4 @@
+import * as queries from "../../../src/core/db.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,29 +15,18 @@ it("preserves the backlinks index without reading links in scoped or unscoped ba
   const app = await testApp(home);
   await run(app.db, `insert into page_links(from_id,to_id) values
     ('personal/a','personal/target'), ('personal/b','personal/target'), ('personal/a','personal/other')`);
-  const prepare = app.db.prepare.bind(app.db);
-  const plans: string[][] = [];
-  const spy = vi.spyOn(app.db, "prepare").mockImplementation(sql => {
-    const statement = prepare(sql);
-    if (sql.includes("from page_links")) {
-      const execute = statement.all.bind(statement);
-      vi.spyOn(statement, "all").mockImplementation((...params) => {
-        plans.push(pgMode ? [sql] : prepare(`explain query plan ${sql}`).all(...params).map(row => String(row.detail)));
-        return execute(...params);
-      });
-    }
-    return statement;
-  });
+  const spy = vi.spyOn(queries, "all");
   try {
     for (const [i, slug] of ["target", "other", "uncited"].entries()) {
       const page = await writePage(app, "personal", slug, { meta: { title: slug }, body: "协议说明" }, { commit: false });
-      prepare("update pages set updated_at=? where id=?").run(`2026-01-0${i + 1}`, page.id);
+      await run(app.db, "update pages set updated_at=? where id=?", `2026-01-0${i + 1}`, page.id);
     }
     const scoped = await askCandidates(app, "personal");
     expect(scoped.map(c => [c.target, c.cited])).toEqual([
       ["page:personal/uncited", 0], ["page:personal/other", 0], ["page:personal/target", 0],
     ]);
     expect(await askCandidates(app)).toEqual(scoped);
+    const plans = spy.mock.calls.filter(([db, sql]) => db === app.db && sql.includes("from page_links"));
     expect(plans).toEqual([]);
     spy.mockRestore();
     const plan = await sqlitePlan(app.db, "select count(*) from page_links where to_id=?", "personal/target");

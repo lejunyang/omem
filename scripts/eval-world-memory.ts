@@ -37,7 +37,7 @@ const file = (name: string) => join(o.cases!, name), read = <T>(name: string) =>
 const candidates = () => readFileSync(file("recall.jsonl"), "utf8").split("\n").filter(Boolean).map(l => JSON.parse(l) as Candidate);
 
 if (what === "collect") {
-  const app = App.open(o.home), seed = Number(o.seed ?? 1);
+  const app = await App.open(o.home), seed = Number(o.seed ?? 1);
   mkdirSync(o.cases, { recursive: true });
   const put = async (name: string, make: () => string | Promise<string>) => {
     if (existsSync(file(name))) return console.log(`${file(name)} 已经有了，没动`);

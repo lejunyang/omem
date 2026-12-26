@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { testApp } from "../../helpers.ts";
 import { createUser, personalSpaceId } from "../../../src/core/users.ts";
 import { createRun } from "../../../src/kernel/agent/run/runs.ts";
-import { all, one, run, tx } from "../../../src/core/db.ts";
+import { all, dbRead, one, run, tx } from "../../../src/core/db.ts";
 import { cleanupIncidents, INCIDENT_LIMIT, incidentQuery, installIncidentHandlers, listIncidents, recordIncident } from "../../../src/kernel/base/diagnostics/incidents.ts";
 import { troubleSignature } from "../../../src/kernel/base/diagnostics/incident-text.ts";
 let app: Awaited<ReturnType<typeof testApp>>;
@@ -22,6 +22,13 @@ it("merges cleaned fingerprints within ten minutes and separates areas, codes an
   expect((await recordIncident(app, failure))?.id).not.toBe(first.id);
   expect(await listIncidents(app, incidentQuery.parse({ area: "tool", limit: 2 }), "owner")).toHaveLength(2);
   expect(await listIncidents(app, incidentQuery.parse({ since: new Date().toISOString() }), "owner")).toHaveLength(1);
+});
+it("recorded while only reading, it neither starts the reader over nor waits in its way", async () => {
+  const said = vi.spyOn(console, "error").mockImplementation(() => {});
+  let times = 0;
+  const seen = await dbRead(async () => { times++; return recordIncident(app, failure); });
+  expect([times, seen?.count, said.mock.calls]).toEqual([1, 1, []]);
+  expect(await one(app.db, "select count(*) n from incidents")).toEqual({ n: 1 });
 });
 it("同类故障按原运行分别统计，筛选权限后再取最近一条", async () => {
   const userId = (await createUser(app, { id: "reader", name: "小林" })).id;
@@ -72,7 +79,7 @@ it.each(["setImmediate(() => { throw new Error('fixture uncaught'); })", "Promis
   const result = spawnSync(process.execPath, ["--input-type=module", "-e", `
     import { App } from './src/core/app.ts';
     import { installIncidentHandlers } from './src/kernel/base/diagnostics/incidents.ts';
-    const app = App.open(process.env.INCIDENT_TEST_HOME);
+    const app = await App.open(process.env.INCIDENT_TEST_HOME);
     installIncidentHandlers(app);
     ${failure};
   `], { cwd: root, env: { ...env, INCIDENT_TEST_HOME: app.home }, encoding: "utf8" });
@@ -91,7 +98,7 @@ it("a write the database is too busy to take loses that step, not the service", 
     import { App } from './src/core/app.ts';
     import { run } from './src/core/db.ts';
     import { installIncidentHandlers } from './src/kernel/base/diagnostics/incidents.ts';
-    const app = App.open(process.env.INCIDENT_TEST_HOME);
+    const app = await App.open(process.env.INCIDENT_TEST_HOME);
     installIncidentHandlers(app);
     app.db.exec('pragma busy_timeout = 20');
     const other = new DatabaseSync(join(app.home, 'omem.db'));

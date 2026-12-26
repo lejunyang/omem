@@ -13,7 +13,7 @@ export class SqlDriverError extends Error {
   constructor(category: ErrorCategory, fields: { sqlState?: string; constraint?: string; table?: string; column?: string } = {}) {
     // Server detail/message may contain values, usernames or credentials. Only structured identifiers survive,
     // and they are named in the text the way SQLite names them ("no such table: t").
-    const said = [fields.sqlState && `SQLSTATE ${fields.sqlState}`, fields.table && `表 ${fields.table}`, fields.column && `列 ${fields.column}`, fields.constraint && `约束 ${fields.constraint}`].filter(Boolean);
+    const said = [fields.sqlState && `SQLSTATE ${fields.sqlState}`, fields.sqlState === "53300" && "数据库的连接数满了", fields.table && `表 ${fields.table}`, fields.column && `列 ${fields.column}`, fields.constraint && `约束 ${fields.constraint}`].filter(Boolean);
     super(`PostgreSQL ${category}${said.length ? `（${said.join("，")}）` : ""}`);
     this.name = "SqlDriverError";
     this.category = category;
@@ -26,7 +26,7 @@ export function driverError(error: unknown, committing = false): SqlDriverError 
   const e = error as { code?: string; sqlState?: string; constraint?: string; table?: string; column?: string; message?: string; category?: ErrorCategory };
   const transportCategory = e.sqlState ? undefined : transportCodes[e.code ?? ""];
   const sqlState = e.sqlState ?? (!transportCategory && /^[0-9A-Z]{5}$/.test(e.code ?? "") ? e.code : undefined);
-  let category = e.category ?? transportCategory ?? (sqlState ? categories[sqlState] ?? (sqlState.startsWith("08") ? "disconnected" : "sql") : /timed-out|timeout|Atomics.wait/i.test(e.message ?? "") ? "timeout" : "disconnected");
+  let category = e.category ?? transportCategory ?? (sqlState ? categories[sqlState] ?? (sqlState.startsWith("08") ? "disconnected" : "sql") : /timed-out|timeout/i.test(e.message ?? "") ? "timeout" : "disconnected");
   if (committing && (category === "disconnected" || category === "timeout" && !sqlState)) category = "unknown-result";
   const missing = e.table || e.column ? {} : missingObject(sqlState, e.message);
   return new SqlDriverError(category, { sqlState, constraint: e.constraint, table: e.table ?? missing.table, column: e.column ?? missing.column });

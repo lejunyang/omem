@@ -24,7 +24,7 @@ const BATCH = 100;
 export async function buildWorld({ evals, id, home, without, vectors }: BuildJob) {
   const world = readManifest(evals, id), dir = worldDir(evals, id), changed = worldChanged(evals, id);
   writeFileSync(join(home, "config.json"), JSON.stringify(safeConfig(world.settings, vectors), null, 2));
-  const app = App.open(home);
+  const app = await App.open(home);
   try {
     await sqliteExec(app.db, "pragma synchronous = off");
     const missing = new Set<string>(), here = new Set<string>(), known = new Set<string>();

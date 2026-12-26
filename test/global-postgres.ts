@@ -41,20 +41,20 @@ const literal = (text: string) => `'${text.replaceAll("'", "''")}'`;
  * show rows inserted into are emptied (the claimer waits until the last holder's connections are gone,
  * and a backend flushes its statistics as it exits); the seeded tables always are.
  */
-function resetFunction(driver: PostgresDriver): string {
-  const tables = driver.native(`select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relkind = 'r' and not c.relispartition order by 1`).map(r => String(r.relname)).filter(t => !VERSION_TABLES.has(t));
+async function resetFunction(driver: PostgresDriver): Promise<string> {
+  const tables = (await driver.native(`select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relkind = 'r' and not c.relispartition order by 1`)).map(r => String(r.relname)).filter(t => !VERSION_TABLES.has(t));
   const seeds: string[] = [], seeded: string[] = [];
   for (const table of tables) {
-    const rows = driver.native(`select json_agg(t)::text as rows from public.${ident(table)} t`)[0].rows as string | null;
+    const rows = (await driver.native(`select json_agg(t)::text as rows from public.${ident(table)} t`))[0].rows as string | null;
     if (!rows) continue;
-    const columns = driver.native(`select a.attname from pg_attribute a where a.attrelid = $1::regclass and a.attnum > 0 and not a.attisdropped and a.attgenerated = '' order by a.attnum`, [`public.${ident(table)}`]).map(r => ident(String(r.attname))).join(", ");
+    const columns = (await driver.native(`select a.attname from pg_attribute a where a.attrelid = $1::regclass and a.attnum > 0 and not a.attisdropped and a.attgenerated = '' order by a.attnum`, [`public.${ident(table)}`])).map(r => ident(String(r.attname))).join(", ");
     seeded.push(table);
     seeds.push(`delete from public.${ident(table)};`, `insert into public.${ident(table)} (${columns}) overriding system value select ${columns} from json_populate_recordset(null::public.${ident(table)}, ${literal(rows)}::json);`);
   }
   // Each sequence back to where the template has it: (name, last_value or null, start_value).
-  const sequences = driver.native(`select sequencename, last_value, start_value from pg_sequences where schemaname = 'public' order by 1`)
+  const sequences = (await driver.native(`select sequencename, last_value, start_value from pg_sequences where schemaname = 'public' order by 1`))
     .map(s => `(${literal(String(s.sequencename))}, ${s.last_value === null ? "null::bigint" : `${s.last_value}::bigint`}, ${s.start_value}::bigint)`);
-  const fingerprint = String(driver.native(FINGERPRINT_SQL)[0].fp);
+  const fingerprint = String((await driver.native(FINGERPRINT_SQL))[0].fp);
   const skip = [...VERSION_TABLES, ...seeded].map(literal).join(", ");
   return `create schema omem_test;
 create function omem_test.reset() returns text language plpgsql as $reset$
@@ -95,7 +95,7 @@ export default async function setup() {
       writeFileSync(join(home, "config.json"), JSON.stringify({ database: postgresDatabaseConfig(TEMPLATE_DATABASE, shared) }));
       await initPostgres(loadConfig(home), home);
       const driver = postgresDriver(home, loadConfig(home));
-      try { driver.nativeScript(resetFunction(driver)); } finally { driver.close(); }
+      try { await driver.nativeScript(await resetFunction(driver)); } finally { await driver.close(); }
     } finally { rmSync(home, { recursive: true, force: true }); }
     // Nobody connects to the template afterwards, so CREATE DATABASE … TEMPLATE never finds it in use.
     await pg.psql(`alter database ${TEMPLATE_DATABASE} with is_template true allow_connections false`, true);

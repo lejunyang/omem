@@ -48,7 +48,7 @@ it("resumes channel turns without a live adapter waiter and retries their saved 
     await flushRecoveredReplies(app);
     expect(await all(app.db, "select key from kv where key glob 'recovered-reply:*'")).toHaveLength(1);
     // A new database handle sees the persisted reply; concurrent checks do not send it twice.
-    const reopened = App.open(home);
+    const reopened = await App.open(home);
     try {
       const sending = flushRecoveredReplies(reopened);
       await flushRecoveredReplies(app);

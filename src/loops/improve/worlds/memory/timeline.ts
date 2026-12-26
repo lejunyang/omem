@@ -99,7 +99,7 @@ export function worldSteps(o: { dir(what: "write" | "exam"): string; work: strin
 
 /** A library that knows nothing yet, with the space the material goes into. */
 export async function emptyLibrary(home: string, space: Parameters<typeof createSpace>[1]) {
-  const app = App.open(home);
+  const app = await App.open(home);
   await ensurePersonalSpace(app);
   if (!await findSpace(app, space.id!)) await createSpace(app, space);
   app.db.close();

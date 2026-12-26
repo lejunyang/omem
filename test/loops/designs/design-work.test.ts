@@ -112,7 +112,7 @@ describe("a delegation that writes a design first", () => {
 
       // After a restart (another process on the same library) the card still works: approved with the answer, the round queued again.
       // Keep the restarted service alive for its asynchronous progress-card refresh.
-      again = App.open(app.home);
+      again = await App.open(app.home);
       await answerAsk(again, card2.id, { value: { action: "通过", D1: "按金额比例", text: "" }, by: OWNER });
       expect(await getDesign(app, d.id)).toMatchObject({ status: "approved" });
       expect((await getDesign(app, d.id)).body.decisions[0].question?.answer).toBe("按金额比例");

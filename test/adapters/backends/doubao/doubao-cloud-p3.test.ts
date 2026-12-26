@@ -443,7 +443,7 @@ it.skipIf(!hasGit).each(["cancelled", "failed"])("revokes held grants and import
   await holdCloudGrants(f.app);
   await f.server.close();
   await run(f.app.db, "update runs set status='queued' where id=?", f.id);
-  const reopened = App.open(f.app.home);
+  const reopened = await App.open(f.app.home);
   Object.assign(reopened.config, f.app.config);
   const server = await startServer(reopened, { host: "127.0.0.1", port: Number(new URL(f.app.baseUrl).port), quiet: true, secure: false });
   cleanup.push(async () => { await closeAllRunGit(reopened); await server.close(); reopened.db.close(); });

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { App } from "../../../src/core/app.ts";
 import { loadConfig } from "../../../src/core/config.ts";
-import { all, dbBackend, inTx, migrations, one, openDb, run, SCHEMA_VERSION, sqliteAll, SqliteOnlyError, tx, type Db } from "../../../src/core/db.ts";
+import { all, dbBackend, dbThreads, inTx, migrations, one, openDb, run, SCHEMA_VERSION, sqliteAll, SqliteOnlyError, tx, type Db } from "../../../src/core/db.ts";
 import { databaseTarget } from "../../../src/kernel/db/database.ts";
 import { ensurePersonalSpace, createSpace, spaceContent } from "../../../src/core/spaces.ts";
 import { closeReadProcess } from "../../../src/context/search/read-process.ts";
@@ -87,7 +87,7 @@ describe.skipIf(!!reason)("service entry on PostgreSQL", () => {
     writeFileSync(join(dir, "config.json"), JSON.stringify({ database: config(database, extra), embeddings: { provider: "none" } }));
     return dir;
   };
-  const open = (dir: string) => { const app = App.open(dir); apps.push(app); return app; };
+  const open = async (dir: string) => { const app = await App.open(dir); apps.push(app); return app; };
   let main: App, mainHome: string;
   beforeAll(async () => {
     pg = await startPostgres();
@@ -101,13 +101,13 @@ describe.skipIf(!!reason)("service entry on PostgreSQL", () => {
     for (const dir of homes) rmSync(dir, { recursive: true, force: true });
   }, 60000);
 
-  it("refuses to start without the driver, the server or the tables, and never falls back to SQLite", () => {
+  it("refuses to start without the driver, the server or the tables, and never falls back to SQLite", async () => {
     const empty = home(db.entry);
-    expect(() => App.open(empty)).toThrow(/PostgreSQL 库是空的.*omem setup database --init.*不会改用 SQLite/);
+    await expect(() => App.open(empty)).rejects.toThrow(/PostgreSQL 库是空的.*omem setup database --init.*不会改用 SQLite/);
     const port = pg.connection.port ?? 5432, closed = home(db.entry, { port: port === 65535 ? 1 : port + 1 });
-    expect(() => App.open(closed)).toThrow(/连不上 PostgreSQL.*omem setup database --check/);
+    await expect(() => App.open(closed)).rejects.toThrow(/连不上 PostgreSQL.*omem setup database --check/);
     vi.stubEnv("OMEM_SQL_DRIVER_DIR", join(empty, "missing-driver"));
-    try { expect(() => App.open(empty)).toThrow(/驱动依赖没有装好.*omem setup database --install-driver/); }
+    try { await expect(() => App.open(empty)).rejects.toThrow(/驱动依赖没有装好.*omem setup database --install-driver/); }
     finally { vi.stubEnv("OMEM_SQL_DRIVER_DIR", driverDir); }
     for (const dir of [empty, closed]) expect(existsSync(join(dir, "omem.db"))).toBe(false);
   }, 60000);
@@ -117,7 +117,7 @@ describe.skipIf(!!reason)("service entry on PostgreSQL", () => {
     const result = await initPostgres(loadConfig(mainHome), mainHome);
     expect(result).toMatchObject({ version: SCHEMA_VERSION, ranking: { ranking: "bm25" } });
     await expect(() => initPostgres(loadConfig(mainHome), mainHome)).rejects.toThrow(/已经初始化过/);
-    main = open(mainHome);
+    main = await open(mainHome);
     expect(dbBackend(main.db)).toBe("postgres");
     await ensurePersonalSpace(main);
     expect((await all(main.db, "select id from users")).map(r => r.id)).toEqual(["owner"]);
@@ -127,12 +127,54 @@ describe.skipIf(!!reason)("service entry on PostgreSQL", () => {
     // A database with tables but no version record is not taken over.
     pg.psql("create table stray(id integer)", db.spare);
     const spare = home(db.spare);
-    expect(() => App.open(spare)).toThrow(/已有 1 张表，但没有 omem 的结构版本记录/);
+    await expect(() => App.open(spare)).rejects.toThrow(/已有 1 张表，但没有 omem 的结构版本记录/);
     await expect(() => initPostgres(loadConfig(spare), spare)).rejects.toThrow(/不是空的/);
     pg.psql("drop table stray", db.spare);
   }, 120000);
 
-  it("逐版提交，失败只回滚该版，两个升级者读到同一版本时只执行一次", () => {
+  it("慢查询时定时器和其他读照常执行，写事务不挡住独立的读", async () => {
+    const db = main.db;
+    let last = performance.now(), longest = 0, ticks = 0;
+    const tick = () => {
+      const now = performance.now();
+      longest = Math.max(longest, now - last);
+      last = now;
+      ticks++;
+    };
+    const timer = setInterval(tick, 10);
+    try {
+      const order: string[] = [];
+      const slow = one(db, "select pg_sleep(1)").then(() => order.push("slow"));
+      await new Promise(resolve => setTimeout(resolve, 50));
+      await one(db, "select 1 as n").then(() => order.push("fast"));
+      await slow;
+      tick();
+      expect(order).toEqual(["fast", "slow"]);
+      expect(ticks).toBeGreaterThan(10);
+      expect(longest).toBeLessThan(100);
+    } finally { clearInterval(timer); }
+
+    const slowReads = [1, 2, 3].map(() => one(db, "select pg_sleep(1)"));
+    await one(db, "select 1 as n");
+    expect(dbThreads(db)!.queued().readers).toHaveLength(4);
+    await Promise.all(slowReads);
+
+    // The reader starts outside the writer's turn. It sees only committed rows.
+    let inserted!: () => void;
+    const ready = new Promise<void>(resolve => { inserted = resolve; });
+    const writer = tx(db, async () => {
+      await run(db, "insert into kv(key,value) values('pg-open-write','pending')");
+      inserted();
+      await one(db, "select pg_sleep(0.5)");
+    });
+    await ready;
+    const before = await one(db, "select value from kv where key='pg-open-write'");
+    await writer;
+    expect(before).toBeUndefined();
+    expect(await one(db, "select value from kv where key='pg-open-write'")).toEqual({ value: "pending" });
+  });
+
+  it("逐版提交，失败只回滚该版，两个升级者读到同一版本时只执行一次", async () => {
     const dir = home(db.spare), settings = loadConfig(dir);
     const driver = postgresDriver(dir, settings), other = postgresDriver(dir, settings);
     const base = SCHEMA_VERSION, first = base + 1, second = base + 2;
@@ -142,25 +184,25 @@ describe.skipIf(!!reason)("service entry on PostgreSQL", () => {
     const update = "update probe set n = n + 1;";
     writeFileSync(migrationPath(second, dir), update + " insert into missing_table values (1);");
     try {
-      initSchema(driver, "ts_rank");
-      const versions = () => driver.native("select version from omem_schema_migrations order by version").map(row => row.version);
-      expect(() => migrateSchema(driver, { dir, required: second })).toThrow(/missing_table/);
-      expect(readSchemaState(driver)).toMatchObject({ version: first, baselineVersion: base });
-      expect(versions()).toEqual([first]);
-      expect(driver.native("select n from probe")).toEqual([{ n: 1 }]);
+      await initSchema(driver, "ts_rank");
+      const versions = async () => (await driver.native("select version from omem_schema_migrations order by version")).map(row => row.version);
+      await expect(() => migrateSchema(driver, { dir, required: second })).rejects.toThrow(/missing_table/);
+      expect(await readSchemaState(driver)).toMatchObject({ version: first, baselineVersion: base });
+      expect(await versions()).toEqual([first]);
+      expect(await driver.native("select n from probe")).toEqual([{ n: 1 }]);
 
       writeFileSync(migrationPath(second, dir), update);
       // 两处都读到第一版。让另一处先拿锁并提交，再让这一处继续取锁。
       const nativeScript = driver.nativeScript.bind(driver);
-      vi.spyOn(driver, "nativeScript").mockImplementationOnce(sql => {
-        expect(migrateSchema(other, { dir, required: second })).toEqual({ from: first, to: second, applied: [second] });
-        nativeScript(sql);
+      vi.spyOn(driver, "nativeScript").mockImplementationOnce(async sql => {
+        expect(await migrateSchema(other, { dir, required: second })).toEqual({ from: first, to: second, applied: [second] });
+        await nativeScript(sql);
       });
-      expect(migrateSchema(driver, { dir, required: second })).toEqual({ from: first, to: second, applied: [] });
-      expect(readSchemaState(driver)).toMatchObject({ version: second, baselineVersion: base });
-      expect(versions()).toEqual([first, second]);
-      expect(driver.native("select n from probe")).toEqual([{ n: 2 }]);
-    } finally { driver.close(); other.close(); }
+      expect(await migrateSchema(driver, { dir, required: second })).toEqual({ from: first, to: second, applied: [] });
+      expect(await readSchemaState(driver)).toMatchObject({ version: second, baselineVersion: base });
+      expect(await versions()).toEqual([first, second]);
+      expect(await driver.native("select n from probe")).toEqual([{ n: 2 }]);
+    } finally { await driver.close(); await other.close(); }
   }, 120000);
 
   it("writes and reads through the SQL entry: sources, memories, runs, full text, rollback", async () => {
@@ -219,28 +261,28 @@ describe.skipIf(!!reason)("service entry on PostgreSQL", () => {
   it("checks the structure version at start and upgrades with the scripts", async () => {
     main.db.close();
     pg.psql(`update omem_schema_version set version = ${SCHEMA_VERSION - 1}`, db.entry);
-    expect(() => App.open(mainHome)).toThrow(new RegExp(`结构版本是 ${SCHEMA_VERSION - 1}，这一版 omem 需要 ${SCHEMA_VERSION}.*omem setup database --migrate`));
+    await expect(() => App.open(mainHome)).rejects.toThrow(new RegExp(`结构版本是 ${SCHEMA_VERSION - 1}，这一版 omem 需要 ${SCHEMA_VERSION}.*omem setup database --migrate`));
     const dir = mkdtempSync(join(tmpdir(), "omem-pg-scripts-")); homes.push(dir);
     mkdirSync(join(dir, "migrations"));
     copyFileSync(join(schemaDir(), "compat.sql"), join(dir, "compat.sql"));
     const bare = postgresDriver(mainHome, loadConfig(mainHome));
-    try { expect(() => migrateSchema(bare, { dir })).toThrow(/缺少 PostgreSQL 升级脚本/); } finally { bare.close(); }
+    try { await expect(() => migrateSchema(bare, { dir })).rejects.toThrow(/缺少 PostgreSQL 升级脚本/); } finally { await bare.close(); }
     writeFileSync(migrationPath(SCHEMA_VERSION, dir), "begin;\ncreate table pg_entry_probe(id integer);\ncommit;\n");
     // A database from an older release: a compat function this one added is missing, another has an old body.
     pg.psql("drop function omem_compat.truth(text); create or replace function omem_compat.now_ms() returns text language sql stable as $$ select 'old' $$;", db.entry);
     const driver = postgresDriver(mainHome, loadConfig(mainHome));
     try {
-      expect(migrateSchema(driver, { dir })).toEqual({ from: SCHEMA_VERSION - 1, to: SCHEMA_VERSION, applied: [SCHEMA_VERSION] });
-      expect(driver.native("select omem_compat.truth('1') as t, omem_compat.now_ms() <> 'old' as fresh")[0]).toEqual({ t: 1, fresh: 1 });
-      expect(migrateSchema(driver, { dir }).applied).toEqual([]);
-      expect(readSchemaState(driver)).toMatchObject({ kind: "versioned", version: SCHEMA_VERSION });
-      expect(driver.native("select version from omem_schema_migrations").map(r => r.version)).toEqual([SCHEMA_VERSION]);
-      expect(driver.native("select to_regclass('pg_entry_probe') is not null as present")[0].present).toBe(1);
-    } finally { driver.close(); }
+      expect(await migrateSchema(driver, { dir })).toEqual({ from: SCHEMA_VERSION - 1, to: SCHEMA_VERSION, applied: [SCHEMA_VERSION] });
+      expect((await driver.native("select omem_compat.truth('1') as t, omem_compat.now_ms() <> 'old' as fresh"))[0]).toEqual({ t: 1, fresh: 1 });
+      expect((await migrateSchema(driver, { dir })).applied).toEqual([]);
+      expect(await readSchemaState(driver)).toMatchObject({ kind: "versioned", version: SCHEMA_VERSION });
+      expect((await driver.native("select version from omem_schema_migrations")).map(r => r.version)).toEqual([SCHEMA_VERSION]);
+      expect((await driver.native("select to_regclass('pg_entry_probe') is not null as present"))[0].present).toBe(1);
+    } finally { await driver.close(); }
     pg.psql(`update omem_schema_version set version = ${SCHEMA_VERSION + 1}`, db.entry);
-    expect(() => App.open(mainHome)).toThrow(/比这一版 omem（\d+）新；先升级 omem/);
+    await expect(() => App.open(mainHome)).rejects.toThrow(/比这一版 omem（\d+）新；先升级 omem/);
     pg.psql(`update omem_schema_version set version = ${SCHEMA_VERSION}`, db.entry);
-    main = open(mainHome);
+    main = await open(mainHome);
     expect(await one(main.db, "select id from spaces where id='personal'")).toEqual({ id: "personal" });
   }, 120000);
 
@@ -249,32 +291,31 @@ describe.skipIf(!!reason)("service entry on PostgreSQL", () => {
     const first = postgresDriver(mainHome, settings);
     const second = postgresDriver(mainHome, { database: config(db.entry, { lock_timeout: 300 }) as typeof settings.database });
     try {
-      // These two hold the thread while they wait: what the app has begun must be through by then.
       await rested();
-      first.begin();
-      const blocked = (() => { try { second.begin(); return undefined; } catch (error) { return error as { sqlState?: string }; } })();
+      await first.begin();
+      const blocked = await (async () => { try { await second.begin(); return undefined; } catch (error) { return error as { sqlState?: string }; } })();
       expect(blocked?.sqlState).toBe("55P03");
       expect(second.inTx).toBe(false);
-      second.begin({ mode: "deferred" });
-      expect(second.native("select 1 as one")).toEqual([{ one: 1 }]);
-      second.rollback();
-      first.commit();
-      second.begin(); second.commit();
+      await second.begin({ mode: "deferred" });
+      expect(await second.native("select 1 as one")).toEqual([{ one: 1 }]);
+      await second.rollback();
+      await first.commit();
+      await second.begin(); await second.commit();
       // The same through the SQL entry: tx() defaults to immediate.
       expect(dbBackend(main.db)).toBe("postgres");
-      await tx(main.db, () => {
+      await tx(main.db, async () => {
         const other = postgresDriver(mainHome, { database: config(db.entry, { lock_timeout: 300 }) as typeof settings.database });
-        try { expect(() => other.tx(() => 1)).toThrow(); expect(other.tx(() => 2, { mode: "deferred" })).toBe(2); }
-        finally { other.close(); }
+        try { await expect(() => other.tx(() => 1)).rejects.toThrow(); expect(await other.tx(() => 2, { mode: "deferred" })).toBe(2); }
+        finally { await other.close(); }
       });
-    } finally { first.close(); second.close(); }
+    } finally { await first.close(); await second.close(); }
   }, 60000);
 
   it("matches browser addresses the same way as SQLite", async () => {
     const dir = home(db.browser);
     await initPostgres(loadConfig(dir), dir);
     // The SQLite side on purpose, also when the whole run is on PostgreSQL.
-    const pgApp = open(dir), sqlite = App.open(mkdtempSync(join(tmpdir(), "omem-sqlite-home-")));
+    const pgApp = await open(dir), sqlite = await App.open(mkdtempSync(join(tmpdir(), "omem-sqlite-home-")));
     try {
       for (const app of [pgApp, sqlite]) {
         await ensurePersonalSpace(app); await createSpace(app, { id: "project-a", name: "项目 A" });

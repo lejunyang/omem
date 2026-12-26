@@ -8,7 +8,7 @@ import { all, one } from "../src/core/db.ts";
 const output = process.argv[2] ?? ".scratch/bm25/sqlite-stats.json";
 mkdirSync(dirname(output), { recursive: true });
 mkdirSync(".scratch", { recursive: true });
-const home = mkdtempSync(".scratch/bm25-stats-"), app = App.open(home);
+const home = mkdtempSync(".scratch/bm25-stats-"), app = await App.open(home);
 const index = new SQLiteTextIndex(app.db);
 const measurements: Record<string, unknown>[] = [];
 async function sample(stage: string) {

@@ -18,29 +18,29 @@ export async function benchmarkDriver(installation: string) {
     const dir = join(pg.dir, "driver"); cpSync(installation, dir, { recursive: true });
     const driver = new PostgresDriver({ dir, connection: { ...pg.connection, connectionTimeoutMillis: 5000 } });
     try {
-      const version = String(driver.get("select version() as version")!.version).match(/^PostgreSQL \d+\.\d+/)![0];
+      const version = String((await driver.get("select version() as version"))!.version).match(/^PostgreSQL \d+\.\d+/)![0];
       const hit: number[] = [], miss: number[] = [], all: number[] = [], iterate: number[] = [];
       const sql = "select cast(? as integer) as n";
-      for (let i = 0; i < 100; i++) driver.get(sql, i);
+      for (let i = 0; i < 100; i++) await driver.get(sql, i);
       for (let i = 0; i < 3000; i++) {
-        let start = performance.now(); const row = driver.get(sql, i); hit.push(performance.now() - start);
+        let start = performance.now(); const row = await driver.get(sql, i); hit.push(performance.now() - start);
         if (row?.n !== i) throw new Error("小查询结果不一致");
       }
       // Separate batches keep the hot plan from being evicted by the 3,000 distinct cold plans.
       for (let i = 0; i < 3000; i++) {
-        const start = performance.now(); const row = driver.get(`${sql} /* cache miss ${i} */`, i); miss.push(performance.now() - start);
+        const start = performance.now(); const row = await driver.get(`${sql} /* cache miss ${i} */`, i); miss.push(performance.now() - start);
         if (row?.n !== i) throw new Error("未命中缓存的小查询结果不一致");
       }
       const large = "select i as id,repeat('x',120) as body from generate_series(1,10000) i";
-      driver.all(large);
+      await driver.all(large);
       for (let i = 0; i < 20; i++) {
-        let start = performance.now(); const rows = driver.all(large); all.push(performance.now() - start);
+        let start = performance.now(); const rows = await driver.all(large); all.push(performance.now() - start);
         if (rows.length !== 10000) throw new Error("大结果行数不一致");
-        start = performance.now(); let n = 0; for (const _row of driver.iterate(large)) n++; iterate.push(performance.now() - start);
+        start = performance.now(); let n = 0; for await (const _row of driver.iterate(large)) n++; iterate.push(performance.now() - start);
         if (n !== 10000) throw new Error("迭代行数不一致");
       }
       return { date: new Date().toISOString(), timezone: "UTC", version, node: process.version, unit: "ms", smallCacheHit: distribution(hit), smallCacheMiss: distribution(miss), all10000: distribution(all), iterate10000: distribution(iterate) };
-    } finally { driver.close(); }
+    } finally { await driver.close(); }
   });
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

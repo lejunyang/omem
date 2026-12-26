@@ -15,11 +15,11 @@ export async function withPgTextsearch<T>(runtime: string, fn: (db: Db, pg: PgIn
     restartPostgres(tools, pg);
     await pg.psql(readFileSync(new URL("../schema/postgres/compat.sql", import.meta.url), "utf8") + "\n" +
       readFileSync(new URL("../schema/postgres/baseline.sql", import.meta.url), "utf8") + "\ncreate extension pg_textsearch; set default_text_search_config='simple';", true);
-    const driver = new PostgresDriver({ dir: process.env.OMEM_SQL_DRIVER_DIR!, connection: { ...pg.connection, statement_timeout: 20000 }, deadlineMillis: 30000 });
+    const driver = new PostgresDriver({ dir: process.env.OMEM_SQL_DRIVER_DIR!, connection: { ...pg.connection, statement_timeout: 20000 }, deadlineMillis: 30000, single: true });
     try {
       const db = sqlDriverDb(driver);
       await exec(db, "set default_text_search_config='simple'; set max_parallel_maintenance_workers=0;");
       return await fn(db, pg);
-    } finally { driver.close(); }
+    } finally { await driver.close(); }
   });
 }

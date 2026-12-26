@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { afterEach, expect, it, vi } from "vitest";
 import { all, one } from "../../../src/core/db.ts";
 import { loopStats, MANY_QUERIES, resetLoopStats, startLoopMonitor, stopLoopMonitor, takeLoopWindow, WAITING } from "../../../src/kernel/base/diagnostics/loop-monitor.ts";
@@ -41,7 +42,7 @@ it("a stall the thread spent waiting is not blamed on what it computes", async (
   startLoopMonitor({ thresholdMs: 200 });
   await sleep(150);
   takeLoopWindow();
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 600);
+  execFileSync(process.execPath, ["-e", "setTimeout(() => {}, 600)"]);
   await sleep(250);
   const w = takeLoopWindow();
   expect(w.stalls).toBe(1);

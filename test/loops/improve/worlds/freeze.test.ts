@@ -127,7 +127,7 @@ describe.skipIf(sqliteOnly("冻结只从 SQLite 的数据目录来"))("冻结库
     expect(readFileSync(join(into, "library", "proj", "sections", "rules.md"), "utf8")).toContain("写报销的规则");
     const config = JSON.parse(readFileSync(join(into, "config.json"), "utf8"));
     expect(config).toMatchObject({ timezone: "Asia/Shanghai", modules: { disabled: ["lark", "telegram", "onebot"] }, node: {}, backups: [], memory: { maxChars: 320 }, embeddings: { provider: "none", model: "bge" }, agents: { default: "claude" } });
-    const back = App.open(into);
+    const back = await App.open(into);
     try { expect(await top(back)).toEqual(before); } finally { back.db.close(); }
     await expect(restoreWorld(evals, w.id, into)).rejects.toThrow("已经有东西");
   }, 120_000);

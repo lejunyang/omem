@@ -43,7 +43,7 @@ export async function runLintCli(home: string, opts: LintCliOptions): Promise<Li
       const result = await lintDirectory(readNamedSpec(home, opts.spec), dir, args);
       out = { findings: result.findings, files: result.files, text: lintText(result) };
     } else {
-      const app = App.open(home);
+      const app = await App.open(home);
       try {
         const space = opts.space!;
         if ((await spaceSpecs(app, space)).some((s) => !s.default)) {
