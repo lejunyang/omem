@@ -1,0 +1,284 @@
+import { identifier, tokenize, word } from "../lexer.ts";
+import { partsOf, closing, splitArgs, atomStart, atomEnd, nameSql, lit, decode, type Part } from "../expressions.ts";
+import { querySources } from "../sources.ts";
+import { outputShape } from "../shape.ts";
+import type { TableShape, Translation } from "../rules.ts";
+import { each, scalar, jsonIndexValue } from "./json.ts";
+import { builtin, fold } from "./functions.ts";
+
+export interface MysqlPlan {
+  columns: string[];
+  json: string[];
+  compact: string[];
+  slots: (number | {json:number})[];
+}
+export const render = (p: Part[]) => p.map(t => t.before+t.text).join("").trim();
+const reserved = new Set("trigger accessible before both call change condition current_date cursor desc duration empty external function get grant groups interval key keys leading leave library lines lock long loop match of option out groups over partition precision purge qualify range rank read reads recursive references release repeat return right row rows schema signal stored system usage use window write".split(" "));
+const boundary = /^(where|join|on|cross|inner|left|right|union|group|order|limit|having|returning|indexed|set|using|except|intersect)$/;
+const numeric = /^(?:bigint|double|integer|real|numeric)/i;
+const numberText = "'^[[:space:]]*[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][+-]?[0-9]+)?[[:space:]]*$'";
+const nullJson = (s: string) => `nullif(${s},cast('null' as json))`;
+const jsonNumber = (s: string) => `json_type(${s}) collate utf8mb4_0900_bin in ('INTEGER','DOUBLE','BOOLEAN')`;
+
+function catalogue(table: string) {
+  return `select ordinal_position-1 cid,column_name name,
+    case data_type when 'bigint' then 'INTEGER' when 'double' then 'REAL' when 'longblob' then 'BLOB' else 'TEXT' end type,
+    is_nullable='NO' as "notnull",column_default dflt_value,column_key='PRI' pk
+    from information_schema.columns where table_schema=database() and table_name=${table} and column_name<>'rowid'`;
+}
+
+export function mysqlTranslation(sql: string, known: Map<string,TableShape>): Translation {
+  const shaped = outputShape(sql,[...known.values()],true);
+  const lex = tokenize(shaped.sql);
+  const plan: MysqlPlan = { columns: shaped.columns ?? [], json: [], compact: [], slots: [] };
+  const result: Translation = { sql, mysql: plan, parameters: [], rules: [...shaped.rules], warnings: [], unsupported: [...lex.issues,...shaped.unsupported] };
+  const fail = (code: string, message: string) => { result.unsupported.push({code,message}); return result; };
+  if (result.unsupported.length) return result;
+  const { parts: p } = partsOf(lex.tokens);
+  if (p.at(-1)?.text === ";") p.pop();
+  if (["insert","update","replace","delete"].includes(word(p[0]))) return fail("write","写入需指定执行步骤");
+  const w = (i: number) => word(p[i]);
+  const src = querySources(p,known);
+  if (p.some(t => /^(chunks_fts|chunks_vec|vec_chunks|bm25|fts5|match)$/.test(word(t)))) return fail("virtual-table","全文和向量查询交给专用适配");
+  if (w(0)==="pragma") {
+    if (w(1)!=="table_info") return fail("pragma","SQLite 专用连接设置");
+    plan.columns=["cid","name","type","notnull","dflt_value","pk"];
+    result.sql = catalogue(lit(decode(p[3]) ?? identifier(p[3])));
+    return result;
+  }
+  let max = 0;
+  const names = new Map<string,number>(), positions = new Map<number,number>();
+  for (const t of p) if (t.kind === "parameter") {
+    const name = t.text.startsWith("?") ? undefined : t.text;
+    const slot = name ? names.get(name) ?? ++max : t.text === "?" ? ++max : Number(t.text.slice(1));
+    if (slot < 1) return fail("parameter-index","参数从 1 开始");
+    max = Math.max(max,slot);
+    if (name) names.set(name,slot);
+    if (!positions.has(slot)) {
+      positions.set(slot,positions.size+1);
+      result.parameters.push({postgres:positions.size,sqlite:slot,...(name ? {name} : {})});
+    }
+    t.text = "$"+positions.get(slot);
+  }
+  const refs = (i: number) => src(p[i],p[i-1]?.text==="." ? p[i-2] : undefined);
+  const type = (i: number) => refs(i)[0]?.table?.columnTypes?.[identifier(p[i]).toLowerCase()];
+  const namesAt = new Map<Part,string>();
+  let depth = 0;
+  for (let i=0;i<p.length;i++) {
+    if (p[i].text==="(") depth++;
+    if (p[i].text===")") depth--;
+    if (depth===0 && ["select","returning"].includes(w(i))) {
+      let j=i+1;
+      for (;j<p.length;j++) {
+        if (p[j].text==="(") { j=closing(p,j); if (j<0) return fail("syntax","括号未闭合"); }
+        else if (w(j)==="from" || boundary.test(w(j))) break;
+      }
+      for (const col of splitArgs(p.slice(i+1,j))) {
+        if (word(col[0])==="distinct") col.shift();
+        const alias=col.at(-1);
+        if (!alias) continue;
+        if (alias.kind==="quoted" && col.length>1 && col.at(-2)?.text!==".") {
+          col.pop(); if (word(col.at(-1))==="as") col.pop();
+        }
+        if (col[1]?.text==="(" && closing(col,1)===col.length-1) namesAt.set(col[0],identifier(alias));
+        const field=identifier(col.at(-1)).toLowerCase();
+        if (["value","key","atom"].includes(field) && src(col.at(-1)!,col.length===3 ? col[0]:undefined).some(r=>r.each)) {
+          const t=col.at(-1)!;
+          plan.json.push(identifier(alias));
+          t.text = (field==="value" ? "__json" : "__"+field)+(t===alias ? " as "+nameSql(field) : "");
+        }
+      }
+    }
+  }
+  for (let i=0;i<p.length;i++) {
+    const token=p[i], name=w(i);
+    if (token.kind==="quoted" && !token.text.startsWith('"')) token.text=nameSql(identifier(token));
+    if (name==="from" && p[i+1]?.text==="(" && w(i+2)==="select") {
+      const end=closing(p,i+1), next=p[end+1];
+      if (!next || next.text===")" || boundary.test(w(end+1))) {
+        p.splice(end+1,0,{...token,kind:"punctuation",before:" ",text:"as _derived"});
+      }
+    }
+    if (name==="rowid") token.text=nameSql(refs(i)[0]?.table?.rowid ?? "rowid");
+    if (name==="by" && !["group","order","partition","indexed"].includes(w(i-1))) token.text='"by"';
+    if (reserved.has(name) && !(name==="recursive" && w(i-1)==="with") && !(name==="desc" || name==="right" && w(i+1)==="join" || name==="over" && p[i+1]?.text==="(" || name==="partition" && w(i+1)==="by" || name==="rows" && w(i+1)==="between" || name==="rank" && p[i+1]?.text==="(")) {
+      token.text=nameSql(token.text); token.kind="quoted";
+    }
+    if (name==="indexed" && w(i+1)==="by") {
+      p.splice(i,3); i--; continue;
+    }
+    if (name==="materialized" && (w(i-1)==="as" || w(i-1)==="not")) {
+      if (w(i-1)==="not") p[i-1].text="";
+      token.text="";
+    }
+    if (name==="cross" && w(i+1)==="join") { token.text="straight_join"; p[i+1].text=""; }
+    if (name==="limit" && p[i+1]?.text==="-" && p[i+2]?.text==="1") { p[i+1].text=""; p[i+2].text="18446744073709551615"; }
+    if (name==="begin") { token.text="start transaction"; if(w(i+1)==="immediate") p[i+1].text=""; }
+    if (name==="sqlite_master" || name==="sqlite_schema") {
+      token.text = "(select table_name name,table_name tbl_name,if(table_type='VIEW','view','table') type from information_schema.tables where table_schema=database() and table_name<>'omem_mock_revision_keys')"+
+        (!w(i+1) || boundary.test(w(i+1)) ? " as "+name : "");
+    }
+    if (name==="as") {
+      if (w(i+1)==="text") p[i+1].text="char";
+      if (w(i+1)==="integer") p[i+1].text="signed";
+      if (w(i+1)==="real") p[i+1].text="double";
+    }
+    if (token.text==="==") token.text="=";
+    if (token.text==="+" && ["=","(",",","!=","<>"].includes(p[i-1]?.text)) token.text="";
+    if (token.text==="/" && [i-1,i+1].every(j=>p[j]?.kind==="number" ? /^\d+$/.test(p[j].text) : type(j)==="bigint")) token.text=" div ";
+    if (name==="values" && w(i-2)==="as" && p[i-1].text==="(") {
+      const end=closing(p,i+1);
+      token.text="select "; p[i+1].text="";p[end].text="";
+      for (const arg of splitArgs(p.slice(i+2,end))) if (arg[0].kind==="parameter" || arg[0].kind==="string") arg[0].text=`cast(${arg[0].text} as char(65535))`;
+    }
+  }
+  const replace = (from: number,to: number,text: string) => {
+    const t={...p[from],text,kind:"punctuation" as const};
+    p.splice(from,to-from+1,t);
+    return t;
+  };
+  const json = new Map<Part,{raw:string;prefix?:string}>();
+  for (let i=p.length-1;i>=0;i--) {
+    if (p[i].text==="->>") {
+      const start=atomStart(p,i-1); let raw=`json_extract(${render(p.slice(start,i))},${p[i+1].text})`;
+      const path=decode(p[i+1]);
+      if (path && !path.startsWith("$")) raw=raw.replace(p[i+1].text,lit("$."+path));
+      const alias=p[i+2]?.kind==="quoted" ? identifier(p[i+2]) : undefined;
+      if (alias) { plan.json.push(alias); replace(start,i+1,`cast(${raw} as char)`); }
+      else json.set(replace(start,i+1,scalar(raw)),{raw});
+      i=start; continue;
+    }
+    const fn=w(i);
+    if (!fn || p[i+1]?.text!=="(") continue;
+    const end=closing(p,i+1);
+    if (end<0) return fail("syntax","括号未闭合");
+    const args=splitArgs(p.slice(i+2,end)), a=args.map(render);
+    const [x,y]=a;
+    const alias=namesAt.get(p[i]);
+    if (fn==="pragma_table_info") {
+      replace(i,end,`lateral (${catalogue(x)})`); continue;
+    }
+    if (fn==="json_each") {
+      const next = p[end+1];
+      const named = next && (next.kind==="quoted" || next.kind==="identifier" && !boundary.test(w(end+1)) || w(end+1)==="as");
+      replace(i,end,each(x,y??"'$'")+(named ? "" : " as json_each"));
+      continue;
+    }
+    if (fn==="json_extract") {
+      if (a.length!==2) return fail("json-path","只支持一个 JSON 路径");
+      const raw=`json_extract(${x},${y})`;
+      if (alias) { plan.json.push(alias); replace(i,end,`cast(${raw} as char)`); continue; }
+      if (w(i-1)==="by" && w(i-2)==="order" && !["is","=","!="].includes(w(end+1)||p[end+1]?.text)) {
+        replace(i,end,`cast(if(json_type(${raw}) collate utf8mb4_0900_bin='BOOLEAN',cast(${scalar(raw)} as json),${nullJson(raw)}) as json)`);
+        continue;
+      }
+      const t=replace(i,end,scalar(raw));
+      json.set(t,{raw,prefix:args[1][0].kind==="string" ? jsonIndexValue(x,y,{width:191,collation:"utf8mb4_0900_bin"}) : undefined});
+      continue;
+    }
+    if (fn==="count" && w(end+1)==="filter") {
+      const stop=closing(p,end+2);
+      replace(i,stop,`count(if(${render(p.slice(end+4,stop))},${x==="*" ? 1:x},null))`); continue;
+    }
+    if (alias && /^(json|json_object|json_array|json_set|json_insert|json_patch|json_remove|json_group_array|json_group_object)$/.test(fn)) plan.compact.push(alias);
+    if (fn==="typeof") {
+      const kind = args[0][0].kind;
+      const t = type(i+2);
+      const label = kind==="number" ? (/^\d+$/.test(x)?"integer":"real") : t==="bigint"?"integer":t==="double"?"real":t==="longblob"?"blob":"text";
+      replace(i,end,`if(${x} is null,'null','${label}')`);continue;
+    }
+    if (fn==="json_group_array") {
+      const v=json.get(args[0][0]);
+      const order=args[0].findIndex(t=>word(t)==="order");
+      const field=render(order<0 ? args[0]:args[0].slice(0,order));
+      const expr=v ? `if(json_type(${v.raw}) collate utf8mb4_0900_bin='BOOLEAN',${field},cast(${v.raw} as char))` : `cast(json_extract(json_array(${field}),'$[0]') as char)`;
+      replace(i,end,`concat('[',coalesce(group_concat(coalesce(${expr},'null') ${order<0 ? "":render(args[0].slice(order))}),''),']')`);continue;
+    }
+    const text=builtin(fn,a,args);
+    if (text) replace(i,end,text);
+  }
+  for (let i=0;i<p.length;i++) {
+    const op=w(i) || p[i].text;
+    if (op==="nulls") {
+      const dir=w(i-1), last=i-(["asc","desc"].includes(dir)?2:1);
+      const start=atomStart(p,last), expr=render(p.slice(start,last+1));
+      p[start].text=`(${expr}) is null ${w(i+1)==="first" ? "desc":"asc"},`+p[start].text;
+      p.splice(i,2);i--;continue;
+    }
+    if (op==="collate" && w(i+1)==="nocase") {
+      const start=atomStart(p,i-1);
+      replace(start,i+1,fold(render(p.slice(start,i)))); i=start;continue;
+    }
+    if (!["like","glob","is","=","!=","<>",">","<",">=","<="].includes(op)) continue;
+    let right=i+1;
+    let sign=op;
+    if (op==="is") {
+      const neg=w(right)==="not"; if(neg) right++;
+      if (w(right)==="null" || ["true","false"].includes(w(right))) continue;
+      const distinct=w(right)==="distinct";
+      if (distinct) right+=2;
+      sign=neg!==distinct ? "not-equal" : "<=>";
+    }
+    const not=w(i-1)==="not", last=i-(not?2:1);
+    let left=atomStart(p,last), end=atomEnd(p,right);
+    if (left<0 || end<0) continue;
+    if (["where","select","and","or","when","on","not","by"].includes(w(left)) && p[left+1]?.text==="(") left++;
+    if (op==="like" || op==="glob") {
+      while (p[end+1]?.text==="||") end=atomEnd(p,end+2);
+      const val=render(p.slice(left,last+1)), pattern=render(p.slice(right,end+1));
+      if (op==="glob") {
+        const escaped=`regexp_replace(${pattern},'([.^$+(){}|\\\\])','\\\\$1')`;
+        replace(left,end,`(${not?"not ":""}regexp_like(${val},concat('^',replace(replace(${escaped},'*','.*'),'?','.'),'$'),'cn'))`);
+      } else {
+        replace(left,last,fold(val)); const offset=last-left;
+        replace(right-offset,end-offset,fold(pattern)); i=right-offset; continue;
+      }
+      i=left;continue;
+    }
+    const leftCol=type(last), rightCol=type(end);
+    const jl=json.get(p[last]),jr=json.get(p[right]);
+    const l=render(p.slice(left,last+1)), r=render(p.slice(right,end+1));
+    let value: string | undefined;
+    const compare=(l:string,r:string)=>sign==="not-equal" ? `not (${l}<=>${r})` : `${l} ${sign} ${r}`;
+    if (jl || jr) {
+      const j=(jl??jr)!, arg=jl?r:l, col=jl?rightCol:leftCol;
+      const other=jl?p[right]:p[last], val=jl?l:r;
+      const test=(x:string,y:string)=>jl ? compare(x,y):compare(y,x);
+      if (other.kind==="number" || other.kind==="string" || other.kind==="parameter" || col) {
+        const string=other.kind==="string" || col && !numeric.test(col);
+        const param=other.kind==="parameter";
+        const num=jsonNumber(j.raw);
+        const text=col ? arg : `cast(${arg} as char)`;
+        if (param) {
+          const bound=`cast($j${arg.slice(1)} as json)`;
+          const normalized=`if(json_type(${j.raw}) collate utf8mb4_0900_bin='BOOLEAN',cast(if(json_unquote(${j.raw}) collate utf8mb4_0900_bin='true','1','0') as json),${nullJson(j.raw)})`;
+          value=test(`cast(${normalized} as json)`,nullJson(bound));
+          if (j.prefix && sign==="=" && jl) value=`(${j.prefix}=left(${text},191) and ${value})`;
+        } else if (string) {
+          const match=col ? test(val,text) : `if(${num},${test("1","2")},${test(val,text)})`;
+          value=col ? match : `if(${nullJson(j.raw)} is null,${test("null",arg)},${match})`;
+          if (j.prefix && sign==="=" && jl && !col) value=`(${j.prefix}=left(${text},191) and ${value})`;
+        } else {
+          const asNum=col ? `regexp_like(${val},${numberText})` : num;
+          value=`if(${asNum},${test(`cast(${val} as double)`,arg)},${test(`if(${nullJson(j.raw)} is null,null,2)`,"1")})`;
+        }
+      }
+    } else if (op==="is") value=compare(l,r);
+    else if (leftCol && ["number","parameter","string"].includes(p[right].kind) && p[end+1]?.text!=="||") {
+      if (!numeric.test(leftCol) && !/blob/.test(leftCol) && p[right].kind!=="string") {
+        p[right].text=`cast(${p[right].text} as char)`;
+      } else if (numeric.test(leftCol) && p[right].kind!=="number" && !["+", "-", "*","/"].includes(p[end+1]?.text)) {
+        // SET 和 WHERE 都用等号，赋值由列本身完成类型转换。
+        if (["where","and","or","on","when","("].includes(w(left-1)||p[left-1]?.text) || op!=="=")
+          value=op==="=" ? `(${compare(l,r)} and regexp_like(cast(${r} as char),${numberText}))` : `if(regexp_like(cast(${r} as char),${numberText}),${compare(l,r)},${compare(`if(${l} is null or ${r} is null,null,1)`,"2")})`;
+      }
+    }
+    if (value) { replace(left,end,`(${value})`);i=left; }
+  }
+  const statement=render(p);
+  result.sql=tokenize(statement).tokens.map(t=>{
+    if (t.kind!=="parameter") return t.text;
+    plan.slots.push(t.text.startsWith("$j") ? {json:Number(t.text.slice(2))} : Number(t.text.slice(1))); return "?";
+  }).join("");
+  return result;
+}

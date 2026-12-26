@@ -13,6 +13,8 @@ import { derivedIdentityRows, triggerValueComparison } from "../../../../scripts
 import { triggerCases } from "../../../fixtures/sql-pg-triggers.fixture.ts";
 import { tokenize, word } from "../../../../src/kernel/db/sql-dialect/lexer.ts";
 
+import { checkStatic, readCases } from "./translation.ts";
+
 type Client = Awaited<ReturnType<typeof startMysql>>["mysql"];
 const tools = findMysql();
 const skip = tools ? "" : "跳过，PATH 和 OMEM_MYSQL_BIN 中没找到 mysqld、mysql、mysqladmin";
@@ -30,10 +32,15 @@ it.skipIf(!tools)(`MySQL 空库、条件唯一键和全部 SQLite 触发器${ski
     await withMysql(tools!, async instance => {
       ({ dir, pid } = instance);
       const { mysql } = instance;
+      const inventory=promisify(execFile)(process.execPath,["scripts/sql-inventory.ts","--check","--json",dir+"/inventory.json"]);
       mysql(read("compat.sql"));
       mysql(read("baseline.sql"));
       // 先核对索引，避免为执行计划的 6,000 行数据逐行维护派生表。
       checkRecentPlans(mysql);
+      await readCases(mysql,db);
+      await inventory;
+      await checkStatic(mysql,schema,JSON.parse(readFileSync(dir+"/inventory.json","utf8")).statements);
+      mysql("drop table omem_module_versions");
       mysql(read("triggers.sql"));
       checkCatalogue(mysql, schema);
       checkUnique(mysql, schema);
@@ -107,6 +114,14 @@ function checkCatalogue(mysql: Client, schema: CheckSchema) {
         expect(!!key.condition, index.name).toBe(!!index.partial);
         if (key.terms.some(s => s.includes("sha2("))) expect(indexes.delete(index.name + "_prefix"), index.name).toBe(true);
       }
+    }
+    if (indexes.has("recent_"+t.name)) {
+      expect(indexes.get("recent_"+t.name)).toMatch(/^(updated_at|checked_at|at|created_at|sync_updated_at)$/);
+      indexes.delete("recent_"+t.name);
+    }
+    if (t.name==="runs") {
+      expect(indexes.get("runs_kind_time")).toBe("kind,created_at");
+      indexes.delete("runs_kind_time");
     }
     // InnoDB 为缺少左前缀索引的外键自动建索引。
     for (const [name, cols] of indexes) {

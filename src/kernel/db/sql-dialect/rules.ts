@@ -18,7 +18,7 @@ export interface Parameter { postgres: number; sqlite: number; name?: string; en
   /** Bound into a value written to a JSON column: the driver takes out the escapes jsonb refuses (`jsonbSafe`). */
   jsonText?: true }
 export interface Rule { name: string; match: string; rewrite: string; semantic?: string }
-export interface Translation { sql: string; parameters: Parameter[]; rules: string[]; warnings: Array<{ rule: string; message: string }>; unsupported: Array<{ code: string; message: string; offset?: number }> }
+export interface Translation { mysql?: import("./mysql/index.ts").MysqlPlan; sql: string; parameters: Parameter[]; rules: string[]; warnings: Array<{ rule: string; message: string }>; unsupported: Array<{ code: string; message: string; offset?: number }> }
 export const RULES: readonly Rule[] = [
   { name: "output-star", match: "SELECT * / relation.* / RETURNING *", rewrite: "按 SQLite 基线列清单展开，不含补出的 rowid；未知来源拒绝" },
   { name: "output-expression", match: "未命名输出表达式", rewrite: "用原表达式文本补带引号别名，普通列按默认短列名" },
