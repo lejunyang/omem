@@ -7,6 +7,8 @@ export const specAiSchema = z.object({ use: refs.optional(), deny: refs.optional
 export const classPolicySchema = specAiSchema.extend({
   use: refs.default([]), deny: refs.default([]), strict: z.boolean().default(false),
   order: z.enum(["choose", "fixed"]).default("choose"),
+  /** Members' runs of this class try the AIs in `use` on the owner's logins first, whatever `agents.accounts` says of the backend, then the owner's order for members. */
+  lend: z.boolean().optional(),
   said: z.array(z.object({ text: z.string().min(1), at: z.string().min(1) })).default([]),
 });
 export const policySchema = z.object({ deny: refs.default([]), classes: z.partialRecord(classSchema, classPolicySchema).default({}) }).strict();

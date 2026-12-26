@@ -126,6 +126,8 @@ export async function groupPick(app: App, id: string, userId: string, scope?: Po
 export type PolicyScope = {
   classId: RunClass; use: string[]; strict: boolean; order: "fixed" | "choose"; deny: { selector: string; rule: string }[];
   groups: AiGroup[]; said: string[]; members: PickAI[];
+  /** The rule lends the owner's logins to members' runs of this class (member-run-ai.ts memberRunOrder); a list of the profile's own is not what was lent. */
+  lend?: boolean;
   /** The AI the owner named for this one run: allowed whatever the rest says. */
   named?: PickAI;
 };
@@ -151,6 +153,7 @@ export function policyScope(app: Pick<App, "config">, kind?: string, role?: stri
     // A profile that lists single AIs has already put them in order; only groups are weighed against the task.
     order: spec?.ai?.use?.length && use.every(ref => ref.startsWith("ai:")) ? "fixed" : rule?.order ?? (classId === "coding" || classId === "review" ? "fixed" : "choose"),
     strict: spec?.ai?.strict ?? rule?.strict ?? false,
+    ...(rule?.lend && !spec?.ai?.use ? { lend: true } : {}),
     said: rule?.said.map(s => s.text) ?? [],
     deny: [
       ...config.policy.deny.map(selector => ({ selector, rule: "全局规则" })),

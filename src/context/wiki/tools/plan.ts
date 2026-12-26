@@ -8,6 +8,7 @@ import { LEVELS } from "../../sources/intake/attention.ts";
 import { inScope } from "../../../kernel/tools/scope.ts";
 import { checkPlan } from "../outline/planning.ts";
 import { skippedSchema } from "../outline/schema.ts";
+import { checkSlug } from "../pages/storage.ts";
 import { FACT_KINDS } from "../verify.ts";
 
 // The wiki module's hand-in tools (src/context/wiki/module.ts).
@@ -53,7 +54,10 @@ export function registerWikiPlanTools() {
       // The same topic already written in a related space: the plan says whether to link there or why to write here (wiki/checks.ts).
       const { sameTopicElsewhere } = await import("../checks.ts");
       const target = (await getRun(ctx.app, ctx.runId)).spaceId ?? ctx.spaceId;
-      for (const page of a.pages) if (!knownKind(target, page.kind)) throw new HttpError(400, "未注册的页面类型：" + page.kind);
+      for (const page of a.pages) {
+        checkSlug(page.slug);
+        if (!knownKind(target, page.kind)) throw new HttpError(400, "未注册的页面类型：" + page.kind);
+      }
       checkPlan(ctx.app, target, a.pages);
       const unexplained = (await seqMap(a.pages
         .filter((p) => !p.overlap && p.kind !== "index"), async (p) => ({ p, same: await sameTopicElsewhere(ctx.app, target, p.title, ctx.spaces) })))
