@@ -751,6 +751,8 @@ Agent 运行登记过的命令时，omem 认出它属于哪份凭据，用对应
 
 `call` 里有 `command`、`argv`、`cwd`、`member`、`runId`、`inputs`；`outcome` 还有 `code`、`output`（输出末尾）、`holder`（用谁的登录跑的）和 `reported`（Agent 自己报告的原因）。
 
+业务群里另一位成员批准了卡片上的命令，omem 用他的登录执行前，最后一次 `describe` 会收到 `call.approvedBy`（批准人的用户 ID）。`member` 仍是发起人。自动借用登录时没有这个字段。插件可以据此逐条核对参数，仍不允许的调用返回 `lendable: false`。
+
 认准 `outcome` 很重要：omem 靠它决定发登录链接、发权限申请链接，还是找有权限的人代查。
 
 ### 其他供给

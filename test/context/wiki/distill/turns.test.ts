@@ -2,8 +2,10 @@ import { seqMap } from "../../../../src/core/seq.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { App } from "../../../../src/core/app.ts";
 import { all, run } from "../../../../src/core/db.ts";
+import { createSpace } from "../../../../src/core/spaces.ts";
 import { createUser, personalSpaceId } from "../../../../src/core/users.ts";
 import { nominate, scheduleDistill, scheduleScout } from "../../../../src/context/wiki/distill.ts";
+import { writePage } from "../../../../src/context/wiki/store.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { testApp } from "../../../helpers.ts";
 
@@ -19,6 +21,12 @@ const DAY = 86400_000;
 const waiting = async (userId: string, about: string, kind: "experience" | "method" = "experience") => {
   const runId = (await createRun(app, { kind: "ask", userId, spaceId: personalSpaceId(userId), title: "项目 A 验收" })).id;
   for (const n of ["一", "二", "三"]) await nominate(app, { userId, runId, origin: "run", kind, conclusion: `${about}的第${n}步`, refs: [`run:${runId}`] });
+};
+/** 一个空间里等着写的页面提名；`asked`：近来有人问到，排在没人问的前面。 */
+const pages = async (space: string, userId: string, n: number, asked = false) => {
+  await writePage(app, space, "about", { meta: { title: "关于", summary: "" }, body: "示例空间的说明。" }, { actor: "user" });
+  const runId = (await createRun(app, { kind: "ask", userId, spaceId: space, title: "售后规则" })).id;
+  for (let i = 0; i < n; i++) await nominate(app, { userId, space, runId, origin: asked ? "sweep" : "run", kind: "knowledge", topic: String(i), conclusion: `${space} 的第${i + 1}条售后规则`, refs: [`run:${runId}`] });
 };
 const start = async (at = Date.now()) => (await scheduleDistill(app, at)).filter(r => r.kind === "distill").map(r => r.spaceId);
 /** 在写的几批都写完：不带空间就是全部。返回这几批。 */
@@ -100,4 +108,27 @@ it("每天的批数按花谁的额度分开算", async () => {
   expect(await start()).toEqual([personalSpaceId("zhao")]);
   await finish();
   expect(await start(Date.now() + DAY + 60_000)).toEqual([lin]);
+});
+
+it("别人的页面问得再多，也不占这个账号的轮次", async () => {
+  Object.assign(app.config.wiki.distill.writing, { parallel: 1, batch: 3 });
+  await run(app.db, "delete from distill_nominations");
+  await pages(lin, "lin", 9, true);
+  await pages(wang, "wang", 3);
+  const order = [];
+  for (let i = 0; i < 4; i++) { order.push(...await start()); await finish(); }
+  expect(order).toEqual([lin, wang, lin, lin]);
+});
+
+it("几个空间都有页面要写：每次写最常被问的那个，写过就往后排，别的类别照样轮到", async () => {
+  Object.assign(app.config.wiki.distill.writing, { parallel: 1, batch: 3 });
+  spent.add("lin").add("wang");
+  await run(app.db, "delete from distill_nominations");
+  await createSpace(app, { id: "shop", name: "示例商城" });
+  await pages("shop", "owner", 9, true);
+  await pages(mine, "owner", 4);
+  await waiting("owner", "先核对验收单");
+  const order = [];
+  for (let i = 0; i < 5; i++) { order.push(...(await scheduleDistill(app)).map(r => `${r.spaceId} ${r.input.group}`)); await finish(); }
+  expect(order).toEqual(["shop page", "shop page", `${mine} experience`, "shop page", `${mine} page`]);
 });

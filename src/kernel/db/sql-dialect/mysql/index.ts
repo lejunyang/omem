@@ -85,10 +85,13 @@ export function mysqlTranslation(sql: string, known: Map<string,TableShape>): Tr
   const type = (i: number) => refs(i)[0]?.table?.columnTypes?.[identifier(p[i]).toLowerCase()];
   const namesAt = new Map<Part,string>();
   let depth = 0;
+  // 写入语句里的查询直接进表，要的是取出来的值；只有返回给调用方的行才留着 JSON 类型，读回时再还原。
+  let writes: boolean | undefined;
   for (let i=0;i<p.length;i++) {
     if (p[i].text==="(") depth++;
     if (p[i].text===")") depth--;
-    if (depth===0 && ["select","returning"].includes(w(i))) {
+    if (depth===0 && /^(select|insert|update|delete|replace)$/.test(w(i))) writes ??= w(i)!=="select";
+    if (depth===0 && (w(i)==="returning" || w(i)==="select" && !writes)) {
       let j=i+1;
       for (;j<p.length;j++) {
         if (p[j].text==="(") { j=closing(p,j); if (j<0) return fail("syntax","括号未闭合"); }
@@ -321,9 +324,15 @@ export function mysqlTranslation(sql: string, known: Map<string,TableShape>): Tr
         p[right].text=`cast(${p[right].text} as char)`;
       } else if (numeric.test(leftCol) && p[right].kind!=="number" && !["+", "-", "*","/"].includes(p[end+1]?.text)) {
         // SET 和 WHERE 都用等号，赋值由列本身完成类型转换。
-        value=op==="=" && ["where","and","or","on","when","("].includes(w(left-1)||p[left-1]?.text) ? `(${compare(l,r)} and regexp_like(cast(${r} as char),${numberText}))` : `if(regexp_like(cast(${r} as char),${numberText}),${compare(l,r)},${compare(`if(${l} is null or ${r} is null,null,1)`,"2")})`;
+        // 条件里不能套 if，MySQL 认不出能走索引的比较。SQLite 里不是数字的文本比任何数字都大。
+        const test=["where","and","or","on","when","("].includes(w(left-1)||p[left-1]?.text) && !["is","!=","<>"].includes(op);
+        const isNumber=`regexp_like(cast(${r} as char),${numberText})`;
+        if(test) value=op.startsWith("<") ? `${compare(l,r)} or (not ${isNumber} and ${l} is not null)` : `${compare(l,r)} and ${isNumber}`;
+        else value=`if(regexp_like(cast(${r} as char),${numberText}),${compare(l,r)},${compare(`if(${l} is null or ${r} is null,null,1)`,"2")})`;
       }
     }
+    // 比较的两边类型相同，MySQL 才会用 length(…) 上的函数索引。
+    else if (p[right].kind==="parameter" && p[last].text.startsWith("char_length(")) value=`${l} ${sign} cast(${r} as signed)`;
     if (value) { replace(left,end,`(${value})`);i=left; }
   }
   const translated=render(p);

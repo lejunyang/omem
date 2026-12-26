@@ -10,7 +10,7 @@ import { mayJoinTurn } from "../../../loops/chat/steer.ts";
 import { canWrite, OWNER, personalSpaceId, turnSpaceFor } from "../../../core/users.ts";
 import { HttpError, now, RUN_TITLE_MAX, truncate, sameJson } from "../../../core/util.ts";
 import { all, one, run, dbAfter } from "../../../core/db.ts";
-import { injectionScore } from "../../../context/sources/guard.ts";
+import { checkGuest, checkMaterial, flagNote, WAIT_MS } from "../../../context/sources/guard.ts";
 import type { CommandTask } from "../backends/ai-command.ts";
 import { expandShortcut, reviewReply, runCommand } from "../../../loops/chat/commands.ts";
 import { createRun, getRun, queuedInLane, runUser, stopRequested, updateQueuedRun, type Run } from "../run/runs.ts";
@@ -69,6 +69,8 @@ export type Inbound = Partial<ThreadAddress> & {
   meta?: Record<string, unknown>;
   /** A colleague (not a user) asking the assistant in a group the owner is in (lark.guests.ownerPresent). */
   asker?: string;
+  /** 主人看过这条并同意了：不再查。 */
+  vouched?: boolean;
   /** That colleague's open_id in omem's main bot app (the app their own grant goes through, auth/grants.ts). */
   askerId?: string;
   /** Said for the owner by an ask (a clicked suggestion, a delivered answer): not itself an answer. */
@@ -247,10 +249,11 @@ export async function receive(app: App, inb: Inbound, selected?: CommandTask): P
   if (inb.context) {
     meta.context = inb.context;
     meta.contextLabel = inb.contextLabel ?? "群里";
-    // Other people's lines reach the agent here directly, before any ingest: check them now.
-    const score = await injectionScore(app, inb.context);
-    if (score !== null && score >= app.config.guard.threshold) meta.contextSuspect = Math.round(score * 100) / 100;
   }
+  // What outsiders wrote reaches the agent here directly: their own words to it, unless the owner let them through, and the lines around.
+  const [said, around] = await Promise.all([inb.asker && !inb.vouched ? checkGuest(app, text) : null, inb.context ? checkMaterial(app, "context", inb.context, { within: WAIT_MS }) : null]);
+  const warn = [said && flagNote(said, "这条消息"), around && flagNote(around, "上下文里有一段")].filter(Boolean).join("\n");
+  if (warn) meta.outsideNote = warn;
   if (inb.externalMessageId) meta.externalId = inb.externalMessageId;
   if ((inb.channel === "lark" || inb.channel?.startsWith("lark:")) && inb.externalMessageId) {
     meta.larkInThread = !!inb.topicId;

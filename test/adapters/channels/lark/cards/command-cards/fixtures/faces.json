@@ -7252,7 +7252,7 @@
           "tag": "plain_text",
           "content": "示例商城发布"
         },
-        "template": "green"
+        "template": "orange"
       },
       "body": {
         "elements": [
@@ -7313,7 +7313,7 @@
           },
           {
             "tag": "markdown",
-            "content": "<font color='grey'>第 1 条：已放行，用小王的身份执行</font>",
+            "content": "<font color='grey'>第 1 条：已放行，用小王的身份执行\n第 2 条：等待执行</font>",
             "text_size": "notation"
           }
         ]
@@ -7613,7 +7613,7 @@
           "tag": "plain_text",
           "content": "示例商城发布"
         },
-        "template": "green"
+        "template": "orange"
       },
       "body": {
         "elements": [
@@ -7674,7 +7674,7 @@
           },
           {
             "tag": "markdown",
-            "content": "<font color='grey'>第 1 条：已放行，用小王的身份执行</font>",
+            "content": "<font color='grey'>第 1 条：已放行，用小王的身份执行\n第 2 条：等待执行</font>",
             "text_size": "notation"
           }
         ]
@@ -7969,7 +7969,7 @@
           "tag": "plain_text",
           "content": "旧卡"
         },
-        "template": "green"
+        "template": "orange"
       },
       "body": {
         "elements": [
@@ -8021,6 +8021,11 @@
           {
             "tag": "markdown",
             "content": "<font color='grey'>小王 已批准</font>",
+            "text_size": "notation"
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>等待执行</font>",
             "text_size": "notation"
           }
         ]
@@ -8295,7 +8300,7 @@
           "tag": "plain_text",
           "content": "旧卡"
         },
-        "template": "green"
+        "template": "orange"
       },
       "body": {
         "elements": [
@@ -8347,6 +8352,11 @@
           {
             "tag": "markdown",
             "content": "<font color='grey'>小王 已批准</font>",
+            "text_size": "notation"
+          },
+          {
+            "tag": "markdown",
+            "content": "<font color='grey'>等待执行</font>",
             "text_size": "notation"
           }
         ]

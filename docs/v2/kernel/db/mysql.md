@@ -2,7 +2,7 @@
 
 选了 MySQL 时，服务的全部数据放在一个 MySQL 库里，查询全部异步，不占主线程。默认仍是 SQLite。做法和 PostgreSQL 一样，业务代码只写一份 SQL（SQLite 的写法），翻译层改写，引擎执行。上层不按后端写两遍。
 
-版本下限 8.0.31（要用 `json_table`、横向派生表、插入行别名、函数索引、`intersect` / `except`）。本机验证用 9.7.4。
+版本下限 8.0.31（要用 `json_table`、横向派生表、插入行别名、函数索引、`intersect` / `except`）。在 8.0.33 和 9.7.4 上验证过，流水线的机器自带 8.0，每次都跑。
 
 ## 1. 真库上确认过的限制（9.7.4，2026-12-26）
 
@@ -122,14 +122,14 @@ MySQL 9.7.4 在 `longtext` 表达式默认值生效前计算 JSON 索引，空�
 
 ### 查询与结果
 
-`translate(sql, "mysql", context)` 按需装载 `schema/mysql/columns.json`。两种后端共用词法、列来源、星号展开、输出列名和表达式边界。调用方先检查 `unsupported`，有条目就停下。
+`translate(sql, "mysql", context)` 读 `schema/mysql/columns.json`。两种后端共用词法、列来源、星号展开、输出列名和表达式边界。调用方先检查 `unsupported`，有条目就停下。
 
 | 位置 | 译法 |
 | --- | --- |
 | 参数 | `mysql.slots` 按译文里的问号顺序给出 `parameters` 从 1 开始的位置。`{json:n}` 先对第 n 个绑定值做 JSON 编码，保留数字和字符串的区别 |
 | 结果 | `columns` 是输出列名。`json` 列解析一次，布尔变成 1 或 0，数组和对象压成紧凑文本。`compact` 列把 JSON 整体压成文本 |
 | JSON | 标量比较区分数字、文本和 NULL，判真用数字前缀。`json_each` 用 `json_table` 按序号展开数组，按键取对象成员 |
-| JSON 索引 | 生成器和查询共用 `jsonIndexValue`。`left(取值,191)` 与参数前 191 字符比较，再比较完整值。9.7.4 在同一批数据上对 `cast(... as char(191))` 做全表扫描 |
+| JSON 索引 | 生成器和查询共用 `jsonIndexValue`。`left(取值,191)` 与参数前 191 字符比较，再比较完整值。写成 `cast(... as char(191))` 两个版本都会扫全表。`nullif` 里的空串要写 `_utf8mb4''`，否则 8.0 用不上索引 |
 | 文本 | `LIKE`、`NOCASE` 只折叠 ASCII 大写字母，`GLOB` 译成区分大小写的正则。`length` 计字符，`substr` 换算起点和负长度，`||` 由会话模式处理 |
 | 数字和日期 | 整数除法用 `div`，多参数极值用 `greatest` 和 `least`，按 UTC 计算秒数、儒略日和三位毫秒 |
 | 查询 | 展开 `filter` 和 NULL 排序，递归文本种子扩大长度，`cross join` 固定次序。`rowid` 按表取别名，表目录从 `information_schema` 读取 |
@@ -145,8 +145,8 @@ MySQL 9.7.4 在 `longtext` 表达式默认值生效前计算 JSON 索引，空�
 | 写法 | 做法 |
 | --- | --- |
 | 冲突更新 | `as _incoming on duplicate key update` 引用新值。按旧值依赖重排赋值。多唯一键时首项先比较冲突目标，错键用非法 JSON 让语句失败，9.7.4 返回 3141。带条件的先锁定该键上条件为假的行 |
-| 忽略 | 单行 `or ignore` 只接收 1062、1048、1364、3819。无目标的 `do nothing` 只接收 1062。指定目标且有多个唯一键时先查该键。外键和截断错误照常上报 |
-| 替换 | 使用原生 `replace` 删除冲突行再插入，保留多个唯一键和外键动作。目标表有删除触发器时拒绝，SQLite 默认关闭递归触发器，MySQL 会多执行一次删除动作 |
+| 忽略 | 来源是查询时可能有多行，写成 `on duplicate key update 键=自己`，逐行跳过冲突的，空值和检查约束不过时报错。单行 `or ignore` 只接收 1062、1048、1364、3819。无目标的 `do nothing` 只接收 1062。指定目标且有多个唯一键时先查该键。外键和截断错误照常上报 |
+| 替换 | 使用原生 `replace` 删除冲突行再插入，保留多个唯一键和外键动作。来源查询带 `from` 时可能有多行，数不出写了几行，拒绝。目标表有删除触发器时也拒绝，SQLite 默认关闭递归触发器，MySQL 会多执行一次删除动作 |
 | 更新和删除 | `update … from` 译成连接更新。目标表子查询加派生表和行数上限，阻止优化器合并。带 `limit` 的 `in` 再套一层。删除保留前面的 CTE |
 | 拒绝 | 虚表、循环引用旧值、需要逐行判断冲突的多行 VALUES、无目标冲突更新、多路径取值和未覆盖的日期格式返回 `unsupported` |
 
@@ -179,7 +179,7 @@ SQLite 的 `returning` 先于 AFTER 补列，MySQL 读回的是 BEFORE 补列后
 
 ### 核对范围
 
-清点到 6,371 处静态 SQL，其中 6,171 处进入主库翻译测试。算上锁行、会话变量和读回步骤，真库预编译 6,311 条。MySQL 的 `prepare` 拒绝 `start transaction`，4 处事务起点直接执行后回滚。其余 200 处按下表计数，测试限制各类上限。
+清点到 6,371 处静态 SQL，其中 6,171 处进入主库翻译测试。算上锁行、会话变量和读回步骤，真库预编译 6,311 条。MySQL 的 `prepare` 拒绝 `start transaction`，4 处事务起点直接执行后回滚。其余 200 处不检查，分五类。数量是 2026-12-26 的，会随代码变。
 
 | 数量 | 所在位置和用途 |
 | ---: | --- |
@@ -193,16 +193,16 @@ SQLite 的 `returning` 先于 AFTER 补列，MySQL 读回的是 BEFORE 补列后
 
 ### 大表计划
 
-16 张表各放 400 行，沿用 `sql-plan-guard.ts` 的 1,452 处 SQLite 索引查询。12 张有时间列的表均走索引取最近 10 行。`chunks`、`stored_file_refs`、`lark_doc_links` 和 `lark_message_lines` 只有关联键或位置。下列调用在 9.7.4 上可能选择全表扫描，测试按表和调用点检查。
+16 张大表各放 400 行，沿用 `sql-plan-guard.ts` 里 SQLite 走索引的查询，逐条看 MySQL 有没有能用的索引。优化器最后选不选它随抽样统计变，不在测试里核对。12 张有时间列的表都能按时间取最近 10 行。没有索引能用的是下面四处。
 
-| 表 | 调用点 | 查询特点 |
+| 表 | 调用点 | 原因 |
 | --- | --- | --- |
-| `sources` | knowledgeOrigin、resolveSourceUris、workFileHeld、readerChatSources、visibleCopies | URI 后缀、文本匹配或可见范围筛选 |
-| `lark_messages` | speakersFrom、capturedChats、ownerSenderId、ownerMessages、workFacts、workFactsChanged、peopleDue | 按发言人、会话或时间段筛选和聚合 |
-| `search_log` | pruneSearchLog、writtenPages、idlePages | 时间范围宽，部分读取 JSON 结果 |
-| `chunks` | embedPending | SQLite 的待嵌入条件索引在 MySQL 覆盖所有行 |
-| `run_events`、`run_artifacts` | policyUsage、toolLatency、readSandboxAssets | 事件聚合和附件筛选 |
-| `runs` | busyDelegations、publicWork、collectProducts、backfillCodeFollow | 状态和时间范围、跨行关联，抽样统计会改变选择 |
+| `sources` | knowledgeOrigin | 取最近 500 篇再按前缀归类，按时间索引读 |
+| `sources` | workFileHeld | `like` 要先折叠大小写，用不上 `uri` 的前缀索引 |
+| `run_artifacts` | readSandboxAssets | 先按 `sha` 汇总整张表再筛 |
+| `runs` | backfillCodeFollow | 按状态筛，SQLite 用条件索引。启动时补一次 |
+
+条件要写成 MySQL 认得出的形状才用得上索引。数字列和参数比大小译成 `列 > ? and 参数是数字`，外面套 `if` 就只能扫全表。`length(…)` 和参数比较时参数转成整数。
 
 ## 4. 引擎
 

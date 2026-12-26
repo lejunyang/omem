@@ -300,7 +300,7 @@ GPT-Live 的“client 委托”（`delegation.type = "client"`，由应用自己
 | Jev（TypeSafe） | `POST https://api.typesafe.ai/v1/systemone` | `jev-latest` |
 | Jev（OpenRouter） | `POST https://openrouter.ai/api/v1/systemone`（接受 `jev-latest` 这样的短名） | `jev-latest` |
 | Clef（Cloudflare Workers AI） | `POST …/accounts/<账号 ID>/ai/run/@cf/cloudflare/<模型>` | `clef-flash` |
-| StartLux-Decision（本机） | 本地服务的 `/v1/systemone` | 和注入标记共用（`guard`） |
+| StartLux-Decision（本机） | 本地服务的 `/v1/systemone` | `omem setup guard` 安装，omem 自己启停（`guard.modelDir`） |
 
 Cloudflare 的 Clef 三个模型都和 Jev 用同一种格式（2026-11 查）：
 

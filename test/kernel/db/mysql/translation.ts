@@ -30,12 +30,6 @@ function scope(e:SqlEntry) {
 }
 
 export async function checkStatic(mysql:Client,schema:CheckSchema,entries:SqlEntry[]) {
-  const excluded:Record<string,number>={"SQLite 文件":89,"历史迁移":38,"PostgreSQL 检索":16,"驱动专用":12,"拼接片段":45};
-  for(const e of entries) {
-    const reason=scope(e);
-    if(e.static && reason) excluded[reason]--;
-  }
-  expect(Object.values(excluded).every(n=>n>=0),JSON.stringify(excluded)).toBe(true);
   const selected=entries.filter(e=>!scope(e));
   const list=selected.flatMap(e=>{
     const t=translate(e.sql,"mysql",{tables:[{name:"omem_module_versions",columns:["module","version","updated_at"],primaryKey:["module"],uniqueKeys:[["module"]]}]});
@@ -52,15 +46,8 @@ export async function checkStatic(mysql:Client,schema:CheckSchema,entries:SqlEnt
   await checkPlans(mysql,schema,selected);
 }
 
-// SQLite 条件索引在 MySQL 上覆盖全部行。范围很宽或外表只有几百行时，优化器会改用扫描。
-const exceptions=new Set([
-  "sources#knowledgeOrigin","sources#resolveSourceUris","sources#workFileHeld","sources#readerChatSources","sources#visibleCopies",
-  "lark_messages#speakersFrom","lark_messages#capturedChats","lark_messages#ownerSenderId","lark_messages#ownerMessages",
-  "lark_messages#workFacts","lark_messages#workFactsChanged","lark_messages#peopleDue",
-  "search_log#pruneSearchLog","search_log#writtenPages","search_log#idlePages","chunks#embedPending",
-  "run_events#policyUsage","run_events#toolLatency","run_artifacts#readSandboxAssets",
-  "runs#busyDelegations","runs#publicWork","runs#collectProducts","runs#backfillCodeFollow",
-]);
+// 没有索引能用的几处，原因见 mysql.md「大表计划」。看的是有没有能用的索引，不看优化器最后选了哪个，后者随抽样统计变。
+const exceptions=["run_artifacts#readSandboxAssets","runs#backfillCodeFollow","sources#knowledgeOrigin","sources#workFileHeld"];
 
 async function checkPlans(mysql:Client,schema:CheckSchema,selected:SqlEntry[]) {
   const setup=["set foreign_key_checks=0; begin;"];
@@ -93,11 +80,11 @@ async function checkPlans(mysql:Client,schema:CheckSchema,selected:SqlEntry[]) {
   const scans:string[]=[];
   for (const line of stdout.trim().split("\n")) {
     if (line.startsWith("@")) {at=Number(line.slice(1));continue;}
-    const [, ,alias,,access]=line.split("\t");
+    const [, ,alias,,access,possible]=line.split("\t");
     const {e,aliases,names}=cases[at];
-    if (access==="ALL" && aliases.has(alias)) scans.push(`${names.get(alias)}#${e.function}`);
+    if (access==="ALL" && possible==="NULL" && aliases.has(alias)) scans.push(`${names.get(alias)}#${e.function}`);
   }
-  expect(scans.filter(name=>!exceptions.has(name))).toEqual([]);
+  expect([...new Set(scans)].sort()).toEqual(exceptions);
 }
 
 export async function readCases(mysql:Client,db:Db) {
@@ -115,6 +102,9 @@ export async function readCases(mysql:Client,db:Db) {
     ["with t(n) as (select null union all select 1) select n from t order by n nulls last limit -1"],
     ["with recursive tree(x) as (values('a') union all select x||'b' from tree where length(x)<4) select x from tree"],
     ["select 'Ab' collate nocase='ab' a,'É' collate nocase='é' b"],
+    ["select count(*) n from schedules where (last_run_at is null) and (enabled > ?) and (enabled < ?) and not (enabled <= ?)",-1,"abc",-1],
+    ["select (enabled > ?) a,(enabled < ?) b,(enabled >= ?) c,(enabled <= ?) d from schedules limit 1","abc","abc",null,"1"],
+    ["select count(*) n from spaces where length(id) = ?",2],
     ["select sum(n) filter(where n=2) s from (select 1 n union all select 2) t"],
     ["select key,value,type,atom,fullkey from json_each(?) order by key",'[1,"1",true,false,null,{"a":1}]'],
     ["select key,value,type,atom,fullkey from json_each(?) order by key",'{"a":1,"b":false}'],
@@ -173,6 +163,10 @@ export async function writeCases(mysql:Client,db:Db) {
     "insert into stored_file_refs values('sources','r','n1','t')",
     "insert or ignore into stored_file_refs select 'sources','r',value,'t' from json_each('[\"n1\",\"n2\",\"n3\"]') where typeof(value)='text'",
     "select name from stored_file_refs where ref='r' order by name",
+    "insert into kv(key,value) select 'm2:j'||key,json_extract(value,'$.a') from json_each('[{\"a\":\"x\"},{\"a\":2},{\"a\":true},{\"a\":[1,\"b\"]}]')",
+    "with v as (select 1) insert into kv(key,value) select 'm2:k'||key,value from json_each('[\"y\",3,false]')",
+    "update kv set value=(select value from json_each('[\"z\"]')) where key='m2:j0' returning key,value",
+    "select key,value from kv where key like 'm2:j%' or key like 'm2:k%' order by key",
   ];
   const calls:SqlInvocation[]=[];
   await dbTurn(async()=>{

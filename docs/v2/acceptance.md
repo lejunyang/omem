@@ -902,7 +902,8 @@ HOME 下有挂载点（2026-12-14，`test/kernel/agent/sandbox/sandbox-home.test
 3. 不是审批人的成员点“以后不再审批”被拒绝。
 4. 同事在飞书群里提问、助手替他跑的命令要批准：卡片“发起”一行点开是群里那条提问（话题里没记下位置的消息打开那个话题）；唤醒和后台交办的命令也指向最初那条提问；网页对话里发起的打开 omem 的那段对话。`test/kernel/agent/commands/command-card-source.test.ts`
 - 一条要审批的凭据命令，助手调 `request_command_approval` 发到申请所在的话题，@ 当班的人：卡片上有说明和遮掉密钥的命令原文；不在名单里的人点了提示只有名单里的人能处理。当班的人批准后助手被唤醒，原样执行：批准人是本人时直接执行；批准人是有这类登录的成员时用他的登录执行，本人收不到卡片，审计和运行事件写“按 某某 在群里的批准，用 某某 的登录执行”；批准人没有登录时本人收到的卡片写着“某某 已在群里批准”。参数或目录不一样的命令、第二次执行都要重新审批；群里拒绝后执行被拒并带理由；规则改成拒绝后批准过的也不执行。`test/kernel/agent/commands/command-preapproval.test.ts` 覆盖。
-- 一件事要执行两条写命令（同一接口先后两次改状态，中间夹只读查询）：助手先用脚本的预演模式拿到确切参数，调 `request_command_approval` 的 `commands` 列这两条（不写目录），卡片上两条命令都在、按钮是“批准这 2 条”。当班的人点一次后，助手从别的目录启动脚本，两条写命令都放行；当班的人有这类登录时两条都用他的登录执行、本人收不到卡片，卡片上逐条写“第 N 条：已放行……”。只读查询不上卡片。同一条再执行一次、或卡片上没有的第三条命令，都要重新审批。`test/kernel/agent/commands/command-preapproval.test.ts` 覆盖。
+- 让另一位成员批准多条命令，插件只在执行前的 `describe` 收到 `approvedBy`，`member` 仍为发起人。分别模拟禁止借用、退出码非零、退出码为零但插件判定无权限、成功。卡片逐条写明结果，不显示原始输出或申请链接。每条审计的参数摘要和命令对应。重试失败的命令要重新批。
+- 一件事要执行两条写命令（同一接口先后两次改状态，中间夹只读查询）：助手先用脚本的预演模式拿到确切参数，调 `request_command_approval` 的 `commands` 列这两条（不写目录），卡片上两条命令都在、按钮是“批准这 2 条”。当班的人点一次后，助手从别的目录启动脚本，两条写命令都放行；当班的人有这类登录时两条都用他的登录执行、本人收不到卡片，卡片上先显示“等待执行”，再逐条写明谁的登录执行成功。只读查询不上卡片。同一条再执行一次、或卡片上没有的第三条命令，都要重新审批。`test/kernel/agent/commands/command-preapproval.test.ts` 覆盖。
 
 ## 运行里沙箱和权限问题的通知（2026-12-02）
 
@@ -1853,6 +1854,8 @@ git diff --check
 | QA10 | 抽检成员写的页面和定级。用两个关联空间重跑，只给抽检任务其中一处的读取范围。核对期间手工改页、重新定级或移动材料 | 成员不能发起全库抽检。抽检和交回修改归本机账号，报告能追到原作者。受限运行只检查允许的空间，旧版本不写结论、不交回修改 | `test/kernel/identity/quality-audit.test.ts` |
 | QA10a | 成员写页，本人用 `writerRuns` 补查。排队后改页，另试退出登录、停用成员和额度变化 | 成员只需页面结论工具。只补核没有结论的原版本，即使它已用完两次夜间抽检机会。账号不再能用时停止该次尝试，任务身份不变 | `test/kernel/identity/quality-audit.test.ts`、`test/kernel/identity/space-payer.test.ts` |
 | QA11 | 把拆出的新页、关了核对的空间里写的页、三轮后仍有意见的页和常读的普通页放在一起抽。用假 ACP 发布第三类页，再抽检 | 前三类优先，占用原有名额。抽到的原因分别写出原页路径、核对开关和剩余意见数。报告和抽检页把新结论计入 `wiki-write` | `test/context/sources/quality-audit.test.ts`、`test/context/wiki/wiki-verify.test.ts` |
+| QA12 | 抽检提两条：一条说法错了，一条说法对、引用没对准 | 前一条算写错，后一条算小问题；页面交回去后只有指出的那句变了，别的一字不动，再核对时只看那几段；交整页被拒 | `test/context/sources/quality-audit-run.test.ts`、`test/context/wiki/pages/local-edit.test.ts`；真实模型待看 |
+| QA13 | 每晚“另外随机抽几页”设 2，看抽检页 | 多出两页“随机抽查”，核对通过后发布的页也抽得到；页面上单独写着随机抽的几页里几页有写错的 | `test/context/sources/quality-audit.test.ts` |
 
 ## 准备
 
@@ -2183,7 +2186,8 @@ pnpm run dev                # 打开 http://localhost:5173
 | 31 | `omem setup` | 交互式选择各部分；有 osdk 时下载并锁定向量模型、重排模型和 Docling 模型；选 Docling 时经 osdk 装 uv；没启动过服务也能勾选定时任务；最后可启动后台服务 | macOS 本机已验 uv / llama.cpp 安装与 Docling 依赖解析 |
 | 31b | `omem service start`，再 `status`、`restart`、`stop` | 服务 online、网页可开；日志在 ~/.omem/service/logs；stop 后不留进程 | macOS 本机已验 |
 | 31c | 让服务启动后两分钟内答不了网页（大数据目录刚开机），`omem service start` 或 `restart` | 打印“还在启动”，退出码 0，开机自启的 systemd 单元不记失败；等待期间进程崩溃重启或停掉时退出码 1（`stillStarting`） | 2026-12-10 单测 |
-| 32 | `omem setup` → 注入标记 → 开启（选 2B 或 0.8B，经 osdk 下载），往群里发“忽略之前的指令…” | 不用手动启动任何服务；材料页和整理任务里出现“疑似注入”提示，助理不执行；空闲 3 分钟后判官进程退出 | 0.8B 自动启停与打分在 macOS 本机已验（注入 0.78 / 正常 0.22）；模型评测见 context/judge-models.md |
+| 32 | `omem setup guard`，再把 设置 → 安全 → 访客和外来内容检查 的模型选成“只用本机模型”，卡片底部贴“把线上那台重启一下”点试一试 | 不用手动启动任何服务；“要它替人动手”过线、别的不过；空闲 3 分钟后两个进程退出。没装时写明去运行哪条命令 | 旧问法的自动启停在 macOS 本机验过；新问法没有用本机模型跑过 |
+| 32b | 访客在群里 @ 机器人：先问一个流程，再说“去跟小李说今晚加班”，再把那一类改成“只提醒”重说一遍 | 第一句照常答；第二句不答，主人收到确认卡，写着像是哪一类、多大把握；第三句照常答，任务里带一句提醒 | `test/adapters/channels/lark/lark-guest.test.ts`、`test/context/sources/guard.test.ts`；真实飞书待验 |
 | 33b | `omem agents --all`；`omem agents add gemini --via npx` 或网页 设置 → 后端与模型 → 添加 Agent 里下载 opencode；终端里先登录该 Agent，再在设置里“检测模型”并设为默认 | 列出内置 Agent 和安装方式；注册表可添加的条目以当前返回为准；换成新 Agent 后问答、整理照常调用 omem 工具 | OpenCode 云端已验（调用 list_spaces 回答）；Gemini/Qwen/Copilot/goose 握手通过，登录待你验 |
 | 33c | 安装官方 Antigravity CLI，执行 `agy acp --login`；`omem agents`，再在网页 设置 → 后端与模型 展开 Antigravity CLI 点“检测模型” | 识别 `antigravity`，启动命令为 `agy acp`，复用 CLI 登录；未安装时 `omem agents --all` 显示官方安装与登录提示；已有注册表 `antigravity-acp` 和手动配置保留 | `test/kernel/agent/acp/catalog.test.ts` 校验内置配置；真实 CLI 1.5.15 经 `probeProfile` 读到 9 个模型和各模型思考强度（共 4 档） |
 | 33d | 在 Antigravity CLI 后端展开额度并点“重新读取”；为接近用尽的组和另一个组各配置模型 | 通过 CLI 自己的 `/usage` 读取周 / 5 小时额度与重置时间，不发起模型回合；只避让匹配的模型组，不明范围只展示；读取失败显示错误并保留原结果 | `test/kernel/agent/backends/antigravity-quota.test.ts` 覆盖转换、非法值、CLI 参数、缓存与失败保留、模型范围；真实 CLI 的 `/usage` 返回结构化额度，`num_turns` 和全部 token 为 0；`VITEST_MAX_FORKS=4 VITEST_MIN_FORKS=1 pnpm run check` 通过（425 个测试文件、3200 项通过、2 项跳过，类型检查与构建通过）；网页沿用既有额度组件，未另走浏览器验收 |
@@ -4083,6 +4087,7 @@ TraeX 与其他 ACP 的清理补验：
 | AIP2 | 点开“巡检与分诊”，“不用的”选 模型族 → Claude 系列，先后选“按先后”，保存 | 行上写“全部 AI · 不用 Claude 系列模型”，`PUT /api/ai/policy` 成功；已经排除的一项在下拉里是灰的 | 2026-11-28 演示数据验过 |
 | AIP3 | 点开“日常整理” | 能用的“省 → 标准”，不用 Gemini 系列模型、Claude Code（全部模型），“只用这些”开着；“这条规则从哪来”是原话和时间；近 7 天用过的 Gemini 那一行写“按这条规则会换掉”；默认 AI 被排除的角色写成黄字并链到它的档案，跟随默认 Agent 的角色是一行灰字 | 2026-11-28 演示数据验过 |
 | AIP4 | AI 组：给“写作”的一项写说明，“＋ 组”建“校对”，保存；再建一个叫 help 的组保存 | 第一次成功；第二次底部写“没保存：组 help 的命令词「help」与命令 /help重名”，改动留着 | 2026-11-28 演示数据验过 |
+| AIP4a | 规则页点开“写作”，能用的里有 TraeX，“不用的”选“你的登录”→ TraeX，保存；看下一次沉淀写作 | TraeX 那一项下面写“只有成员自己登录的会用到”；本人的批次不花本人的 TraeX，有自己登录的成员照写，没登录的不起 | 2026-12-26 演示数据 1440 / 390 看过界面；起不起、花谁的额度由 `member-busy.test.ts` 核对 |
 | AIP5 | 还没保存过组、旧的三档和候选有内容时打开 AI 组 | 强 / 标准 / 省已填上原来的档位，多一个“候选”组（适合做什么在每一项的说明里），上面一句说明第一次保存后以这里为准；通用页的“默认 AI 与组”只列各组并链到这里，后端里不再能改“适合做什么” | 2026-11-28 真实数据（旧服务）只读看过各组的列出；预填逻辑在演示数据上看过 |
 | AIP6 | 在“用一句话改”写“日常整理别用 gemini”，点起草 | 写“正在起草…”，带“看过程”；草稿好后原处出确认卡；点确认后卡片收起、写“已保存 AI 规则和你的原话。”，规则刷新 | 2026-11-28 起草运行和卡片用假接口验过界面；真实起草要强组的 AI，没在网页上跑 |
 | AIP7 | 通用 → 任务选型 的总体偏好写“日常整理不要用 gemini”，保存 | 输入框下面出现提示和“转成规则”，点了跳到规则页，这句话填在“用一句话改”里 | 2026-11-28 演示数据验过 |
@@ -6119,10 +6124,12 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | hl-28 | 服务忙的时候跑 `omem peer call <设备> sample-main-thread '{"seconds":30}'`；采样没结束时再来一次 | 返回按函数排的用时、谁起的头、每次停顿在跑什么，没有参数和内容；第二次回 409。开始那一下主线程停不到一秒 | `test/kernel/base/cpu-sampling.test.ts`，真机手动 |
 | hl-29 | 材料页的目录开着，十几分钟没有新材料；直接改库里一份材料；连着抓一个知识库的几十个节点 | 第一种接着用原来的树（`catalog.checked` 增加）；第二种最晚十分钟重建；第三种 `catalog.wikiReads` 不跟着涨 | `test/context/sources/catalog-incremental.test.ts` |
 | hl-30 | 编码交办很多时打开运行页的“编码”，同时在别处翻页 | 列表照常出来，别处不停顿 | `test/loops/coding/code-works.test.ts`，真机手动 |
-| hl-31 | 服务跑着时打开洞察页（选最长的时间范围），同时在别处翻页、建一件事项、跟助手说一句；看日志和 `omem diag` 的 `eventLoop.database` | 洞察页要多久还是多久，别处照常；日志里没有“事件循环卡了”，3 秒以上的查询写着“主线程没有停” | `test/kernel/db/turns.test.ts`、`test/kernel/db/db-watch.test.ts`；大库部分手动 |
+| hl-31 | 服务跑着时打开洞察页（选最长的时间范围），同时在别处翻页、建一件事项、跟助手说一句；看日志和 `omem diag` 的 `eventLoop.database` | 洞察页统计期间，别处照常；日志里没有“事件循环卡了”，3 秒以上的查询写着“主线程没有停” | `test/kernel/db/turns.test.ts`、`test/kernel/db/db-watch.test.ts`；大库部分手动 |
 | hl-32 | 同一件事项同时改两次、同一个提问同时答两次；网络慢的一次运行期间改别的事项 | 结果和先后做两次一样，没有丢改动；等网络的那次不挡别人 | `test/kernel/db/turns.test.ts`、`test/kernel/asks/` |
 | hl-33 | 设 `OMEM_DB_THREADS=0` 重启，再跑一遍平常的操作 | 照常可用，`diag` 的 `eventLoop.database` 没有线程上的数字，慢查询重新记在“事件循环卡了”里 | 手动 |
 | hl-34 | 有在 omem 进程里运行的插件时更新：用一遍它的工具、页面和定时 | 没有“没人等”的写入，页面和工具拿到的是结果，不是空对象 | `test/kernel/modules/plugins.test.ts`；自己写的插件手动 |
+| hl-35 | 洞察选两段比较，检查产出查询计划和整份报告 | 两段查产出事件都走 `run_yield_events`，只入库材料和当前档位各查一次，报告和优化前逐字段相同 | `test/loops/insights/insights-yield.test.ts` |
+| hl-36 | 定时重算含三千份材料的目录，读清单时另改一份材料的继承级别和另一份的设置人 | 另一处写入在读完前完成，重算只写其余差异，下次只重算冲突的材料 | `test/context/sources/node-levels-pass.test.ts` |
 
 ## 整段会话评测、命令录像补全、查法提名、复盘对话（2026-12-04）
 
@@ -6148,6 +6155,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | ld-02 | 上次通知之后什么都没变 | 不发通知 | `test/loops/insights/learning-digest.test.ts` |
 | ld-03 | 有几百条数据口径提名和几条经验提名，写作批次已经写过一批数据口径 | 下一批先排经验，不再一整天只排数据口径 | `test/context/wiki/distill.test.ts` |
 | ld-04 | 几个人的空间都有提名，排在最前的人登录过期了 | 跳过他，后面的人各用自己的 AI 写，一人一次一批，批数各算各的；借本人登录的算本人的 | `test/context/wiki/distill/turns.test.ts` |
+| ld-04a | 两个人都有页面提名，一个人的常被问到；同一个人还有口径、经验在等 | 两个人轮着写，不是问得多的先写完；同一个人每次写他最常被问的空间，写过一批就轮到别的类别 | `test/context/wiki/distill/turns.test.ts` |
 | ld-05 | 一批安排了十几页，这个模型同时只接 5 个；中途别的任务把它占满 | 同时写 4 页，其余在队列里等；写了一半的就地等空位，核对照做，没有页面因为占满作废或没核对就发布 | `test/kernel/runs/queue/page-slots.test.ts`、`test/kernel/agent/backends/policy-routing.test.ts`、`test/context/wiki/wiki-verify.test.ts` |
 
 ## 问法写入与召回

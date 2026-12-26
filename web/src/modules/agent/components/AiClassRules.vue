@@ -68,8 +68,11 @@ const outOf = (id: string, p: { profile: string; model?: string; effort?: string
 function useMarks(id: string) {
   const scope = { ...scopeOf(id), use: [] };
   return Object.fromEntries(ruleOf(id).use.filter((r) => r.startsWith("ai:")).flatMap((r) => {
-    const why = scopeReason(parseAi(r.slice(3)), scope, props.groups, backendsUsed.value, props.backends);
-    return why ? [[r, `${why}，这一项不会用到`]] : [];
+    const why = (deny: typeof scope.deny) => scopeReason(parseAi(r.slice(3)), { ...scope, deny }, props.groups, backendsUsed.value, props.backends);
+    const nobody = why(scope.deny.filter((d) => !d.selector.startsWith("login:")));
+    if (nobody) return [[r, `${nobody}，这一项不会用到`]];
+    const owner = why(scope.deny);
+    return owner ? [[r, `${owner}，只有成员自己登录的会用到`]] : [];
   }));
 }
 
