@@ -503,10 +503,12 @@ async function watchStalls(app: App) {
     if (heartbeats.get(id) !== last) continue;
     if (!row || row.status !== "running") { heartbeats.delete(id); continue; }
     if (!INTERACTIVE.has(row.kind)) continue; // long background jobs are allowed
-    controllers.get(id)?.abort();
-    const res = await run(app.db, "update runs set status='failed', error=?, finished_at=? where id=? and status='running'",
-      `长时间（${Math.round(INTERACTIVE_STALL_MS / 60000)} 分钟）没有任何进展，已自动中止；请重发消息，新的一轮会接管。`, now(), id);
+    const message = `长时间（${Math.round(INTERACTIVE_STALL_MS / 60000)} 分钟）没有任何进展，已自动中止；请重发消息，新的一轮会接管。`;
+    const res = await run(app.db, "update runs set status='failed', error=?, finished_at=? where id=? and status='running'", message, now(), id);
     if (res.changes) {
+      controllers.get(id)?.abort(new RunFailure(message));
+      await addRunEvent(app, id, "error", { message });
+      if (row.kind === "agent") await settleWorkRound(app, await getRun(app, id));
       console.warn(`[omem] 运行 ${id} 静默超时，已标记失败以释放会话通道`);
       await app.emit({ type: "run", runId: id, status: "failed" });
     }
@@ -525,10 +527,10 @@ async function cancelIfDisabled(app: App, row: Pick<Row, "id" | "kind" | "input"
 }
 
 async function kick(app: App) {
-  if (!started || recovering || stopping) return;
-  for (;;) {
+  if (!started || recovering) return;
+  while (!stopping) {
     const next = await nextRunnable(app);
-    if (!next) return;
+    if (!next || stopping) return;
     if (await cancelIfDisabled(app, next)) continue;
     const cls = classOf(next);
     const handler = handlers.get(next.kind);
@@ -538,17 +540,19 @@ async function kick(app: App) {
     }
     // Atomic claim: several processes (server, CLI) may share one library.
     const person = await personOf(app, next);
+    if (stopping) return;
     if (!await claimRun(app, next, person)) continue;
     // Counted at once: another round of this may be looking for room while the start is recorded.
     active[cls]++;
     if (cls === "interactive") activeBy.set(person, (activeBy.get(person) ?? 0) + 1);
+    // A listener can cancel as soon as it learns that this run has started.
+    const controller = new AbortController();
+    controllers.set(next.id, controller);
     await app.emit({ type: "run", runId: next.id, status: "running" });
     // What it works on (the chat, conversation, messages and items its input names), for the runs beside it.
     await recordRunStart(app, next.id);
     if (cls === "interactive" || WAITED_KINDS.has(next.kind)) answering.add(next.id);
     heartbeats.set(next.id, Date.now());
-    const controller = new AbortController();
-    controllers.set(next.id, controller);
     const r = toRun({ ...next, status: "running" });
     const ctx: RunContext = {
       app,
@@ -560,10 +564,14 @@ async function kick(app: App) {
     // A run is nobody's message handling: it speaks as the bot its conversation belongs to (tools
     // and channels decide), not as whichever bot's event happened to queue it.
     await beginSearchLog(app, { ...r, userId: person });
-    withDefaultChannels(() => searchRun.run(r.id, () => readingForRun(app, r.id, () => withOutputs(ctx, () => dbTurn(async () => handler(ctx))))))
+    withDefaultChannels(() => searchRun.run(r.id, () => readingForRun(app, r.id, () => withOutputs(ctx, () => dbTurn(async () => {
+      ctx.signal.throwIfAborted();
+      return handler(ctx);
+    })))))
       .finally(() => releaseAssignment(r.id))
       .then((out) => dbAfter(async () => {
         await flushRunText(app, r.id);
+        if (controller.signal.reason instanceof RunFailure) throw controller.signal.reason;
         if (out) await setRunOutput(app, r.id, out);
         // Recall accounting: memories surfaced by recall and actually referenced by this run
         // (its answer, messages, tool writes) count as used.
@@ -575,13 +583,12 @@ async function kick(app: App) {
             }));
           }
         } catch {}
-        if (controller.signal.aborted && controller.signal.reason instanceof RunFailure) throw controller.signal.reason;
         const status = controller.signal.aborted ? "cancelled" : "done";
         // A quiet background inspection (nothing new, stay_quiet) stays out of the run list; so does a
         // conversation turn that a wake-up or a watched group's batch started and that had nothing to say.
         if (status === "done") await settleCarried(app, r.id);
         const quiet = status === "done" && out && (out as { quiet?: boolean }).quiet === true && (!INTERACTIVE.has(r.kind) || r.input.wake === true || !!r.input.mention || r.kind === "ask") ? 1 : 0;
-        await run(app.db, "update runs set status=?, quiet=?, finished_at=? where id=?", status, quiet, now(), r.id);
+        if (!(await run(app.db, "update runs set status=?, quiet=?, finished_at=? where id=? and status='running'", status, quiet, now(), r.id)).changes) return;
         if (status === "done" && await one(app.db, "select 1 from runs where id = ? and json_extract(output, '$.stayQuietState') = 'unresolved'", r.id)) {
           void import("../../../loops/chat/quiet-followup.ts").then(({ checkQuietFollowup }) => dbAfter(() => checkQuietFollowup(app, r.id)))
             .catch((e) => console.warn(`[omem] 检查未恢复问题的后续失败：${(e as Error).message}`));
@@ -613,7 +620,8 @@ async function kick(app: App) {
         const failure = controller.signal.reason;
         if (controller.signal.aborted && failure instanceof RunFailure) error = failure;
         const cancelled = controller.signal.aborted ? !(failure instanceof RunFailure) : error.message === "CANCELLED";
-        await run(app.db, "update runs set status=?, error=?, finished_at=? where id=?", cancelled ? "cancelled" : "failed", cancelled ? null : error.message, now(), r.id);
+        // The stall watchdog may already have recorded and announced the failure.
+        if (!(await run(app.db, "update runs set status=?, error=?, finished_at=? where id=? and status='running'", cancelled ? "cancelled" : "failed", cancelled ? null : error.message, now(), r.id)).changes) return;
         // Only a terminal failure, after any allowed fallback. Keep the reason typed for schedulers.
         if (!cancelled && error instanceof SandboxStartError)
           error = await runSetupFault(app, "sandbox", error.message, { runId: r.id, role: "", kind: r.kind });
