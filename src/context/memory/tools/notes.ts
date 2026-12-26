@@ -10,7 +10,7 @@ import { can } from "../../../kernel/identity/permissions.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { isHiddenPrivate, requireOwnSpace } from "../../../kernel/identity/visibility/private.ts";
 import { getRun } from "../../../kernel/agent/runs/read.ts";
-import { beneficiaryFor, runUser } from "../../../kernel/identity/run-subjects.ts";
+import { beneficiaryFor, readersFor, runUser } from "../../../kernel/identity/run-subjects.ts";
 import { remember, getMemory, rememberInTransaction, supersedeInTransaction, retract } from "../store.ts";
 import { relatedIds } from "../../../core/spaces.ts";
 import { memoryProblems, provenance } from "./validation.ts";
@@ -280,7 +280,7 @@ export function registerMemoryTools() {
     write: false,
     description: "查看一个空间的记忆目录：每个目录的路径、说明和条数，以及还没归档的条数。写记忆前用它选目录；某个目录里有哪些记忆用 recall(folder=…)。",
     schema: z.object({ space: z.string().optional() }),
-    handler: async (ctx, a) => folderTreeText(ctx.app, await space(ctx, a.space), ctx.userId),
+    handler: async (ctx, a) => folderTreeText(ctx.app, await space(ctx, a.space), readersFor(ctx)),
   });
 
   def({

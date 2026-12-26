@@ -2,7 +2,8 @@ import type { App } from "../../core/app.ts";
 import { all, one, run, tx, withinTx } from "../../core/db.ts";
 import { HttpError, now } from "../../core/util.ts";
 import { can } from "../../kernel/identity/permissions.ts";
-import { privateFilter, seesPrivateIn } from "../../kernel/identity/visibility/private.ts";
+import { seesPrivateIn } from "../../kernel/identity/visibility/private.ts";
+import { privateFilterFor } from "../../kernel/identity/visibility/readers.ts";
 import { memoryHistory } from "./store.ts";
 
 /**
@@ -32,8 +33,10 @@ const nameKey = (s: string) => s.toLowerCase().replace(/[\s\-_·・、,，.。:�
 type FolderOverview = { folders: MemoryFolder[]; unfiled: Record<string, number> };
 
 /** The unfiled entries are one more group in the same count, including across spaces. */
-export async function folderOverview(app: App, spaceIds?: string | string[] | null, viewer?: string): Promise<FolderOverview> {
-  const visible = viewer ? await privateFilter(app, viewer, "memories") : { sql: "1=1", params: [] };
+export async function folderOverview(app: App, spaceIds?: string | string[] | null, viewer?: string | readonly string[]): Promise<FolderOverview> {
+  const readers = typeof viewer === "string" ? [viewer] : viewer;
+  if (readers?.length === 0) return { folders: [], unfiled: {} };
+  const visible = readers ? await privateFilterFor(app, readers, "memories") : { sql: "1=1", params: [] };
   const ids = spaceIds == null ? null : Array.isArray(spaceIds) ? spaceIds : [spaceIds];
   const inSpaces = ids ? `space_id in (${ids.map(() => "?").join(",") || "null"})` : "1";
   const rows = await all<{ space_id: string; path: string; description: string }>(app.db, `select space_id, path, description from memory_folders where ${inSpaces}`, ...(ids ?? []));
@@ -216,7 +219,7 @@ export async function ownFolderNote(app: App, agent: string, limit = 12, allowed
 }
 
 /** The folder tree of a space as text for agents: path, counts, description. */
-export async function folderTreeText(app: App, spaceId: string, viewer?: string) {
+export async function folderTreeText(app: App, spaceId: string, viewer?: string | readonly string[]) {
   return formatFolderTree(spaceId, await folderOverview(app, spaceId, viewer));
 }
 

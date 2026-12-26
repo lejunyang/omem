@@ -3,7 +3,9 @@ import { run } from "../../../src/core/db.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
 import { scheduleMemoryOrganize } from "../../../src/kernel/agent/jobs.ts";
 import * as runner from "../../../src/kernel/agent/run/runner.ts";
-import { createUser, personalSpaceId } from "../../../src/core/users.ts";
+import { addMember, createUser, personalSpaceId, removeMember } from "../../../src/core/users.ts";
+import { createSpace } from "../../../src/core/spaces.ts";
+import { assignRun, releaseAssignment } from "../../../src/kernel/identity/run-subjects.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { setRange } from "../../../src/context/shared/range.ts";
 import { __testHandlers, createRun, listRuns, type Run } from "../../../src/kernel/agent/run/runs.ts";
@@ -251,4 +253,86 @@ it("通过可见的新版本移动记忆，也要核对链上其他版本，不�
     expect(await getMemory(app, current.id)).toMatchObject({ status: "active", supersededBy: null });
     expect((await memoryHistory(app, current.id)).map(m => m.id)).toEqual([old.id, current.id]);
   } finally { app.db.close(); }
+});
+
+it("为成员做时记忆目录只计双方可读的条目，仅借登录和切回后仍按发起人读取", async () => {
+  const app = await testApp();
+  const rule = await createRun(app, { kind: "agent", title: "规则查目录", userId: "owner", spaceId: "personal" });
+  try {
+    app.config.members.ownerSeesPersonal = true;
+    // Even a second owner may see counts only for records both accounts can read.
+    const member = await createUser(app, { id: "co-owner", name: "协管人", role: "owner" });
+    const other = personalSpaceId(member.id);
+    for (const userId of ["owner", member.id]) {
+      const spaceId = personalSpaceId(userId);
+      await ensureFolder(app, spaceId, "工作/发布", "发布安排", "user");
+      const save = (folder: string) => remember(app, { spaceId, kind: "fact", content: "每周二发布。", folder });
+      const prior = await save("工作/发布");
+      await supersede(app, prior.id, { content: "改为每周三发布。" });
+      await save("");
+      for (const folder of ["工作/发布", "单独安排", ""]) {
+        const secret = await save(folder);
+        await setRange(app, userId, "memory", secret.id, "private");
+      }
+    }
+    const ctx = { ...await agentCtx(app), runId: rule.id };
+    const read = (space: string) => callTool(ctx, "list_memory_folders", { space });
+    const mine = (await read("personal")).text;
+    expect(mine).toContain("发布（2）：发布安排");
+    expect(mine).toContain("单独安排（1）");
+    expect(mine).toContain("未归档：2 条");
+    await assignRun(app, rule.id, member.id);
+    expect((await read("personal")).text).toBe(mine);
+    await assignRun(app, rule.id, member.id, true);
+    for (const id of ["personal", other]) {
+      const shared = await read(id);
+      expect(shared.isError).toBe(false);
+      expect(shared.text).toContain("工作（0 / 1）");
+      expect(shared.text).toContain("发布（1）：发布安排");
+      expect(shared.text).toContain("未归档：1 条");
+      expect(shared.text).not.toContain("单独安排");
+    }
+    const started = read("personal");
+    releaseAssignment(rule.id);
+    expect((await started).text).toContain("未归档：1 条");
+    expect((await read("personal")).text).toBe(mine);
+    await assignRun(app, rule.id, member.id, true);
+    app.config.members.ownerSeesPersonal = false;
+    for (const id of ["personal", other]) expect((await read(id)).isError).toBe(true);
+    await assignRun(app, rule.id, null);
+    expect((await read("personal")).text).toBe(mine);
+    expect((await read(other)).isError).toBe(true);
+  } finally { releaseAssignment(rule.id); app.db.close(); }
+});
+
+it("为成员做时撤回读空间权限立即生效，改成仅借登录后恢复发起人的权限", async () => {
+  const app = await testApp();
+  const rule = await createRun(app, { kind: "agent", title: "查项目目录", userId: "owner", spaceId: "personal" });
+  try {
+    app.config.members.ownerSeesPersonal = true;
+    const member = await createUser(app, { id: "reader", name: "项目成员" });
+    const home = personalSpaceId(member.id);
+    const secret = await remember(app, { spaceId: home, kind: "fact", content: "周五到访。", folder: "个人安排" });
+    await setRange(app, member.id, "memory", secret.id, "private");
+    await remember(app, { spaceId: home, kind: "fact", content: "会议改到周四。", folder: "会议" });
+    const project = await createSpace(app, { id: "project-a", name: "项目 A" });
+    await addMember(app, project.id, member.id, "reader");
+    await ensureFolder(app, project.id, "进度", "项目进展");
+    const ctx = { ...await agentCtx(app), runId: rule.id };
+    const read = (space = project.id) => callTool(ctx, "list_memory_folders", { space });
+    await assignRun(app, rule.id, member.id, true);
+    const personal = await read(home);
+    expect(personal.text).toContain("会议（1）");
+    expect(personal.text).not.toContain("个人安排");
+    expect((await read("personal")).isError).toBe(true);
+    app.config.members.ownerSeesPersonal = false;
+    expect((await read(home)).isError).toBe(true);
+    expect((await read()).text).toContain("项目进展");
+    await removeMember(app, project.id, member.id);
+    const denied = await read();
+    expect(denied.isError).toBe(true);
+    expect(denied.text).not.toContain("项目进展");
+    await assignRun(app, rule.id, member.id);
+    expect((await read()).text).toContain("项目进展");
+  } finally { releaseAssignment(rule.id); app.db.close(); }
 });
