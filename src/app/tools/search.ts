@@ -6,6 +6,7 @@ import { codeOrigin, codeOrigins } from "../../context/sources/code/code-basis.t
 import { type HitType, type SearchOptions, search } from "../../context/search/search.ts";
 import { embeddingSpaces } from "../../context/search/vectors/embeddings.ts";
 import { backgroundRows, readWatchOrigins, readProcess } from "../../context/search/read-process.ts";
+import { matchLines, needsLower, type ScanLinesResult } from "../../context/search/scan-lines.ts";
 import { hitFilter, visibleHits, requireReadable, readableSourceIds, hiddenSourceIds } from "../../kernel/identity/visibility.ts";
 import { hiddenPrivate, privateFilter } from "../../kernel/identity/visibility/private.ts";
 import { OWNER, scopeFor } from "../../core/users.ts";
@@ -332,6 +333,7 @@ export function registerSourceScanTools() {
       const ownSources = await own("source", "sources"), ownMemories = await own("memory", "m");
       // Subclasses that are off (search/context-off.ts) are not scanned, nor memories while they are off.
       const closed = andNot(closedClassRules("sources"), sourceColumns("sources"));
+      const contains = terms.map(t => `instr(${needsLower(t) ? "lower(text)" : "text"}, ?) > 0`);
       const where = [
         "deleted_at is null",
         // Everything readable: the repositories' baselines, not every branch or delegation index.
@@ -339,44 +341,45 @@ export function registerSourceScanTools() {
         a.source_kind ? "kind = ?" : "1=1",
         a.since ? "coalesce(json_extract(meta,'$.date'), captured_at) >= ?" : "1=1",
         a.until ? "coalesce(json_extract(meta,'$.date'), captured_at) <= ?" : "1=1",
-        `(${terms.map(() => "instr(lower(text), ?) > 0").join(" or ")})`,
+        `(${contains.join(" or ")})`,
         ownSources.sql,
       ].join(" and ") + closed.sql;
       const params = [...(sourceSpaces ?? []), ...(a.source_kind ? [a.source_kind] : []), ...(a.since ? [a.since] : []), ...(a.until ? [a.until] : []), ...terms, ...ownSources.params, ...closed.params];
       const view = ctx.view;
-      type ScanRow = { id: string; uri: string; title: string; date: string; kind: string; captured_at: string; level: string | null; updated_at: string; text?: string; matched?: number[]; lineCount?: number; snippets?: Record<number, string> };
+      const checkReadability = member !== OWNER;
       const limit = a.limit ?? 150;
       const ctxLines = a.context ?? 0;
-      let scanned: ScanRow[];
+      let scanned: ScanLinesResult;
       try {
         // Matching runs in the read process (search/scan-lines.ts): only the matching lines come back,
         // except for the kinds a replay cuts by time, which need their whole text here.
-        scanned = await readProcess(ctx.app).request<ScanRow[]>({
+        scanned = await readProcess(ctx.app).request<ScanLinesResult>({
           op: "scan-lines", stage: "scan",
-          sql: `select id, uri, title, text, kind, captured_at, updated_at, ${levelSql("sources")} level, coalesce(json_extract(meta,'$.date'), captured_at) as date from sources where ${where} order by date`,
-          params, terms, context: ctxLines, perRow: limit, lineMax: 400, textKinds: view?.asOf ? [...TIME_CUT_KINDS] : [],
+          sql: `select id, uri, text, kind, captured_at, updated_at, ${levelSql("sources")} level, coalesce(json_extract(meta,'$.date'), captured_at) as date from sources where ${where} order by date`,
+          params, terms, context: ctxLines, limit, lineMax: 400, textKinds: view?.asOf ? [...TIME_CUT_KINDS] : [],
+          sharedLimit: !checkReadability && !view,
         }, 60_000);
       } catch (e) {
         if ((e as Error).name === "SearchTimeout") return "扫描材料超时；请缩小空间或时间范围，或换更具体的关键词后再扫。";
         throw e;
       }
-      const rows = scanned.filter((r) => !view || (!(view.asOf && r.captured_at > view.asOf) && (!view.sourceLevels || view.sourceLevels.includes((r.level ?? "normal") as Level))));
-      const readable = member === OWNER ? null : await readableSourceIds(ctx.app, member, rows.map(r => r.id));
+      const rows = scanned.rows.filter((r) => !view || (!(view.asOf && r.captured_at > view.asOf) && (!view.sourceLevels || view.sourceLevels.includes((r.level ?? "normal") as Level))));
+      const readable = checkReadability ? await readableSourceIds(ctx.app, member, rows.map(r => r.id)) : null;
       const matches = readable ? rows.filter(row => readable.has(row.id)) : rows;
       const out: string[] = [];
-      let hits = 0;
+      let hits = scanned.omittedHits;
       let shown = 0;
       for (const r of matches) {
         const lines = r.text?.split("\n");
+        const vis = lines && view?.asOf && TIME_CUT_KINDS.has(r.kind) ? await visibleLines(ctx.app, view, r.id, r.text!) : null;
+        const { matched = [], matchCount = 0 } = lines ? matchLines(lines, terms, limit - shown, vis) : r;
+        if (!matchCount) continue;
+        hits += matchCount;
+        if (shown >= limit) continue;
         const count = lines?.length ?? r.lineCount ?? 0;
         const lineAt = (k: number) => lines ? lines[k] : (r.snippets?.[k] ?? "");
-        const vis = lines && view?.asOf && TIME_CUT_KINDS.has(r.kind) ? await visibleLines(ctx.app, view, r.id, r.text!) : null;
-        const matched = lines ? lines.map((l, i) => (terms.some((t) => l.toLowerCase().includes(t)) && (!vis || vis[i]) ? i : -1)).filter((i) => i >= 0) : (r.matched ?? []);
-        if (!matched.length) continue;
-        hits += matched.length;
-        if (shown >= limit) continue;
         const later = view?.asOf && !vis && r.updated_at > view.asOf ? "，提问之后改过、可能泄题" : "";
-        out.push(`\n## ${r.id} ${r.uri}（${String(r.date).slice(0, 10)}，${matched.length} 处${later}）`);
+        out.push(`\n## ${r.id} ${r.uri}（${String(r.date).slice(0, 10)}，${matchCount} 处${later}）`);
         for (const i of matched) {
           if (shown >= limit) break;
           const from = Math.max(0, i - ctxLines);
@@ -397,7 +400,7 @@ export function registerSourceScanTools() {
         ...terms,
         ...ownMemories.params,
       )).map((m) => ({ ...m, content: asOfContent(view, m.content) }));
-      const head = `${matches.length} 个材料共 ${hits} 行命中${shown < hits ? `，显示前 ${shown} 行（可缩小时间范围或关键词后再扫）` : ""}；有效记忆 ${mems.length} 条。`;
+      const head = `${matches.length + scanned.omittedSources} 个材料共 ${hits} 行命中${shown < hits ? `，显示前 ${shown} 行（可缩小时间范围或关键词后再扫）` : ""}；有效记忆 ${mems.length} 条。`;
       const memText = mems.length ? `\n\n## 记忆\n${mems.map((m) => `- ${m.id} [${m.kind}] ${m.subject ? m.subject + "：" : ""}${truncate(m.content, 200)}`).join("\n")}` : "";
       return head + out.join("\n") + memText;
     },
