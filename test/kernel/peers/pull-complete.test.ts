@@ -26,6 +26,7 @@ import { modules } from "../../../src/kernel/modules/host.ts";
 import { createSpace, getSpace } from "../../../src/core/spaces.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 import { appendToSource, upsertSource } from "../../../src/context/sources/store.ts";
+import { versionAt, versionUsage } from "../../../src/context/sources/versions.ts";
 import { writePage } from "../../../src/context/wiki/store.ts";
 import { sqliteOnly, testApp } from "../../helpers.ts";
 
@@ -136,6 +137,42 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
     const covered = new Set(["spaces", "sources", "lark_people", "erasures", "erasure_items", "capture_blocks", ...pullTables.map((t) => t.name)]);
     const tables = await all<{ name: string }>(app.db, "select name from sqlite_master where type = 'table' and name not like 'sqlite_%' and name not like '%_fts%' and name not like 'memory_fts%'");
     expect(tables.map((t) => t.name).filter((n) => !derived.has(n) && !device.has(n) && !covered.has(n))).toEqual([]);
+  });
+
+  it("keeps source versions with the original database, including when replacing it", async () => {
+    const local = await testApp(), remote = await testApp();
+    const edit = async (app: App, text: string) => {
+      const doc = { spaceId: "personal", kind: "doc", uri: `travel-${text}.md`, title: "报销制度" } as const;
+      const { id } = await upsertSource(app, { ...doc, text });
+      const at = "2026-01-01T00:00:00.000Z";
+      await run(app.db, "update sources set updated_at = ? where id = ?", at, id);
+      await upsertSource(app, { ...doc, text: "新版" });
+      expect(await versionAt(app, id, at)).toMatchObject({ text });
+      return { id, at };
+    };
+    const original = await edit(local, "本机旧版");
+    await edit(remote, "对方旧版");
+    local.db.close();
+    try {
+      for (const strip of [true, false]) {
+        const copy = await snapshot(remote, { parts: ["files"], strip });
+        try {
+          const snap = await App.open(copy.dbDir);
+          try {
+            expect((await versionUsage(snap)).count).toBe(0);
+            if (!strip) await edit(snap, "旧设备带来的记录");
+          } finally { snap.db.close(); }
+          if (strip) continue;
+          const backup = await overwriteLocal(local.home, copy);
+          const replaced = await App.open(local.home);
+          try { expect((await versionUsage(replaced)).count).toBe(0); }
+          finally { replaced.db.close(); }
+          const before = await App.open(backup);
+          try { expect(await versionAt(before, original.id, original.at)).toMatchObject({ text: "本机旧版" }); }
+          finally { before.db.close(); }
+        } finally { cleanupFetched(copy); }
+      }
+    } finally { remote.db.close(); }
   });
 
   it.each([true, false])("keeps model sends, injection renders and decision plans local in snapshots and on overwrite (strip=%s)", async strip => {

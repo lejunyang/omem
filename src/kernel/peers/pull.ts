@@ -157,10 +157,12 @@ export async function overwriteLocal(home: string, fetched: Fetched | string) {
   }
   const backup = `${home}.bak-${new Date().toISOString().replace(/[:.]/g, "-")}`;
   mkdirSync(backup, { recursive: true });
+  // Previous texts are local files. The backup needs them beside the database that names them.
+  const replaced = ["omem.db", "omem.db-wal", "omem.db-shm", "library", "files", "runs", "repos", "source-versions"];
   const moved: string[] = [];
   let replacing = false;
   try {
-    for (const name of ["omem.db", "omem.db-wal", "omem.db-shm", "library", "files", "runs", "repos"])
+    for (const name of replaced)
       if (existsSync(join(home, name))) { renameSync(join(home, name), join(backup, name)); moved.push(name); }
     replacing = true;
     cpSync(join(dir, "omem.db"), join(home, "omem.db"));
@@ -181,8 +183,9 @@ export async function overwriteLocal(home: string, fetched: Fetched | string) {
     const db = openDb(join(home, "omem.db"));
     try {
       await tx(db, async () => {
-        // Older snapshot producers may include quota counters for runs on the other machine.
+        // Older snapshots can carry quota counters or previous-version metadata without its text.
         await run(db, "delete from cloud_tool_usage");
+        await run(db, "delete from source_versions");
         for (const table of deviceTables) {
           await run(db, `delete from ${table}`);
           const cols = await columns(db, table);
@@ -234,7 +237,7 @@ export async function overwriteLocal(home: string, fetched: Fetched | string) {
       });
     } finally { db.close(); }
   } catch (e) {
-    if (replacing) for (const name of ["omem.db", "omem.db-wal", "omem.db-shm", "library", "files", "runs", "repos"]) rmSync(join(home, name), { recursive: true, force: true });
+    if (replacing) for (const name of replaced) rmSync(join(home, name), { recursive: true, force: true });
     for (const name of moved) renameSync(join(backup, name), join(home, name));
     rmSync(backup, { recursive: true, force: true });
     throw e;
