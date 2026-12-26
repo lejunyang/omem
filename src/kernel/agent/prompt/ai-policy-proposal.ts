@@ -242,11 +242,12 @@ export async function selectorText(app: App, selector: string, catalog: PolicyAI
   const at = selector.indexOf(":");
   const type = selector.slice(0, at);
   const value = selector.slice(at + 1).trim();
-  if (type === "backend") {
+  if (type === "backend" || type === "login") {
     const same = catalog.filter(p => matchesSelector(selector, p));
     const best = same.find(p => !p.keyRef && !p.peer && !/-cli$/.test(p.id)) ?? same[0];
     const name = best && allProfiles(app.config).find(p => p.id === best.id)?.name;
-    return `${name ? plainName(name) : best?.id || value}（全部模型）`;
+    const said = name ? plainName(name) : best?.id || value;
+    return type === "login" ? `你登录的 ${said}` : `${said}（全部模型）`;
   }
   if (type === "model") {
     const family = modelFamily({ model: value }) ?? value;

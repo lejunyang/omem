@@ -6,7 +6,7 @@ import { modelLabel } from "./model-names";
 
 /**
  * AI rules and groups (docs/v2/kernel/ai-policy.md, `GET /api/ai/policy`): what the settings page, the
- * backend blocks and the profile form share. Rules are written with selectors (`backend:claude`,
+ * backend blocks and the profile form share. Rules are written with selectors (`backend:claude`, `login:claude`,
  * `model:gemini`, `ai:codex · gpt-6.2-sol · high`, `key:<id>`) and group ids; nobody reads those here:
  * every one is said in words (`selectorText`, `refText`) and picked from choices.
  */
@@ -18,12 +18,12 @@ export type ClassRule = { use: string[]; deny: string[]; order: ClassOrder; stri
 export type Policy = { deny: string[]; classes: Partial<Record<string, ClassRule>> };
 export type RunClassInfo = { name: string; description: string; kinds: string[]; roles: string[]; order: ClassOrder };
 /**
- * `program`: what a `backend:` rule matches; `names`: the command words it answers to by itself.
+ * `program`: what a `backend:` rule matches, and a `login:` one where `login` says people log in to it; `names`: the command words it answers to by itself.
  * `allowClasses`: the run classes it may take (a Doubao profile without its own list: the defaults of
  * its level, `allowClassesDefault`); `quota`: its account's quota and models' load (lib/quota-load.ts).
  */
 export type PolicyBackend = {
-  id: string; name: string; program: string; installed: boolean; key?: { id: string; name: string }; models: string[]; modelNames?: Record<string, string>; names: string[];
+  id: string; name: string; program: string; installed: boolean; key?: { id: string; name: string }; login?: boolean; models: string[]; modelNames?: Record<string, string>; names: string[];
   allowClasses?: string[]; allowClassesDefault?: boolean; quota?: QuotaView | null;
 };
 export type PolicyUsage = { class: string; profile: string; model?: string; effort?: string; count: number };
@@ -125,19 +125,21 @@ export function aiText(p: AiPick, backends: PolicyBackend[], all?: { model: stri
   else if (all && p.model) parts.push(all.effort);
   return parts.join(" · ");
 }
-export type SelectorType = "backend" | "model" | "ai" | "key";
+export type SelectorType = "backend" | "login" | "model" | "ai" | "key";
 export function splitSelector(sel: string): { type: SelectorType | ""; value: string } {
   const at = sel.indexOf(":");
   const type = sel.slice(0, at);
-  return { type: (["backend", "model", "ai", "key"].includes(type) ? type : "") as SelectorType | "", value: sel.slice(at + 1).trim() };
+  return { type: (["backend", "login", "model", "ai", "key"].includes(type) ? type : "") as SelectorType | "", value: sel.slice(at + 1).trim() };
 }
-/** What a deny selector leaves out, said as a person would: “Claude Code（全部模型）”, “Gemini 系列模型”. */
+/** What a deny selector leaves out, said as a person would: “Claude Code（全部模型）”, “你登录的 TraeX”, “Gemini 系列模型”. */
 export function selectorText(sel: string, backends: PolicyBackend[]) {
   const { type, value } = splitSelector(sel);
   switch (type) {
-    case "backend": {
+    case "backend":
+    case "login": {
       const program = normalizeProgram(value);
-      return `${programName(COMMON_ALIASES[program] && !backends.some((b) => b.program === program) ? COMMON_ALIASES[program] : program, backends)}（全部模型）`;
+      const said = programName(COMMON_ALIASES[program] && !backends.some((b) => b.program === program) ? COMMON_ALIASES[program] : program, backends);
+      return type === "login" ? `你登录的 ${said}` : `${said}（全部模型）`;
     }
     case "model": {
       return `${familyName(familyOf(value), value)}模型`;
@@ -206,9 +208,10 @@ export function selectorMatches(sel: string, p: AiPick, backends: PolicyBackend[
   const { type, value } = splitSelector(sel);
   const b = backends.find((x) => x.id === p.profile);
   switch (type) {
-    case "backend": {
+    case "backend":
+    case "login": {
       const wanted = normalizeProgram(value);
-      return !!b && (b.program === wanted || b.program === COMMON_ALIASES[wanted]);
+      return !!b && (type === "backend" || !!b.login) && (b.program === wanted || b.program === COMMON_ALIASES[wanted]);
     }
     case "model": {
       const family = p.model ? modelFamily({ model: p.model }) : b ? PROGRAM_FAMILY[b.program] : undefined;
