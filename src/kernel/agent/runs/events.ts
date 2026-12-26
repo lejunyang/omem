@@ -142,10 +142,10 @@ export async function addRunEvent(app: App, runId: string, type: string, data: u
 export async function runEvents(app: App, runId: string, afterSeq = 0, last?: number) {
   await flushText(app, runId);
   if (last === 0) return [];
-  const order = last === undefined ? "order by seq" : "order by seq desc limit ?";
-  const rows = await all<{ seq: number; at: string; type: string; data: string }>(app.db,
-    `select seq, at, type, data from run_events where run_id = ? and seq > ? ${order}`, runId, afterSeq, ...(last === undefined ? [] : [last]));
-  if (last !== undefined) rows.reverse();
+  type Row = { seq: number; at: string; type: string; data: string };
+  const rows = last === undefined
+    ? await all<Row>(app.db, "select seq, at, type, data from run_events where run_id = ? and seq > ? order by seq", runId, afterSeq)
+    : (await all<Row>(app.db, "select seq, at, type, data from run_events where run_id = ? and seq > ? order by seq desc limit ?", runId, afterSeq, last)).reverse();
   return rows.map((e) => ({
     seq: e.seq,
     at: e.at,
