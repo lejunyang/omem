@@ -51,7 +51,11 @@ export async function injectSteering(app: App, runId: string, deliver: AcpHandle
   try {
     await claim.recordDelivery();
     if (await deliver(claim.text) !== "injected") return delivered;
-    return await dbTurn(claim.commit) || delivered;
+    return await dbTurn(async () => {
+      if (await claim.commit()) return true;
+      // 等待轮被撤销时，仍在工作的后端已经收到了补充。只有工作轮也结束了才算没接住。
+      return delivered || !await ending(app, runId);
+    });
   } finally {
     injecting.delete(runId);
   }
