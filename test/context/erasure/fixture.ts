@@ -14,10 +14,11 @@ export async function tablesWith(app: App, word: string, skip: string[] = []): P
   const tables = (await all<{ name: string }>(app.db, "select name from sqlite_master where type = 'table' and name not like 'sqlite_%' and name not like '%\\_fts%' escape '\\'")).map((t) => t.name);
   for (const table of tables.filter((t) => !skip.includes(t))) {
     const columns = (await all<{ name: string; type: string }>(app.db, `select name, type from pragma_table_info('${table}')`)).filter((c) => !/int|real|blob/i.test(c.type)).map((c) => c.name);
-    for (const c of columns) {
-      const n = (await one<{ n: number }>(app.db, `select count(*) n from "${table}" where cast("${c}" as text) like ?`, `%${word}%`))!.n;
-      if (n) out.push(`${table}.${c}`);
-    }
+    if (!columns.length) continue;
+    // 一表读一遍，每列仍单独判断，保留所有命中位置。
+    const tests = columns.map((c, i) => `max(case when cast("${c}" as text) like ? then 1 else 0 end) as c${i}`);
+    const hits = (await one<Record<string, number>>(app.db, `select ${tests.join(",")} from "${table}"`, ...columns.map(() => `%${word}%`)))!;
+    columns.forEach((c, i) => { if (hits[`c${i}`]) out.push(`${table}.${c}`); });
   }
   return out;
 }
