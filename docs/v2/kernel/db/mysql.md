@@ -76,7 +76,7 @@
 | `flow_objects.key`、`plugin_hook_deliveries.key` | 流程对象的键可达 4,000 字符，回调幂等键可达 256 字节 |
 | `plugin_records.key`、`plugin_records.id` | 插件记录的键可达 200 字符，记录 ID 还会拼入插件、用户和集合 |
 
-基线声明的 483 个普通索引中，62 个在上述 54 个长文本列上取前缀。`runs.ai` 和 `runs.roles` 存长文本，位于 `runs_insights` 裁掉的尾部。
+基线声明的 490 个普通索引中，62 个在上述 54 个长文本列上取前缀。`runs.ai` 和 `runs.roles` 存长文本，位于 `runs_insights` 裁掉的尾部。
 
 具体是哪些以 `test/kernel/db/mysql/sql-mysql-check.test.ts` 里的清单为准，多一个测试就红。
 
@@ -96,7 +96,7 @@ JSON 取值的索引统一转成 191 个字符。查询要写同一个表达式�
 | --- | --- |
 | `node scripts/sql-mysql-schema.ts` | 从空库生成 `baseline.sql`、`columns.json`、`triggers.sql`。加 `--check` 时只逐字节核对 |
 | `node scripts/sql-mysql-check.ts` | 在 127.0.0.1 的随机端口起临时库，依次安装 `compat.sql`、基线和触发器，打印版本和触发器数，退出时删除实例 |
-| `npx vitest run test/kernel/db/mysql` | 核对 276 张普通表、3,032 列、766 个 SQLite 索引、85 个外键、49 条检查约束和 6 个视图。找不到 MySQL 时只做生成文件检查 |
+| `npx vitest run test/kernel/db/mysql` | 核对 276 张普通表、3,032 列、766 个 SQLite 索引、85 个外键、49 条检查约束和 6 个视图。找不到 MySQL 时检查生成文件和纯翻译结果 |
 
 Windows 把初始化后的空库放在系统临时目录的 `omem-mysql-template-*` 下。每次复制到实例目录，启动前生成随机密码。退出信号由启动脚本处理，父进程被强杀时由独立的看门狗停库并删除实例。
 
@@ -116,7 +116,7 @@ MySQL 9.7.4 在 `longtext` 表达式默认值生效前计算 JSON 索引，空�
 
 生成器从有删除触发器的子表沿级联外键逐层找父表，每张父表生成一个 `before delete`。Mock 版本裁剪要删同表旧行。MySQL 专用的 `omem_mock_revision_keys` 只存集 ID 和版本号。插入快照前登记父键，插入后删掉比最高版本小至少 50 的父键，外键级联删除对应快照。
 
-MySQL 没有 `update of`，触发器用 `old`、`new` 判断列值变化。SQLite 在语句指定列但值相同时也会触发。M2 要处理这类显式同值赋值，尤其是变更日志和向量日志。M3 读回 `returning` 时还要区分 SQLite 的 AFTER 补列和 MySQL 的 BEFORE 补列。
+触发器用 `old`、`new` 判断列值变化。显式写回相同值时，按第 3 节的名单决定是否执行。
 
 ## 3. 翻译
 
@@ -134,14 +134,75 @@ MySQL 没有 `update of`，触发器用 `old`、`new` 判断列值变化。SQLit
 | 数字和日期 | 整数除法用 `div`，多参数极值用 `greatest` 和 `least`，按 UTC 计算秒数、儒略日和三位毫秒 |
 | 查询 | 展开 `filter` 和 NULL 排序，递归文本种子扩大长度，`cross join` 固定次序。`rowid` 按表取别名，表目录从 `information_schema` 读取 |
 
-### 写入
+### 写入与返回行
 
-- 入口还是 `translate(sql, dialect, context)`，按方言选规则。词法、列来源、输出形状这些和方言无关的部分共用，不复制一份 PostgreSQL 的。
-- `json_extract` 的结果按 SQLite 的约定回来。字符串去引号，数字是数字，布尔是 0 / 1，JSON 的 null 是 NULL，对象和数组是 JSON 文本。能在编译时判断上下文的（和数字比、和字符串比、判空）用内置函数直接写，判断不了的用兼容函数。
-- `json_each` 用 `json_table`，数组和对象都要支持，`key`、`value`、`type`、`atom`、`fullkey` 按 SQLite 的约定给。
-- 写入冲突用 `on conflict (…) do update set …` → `insert … as new on duplicate key update …`，`excluded.列` → `new.列`。带 `where` 的用 `if(条件, 新值, 原值)`。`do nothing` 和 `insert or ignore` 写成“更新成自己”，不用 `insert ignore`（它会把别的错误也吞掉）。目标以外还有别的唯一键时要能分清是哪个冲突，分不清的报不支持，由调用处改写法。
-- `replace` 和 PostgreSQL 一样按表的唯一键、触发器和外键决定写法。
-- 不支持的写法返回 `unsupported`，不猜。
+`mysql.write` 只在写入时出现。每条语句单独给出 `sql` 和 `slots`，主语句用顶层 `sql` 和 `mysql.slots`。所有步骤在同一连接、同一写事务内执行。引擎沿用第 4 节的写锁，先占锁再检查冲突条件。
+
+1. 先执行可选的 `before`。用途为 `skip` 时，有行就跳过写入并返回空结果和 0。用途为 `keys` 或 `rows` 时，锁定匹配行，收集 `__key`，用 JSON 数组绑定后续的 `"keys"` 槽。`rows` 还要保存去掉 `__key` 的结果供删除返回。
+2. 有 `setup` 就执行它，接着执行主语句，读取 OK 包，最后在 `finally` 执行配套的 `cleanup`。遇到 `ignore` 所列错误时返回空结果和 0，其余错误回滚并上报。
+3. 有 `after` 就用它的行作返回值。更新按锁定的键读取，插入按指定主键、冲突目标或 `last_insert_id()` 读取。普通查询直接返回主语句的行。
+
+| 写法 | 做法 |
+| --- | --- |
+| 冲突更新 | `as _incoming on duplicate key update` 引用新值。按旧值依赖重排赋值。多唯一键时首项先比较冲突目标，错键用非法 JSON 让语句失败，9.7.4 返回 3141。带条件的先锁定该键上条件为假的行 |
+| 忽略 | 单行 `or ignore` 只接收 1062、1048、1364、3819。无目标的 `do nothing` 只接收 1062。指定目标且有多个唯一键时先查该键。外键和截断错误照常上报 |
+| 替换 | 使用原生 `replace` 删除冲突行再插入，保留多个唯一键和外键动作。目标表有删除触发器时拒绝，SQLite 默认关闭递归触发器，MySQL 会多执行一次删除动作 |
+| 更新和删除 | `update … from` 译成连接更新。目标表子查询加派生表和行数上限，阻止优化器合并。带 `limit` 的 `in` 再套一层。删除保留前面的 CTE |
+| 拒绝 | 虚表、循环引用旧值、需要逐行判断冲突的多行 VALUES、无目标冲突更新、多路径取值和未覆盖的日期格式返回 `unsupported` |
+
+静态调用中有 232 处 `on conflict`，其中 212 处直接更新、6 处带条件更新、14 处忽略。另有 50 处 `insert or ignore`、1 处 `update or ignore` 和 27 处 `insert or replace`。
+
+### changes
+
+9.7.4 关闭 `FOUND_ROWS` 后，原值更新返回影响 0 行，`info` 是 `Rows matched: 1 Changed: 0`。单行冲突更新改值返回 2，同值返回 0，两者都没有匹配行信息。三行插入里两行新增、一行同值冲突时，`Records: 3 Duplicates: 0`。因此写入计划按语句选计数方法。
+
+| `write.changes` | 数值 |
+| --- | --- |
+| `affected` | 普通插入、删除取影响行数 |
+| `matched` | 更新取 OK 包 `info` 里的 `Rows matched` |
+| `locked` | 更新或删除带返回列，取锁定行数 |
+| `one` | 单行冲突更新成功计 1，包括同值更新 |
+| `replace` | 单行替换有写入计 1，来源查询为空计 0 |
+
+### 同值更新与返回列
+
+15 个 `update of` 触发器分三组。按列名触发的 5 个由生成器写入 `columns.json` 的 `updateOf`。计划的 `setup` 设置会话变量 `@omem_update_of`，`cleanup` 清空它。
+
+| 显式写回原值时 | 触发器 |
+| --- | --- |
+| 仍要写变更日志 | `change_memory_update`、`change_page_update`、`change_source_update` |
+| 仍要写向量日志或回收授权 | `vector_log_update`、`credential_grant_end` |
+| 自身条件要求值发生变化 | `code_task_reassigned`、`situation_item_change_added`、`sources_attention_timestamp` |
+| 重建相同引用或关联，保留原结果 | `asks_memories_update`、`asks_pages_update`、`file_refs_lark_messages_update`、`file_refs_messages_update`、`file_refs_run_events_update`、`file_refs_sources_update`、`mock_sites_update` |
+
+SQLite 的 `returning` 先于 AFTER 补列，MySQL 读回的是 BEFORE 补列后的值。受影响的列是同步表的 `sync_key`、`sync_updated_at`、`pages.created_at` 和 `sources.attention_at`。现有 7 处业务返回列都避开了这些列。6 处是更新，另 1 处按冲突目标读回提供方的 ID。
+
+### 核对范围
+
+清点到 6,371 处静态 SQL，其中 6,171 处进入主库翻译测试。算上锁行、会话变量和读回步骤，真库预编译 6,311 条。MySQL 的 `prepare` 拒绝 `start transaction`，4 处事务起点直接执行后回滚。其余 200 处按下表计数，测试限制各类上限。
+
+| 数量 | 所在位置和用途 |
+| ---: | --- |
+| 89 | 本机 SQLite 文件操作，包括独立凭据库、文件统计、附库拉取、临时表和评测副本。其余 104 处文件模块里的普通语句也参加预编译 |
+| 45 | 列名、赋值列表、条件等拼接片段，按录制中的完整语句检查 |
+| 38 | SQLite 开库和历史迁移，MySQL 直接安装生成的最终结构 |
+| 16 | PostgreSQL 检索扩展和专用语法 |
+| 12 | SQLite 导入、工作线程设置和 PostgreSQL 驱动检查 |
+
+`node scripts/sql-mysql-diff.ts` 使用 PostgreSQL 的录制器和默认测试，也可在命令行传入同一批测试文件。先导入段末快照比读查询，再安装触发器，从段首按调用顺序重放。差异按 SQL 指纹、列和成因列在 `scripts/sql-mysql-known.json`，单独计数。同步键、时间戳、自增编号、跨连接写入和 SQLite 专用目录会造成差异。
+
+### 大表计划
+
+16 张表各放 400 行，沿用 `sql-plan-guard.ts` 的 1,452 处 SQLite 索引查询。12 张有时间列的表均走索引取最近 10 行。`chunks`、`stored_file_refs`、`lark_doc_links` 和 `lark_message_lines` 只有关联键或位置。下列调用在 9.7.4 上可能选择全表扫描，测试按表和调用点检查。
+
+| 表 | 调用点 | 查询特点 |
+| --- | --- | --- |
+| `sources` | knowledgeOrigin、resolveSourceUris、workFileHeld、readerChatSources、visibleCopies | URI 后缀、文本匹配或可见范围筛选 |
+| `lark_messages` | speakersFrom、capturedChats、ownerSenderId、ownerMessages、workFacts、workFactsChanged、peopleDue | 按发言人、会话或时间段筛选和聚合 |
+| `search_log` | pruneSearchLog、writtenPages、idlePages | 时间范围宽，部分读取 JSON 结果 |
+| `chunks` | embedPending | SQLite 的待嵌入条件索引在 MySQL 覆盖所有行 |
+| `run_events`、`run_artifacts` | policyUsage、toolLatency、readSandboxAssets | 事件聚合和附件筛选 |
+| `runs` | busyDelegations、publicWork、collectProducts、backfillCodeFollow | 状态和时间范围、跨行关联，抽样统计会改变选择 |
 
 ## 4. 引擎
 
@@ -166,6 +227,6 @@ MySQL 没有 `update of`，触发器用 `old`、`new` 判断列值变化。SQLit
 | 件 | 内容 | 依赖 |
 | --- | --- | --- |
 | M1 | 临时 MySQL 的起停、表结构和触发器的生成器、`schema/mysql/` | 无 |
-| M2 | 翻译规则和兼容函数，全部静态 SQL 在真库上预编译，读写结果和 SQLite 对照 | M1 |
+| M2 | 已完成（2026-12-26）。读写翻译、静态预编译、录制重放和大表计划见第 3 节 | M1 |
 | M3 | 引擎、连接设置、`omem setup database` 的安装、检查、初始化、升级 | PostgreSQL 异步化、M1 |
 | M4 | 全文检索、向量读取、从 SQLite 搬入、测试整套在 MySQL 上跑一遍并修 | M2、M3 |

@@ -114,7 +114,7 @@ end//
 
 create trigger credential_grant_end after update on runs for each row
 begin
-  if (not (old.status <=> new.status)) and (new.status in ('done','failed','cancelled') and exists(select 1 from credential_run_grants)) then
+  if (not (old.status <=> new.status) or find_in_set('credential_grant_end',@omem_update_of)) and (new.status in ('done','failed','cancelled') and exists(select 1 from credential_run_grants)) then
     delete from credential_run_grants where root=(select root from credential_task_runs where id=new.id) and root not in (select root from credential_task_runs where status in ('queued','running'));
   end if;
 end//
@@ -239,7 +239,7 @@ end//
 
 create trigger vector_log_update after update on chunks for each row
 begin
-  if (not (old.embedding <=> new.embedding) or not (old.space_id <=> new.space_id)) and ((old.embedding is not null or new.embedding is not null) and not (old.embedding is not null and new.embedding is not null and old.space_id = new.space_id and substr(old.embedding, 1, 4) != x'4F563801' and substr(new.embedding, 1, 4) = x'4F563801')) then
+  if (not (old.embedding <=> new.embedding) or not (old.space_id <=> new.space_id) or find_in_set('vector_log_update',@omem_update_of)) and ((old.embedding is not null or new.embedding is not null) and not (old.embedding is not null and new.embedding is not null and old.space_id = new.space_id and substr(old.embedding, 1, 4) != x'4F563801' and substr(new.embedding, 1, 4) = x'4F563801')) then
     insert into vector_log(space_id, chunk_id) values (old.space_id, old.id); insert into vector_log(space_id, chunk_id) select new.space_id, new.id where new.space_id != old.space_id;
   end if;
 end//
@@ -260,7 +260,7 @@ end//
 
 create trigger change_memory_update after update on memories for each row follows asks_memories_update
 begin
-  if (not (old.content <=> new.content) or not (old.status <=> new.status)) then
+  if (not (old.content <=> new.content) or not (old.status <=> new.status) or find_in_set('change_memory_update',@omem_update_of)) then
     insert into change_log(entity, entity_id, space_id, op, at) values ('memory', new.id, new.space_id, 'upsert', concat(left(date_format(utc_timestamp(3),'%Y-%m-%dT%H:%i:%s.%f'),23),'Z'));
   end if;
 end//
@@ -277,7 +277,7 @@ end//
 
 create trigger change_page_update after update on pages for each row follows asks_pages_update
 begin
-  if (not (old.hash <=> new.hash) or not (old.title <=> new.title)) then
+  if (not (old.hash <=> new.hash) or not (old.title <=> new.title) or find_in_set('change_page_update',@omem_update_of)) then
     insert into change_log(entity, entity_id, space_id, op, at) values ('page', new.id, new.space_id, 'upsert', concat(left(date_format(utc_timestamp(3),'%Y-%m-%dT%H:%i:%s.%f'),23),'Z'));
   end if;
 end//
@@ -289,7 +289,7 @@ end//
 
 create trigger change_source_update after update on sources for each row follows file_refs_sources_update
 begin
-  if (not (old.hash <=> new.hash) or not (old.title <=> new.title) or not (old.deleted_at <=> new.deleted_at) or not (old.space_id <=> new.space_id)) then
+  if (not (old.hash <=> new.hash) or not (old.title <=> new.title) or not (old.deleted_at <=> new.deleted_at) or not (old.space_id <=> new.space_id) or find_in_set('change_source_update',@omem_update_of)) then
     insert into change_log(entity, entity_id, space_id, op, at) values ('source', new.id, new.space_id, case when new.deleted_at is null then 'upsert' else 'delete' end, concat(left(date_format(utc_timestamp(3),'%Y-%m-%dT%H:%i:%s.%f'),23),'Z')); insert into change_log(entity, entity_id, space_id, op, at) select 'source', old.id, old.space_id, 'delete', concat(left(date_format(utc_timestamp(3),'%Y-%m-%dT%H:%i:%s.%f'),23),'Z') where old.space_id != new.space_id;
   end if;
 end//

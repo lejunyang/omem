@@ -1,24 +1,43 @@
 import { identifier, tokenize, word } from "../lexer.ts";
 import { partsOf, closing, splitArgs, atomStart, atomEnd, nameSql, lit, decode, type Part } from "../expressions.ts";
 import { querySources } from "../sources.ts";
+import { updateIgnore } from "../update-ignore.ts";
 import { outputShape } from "../shape.ts";
 import type { TableShape, Translation } from "../rules.ts";
-import { each, scalar, jsonIndexValue } from "./json.ts";
+import { native, each, scalar, jsonIndexValue } from "./json.ts";
 import { builtin, fold } from "./functions.ts";
 
+import { writeSql, type Slot, type Write } from "./write.ts";
+
 export interface MysqlPlan {
+  write?: Write;
   columns: string[];
   json: string[];
   compact: string[];
-  slots: (number | {json:number})[];
+  slots: Slot[];
 }
-export const render = (p: Part[]) => p.map(t => t.before+t.text).join("").trim();
-const reserved = new Set("trigger accessible before both call change condition current_date cursor desc duration empty external function get grant groups interval key keys leading leave library lines lock long loop match of option out groups over partition precision purge qualify range rank read reads recursive references release repeat return right row rows schema signal stored system usage use window write".split(" "));
+const render = (p: Part[]) => p.map(t => t.before+t.text).join("").trim();
+const reserved = new Set("trigger accessible before both call change condition current_date cursor desc duration empty external function get grant groups interval key keys leading leave library lines lock long loop of option out groups over partition precision purge qualify range rank read reads recursive references release repeat return right row rows schema signal stored system usage use window write".split(" "));
 const boundary = /^(where|join|on|cross|inner|left|right|union|group|order|limit|having|returning|indexed|set|using|except|intersect)$/;
 const numeric = /^(?:bigint|double|integer|real|numeric)/i;
 const numberText = "'^[[:space:]]*[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][+-]?[0-9]+)?[[:space:]]*$'";
 const nullJson = (s: string) => `nullif(${s},cast('null' as json))`;
-const jsonNumber = (s: string) => `json_type(${s}) collate utf8mb4_0900_bin in ('INTEGER','DOUBLE','BOOLEAN')`;
+const jsonNumber = (s: string) => `${native.json_type}(${s}) collate utf8mb4_0900_bin in ('INTEGER','DOUBLE','BOOLEAN')`;
+
+// JSON 作为另一层 JSON 函数的参数或排序键时仍保留类型，布尔遵循 SQLite 的整数约定。
+function jsonOperand(raw:string) {
+  const bool=`if(${native.json_unquote}(${raw}) collate utf8mb4_0900_bin='true','1','0')`;
+  return `cast(if(${native.json_type}(${raw}) collate utf8mb4_0900_bin='BOOLEAN',cast(${bool} as json),${nullJson(raw)}) as json)`;
+}
+
+function tableInfo(table: TableShape & {defaults?:Record<string,string>}) {
+  return table.columnInfo!.map(({name,notnull},i)=>{
+    const type=table.columnTypes![name];
+    const label=type==="bigint"?"INTEGER":type==="double"?"REAL":type==="longblob"?"BLOB":"TEXT";
+    const value=table.defaults?.[name];
+    return `select ${i} cid,${lit(name)} name,'${label}' type,${notnull} as "notnull",${value==null?"null":lit(value)} dflt_value,${table.primaryKey.indexOf(name)+1} pk`;
+  }).join(" union all ");
+}
 
 function catalogue(table: string) {
   return `select ordinal_position-1 cid,column_name name,
@@ -36,14 +55,16 @@ export function mysqlTranslation(sql: string, known: Map<string,TableShape>): Tr
   if (result.unsupported.length) return result;
   const { parts: p } = partsOf(lex.tokens);
   if (p.at(-1)?.text === ";") p.pop();
-  if (["insert","update","replace","delete"].includes(word(p[0]))) return fail("write","写入需指定执行步骤");
+
   const w = (i: number) => word(p[i]);
   const src = querySources(p,known);
-  if (p.some(t => /^(chunks_fts|chunks_vec|vec_chunks|bm25|fts5|match)$/.test(word(t)))) return fail("virtual-table","全文和向量查询交给专用适配");
+  if (p.some(t => /^(\w+_fts|chunks_vec|vec_chunks|bm25|fts5|match)$/.test(word(t)))) return fail("virtual-table","全文和向量查询交给专用适配");
   if (w(0)==="pragma") {
     if (w(1)!=="table_info") return fail("pragma","SQLite 专用连接设置");
     plan.columns=["cid","name","type","notnull","dflt_value","pk"];
-    result.sql = catalogue(lit(decode(p[3]) ?? identifier(p[3])));
+    const table=known.get((decode(p[3]) ?? identifier(p[3])).toLowerCase());
+    if(!table?.columnInfo || !table.columnTypes) return fail("pragma","缺少表结构");
+    result.sql = tableInfo(table);
     return result;
   }
   let max = 0;
@@ -81,6 +102,8 @@ export function mysqlTranslation(sql: string, known: Map<string,TableShape>): Tr
           col.pop(); if (word(col.at(-1))==="as") col.pop();
         }
         if (col[1]?.text==="(" && closing(col,1)===col.length-1) namesAt.set(col[0],identifier(alias));
+        if (col[0]?.text==="(" && word(col[1])==="select" && word(col[2])==="json_extract"
+          && ["as","from"].includes(word(col[closing(col,3)+1]))) namesAt.set(col[2],identifier(alias));
         const field=identifier(col.at(-1)).toLowerCase();
         if (["value","key","atom"].includes(field) && src(col.at(-1)!,col.length===3 ? col[0]:undefined).some(r=>r.each)) {
           const t=col.at(-1)!;
@@ -105,7 +128,8 @@ export function mysqlTranslation(sql: string, known: Map<string,TableShape>): Tr
       token.text=nameSql(token.text); token.kind="quoted";
     }
     if (name==="indexed" && w(i+1)==="by") {
-      p.splice(i,3); i--; continue;
+      token.text="force index ("+nameSql(identifier(p[i+2]))+")";
+      p.splice(i+1,2); continue;
     }
     if (name==="materialized" && (w(i-1)==="as" || w(i-1)==="not")) {
       if (w(i-1)==="not") p[i-1].text="";
@@ -115,7 +139,7 @@ export function mysqlTranslation(sql: string, known: Map<string,TableShape>): Tr
     if (name==="limit" && p[i+1]?.text==="-" && p[i+2]?.text==="1") { p[i+1].text=""; p[i+2].text="18446744073709551615"; }
     if (name==="begin") { token.text="start transaction"; if(w(i+1)==="immediate") p[i+1].text=""; }
     if (name==="sqlite_master" || name==="sqlite_schema") {
-      token.text = "(select table_name name,table_name tbl_name,if(table_type='VIEW','view','table') type from information_schema.tables where table_schema=database() and table_name<>'omem_mock_revision_keys')"+
+      token.text = "(select table_name name,table_name tbl_name,if(table_type='VIEW','view','table') type from information_schema.tables where table_schema=database() and table_name<>'omem_mock_revision_keys' union all select trigger_name,event_object_table,'trigger' from information_schema.triggers where trigger_schema=database() and trigger_name not in ('mock_revision_key','cascade_runs','cascade_sources','cascade_conversations'))"+
         (!w(i+1) || boundary.test(w(i+1)) ? " as "+name : "");
     }
     if (name==="as") {
@@ -129,7 +153,7 @@ export function mysqlTranslation(sql: string, known: Map<string,TableShape>): Tr
     if (name==="values" && w(i-2)==="as" && p[i-1].text==="(") {
       const end=closing(p,i+1);
       token.text="select "; p[i+1].text="";p[end].text="";
-      for (const arg of splitArgs(p.slice(i+2,end))) if (arg[0].kind==="parameter" || arg[0].kind==="string") arg[0].text=`cast(${arg[0].text} as char(65535))`;
+      for (const arg of splitArgs(p.slice(i+2,end))) if (arg[0].kind==="parameter" || arg[0].kind==="string") arg[0].text=`cast(${arg[0].text} as ${native.char}(65535))`;
     }
   }
   const replace = (from: number,to: number,text: string) => {
@@ -140,7 +164,7 @@ export function mysqlTranslation(sql: string, known: Map<string,TableShape>): Tr
   const json = new Map<Part,{raw:string;prefix?:string}>();
   for (let i=p.length-1;i>=0;i--) {
     if (p[i].text==="->>") {
-      const start=atomStart(p,i-1); let raw=`json_extract(${render(p.slice(start,i))},${p[i+1].text})`;
+      const start=atomStart(p,i-1); let raw=`${native.json_extract}(${render(p.slice(start,i))},${p[i+1].text})`;
       const path=decode(p[i+1]);
       if (path && !path.startsWith("$")) raw=raw.replace(p[i+1].text,lit("$."+path));
       const alias=p[i+2]?.kind==="quoted" ? identifier(p[i+2]) : undefined;
@@ -156,7 +180,7 @@ export function mysqlTranslation(sql: string, known: Map<string,TableShape>): Tr
     const [x,y]=a;
     const alias=namesAt.get(p[i]);
     if (fn==="pragma_table_info") {
-      replace(i,end,`lateral (${catalogue(x)})`); continue;
+      replace(i,end,`lateral (${catalogue(x)})`+(p[end+1] ? "" : " as pragma_table_info")); continue;
     }
     if (fn==="json_each") {
       const next = p[end+1];
@@ -166,21 +190,29 @@ export function mysqlTranslation(sql: string, known: Map<string,TableShape>): Tr
     }
     if (fn==="json_extract") {
       if (a.length!==2) return fail("json-path","只支持一个 JSON 路径");
-      const raw=`json_extract(${x},${y})`;
+      const raw=`${native.json_extract}(${x},${y})`;
       if (alias) { plan.json.push(alias); replace(i,end,`cast(${raw} as char)`); continue; }
       if (w(i-1)==="by" && w(i-2)==="order" && !["is","=","!="].includes(w(end+1)||p[end+1]?.text)) {
-        replace(i,end,`cast(if(json_type(${raw}) collate utf8mb4_0900_bin='BOOLEAN',cast(${scalar(raw)} as json),${nullJson(raw)}) as json)`);
+        replace(i,end,jsonOperand(raw));
         continue;
       }
       const t=replace(i,end,scalar(raw));
       json.set(t,{raw,prefix:args[1][0].kind==="string" ? jsonIndexValue(x,y,{width:191,collation:"utf8mb4_0900_bin"}) : undefined});
       continue;
     }
-    if (fn==="count" && w(end+1)==="filter") {
+    if (["count","sum","avg","max","min","total"].includes(fn) && w(end+1)==="filter") {
       const stop=closing(p,end+2);
-      replace(i,stop,`count(if(${render(p.slice(end+4,stop))},${x==="*" ? 1:x},null))`); continue;
+      const filtered=`if(${render(p.slice(end+4,stop))},${x==="*" ? 1:x},null)`;
+      replace(i,stop,fn==="total"?`coalesce(sum(${filtered})+0e0,0e0)`:`${fn}(${filtered})`); continue;
     }
     if (alias && /^(json|json_object|json_array|json_set|json_insert|json_patch|json_remove|json_group_array|json_group_object)$/.test(fn)) plan.compact.push(alias);
+    if (fn==="json_array") {
+      const fields=args.map((arg,n)=>{
+        const extract=arg.length===1 && json.get(arg[0]);
+        return extract ? jsonOperand(extract.raw) : a[n];
+      });
+      replace(i,end,`${native.json_array}(${fields})`); continue;
+    }
     if (fn==="typeof") {
       const kind = args[0][0].kind;
       const t = type(i+2);
@@ -191,10 +223,11 @@ export function mysqlTranslation(sql: string, known: Map<string,TableShape>): Tr
       const v=json.get(args[0][0]);
       const order=args[0].findIndex(t=>word(t)==="order");
       const field=render(order<0 ? args[0]:args[0].slice(0,order));
-      const expr=v ? `if(json_type(${v.raw}) collate utf8mb4_0900_bin='BOOLEAN',${field},cast(${v.raw} as char))` : `cast(json_extract(json_array(${field}),'$[0]') as char)`;
-      replace(i,end,`concat('[',coalesce(group_concat(coalesce(${expr},'null') ${order<0 ? "":render(args[0].slice(order))}),''),']')`);continue;
+      const expr=v ? `if(${native.json_type}(${v.raw}) collate utf8mb4_0900_bin='BOOLEAN',${field},cast(${v.raw} as char))` : `cast(${native.json_extract}(${native.json_array}(${field}),'$[0]') as char)`;
+      replace(i,end,`concat('[',coalesce(${native.group_concat}(coalesce(${expr},'null') ${order<0 ? "":render(args[0].slice(order))}),''),']')`);continue;
     }
     const text=builtin(fn,a,args);
+    if(!text && /^(datetime|date|strftime|unixepoch|julianday|printf)$/.test(fn)) return fail("function","未覆盖的格式或修饰符："+fn);
     if (text) replace(i,end,text);
   }
   for (let i=0;i<p.length;i++) {
@@ -235,8 +268,13 @@ export function mysqlTranslation(sql: string, known: Map<string,TableShape>): Tr
       }
       i=left;continue;
     }
+    if (op==="=" && (w(left-1)==="set" || p[left-1]?.text==="," && p.slice(0,left).some(t=>word(t)==="set"))) continue;
     const leftCol=type(last), rightCol=type(end);
-    const jl=json.get(p[last]),jr=json.get(p[right]);
+    const eachValue=(start:number,end:number)=>{
+      if(identifier(p[end]).toLowerCase()!=="value" || !refs(end).some(s=>s.each)) return;
+      return {raw:`cast(${render(p.slice(start,end))}__json as json)`,prefix:undefined};
+    };
+    const jl=json.get(p[last])??eachValue(left,last),jr=json.get(p[right])??eachValue(right,end);
     const l=render(p.slice(left,last+1)), r=render(p.slice(right,end+1));
     let value: string | undefined;
     const compare=(l:string,r:string)=>sign==="not-equal" ? `not (${l}<=>${r})` : `${l} ${sign} ${r}`;
@@ -251,9 +289,12 @@ export function mysqlTranslation(sql: string, known: Map<string,TableShape>): Tr
         const text=col ? arg : `cast(${arg} as char)`;
         if (param) {
           const bound=`cast($j${arg.slice(1)} as json)`;
-          const normalized=`if(json_type(${j.raw}) collate utf8mb4_0900_bin='BOOLEAN',cast(if(json_unquote(${j.raw}) collate utf8mb4_0900_bin='true','1','0') as json),${nullJson(j.raw)})`;
-          value=test(`cast(${normalized} as json)`,nullJson(bound));
-          if (j.prefix && sign==="=" && jl) value=`(${j.prefix}=left(${text},191) and ${value})`;
+          value=test(jsonOperand(j.raw),nullJson(bound));
+          if (j.prefix && sign==="=" && jl) {
+            // 真、假和 1、0 在 SQLite 是同一值，索引中保留了 JSON 拼法。
+            const bool=`case ${text} when '1' then 'true' when '0' then 'false' end`;
+            value=`((${j.prefix}=left(${text},191) or ${j.prefix}=${bool}) and ${value})`;
+          }
         } else if (string) {
           const match=col ? test(val,text) : `if(${num},${test("1","2")},${test(val,text)})`;
           value=col ? match : `if(${nullJson(j.raw)} is null,${test("null",arg)},${match})`;
@@ -263,22 +304,35 @@ export function mysqlTranslation(sql: string, known: Map<string,TableShape>): Tr
           value=`if(${asNum},${test(`cast(${val} as double)`,arg)},${test(`if(${nullJson(j.raw)} is null,null,2)`,"1")})`;
         }
       }
-    } else if (op==="is") value=compare(l,r);
+    } else if ((p[last].kind==="string" && p[right].kind==="number" || p[last].kind==="number" && p[right].kind==="string")
+      && p[left-1]?.text!=="||" && p[end+1]?.text!=="||") {
+      value=p[last].kind==="string" ? compare("2","1") : compare("1","2");
+    } else if (rightCol && !leftCol && ["number","parameter","string"].includes(p[last].kind)) {
+      if(numeric.test(rightCol) && p[last].kind!=="number") value=`if(regexp_like(cast(${l} as char),${numberText}),${compare(l,r)},${compare("2",`if(${l} is null or ${r} is null,null,1)`)})`;
+      else if(!numeric.test(rightCol) && !/blob/.test(rightCol)) value=compare(`cast(${l} as char)`,r);
+    } else if (op==="is") {
+      if(leftCol && !numeric.test(leftCol) && ["number","parameter"].includes(p[right].kind)) value=compare(l,`cast(${r} as char)`);
+      else if(leftCol && numeric.test(leftCol) && ["string","parameter"].includes(p[right].kind))
+        value=`if(${r} is null or regexp_like(cast(${r} as char),${numberText}),${compare(l,r)},${compare("1","2")})`;
+      else value=compare(l,r);
+    }
     else if (leftCol && ["number","parameter","string"].includes(p[right].kind) && p[end+1]?.text!=="||") {
       if (!numeric.test(leftCol) && !/blob/.test(leftCol) && p[right].kind!=="string") {
         p[right].text=`cast(${p[right].text} as char)`;
       } else if (numeric.test(leftCol) && p[right].kind!=="number" && !["+", "-", "*","/"].includes(p[end+1]?.text)) {
         // SET 和 WHERE 都用等号，赋值由列本身完成类型转换。
-        if (["where","and","or","on","when","("].includes(w(left-1)||p[left-1]?.text) || op!=="=")
-          value=op==="=" ? `(${compare(l,r)} and regexp_like(cast(${r} as char),${numberText}))` : `if(regexp_like(cast(${r} as char),${numberText}),${compare(l,r)},${compare(`if(${l} is null or ${r} is null,null,1)`,"2")})`;
+        value=op==="=" && ["where","and","or","on","when","("].includes(w(left-1)||p[left-1]?.text) ? `(${compare(l,r)} and regexp_like(cast(${r} as char),${numberText}))` : `if(regexp_like(cast(${r} as char),${numberText}),${compare(l,r)},${compare(`if(${l} is null or ${r} is null,null,1)`,"2")})`;
       }
     }
     if (value) { replace(left,end,`(${value})`);i=left; }
   }
-  const statement=render(p);
-  result.sql=tokenize(statement).tokens.map(t=>{
-    if (t.kind!=="parameter") return t.text;
-    plan.slots.push(t.text.startsWith("$j") ? {json:Number(t.text.slice(2))} : Number(t.text.slice(1))); return "?";
-  }).join("");
+  const translated=render(p);
+  const ignore=w(0)==="update" && w(1)==="or" ? updateIgnore(translated,[...known.values()],"mysql") : {sql:translated};
+  if(ignore.error) return fail("mysql-ignore",ignore.error);
+  const out=writeSql(ignore.sql,known);
+  if ("error" in out) return fail("mysql-write",out.error);
+  result.sql=out.sql;
+  plan.slots=out.slots;
+  if(out.write) plan.write=out.write;
   return result;
 }
