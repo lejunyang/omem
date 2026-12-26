@@ -63,7 +63,7 @@ async function run({ app, userId, runId }: GitPerson, dir: string, args: string[
     const text = (b64: string) => Buffer.from(b64, "base64").toString();
     const result = { ok: execution.code === 0, stdout: text(execution.stdout), stderr: text(execution.stderr) };
     // Never reminds or starts a login: whoever pressed the button is told where to log in.
-    const { reason, applyUrl, why } = await credentialOutcome(app, userId, runId, { command: "git", args, code: execution.code, output, cwd: temp }, false);
+    const { reason, applyUrl, why } = await credentialOutcome(app, userId, runId, { command: "git", args, ...execution, output, cwd: temp }, false);
     if (!result.ok) return { ...result, reason, applyUrl, why };
     return receive ? await receive(temp) : result;
   } catch (e) {
