@@ -206,13 +206,14 @@ SQLite 的 `returning` 先于 AFTER 补列，MySQL 读回的是 BEFORE 补列后
 
 ## 4. 引擎
 
-`MysqlDriver` 用纯 JS 驱动 `mysql2`，和 PostgreSQL 共用 `Connection` 的排队、期限和事务处理。服务用一条连接串行写入，`Readers` 分配读连接。扫描独占连接，每批最多 256 行。调用方提前结束时关闭套接字。
+`MysqlDriver` 用纯 JS 驱动 `mysql2`，和 PostgreSQL 共用 `Connection` 的排队、期限和事务处理。服务用一条连接串行写入，`Readers` 分配读连接。扫描独占连接，每批最多 256 行，读完的留一条给下一次用。调用方提前结束时关闭套接字。
 
-- 参数通过 `execute` 绑定。整数显式传 `BIGINT`，小数传 `DOUBLE`。每条连接最多缓存 64 个预编译语句，淘汰时 mysql2 向服务器发 `COM_STMT_CLOSE`。
+- 参数通过 `execute` 绑定。整数显式传 `BIGINT`，小数传 `DOUBLE`。每条连接最多缓存 256 个预编译语句，淘汰时 mysql2 向服务器发 `COM_STMT_CLOSE`。
 - `immediate` 事务先用 `select … for update` 锁住 `omem_writer` 的一行，最多等 5 秒。`deferred` 跳过这一步。多步写入在已有事务里执行，单独调用时由引擎开事务。
 - 计数用第 3 节的五种办法。冲突更新、跳过和忽略保留上一次插入的行号。锁定和读回多行时都按行号排序。来源查询可能有多行的 `insert … select … returning` 会报错。
 - `bigint` 超出安全整数范围报错，`decimal` 读成 number。日期按文本读取，二进制列读成 `Uint8Array`。
-- 锁等待超时报 `timeout`，死锁报 `deadlock`。超过连接期限就断开。事务中断线后，后面的语句报 `disconnected`，提交时断线报 `unknown-result`。诊断里的数据库耗时分排队和执行两项。
+- 锁等待超时报 `timeout`，死锁报 `deadlock`，上层都当“数据库忙”处理，会重试。死锁时 MySQL 已经撤销整个事务，所以连接随即断开：后面的语句报错，不会变成一条条单独提交。
+- 超过连接期限就断开，服务器上的查询用 `max_execution_time` 限在期限之后一秒。空闲太久（MySQL 默认 8 小时）被服务器断开的，用之前先重开，调用方不会收到错误。事务中断线后，后面的语句报 `disconnected`，提交时断线报 `unknown-result`。诊断里的数据库耗时分排队和执行两项。
 
 ## 5. 初始化和升级
 
@@ -220,8 +221,8 @@ SQLite 的 `returning` 先于 AFTER 补列，MySQL 读回的是 BEFORE 补列后
 
 | 命令 | 做法 |
 | --- | --- |
-| `--check` | 核对 MySQL 版本、结构版本、表、视图和兼容函数。版本至少 8.0.31。安装账号需要 `CREATE ROUTINE` 和 `TRIGGER`。开着二进制日志且账号没有 `SUPER` 时，请管理员开启 `log_bin_trust_function_creators` |
-| `--init` | 空库先建 `omem_schema_progress`，再按顺序执行 `compat.sql`、`baseline.sql`、`triggers.sql` 和初始数据。每条成功后登记步骤和创建的对象。重跑前先查整个库，有外来对象就停下。其余情况逆序清理已登记对象，再从头安装 |
+| `--check` | 核对 MySQL 版本、结构版本、表、视图和兼容函数。版本至少 8.0.31。安装账号需要 `CREATE ROUTINE` 和 `TRIGGER`，经角色授权的不检查。开着二进制日志且账号没有 `SUPER` 时，请管理员开启 `log_bin_trust_function_creators` |
+| `--init` | 空库先建 `omem_schema_progress`，再按顺序执行 `compat.sql`、`baseline.sql`、`triggers.sql` 和初始数据。每条先登记步骤和要建的对象再执行，恰好在中间被强杀也认得出是自己建的。重跑前先查整个库，有外来对象就停下。其余情况逆序清理已登记对象，再从头安装 |
 | `--migrate` | 每个版本一份 `schema/mysql/migrations/<编号>-<名字>.sql`，按语句记录进度。重跑从该版本下一条未登记的语句开始，全部成功才更新版本 |
 
 安装结束时在同一事务里写入 `omem_schema_version` 并清除初始化记录。服务启动只读服务器、主库和模块的版本。升级脚本中函数和触发器的语句分隔符沿用 `delimiter //`。

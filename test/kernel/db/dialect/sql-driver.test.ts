@@ -79,7 +79,7 @@ describe("driver errors", () => {
 });
 function fakeDriver(overrides: Partial<Transport>) {
   const transport: Transport = {
-    transaction: "idle", execute: async () => result(), describe: async () => [column(23)],
+    transaction: "idle", lost: false, execute: async () => result(), describe: async () => [column(23)],
     script: async () => [], cursor: vi.fn(), cancel: vi.fn(), close: vi.fn(), destroy: vi.fn(), ...overrides,
   };
   const open = vi.spyOn(pg, "openPostgres").mockResolvedValue(transport);

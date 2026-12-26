@@ -4,7 +4,7 @@ import { Readers, type DbEngine, type How, type WriteMode } from "../engine.ts";
 import { translate, type Translation } from "../sql-dialect/index.ts";
 import type { MysqlPlan } from "../sql-dialect/mysql/index.ts";
 import type { Slot, Statement, Write } from "../sql-dialect/mysql/write.ts";
-import { Connection } from "./connection.ts";
+import { Connection, Scans } from "./connection.ts";
 import type { MysqlOptions } from "./config.ts";
 import { SqlDriverError } from "./errors.ts";
 import { openMysql } from "./mysql.ts";
@@ -52,19 +52,19 @@ function count(mode: Write["changes"], result: Result, locked: number) {
 
 export class MysqlDriver implements DbEngine {
   readonly backend = "mysql";
-  private readonly connect: () => Session;
   private readonly writer: Session;
   private readonly readers: Readers<Session>;
-  private readonly scans = new Set<Session>();
+  private readonly scans: Scans<QueryTransport>;
   private readonly plans = new Map<string, Translation>();
   private lastInsertRowid = 0;
   private manualTransaction = false;
   private closing?: Promise<void>;
 
   constructor({ dir, connection, deadlineMillis }: Options) {
-    this.connect = () => new Connection(signal => openMysql(dir, connection, signal), deadlineMillis, "MySQL");
-    this.writer = this.connect();
-    this.readers = new Readers(this.connect);
+    const connect = () => new Connection(signal => openMysql(dir, connection, signal, deadlineMillis), deadlineMillis, "MySQL");
+    this.writer = connect();
+    this.readers = new Readers(connect);
+    this.scans = new Scans(connect);
   }
   private plan(sql: string) {
     let plan = this.plans.get(sql);
@@ -154,22 +154,11 @@ export class MysqlDriver implements DbEngine {
       return this.query(this.writer, how, sql, params);
     });
   }
-  async *scan(sql: string, params: SqlParams) {
+  scan(sql: string, params: SqlParams) {
     if (this.closing) throw new SqlDriverError("disconnected", {}, "MySQL");
     const t = this.plan(sql), plan = t.mysql!;
     const values = bind(plan.slots, reorderParameters(t.parameters, params));
-    const conn = this.connect();
-    this.scans.add(conn);
-    try {
-      const cursor = await conn.ask("scan", sql, () => conn.call(c => c.cursor(t.sql, values)));
-      try {
-        for (;;) {
-          const batch = await conn.ask("scan", sql, async () => rows(cursor.columns, await conn.call(() => cursor.read(256)), plan));
-          if (!batch.length) return;
-          yield batch;
-        }
-      } finally { await cursor.close(); }
-    } finally { this.scans.delete(conn); await conn.close(); }
+    return this.scans.rows(sql, c => c.cursor(t.sql, values), (columns, data) => rows(columns, data, plan));
   }
 
   /** 安装脚本中的单条原生 DDL，或带绑定值的目录查询和进度更新。 */
@@ -182,6 +171,6 @@ export class MysqlDriver implements DbEngine {
   }
   queued() { return { ...this.readers.queued(), writer: this.writer.load }; }
   close() {
-    return this.closing ??= Promise.all([this.writer.close(), this.readers.close(), ...Array.from(this.scans, c => c.close())]).then(() => {});
+    return this.closing ??= Promise.all([this.writer.close(), this.readers.close(), this.scans.close()]).then(() => {});
   }
 }

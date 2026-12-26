@@ -169,10 +169,11 @@ describe.skipIf(!!reason)("PostgreSQL asynchronous driver", () => {
       expect(await short.get("select id from driver_parent where id=3")).toBeUndefined();
     } finally { await short.close(); }
   });
-  it("catches idle session termination and reconnects only on the next independent call", async () => {
+  it("a session ended while idle is replaced before the next call, without an error", async () => {
     const pid = (await driver.get("select pg_backend_pid() as pid"))!.pid;
     await pg.psql(`select pg_terminate_backend(${Number(pid)})`, true);
-    await expect(() => driver.get("select 1 as n")).rejects.toThrow("disconnected"); expect(await driver.get("select 2 as n")).toEqual({ n: 2 });
+    await new Promise(resolve => setTimeout(resolve, 100));
+    expect((await driver.get("select pg_backend_pid() as pid"))!.pid).not.toBe(pid);
   });
   it("marks connection loss during COMMIT as unknown and retains its original SQLSTATE", async () => {
     await pg.psql(`create table driver_commit_guard(id bigint primary key);

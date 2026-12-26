@@ -34,7 +34,7 @@ export function setupCommand(program: Command, { home, open }: CliRuntime) {
         const dir = home(), config = loadConfig(dir);
         const ready = await setup.setupDatabaseSection(config, dir, o);
         if (!o.check || o.installDriver || o.backend) await saveConfig(config, dir);
-        if (o.check && !ready) process.exitCode = 1;
+        if (!ready && (o.check || o.init || o.migrate)) process.exitCode = 1;
         return;
       }
       const app = await open();

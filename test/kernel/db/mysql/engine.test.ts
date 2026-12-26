@@ -4,6 +4,7 @@ import { expect, it } from "vitest";
 import { findMysql, withMysql, type startMysql } from "../../../../scripts/sql-mysql-check.ts";
 import { all, dbBackend, iterate, one, run, sqlDriverDb, type SqlParams, type Db } from "../../../../src/core/db.ts";
 import { MysqlDriver } from "../../../../src/kernel/db/sql-driver/mysql-driver.ts";
+import { isDbBusy } from "../../../../src/kernel/db/busy.ts";
 import { command, connectionFailures } from "./connection-failures.ts";
 import { installDriver, mysqlManifest } from "../../../../src/kernel/db/sql-driver/dependencies.ts";
 import { databaseSchema, mysqlOptions } from "../../../../src/kernel/db/sql-driver/config.ts";
@@ -43,11 +44,32 @@ async function concurrent(driver: MysqlDriver, other: MysqlDriver) {
   await command(other, "begin");
   await command(other, "rollback");
   const start = performance.now();
-  await expect(command(other, "begin immediate")).rejects.toMatchObject({ category: "timeout", errno: 1205 });
+  const locked = await command(other, "begin immediate").catch(error => error);
+  expect(locked).toMatchObject({ category: "timeout", errno: 1205 });
+  expect(isDbBusy(locked)).toBe(true);
   expect(performance.now() - start).toBeGreaterThan(4000);
   await command(driver, "rollback");
   await command(other, "begin immediate");
   await command(other, "rollback");
+
+  // MySQL undoes the whole transaction of the one it picks. What that one writes next must not be stored on its own.
+  const put = (d: MysqlDriver, key: string) => d.write("run", "update kv set value='2' where key=?", [key], "tx");
+  for (const key of ["d1", "d2", "d3"]) await driver.write("run", "insert into kv(key,value) values(?,'1')", [key], "alone");
+  await command(driver, "begin");
+  await command(other, "begin");
+  await put(driver, "d1");
+  await put(other, "d2");
+  await put(other, "d3");
+  const both = await Promise.allSettled([put(driver, "d2"), put(other, "d1")]);
+  const lost = both.findIndex(r => r.status === "rejected");
+  const [loser, winner] = lost ? [other, driver] : [driver, other];
+  expect((both[lost] as PromiseRejectedResult).reason).toMatchObject({ category: "deadlock", errno: 1213 });
+  expect(isDbBusy((both[lost] as PromiseRejectedResult).reason)).toBe(true);
+  await expect(loser.write("run", "insert into kv(key,value) values('stray','1')", [], "tx")).rejects.toMatchObject({ category: "disconnected" });
+  await expect(command(loser, "commit")).rejects.toThrow();
+  await command(winner, "commit");
+  expect(await driver.read("all", "select key from kv where key='stray'", [])).toEqual([]);
+  await loser.write("run", "delete from kv where key in ('d1','d2','d3')", [], "alone");
 }
 
 async function install(server: Instance, driver: MysqlDriver) {
@@ -164,11 +186,12 @@ async function valuesAndPlans(driver: MysqlDriver, db: Db, sqlite: Db) {
   for await (const row of iterate(db, ids)) rows.push(row);
   expect(rows).toEqual(await all(db, ids));
   const prepared = async () => Number((await driver.native("show global status like 'Prepared_stmt_count'", []))[0].Value);
-  for (let i = 0; i < 80; i++) await driver.native(`select ${i} as n`, []);
+  for (let i = 0; i < 300; i++) await driver.native(`select ${i} as n`, []);
   const before = await prepared();
   expect(before).toBeGreaterThan(0);
-  for (let i = 80; i < 160; i++) await driver.native(`select ${i} as n`, []);
-  expect(await prepared()).toBe(before);
+  for (let i = 300; i < 400; i++) await driver.native(`select ${i} as n`, []);
+  // mysql2 closes the evicted ones without waiting: one or two may still be on their way.
+  expect(Math.abs(await prepared() - before)).toBeLessThan(10);
 }
 
 it.skipIf(!tools)("MySQL 初始化恢复、升级续跑、写入对照、触发器、索引和异步连接", async () => {

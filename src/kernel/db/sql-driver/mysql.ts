@@ -28,15 +28,15 @@ const session = [
   "set session transaction isolation level read committed",
 ];
 
-export async function openMysql(dir: string, options: MysqlOptions, signal?: AbortSignal): Promise<QueryTransport> {
+export async function openMysql(dir: string, options: MysqlOptions, signal?: AbortSignal, deadlineMillis = 30000): Promise<QueryTransport> {
   const mysql = driverRequire(dir)("mysql2") as Mysql;
   const { readOnly, ssl, ...address } = options;
   const client = mysql.createConnection({
     ...address, ssl: ssl && { ...(ssl === true ? {} : ssl), rejectUnauthorized: true, verifyIdentity: true },
     charset: "UTF8MB4_0900_BIN", flags: "-FOUND_ROWS", rowsAsArray: true,
     dateStrings: true, supportBigNumbers: true, bigNumberStrings: true, decimalNumbers: true, jsonStrings: true,
-    // mysql2 的缓存淘汰时调用 statement.close()，向服务器发 COM_STMT_CLOSE。
-    maxPreparedStatements: 64,
+    // mysql2 的缓存淘汰时调用 statement.close()，向服务器发 COM_STMT_CLOSE。服务器一共留 16,382 个，忙时有十几条连接。
+    maxPreparedStatements: 256,
   });
   let transaction: TxState = "idle", disconnected: Error | undefined;
   const destroy = () => client.stream.destroy();
@@ -59,12 +59,15 @@ export async function openMysql(dir: string, options: MysqlOptions, signal?: Abo
   signal?.addEventListener("abort", destroy);
   try {
     for (const sql of session) await send(sql);
+    // 断开连接不会停掉服务器上的查询。比这边的期限晚一秒，到时它自己停。
+    await send(`set session max_execution_time=${deadlineMillis + 1000}`);
     if (readOnly) await send("set session transaction read only");
     client.stream.unref();
   } catch (error) { destroy(); throw error; }
   finally { signal?.removeEventListener("abort", destroy); }
   return {
     get transaction() { return transaction; },
+    get lost() { return !!disconnected || client.stream.destroyed; },
     destroy,
     execute: (sql, values) => send(sql, sql === "BEGIN" ? undefined : values),
     async script(sql) { await send(sql); return []; },

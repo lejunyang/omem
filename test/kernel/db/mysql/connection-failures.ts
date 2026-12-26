@@ -24,5 +24,15 @@ export async function connectionFailures(driver: DbEngine, sleep: string, sessio
     await kill(dead);
     await expect(command(driver, "commit")).rejects.toMatchObject({ category: "unknown-result" });
     expect(await id()).not.toBe(dead);
+    // Closed while nobody uses it: whoever comes next does not hear of it, whether they write, read or go row by row.
+    const again = async (ask: () => Promise<number>) => {
+      const before = await ask();
+      await kill(before);
+      await new Promise(resolve => setTimeout(resolve, 200));
+      expect(await ask()).not.toBe(before);
+    };
+    await again(id);
+    await again(async () => (await driver.read("get", session, []) as Record<string, number>).pid);
+    await again(async () => { for await (const [row] of driver.scan(session, [])) return (row as Record<string, number>).pid; return 0; });
   } finally { await driver.close(); }
 }
