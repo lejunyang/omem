@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it, onTestFailed, vi } from "vitest";
 import { deliverToThread, receive, registerThreadSender } from "../src/kernel/agent/session/inbox.ts";
 import { getRun, runEvents, waitForRun } from "../src/kernel/agent/run/runs.ts";
 import { live } from "../src/kernel/agent/session/live.ts";
@@ -35,6 +35,12 @@ describe("threads: continuity, merging, lanes, commands", async () => {
     await releaseAll();
     await server.close();
   });
+  // 等待或断言失败时也放行，避免假后端继续等到超时。
+  const hold = (...gates: string[]) => {
+    const release = () => { for (const gate of gates) writeFileSync(join(home, `${gate}.go`), ""); };
+    onTestFailed(release);
+    return release;
+  };
   const answer = async (runId: string | null) => {
     const r = await waitForRun(app, runId!);
     expect(r.error).toBeNull();
@@ -127,12 +133,12 @@ describe("threads: continuity, merging, lanes, commands", async () => {
       const timer = live.get(a.thread.id)!.timer;
       return { first, expire: timers.mock.calls.find((_, i) => timers.mock.results[i].value === timer)![0] };
     }).finally(() => timers.mockRestore());
+    const release = hold("idle");
     const b = await send("再核对渠道 @hold idle");
-    try {
-      await vi.waitFor(() => expect(existsSync(join(home, "idle.ready"))).toBe(true), { timeout: 5000 });
-      // 上一轮的定时器已经触发，等到本轮进行中才轮到它执行。
-      expire();
-    } finally { writeFileSync(join(home, "idle.go"), ""); }
+    await vi.waitFor(() => expect(existsSync(join(home, "idle.ready"))).toBe(true), { timeout: 5000 });
+    // 上一轮的定时器已经触发，等到本轮进行中才轮到它执行。
+    expire();
+    release();
     expect(await answer(b.runId)).toMatchObject({ session: first.session, turn: 2 });
     expect(live.get(a.thread.id)?.timer).toBeDefined();
   }, 30_000);
@@ -140,17 +146,14 @@ describe("threads: continuity, merging, lanes, commands", async () => {
   it("停止后马上续聊，旧轮迟到的回复不混入新答案", async () => {
     const send = (text: string) => receive(app, { userId: "owner", conversationId: "c_cancelled", text });
     const first = await answer((await send("核对账单")).runId);
+    const release = hold("stopped", "fresh");
     const old = await send("继续核对旧账单 @hold stopped");
     await vi.waitFor(() => expect(existsSync(join(home, "stopped.ready"))).toBe(true), { timeout: 5000 });
     await send("/stop");
     expect((await waitForRun(app, old.runId!)).status).toBe("cancelled");
     const next = await send("只看新账单 @hold fresh");
-    try {
-      await vi.waitFor(() => expect(existsSync(join(home, "fresh.ready"))).toBe(true), { timeout: 5000 });
-    } finally {
-      writeFileSync(join(home, "stopped.go"), "");
-      writeFileSync(join(home, "fresh.go"), "");
-    }
+    await vi.waitFor(() => expect(existsSync(join(home, "fresh.ready"))).toBe(true), { timeout: 5000 });
+    release();
     expect(await answer(next.runId)).toMatchObject({ session: first.session, resumed: true, msgs: ["只看新账单 @hold fresh"] });
   }, 30_000);
 
