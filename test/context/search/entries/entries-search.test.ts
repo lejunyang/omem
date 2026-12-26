@@ -7,7 +7,8 @@ import { revokeEntry } from "../../../../src/context/sources/shared/access.ts";
 import { entrySourcesFor } from "../../../../src/context/sources/shared/search.ts";
 import { presentHits } from "../../../../src/context/search/present.ts";
 import { entriesFixture, find, done, type App } from "./entries-fixture.ts";
-import { pgMode } from "../../../helpers.ts";
+import { textIndex } from "../../../../src/context/search/text-index.ts";
+import { terms } from "../../../../src/context/search/tokenize.ts";
 
 /**
  * Who finds a shared original through search (docs/v2/restructure/proposals.md §2.5, P14a): the
@@ -63,16 +64,27 @@ it("explicit empty spaces, a federated search and no user give no entry and no t
 
 it("past two thousand shares the last one is still found, by its words and by its id", async () => {
   const { app, own, share } = await setup();
-  await tx(app.db, async () => { for (let i = 0; i < 2000; i++) await share("shop", (await upsertSource(app, { spaceId: own, kind: "note", uri: `notes/batch-${i}.md`, title: `批量笔记 ${i}`, text: `示例商城的第 ${i} 份笔记` })).id); });
+  // 批量准备排在前面的分享。每份有自己的正文、切块和全文索引，最后一份走正常的保存和分享。
+  const at = new Date().toISOString();
+  await tx(app.db, async () => {
+    for (let start = 0; start < 2000; start += 100) {
+      const batch = Array.from({ length: 100 }, (_, offset) => start + offset);
+      await run(app.db, "insert into sources(id,space_id,kind,uri,title,hash,text,captured_at,updated_at) values " + batch.map(() => "(?,?,'note',?,?,?,?,?,?)").join(","),
+        ...batch.flatMap(i => [`batch-${i}`, own, `notes/batch-${i}.md`, `批量笔记 ${i}`, `h${i}`, `示例商城的第 ${i} 份笔记`, at, at]));
+      await run(app.db, "insert into source_entries(id,space_id,source_id,created_by,created_at) values " + batch.map(() => "(?,'shop',?,'wang',?)").join(","),
+        ...batch.flatMap(i => [`se-${i}`, `batch-${i}`, at]));
+    }
+    await run(app.db, "insert into chunks(source_id,space_id,ord,kind,title,line_start,line_end,text) select id,space_id,0,'section',title,1,1,text from sources where id like 'batch-%'");
+    const rows = await all<{ id: number; title: string; text: string }>(app.db, "select id,title,text from chunks where source_id like 'batch-%'");
+    await (await textIndex(app)).put("chunk", rows.map(row => ({ id: String(row.id), spaceId: own, titleTerms: terms(row.title), bodyTerms: terms(row.text) })));
+  });
   const last = await upsertSource(app, { spaceId: own, kind: "note", uri: "notes/last.md", title: "最后一份", text: "独有的蓝莓券核销规则" });
-  // Entry ids start with the time: wait for the next millisecond so this one sorts after the others.
-  for (const t = Date.now(); Date.now() === t;) { /* next millisecond */ }
   const entry = await share("shop", last.id);
   const order = (await all<{ id: string }>(app.db, "select id from source_entries where space_id='shop' and revoked_at is null order by id")).map(r => r.id);
   expect(order.indexOf(entry.id)).toBe(2000);
   expect((await find(app, "lin", {}, "蓝莓券")).map(h => h.sourceId)).toEqual([entry.id]);
   expect((await find(app, "lin", { sourceIds: [last.id] }, "蓝莓券")).map(h => h.sourceId)).toEqual([entry.id]);
-}, pgMode ? 60_000 : undefined); // 在临时 PostgreSQL 实例上逐条建 2,001 份材料和分享。
+});
 
 it("source ids still limit the results", async () => {
   const { app, team, share } = await setup();
