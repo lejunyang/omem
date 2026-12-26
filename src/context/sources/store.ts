@@ -1,5 +1,5 @@
 import { seqEach } from "../../core/seq.ts";
-import { restrictedSourceFilter, type Visibility } from "../../kernel/identity/visibility.ts";
+import { readableSourceQuery, restrictedSourceFilter, type Visibility } from "../../kernel/identity/visibility.ts";
 import { prepareArchive, finishArchive, movable, moveSource } from "./intake/archive.ts";
 import { applyAttentionRules, effectiveLevel, levelSql, relocateNotes } from "./intake/attention.ts";
 import { goneAnchors, relocateAnchors } from "./links/cite-anchors.ts";
@@ -439,10 +439,15 @@ export async function readSource(app: App, id: string, from?: number, to?: numbe
   return { source: { ...source, lines: total }, lineStart: start, lineEnd: end, text: total ? sliceLines(text, start, end) : "" };
 }
 
-export async function listSources(app: App, opts: { userId?: string; spaceId?: string; spaceIds?: string[] | null; kind?: string; q?: string; limit?: number; offset?: number; includeDeleted?: boolean; updatedSince?: string; level?: string; label?: string }) {
+export async function listSources(app: App, opts: { userId?: string; readers?: readonly string[]; spaceId?: string; spaceIds?: string[] | null; kind?: string; q?: string; limit?: number; offset?: number; includeDeleted?: boolean; updatedSince?: string; level?: string; label?: string }) {
   const where: string[] = [];
   const params: (string | number)[] = [];
-  if (opts.userId) {
+  if (opts.readers && opts.readers.length > 1) {
+    // Use the same intersection for the total and the page, before LIMIT.
+    const q = await readableSourceQuery(app, opts.readers, opts.spaceId);
+    where.push(`sources.id in (${q.sql})`);
+    params.push(...q.params);
+  } else if (opts.userId) {
     const filter = await restrictedSourceFilter(app, opts.userId);
     where.push(filter.sql);
     params.push(...filter.params);

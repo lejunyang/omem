@@ -1,7 +1,8 @@
 import type { App } from "../../core/app.ts";
 import { all, one, run, tx } from "../../core/db.ts";
 import { HttpError, json, newId, now } from "../../core/util.ts";
-import { hiddenPrivate, privateFilter, writtenPrivate } from "../../kernel/identity/visibility/private.ts";
+import { hiddenPrivateFor, privateFilterFor } from "../../kernel/identity/visibility/readers.ts";
+import { privateFilter, writtenPrivate } from "../../kernel/identity/visibility/private.ts";
 import { cleanAsks } from "../search/asks.ts";
 import { terms } from "../search/tokenize.ts";
 import { textIndex } from "../search/text-index.ts";
@@ -287,7 +288,7 @@ export async function replaceMemoryAsks(app: App, id: string, asks: string[]) {
 }
 
 /** `viewer`: who the list is given to (仅私下 ones only to their own person, src/kernel/identity/visibility/private.ts); left out by upkeep that shows it to nobody. */
-export async function listMemories(app: App, opts: { viewer?: string; ids?: string[]; spaceId?: string; /** only these spaces (what someone other than the owner can read) */ spaceIds?: string[]; status?: string; kind?: string; subject?: string; tag?: string; /** that folder and everything under it; null = not filed */ folder?: string | null; agent?: string | readonly string[] | null; /** "visible" (default): shared + that spec; "own": that spec only */ agentScope?: "own" | "visible"; review?: "pending" | "keep" | "rewrite" | "retract"; limit?: number; offset?: number }) {
+export async function listMemories(app: App, opts: { viewer?: string | readonly string[]; ids?: string[]; spaceId?: string; /** only these spaces (what someone other than the owner can read) */ spaceIds?: string[]; status?: string; kind?: string; subject?: string; tag?: string; /** that folder and everything under it; null = not filed */ folder?: string | null; agent?: string | readonly string[] | null; /** "visible" (default): shared + that spec; "own": that spec only */ agentScope?: "own" | "visible"; review?: "pending" | "keep" | "rewrite" | "retract"; limit?: number; offset?: number }) {
   const where: string[] = [];
   const params: string[] = [];
   if (opts.ids) {
@@ -296,7 +297,7 @@ export async function listMemories(app: App, opts: { viewer?: string; ids?: stri
     params.push(...opts.ids);
   }
   if (opts.viewer) {
-    const own = await privateFilter(app, opts.viewer, "memories");
+    const own = await privateFilterFor(app, typeof opts.viewer === "string" ? [opts.viewer] : opts.viewer, "memories");
     where.push(own.sql);
     params.push(...own.params);
   }
@@ -322,7 +323,7 @@ export async function listMemories(app: App, opts: { viewer?: string; ids?: stri
 }
 
 /** The full chain of versions that a memory belongs to, oldest first; for `viewer`, without the ones kept from them (仅私下). */
-export async function memoryHistory(app: App, id: string, viewer?: string): Promise<Memory[]> {
+export async function memoryHistory(app: App, id: string, viewer?: string | readonly string[]): Promise<Memory[]> {
   // A pull can bring in a second correction of the same predecessor. Walk both ways from
   // the requested row: going back to the root and following its latest link can take the other branch.
   const current = await getMemory(app, id);
@@ -340,7 +341,7 @@ export async function memoryHistory(app: App, id: string, viewer?: string): Prom
     return out;
   };
   const chain = [...(await walk("supersedes")).reverse(), current, ...await walk("supersededBy")];
-  const hidden = viewer ? await hiddenPrivate(app, viewer, "memory", chain.map(m => m.id)) : null;
+  const hidden = viewer ? await hiddenPrivateFor(app, typeof viewer === "string" ? [viewer] : viewer, "memory", chain.map(m => m.id)) : null;
   return hidden?.size ? chain.filter(m => !hidden.has(m.id)) : chain;
 }
 

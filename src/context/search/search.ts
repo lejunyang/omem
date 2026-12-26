@@ -18,6 +18,9 @@ import { queryText } from "./text-index.ts";
 import { searchRows } from "./read-process.ts";
 import { traceSearch } from "./trace.ts";
 import { withoutPrivate } from "../../kernel/identity/visibility/private.ts";
+import { spacesWithCapabilityFor, visibleHitsFor } from "../../kernel/identity/visibility/readers.ts";
+import { refsVisible } from "../sources/findings.ts";
+import { entryResolver } from "../sources/shared/access.ts";
 import { type Candidate } from "./candidates.ts";
 import { recordCandidates, searchAside, searchResultRef, unopenedWikiPages } from "./search-log.ts";
 import { entryScope, projectEntryHits } from "./entry-hits.ts";
@@ -73,6 +76,8 @@ export type Hit = {
 
 export type SearchOptions = {
   userId: string;
+  /** A delegated tool call must satisfy both readers before deduplication, reranking and truncation. */
+  readers?: readonly string[];
   /** Additional sharing rules for sending candidates to a plugin (federation). */
   shared?: SharedSearchAccess;
   /** Origins of the query material, independent of the spaces searched. Null means an unknown origin. */
@@ -208,7 +213,7 @@ export async function shadowedFiles(app: App, spaces?: string[], overlays: strin
  * the correction they point at, so the reader sees “this part is outdated, read X instead” next to the
  * snippet. Citations give at most ×1.1 (sources/cites.ts).
  */
-async function weigh(app: App, hits: Hit[], spaces?: string[]): Promise<Hit[]> {
+async function weigh(app: App, hits: Hit[], spaces?: string[], readers?: readonly string[]): Promise<Hit[]> {
   const ids = hits.flatMap((h) => (h.sourceId && h.type !== "symbol" ? [h.sourceId] : []));
   const notes = await notesOf(app, ids);
   const cites = await citeCounts(app, hits.flatMap((h) => (h.sourceId ? [h.sourceId] : [])));
@@ -229,7 +234,10 @@ async function weigh(app: App, hits: Hit[], spaces?: string[]): Promise<Hit[]> {
       h.score *= f.factor;
     }
     if (drop) continue;
-    h.notes = await seqMap(on, async (n) => noteText(n) + await correction(app, n, spaces));
+    h.notes = await seqMap(on, async (n) => {
+      if (readers && n.ref?.includes("src:") && !await refsVisible(app, readers, [n.ref], spaces)) return noteText({ ...n, ref: null });
+      return noteText(n) + await correction(app, n, spaces);
+    });
     h.noteIds = on.map((n) => n.id);
     kept.push(h);
   }
@@ -351,7 +359,10 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
   const opts: SearchOptions = { ...input, spaces: ov.spaces };
   const excluded = new Set(ov.exclude);
   // Share entries: the originals they open, worked out here for this person, never taken from the caller.
-  const entry = await entryScope(app, opts, opts.spaces);
+  // Pick the first shared entry only among readable targets. Otherwise an inaccessible
+  // first target would mask another entry for the very same original.
+  const targets = opts.entries && opts.readers ? await spacesWithCapabilityFor(app, opts.readers, "sources.view") : null;
+  const entry = await entryScope(app, opts, targets ? targets.filter(id => !opts.spaces || opts.spaces.includes(id)) : opts.spaces);
   const limit = opts.limit ?? 20;
   const pool = Math.max(60, limit * 4);
   const types = new Set<HitType>(opts.types ?? ["chunk", "page", "memory", "symbol", "requirement"]);
@@ -541,12 +552,15 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
   // “仅私下” leaves here, for every caller: what `userId` may not be given now (kernel/identity/visibility/private.ts).
   const poolHits = await withoutPrivate(app, opts.userId, [...fused.values()], id => !!entry?.has(id));
   const visibleHits = opts.shared ? poolHits.filter(await opts.shared.filter(poolHits)) : poolHits;
-  const weighed = await weigh(app, visibleHits.filter((h) => !(h.uri && shadow.get(h.spaceId)?.has(h.uri))), opts.spaces);
+  const weighed = await weigh(app, visibleHits.filter((h) => !(h.uri && shadow.get(h.spaceId)?.has(h.uri))), opts.spaces, opts.readers);
   const unopened = await unopenedWikiPages(app, Date.now(), { hits: weighed, query });
   for (const h of weighed) if (h.type === "page" && unopened.has(h.id)) h.score *= UNOPENED_PAGE_WEIGHT;
   weighed.sort((a, b) => b.score - a.score);
   // A chunk of an original with an entry here is shown as the entry, checked through it, whoever else may read the original.
   const { hits, projected } = entry ? await projectEntryHits(app, opts.userId, weighed, entry) : { hits: weighed, projected: null };
+  // Entries must be checked through their target. Filter before a hidden copy can claim the first
+  // position, contribute its id to sameAs/elsewhere, or reach a reranker.
+  const readable = opts.readers ? await visibleHitsFor(app, opts.readers, hits, entry ? entryResolver(app) : undefined) : hits;
   // A symbol hit and a chunk covering the same lines are the same evidence.
   const out: Hit[] = [];
   const perSource = new Map<string, number>();
@@ -563,7 +577,7 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
     return origins.get(id)!;
   };
   const sameThing = new Map<string, Hit>();
-  for (const h of hits) {
+  for (const h of readable) {
     if (opts.visible && h.sourceId && !projected?.has(h) && !await opts.visible(h.sourceId)) continue;
     const origin = h.type === "chunk" && h.sourceId ? await originOf(projected?.get(h) ?? h.sourceId) : null;
     const shown = origin ? sameThing.get(origin) : undefined;
