@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { run, dbBegun, dbTurn } from "../../../core/db.ts";
 import { COMMAND_FULL_OUTPUT_LIMIT, COMMAND_OUTPUT_LIMIT, now } from "../../../core/util.ts";
-import { commandDocumentation, commandError, executionError, priorMessageDenial, resultFrame, settled } from "./command-error.ts";
+import { commandDocumentation, commandError, executionError, outputFrame, priorMessageDenial, resultFrame, settled } from "./command-error.ts";
 import { applicationUrl, recordAccess } from "./credential-access.ts";
 import { credentialMethods, type CredentialCommand, type CredentialOutcome } from "./credential-registry.ts";
 import { credentialOutcomeCall } from "./credential-hooks.ts";
@@ -149,6 +149,7 @@ const noRetry = {
   dynamic: "这次操作需要插件单独确认",
   restricted: "这项操作不允许借用登录",
   notRead: "无法确认这条命令只读",
+  legacy: "插件只提供了原有的只读回调",
   resource: "无法确定要核验的资源",
   precheck: "凭据插件没有提供读取权限预检",
 } as const;
@@ -159,7 +160,8 @@ function readTarget(entry: NonNullable<ReturnType<typeof credentialCommand>>, ar
   { resource: string; blocked?: never } | { resource?: never; blocked: ReadBlock } {
   if (entry.method.signal.aborted) return { blocked: "inactive" };
   if (checked.operation?.lendable === false) return { blocked: "restricted" };
-  if (!checked.read || !checked.declared && !checked.operation) return { blocked: "notRead" };
+  if (!checked.read) return { blocked: "notRead" };
+  if (!checked.declared && !checked.operation) return { blocked: "legacy" };
   const resource = callResource(entry.command, args, checked.operation);
   if (!resource) return { blocked: "resource" };
   return entry.method.precheck ? { resource } : { blocked: "precheck" };
@@ -191,7 +193,9 @@ function declaredFailure(command: CredentialCommand, output: string, frame: obje
   let json: object | undefined = frame;
   if (!json) {
     // Never salvage a row from an array, a partial frame, or a guide's example.
-    if (commandDocumentation(output) || /^\s*(?:\{|\[\s*(?:[{"\[\]\d-]|$))/m.test(output)) return;
+    // A single timestamped error can wrap the declared object. Its tag is not a JSON array.
+    const diagnostic = output.trim().replace(/^\[[\dT:. +Z-]{4,64}\][ \t]+(?=(?:error|fatal)[ \t]*[:：][ \t]*\{[^\r\n]*\}$)/i, "");
+    if (commandDocumentation(output) || /^\s*(?:\{|\[\s*(?:[{"\[\]\d-]|$))/m.test(diagnostic)) return;
     for (const line of output.split("\n").reverse()) if (!line.startsWith("[omem]") && (json = embeddedObject(line))) break;
   }
   if (json && command.outcomes) {
@@ -208,6 +212,15 @@ function declaredFailure(command: CredentialCommand, output: string, frame: obje
     }
   }
 }
+/** A discarded top-level error (a guide, a trailing fragment) cannot prove a refusal.
+ * It also makes a zero exit insufficient to update this account's access record. */
+function discardedFailure(command: CredentialCommand, output: string) {
+  if (!output.includes("{")) return false;
+  let last: Record<string, unknown> | undefined;
+  outputFrame(output, frame => { last = frame; });
+  return !!last && !!(declaredFailure(command, output, last) || commandError(output, 0, last));
+}
+
 /** Without `applyHosts` every http(s) link stays allowed, as before; with it, only those hosts and their `*.` subdomains. */
 export function applyHostAllowed(command: Pick<CredentialCommand, "outcomes">, url: string) {
   const hosts = command.outcomes?.applyHosts;
@@ -306,7 +319,8 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
   // original error, so it keeps its place in the history, even across parallel calls.
   const record = (reason?: OutcomeReason) => req.retryOf && reason ? undefined : rememberExecuted(runId, { holder: user, command: req.command, args: req.args, cwd: req.cwd ?? "",
     code: req.code, output: req.output, plugin: method.kind, sandbox: false, reason, remind, onBehalf });
-  const canAskOwner = remind && user !== OWNER && app.config.credentials.ownerFallback;
+  const memberFallback = user !== OWNER && app.config.credentials.ownerFallback;
+  const canAskOwner = remind && memberFallback;
   const member = command.describe ? await runBeneficiary(app, runId) : user;
   const call = { command: req.command, argv: req.args, cwd: req.cwd ?? "", member, runId };
   const described = command.describe ? await describeCall(app, entry, call) : null;
@@ -326,15 +340,19 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
     if (recorded) recorded.loginBlocked = true;
     return { reason: "failed", notice: "服务限流，稍后再试。保留当前登录和权限记录。" };
   }
-  // A new protocol signal may start a resource precheck, never the legacy no-precheck
-  // fallback, a write approval or a dynamic query. The gate still rechecks the exact call.
+  // Keep resource lending separate from the bounded owner fallback that a nonzero
+  // member failure could already use before its diagnostic was recognized.
   let diagnosticDenial: ReadBlock | undefined;
+  let sharedReadRetry = false;
   if (common?.reason === "denied" && !priorMessageDenial(frame, req.code) && !verdict && !hook && !declaredResult) {
     if (described?.dynamic) diagnosticDenial = "dynamic";
-    else if (described && described.effect !== "read") diagnosticDenial = "notRead";
+    else if (described?.effect === "write") diagnosticDenial = "notRead";
     else {
-      const checked = await credentialReadOnly(app, entry, call, described, false);
+      const memberRetry = req.code !== 0 && !req.retryOf && !onBehalf && memberFallback &&
+        app.config.credentials.lending === "auto" && user === await runBeneficiary(app, runId);
+      const checked = await credentialReadOnly(app, entry, call, described, memberRetry);
       diagnosticDenial = readTarget(entry, req.args, { ...checked, operation: described }).blocked;
+      sharedReadRetry = memberRetry && (diagnosticDenial === "legacy" || diagnosticDenial === "resource" || diagnosticDenial === "precheck");
     }
   }
   // An authentication error is evidence about this request, not the account. Only
@@ -350,7 +368,8 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
   }
   if (succeeded) {
     record();
-    if (resource && !described?.dynamic) await recordAccess(app, method.kind, resource, user, true, runId); // Submission alone is not a verified read.
+    if (resource && !described?.dynamic && !declared && (hook || frame || !discardedFailure(command, req.output)))
+      await recordAccess(app, method.kind, resource, user, true, runId); // Submission alone is not a verified read.
     await run(app.db, "update credential_holds set last_used_at=? where user_id=? and kind=?", now(), user, method.kind);
     await commandSucceeded(app, seen, async (holder) => !["expired", "missing"].includes((await credentialHold(app, holder, method.kind)).state));
     return {};
@@ -373,10 +392,13 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
   if (result.reason === "failed") {
     if (diagnosticDenial) {
       const url = user === await runBeneficiary(app, runId) ? result.applyUrl : null;
-      const message = `当前账号没有这个资源的权限。${noRetry[diagnosticDenial]}，不满足自动换登录重查的条件。`;
+      const message = `当前账号没有这个资源的权限。${noRetry[diagnosticDenial]}，` +
+        (sharedReadRetry ? "不能按资源选择出借人。" : "不满足自动换登录重查的条件。");
+      if (recorded && sharedReadRetry) recorded.sharedReadRetry = true;
       await recordIncident(app, { area: "command", code: "access", severity: "warn", runId, message,
         fingerprint: `access:${method.kind}:${command.name}:${diagnosticDenial}`, detail: { command: command.name, blocked: diagnosticDenial } });
-      return { reason: "failed", applyUrl: url, notice: message + (url ? `可以前往 ${new URL(url).host} 申请：${url}` : "") };
+      return { reason: "failed", applyUrl: url, ...(sharedReadRetry && { executionId: recorded?.executionId }),
+        notice: message + (url ? `可以前往 ${new URL(url).host} 申请：${url}` : "") };
     }
     // A plugin can explain a local failure without expiring the shared credential. Keep a lender's
     // diagnostics out of the requester's command output, even on the fallback path.
