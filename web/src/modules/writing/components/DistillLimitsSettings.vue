@@ -12,7 +12,7 @@ import SetRow from "../../settings/components/SetRow.vue";
  */
 type ScoutLimits = { batch: number; perDay: number; parallel: number };
 type Limits = {
-  writing: { runsPerDay: number; batch: number; dataBatch: number; pagesPerBatch: number; parallel: number };
+  writing: { runsPerDay: number; batch: number; dataBatch: number; pagesPerBatch: number; parallel: number; askedOnly?: boolean; personal?: boolean };
   scouts: Record<"distill-scout" | "file-scout", ScoutLimits>;
   backfill: { runsPerDay: number; batch: number };
 };
@@ -27,7 +27,12 @@ function save(next: Limits, note: string) {
 function setAutoWrite(on: boolean) {
   void saveConfig({ wiki: { ...config.value.wiki, autoWrite: on } }, on ? "接着自动写 Wiki" : "先不自动写 Wiki");
 }
-function setWriting(key: keyof Limits["writing"], e: Event, min: number, max: number, label: string) {
+type Counts = Exclude<keyof Limits["writing"], "askedOnly" | "personal">;
+function setWhat(key: "askedOnly" | "personal", on: boolean, note: string) {
+  const d = limits.value!;
+  save({ ...d, writing: { ...d.writing, [key]: on } }, note);
+}
+function setWriting(key: Counts, e: Event, min: number, max: number, label: string) {
   const d = limits.value!;
   const v = intIn(e, min, max, d.writing[key]);
   if (v !== d.writing[key]) save({ ...d, writing: { ...d.writing, [key]: v } }, `${label}改成 ${v}`);
@@ -56,6 +61,12 @@ const SCOUTS: { kind: keyof Limits["scouts"]; name: string; unit: string }[] = [
       <UiCheckbox :model-value="autoWrite" switch aria-label="自动写 Wiki" @change="setAutoWrite" />
     </SetRow>
 
+    <SetRow v-if="limits.writing.askedOnly !== undefined" label="写作：只写有人问过的" hint="读材料时觉得以后会用到的页面先等着，近 30 天有人问到相近的问题再写。排查案例、最近有人看的页，和你点了写的不用等" :off="!autoWrite">
+      <UiCheckbox :model-value="limits.writing.askedOnly" switch aria-label="只写有人问过的" @change="(on) => setWhat('askedOnly', on, on ? '页面只写有人问过的' : '没人问过的页面也写')" />
+    </SetRow>
+    <SetRow v-if="limits.writing.personal !== undefined" label="写作：个人空间也写页面" hint="关掉后，你和同事的个人空间不再自动长出页面；经验和口径照记，谁在自己空间里开口要写的照写" :off="!autoWrite">
+      <UiCheckbox :model-value="limits.writing.personal" switch aria-label="个人空间也写页面" @change="(on) => setWhat('personal', on, on ? '个人空间也自动写页面' : '个人空间不自动写页面')" />
+    </SetRow>
     <SetRow label="写作：每天最多几批" hint="0–200，花谁的 AI 额度就算谁的；一批写一个空间里的一类提名。0 是先不写，提名照常攒着" :off="!autoWrite">
       <input class="input set-num" type="number" min="0" max="200" aria-label="写作每天最多几批" :value="limits.writing.runsPerDay" @change="(e) => setWriting('runsPerDay', e, 0, 200, '写作每天的批数')" />
     </SetRow>

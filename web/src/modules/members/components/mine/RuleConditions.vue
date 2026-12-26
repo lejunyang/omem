@@ -6,7 +6,7 @@ import Icon from "../../../../ui/Icon.vue";
 import UiCheckbox from "../../../../ui/UiCheckbox.vue";
 import UiSegmented from "../../../../ui/UiSegmented.vue";
 import UiSelect from "../../../../ui/UiSelect.vue";
-import { FIELDS, howLabel, howsOf, inputOf, kindLabel, KINDS, newRow, type Draft, type Field, type Row } from "../../lib/my-material";
+import { FIELDS, howLabel, howsOf, inputOf, kindLabel, KINDS, lookAt, newRow, type Draft, type Field, type Row } from "../../lib/my-material";
 import { useMyMaterial } from "../../lib/use-my-material";
 
 /** 什么情况算这一条：一行一条。套了几层的只读着显示，存的时候原样留下。会话从最近的里面选，文档贴链接，不让人填编号。 */
@@ -18,10 +18,9 @@ const rows = computed({ get: () => draft.value.rows, set: (v) => { draft.value =
 const change = (i: number, patch: Partial<Row>) => { rows.value = rows.value!.map((r, at) => (at === i ? { ...r, ...patch } : r)); };
 function look(i: number, field: Field) {
   const was = rows.value![i], same = inputOf(was.field) === inputOf(field) && inputOf(field) === "words";
-  change(i, same ? { field } : newRow(field));
+  draft.value = lookAt(draft.value, i, same ? { ...was, field } : newRow(field));
 }
-/** 一句话说明要把消息发给模型判断，只有本人能给自己写。 */
-const fields = computed(() => FIELDS.filter((f) => f.value !== "about" || !draft.value.everyone));
+const fields = computed(() => (draft.value.everyone ? FIELDS.map((f) => (f.value === "about" ? { ...f, hint: "模型看文档、日程和妙记的内容判断，比如“讲薪酬和绩效的”" } : f)) : FIELDS));
 const hint = (f: Field) => (f === "name" ? "比如 聚餐、面试" : f === "peer" || f === "sender" ? "名字，几个人用顿号隔开" : "几个词用顿号隔开");
 
 const chatOptions = computed(() => (chats.value ?? []).map((c) => ({ value: c.chatId, label: c.name, hint: kindLabel(c.kind) })));
@@ -61,9 +60,9 @@ onMounted(() => { if (!chats.value && !listing.value && info.value?.reads.connec
         <div v-else-if="inputOf(r.field) === 'kinds'" class="val"><UiSelect :model-value="r.ids" multiple size="sm" width="100%" placeholder="选几类" aria-label="哪几类" :options="KINDS" @change="(ids) => change(i, { ids })" /></div>
         <button type="button" class="btn ghost sm icon drop" aria-label="去掉这一条" title="去掉这一条" @click="rows = rows.filter((_, at) => at !== i)"><Icon name="x" :size="13" /></button>
         <div v-if="r.field === 'about'" class="sentence">
-          <textarea class="input" rows="2" maxlength="400" :value="r.text" placeholder="用一句话说是什么样的内容，比如：聊到招聘和薪资的" aria-label="一句话说明" @input="(e) => change(i, { text: (e.target as HTMLTextAreaElement).value })" />
+          <textarea class="input" rows="2" maxlength="400" :value="r.text" :placeholder="`用一句话说是什么样的内容，比如：${draft.everyone ? '讲薪酬、绩效或面试的' : '聊到招聘和薪资的'}`" aria-label="一句话说明" @input="(e) => change(i, { text: (e.target as HTMLTextAreaElement).value })" />
           <UiCheckbox size="sm" class="small" :model-value="r.hold ?? false" @change="(hold) => change(i, { hold })">判断不了就先不采集，恢复后自动补上</UiCheckbox>
-          <span class="hint">每条消息、每篇文档由模型判断一次。别的条件先看，不满足的不发给它。</span>
+          <span class="hint">{{ draft.everyone ? "每份文档、日程或妙记由模型判断一次，用采集它的那个人选的模型。聊天不看：要给聊天写，由每个人在自己的规则里写。" : "每条消息、每篇文档由模型判断一次。" }}别的条件先看，不满足的不发给它。</span>
         </div>
         <div v-if="inputOf(r.field) === 'targets'" class="picks">
           <span v-for="id in r.ids" :key="id" class="chip"><span class="ellipsis" :title="props.names[id]">{{ props.names[id] ?? "一个会话或文档" }}</span><button type="button" :aria-label="`去掉 ${props.names[id] ?? '这一个'}`" @click="change(i, { ids: r.ids.filter((x) => x !== id) })"><Icon name="x" :size="11" /></button></span>

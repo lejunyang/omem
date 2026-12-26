@@ -1,5 +1,5 @@
 import { seqFilter, seqFlatMap, seqMap, seqSome } from "../../core/seq.ts";
-import { queryTerms, terms } from "../search/tokenize.ts";
+import { terms } from "../search/tokenize.ts";
 import { missScoutBudget } from "./miss-scout.ts";
 import { queueMissLeads, missReadAccess, skipUnreadableMissLeads } from "./miss-leads.ts";
 import type { App } from "../../core/app.ts";
@@ -24,7 +24,8 @@ import { heldPage } from "./outline/gate.ts";
 import { plannerAI } from "./outline/planning.ts";
 import { PAGE_WAITS, pagesWait } from "./outline/state.ts";
 import { noAITook } from "../../kernel/agent/prompt/ai-policy.ts";
-import { DEMAND_DAYS, matchedQueryWords } from "./distill/demand.ts";
+import { DEMAND_DAYS, matchedQueryWords, questionsAsked, type Question } from "./distill/demand.ts";
+import { heldNominations } from "./distill/held.ts";
 import { namedPage, putOff, readableRefs, taskCorrection, UNREADABLE_NOTE, type NominationKind, type NominationStatus, type NominationRow } from "./distill/nominations.ts";
 import { slowNominations } from "./distill/page-sources.ts";
 import { scoutTask, nominationText, rowsOf, pageTask, experienceTask, methodTask, fileTask, readSpacesFor, pageSpaces, dataTask, briefFor } from "./distill/tasks.ts";
@@ -321,13 +322,9 @@ export async function roleBlocked(app: App, role: RoleName, userIdGiven?: Awaite
 }
 
 /** How much a page nomination was asked for lately: what nobody asked about is written last, never dropped. */
-async function pageDemand(app: App, rows: NominationRow[], at: number, demand: Map<string, number>) {
+async function pageDemand(app: App, rows: NominationRow[], questions: Question[], at: number, demand: Map<string, number>) {
   const since = new Date(at - DEMAND_DAYS * DAY).toISOString();
-  const until = new Date(at).toISOString();
-  const queries = (await all<{ query: string }>(app.db,
-    `select s.query from search_log s join runs r on r.id = s.run_id
-     where r.space_id = ? and s.purpose = 'answer' and s.at >= ? and s.at <= ?`,
-    rows[0].space_id, since, until)).map(s => queryTerms(s.query));
+  const queries = questions.filter(q => q.space === rows[0].space_id).map(q => q.words);
   for (const n of rows) {
     const words = new Set(terms(`${n.object ?? ""} ${n.conclusion}`));
     let score = 0;
@@ -338,24 +335,28 @@ async function pageDemand(app: App, rows: NominationRow[], at: number, demand: M
   }
 }
 
-/** Nominations waiting for a batch, by space and group, oldest first. */
-async function waitingGroups(app: App) {
+/** Nominations waiting for a batch, by space and group, oldest first, without those a setting holds back (distill/held.ts); and what was asked lately. */
+async function waitingGroups(app: App, at: number) {
   const rows = await all<NominationRow>(app.db, "select * from distill_nominations indexed by distill_nominations_status where status = 'pending' and batch_run is null order by created_at");
+  const pages = rows.filter(r => groupOf(r.kind) === "page"), questions = pages.length ? await questionsAsked(app, at) : [];
+  const held = await heldNominations(app, pages, at, questions);
   const groups = new Map<string, NominationRow[]>();
   for (const r of rows) {
+    if (held.has(r.id)) continue;
     const key = `${r.space_id}\u0000${groupOf(r.kind)}`;
     groups.set(key, [...(groups.get(key) ?? []), r]);
   }
-  return groups;
+  return { groups, questions };
 }
 const isPages = (rs: NominationRow[]) => groupOf(rs[0].kind) === "page";
 const due = (rs: NominationRow[], at: number) => rs.length >= READY || (rs.length > 0 && at - Date.parse(rs[0].created_at) >= WAIT_MS);
 
-/** 待写的页面提名在等提纲或样张的，写明在等什么（数据页）。 */
+/** 待写的页面提名在等提纲、样张，或者被设置留着的，写明在等什么（数据页）。 */
 async function waitReasons(app: App, rows: NominationRow[]) {
   const pages = rows.filter((n) => n.status === "pending" && !n.batch_run && groupOf(n.kind) === "page");
   const waits = new Map(await seqMap([...new Set(pages.map((n) => n.space_id))], async (id) => [id, await pagesWait(app, id)]));
-  return new Map(pages.flatMap((n) => { const wait = waits.get(n.space_id); return wait ? [[n.id, PAGE_WAITS[wait]] as const] : []; }));
+  const held = await heldNominations(app, pages, Date.now());
+  return new Map(pages.flatMap((n) => { const wait = waits.get(n.space_id), why = held.get(n.id) ?? (wait && PAGE_WAITS[wait]); return why ? [[n.id, why] as const] : []; }));
 }
 
 type Batch = { space: string; group: string; userId: string; ids: string[] };
@@ -364,8 +365,8 @@ type Line = { turns: { key: string; rs: NominationRow[]; userId: string; last: s
 export const nextBatch = async (app: App, at = Date.now()): Promise<Batch | null> => pickBatch(app, await waitingLine(app, at));
 
 /** The groups that are due, the first in line first, each with the account that writes it. */
-async function waitingLine(app: App, at: number): Promise<Line> {
-  const groups = await waitingGroups(app);
+async function waitingLine(app: App, at: number, waiting?: Awaited<ReturnType<typeof waitingGroups>>): Promise<Line> {
+  const { groups, questions } = waiting ?? await waitingGroups(app, at);
   // Take turns: the group written longest ago goes first, then the larger. By size alone the data
   // definitions, which come by the hundred, took every batch of the day and cases, experience and methods waited.
   // 只看近 30 天的批次：更早写的和没写过一样，都在最前。
@@ -378,7 +379,7 @@ async function waitingLine(app: App, at: number): Promise<Line> {
     if (!isPages(rs) || !due(rs, at)) continue;
     // 提纲或样张还没定的空间，页面提名先等着（outline/state.ts）。
     const wait = !!await pagesWait(app, rs[0].space_id);
-    if (!wait) await pageDemand(app, rs, at, demand);
+    if (!wait) await pageDemand(app, rs, questions, at, demand);
     groups.set(key, wait ? [] : rs.filter(n => !slow.wait.has(n.id)));
   }
   const ready = [...groups].filter(([, rs]) => due(rs, at)).map(([key, rs]) => ({ key, rs, last: batches.find(b => `${b.space_id}\u0000${b.grp}` === key)?.at ?? "" }))
@@ -425,8 +426,8 @@ function pickBatch(app: App, { turns, demand, slow }: Line, skip?: { spaces: Rea
 }
 
 /** 新空间有到期的页面提名：先起一次自动规划，由它交收录提纲的提议。一个空间一天最多一次。 */
-async function startOutlines(app: App, at: number): Promise<Run[]> {
-  return seqFlatMap([...(await waitingGroups(app)).values()], async (rs) => {
+async function startOutlines(app: App, at: number, groups: Map<string, NominationRow[]>): Promise<Run[]> {
+  return seqFlatMap([...groups.values()], async (rs) => {
     const spaceId = rs[0].space_id, userId = await spaceJobUser(app, spaceId);
     if (!isPages(rs) || !due(rs, at) || await pagesWait(app, spaceId) !== "draft" || !userId || !await can(app, userId, "wiki.write", spaceId)) return [];
     if (await one(app.db, "select 1 from runs where kind = 'wiki-plan' and space_id = ? and (created_at >= ? or status in ('queued','running'))", spaceId, new Date(at - DAY).toISOString())) return [];
@@ -448,7 +449,8 @@ export async function scheduleDistill(app: App, at = Date.now()): Promise<Run[]>
   await queueLeads(app);
   const started = await scheduleScout(app, at);
   if (!wikiWritesItself(app)) return started;
-  started.push(...await startOutlines(app, at));
+  const waiting = await waitingGroups(app, at);
+  started.push(...await startOutlines(app, at, waiting.groups));
   const { runsPerDay, parallel } = limits(app).writing;
   const writing = await all<{ batch: string | null; space_id: string; payer: string; plans: string | null }>(app.db, `select case when r.kind = 'distill' then r.id when b.kind = 'distill' then b.id end batch,
     r.space_id, coalesce(r.payer_id, b.payer_id, r.user_id) payer, case when r.kind = 'distill' then r.input end plans
@@ -463,7 +465,7 @@ export async function scheduleDistill(app: App, at = Date.now()): Promise<Run[]>
   const today = new Map((await all<{ payer: string; n: number }>(app.db, "select coalesce(payer_id, user_id) payer, count(*) n from runs where kind = 'distill' and created_at >= ? group by 1",
     new Date(at - DAY).toISOString())).map(r => [r.payer, r.n]));
   const skip = { spaces: new Set(batches.map(r => r.space_id)), users: new Set<string>() };
-  const line = await waitingLine(app, at);
+  const line = await waitingLine(app, at, waiting);
   for (let next = pickBatch(app, line, skip); next && room > 0; next = pickBatch(app, line, skip)) {
     const { space, userId } = next;
     skip.spaces.add(space);

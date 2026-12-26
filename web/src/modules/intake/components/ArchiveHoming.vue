@@ -21,7 +21,7 @@ type Brought = { sourceId: string; title: string; person: string; at: string; re
 type Undecided = { id: string; title: string; space: string; reason: string; verdict: string; suggested: string[] };
 type Report = { at: string; followed: number; byRule: number; queued: number; left: number; ms?: number; stopped?: boolean };
 type Progress = { running: boolean; phase: string; done: number; total: number; startedAt: string };
-type Overview = { moved: Moved[]; brought: Brought[]; undecided: Undecided[]; queue: { priority: number; n: number }[]; last: Report | null; progress: Progress | null; settings: { autoMove: boolean; nightly: number; members?: boolean } };
+type Overview = { moved: Moved[]; brought: Brought[]; undecided: Undecided[]; queue: { priority: number; n: number }[]; last: Report | null; progress: Progress | null; settings: { autoMove: boolean; nightly: number; members?: boolean; memberReaders?: number } };
 type Reach = { readers: string[]; citedSources: number; entries: { sourceId: string; title: string; space: string; pages: { slug: string; title: string }[]; blocked: string[]; unknown: string[]; rejudgeable: boolean }[] };
 
 const data = ref<Overview | null>(null);
@@ -37,6 +37,8 @@ const businessOptions = computed(() => state.spaces.filter((s) => s.kind !== "pe
 const spaceOptions = computed(() => state.spaces.filter((s) => s.kind !== "worktree").map((s) => ({ value: s.id, label: s.name, hint: s.id })));
 const queued = computed(() => (data.value?.queue ?? []).reduce((a, q) => a + q.n, 0));
 const BUDGETS = [0, 20, 60, 120, 300].map((n) => ({ value: String(n), label: n ? `每晚最多 ${n} 份` : "不交给 AI（只移工作文件和按规则归档）" }));
+/** 不在这几档里的（设置文件里写的）也列出来，不然看着像没设。 */
+const READERS = computed(() => [...new Set([1, 2, 3, 5, 10, data.value?.settings.memberReaders ?? 1])].sort((a, b) => a - b).map((n) => ({ value: String(n), label: n === 1 ? "不看有几个人打得开" : `至少 ${n} 人打得开` })));
 const MODE: Record<string, string> = { ai: "AI 判断", rule: "归档规则", binding: "会话绑定", follow: "跟着事项或规则" };
 const when = (at: string) => fmtTime(at);
 
@@ -136,6 +138,11 @@ async function rejudge() {
         <span class="muted small">关掉后 AI 的判断放进下面“等你定”。</span>
         <UiCheckbox :model-value="data.settings.members !== false" switch :disabled="!data.settings.autoMove" @change="(v: boolean) => saveSettings({ members: v })">成员读到的团队文档也归入团队空间</UiCheckbox>
         <span class="muted small">成员在团队空间是“编辑”时自动生效，成员可以在账号页关掉自己的。只移飞书文档；移过去后能读空间的人都能看，成员也可以在账号页选只给飞书里有权限的人看。</span>
+        <div class="readers">
+          <span class="small">成员的文档，这里有几个人打得开才归</span>
+          <UiSelect :model-value="String(data.settings.memberReaders ?? 1)" :options="READERS" :disabled="!data.settings.autoMove || data.settings.members === false" width="min(100%, 220px)" aria-label="至少几个人打得开" @update:model-value="(v: string) => saveSettings({ memberReaders: Number(v) })" />
+        </div>
+        <span class="muted small">人数按飞书权限数，只数用这个 omem 的人。不够的先留在他的个人空间，两周后再看一次。他自己设成“可以共享”的、全公司能看的不受影响。</span>
         <UiSelect :model-value="String(data.settings.nightly)" :options="BUDGETS" width="min(100%, 320px)" aria-label="每晚交给 AI 的份数" @update:model-value="(v: string) => saveSettings({ nightly: Number(v) })" />
         <p v-if="running && data.progress" class="small" role="status">正在检查：{{ data.progress.phase }}<template v-if="data.progress.total">（{{ data.progress.done }} / {{ data.progress.total }}）</template><template v-else-if="data.progress.done">（{{ data.progress.done }}）</template></p>
         <p class="muted small">排队 {{ queued }} 份<template v-if="data.last">；上次检查 {{ when(data.last.at) }}<template v-if="data.last.ms !== undefined">，用时 {{ Math.max(1, Math.round(data.last.ms / 1000)) }} 秒</template>：工作文件 {{ data.last.followed }}，按规则 {{ data.last.byRule }}，交给 AI {{ data.last.queued }}<template v-if="data.last.stopped">（到了时间上限，剩下的下次接着做）</template></template>。</p>
@@ -210,6 +217,7 @@ async function rejudge() {
 .homing h2 { margin: 0; }
 .homing h3 { margin: 12px 0 0; font-size: 14px; }
 .block { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: grid; gap: 8px; min-width: 0; }
+.readers { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .line { display: flex; gap: 12px; align-items: flex-start; padding: 10px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .line p { margin: 4px 0 0; }
 .grow { flex: 1; min-width: 0; }

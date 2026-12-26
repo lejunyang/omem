@@ -30,7 +30,11 @@ export const distillLimitsSchema = z.object({
     pagesPerBatch: z.number().int().min(1).max(50).default(10),
     /** 同时最多几批：一个空间一次一批；花同一个账号的，剩下的页面不够它写一轮了才开下一批。 */
     parallel: z.number().int().min(1).max(8).default(3),
-  }).default(() => ({ runsPerDay: 8, batch: 10, dataBatch: 25, pagesPerBatch: 10, parallel: 3 })),
+    /** 页面只写有人问过的，推测以后会用到的先等着（wiki/distill/held.ts）。 */
+    askedOnly: z.boolean().default(false),
+    /** 个人空间也自动写页面；关掉后经验、口径照记，有人开口要写的照写。 */
+    personal: z.boolean().default(true),
+  }).default(() => ({ runsPerDay: 8, batch: 10, dataBatch: 25, pagesPerBatch: 10, parallel: 3, askedOnly: false, personal: true })),
   /** 按核查角色的运行类型：distill-scout 核查口径线索，file-scout 核查以前写的工作文件。 */
   scouts: z.object({ "distill-scout": scoutLimits(20), "file-scout": scoutLimits(8) })
     .default(() => ({ "distill-scout": { batch: 20, perDay: 60, parallel: 3 }, "file-scout": { batch: 8, perDay: 60, parallel: 3 } })),
