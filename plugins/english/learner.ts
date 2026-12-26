@@ -85,7 +85,7 @@ export async function applyAttempt(store: PluginStore, a: Attempt) {
   const s = await store.get<SkillState>("skills", a.skill) ?? { rating: START_RATING, attempts: 0, lastAt: a.at };
   await store.put("skills", a.skill, { rating: nextRating(s.rating, a.level, a.score), attempts: s.attempts + 1, lastAt: a.at });
   // The question's own verdict (a dictation needs 0.9), falling back to the pass line.
-  for (const point of a.points) await applyPoint(store, point, a.correct ?? a.score >= PASS, a.score, a.errorTags, a.at, point === a.points[0] ? a.expression : undefined);
+  for (const point of new Set(a.points)) await applyPoint(store, point, a.correct ?? a.score >= PASS, a.score, a.errorTags, a.at, point === a.points[0] ? a.expression : undefined);
 }
 
 /** One sighting of a knowledge point: in a question, or in what the learner said in a speaking practice. */
@@ -122,26 +122,17 @@ export type SpeakingRecord = {
 export type SpeakingAssessment = { material?: Material; level: Level; scores: Record<string, number | null>; review: string; at: string };
 
 const DAY = 86400_000;
-const localDate = (at: string | number) => {
-  const d = new Date(at);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-};
 const rate = (xs: Attempt[]) => (xs.length ? Math.round((xs.filter((x) => x.correct).length / xs.length) * 100) / 100 : null);
 
-/** What the tutor plans from and the page draws: levels, trend, weak and due points, recent errors. */
-export async function snapshot(store: PluginStore, at = Date.now()) {
-  const attempts = (await store.list<Attempt>("attempts", { since: new Date(at - 30 * DAY).toISOString(), limit: 5000 })).map((r) => r.data).filter((a) => a.score !== null);
-  const week = new Date(at - 7 * DAY).toISOString();
+/** Picking questions or starting a conversation only needs levels and knowledge points. */
+export async function practiceProfile(store: PluginStore, at = Date.now()) {
   const skills = await seqMap(PROFILE_SKILLS, async (skill) => {
     const s = await store.get<SkillState>("skills", skill);
-    const mine = attempts.filter((a) => a.skill === skill);
     return {
       skill,
       rating: s?.rating ?? START_RATING,
       level: levelOf(s?.rating ?? START_RATING),
       attempts: s?.attempts ?? 0,
-      last7: rate(mine.filter((a) => a.at >= week)),
-      before: rate(mine.filter((a) => a.at < week)),
     };
   });
   const points = await store.list<PointState>("points", { limit: 5000 });
@@ -156,6 +147,18 @@ export async function snapshot(store: PluginStore, at = Date.now()) {
     .map((p) => ({ point: p.key, ...(p.data.expression ? { expression: p.data.expression } : {}), streak: p.data.streak, lastAt: p.data.lastAt }))
     .sort((a, b) => a.lastAt.localeCompare(b.lastAt))
     .slice(0, 15);
+  return { skills, weak, due };
+}
+
+/** What the tutor plans from and the page draws: levels, trend, weak and due points, recent errors. */
+export async function snapshot(store: PluginStore, at = Date.now(), timeZone?: string) {
+  const profile = await practiceProfile(store, at);
+  const attempts = (await store.list<Attempt>("attempts", { since: new Date(at - 30 * DAY).toISOString(), limit: 5000 })).map((r) => r.data).filter((a) => a.score !== null);
+  const week = new Date(at - 7 * DAY).toISOString();
+  const skills = profile.skills.map(s => {
+    const mine = attempts.filter(a => a.skill === s.skill);
+    return { ...s, last7: rate(mine.filter(a => a.at >= week)), before: rate(mine.filter(a => a.at < week)) };
+  });
   const errorCount = new Map<string, number>();
   for (const a of attempts) for (const t of a.errorTags) errorCount.set(t, (errorCount.get(t) ?? 0) + 1);
   const bank = new Map<string, number>();
@@ -168,9 +171,21 @@ export async function snapshot(store: PluginStore, at = Date.now()) {
     minutes7: Math.round(talks.filter((t) => t.endedAt >= week).reduce((n, t) => n + Math.max(0, Date.parse(t.endedAt) - Date.parse(t.startedAt)), 0) / 60_000),
     last: lastTalk ? { scene: lastTalk.scene, at: lastTalk.endedAt, level: lastTalk.assessment!.level, scores: lastTalk.assessment!.scores } : null,
   };
+  // Bucket each answer once. Step through calendar dates even on a 23- or 25-hour day.
+  const calendar = new Intl.DateTimeFormat("sv-SE", { timeZone });
+  const today = Date.parse(calendar.format(at));
+  const byDate = new Map<string, Attempt[]>();
+  for (const a of attempts) {
+    const ms = Date.parse(a.at);
+    if (!Number.isFinite(ms)) continue;
+    const date = calendar.format(ms);
+    const bucket = byDate.get(date) ?? [];
+    bucket.push(a);
+    byDate.set(date, bucket);
+  }
   const daily = Array.from({ length: 14 }, (_, i) => {
-    const date = localDate(at - (13 - i) * DAY);
-    const mine = attempts.filter((a) => localDate(a.at) === date);
+    const date = new Date(today - (13 - i) * DAY).toISOString().slice(0, 10);
+    const mine = byDate.get(date) ?? [];
     return { date, count: mine.length, accuracy: rate(mine) };
   });
   return {
@@ -178,8 +193,8 @@ export async function snapshot(store: PluginStore, at = Date.now()) {
     total: await store.count("attempts"),
     today: daily[daily.length - 1].count,
     skills,
-    weak,
-    due,
+    weak: profile.weak,
+    due: profile.due,
     errors: [...errorCount].map(([tag, count]) => ({ tag, count })).sort((a, b) => b.count - a.count).slice(0, 10),
     daily,
     speaking,
@@ -225,7 +240,7 @@ const TYPE_ORDER = ["choice", "cloze", "dictation", "translate"];
  * one question per point where possible. Null when the bank cannot
  * make a set (too few questions, or too few for the scene: then the tutor writes it).
  */
-export function pickFromBank(entries: { key: string; data: BankEntry }[], snap: Awaited<ReturnType<typeof snapshot>>, opts: { size: number; scene?: string }) {
+export function pickFromBank(entries: { key: string; data: BankEntry }[], snap: Awaited<ReturnType<typeof practiceProfile>>, opts: { size: number; scene?: string }) {
   if (entries.length < opts.size) return null;
   const scene = opts.scene?.trim() || "";
   if (scene && entries.filter((e) => e.data.scene === scene).length < Math.ceil(opts.size / 2)) return null;
