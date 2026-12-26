@@ -12,7 +12,7 @@ import { moveSource } from "./archive.ts";
 import { judgeReadiness } from "./doc-homing.ts";
 import { pinHere, settleAtHome, yielder } from "./homing.ts";
 import { kbHome } from "./kb-home.ts";
-import { homingPrefs, judgedForTeam, markFiled, memberHomingByAccess, memberOfSpace, type HomingPrefs } from "./member-homing.ts";
+import { fileForMember, homingPrefs, judgedForTeam, memberOfSpace, type HomingPrefs } from "./member-homing.ts";
 import { getSource } from "../store.ts";
 
 /**
@@ -28,7 +28,7 @@ import { getSource } from "../store.ts";
 /** `access`: who reads it there (the source's visibility). `review`: judged afterwards to be something that had better not be in the team space. */
 export type MemberDoc = { id: string; title: string; uri: string; space: string; spaceName: string; access: string; at: string; reason: string; pages: number; returnable: boolean; review?: Review["kind"] };
 type Review = { kind: "draft" | "personal"; at: string };
-type Filing = { member?: string; review?: Review };
+type Filing = { member?: string; review?: Review; mergedFrom?: string };
 
 /** `like` narrows the rows (it ignores case and reads `_` as any character); the parsed value decides. */
 const jsonPair = (key: string, value: string) => `%${JSON.stringify({ [key]: value }).slice(1, -1)}%`;
@@ -61,8 +61,8 @@ async function teamDocs(app: App, userId: string): Promise<Found[]> {
   for (const m of await filings(app, userId)) {
     if (out.has(m.source_id)) continue;
     const r = await inTeam(app, m.source_id);
-    const review = json<Filing>(m.detail, {}).review;
-    if (r) out.set(r.id, { ...found(r, m.at, m.reason, true), ...(review ? { review: review.kind, reviewedAt: review.at } : {}) });
+    const { review, mergedFrom } = json<Filing>(m.detail, {});
+    if (r) out.set(r.id, { ...found(r, m.at, m.reason, !mergedFrom), ...(review ? { review: review.kind, reviewedAt: review.at } : {}) });
   }
   const captured = await all<Row>(app.db,
     `select s.id, s.title, s.uri, s.space_id space, p.name space_name, s.visibility, s.meta, s.captured_at from sources s join spaces p on p.id = s.space_id
@@ -117,7 +117,7 @@ export async function memberDocs(app: App, userId: string, opts: { space?: strin
  * returned ones no longer open.
  */
 export async function returnMemberDocs(app: App, userId: string, ids: string[]) {
-  const theirs = userId === (await hostAccount(app)).userId ? new Set(await seqFilter(ids, async (id) => (await hostMoves(app, userId, { id, limit: 1, offset: 0 })).length)) : new Set((await filings(app, userId)).map((m) => m.source_id));
+  const theirs = userId === (await hostAccount(app)).userId ? new Set(await seqFilter(ids, async (id) => (await hostMoves(app, userId, { id, limit: 1, offset: 0 })).length)) : new Set((await filings(app, userId)).filter(m => !json<Filing>(m.detail, {}).mergedFrom).map((m) => m.source_id));
   if (ids.some((id) => !theirs.has(id))) throw new HttpError(403, "只能移回归过去的你自己的文档");
   const own = personalSpaceId(userId);
   const tick = yielder();
@@ -191,10 +191,9 @@ export async function decideWaitingDocs(app: App, userId: string, ids: string[],
     try {
       if (!file) await pinHere(app, id, "本人决定：就留在这里");
       else {
-        if (!await judgedForTeam(app, userId, await getSource(app, id)) || !await can(app, userId, "capture.route", d.target)) throw new HttpError(403, `现在不能归到「${d.targetName}」`);
-        const byAccess = await memberHomingByAccess(app, userId);
-        const filed = await fileSource(app, id, d.target, d.reason, "ai", undefined, d.hash, { member: userId, ...(byAccess ? { byAccess: true } : {}) }, true);
-        await markFiled(app, filed.id, userId, byAccess);
+        const s = await getSource(app, id);
+        if (!await judgedForTeam(app, userId, s) || !await can(app, userId, "capture.route", d.target)) throw new HttpError(403, `现在不能归到「${d.targetName}」`);
+        await fileForMember(app, userId, s, d.target, d.reason, true);
         await audit(app, userId, "source.team_file", `src:${id}`, { to: d.target });
       }
       results.push({ id, ok: true });

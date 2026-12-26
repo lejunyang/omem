@@ -666,6 +666,8 @@ connectors:
 
 3. **采集进哪个空间。** `captureSpace` 只能选采集者有 `capture.route` 的空间；“这个聊天已有材料所在的空间”只有在采集者能写它时才沿用，否则进采集者自己的个人空间。
 
+   成员个人空间里的飞书文档只[归到他能采集进去的团队空间](../loops/archive-routing.md#成员的文档归入团队空间-2026-11-29)（`capture.route`）。`archive.memberReaders` 默认 1。调高后，自动归位前先看这里有几个人能在飞书打开这篇文档。成员明确设成“可以共享”的、全公司可读的文档直接通过人数检查。
+
 4. **聊天。**
    - `lark_messages` 继续按 message_id 存一份内容。
    - 行号挪到新表 `lark_message_lines(message_id, source_id, line)`。同一条消息可以同时出现在小王个人空间和本人个人空间的两个聊天材料里，各有各的行号。
