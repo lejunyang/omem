@@ -32,7 +32,10 @@ export async function startMysql(tools: MysqlTools) {
   const client = ["--defaults-file=" + config];
   // 本人存过的登录路径会盖掉上面的配置，8.0 又没有 --no-login-paths：指到一个不存在的文件。
   const env = { ...process.env, MYSQL_TEST_LOGIN_FILE: join(dir, "no-login") };
-  const { children, stop } = ownServer(dir, { pid: "server.pid", starting: "starting.pid", exe: tools.mysqladmin, args: [...client, "shutdown"] }, env, rm);
+  // 停库命令发出去就回来。进程还在收尾时删掉数据目录，它在 Linux 上会一直退不出来。
+  let exited: Promise<unknown> | undefined;
+  const removeDir: typeof rm = async (path, how) => { await exited; await rm(path, how); };
+  const { children, stop } = ownServer(dir, { pid: "server.pid", starting: "starting.pid", exe: tools.mysqladmin, args: [...client, "shutdown"] }, env, removeDir);
   try {
     const windows = process.platform === "win32";
     const data = join(dir, "data");
@@ -49,7 +52,7 @@ export async function startMysql(tools: MysqlTools) {
       "--pid-file=" + join(dir, "server.pid"), "--bind-address=127.0.0.1", "--port=" + port, ...(windows ? ["--no-monitor"] : ["--socket=" + join(dir, "mysql.sock")])],
       { windowsHide: true, stdio: "ignore" });
     children.add(server);
-    const exited = once(server, "exit");
+    exited = once(server, "exit");
     writeFileSync(join(dir, "starting.pid"), String(server.pid));
     const deadline = Date.now() + 30000;
     while (true) {
@@ -66,8 +69,7 @@ export async function startMysql(tools: MysqlTools) {
       if (result.status !== 0) throw new Error(result.stderr);
       return { stdout: result.stdout.replaceAll("\r\n", "\n"), stderr: result.stderr };
     }
-    // 停库命令回来时进程还在收尾，等它真的退出。
-    return { dir, pid: server.pid!, mysql, stop: async () => { await stop(); await exited; } };
+    return { dir, pid: server.pid!, mysql, stop };
   } catch (error) { await stop(); throw error; }
 }
 
