@@ -28,7 +28,7 @@ import type { RunKind } from "./run-kinds.ts";
 import { type Run, type Row, toRun, getRun } from "../runs/read.ts";
 import { flushRunText, addRunEvent, forgetRunSequence } from "../runs/events.ts";
 import { keyWaitReason } from "../runs/key-wait.ts";
-import { PAGE_KINDS, pageWriters, payerSql } from "../runs/pages.ts";
+import { waitingPages, writesPage } from "../runs/pages.ts";
 import { withDefaultChannels } from "../../channels/points.ts";
 import { withOutputs } from "../answer/check/running.ts";
 import { settleCarried } from "../../base/diagnostics/injection-uses.ts";
@@ -405,10 +405,9 @@ export async function queueReason(app: App, r: Run): Promise<string | null> {
     const mine = (await one<{ n: number }>(app.db, "select count(*) n from runs where status = 'running' and kind = 'code' and user_id = ?", user))!.n;
     if (mine >= each) return `等${await userName(app, user)}自己的编码空位：成员每人同时最多 ${each} 件，正在进行 ${mine} 件`;
   }
-  if (PAGE_KINDS.has(row.kind)) {
-    const { payer } = (await one<{ payer: string }>(app.db, `select ${payerSql("q")} payer from runs q where q.id = ?`, row.id))!;
-    const w = (await pageWriters(app)).get(payer);
-    if (w && w.writing >= w.each) return `等前面的页面写完：一个账号同时最多写 ${w.each} 页，正在写 ${w.writing} 页`;
+  if (writesPage(row.kind)) {
+    const w = (await waitingPages(app)).get(row.id);
+    if (w) return `等前面的页面写完：一个账号同时最多写 ${w.each} 页，正在写 ${w.writing} 页`;
   }
   const limit = limitOf(app, cls);
   const same = classSql(cls);
@@ -449,9 +448,9 @@ async function nextRunnable(app: App): Promise<Row | undefined> {
   const backup = backupOnly(app);
   const open = ((backup ? ["interactive", "background"] : ["interactive", "background", "bulk", "check"]) as Cls[]).filter((c) => active[c] < limitOf(app, c));
   if (!open.length) return;
-  const candidates = await all<Row & { payer: string }>(
+  const candidates = await all<Row>(
     app.db,
-    `select q.*, ${payerSql("q")} payer from runs q where q.status = 'queued' and json_extract(q.input,'$.boardDevice.mode') is not 'remote' and (q.not_before is null or q.not_before <= ?)
+    `select * from runs q where q.status = 'queued' and json_extract(q.input,'$.boardDevice.mode') is not 'remote' and (q.not_before is null or q.not_before <= ?)
        and (q.kind != 'wake' or json_extract(q.input, '$.onRunEnd.runId') is null
          or json_extract(q.input, '$.onRunEnd.expiresAt') <= ?
          or exists (select 1 from runs target where target.id = json_extract(q.input, '$.onRunEnd.runId') and target.status in ('done','failed','cancelled')))
@@ -467,11 +466,10 @@ async function nextRunnable(app: App): Promise<Row | undefined> {
     JSON.stringify([...activeBy].filter(([, n]) => n >= app.config.interactiveConcurrency).map(([user]) => user)),
     app.config.agents.capacity.codePerMember,
   );
-  const writers = candidates.some(c => PAGE_KINDS.has(c.kind)) ? await pageWriters(app) : undefined;
+  const waiting = candidates.some(c => writesPage(c.kind)) ? await waitingPages(app) : undefined;
   const seenLanes = new Set<string>();
   for (const c of candidates) {
-    const w = PAGE_KINDS.has(c.kind) && writers?.get(c.payer);
-    if (w && w.writing >= w.each) continue;
+    if (waiting?.has(c.id)) continue;
     // Strict order inside a lane: only its oldest queued run may start.
     if (c.lane) {
       if (seenLanes.has(c.lane)) continue;
