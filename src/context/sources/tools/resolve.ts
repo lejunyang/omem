@@ -41,18 +41,27 @@ export async function renderMemorySource(ctx: ToolContext, id: string): Promise<
     id,
   );
   if (!r) throw new HttpError(404, `记忆不存在：${id}`);
-  const refs = await visibleRefs(ctx, r.source_refs ? JSON.parse(r.source_refs) as string[] : []);
-  return citeText(ctx.app, `mem:${r.id}`, `记忆 ${r.id} · ${r.space_id}:${r.kind}${r.subject ? ` · ${r.subject}` : ""} · ${r.status} · ${r.created_at.slice(0, 10)}\n来源：${refs.join("、") || "（无）"}\n引用格式：[文字](mem:${r.id})\n\n${await visibleRefText(ctx, r.content)}`);
+  const refs = r.source_refs ? JSON.parse(r.source_refs) as string[] : [];
+  const visible = await visibleRefBatch(ctx, [r.content], refs);
+  return citeText(ctx.app, `mem:${r.id}`, `记忆 ${r.id} · ${r.space_id}:${r.kind}${r.subject ? ` · ${r.subject}` : ""} · ${r.status} · ${r.created_at.slice(0, 10)}\n来源：${visible.refs(refs).join("、") || "（无）"}\n引用格式：[文字](mem:${r.id})\n\n${visible.text(r.content)}`);
+}
+
+/** Check each reference once across the prose and source lists of this response. Never reuse across calls. */
+export async function visibleRefBatch(ctx: ToolContext, texts: string[], refs: string[]) {
+  if (readersFor(ctx).length === 1) return { text: (input: string) => input, refs: (input: string[]) => input };
+  const pattern = /\[[^\]\n]*\]\(((?:src|mem|msg):[\w-]+(?:#L\d+(?:-L?\d+)?)?)\)|(?<![\w/:.#-])((?:src|mem|msg):[\w-]{6,}(?:#L\d+(?:-L?\d+)?)?)/g;
+  const unique = new Set(refs);
+  for (const text of texts) for (const m of text.matchAll(pattern)) unique.add(m[1] ?? m[2]);
+  const visible = new Set(await visibleRefs(ctx, [...unique]));
+  return {
+    text: (input: string) => input.replace(pattern, (link, target, bare) => visible.has(target ?? bare) ? link : "（引用不可见）"),
+    refs: (input: string[]) => input.filter(ref => visible.has(ref)),
+  };
 }
 
 /** Keep the prose of a shared record without advertising links the readers cannot follow. */
 export async function visibleRefText(ctx: ToolContext, text: string): Promise<string> {
-  if (readersFor(ctx).length === 1) return text;
-  const pattern = /\[[^\]\n]*\]\(((?:src|mem|msg):[\w-]+(?:#L\d+(?:-L?\d+)?)?)\)|(?<![\w/:.#-])((?:src|mem|msg):[\w-]{6,}(?:#L\d+(?:-L?\d+)?)?)/g;
-  const refs = [...new Set(Array.from(text.matchAll(pattern), m => m[1] ?? m[2]))];
-  if (!refs.length) return text;
-  const visible = new Set(await visibleRefs(ctx, refs));
-  return text.replace(pattern, (link, target, bare) => visible.has(target ?? bare) ? link : "（引用不可见）");
+  return (await visibleRefBatch(ctx, [text], [])).text(text);
 }
 
 /** A visible memory or annotation can point to other material the two readers do not share. */

@@ -1,9 +1,10 @@
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { callTool, type ToolContext } from "../../../../src/agents/tools.ts";
 import { remember } from "../../../../src/context/memory/store.ts";
 import { closeReadProcess } from "../../../../src/context/search/read-process.ts";
 import { resolveCodeRefs } from "../../../../src/context/sources/code/callgraph.ts";
 import { recordFinding, reviseFinding } from "../../../../src/context/sources/findings.ts";
+import * as duplicates from "../../../../src/context/sources/links/duplicates.ts";
 import { writeProfileFact } from "../../../../src/context/sources/profiles.ts";
 import { insertEntry, markRevoked } from "../../../../src/context/sources/shared/entries.ts";
 import { deleteSource, purgeSource, upsertSource } from "../../../../src/context/sources/store.ts";
@@ -222,10 +223,19 @@ it("记忆能读，也要从来源和正文中去掉双方不能打开的引用"
   await act(false);
   expect((await read(`mem:${memory.id}`)).text).toContain(hidden.id);
   await act(true);
-  const result = await read(`mem:${memory.id}`);
-  expect(result.text).toContain("先填申请");
-  expect(result.text).toContain(`[流程](${refs[1]})。字段 src:x 保持原样。`);
-  expect(result.text).not.toContain(hidden.id);
+  const lookups = vi.spyOn(duplicates, "canonicalSourceId");
+  try {
+    const result = await read(`mem:${memory.id}`);
+    expect(result.text).toContain("先填申请");
+    expect(result.text).toContain(`[流程](${refs[1]})。字段 src:x 保持原样。`);
+    expect(result.text).not.toContain(hidden.id);
+    // 同一引用既在正文里又在来源中，每次调用只核对一次。下一次调用重新核权。
+    for (const id of [open.id, hidden.id]) expect(lookups.mock.calls.filter(([, source]) => source === id)).toHaveLength(1);
+    await setVisibility(app, hidden.id, "restricted", ["reader"]);
+    expect((await read(`mem:${memory.id}`)).text).toContain(`[草案](${refs[0]})`);
+  } finally {
+    lookups.mockRestore();
+  }
 });
 
 it("为成员查代码符号时，定义、调用方、导入方和被调用文件均受材料权限限制", async () => {
