@@ -16,7 +16,8 @@ import { textIndex } from "../../search/text-index.ts";
 import { forgetPageVectors } from "../../search/vectors/page-vectors.ts";
 import { pageOrigin } from "../origin.ts";
 import { isWikiKnowledgePage } from "./kind.ts";
-import { isHiddenPrivate, privateFilter, writtenPrivate } from "../../../kernel/identity/visibility/private.ts";
+import { isHiddenPrivate, privateFilter, seesPrivateIn, writtenPrivate } from "../../../kernel/identity/visibility/private.ts";
+import { can } from "../../../kernel/identity/permissions.ts";
 
 export type PageMeta = {
   title: string;
@@ -84,6 +85,18 @@ export function checkSlug(slug: string) {
 
 export const wikiDir = (app: App, spaceId: string) => join(spaceDir(app, spaceId), "wiki");
 export const pageFile = (app: App, spaceId: string, slug: string) => join(wikiDir(app, spaceId), `${slug}.md`);
+export const shelvedFile = (app: App, spaceId: string, slug: string) => join(spaceDir(app, spaceId), "shelved", `${slug}.md`);
+
+export type Stamp = { at: string; by: string; why: string };
+
+export async function readShelved(app: App, user: string, space: string, slug: string) {
+  const file = shelvedFile(app, space, slug);
+  if (!existsSync(file)) return null;
+  const raw = readFileSync(file, "utf8");
+  const { meta: { shelved: at, shelvedBy: by, shelvedWhy: why, ...meta }, body } = parsePage(raw);
+  if (meta.visibility === "private" && !await seesPrivateIn(app, user, space)) return null;
+  return { raw, meta, body, shelved: { at, by, why } as Stamp };
+}
 
 export function parsePage(raw: string): { meta: PageMeta; body: string } {
   const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(raw);
@@ -335,6 +348,16 @@ export function pageExists(app: App, spaceId: string, slug: string) {
   return existsSync(pageFile(app, spaceId, slug));
 }
 
+export async function pageBacklinks(app: App, ids: string[], viewer?: string) {
+  const own = viewer ? await privateFilter(app, viewer, "p") : { sql: "1=1", params: [] };
+  return all<{ to_id: string; id: string; title: string; space_id: string; slug: string }>(
+    app.db,
+    `select l.to_id, p.id, p.title, p.space_id, p.slug from page_links l join pages p on p.id = l.from_id
+     where l.to_id in (${ids.map(() => "?").join(",")}) and ${own.sql} order by p.title`,
+    ...ids, ...own.params,
+  );
+}
+
 /**
  * What a page links to and stands on. `history` (the page's versions) is a synchronous `git log` on the
  * library, a second or so on a large one: only the page view asks for it, not the tools that read and
@@ -344,12 +367,7 @@ export function pageExists(app: App, spaceId: string, slug: string) {
 export async function pageContext(app: App, spaceId: string, slugInput: string, opts: { history?: boolean; viewer?: string; scope?: string[] | null } = {}) {
   const slug = await resolveSlug(app, spaceId, slugInput) ?? slugInput;
   const id = `${spaceId}/${slug}`;
-  const own = opts.viewer ? await privateFilter(app, opts.viewer, "p") : { sql: "1=1", params: [] };
-  const backlinks = await all<{ id: string; title: string; space_id: string; slug: string }>(
-    app.db,
-    `select p.id, p.title, p.space_id, p.slug from page_links l join pages p on p.id = l.from_id where l.to_id = ? and ${own.sql} order by p.title`,
-    id, ...own.params,
-  );
+  const backlinks = await pageBacklinks(app, [id], opts.viewer);
   const cites = await all<{ source_id: string; entry_id: string | null; uri: string; title: string; kind: string; line_start: number | null; line_end: number | null; hash: string; cur: string; deleted_at: string | null; stale: number }>(
     app.db,
     `select c.source_id, c.entry_id, s.uri, s.title, s.kind, c.line_start, c.line_end, c.hash, s.hash cur, s.deleted_at, case when ${citeStale(true)} then 1 else 0 end stale
@@ -371,7 +389,13 @@ export async function pageContext(app: App, spaceId: string, slugInput: string, 
     else sources.set(key, { sourceId: c.source_id, uri: c.uri, title: c.title, lineStart: c.line_start, lineEnd: c.line_end, stale, ...(grew ? { grew } : {}), deleted: !!c.deleted_at });
   }
   const hidden = opts.history ? await versionsHiddenUntil(app, id) : 0;
-  const missing = (await all<{ to_id: string }>(app.db, "select l.to_id from page_links l left join pages p on p.id=l.to_id where l.from_id=? and p.id is null", id)).map((r) => r.to_id);
+  const missing: string[] = [];
+  for (const { to_id: to } of await all<{ to_id: string }>(app.db, "select l.to_id from page_links l left join pages p on p.id=l.to_id where l.from_id=? and p.id is null", id)) {
+    const slash = to.indexOf("/"), space = to.slice(0, slash), path = to.slice(slash + 1);
+    if (!validSlug(to) || !existsSync(shelvedFile(app, space, path)) || opts.viewer && (
+      opts.scope && !opts.scope.includes(space) || !await can(app, opts.viewer, "wiki.view", space) || !await readShelved(app, opts.viewer, space, path)
+    )) missing.push(to);
+  }
   return {
     backlinks: backlinks.map((b) => ({ spaceId: b.space_id, slug: b.slug, title: b.title })),
     sources: [...sources.values()],
