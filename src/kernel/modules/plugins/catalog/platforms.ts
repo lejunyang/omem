@@ -120,6 +120,7 @@ export const removeWatch = async (app: App, userId: string, id: string) => (awai
 
 /** At most this many things read for one watch in one pass; the rest next time (the cursor waits). */
 const PER_PASS = 50;
+class WatchChanged extends Error {}
 type SyncReport = { watches: number; saved: number; failed: number };
 let syncing: Promise<SyncReport> | null = null;
 
@@ -139,11 +140,13 @@ export function syncWatches(app: App, opts: { id?: string; force?: boolean } = {
       if (!opts.force && !opts.id && r.last_run_at && Date.now() - Date.parse(r.last_run_at) < every) continue;
       report.watches++;
       try {
-        report.saved += await syncOne(app, r);
-        await run(app.db, "update platform_watches set last_run_at = ?, last_error = null where id = ?", now(), r.id);
+        const { saved, cursor } = await syncOne(app, r);
+        report.saved += saved;
+        await run(app.db, "update platform_watches set cursor = ?, last_run_at = ?, last_error = null where id = ? and space_id = ?", cursor, now(), r.id, r.space_id);
       } catch (e) {
-        report.failed++;
-        await run(app.db, "update platform_watches set last_run_at = ?, last_error = ? where id = ?", now(), String((e as Error).message).slice(0, 500), r.id);
+        if (e instanceof WatchChanged) continue;
+        const result = await run(app.db, "update platform_watches set last_run_at = ?, last_error = ? where id = ? and space_id = ?", now(), String((e as Error).message).slice(0, 500), r.id, r.space_id);
+        if (result.changes) report.failed++;
       }
     }
     return report;
@@ -185,7 +188,13 @@ function nextBatch(changes: Changes, from: string | null, partial: PartialGroup 
 }
 
 async function syncOne(app: App, w: Row) {
+  // 等平台返回期间，用户可能取消订阅或改了目标空间。旧请求不能再收、删材料或写进度。
+  const checkWatch = async () => {
+    if (!await one(app.db, "select 1 from platform_watches where id = ? and space_id = ?", w.id, w.space_id))
+      throw new WatchChanged();
+  };
   const checkSpace = async () => {
+    await checkWatch();
     if (!await canWrite(app, w.user_id, w.space_id)) throw new HttpError(403, `无权写空间 ${w.space_id}`);
   };
   await checkSpace();
@@ -196,6 +205,7 @@ async function syncOne(app: App, w: Row) {
     const r = readerOf(w.provider, kind);
     if (!r.read) return 0;
     const doc = await r.read(c, id);
+    await checkWatch();
     if (!doc?.text.trim()) return 0;
     const saved = await savePlatformDoc(app, { userId: w.user_id, spaceId: w.space_id, provider: w.provider, kind, id: doc.id ?? id, doc }).catch((e) => { if (e instanceof LeftOut) return null; throw e; });
     return saved?.changed ? 1 : 0;
@@ -218,18 +228,19 @@ async function syncOne(app: App, w: Row) {
     const r = readerOf(w.provider, kind);
     if (!r.changes) return read(kind, id);
     const inner = await r.changes(c, id, null);
+    await checkWatch();
     let n = 0;
     for (const it of inner.items) n += await read(it.kind, it.id);
     return n + await bury(inner.gone);
   };
-  if (!reader.changes) return read(w.kind, w.target);
+  if (!reader.changes) return { saved: await read(w.kind, w.target), cursor: w.cursor };
   const partial = partialGroup(w.cursor);
   const from = partial ? partial.from : w.cursor;
   const changes = await reader.changes(c, w.target, from);
+  await checkWatch();
   const { batch, cursor } = nextBatch(changes, from, partial);
   let saved = 0;
   for (const it of batch) saved += await keep(it.kind, it.id);
   saved += await bury(changes.gone);
-  await run(app.db, "update platform_watches set cursor = ? where id = ?", cursor, w.id);
-  return saved;
+  return { saved, cursor };
 }

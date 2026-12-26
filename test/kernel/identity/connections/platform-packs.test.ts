@@ -9,7 +9,7 @@ import { storeConnection } from "../../../../src/kernel/identity/vault.ts";
 import { all, one } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../../src/core/users.ts";
-import { addWatch, listWatches, syncWatches } from "../../../../src/kernel/modules/plugins/catalog/platforms.ts";
+import { addWatch, listWatches, readerOf, removeWatch, syncWatches } from "../../../../src/kernel/modules/plugins/catalog/platforms.ts";
 import { configureTarget, providerState, syncTarget } from "../../../../src/context/items/providers.ts";
 import { loadPlugins } from "../../../../src/kernel/modules/plugins/registry.ts";
 import { mailBody } from "../../../../plugins/google/server.ts";
@@ -193,6 +193,61 @@ describe("platform packs", async () => {
     await sync();
     await sync();
     expect(seen.sort()).toEqual(docs.map(doc => doc.id).sort());
+  });
+
+  it("平台返回期间订阅换空间或取消，旧请求不能再处理内容或写回进度", async () => {
+    await connect("connect-google-drive");
+    const watch = { provider: "connect-google-drive", kind: "folder", target: "archive", spaceId: "personal-ann" };
+    const { id } = await addWatch(app, "ann", watch);
+    await createSpace(app, { id: "other", name: "其他项目", kind: "project" });
+    await addMember(app, "other", "ann", "editor");
+    const reader = readerOf(watch.provider, watch.kind), changes = reader.changes!;
+    try {
+      for (const move of ["other", watch.spaceId, null]) {
+        let release!: () => void;
+        const waiting = new Promise<void>(started => {
+          reader.changes = async () => {
+            await new Promise<void>(resume => { release = resume; started(); });
+            if (move === watch.spaceId) throw new Error("旧空间的同步失败");
+            return { items: [{ kind: "file", id: "late" }], cursor: "old" };
+          };
+        });
+        calls.length = 0;
+        routes = [[/drive\/v3\/files\/late/, () => ({ id: "late", mimeType: "image/png" })]];
+        const sync = syncWatches(app, { id });
+        await waiting;
+        try {
+          if (move) await addWatch(app, "ann", { ...watch, spaceId: move });
+          else await removeWatch(app, "ann", id);
+        } finally { release(); }
+        expect(await sync).toMatchObject({ saved: 0, failed: 0 });
+        expect(calls).toHaveLength(0);
+        if (move) expect(await one(app.db, "select cursor, last_run_at, last_error from platform_watches where id = ?", id))
+          .toEqual({ cursor: null, last_run_at: null, last_error: null });
+      }
+    } finally { reader.changes = changes; }
+  });
+
+  it("云盘文件读取过程中取消订阅，迟到的正文不入库", async () => {
+    const provider = "connect-google-drive";
+    await connect(provider);
+    const { id } = await addWatch(app, "ann", { provider, kind: "file", target: "late", spaceId: "personal-ann" });
+    const file = readerOf(provider, "file"), read = file.read;
+    let release!: () => void;
+    const waiting = new Promise<void>(started => {
+      file.read = async () => {
+        await new Promise<void>(resume => { release = resume; started(); });
+        return { title: "记录", text: "取消后的材料" };
+      };
+    });
+    try {
+      const sync = syncWatches(app, { id });
+      await waiting;
+      try { await removeWatch(app, "ann", id); }
+      finally { release(); }
+      expect(await sync).toMatchObject({ saved: 0, failed: 0 });
+      expect(await all(app.db, "select id from sources where uri = ?", "google-drive:file/late")).toHaveLength(0);
+    } finally { file.read = read; }
   });
 
   it("turns mail bodies and HTML into Markdown", () => {
