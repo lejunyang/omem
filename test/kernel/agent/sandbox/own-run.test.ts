@@ -305,6 +305,47 @@ it.skipIf(process.platform !== "linux")("reports exactly the writable plan used 
 });
 
 const support = sandboxSupport();
+it.skipIf(process.platform !== "linux")("本人的额外可写目录只供本人普通运行，成员工作区和单独授权仍可写回", async () => {
+  const home = realpathSync(mkdtempSync(join("/var/tmp", "sandbox-extra-")));
+  vi.stubEnv("HOME", home);
+  if (!support.ok) setSandboxSupportForTests({ ok: true, bwrap: "/bin/echo" });
+  const app = await testApp(join(home, ".omem"));
+  try {
+    const { userId } = await hostAccount(app);
+    const member = await createUser(app, { id: "reader", name: "小林" });
+    const spaceId = "personal-reader";
+    const runId = (await createRun(app, { userId: member.id, spaceId, kind: "ask", title: "查资料" })).id;
+    const [work, extra, user, space, all] = ["work", "extra", "user", "space", "all"].map(dir => join(home, dir));
+    for (const path of [work, extra, user, space, all]) mkdirSync(path);
+    await addGrant(app, userId, { path: user, access: "rw", home, scopeKind: "user", scopeId: member.id });
+    await addGrant(app, userId, { path: space, access: "rw", home, scopeKind: "space", scopeId: spaceId });
+    await addGrant(app, userId, { path: all, access: "rw", home, scopeKind: "all" });
+    app.config.agents.ownSandbox = { mode: "require", hidden: [], writable: [extra] };
+    const profile = agentProfileSchema.parse({ id: "fixture", command: "/bin/sh", transport: "acp" });
+    const borrower = (await ownRun(app, profile, work, false, runId, { spaceId })).box!;
+    const restricted = (await ownRun(app, profile, work, true, null, { userId, restricted: true })).box!;
+    const regular = (await ownRun(app, profile, work, false, null, { userId })).box!;
+    if (support.ok) {
+      // A HOME layer can accept the write without changing the host file. Check the host after exit.
+      for (const [name, box] of [["member", borrower], ["restricted", restricted], ["regular", regular]] as const) {
+        const child = launch(profile.command, ["-ec", 'for dir in extra work user space all; do (echo test > "$HOME/$dir/$1") 2>/dev/null || :; done', "sh", name],
+          { cwd: work, ownSandbox: box });
+        expect((await once(child, "close"))[0]).toBe(0);
+      }
+      const writes = (path: string) => ["member", "restricted", "regular"].filter(name => existsSync(join(path, name)));
+      expect(writes(extra)).toEqual(["regular"]);
+      expect(writes(work)).toEqual(["member", "regular"]);
+      expect(writes(user)).toEqual(["member"]);
+      expect(writes(space)).toEqual(["member"]);
+      expect(writes(all)).toEqual(["member", "regular"]);
+    }
+    expect(regular.plan.rw).toContain(extra);
+    expect(borrower.plan.rw).toEqual(expect.arrayContaining([work, user, space, all]));
+    for (const box of [borrower, restricted]) expect(box.plan.rw).not.toContain(extra);
+    expect(restricted.grants).toEqual([]);
+  } finally { app.db.close(); rmSync(home, { recursive: true, force: true }); }
+});
+
 it.skipIf(process.platform !== "linux")("代跑只挂声明的登录，保留同名后端共用的目录和文件，不带本人额外授权", async () => {
   const home = realpathSync(mkdtempSync(join("/var/tmp", "loan-home-")));
   vi.stubEnv("HOME", home);
