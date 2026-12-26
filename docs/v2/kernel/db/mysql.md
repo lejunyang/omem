@@ -27,19 +27,81 @@
 - **库里只有一个 schema**，兼容函数不另放一个库，名字统一以 `omem_` 开头。
 - **类型**按 `integer` → `bigint`、`real` → `double`、`blob` → `longblob` 转换。`text` 见“键”，不参与索引的一律 `longtext`。
 - **JSON 列存 `longtext`**。`json` 类型会改成员顺序和空白，读回来和写进去的不一样。存文本和 SQLite 一致，JSON 函数照样能用。
-- **键**
-  - 有界文本主键用 `varchar(191)`。联合索引先扣除数字列的字节数，文本前缀在 3,072 字节内平分，最长 191 个字符。
-  - 参与普通索引的文本列仍是 `longtext`，索引取前缀 `(列(191))`。
-  - 参与唯一约束的文本列，列名在“有界”清单里的（id、状态、日期这类）用 `varchar(191)`。内容长度没有上限的（`uri`、`title`、`path` 这类）用函数索引 `((unhex(sha2(列, 256))))`，另加一个前缀索引给查询用。
-  - `source_locations.uri` 和 `metric_points.dims` 是主键的一部分，已有值超过 191 字符。InnoDB 主键只能用列，这类逻辑主键改用摘要唯一索引。长文本沿用原列的非空约束，`search_seen.ref` 允许空值。
-  - `runs_insights` 有 25 项。InnoDB 每个索引最多 16 项，保留前 16 项，查询其余列时回表读取。
-  - `varchar` 装不下时在严格模式下会报错，不会悄悄截断。
 - **rowid** 和 PostgreSQL 一样，用到隐含行号的表补一列 `rowid bigint not null auto_increment unique`。
 - **外键**照搬，子表列和父表列的类型、长度、排序规则必须一致。
 - **默认值**在 `longtext` 上写成表达式 `default ('{}')`。
 - **`strftime` 之类的默认值**换成等价的表达式默认值，格式和 SQLite 逐字节一致（毫秒三位，末尾 `Z`）。
 
 生成器从迁移完的 SQLite 空库读元数据，产出 `schema/mysql/`，不手写表清单。生成物提交进仓库，测试按字节核对有没有过期。
+
+### 键
+
+普通索引、唯一键、主键和外键中的文本列用 `varchar`，继承表的 `utf8mb4_0900_bin` 排序规则，索引取整列。子表的外键列跟父表列同宽。生成器按每字符 4 字节加长度标记核算每张表的 `varchar` 声明，合计超过 65,535 字节就报错。
+
+| 字符上限 | 列数 | 选取依据 |
+| --- | ---: | --- |
+| 40 | 145 | 时间和日期，列名匹配 `(_at\|^at\|_day\|^day\|^date\|_until\|valid_to\|valid_from\|not_before)$` |
+| 64 | 70 | 代码限定的状态、种类、权限范围和写入来源等，清单见下表 |
+| 191 | 678 | 其余标识和业务键，包括 `id`、`channel`、`target`、`ref`、`key`、`slug`、`holder` 等 |
+
+表中列数按 276 张业务表统计。辅助表 `omem_mock_revision_keys` 的外键 `set_id` 另占一列 `varchar(191)`。
+
+`columns.json` 的 `maxLengths` 按列名给出字符上限。普通表的每一列都有一项，`null` 表示该列没有 `varchar` 长度限制。严格模式下写入超长值会报 1406。
+
+| 64 字符的列 | 写入依据 |
+| --- | --- |
+| `status`、`state`、`visibility`、`outcome`、`area` | 流程状态、可见范围、模型调用结果和故障分类。登录的 `auth_states.state` 用 24 个随机字节编码 |
+| `scope_kind`、`target_kind`、`target_type`、`source_kind` | 权限范围、采集和复盘目标、问法向量目标、持续跟进来源 |
+| 以下表的 `kind` 字段 | `distill_leads`、`distill_nominations`、`erasure_items`、`item_materials`、`learned_command_troubles`、`owner_choices`、`peer_grants`、`run_scope`、`runs`、`situation_marks`、`sources` 都有固定取值或登记清单 |
+| `decision_plan_layers.scope`、`item_changes.type`、`material_decisions.result`、`uidesign_findings.level`、`card_interactions.purpose` | 决策范围、事项变化类型、采集结果、问题级别、卡片用途 |
+| `model_sends.site`、`model_sends.lane`、`injection_renders.slot`、`outlet_deliveries.op` | 模型调用入口和优先级、注入位置、通知操作 |
+| `peer_aliases.entity`、`stored_file_backfill.origin`、`stored_file_refs.origin` | 同步实体种类和附件来源表名 |
+
+同名列里，`runs.lane` 存会话标识，`agent_hosts.slot` 存宿主槽位标识，`plugin_deliveries.entity` 拼接种类和 ID。通知出口 `outlet_deliveries.outlet` 由插件名和出口名组成。它们都用 191 字符。
+
+**长文本例外**按下表保留 `longtext`。普通索引取前 191 个字符。唯一键用 `cast(unhex(sha2(列,256)) as binary(32))` 比较全文，另建普通索引供查询。
+
+| 列 | 保留长文本的理由 |
+| --- | --- |
+| `title`、`name`、`qname`、`to_name`、`from_qname`、`to_qname` | 标题、名称和代码符号由外部内容决定，限定名还包含作用域 |
+| `dims`、`ai`、`roles`、`args`、`external_item_links.subjects`、`kv.value` | 维度、模型配置、角色、脚本参数、外部身份集合或任意配置值 |
+| `uri`、`url`、`url_key`、`lark_doc_subscriptions.link`、`origin_key`、`source_key`、`resource` | 原始或规范化地址、来源组合键和凭据资源名 |
+| `path`、`git_commit_cursors.branch`、`pulled_repositories.checkout` | 路径、分支名和检出目录由用户或仓库决定 |
+| `mock_set_sites.host_pattern`、`mock_set_sites.path_prefix`、`uidesign_pairs.page`、`uidesign_pairs.root` | 站点匹配模式、路径、页面地址和 CSS 选择器 |
+| `ask_vectors.ask`、`search_uses.text`、`learned_command_troubles.pattern` | 自由问法、最长 500 字的检索文本和最长 400 字的错误模式 |
+| `operation_facts.op`、`outlet_deliveries.ref` | 命令操作键可达 300 字符，通知回执可达 500 字符 |
+| `audit_events.target`、`remote_recordings.target`、`uidesign_checks.target` | 浏览器审计带网址路径，录制保存起始地址，界面检查还会拼入场景名 |
+| `pair_notes.ref`、`capture_settings.target`、`owner_choices.target` | 提醒引用带空间和页面路径，采集设置和选择记录接受 200 字符的目标 |
+| `platform_watches.target`、`item_provider_targets.target`、`external_item_links.external_key` | 平台订阅、事项来源和外部单号都接受 500 字符 |
+| `flow_objects.key`、`plugin_hook_deliveries.key` | 流程对象的键可达 4,000 字符，回调幂等键可达 256 字节 |
+| `plugin_records.key`、`plugin_records.id` | 插件记录的键可达 200 字符，记录 ID 还会拼入插件、用户和集合 |
+
+基线声明的 483 个普通索引中，62 个在上述 54 个长文本列上取前缀。`runs.ai` 和 `runs.roles` 存长文本，位于 `runs_insights` 裁掉的尾部。
+
+| 前缀索引 | 索引名 |
+| --- | --- |
+| SQLite 显式命名 | `audit_events_action_target`、`browser_watches_url`、`cached_chat_files`、`code_refs_from`、`code_refs_target` |
+| SQLite 显式命名 | `code_refs_to`、`credential_access_resource`、`credential_application`、`item_changes_source_prefix`、`lark_doc_subscriptions_link` |
+| SQLite 显式命名 | `lark_people_name`、`metric_points_series_at`、`mock_sites_host`、`outlet_ask_ref_prefix`、`plugin_hook_key` |
+| SQLite 显式命名 | `plugin_hook_recent`、`plugin_records_key_prefix`、`remote_recordings_target`、`rules_full_access`、`sandbox_grants_path` |
+| SQLite 显式命名 | `script_checks_series`、`sources_definitions`、`sources_doc_lookup`、`sources_origin`、`sources_page_url` |
+| SQLite 显式命名 | `sources_uri`、`sources_uri_browser`、`stored_files_by_name`、`stored_files_by_target`、`symbols_any_name` |
+| SQLite 显式命名 | `symbols_name`、`symbols_qname`、`uidesign_briefs_conversation`、`uidesign_checks_target`、`uidesign_pairs_key_prefix` |
+| SQLite 自动命名 | `sqlite_autoindex_ask_vectors_1_prefix`、`sqlite_autoindex_capture_settings_1_prefix`、`sqlite_autoindex_credential_access_1_prefix` |
+| SQLite 自动命名 | `sqlite_autoindex_external_item_links_2_prefix`、`sqlite_autoindex_flow_objects_2_prefix`、`sqlite_autoindex_git_commit_cursors_1_prefix` |
+| SQLite 自动命名 | `sqlite_autoindex_holiday_days_1_prefix`、`sqlite_autoindex_holiday_fetches_1_prefix`、`sqlite_autoindex_item_provider_targets_2_prefix` |
+| SQLite 自动命名 | `sqlite_autoindex_lark_kb_failures_1_prefix`、`sqlite_autoindex_learned_command_troubles_2_prefix`、`sqlite_autoindex_memory_folders_1_prefix` |
+| SQLite 自动命名 | `sqlite_autoindex_metric_points_1_prefix`、`sqlite_autoindex_mock_set_sites_1_prefix`、`sqlite_autoindex_operation_facts_1_prefix` |
+| SQLite 自动命名 | `sqlite_autoindex_owner_choices_1_prefix`、`sqlite_autoindex_pair_notes_2_prefix`、`sqlite_autoindex_peer_grants_1_prefix` |
+| SQLite 自动命名 | `sqlite_autoindex_platform_watches_2_prefix`、`sqlite_autoindex_plugin_records_1_prefix`、`sqlite_autoindex_pulled_repositories_1_prefix` |
+| SQLite 自动命名 | `sqlite_autoindex_search_uses_1_prefix`、`sqlite_autoindex_source_locations_1_prefix`、`sqlite_autoindex_source_reads_1_prefix` |
+| SQLite 自动命名 | `sqlite_autoindex_sources_2_prefix`、`sqlite_autoindex_stored_file_refs_1_prefix`、`sqlite_autoindex_stored_file_uploads_1_prefix` |
+
+联合普通索引按原次序保留能装进 3,072 字节、16 项以内的连续左侧列。结构版本 331 中，`runs_insights` 保留到 `user_id`，`script_checks_series` 到 `version`，`sources_uri_browser` 到 `kind`。保留 JSON 表达式原有的转换宽度后，`sources_doc_lookup` 到文档 ID 表达式，`sources_page_url` 到 `space_id`。
+
+联合唯一键保留全部列，超宽时从右往左把文本项换成 32 字节摘要。涉及 `credential_run_grants`、`model_sends` 和 `material_decisions`。InnoDB 主键只能用列，含摘要的逻辑主键改用唯一索引。`search_seen.ref` 沿用可空唯一键。
+
+跨空间查询最近材料用 `sources_recent(updated_at desc)`，限定空间时用 `sources_recent_in_space(space_id,updated_at desc)`。最近运行按 `runs_insights` 的首列 `created_at` 倒序读取，运行事件按 `run_id,seq` 读取。
 
 ### M1 做完了什么、怎么跑
 
