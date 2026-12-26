@@ -145,9 +145,10 @@ export function commandDeclarations(configured: CredentialCommand[] = []): Crede
  * The commands the gate protects, plugins' and the owner's, as a run is told about them: a name declared
  * only for some subcommands (a plugin's remote `git`) shows those, since the rest of it runs as usual.
  */
-export function protectedCommandLabels(configured: CredentialCommand[] = []): string[] {
+export function protectedCommandLabels(configured: CredentialCommand[] = [], visible?: (command: CredentialCommand) => boolean): string[] {
   const subs = new Map<string, Set<string> | null>();
   for (const c of commandDeclarations(configured)) {
+    if (visible && !visible(c)) continue;
     const known = subs.get(c.name);
     if (known === null) continue;
     if (!c.subcommand?.length) { subs.set(c.name, null); continue; }

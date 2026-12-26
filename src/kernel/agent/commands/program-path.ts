@@ -8,6 +8,9 @@ import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join } from "node:path";
 import { canonical, under } from "../sandbox/mount-plan.ts";
 
+/** A lookup failure, distinct from a rejected call or a child that happens to exit 126/127. */
+export class MissingProgram extends Error {}
+
 export type HostProgram = {
   /** The path it is run by: its own name, in a directory without links. */
   path: string;
@@ -133,6 +136,44 @@ function installRoots(file: string, writable: string[], keepOut: string[]) {
   return roots;
 }
 
+/** Discovery follows the executor's PATH and trust checks, but never runs a version manager. */
+function selectProgram(name: string, path: string, writable: string[], inspect: boolean) {
+  if (basename(name) !== name || !/^[a-zA-Z0-9][a-zA-Z0-9_.+-]*$/.test(name)) throw new Error("需要命令名");
+  const entry = (file: string) => {
+    if (!executable(file)) return null;
+    const dir = canonical(dirname(file));
+    if (writable.some(root => under(dir, root))) return null;
+    return { path: join(dir, basename(file)), real: realpathSync(file) };
+  };
+  let forwarder: string | undefined;
+  for (const dir of path.split(delimiter).filter(isAbsolute)) {
+    if (basename(dir) === "guarded") continue;
+    let found = entry(join(dir, name));
+    if (!found) continue;
+    const manager = shimManager(join(dir, name));
+    if (manager !== undefined) {
+      if (inspect) return;
+      forwarder ??= manager ? stem(manager) : "";
+      const named = manager && !writable.some(root => under(canonical(manager), root)) ? locate(manager, name) : null;
+      found = named ? entry(named) : null;
+      if (!found || shimManager(found.path) !== undefined || writable.some(root => under(found!.real, root))) continue;
+    }
+    return found;
+  }
+  if (inspect) return null;
+  throw new MissingProgram("宿主没有安装命令 " + name + (forwarder === undefined ? "" : `：PATH 上只有版本管理器的转发程序，${forwarder ? `${forwarder} which ${name} 没有给出程序位置` : "找不到它的管理器"}`
+    + "。升级版本管理器，或把程序本身链接到服务 PATH 里的目录"));
+}
+
+/** null = absent, undefined = inconclusive. In particular, neither suggest nor reject a shim. */
+export function inspectHostProgram(name: string, writable: string[]) {
+  try {
+    const found = selectProgram(name, process.env.PATH ?? "", writable, true);
+    if (!found) return found;
+    return writable.some(root => under(found.real, root)) ? undefined : found.path;
+  } catch { return; }
+}
+
 /**
  * The program the administrator's PATH selects. PATH order decides; a forwarding program is replaced by what
  * its manager names, and when that gives nothing the rest of PATH is still tried, so linking the real program
@@ -140,26 +181,6 @@ function installRoots(file: string, writable: string[], keepOut: string[]) {
  */
 export function hostProgram(name: string, options: { path?: string; writable?: string[]; keepOut?: string[] } = {}): HostProgram {
   const writable = options.writable ?? [];
-  if (basename(name) !== name || !/^[a-zA-Z0-9][a-zA-Z0-9_.+-]*$/.test(name)) throw new Error("需要命令名");
-  const entry = (file: string) => {
-    const dir = canonical(dirname(file));
-    if (!executable(file) || writable.some(root => under(dir, root))) return null;
-    return { path: join(dir, basename(file)), real: realpathSync(file) };
-  };
-  let forwarder: string | undefined;
-  for (const dir of (options.path ?? process.env.PATH ?? "").split(delimiter).filter(isAbsolute)) {
-    if (dir.endsWith("/guarded")) continue;
-    let found = entry(join(dir, name));
-    if (!found) continue;
-    const manager = shimManager(join(dir, name));
-    if (manager !== undefined) {
-      forwarder ??= manager ? stem(manager) : "";
-      const named = manager && !writable.some(root => under(canonical(manager), root)) ? locate(manager, name) : null;
-      found = named ? entry(named) : null;
-      if (!found || shimManager(found.path) !== undefined || writable.some(root => under(found!.real, root))) continue;
-    }
-    return { ...found, roots: installRoots(found.real, writable, options.keepOut ?? []) };
-  }
-  throw new Error("宿主没有安装命令 " + name + (forwarder === undefined ? "" : `：PATH 上只有版本管理器的转发程序，${forwarder ? `${forwarder} which ${name} 没有给出程序位置` : "找不到它的管理器"}`
-    + "。升级版本管理器，或把程序本身链接到服务 PATH 里的目录"));
+  const found = selectProgram(name, options.path ?? process.env.PATH ?? "", writable, false)!;
+  return { ...found, roots: installRoots(found.real, writable, options.keepOut ?? []) };
 }
