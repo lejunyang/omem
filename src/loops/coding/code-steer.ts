@@ -6,6 +6,7 @@ import { addRunEvent, cancelRun, getRun, runUser, setRunOutput, updateQueuedRun,
 import type { QuotaWait } from "./code-recovery.ts";
 import type { Execution } from "../../kernel/agent/execution.ts";
 import { isTaskWork, renewBudget, workRootOf } from "./tasks/code-tasks.ts";
+import { roundsOf } from "./tasks/code-works.ts";
 import { OWNER } from "../../core/users.ts";
 
 /**
@@ -48,7 +49,7 @@ export async function latestRound(app: App, runId: string): Promise<Run> {
   if (chain?.lastCodeRunId) return getRun(app, chain.lastCodeRunId);
   if (r.kind === "code") {
     const root = String(r.input.continueFrom ?? r.id);
-    const last = await one<{ id: string }>(app.db, "select id from runs where kind = 'code' and (id = ? or json_extract(input, '$.continueFrom') = ?) order by created_at desc, rowid desc limit 1", root, root);
+    const [last] = await roundsOf(app, { latestOf: root });
     return getRun(app, last!.id);
   }
   throw new HttpError(400, "这不是一次编码交办");

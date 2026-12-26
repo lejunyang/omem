@@ -12,7 +12,8 @@ import { HttpError } from "../../../core/util.ts";
 import { getRun, setRunOutput } from "../../../kernel/agent/run/runs.ts";
 import { dropWorktreeSpace, worktreeSpacesOf } from "../branch/worktree-index.ts";
 import { leasedTo, releaseWorkspace, workDirOf } from "../branch/workspaces.ts";
-import { reviewingRounds, rounds } from "../branch/worktrees.ts";
+import { reviewingRounds } from "../branch/worktrees.ts";
+import { roundsOf } from "../tasks/code-works.ts";
 import { checkedOutAt, confirmBranchRun, isBranchWork, releaseBranchRun, releaseBranchRunAsync } from "../branch/code-branch.ts";
 import { latestRound } from "../code-steer.ts";
 import { type CodeInput, isBranchReview } from "./request.ts";
@@ -276,7 +277,7 @@ async function beginDiscard(app: App, runId: string, listed?: ReadonlySet<string
     const first = String(r.input.continueFrom ?? r.id);
     const root = first === runId ? r : await getRun(app, first);
     if (root.output.appliedAt && (listed || isBranchWork(await worktreesOf(app, first)))) throw new HttpError(409, "这次交办已经确认过");
-    const work = await rounds(app, first);
+    const work = await roundsOf(app, [first]);
     const reviewing = listed && await reviewingRounds(app);
     if (work.some(w => ((listed || w.id !== runId) && (w.status === "queued" || w.status === "running")) || reviewing?.has(w.id)))
       throw new HttpError(409, "这次交办还有进行中的编码或评审，不能丢弃");
