@@ -72,9 +72,9 @@ afterEach(async () => {
 });
 
 /** What the command wrapper sends when a command it ran on the member's own login ends. */
-async function outcome(args: string[], code: number, output: string, auth = token) {
+async function outcome(args: string[], code: number, output: string, auth = token, streams?: { stdout: string; stderr: string }) {
   const r = await server.inject({ method: "POST", url: "/api/credentials/outcome", headers: { authorization: "Bearer " + auth },
-    payload: { command: name, args, code, output } });
+    payload: { command: name, args, code, output, ...streams } });
   return r.json();
 }
 async function report(args: string[], extra: Record<string, unknown>, auth = token) {
@@ -478,10 +478,30 @@ it("通用拒绝也走已有只读资源的重查流程，写入、缺资源和�
     expect(r.retryDenied || r.retryUnknown).toBeFalsy();
   }
   expect(await all(app.db, "select 1 from credential_access")).toEqual([]);
+  expect(await outcome(query, 0, '{"status":"error","error":{"message":"Access denied"}}')).toMatchObject({ reason: "denied", retryDenied: true });
   expect(await outcome(query, 0, denied)).toMatchObject({ reason: "denied", retryDenied: true });
   expect(await outcome(query, 1, "✗ Sample API error: Permission Denied")).toMatchObject({ reason: "denied", retryDenied: true });
   expect(await outcome(query, 1, '{"error":{"message":"permission denied"}}\nHTTP 403 Forbidden')).toMatchObject({ reason: "denied", retryDenied: true });
   expect(await all(app.db, "select allowed from credential_access")).toEqual([{ allowed: 0 }]);
+  // A successful query may list a failed job. The job's error says nothing about the viewer's login.
+  const job = '{"id":"job-1","status":"failed","error":"Access denied"}';
+  const jobs = ["show", "--project", "jobs"];
+  for (const output of ["Task results:\n  " + job, '{"id":"job-0","status":"success"}\n' + job]) {
+    expect.soft(await outcome(jobs, 0, output), output).toEqual({});
+    expect.soft(await knownAccess(app, kind, "project:jobs", "reader"), output).toBeUndefined();
+  }
+  // The OS can deliver either stream first. A conflicting diagnostic must not replace a successful answer.
+  const stdout = '{"ok":true,"data":[{"id":1}]}\n', stderr = '{"ok":false,"error":{"code":"PERMISSION_DENIED"}}\n';
+  const streams = { stdout: Buffer.from(stdout).toString("base64"), stderr: Buffer.from(stderr).toString("base64") };
+  const mixed = ["show", "--project", "mixed"];
+  for (const output of [stdout + stderr, stderr + stdout]) {
+    const result = await outcome(mixed, 0, output, token, streams);
+    expect.soft(result.retryDenied || result.retryUnknown, output).toBeFalsy();
+    expect.soft(result.reason, output).not.toBe("denied");
+    expect.soft(result.notice ?? "", output).not.toContain("report_command_trouble");
+    expect.soft(await knownAccess(app, kind, "project:mixed", "reader"), output).toBeUndefined();
+    expect.soft(executedCommands(runId, name, mixed)[0]?.output).toBe(output);
+  }
   // The outcome endpoint alone cannot initiate an execution or contact the lender.
   expect(verify).not.toHaveBeenCalled();
   expect(await notes()).toEqual([]);

@@ -190,6 +190,7 @@ function envelope(o: Obj, depth: number, inner = false): CommandError | undefine
 // A plain CLI refusal must be the final diagnostic, never a match somewhere in query rows,
 // an example or another wrapper's explanation. An unqualified OS "Permission denied" is ambiguous.
 const header = /^(?:[✗✘×❌]\s*)?(?:[\w.-]+\s+){0,4}(?:api|rpc|http|server)\s+error\s*[:：]/i;
+const progressLine = /^(?:\[info\][ \t]|[^:{}]{1,120}(?:\.\.\.|…)$)/i;
 function terminalError(output: string, afterFrame = false) {
   if (output.length > COMMAND_OUTPUT_LIMIT || commandDocumentation(output)) return;
   const lines = stripVTControlCharacters(output).split(/\r?\n/).map(l => l.trim()).filter(l => l && !l.startsWith("[omem]"));
@@ -202,7 +203,7 @@ function terminalError(output: string, afterFrame = false) {
   // A short service diagnostic can have progress indicators before it. Do not
   // search arbitrary output or rows for a matching header.
   const start = !afterFrame && lines.length <= 6
-    ? lines.findIndex(line => header.test(line) || !/^(?:\[info\][ \t]|[^:{}]{1,120}(?:\.\.\.|…)$)/i.test(line)) : -1;
+    ? lines.findIndex(line => header.test(line) || !progressLine.test(line)) : -1;
   const first = start >= 0 && header.test(lines[start]!);
   if (first && lines.length > start + 1) {
     const tail = terminalLine(lines.at(-1)!, true);
@@ -243,14 +244,29 @@ function terminalLine(line: string, explicitOnly: boolean) {
   }
 }
 
+const explicitFailure = (frame: Obj) => frame.isError === true || frame.ok === false || frame.success === false ||
+  obj(frame.ResponseMetadata) && obj(frame.ResponseMetadata.Error) ||
+  frame.jsonrpc === "2.0" && obj(frame.error) && Number.isInteger(frame.error.code);
+const failedStatus = (frame: Obj) => failureStatus(frame.status) && (frame.error != null || frame.err != null);
+const explicitSuccess = (frame?: Obj) => frame?.ok === true || frame?.success === true || frame?.isError === false;
+
+/** A status and an error can describe a returned job. Trust this weaker envelope
+ * only as a single response, optionally surrounded by progress and host notes. */
+export function ambiguousStatus(output: string, frame: Obj) {
+  if (!failedStatus(frame) || explicitFailure(frame)) return false;
+  if (explicitSuccess(frame)) return true;
+  const body = output.trim().replace(/(?:\n\[omem\] [^\n]*)+$/, "").trim();
+  const start = body.indexOf("{");
+  if (start < 0 || body.slice(0, start).split("\n").some(line => line.trim() && !progressLine.test(line.trim()))) return true;
+  return !obj(parse(body.slice(start)));
+}
+
 export function commandError(output: string, exit: number, frame = resultFrame(output, exit)): CommandError | undefined {
   if (exit === 126 && /^\[omem\] /m.test(output)) return failed(true);
   if (frame) {
     // Without a failing process, require an explicit protocol failure; a row can have an error, code or status column.
     // A bare `status: "failed"` is how a job or task row says it failed, not how the call did: only with an error beside it.
-    if (exit === 0 && !(frame.isError === true || frame.ok === false || frame.success === false ||
-      failureStatus(frame.status) && (frame.error != null || frame.err != null) || obj(frame.ResponseMetadata) && obj(frame.ResponseMetadata.Error) ||
-      frame.jsonrpc === "2.0" && obj(frame.error) && Number.isInteger(frame.error.code))) return;
+    if (exit === 0 && !explicitFailure(frame) && (!failedStatus(frame) || ambiguousStatus(output, frame))) return;
     const signal = envelope(frame,0);
     // A terminal diagnostic can veto a retry, never establish a denial by itself.
     // A CLI may print the same refusal as JSON on stdout and a summary on stderr.
@@ -278,7 +294,7 @@ export function commandStreamTail(encoded: string) {
 export function executionError(call: { output: string; code: number; stdout?: string; stderr?: string }, frame?: Obj) {
   const combined = commandError(call.output, call.code, frame);
   if (!call.stderr || combined?.definitive && combined.reason === "failed") return combined;
-  if (!call.code && !combined && (!call.output.includes("{") || settled(call.output) || commandDocumentation(call.output))) return combined;
+  if (!call.code && !combined && (!call.output.includes("{") || commandDocumentation(call.output))) return combined;
   const stderr = commandStreamTail(call.stderr);
   if (stderr === call.output) return combined;
   const stdout = call.stdout && commandStreamTail(call.stdout);
@@ -287,7 +303,11 @@ export function executionError(call: { output: string; code: number; stdout?: st
   if (!call.code) {
     if (!stdout || call.output.length >= COMMAND_OUTPUT_LIMIT ||
       call.output !== stdout + stderr && call.output !== stderr + stdout) return combined;
-    if (!combined && ![stdout, stderr].some(s => commandError(s, 0)?.reason === "denied")) return combined;
+    const out = resultFrame(stdout, 0), err = resultFrame(stderr, 0);
+    // The order in which the two pipes drain must never choose the login.
+    if (explicitSuccess(out) && err && commandError(stderr, 0, err) ||
+        explicitSuccess(err) && out && commandError(stdout, 0, out)) return failed(true);
+    if (!combined && (settled(call.output) || ![stdout, stderr].some(s => commandError(s, 0)?.reason === "denied"))) return combined;
   }
   const diagnostic = commandError(stderr, call.code || 1);
   if (diagnostic?.definitive && diagnostic.reason === "failed") return diagnostic;
