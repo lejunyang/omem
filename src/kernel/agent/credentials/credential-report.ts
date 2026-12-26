@@ -17,6 +17,7 @@ import { baseName, executedCommands, type ExecutedCommand } from "../commands/co
 import { rememberReport } from "../../../loops/improve/command-learning.ts";
 import { addRunEvent, getRun } from "../run/runs.ts";
 import type { ToolContext } from "../../tools/context.ts";
+import { onToolTokenRevoked, toolContextForToken } from "../../tools/tokens.ts";
 
 export const LOGIN_KINDS = { no_login: "unauthenticated", expired: "expired", denied: "denied" } as const;
 export const KIND_TEXT = { unauthenticated: "没登录", expired: "登录过期", denied: "没有权限" } as const;
@@ -56,7 +57,7 @@ export async function reportCredentialTrouble(ctx: ToolContext & { runId: string
     dropped = "申请链接的域名不在插件允许的范围里，没有采用。";
   }
   last.reported = true;
-  const words = [entry.command.name, ...commandWords(a.args, 4)].join(" ");
+  const words = [entry.command.name, ...commandWords(last.args, 4)].join(" ");
   // The plugin's own code reads the report first: its answer goes, the agent's only when it has none.
   const description = await describeCall(app, entry, { command: last.command, argv: last.args, cwd: last.cwd, member: requester, runId });
   const plugin = await pluginOutcome(app, entry, { holder: last.holder, runId, command: last.command, args: last.args, cwd: last.cwd, code: last.code, output: last.output },
@@ -80,16 +81,25 @@ export async function reportCredentialTrouble(ctx: ToolContext & { runId: string
     ...(plugin?.credential ? { credential: plugin.credential } : {}), ...(plugin ? {} : { unconfirmed: true as const }) };
   // Going on is the run's own work: it stops when the run ends, and in any case within a command's time limit.
   const { operationRules, commandRules } = app.config.security;
-  const live = async () => !["done", "failed", "cancelled"].includes((await getRun(app, runId)).status) &&
-    operationRules === app.config.security.operationRules && commandRules === app.config.security.commandRules && !entry.method.signal.aborted;
-  const { outcome, follow, holder } = await reportedFailure({ ...ctx, runId }, entry, a.args, trouble, last, live, AbortSignal.timeout(COMMAND_TIMEOUT_SEC * 1000), async () => {
+  const stopped = new AbortController();
+  const unsubscribe = ctx.token && onToolTokenRevoked(ctx.token, () => stopped.abort());
+  const signal = AbortSignal.any([stopped.signal, AbortSignal.timeout(COMMAND_TIMEOUT_SEC * 1000)]);
+  // A second holder may be tried after the first. A newer result from the
+  // original holder, on the other hand, supersedes the failure being reported.
+  const live = async () => {
+    const current = ctx.token ? await toolContextForToken(app, ctx.token) : ctx;
+    return current?.runId === runId && current.commandTurn === ctx.commandTurn && !["done", "failed", "cancelled"].includes((await getRun(app, runId)).status) &&
+      !signal.aborted && !entry.method.signal.aborted && operationRules === app.config.security.operationRules && commandRules === app.config.security.commandRules &&
+      executedCommands(runId, last.command, last.args).find(e => e.holder === last.holder) === last;
+  };
+  const { outcome, follow, holder } = await reportedFailure({ ...ctx, runId }, entry, last.args, trouble, last, live, signal, async () => {
     await addRunEvent(app, runId, "status", { text: `Agent 报告 ${words} ${KIND_TEXT[said]}${judged && reason !== said ? `，插件判断是${KIND_TEXT[reason]}` : plugin ? "，插件确认" : ""}：${a.why}`.slice(0, 600),
       commandTrouble: { executionId: last.executionId, kind: entry.method.kind, holder: last.holder, reason, applyUrl: trouble.applyUrl, resource: plugin?.resource ?? a.resource ?? null, ...(plugin ? { plugin: plugin.reason } : {}) } });
     // The plugin had no opinion: what happens next (the same command on another login, a renewed login) may prove the
     // agent right, and then omem recognizes this output itself (command-learning.ts). Kept before going on, which may prove it.
-    if (!plugin) await rememberReport(app, { plugin: entry.method.kind, program: baseName(last.command), words: commandWords(a.args, 4).join(" "), kind: reason, argsHash: last.key,
+    if (!plugin) await rememberReport(app, { plugin: entry.method.kind, program: baseName(last.command), words: commandWords(last.args, 4).join(" "), kind: reason, argsHash: last.key,
       holder: last.holder, runId, output: last.output, why: a.why, applyUrl: trouble.applyUrl });
-  });
+  }).finally(unsubscribe || undefined);
   if (outcome.reason === "failed") {
     await addRunEvent(app, runId, "status", { text: `Agent 报告 ${words} ${KIND_TEXT[said]}，未按账号失效处理。`, commandTrouble: { executionId: last.executionId, kind: entry.method.kind, holder, reason, check: "unconfirmed" } });
     return outcome.notice!;

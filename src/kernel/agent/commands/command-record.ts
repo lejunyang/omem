@@ -36,10 +36,10 @@ const OUTPUT_KEEP = 20_000;
 export const baseName = (command: string) => executableName(command.split(/[\\/]/).pop() ?? command);
 
 type Generated = "key" | "at" | "executionId";
-export function rememberExecuted(runId: string, e: Omit<ExecutedCommand, Generated> & Partial<Pick<ExecutedCommand, Generated>>) {
-  const entry: ExecutedCommand = { ...e, executionId: e.executionId ?? randomBytes(8).toString("hex"),
-    args: [...e.args], key: e.key ?? digest(e.args), at: e.at ?? Date.now(), output: e.output.slice(-OUTPUT_KEEP) };
-  const list = (executed.get(runId) ?? []).filter(x => Date.now() - x.at < EXECUTED_MS && x.executionId !== entry.executionId);
+export function rememberExecuted(runId: string, e: Omit<ExecutedCommand, Generated>) {
+  const entry: ExecutedCommand = { ...e, executionId: randomBytes(8).toString("hex"),
+    args: [...e.args], key: digest(e.args), at: Date.now(), output: e.output.slice(-OUTPUT_KEEP) };
+  const list = (executed.get(runId) ?? []).filter(x => Date.now() - x.at < EXECUTED_MS);
   executed.delete(runId);
   executed.set(runId, [...list, entry].slice(-EXECUTED_KEEP));
   // Oldest runs first (Map keeps insertion order, and a run moves to the end on each command).

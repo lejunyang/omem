@@ -81,11 +81,17 @@ it("只取调用本身的错误对象或最后一条服务诊断，忽略命令�
 it("认证拒绝、令牌过期、限流和文件系统错误不能触发权限重查", () => {
   for (const s of ["✗ Sample API error: Unauthorized Error", "401 Unauthorized: token expired", "code=401 登录已过期",
     '错误: {"role":"x"} (errno=401, id=2)', '{"ok":false,"error":{"code":"TOKEN_EXPIRED","message":"forbidden"}}',
-    '{"status":401,"error":{"message":"access denied"}}', '{"error":{"message":"Unauthorized: permission denied"}}'])
+    '{"status":401,"error":{"message":"access denied"}}', '{"error":{"message":"Unauthorized: permission denied"}}',
+    "HTTP 403: token expired", "Error: 403 Forbidden: authentication required", "HTTP 403 登录已失效",
+    '{"ok":false,"status":403,"error":"Invalid access token"}'])
     expect(commandError(s, 1), s).toMatchObject({ reason: "failed", authentication: true });
-  for (const s of ["Error: HTTP 429: permission denied", '{"status":429,"error":{"message":"permission denied"}}'])
+  for (const s of ["Error: HTTP 429: permission denied", '{"status":429,"error":{"message":"permission denied"}}',
+    "HTTP 403: rate limit exceeded", "HTTP/1.1 403 Forbidden: too many requests",
+    '{"ok":false,"status":403,"error":{"code":"RATE_LIMITED","message":"permission denied"}}'])
     expect(commandError(s, 1), s).toMatchObject({ reason: "failed", limited: true });
   for (const s of ['{"error":"open /tmp/a: permission denied"}', "EPERM: operation not permitted",
-    '{"ok":false,"error":{"message":"EACCES: permission denied"}}'])
+    '{"ok":false,"error":{"message":"EACCES: permission denied"}}', "Error: [Errno 13] Permission denied: 'settings.json'",
+    '{"ok":false,"error":{"message":"[Errno 13] Permission denied: settings.json"}}',
+    '{"ok":false,"status":500,"error":{"code":"AccessDenied"}}'])
     expect(commandError(s, 1), s).toMatchObject({ reason: "failed", definitive: true });
 });

@@ -131,11 +131,11 @@ export async function runWith(ctx: Caller, entry: Entry, args: string[], holder:
 /** Separate the attempt recorded at launch from the actual command result. No raw arguments,
  * output, links or claims about whether the response contained the requested business data. */
 export async function readLoanOutcome(ctx: Caller, entry: Entry, args: string[], holder: string, ran: Ran,
-  route: "resource" | "fallback" | "unknown") {
+  route: "resource" | "fallback" | "unknown", retryOf?: string) {
   const { app, runId } = ctx, { command, method } = entry;
   const code = ran.execution.code;
   const outcome: Awaited<ReturnType<typeof credentialOutcome>> = ran.aborted ? {} :
-    await credentialOutcome(app, holder, runId, { command: command.name, args, code, output: ran.output }, route === "fallback");
+    await credentialOutcome(app, holder, runId, { command: command.name, args, cwd: ctx.commandCwd, code, output: ran.output, retryOf }, route === "fallback");
   const result = ran.aborted ? "aborted" : outcome.reason ?? (code === 0 ? "ok" : "failed");
   const state = { ok: "命令执行成功", denied: "资源仍无权访问", expired: "登录已过期", unauthenticated: "未通过认证",
     aborted: "命令中断", failed: "命令执行失败" }[result];
