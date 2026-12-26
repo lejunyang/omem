@@ -1,6 +1,7 @@
 import { groupPick, policyScope } from "../../kernel/agent/prompt/ai-policy.ts";
 import { hasHostTools } from "../../kernel/agent/backends/capabilities.ts";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { open } from "node:fs/promises";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
@@ -114,20 +115,38 @@ export async function peerTrialResult(app: App, caller: string, id: string): Pro
   const report = r.output.trialReport as Report | undefined;
   return { node: nodeId(app), status: r.status, minutes, error: r.error, ai: r.ai, report: ended && report ? { ...report, evidence: undefined, ...await evidenceFiles(app, report.evidence) } as PeerTrialResult["report"] : null };
 }
+/** Read only the bytes that can go back, including the truncation note in the limit. */
+async function readEvidence(path: string, size: number, room: number) {
+  const file = await open(path, "r");
+  try {
+    const data = Buffer.allocUnsafe(Math.min(size, room));
+    for (let offset = 0; offset < data.length;) {
+      const { bytesRead } = await file.read(data, offset, data.length - offset);
+      if (!bytesRead) return null;
+      offset += bytesRead;
+    }
+    if (size <= room) return data;
+    const note = Buffer.from(`\n\n[以下截断，原文件 ${(size / 1024 / 1024).toFixed(1)} MB]\n`);
+    let end = room - note.length;
+    // Keep the last UTF-8 character whole.
+    while (end > 0 && (data[end] & 0xc0) === 0x80) end--;
+    note.copy(data, end);
+    return data.subarray(0, end + note.length);
+  } finally { await file.close(); }
+}
+
 export async function evidenceFiles(app: App, ids: string[]) {
   const files: { name: string; size: number; truncated: boolean; data: string }[] = [], omitted: string[] = [];
   let total = 0;
   for (const a of await artifactsByIds(app, ids)) {
-    const path = artifactPath(app, a);
-    if (a.kind === "site" || !existsSync(path)) { omitted.push(`${a.name} 是一个目录或已不在，没有带回`); continue; }
+    if (a.kind === "site") { omitted.push(`${a.name} 是一个目录，没有带回`); continue; }
     const textual = a.kind === "text" || /^text\/|json/.test(a.mime);
     const room = Math.min(MAX_EVIDENCE_FILE, MAX_EVIDENCE_TOTAL - total);
     if (a.size > room && (!textual || room < 1024)) { omitted.push(`${a.name}（${(a.size / 1024 / 1024).toFixed(1)} MB）超过带回的上限，留在 ${nodeId(app)} 上`); continue; }
-    let data = readFileSync(path);
-    const truncated = data.length > room;
-    if (truncated) data = Buffer.concat([data.subarray(0, room), Buffer.from(`\n\n[以下截断：原文件 ${(a.size / 1024 / 1024).toFixed(1)} MB，只带回前 ${(room / 1024 / 1024).toFixed(1)} MB]\n`)]);
+    const data = await readEvidence(artifactPath(app, a), a.size, room).catch(() => null);
+    if (!data) { omitted.push(`${a.name} 已不在或无法读取，没有带回`); continue; }
     total += data.length;
-    files.push({ name: a.name, size: a.size, truncated, data: data.toString("base64") });
+    files.push({ name: a.name, size: a.size, truncated: a.size > room, data: data.toString("base64") });
   }
   return { files, omitted };
 }

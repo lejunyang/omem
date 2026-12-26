@@ -19,15 +19,15 @@ import { getStage, itemFlow } from "../../../src/loops/flows/store.ts";
 import { getItem } from "../../../src/context/items/store.ts";
 import { startTrial } from "../../../src/loops/studies/trials.ts";
 import { answerAsk } from "../../../src/kernel/asks/asks.ts";
-import { getRun, setRunOutput, __testHandlers } from "../../../src/kernel/agent/run/runs.ts";
-import { artifactInbox, artifactPath, artifactsByIds } from "../../../src/kernel/agent/run/artifacts.ts";
+import { createRun, getRun, setRunOutput, __testHandlers } from "../../../src/kernel/agent/run/runs.ts";
+import { artifactInbox, artifactPath, artifactsByIds, collectInbox } from "../../../src/kernel/agent/run/artifacts.ts";
 import { seedBuiltinSkills } from "../../../src/kernel/agent/prompt/specs.ts";
 import * as runner from "../../../src/kernel/agent/run/runner.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { proposeDirections, readLedger, studyView } from "../../../src/loops/studies/service.ts";
 import { trials } from "../../../src/loops/studies/store.ts";
 import { checkEnvPeers } from "../../../src/loops/studies/envs.ts";
-import { acceptPeerTrial, cancelPeerTrialRun, peerTrialResult, findRepoByRemotes, MAX_EVIDENCE_FILE } from "../../../src/loops/studies/remote-host.ts";
+import { acceptPeerTrial, cancelPeerTrialRun, peerTrialResult, findRepoByRemotes, evidenceFiles, MAX_EVIDENCE_FILE, MAX_EVIDENCE_TOTAL } from "../../../src/loops/studies/remote-host.ts";
 import { PEER_LOST_MS, PEER_RETRY_MS } from "../../../src/loops/studies/remote.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 
@@ -104,6 +104,28 @@ async function setup(o: Opts = {}) {
 }
 
 describe("把试验派给另一台设备", () => {
+  it("证据截断说明也计入单份和总量上限，中文不截在半个字上", async () => {
+    const app = await testApp(); apps.push(app);
+    const r = await createRun(app, { kind: "peer-trial", userId: "owner", spaceId: "personal", title: "证据", taken: true });
+    const inbox = artifactInbox(app, r.id);
+    writeFileSync(join(inbox, "0.log"), "开头");
+    const content = "文".repeat(Math.ceil(MAX_EVIDENCE_FILE / 3) + 10);
+    for (let i = 1; i <= 5; i++) writeFileSync(join(inbox, `${i}.log`), content);
+    const { made } = await collectInbox(app, r.id, { source: "agent", by: "test" });
+    const { files, omitted } = await evidenceFiles(app, made.map(a => a.id));
+    expect(files).toHaveLength(5);
+    expect(omitted).toEqual([expect.stringContaining("5.log")]);
+    const contents = files.map(file => Buffer.from(file.data, "base64"));
+    expect(contents.reduce((sum, data) => sum + data.length, 0)).toBeLessThanOrEqual(MAX_EVIDENCE_TOTAL);
+    expect(contents[0].toString()).toBe("开头");
+    for (const data of contents.slice(1)) {
+      expect(data.length).toBeLessThanOrEqual(MAX_EVIDENCE_FILE);
+      expect(data.length).toBeGreaterThan(MAX_EVIDENCE_FILE - 1024);
+      expect(data.toString()).toContain("以下截断");
+      expect(data.toString()).not.toContain("�");
+    }
+  });
+
   it("那台按远端地址认出仓库，取一次缺的提交，在自己的工作区里跑；结果和证据回到本机的研究记录", async () => {
     const f = await setup();
     await f.select();
@@ -152,7 +174,7 @@ describe("把试验派给另一台设备", () => {
     expect(files.map((a) => a.name).sort()).toEqual(["exit.log", "trace.log"]);
     expect(readFileSync(artifactPath(f.here, files.find((a) => a.name === "exit.log")!), "utf8")).toContain("exit 0");
     const cut = readFileSync(artifactPath(f.here, files.find((a) => a.name === "trace.log")!), "utf8");
-    expect(cut.length).toBeLessThan(MAX_EVIDENCE_FILE + 200); expect(cut).toContain("以下截断");
+    expect(Buffer.byteLength(cut)).toBeLessThanOrEqual(MAX_EVIDENCE_FILE); expect(cut).toContain("以下截断");
     const view = (await studyView(f.here, f.item.id)).trials.find((x) => x.id === t.id)!;
     expect(view).toMatchObject({ peer: "build-box", peerRunId: remote.id, runId: local.id, result: "failed" });
     expect(await readLedger(f.here, { item: f.item.id }, null)).toContain("在设备 build-box 上跑");
