@@ -2199,6 +2199,7 @@ pnpm run dev                # 打开 http://localhost:5173
 | 32b | 访客在群里 @ 机器人：先问一个流程，再说“去跟小李说今晚加班”，再把那一类改成“只提醒”重说一遍 | 第一句照常答；第二句不答，主人收到确认卡，写着像是哪一类、多大把握；第三句照常答，任务里带一句提醒 | `test/adapters/channels/lark/lark-guest.test.ts`、`test/context/sources/guard.test.ts`；真实飞书待验 |
 | 33b | `omem agents --all`；`omem agents add gemini --via npx` 或网页 设置 → 后端与模型 → 添加 Agent 里下载 opencode；终端里先登录该 Agent，再在设置里“检测模型”并设为默认 | 列出内置 Agent 和安装方式；注册表可添加的条目以当前返回为准；换成新 Agent 后问答、整理照常调用 omem 工具 | OpenCode 云端已验（调用 list_spaces 回答）；Gemini/Qwen/Copilot/goose 握手通过，登录待你验 |
 | 33c | 安装官方 Antigravity CLI，执行 `agy acp --login`；`omem agents`，再在网页 设置 → 后端与模型 展开 Antigravity CLI 点“检测模型” | 识别 `antigravity`，启动命令为 `agy acp`，复用 CLI 登录；未安装时 `omem agents --all` 显示官方安装与登录提示；已有注册表 `antigravity-acp` 和手动配置保留 | `test/kernel/agent/acp/catalog.test.ts` 校验内置配置；真实 CLI 1.5.15 经 `probeProfile` 读到 9 个模型和各模型思考强度（共 4 档） |
+| 33-usage | 用假 ACP 返回 `Unknown skill: usage`，再读一次 Claude 额度 | 首次创建会话就传 `persistSession: false`，报告命令不支持。缓存期内不重复启动。 | `test/kernel/agent/backends/quota-limits.test.ts` |
 | 33d | 在 Antigravity CLI 后端展开额度并点“重新读取”；为接近用尽的组和另一个组各配置模型 | 通过 CLI 自己的 `/usage` 读取周 / 5 小时额度与重置时间，不发起模型回合；只避让匹配的模型组，不明范围只展示；读取失败显示错误并保留原结果 | `test/kernel/agent/backends/antigravity-quota.test.ts` 覆盖转换、非法值、CLI 参数、缓存与失败保留、模型范围；真实 CLI 的 `/usage` 返回结构化额度，`num_turns` 和全部 token 为 0；`VITEST_MAX_FORKS=4 VITEST_MIN_FORKS=1 pnpm run check` 通过（425 个测试文件、3200 项通过、2 项跳过，类型检查与构建通过）；网页沿用既有额度组件，未另走浏览器验收 |
 | 33 | 打开 `.repo-review/wiki/index.md` | omem 本仓库的 Wiki，材料引用可直接点到仓库文件行 | 已生成并提交 |
 
@@ -5016,6 +5017,7 @@ TraeX 与其他 ACP 的清理补验：
 | 43v2c | 两台都是新版本，`omem peer backup <设备> --now`；在那台上改一次判断方案、删一道评测题，再备份一次 | 备份目录里有对方的凭据类型、判断方案改动和评测题（含 `evals/`），第二次后和对方一致；直接 `peer pull` 不带这些。对方是旧版本时说明先更新对方，备份里原有的不动 |
 | 43v3 | 设了自动备份的设备上，让拉取连续失败（如把备份目录所在磁盘写满） | 第 3 次失败后通知一次“<设备> 的备份连续 3 次没拉下来”，正文带最后的报错；`omem peer backup` 的状态里是同一条报错；之后的自动重试间隔逐次变长（最久 6 小时），`--now` 立即重试；成功一次后计数清零 | `test/kernel/peers/peer-backup.test.ts` |
 | 43v4 | 在没有飞书机器人的设备上设自动备份，被备份的设备有机器人，让拉取连续失败 3 次 | 这台的通知列表里一条；本人的飞书上同时收到“<设备> 的备份连续 3 次没拉下来（<这台> 上的备份）”；被备份的设备连不上时由另一台配对的、有机器人的设备发；这台的服务日志写明由哪台发出，都发不出时也写一行 | `test/kernel/peers/peer-backup.test.ts` |
+| 43v-relay | 配对后在中间设备运行 `omem peer mode relay`，重启服务 | 直连和反向连接都能转发。未带凭据的远程请求被拒。本机的问答、运行、额度刷新和快照接口不可用，错过的备份不补跑。 | `test/kernel/peers/peer-back.test.ts`、`node-mode.test.ts` |
 | 43v5 | 设了自动备份的设备上，设置 → 设备 → 这台的用途 选“仅备份”，再 `omem service restart` | 保存时提示“这台的用途（渠道和后台循环）要重启服务后才生效”；之后定时任务页除自动备份外没有下次时间，日志里只有“仅备份：……”和备份，没有整理、巡检和飞书；排队的后台运行一直是排队，运行页的排队原因是“这台只做备份”；配对的设备用这台的 Agent 照常能跑一轮，把这台登记成研究执行环境后派来的试验照常开始；改回“完整”后排队的后台运行开始跑 | `test/kernel/peers/node-mode.test.ts`；重启后的部分待在真实备份机上验 |
 | 43w | 分别读 float32 和 int8 向量，比较排序和快照。停服后运行 `omem db vacuum` | 两种格式的检索结果一致，已有快照仍有效。停服后可回收空闲页，运行时拒绝 vacuum | `test/context/search/vectors.test.ts`，大库 vacuum 待真机 |
 

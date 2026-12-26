@@ -12,7 +12,7 @@ import { extensions } from "./kernel/modules/extension-points.ts";
 import { App } from "./core/app.ts";
 import { ensureDefaultSchedules, registerScheduleKind, restartScheduler } from "./kernel/runs/scheduler.ts";
 import { hostAccount, isHostJob } from "./kernel/identity/space-jobs.ts";
-import { backupOnly } from "./kernel/base/node-mode.ts";
+import { backupOnly, relayOnly } from "./kernel/base/node-mode.ts";
 import { useProcessZone } from "./core/util.ts";
 import { ensurePersonalSpace, listSpaces } from "./core/spaces.ts";
 import { moduleEnabled } from "./kernel/modules/switch.ts";
@@ -97,6 +97,13 @@ export type BootOptions = { port?: number; host?: string; quiet?: boolean; backg
 
 export async function boot(home?: string, opts: BootOptions = {}) {
   const app = await App.open(home);
+  // Decide before any seeding, queue recovery, plugin loading or background checks.
+  if (relayOnly(app)) return dbTurn(async () => {
+    const server = await startServer(app, opts);
+    if (opts.background !== false) (await import("./kernel/peers/peer-back.ts")).startPeerBack(app);
+    if (!opts.quiet) console.log("[omem] 纯中继，已关闭本机任务、备份、渠道和额度检查");
+    return { app, server };
+  });
   if (opts.threads) startDbThreads(app.db);
   return dbTurn(() => start(app, opts));
 }

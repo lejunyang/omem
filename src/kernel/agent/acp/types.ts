@@ -9,6 +9,8 @@ export type AcpOpenOptions = {
   signal?: AbortSignal;
   cwd: string;
   cleanup?: SessionCleanup;
+  /** Adapter options for session/new only. Never sent when resuming a user's conversation. */
+  newSessionMeta?: Record<string, unknown>;
   mcp?: AgentRequest["mcp"];
   extraMcp?: AgentRequest["extraMcp"];
   allowWrites?: boolean;

@@ -20,6 +20,11 @@ describe("backup-only instance", () => {
 
     app.config.node.mode = "backup";
     expect(backupOnly(app)).toBe(true);
+    app.config.node.mode = "relay";
+    await expect(createRun(app, { userId: "owner", kind: "ask", title: "手动提问" })).rejects.toThrow("纯中继");
+    expect(scheduleHeld(app, "peer-backup")).toBe(true);
+    expect(await catchUpSchedules(app, new Date("2026-11-08T19:35:00Z"))).toEqual([]);
+    app.config.node.mode = "backup";
     expect(scheduleHeld(app, "test-node-nightly")).toBe(true);
     expect(scheduleHeld(app, "peer-backup")).toBe(false);
     expect(await catchUpSchedules(app, new Date("2026-11-08T19:35:00Z"))).toEqual(["backup"]);
