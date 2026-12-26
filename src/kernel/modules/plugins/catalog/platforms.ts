@@ -83,7 +83,11 @@ export async function addWatch(app: App, userId: string, input: { provider: stri
   await run(
     app.db,
     `insert into platform_watches(id,user_id,provider,kind,target,title,space_id,created_at) values(?,?,?,?,?,?,?,?)
-     on conflict(user_id, provider, kind, target) do update set title = excluded.title, space_id = excluded.space_id`,
+     on conflict(user_id, provider, kind, target) do update set title = excluded.title,
+       cursor = case when platform_watches.space_id = excluded.space_id then platform_watches.cursor end,
+       last_run_at = case when platform_watches.space_id = excluded.space_id then platform_watches.last_run_at end,
+       last_error = case when platform_watches.space_id = excluded.space_id then platform_watches.last_error end,
+       space_id = excluded.space_id`,
     id, userId, input.provider, input.kind, target, (input.title ?? "").slice(0, 200), input.spaceId, now(),
   );
   return toWatch((await one<Row>(app.db, "select * from platform_watches where user_id = ? and provider = ? and kind = ? and target = ?", userId, input.provider, input.kind, target))!);
@@ -129,7 +133,40 @@ export function syncWatches(app: App, opts: { id?: string; force?: boolean } = {
   return p;
 }
 
+type Changes = Awaited<ReturnType<NonNullable<PlatformReader["changes"]>>>;
+type PartialGroup = { from: string | null; at: string; seen: string[] };
+const PARTIAL = "omem:watch:partial:";
+const itemKey = (it: Changes["items"][number]) => `${it.kind}/${it.id}`;
+
+/** 同一更新时间可能有多项。分批读到一半时只给读取器上一个完整的游标，宿主按种类和 id 跳过已读项。 */
+function partialGroup(cursor: string | null): PartialGroup | null {
+  if (!cursor?.startsWith(PARTIAL)) return null;
+  try {
+    const value = JSON.parse(cursor.slice(PARTIAL.length));
+    if ((value.from === null || typeof value.from === "string") && typeof value.at === "string" && Array.isArray(value.seen))
+      return value;
+  } catch { /* 插件自己的游标仍按原样传回 */ }
+  return null;
+}
+
+function nextBatch(changes: Changes, from: string | null, partial: PartialGroup | null) {
+  const seen = new Set(partial?.seen);
+  const items = partial ? changes.items.filter(it => it.cursor !== partial.at || !seen.has(itemKey(it))) : changes.items;
+  const cut = items.length > PER_PASS ? items.slice(0, PER_PASS).findLastIndex(it => it.cursor) : -1;
+  if (cut < 0) return { batch: items, cursor: changes.cursor };
+  const batch = items.slice(0, cut + 1), at = items[cut].cursor!;
+  if (items[cut + 1].cursor !== at) return { batch, cursor: at };
+  const before = batch.findLast(it => it.cursor && it.cursor !== at)?.cursor ?? from;
+  if (partial?.at !== at) seen.clear();
+  for (const it of batch) if (it.cursor === at) seen.add(itemKey(it));
+  return { batch, cursor: PARTIAL + JSON.stringify({ from: before, at, seen: [...seen] } satisfies PartialGroup) };
+}
+
 async function syncOne(app: App, w: Row) {
+  const checkSpace = async () => {
+    if (!await canWrite(app, w.user_id, w.space_id)) throw new HttpError(403, `无权写空间 ${w.space_id}`);
+  };
+  await checkSpace();
   const c = await pluginConnection(app, w.user_id, w.provider);
   if (!c) throw new Error(`没有可用的${label(w.provider)}连接（没连接或要重新授权）`);
   const reader = readerOf(w.provider, w.kind);
@@ -147,6 +184,7 @@ async function syncOne(app: App, w: Row) {
     for (const g of gone ?? []) {
       const s = await findSourceByUri(app, w.space_id, sourceUri(w.provider, g.kind, g.id));
       if (s && !s.deletedAt) {
+        await checkSpace();
         await deleteSource(app, s.id);
         n++;
       }
@@ -163,13 +201,13 @@ async function syncOne(app: App, w: Row) {
     return n + await bury(inner.gone);
   };
   if (!reader.changes) return read(w.kind, w.target);
-  const { items, cursor, gone } = await reader.changes(c, w.target, w.cursor);
-  // More than one pass holds: stop at an item that says where it is, and go on from there next time.
-  const cut = items.length > PER_PASS ? items.slice(0, PER_PASS).findLastIndex((it) => it.cursor) : -1;
-  const batch = cut >= 0 ? items.slice(0, cut + 1) : items;
+  const partial = partialGroup(w.cursor);
+  const from = partial ? partial.from : w.cursor;
+  const changes = await reader.changes(c, w.target, from);
+  const { batch, cursor } = nextBatch(changes, from, partial);
   let saved = 0;
   for (const it of batch) saved += await keep(it.kind, it.id);
-  saved += await bury(gone);
-  await run(app.db, "update platform_watches set cursor = ? where id = ?", cut >= 0 ? items[cut].cursor! : cursor, w.id);
+  saved += await bury(changes.gone);
+  await run(app.db, "update platform_watches set cursor = ? where id = ?", cursor, w.id);
   return saved;
 }
