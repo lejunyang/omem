@@ -10,7 +10,8 @@ import { BASELINE_VERSION, one, run } from "../../core/db.ts";
 import { sqliteFileVersion } from "../db/sqlite-file.ts";
 import { notifyHost, pushesToOwner } from "../asks/notify.ts";
 import { findPeer, listPeers, nodeId, peerJson } from "./peers.ts";
-import { HttpError, json, now } from "../../core/util.ts";
+import { HttpError, json, now, zonedParts } from "../../core/util.ts";
+import { parseParts } from "./pull-transfer.ts";
 
 /**
  * Keeping a copy of another device's data here, by itself (`backups` in the settings): every twenty
@@ -28,7 +29,7 @@ import { HttpError, json, now } from "../../core/util.ts";
  * loop; its temporary files go under the backup directory (`.pull-tmp`). The directory is a data directory like any other: `omem --home <dir> serve --no-background`
  * opens it to look at.
  */
-export const BACKUP_PARTS = ["library", "files", "repos", "runs"] as const;
+export { PULL_PARTS as BACKUP_PARTS } from "./pull-transfer.ts";
 export type Backup = App["config"]["backups"][number];
 export type BackupState = {
   /** The last pull that finished well. */
@@ -51,14 +52,19 @@ export type BackupState = {
 };
 
 const key = (peer: string) => `peer_backup:${peer}`;
-const stateOf = async (app: App, peer: string): Promise<BackupState> => json<BackupState>((await one<{ value: string }>(app.db, "select value from kv where key = ?", key(peer)))?.value, {});
-const save = (app: App, peer: string, s: BackupState) => run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", key(peer), JSON.stringify(s));
+async function stateOf(app: App, b: Backup): Promise<BackupState> {
+  const row = await one<{ value: string }>(app.db, "select value from kv where key = ?", key(b.peer));
+  const { directory, ...state } = json<BackupState & { directory?: string }>(row?.value, {});
+  // A pull started before a directory change can finish afterwards. Its result belongs to the old copy.
+  return directory && directory !== resolve(b.to) ? {} : state;
+}
+const save = (app: App, b: Backup, s: BackupState) => run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", key(b.peer), JSON.stringify({ ...s, directory: resolve(b.to) }));
 
 const running = new Set<string>();
 
 /** Every backup with how it stands. */
 export async function listBackups(app: App) {
-  return seqMap(app.config.backups, async (b) => ({ ...b, ...await stateOf(app, b.peer), running: running.has(b.peer), paired: !!findPeer(app, b.peer) }));
+  return seqMap(app.config.backups, async (b) => ({ ...b, ...await stateOf(app, b), running: running.has(b.peer), paired: !!findPeer(app, b.peer) }));
 }
 
 /** Add or change the backup of a device. */
@@ -66,13 +72,16 @@ export async function setBackup(app: App, b: { peer: string; to: string; everyHo
   if (!findPeer(app, b.peer)) throw new HttpError(404, `没有名为 ${b.peer} 的设备：先 omem peer add 配对`);
   const to = resolve(b.to);
   if (to === resolve(app.home)) throw new HttpError(400, "备份目录不能是这台 omem 自己的数据目录：换一个目录，或用 omem peer pull 合并进来");
-  const parts = (b.parts ?? ["library", "files", "repos"]).filter((p): p is (typeof BACKUP_PARTS)[number] => (BACKUP_PARTS as readonly string[]).includes(p));
+  const parts = parseParts(b.parts?.join(",") ?? "library,files,repos");
   if (b.at && !/^([01]\d|2[0-3]):[0-5]\d$/.test(b.at)) throw new HttpError(400, "时间写成 HH:mm，如 00:00");
   const entry: Backup = { peer: b.peer, to, everyHours: Math.min(720, Math.max(1, Math.round(b.everyHours ?? 12))), ...(b.at ? { at: b.at } : {}), parts };
+  const previous = app.config.backups.find(x => x.peer === b.peer);
   const next = structuredClone(app.config);
   next.backups = [...next.backups.filter((x) => x.peer !== b.peer), entry];
   await saveConfig(next, app.home);
   Object.assign(app.config, next);
+  // Earlier versions recorded no directory with the status.
+  if (!previous || resolve(previous.to) !== to) await run(app.db, "delete from kv where key = ?", key(b.peer));
   return entry;
 }
 export async function removeBackup(app: App, peer: string) {
@@ -145,18 +154,18 @@ export function setAsideOld(dir: string): string | null {
 export async function runBackup(app: App, peer: string, opts: { probeMs?: number } = {}): Promise<BackupState & { ran: boolean }> {
   const b = app.config.backups.find((x) => x.peer === peer);
   if (!b) throw new HttpError(404, `没有设置 ${peer} 的备份`);
-  if (running.has(peer)) return { ...await stateOf(app, peer), ran: false };
+  if (running.has(peer)) return { ...await stateOf(app, b), ran: false };
   running.add(peer);
-  const prev = await stateOf(app, peer);
   const started = Date.now();
   try {
+    const prev = await stateOf(app, b);
     // Is it there? A quick question first: a device that is away costs nothing more.
     try {
       await peerJson(app, peer, "/api/diag", undefined, opts.probeMs ?? 15_000);
     } catch (e) {
       await recordIncident(app, { area: "sync", code: "peer-unreachable", severity: "warn", message: (e as Error).message, detail: { peer } });
       const s: BackupState = { ...prev, triedAt: now(), away: true, problem: (e as Error).message.slice(0, 200), failingSince: prev.failingSince ?? now() };
-      await save(app, peer, await tellIfFailing(app, b, s));
+      await save(app, b, await tellIfFailing(app, b, s));
       return { ...s, ran: false };
     }
     let fresh: string | null = null, r: { ok: boolean; output: string };
@@ -174,7 +183,7 @@ export async function runBackup(app: App, peer: string, opts: { probeMs?: number
       await recordIncident(app, { area: "sync", code: "backup-failed", severity: "error", message: s.problem!, detail: { peer } });
       console.warn(`[omem] 备份 ${peer} 没有成功：${s.problem}`);
     }
-    await save(app, peer, r.ok ? s : await tellIfFailing(app, b, s));
+    await save(app, b, r.ok ? s : await tellIfFailing(app, b, s));
     // Said once, when it starts: every pull until this device is updated would say the same.
     if (r.ok && behind && !prev.behind) await notifyHost(app, { title: `${peer} 的备份不全：这台的 omem 该更新了`, body: `${behind}。更新并重启后，下一次备份会补上新加的表。`, link: "#/settings?tab=peers" });
     if (r.ok && fresh) await notifyHost(app, { title: `${peer} 的备份重新拉了一份`, body: `${fresh}。备份目录：${b.to}。确认新的没问题后，旧的那份可以删掉腾空间。`, link: "#/settings?tab=peers" });
@@ -250,17 +259,20 @@ export function backupHoldOff(s: BackupState, nowMs = Date.now()) {
 export function backupDue(app: App, b: Backup, s: BackupState, nowMs = Date.now()) {
   const ok = Date.parse(s.okAt ?? "") || 0;
   if (!b.at) return !ok || nowMs - ok >= b.everyHours * 3600_000;
-  const [h, m] = new Date(nowMs).toLocaleTimeString("en-GB", { timeZone: app.config.timezone, hour: "2-digit", minute: "2-digit", hour12: false }).split(":").map(Number);
-  const [ah, am] = b.at.split(":").map(Number);
-  // How long ago the time of day last came round.
-  const since = (((h * 60 + m - (ah * 60 + am)) % 1440) + 1440) % 1440;
-  return ok < nowMs - since * 60_000 - (nowMs % 60_000);
+  const [hour, minute] = b.at.split(":").map(Number);
+  // Compare local calendar days starting at the chosen time. They can last 23 or 25 hours.
+  const scheduledDay = (ms: number) => {
+    const p = zonedParts(ms, app.config.timezone);
+    const before = p.hour * 60 + p.minute < hour * 60 + minute;
+    return Date.UTC(p.year, p.month - 1, p.day - Number(before));
+  };
+  return !ok || scheduledDay(ok) < scheduledDay(nowMs);
 }
 
 /** The schedule's look: every backup that is due and not running, one after another. */
 export async function backupTick(app: App) {
   for (const b of app.config.backups) {
-    const s = await stateOf(app, b.peer);
+    const s = await stateOf(app, b);
     if (running.has(b.peer) || !findPeer(app, b.peer)) continue;
     if (!backupDue(app, b, s) || backupHoldOff(s)) continue;
     await runBackup(app, b.peer).catch((e) => console.warn(`[omem] 备份 ${b.peer} 出错：`, (e as Error).message));

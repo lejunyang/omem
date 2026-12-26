@@ -123,6 +123,29 @@ describe("backing up another device by itself", async () => {
     expect(await listBackups(B)).toEqual([]);
   }, 60_000);
 
+  it("runs a new backup without reporting a previous directory's success", async () => {
+    await setBackup(B, { peer: "server", to: dir });
+    const pulls: string[] = [];
+    setBackupPullerForTests(async (_, b) => {
+      pulls.push(b.to);
+      return { ok: true, output: "合并完成" };
+    });
+    await runBackup(B, "server");
+    await setBackup(B, { peer: "server", to: dir, everyHours: 3 });
+    await backupTick(B);
+    expect(pulls).toEqual([dir]);
+    const next = join(dir, "..", "other");
+    await setBackup(B, { peer: "server", to: next });
+    expect((await listBackups(B))[0].okAt).toBeUndefined();
+    await backupTick(B);
+    expect(pulls).toEqual([dir, next]);
+    await removeBackup(B, "server");
+  });
+
+  it("rejects a misspelled backup part instead of silently skipping it", async () => {
+    await expect(setBackup(B, { peer: "server", to: dir, parts: ["library", "fiels"] })).rejects.toThrow(/fiels/);
+  });
+
   it("tells the owner after three pulls in a row that failed, once, and leaves the device alone for longer each time", async () => {
     const { backupHoldOff } = await import("../../../src/kernel/peers/peer-backup.ts");
     await setBackup(B, { peer: "server", to: dir, everyHours: 1 });
@@ -184,6 +207,16 @@ describe("backing up another device by itself", async () => {
 });
 
 describe("a backup at a time of day", () => {
+  it("uses the scheduled local day across daylight saving changes", async () => {
+    const { backupDue } = await import("../../../src/kernel/peers/peer-backup.ts");
+    const app = { config: { timezone: "America/New_York" } } as never;
+    const b = { peer: "server", to: "/x", everyHours: 12, at: "00:00", parts: [] };
+    // A pull at 23:30 the previous evening does not cover the spring morning.
+    expect(backupDue(app, b, { okAt: "2026-03-08T04:30:00Z" }, Date.parse("2026-03-08T12:00:00Z"))).toBe(true);
+    // The fall morning's pull at 00:15 is still good after the clock goes back.
+    expect(backupDue(app, b, { okAt: "2026-11-01T04:15:00Z" }, Date.parse("2026-11-01T12:00:00Z"))).toBe(false);
+  });
+
   it("is due once the time has passed and nothing got through since; a device away then is caught up with later", async () => {
     const { backupDue } = await import("../../../src/kernel/peers/peer-backup.ts");
     const app = { config: { timezone: "Asia/Shanghai" } } as never;
