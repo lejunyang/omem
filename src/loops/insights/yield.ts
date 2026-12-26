@@ -26,7 +26,7 @@ import { proposalFromRow, type ProposalRow } from "../../kernel/proposals/reposi
 import { proposalVisible } from "../../kernel/proposals/service.ts";
 import { replyCounts, singleReply, type Verdict, type VerdictEntry } from "../../kernel/runs/handling.ts";
 import { ladderToday, sharedLadder } from "../../kernel/runs/ladder.ts";
-import { aiOf, matchesFilters, metric, originOf, ratio, refRun, refs, runsById, type Ctx } from "./counting.ts";
+import { aiOf, matchesFilters, metric, normalizeFilters, originOf, previousPeriod, ratio, refRun, refs, runsById, type Ctx } from "./counting.ts";
 import { section } from "./meta.ts";
 import type { RunRow } from "./slots.ts";
 import { tokenUsage } from "./tokens.ts";
@@ -68,34 +68,36 @@ async function visibleMaterials(c: Ctx, ids: string[]) {
   return materials;
 }
 
-// 只入库没有运行。概览和明细共用这份清单，按最后更新时间和当前档位统计。
-const storedByContext = new WeakMap<Ctx, RecordRef[]>();
+// 只入库没有运行。比较时一次读两段，按本期起点分开，概览和明细也共用这份清单。
+const storedByContext = new WeakMap<Ctx, { current: RecordRef[]; previous: RecordRef[] }>();
 async function storedSources(c: Ctx): Promise<RecordRef[]> {
   if (runFiltered(c.f)) return [];
-  const cached = storedByContext.get(c);
-  if (cached) return cached;
+  const cached = storedByContext.get(c.current ?? c);
+  if (cached) return c.current ? cached.previous : cached.current;
+  const start = c.f.compare ? normalizeFilters(c.app, previousPeriod(c.f)).start : c.f.start;
   const stored = new Map<string, string>();
   type Stored = Parameters<typeof effectiveLevel>[0] & { id: string; updated_at: string; reading_tier: string | null };
   for await (const r of iterate<Stored>(c.app.db,
     `select s.id,s.updated_at,s.reading_tier,s.attention,s.attention_by,s.node_level,s.node_level_by
      from sources s join kv k on k.key='ingest_to:' || s.id
      where s.updated_at>=? and s.updated_at<? and s.deleted_at is null
-     and (s.reading_tier='store' or s.attention in ('reference','ignore') or s.node_level in ('reference','ignore'))`, c.f.start, c.f.end)) {
+     and (s.reading_tier='store' or s.attention in ('reference','ignore') or s.node_level in ('reference','ignore'))`, start, c.f.end)) {
     if (r.reading_tier === "store" || ["reference", "ignore"].includes(effectiveLevel(r).level)) stored.set(r.id, r.updated_at);
   }
-  const records: RecordRef[] = [];
+  const current: RecordRef[] = [], previous: RecordRef[] = [];
   if (stored.size) for (const { id, title } of (await visibleMaterials(c, [...stored.keys()])).values()) {
-    records.push({ id, at: stored.get(id)!, label: title, link: `#/sources/${encodeURIComponent(id)}` });
+    const at = stored.get(id)!;
+    (at < c.f.start ? previous : current).push({ id, at, label: title, link: `#/sources/${encodeURIComponent(id)}` });
   }
-  storedByContext.set(c, records);
-  return records;
+  storedByContext.set(c, { current, previous });
+  return current;
 }
 
 // 当前档位跟材料详情一致。待决定的会话要同时看得见材料和提议。
 type Pace = { demoted: RecordRef[]; temporary: RecordRef[]; fixed: RecordRef[]; adopted: number; pending: RecordRef[] };
 const paceByContext = new WeakMap<Ctx, Pace>();
 async function currentPace(c: Ctx) {
-  if (runFiltered(c.f)) return;
+  if (c.current || runFiltered(c.f)) return;
   const cached = paceByContext.get(c);
   if (cached) return cached;
   const pace: Pace = { demoted: [], temporary: [], fixed: [], adopted: 0, pending: [] };
@@ -286,6 +288,7 @@ async function results(c: Ctx, runs: Map<string, RunRow>) {
       tiers.get(tier)!.push({ source, run, prompted: !!r.prompted });
     }
   }
+  // SQLite 要求这里的 type 条件和迁移 0332 的 run_yield_events 完全一致，包括四种事件的顺序。
   for await (const e of iterate<{ run_id: string; data: string | null; at: string }>(db,
     `select run_id, at, case when type in ('source-read','source-batch') then data end data
      from run_events where run_id in (select id from runs where created_at >= ? and created_at < ?)
@@ -411,8 +414,8 @@ async function itemResults(c: Ctx, s: Section) {
 
 export async function yieldSection(c: Ctx): Promise<Section> {
   const s = section("yield");
-  s.verdicts7d = await verdicts7d(c);
-  if (showTotals(c)) {
+  if (!c.current) s.verdicts7d = await verdicts7d(c);
+  if (!c.current && showTotals(c)) {
     if (singleReply(c.app)) Object.assign(s, await replyCounts(c.app, c.viewer));
     if (await sharedLadder(c.app, c.viewer)) s.ladderToday = await ladderToday(c.app, c.viewer);
   }

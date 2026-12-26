@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { one, run } from "../../../src/core/db.ts";
+import { dbAfter, one, run } from "../../../src/core/db.ts";
+import { currentTurn, turnWatch, type TurnSeen } from "../../../src/kernel/db/turn.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import * as catalogModule from "../../../src/context/sources/catalog.ts";
 import { scheduleNodeLevels, setNodeLevel } from "../../../src/context/sources/intake/attention.ts";
@@ -12,6 +13,49 @@ afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 const level = async (app: Awaited<ReturnType<typeof testApp>>, id: string) => (await one<{ node_level: string | null }>(app.db, "select node_level from sources where id = ?", id))!.node_level;
 
 describe("the folder-level pass runs only when a source's place in the tree changed", () => {
+  it("定时读三千份材料时别的写照常完成，写入冲突只重算相应的材料", async () => {
+    const app = await testApp();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const seen: TurnSeen[] = [], was = turnWatch.seen;
+    try {
+      await run(app.db, `with recursive n(i) as (values(1) union all select i+1 from n where i<3000)
+        insert into sources(id,space_id,kind,uri,title,hash,text,captured_at,updated_at,node_level,node_level_by)
+        select 'n'||i,'personal','note','note/'||i,'项目 A','a','','2026-12-01','2026-12-01',
+          case when i>2 then 'focus' end, case when i>3 then 'owner' end from n`);
+      await run(app.db, `insert into source_node_levels(space_id,node_key,level,by,updated_at)
+        values('personal','kind:note','focus','owner','2026-12-01')`);
+      const original = catalogModule.catalog;
+      let occupied = true;
+      const read = vi.spyOn(catalogModule, "catalog").mockImplementationOnce(async (...args) => {
+        const cat = await original(...args);
+        occupied = !!currentTurn();
+        vi.advanceTimersByTime(51_000);
+        await dbAfter(async () => {
+          await run(app.db, "update sources set node_level='ignore' where id='n1'");
+          await run(app.db, "update sources set node_level_by='member' where id='n3'");
+        });
+        return cat;
+      });
+      await scheduleNodeLevels(app, "personal");
+      turnWatch.seen = t => seen.push(t);
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(occupied).toBe(false);
+      expect(seen.some(t => t.last.includes("node_level_by='member'"))).toBe(true);
+      expect(seen.every(t => t.held < 51_000 && t.waited < 51_000)).toBe(true);
+      expect(await level(app, "n1")).toBe("ignore");
+      expect(await level(app, "n2")).toBe("focus");
+      const cat = await original(app, "personal");
+      expect(cat.rows.get("n1")?.node_level).toBe("ignore");
+      expect(cat.rows.get("n3")?.node_level_by).toBe("member");
+      const allRows = vi.spyOn(cat.rows, "values");
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(allRows).not.toHaveBeenCalled();
+      expect(await level(app, "n1")).toBe("focus");
+      expect(cat.rows.get("n3")?.node_level_by).toBe("owner");
+    } finally { turnWatch.seen = was; app.db.close(); }
+  });
+
   it("skips a source that got new text where it was; passes for a new one and for one that moved", async () => {
     vi.useFakeTimers();
     const app = await testApp();
