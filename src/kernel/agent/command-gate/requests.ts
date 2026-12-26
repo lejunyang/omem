@@ -129,6 +129,21 @@ export type Decision = { reason?: "rule" | "presence" | "approval" | "default"; 
   /** Host-only receipt for a consumed business card grant. Never supplied by or returned to the wrapper. */
   preApproval?: { approvedBy: string; finish(failure?: string): Promise<void> } };
 
+// Two concurrent requests can both find no card before either insert finishes.
+// Share only the final lookup and delivery, never the decision or use of a grant.
+const openingCards = new WeakMap<App, Map<string, Promise<Ask>>>();
+export async function openCommandCardOnce(app: App, runId: string | null, chain: string, key: string, open: () => Promise<Ask>) {
+  const cards = openingCards.get(app) ?? new Map<string, Promise<Ask>>();
+  openingCards.set(app, cards);
+  const id = JSON.stringify([runId, chain, key]);
+  const current = cards.get(id);
+  if (current) return current;
+  const creating = open();
+  cards.set(id, creating);
+  try { return await creating; }
+  finally { cards.delete(id); }
+}
+
 /** Gate requests waiting for an ask's answer (in this process). */
 const waiting = new Map<string, Set<(a: Ask) => void>>();
 

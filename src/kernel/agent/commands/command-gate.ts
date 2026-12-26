@@ -21,7 +21,7 @@ import type { ToolContext } from "../../tools/context.ts";
 import { approvalOwnerId, approverByName, commandApprovals, type CommandCardState } from "./channel-points.ts";
 import { channelDirectId } from "../../identity/channel-ids/channel-points.ts";
 import { commandLine, legacyArgs, safeReason, type Approver, entryMatches, type PolicyDecision, commandPolicy, guestReadsAllowed, findMember, fence, requestLine } from "../command-gate/policy.ts";
-import { chainOf, safeJson, type OperationGrant, type GateContext, type PreRequest, type PreCommand, type BrowserCheck, type Decision, signalDecision, listenForDecision, answerOf, record, useGrant, type CommandOp, preEligible, cwdKey, contextOf, approvalRule, preCommands, latestPre, usePreCommand, markPre, holderLogin, shownName, commandChoices, effectChoice, rememberJudged, settled, tellRun, createPreAsk } from "../command-gate/requests.ts";
+import { chainOf, safeJson, type OperationGrant, type GateContext, type PreRequest, type PreCommand, type BrowserCheck, type Decision, signalDecision, listenForDecision, openCommandCardOnce, answerOf, record, useGrant, type CommandOp, preEligible, cwdKey, contextOf, approvalRule, preCommands, latestPre, usePreCommand, markPre, holderLogin, shownName, commandChoices, effectChoice, rememberJudged, settled, tellRun, createPreAsk } from "../command-gate/requests.ts";
 import { gateGuestCommand, requestGuestApproval } from "../command-gate/guest.ts";
 
 export { GATE_EXIT, gateBurst, gatePaths, remoteOnlyGit, syncCommandGate, GATE_SCRIPT, commandGateDir, withGatePath } from "../command-gate/wrapper.ts";
@@ -287,7 +287,8 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
       const lend = op.kind === "command" && !guest && !egress && runId && approver.userId === OWNER
         ? await (await import("../credentials/credential-execution.ts")).ownerLendLine(app, ctx, command, op.argv!, operation) : null;
       const reason = safeReason(guest ? `替群里的同事${asker ? ` ${asker} ` : ""}运行，用的是你的登录${dynamicGuestRead && guestProof !== "granted" ? "；资源服务未能核实你的读取权限，只请求你批准完整参数对应的这一次查询" : ""}${req.reason ? `；${req.reason}` : ""}` : req.reason);
-      ask = await pending() ?? await openAsk(app, { runId, key, chain, command, args, cwd, rule, index, approver, reason,
+      ask = await openCommandCardOnce(app, runId, chain, key, async () => await pending() ??
+        openAsk(app, { runId, key, chain, command, args, cwd, rule, index, approver, reason,
         grant: { beneficiaryId, judge: decision.plugin, judgeReason: decision.reason, keyed: !!(decision.plugin && decision.judgeKey && runId),
           ...(decision.plugin && decision.remember ? { remember: decision.remember, rememberChoice: decision.judgeKey && runId ? 2 : 1 } : {}),
           operation: operation ?? undefined,
@@ -300,16 +301,17 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
           ...(preNote ? { preApproved: preNote.text } : {}),
           ...(lend ? { ownerLend: lend, ownerLendKey: loanKey, keyed: false, remember: undefined, ownerChoices: false, runChoice: false } : {}),
           ...(operation?.dynamic ? { keyed: false, remember: undefined, effectChoices: undefined, ownerChoices: false, runChoice: false, groupChoice: !!group && !lend } : {}) } },
-        id => { opening = listenForDecision(app, id, egress?.signal); });
+        id => { opening = listenForDecision(app, id, egress?.signal); }));
       // The pre-request led to this card: it is used up, and its own card says the command went on to a second approval.
       if (preNote && await markPre(app, preNote.id, preNote.index, `执行时还要 ${approver.name === "本人" ? await nameForOthers(app, OWNER) : approver.name} 再批一次`, true)) { await dbStart(() => refreshCard(app, preNote.id)); }
-      await record(app, runId, actor, "command.ask", { command, args: op.kind === "command" ? shownArgv(op.argv!) : args, cwd, approver: approver.name, result: `等 ${approver.name} 批准（${approver.why}）`, rule: index, askId: ask.id });
-      if (rule.approver === "run" && approver.userId !== OWNER) {
+      if (!opening) approverName = (await contextOf(app, ask.id)).approverName;
+      else await record(app, runId, actor, "command.ask", { command, args: op.kind === "command" ? shownArgv(op.argv!) : args, cwd, approver: approver.name, result: `等 ${approver.name} 批准（${approver.why}）`, rule: index, askId: ask.id });
+      if (opening && rule.approver === "run" && approver.userId !== OWNER) {
         const { userId } = await hostAccount(app);
         const { notify } = await import("../../asks/notify.ts");
         if (!runId || await canReadRun(app, userId, runId)) await notify(app, { userId, title: `运行提名 ${approver.name} 审批命令`, body: truncate(commandLine(command, args), 300), link: runId ? `#/runs/${runId}` : "#/", urgency: "silent" });
       }
-    } else approverName = (safeJson((await one<{ context: string }>(app.db, "select context from asks where id = ?", ask.id))?.context) as GateContext).approverName;
+    } else approverName = (await contextOf(app, ask.id)).approverName;
     // What the agent reads may end up in an answer to other people: the owner by name there.
     told = approverName === "本人" ? await nameForOthers(app, OWNER) : approverName;
     answered = await answerOf(app, ask.id, rule.waitSeconds * 1000, egress?.signal, opening);
