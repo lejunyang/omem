@@ -382,7 +382,7 @@ export async function tickCiWatches(app: App) {
 
 export function startCiWatch(app: App) {
   if (!moduleEnabled("coding")) return;
-  const tick = () => void dbTurn(() => tickCiWatches(app)).catch((e) => console.warn(`[omem] 盯 CI 失败：${(e as Error).message}`));
+  const tick = () => void dbAfter(() => tickCiWatches(app)).catch((e) => console.warn(`[omem] 盯 CI 失败：${(e as Error).message}`));
   setTimeout(tick, 10_000).unref();
   setInterval(tick, 30_000).unref();
 }
