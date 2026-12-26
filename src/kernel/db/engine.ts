@@ -3,6 +3,7 @@ import type { Db, SqlParams } from "./sync.ts";
 export type How = "all" | "get" | "run" | "exec";
 export type WriteMode = "alone" | "tx" | "begin";
 export interface DbEngine {
+  readonly backend?: "postgres" | "mysql";
   /** `first`: for whoever holds the turn (turn.ts). All who want to write wait for it, so it does not wait for those who only read. */
   read(how: "all" | "get", sql: string, params: SqlParams, first?: boolean): Promise<unknown>;
   write(how: How, sql: string, params: SqlParams, as: WriteMode): Promise<unknown>;
@@ -84,25 +85,25 @@ export class Readers<T extends Reader> {
   }
 }
 
-export type DbBackend = "sqlite" | "postgres";
+export type DbBackend = "sqlite" | "postgres" | "mysql";
 const external = new WeakMap<Db, DbEngine>();
 export const externalEngine = (db: Db) => external.get(db);
-export function dbBackend(db: Db): DbBackend { return external.has(db) ? "postgres" : "sqlite"; }
+export function dbBackend(db: Db): DbBackend { return external.has(db) ? external.get(db)!.backend ?? "postgres" : "sqlite"; }
 export class SqliteOnlyError extends Error {
   readonly statusCode = 409;
-  constructor(what: string) { super(`${what}只在 SQLite 数据库上可用；当前数据库是 PostgreSQL`); this.name = "SqliteOnlyError"; }
+  constructor(what: string, backend: DbBackend = "postgres") { super(`${what}只在 SQLite 数据库上可用；当前数据库是 ${backend === "mysql" ? "MySQL" : "PostgreSQL"}`); this.name = "SqliteOnlyError"; }
 }
-export function requireSqlite(db: Db, what: string) { if (external.has(db)) throw new SqliteOnlyError(what); }
+export function requireSqlite(db: Db, what: string) { if (external.has(db)) throw new SqliteOnlyError(what, dbBackend(db)); }
 
 /** External handles can only execute through the asynchronous entry. */
 export function sqlDriverDb(engine: DbEngine): Db {
   let open = true;
   const db = {
-    prepare() { throw new SqliteOnlyError("同步 prepare "); },
-    exec() { throw new SqliteOnlyError("同步 exec "); },
+    prepare() { throw new SqliteOnlyError("同步 prepare ", engine.backend); },
+    exec() { throw new SqliteOnlyError("同步 exec ", engine.backend); },
     get isOpen() { return open; },
     close() { open = false; void engine.close(); },
-    function(name: string) { throw new SqliteOnlyError(`应用注册的 SQL 函数 ${name} `); },
+    function(name: string) { throw new SqliteOnlyError(`应用注册的 SQL 函数 ${name} `, engine.backend); },
   } as unknown as Db;
   external.set(db, engine);
   return db;

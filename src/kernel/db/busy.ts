@@ -2,14 +2,14 @@ import { dbAfter } from "./turn.ts";
 
 /**
  * Another process held the write lock for longer than the busy timeout (SQLite BUSY or LOCKED, a PostgreSQL
- * lock timeout). The statement wrote nothing, and the same one goes through once the lock is free: a reason
- * to try again, never to give up what was to be written.
+ * or MySQL lock timeout), or MySQL gave this one up to end a deadlock. Nothing was written, and the same
+ * goes through once the lock is free: a reason to try again, never to give up what was to be written.
  */
 export function isDbBusy(error: unknown): boolean {
-  const e = error as { errcode?: number; sqlState?: string } | null | undefined;
+  const e = error as { errcode?: number; errno?: number; category?: string; sqlState?: string } | null | undefined;
   // The low byte is the primary code; extended ones (BUSY_SNAPSHOT 517) keep it.
   const code = typeof e?.errcode === "number" ? e.errcode & 0xff : 0;
-  return code === 5 || code === 6 || e?.sqlState === "55P03";
+  return code === 5 || code === 6 || e?.sqlState === "55P03" || e?.category === "timeout" && e.errno === 1205 || e?.category === "deadlock";
 }
 
 /**

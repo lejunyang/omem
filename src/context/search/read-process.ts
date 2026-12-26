@@ -317,7 +317,7 @@ export function readProcess(app: App, lane: Lane = "sql") {
   }
   let reader = lanes.get(lane);
   if (!reader) {
-    const target = dbBackend(app.db) === "postgres" ? JSON.stringify(databaseTarget(app)) : join(app.home, "omem.db");
+    const target = dbBackend(app.db) !== "sqlite" ? JSON.stringify(databaseTarget(app)) : join(app.home, "omem.db");
     lanes.set(lane, reader = new ReadPool(target, lane));
   }
   return reader;

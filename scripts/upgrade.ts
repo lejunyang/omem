@@ -118,30 +118,32 @@ if (!has("--no-global")) {
     if (globalRoot && existsSync(join(globalRoot, old))) step(`移除旧名字的全局 omem（npm uninstall -g ${old}）`, "npm", ["uninstall", "-g", old], { optional: true });
   step("安装为全局 omem（npm install -g .）", "npm", ["install", "-g", "."], { optional: true });
 }
-// Only where PostgreSQL is selected: the optional driver packages, then the structure scripts for the new
+// Only for an external database: the optional driver packages, then the structure scripts for the new
 // SQLite migrations. Loaded from the fresh build: this script itself must start on a checkout that has no
 // node_modules yet, and its own imports predate the pull.
+let databaseName = "PostgreSQL";
 try {
-  const [{ loadConfig }, { omemHome }, { driverStatus, upgradeDriver, migratePostgres }] = await Promise.all([
+  const [{ loadConfig }, { omemHome }, { driverStatus, upgradeDriver, migrateDatabase }] = await Promise.all([
     import(new URL("../dist/src/core/config.js", import.meta.url).href),
     import(new URL("../dist/src/core/home.js", import.meta.url).href),
     import(new URL("../dist/src/kernel/db/sql-driver/setup.js", import.meta.url).href),
   ]);
   const dataHome = home ?? omemHome(), databaseConfig = loadConfig(dataHome);
   if (driverStatus(databaseConfig, dataHome)) {
-    console.log("\n▶ PostgreSQL：驱动依赖和表结构");
+    if ((process.env.OMEM_DATABASE_BACKEND || databaseConfig.database.backend) === "mysql") databaseName = "MySQL";
+    console.log(`\n▶ ${databaseName}：驱动依赖和表结构`);
     upgradeDriver(databaseConfig, dataHome);
     console.log(driverStatus(databaseConfig, dataHome)!.message);
     try {
-      const result = await migratePostgres(databaseConfig, dataHome);
+      const result = await migrateDatabase(databaseConfig, dataHome);
       console.log(result.applied.length ? `  表结构 ${result.from} → ${result.to}` : `  表结构已是第 ${result.from} 版`);
     } catch (error) {
       // The service checks the version at start and says the same thing if it still differs.
-      console.log(`  跳过：PostgreSQL 表结构没有升级（${(error as Error).message}）。服务在版本对上之前不会启动`);
+      console.log(`  跳过：${databaseName} 表结构没有升级（${(error as Error).message}）。服务在版本对上之前不会启动`);
     }
   }
 } catch (error) {
-  console.log(`  跳过：PostgreSQL 驱动依赖没有装好（${(error as Error).message}）。服务在装好之前不会启动`);
+  console.log(`  跳过：${databaseName} 驱动依赖没有装好（${(error as Error).message}）。服务在装好之前不会启动`);
 }
 if (has("--restart")) step("重启后台服务", process.execPath, [join(root, "dist", "src", "cli.js"), ...(home ? ["--home", home] : []), "service", "restart"]);
 console.log("\n✓ 完成");
