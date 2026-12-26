@@ -162,15 +162,23 @@ export function waitDecision(id: string, ms: number, signal?: AbortSignal): Prom
  * counts once its handler has written down what was granted, which is a moment after its status says so.
  */
 export async function answerOf(app: App, id: string, ms: number, signal?: AbortSignal): Promise<Ask | null> {
+  if (signal?.aborted) return null;
   const stop = new AbortController();
   const answer = waitDecision(id, ms, signal ? AbortSignal.any([signal, stop.signal]) : stop.signal);
+  // Cancellation closes a card without running its answer handler. An approval still waits for that handler.
+  const cancelled = (ask: Ask) => { if (ask.id === id && ask.status === "cancelled") signalDecision(ask); };
+  app.events.on("outlet-close", cancelled);
   try {
     const ask = await getAsk(app, id);
     if (ask.status === "pending") return await answer;
+    if (ask.status === "cancelled") return ask;
     const c = await contextOf(app, id);
-    const written = ask.status !== "answered" || !c.ruleId || !!c.grantUntil || !ask.approved && !c.pre;
-    return written ? ask : await answer;
-  } finally { stop.abort(); }
+    const written = !c.ruleId || !!c.grantUntil || !ask.approved && !c.pre;
+    return signal?.aborted ? null : written ? ask : await answer;
+  } finally {
+    app.events.off("outlet-close", cancelled);
+    stop.abort();
+  }
 }
 
 export async function record(app: App, runId: string | null, actor: string, action: string, c: { command: string; args: string[]; cwd: string; approver?: string; result: string; rule?: number; askId?: string; argsHash?: string }) {

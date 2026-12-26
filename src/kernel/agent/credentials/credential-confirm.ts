@@ -5,7 +5,7 @@ import { all, one, run, dbAfter } from "../../../core/db.ts";
 import { nameForOthers, OWNER, userName } from "../../../core/users.ts";
 import { HttpError, now, untilAbort } from "../../../core/util.ts";
 import { cancelAsk, conversationOfRun, createAsk, registerAskHandler } from "../../asks/asks.ts";
-import { signalDecision, waitDecision } from "../commands/command-gate.ts";
+import { answerOf, signalDecision } from "../commands/command-gate.ts";
 import { rootRun } from "../../../loops/chat/progress-runs.ts";
 import { addRunEvent } from "../run/runs.ts";
 import { findThread } from "../session/threads.ts";
@@ -74,7 +74,7 @@ export async function confirmOwnerWrite(app: App, runId: string, requester: stri
     ].filter(Boolean).join("\n\n"),
     ui: { head: { title: `用你的${methodName}替${await userName(app, requester)}执行一条${kind}？`, tag: { text: "10 分钟内有效", tone: "warning" } } },
     context: { handler: ownerWrite, askedBy: requester, fromRun: runId, expiresAt, operation } });
-  const pending = waitDecision(ask.id, timeout, signal);
+  const pending = answerOf(app, ask.id, Math.max(0, Date.parse(expiresAt) - Date.now()), signal);
   if (thread) void import("../session/inbox.ts").then(({ deliverToThread }) =>
     dbAfter(async () => deliverToThread(app, thread.id, `已请${await nameForOthers(app, OWNER)}确认用他的账号执行这一条，等他答复（10 分钟内）。`))).catch(() => {});
   const answer = await pending;
@@ -82,7 +82,7 @@ export async function confirmOwnerWrite(app: App, runId: string, requester: stri
   // The requester reads his run's events: the owner goes by name there.
   const owner = await nameForOthers(app, OWNER);
   await addRunEvent(app, runId, "status", { text: `用${owner}的${methodName}执行命令：${answer?.answer ?? owner + " 10 分钟内没批准"}`, askId: ask.id, requester });
-  return !signal.aborted && (answer?.choice === 0 || unknown && answer?.choice === 1);
+  return !signal.aborted && answer?.status === "answered" && (answer.choice === 0 || unknown && answer.choice === 1);
 }
 
 const contactCooldown = 24 * 60 * 60_000;
@@ -153,7 +153,7 @@ export async function confirmCredential(app: App, runId: string, requester: stri
         question: `${await nameForOthers(app, requester)}想借用你的凭据读取 ${resource}。${exact?.unverified ? "未能核实你的账号有权读取涉及的全部资源。批准只同意执行下面这一条，不代表获得了权限。" : ""}${authorizationNote}\n任务：${title}${threadLine(thread)}\n命令：\n${line}`,
         ...(Object.keys(ui).length ? { ui } : {}),
         context: { handler, askedBy: requester, fromRun: runId, expiresAt, lendingKey, ...(exact && { exactHash: exact.argsHash }), ...(chat ? { chatThread: thread!.id } : {}) } });
-      const answerPending = waitDecision(ask.id, Math.max(0, deadline - Date.now()), combined);
+      const answerPending = answerOf(app, ask.id, Math.max(0, deadline - Date.now()), combined);
       if (chat) void channel!.remindInGroup(app, ask, thread!, runId).catch((error: Error) =>
         dbAfter(() => addRunEvent(app, runId, "status", { text: `群内确认提醒未送达：${error.message}`, askId: ask.id })));
       if (thread) void import("../session/inbox.ts").then(({ deliverToThread }) =>
@@ -163,7 +163,7 @@ export async function confirmCredential(app: App, runId: string, requester: stri
       const detail = { askId: ask.id, runId, requester, holder, kind, resource, choice: answer?.choice ?? null };
       await audit(app, requester, "credentials.confirm", kind, detail);
       await addRunEvent(app, runId, "status", { text: `凭据确认：${await userName(app, holder)} · ${answer?.answer ?? "持有人没同意"}`, ...detail });
-      if (combined.aborted || !answer || answer.choice !== 0 && (exact || answer.choice !== 1) || !await eligible()) return false;
+      if (combined.aborted || answer?.status !== "answered" || answer.choice !== 0 && (exact || answer.choice !== 1) || !await eligible()) return false;
       // A task-wide grant still applies to the next command if this one times out waiting for login.
       if (!exact && answer.choice === 1 && !(await run(app.db, `insert or replace into credential_run_grants(root,requester,holder,kind,resource)
         select ?,?,?,?,? where exists(select 1 from runs where id=? and status in ('running','queued'))`, ...scope, runId)).changes) return false;

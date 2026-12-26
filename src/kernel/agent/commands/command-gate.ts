@@ -26,7 +26,7 @@ import { gateGuestCommand, requestGuestApproval } from "../command-gate/guest.ts
 
 export { GATE_EXIT, gateBurst, gatePaths, remoteOnlyGit, syncCommandGate, GATE_SCRIPT, commandGateDir, withGatePath } from "../command-gate/wrapper.ts";
 export { matchCommandRule, commandLine, findMember, withEntry, approverChoices } from "../command-gate/policy.ts";
-export { type BrowserCheck, type Decision, signalDecision, waitDecision, releaseGuestCards } from "../command-gate/requests.ts";
+export { type BrowserCheck, type Decision, answerOf, signalDecision, waitDecision, releaseGuestCards } from "../command-gate/requests.ts";
 
 /**
  * Command rules (docs/v2/kernel/command-gate.md): before an agent's process runs a protected command, a
@@ -312,6 +312,7 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
     }
     return { decision: "deny", message: "授权已失效或已被消费" };
   }
+  if (answered?.status === "cancelled") return { decision: "deny", message: "审批已取消，这次没有执行。" };
   if (egress && !answered) {
     await cancelAsk(app, ask.id, "出网审批超时");
     return { decision: "deny", message: "出网审批超时，请求已拒绝" };

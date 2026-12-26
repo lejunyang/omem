@@ -10,9 +10,10 @@ import { channelDirectId } from "../../../../kernel/identity/channel-ids/channel
 import { runSubjects } from "../../../../kernel/identity/run-subjects.ts";
 import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { audit } from "../../../../kernel/identity/permissions.ts";
-import { createAsk, getAsk, registerAskHandler, cancelAsk } from "../../../../kernel/asks/asks.ts";
+import { createAsk, registerAskHandler } from "../../../../kernel/asks/asks.ts";
 import { notify, notifyRecurring } from "../../../../kernel/asks/notify.ts";
-import { signalDecision, waitDecision } from "../../../../kernel/agent/command-gate/requests.ts";
+import { answerForRun } from "../../approval.ts";
+import { signalDecision } from "../../../../kernel/agent/command-gate/requests.ts";
 import { moduleEnabled } from "../../../../kernel/modules/switch.ts";
 import type { ToolContext } from "../../../../kernel/tools/context.ts";
 import { moduleDef } from "../../../../kernel/tools/registry.ts";
@@ -59,7 +60,8 @@ registerAskHandler("queries-once", async (_app, ask) => { signalDecision(ask); }
   if (by !== ask.userId) throw new HttpError(403, "只有共享人能批准本次查询");
   if (!(Date.parse(String(context.expiresAt)) > Date.now())) throw new HttpError(409, "本次查询已过期");
 });
-async function confirmOnce(app: App, query: Query, grant: Grant, user: string, input: Record<string, string>) {
+async function confirmOnce(ctx: ToolContext, query: Query, grant: Grant, input: Record<string, string>) {
+  const { app, userId: user } = ctx;
   const ttl = 75_000;
   const until = Date.now() + ttl;
   const group = (await groups(app)).find(g => g.id === grant.chat)?.name ?? grant.chat;
@@ -77,9 +79,8 @@ async function confirmOnce(app: App, query: Query, grant: Grant, user: string, i
     options: [{ label: "允许这一次" }, { label: "拒绝" }],
     context: { handler: "queries-once", expiresAt, query: { name: query.name, requester, group, endpoint, input, fields, audience, rule } },
   });
-  const result = await waitDecision(ask.id, Math.max(0, until - Date.now())) ?? await getAsk(app, ask.id);
-  if (result.status === "pending") await cancelAsk(app, ask.id, "本次查询已过期");
-  if (result.status !== "answered") throw new HttpError(403, "共享查询等待确认超时，未发出请求");
+  const result = await answerForRun(ctx, ask.id, until, "本次查询已过期");
+  if (!result) throw new HttpError(403, "共享查询确认超时或授权已失效，未发出请求");
   if (!result.approved || result.answeredBy !== query.owner) throw new HttpError(403, "共享人拒绝了本次查询");
 }
 
@@ -117,7 +118,7 @@ export async function sharedQuery(ctx: ToolContext, id?: string, input: Record<s
   }, { mode: "immediate" });
   let ok = false;
   try {
-    if (grant.mode === "confirm" || mode === "confirm") await confirmOnce(app, query, grant, userId, input);
+    if (grant.mode === "confirm" || mode === "confirm") await confirmOnce(ctx, query, grant, input);
     const { body } = await readEndpoint(ctx, query.request, input, check, query.identity);
     const result = JSON.stringify(project(body, query.fields));
     await check();
