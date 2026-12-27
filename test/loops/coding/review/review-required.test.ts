@@ -271,6 +271,8 @@ it("外部评审缺少点名档案时，恢复后只让原设备补交，还差�
   expect(await start()).toMatchObject({ verdict: "awaiting-review" });
   expect(await peerReviewTask(app, id, "paired-demo", { model: "example-model" })).toContain("评审档案不存在或未启用");
   const [ask] = await pending();
+  expect(ask.allowText).toBe(false);
+  await expect(answerAsk(app, ask.id, { text: "再查一次", by: "owner" })).rejects.toMatchObject({ status: 400 });
   await expect(answerAsk(app, ask.id, { choice: 0, by: "owner" })).rejects.toThrow(/恢复/);
   for (const name of ["extra-a", "extra-b"]) {
     saveAgentSpec(app, { name, description: "查看项目约定", prompt: "核对约定", tools: ["search"] }, "user");

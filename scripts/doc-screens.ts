@@ -521,6 +521,24 @@ for (const c of checks) {
 }
 await run(app.db, "update runs set status = 'done', finished_at = ? where id = ?", new Date().toISOString(), r.id);
 
+// 功能项已交结论，但发起人点名的业务评审还没查完。沿用正式的重试提问和选项。
+const pendingReviewTitle = "部分退款时按实付金额分摊优惠";
+async function seedPendingReview() {
+  const { askRetry } = await import("../src/loops/coding/review/decisions.ts");
+  const check = "review-business";
+  const code = await createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: pendingReviewTitle, input: {
+    task: "退回部分商品时，按各行实付金额分摊优惠，核对最后一行的尾差。", repos: ["shop"], fromBranches: { shop: "feature/refund-split" }, reviewChecks: [check],
+  } });
+  const error = "读取需求文档超时";
+  await recordReview(app, { codeRunId: code.id, round: 1, check: "reviewer", verdict: "approved", summary: "单笔退款和分次退款的用例都已通过。", findings: [], ai });
+  await recordReview(app, { codeRunId: code.id, round: 1, check, verdict: "failed", summary: error, findings: [], ai });
+  const ask = await askRetry(app, code, null, [{ name: check, check: "业务评审", error }], { all: false, partial: true, required: [check] });
+  await setRunOutput(app, code.id, { reviewPlan: { checks: ["reviewer", check], reasons: ["核对分摊和尾差的业务规则"] },
+    verdict: "awaiting-review", reviewStage: "incomplete", reviewAskId: ask.id, reviewRetryAskId: ask.id, pendingReview: { codeRunId: code.id, checks: [check] } });
+  await run(app.db, "update runs set status = 'done', finished_at = ? where id = ?", new Date().toISOString(), code.id);
+  return code.id;
+}
+
 // ---- a rule -----------------------------------------------------------------------------------
 const rule = await saveRule(app, {
   name: "值班群 @ 我时先整理上下文",
@@ -2813,6 +2831,7 @@ async function seedScenarioB() {
 const server = await startServer(app, { port: Number(process.env.DEMO_PORT ?? 0), host: "127.0.0.1", quiet: true });
 const url = app.baseUrl;
 if (serveOnly) {
+  console.log(`等待补审：${url}/#/code/${await seedPendingReview()}`);
   const fl = await fastLane();
   await seedFindings();
   const citeThread = await seedCiteAnswers();
@@ -3858,6 +3877,11 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.locator("section.checks .line").first().click();
     await p.locator("section.checks").evaluate((e) => e.scrollIntoView({ block: "center" }));
     await p.waitForTimeout(300);
+  } },
+  { name: "review-incomplete", path: "/code", before: async () => { await seedPendingReview(); }, prepare: async p => {
+    await p.getByText(pendingReviewTitle, { exact: true }).click();
+    await p.getByRole("button", { name: "本轮放行未完成项" }).waitFor();
+    await p.mouse.move(4, 4);
   } },
 ];
 let failed = 0;

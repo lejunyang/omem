@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { all, one, run, tx } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser, removeMember } from "../../../src/core/users.ts";
-import { createRun } from "../../../src/kernel/agent/run/runs.ts";
+import { createRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { listShares, prepareShare, readShare, revokeShare } from "../../../src/kernel/identity/shares.ts";
 import { assignRun, releaseAssignment } from "../../../src/kernel/identity/run-subjects.ts";
 import { resolveCardCitations, resolveCitations, resolveCitationsNow } from "../../../src/kernel/channels/citations.ts";
@@ -390,6 +390,27 @@ describe("sharing a review's conclusion", () => {
     await removeMember(app, "proj", userId);
     await expect(pending).rejects.toThrow(/权限已变更|看不了这次运行/);
     expect(await listShares(app, userId)).toHaveLength(1);
+  });
+
+  it("全部失败、点名项等待补审或补审仍在排队时，不生成通过的分享链接", async () => {
+    const { app } = await fixture();
+    const { recordReview } = await import("../../../src/loops/coding/review/review.ts");
+    const { shareReview } = await import("../../../src/kernel/identity/shares.ts");
+    const review = await createRun(app, { kind: "code", userId: "owner", spaceId: "lib", title: "退款评审", input: {} });
+    const share = () => shareReview(app, review.id, "owner");
+    await recordReview(app, { codeRunId: review.id, round: 1, check: "review-business", verdict: "failed", summary: "没有交结果", findings: [] });
+    await expect(share()).rejects.toMatchObject({ status: 409 });
+    await recordReview(app, { codeRunId: review.id, round: 1, check: "reviewer", verdict: "approved", summary: "通过", findings: [] });
+    await setRunOutput(app, review.id, { verdict: "awaiting-review", reviewStage: "incomplete", pendingReview: { codeRunId: review.id, checks: ["review-business"] } });
+    await expect(share()).rejects.toMatchObject({ status: 409 });
+    await setRunOutput(app, review.id, { verdict: null, reviewStage: "queued" });
+    await expect(share()).rejects.toMatchObject({ status: 409 });
+    expect(await listShares(app, "owner")).toHaveLength(0);
+    for (const summary of ["业务评审未完成，发起人已放行本轮缺项。", "可选的业务评审未完成。"]) {
+      await setRunOutput(app, review.id, { verdict: "approved", reviewStage: "done", pendingReview: null, reviewLead: { summary } });
+      const result = await share();
+      expect((await readShare(app, tokenOf(result.url)!))?.items[0]).toMatchObject({ kind: "review", verdict: "approved", summary });
+    }
   });
 
   it("copies the verdict, the standing findings and the owner's decisions, and nothing of the run", async () => {

@@ -277,13 +277,16 @@ export async function shareReview(app: App, runId: string, userId: string, limit
   const rootScope = await allowed(runId);
   const r = await one<{ id: string; kind: string; title: string; output: string; input: string; finished_at: string | null; created_at: string; space_id: string | null }>(app.db, "select id, kind, title, output, input, finished_at, created_at, space_id from runs where id = ?", runId);
   if (!r || r.kind !== "code") throw new HttpError(404, "没有这次评审");
-  const out = json<{ codeChain?: { rounds: string[] }; reviewLead?: { summary?: string } }>(r.output, {});
+  const out = json<{ codeChain?: { rounds: string[] }; reviewLead?: { summary?: string }; verdict?: string; reviewStage?: string; pendingReview?: unknown }>(r.output, {});
   // The latest round that has a review: a round still being coded has none yet.
   const rounds = out.codeChain?.rounds ?? [r.id];
   const last = await seqFind([...rounds].reverse(), (id) => one(app.db, "select 1 from reviews where code_run_id = ? limit 1", id));
   if (!last) throw new HttpError(409, "这次评审还没有结论");
   const lastOut = last === r.id ? out : json<typeof out>((await one<{ output: string }>(app.db, "select output from runs where id = ?", last))?.output, {});
-  const reviews = await all<{ id: string }>(app.db, "select id from reviews where code_run_id = ?", last);
+  const reviews = await all<{ id: string; verdict: string }>(app.db, "select id, verdict from reviews where code_run_id = ?", last);
+  // A failed check carries no verdict. With no conclusion yet, an empty finding list cannot mean approval.
+  if (out.pendingReview || lastOut.pendingReview || lastOut.verdict === "awaiting-review" || (lastOut.reviewStage && lastOut.reviewStage !== "done") ||
+      !reviews.some(r => r.verdict !== "failed")) throw new HttpError(409, "这次评审还没有结论，请在评审完成后分享");
   const rows = await all<{ id: number; severity: string; title: string; detail: string; suggestion: string; owner_suggestion: string | null; file_path: string | null; line: number | null; state: string; merged_into: number | null; decision: string | null; decision_note: string | null; resolution: string | null }>(app.db,
     `select id, severity, title, detail, suggestion, owner_suggestion, file_path, line, state, merged_into, decision, decision_note, resolution from review_findings where review_id in (${reviews.map(() => "?").join(",")}) and merged_into is null and state in ('open', 'accepted') order by case severity when 'blocker' then 0 when 'major' then 1 when 'minor' then 2 else 3 end, id`, ...reviews.map((x) => x.id));
 

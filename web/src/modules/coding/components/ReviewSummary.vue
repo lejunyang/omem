@@ -23,7 +23,7 @@ import { decisionOf, externalBadge, externalOf, findingHolder, findingWhere, fix
  */
 // `branchWork`: a delegation on work branches, whose rounds are commits already (nothing to apply first).
 // `stay`: shown inside another page (the requirements page), which follows the next round itself (`started`).
-const props = defineProps<{ rv: Reviews; runId: string; reviewText?: string; branchReview?: boolean; branchWork?: boolean; canFix?: boolean; applied?: boolean; stay?: boolean }>();
+const props = defineProps<{ rv: Reviews; runId: string; reviewText?: string; peerReviewer?: boolean; branchReview?: boolean; branchWork?: boolean; canFix?: boolean; applied?: boolean; stay?: boolean }>();
 const emit = defineEmits<{ ask: [context: { quote: string; label: string; text?: string }]; go: [tab: "review" | "change"]; started: [runId: string]; open: [runId: string] }>();
 
 const STATE: Record<string, string> = { accepted: "要改", rejected: "已驳回", merged: "已合并" };
@@ -200,6 +200,8 @@ function originalOf(f: Row): { title: string; detail: string } | null {
 
 // ---- what to fix: each finding's call, then the fix with the owner's own additions ------------
 // A read-only link to this review's conclusion for someone outside omem (core/shares.ts shareReview).
+const canShare = computed(() => current.value?.verdict !== "awaiting-review" && (!current.value?.stage || current.value.stage === "done") &&
+  rv.reviews.value.some(r => r.verdict !== "failed"));
 const sharing = ref(false);
 async function shareReview() {
   sharing.value = true;
@@ -288,6 +290,12 @@ async function startFix(applyFirst = false) {
 // ---- the owner's decision -------------------------------------------------------------------
 // The finished review's card is for Feishu; here the page's own controls (decisions, fix box, apply) do the same.
 const pendingAsk = computed(() => (current.value?.ask?.status === "pending" && current.value.ask.handler !== "review-done" ? current.value.ask : null));
+const decision = computed(() => {
+  if (current.value?.verdict === "awaiting-review") return { title: "点名的评审项还没查完", placeholder: props.peerReviewer ? "" : "补充本轮评审要求，发送后重试" };
+  if (pendingAsk.value?.handler === "review-retry") return { title: "重试评审", placeholder: "补充这次重试的评审要求" };
+  if (current.value?.verdict === "awaiting-plan") return { title: "确认评审计划", placeholder: "或者补充一句要求，按计划开始" };
+  return { title: "停下来等你决定", placeholder: "或者直接写新的要求，作为下一轮的任务" };
+});
 const reply = ref("");
 const answering = ref(false);
 async function answer(choice: number | null) {
@@ -310,13 +318,14 @@ async function answer(choice: number | null) {
 <template>
   <section v-if="rv.data.value && (rv.reviews.value.length || current?.plan)" class="block review">
     <div v-if="pendingAsk" class="card pad decide stack">
-      <div class="row"><span class="badge accent">{{ current?.verdict === "awaiting-plan" ? "确认评审计划" : "停下来等你决定" }}</span></div>
-      <p class="q">{{ pendingAsk.question }}</p>
+      <div class="row"><span class="badge" :class="current?.verdict === 'awaiting-review' ? 'warn' : 'accent'">{{ decision.title }}</span></div>
+      <Markdown v-if="current?.verdict === 'awaiting-review'" compact breaks :source="pendingAsk.question" />
+      <p v-else class="q">{{ pendingAsk.question }}</p>
       <div class="row wrap">
         <button v-for="(o, i) in pendingAsk.options" :key="i" class="btn sm" :class="{ primary: i === 0 }" :disabled="answering" @click="answer(i)">{{ o.label }}</button>
       </div>
-      <div class="row">
-        <input v-model="reply" class="input sm grow" :placeholder="current?.verdict === 'awaiting-plan' ? '或者补充一句要求，按计划开始' : '或者直接写新的要求，作为下一轮的任务'" aria-label="回复" @keydown.enter="answer(null)" />
+      <div v-if="decision.placeholder" class="row">
+        <input v-model="reply" class="input sm grow" :placeholder="decision.placeholder" aria-label="回复" @keydown.enter="answer(null)" />
         <button class="btn sm" :disabled="answering || !reply.trim()" @click="answer(null)">发送</button>
       </div>
     </div>
@@ -329,7 +338,7 @@ async function answer(choice: number | null) {
         <span v-if="current?.plan" class="muted small">第 {{ current.round }} 轮 · {{ current.plan.checks.length }} 项评审<template v-if="current.lead?.by === 'lead' && lastAt"> · 负责人汇总于 {{ relTime(lastAt) }}</template></span>
         <span class="spacer" />
         <button v-if="canRereview" class="btn ghost sm" :disabled="rereviewing" title="分支有了新提交、作者回复了评审意见，或你有补充时" @click="rereview">复审</button>
-        <button v-if="rv.reviews.value.length" class="btn ghost sm" :disabled="sharing" title="生成只读链接：结论、每个问题和你的决定，不含评审过程，不用登录就能看" @click="shareReview">分享结论</button>
+        <button v-if="canShare" class="btn ghost sm" :disabled="sharing" title="生成只读链接：结论、每个问题和你的决定，不含评审过程，不用登录就能看" @click="shareReview">分享结论</button>
         <button v-if="rv.reviews.value.length" class="lnk small" @click="emit('go', 'review')">每项的完整过程 →</button>
       </div>
       <p v-if="current?.lead?.summary" class="lead-summary">{{ current.lead.summary }}</p>

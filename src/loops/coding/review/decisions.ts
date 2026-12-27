@@ -58,7 +58,7 @@ export async function askRetry(app: App, run: Run, chain: CodeChain | null, fail
         ? "只重试没完成的项时，已出结论的项沿用这一轮的结果；也可以整轮重新评审。直接回一句补充要求的话，只重试没完成的项。"
         : "重试会重新跑这一轮的全部评审项。",
     ].join("\n\n"),
-    options: labels.map((label) => ({ label })),
+    options: labels.map((label) => ({ label })), allowText: !peer,
     context: { handler: "review-retry", codeRunId: run.id, ...(partial ? { failed: failed.map((f) => f.name), labels } : {}), ...(must.length ? { required: o.required } : {}) },
   });
 }
@@ -93,6 +93,7 @@ export async function guardRetryAnswer(app: App, ask: Ask, context: Record<strin
     return;
   }
   if (run.input.peerReviewer && ctx.required?.length) {
+    if (request.note) throw new HttpError(400, "请用按钮让原设备补交。补充要求请直接告诉原设备。");
     const available = new Set(reviewChecks(app).filter(c => !c.missing).map(c => c.name));
     if (ctx.required.some(c => !available.has(c))) throw new HttpError(409, "请先恢复并启用缺少的评审档案，再请原设备补交");
     if (!same) throw new HttpError(409, "代码已经变化，请发起复审");

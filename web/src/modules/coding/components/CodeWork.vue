@@ -468,7 +468,7 @@ const ctx = computed(() => detail.value?.context ?? null);
         <CodeTasks v-if="!branchReview" :key="`tasks:${run.id}`" :run-id="run.id" @artifacts="openArtifacts" />
         <ImproveGoal v-if="improvement" :data="improvement" />
         <PreCheckCard v-if="work.preCheck" :key="`pre:${work.rootId}`" :check="work.preCheck" :space="run.spaceId ?? undefined" data-ask-label="编码前的检查" />
-        <ReviewSummary v-if="hasReview" :key="run.id" :rv="rv" :run-id="run.id" :review-text="out.review" :branch-review="branchReview" :branch-work="branchWork" :can-fix="canFix" :applied="!!out.appliedAt" stay data-ask-label="评审" @ask="(c) => { askDraft = c.text ?? ''; quote('ask', c); }" @go="(t) => (tab = t)" @started="(id) => emit('open', id)" @open="(id) => emit('open', id)" />
+        <ReviewSummary v-if="hasReview" :key="run.id" :rv="rv" :run-id="run.id" :review-text="out.review" :peer-reviewer="!!run.input.peerReviewer" :branch-review="branchReview" :branch-work="branchWork" :can-fix="canFix" :applied="!!out.appliedAt" stay data-ask-label="评审" @ask="(c) => { askDraft = c.text ?? ''; quote('ask', c); }" @go="(t) => (tab = t)" @started="(id) => emit('open', id)" @open="(id) => emit('open', id)" />
         <section v-else-if="!work.taskMode && out.coderSummary" class="block">
           <div class="section-title">{{ branchReview ? "要评审的分支" : "编码 Agent 的说明" }}</div>
           <div class="card pad"><Markdown :source="out.coderSummary" :space="run.spaceId ?? undefined" /></div>
