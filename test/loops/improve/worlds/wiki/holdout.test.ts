@@ -80,10 +80,13 @@ it("无权、丢失、越界、期限改变和无法唯一重定位的题目不�
     expect(await check({ ...key, ...invalid }, read, [])).toMatchObject({ marked: null, error: expect.any(String) });
   }
   await createSpace(app, { id: "other", name: "另一空间" });
-  for (const patch of ["visibility='private'", "visibility='space', kind='work'", "kind='doc', space_id='other'", "space_id='personal', deleted_at=updated_at"]) {
+  for (const patch of ["visibility='private'", "visibility='space', kind='work'", "kind='conversation'", "kind='doc', space_id='other'", "space_id='personal', deleted_at=updated_at"]) {
     await run(app.db, `update sources set ${patch} where id=?`, source);
     expect((await check(key, read, [])).marked).toBeNull();
   }
+  const replacement = await oldSource(app, "替代版", "替代版", old);
+  await run(app.db, "insert into source_aliases(alias_id,source_id,reason,created_at) values(?,?,'merged',?)", source, replacement, new Date().toISOString());
+  expect((await check(key, read, [])).marked).toBeNull();
   expect(prompts).toEqual([]);
 });
 

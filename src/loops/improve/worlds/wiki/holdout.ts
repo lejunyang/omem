@@ -1,6 +1,5 @@
 import { z } from "zod";
 import type { App } from "../../../../core/app.ts";
-import { one } from "../../../../core/db.ts";
 import { relatedIds } from "../../../../core/spaces.ts";
 import { extractCites, resolveSourceRef } from "../../../../context/wiki/store.ts";
 import { isIndex } from "../../../../context/wiki/pages/kind.ts";
@@ -131,19 +130,20 @@ async function examine(ask: Ask, q: Question, answer: string, expected: Passage[
 
 export async function holdoutMarker(app: App, spaceId: string, userId: string, ask: Ask, wiki?: WikiCopy) {
   const spaces = new Set([spaceId, ...await relatedIds(app, spaceId)]);
+  const referenceLines = async (id: string) => {
+    // 与重答共用原件的有效级别。行号只对冻结时的原件有效，不跟随合并别名。
+    const source = (await sourceRows(app, [id])).get(id);
+    if (!source || source.deleted_at || source.visibility === "private" || !spaces.has(source.space_id)) return null;
+    if (source.kind === "conversation" || source.kind === "work" || closedClassOf("sources", source) || sourceHidden({}, source)) return null;
+    return await sourceVisible(app, userId, id) === true ? linesOf(app, id) : null;
+  };
   const mark = modelMarker(app, ask);
   return async (q: Question, read: Read, reads: string[]): Promise<Answered> => {
     const skipped = (error: string): Answered => ({ ...read, error, marked: null });
     if (read.error || !read.answer?.trim()) return skipped(read.error ?? "没有给出回答");
     const lines = new Map<string, string[] | null>();
     const resolve: Resolve = async (c, quote) => {
-      if (!lines.has(c.source)) {
-        const row = await one<{ space_id: string; kind: string; uri: string }>(app.db,
-          "select space_id, kind, uri from sources where id=? and deleted_at is null and kind not in ('conversation','work') and visibility <> 'private'", c.source);
-        const visible = row && spaces.has(row.space_id) && !closedClassOf("sources", row) && await sourceVisible(app, userId, c.source) === true;
-        const scope = visible && (await sourceRows(app, [c.source])).get(c.source);
-        lines.set(c.source, scope && !sourceHidden({}, scope) ? await linesOf(app, c.source) : null);
-      }
+      if (!lines.has(c.source)) lines.set(c.source, await referenceLines(c.source));
       const body = lines.get(c.source);
       return body ? passage(body, c, quote) : null;
     };

@@ -105,7 +105,7 @@ export async function visibleMemories(app: App, view: RunView | undefined, ids: 
 export const RETRACTION_NOTE = "\n（撤回原因：";
 export const asOfContent = (view: RunView | undefined, content: string) => (view?.asOf ? content.split(RETRACTION_NOTE, 1)[0] : content);
 
-type SourceRow = { id: string; kind: string; captured_at: string; updated_at: string; deleted_at: string | null; level: string | null; text?: string };
+type SourceRow = { id: string; kind: string; space_id: string; uri: string; visibility: string; captured_at: string; updated_at: string; deleted_at: string | null; level: string | null; text?: string };
 
 /** Why the view hides a source, or null. `level` is its effective level. */
 export function sourceHidden(view: RunView | undefined, s: { captured_at: string; level: string | null }): string | null {
@@ -119,7 +119,7 @@ export function sourceHidden(view: RunView | undefined, s: { captured_at: string
 export async function sourceRows(app: App, ids: string[]): Promise<Map<string, SourceRow>> {
   if (!ids.length) return new Map();
   return new Map(
-    (await all<SourceRow>(app.db, `select s.id, s.kind, s.captured_at, s.updated_at, s.deleted_at, ${levelSql("s")} level from sources s where s.id in (select value from json_each(?))`, JSON.stringify([...new Set(ids)]))).map((r) => [r.id, r]),
+    (await all<SourceRow>(app.db, `select s.id, s.kind, s.space_id, s.uri, s.visibility, s.captured_at, s.updated_at, s.deleted_at, ${levelSql("s")} level from sources s where s.id in (select value from json_each(?))`, JSON.stringify([...new Set(ids)]))).map((r) => [r.id, r]),
   );
 }
 
