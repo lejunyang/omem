@@ -10,7 +10,7 @@ export async function* sse(body: ReadableStream<Uint8Array>, signal: AbortSignal
   let ev: { event: string; data: string[]; id?: string } = { event: "message", data: [] };
   try {
     for (;;) {
-      const { done, value } = await abortable(reader.read(), signal);
+      const { done, value } = await abortable(() => reader.read(), signal);
       if (done) break;
       buf += dec.decode(value, { stream: true });
       let nl: number;
@@ -36,12 +36,12 @@ export async function* sse(body: ReadableStream<Uint8Array>, signal: AbortSignal
 }
 
 export const terminal = (status: string) => ["completed", "failed", "cancelled"].includes(status);
-export function abortable<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+export function abortable<T>(work: () => Promise<T>, signal: AbortSignal): Promise<T> {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
     const abort = () => reject(signal.reason);
     signal.addEventListener("abort", abort, { once: true });
-    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+    work().then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
   });
 }
 export function waitDoubao(ms: number, signal: AbortSignal) {

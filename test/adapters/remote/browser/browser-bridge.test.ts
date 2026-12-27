@@ -4,7 +4,7 @@ import type { ToolContext } from "../../../../src/kernel/tools/context.ts";
 import { one, run } from "../../../../src/core/db.ts";
 import { createApiToken, createUser } from "../../../../src/core/users.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
-import { testApp, until } from "../../../helpers.ts";
+import { rested, testApp, until } from "../../../helpers.ts";
 
 const info = { browserId: "home", name: "Chrome", version: "1", sites: ["example.test"], capabilities: ["bridge-v1:read"] };
 async function fixture() {
@@ -13,8 +13,12 @@ async function fixture() {
   const ctx: ToolContext = { userId: "owner", app, actor: "agent", runId: "r1", tools: null, spaces: null, spaceId: "personal" };
   const bridge = browserBridge(app);
   bridge.hello(info);
-  const waitQueued = async (n: number) => expect(await until(async () =>
-    (await one<{ n: number }>(app.db, "select count(*) n from audit_events where action='browser.task'"))!.n === n)).toBe(true);
+  const waitQueued = async (n: number) => {
+    expect(await until(async () =>
+      (await one<{ n: number }>(app.db, "select count(*) n from audit_events where action='browser.task'"))!.n === n)).toBe(true);
+    // 审计写入返回后，send 才挂上任务和取消回调。
+    await rested();
+  };
   return { app, bridge, waitQueued, read: (tab: number) => bridge.send(ctx, "home", "read", {}, tab) };
 }
 afterEach(() => vi.useRealTimers());

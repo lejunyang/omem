@@ -35,7 +35,8 @@ export function driverError(error: unknown, committing = false, mysql = false): 
       : e.sqlState ? "sql" : "disconnected");
     const unknown = committing && (category === "disconnected" || category === "timeout" && !e.sqlState);
     const column = code === 1054 ? /^Unknown column '([\w.]+)' in '[\w ]+'$/.exec(e.message ?? "")?.[1] : undefined;
-    const failure = new SqlDriverError(unknown ? "unknown-result" : category, { sqlState: e.sqlState, errno: code, column }, "MySQL");
+    const table = code === 1146 ? /^Table '[^']*\.(\w+)' doesn't exist$/.exec(e.message ?? "")?.[1] : undefined;
+    const failure = new SqlDriverError(unknown ? "unknown-result" : category, { sqlState: e.sqlState, errno: code, column, table }, "MySQL");
     if (e.code === "PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED") failure.message += "，账号验证需要 TLS，请配置 database.mysql.ssl";
     return failure;
   }

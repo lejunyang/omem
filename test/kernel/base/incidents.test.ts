@@ -1,7 +1,6 @@
-import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { sqliteOnly, testApp } from "../../helpers.ts";
+import { nodeChild, sqliteOnly, testApp } from "../../helpers.ts";
 import { createUser, personalSpaceId } from "../../../src/core/users.ts";
 import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { all, dbRead, one, run, tx, stmt } from "../../../src/core/db.ts";
@@ -76,23 +75,22 @@ it("cleans paths, tokens and identifiers in the shared error signature", () => {
 it.each(["setImmediate(() => { throw new Error('fixture uncaught'); })", "Promise.reject(new Error('fixture rejection'))"])("records process failures without changing exit: %s", async (failure) => {
   const root = fileURLToPath(new URL("../../../", import.meta.url));
   const env: NodeJS.ProcessEnv = { ...process.env, NODE_ENV: "production" }; delete env.VITEST;
-  const result = spawnSync(process.execPath, ["--input-type=module", "-e", `
+  await expect(nodeChild(["--input-type=module", "-e", `
     import { App } from './src/core/app.ts';
     import { installIncidentHandlers } from './src/kernel/base/diagnostics/incidents.ts';
     const app = await App.open(process.env.INCIDENT_TEST_HOME);
     installIncidentHandlers(app);
     ${failure};
-  `], { cwd: root, env: { ...env, INCIDENT_TEST_HOME: app.home }, encoding: "utf8" });
-  expect(result.status, result.stderr).toBe(1);
+  `], { cwd: root, env: { ...env, INCIDENT_TEST_HOME: app.home } })).rejects.toMatchObject({ code: 1 });
   expect(await all(app.db, "select area,code,severity from incidents")).toEqual([{
     area: "host", code: failure.startsWith("setImmediate") ? "uncaught" : "unhandled-rejection", severity: failure.startsWith("setImmediate") ? "fatal" : "error",
   }]);
 });
-it.skipIf(sqliteOnly("两个连接抢同一把写锁，只有 SQLite 文件会这样"))("a write the database is too busy to take loses that step, not the service", () => {
+it.skipIf(sqliteOnly("两个连接抢同一把写锁，只有 SQLite 文件会这样"))("a write the database is too busy to take loses that step, not the service", async () => {
   const root = fileURLToPath(new URL("../../../", import.meta.url));
   const env: NodeJS.ProcessEnv = { ...process.env, NODE_ENV: "production" }; delete env.VITEST;
   // A second connection holds the write lock while a timer writes; the process has to outlive the error it throws.
-  const result = spawnSync(process.execPath, ["--input-type=module", "-e", `
+  const result = await nodeChild(["--input-type=module", "-e", `
     import { DatabaseSync } from 'node:sqlite';
     import { join } from 'node:path';
     import { App } from './src/core/app.ts';
@@ -105,8 +103,7 @@ it.skipIf(sqliteOnly("两个连接抢同一把写锁，只有 SQLite 文件会�
     other.exec('begin immediate');
     setTimeout(() => run(app.db, "insert into kv(key,value) values('a','1')"), 0);
     setTimeout(() => { other.exec('rollback'); console.log('still here'); process.exit(0); }, 300);
-  `], { cwd: root, env: { ...env, INCIDENT_TEST_HOME: app.home }, encoding: "utf8" });
-  expect(result.status, result.stderr).toBe(0);
+  `], { cwd: root, env: { ...env, INCIDENT_TEST_HOME: app.home } });
   expect(result.stdout).toContain("still here");
   expect(result.stderr).toContain("服务继续");
 });

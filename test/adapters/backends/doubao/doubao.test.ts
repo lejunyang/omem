@@ -8,7 +8,7 @@ import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { threadTurn } from "../../../../src/kernel/agent/session/sessions.ts";
 import { addMessage, createThread, getThread, threadMessages } from "../../../../src/kernel/agent/session/threads.ts";
 import { saveLarkSecret } from "../../../../src/adapters/channels/lark/lark-setup.ts";
-import { testApp, testLarkConfig, moving } from "../../../helpers.ts";
+import { testApp, testLarkConfig, moving, until } from "../../../helpers.ts";
 
 const profile = agentProfileSchema.parse({ id: "doubao", transport: "doubao", command: "doubao-openapi", idleTimeoutMs: 5000 });
 const botApp = { appId: "cli_bot", secret: "s" };
@@ -42,8 +42,7 @@ describe("doubao backend", () => {
     vi.useFakeTimers();
     try {
       const task = runDoubao(profile, { cwd: app.home, prompt: "任务" }, () => {}, { home: app.home, app: botApp });
-      await vi.advanceTimersByTimeAsync(1000);
-      expect((await task).text).toBe("定稿");
+      expect((await moving(task)).text).toBe("定稿");
       expect(reads).toBe(2);
     } finally { vi.useRealTimers(); }
   });
@@ -65,6 +64,7 @@ describe("doubao backend", () => {
     vi.useFakeTimers();
     try {
       const task = runDoubao(profile, { cwd: app.home, prompt: "任务" }, () => {}, { home: app.home, app: botApp });
+      await until(() => streams === 1);
       await vi.advanceTimersByTimeAsync(15_000);
       expect(streams).toBe(6); expect(polls).toBe(1);
       await vi.advanceTimersByTimeAsync(15_000);
@@ -109,6 +109,7 @@ describe("doubao backend", () => {
     vi.useFakeTimers();
     try {
       const task = runDoubao({ ...profile, idleTimeoutMs: 50 }, { cwd: app.home, prompt: "任务" }, () => {}, { home: app.home, app: botApp });
+      await until(() => streams === 1);
       await vi.advanceTimersByTimeAsync(50);
       expect((await task).text).toBe("完成"); expect(statuses).toBe(1); expect(streams).toBe(2);
     } finally { vi.useRealTimers(); }
@@ -125,7 +126,7 @@ describe("doubao backend", () => {
     vi.useFakeTimers();
     try {
       const task = expect(runDoubao({ ...profile, idleTimeoutMs: 50 }, { cwd: app.home, prompt: "任务" }, () => {}, { home: app.home, app: botApp })).rejects.toThrow("会话已停止");
-      await vi.advanceTimersByTimeAsync(50); await task;
+      await moving(task, 50);
     } finally { vi.useRealTimers(); }
   });
 
@@ -204,7 +205,11 @@ describe("doubao backend", () => {
     vi.useFakeTimers();
     try {
       const task = runDoubao(profile, { app, runId: r.id, cwd: app.home, prompt: "任务", resumeSessionId: "S1" }, () => {}, { home: app.home, app: botApp });
-      await vi.advanceTimersByTimeAsync(needsInterrupt ? 600_000 : 15_000);
+      // 每次重看前先读凭据，等这次请求发出后再拨下一个十五秒。
+      for (let i = 1; i <= (needsInterrupt ? 40 : 1); i++) {
+        expect(await until(() => polls === i)).toBe(true);
+        await vi.advanceTimersByTimeAsync(15_000);
+      }
       expect((await task).stopReason).toBe("end_turn"); expect(posts).toBe(2); expect(uuids[0]).toBe(uuids[1]);
       expect(interrupts).toBe(needsInterrupt ? 1 : 0); expect(polls).toBe(needsInterrupt ? 40 : 2);
     } finally { vi.useRealTimers(); }

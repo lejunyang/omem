@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import type { AppEvent } from "../../../../src/core/app.ts";
 import { cancelRun, createRun, getRun, registerHandler, runEvents, startWorker, stopWorker, updateQueuedRun, waitForRun } from "../../../../src/kernel/agent/run/runs.ts";
-import { rested, testApp } from "../../../helpers.ts";
+import { moving, rested, testApp } from "../../../helpers.ts";
 
 const app = await testApp();
 app.config.interactiveConcurrency = 1;
@@ -29,8 +29,7 @@ it("远期运行改期不注册会溢出的计时器，到期后队列照常执�
     vi.setSystemTime(due - 3000);
     await vi.advanceTimersByTimeAsync(2000);
     expect((await getRun(app, r.id)).status).toBe("queued");
-    await vi.advanceTimersByTimeAsync(2000);
-    expect((await waitForRun(app, r.id)).status).toBe("done");
+    expect((await moving(waitForRun(app, r.id))).status).toBe("done");
   } finally { timer.mockRestore(); }
 });
 

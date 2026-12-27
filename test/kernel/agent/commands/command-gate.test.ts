@@ -205,7 +205,10 @@ describe("command rules", () => {
   it("approved while it waits: runs; refused: exit 126", async () => {
     app.config.security.commandRules = [rule({ command: "acmectl", args: "^deploy", waitSeconds: 30, note: "改线上配置" })];
     const ok = acmectl(["deploy", "prod"]);
-    const a = await pendingAsk("acmectl deploy prod");
+    // Over before it asked: say what it printed.
+    const early = ok.then((r): never => { throw new Error(`没有问就结束了（${r.code}）：${r.out}${r.err}`); });
+    early.catch(() => {});
+    const a = await Promise.race([pendingAsk("acmectl deploy prod"), early]);
     expect(a.question).toContain("acmectl deploy prod");
     expect(a.question).toContain("改线上配置");
     await answerAsk(app, a.id, { approved: true, by: "owner" });

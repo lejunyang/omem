@@ -8,7 +8,6 @@ import { postgresTextTables } from "./postgres-text-schema.ts";
 import { bm25Tables } from "./postgres-bm25-schema.ts";
 import { pgTextsearchTables } from "./postgres-pg-textsearch-schema.ts";
 import { postgresTextStateDdl, type PostgresTextState } from "./postgres-text-state.ts";
-import { prepareTextBatch, writeTextBatch } from "../text-reindex.ts";
 import type { TextRanking } from "./postgres-text-ranking.ts";
 import type { TextIndexBackend, TextKind, TextRecord, TextQuery, TextMatch, TextOwner } from "../text-index.ts";
 const kinds = ["chunk","page","memory","requirement"] as const;
@@ -87,6 +86,8 @@ export class PostgresTextSwitch implements TextIndexBackend {
   }
   /** Page owner locks precede the state lock; a changed checkpoint discards the read batch. */
   async step(limit = 100): Promise<boolean> {
+    // 查询用不到，重建时才加载。放在事务外面：事务里只查库。
+    const { prepareTextBatch, writeTextBatch } = await import("../text-reindex.ts");
     return tx(this.db, async () => {
       const initial = (await this.state())!;
       // Owner writers update pages before taking the index lock. Keep the same order here.

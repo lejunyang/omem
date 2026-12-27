@@ -5,7 +5,7 @@ import { App } from "../../../../core/app.ts";
 import { all } from "../../../../core/db.ts";
 import { createSpace, ensurePersonalSpace, findSpace } from "../../../../core/spaces.ts";
 import { NOT_FOUND } from "../../../../context/memory/gaps.ts";
-import { levelSql } from "../../../../context/sources/intake/attention.ts";
+import { levelSql } from "../../../../context/sources/intake/level-sql.ts";
 import { sourceText } from "../../../../context/sources/store.ts";
 import { versionAt } from "../../../../context/sources/versions.ts";
 import { TIME_CUT_KINDS, visibleLines } from "../../replay-view.ts";

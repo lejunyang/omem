@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +10,12 @@ import { dbTurn, one, run } from "../src/core/db.ts";
 import { turnsIdle } from "../src/kernel/db/turn.ts";
 import { testBackend, useDatabaseHome } from "./test-database.ts";
 export { pgMode, sqliteOnly } from "./test-database.ts";
+
+// 子进程打开同一个库时，父进程还要能接收查询结果、提交并释放写锁。
+const execute = promisify(execFile);
+export function nodeChild(args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv; timeout?: number } = {}) {
+  return execute(process.execPath, args, { ...options, encoding: "utf8", windowsHide: true });
+}
 
 export type TestLarkConfig = LarkConfig;
 

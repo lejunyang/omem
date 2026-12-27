@@ -80,7 +80,8 @@ describe("交给决策模型的问题", () => {
     says = { q2: ["no", 0.9] };
     const r = await judge(app, looked, { checks: [manage, fits] }, ops, "发票抬头还能改吗", "r1");
     expect(r.answers.map(a => [a.ask, a.failed])).toEqual([["知道要不要管吗", false], ["长短合适吗", true], ["外行读得懂吗", false]]);
-    expect(asked.map(a => [a.questions.map(q => q.name), JSON.stringify(a).includes("发票抬头还能改吗")])).toEqual([[["q1", "q3"], false], [["q2"], true]]);
+    // 两次同时发，先到哪一次看查库的快慢。
+    expect(asked.map(a => [a.questions.map(q => q.name).join(), JSON.stringify(a).includes("发票抬头还能改吗")]).sort()).toEqual([["q1,q3", false], ["q2", true]]);
     // 对方的话只在材料里：删材料时按材料清，问题那一栏不清。
     expect(await all(app.db, "select question from decisions where question like '%发票抬头%'")).toEqual([]);
     expect(await all(app.db, "select 1 from decisions where material like '%发票抬头%'")).toHaveLength(1);

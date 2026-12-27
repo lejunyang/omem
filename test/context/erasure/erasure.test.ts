@@ -95,7 +95,7 @@ describe("主动删除", () => {
         } else if (t.name === "chunks_bm25_stats") {
           sql = "select count(*) shards,sum(documents) documents,sum(total_length) total_length from chunks_bm25_stats";
         } else if (t.name.endsWith("_text") || t.name.includes("_bm25") || t.name === "text_index_state" || t.name.startsWith("omem_")) {
-          const columns = await all<{ name: string }>(app.db, `select name from pragma_table_info('${t.name}')`);
+          const columns = (await all<{ name: string }>(app.db, `select name from pragma_table_info('${t.name}')`)).sort((x, y) => x.name < y.name ? -1 : 1);
           // 重建分块会分配新编号。按材料和段序逐项核对索引的归属和内容。
           const chunk = ["chunks_text", "chunks_bm25", "chunks_bm25_terms"].includes(t.name);
           const fields = columns.map(c => chunk && c.name === "id" ? "c.source_id,c.ord" : `t."${c.name}"`);

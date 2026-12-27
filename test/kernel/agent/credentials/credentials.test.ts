@@ -18,7 +18,7 @@ import { requireCredential } from "../../../../src/kernel/agent/credentials/cred
 import type { CredentialDef } from "../../../../packages/plugin-sdk/credential.ts";
 import { forgetPlugin, loadPlugins, setPluginEnabled, trustPlugin, untrustPlugin } from "../../../../src/kernel/modules/plugins/registry.ts";
 
-posixIt("SDK 契约、按人持有和 provide：凭据不进库、接口或日志", async () => {
+it("SDK 契约、按人持有和 provide：凭据不进库、接口或日志", async () => {
   await add();
   expect(await startCredentialLogin(app, "ann", "sample:sso")).toEqual({ url: "https://auth.example.test/device", code: "TEST-1234" });
   await until(async () => (await credentialHold(app, "ann", "sample:sso")).state === "logged-in");

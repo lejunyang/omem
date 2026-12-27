@@ -71,7 +71,7 @@ it("previews all tables and moves documents, wiki, knowledge progress, settings 
   app.config.plugins.eventSpaces = { example: ["alpha", "beta"] };
   await saveConfig(app.config, app.home);
   await run(db, "insert into wiki_questions(id,space_id,page,question,source,status,created_at,updated_at) values('q','alpha','one','问题','agent','open','1','1')");
-  await run(db, "insert into page_corrections(id,space_id,slug,wrong,right,by,at,updated_at) values('c','alpha','two','甲','乙','owner','1','1')");
+  await run(db, "insert into page_corrections(id,space_id,slug,wrong,\"right\",\"by\",at,updated_at) values('c','alpha','two','甲','乙','owner','1','1')");
   await run(db, "insert into wiki_spaces(id,target_space,crawl_id,checked_at) values('kb','alpha','task','1')");
   await run(db, "insert into wiki_node_homes(token,wiki_space_id,space_id,at) values('folder','kb','alpha','1')");
   await run(db, "insert into lark_kb_reads(at,kb_id,space_id,read) values('1','kb','alpha',10)");
@@ -125,9 +125,9 @@ it("previews all tables and moves documents, wiki, knowledge progress, settings 
   expect(await one(db, "select space_id from sources where kind='work'")).toEqual({ space_id: "beta" });
   expect(await one(db, "select scope from runs where id='r'")).toEqual({ scope: '["beta"]' });
   expect(await one(db, "select space_a,space_b from space_relations")).toEqual({ space_a: "beta", space_b: "personal" });
-  expect(await one(db, "select actions,conditions from rules where id='rule'")).toEqual({
-    actions: JSON.stringify([{ type: "agent", space: "beta" }]), conditions: JSON.stringify({ field: "doc.space", op: "equals", value: "beta" }),
-  });
+  const rule = await one<{ actions: string; conditions: string }>(db, "select actions,conditions from rules where id='rule'");
+  expect(JSON.parse(rule!.actions)).toEqual([{ type: "agent", space: "beta" }]);
+  expect(JSON.parse(rule!.conditions)).toEqual({ field: "doc.space", op: "equals", value: "beta" });
   expect(app.config.plugins.eventSpaces.example).toEqual(["beta"]);
   expect(readConfigDocument(app.home)).toMatchObject({ onebot: { groupSpaces: { example: "beta" } } });
   expect(await all(db, "select user_id,role from space_members where space_id='beta'")).toEqual([{ user_id: "both", role: "reader" }]);

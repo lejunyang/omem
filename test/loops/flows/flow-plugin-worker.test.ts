@@ -104,6 +104,6 @@ it("处理器到期与同时运行的巡检共用一次外部取消", async () =
   expect(await updateQueuedRun(app,id,{notBefore:new Date().toISOString()})).toBe(true);
   await vi.waitFor(async () => expect((await getRun(app,id)).status).toBe("running"));
   await vi.waitFor(async () => expect((await flowView(app,item.id)).stages[0].state).toBe("blocked"),{timeout:6500});
-  expect(await getRun(app,id)).toMatchObject({status:"failed",error:"已到阶段时限"});
+  await vi.waitFor(async () => expect(await getRun(app,id)).toMatchObject({status:"failed",error:"已到阶段时限"}));
   expect(readFileSync(path+".cancel","utf8")).toBe("cancel");
 }, 10000);

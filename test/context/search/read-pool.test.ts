@@ -2,7 +2,7 @@ import { fork, type ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { availableParallelism } from "node:os";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { closeReadProcess, readProcess, SearchTimeout, type ReadJob } from "../../../src/context/search/read-process.ts";
+import { closeReadProcess, readCrashes, readProcess, SearchTimeout, type ReadJob } from "../../../src/context/search/read-process.ts";
 import { fitRerankProcesses, rerankScores, rerankStatus, roomFor } from "../../../src/context/search/rerank.ts";
 import { vectorChanges } from "../../../src/context/search/vectors/vectors.ts";
 import { sqliteTestApp } from "../../helpers.ts";
@@ -14,10 +14,10 @@ vi.mock("node:child_process", async (original) => ({
 class Worker extends EventEmitter {
   pid: number;
   connected = true;
-  jobs: { id: number; job: ReadJob }[] = [];
+  jobs: { id: number; job: ReadJob; left: number }[] = [];
   unref() {}
   kill = vi.fn(() => { this.connected = false; });
-  send = vi.fn((message: { id: number; job: ReadJob }) => {
+  send = vi.fn((message: { id: number; job: ReadJob; left: number }) => {
     if (message.job) this.jobs.push(message);
   });
 
@@ -25,6 +25,9 @@ class Worker extends EventEmitter {
     super();
     this.pid = pid;
   }
+
+  /** The database is open: it takes work. */
+  ready() { this.emit("message", { ready: true }); }
 
   reply(result?: unknown) {
     const request = this.jobs.shift();
@@ -35,6 +38,8 @@ class Worker extends EventEmitter {
 
 let app: Awaited<ReturnType<typeof sqliteTestApp>>;
 let workers: Worker[];
+/** Processes are up as soon as they are started; off, a test says when. */
+let quick: boolean;
 const sql = (n: number) => ({ op: "sql" as const, sql: "select ? as n", params: [n] });
 const tick = () => vi.advanceTimersByTimeAsync(0);
 const sqlSize = Math.min(4, Math.max(2, Math.floor(availableParallelism() / 16)));
@@ -42,10 +47,12 @@ const sqlSize = Math.min(4, Math.max(2, Math.floor(availableParallelism() / 16))
 beforeEach(async () => {
   app = await sqliteTestApp();
   workers = [];
+  quick = true;
   vi.useFakeTimers();
   vi.mocked(fork).mockReset().mockImplementation(() => {
     const worker = new Worker(workers.length + 10000);
     workers.push(worker);
+    if (quick) queueMicrotask(() => worker.ready());
     return worker as unknown as ChildProcess;
   });
 });
@@ -133,6 +140,66 @@ it("keeps a different worker's queued read after an active read times out", asyn
   expect(workers[1].jobs[0].job).toEqual(sql(11));
   workers[1].reply(11);
   await expect(next).resolves.toBe(11);
+});
+
+it("does not take the start out of a query's time, nor stop a process that is still starting", async () => {
+  quick = false;
+  const limit = Number(process.env.OMEM_READ_WAIT_MS);
+  const pool = readProcess(app);
+  const hurried = expect(pool.request(sql(1), 20)).rejects.toBeInstanceOf(SearchTimeout);
+  await vi.advanceTimersByTimeAsync(20);
+  await hurried;
+  expect(workers).toHaveLength(1);
+  expect(workers[0].kill).not.toHaveBeenCalled();
+  // The next one waits for the same process: longer than a query may take.
+  const patient = pool.request(sql(2));
+  await vi.advanceTimersByTimeAsync(12_000);
+  expect(workers).toHaveLength(1);
+  expect(workers[0].jobs).toEqual([]);
+  workers[0].ready();
+  await tick();
+  // What was given up is not run.
+  expect(workers[0].jobs).toEqual([{ id: expect.any(Number), job: sql(2), left: limit }]);
+  await vi.advanceTimersByTimeAsync(limit - 100);
+  workers[0].reply(2);
+  await expect(patient).resolves.toBe(2);
+
+  // Once it is up, a query has its own time and no more.
+  const slow = expect(pool.request(sql(3))).rejects.toBeInstanceOf(SearchTimeout);
+  await vi.advanceTimersByTimeAsync(limit);
+  await slow;
+  expect(workers[0].kill).toHaveBeenCalledWith("SIGKILL");
+});
+
+it("stops a process that never comes up, and counts it for the service status", async () => {
+  quick = false;
+  readCrashes.splice(0);
+  const pool = readProcess(app);
+  const given = expect(pool.request(sql(1))).rejects.toBeInstanceOf(SearchTimeout);
+  await vi.advanceTimersByTimeAsync(15_000);
+  await given;
+  expect(workers[0].kill).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(45_000);
+  expect(workers[0].kill).toHaveBeenCalledWith("SIGKILL");
+  expect(readCrashes.splice(0)).toEqual([{ at: expect.any(Number), why: "60 秒还没有启动完" }]);
+  quick = true;
+  const next = pool.request(sql(2));
+  await tick();
+  expect(workers).toHaveLength(2);
+  workers[1].reply(2);
+  await expect(next).resolves.toBe(2);
+});
+
+it("starts the whole lane ahead of the first search", async () => {
+  readProcess(app).warm();
+  await tick();
+  expect(workers).toHaveLength(sqlSize);
+  const answers = Array.from({ length: sqlSize }, (_, i) => readProcess(app).request(sql(i)));
+  await tick();
+  expect(workers.map(w => w.jobs.length)).toEqual(workers.map(() => 1));
+  for (const w of workers) w.reply();
+  await Promise.all(answers);
+  expect(workers).toHaveLength(sqlSize);
 });
 
 it("stops active and waiting reads across lanes when the app closes", async () => {

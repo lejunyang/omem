@@ -7,7 +7,7 @@ import { AI_MINUTE, AiRateLimitWaitExpired } from "../../../../src/kernel/agent/
 import { requestModelText } from "../../../../src/kernel/agent/ai/ai-request.ts";
 import { DecisionCooling, decide, setDecisionFetchForTests } from "../../../../src/kernel/asks/decision.ts";
 import { openAlerts } from "../../../../src/kernel/base/diagnostics/health.ts";
-import { testApp } from "../../../helpers.ts";
+import { testApp, until } from "../../../helpers.ts";
 
 let app: Awaited<ReturnType<typeof testApp>>;
 let midnight: number;
@@ -83,7 +83,7 @@ it("分钟限速重试在出队时检查上限，纯等待过期不记发送或�
   const send = vi.fn(async () => new Response("Requests per minute", { status: 429 }));
   setDecisionFetchForTests(send);
   const pending = requestModelText(app, provider, "small", () => 0, { site: "oneoff", task: "notify-learn" }, send);
-  await vi.advanceTimersByTimeAsync(0);
+  await until(() => send.mock.calls.length > 0);
   await expect(judge()).rejects.toBeInstanceOf(AiRateLimitWaitExpired);
   expect((await openAlerts(app))["send-budget"]).toBeUndefined();
   await vi.advanceTimersByTimeAsync(AI_MINUTE);

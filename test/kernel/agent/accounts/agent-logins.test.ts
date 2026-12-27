@@ -117,6 +117,7 @@ describe("插件提供的 AI 账号登录方式", () => {
     const r = await login("ann");
     expect(r.status).toBe(200);
     expect(await r.json()).toEqual({ url: "https://sso.example.test/device", code: "WXYZ-1234" });
+    await until(async () => (await all(app.db, "select 1 from notifications where user_id = 'ann'")).length > 0);
     const note = (await all<{ title: string; body: string }>(app.db, "select title, body from notifications where user_id = 'ann'")).at(-1)!;
     expect(note.title).toContain("TraeX");
     expect(note.body).toContain("omem 为你");

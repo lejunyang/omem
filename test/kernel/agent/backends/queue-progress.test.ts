@@ -10,6 +10,7 @@ import { ensureAccountHome } from "../../../../src/kernel/agent/accounts/account
 import { memberAccountPlan } from "../../../../src/kernel/agent/accounts/member.ts";
 import { memberOrderCandidates, selectMemberRunAccount } from "../../../../src/kernel/agent/accounts/member-run-ai.ts";
 import { setSandboxSupportForTests } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
+import * as capacity from "../../../../src/kernel/agent/backends/capacity.ts";
 import { acquire, excluded, queueReport, queueUnavailableReason, trackQueue } from "../../../../src/kernel/agent/backends/capacity.ts";
 
 const p = agentProfileSchema.parse({ id: "traex", command: process.execPath, transport: "acp", model: "Sample" });
@@ -89,8 +90,12 @@ it("同一天只从本账号本模型的排队记录估计，队列下降快就�
   expect(messages.at(-1)).toContain("预计还需 4 秒");
   expect(fail).not.toHaveBeenCalled();
   fast.stop();
+  // What was waited today is read alongside: only with it known can a queue be too slow.
+  const tracked = vi.spyOn(capacity, "trackQueue");
   const slow = watch();
   await slow.queue.enter(400);
+  await tracked.mock.results[0]!.value.known;
+  tracked.mockRestore();
   await vi.advanceTimersByTimeAsync(14_000);
   await slow.queue.enter(396);
   expect(fail).not.toHaveBeenCalled();

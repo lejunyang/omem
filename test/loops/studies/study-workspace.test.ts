@@ -25,7 +25,7 @@ import { markOutOfQuota } from "../../../src/kernel/agent/backends/capacity.ts";
 import { putScope } from "../../../src/loops/studies/scope.ts";
 import { chooseDirection, proposeDirections, reportTrial, studyView, readLedger } from "../../../src/loops/studies/service.ts";
 import { closeDirection, direction, directions, recordFinding, setFindingState, trials } from "../../../src/loops/studies/store.ts";
-import { captureBaseline } from "../../../src/loops/studies/workspace.ts";
+import { captureBaseline, releaseManaged } from "../../../src/loops/studies/workspace.ts";
 import { planningMaterials } from "../../../src/loops/studies/materials.ts";
 import { fixFinding } from "../../../src/loops/studies/fix.ts";
 import { startServer } from "../../../src/app/http/server.ts";
@@ -218,6 +218,13 @@ describe("研究的工作区", () => {
     if (kind === "direction") await closeDirection(f.app, d.id, "dropped", "本轮停止");
     else { await upsertItem(f.app, f.item.id, { status: "done" }, "user"); await advance(f.app, f.item.id); }
     expect(await worktreesOf(f.app, r.id)).toEqual([]); expect((await getRun(f.app, r.id)).status).toBe("cancelled");
+  });
+  it("两处同时收回同一个工作区，只收一次", async () => {
+    const f = await setup(); await f.select(); const owner = (await f.stage()).by!;
+    expect(await worktreesOf(f.app, owner)).toHaveLength(1);
+    // 取消运行会推进流程去清理，结束方向的那一处也清。
+    expect(await Promise.all([1, 2, 3].map(() => releaseManaged(f.app, owner)))).toEqual([[], [], []]);
+    expect(await worktreesOf(f.app, owner)).toEqual([]);
   });
   it("环境指定的 AI 用于入队和 worker、额度只等同一模型，升档仍去阶段目标", async () => {
     const f = await setup(1, (a) => {

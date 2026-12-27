@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { testApp, testLarkConfig } from "../../../helpers.ts";
+import { rested, testApp, testLarkConfig } from "../../../helpers.ts";
 import { createUser } from "../../../../src/core/users.ts";
 import { syncModules } from "../../../../src/kernel/modules/host.ts";
 import { assistantChannel } from "../../../../src/loops/chat/channel-points.ts";
@@ -65,6 +65,7 @@ it("扫码注册经扩展点保留链接、有效期和后续绑定", async () =
   expect(await scanNewAssistant(app, "owner", { name: "项目 A" })).toEqual({ url: "https://example.com/authorize", expiresInMinutes: 2 });
   expect(register).toHaveBeenCalledWith({ name: "项目 A", onQr: expect.any(Function) });
   await vi.waitFor(async () => expect(await listAssistants(app)).toMatchObject([{ appId: input.appId }]));
+  await rested();
 });
 
 it("模块关闭时目录为空，重新启用后恢复原目录", async () => {

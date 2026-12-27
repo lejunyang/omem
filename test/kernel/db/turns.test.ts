@@ -182,10 +182,13 @@ describe.each([["on threads", true], ["where it is asked", false]])("queries %s"
 
   it("what was started and left running does not get in between later on", async () => {
     const said: string[] = [], left: Promise<void>[] = [];
+    let goOn!: () => void;
+    const started = new Promise<void>((go) => { goOn = go; });
     await dbTurn(async () => {
-      for (const who of ["a", "b", "c"]) left.push(dbTurn(async () => { await value(); said.push(who); await later(1); for (let i = 0; i < 3; i++) { await add(); said.push(who); await later(1); } }));
+      for (const who of ["a", "b", "c"]) left.push(dbTurn(async () => { await value(); said.push(who); await started; for (let i = 0; i < 3; i++) { await add(); said.push(who); await later(1); } }));
       await value();
       said.push("goes on");
+      goOn();
       await later(10);
       // Back with a run of queries of its own: the ones it left running wait until it is through.
       for (let i = 0; i < 30; i++) { await add(); said.push("mine"); }
@@ -270,6 +273,23 @@ describe.each([["on threads", true], ["where it is asked", false]])("queries %s"
     expect(await value()).toBe(2);
     await Promise.all(Array.from({ length: 10 }, () => tx(db, add)));
     expect(await value()).toBe(12);
+  });
+
+  it("a transaction that waits for something else keeps the others out and does not lock up with them", async () => {
+    const said: string[] = [], was = turnWatch.idleInTx;
+    turnWatch.idleInTx = (last) => { said.push(last); };
+    try {
+      const slow = tx(db, async () => {
+        const v = await value();
+        await later(30);
+        await dbTurn(async () => { await later(30); await run(db, "update n set v = ? where id = 1", v + 1); });
+      });
+      await later(10);
+      // A write by itself, one in a turn and another transaction: all of them come after it.
+      await Promise.all([slow, run(db, "update n set v = v + 10 where id = 1"), dbTurn(add), tx(db, add)]);
+      expect(await value()).toBe(13);
+      expect(new Set(said)).toEqual(new Set(["select v from n where id = 1"]));
+    } finally { turnWatch.idleInTx = was; }
   });
 
   it("a write that fails does not take its neighbours with it", async () => {

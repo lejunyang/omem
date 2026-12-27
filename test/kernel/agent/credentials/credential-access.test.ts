@@ -7,7 +7,7 @@ import { registerCredential } from "../../../../src/kernel/agent/credentials/cre
 import { credentialMethod } from "../../../../src/kernel/agent/credentials/credential-registry.ts";
 import { all, run } from "../../../../src/core/db.ts";
 import { createUser } from "../../../../src/core/users.ts";
-import { testApp } from "../../../helpers.ts";
+import { testApp, until } from "../../../helpers.ts";
 
 let app: Awaited<ReturnType<typeof testApp>>;
 const kind = "demo:account";
@@ -48,7 +48,8 @@ it.skipIf(process.platform === "win32")("预检优先用发起人的身份，缺
     async precheck(ctx, req) {
       calls.push({ holder: ctx.userId, target: req.user });
       peak = Math.max(peak, ++active);
-      await new Promise(resolve => setTimeout(resolve, 5));
+      // The first stays until there is a second: how soon that one asks depends on the database.
+      if (calls.length === 1) await until(() => peak > 1); else await new Promise(resolve => setTimeout(resolve, 5));
       active--;
       return { allowed: req.user === "owner" ? null : false, applyUrl: "https://example.test/apply" };
     },

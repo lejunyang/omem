@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -9,7 +8,7 @@ import { runBackend } from "../../../../src/kernel/agent/run/dispatch.ts";
 import { disposableChildren } from "../../../../src/kernel/agent/session/session-children.ts";
 import { recoverSessionCleanup, sessionCleanup } from "../../../../src/kernel/agent/session/session-cleanup.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
-import { testApp } from "../../../helpers.ts";
+import { nodeChild, testApp } from "../../../helpers.ts";
 
 const opened: App[] = [];
 afterEach(() => { for (const app of opened.splice(0)) app.db.close(); });
@@ -112,7 +111,7 @@ it("tells the run about a kept session's helpers failing to clean up once, again
 
 it("recovers a disposable parent and its unreported helper after the actual owner process exits", async () => {
   const { app, write, deleted } = await setup();
-  execFileSync(process.execPath, [resolve("test/kernel/agent/sessions/session-cleanup-child.ts"), app.home, "fake"], { timeout: 10000, stdio: "pipe" });
+  await nodeChild([resolve("test/kernel/agent/sessions/session-cleanup-child.ts"), app.home, "fake"], { timeout: 10000 });
   const [{ session_id: parent }] = await all<{ session_id: string }>(app.db, "select session_id from session_cleanup");
   write("guardian", parent);
   await recoverSessionCleanup(app, () => {});

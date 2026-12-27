@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { answerAsk, createAsk, getAsk, listAsks, registerAskHandler, settleAsks, showSuggestions } from "../../../src/kernel/asks/asks.ts";
+import { answerAsk, createAsk, getAsk, listAsks, registerAskHandler, settleAsks, showSuggestions, isAwaited } from "../../../src/kernel/asks/asks.ts";
 import { receive } from "../../../src/kernel/agent/session/inbox.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
 import { createThread, threadMessages } from "../../../src/kernel/agent/session/threads.ts";
 import { all, one, run } from "../../../src/core/db.ts";
 import { ANSWER_WAIT_MS, handleAskAction, askCard } from "../../../src/adapters/channels/lark/cards/lark-asks.ts";
-import { rested, testApp } from "../../helpers.ts";
+import { rested, testApp, until } from "../../helpers.ts";
 import { addTask, ownerQuestionText } from "../../../src/loops/coding/tasks/code-tasks.ts";
 
 /** A conversation with an agent run working in it (no real agent: the row is enough for asks). */
@@ -41,9 +41,9 @@ describe("asking the owner", () => {
   it("an agent waiting gets a plain reply in the chat as the answer, and that reply starts no turn", async () => {
     const { app, thread, ctx } = await working();
     const call = callTool(ctx, "ask_user", { question: "发布改到周四还是周五？", options: ["周四", "周五"], wait_seconds: 5 });
-    await new Promise((r) => setTimeout(r, 100));
-    const ask = (await listAsks(app, { conversationId: thread.id }))[0];
+    const ask = (await until(async () => (await listAsks(app, { conversationId: thread.id }))[0]))!;
     expect(ask).toMatchObject({ kind: "question", status: "pending", options: [{ label: "周四" }, { label: "周五" }] });
+    await until(() => isAwaited(ask.id));
     const r = await receive(app, { userId: "owner", conversationId: thread.id, text: "周五吧，周四有评审" });
     expect(r.runId).toBeNull();
     expect((await call).text).toContain("周五吧，周四有评审");

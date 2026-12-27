@@ -51,7 +51,7 @@ const ownerKey = (t: WakeTarget, setBy: WakeInput["setBy"]) => t.conversationId 
 export type PendingWake = { id: string; kind: "timed" | "event" | "script"; note: string; at: string | null; expiresAt: string | null; target: WakeTarget; setBy: WakeInput["setBy"]; detail: string; script?: Awaited<ReturnType<typeof scriptView>> };
 
 export async function pendingWakes(app: App, opts: { userId?: string; conversationId?: string; spec?: string } = {}): Promise<PendingWake[]> {
-  const queued = await all<{ id: string; user_id: string | null; input: string; output: string | null; not_before: string | null }>(app.db, "select id, user_id, input, output, not_before from runs where kind = 'wake' and (status = 'queued' or status = 'running' and json_extract(input,'$.onScript') is not null) and json_extract(input,'$.supervisorTimer') is null order by not_before");
+  const queued = await all<{ id: string; user_id: string | null; input: string; output: string | null; not_before: string | null }>(app.db, "select id, user_id, input, output, not_before from runs where kind = 'wake' and (status = 'queued' or status = 'running' and json_extract(input,'$.onScript') is not null) and json_extract(input,'$.supervisorTimer') is null order by not_before, rowid");
   const timed = await seqMap(await seqFilter(queued, async r => opts.userId === undefined || (r.user_id ?? await runUser(app, r.id)) === opts.userId), async (r) => {
     const w = JSON.parse(r.input) as WakeInput;
     if (w.onScript) {

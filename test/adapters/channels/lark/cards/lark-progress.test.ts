@@ -5,7 +5,7 @@ import { cotEvent, finishCot, setCotSdk } from "../../../../../src/adapters/chan
 import { getRun } from "../../../../../src/kernel/agent/run/runs.ts";
 import { sayCard, setTurnCard, startProgress, startReplyProgress, turnCard } from "../../../../../src/adapters/channels/lark/cards/lark-progress.ts";
 import { setLarkClient } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
-import { testApp } from "../../../../helpers.ts";
+import { rested, testApp, until } from "../../../../helpers.ts";
 import { run } from "../../../../../src/core/db.ts";
 
 let app: Awaited<ReturnType<typeof testApp>>;
@@ -45,12 +45,13 @@ it("waits for a late fallback card and reaction before settling the answer", asy
   const p = await startReplyProgress(app, at, await task());
   let settled = false;
   const note = "id r_test · codex · gpt-x · low";
-  const closing = p.close().then(async (card) => { settled = true; await card!.finish("最终答案", note); });
-  await vi.advanceTimersByTimeAsync(0);
+  const closing = p.close().then(card => { settled = true; return card; });
+  await until(() => typeof releaseCard === "function" && typeof releaseReaction === "function");
   expect(settled).toBe(false);
   reaction = async () => ({ code: 0, data: { reaction_id: "done" } });
   releaseReaction(); releaseCard();
-  await closing;
+  const card = await closing;
+  await card!.finish("最终答案", note);
   expect(replies).toHaveLength(1);
   expect(replies[0].data.content).toContain("id r");
   expect(patches[0].data.content).toContain("最终答案");
@@ -71,11 +72,14 @@ it("does not call a pending first bubble unavailable after fifteen seconds", asy
   const id = await task();
   const p = await startReplyProgress(app, at, id);
   await vi.advanceTimersByTimeAsync(16_000);
+  await until(() => release);
   expect(replies).toHaveLength(0);
   release();
   await vi.advanceTimersByTimeAsync(15_000);
   expect(replies).toHaveLength(0);
   finishCot(app, id, true);
+  await vi.advanceTimersByTimeAsync(1000);
+  await rested();
   expect(await p.close()).toBeNull();
 });
 
@@ -86,6 +90,8 @@ it("shows no fallback for a healthy bubble and clears its delayed work on close"
   await vi.advanceTimersByTimeAsync(16_000);
   expect(replies).toHaveLength(0);
   finishCot(app, id, true);
+  await vi.advanceTimersByTimeAsync(1000);
+  await rested();
   expect(await p.close()).toBeNull();
   await vi.advanceTimersByTimeAsync(60_000);
   expect(replies).toHaveLength(0);
@@ -103,9 +109,13 @@ it("falls back once if the native bubble fails after its first successful upload
   const id = await task();
   const p = await startReplyProgress(app, at, id);
   await vi.advanceTimersByTimeAsync(16_000);
+  await rested();
   failed = true;
   cotEvent(app, id, { type: "thought-delta", data: { text: "PRIVATE_REASONING" } });
-  await vi.advanceTimersByTimeAsync(30_000);
+  await vi.advanceTimersByTimeAsync(1000);
+  await rested();
+  await vi.advanceTimersByTimeAsync(29_000);
+  await until(() => replies.length);
   expect(replies).toHaveLength(1);
   expect(replies[0].data.content).not.toContain("PRIVATE_REASONING");
   await (await p.close())!.fail("实际任务失败");

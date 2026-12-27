@@ -245,8 +245,11 @@ describe("answers in groups and where thinking bubbles go", async () => {
     await expect.poll(() => one<{ id: string }>(app.db, "select id from sources where uri = ? and deleted_at is null", uri), { timeout: 10_000 }).toBeTruthy();
     const s = (await one<{ id: string; kind: string; space_id: string }>(app.db, "select id, kind, space_id from sources where uri = ?", uri))!;
     expect(s.kind).toBe("image");
-    const refs = JSON.parse((await one<{ resources: string }>(app.db, "select resources from lark_messages where message_id = 'om_post_pic'"))!.resources);
-    expect(refs.img_v3_ref).toMatchObject({ type: "image", sourceId: s.id });
+    // 附件材料先入库，随后才把资源引用写回消息。
+    await expect.poll(async () => {
+      const message = await one<{ resources: string }>(app.db, "select resources from lark_messages where message_id = 'om_post_pic'");
+      return JSON.parse(message!.resources).img_v3_ref;
+    }, { timeout: 10_000 }).toMatchObject({ type: "image", sourceId: s.id });
   }, 60_000);
 
   it("a message @-ing the bot in a watched chat is answered once, by the conversation it was asked in", async () => {

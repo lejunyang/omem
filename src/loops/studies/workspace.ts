@@ -130,8 +130,17 @@ export async function prepareWorkspace(app: App, d: Direction, runId: string) {
   return { cwd: selected[0] ? workDirOf(selected[0]) : undefined, commits: Object.fromEntries(selected.map((w) => [w.space, w.base])),
     note: selected.length ? `## 研究工作区\n${selected.map((w) => `${w.space}：${workDirOf(w)}（${w.base}）`).join("\n")}` : "这个研究没有登记仓库" };
 }
+/** Under way, by run: a cancelled run and the direction it belonged to both give its worktrees back, and Git works on one at a time. */
+const releasing = new Map<string, Promise<WorktreeRef[]>>();
 /** Give back what `owner` holds (checkoutManaged): leases returned, its own worktrees removed. What could not be is kept, and returned. */
-export async function releaseManaged(app: App, owner: string) {
+export function releaseManaged(app: App, owner: string): Promise<WorktreeRef[]> {
+  const same = releasing.get(owner);
+  if (same) return same;
+  const work = release(app, owner).finally(() => releasing.delete(owner));
+  releasing.set(owner, work);
+  return work;
+}
+async function release(app: App, owner: string) {
   const remaining: WorktreeRef[] = [];
   for (const wt of await worktreesOf(app, owner)) {
     try {

@@ -297,10 +297,12 @@ describe("POST /api/browser/context", async () => {
       return;
     }
     if (pgMode) {
-      // PostgreSQL: with only these indexes on the table, each lookup has an index condition and nothing is read whole.
-      const source = (await postgresPlan(app.db, query.sql, query.params, ["sources_uri", "sources_uri_browser", "sources_page_url"]))!;
-      for (const index of ["sources_uri", "sources_uri_browser", "sources_page_url"]) expect(usesIndex(source, index), source).toBe(true);
-      expect(source).not.toMatch(/Seq Scan on (sources|source_access|spaces)\b/);
+      // 单独跑这条也要有 URI 统计，空表上优化器会扫整个主机索引再过滤原地址。
+      await source("https://plan.example.test/other");
+      const sourcePlan = (await postgresPlan(app.db, query.sql, query.params, ["sources_uri", "sources_uri_browser", "sources_page_url"]))!;
+      for (const index of ["sources_uri", "sources_uri_browser", "sources_page_url"]) expect(usesIndex(sourcePlan, index), sourcePlan).toBe(true);
+      // spaces 只有几十行，按 kind、owner_id 过滤时顺序扫描即可。
+      expect(sourcePlan).not.toMatch(/Seq Scan on (sources|source_access)\b/);
       const citedPg = (await postgresPlan(app.db, cited.sql, cited.params, ["page_cites_source"]))!;
       expect(usesIndex(citedPg, "page_cites_source"), citedPg).toBe(true);
       expect(citedPg).not.toMatch(/Seq Scan on pages\b/);

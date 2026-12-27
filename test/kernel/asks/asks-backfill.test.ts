@@ -1,7 +1,6 @@
 import { seqMap } from "../../../src/core/seq.ts";
-import { execFileSync } from "node:child_process";
 import { describe, expect, it, vi } from "vitest";
-import { testApp } from "../../helpers.ts";
+import { nodeChild, testApp } from "../../helpers.ts";
 import { all, one, run } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { addMemoryAsks, remember } from "../../../src/context/memory/store.ts";
@@ -23,10 +22,10 @@ describe("question backfill", () => {
     await seed(app, 105);
     const before = await all(app.db, "select * from kv");
     expect(await askCandidates(app)).toHaveLength(20);
-    const preview = execFileSync(process.execPath, ["src/cli.ts", "--home", app.home, "wiki", "asks-backfill", "--limit", "40", "--dry-run"], { encoding: "utf8" });
+    const { stdout: preview } = await nodeChild(["src/cli.ts", "--home", app.home, "wiki", "asks-backfill", "--limit", "40", "--dry-run"]);
     expect(JSON.parse(preview).map((c: { target: string }) => c.target)).toEqual((await planAsksBackfill(app, { limit: 40 })).flat().map(c => c.target));
     expect(JSON.parse(preview)).toHaveLength(40);
-    const alias = execFileSync(process.execPath, ["src/cli.ts", "--home", app.home, "asks", "backfill", "--limit", "40", "--dry-run"], { encoding: "utf8" });
+    const { stdout: alias } = await nodeChild(["src/cli.ts", "--home", app.home, "asks", "backfill", "--limit", "40", "--dry-run"]);
     expect(JSON.parse(alias)).toEqual(JSON.parse(preview));
     expect(await all(app.db, "select * from kv")).toEqual(before);
     expect(await all(app.db, "select id from runs")).toEqual([]);

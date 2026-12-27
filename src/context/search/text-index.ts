@@ -3,9 +3,6 @@ import { MysqlTextIndex } from "./mysql/mysql-text-index.ts";
 import { dbBackend } from "../../core/db.ts";
 import { SQLiteTextIndex } from "./sqlite-text-index.ts";
 import { postgresTextSwitch } from "./postgres/postgres-text-switch.ts";
-import { reindexTextBatch } from "./text-reindex.ts";
-import { readProcess, SearchTimeout } from "./read-process.ts";
-import { searchStage } from "./trace.ts";
 import type { ClassRule } from "../../kernel/modules/context-classes.ts";
 
 export type TextKind = "chunk" | "page" | "memory" | "requirement";
@@ -58,6 +55,9 @@ export interface TextIndex {
   reindex(kind: TextKind, args: TextBatch): TextBatchResult | Promise<TextBatchResult>;
 }
 
+// 重建索引要读 Wiki 文件，会带上大半个应用。检索子进程只查询，用到时才加载。
+const rebuilding = () => import("./text-reindex.ts");
+
 const indexes = new WeakMap<App, TextIndex>();
 export async function textIndex(app: App): Promise<TextIndex> {
   let index = indexes.get(app);
@@ -72,11 +72,11 @@ export async function textIndex(app: App): Promise<TextIndex> {
       put: async (kind, records) => await storage.put(kind, records),
       remove: async (kind, ids) => await storage.remove(kind, ids),
       query: async (kind, args) => await storage.query(kind, args),
-      reindex: (kind, args) => reindexTextBatch(app, storage, kind, args),
+      reindex: async (kind, args) => (await rebuilding()).reindexTextBatch(app, storage, kind, args),
       async rebuild(kind) {
         let after = "";
         for (;;) {
-          const batch = await reindexTextBatch(app, storage, kind, { job: "full", after, limit: 100 });
+          const batch = await (await rebuilding()).reindexTextBatch(app, storage, kind, { job: "full", after, limit: 100 });
           if (batch.done) return;
           after = batch.nextCursor;
           await new Promise<void>(resolve => setImmediate(resolve));
@@ -86,10 +86,4 @@ export async function textIndex(app: App): Promise<TextIndex> {
     indexes.set(app, index);
   }
   return index;
-}
-
-/** Preserve the search lane, deadline and diagnostics without exposing SQL to callers. */
-export async function queryText<K extends TextKind>(app: App, stage: string, kind: K, args: TextQuery): Promise<TextMatch<K>[]> {
-  try { return await searchStage(stage, () => readProcess(app).request<TextMatch<K>[]>({ op: "text-query", kind, args, stage })); }
-  catch (e) { if (e instanceof SearchTimeout) return []; throw e; }
 }

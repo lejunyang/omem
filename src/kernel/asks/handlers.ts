@@ -13,6 +13,14 @@ onModuleSync((enabled) => {
 });
 export const disabledAskModule = (handler: string | null) => handler ? disabledHandlers.get(handler) : undefined;
 
+export const CHANGED_ASK = "这个提问的内容刚刚变了，请看过新的再回答";
+export type AnswerInput = {
+  choice?: number | null; text?: string; value?: Record<string, unknown>; approved?: boolean; by: string;
+  viaMessage?: boolean; viaCommandCard?: boolean; deferEffects?: boolean; at?: { chatId: string | null; messageId?: string | null };
+  /** What the question was about when the answerer read it (fields of its context): answered only if it still is. */
+  expect?: Record<string, unknown>;
+};
+
 /** The host acts on these answers instead of sending them to an agent as a message. */
 type AskHandler = (app: App, ask: Ask, context: Record<string, unknown>) => Promise<void>;
 type AskGuard = (app: App, ask: Ask, context: Record<string, unknown>, by: string, answer: Ask, viaCommandCard?: boolean) => unknown;

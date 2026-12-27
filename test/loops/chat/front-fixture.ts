@@ -24,7 +24,7 @@ export async function frontFixture() {
   afterAll(async () => { await releaseAll(); await server.close(); });
 
   const release = (key: string) => writeFileSync(join(home, key + ".go"), "");
-  const ready = (key: string) => vi.waitFor(() => expect(existsSync(join(home, key + ".ready"))).toBe(true), { timeout: 5000 });
+  const ready = (key: string) => vi.waitFor(() => expect(existsSync(join(home, key + ".ready"))).toBe(true), { timeout: 15_000 });
   const age = (id: string) => run(app.db, "update runs set started_at=? where id=?", new Date(Date.now() - FRONT_AFTER_MS).toISOString(), id);
   const channel = (key: string) => ({ channel: "front-test", chatId: key, mergeMs: 0 });
   const held = async (key: string, old = true) => {

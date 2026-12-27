@@ -28,7 +28,8 @@ import { recordSearch, recordSearchOpen } from "../../context/search/search-log.
 import { markCarried } from "../../kernel/base/diagnostics/injection-uses.ts";
 import { citeTranslate, citedFooter, citeText } from "../../context/sources/links/cite-anchors.ts";
 import { inlinePrefix } from "../../context/sources/links/inline.ts";
-import { LEVEL_LABELS, type Level, notesOn, sourceNotes, noteText, levelSql, LEVELS } from "../../context/sources/intake/attention.ts";
+import { LEVEL_LABELS, type Level, notesOn, sourceNotes, noteText, LEVELS } from "../../context/sources/intake/attention.ts";
+import { levelSql } from "../../context/sources/intake/level-sql.ts";
 import { truncate, HttpError, localStamp } from "../../core/util.ts";
 import { branchSpaces, runOverlays } from "../../loops/coding/tools/search.ts";
 import { spacesFor, readerOf, ownProfile, ownProfiles } from "../../kernel/tools/turn.ts";

@@ -1,6 +1,5 @@
 import { openSqliteFile, sqliteExec, all, exec, iterate, tx, dbAfter } from "../../core/db.ts";
 import { openMysqlDb, openPostgres, selectedBackend } from "../../kernel/db/sql-driver/open.ts";
-import type { PostgresDriver } from "../../kernel/db/sql-driver/index.ts";
 import type { DatabaseTarget } from "../../kernel/db/database.ts";
 import { dirname, join } from "node:path";
 import type { App } from "../../core/app.ts";
@@ -22,7 +21,7 @@ const indexApp = { home, db } as App;
  * `fn` in a transaction that may write, on this connection opened read-only: PostgreSQL refuses row locks
  * (`select … for share`) and DDL in a read-only transaction, and `set transaction` must come first in it.
  */
-const readWrite = <T>(driver: PostgresDriver, fn: () => Promise<T>) => tx(db, async () => { await driver.native("set transaction read write"); return fn(); }, { mode: "deferred" });
+const readWrite = <T>(fn: () => Promise<T>) => tx(db, async () => { await exec(db, "set transaction read write"); return fn(); }, { mode: "deferred" });
 /**
  * The service stops this process when a request runs past its deadline; PostgreSQL would go on running the
  * query. Each job sets statement_timeout to what is left of its budget (and a second more), so the server
@@ -93,7 +92,8 @@ const armIdle = () => {
   idle.unref();
 };
 process.on("disconnect", () => process.exit(0));
-process.on("message", (message: { id: number; job: ReadJob; deadline?: number; op?: string; change?: VectorChange; on?: boolean }) => {
+process.on("message", (message: { id: number; job: ReadJob; left?: number; op?: string; change?: VectorChange; on?: boolean }) => {
+  const deadline = message.left === undefined ? undefined : Date.now() + message.left;
   if (message.op === "invalidate") {
     // Chunk changes reach the matrices through vector_log; only a clear (model change) is sent.
     if (message.change?.op === "clear") vectors?.vectorIndex().clear();
@@ -115,8 +115,8 @@ process.on("message", (message: { id: number; job: ReadJob; deadline?: number; o
       return result;
     };
     try {
-      mysqlDeadline = message.deadline;
-      await bound(message.deadline);
+      mysqlDeadline = deadline;
+      await bound(deadline);
       let result: unknown;
       if (job.op === "sql") result = await measure(`${job.stage ?? "read"}.sql`, async () => all(db, job.sql, ...job.params));
       else if (job.op === "peer-sql") result = await peerRows(job.sql, job.limit);
@@ -135,7 +135,7 @@ process.on("message", (message: { id: number; job: ReadJob; deadline?: number; o
       else if (job.op === "text-query") {
         const { textIndex } = await import("./text-index.ts");
         const query = async () => await (await textIndex(indexApp)).query(job.kind, job.args);
-        result = await measure(`${job.stage}.sql`, async () => pg ? await readWrite(pg.driver, query) : await query());
+        result = await measure(`${job.stage}.sql`, async () => pg ? await readWrite(query) : await query());
       }
       else if (job.op === "ask-vectors" || job.op === "memory-vectors") {
         const { scanAskVectors, scanMemoryVectors } = await import("./asks/ask-vectors.ts");
@@ -173,7 +173,7 @@ process.on("message", (message: { id: number; job: ReadJob; deadline?: number; o
       else if (job.op === "rerank") {
         const { rerankLocally, rerankLoadError } = await import("./rerank.ts");
         // The caller has been waiting since it asked, starting this process included.
-        const left = Math.min(job.timeoutMs, (message.deadline ?? Infinity) - Date.now());
+        const left = Math.min(job.timeoutMs, (deadline ?? Infinity) - Date.now());
         result = await measure("rerank.score", () => rerankLocally({ db, config: job.config } as App, job.query, job.passages, left, job.config.rerank, job.partial));
         // No scores because the model would not load: say why, so the settings page can show it.
         if (result === null && rerankLoadError()) throw new Error(rerankLoadError());
@@ -205,3 +205,5 @@ process.on("message", (message: { id: number; job: ReadJob; deadline?: number; o
   }));
 });
 armIdle();
+// The service counts a query's time from here (read-process.ts).
+process.send?.({ ready: true });

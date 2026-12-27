@@ -181,6 +181,7 @@ describe("usage quota", () => {
       const result = await waitForRun(app, runId!);
       expect(result.error).toBeNull();
       expect(result.ai?.profile).toBe("spare");
+      expect(result.status, JSON.stringify(result.output)).toBe("done");
       expect(readFileSync(join(home, "spare.log"), "utf8")).toContain("上一个远端任务可能仍在运行");
       expect(await outOfQuotaList(app)).toEqual([]);
     } finally {

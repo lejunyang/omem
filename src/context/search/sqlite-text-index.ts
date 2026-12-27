@@ -1,6 +1,6 @@
 import type { App } from "../../core/app.ts";
 import { all, iterate, one, run, stmt, exec, withinTx } from "../../core/db.ts";
-import { levelSql } from "../sources/intake/attention.ts";
+import { levelSql } from "../sources/intake/level-sql.ts";
 import type { TextKind, TextRecord, TextQuery, TextData, TextMatch, TextOwner, TextIndexBackend } from "./text-index.ts";
 import { textScope } from "./text-scope.ts";
 import { classExclusion } from "../../kernel/modules/context-classes.ts";

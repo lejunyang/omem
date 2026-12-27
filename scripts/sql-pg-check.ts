@@ -7,7 +7,7 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { openDb } from "../src/core/db.ts";
 import { translate, RULES, type Translation } from "../src/kernel/db/sql-dialect/index.ts";
-import { tokenize, isCode, word } from "../src/kernel/db/sql-dialect/lexer.ts";
+import { tokenize, isCode, word, splitStatements } from "../src/kernel/db/sql-dialect/lexer.ts";
 import { collectInventory, SQLITE_FILE_MODULES, type Inventory, type SqlEntry } from "./sql-inventory.ts";
 import { inspectSchema, schemaObjects, type CheckSchema, type SchemaObject } from "./sql-pg-schema.ts";
 import { readRecording, recordingCoverage, recordedEntry, type RecordingCoverage } from "./sql-record-check.ts";
@@ -26,15 +26,6 @@ export function findPostgres(env: NodeJS.ProcessEnv = process.env): PgTools | un
 export interface PgConnection { host: string; port?: number; user: string; password?: string; database: string }
 export interface PgInstance { dir: string; pid: number; connection: PgConnection; useSchema: (name: string) => string; psql: (sql: string, strict?: boolean) => Promise<{ stdout: string; stderr: string }>; prepare: (sql: Array<{ id: number; sql: string }>) => Promise<Map<number, PgError>> }
 export interface PgError { code: string; message: string }
-export function splitStatements(sql: string): string[] {
-  const result: string[] = []; let start = 0;
-  const tokens = tokenize(sql).tokens;
-  for (const t of tokens) if (t.kind === "punctuation" && t.text === ";") {
-    const part = sql.slice(start, t.start); if (tokenize(part).tokens.some(isCode)) result.push(part); start = t.end;
-  }
-  const tail = sql.slice(start); if (tokenize(tail).tokens.some(isCode)) result.push(tail);
-  return result;
-}
 const CLUSTER_SETTINGS = ["fsync = off", "synchronous_commit = off", "full_page_writes = off", "shared_buffers = '8MB'", "max_connections = 5", "max_locks_per_transaction = 2048", "work_mem = '1MB'", "max_wal_size = '64MB'", "min_wal_size = '32MB'"];
 /** The default settings with `overrides` replacing lines of the same name. */
 function clusterSettings(overrides: string[] = []): string[] {

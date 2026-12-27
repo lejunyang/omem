@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { testApp, readyHome } from "../../helpers.ts";
+import { testApp, readyHome, rested } from "../../helpers.ts";
 import { dropFailure, failWrites } from "../../db-backends.ts";
 import { all, one, run, dbTurn } from "../../../src/core/db.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
@@ -21,7 +21,7 @@ import { boot } from "../../../src/main.ts";
 
 const apps: Awaited<ReturnType<typeof testApp>>[] = [];
 async function setup() { const app = await testApp(); apps.push(app); return app; }
-afterEach(() => { vi.restoreAllMocks(); for (const app of apps.splice(0)) app.db.close(); });
+afterEach(async () => { await rested(); vi.restoreAllMocks(); for (const app of apps.splice(0)) app.db.close(); });
 const hit = (type: Hit["type"], id: string, extra: Partial<Hit> = {}): Hit => ({ type, id, spaceId: "personal", title: id, path: id, snippet: "线索", score: 1, via: ["全文"], ...extra });
 async function begin(app: Awaited<ReturnType<typeof setup>>, id = "turn", kind = "ask", input = {}) {
   if (!await one(app.db, "select id from runs where id = ?", id)) {
@@ -237,6 +237,6 @@ describe("search log", () => {
       await vi.waitFor(async () => expect(JSON.parse((await log(app)).cited)).toEqual(["page:personal/guide"]));
       expect(JSON.parse((await log(app)).opened)).toEqual(["page:personal/guide"]);
       expect(await all(app.db, "select * from search_log")).toHaveLength(1);
-    } finally { stopWorker(); await releaseAll(); await server.close(); app.db.close(); }
+    } finally { stopWorker(); await releaseAll(); await server.close(); await rested(); app.db.close(); }
   }, 60000);
 });

@@ -152,7 +152,8 @@ describe("TextIndex boundary", () => {
         await writePage(app, "personal", `rank-${i}`, { meta: { title: "退款", summary: "refundPayment" }, body: `退款 ${"refundPayment ".repeat(i % 5 + 1)}` }, { commit: false });
         memoryIds.push((await remember(app, { spaceId: "personal", kind: "fact", subject: "退款", content: `退款 ${"refundPayment ".repeat(i % 5 + 1)}` })).id);
       }
-      const { textIndex, queryText } = await import("../../../../src/context/search/text-index.ts");
+      const { textIndex } = await import("../../../../src/context/search/text-index.ts");
+      const { queryText } = await import("../../../../src/context/search/text-query.ts");
       const { queryTerms } = await import("../../../../src/context/search/tokenize.ts");
       const index = await textIndex(app), terms = queryTerms("退款 refundPayment");
       const match = matchQuery("退款 refundPayment")!;

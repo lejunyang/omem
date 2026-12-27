@@ -13,21 +13,22 @@ import { downReason, outOfQuotaUntil } from "../../../../src/kernel/agent/backen
 import { codexErrorReply } from "../../../../src/kernel/agent/acp/acp.ts";
 import { isRetryableAgentError } from "../../../../src/kernel/agent/run/runner.ts";
 import { decide, decisionOrder, resetDecisionCooldownForTests, setDecisionFetchForTests } from "../../../../src/kernel/asks/decision.ts";
-import { testApp, readyHome } from "../../../helpers.ts";
+import { stopWorker } from "../../../../src/kernel/agent/run/runs.ts";
+import { testApp, readyHome, rested, until } from "../../../helpers.ts";
 import { all } from "../../../../src/core/db.ts";
 
-const servers: { close(): Promise<unknown> }[] = [];
-afterAll(async () => {
-  for (const s of servers) await s.close();
-  useRelayBase(null);
-});
-afterEach(() => {
+const servers: Awaited<ReturnType<typeof boot>>[] = [];
+afterAll(() => { useRelayBase(null); });
+afterEach(async () => {
   setRelayFetchForTests(null);
   setRelayWaitForTests(null);
   setModelListFetchForTests(null);
   setDecisionFetchForTests(null);
   resetDecisionCooldownForTests();
   vi.useRealTimers();
+  for (const { app, server } of servers.splice(0)) {
+    stopWorker(); await server.close(); await rested(); app.db.close();
+  }
 });
 
 const body = (o: unknown) => JSON.stringify(o);
@@ -111,7 +112,7 @@ describe("the API-key relay", () => {
   it("passes requests on with the key, waits out short limits, stops runs on spent quota", async () => {
     const home = mkdtempSync(join(tmpdir(), "omem-relay-"));
     const b = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
-    servers.push(b.server);
+    servers.push(b);
     const app = b.app;
     app.config.ai.providers = [{ id: "ark", name: "方舟", kind: "ark", baseUrl: "https://ark.example.com/api/v3", model: "ep-1", backends: ["codex", "claude"] }] as never;
     setKey(app.home, "ark", "real-ark-key");
@@ -172,7 +173,7 @@ describe("the API-key relay", () => {
 
   async function setupLimited(limits: { rpm?: number; tpm?: number; backgroundWaitMinutes?: number }, kind = "ark") {
     const b = await boot(await readyHome(mkdtempSync(join(tmpdir(), "omem-relay-limits-"))), { port: 0, quiet: true, background: false });
-    servers.push(b.server);
+    servers.push(b);
     const providers = configSchema.parse({
       ai: { providers: [{ id: "ark", kind, baseUrl: "https://ark.example.com/api/v3", models: ["ep-example"], backends: ["codex", "claude"], limits }] },
     }).ai.providers;
@@ -225,7 +226,9 @@ describe("the API-key relay", () => {
         : Response.json({ usage: { input_tokens: 3, output_tokens: 1 } }));
       const start = Date.now();
       const pending = call("responses", {}, "codex", client.token);
-      await vi.waitFor(() => expect(stats().windows[0]).toMatchObject({ queued: 1, blockedUntil: expect.any(Number) }));
+      // vi.waitFor 会推进假时钟，连等数据库的时间也算进限流。
+      await until(() => stats().windows[0]?.queued === 1 && stats().windows[0]?.blockedUntil);
+      expect(stats().windows[0]).toMatchObject({ queued: 1, blockedUntil: expect.any(Number) });
       expect(attempts).toBe(1);
       expect(await downReason(app, profile)).toBeNull();
       expect(relayFailure(app, profile, start)).toBeNull();

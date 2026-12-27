@@ -1,6 +1,6 @@
 import { setImmediate as yieldLoop } from "node:timers/promises";
 import type { SqlParams, SqlRow, SqlColumn, SqlChanges } from "../sync.ts";
-import { Readers, type DbEngine, type How, type WriteMode } from "../engine.ts";
+import { notOpen, Readers, type DbEngine, type How, type WriteMode } from "../engine.ts";
 import { translate, type TableShape, type Translation } from "../sql-dialect/index.ts";
 import { tokenize, isCode, word } from "../sql-dialect/lexer.ts";
 import { openPostgres } from "./postgres.ts";
@@ -104,7 +104,7 @@ export class PostgresDriver implements DbEngine {
     return this.writer.ask("write", sql, () => this.query(this.writer, how, sql, params));
   }
   scan(sql: string, params: SqlParams) {
-    if (this.closing) throw new SqlDriverError("disconnected");
+    if (this.closing) throw notOpen();
     const plan = this.plan(sql), values = reorderParameters(plan.translation.parameters, params);
     return this.scans.rows(sql, t => t.cursor(plan.sql, values), (columns, data) => rows(columns, data, plan));
   }

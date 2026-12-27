@@ -2076,6 +2076,10 @@
         {
           "file": "src/loops/improve/worlds/products.ts",
           "static": true
+        },
+        {
+          "file": "src/loops/supervise/wakes.ts",
+          "static": true
         }
       ]
     },

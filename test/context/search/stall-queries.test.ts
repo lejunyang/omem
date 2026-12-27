@@ -242,7 +242,7 @@ it("counts space content in the child exactly like plain counts, with both chunk
   const request = vi.spyOn(readProcess(app), "request");
   const content = await spaceContent(app, "counts");
   const bookkeeping = new Set(["space_members", "change_log", "metrics", "vector_log", "page_reads", "git_commit_cursors", "pulled_repositories"]);
-  const expected = (await seqMap(await seqFilter((await all<{ name: string }>(app.db, "select name from sqlite_master where type = 'table'")).map(r => r.name), async t => !bookkeeping.has(t) && (await all<{ name: string }>(app.db, `pragma table_info("${t}")`)).some(c => c.name === "space_id")), async table => ({ table, count: Number((await one<{ n: number }>(app.db, `select count(*) n from "${table}" where space_id = ?`, "counts"))!.n) })))
+  const expected = (await seqMap(await seqFilter((await all<{ name: string }>(app.db, "select name from sqlite_master where type = 'table'")).map(r => r.name), async t => !bookkeeping.has(t) && !/_(?:text|bm25|pg_textsearch)$/.test(t) && (await all<{ name: string }>(app.db, `pragma table_info("${t}")`)).some(c => c.name === "space_id")), async table => ({ table, count: Number((await one<{ n: number }>(app.db, `select count(*) n from "${table}" where space_id = ?`, "counts"))!.n) })))
     .filter(r => r.count > 0);
   expect(content.map(({ table, count }) => ({ table, count }))).toEqual(expected);
   expect(content.find(c => c.table === "sources")).toMatchObject({ label: "材料", count: 2 });

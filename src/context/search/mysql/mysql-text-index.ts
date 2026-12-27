@@ -114,10 +114,10 @@ export class MysqlTextIndex implements TextIndexBackend {
     const { columns, join, filter, params, weights } = textRead(kind, args, ID_SET);
     const table = mysqlTextTables[kind], words = [...new Set(args.terms.map(token))], q = words.join(" ");
     // 两路各走单列 FULLTEXT。先过滤再截取，只有候选需要读回原文和词串。
-    // 权重在 UNION ALL 后乘。删除最后一条又回滚时，InnoDB 在 MATCH 上直接乘会报 1690。
+    // 删除最后一条又回滚、表里刚有第一条时，InnoDB 记的行数是 0，相关度算成无穷大，拿来乘或相加会报 1690：先封顶。
     const field = (name: string) => {
       const match = `match(${name}) against (? in boolean mode)`;
-      return `select id, ? weight, ${match} points from ${table} where ${match}`;
+      return `select id, ? weight, least(${match}, 1e6) points from ${table} where ${match}`;
     };
     const rows = await mysqlRead<TextData[K] & { ft_title: string; ft_body: string }>(this.db,
       `select ${columns},d.heading ft_title,d.body ft_body from (

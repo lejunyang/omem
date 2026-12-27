@@ -34,7 +34,7 @@ import { applyProposal } from "../../../src/context/profiles/proposals/apply.ts"
 import { browserContext } from "../../../src/context/search/browser/browser-context.ts";
 import { applyReviewSkill } from "../../../src/loops/improve/proposals/learning.ts";
 import { runCommand } from "../../../src/loops/chat/commands.ts";
-import { testApp, testHome, writeHomeConfig } from "../../helpers.ts";
+import { rested, testApp, testHome, until, writeHomeConfig } from "../../helpers.ts";
 
 const closed = { modules: { disabled: ["skills"] } };
 const tools = ["list_skills", "read_skill", "share_skill", "organize_skills", "save_skill"];
@@ -245,13 +245,13 @@ it("每分钟的收取只在后台服务里起：接管开着时收取，停掉�
     app.config.agentSkills.takeOver = true;
     const stop = await skillsModule.start!({ app, background: true });
     expect(stop).toBeTypeOf("function");
+    // Asked after the queries before it, on another database later than the clock.
+    const organized = async (times: number) => { await until(() => organize.mock.calls.length >= times); await rested(); expect(organize).toHaveBeenCalledTimes(times); };
     await vi.advanceTimersByTimeAsync(15_000);
-    await vi.dynamicImportSettled();
-    expect(organize).toHaveBeenCalledTimes(1);
+    await organized(1);
     expect(tick).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(60_000);
-    await vi.dynamicImportSettled();
-    expect(organize).toHaveBeenCalledTimes(2);
+    await organized(2);
     // Within the interval the takeover waits for its own minutes (agentSkills.everyMinutes).
     expect(tick).toHaveBeenCalledTimes(app.config.agentSkills.everyMinutes <= 1 ? 2 : 1);
     (stop as () => void)();

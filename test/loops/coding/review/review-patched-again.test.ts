@@ -57,6 +57,8 @@ describe("repository review history", () => {
       expect((await checkHistory(app, root.id, ["repo-a", "repo-b"])).get("review-style")).toEqual({ raised: 3, accepted: 1, rejected: 1 });
       expect((await checkHistory(app, root.id)).get("review-style")).toEqual({ raised: 2, accepted: 2, rejected: 0 });
       expect(await checkHistory(app, root.id, [])).toEqual(new Map());
+      // Most runs are no code of these repositories. With hardly any others, starting from the reviews costs PostgreSQL the same.
+      for (let i = 0; i < 40; i++) await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "别的", input: {} });
       const plan = await queryPlan(app.db, "select r.check_name, f.state from runs x join reviews r on r.code_run_id = x.id join review_findings f on f.review_id = r.id where x.kind = 'code' and x.space_id in (?, ?) and x.created_at >= ? and x.id != ? and coalesce(json_extract(x.input, '$.continueFrom'), '') != ?",
         ["repo-a", "repo-b", new Date(Date.now() - 30 * 86400_000).toISOString(), root.id, root.id], ["runs_code_history", "reviews_run", "review_findings_review"]);
       if (plan.sqlite !== null) {

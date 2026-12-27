@@ -1,5 +1,5 @@
 import { clearTimeout, setTimeout } from "node:timers";
-import { threadWatch, type Lane } from "../engine.ts";
+import { notOpen, threadWatch, type Lane } from "../engine.ts";
 import type { SqlRow } from "../sync.ts";
 import { driverError, SqlDriverError } from "./errors.ts";
 import type { Column, Cursor, QueryTransport, Transport, WireValue } from "./types.ts";
@@ -43,7 +43,8 @@ export class Connection<S extends QueryTransport = Transport> {
   async call<T>(send: (t: S) => Promise<T>, committing = false): Promise<T> {
     // The server closed it while nobody used it (MySQL does after eight idle hours). Nothing was under way: a new one.
     if (this.transport?.lost && !this.pinned) this.transport = undefined;
-    if (this.closed || this.pinned && !this.transport) throw new SqlDriverError("disconnected", {}, this.backend);
+    if (this.closed) throw notOpen();
+    if (this.pinned && !this.transport) throw new SqlDriverError("disconnected", {}, this.backend);
     const { deadlineMillis, backend } = this;
     const abort = this.transport ? undefined : new AbortController();
     let timer: NodeJS.Timeout;

@@ -2,7 +2,7 @@ import { Worker } from "node:worker_threads";
 import type { SQLInputValue } from "node:sqlite";
 import type { SqlParams } from "./sync.ts";
 import type { Answer, Order } from "./threads-worker.ts";
-import { Readers, threadWatch, type DbEngine, type Lane, type How, type WriteMode } from "./engine.ts";
+import { notOpen, Readers, threadWatch, type DbEngine, type Lane, type How, type WriteMode } from "./engine.ts";
 export { threadWatch, type Spent } from "./engine.ts";
 
 const now = () => performance.timeOrigin + performance.now();
@@ -36,13 +36,13 @@ class Thread {
       this.waiting.clear();
       if (!this.closing) { console.error(`[omem] 数据库线程（${this.lane}）停了，重新起一个：${cause || `退出码 ${code}`}`); this.start(); }
       // An open transaction went with it: its next statement is refused, there is no transaction to run it in.
-      for (const w of lost) w.done({ id: w.order.id, error: { name: "Error", message: this.closing ? "database is not open" : `数据库线程停了：${cause}`, props: {} }, began: 0, ended: 0 });
+      for (const w of lost) w.done({ id: w.order.id, error: { name: "Error", message: this.closing ? "database is not open" : `数据库线程停了：${cause}`, props: this.closing ? { code: "ERR_INVALID_STATE" } : {} }, began: 0, ended: 0 });
     });
     worker.unref();
   }
   get load() { return this.waiting.size; }
   async ask(order: Omit<Order, "id">, line = 0): Promise<unknown> {
-    if (this.closing) throw new Error("database is not open");
+    if (this.closing) throw notOpen();
     const a = await new Promise<Answer>((done) => {
       const o = { ...order, id: ++this.n };
       this.waiting.set(o.id, { order: o, sent: now(), line, done });

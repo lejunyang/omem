@@ -1,6 +1,6 @@
 import type { Db } from "../../../core/db.ts";
 import { all } from "../../../core/db.ts";
-import { levelSql } from "../../sources/intake/attention.ts";
+import { levelSql } from "../../sources/intake/level-sql.ts";
 import type { TextKind, TextQuery, TextData, TextMatch, TextOwner } from "../text-index.ts";
 import { textScope } from "../text-scope.ts";
 import { classExclusion } from "../../../kernel/modules/context-classes.ts";

@@ -77,6 +77,8 @@ it("loads vectors in the search process while the main thread keeps running", as
 }, 120_000);
 
 it("counts stalls per window under their source, and starts a new window when taken", async () => {
+  // As if the thread had the processor to itself: on a busy machine the loop below is preempted, which counts as waiting.
+  if ("threadCpuUsage" in process) vi.spyOn(process, "threadCpuUsage").mockImplementation(() => ({ user: performance.now() * 1000, system: 0 }));
   vi.spyOn(console, "warn").mockImplementation(() => {});
   startLoopMonitor({ thresholdMs: 150 });
   await sleep(150);

@@ -1,9 +1,8 @@
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { execFileSync } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
-import { testApp, readyHome, writeHomeConfig } from "../../helpers.ts";
+import { nodeChild, testApp, readyHome, writeHomeConfig } from "../../helpers.ts";
 import type { App } from "../../../src/core/app.ts";
 import { agentProfileSchema } from "../../../src/core/config.ts";
 import { all, one, run, dbTurn } from "../../../src/core/db.ts";
@@ -57,7 +56,7 @@ describe("miss-scout runtime", () => {
     expect(await scheduleScout(app)).toEqual([]);
     const before = await all(app.db, "select * from distill_leads");
     const preview = await planMissScout(app, { limit: 15 });
-    const output = execFileSync(process.execPath, ["src/cli.ts", "--home", app.home, "wiki", "miss-scout", "--limit", "15", "--dry-run"], { encoding: "utf8" });
+    const { stdout: output } = await nodeChild(["src/cli.ts", "--home", app.home, "wiki", "miss-scout", "--limit", "15", "--dry-run"]);
     expect(JSON.parse(output).map((c: { id: string }) => c.id)).toEqual(preview.map(c => c.id));
     expect(await all(app.db, "select * from distill_leads")).toEqual(before);
     const jobs = await scheduleMissScout(app, { limit: 15 });
@@ -78,10 +77,10 @@ describe("miss-scout runtime", () => {
   it("previews new candidates without creating leads and rejects invalid limits", async () => {
     const app = await setup(); await seed(app);
     await run(app.db, "delete from distill_leads");
-    const output = execFileSync(process.execPath, ["src/cli.ts", "--home", app.home, "wiki", "miss-scout", "--limit", "5", "--dry-run"], { encoding: "utf8" });
+    const { stdout: output } = await nodeChild(["src/cli.ts", "--home", app.home, "wiki", "miss-scout", "--limit", "5", "--dry-run"]);
     expect(JSON.parse(output)).toHaveLength(1);
     expect(await all(app.db, "select * from distill_leads")).toEqual([]);
-    expect(() => execFileSync(process.execPath, ["src/cli.ts", "--home", app.home, "wiki", "miss-scout", "--limit", "0", "--dry-run"], { stdio: "pipe" })).toThrow();
+    await expect(nodeChild(["src/cli.ts", "--home", app.home, "wiki", "miss-scout", "--limit", "0", "--dry-run"])).rejects.toThrow();
   });
 
   it("reports an unavailable AI before writing leads or consuming the daily allowance", async () => {
@@ -94,7 +93,7 @@ describe("miss-scout runtime", () => {
     writeHomeConfig(app.home, { agents: app.config.agents });
     let stderr = "";
     try {
-      execFileSync(process.execPath, ["src/cli.ts", "--home", app.home, "wiki", "miss-scout", "--limit", "5"], { encoding: "utf8", stdio: "pipe" });
+      await nodeChild(["src/cli.ts", "--home", app.home, "wiki", "miss-scout", "--limit", "5"]);
     } catch (e) { stderr = String((e as { stderr: string }).stderr); }
     expect(stderr).toContain("miss-scout 的 AI 暂不可用：并行上限设成了 0");
     expect(stderr).not.toContain("没有候选");

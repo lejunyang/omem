@@ -15,6 +15,7 @@ import { reviewTask } from "../../../../src/context/profiles/profile-jobs.ts";
 import { search } from "../../../../src/context/search/search.ts";
 import * as readProcess from "../../../../src/context/search/read-process.ts";
 import * as textIndex from "../../../../src/context/search/text-index.ts";
+import * as textQuery from "../../../../src/context/search/text-query.ts";
 
 const apps: Awaited<ReturnType<typeof testApp>>[] = [];
 const fixture = async () => { const app = await testApp(); apps.push(app); return app; };
@@ -28,7 +29,7 @@ it("检索构造的只读 SQL 在临时库执行，各类全文查询保留生�
   // so the recording contains their builders; worker behavior remains in search-process.test.ts.
   const query = vi.spyOn(readProcess, "searchRows").mockImplementation(async <T>(app: App, _stage: string, sql: string, ...params: SQLInputValue[]) => all<T>(app.db, sql, ...params));
   // The four full-text queries go through the text index; run the backend's own implementation in this fixture for the same reason.
-  const text = vi.spyOn(textIndex, "queryText").mockImplementation((async (app: App, _stage: string, kind: textIndex.TextKind, args: textIndex.TextQuery) => await (await textIndex.textIndex(app)).query(kind, args)) as typeof textIndex.queryText);
+  const text = vi.spyOn(textQuery, "queryText").mockImplementation((async (app: App, _stage: string, kind: textIndex.TextKind, args: textIndex.TextQuery) => await (await textIndex.textIndex(app)).query(kind, args)) as typeof textQuery.queryText);
   try {
     const hits = await search(app, "sampleIdentifier", { userId: "owner", spaces: ["personal"], types: ["chunk", "page", "memory", "symbol", "requirement"] });
     expect(hits.map(h => h.sourceId)).toContain(source.id);

@@ -1,4 +1,5 @@
 import { MysqlDriver } from "../src/kernel/db/sql-driver/mysql-driver.ts";
+import { mysqlTextTables } from "../src/kernel/db/sql-driver/mysql-text.ts";
 import { initMysql } from "../src/kernel/db/sql-driver/mysql-schema.ts";
 import { claimTestDatabase, POOL } from "./test-database.ts";
 
@@ -70,7 +71,8 @@ async function reset(driver: MysqlDriver, shared: Shared) {
   await driver.native("set foreign_key_checks=0");
   // 删除页会写 change_log，逐条删除材料和消息还会查附件。整库复用时直接清空这些表，
   // 免得上一个用例的几万条材料和消息都在下一个用例的建库阶段执行删除触发器。
-  for (const table of ["chunks", "pages", "sources", "lark_messages"]) {
+  // 全文表也重建索引，让下一组数据的 MATCH 只使用本次测试的统计。
+  for (const table of ["chunks", "pages", "sources", "lark_messages", ...Object.values(mysqlTextTables)]) {
     if (!tables.delete(table)) continue;
     await driver.native(`truncate table "${table}"`);
     delete sequences[table];

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { sqlDriverDb, tx } from "../../../core/db.ts";
+import { mysqlRows, sqlDriverDb, tx } from "../../../core/db.ts";
 import { tokenize } from "../sql-dialect/lexer.ts";
 import type { MysqlDriver } from "./mysql-driver.ts";
 import { baselineModuleVersions, baselineVersion, requiredVersion, schemaDir } from "./schema.ts";
@@ -144,9 +144,10 @@ export async function initMysql(driver: MysqlDriver, dir = schemaDir("mysql"), i
     await driver.native(`insert into omem_module_versions values(?,?,concat(${now},'Z'))`, [id, moduleVersion]);
   if (importing) return target;
   // 版本生效时一并结束初始化。以后即使缺了版本表，也不能按中断的初始化清库。
-  await tx(sqlDriverDb(driver), async () => {
-    await driver.native("insert into omem_schema_version values(1,?)", [target]);
-    await driver.native("delete from omem_schema_progress where version=0", []);
+  const db = sqlDriverDb(driver);
+  await tx(db, async () => {
+    await mysqlRows(db, "insert into omem_schema_version values(1,?)", [target]);
+    await mysqlRows(db, "delete from omem_schema_progress where version=0", []);
   }, { mode: "deferred" });
   return target;
 }

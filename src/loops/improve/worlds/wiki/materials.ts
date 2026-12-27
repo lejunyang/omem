@@ -3,7 +3,7 @@ import type { App } from "../../../../core/app.ts";
 import { all, one } from "../../../../core/db.ts";
 import { sourceVisible } from "../../../../kernel/identity/visibility.ts";
 import { flagNote, sourceFlags } from "../../../../context/sources/guard.ts";
-import { levelSql } from "../../../../context/sources/intake/attention.ts";
+import { levelSql } from "../../../../context/sources/intake/level-sql.ts";
 import { dice } from "../mutate.ts";
 import { grouped, parseCite, type Cite } from "./copy.ts";
 

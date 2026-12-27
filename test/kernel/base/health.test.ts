@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { advanceAndWait, testApp } from "../../helpers.ts";
+import { advanceAndWait, pgMode, testApp } from "../../helpers.ts";
 import { all, exec } from "../../../src/core/db.ts";
 import { addPoints, applyVerdicts, BAD_HOURS, ensureHealthMetrics, GOOD_HOURS, healthLines, healthReport, healthSeries, judgeHours, sourceLabel, startHealth } from "../../../src/kernel/base/diagnostics/health.ts";
 import { resetLoopStats, startLoopMonitor, stopLoopMonitor, timed } from "../../../src/kernel/base/diagnostics/loop-monitor.ts";
@@ -178,6 +178,7 @@ it("omem service status says in a few lines whether it is fine", async () => {
   expect(await healthLines(app, T0)).toEqual([
     "服务状态：正常",
     "  最近两小时：主线程卡了 12 次（合计 9.0 秒），检索 40 次、其中慢的 2 次；卡得最多的是「定时任务：编码进度卡片」",
+    ...(pgMode ? [expect.stringMatching(/^PostgreSQL 全文排序：.+（.+）$/)] : []),
     "  走势和明细：网页 数据 → omem 自己 → 服务状态，或 omem diag",
   ]);
   await applyVerdicts(app, [{ kind: "loop", bad: true, title: "omem 服务最近经常卡住", body: "…" }], GOOD_HOURS);
