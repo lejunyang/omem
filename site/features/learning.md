@@ -236,7 +236,7 @@ omem eval run --set default \
 <Shot src="evals-worlds" caption="冻结库上的一次评测：两套设置各跑三次，差距没有超过自己几次之间波动的，写“没分出来”" />
 
 - **冻结**：`omem eval world freeze --space <空间id>`，只读不改，也可以用 `--from` 从一份备份里冻。`omem eval world restore` 把它还原成一个独立的数据目录。
-- **能量的**：从头写 Wiki、更新 Wiki、按周一点点长、Wiki 和记忆有没有用，以及记忆和检索本身。
+- **能量的**：从头写 Wiki、用作者没见过的题核对写作质量、更新 Wiki、按周一点点长、Wiki 和记忆有没有用，以及记忆和检索本身。
 - **考题先看一遍**：哪些该写进 Wiki、哪些不该，由模型起草，你勾过才计分。
 - **看结果**：**进化 → 评测集 → 冻结库**，只有你看得到。“过程”里选两次回放，能左右对照每一步读了什么、写了哪一稿。
 
@@ -258,6 +258,16 @@ node scripts/eval-world-wiki.ts zero   --evals <目录> --world <冻结库id> --
   { "name": "换个写作模型", "config": { "agents": { "roles": { "eval-judge": "claude", "wiki-writer": "gemini" } } } }
 ]
 ```
+
+**用留出题比较两种写法。** 在评测目录的 `wiki/<冻结库id>/exam.json` 里看一遍考题、答案和出处。选一些需要查材料才能回答的问题，也留几道材料确实没写的。别把题纸放进写作材料或写作要求里。
+
+```bash
+node scripts/eval-world-wiki.ts holdout --evals <目录> --world <冻结库id> --setups setups.json --runs 3 --reader codex
+```
+
+所有版本写完后，同一位读者分别只看各版 Wiki 和只看原始材料。报告分开列出有没有找到对应页、结论对不对、页面引用的原文能不能直接支持回答、没写时有没有明确说不知道。
+
+比如两版都写“签收后 7 天内可自助退款”，一版只引了超过期限怎么办。两版都可能让读者答对，只有引文能证明期限的那版才算有据答对。空答、超时、题目出处失效或评判没给结论，会列为缺测，保留在题数里。
 
 `zero` 换成 `update`、`growth`、`worth`，分别量更新、按周增长、有没有用；`update` 要先用 `changes` 出更新题。记忆和检索用 `eval-world-memory.ts`、`eval-world-retrieval.ts`，参数写在脚本开头。
 

@@ -1,6 +1,7 @@
 import { dbTurn } from "../../../../core/db.ts";
 import { z } from "zod";
 import { isIndex } from "../../../../context/wiki/pages/kind.ts";
+import type { Proof } from "./holdout.ts";
 import { overlaps, parseCite, type WikiCopy } from "./copy.ts";
 
 /**
@@ -12,6 +13,8 @@ export const questionSchema = z.object({
   from: z.enum(["asked", "material", "none"]),
   /** When it was asked. */
   at: z.string().optional(),
+  /** 留出题可按 cites 顺序保存逐行原文。 */
+  quotes: z.array(z.string()).optional(),
 });
 export type Question = z.infer<typeof questionSchema>;
 /** `conversations`: where the asked ones come from. They hold the answers: a library that is written from or examined must not have them. */
@@ -32,6 +35,8 @@ export type Answered = {
   marked: Marked | null;
   ms: number; tokens: { input: number; output: number; cached: number | null } | null;
   runId?: string;
+  /** 留出题的参考原文和读者实际打开的页面依据。 */
+  expected?: string[]; proof?: Proof;
 };
 
 export type ExamScore = { total: number; right: number; partly: number; wrong: number; unknown: number; /** Not answered or not marked: left out of `rate`. */ unmarked: number; rate: number | null };

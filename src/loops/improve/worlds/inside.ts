@@ -86,7 +86,9 @@ export async function runJob(job: ChildJob, start: Boot) {
   const began = performance.now(), restore = await settle(job.home);
   const { app } = await start(job.home, { port: 0, host: "127.0.0.1", quiet: true, background: false });
   await restore(app);
-  for (const kind of KINDS) TAPED_KINDS.add(kind);
+  // 留出题用 evalTools.result 核对实际返回的全文。开录像会绕过这个回调，而且只保留开头。
+  const holdout = job.name === "wiki-exam" && "holdout" in job.params && job.params.holdout;
+  for (const kind of KINDS) if (!holdout || kind !== "eval-arm") TAPED_KINDS.add(kind);
   // Nothing is meant to be going yet; what starting set off all the same is named in the log and stopped.
   const own = await open(app, job.at);
   if (own.length) console.log(`[omem] 启动时自己排了 ${own.length} 个运行，停掉：${own.map(r => r.kind).join("、")}`);

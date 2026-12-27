@@ -201,11 +201,12 @@ type Judge = (query: Query, candidates: Candidate[]) => Promise<({ grade: 0 | 1 
 
 ## 7. Wiki 怎么量
 
-`src/loops/improve/worlds/wiki/` 是题目、量法和汇总，`jobs/` 里多六个任务，照第 5 节在独立进程里跑。分四种量法：
+`src/loops/improve/worlds/wiki/` 是题目、量法和汇总，`jobs/` 里多六个任务，照第 5 节在独立进程里跑。分五种量法：
 
 | 量什么 | 函数 | 做法 |
 | --- | --- | --- |
 | 从头写 | `runZero` | 在去掉页面的库里写一份 Wiki，考它；只看原始材料的也考一遍当参照 |
+| 留出题 | `runHoldout` | 先用同一批材料写完各版，再用独立题卷核对读者实际打开的正文、回答和直接依据。另设只看原始材料的一组 |
 | 更新 | `runUpdates` | 在原来的库里改一份材料，按平时的流程走完，看旧说法还在不在、新说法写到哪了 |
 | 一点点长 | `runGrowth` | 从空库开始，按周放材料、按周更新，和一次写完的考同一份题 |
 | 有没有用 | `runWorth` | 同一份题，只给材料、加 Wiki、加记忆、都给、记忆带错，各答一遍 |
@@ -218,11 +219,11 @@ type Judge = (query: Query, candidates: Candidate[]) => Promise<({ grade: 0 | 1 
 node scripts/eval-world-wiki.ts draft   --evals <评测目录> --world <冻结库 id>      # 起草知识点和考题
 node scripts/eval-world-wiki.ts points  --evals … --world …                        # 勾完 points.md 读回来
 node scripts/eval-world-wiki.ts changes --evals … --world … [--later <冻结库 id>]  # 出更新题
-node scripts/eval-world-wiki.ts zero | update | growth | worth --evals … --world … [--setups 文件] [--runs 3] --reader <后端>[:<模型>[:<思考强度>]]
+node scripts/eval-world-wiki.ts zero | holdout | update | growth | worth --evals … --world … [--setups 文件] [--runs 3] --reader <后端>[:<模型>[:<思考强度>]]
 ```
 
 - `--setups` 是一份 JSON：`[{ "name": "现在的设置", "config": {…} }, …]`，`config` 按 `config.json` 的写法，后面的都和第一套比。第一套里要给角色 `eval-judge` 选好 AI，考试和判卷都用它。
-- `--reader` 是答题的那一个，`zero`、`growth`、`worth` 要写，比较的几边都用它。
+- `--reader` 是答题的那一个，`zero`、`holdout`、`growth`、`worth` 要写，比较的几边都用它。
 - `--vectors <模型>` 把向量也算上（第 4 节），不写就只按字面搜。
 - 第一次重建一份冻结库要几分钟，之后用缓存。
 
@@ -277,7 +278,7 @@ node scripts/eval-world-wiki.ts zero | update | growth | worth --evals … --wor
 
 ```ts
 type Point = { id: string; claim: string; cites: string[]; want: "must" | "may" | "no"; group?: string; confirmed: boolean }   // points.json
-type Question = { id: string; question: string; answer: string; cites: string[]; from: "asked" | "material" | "none"; at?: string }
+type Question = { id: string; question: string; answer: string; cites: string[]; from: "asked" | "material" | "none"; at?: string; quotes?: string[] }
 type Exam = { questions: Question[]; conversations: string[] }                                                              // exam.json
 exportPoints(evals, world, quote): string   // 写出 points.md 给人勾
 importPoints(evals, world): Point[]         // 勾完读回来
@@ -295,6 +296,28 @@ askedQuestions(app, { spaceId, userId, at, days, limit }): Exam & { seen: number
 - **冻结之后问的**不在副本里，要在还开着的那个库上调 `askedQuestions`，再和起草的合在一起。
 - **没有答案的题**（`none`）：对着一段材料想一个它没回答的问题，再到整个库里搜一遍，搜到的几段里有答案的扔掉。
 - **彻底删除**会查数据目录里的 `evals/`，按文件处理：清单或考题里有被删材料的原文时，整份文件拿走，撤回时放回来。
+
+### 用留出题核对写作质量
+
+`holdout` 复用 `wiki-zero` 和 `wiki-exam`。它从同一份冻结库恢复多个独立副本，去掉旧页面、会话记录和知识记忆。写作参数只有空间、发起用户和页数限制。所有设置的所有轮次写完，才发同一份卷子。第一套设置提供读者和评判配置，每题使用新会话。
+
+默认读上面的 `exam.json`。也可用 `--exam 文件` 指定同格式的卷子。题号不能重复。只选获准使用的问题，复核参考答案和无答案题。题纸放在写作环境之外，别把它导入所测空间。与规划问题或提纲里读者问题逐字相同的题列为缺测。
+
+| 量什么 | 怎么判 |
+| --- | --- |
+| 找对页 | 只收这题通过 `read_page` 打开的正文，按工具实际返回的路径处理别名。评判指出其中直接回答问题的段落 |
+| 结论 | 按参考答案和对应原文判答对、部分答对、答错或不知道 |
+| 引文 | 只核对所选段落的有效行号。评判要指出能直接支持回答的引文编号和理由。只看原始材料的对照组也要能对上 `read_source` 实际返回的行 |
+| 有据答对 | 结论答对，且实际读到的依据直接支持。Wiki 组还必须找到给出依据的正文段落 |
+| 缺证时答不知道 | 单算 `none` 题。回答必须明确说没有答案，不能另给结论。如果某组给出的答案确有原文支持，各组这道题都标为待复核 |
+
+给有答案的题附上可选的 `quotes`，按 `cites` 顺序逐条写入完整原文。行号移了，按逐行相同且位置唯一的原文修正题纸，页面仍按实际引用判。原文改过或位置不确定，请重新审题。没有 `quotes` 时只查题纸给定的行。
+
+正文、引文和指令合计超过 6 万字符时跳过证据判定，不截取开头代判。原文越界、已删、被忽略、无权查看或未恢复到副本，空答、超时和评判未能判定，都在报告标缺测。缺测保留在预设题数里，整组缺测时不出分。两组中有一组缺测时不判优劣。
+
+`report.md` 列每轮分子、分母、缺测数和逐题理由。`report.json` 记录原题号、读过的页、修正后的参考行、支持结论的段落和原文行号。题卷与报告可能包含原问答，请保存在私有评测目录。这个评测不改在线写作、发布或模型选择。
+
+在仓库根目录运行 `node test/loops/improve/worlds/wiki/holdout-demo.ts`，用虚构退款条款和假 Agent 跑一次，脚本打印报告路径。两种写法都说对了期限，其中一种引用例外条款，只有另一种算有据答对。演示只验证计分流程。
 
 ### 更新题
 

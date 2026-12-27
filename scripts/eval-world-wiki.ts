@@ -9,6 +9,7 @@
  *   points    takes points.md over once it is ticked
  *   changes   documents to change, for `update`: --count 12 --seed 1; --later <world>: what changed until that library of the same space
  * To measure ([--runs 3] [--parallel 2]):
+ *   holdout   independent questions after all writing, with page and line evidence [--exam FILE] [--pages N]
  *   zero      written from nothing and examined, [--pages N], [--no-memories]
  *   update    every change of changes.json made, and what became of the pages
  *   growth    the same material by the week and all at once: [--from DATE] [--to DATE] [--every 7] [--pages N]
@@ -44,7 +45,8 @@ type Condition = import("../src/loops/improve/worlds/wiki/worth.ts").Condition;
 
 const text = { type: "string" } as const;
 const { positionals: [what], values: o } = parseArgs({ allowPositionals: true, options: { evals: text, world: text, space: text, setups: text, vectors: text, minutes: text, runs: text, parallel: text, reader: text, pages: text, "no-memories": { type: "boolean" },
-  points: text, asked: text, days: text, material: text, none: text, seed: text, count: text, later: text, from: text, to: text, every: text, conditions: text } });
+  exam: text, points: text, asked: text, days: text, material: text, none: text, seed: text, count: text, later: text, from: text, to: text, every: text, conditions: text } });
+if (o.exam && what !== "holdout") throw new Error("--exam 只用于 holdout");
 if (!o.evals || !o.world) throw new Error("--evals 要给评测目录，--world 给冻结库的 id");
 const evals = resolve(o.evals), id = o.world, world = readManifest(evals, id), { at, user: userId } = world, spaceId = o.space ?? world.spaces.find(s => s.why === "asked")!.id;
 const n = (name: "minutes" | "runs" | "parallel" | "pages" | "points" | "asked" | "days" | "material" | "none" | "seed" | "count" | "every", otherwise: number) => {
@@ -100,6 +102,14 @@ try {
     saveChanges(evals, id, cases);
     console.log(cases.map(c => `${c.id} ${CHANGES[c.what]}（${c.page ?? c.materials[0].title}）${c.claims.map(x => `\n  原来：${x.was ?? "没说过"}\n  现在：${x.now ?? "没有了"}`).join("")}`).join("\n"));
     console.log(`${cases.length} 道，写到 ${wikiFile(evals, id, "changes.json")}；看一遍，不合适的删掉`);
+  } else if (what === "holdout") {
+    const { runHoldout } = await import("../src/loops/improve/worlds/wiki/holdout-suite.ts");
+    const { examSchema } = await import("../src/loops/improve/worlds/wiki/exam.ts");
+    const { questions } = o.exam ? examSchema.parse(JSON.parse(readFileSync(o.exam, "utf8"))) : readExam(evals, id);
+    if (!questions.length) throw new Error("没有留出题，请先跑 draft，或用 --exam 指定题卷");
+    const reader = ai();
+    const empty = await library("empty", ["pages", "conversations", "memories"]);
+    report(await runHoldout({ ...await measure(empty, 180), spaceId, userId, ai: reader, questions, pages: o.pages ? n("pages", 0) : undefined }));
   } else if (what === "zero") {
     const exam = { ...asked(), ai: ai() };
     report(await runZero({ ...await measure(await library("empty", ["pages", "conversations", ...(o["no-memories"] ? ["memories" as const] : [])]), 180), ...exam, spaceId, userId, pages: o.pages ? n("pages", 0) : undefined }));
@@ -123,5 +133,5 @@ try {
     if (unknown.length) throw new Error(`没有这种条件：${unknown.join("、")}（可用 ${Object.keys(CONDITIONS).join("、")}）`);
     const { questions } = asked(), reader = ai();
     report(await runWorth({ ...await measure(await library("whole", ["conversations"]), 60), spaceId, ai: reader, questions, conditions, seed: n("seed", 1) }));
-  } else throw new Error("要做什么：draft、points、changes 出题，zero、update、growth、worth 跑");
+  } else throw new Error("要做什么：draft、points、changes 出题，zero、holdout、update、growth、worth 跑");
 } finally { await drop(); }
