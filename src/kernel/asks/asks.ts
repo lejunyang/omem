@@ -9,7 +9,7 @@ import { OPTION_LABEL_MAX, fieldsText, hasUi, normalizeAnswers, summarizeAnswers
 import { noteChoices } from "../../context/items/choices.ts";
 import { takeGroupStep, type GroupSteps } from "./group/steps.ts";
 import { stageCardUi } from "../../loops/flows/stages/card.ts";
-import { askActions, askHandlers, askLapses, disabledAskModule } from "./handlers.ts";
+import { askActions, askHandlers, askLapses, CHANGED_ASK, disabledAskModule, type AnswerInput } from "./handlers.ts";
 export { isImmediateAsk, registerAskAction, registerAskHandler, registerAskLapse } from "./handlers.ts";
 
 /** Marks a line of a tool's result that is for the agent (how to go on), not for the owner reading the approval's outcome. */
@@ -492,8 +492,6 @@ export function setApprovalExecutor(e: Executor) {
   executor = e;
 }
 
-type AnswerInput = { choice?: number | null; text?: string; value?: Record<string, unknown>; approved?: boolean; by: string; viaMessage?: boolean; viaCommandCard?: boolean; deferEffects?: boolean; at?: { chatId: string | null; messageId?: string | null } };
-
 /**
  * Record an answer: a choice (index into the options), free text, or approve/refuse. Then an
  * agent waiting gets it; a suggestion says its message in the conversation; anything else goes
@@ -504,6 +502,7 @@ export async function answerAsk(app: App, id: string, input: AnswerInput): Promi
   const row = await askRow(app, id);
   const before = toAsk(row);
   const context = JSON.parse(row.context ?? "{}") as Record<string, unknown>;
+  if (Object.entries(input.expect ?? {}).some(([k, v]) => context[k] !== v)) throw new HttpError(409, CHANGED_ASK);
   if (context.steps) return takeGroupStep(app, id, input);
   if (context.codeQuestionWorkId && input.by !== "code-assistant" && input.by !== "code-owner")
     throw new HttpError(403, "这个提问交给了发起编码交办的助手");

@@ -115,6 +115,10 @@ describe.skipIf(!tools)("MySQL 搬入与检索", () => {
     expect(await find("交付")).toHaveLength(1);
     await expect(tx(app.db, async () => { await index.remove("memory", [memory]); throw new Error("撤回"); })).rejects.toThrow("撤回");
     expect(await find("交付")).toHaveLength(1);
+    // 回滚以后 InnoDB 以为表里一行也没有，相关度是无穷大。标题和正文都命中时两个相加。
+    await index.put("memory", [{ id: memory, spaceId: "personal", titleTerms: ["交付"], bodyTerms: ["交付"] }]);
+    await expect(tx(app.db, async () => { await index.remove("memory", [memory]); throw new Error("撤回"); })).rejects.toThrow("撤回");
+    expect(await find("交付")).toHaveLength(1);
     await index.remove("memory", [memory]);
     expect(await find("交付")).toHaveLength(0);
     await index.rebuild("memory");

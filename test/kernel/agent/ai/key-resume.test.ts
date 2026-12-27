@@ -74,18 +74,20 @@ describe("API key 的暂停到期以后", () => {
   });
 
   it("第一个连接断了说明不了什么，换下一个试，仍然一次一个", async () => {
-    const all = [ask().catch(e => (e as Error).message), ask(), ask()];
+    const first = ask().catch(e => (e as Error).message);
     await until(() => calls.length === 1);
+    // Which of these two goes next is open.
+    const rest = [ask(), ask()];
     calls[0]!.fail(new Error("连接断开"));
-    expect(await all[0]).toBe("连接断开");
+    expect(await first).toBe("连接断开");
     await until(() => calls.length === 2);
     expect(calls).toHaveLength(2);
     calls[1]!.reply(Response.json({ error: { message: "参数不对" } }, { status: 400 }));
-    await all[1];
+    await Promise.race(rest);
     await until(() => calls.length === 3);
     expect(calls).toHaveLength(3);
     calls[2]!.reply(ok());
-    await all[2];
+    await Promise.all(rest);
   });
 
   it("第一个迟迟没有被拒，算放行；等的时间算在自己的时限里", async () => {
