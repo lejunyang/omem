@@ -14,7 +14,7 @@ const runRealReplay: BrowserCommand<[], void> = async ctx => {
   const { createApiToken } = await import("../../src/core/users.ts");
   const { run } = await import("../../src/core/db.ts");
   const { context } = ctx as unknown as { context: BrowserContext };
-  const app = testApp(); app.config.guard.provider = "none";
+  const app = await testApp();
   const server = await startServer(app, { port: 0, quiet: true, secure: false });
   const fixture = await startBridgeFixture();
   // 宿主 webUrl 当前只接受带顶级域名的主机；测试域名由路由转到隔离的本地网站。
@@ -24,8 +24,9 @@ const runRealReplay: BrowserCommand<[], void> = async ctx => {
     const response = await route.fetch({ url: fixture.origin + target.pathname + target.search });
     await route.fulfill({ response });
   });
-  const token = createApiToken(app, "owner", "回放测试");
-  run(app.db, "insert into runs(id,kind,status,title,input,created_at) values('replay-e2e','ask','running','','{}',?)", new Date().toISOString());
+  // 扩展登记和工具调用都要用到已写入的测试数据。
+  const token = await createApiToken(app, "owner", "回放测试");
+  await run(app.db, "insert into runs(id,kind,status,title,input,created_at) values('replay-e2e','ask','running','','{}',?)", new Date().toISOString());
   const toolToken = issueToolToken({ runId: "replay-e2e", role: "assistant", actor: "agent", userId: "owner", spaceId: "personal", spaces: null, tools: null });
   const worker = context.serviceWorkers().find(w => w.url().endsWith("/assets/background.js")) ?? await context.waitForEvent("serviceworker");
   const ext = await context.newPage(); const page = await context.newPage();
@@ -33,7 +34,7 @@ const runRealReplay: BrowserCommand<[], void> = async ctx => {
   const keys = ["omem.connections", "omem.connection.active", "omem.assistant.sites", "omem.cdpMode"];
   const saved = await ext.evaluate(keys => chrome.storage.local.get(keys), keys);
   const request = async (path: string, method = "GET", body?: unknown, credential = token) => {
-    const response = await fetch(app.baseUrl + path, { method, headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" }, ...(body && { body: JSON.stringify(body) }) });
+    const response = await fetch(app.baseUrl + path, { method, headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
     assert.ok(response.ok, `${path}: ${response.status} ${response.ok ? "" : await response.text()}`);
     return response.json();
   };
@@ -97,7 +98,8 @@ const runRealReplay: BrowserCommand<[], void> = async ctx => {
     const rejected = await request("/api/tools/browser_replay", "POST", { ...args, skill: "outside-order" }, toolToken);
     assert.match(rejected.text, /允许这个主机/); assert.equal(fixture.writes.length, 2);
   } finally {
-    revokeToolToken(toolToken); app.emit({ type: "run", runId: "replay-e2e", status: "cancelled" });
+    await revokeToolToken(toolToken);
+    await app.emit({ type: "run", runId: "replay-e2e", status: "cancelled" });
     await ext.evaluate(async ({ keys, saved }) => { await chrome.storage.local.remove(keys); await chrome.storage.local.set(saved); }, { keys, saved }).catch(() => undefined);
     await context.unroute(siteOrigin + "/**");
     await page.close(); await ext.close(); await fixture.close(); await server.close(); app.db.close();
