@@ -5,14 +5,13 @@ import { botOfChannel, withBot } from "../bot-context.ts";
 import { createHash } from "node:crypto";
 import type { App } from "../../../../core/app.ts";
 import { all, one, run, dbTurn, dbTurnAtFirstQuery, oneAtATime, dbStart, dbAfter } from "../../../../core/db.ts";
-import { type CodeChain, saveCodeChain, trySettleCodeChain, maxCodeRounds } from "../../../../loops/coding/tasks/code-chain.ts";
+import { type CodeChain, activeReviewStage, chainReviewProgress, saveCodeChain, trySettleCodeChain, maxCodeRounds } from "../../../../loops/coding/tasks/code-chain.ts";
 import { getThread } from "../../../../kernel/agent/session/threads.ts";
 import { getRun } from "../../../../kernel/agent/run/runs.ts";
 import { type CodeTask, isLater, isTaskWork, recordedTasks, taskLabel, TASK_STATE_LABEL, workRootOf, workState } from "../../../../loops/coding/tasks/code-tasks.ts";
 import { findSpace } from "../../../../core/spaces.ts";
 import { localStamp, truncate, webBase, webLink } from "../../../../core/util.ts";
 import { mark, syncSpan } from "../../../../kernel/base/diagnostics/loop-monitor.ts";
-import { missingReview, reviewBusy } from "../../../../loops/coding/review/required.ts";
 import { reviewChecks, reviewsOf, STOP_LABEL, SEVERITY_LABEL, type LeadResult, type ReviewPlan, type StopReason } from "../../../../loops/coding/review/review.ts";
 import { larkOutputRecalled } from "./recall-outputs.ts";
 import { buildCard, sendLark, updateLarkCard, larkClient, type CardBlock } from "../messages/lark-send.ts";
@@ -172,14 +171,9 @@ export async function snapshot(app: App, chain: CodeChain) {
   const othersReview = branchReview && !!(root.input.othersWork ?? root.output.othersWork);
   const title = titleOf(root, branchReview);
   const landed = await landedText(app, root.id, branchReview);
-  // Older plan confirmations recorded the phase alone. A retry has its own run; once it ends,
-  // a stale queued phase must not keep the card looking active.
-  const waiting = ["done", "failed"].includes(latest.status);
-  const missing = missingReview(latest);
-  const reviewing = waiting && !latest.output.verdict && REVIEWING.includes(String(latest.output.reviewStage)) &&
-    ((latest.status === "done" && !missing) || await reviewBusy(app, latest));
-  const incomplete = latest.output.verdict === "awaiting-review" || (!latest.output.verdict && missing?.required.length);
-  const terminalStatus = landed ?? (waiting && incomplete ? `${VERDICT_WORD["awaiting-review"]}，等你处理` : null);
+  const progress = await chainReviewProgress(app, latest);
+  const reviewing = progress === "reviewing";
+  const terminalStatus = landed ?? (progress === "incomplete" ? `${VERDICT_WORD["awaiting-review"]}，等你处理` : null);
   const round = branchReview ? "" : ` · 第 ${chain.round} 轮`;
   if (await isTaskWork(app, latest.id)) {
     const rootId = await workRootOf(app, latest.id);
@@ -252,9 +246,8 @@ async function resolveAnchor(app: App, chain: CodeChain): Promise<string> {
 }
 
 /** A review after the coding run (confirmed plan) keeps the card live until it has a verdict. */
-const REVIEWING = ["queued", "checks", "lead", "verify", "plan"];
 function checkpointOf(id: string, status: string, verdict: unknown, stage: unknown, landed = "") {
-  const reviewing = REVIEWING.includes(String(stage ?? ""));
+  const reviewing = activeReviewStage(stage);
   // `landed`: pushed, applied or given up after the last round; the card says so (it kept “等你确认推送” after a push).
   return `${id}:${["done", "failed", "cancelled"].includes(status) && !reviewing ? `${status}:${verdict ?? ""}${landed ? `:${landed}` : ""}` : "active"}`;
 }

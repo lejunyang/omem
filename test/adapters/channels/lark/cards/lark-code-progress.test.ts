@@ -8,7 +8,7 @@ import { createThread, getThread, updateThread } from "../../../../../src/kernel
 import { createRun, runUser, getRun, setRunOutput } from "../../../../../src/kernel/agent/run/runs.ts";
 import { codeChainFor, queueNextCodeRound } from "../../../../../src/loops/coding/tasks/code-chain.ts";
 import { recordReview } from "../../../../../src/loops/coding/review/review.ts";
-import { flushCodeProgress, retryCodeProgress, registerCodeProgress, settleCodeChain, startCodeProgress } from "../../../../../src/adapters/channels/lark/cards/lark-code-progress.ts";
+import { flushCodeProgress, retryCodeProgress, registerCodeProgress, settleCodeChain, snapshot, startCodeProgress } from "../../../../../src/adapters/channels/lark/cards/lark-code-progress.ts";
 import { setLarkClient } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
 let app: Awaited<ReturnType<typeof testApp>>;
 let dispose: (() => void) | undefined;
@@ -311,7 +311,7 @@ it("a pushed delegation's card says so, and the check is one short line", async 
 
 it.each(["普通交办", "修改项", "本人分支", "他人分支"])("%s点名项未交时保留各项结论，等发起人处理", async mode => {
   const branches = mode.endsWith("分支") ? { personal: { branch: "feat/refund" } } : undefined;
-  const { ask, code } = await fixture({ branches, othersWork: mode === "他人分支", taskMode: mode === "修改项", reviewChecks: ["review-business"] });
+  const { ask, code, chain } = await fixture({ branches, othersWork: mode === "他人分支", taskMode: mode === "修改项", reviewChecks: ["review-business"] });
   const result = { codeRunId: code.id, round: 1, findings: [] };
   await recordReview(app, { ...result, check: "reviewer", verdict: "approved", summary: "功能通过" });
   await recordReview(app, { ...result, check: "review-business", verdict: "failed", summary: "未交卷" });
@@ -324,7 +324,7 @@ it.each(["普通交办", "修改项", "本人分支", "他人分支"])("%s点名
   expect(card).toContain("功能：通过");
   expect(card).toContain("业务：没有完成");
   expect(card).not.toMatch(/要求修改|评审完成|意见给作者|已停下|awaiting-review/);
-  await setRunOutput(app, code.id, { verdict: null, reviewStage: "queued" });
+  await setRunOutput(app, code.id, { verdict: null, reviewStage: "queued", reviewMissing: { required: plan.required } });
   const child = await createRun(app, { kind: "review", title: "补审", userId: "owner", parentId: code.id, input: { codeRunId: code.id } });
   await vi.advanceTimersByTimeAsync(3000);
   await flushCodeProgress(app, ask.id);
@@ -332,6 +332,8 @@ it.each(["普通交办", "修改项", "本人分支", "他人分支"])("%s点名
   expect(active).toContain("评审中");
   expect(active).not.toMatch(/已停下|等你处理|本轮已放行/);
   await run(app.db, "update runs set status='done' where id=?", child.id);
+  // A finished retry without a verdict must not keep the stale queued phase on screen.
+  expect(JSON.stringify(await snapshot(app, chain))).toContain("点名评审未完成，等你处理");
   const retry = mode === "修改项";
   if (retry) await recordReview(app, { ...result, check: "review-business", verdict: "approved", summary: "补审通过" });
   await setRunOutput(app, code.id, { verdict: "approved", reviewStage: "done", review: retry ? "补审通过" : "已放行本轮缺项", reviewWaiver: retry ? null : { checks: ["review-business"] } });

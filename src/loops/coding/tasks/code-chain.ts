@@ -10,7 +10,7 @@ import { turnSpaceFor } from "../../../core/users.ts";
 import type { Run } from "../../../kernel/agent/run/runs.ts";
 import { createRun, getRun, requeueRun, runUser, setRunOutput, updateQueuedRun } from "../../../kernel/agent/run/runs.ts";
 import { requireCodeUser } from "../review-decisions.ts";
-import { reviewBusy } from "../review/required.ts";
+import { missingReview, reviewBusy } from "../review/required.ts";
 import { reviewingRounds, rounds } from "../branch/worktrees.ts";
 import { refreshWork, workForChild } from "../../../context/work/agent-work.ts";
 import { homeOf, moveHome } from "../../../kernel/agent/host/home.ts";
@@ -274,6 +274,19 @@ export async function codeChainRounds(app: App, askRunId: string): Promise<Run[]
 // Retries run separately. The old terminal event can arrive while the owner answers, so recheck
 // under the same lock as the handoff and again before waking the assistant.
 const retryInProgress = (app: App, r: Run) => ["done", "failed"].includes(r.status) && !r.output.verdict && !!r.output.reviewStage && reviewBusy(app, r);
+
+/** A phase recorded on the coding round, also available without reading its full output. */
+export const activeReviewStage = (stage: unknown) => ["queued", "checks", "lead", "verify", "plan"].includes(String(stage ?? ""));
+
+/** A confirmed plan or a retry can outlive its coding round. Older plans recorded only a phase.
+ * For a retry, check the child run: a stale queued phase must not hide an unfinished review. */
+export async function chainReviewProgress(app: App, r: Run): Promise<"reviewing" | "incomplete" | null> {
+  if (!["done", "failed"].includes(r.status)) return null;
+  if (r.output.verdict) return r.output.verdict === "awaiting-review" ? "incomplete" : null;
+  const missing = missingReview(r);
+  if (activeReviewStage(r.output.reviewStage) && ((r.status === "done" && !missing) || await retryInProgress(app, r))) return "reviewing";
+  return missing?.required.length ? "incomplete" : null;
+}
 
 /** Persist user intervention even with no connected bot; no automatic restart of the chain. */
 export async function settleCodeChain(app: App, runId: string) {
