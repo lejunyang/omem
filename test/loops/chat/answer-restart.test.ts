@@ -265,3 +265,18 @@ it("整理第二批时归档了群消息，保存的关注摘要同时保留入�
     expect(summaryOrigins(await getThread(app, id))).toEqual(["personal", "space-a", "project"]);
   } finally { model.mockRestore(); app.db.close(); }
 });
+
+it("摘要入队中途失败时撤回排队记录，两个入口重试只排一轮", async () => {
+  const app = await testApp();
+  try {
+    const { id } = await createThread(app, { userId: "owner", channel: "web", spaceId: "personal" });
+    await append(app, id, 1, 161);
+    const emit = vi.spyOn(app, "emit").mockRejectedValueOnce(new Error("入队中断"));
+    try { await expect(sessions.maybeSummarize(app, id)).rejects.toThrow("入队中断"); }
+    finally { emit.mockRestore(); }
+    expect(await runsInLane(app, `summary:${id}`)).toHaveLength(0);
+    const queued = await Promise.all([sessions.maybeSummarize(app, id), sessions.maybeSummarize(app, id, 1)]);
+    expect(queued.filter(Boolean)).toHaveLength(1);
+    expect(await runsInLane(app, `summary:${id}`)).toHaveLength(1);
+  } finally { app.db.close(); }
+});
