@@ -6,7 +6,7 @@ import { finishCodeAssistantTurn, trySettleCodeChain } from "../../../loops/codi
 import { timed } from "../../base/diagnostics/loop-monitor.ts";
 import { BACKUP_RUNS, backupOnly, relayOnly } from "../../base/node-mode.ts";
 import { RunSetupError, runSetupFault } from "../../runs/run-setup.ts";
-import { MemberLoginError } from "../types.ts";
+import { isAgentRunError, MemberLoginError } from "../types.ts";
 import { SandboxStartError } from "../sandbox/sandbox.ts";
 import { recordRunStart } from "./run-scope.ts";
 import type { App } from "../../../core/app.ts";
@@ -634,6 +634,7 @@ async function kick(app: App) {
         if (!cancelled && error instanceof SandboxStartError)
           error = await runSetupFault(app, "sandbox", error.message, { runId: r.id, role: "", kind: r.kind });
         if (!cancelled && error instanceof RunSetupError) await setRunOutput(app, r.id, { setupFault: error.fault });
+        if (!cancelled && isAgentRunError(error)) await setRunOutput(app, r.id, { agentFailure: error.kind });
         if (!cancelled && error instanceof MemberLoginError) await setRunOutput(app, r.id, { memberLogin: error.login });
         if (r.kind === "code") await trySettleCodeChain(app, r.id);
         if (r.kind === "review" && typeof r.input.codeRunId === "string") await trySettleCodeChain(app, r.input.codeRunId);
